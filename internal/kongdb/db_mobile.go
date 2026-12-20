@@ -82,6 +82,7 @@ func (db *DB) LoadBotsState() ([]BotRow, string, error)             { return nil
 func (db *DB) SaveBotsState(_ []BotRow, _ string, _ int64) error    { return ErrUnsupported }
 func (db *DB) AppendRoomRecords(_ RoomRow, _ []RoomRecordRow) error { return ErrUnsupported }
 func (db *DB) ListRooms() ([]RoomRow, error)                        { return nil, ErrUnsupported }
+func (db *DB) DeleteRoom(string) error                              { return ErrUnsupported }
 func (db *DB) LoadRoomRecords(_ string, _ int64, _ int) ([]RoomRecordRow, error) {
 	return nil, ErrUnsupported
 }

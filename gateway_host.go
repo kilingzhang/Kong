@@ -320,6 +320,9 @@ func (h *gatewayHost) HandleScheduledTasksServerEvent(sid string, data json.RawM
 func (h *gatewayHost) HandleBotsServerEvent(sid, event string, data json.RawMessage) bool {
 	return h.a.bots().HandleServerEvent(sid, event, data)
 }
+func (h *gatewayHost) HandleRoomServerEvent(sid string, data json.RawMessage) bool {
+	return h.a.rooms().HandleServerEvent(sid, data)
+}
 func (h *gatewayHost) SetWorktreeSetupSnapshot(qsid string, snap *agentproto.WorktreeSetupSnapshot) {
 	h.a.worktreeUI().SetSetupSnapshot(qsid, snap)
 }
@@ -467,9 +470,6 @@ func (h *gatewayHost) HandleAgentServerEvent(evType string, raw json.RawMessage)
 }
 func (h *gatewayHost) HandleAgentTitleEvent(ev agentproto.TitleEvent) {
 	h.a.chatCtrl().HandleAgentTitleEvent(ev)
-}
-func (h *gatewayHost) ApplyAgentSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
-	h.a.chatCtrl().ApplyAgentSwarmBoardDelta(sessionID, delta)
 }
 func (h *gatewayHost) AgentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool {
 	return h.a.chatCtrl().AgentSessionEventRequiresRedraw(ev)

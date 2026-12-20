@@ -363,6 +363,8 @@ type Host interface {
 	SessionActivity(sessionID string) (running, unread bool)
 	DefaultProject() (agentproto.Project, bool)
 	PaneProject(blk *kit.UIBlock) (agentproto.Project, bool)
+	// RoomTitle is the title of the room a chat block shows.
+	RoomTitle(roomKey string) string
 	PaneTargetProjectID(blockID string) string
 	BlockWorkspaceServerID(blk *kit.UIBlock) string
 	HasChatPane(blockID string) bool
@@ -388,12 +390,8 @@ type Host interface {
 	SelectProjectForPane(blockID, projectID string)
 	ForceRefreshSession(sessionID string)
 	OpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages)
-	SessionHasSwarmBoard(sessionID string) bool
-	EnsureSwarmBoardSplitOpen(blockID, sessionID string)
-	CloseSwarmBoardBlock(blk *kit.UIBlock)
 	CloseOrchestratorPaneBlock(blk *kit.UIBlock)
 	RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
-	RenderSwarmBoardBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, fadeContent bool)
 	RenderOrchestratorPaneBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock)
 
 	RootCompanionParentID(sessionID string) string

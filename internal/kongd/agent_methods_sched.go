@@ -11,7 +11,6 @@ import (
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
-	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/kongproto"
 	"kong/internal/wsfsmount"
 	"strings"
@@ -204,188 +203,6 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 	}
 }
 
-func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-	switch method {
-	case "agent.swarm.start":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string                       `json:"session_id"`
-			SwarmID   string                       `json:"swarm_id"`
-			Goal      string                       `json:"goal"`
-			Mode      string                       `json:"mode"`
-			Tasks     []agentproto.SwarmTask       `json:"tasks"`
-			Threads   []agentproto.SwarmThreadMeta `json:"threads"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		swarmID, err := s.sched.Swarm.StartCollaboration(ctx, in.SessionID, swarm.StartOptions{
-			SwarmID: in.SwarmID,
-			Goal:    in.Goal,
-			Mode:    in.Mode,
-			Tasks:   in.Tasks,
-			Threads: in.Threads,
-		})
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		latest, _, _ := s.agent.FindSession(in.SessionID)
-		delta, _ := s.sched.Swarm.ReadBoardDelta(swarmID, 0, swarm.MaxBoardDeltaBytes)
-		return marshalResp(map[string]any{
-			"swarm_id": swarmID,
-			"session":  latest,
-			"delta":    delta,
-		})
-
-	case "agent.swarm.stop":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		if err := s.sched.Swarm.EndCollaboration(ctx, in.SessionID); err != nil {
-			return nil, mapAgentError(err)
-		}
-		latest, _, _ := s.agent.FindSession(in.SessionID)
-		return marshalResp(map[string]any{
-			"session": latest,
-			"ok":      true,
-		})
-
-	case "agent.swarm.mode":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			Mode      string `json:"mode"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
-			Action: "mode",
-			Mode:   in.Mode,
-		})
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(res)
-
-	case "agent.swarm.board.delta":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			SwarmID   string `json:"swarm_id"`
-			AfterSeq  int64  `json:"after_seq"`
-			MaxBytes  int    `json:"max_bytes"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-		}
-		swarmID := strings.TrimSpace(in.SwarmID)
-		if swarmID == "" && strings.TrimSpace(in.SessionID) != "" {
-			if sess, _, ok := s.agent.FindSession(in.SessionID); ok && sess.Schedulers.Swarm != nil {
-				swarmID = strings.TrimSpace(sess.Schedulers.Swarm.SwarmID)
-			}
-		}
-		if swarmID == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "swarm_id or active swarm session_id is required")
-		}
-		maxBytes := in.MaxBytes
-		if maxBytes <= 0 || maxBytes > swarm.MaxBoardDeltaBytes {
-			maxBytes = swarm.MaxBoardDeltaBytes
-		}
-		delta, err := s.sched.Swarm.ReadBoardDelta(swarmID, in.AfterSeq, maxBytes)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(delta)
-	default:
-		return nil, errAgentMethodUnhandled
-	}
-}
-
-func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
-	switch method {
-	case "agent.swarm.post":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			Text      string `json:"text"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		res, err := s.sched.Swarm.HandlePostMessage(ctx, in.SessionID, swarm.PostMessageArgs{
-			Text: in.Text,
-		})
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(res)
-
-	case "agent.swarm.member.kill":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			Name      string `json:"name"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
-			Action: "kill",
-			Name:   in.Name,
-		})
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(res)
-
-	case "agent.swarm.member.model":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			Name      string `json:"name"`
-			Profile   string `json:"profile"`
-			Model     string `json:"model"`
-			Effort    string `json:"effort"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
-			Action:  "model",
-			Name:    in.Name,
-			Profile: in.Profile,
-			Model:   in.Model,
-			Effort:  in.Effort,
-		})
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(res)
-
-	default:
-		return nil, errAgentMethodUnhandled
-	}
-}
-
 func (s *Server) findActiveSession(sessionID string) (agentproto.Session, bool) {
 	snap := s.agent.Index()
 	for _, sess := range snap.Sessions {
@@ -569,10 +386,6 @@ func (s *Server) emitAgentSessionEvent(ev agentproto.SessionEvent) {
 	if ev.SessionID == "" {
 		return
 	}
-	if ev.Type == "swarm_board_delta" && ev.SwarmDelta != nil {
-		s.emitDirtyCheckedSwarmBoardDelta(ev.SessionID, *ev.SwarmDelta)
-		return
-	}
 	s.agentSubState.agentSubMu.RLock()
 	defer s.agentSubState.agentSubMu.RUnlock()
 	peers := s.agentSubState.agentSubs[ev.SessionID]
@@ -600,9 +413,7 @@ func mapAgentError(err error) *kongproto.APIError {
 		errors.Is(err, agentproto.ErrItemNotFound),
 		errors.Is(err, agentsvc.ErrProfileNotFound),
 		errors.Is(err, agentsvc.ErrScheduledTaskNotFound),
-		errors.Is(err, agentsvc.ErrWebhookDeliveryNotFound),
-		errors.Is(err, swarm.ErrSwarmNotFound),
-		errors.Is(err, swarm.ErrMemberNotFound):
+		errors.Is(err, agentsvc.ErrWebhookDeliveryNotFound):
 		return kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, err.Error())
 	case errors.Is(err, agentsvc.ErrScheduledTaskRunning):
 		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
@@ -614,11 +425,8 @@ func mapAgentError(err error) *kongproto.APIError {
 	case errors.Is(err, agentsvc.ErrCreationModeDisabled),
 		errors.Is(err, ctrlmcp.ErrCapabilityDenied),
 		errors.Is(err, goal.ErrCapabilityDenied),
-		errors.Is(err, orchestrator.ErrCapabilityDenied),
-		errors.Is(err, swarm.ErrCapabilityDenied):
+		errors.Is(err, orchestrator.ErrCapabilityDenied):
 		return kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, err.Error())
-	case errors.Is(err, swarm.ErrRateLimited):
-		return kongproto.NewAPIError(kongproto.ErrCodeRefused, 429, err.Error())
 	case errors.Is(err, agentsvc.ErrInvalidRootPath):
 		return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	default:

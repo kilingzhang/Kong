@@ -53,7 +53,7 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 		t.Fatalf("composer text field not found: %+v", field)
 	}
 	tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
-	tt.Type("/swarm 2333")
+	tt.Type("/goal 2333")
 	tt.Frame()
 
 	if len(pv.ComposerChips.Rects) != 1 {
@@ -79,27 +79,27 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	verifyChipInternalSymmetryAndExternalGap(t, img, chip)
 	saveSnapshot(t, tt, "composer-token-chips-command")
 
-	// Backspacing "2333" leaves "/swarm " as a chip; one more backspace deletes
-	// the trailing space and unfolds "/swarm" back into plain editable text.
+	// Backspacing "2333" leaves "/goal " as a chip; one more backspace deletes
+	// the trailing space and unfolds "/goal" back into plain editable text.
 	for range 4 {
 		tt.Key(0, ui.KeyBackspace)
 	}
 	tt.Frame()
-	if pv.Draft != "/swarm " || len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected '/swarm ' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != "/goal " || len(pv.ComposerChips.Rects) != 1 {
+		t.Fatalf("expected '/goal ' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	if pv.Draft != "/swarm" || len(pv.ComposerChips.Rects) != 0 {
-		t.Fatalf("expected '/swarm' unfolded with 0 chips, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != "/goal" || len(pv.ComposerChips.Rects) != 0 {
+		t.Fatalf("expected '/goal' unfolded with 0 chips, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
 	}
 
 	// Re-type " 2333", step left across "2333" and space, jump left/right across
-	// the chip atomically, then backspace the entire "/swarm" token in one key.
+	// the chip atomically, then backspace the entire "/goal" token in one key.
 	tt.Type(" 2333")
 	tt.Frame()
-	if pv.Draft != "/swarm 2333" || len(pv.ComposerChips.Rects) != 1 {
-		t.Fatalf("expected '/swarm 2333' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+	if pv.Draft != "/goal 2333" || len(pv.ComposerChips.Rects) != 1 {
+		t.Fatalf("expected '/goal 2333' with 1 chip, got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
 	}
 	for range 5 {
 		tt.Key(0, ui.KeyLeft)
@@ -111,13 +111,13 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if pv.TriggerUI.ComposerSelStart != 6 || pv.TriggerUI.ComposerSelEnd != 6 {
-		t.Fatalf("expected atomic Right jump to 6, got (%d,%d)", pv.TriggerUI.ComposerSelStart, pv.TriggerUI.ComposerSelEnd)
+	if n := len("/goal"); pv.TriggerUI.ComposerSelStart != n || pv.TriggerUI.ComposerSelEnd != n {
+		t.Fatalf("expected atomic Right jump to %d, got (%d,%d)", n, pv.TriggerUI.ComposerSelStart, pv.TriggerUI.ComposerSelEnd)
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
 	if pv.Draft != " 2333" || len(pv.ComposerChips.Rects) != 0 {
-		t.Fatalf("expected atomic backspace to remove '/swarm', got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
+		t.Fatalf("expected atomic backspace to remove '/goal', got draft=%q rects=%+v", pv.Draft, pv.ComposerChips.Rects)
 	}
 
 	pv.Draft = "plain message without a command"
@@ -167,7 +167,7 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 	verifyChipInternalSymmetryAndExternalGap(t, tt.Image(), pv.ComposerChips.Rects[0])
 	saveSnapshot(t, tt, "composer-token-chips-skill")
 
-	pv.Draft = "/swarm $slides fix it"
+	pv.Draft = "/goal $slides fix it"
 	tt.Frame()
 	tt.Frame()
 	if len(pv.ComposerChips.Rects) != 2 {

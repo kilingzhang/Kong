@@ -94,7 +94,7 @@ func (sv *SessionView) canEvictDetachedHistory() bool {
 		sv.Hydration.DiskCacheOnly || sv.Hydration.Hydrating || sv.Hydration.AttachInFlight ||
 		sv.Hydration.ForceRefreshing || sv.Hydration.AttachDebounceTimer != nil || sv.Hydration.DetachTimer != nil ||
 		sv.historyRetention.pullsInFlight > 0 || sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || sv.OlderPull.ActiveItemPulls > 0 || sv.RewindInFlight > 0 ||
-		sv.ActiveTurnID != "" || sv.Status == "running" || sv.Compacting || sv.Sched.SwarmDeltaInFlight ||
+		sv.ActiveTurnID != "" || sv.Status == "running" || sv.Compacting ||
 		len(sv.PendingRequests) > 0 || len(sv.PendingItemApprovals) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 || len(sv.Sched.QueueOpInFlight) > 0 {
 		return false
 	}

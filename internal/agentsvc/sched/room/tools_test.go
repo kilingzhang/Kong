@@ -41,6 +41,7 @@ func (st *starts) start(_ context.Context, caller agentproto.Session, w With, ti
 		Status:        "idle",
 		UserSelection: agentproto.NewUserSelectionProfile(agent, w.Model, "", ""),
 		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember, SpawnedBySessionID: caller.ID},
+		BotID:         caller.BotID,
 	}
 	st.h.mu.Lock()
 	st.h.sessions[sess.ID] = sess
@@ -75,8 +76,10 @@ func TestRoomOpenStartsTheMembersItNames(t *testing.T) {
 	m, st := withStarter(t, h)
 
 	out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","with":[{"work":"researcher"},{"agent":"claude","model":"opus","name":"Ada"}]}`)
-	if !strings.Contains(fmt.Sprint(out["result"]), "You are the opener") || !strings.Contains(fmt.Sprint(out["room"]), "Stop the login timeout") {
-		t.Fatalf("the opener is not told the room and its part: %v", out)
+	// The turn that opened the room has none of its tools: it ends, and the
+	// opener is woken with them.
+	if res := fmt.Sprint(out["result"]); !strings.Contains(res, "You are the opener") || !strings.Contains(res, "End your turn now") || out["room"] != nil {
+		t.Fatalf("the opener is told to end this turn: %v", out)
 	}
 	if len(st.calls) != 2 || st.calls[0].with.Work != "researcher" || st.calls[1].with.Agent != "claude" || st.calls[1].with.Model != "opus" {
 		t.Fatalf("started %+v", st.calls)
@@ -385,5 +388,55 @@ func TestThePersonSpeakingDuringATurnReachesTheMember(t *testing.T) {
 	}
 	if len(replies) != 1 || replies[0] != "Hurrying" {
 		t.Fatalf("replies to the person: %q", replies)
+	}
+}
+
+// TestAMemberThatAnswersThePersonInTheRoomRepliesOnce: when the woken member
+// answers with room_say, its turn's last words are not posted to the person
+// too; a message to another member is no answer, so they still are.
+func TestAMemberThatAnswersThePersonInTheRoomRepliesOnce(t *testing.T) {
+	h := newFakeHost(t, "s1", "s2")
+	m := newModule(t, h)
+	ctx := context.Background()
+	room := open(t, m, "s1", "s2")
+	h.next() // the opener's first wake is this turn
+	turn(t, h, m, "s1", nil, "completed", "Splitting the job now")
+	for _, ok := h.next(); ok; _, ok = h.next() {
+	}
+	replies := func() []string {
+		var out []string
+		d, _ := m.Delta(room.ID, 0, 0)
+		for _, rec := range d.Records {
+			if rec.Kind == agentproto.RoomRecordSay && rec.Author == "m1" {
+				out = append(out, rec.Say.Text)
+			}
+		}
+		return out
+	}
+
+	for _, to := range []string{"", agentproto.RoomAuthorPerson} {
+		if err := m.PersonSay(ctx, room.ID, "m1", agentproto.RoomSay{Text: "Two decimals, please"}); err != nil {
+			t.Fatal(err)
+		}
+		before := len(replies())
+		turn(t, h, m, "s1", func(string) {
+			call(t, m, "s1", ToolSay, `{"text":"Already two decimals","to":"`+to+`"}`)
+		}, "completed", "Already covered: two decimals")
+		if got := replies()[before:]; !slices.Equal(got, []string{"Already two decimals"}) {
+			t.Fatalf("answered with room_say to %q, the person got %q", to, got)
+		}
+		for _, ok := h.next(); ok; _, ok = h.next() {
+		}
+	}
+
+	if err := m.PersonSay(ctx, room.ID, "m1", agentproto.RoomSay{Text: "Ask the other one"}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(replies())
+	turn(t, h, m, "s1", func(string) {
+		call(t, m, "s1", ToolSay, `{"text":"Can you check the totals?","to":"m2"}`)
+	}, "completed", "Asked m2 to check")
+	if got := replies()[before:]; !slices.Equal(got, []string{"Can you check the totals?", "Asked m2 to check"}) {
+		t.Fatalf("after a message to another member, the person got %q", got)
 	}
 }

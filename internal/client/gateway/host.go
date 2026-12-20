@@ -147,6 +147,7 @@ type Host interface {
 	SystemDeviceNameLookup() func(context.Context) string
 	HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool
 	HandleBotsServerEvent(sid, event string, data json.RawMessage) bool
+	HandleRoomServerEvent(sid string, data json.RawMessage) bool
 	SetWorktreeSetupSnapshot(qualifiedSessionID string, snap *agentproto.WorktreeSetupSnapshot)
 	InvalidateThumbFreshnessForServer(sid string)
 	HandleServerOverlayUpdatedRaw(sid string, raw json.RawMessage)
@@ -171,7 +172,6 @@ type Host interface {
 	ApplyAgentHydrateResultWithOptions(res agentproto.HydrateResult, force, fromDiskCache bool)
 	HandleAgentServerEvent(evType string, raw json.RawMessage) bool
 	HandleAgentTitleEvent(ev agentproto.TitleEvent)
-	ApplyAgentSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta)
 	AgentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool
 	AttachSession(sessionID string, hydrate bool)
 	SyncAgentAttachments()

@@ -172,8 +172,20 @@ func (s *Service) handleSynchronousStartError(
 	if errClass == "usage_limit" && errResetAt != "" {
 		s.maybeArmUsageLimitRecovery(sessionID, startErr.Error(), errResetAt)
 	}
+	s.noteTurnStartFailed(ctx, failed, effProfile, startErr)
 	_ = isSchedulerTurn
 	return failed, "", startErr
+}
+
+// noteTurnStartFailed tells the session's schedulers that its turn could not
+// start, so a room shows the member's trouble instead of waiting on it.
+func (s *Service) noteTurnStartFailed(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile, startErr error) {
+	hc := s.HookChain()
+	if hc == nil || sess.ID == "" {
+		return
+	}
+	sessCopy := agentproto.CloneSession(sess)
+	_ = hc.RunOnTurnStartFailed(ctx, &sessCopy, TurnOutcome{Status: "failed", ActiveProfile: profile.Clone(), ErrorText: startErr.Error()})
 }
 
 func (s *Service) beginTurnTracking(
@@ -311,7 +323,7 @@ func (s *Service) sessionHasDelegatedWake(sessionID string) bool {
 	}
 	if hc := s.HookChain(); hc != nil {
 		for _, mod := range hc.Modules() {
-			if insp, ok := mod.(SwarmPendingInspector); ok && insp.HasPendingWork(&sess) {
+			if insp, ok := mod.(PendingWorkInspector); ok && insp.HasPendingWork(&sess) {
 				return true
 			}
 		}
@@ -361,7 +373,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 			}, nil
 		}
 		if _, isCtrl := BuiltInControlToolBaseName(req.ToolName); isCtrl {
-			// Kong's own control MCP tools (goal_complete, orc_*, swarm_*, session_read)
+			// Kong's own control MCP tools (goal_complete, orc_*, room_*, session_read)
 			// are already gated by ctrlmcp lock-held capability policy and HookChain; never
 			// block autonomous runs with a user permission modal in workspace-write/default mode.
 			return agentproto.RequestDecision{Action: "accept"}, nil

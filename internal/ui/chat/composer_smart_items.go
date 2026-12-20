@@ -174,11 +174,11 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 			isRootPane = false
 		}
 	}
-	// A bot schedules its own work, so its chat offers no Goal, Orchestrator, or Swarm.
+	// A bot schedules its own work, so its chat offers no Goal, Orchestrator, or room.
 	if isRootPane && !a.isBotChatBlock(blk) {
 		addBuiltIn(AgentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
 		addBuiltIn(AgentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
-		addBuiltIn(AgentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
+		addBuiltIn(AgentSlashHive, tx.AgentSlashHiveDesc(), tx.AgentSlashHiveDesc()+" room team together")
 	}
 	var projSkills []agentproto.SkillMeta
 	if hasProj && proj.ID != "" {
@@ -211,7 +211,7 @@ func (a *Controller) appendProviderSlashDefs(
 	reserved := map[string]bool{
 		"compact": true, "clear": true, "new": true, "model": true, "effort": true,
 		"sandbox": true, "fast": true, "review": true, "hooks": true, "fork": true, "btw": true,
-		"rollback": true, "goal": true, "orchestrator": true, "orc": true, "swarm": true,
+		"rollback": true, "goal": true, "orchestrator": true, "orc": true, "hive": true,
 	}
 	fallbackDesc := tx.AgySlashProviderCommandDesc()
 	for _, d := range a.State.ProviderStat.Catalog.SlashCommands(slashSID, effEngine) {

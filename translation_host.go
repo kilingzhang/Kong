@@ -165,9 +165,9 @@ func (h *translationHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, pane
 	})
 }
 func (h *translationHost) TouchHapticLight(c *ui.Context) { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *translationHost) IsSubagentOrSwarmSession(sessionID string) bool {
+func (h *translationHost) IsSubagentSession(sessionID string) bool {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
-	return ok && (sess.IsProviderNativeSubagent() || sess.IsSwarmChild())
+	return ok && sess.IsProviderNativeSubagent()
 }
 func (h *translationHost) ItemTextForTranslation(sessionID, itemID string) string {
 	sv := h.a.chatCtrl().State.Sessions[sessionID]

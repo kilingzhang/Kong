@@ -50,15 +50,15 @@ type configDocStore struct {
 }
 
 type agentSubscriptionState struct {
-	agentSubMu        sync.RWMutex
-	agentSubs         map[string]map[*clientState]struct{}
-	clientSubs        map[*clientState]map[string]struct{}
-	swarmDeltaMu      sync.Mutex
-	swarmDeltaDigests map[string][32]byte
-	lastWireIndex     agentproto.IndexSnapshot
-	lastWireMaxRev    uint64
-	hasLastWireIndex  bool
-	deltaRing         indexDeltaRing
+	agentSubMu       sync.RWMutex
+	agentSubs        map[string]map[*clientState]struct{}
+	clientSubs       map[*clientState]map[string]struct{}
+	lastWireIndex    agentproto.IndexSnapshot
+	lastWireMaxRev   uint64
+	hasLastWireIndex bool
+	deltaRing        indexDeltaRing
+	// rooms gathers room changes for agent_room_changed.
+	rooms roomEvents
 }
 
 type serverLifecycleState struct {

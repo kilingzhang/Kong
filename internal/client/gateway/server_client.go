@@ -398,7 +398,7 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 	}
 	needRedraw := true
 	switch ev.Type {
-	case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
+	case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen", "agent_room_changed", "worktree_setup_changed", "worktree_settings_changed":
 		needRedraw = g.host.HandleAgentServerEvent(ev.Type, ev.Data)
 	case "terminal_index_changed", "terminal_event":
 		g.host.HandleTerminalServerEvent(ev.Type, ev.Data)

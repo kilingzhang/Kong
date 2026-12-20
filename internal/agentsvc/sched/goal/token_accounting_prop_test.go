@@ -16,7 +16,7 @@ import (
 // TestProp_GoalTokensChargeEachTurnExactlyOnce is the rule behind 511378dc.
 // Engines report a turn's token usage in mixed shapes: an exact delta, the
 // cumulative total, or both, with totals repeated freely. The turn outcome then
-// reports the final total, and settlement can be replayed (deferral to Swarm,
+// reports the final total, and settlement can be replayed (deferral to a room,
 // re-evaluation). Whatever the mix, the goal is charged exactly the true usage:
 //   - after every observation the charge never exceeds what was used so far,
 //     and it never decreases;

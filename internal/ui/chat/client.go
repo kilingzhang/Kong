@@ -38,7 +38,6 @@ type SessionView struct {
 	agentchat.SessionCore
 	ToolScrolls      map[string]*ui.ScrollState
 	TimelineGroups   map[string]*AgentTimelineGroupState
-	SwarmBoard       *agentSwarmBoardView
 	streamedReply    streamedReply
 	historyRetention sessionHistoryRetention
 }
@@ -205,6 +204,7 @@ type FrontendState struct {
 	StateDir             string
 	ScheduledTasks       *agentchat.ScheduledTasksController
 	Bots                 *agentchat.BotsController
+	Rooms                *agentchat.RoomsController
 	LocalOptimistic      int
 	CosmosSeedOverride   uint64
 	BinCodex             agentCodexBinUIState

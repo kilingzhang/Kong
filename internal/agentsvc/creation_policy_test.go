@@ -104,8 +104,8 @@ func TestCreationPolicyInstructionsFollowRoleAndProject(t *testing.T) {
 		{name: "normal", proj: normalProject},
 		{name: "creation_role", sess: agentproto.Session{Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}}, proj: normalProject, want: true},
 		{name: "creation_project", proj: creationProject, want: true},
-		{name: "creation_child", sess: agentproto.Session{Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleWorker, ParentSessionID: "parent"}}, proj: creationProject, want: true},
-		{name: "normal_child", sess: agentproto.Session{Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleWorker, ParentSessionID: "parent"}}, proj: normalProject},
+		{name: "creation_child", sess: agentproto.Session{Lineage: agentproto.SessionLineage{ParentSessionID: "parent"}}, proj: creationProject, want: true},
+		{name: "normal_child", sess: agentproto.Session{Lineage: agentproto.SessionLineage{ParentSessionID: "parent"}}, proj: normalProject},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, on := range []bool{false, true, false} {
@@ -137,7 +137,7 @@ func TestCreationPolicyDefaultOffRejectsLineageRoleOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := svc.store.Snapshot()
-	for _, role := range []string{"", agentproto.SessionRoleWorker} {
+	for _, role := range []string{"", "custom"} {
 		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Role:      role,
@@ -217,7 +217,12 @@ func TestCreationPolicyDisableBlocksExistingProviderWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			if kind == "creation_child" {
-				sess, err = svc.SpawnChildSession(context.Background(), SpawnChildSessionOptions{ParentSessionID: sess.ID, Profile: sess.UserSelection})
+				sel := sess.UserSelection
+				sess, _, err = svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+					ProjectID:     proj.ID,
+					UserSelection: &sel,
+					Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: sess.ID, Role: "helper"},
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -349,10 +354,6 @@ func creationPolicyBlockedOperations(svc *Service, sess agentproto.Session, proj
 		},
 		"CreateSideChat": func() error {
 			_, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: sess.ID})
-			return err
-		},
-		"SpawnChildSession": func() error {
-			_, err := svc.SpawnChildSession(ctx, SpawnChildSessionOptions{ParentSessionID: sess.ID})
 			return err
 		},
 		"WakeSession": func() error { return svc.WakeSession(ctx, sess.ID, "blocked", nil, nil) },

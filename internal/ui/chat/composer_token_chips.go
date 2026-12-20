@@ -94,7 +94,6 @@ var agentComposerBuiltinCommands = map[string]bool{
 	"goal":         true,
 	"orchestrator": true,
 	"orc":          true,
-	"swarm":        true,
 }
 
 type composerTokenChipKind uint8

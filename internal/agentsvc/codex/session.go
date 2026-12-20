@@ -691,9 +691,6 @@ func hasActiveSchedulerReusingDevInstr(sess agentproto.Session) bool {
 	if sess.Schedulers.Goal != nil && strings.EqualFold(strings.TrimSpace(sess.Schedulers.Goal.Status), "active") {
 		return true
 	}
-	if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" {
-		return true
-	}
 	return false
 }
 

@@ -77,6 +77,7 @@ type testHost struct {
 		prompt string
 	}
 	altModels    map[string][]RetryModelOption
+	rooms        []RoomRow
 	removedRules []struct {
 		projectID string
 		ruleID    string
@@ -127,6 +128,13 @@ func (h *testHost) IndexProjects() []agentproto.Project         { return h.proje
 func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64     { return 0 }
 func (h *testHost) FindSession(id string) (agentproto.Session, bool) {
 	return findSessionByID(h.sessions, id)
+}
+func (h *testHost) SidebarRooms() []RoomRow { return h.rooms }
+func (h *testHost) RoomsRev() uint64        { return 0 }
+func (h *testHost) OpenRoom(string)         {}
+func (h *testHost) DeleteRoom(string)       {}
+func (h *testHost) RoomMemberStatus(locales.Messages, string) string {
+	return "Working"
 }
 func (h *testHost) SidebarSessionGroups() map[string]string { return h.groups }
 func (h *testHost) SetSidebarSessionGroup(childSessionID, parentSessionID string) {

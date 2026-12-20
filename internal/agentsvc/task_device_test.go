@@ -283,7 +283,7 @@ func TestTaskDeviceScheduledMCPPersistenceAndBoundAffinity(t *testing.T) {
 	}
 }
 
-func TestTaskDeviceScheduledFailureRetryAndSwarmProfiles(t *testing.T) {
+func TestTaskDeviceScheduledFailureRetryAndRoomMemberProfiles(t *testing.T) {
 	service := newCheckoutTestService(t)
 	project, _, err := service.AddProject("task", t.TempDir())
 	if err != nil {
@@ -313,14 +313,24 @@ func TestTaskDeviceScheduledFailureRetryAndSwarmProfiles(t *testing.T) {
 	}
 	profile := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "model", "high", "")
 	profile.DeviceRequirements = &kongproto.DeviceRequirements{OS: "linux"}
-	child, err := service.SpawnChildSession(context.Background(), SpawnChildSessionOptions{ParentSessionID: run.SessionID, SwarmID: "swarm", MemberName: "worker", Profile: profile})
+	// Room members are started like this (kongd room_tools.go), so they
+	// pick a device the same way.
+	member := func(sel agentproto.ExecutionProfile) (agentproto.Session, error) {
+		sess, _, err := service.CreateSessionWithContext(context.Background(), agentproto.CreateSessionOptions{
+			ProjectID:     project.ID,
+			UserSelection: &sel,
+			Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember, SpawnedBySessionID: run.SessionID},
+		})
+		return sess, err
+	}
+	child, err := member(profile)
 	if err != nil || child.UserSelection.ServerID != "peer-retry" || calls != 3 {
-		t.Fatalf("worker: %+v %v calls=%d", child, err, calls)
+		t.Fatalf("member: %+v %v calls=%d", child, err, calls)
 	}
 	profile.ServerID = "peer-explicit"
-	child, err = service.SpawnChildSession(context.Background(), SpawnChildSessionOptions{ParentSessionID: run.SessionID, SwarmID: "swarm", MemberName: "explicit", Profile: profile})
+	child, err = member(profile)
 	if err != nil || child.UserSelection.ServerID != "peer-explicit" || calls != 3 {
-		t.Fatalf("explicit worker: %+v %v calls=%d", child, err, calls)
+		t.Fatalf("explicit member: %+v %v calls=%d", child, err, calls)
 	}
 }
 

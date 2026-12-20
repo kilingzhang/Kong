@@ -323,13 +323,10 @@ type SessionSavedPaneState struct {
 	HasSavedPaneState             bool
 }
 
-// SessionSchedCore owns headless scheduler, swarm delta, and queued-turn state for a session.
+// SessionSchedCore owns headless scheduler and queued-turn state for a session.
 type SessionSchedCore struct {
 	OrchestratorSoftGateNotice string
 	SchedulerEvents            []agentproto.SchedulerEventMeta
-	SwarmDeltaInFlight         bool
-	SwarmDeltaRequestedZero    bool
-	SwarmDeltaLastAfterSeq     int64
 	QueuedTurns                []agentproto.QueuedTurn
 	PendingSystemEvents        []agentproto.PendingSystemEvent
 	QueueEventSeq              uint64

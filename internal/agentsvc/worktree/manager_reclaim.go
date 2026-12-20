@@ -337,7 +337,7 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 
 	// 2. Untracked real directories under <StateDir>/worktrees/<projectID>/<entry>:
 	// ONLY consider directories that are either crashed `kong-create-*` locked linked worktrees
-	// or unreferenced legacy Swarm/scheduled single-repo linked worktrees. NEVER touch unknown
+	// or unreferenced room/scheduled single-repo linked worktrees. NEVER touch unknown
 	// container directories (such as multi-repo Task Folders).
 	projEntries, err := os.ReadDir(m.rootDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

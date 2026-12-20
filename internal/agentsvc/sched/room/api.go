@@ -23,22 +23,23 @@ type MemberSpec struct {
 	Name      string // a name from the room's theme when empty
 	Agent     string
 	Model     string
-	Computer  string
-	Work      string
+	// Computer is the server id of the computer the session runs on, and
+	// ComputerName its name; both empty for this computer.
+	Computer     string
+	ComputerName string
+	Work         string
 	// Retitle names the session after the member, for a session Kong started for the room.
 	Retitle bool
 }
 
 // OpenOptions describes a room to open (docs/specs/hive.md 4.1).
 type OpenOptions struct {
-	ProjectID  string
-	Title      string
-	Goal       string
-	Mode       string // split by default
-	Files      string // shared by default
-	BaseBranch string
-	Branch     string
-	Members    []MemberSpec
+	ProjectID string
+	Title     string
+	Goal      string
+	Mode      string // split by default
+	Files     string // own copies when the project can have them, unless set
+	Members   []MemberSpec
 	// Starters are the members woken first, by name or id; the opener alone when empty.
 	Starters []string
 	// Opening is the person's message the room opens with.
@@ -48,9 +49,16 @@ type OpenOptions struct {
 	// Caller is a member whose turn is opening the room; it is told about
 	// the room in that turn instead of being woken.
 	Caller string
+	// From is the session whose checkout the room branch starts from, with
+	// own copies; the project's folder when empty.
+	From string
+	// Bot is the bot that opens the room for the person, if one does.
+	Bot string
 }
 
-// Open opens a room with its members and wakes its starters.
+// Open opens a room with its members and wakes its starters. With own
+// copies, Kong makes the room branch and gives every member its own copy of
+// it before anybody is woken (docs/specs/hive.md 4.1, 4.5).
 func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, error) {
 	if m.db == nil {
 		return agentproto.Room{}, errors.New("room: not started")
@@ -60,9 +68,6 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 	}
 	if opts.Mode == "" {
 		opts.Mode = agentproto.RoomModeSplit
-	}
-	if opts.Files == "" {
-		opts.Files = agentproto.RoomFilesShared
 	}
 	by := opts.By
 	if by == "" {
@@ -76,10 +81,24 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 			return agentproto.Room{}, fmt.Errorf("room: no session %s", spec.SessionID)
 		}
 	}
+	dir, err := m.planFiles(ctx, &opts)
+	if err != nil {
+		return agentproto.Room{}, err
+	}
 
 	m.mu.Lock()
 	m.ids++
 	id := fmt.Sprintf("room-%d-%d", m.now().UnixMilli(), m.ids)
+	m.mu.Unlock()
+	base, branch := "", ""
+	if opts.Files == agentproto.RoomFilesOwn {
+		branch = roomBranch(id)
+		if base, err = m.copies.Branch(ctx, dir, branch); err != nil {
+			return agentproto.Room{}, fmt.Errorf("room: make the room branch: %w", err)
+		}
+	}
+
+	m.mu.Lock()
 	for _, spec := range opts.Members {
 		if _, taken := m.bySession[spec.SessionID]; taken {
 			m.mu.Unlock()
@@ -88,7 +107,7 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 	}
 	recs := []agentproto.RoomRecord{{Author: by, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{
 		ProjectID: opts.ProjectID, Title: opts.Title, Goal: opts.Goal, Mode: opts.Mode, Files: opts.Files,
-		BaseBranch: opts.BaseBranch, Branch: opts.Branch,
+		BaseBranch: base, Branch: branch, Bot: opts.Bot,
 	}}}
 	names := themeNames(id)
 	taken := map[string]bool{}
@@ -113,7 +132,8 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 		mid := "m" + strconv.Itoa(i+1)
 		memberIDs = append(memberIDs, mid)
 		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{
-			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model, Computer: spec.Computer, Work: spec.Work,
+			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model,
+			Computer: spec.Computer, ComputerName: spec.ComputerName, Work: spec.Work,
 		}})
 	}
 	for _, ref := range opts.Starters {
@@ -124,7 +144,18 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 		}
 	}
 	starters := recs[0].Open.Starters
-	if len(starters) == 0 {
+	switch {
+	case opts.Mode == agentproto.RoomModeEach:
+		// Every member works the same question out alone (docs/specs/hive.md 4.7).
+		starters = memberIDs
+		for i, mid := range memberIDs {
+			name := recs[1+i].Member.Name
+			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{
+				ID: "t" + strconv.Itoa(i+1), Title: name + "'s answer", For: mid, ChangesNothing: true,
+				Details: "Work the goal out on your own: ask nobody in the room, and change no files. Finish this task with room_task done and your answer as its result, its point on the first line.",
+			}})
+		}
+	case len(starters) == 0:
 		starters = memberIDs[:1]
 	}
 	if strings.TrimSpace(opts.Opening) != "" {
@@ -146,12 +177,38 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 		}
 		fx.bind = append(fx.bind, b)
 	}
+	members := slices.Clone(lr.state.members)
+	m.mu.Unlock()
+
+	m.giveCopies(ctx, id, members)
+
+	m.mu.Lock()
+	if opts.Mode == agentproto.RoomModeEach {
+		// Each member's answer task is its own from the start.
+		for i, mid := range memberIDs {
+			taskID := "t" + strconv.Itoa(i+1)
+			if m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: taskID, Action: agentproto.RoomTaskGive, Member: mid}}) == nil {
+				m.holdLocked(lr, mid, taskID)
+			}
+		}
+	}
+	for _, mem := range lr.state.members {
+		if opts.Caller != "" && mem.SessionID == opts.Caller {
+			// The caller's turn has none of the room's tools; it is woken
+			// as soon as that turn ends (docs/specs/hive.md 4.1).
+			lr.joining[mem.ID] = mem.Trouble == ""
+		}
+	}
 	for _, mid := range starters {
-		if mem, _ := lr.state.member(mid); mem.SessionID == opts.Caller && opts.Caller != "" {
+		mem, _ := lr.state.member(mid)
+		if opts.Caller != "" && mem.SessionID == opts.Caller {
 			continue
 		}
 		why := "The room opened: read up, and take a part as soon as there is one for you"
-		if mid == lr.state.opener() {
+		switch {
+		case opts.Mode == agentproto.RoomModeEach:
+			why = "The room opened: work the question out on your own"
+		case mid == lr.state.opener():
 			why = "The room opened and you split the job"
 		}
 		if w, ok := m.wakeLocked(lr, mid, why); ok {
@@ -225,7 +282,8 @@ func (m *Module) Invite(ctx context.Context, roomID, author string, specs []Memb
 		taken[strings.ToLower(name)] = true
 		mid := "m" + strconv.Itoa(next)
 		recs = append(recs, agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{
-			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model, Computer: spec.Computer, Work: spec.Work,
+			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model,
+			Computer: spec.Computer, ComputerName: spec.ComputerName, Work: spec.Work,
 		}})
 		b := bindCall{sessionID: spec.SessionID, binding: &agentproto.RoomBinding{RoomID: roomID, MemberID: mid}}
 		if spec.Retitle {
@@ -244,6 +302,7 @@ func (m *Module) Invite(ctx context.Context, roomID, author string, specs []Memb
 		added = append(added, *mem)
 	}
 	m.mu.Unlock()
+	m.giveCopies(ctx, roomID, added)
 	m.apply(ctx, fx)
 	m.organize(ctx, roomID, "")
 	return added, nil
@@ -261,9 +320,23 @@ func (m *Module) Say(ctx context.Context, roomID, author string, say agentproto.
 		m.mu.Unlock()
 		return ErrNoRoom
 	}
+	if _, isMember := lr.state.member(author); isMember && lr.state.open.Mode == agentproto.RoomModeEach && !lr.state.allDone() && say.To != agentproto.RoomAuthorPerson {
+		m.mu.Unlock()
+		return fmt.Errorf("%w: in Each on their own, members work alone until every answer is in; say it to the person (to: you) or put it in your answer", ErrDenied)
+	}
+	// PASS says a member had nothing for the room: it is no message.
+	if _, isMember := lr.state.member(author); isMember && len(say.Files) == 0 && strings.EqualFold(strings.TrimSpace(say.Text), passReply) {
+		m.mu.Unlock()
+		return nil
+	}
 	if err := m.commitLocked(lr, agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordSay, Say: &say}); err != nil {
 		m.mu.Unlock()
 		return err
+	}
+	// A member that answers the person in the room has given its reply: its
+	// turn's last words do not go to the person as well.
+	if lr.heard[author] && (say.To == "" || say.To == agentproto.RoomAuthorPerson) {
+		lr.heard[author] = false
 	}
 	var fx effects
 	var wake []string
@@ -316,6 +389,7 @@ func (lr *liveRoom) personSpoke() {
 	lr.passed = map[string]map[string]bool{}
 	lr.given = map[string]bool{}
 	lr.reminded = map[string]bool{}
+	lr.letGo = map[string]bool{}
 }
 
 // AddTasks puts tasks on the list in one batch and offers the free ones.
@@ -325,6 +399,16 @@ func (m *Module) AddTasks(ctx context.Context, roomID, author string, adds []age
 	if lr == nil {
 		m.mu.Unlock()
 		return nil, ErrNoRoom
+	}
+	// In a shared folder a task that names no files waits for every other
+	// task and every task waits for it, so a member names them.
+	if _, isMember := lr.state.member(author); isMember && lr.state.open.Files == agentproto.RoomFilesShared {
+		for _, add := range adds {
+			if len(add.Changes) == 0 && !add.ChangesNothing {
+				m.mu.Unlock()
+				return nil, fmt.Errorf("in a shared folder every task names the files and folders it changes (changes), or says it changes none (changes_nothing), so tasks on other files can run at the same time; %q names neither, and no task was added", add.Title)
+			}
+		}
 	}
 	n := len(lr.state.tasks)
 	var recs []agentproto.RoomRecord
@@ -351,48 +435,94 @@ func (m *Module) AddTasks(ctx context.Context, roomID, author string, adds []age
 
 // ChangeTask records something that happens to a task and does what follows
 // from it: a task given to a member wakes it, an answer wakes the member that
-// asked, and a finished task gives everybody a fresh look at the free ones.
+// asked, and a finished task is merged and gives everybody a fresh look at
+// the free ones.
 func (m *Module) ChangeTask(ctx context.Context, roomID, author string, c agentproto.RoomTaskChange) error {
+	_, _, err := m.changeTask(ctx, roomID, author, c)
+	return err
+}
+
+// changeTask is ChangeTask, also returning what a member's own call should
+// tell it: where its copy stands or how its merge went. A result that came
+// late is kept as a note, and late says so.
+func (m *Module) changeTask(ctx context.Context, roomID, author string, c agentproto.RoomTaskChange) (note string, late bool, err error) {
 	m.mu.Lock()
 	lr := m.rooms[roomID]
 	if lr == nil {
 		m.mu.Unlock()
-		return ErrNoRoom
+		return "", false, ErrNoRoom
+	}
+	before, _ := lr.state.task(c.Task)
+	var was string
+	if before != nil {
+		was = before.Holder
 	}
 	if err := m.commitLocked(lr, agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordTask, Task: &c}); err != nil {
+		note, late := m.lateResultLocked(lr, author, c)
 		m.mu.Unlock()
-		return err
+		if late {
+			return note, true, nil
+		}
+		return "", false, err
 	}
 	t, _ := lr.state.task(c.Task)
+	holder := t.Holder
 	var fx effects
+	var refresh refreshCall
+	merge := false
 	switch c.Action {
 	case agentproto.RoomTaskTake, agentproto.RoomTaskGive:
 		delete(lr.offer, c.Task)
-		lr.reminded[t.Holder] = false
+		lr.reminded[holder] = false
+		m.holdLocked(lr, holder, c.Task)
+		if was != "" && was != holder {
+			m.holdNextLocked(lr, was)
+		}
+		refresh = refreshFor(lr, holder)
 		if c.Action == agentproto.RoomTaskGive && author == agentproto.RoomAuthorPerson {
 			lr.rounds = 0
-			if w, ok := m.wakeLocked(lr, t.Holder, fmt.Sprintf("You were given task %s: %s", t.ID, t.Title)); ok {
+			if w, ok := m.wakeLocked(lr, holder, fmt.Sprintf("You were given task %s: %s", t.ID, t.Title)); ok {
 				fx.add(w)
 			}
 		}
 	case agentproto.RoomTaskFinish:
 		lr.reminded[author] = false
 		lr.passed = map[string]map[string]bool{}
+		merge = lr.state.open.Files == agentproto.RoomFilesOwn
+		// What it runs from now on is for its other work.
+		m.holdNextLocked(lr, holder)
 	case agentproto.RoomTaskDrop:
 		lr.reminded[author] = false
 		if _, isMember := lr.state.member(author); isMember {
 			lr.pass(c.Task, author)
+			m.holdNextLocked(lr, author)
 		}
 	case agentproto.RoomTaskAnswer:
 		lr.rounds = 0
-		if w, ok := m.wakeLocked(lr, t.Holder, fmt.Sprintf("The person answered about task %s: %s", t.ID, agentproto.TruncateRunes(firstLine(c.Answer), 120))); ok {
+		if w, ok := m.wakeLocked(lr, holder, fmt.Sprintf("The person answered about task %s: %s", t.ID, agentproto.TruncateRunes(firstLine(c.Answer), 120))); ok {
 			fx.add(w)
 		}
 	}
+	task, branch := *t, lr.state.open.Branch
 	m.mu.Unlock()
+
+	if refresh.sessionID != "" {
+		note = m.refresh(ctx, refresh)
+	}
+	if merge {
+		res, err := m.mergeTask(ctx, roomID, c.Task, false)
+		if cur, ok := m.Room(roomID); ok {
+			for _, ct := range cur.Tasks {
+				if ct.ID == c.Task {
+					task = ct
+				}
+			}
+		}
+		note = strings.TrimSpace(mergeReply(res, err, task, branch))
+	}
 	m.apply(ctx, fx)
 	m.organize(ctx, roomID, "")
-	return nil
+	return note, false, nil
 }
 
 // Pause pauses a room: nobody is woken until the person speaks or resumes it.
@@ -443,10 +573,44 @@ func (m *Module) End(ctx context.Context, roomID string) error {
 			fx.bind = append(fx.bind, bindCall{sessionID: mem.SessionID})
 		}
 	}
+	m.ended[roomID] = lr.state.View()
 	delete(m.rooms, roomID)
 	m.mu.Unlock()
 	m.apply(ctx, fx)
 	return nil
+}
+
+// Delete removes a room for good, going or not: its members leave it as
+// they do when it ends, and its records go. It returns the room as it was,
+// so the caller can see to its members' sessions.
+func (m *Module) Delete(ctx context.Context, roomID string) (agentproto.Room, error) {
+	if m.db == nil {
+		return agentproto.Room{}, errors.New("room: not started")
+	}
+	m.mu.Lock()
+	r, ok := m.roomLocked(roomID)
+	if !ok {
+		m.mu.Unlock()
+		return agentproto.Room{}, ErrNoRoom
+	}
+	if err := m.db.DeleteRoom(roomID); err != nil {
+		m.mu.Unlock()
+		return agentproto.Room{}, err
+	}
+	var fx effects
+	if lr := m.rooms[roomID]; lr != nil {
+		for _, mem := range lr.state.members {
+			if !mem.Left {
+				delete(m.bySession, mem.SessionID)
+				fx.bind = append(fx.bind, bindCall{sessionID: mem.SessionID})
+			}
+		}
+		delete(m.rooms, roomID)
+	}
+	delete(m.ended, roomID)
+	m.mu.Unlock()
+	m.apply(ctx, fx)
+	return r, nil
 }
 
 // themes name a room's members; a room takes one, picked from its id.
@@ -471,6 +635,38 @@ func firstLine(s string) string {
 	return s
 }
 
+// shortTitle names a room after its goal when the person gave no title: the
+// goal's first phrase, cut on a word at about 32 characters. Kong calls no
+// model for it.
+func shortTitle(goal string) string {
+	t := firstLine(goal)
+	// A phrase ends at a full-width mark, or at an ASCII one followed by a
+	// space: greet.py and 3.5 stay whole.
+	for i, r := range t {
+		end := strings.ContainsRune("。：；！？，", r)
+		if !end && strings.ContainsRune(".:;!?,", r) {
+			end = i+1 == len(t) || t[i+1] == ' '
+		}
+		if end && i > 0 {
+			t = t[:i]
+			break
+		}
+	}
+	t = strings.TrimSpace(strings.TrimRight(t, " -–—"))
+	const most = 32
+	if r := []rune(t); len(r) > most {
+		cut := string(r[:most])
+		if i := strings.LastIndexByte(cut, ' '); i >= most/2 {
+			cut = cut[:i]
+		}
+		t = strings.TrimSpace(cut) + "…"
+	}
+	if r := []rune(t); len(r) > 0 {
+		t = strings.ToUpper(string(r[0])) + string(r[1:])
+	}
+	return t
+}
+
 // Rooms lists a project's rooms, or every room when projectID is empty,
 // most recently changed first. Rooms still going come in full; ended ones
 // with their title and state only.
@@ -488,8 +684,8 @@ func (m *Module) Rooms(projectID string) ([]agentproto.Room, error) {
 		if projectID != "" && row.ProjectID != projectID {
 			continue
 		}
-		if lr := m.rooms[row.ID]; lr != nil {
-			out = append(out, lr.state.View())
+		if r, ok := m.roomLocked(row.ID); ok {
+			out = append(out, r)
 			continue
 		}
 		out = append(out, agentproto.Room{
@@ -502,7 +698,8 @@ func (m *Module) Rooms(projectID string) ([]agentproto.Room, error) {
 	return out, nil
 }
 
-// Remove takes a member out of a room, giving its tasks back first. Its
+// Remove takes a member out of a room, giving its tasks back first, and
+// stops the turn it is in, so it changes nothing more for the room. Its
 // session stays as an ordinary session.
 func (m *Module) Remove(ctx context.Context, roomID, member, why string) error {
 	m.mu.Lock()
@@ -524,8 +721,12 @@ func (m *Module) Remove(ctx context.Context, roomID, member, why string) error {
 		return err
 	}
 	delete(m.bySession, sessionID)
+	working := lr.inTurn[member]
 	m.mu.Unlock()
 	m.apply(ctx, effects{bind: []bindCall{{sessionID: sessionID}}})
+	if working && m.host != nil {
+		_ = m.host.InterruptSession(ctx, sessionID)
+	}
 	m.organize(ctx, roomID, "")
 	return nil
 }

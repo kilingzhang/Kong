@@ -91,3 +91,10 @@ func withoutRunnerCopies(snap IndexSnapshot) IndexSnapshot {
 func (s Session) HasAttachedWorkspace() bool {
 	return s.AttachedWorkspace != nil && s.AttachedWorkspace.Attachment != nil
 }
+
+// RunsForWorkspaceHost reports whether this session is the agent runner's
+// copy of a session whose project is on another computer. The workspace
+// host's own session holds the same lease and is not one.
+func (s Session) RunsForWorkspaceHost() bool {
+	return s.IsEphemeral() && s.HasAttachedWorkspace()
+}

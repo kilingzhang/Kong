@@ -4,9 +4,10 @@ import "runtime"
 
 const (
 	WorktreeOriginSession   = "session"
-	WorktreeOriginSwarm     = "swarm"
 	WorktreeOriginScheduled = "scheduled"
 	WorktreeOriginCreation  = "creation"
+	// WorktreeOriginRoom is a room member's own copy (docs/specs/hive.md 4.5).
+	WorktreeOriginRoom = "room"
 
 	BranchNamingSemantic = "semantic"
 	BranchNamingStatic   = "static"

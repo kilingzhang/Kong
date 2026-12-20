@@ -215,9 +215,6 @@ func (h *mockHost) UpdateSession(sessionID string, fn func(*agentproto.Session))
 func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
-func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
-	return agentproto.Session{}, errors.New("unused")
-}
 func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
 }
@@ -240,7 +237,6 @@ func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerE
 	h.events[sessionID] = append(h.events[sessionID], ev)
 	h.mu.Unlock()
 }
-func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {}
 func (h *mockHost) Gateway() agentsvc.MCPGateway                                           { return h.gw }
 func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                    { return nil }
 
@@ -334,7 +330,7 @@ func TestPureQADirectAnswerZeroExtraSwitches(t *testing.T) {
 	act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
 		TurnID:        "t-qa",
 		Status:        "completed",
-		AssistantText: "HookChain runs Goal=10, Swarm=20, Orchestrator=30.",
+		AssistantText: "HookChain runs Goal=10, Room=20, Orchestrator=30.",
 	})
 	if err != nil {
 		t.Fatalf("OnTurnSettled: %v", err)
@@ -676,7 +672,7 @@ func TestCadenceAndUserInterjectionSoftGateWithoutHardKill(t *testing.T) {
 	})
 }
 
-func TestLiveDisablementAndCoordinatorPassthrough(t *testing.T) {
+func TestLiveDisablement(t *testing.T) {
 	ctx := context.Background()
 	host := newMockHost()
 	mod := New(host)
@@ -723,27 +719,6 @@ func TestLiveDisablementAndCoordinatorPassthrough(t *testing.T) {
 	}
 	if plan.ProfileOverride != nil || len(plan.AppendContext) != 0 || len(plan.AllowedTools) != 0 {
 		t.Fatalf("disabled orchestrator must produce zero overrides/context/gates, got %+v", plan)
-	}
-
-	// CoordinatorPassthrough yields immediately even when Orchestrator is enabled.
-	passSess := newRootSession("s-passthrough")
-	passSess.Schedulers.Swarm = &agentproto.SwarmBinding{
-		SwarmID:                "sw-1",
-		MemberName:             "coordinator",
-		CoordinatorPassthrough: true,
-	}
-	host.putSession(passSess)
-	_ = mod.Enable(&passSess, "", "")
-	passCur := host.getSession(passSess.ID)
-	passPlan := &agentsvc.TurnPlan{}
-	if err := mod.BeforeTurnStart(ctx, &passCur, passPlan); err != nil {
-		t.Fatalf("BeforeTurnStart passthrough: %v", err)
-	}
-	if passPlan.ProfileOverride != nil || len(passPlan.AppendContext) != 0 {
-		t.Fatalf("CoordinatorPassthrough must yield immediately, got %+v", passPlan)
-	}
-	if ExposeExitPlanMode(&passCur) || ExposeEnterPlanMode(&passCur) {
-		t.Fatal("orchestrator control tools must not be exposed under CoordinatorPassthrough")
 	}
 }
 

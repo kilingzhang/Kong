@@ -196,10 +196,7 @@ func (g *Gateway) InvokeCapability(ctx context.Context, req agentproto.Capabilit
 		}
 	}
 
-	caller := CallerIdentity{SessionID: sid}
-	if liveSess != nil {
-		caller = buildCallerIdentity(sid, liveSess)
-	}
+	caller := buildCallerIdentity(sid)
 	raw, err := handler(ctx, caller, args)
 	if err != nil {
 		return agentproto.CapabilityInvokeResult{}, err

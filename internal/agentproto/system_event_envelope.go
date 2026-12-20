@@ -14,7 +14,7 @@ const (
 	// TurnItemSourceExtensionEvent identifies review feedback recorded in older transcripts by the
 	// retired extension system, so history still renders it as a system notification.
 	TurnItemSourceExtensionEvent = "extension_event"
-	// TurnItemSourceSchedulerRelay identifies an internal Goal/Orchestrator/Swarm relay or continuation turn.
+	// TurnItemSourceSchedulerRelay identifies an internal Goal or Orchestrator relay or continuation turn.
 	TurnItemSourceSchedulerRelay = "scheduler_relay"
 	// TurnItemSourceScriptEnded identifies the end of a command that a bot left running.
 	TurnItemSourceScriptEnded = "script_ended"
@@ -349,27 +349,6 @@ func parseLegacySessionWakePrompt(raw string) (SystemEventEnvelope, bool) {
 func parseLegacySchedulerRelayPrompt(raw string) (SystemEventEnvelope, bool) {
 	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 	switch {
-	case strings.HasPrefix(trimmed, "[swarm #"):
-		end := strings.IndexByte(trimmed, ']')
-		if end > 0 && end < 80 {
-			header := strings.TrimSpace(trimmed[1:end])
-			body := strings.TrimSpace(trimmed[end+1:])
-			return SystemEventEnvelope{
-				Kind:   TurnItemSourceSchedulerRelay,
-				Status: SubagentStatusCompleted,
-				Title:  header,
-				Detail: "swarm",
-				Body:   body,
-			}, true
-		}
-	case strings.HasPrefix(trimmed, "All Swarm workers have posted [done]"):
-		return SystemEventEnvelope{
-			Kind:   TurnItemSourceSchedulerRelay,
-			Status: SubagentStatusCompleted,
-			Title:  "All Swarm workers done",
-			Detail: "swarm",
-			Body:   trimmed,
-		}, true
 	case strings.HasPrefix(trimmed, "[plan review]"):
 		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "[plan review]"))
 		firstLine, _, _ := strings.Cut(rest, "\n")

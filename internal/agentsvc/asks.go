@@ -413,6 +413,32 @@ func (s *Service) asksSessionGone(sessionID, why string) {
 	}
 }
 
+// FailAsksTo fails every ask waiting on a session that cannot answer, such
+// as a room member whose computer stayed out of reach (docs/specs/hive.md
+// 4.9). The session's own asks stay as they are.
+func (s *Service) FailAsksTo(sessionID, why string) {
+	s.sched.asks.mu.Lock()
+	r := s.asksLocked()
+	var askers []string
+	for _, a := range r.asks {
+		if a.Answerer == sessionID && a.State == askPending {
+			s.resolveAskLocked(a, askFailed, why)
+			askers = append(askers, a.Asker)
+		}
+	}
+	if len(askers) == 0 {
+		s.sched.asks.mu.Unlock()
+		return
+	}
+	s.pruneAsksLocked()
+	s.saveAsksLocked()
+	s.sched.asks.mu.Unlock()
+	slices.Sort(askers)
+	for _, id := range slices.Compact(askers) {
+		s.deliverAskAnswers(id)
+	}
+}
+
 // hasPendingAsks reports whether a session waits for answers: asks still
 // out, or answers on their way back to it.
 func (s *Service) hasPendingAsks(sessionID string) bool {

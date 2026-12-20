@@ -26,7 +26,7 @@ const (
 	AgentSlashGoal         AgentSlashCmdID = "goal"
 	AgentSlashOrchestrator AgentSlashCmdID = "orchestrator"
 	AgentSlashOrc          AgentSlashCmdID = "orc"
-	AgentSlashSwarm        AgentSlashCmdID = "swarm"
+	AgentSlashHive         AgentSlashCmdID = "hive"
 )
 
 type AgentComposerTrigger struct {
@@ -377,11 +377,11 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			pv.PickerUI.ModelPickerScope = ComposerScopeOrchestration
 			pv.PickerUI.ModelPickerOpenedAt = c.Now()
 			pv.CompFocus.ComposerHandle.Focus(c)
-		case AgentSlashSwarm:
+		case AgentSlashHive:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
 				Start: trig.Start,
 				End:   trig.End,
-				Text:  "/swarm ",
+				Text:  "/hive ",
 			}
 			pv.CompFocus.ComposerHandle.Focus(c)
 		case AgentSlashCompact:

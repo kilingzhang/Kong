@@ -161,7 +161,7 @@ func (tr *activeTurnTracking) dropAssistantItemText(itemID string) {
 	tr.assistantSpans = slices.Delete(tr.assistantSpans, dropAt, dropAt+1)
 }
 
-// RegisterSlashCommandHandler installs an all-engine slash command router (/goal, /orchestrator, /orc, /swarm).
+// RegisterSlashCommandHandler installs an all-engine slash command router (/goal, /orchestrator, /orc).
 func (s *Service) RegisterSlashCommandHandler(fn SlashCommandHandler) {
 	if fn == nil {
 		return
@@ -199,7 +199,7 @@ func (s *Service) NotifyUserInterjection(sessionID, text string) {
 }
 
 // RecordControlSignal records an internal control tool invocation (goal_complete, plan_exit,
-// plan_enter, swarm_wait) onto the active turn outcome tracker so OnTurnSettled receives it.
+// plan_enter) onto the active turn outcome tracker so OnTurnSettled receives it.
 func (s *Service) RecordControlSignal(sessionID, toolName string, args json.RawMessage) {
 	sid := strings.TrimSpace(sessionID)
 	name := strings.TrimSpace(toolName)
@@ -321,7 +321,7 @@ func (s *Service) hasRegisteredSlashHandlers() bool {
 }
 
 func (s *Service) dispatchSlashCommand(ctx context.Context, sessionID, prompt string, hasNonText bool) (SlashCommandResult, error) {
-	// Goal, Orchestrator, and Swarm never run in a bot's chat: the bot
+	// Goal and Orchestrator never run in a bot's chat: the bot
 	// schedules its own work through routines and bot work.
 	// The text reaches the bot as an ordinary message.
 	if sess, _, ok := s.store.FindSession(sessionID); ok && sess.IsBotChat() {

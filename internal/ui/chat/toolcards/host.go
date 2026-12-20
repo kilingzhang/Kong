@@ -54,7 +54,6 @@ type Host interface {
 
 	ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, title, detail string) (string, string)
 	ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool)
-	OpenSwarmBoardAtSeq(blockID string, seq int64)
 }
 
 // SessionView exposes per-session disclosure, scroll, copy, and detail-pull state.

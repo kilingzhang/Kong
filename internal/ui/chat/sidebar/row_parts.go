@@ -25,8 +25,21 @@ type sidebarRowFlags struct {
 	glass             bool
 	searchHighlighted bool
 	hasProj           bool
-	hideProjectMeta   bool
+	meta              sidebarRowMeta
 }
+
+// sidebarRowMeta is what a session row's second line says.
+type sidebarRowMeta uint8
+
+const (
+	// rowMetaProject names the project and the branch.
+	rowMetaProject sidebarRowMeta = iota
+	// rowMetaBranch names only the branch, under a project's own heading.
+	rowMetaBranch
+	// rowMetaRoomMember says what a member's chat does in the room it sits
+	// under, with no project or branch.
+	rowMetaRoomMember
+)
 
 type sidebarRowWorkFlags struct {
 	singleProjFiltered bool
@@ -78,6 +91,7 @@ type sidebarRowRenderCtx struct {
 	pendingApprovals int
 	recentPosition   int
 	searchSubtitle   string
+	roomStatus       string
 	searchSemantic   bool
 	titleWeight      int
 	rowRole          sidebarRowRole
@@ -776,7 +790,11 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 				ui.Text(c, subtitle).FontSize(metaFontSize).FontWeight(400).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).
 					Tooltip(subtitle).Translate(0, -0.75)
-			} else if rc.flags.hideProjectMeta {
+			} else if rc.flags.meta == rowMetaRoomMember {
+				ui.Text(c, rc.roomStatus).FontSize(metaFontSize).FontWeight(400).
+					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).
+					Tooltip(rc.roomStatus).Translate(0, -0.75)
+			} else if rc.flags.meta == rowMetaBranch {
 				if checkout.Label != "" || checkout.IsWorktree {
 					checkoutTag(1)
 				}

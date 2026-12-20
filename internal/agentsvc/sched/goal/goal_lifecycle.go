@@ -74,8 +74,8 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step
 
 // OnTurnSettled implements P3 Goal Guard [32]:
 //   - Runs ONLY on root sessions with Goal.Status == "active" and !outcome.GoalCompleted.
-//   - Defers cleanly (SettledDeferredToSwarm) while Swarm has pending work so Coordinator sleeps at zero token cost.
-//   - Routes into Orchestrator plan_review (planner profile) when Orchestrator is active (and not in CoordinatorPassthrough).
+//   - Defers cleanly (SettledDeferredToPeers) while its room has pending work, so the session sleeps at zero token cost.
+//   - Routes into Orchestrator plan_review (planner profile) when Orchestrator is active.
 //   - Emits a concise continuation turn with monotonic (goal, stateSeq) watermark so identical turn states never loop endlessly.
 func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	_ = ctx
@@ -182,12 +182,12 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		}, nil
 	}
 
-	// If Swarm, a room the session is in, or a delegated wake watcher still has
+	// If a room the session is in, or a delegated wake watcher, still has
 	// pending work, yield at zero token cost and mark ResumeOnWake so the Goal
-	// automatically resumes if interrupted (#43504).
-	inSwarm := s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != ""
+	// automatically resumes if interrupted (#43504). The hook chain asks every
+	// module for PeerWorkPending.
 	inRoom := s.Schedulers.Room != nil && strings.TrimSpace(s.Schedulers.Room.RoomID) != ""
-	if outcome.DelegatedWakePending || ((inSwarm || inRoom) && (outcome.SwarmHasPending || (m.inspector() != nil && m.inspector().HasPendingWork(s)))) {
+	if outcome.DelegatedWakePending || (inRoom && outcome.PeerWorkPending) {
 		if m.host != nil && s.Schedulers.Goal != nil && !s.Schedulers.Goal.ResumeOnWake {
 			s.Schedulers.Goal.ResumeOnWake = true
 			_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
@@ -198,7 +198,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 			})
 		}
 		return agentsvc.SettledAction{
-			Kind:          agentsvc.SettledDeferredToSwarm,
+			Kind:          agentsvc.SettledDeferredToPeers,
 			Tier:          agentsvc.TierStopGuard,
 			GuardPriority: agentsvc.GuardPriorityGoal,
 		}, nil
@@ -216,12 +216,11 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
 
-	// When Orchestrator is active (and not in Swarm CoordinatorPassthrough), route into plan_review (planner profile)
+	// When Orchestrator is active, route into plan_review (planner profile)
 	// so Planner audits diffs/tests and calls goal_complete or starts the next plan wave.
 	// Skip routing an incomplete transient failure into plan_review so the current phase retries cleanly.
 	orcActive := s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
-	coordPassthrough := s.Schedulers.Swarm != nil && s.Schedulers.Swarm.CoordinatorPassthrough
-	if orcActive && !coordPassthrough && transientFailureReason == "" {
+	if orcActive && transientFailureReason == "" {
 		return m.routeToOrchestratorReview(s, outcome, stateSeq, now)
 	}
 
@@ -556,9 +555,6 @@ func isRootSession(s *agentproto.Session) bool {
 
 func isOrchestratorExecuting(s *agentproto.Session) bool {
 	if s == nil || s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
-		return false
-	}
-	if s.Schedulers.Swarm != nil && s.Schedulers.Swarm.CoordinatorPassthrough {
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(s.Schedulers.Orchestrator.Phase), orchestratorPhaseExecute)

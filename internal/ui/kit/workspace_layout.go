@@ -12,7 +12,6 @@ const (
 	BlockKindFilePreview   = "file-preview"
 	BlockKindTerminal      = "terminal"
 	BlockKindExplorer      = "explorer"
-	BlockKindSwarmBoard    = "swarm-board"
 	BlockKindOrchestrator  = "orchestrator"
 	BlockKindWireInspector = "wire-inspector"
 	BlockKindGitChanges    = "git-changes"
@@ -87,10 +86,12 @@ type WorkspaceWindow struct {
 
 // UIBlock is a leaf panel hosted inside a SplitNode leaf.
 type UIBlock struct {
-	ID                       string
-	Kind                     string
-	ServerID                 string `json:"server_id,omitempty"`
-	SessionID                string
+	ID        string
+	Kind      string
+	ServerID  string `json:"server_id,omitempty"`
+	SessionID string
+	// RoomID is the room a chat block shows instead of a session.
+	RoomID                   string   `json:"room_id,omitempty"`
 	SideChatTabs             []string `json:"side_chat_tabs,omitempty"`
 	Companion                bool     `json:"companion,omitempty"`
 	OwnerSessionID           string   `json:"owner_session_id,omitempty"`

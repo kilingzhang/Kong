@@ -265,7 +265,7 @@ type Host interface {
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, key string, sheet bool, onDismiss func(), borderColor ui.Color) bool
 	TouchHapticLight(c *ui.Context)
 
-	IsSubagentOrSwarmSession(sessionID string) bool
+	IsSubagentSession(sessionID string) bool
 	ItemTextForTranslation(sessionID, itemID string) string
 	ApplyDirectItemOverlay(sessionID, itemID string, ov *agentproto.TurnItemOverlay)
 	DeleteDirectItemOverlay(sessionID, itemID string)

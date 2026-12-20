@@ -21,6 +21,12 @@ func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, boo
 	if blk != nil && blk.Kind != kit.BlockKindAgentChat {
 		return agentproto.Project{}, false
 	}
+	if blk != nil && blk.RoomID != "" {
+		if e, ok := a.Host.Rooms().Room(blk.RoomID); ok {
+			return a.AgentFindProject(e.ProjectID)
+		}
+		return agentproto.Project{}, false
+	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
 			if proj, ok := a.AgentFindProject(sess.ProjectID); ok {
@@ -599,6 +605,43 @@ func (a *Controller) workspaceChatTarget(preferredBlockID string) (*kit.Workspac
 
 func (a *Controller) BindActivePaneToSession(sessionID string) {
 	a.BindWorkspaceSession(sessionID, "")
+}
+
+// BindActivePaneToRoom shows a room: it focuses the block that shows it
+// already, or puts it into the block new chats go to.
+func (a *Controller) BindActivePaneToRoom(roomKey string) {
+	wl := a.Host.EnsureLayout()
+	if wl.ShowSessions() == nil {
+		return
+	}
+	for _, w := range wl.SessionWindows() {
+		for _, l := range w.Layers {
+			var ids []string
+			kit.CollectLeafBlockIDs(l.Layout, &ids)
+			for _, bid := range ids {
+				if b := wl.Blocks[bid]; b != nil && b.Kind == kit.BlockKindAgentChat && b.RoomID == roomKey && !l.Minimized {
+					wl.FocusWorkspaceBlock(w, b.ID)
+					a.Host.EnterPhoneThreadView()
+					a.RecordWorkspaceNav()
+					a.Host.InvalidateAllWindows()
+					return
+				}
+			}
+		}
+	}
+	_, blk := a.workspaceChatTarget("")
+	if blk == nil {
+		return
+	}
+	a.SwitchBlockSession(blk, "")
+	blk.RoomID = roomKey
+	if e, ok := a.Host.Rooms().Room(roomKey); ok {
+		blk.ServerID = e.ServerID
+		a.agentEnsureProjectRevealed(e.ProjectID)
+	}
+	a.Host.EnterPhoneThreadView()
+	a.RecordWorkspaceNav()
+	a.Host.InvalidateAllWindows()
 }
 
 // BindWorkspaceSession opens a session the user picked, at its newest turn,

@@ -23160,16 +23160,6 @@ func (msgs Messages) AgentSlashOrchestratorDesc() string {
 	return Catalog.Format(msgs.locale, "agentSlashOrchestratorDesc", nil)
 }
 
-// AgentSlashSwarmDesc says "Start multi-agent collaboration with a shared message board"
-// in the language the app shows.
-func AgentSlashSwarmDesc() string { return In(i18n.Locale()).AgentSlashSwarmDesc() }
-
-// AgentSlashSwarmDesc says "Start multi-agent collaboration with a shared message board"
-// in the language of msgs.
-func (msgs Messages) AgentSlashSwarmDesc() string {
-	return Catalog.Format(msgs.locale, "agentSlashSwarmDesc", nil)
-}
-
 // AgentGoalPauseAction says "Pause"
 // in the language the app shows.
 func AgentGoalPauseAction() string { return In(i18n.Locale()).AgentGoalPauseAction() }
@@ -23968,268 +23958,6 @@ func SchedGoalEventReviewDetail() string { return In(i18n.Locale()).SchedGoalEve
 // in the language of msgs.
 func (msgs Messages) SchedGoalEventReviewDetail() string {
 	return Catalog.Format(msgs.locale, "schedGoalEventReviewDetail", nil)
-}
-
-// SwarmBoardTitle says "Swarm Board"
-// in the language the app shows.
-func SwarmBoardTitle() string { return In(i18n.Locale()).SwarmBoardTitle() }
-
-// SwarmBoardTitle says "Swarm Board"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardTitle() string {
-	return Catalog.Format(msgs.locale, "swarmBoardTitle", nil)
-}
-
-// SwarmBoardOpenTooltip says "Open Swarm Board"
-// in the language the app shows.
-func SwarmBoardOpenTooltip() string { return In(i18n.Locale()).SwarmBoardOpenTooltip() }
-
-// SwarmBoardOpenTooltip says "Open Swarm Board"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardOpenTooltip() string {
-	return Catalog.Format(msgs.locale, "swarmBoardOpenTooltip", nil)
-}
-
-// SwarmBoardModeAdaptive says "Adaptive"
-// in the language the app shows.
-func SwarmBoardModeAdaptive() string { return In(i18n.Locale()).SwarmBoardModeAdaptive() }
-
-// SwarmBoardModeAdaptive says "Adaptive"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardModeAdaptive() string {
-	return Catalog.Format(msgs.locale, "swarmBoardModeAdaptive", nil)
-}
-
-// SwarmBoardModeStrict says "Strict"
-// in the language the app shows.
-func SwarmBoardModeStrict() string { return In(i18n.Locale()).SwarmBoardModeStrict() }
-
-// SwarmBoardModeStrict says "Strict"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardModeStrict() string {
-	return Catalog.Format(msgs.locale, "swarmBoardModeStrict", nil)
-}
-
-// SwarmBoardEndAction says "End collaboration"
-// in the language the app shows.
-func SwarmBoardEndAction() string { return In(i18n.Locale()).SwarmBoardEndAction() }
-
-// SwarmBoardEndAction says "End collaboration"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardEndAction() string {
-	return Catalog.Format(msgs.locale, "swarmBoardEndAction", nil)
-}
-
-// SwarmBoardNeedsYou says "Needs you"
-// in the language the app shows.
-func SwarmBoardNeedsYou() string { return In(i18n.Locale()).SwarmBoardNeedsYou() }
-
-// SwarmBoardNeedsYou says "Needs you"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardNeedsYou() string {
-	return Catalog.Format(msgs.locale, "swarmBoardNeedsYou", nil)
-}
-
-// SwarmBoardWaitingCoordFmt says "Waiting on @coordinator ({members})"
-// in the language the app shows.
-func SwarmBoardWaitingCoordFmt(members string) string {
-	return In(i18n.Locale()).SwarmBoardWaitingCoordFmt(members)
-}
-
-// SwarmBoardWaitingCoordFmt says "Waiting on @coordinator ({members})"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardWaitingCoordFmt(members string) string {
-	return Catalog.Format(msgs.locale, "swarmBoardWaitingCoordFmt", map[string]any{"members": members})
-}
-
-// SwarmBoardMemberWorking says "Working"
-// in the language the app shows.
-func SwarmBoardMemberWorking() string { return In(i18n.Locale()).SwarmBoardMemberWorking() }
-
-// SwarmBoardMemberWorking says "Working"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberWorking() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberWorking", nil)
-}
-
-// SwarmBoardMemberWaiting says "Waiting"
-// in the language the app shows.
-func SwarmBoardMemberWaiting() string { return In(i18n.Locale()).SwarmBoardMemberWaiting() }
-
-// SwarmBoardMemberWaiting says "Waiting"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberWaiting() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberWaiting", nil)
-}
-
-// SwarmBoardMemberIdle says "Idle"
-// in the language the app shows.
-func SwarmBoardMemberIdle() string { return In(i18n.Locale()).SwarmBoardMemberIdle() }
-
-// SwarmBoardMemberIdle says "Idle"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberIdle() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberIdle", nil)
-}
-
-// SwarmBoardMemberDone says "Done"
-// in the language the app shows.
-func SwarmBoardMemberDone() string { return In(i18n.Locale()).SwarmBoardMemberDone() }
-
-// SwarmBoardMemberDone says "Done"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberDone() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberDone", nil)
-}
-
-// SwarmBoardMemberStopped says "Stopped"
-// in the language the app shows.
-func SwarmBoardMemberStopped() string { return In(i18n.Locale()).SwarmBoardMemberStopped() }
-
-// SwarmBoardMemberStopped says "Stopped"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberStopped() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberStopped", nil)
-}
-
-// SwarmBoardMemberKilled says "Removed"
-// in the language the app shows.
-func SwarmBoardMemberKilled() string { return In(i18n.Locale()).SwarmBoardMemberKilled() }
-
-// SwarmBoardMemberKilled says "Removed"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberKilled() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberKilled", nil)
-}
-
-// SwarmBoardMemberSwitchModel says "Switch model"
-// in the language the app shows.
-func SwarmBoardMemberSwitchModel() string { return In(i18n.Locale()).SwarmBoardMemberSwitchModel() }
-
-// SwarmBoardMemberSwitchModel says "Switch model"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberSwitchModel() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberSwitchModel", nil)
-}
-
-// SwarmBoardMemberKill says "Remove"
-// in the language the app shows.
-func SwarmBoardMemberKill() string { return In(i18n.Locale()).SwarmBoardMemberKill() }
-
-// SwarmBoardMemberKill says "Remove"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardMemberKill() string {
-	return Catalog.Format(msgs.locale, "swarmBoardMemberKill", nil)
-}
-
-// SwarmBoardEmptyMessages says "No board messages yet."
-// in the language the app shows.
-func SwarmBoardEmptyMessages() string { return In(i18n.Locale()).SwarmBoardEmptyMessages() }
-
-// SwarmBoardEmptyMessages says "No board messages yet."
-// in the language of msgs.
-func (msgs Messages) SwarmBoardEmptyMessages() string {
-	return Catalog.Format(msgs.locale, "swarmBoardEmptyMessages", nil)
-}
-
-// SwarmBoardJumpSeqPlaceholder says "#seq"
-// in the language the app shows.
-func SwarmBoardJumpSeqPlaceholder() string { return In(i18n.Locale()).SwarmBoardJumpSeqPlaceholder() }
-
-// SwarmBoardJumpSeqPlaceholder says "#seq"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardJumpSeqPlaceholder() string {
-	return Catalog.Format(msgs.locale, "swarmBoardJumpSeqPlaceholder", nil)
-}
-
-// SwarmBoardJumpSeqAction says "Jump"
-// in the language the app shows.
-func SwarmBoardJumpSeqAction() string { return In(i18n.Locale()).SwarmBoardJumpSeqAction() }
-
-// SwarmBoardJumpSeqAction says "Jump"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardJumpSeqAction() string {
-	return Catalog.Format(msgs.locale, "swarmBoardJumpSeqAction", nil)
-}
-
-// SwarmBoardJumpLatest says "Latest"
-// in the language the app shows.
-func SwarmBoardJumpLatest() string { return In(i18n.Locale()).SwarmBoardJumpLatest() }
-
-// SwarmBoardJumpLatest says "Latest"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardJumpLatest() string {
-	return Catalog.Format(msgs.locale, "swarmBoardJumpLatest", nil)
-}
-
-// SwarmBoardPostPlaceholder says "Post to board (@name to wake)…"
-// in the language the app shows.
-func SwarmBoardPostPlaceholder() string { return In(i18n.Locale()).SwarmBoardPostPlaceholder() }
-
-// SwarmBoardPostPlaceholder says "Post to board (@name to wake)…"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardPostPlaceholder() string {
-	return Catalog.Format(msgs.locale, "swarmBoardPostPlaceholder", nil)
-}
-
-// SwarmBoardPostAction says "Send"
-// in the language the app shows.
-func SwarmBoardPostAction() string { return In(i18n.Locale()).SwarmBoardPostAction() }
-
-// SwarmBoardPostAction says "Send"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardPostAction() string {
-	return Catalog.Format(msgs.locale, "swarmBoardPostAction", nil)
-}
-
-// SwarmBoardScreenshotsTitle says "Screenshots"
-// in the language the app shows.
-func SwarmBoardScreenshotsTitle() string { return In(i18n.Locale()).SwarmBoardScreenshotsTitle() }
-
-// SwarmBoardScreenshotsTitle says "Screenshots"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardScreenshotsTitle() string {
-	return Catalog.Format(msgs.locale, "swarmBoardScreenshotsTitle", nil)
-}
-
-// SwarmBoardSliderBefore says "Before"
-// in the language the app shows.
-func SwarmBoardSliderBefore() string { return In(i18n.Locale()).SwarmBoardSliderBefore() }
-
-// SwarmBoardSliderBefore says "Before"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardSliderBefore() string {
-	return Catalog.Format(msgs.locale, "swarmBoardSliderBefore", nil)
-}
-
-// SwarmBoardSliderAfter says "After"
-// in the language the app shows.
-func SwarmBoardSliderAfter() string { return In(i18n.Locale()).SwarmBoardSliderAfter() }
-
-// SwarmBoardSliderAfter says "After"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardSliderAfter() string {
-	return Catalog.Format(msgs.locale, "swarmBoardSliderAfter", nil)
-}
-
-// SwarmBoardSliderCompare says "Drag to compare"
-// in the language the app shows.
-func SwarmBoardSliderCompare() string { return In(i18n.Locale()).SwarmBoardSliderCompare() }
-
-// SwarmBoardSliderCompare says "Drag to compare"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardSliderCompare() string {
-	return Catalog.Format(msgs.locale, "swarmBoardSliderCompare", nil)
-}
-
-// SwarmBoardLoadMore says "Load more messages"
-// in the language the app shows.
-func SwarmBoardLoadMore() string { return In(i18n.Locale()).SwarmBoardLoadMore() }
-
-// SwarmBoardLoadMore says "Load more messages"
-// in the language of msgs.
-func (msgs Messages) SwarmBoardLoadMore() string {
-	return Catalog.Format(msgs.locale, "swarmBoardLoadMore", nil)
 }
 
 // SchedProfilesHeteroBadge says "Cross-vendor"
@@ -25440,16 +25168,6 @@ func PaletteCmdNewSideChat() string { return In(i18n.Locale()).PaletteCmdNewSide
 // in the language of msgs.
 func (msgs Messages) PaletteCmdNewSideChat() string {
 	return Catalog.Format(msgs.locale, "paletteCmdNewSideChat", nil)
-}
-
-// PaletteCmdOpenSwarmBoard says "Open Swarm Board"
-// in the language the app shows.
-func PaletteCmdOpenSwarmBoard() string { return In(i18n.Locale()).PaletteCmdOpenSwarmBoard() }
-
-// PaletteCmdOpenSwarmBoard says "Open Swarm Board"
-// in the language of msgs.
-func (msgs Messages) PaletteCmdOpenSwarmBoard() string {
-	return Catalog.Format(msgs.locale, "paletteCmdOpenSwarmBoard", nil)
 }
 
 // RemoteHostTraySharing says "Sharing This Mac"
@@ -42546,16 +42264,6 @@ func (msgs Messages) SysNotifExtensionEventFmt(source string) string {
 	return Catalog.Format(msgs.locale, "sysNotifExtensionEventFmt", map[string]any{"source": source})
 }
 
-// SysNotifSchedulerSwarm says "Swarm board update"
-// in the language the app shows.
-func SysNotifSchedulerSwarm() string { return In(i18n.Locale()).SysNotifSchedulerSwarm() }
-
-// SysNotifSchedulerSwarm says "Swarm board update"
-// in the language of msgs.
-func (msgs Messages) SysNotifSchedulerSwarm() string {
-	return Catalog.Format(msgs.locale, "sysNotifSchedulerSwarm", nil)
-}
-
 // SysNotifSchedulerPlan says "Plan review handoff"
 // in the language the app shows.
 func SysNotifSchedulerPlan() string { return In(i18n.Locale()).SysNotifSchedulerPlan() }
@@ -43154,86 +42862,6 @@ func (msgs Messages) CtrlMcpDeviceCloseDone() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpDeviceCloseDone", nil)
 }
 
-// CtrlMcpSwarmManageRunning says "Updating Swarm"
-// in the language the app shows.
-func CtrlMcpSwarmManageRunning() string { return In(i18n.Locale()).CtrlMcpSwarmManageRunning() }
-
-// CtrlMcpSwarmManageRunning says "Updating Swarm"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmManageRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmManageRunning", nil)
-}
-
-// CtrlMcpSwarmManageDone says "Updated Swarm"
-// in the language the app shows.
-func CtrlMcpSwarmManageDone() string { return In(i18n.Locale()).CtrlMcpSwarmManageDone() }
-
-// CtrlMcpSwarmManageDone says "Updated Swarm"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmManageDone() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmManageDone", nil)
-}
-
-// CtrlMcpSwarmPostRunning says "Posting to Swarm board"
-// in the language the app shows.
-func CtrlMcpSwarmPostRunning() string { return In(i18n.Locale()).CtrlMcpSwarmPostRunning() }
-
-// CtrlMcpSwarmPostRunning says "Posting to Swarm board"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmPostRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmPostRunning", nil)
-}
-
-// CtrlMcpSwarmPostDone says "Posted to Swarm board"
-// in the language the app shows.
-func CtrlMcpSwarmPostDone() string { return In(i18n.Locale()).CtrlMcpSwarmPostDone() }
-
-// CtrlMcpSwarmPostDone says "Posted to Swarm board"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmPostDone() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmPostDone", nil)
-}
-
-// CtrlMcpSwarmBoardRunning says "Reading Swarm board"
-// in the language the app shows.
-func CtrlMcpSwarmBoardRunning() string { return In(i18n.Locale()).CtrlMcpSwarmBoardRunning() }
-
-// CtrlMcpSwarmBoardRunning says "Reading Swarm board"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmBoardRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmBoardRunning", nil)
-}
-
-// CtrlMcpSwarmBoardDone says "Read Swarm board"
-// in the language the app shows.
-func CtrlMcpSwarmBoardDone() string { return In(i18n.Locale()).CtrlMcpSwarmBoardDone() }
-
-// CtrlMcpSwarmBoardDone says "Read Swarm board"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmBoardDone() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmBoardDone", nil)
-}
-
-// CtrlMcpSwarmWaitRunning says "Waiting for Swarm updates"
-// in the language the app shows.
-func CtrlMcpSwarmWaitRunning() string { return In(i18n.Locale()).CtrlMcpSwarmWaitRunning() }
-
-// CtrlMcpSwarmWaitRunning says "Waiting for Swarm updates"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmWaitRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmWaitRunning", nil)
-}
-
-// CtrlMcpSwarmWaitDone says "Resumed from Swarm wait"
-// in the language the app shows.
-func CtrlMcpSwarmWaitDone() string { return In(i18n.Locale()).CtrlMcpSwarmWaitDone() }
-
-// CtrlMcpSwarmWaitDone says "Resumed from Swarm wait"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpSwarmWaitDone() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpSwarmWaitDone", nil)
-}
-
 // CtrlMcpPlanExitRunning says "Finalizing plan"
 // in the language the app shows.
 func CtrlMcpPlanExitRunning() string { return In(i18n.Locale()).CtrlMcpPlanExitRunning() }
@@ -43392,6 +43020,106 @@ func CtrlConfirmDeleteScheduleButton() string {
 // in the language of msgs.
 func (msgs Messages) CtrlConfirmDeleteScheduleButton() string {
 	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteScheduleButton", nil)
+}
+
+// CtrlMcpRoomOpenRunning says "Opening a room"
+// in the language the app shows.
+func CtrlMcpRoomOpenRunning() string { return In(i18n.Locale()).CtrlMcpRoomOpenRunning() }
+
+// CtrlMcpRoomOpenRunning says "Opening a room"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomOpenRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomOpenRunning", nil)
+}
+
+// CtrlMcpRoomOpenDone says "Opened a room"
+// in the language the app shows.
+func CtrlMcpRoomOpenDone() string { return In(i18n.Locale()).CtrlMcpRoomOpenDone() }
+
+// CtrlMcpRoomOpenDone says "Opened a room"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomOpenDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomOpenDone", nil)
+}
+
+// CtrlMcpRoomInviteRunning says "Inviting members"
+// in the language the app shows.
+func CtrlMcpRoomInviteRunning() string { return In(i18n.Locale()).CtrlMcpRoomInviteRunning() }
+
+// CtrlMcpRoomInviteRunning says "Inviting members"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomInviteRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomInviteRunning", nil)
+}
+
+// CtrlMcpRoomInviteDone says "Invited members"
+// in the language the app shows.
+func CtrlMcpRoomInviteDone() string { return In(i18n.Locale()).CtrlMcpRoomInviteDone() }
+
+// CtrlMcpRoomInviteDone says "Invited members"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomInviteDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomInviteDone", nil)
+}
+
+// CtrlMcpRoomSayRunning says "Messaging the room"
+// in the language the app shows.
+func CtrlMcpRoomSayRunning() string { return In(i18n.Locale()).CtrlMcpRoomSayRunning() }
+
+// CtrlMcpRoomSayRunning says "Messaging the room"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomSayRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomSayRunning", nil)
+}
+
+// CtrlMcpRoomSayDone says "Messaged the room"
+// in the language the app shows.
+func CtrlMcpRoomSayDone() string { return In(i18n.Locale()).CtrlMcpRoomSayDone() }
+
+// CtrlMcpRoomSayDone says "Messaged the room"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomSayDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomSayDone", nil)
+}
+
+// CtrlMcpRoomTaskRunning says "Updating room tasks"
+// in the language the app shows.
+func CtrlMcpRoomTaskRunning() string { return In(i18n.Locale()).CtrlMcpRoomTaskRunning() }
+
+// CtrlMcpRoomTaskRunning says "Updating room tasks"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomTaskRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomTaskRunning", nil)
+}
+
+// CtrlMcpRoomTaskDone says "Updated room tasks"
+// in the language the app shows.
+func CtrlMcpRoomTaskDone() string { return In(i18n.Locale()).CtrlMcpRoomTaskDone() }
+
+// CtrlMcpRoomTaskDone says "Updated room tasks"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomTaskDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomTaskDone", nil)
+}
+
+// CtrlMcpRoomReadRunning says "Reading the room"
+// in the language the app shows.
+func CtrlMcpRoomReadRunning() string { return In(i18n.Locale()).CtrlMcpRoomReadRunning() }
+
+// CtrlMcpRoomReadRunning says "Reading the room"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomReadRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomReadRunning", nil)
+}
+
+// CtrlMcpRoomReadDone says "Read the room"
+// in the language the app shows.
+func CtrlMcpRoomReadDone() string { return In(i18n.Locale()).CtrlMcpRoomReadDone() }
+
+// CtrlMcpRoomReadDone says "Read the room"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpRoomReadDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpRoomReadDone", nil)
 }
 
 // CtrlConfirmRaiseModeTitle says "Raise session permission mode?"
@@ -52984,4 +52712,1632 @@ func CtrlMcpBotRoutineDeleted() string { return In(i18n.Locale()).CtrlMcpBotRout
 // in the language of msgs.
 func (msgs Messages) CtrlMcpBotRoutineDeleted() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpBotRoutineDeleted", nil)
+}
+
+// RoomYou says "You"
+// in the language the app shows.
+func RoomYou() string { return In(i18n.Locale()).RoomYou() }
+
+// RoomYou says "You"
+// in the language of msgs.
+func (msgs Messages) RoomYou() string {
+	return Catalog.Format(msgs.locale, "roomYou", nil)
+}
+
+// RoomNamesAndFmt says "{first} and {last}"
+// in the language the app shows.
+func RoomNamesAndFmt(first string, last string) string {
+	return In(i18n.Locale()).RoomNamesAndFmt(first, last)
+}
+
+// RoomNamesAndFmt says "{first} and {last}"
+// in the language of msgs.
+func (msgs Messages) RoomNamesAndFmt(first string, last string) string {
+	return Catalog.Format(msgs.locale, "roomNamesAndFmt", map[string]any{"first": first, "last": last})
+}
+
+// RoomNamesSep says ", "
+// in the language the app shows.
+func RoomNamesSep() string { return In(i18n.Locale()).RoomNamesSep() }
+
+// RoomNamesSep says ", "
+// in the language of msgs.
+func (msgs Messages) RoomNamesSep() string {
+	return Catalog.Format(msgs.locale, "roomNamesSep", nil)
+}
+
+// RoomJoinedFmt says "{names} joined"
+// in the language the app shows.
+func RoomJoinedFmt(names string) string { return In(i18n.Locale()).RoomJoinedFmt(names) }
+
+// RoomJoinedFmt says "{names} joined"
+// in the language of msgs.
+func (msgs Messages) RoomJoinedFmt(names string) string {
+	return Catalog.Format(msgs.locale, "roomJoinedFmt", map[string]any{"names": names})
+}
+
+// RoomTasksAddedFmt says "{who} added tasks: {titles}"
+// in the language the app shows.
+func RoomTasksAddedFmt(who string, titles string) string {
+	return In(i18n.Locale()).RoomTasksAddedFmt(who, titles)
+}
+
+// RoomTasksAddedFmt says "{who} added tasks: {titles}"
+// in the language of msgs.
+func (msgs Messages) RoomTasksAddedFmt(who string, titles string) string {
+	return Catalog.Format(msgs.locale, "roomTasksAddedFmt", map[string]any{"who": who, "titles": titles})
+}
+
+// RoomLeftFmt says "{name} left"
+// in the language the app shows.
+func RoomLeftFmt(name string) string { return In(i18n.Locale()).RoomLeftFmt(name) }
+
+// RoomLeftFmt says "{name} left"
+// in the language of msgs.
+func (msgs Messages) RoomLeftFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomLeftFmt", map[string]any{"name": name})
+}
+
+// RoomLeftWhyFmt says "{name} left: {why}"
+// in the language the app shows.
+func RoomLeftWhyFmt(name string, why string) string {
+	return In(i18n.Locale()).RoomLeftWhyFmt(name, why)
+}
+
+// RoomLeftWhyFmt says "{name} left: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomLeftWhyFmt(name string, why string) string {
+	return Catalog.Format(msgs.locale, "roomLeftWhyFmt", map[string]any{"name": name, "why": why})
+}
+
+// RoomConflictFmt says "{task} conflicts in {files}"
+// in the language the app shows.
+func RoomConflictFmt(task string, files string) string {
+	return In(i18n.Locale()).RoomConflictFmt(task, files)
+}
+
+// RoomConflictFmt says "{task} conflicts in {files}"
+// in the language of msgs.
+func (msgs Messages) RoomConflictFmt(task string, files string) string {
+	return Catalog.Format(msgs.locale, "roomConflictFmt", map[string]any{"task": task, "files": files})
+}
+
+// RoomResumed says "The room goes on"
+// in the language the app shows.
+func RoomResumed() string { return In(i18n.Locale()).RoomResumed() }
+
+// RoomResumed says "The room goes on"
+// in the language of msgs.
+func (msgs Messages) RoomResumed() string {
+	return Catalog.Format(msgs.locale, "roomResumed", nil)
+}
+
+// RoomPausedWhyFmt says "Paused: {why}"
+// in the language the app shows.
+func RoomPausedWhyFmt(why string) string { return In(i18n.Locale()).RoomPausedWhyFmt(why) }
+
+// RoomPausedWhyFmt says "Paused: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomPausedWhyFmt(why string) string {
+	return Catalog.Format(msgs.locale, "roomPausedWhyFmt", map[string]any{"why": why})
+}
+
+// RoomPausedByFmt says "Paused by {who}"
+// in the language the app shows.
+func RoomPausedByFmt(who string) string { return In(i18n.Locale()).RoomPausedByFmt(who) }
+
+// RoomPausedByFmt says "Paused by {who}"
+// in the language of msgs.
+func (msgs Messages) RoomPausedByFmt(who string) string {
+	return Catalog.Format(msgs.locale, "roomPausedByFmt", map[string]any{"who": who})
+}
+
+// RoomTroubleClearFmt says "{who} is back at work"
+// in the language the app shows.
+func RoomTroubleClearFmt(who string) string { return In(i18n.Locale()).RoomTroubleClearFmt(who) }
+
+// RoomTroubleClearFmt says "{who} is back at work"
+// in the language of msgs.
+func (msgs Messages) RoomTroubleClearFmt(who string) string {
+	return Catalog.Format(msgs.locale, "roomTroubleClearFmt", map[string]any{"who": who})
+}
+
+// RoomTroubleFmt says "{who} stopped: {why}"
+// in the language the app shows.
+func RoomTroubleFmt(who string, why string) string { return In(i18n.Locale()).RoomTroubleFmt(who, why) }
+
+// RoomTroubleFmt says "{who} stopped: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomTroubleFmt(who string, why string) string {
+	return Catalog.Format(msgs.locale, "roomTroubleFmt", map[string]any{"who": who, "why": why})
+}
+
+// RoomReviewFmt says "{who} reviews the work"
+// in the language the app shows.
+func RoomReviewFmt(who string) string { return In(i18n.Locale()).RoomReviewFmt(who) }
+
+// RoomReviewFmt says "{who} reviews the work"
+// in the language of msgs.
+func (msgs Messages) RoomReviewFmt(who string) string {
+	return Catalog.Format(msgs.locale, "roomReviewFmt", map[string]any{"who": who})
+}
+
+// RoomEachReviewFmt says "{who} compares the answers"
+// in the language the app shows.
+func RoomEachReviewFmt(who string) string { return In(i18n.Locale()).RoomEachReviewFmt(who) }
+
+// RoomEachReviewFmt says "{who} compares the answers"
+// in the language of msgs.
+func (msgs Messages) RoomEachReviewFmt(who string) string {
+	return Catalog.Format(msgs.locale, "roomEachReviewFmt", map[string]any{"who": who})
+}
+
+// RoomEndedLine says "The room ended"
+// in the language the app shows.
+func RoomEndedLine() string { return In(i18n.Locale()).RoomEndedLine() }
+
+// RoomEndedLine says "The room ended"
+// in the language of msgs.
+func (msgs Messages) RoomEndedLine() string {
+	return Catalog.Format(msgs.locale, "roomEndedLine", nil)
+}
+
+// RoomTookFmt says "{who} took {task}"
+// in the language the app shows.
+func RoomTookFmt(who string, task string) string { return In(i18n.Locale()).RoomTookFmt(who, task) }
+
+// RoomTookFmt says "{who} took {task}"
+// in the language of msgs.
+func (msgs Messages) RoomTookFmt(who string, task string) string {
+	return Catalog.Format(msgs.locale, "roomTookFmt", map[string]any{"who": who, "task": task})
+}
+
+// RoomGaveFmt says "{task} went to {to}"
+// in the language the app shows.
+func RoomGaveFmt(task string, to string) string { return In(i18n.Locale()).RoomGaveFmt(task, to) }
+
+// RoomGaveFmt says "{task} went to {to}"
+// in the language of msgs.
+func (msgs Messages) RoomGaveFmt(task string, to string) string {
+	return Catalog.Format(msgs.locale, "roomGaveFmt", map[string]any{"task": task, "to": to})
+}
+
+// RoomDroppedFmt says "{who} put {task} back"
+// in the language the app shows.
+func RoomDroppedFmt(who string, task string) string {
+	return In(i18n.Locale()).RoomDroppedFmt(who, task)
+}
+
+// RoomDroppedFmt says "{who} put {task} back"
+// in the language of msgs.
+func (msgs Messages) RoomDroppedFmt(who string, task string) string {
+	return Catalog.Format(msgs.locale, "roomDroppedFmt", map[string]any{"who": who, "task": task})
+}
+
+// RoomDroppedWhyFmt says "{who} put {task} back: {why}"
+// in the language the app shows.
+func RoomDroppedWhyFmt(who string, task string, why string) string {
+	return In(i18n.Locale()).RoomDroppedWhyFmt(who, task, why)
+}
+
+// RoomDroppedWhyFmt says "{who} put {task} back: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomDroppedWhyFmt(who string, task string, why string) string {
+	return Catalog.Format(msgs.locale, "roomDroppedWhyFmt", map[string]any{"who": who, "task": task, "why": why})
+}
+
+// RoomWaitsFmt says "{task} waits for you"
+// in the language the app shows.
+func RoomWaitsFmt(task string) string { return In(i18n.Locale()).RoomWaitsFmt(task) }
+
+// RoomWaitsFmt says "{task} waits for you"
+// in the language of msgs.
+func (msgs Messages) RoomWaitsFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomWaitsFmt", map[string]any{"task": task})
+}
+
+// RoomWaitsWhyFmt says "{task} waits for you: {why}"
+// in the language the app shows.
+func RoomWaitsWhyFmt(task string, why string) string {
+	return In(i18n.Locale()).RoomWaitsWhyFmt(task, why)
+}
+
+// RoomWaitsWhyFmt says "{task} waits for you: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomWaitsWhyFmt(task string, why string) string {
+	return Catalog.Format(msgs.locale, "roomWaitsWhyFmt", map[string]any{"task": task, "why": why})
+}
+
+// RoomActionFailed says "That didn't work"
+// in the language the app shows.
+func RoomActionFailed() string { return In(i18n.Locale()).RoomActionFailed() }
+
+// RoomActionFailed says "That didn't work"
+// in the language of msgs.
+func (msgs Messages) RoomActionFailed() string {
+	return Catalog.Format(msgs.locale, "roomActionFailed", nil)
+}
+
+// RoomActivityApproval says "Waiting for your approval"
+// in the language the app shows.
+func RoomActivityApproval() string { return In(i18n.Locale()).RoomActivityApproval() }
+
+// RoomActivityApproval says "Waiting for your approval"
+// in the language of msgs.
+func (msgs Messages) RoomActivityApproval() string {
+	return Catalog.Format(msgs.locale, "roomActivityApproval", nil)
+}
+
+// RoomActivityAskingFmt says "Asking you about {task}"
+// in the language the app shows.
+func RoomActivityAskingFmt(task string) string { return In(i18n.Locale()).RoomActivityAskingFmt(task) }
+
+// RoomActivityAskingFmt says "Asking you about {task}"
+// in the language of msgs.
+func (msgs Messages) RoomActivityAskingFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomActivityAskingFmt", map[string]any{"task": task})
+}
+
+// RoomActivityDoneFmt says "{count, plural, one {Done with # task} other {Done with # tasks}}"
+// in the language the app shows.
+func RoomActivityDoneFmt(count int) string { return In(i18n.Locale()).RoomActivityDoneFmt(count) }
+
+// RoomActivityDoneFmt says "{count, plural, one {Done with # task} other {Done with # tasks}}"
+// in the language of msgs.
+func (msgs Messages) RoomActivityDoneFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomActivityDoneFmt", map[string]any{"count": count})
+}
+
+// RoomActivityIdle says "Idle"
+// in the language the app shows.
+func RoomActivityIdle() string { return In(i18n.Locale()).RoomActivityIdle() }
+
+// RoomActivityIdle says "Idle"
+// in the language of msgs.
+func (msgs Messages) RoomActivityIdle() string {
+	return Catalog.Format(msgs.locale, "roomActivityIdle", nil)
+}
+
+// RoomActivityTroubleFmt says "Stopped: {why}"
+// in the language the app shows.
+func RoomActivityTroubleFmt(why string) string { return In(i18n.Locale()).RoomActivityTroubleFmt(why) }
+
+// RoomActivityTroubleFmt says "Stopped: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomActivityTroubleFmt(why string) string {
+	return Catalog.Format(msgs.locale, "roomActivityTroubleFmt", map[string]any{"why": why})
+}
+
+// RoomActivityReviewed says "Reviewed the work"
+// in the language the app shows.
+func RoomActivityReviewed() string { return In(i18n.Locale()).RoomActivityReviewed() }
+
+// RoomActivityReviewed says "Reviewed the work"
+// in the language of msgs.
+func (msgs Messages) RoomActivityReviewed() string {
+	return Catalog.Format(msgs.locale, "roomActivityReviewed", nil)
+}
+
+// RoomActivityReviewing says "Reviewing the work"
+// in the language the app shows.
+func RoomActivityReviewing() string { return In(i18n.Locale()).RoomActivityReviewing() }
+
+// RoomActivityReviewing says "Reviewing the work"
+// in the language of msgs.
+func (msgs Messages) RoomActivityReviewing() string {
+	return Catalog.Format(msgs.locale, "roomActivityReviewing", nil)
+}
+
+// RoomActivityNoTasks says "Did no tasks"
+// in the language the app shows.
+func RoomActivityNoTasks() string { return In(i18n.Locale()).RoomActivityNoTasks() }
+
+// RoomActivityNoTasks says "Did no tasks"
+// in the language of msgs.
+func (msgs Messages) RoomActivityNoTasks() string {
+	return Catalog.Format(msgs.locale, "roomActivityNoTasks", nil)
+}
+
+// RoomActivityWorking says "Working"
+// in the language the app shows.
+func RoomActivityWorking() string { return In(i18n.Locale()).RoomActivityWorking() }
+
+// RoomActivityWorking says "Working"
+// in the language of msgs.
+func (msgs Messages) RoomActivityWorking() string {
+	return Catalog.Format(msgs.locale, "roomActivityWorking", nil)
+}
+
+// RoomAddMember says "Add a member"
+// in the language the app shows.
+func RoomAddMember() string { return In(i18n.Locale()).RoomAddMember() }
+
+// RoomAddMember says "Add a member"
+// in the language of msgs.
+func (msgs Messages) RoomAddMember() string {
+	return Catalog.Format(msgs.locale, "roomAddMember", nil)
+}
+
+// RoomAddMembers says "Add members"
+// in the language the app shows.
+func RoomAddMembers() string { return In(i18n.Locale()).RoomAddMembers() }
+
+// RoomAddMembers says "Add members"
+// in the language of msgs.
+func (msgs Messages) RoomAddMembers() string {
+	return Catalog.Format(msgs.locale, "roomAddMembers", nil)
+}
+
+// RoomAddTask says "Add task"
+// in the language the app shows.
+func RoomAddTask() string { return In(i18n.Locale()).RoomAddTask() }
+
+// RoomAddTask says "Add task"
+// in the language of msgs.
+func (msgs Messages) RoomAddTask() string {
+	return Catalog.Format(msgs.locale, "roomAddTask", nil)
+}
+
+// RoomAddTaskPlaceholder says "Add a task"
+// in the language the app shows.
+func RoomAddTaskPlaceholder() string { return In(i18n.Locale()).RoomAddTaskPlaceholder() }
+
+// RoomAddTaskPlaceholder says "Add a task"
+// in the language of msgs.
+func (msgs Messages) RoomAddTaskPlaceholder() string {
+	return Catalog.Format(msgs.locale, "roomAddTaskPlaceholder", nil)
+}
+
+// RoomAnswer says "Answer"
+// in the language the app shows.
+func RoomAnswer() string { return In(i18n.Locale()).RoomAnswer() }
+
+// RoomAnswer says "Answer"
+// in the language of msgs.
+func (msgs Messages) RoomAnswer() string {
+	return Catalog.Format(msgs.locale, "roomAnswer", nil)
+}
+
+// RoomAnswerBelow says "Answer it below"
+// in the language the app shows.
+func RoomAnswerBelow() string { return In(i18n.Locale()).RoomAnswerBelow() }
+
+// RoomAnswerBelow says "Answer it below"
+// in the language of msgs.
+func (msgs Messages) RoomAnswerBelow() string {
+	return Catalog.Format(msgs.locale, "roomAnswerBelow", nil)
+}
+
+// RoomAsksYouFmt says "Asks you about {task}"
+// in the language the app shows.
+func RoomAsksYouFmt(task string) string { return In(i18n.Locale()).RoomAsksYouFmt(task) }
+
+// RoomAsksYouFmt says "Asks you about {task}"
+// in the language of msgs.
+func (msgs Messages) RoomAsksYouFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomAsksYouFmt", map[string]any{"task": task})
+}
+
+// RoomBranchFmt says "On branch {branch}"
+// in the language the app shows.
+func RoomBranchFmt(branch string) string { return In(i18n.Locale()).RoomBranchFmt(branch) }
+
+// RoomBranchFmt says "On branch {branch}"
+// in the language of msgs.
+func (msgs Messages) RoomBranchFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "roomBranchFmt", map[string]any{"branch": branch})
+}
+
+// RoomBringConflictFmt says "Not brought in: {files} conflict with your branch"
+// in the language the app shows.
+func RoomBringConflictFmt(files string) string { return In(i18n.Locale()).RoomBringConflictFmt(files) }
+
+// RoomBringConflictFmt says "Not brought in: {files} conflict with your branch"
+// in the language of msgs.
+func (msgs Messages) RoomBringConflictFmt(files string) string {
+	return Catalog.Format(msgs.locale, "roomBringConflictFmt", map[string]any{"files": files})
+}
+
+// RoomBringDescFmt says "Kong merges {branch} into {base} in the project's folder."
+// in the language the app shows.
+func RoomBringDescFmt(branch string, base string) string {
+	return In(i18n.Locale()).RoomBringDescFmt(branch, base)
+}
+
+// RoomBringDescFmt says "Kong merges {branch} into {base} in the project's folder."
+// in the language of msgs.
+func (msgs Messages) RoomBringDescFmt(branch string, base string) string {
+	return Catalog.Format(msgs.locale, "roomBringDescFmt", map[string]any{"branch": branch, "base": base})
+}
+
+// RoomBringFmt says "Bring into {base}"
+// in the language the app shows.
+func RoomBringFmt(base string) string { return In(i18n.Locale()).RoomBringFmt(base) }
+
+// RoomBringFmt says "Bring into {base}"
+// in the language of msgs.
+func (msgs Messages) RoomBringFmt(base string) string {
+	return Catalog.Format(msgs.locale, "roomBringFmt", map[string]any{"base": base})
+}
+
+// RoomBringNothing says "Nothing new to bring in"
+// in the language the app shows.
+func RoomBringNothing() string { return In(i18n.Locale()).RoomBringNothing() }
+
+// RoomBringNothing says "Nothing new to bring in"
+// in the language of msgs.
+func (msgs Messages) RoomBringNothing() string {
+	return Catalog.Format(msgs.locale, "roomBringNothing", nil)
+}
+
+// RoomBringOK says "Bring it in"
+// in the language the app shows.
+func RoomBringOK() string { return In(i18n.Locale()).RoomBringOK() }
+
+// RoomBringOK says "Bring it in"
+// in the language of msgs.
+func (msgs Messages) RoomBringOK() string {
+	return Catalog.Format(msgs.locale, "roomBringOK", nil)
+}
+
+// RoomBroughtFmt says "Brought in as {commit} · {count, plural, one {# file} other {# files}}"
+// in the language the app shows.
+func RoomBroughtFmt(commit string, count int) string {
+	return In(i18n.Locale()).RoomBroughtFmt(commit, count)
+}
+
+// RoomBroughtFmt says "Brought in as {commit} · {count, plural, one {# file} other {# files}}"
+// in the language of msgs.
+func (msgs Messages) RoomBroughtFmt(commit string, count int) string {
+	return Catalog.Format(msgs.locale, "roomBroughtFmt", map[string]any{"commit": commit, "count": count})
+}
+
+// RoomCancel says "Cancel"
+// in the language the app shows.
+func RoomCancel() string { return In(i18n.Locale()).RoomCancel() }
+
+// RoomCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) RoomCancel() string {
+	return Catalog.Format(msgs.locale, "roomCancel", nil)
+}
+
+// RoomChanges says "Changes"
+// in the language the app shows.
+func RoomChanges() string { return In(i18n.Locale()).RoomChanges() }
+
+// RoomChanges says "Changes"
+// in the language of msgs.
+func (msgs Messages) RoomChanges() string {
+	return Catalog.Format(msgs.locale, "roomChanges", nil)
+}
+
+// RoomChecks says "Checks"
+// in the language the app shows.
+func RoomChecks() string { return In(i18n.Locale()).RoomChecks() }
+
+// RoomChecks says "Checks"
+// in the language of msgs.
+func (msgs Messages) RoomChecks() string {
+	return Catalog.Format(msgs.locale, "roomChecks", nil)
+}
+
+// RoomChooseAgent says "Choose an agent"
+// in the language the app shows.
+func RoomChooseAgent() string { return In(i18n.Locale()).RoomChooseAgent() }
+
+// RoomChooseAgent says "Choose an agent"
+// in the language of msgs.
+func (msgs Messages) RoomChooseAgent() string {
+	return Catalog.Format(msgs.locale, "roomChooseAgent", nil)
+}
+
+// RoomComposerFinishedPlaceholder says "Ask a follow-up"
+// in the language the app shows.
+func RoomComposerFinishedPlaceholder() string {
+	return In(i18n.Locale()).RoomComposerFinishedPlaceholder()
+}
+
+// RoomComposerFinishedPlaceholder says "Ask a follow-up"
+// in the language of msgs.
+func (msgs Messages) RoomComposerFinishedPlaceholder() string {
+	return Catalog.Format(msgs.locale, "roomComposerFinishedPlaceholder", nil)
+}
+
+// RoomComposerLabel says "Message the room"
+// in the language the app shows.
+func RoomComposerLabel() string { return In(i18n.Locale()).RoomComposerLabel() }
+
+// RoomComposerLabel says "Message the room"
+// in the language of msgs.
+func (msgs Messages) RoomComposerLabel() string {
+	return Catalog.Format(msgs.locale, "roomComposerLabel", nil)
+}
+
+// RoomComposerPlaceholder says "Message everyone, or start with @name for one"
+// in the language the app shows.
+func RoomComposerPlaceholder() string { return In(i18n.Locale()).RoomComposerPlaceholder() }
+
+// RoomComposerPlaceholder says "Message everyone, or start with @name for one"
+// in the language of msgs.
+func (msgs Messages) RoomComposerPlaceholder() string {
+	return Catalog.Format(msgs.locale, "roomComposerPlaceholder", nil)
+}
+
+// RoomConversation says "Conversation"
+// in the language the app shows.
+func RoomConversation() string { return In(i18n.Locale()).RoomConversation() }
+
+// RoomConversation says "Conversation"
+// in the language of msgs.
+func (msgs Messages) RoomConversation() string {
+	return Catalog.Format(msgs.locale, "roomConversation", nil)
+}
+
+// RoomDetails says "Details"
+// in the language the app shows.
+func RoomDetails() string { return In(i18n.Locale()).RoomDetails() }
+
+// RoomDetails says "Details"
+// in the language of msgs.
+func (msgs Messages) RoomDetails() string {
+	return Catalog.Format(msgs.locale, "roomDetails", nil)
+}
+
+// RoomDetailsClose says "Close details"
+// in the language the app shows.
+func RoomDetailsClose() string { return In(i18n.Locale()).RoomDetailsClose() }
+
+// RoomDetailsClose says "Close details"
+// in the language of msgs.
+func (msgs Messages) RoomDetailsClose() string {
+	return Catalog.Format(msgs.locale, "roomDetailsClose", nil)
+}
+
+// RoomDelete says "Delete room"
+// in the language the app shows.
+func RoomDelete() string { return In(i18n.Locale()).RoomDelete() }
+
+// RoomDelete says "Delete room"
+// in the language of msgs.
+func (msgs Messages) RoomDelete() string {
+	return Catalog.Format(msgs.locale, "roomDelete", nil)
+}
+
+// RoomDeleteTitle says "Delete this room?"
+// in the language the app shows.
+func RoomDeleteTitle() string { return In(i18n.Locale()).RoomDeleteTitle() }
+
+// RoomDeleteTitle says "Delete this room?"
+// in the language of msgs.
+func (msgs Messages) RoomDeleteTitle() string {
+	return Catalog.Format(msgs.locale, "roomDeleteTitle", nil)
+}
+
+// RoomDeleteDesc says "The room and its conversation go away for good. The chats Kong started for its members move to Archive. The chat that…"
+// in the language the app shows.
+func RoomDeleteDesc() string { return In(i18n.Locale()).RoomDeleteDesc() }
+
+// RoomDeleteDesc says "The room and its conversation go away for good. The chats Kong started for its members move to Archive. The chat that…"
+// in the language of msgs.
+func (msgs Messages) RoomDeleteDesc() string {
+	return Catalog.Format(msgs.locale, "roomDeleteDesc", nil)
+}
+
+// RoomEnd says "End room"
+// in the language the app shows.
+func RoomEnd() string { return In(i18n.Locale()).RoomEnd() }
+
+// RoomEnd says "End room"
+// in the language of msgs.
+func (msgs Messages) RoomEnd() string {
+	return Catalog.Format(msgs.locale, "roomEnd", nil)
+}
+
+// RoomEndDesc says "Every member stops for good, and nothing more can be said in the room. Its sessions and branch stay."
+// in the language the app shows.
+func RoomEndDesc() string { return In(i18n.Locale()).RoomEndDesc() }
+
+// RoomEndDesc says "Every member stops for good, and nothing more can be said in the room. Its sessions and branch stay."
+// in the language of msgs.
+func (msgs Messages) RoomEndDesc() string {
+	return Catalog.Format(msgs.locale, "roomEndDesc", nil)
+}
+
+// RoomEndTitle says "End this room?"
+// in the language the app shows.
+func RoomEndTitle() string { return In(i18n.Locale()).RoomEndTitle() }
+
+// RoomEndTitle says "End this room?"
+// in the language of msgs.
+func (msgs Messages) RoomEndTitle() string {
+	return Catalog.Format(msgs.locale, "roomEndTitle", nil)
+}
+
+// RoomEndedNote says "This room has ended."
+// in the language the app shows.
+func RoomEndedNote() string { return In(i18n.Locale()).RoomEndedNote() }
+
+// RoomEndedNote says "This room has ended."
+// in the language of msgs.
+func (msgs Messages) RoomEndedNote() string {
+	return Catalog.Format(msgs.locale, "roomEndedNote", nil)
+}
+
+// RoomFilesKong says "Let Kong choose"
+// in the language the app shows.
+func RoomFilesKong() string { return In(i18n.Locale()).RoomFilesKong() }
+
+// RoomFilesKong says "Let Kong choose"
+// in the language of msgs.
+func (msgs Messages) RoomFilesKong() string {
+	return Catalog.Format(msgs.locale, "roomFilesKong", nil)
+}
+
+// RoomFilesKongDesc says "Each member gets its own copy when the project uses Git. Otherwise everyone shares one folder."
+// in the language the app shows.
+func RoomFilesKongDesc() string { return In(i18n.Locale()).RoomFilesKongDesc() }
+
+// RoomFilesKongDesc says "Each member gets its own copy when the project uses Git. Otherwise everyone shares one folder."
+// in the language of msgs.
+func (msgs Messages) RoomFilesKongDesc() string {
+	return Catalog.Format(msgs.locale, "roomFilesKongDesc", nil)
+}
+
+// RoomFilesLabel says "Files"
+// in the language the app shows.
+func RoomFilesLabel() string { return In(i18n.Locale()).RoomFilesLabel() }
+
+// RoomFilesLabel says "Files"
+// in the language of msgs.
+func (msgs Messages) RoomFilesLabel() string {
+	return Catalog.Format(msgs.locale, "roomFilesLabel", nil)
+}
+
+// RoomFilesOwn says "Own copies"
+// in the language the app shows.
+func RoomFilesOwn() string { return In(i18n.Locale()).RoomFilesOwn() }
+
+// RoomFilesOwn says "Own copies"
+// in the language of msgs.
+func (msgs Messages) RoomFilesOwn() string {
+	return Catalog.Format(msgs.locale, "roomFilesOwn", nil)
+}
+
+// RoomFilesOwnDesc says "Each member works on its own copy, and Kong merges finished work into the room's branch."
+// in the language the app shows.
+func RoomFilesOwnDesc() string { return In(i18n.Locale()).RoomFilesOwnDesc() }
+
+// RoomFilesOwnDesc says "Each member works on its own copy, and Kong merges finished work into the room's branch."
+// in the language of msgs.
+func (msgs Messages) RoomFilesOwnDesc() string {
+	return Catalog.Format(msgs.locale, "roomFilesOwnDesc", nil)
+}
+
+// RoomFilesShared says "One folder"
+// in the language the app shows.
+func RoomFilesShared() string { return In(i18n.Locale()).RoomFilesShared() }
+
+// RoomFilesShared says "One folder"
+// in the language of msgs.
+func (msgs Messages) RoomFilesShared() string {
+	return Catalog.Format(msgs.locale, "roomFilesShared", nil)
+}
+
+// RoomFilesSharedDesc says "Everyone works in the project's folder and takes care not to edit the same file at once."
+// in the language the app shows.
+func RoomFilesSharedDesc() string { return In(i18n.Locale()).RoomFilesSharedDesc() }
+
+// RoomFilesSharedDesc says "Everyone works in the project's folder and takes care not to edit the same file at once."
+// in the language of msgs.
+func (msgs Messages) RoomFilesSharedDesc() string {
+	return Catalog.Format(msgs.locale, "roomFilesSharedDesc", nil)
+}
+
+// RoomFinishedTaskByFmt says "{who} finished {task}"
+// in the language the app shows.
+func RoomFinishedTaskByFmt(who string, task string) string {
+	return In(i18n.Locale()).RoomFinishedTaskByFmt(who, task)
+}
+
+// RoomFinishedTaskByFmt says "{who} finished {task}"
+// in the language of msgs.
+func (msgs Messages) RoomFinishedTaskByFmt(who string, task string) string {
+	return Catalog.Format(msgs.locale, "roomFinishedTaskByFmt", map[string]any{"who": who, "task": task})
+}
+
+// RoomFinishedTaskFmt says "Finished {task}"
+// in the language the app shows.
+func RoomFinishedTaskFmt(task string) string { return In(i18n.Locale()).RoomFinishedTaskFmt(task) }
+
+// RoomFinishedTaskFmt says "Finished {task}"
+// in the language of msgs.
+func (msgs Messages) RoomFinishedTaskFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomFinishedTaskFmt", map[string]any{"task": task})
+}
+
+// RoomFinishedTitle says "Room finished"
+// in the language the app shows.
+func RoomFinishedTitle() string { return In(i18n.Locale()).RoomFinishedTitle() }
+
+// RoomFinishedTitle says "Room finished"
+// in the language of msgs.
+func (msgs Messages) RoomFinishedTitle() string {
+	return Catalog.Format(msgs.locale, "roomFinishedTitle", nil)
+}
+
+// RoomGiveTaskFmt says "Give {task} to"
+// in the language the app shows.
+func RoomGiveTaskFmt(task string) string { return In(i18n.Locale()).RoomGiveTaskFmt(task) }
+
+// RoomGiveTaskFmt says "Give {task} to"
+// in the language of msgs.
+func (msgs Messages) RoomGiveTaskFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomGiveTaskFmt", map[string]any{"task": task})
+}
+
+// RoomGiveTo says "Give to"
+// in the language the app shows.
+func RoomGiveTo() string { return In(i18n.Locale()).RoomGiveTo() }
+
+// RoomGiveTo says "Give to"
+// in the language of msgs.
+func (msgs Messages) RoomGiveTo() string {
+	return Catalog.Format(msgs.locale, "roomGiveTo", nil)
+}
+
+// RoomGoOn says "Go on"
+// in the language the app shows.
+func RoomGoOn() string { return In(i18n.Locale()).RoomGoOn() }
+
+// RoomGoOn says "Go on"
+// in the language of msgs.
+func (msgs Messages) RoomGoOn() string {
+	return Catalog.Format(msgs.locale, "roomGoOn", nil)
+}
+
+// RoomGoal says "Goal"
+// in the language the app shows.
+func RoomGoal() string { return In(i18n.Locale()).RoomGoal() }
+
+// RoomGoal says "Goal"
+// in the language of msgs.
+func (msgs Messages) RoomGoal() string {
+	return Catalog.Format(msgs.locale, "roomGoal", nil)
+}
+
+// RoomGoalLabel says "What should they do?"
+// in the language the app shows.
+func RoomGoalLabel() string { return In(i18n.Locale()).RoomGoalLabel() }
+
+// RoomGoalLabel says "What should they do?"
+// in the language of msgs.
+func (msgs Messages) RoomGoalLabel() string {
+	return Catalog.Format(msgs.locale, "roomGoalLabel", nil)
+}
+
+// RoomGoalPlaceholder says "Describe the job. The members split it into tasks."
+// in the language the app shows.
+func RoomGoalPlaceholder() string { return In(i18n.Locale()).RoomGoalPlaceholder() }
+
+// RoomGoalPlaceholder says "Describe the job. The members split it into tasks."
+// in the language of msgs.
+func (msgs Messages) RoomGoalPlaceholder() string {
+	return Catalog.Format(msgs.locale, "roomGoalPlaceholder", nil)
+}
+
+// RoomHowLabel says "How they work"
+// in the language the app shows.
+func RoomHowLabel() string { return In(i18n.Locale()).RoomHowLabel() }
+
+// RoomHowLabel says "How they work"
+// in the language of msgs.
+func (msgs Messages) RoomHowLabel() string {
+	return Catalog.Format(msgs.locale, "roomHowLabel", nil)
+}
+
+// RoomInviteDesc says "New members read the room so far and pick up free tasks."
+// in the language the app shows.
+func RoomInviteDesc() string { return In(i18n.Locale()).RoomInviteDesc() }
+
+// RoomInviteDesc says "New members read the room so far and pick up free tasks."
+// in the language of msgs.
+func (msgs Messages) RoomInviteDesc() string {
+	return Catalog.Format(msgs.locale, "roomInviteDesc", nil)
+}
+
+// RoomInviteOK says "Add"
+// in the language the app shows.
+func RoomInviteOK() string { return In(i18n.Locale()).RoomInviteOK() }
+
+// RoomInviteOK says "Add"
+// in the language of msgs.
+func (msgs Messages) RoomInviteOK() string {
+	return Catalog.Format(msgs.locale, "roomInviteOK", nil)
+}
+
+// RoomKongPicksFmt says "Kong picks one to {work}"
+// in the language the app shows.
+func RoomKongPicksFmt(work string) string { return In(i18n.Locale()).RoomKongPicksFmt(work) }
+
+// RoomKongPicksFmt says "Kong picks one to {work}"
+// in the language of msgs.
+func (msgs Messages) RoomKongPicksFmt(work string) string {
+	return Catalog.Format(msgs.locale, "roomKongPicksFmt", map[string]any{"work": work})
+}
+
+// RoomLoading says "Loading the room…"
+// in the language the app shows.
+func RoomLoading() string { return In(i18n.Locale()).RoomLoading() }
+
+// RoomLoading says "Loading the room…"
+// in the language of msgs.
+func (msgs Messages) RoomLoading() string {
+	return Catalog.Format(msgs.locale, "roomLoading", nil)
+}
+
+// RoomMemberApprovalFmt says "{name} needs your approval"
+// in the language the app shows.
+func RoomMemberApprovalFmt(name string) string { return In(i18n.Locale()).RoomMemberApprovalFmt(name) }
+
+// RoomMemberApprovalFmt says "{name} needs your approval"
+// in the language of msgs.
+func (msgs Messages) RoomMemberApprovalFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomMemberApprovalFmt", map[string]any{"name": name})
+}
+
+// RoomMemberAsksFmt says "{name} asks about {task}"
+// in the language the app shows.
+func RoomMemberAsksFmt(name string, task string) string {
+	return In(i18n.Locale()).RoomMemberAsksFmt(name, task)
+}
+
+// RoomMemberAsksFmt says "{name} asks about {task}"
+// in the language of msgs.
+func (msgs Messages) RoomMemberAsksFmt(name string, task string) string {
+	return Catalog.Format(msgs.locale, "roomMemberAsksFmt", map[string]any{"name": name, "task": task})
+}
+
+// RoomMemberLeft says "Left"
+// in the language the app shows.
+func RoomMemberLeft() string { return In(i18n.Locale()).RoomMemberLeft() }
+
+// RoomMemberLeft says "Left"
+// in the language of msgs.
+func (msgs Messages) RoomMemberLeft() string {
+	return Catalog.Format(msgs.locale, "roomMemberLeft", nil)
+}
+
+// RoomMemberStoppedFmt says "{name} stopped: {why}"
+// in the language the app shows.
+func RoomMemberStoppedFmt(name string, why string) string {
+	return In(i18n.Locale()).RoomMemberStoppedFmt(name, why)
+}
+
+// RoomMemberStoppedFmt says "{name} stopped: {why}"
+// in the language of msgs.
+func (msgs Messages) RoomMemberStoppedFmt(name string, why string) string {
+	return Catalog.Format(msgs.locale, "roomMemberStoppedFmt", map[string]any{"name": name, "why": why})
+}
+
+// RoomMemberWhere says "Runs on"
+// in the language the app shows.
+func RoomMemberWhere() string { return In(i18n.Locale()).RoomMemberWhere() }
+
+// RoomMemberWhere says "Runs on"
+// in the language of msgs.
+func (msgs Messages) RoomMemberWhere() string {
+	return Catalog.Format(msgs.locale, "roomMemberWhere", nil)
+}
+
+// RoomMemberWho says "Who"
+// in the language the app shows.
+func RoomMemberWho() string { return In(i18n.Locale()).RoomMemberWho() }
+
+// RoomMemberWho says "Who"
+// in the language of msgs.
+func (msgs Messages) RoomMemberWho() string {
+	return Catalog.Format(msgs.locale, "roomMemberWho", nil)
+}
+
+// RoomMembers says "Members"
+// in the language the app shows.
+func RoomMembers() string { return In(i18n.Locale()).RoomMembers() }
+
+// RoomMembers says "Members"
+// in the language of msgs.
+func (msgs Messages) RoomMembers() string {
+	return Catalog.Format(msgs.locale, "roomMembers", nil)
+}
+
+// RoomMergeConflictFmt says "Conflicts in {files}"
+// in the language the app shows.
+func RoomMergeConflictFmt(files string) string { return In(i18n.Locale()).RoomMergeConflictFmt(files) }
+
+// RoomMergeConflictFmt says "Conflicts in {files}"
+// in the language of msgs.
+func (msgs Messages) RoomMergeConflictFmt(files string) string {
+	return Catalog.Format(msgs.locale, "roomMergeConflictFmt", map[string]any{"files": files})
+}
+
+// RoomMergedFmt says "Merged as {commit} · {count, plural, one {# file} other {# files}}"
+// in the language the app shows.
+func RoomMergedFmt(commit string, count int) string {
+	return In(i18n.Locale()).RoomMergedFmt(commit, count)
+}
+
+// RoomMergedFmt says "Merged as {commit} · {count, plural, one {# file} other {# files}}"
+// in the language of msgs.
+func (msgs Messages) RoomMergedFmt(commit string, count int) string {
+	return Catalog.Format(msgs.locale, "roomMergedFmt", map[string]any{"commit": commit, "count": count})
+}
+
+// RoomMissingDesc says "Its computer may not be connected right now, or the room was removed."
+// in the language the app shows.
+func RoomMissingDesc() string { return In(i18n.Locale()).RoomMissingDesc() }
+
+// RoomMissingDesc says "Its computer may not be connected right now, or the room was removed."
+// in the language of msgs.
+func (msgs Messages) RoomMissingDesc() string {
+	return Catalog.Format(msgs.locale, "roomMissingDesc", nil)
+}
+
+// RoomMissingTitle says "This room isn't available"
+// in the language the app shows.
+func RoomMissingTitle() string { return In(i18n.Locale()).RoomMissingTitle() }
+
+// RoomMissingTitle says "This room isn't available"
+// in the language of msgs.
+func (msgs Messages) RoomMissingTitle() string {
+	return Catalog.Format(msgs.locale, "roomMissingTitle", nil)
+}
+
+// RoomModeEach says "Each on their own"
+// in the language the app shows.
+func RoomModeEach() string { return In(i18n.Locale()).RoomModeEach() }
+
+// RoomModeEach says "Each on their own"
+// in the language of msgs.
+func (msgs Messages) RoomModeEach() string {
+	return Catalog.Format(msgs.locale, "roomModeEach", nil)
+}
+
+// RoomModeEachDesc says "Everyone answers the same question alone, then one member compares the answers."
+// in the language the app shows.
+func RoomModeEachDesc() string { return In(i18n.Locale()).RoomModeEachDesc() }
+
+// RoomModeEachDesc says "Everyone answers the same question alone, then one member compares the answers."
+// in the language of msgs.
+func (msgs Messages) RoomModeEachDesc() string {
+	return Catalog.Format(msgs.locale, "roomModeEachDesc", nil)
+}
+
+// RoomModeSplit says "Split the work"
+// in the language the app shows.
+func RoomModeSplit() string { return In(i18n.Locale()).RoomModeSplit() }
+
+// RoomModeSplit says "Split the work"
+// in the language of msgs.
+func (msgs Messages) RoomModeSplit() string {
+	return Catalog.Format(msgs.locale, "roomModeSplit", nil)
+}
+
+// RoomModeSplitDesc says "The members split the job into tasks and take them, then one member reviews the result."
+// in the language the app shows.
+func RoomModeSplitDesc() string { return In(i18n.Locale()).RoomModeSplitDesc() }
+
+// RoomModeSplitDesc says "The members split the job into tasks and take them, then one member reviews the result."
+// in the language of msgs.
+func (msgs Messages) RoomModeSplitDesc() string {
+	return Catalog.Format(msgs.locale, "roomModeSplitDesc", nil)
+}
+
+// RoomMore says "More"
+// in the language the app shows.
+func RoomMore() string { return In(i18n.Locale()).RoomMore() }
+
+// RoomMore says "More"
+// in the language of msgs.
+func (msgs Messages) RoomMore() string {
+	return Catalog.Format(msgs.locale, "roomMore", nil)
+}
+
+// RoomMoreFilesFmt says "{count, plural, one {and # more file} other {and # more files}}"
+// in the language the app shows.
+func RoomMoreFilesFmt(count int) string { return In(i18n.Locale()).RoomMoreFilesFmt(count) }
+
+// RoomMoreFilesFmt says "{count, plural, one {and # more file} other {and # more files}}"
+// in the language of msgs.
+func (msgs Messages) RoomMoreFilesFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomMoreFilesFmt", map[string]any{"count": count})
+}
+
+// RoomNoChanges says "No changes yet"
+// in the language the app shows.
+func RoomNoChanges() string { return In(i18n.Locale()).RoomNoChanges() }
+
+// RoomNoChanges says "No changes yet"
+// in the language of msgs.
+func (msgs Messages) RoomNoChanges() string {
+	return Catalog.Format(msgs.locale, "roomNoChanges", nil)
+}
+
+// RoomOnComputerFmt says "On {name}"
+// in the language the app shows.
+func RoomOnComputerFmt(name string) string { return In(i18n.Locale()).RoomOnComputerFmt(name) }
+
+// RoomOnComputerFmt says "On {name}"
+// in the language of msgs.
+func (msgs Messages) RoomOnComputerFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomOnComputerFmt", map[string]any{"name": name})
+}
+
+// RoomOnProjectComputer says "On the project's computer"
+// in the language the app shows.
+func RoomOnProjectComputer() string { return In(i18n.Locale()).RoomOnProjectComputer() }
+
+// RoomOnProjectComputer says "On the project's computer"
+// in the language of msgs.
+func (msgs Messages) RoomOnProjectComputer() string {
+	return Catalog.Format(msgs.locale, "roomOnProjectComputer", nil)
+}
+
+// RoomOpenDesc says "Several agents work on one job together and talk in one room."
+// in the language the app shows.
+func RoomOpenDesc() string { return In(i18n.Locale()).RoomOpenDesc() }
+
+// RoomOpenDesc says "Several agents work on one job together and talk in one room."
+// in the language of msgs.
+func (msgs Messages) RoomOpenDesc() string {
+	return Catalog.Format(msgs.locale, "roomOpenDesc", nil)
+}
+
+// RoomOpenOK says "Start"
+// in the language the app shows.
+func RoomOpenOK() string { return In(i18n.Locale()).RoomOpenOK() }
+
+// RoomOpenOK says "Start"
+// in the language of msgs.
+func (msgs Messages) RoomOpenOK() string {
+	return Catalog.Format(msgs.locale, "roomOpenOK", nil)
+}
+
+// RoomOpenSession says "Open session"
+// in the language the app shows.
+func RoomOpenSession() string { return In(i18n.Locale()).RoomOpenSession() }
+
+// RoomOpenSession says "Open session"
+// in the language of msgs.
+func (msgs Messages) RoomOpenSession() string {
+	return Catalog.Format(msgs.locale, "roomOpenSession", nil)
+}
+
+// RoomOpenSessionOfFmt says "Open {name}'s session"
+// in the language the app shows.
+func RoomOpenSessionOfFmt(name string) string { return In(i18n.Locale()).RoomOpenSessionOfFmt(name) }
+
+// RoomOpenSessionOfFmt says "Open {name}'s session"
+// in the language of msgs.
+func (msgs Messages) RoomOpenSessionOfFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomOpenSessionOfFmt", map[string]any{"name": name})
+}
+
+// RoomOpenTitle says "Work together"
+// in the language the app shows.
+func RoomOpenTitle() string { return In(i18n.Locale()).RoomOpenTitle() }
+
+// RoomOpenTitle says "Work together"
+// in the language of msgs.
+func (msgs Messages) RoomOpenTitle() string {
+	return Catalog.Format(msgs.locale, "roomOpenTitle", nil)
+}
+
+// RoomOpenerJoins says "This chat joins the room too."
+// in the language the app shows.
+func RoomOpenerJoins() string { return In(i18n.Locale()).RoomOpenerJoins() }
+
+// RoomOpenerJoins says "This chat joins the room too."
+// in the language of msgs.
+func (msgs Messages) RoomOpenerJoins() string {
+	return Catalog.Format(msgs.locale, "roomOpenerJoins", nil)
+}
+
+// RoomOpening says "Starting…"
+// in the language the app shows.
+func RoomOpening() string { return In(i18n.Locale()).RoomOpening() }
+
+// RoomOpening says "Starting…"
+// in the language of msgs.
+func (msgs Messages) RoomOpening() string {
+	return Catalog.Format(msgs.locale, "roomOpening", nil)
+}
+
+// RoomOthersWorkingFmt says "{count, plural, one {+# more working} other {+# more working}}"
+// in the language the app shows.
+func RoomOthersWorkingFmt(count int) string { return In(i18n.Locale()).RoomOthersWorkingFmt(count) }
+
+// RoomOthersWorkingFmt says "{count, plural, one {+# more working} other {+# more working}}"
+// in the language of msgs.
+func (msgs Messages) RoomOthersWorkingFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomOthersWorkingFmt", map[string]any{"count": count})
+}
+
+// RoomPause says "Pause"
+// in the language the app shows.
+func RoomPause() string { return In(i18n.Locale()).RoomPause() }
+
+// RoomPause says "Pause"
+// in the language of msgs.
+func (msgs Messages) RoomPause() string {
+	return Catalog.Format(msgs.locale, "roomPause", nil)
+}
+
+// RoomQuietFmt says "{count, plural, one {No activity for # minute} other {No activity for # minutes}}"
+// in the language the app shows.
+func RoomQuietFmt(count int) string { return In(i18n.Locale()).RoomQuietFmt(count) }
+
+// RoomQuietFmt says "{count, plural, one {No activity for # minute} other {No activity for # minutes}}"
+// in the language of msgs.
+func (msgs Messages) RoomQuietFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomQuietFmt", map[string]any{"count": count})
+}
+
+// RoomRemoveMember says "Remove"
+// in the language the app shows.
+func RoomRemoveMember() string { return In(i18n.Locale()).RoomRemoveMember() }
+
+// RoomRemoveMember says "Remove"
+// in the language of msgs.
+func (msgs Messages) RoomRemoveMember() string {
+	return Catalog.Format(msgs.locale, "roomRemoveMember", nil)
+}
+
+// RoomSend says "Send"
+// in the language the app shows.
+func RoomSend() string { return In(i18n.Locale()).RoomSend() }
+
+// RoomSend says "Send"
+// in the language of msgs.
+func (msgs Messages) RoomSend() string {
+	return Catalog.Format(msgs.locale, "roomSend", nil)
+}
+
+// RoomShowLess says "Show less"
+// in the language the app shows.
+func RoomShowLess() string { return In(i18n.Locale()).RoomShowLess() }
+
+// RoomShowLess says "Show less"
+// in the language of msgs.
+func (msgs Messages) RoomShowLess() string {
+	return Catalog.Format(msgs.locale, "roomShowLess", nil)
+}
+
+// RoomShowMore says "Show more"
+// in the language the app shows.
+func RoomShowMore() string { return In(i18n.Locale()).RoomShowMore() }
+
+// RoomShowMore says "Show more"
+// in the language of msgs.
+func (msgs Messages) RoomShowMore() string {
+	return Catalog.Format(msgs.locale, "roomShowMore", nil)
+}
+
+// RoomStateEnded says "Ended"
+// in the language the app shows.
+func RoomStateEnded() string { return In(i18n.Locale()).RoomStateEnded() }
+
+// RoomStateEnded says "Ended"
+// in the language of msgs.
+func (msgs Messages) RoomStateEnded() string {
+	return Catalog.Format(msgs.locale, "roomStateEnded", nil)
+}
+
+// RoomStateFinished says "Finished"
+// in the language the app shows.
+func RoomStateFinished() string { return In(i18n.Locale()).RoomStateFinished() }
+
+// RoomStateFinished says "Finished"
+// in the language of msgs.
+func (msgs Messages) RoomStateFinished() string {
+	return Catalog.Format(msgs.locale, "roomStateFinished", nil)
+}
+
+// RoomStatePaused says "Paused"
+// in the language the app shows.
+func RoomStatePaused() string { return In(i18n.Locale()).RoomStatePaused() }
+
+// RoomStatePaused says "Paused"
+// in the language of msgs.
+func (msgs Messages) RoomStatePaused() string {
+	return Catalog.Format(msgs.locale, "roomStatePaused", nil)
+}
+
+// RoomStateReviewing says "Reviewing"
+// in the language the app shows.
+func RoomStateReviewing() string { return In(i18n.Locale()).RoomStateReviewing() }
+
+// RoomStateReviewing says "Reviewing"
+// in the language of msgs.
+func (msgs Messages) RoomStateReviewing() string {
+	return Catalog.Format(msgs.locale, "roomStateReviewing", nil)
+}
+
+// RoomStateWorking says "Working"
+// in the language the app shows.
+func RoomStateWorking() string { return In(i18n.Locale()).RoomStateWorking() }
+
+// RoomStateWorking says "Working"
+// in the language of msgs.
+func (msgs Messages) RoomStateWorking() string {
+	return Catalog.Format(msgs.locale, "roomStateWorking", nil)
+}
+
+// RoomSummary says "Summary"
+// in the language the app shows.
+func RoomSummary() string { return In(i18n.Locale()).RoomSummary() }
+
+// RoomSummary says "Summary"
+// in the language of msgs.
+func (msgs Messages) RoomSummary() string {
+	return Catalog.Format(msgs.locale, "roomSummary", nil)
+}
+
+// RoomSummaryAskingFmt says "{count, plural, one {# question waits for your answer} other {# questions wait for your answer}}"
+// in the language the app shows.
+func RoomSummaryAskingFmt(count int) string { return In(i18n.Locale()).RoomSummaryAskingFmt(count) }
+
+// RoomSummaryAskingFmt says "{count, plural, one {# question waits for your answer} other {# questions wait for your answer}}"
+// in the language of msgs.
+func (msgs Messages) RoomSummaryAskingFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomSummaryAskingFmt", map[string]any{"count": count})
+}
+
+// RoomSummaryConflictsFmt says "{count, plural, one {# task has conflicts} other {# tasks have conflicts}}"
+// in the language the app shows.
+func RoomSummaryConflictsFmt(count int) string {
+	return In(i18n.Locale()).RoomSummaryConflictsFmt(count)
+}
+
+// RoomSummaryConflictsFmt says "{count, plural, one {# task has conflicts} other {# tasks have conflicts}}"
+// in the language of msgs.
+func (msgs Messages) RoomSummaryConflictsFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomSummaryConflictsFmt", map[string]any{"count": count})
+}
+
+// RoomSummaryFailedChecksFmt says "{count, plural, one {# check failed} other {# checks failed}}"
+// in the language the app shows.
+func RoomSummaryFailedChecksFmt(count int) string {
+	return In(i18n.Locale()).RoomSummaryFailedChecksFmt(count)
+}
+
+// RoomSummaryFailedChecksFmt says "{count, plural, one {# check failed} other {# checks failed}}"
+// in the language of msgs.
+func (msgs Messages) RoomSummaryFailedChecksFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomSummaryFailedChecksFmt", map[string]any{"count": count})
+}
+
+// RoomSummaryFinished says "The work is done."
+// in the language the app shows.
+func RoomSummaryFinished() string { return In(i18n.Locale()).RoomSummaryFinished() }
+
+// RoomSummaryFinished says "The work is done."
+// in the language of msgs.
+func (msgs Messages) RoomSummaryFinished() string {
+	return Catalog.Format(msgs.locale, "roomSummaryFinished", nil)
+}
+
+// RoomSummaryTasksFmt says "Tasks done: {done} of {total}"
+// in the language the app shows.
+func RoomSummaryTasksFmt(done string, total string) string {
+	return In(i18n.Locale()).RoomSummaryTasksFmt(done, total)
+}
+
+// RoomSummaryTasksFmt says "Tasks done: {done} of {total}"
+// in the language of msgs.
+func (msgs Messages) RoomSummaryTasksFmt(done string, total string) string {
+	return Catalog.Format(msgs.locale, "roomSummaryTasksFmt", map[string]any{"done": done, "total": total})
+}
+
+// RoomSummaryWaitingFmt says "{count, plural, one {# task waits for you} other {# tasks wait for you}}"
+// in the language the app shows.
+func RoomSummaryWaitingFmt(count int) string { return In(i18n.Locale()).RoomSummaryWaitingFmt(count) }
+
+// RoomSummaryWaitingFmt says "{count, plural, one {# task waits for you} other {# tasks wait for you}}"
+// in the language of msgs.
+func (msgs Messages) RoomSummaryWaitingFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomSummaryWaitingFmt", map[string]any{"count": count})
+}
+
+// RoomTalkTo says "Talk to"
+// in the language the app shows.
+func RoomTalkTo() string { return In(i18n.Locale()).RoomTalkTo() }
+
+// RoomTalkTo says "Talk to"
+// in the language of msgs.
+func (msgs Messages) RoomTalkTo() string {
+	return Catalog.Format(msgs.locale, "roomTalkTo", nil)
+}
+
+// RoomTaskAsking says "Asking you"
+// in the language the app shows.
+func RoomTaskAsking() string { return In(i18n.Locale()).RoomTaskAsking() }
+
+// RoomTaskAsking says "Asking you"
+// in the language of msgs.
+func (msgs Messages) RoomTaskAsking() string {
+	return Catalog.Format(msgs.locale, "roomTaskAsking", nil)
+}
+
+// RoomTaskWaiting says "Waiting for you"
+// in the language the app shows.
+func RoomTaskWaiting() string { return In(i18n.Locale()).RoomTaskWaiting() }
+
+// RoomTaskWaiting says "Waiting for you"
+// in the language of msgs.
+func (msgs Messages) RoomTaskWaiting() string {
+	return Catalog.Format(msgs.locale, "roomTaskWaiting", nil)
+}
+
+// RoomTasksProgressFmt says "{done} of {total} done"
+// in the language the app shows.
+func RoomTasksProgressFmt(done string, total string) string {
+	return In(i18n.Locale()).RoomTasksProgressFmt(done, total)
+}
+
+// RoomTasksProgressFmt says "{done} of {total} done"
+// in the language of msgs.
+func (msgs Messages) RoomTasksProgressFmt(done string, total string) string {
+	return Catalog.Format(msgs.locale, "roomTasksProgressFmt", map[string]any{"done": done, "total": total})
+}
+
+// RoomTasksTitle says "Tasks"
+// in the language the app shows.
+func RoomTasksTitle() string { return In(i18n.Locale()).RoomTasksTitle() }
+
+// RoomTasksTitle says "Tasks"
+// in the language of msgs.
+func (msgs Messages) RoomTasksTitle() string {
+	return Catalog.Format(msgs.locale, "roomTasksTitle", nil)
+}
+
+// RoomTimeline says "Timeline"
+// in the language the app shows.
+func RoomTimeline() string { return In(i18n.Locale()).RoomTimeline() }
+
+// RoomTimeline says "Timeline"
+// in the language of msgs.
+func (msgs Messages) RoomTimeline() string {
+	return Catalog.Format(msgs.locale, "roomTimeline", nil)
+}
+
+// RoomToFmt says "To {name}"
+// in the language the app shows.
+func RoomToFmt(name string) string { return In(i18n.Locale()).RoomToFmt(name) }
+
+// RoomToFmt says "To {name}"
+// in the language of msgs.
+func (msgs Messages) RoomToFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomToFmt", map[string]any{"name": name})
+}
+
+// RoomViewChanges says "View changes"
+// in the language the app shows.
+func RoomViewChanges() string { return In(i18n.Locale()).RoomViewChanges() }
+
+// RoomViewChanges says "View changes"
+// in the language of msgs.
+func (msgs Messages) RoomViewChanges() string {
+	return Catalog.Format(msgs.locale, "roomViewChanges", nil)
+}
+
+// RoomWhoTitle says "Who's doing what"
+// in the language the app shows.
+func RoomWhoTitle() string { return In(i18n.Locale()).RoomWhoTitle() }
+
+// RoomWhoTitle says "Who's doing what"
+// in the language of msgs.
+func (msgs Messages) RoomWhoTitle() string {
+	return Catalog.Format(msgs.locale, "roomWhoTitle", nil)
+}
+
+// RoomWorkBuild says "build"
+// in the language the app shows.
+func RoomWorkBuild() string { return In(i18n.Locale()).RoomWorkBuild() }
+
+// RoomWorkBuild says "build"
+// in the language of msgs.
+func (msgs Messages) RoomWorkBuild() string {
+	return Catalog.Format(msgs.locale, "roomWorkBuild", nil)
+}
+
+// RoomWorkCheck says "check the work"
+// in the language the app shows.
+func RoomWorkCheck() string { return In(i18n.Locale()).RoomWorkCheck() }
+
+// RoomWorkCheck says "check the work"
+// in the language of msgs.
+func (msgs Messages) RoomWorkCheck() string {
+	return Catalog.Format(msgs.locale, "roomWorkCheck", nil)
+}
+
+// RoomWorkPlan says "plan"
+// in the language the app shows.
+func RoomWorkPlan() string { return In(i18n.Locale()).RoomWorkPlan() }
+
+// RoomWorkPlan says "plan"
+// in the language of msgs.
+func (msgs Messages) RoomWorkPlan() string {
+	return Catalog.Format(msgs.locale, "roomWorkPlan", nil)
+}
+
+// RoomWorkResearch says "research"
+// in the language the app shows.
+func RoomWorkResearch() string { return In(i18n.Locale()).RoomWorkResearch() }
+
+// RoomWorkResearch says "research"
+// in the language of msgs.
+func (msgs Messages) RoomWorkResearch() string {
+	return Catalog.Format(msgs.locale, "roomWorkResearch", nil)
+}
+
+// RoomYourAnswer says "Your answer"
+// in the language the app shows.
+func RoomYourAnswer() string { return In(i18n.Locale()).RoomYourAnswer() }
+
+// RoomYourAnswer says "Your answer"
+// in the language of msgs.
+func (msgs Messages) RoomYourAnswer() string {
+	return Catalog.Format(msgs.locale, "roomYourAnswer", nil)
+}
+
+// RoomDiffTitleFmt says "{title}: changes"
+// in the language the app shows.
+func RoomDiffTitleFmt(title string) string { return In(i18n.Locale()).RoomDiffTitleFmt(title) }
+
+// RoomDiffTitleFmt says "{title}: changes"
+// in the language of msgs.
+func (msgs Messages) RoomDiffTitleFmt(title string) string {
+	return Catalog.Format(msgs.locale, "roomDiffTitleFmt", map[string]any{"title": title})
+}
+
+// RoomSidebarMetaFmt says "{count, plural, one {# agent} other {# agents}}"
+// in the language the app shows.
+func RoomSidebarMetaFmt(count int) string { return In(i18n.Locale()).RoomSidebarMetaFmt(count) }
+
+// RoomSidebarMetaFmt says "{count, plural, one {# agent} other {# agents}}"
+// in the language of msgs.
+func (msgs Messages) RoomSidebarMetaFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomSidebarMetaFmt", map[string]any{"count": count})
+}
+
+// RoomSidebarMemberChats says "{count, plural, one {# member chat} other {# member chats}}"
+// in the language the app shows.
+func RoomSidebarMemberChats(count int) string { return In(i18n.Locale()).RoomSidebarMemberChats(count) }
+
+// RoomSidebarMemberChats says "{count, plural, one {# member chat} other {# member chats}}"
+// in the language of msgs.
+func (msgs Messages) RoomSidebarMemberChats(count int) string {
+	return Catalog.Format(msgs.locale, "roomSidebarMemberChats", map[string]any{"count": count})
+}
+
+// RoomSidebarWaitingFmt says "{count, plural, one {# thing waits for you} other {# things wait for you}}"
+// in the language the app shows.
+func RoomSidebarWaitingFmt(count int) string { return In(i18n.Locale()).RoomSidebarWaitingFmt(count) }
+
+// RoomSidebarWaitingFmt says "{count, plural, one {# thing waits for you} other {# things wait for you}}"
+// in the language of msgs.
+func (msgs Messages) RoomSidebarWaitingFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomSidebarWaitingFmt", map[string]any{"count": count})
+}
+
+// RoomMemberOfFmt says "In {room}"
+// in the language the app shows.
+func RoomMemberOfFmt(room string) string { return In(i18n.Locale()).RoomMemberOfFmt(room) }
+
+// RoomMemberOfFmt says "In {room}"
+// in the language of msgs.
+func (msgs Messages) RoomMemberOfFmt(room string) string {
+	return Catalog.Format(msgs.locale, "roomMemberOfFmt", map[string]any{"room": room})
+}
+
+// RoomBotCardOverFmt says "Room · {project}"
+// in the language the app shows.
+func RoomBotCardOverFmt(project string) string { return In(i18n.Locale()).RoomBotCardOverFmt(project) }
+
+// RoomBotCardOverFmt says "Room · {project}"
+// in the language of msgs.
+func (msgs Messages) RoomBotCardOverFmt(project string) string {
+	return Catalog.Format(msgs.locale, "roomBotCardOverFmt", map[string]any{"project": project})
+}
+
+// RoomOpenRoom says "Open room"
+// in the language the app shows.
+func RoomOpenRoom() string { return In(i18n.Locale()).RoomOpenRoom() }
+
+// RoomOpenRoom says "Open room"
+// in the language of msgs.
+func (msgs Messages) RoomOpenRoom() string {
+	return Catalog.Format(msgs.locale, "roomOpenRoom", nil)
+}
+
+// SysNotifRoomWakeFmt says "{room}: {why}"
+// in the language the app shows.
+func SysNotifRoomWakeFmt(room string, why string) string {
+	return In(i18n.Locale()).SysNotifRoomWakeFmt(room, why)
+}
+
+// SysNotifRoomWakeFmt says "{room}: {why}"
+// in the language of msgs.
+func (msgs Messages) SysNotifRoomWakeFmt(room string, why string) string {
+	return Catalog.Format(msgs.locale, "sysNotifRoomWakeFmt", map[string]any{"room": room, "why": why})
+}
+
+// AgentCheckReply says "Have another agent check"
+// in the language the app shows.
+func AgentCheckReply() string { return In(i18n.Locale()).AgentCheckReply() }
+
+// AgentCheckReply says "Have another agent check"
+// in the language of msgs.
+func (msgs Messages) AgentCheckReply() string {
+	return Catalog.Format(msgs.locale, "agentCheckReply", nil)
+}
+
+// AgentCheckingReply says "Another agent is starting…"
+// in the language the app shows.
+func AgentCheckingReply() string { return In(i18n.Locale()).AgentCheckingReply() }
+
+// AgentCheckingReply says "Another agent is starting…"
+// in the language of msgs.
+func (msgs Messages) AgentCheckingReply() string {
+	return Catalog.Format(msgs.locale, "agentCheckingReply", nil)
+}
+
+// AgentCheckReplyKongPicks says "Let Kong pick"
+// in the language the app shows.
+func AgentCheckReplyKongPicks() string { return In(i18n.Locale()).AgentCheckReplyKongPicks() }
+
+// AgentCheckReplyKongPicks says "Let Kong pick"
+// in the language of msgs.
+func (msgs Messages) AgentCheckReplyKongPicks() string {
+	return Catalog.Format(msgs.locale, "agentCheckReplyKongPicks", nil)
+}
+
+// AgentCheckReplyKongPicksDesc says "An agent on another engine when there is one"
+// in the language the app shows.
+func AgentCheckReplyKongPicksDesc() string { return In(i18n.Locale()).AgentCheckReplyKongPicksDesc() }
+
+// AgentCheckReplyKongPicksDesc says "An agent on another engine when there is one"
+// in the language of msgs.
+func (msgs Messages) AgentCheckReplyKongPicksDesc() string {
+	return Catalog.Format(msgs.locale, "agentCheckReplyKongPicksDesc", nil)
+}
+
+// AgentCheckReplySent says "Another agent is checking this reply. This chat tells you what it finds."
+// in the language the app shows.
+func AgentCheckReplySent() string { return In(i18n.Locale()).AgentCheckReplySent() }
+
+// AgentCheckReplySent says "Another agent is checking this reply. This chat tells you what it finds."
+// in the language of msgs.
+func (msgs Messages) AgentCheckReplySent() string {
+	return Catalog.Format(msgs.locale, "agentCheckReplySent", nil)
+}
+
+// AgentSlashHiveDesc says "Have several agents work on this together"
+// in the language the app shows.
+func AgentSlashHiveDesc() string { return In(i18n.Locale()).AgentSlashHiveDesc() }
+
+// AgentSlashHiveDesc says "Have several agents work on this together"
+// in the language of msgs.
+func (msgs Messages) AgentSlashHiveDesc() string {
+	return Catalog.Format(msgs.locale, "agentSlashHiveDesc", nil)
+}
+
+// RoomPausedByYou says "You paused the room"
+// in the language the app shows.
+func RoomPausedByYou() string { return In(i18n.Locale()).RoomPausedByYou() }
+
+// RoomPausedByYou says "You paused the room"
+// in the language of msgs.
+func (msgs Messages) RoomPausedByYou() string {
+	return Catalog.Format(msgs.locale, "roomPausedByYou", nil)
 }

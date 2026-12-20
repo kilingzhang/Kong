@@ -28,7 +28,7 @@ func TestGatewayCapabilitiesRegistryAndInvoke(t *testing.T) {
 		if !capDesc.CLIExposed {
 			t.Fatalf("expected only CLI-exposed capabilities, got %q", capDesc.Name)
 		}
-		if capDesc.Name == ToolGoalComplete || capDesc.Name == ToolSwarmWait {
+		if capDesc.Name == ToolGoalComplete {
 			t.Fatalf("MCP-only capability %q should not be CLI-exposed", capDesc.Name)
 		}
 	}

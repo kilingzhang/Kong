@@ -88,8 +88,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 			RetryDelayMs:     1500,
 		},
 		SessionEventExtensions: SessionEventExtensions{
-			Overlay:    &TurnItemOverlay{PluginID: "plugin-1"},
-			SwarmDelta: &SwarmBoardDelta{SwarmID: "sw-1"},
+			Overlay: &TurnItemOverlay{PluginID: "plugin-1"},
 		},
 	}
 
@@ -105,7 +104,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 		"chunk_index", "chunk_total",
 		"warning_key", "verification_url", "reset_at",
 		"will_retry", "retry_attempt", "retry_max_attempts", "retry_delay_ms",
-		"overlay", "swarm_delta",
+		"overlay",
 	} {
 		if _, ok := evMap[key]; !ok {
 			t.Fatalf("expected top-level JSON key %q in SessionEvent, got keys: %v", key, evMap)
@@ -118,8 +117,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 	if roundEv.ChunkIndex != 1 || roundEv.ChunkTotal != 3 ||
 		roundEv.WarningKey != "rate_limit" || roundEv.VerificationURL != "https://example.invalid/verify" || roundEv.ResetAt != "2026-11-29T20:00:00Z" ||
 		!roundEv.WillRetry || roundEv.RetryAttempt != 2 || roundEv.RetryMaxAttempts != 5 || roundEv.RetryDelayMs != 1500 ||
-		roundEv.Overlay == nil || roundEv.Overlay.PluginID != "plugin-1" ||
-		roundEv.SwarmDelta == nil || roundEv.SwarmDelta.SwarmID != "sw-1" {
+		roundEv.Overlay == nil || roundEv.Overlay.PluginID != "plugin-1" {
 		t.Fatalf("SessionEvent round-trip mismatch: %+v", roundEv)
 	}
 }

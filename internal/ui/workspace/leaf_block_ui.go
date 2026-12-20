@@ -123,8 +123,6 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 		switch blk.Kind {
 		case kit.BlockKindTerminal:
 			w.host.TerminalRenderBlock(c, t, p, m, blk, fadeContent)
-		case kit.BlockKindSwarmBoard:
-			w.host.RenderSwarmBoardBlock(c, t, p, blk, fadeContent)
 		case kit.BlockKindOrchestrator:
 			w.host.RenderOrchestratorPaneBlock(c, t, p, blk)
 		case kit.BlockKindWireInspector:

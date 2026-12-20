@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -18,6 +19,50 @@ type TDResidentOverlayOpts struct {
 	Tx      locales.Messages
 	Block   *kit.UIBlock
 	PaneW   float32
+}
+
+// RoomMemberLineOpts place the line naming a session's room above its chat.
+type RoomMemberLineOpts struct {
+	Palette   kit.Palette
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	BlockID   string
+	SessionID string
+}
+
+// ParseHiveCommand reads "/hive" and the goal typed after it.
+func ParseHiveCommand(prompt string) (goal string, ok bool) {
+	t := strings.TrimSpace(prompt)
+	if len(t) < 5 || !strings.EqualFold(t[:5], "/hive") {
+		return "", false
+	}
+	rest := t[5:]
+	if rest != "" && rest[0] != ' ' && rest[0] != '\n' && rest[0] != '\t' {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
+}
+
+// RoomPaneOpts places a room in a chat block.
+type RoomPaneOpts struct {
+	Theme   *ui.Theme
+	Palette kit.Palette
+	Metrics kit.UIMetrics
+	Tx      locales.Messages
+	Block   *kit.UIBlock
+	PaneW   float32
+}
+
+// BotRoomCardOpts place a room a bot opened in the bot's chat.
+type BotRoomCardOpts struct {
+	Theme    *ui.Theme
+	Palette  kit.Palette
+	Tones    kit.AgentTones
+	Tx       locales.Messages
+	RoomKey  string
+	Title    string // what the bot called it, while the room is not known here
+	FontSize float32
+	Fade     bool // the bot has just opened it
 }
 
 // OrchestratorTopStripOpts configures rendering the orchestrator top strip.
@@ -67,20 +112,14 @@ type ThreadDetailsPort interface {
 	RenderTDResidentOverlay(c *ui.Context, opts TDResidentOverlayOpts)
 }
 
-// OrchestratorPort bridges chat to the sibling internal/ui/orchestrator package (Orchestrator & Swarm).
+// OrchestratorPort bridges chat to the sibling internal/ui/orchestrator package.
 type OrchestratorPort interface {
 	RenderOrchestratorTopStrip(c *ui.Context, opts OrchestratorTopStripOpts)
 	ParseOrchestratorCommand(prompt string) (action, plannerSlot, executorSlot string, ok bool)
 	HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID string)
-	ParseSwarmCommand(prompt string) (action, argText, mode string, ok bool)
-	HandleSwarmCommand(blockID, sessionID, action, argText, mode string)
 	ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string)
 	EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) string
 	MaybeAutoOpenOrchestratorSplit(sessionID string)
-	EnsureSwarmBoardSplitOpen(chatBlockID, sessionID string) string
-	MaybeAutoOpenSwarmBoardSplit(sessionID, swarmID string)
-	FindSwarmBoardBlockInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock
-	SwarmBoardJumpToSeq(sessionID string, seq int64)
 }
 
 // BrowserTranslationPort bridges chat to the sibling internal/ui/browser and translation hooks.

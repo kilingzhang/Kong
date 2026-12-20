@@ -40,7 +40,11 @@ type State struct {
 	pausedWhy  string
 	reviewer   string
 	conclusion string
-	said       int
+	// checks are the checks the final review ran on the whole.
+	checks []agentproto.RoomCheck
+	said   int
+	// lastAuthor wrote the room's last record.
+	lastAuthor string
 	members    []agentproto.RoomMember
 	tasks      []agentproto.RoomTask
 	memberIdx  map[string]int
@@ -109,10 +113,12 @@ func (s *State) View() agentproto.Room {
 		BaseBranch: open.BaseBranch,
 		Branch:     open.Branch,
 		Starters:   open.Starters,
+		Bot:        open.Bot,
 		Opener:     s.opener(),
 		State:      s.roomState(),
 		Reviewer:   s.reviewer,
 		Conclusion: s.conclusion,
+		Checks:     nilIfEmpty(slices.Clone(s.checks)),
 		Said:       s.said,
 		LastSeq:    s.lastSeq,
 		OpenedAtMs: s.openedAtMs,
@@ -188,7 +194,7 @@ func (s *State) Apply(rec agentproto.RoomRecord) error {
 	if err := s.apply(rec); err != nil {
 		return err
 	}
-	s.lastSeq = rec.Seq
+	s.lastSeq, s.lastAuthor = rec.Seq, rec.Author
 	if rec.AtMs > s.changedMs {
 		s.changedMs = rec.AtMs
 	}
@@ -545,7 +551,7 @@ func (s *State) applyTaskAdd(seq int64, author string, a agentproto.RoomTaskAdd)
 	s.tasks = append(s.tasks, t)
 	// New work starts the review over and takes a finished room up again.
 	if s.phase == phaseReviewing || s.phase == phaseFinished {
-		s.phase, s.reviewer = phaseWorking, ""
+		s.phase, s.reviewer, s.checks = phaseWorking, "", nil
 	}
 	return nil
 }
@@ -704,6 +710,9 @@ func (s *State) applyTask(seq int64, author string, c agentproto.RoomTaskChange)
 		}
 		t.State, t.Result, t.Step = agentproto.RoomTaskDone, c.Result, ""
 		t.Conflicts, t.Merged, t.Commit = nil, false, ""
+		if s.open.Files == agentproto.RoomFilesOwn {
+			t.Changed = nil // the merge says what it changed
+		}
 	case agentproto.RoomTaskDrop:
 		if !held {
 			return fmt.Errorf("%s is not held", t.ID)
@@ -751,6 +760,21 @@ func (s *State) applyTask(seq int64, author string, c agentproto.RoomTaskChange)
 			return errors.New("an empty note")
 		}
 		t.Notes = append(t.Notes, c.Note)
+	case agentproto.RoomTaskChanged:
+		if author != agentproto.RoomAuthorKong {
+			return errors.New("only Kong records what a task changed")
+		}
+		if s.open.Files != agentproto.RoomFilesShared {
+			return errors.New("with own copies, a task's merge says what it changed")
+		}
+		files, err := cleanPaths(c.Files)
+		if err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			return errors.New("no files")
+		}
+		t.Changed = mergePaths(t.Changed, files)
 	default:
 		return fmt.Errorf("unknown task action %q", c.Action)
 	}
@@ -777,7 +801,11 @@ func (s *State) applyMerged(seq int64, author string, m agentproto.RoomMerged) e
 	if t.State != agentproto.RoomTaskDone || t.Merged {
 		return fmt.Errorf("%s has no finished work to merge", t.ID)
 	}
-	t.Merged, t.Commit, t.ChangedSeq = true, m.Commit, seq
+	files, err := cleanPaths(m.Files)
+	if err != nil {
+		return err
+	}
+	t.Merged, t.Commit, t.Changed, t.ChangedSeq = true, m.Commit, files, seq
 	return nil
 }
 
@@ -813,7 +841,7 @@ func (s *State) applyConflict(seq int64, author string, c agentproto.RoomConflic
 	t.ChangedSeq = seq
 	// Work that has to be redone takes the room out of its review.
 	if s.phase == phaseReviewing || s.phase == phaseFinished {
-		s.phase, s.reviewer = phaseWorking, ""
+		s.phase, s.reviewer, s.checks = phaseWorking, "", nil
 	}
 	return nil
 }
@@ -822,15 +850,22 @@ func (s *State) applyCheck(seq int64, author string, c agentproto.RoomCheck) err
 	if author != agentproto.RoomAuthorKong {
 		return errors.New("only Kong records checks")
 	}
+	if strings.TrimSpace(c.Command) == "" {
+		return errors.New("a check needs its command")
+	}
+	if c.Task == "" {
+		if s.reviewer == "" || s.reviewer != c.Member {
+			return fmt.Errorf("%s is not the reviewer", c.Member)
+		}
+		s.checks = append(s.checks, c)
+		return nil
+	}
 	t, ok := s.task(c.Task)
 	if !ok {
 		return fmt.Errorf("no task %s", c.Task)
 	}
 	if _, ok := s.member(c.Member); !ok {
 		return fmt.Errorf("%s is not a member", c.Member)
-	}
-	if strings.TrimSpace(c.Command) == "" {
-		return errors.New("a check needs its command")
 	}
 	t.Checks = append(t.Checks, c)
 	t.ChangedSeq = seq
@@ -848,6 +883,9 @@ func (s *State) applyReview(author string, r agentproto.RoomReview) error {
 	}
 	if !s.canWork(r.Reviewer) {
 		return fmt.Errorf("%s cannot review now", r.Reviewer)
+	}
+	if s.phase == phaseReviewing && s.reviewer == r.Reviewer {
+		return fmt.Errorf("%s reviews already", r.Reviewer)
 	}
 	var done []string
 	for _, t := range s.tasks {
@@ -906,7 +944,40 @@ func cloneTask(t agentproto.RoomTask) agentproto.RoomTask {
 	t.Notes = nilIfEmpty(slices.Clone(t.Notes))
 	t.Checks = nilIfEmpty(slices.Clone(t.Checks))
 	t.Conflicts = nilIfEmpty(slices.Clone(t.Conflicts))
+	t.Changed = nilIfEmpty(slices.Clone(t.Changed))
 	return t
+}
+
+// mergePaths adds paths to a sorted list of paths, once each.
+func mergePaths(have, add []string) []string {
+	out := slices.Clone(have)
+	for _, p := range add {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return nilIfEmpty(out)
+}
+
+// allDone reports whether the room has tasks and every one is done.
+func (s *State) allDone() bool {
+	if len(s.tasks) == 0 {
+		return false
+	}
+	for _, t := range s.tasks {
+		if t.State != agentproto.RoomTaskDone {
+			return false
+		}
+	}
+	return true
+}
+
+// hidesResult reports whether member may not see the result of task t yet:
+// in Each on their own, the answers stay hidden from the other members until
+// all are in (docs/specs/hive.md 4.7).
+func (s *State) hidesResult(member string, t *agentproto.RoomTask) bool {
+	return s.open.Mode == agentproto.RoomModeEach && t.Holder != member && member != agentproto.RoomAuthorPerson && !s.allDone()
 }
 
 func nilIfEmpty[T any](s []T) []T {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -46,6 +47,13 @@ func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt str
 	if sess.ResourcePaused() {
 		return "", agentproto.ErrResourcePaused
 	}
+	// As before a person's turn: a worktree Kong released when it last
+	// stopped comes back from its branch.
+	if strings.TrimSpace(sess.WorktreePath) != "" {
+		if _, err := s.RestoreMissingWorktree(ctx, sessionID); err != nil {
+			return "", err
+		}
+	}
 	// Detach woken turn lifetime from transient caller contexts (e.g. HTTP /mcp tool requests)
 	// and bind it to the Service lifecycle instead.
 	wakeCtx := s.serviceRunCtx()
@@ -63,20 +71,6 @@ func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt str
 		hb.TouchedFiles = slices.Clone(handoff.TouchedFiles)
 		hb.UserQueuedDelta = slices.Clone(handoff.UserQueuedDelta)
 		opts.Handoff = &hb
-	}
-	if sess.Schedulers.Swarm != nil {
-		// Swarm members must never have duplicate overlapping or queued wake turns:
-		// if a turn is already active/starting, unread board messages are caught by
-		// BeforeTurnStart, P3 ParkGuard [31], or P4 IdleObserver.
-		if s.isSessionBusyForQueue(sessionID, sess) {
-			return "", nil
-		}
-		epoch, reserved := s.tryReserveTurnSlot(sessionID, 0, false)
-		if !reserved {
-			return "", nil
-		}
-		_, _, err := s.executeScheduledOrDirectTurnWithEpoch(wakeCtx, sessionID, prompt, opts, epoch)
-		return "", err
 	}
 	if s.isSessionBusyForQueue(sessionID, sess) {
 		return s.enqueueSchedulerWakeTurnDetailed(sessionID, prompt, opts)

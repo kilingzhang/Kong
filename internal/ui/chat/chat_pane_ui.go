@@ -29,6 +29,10 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			_, _, inact, _ := kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), t, p)
 			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
 		}
+		if blk.RoomID != "" {
+			a.Host.RenderRoomPane(c, RoomPaneOpts{Theme: t, Palette: p, Metrics: m, Tx: tx, Block: blk, PaneW: paneW})
+			return
+		}
 		defer a.Host.RenderTDResidentOverlay(c, TDResidentOverlayOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
 		a.Host.ReconcilePaneProjectPicker(blk)
 		rc := &chatPaneRenderCtx{
@@ -47,6 +51,8 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			a.Host.Companion().RenderCompanionTabStrip(c, companionui.CompanionTabStripArgs{
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
 			})
+		} else if sess.ID != "" {
+			a.Host.RenderRoomMemberLine(c, RoomMemberLineOpts{Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, SessionID: sess.ID})
 		}
 		if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.gwMgr.IsInlineTestGateway() {
 			ownerSID, _ := kit.SplitServerEntityID(sess.ID)

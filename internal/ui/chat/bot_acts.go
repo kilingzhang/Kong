@@ -150,6 +150,9 @@ func botChange(tx locales.Messages, it *AgentRenderItem) (botAct, bool) {
 		return botAct{icon: icon, text: text}, ok && text != ""
 	}
 	switch name {
+	case agentproto.CtrlMCPToolRoomSay:
+		// It spoke for the user in a room it opened.
+		return label(kit.AgentCollabIcon)
 	case agentproto.CtrlMCPToolBotRoutine:
 		if slices.Contains([]string{"save", "pause", "resume", "delete"}, action) {
 			return label(kit.ClockIcon)

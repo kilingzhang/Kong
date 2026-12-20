@@ -587,7 +587,7 @@ func (d *Driver) scheduleClaudeIdleCompactionTimer(sessionID string) {
 		return
 	}
 	// Never auto-compact hidden subagent/sidechat children or sessions with pending approvals/merge-backs.
-	if sess.IsProviderNativeSubagent() || sess.IsSideChat() || sess.IsSwarmChild() || sess.Lineage.Kind == agentproto.LineageKindSubagent {
+	if sess.IsProviderNativeSubagent() || sess.IsSideChat() || sess.Lineage.Kind == agentproto.LineageKindSubagent {
 		return
 	}
 	if d.svc.WaitsOnUser(sid) || (sess.SideChat != nil && sess.SideChat.MergeBackPending) {

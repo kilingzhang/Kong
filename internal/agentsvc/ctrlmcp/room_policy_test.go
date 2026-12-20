@@ -11,8 +11,10 @@ import (
 )
 
 // TestRoomToolsReachWhoUsesThem checks docs/specs/hive.md 6: room_open for
-// the person's chats outside rooms, the rest for room members, all on the
-// command line as `kong room <action>` and loaded without a tool search.
+// the person's chats outside rooms and for a bot's chat, room_say and
+// room_read for members and the bot's chat, the rest for members only, all on
+// the command line as `kong room <action>` and loaded without a tool search.
+// Only a bot's room_open goes through Auto Review.
 func TestRoomToolsReachWhoUsesThem(t *testing.T) {
 	root := &agentproto.Session{ID: "root"}
 	member := &agentproto.Session{ID: "member", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember},
@@ -27,11 +29,11 @@ func TestRoomToolsReachWhoUsesThem(t *testing.T) {
 		risk         agentproto.CapabilityRisk
 		gets         []*agentproto.Session
 	}{
-		{ToolRoomOpen, "open", agentproto.CapabilityRiskWrite, []*agentproto.Session{root}},
+		{ToolRoomOpen, "open", agentproto.CapabilityRiskWrite, []*agentproto.Session{root, bot}},
 		{ToolRoomInvite, "invite", agentproto.CapabilityRiskWrite, []*agentproto.Session{member, opener}},
-		{ToolRoomSay, "say", agentproto.CapabilityRiskWrite, []*agentproto.Session{member, opener}},
+		{ToolRoomSay, "say", agentproto.CapabilityRiskWrite, []*agentproto.Session{member, opener, bot}},
 		{ToolRoomTask, "task", agentproto.CapabilityRiskWrite, []*agentproto.Session{member, opener}},
-		{ToolRoomRead, "read", agentproto.CapabilityRiskRead, []*agentproto.Session{member, opener}},
+		{ToolRoomRead, "read", agentproto.CapabilityRiskRead, []*agentproto.Session{member, opener, bot}},
 	} {
 		decl, ok := builtInDeclByName(c.tool)
 		if !ok {
@@ -39,6 +41,9 @@ func TestRoomToolsReachWhoUsesThem(t *testing.T) {
 		}
 		if decl.Domain != "room" || decl.Action != c.action || !decl.CLIExposed || decl.Risk != c.risk || !json.Valid(decl.InputSchema) {
 			t.Fatalf("decl = %+v", decl)
+		}
+		if decl.NoReview != (c.tool != ToolRoomOpen) {
+			t.Errorf("%s NoReview = %v", c.tool, decl.NoReview)
 		}
 		if !slices.Contains(DirectToolNames(), c.tool) {
 			t.Errorf("%s must be a direct tool: a member's brief tells it to use it straight away", c.tool)

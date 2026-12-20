@@ -79,7 +79,7 @@ func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (stri
 
 // fsSharedStateEntries are the top-level folders of the daemon's state
 // directory that hold what the user made in Kong: attachments, pasted
-// images, cards, session worktrees, swarm boards and Creation projects.
+// images, cards, session worktrees and Creation projects.
 // The user's other devices upload to them and read them back through the
 // app, so they stay open to those devices. Every other entry of the
 // directory belongs to this computer alone.
@@ -90,7 +90,6 @@ var fsSharedStateEntries = map[string]bool{
 	"fake-demo-assets":        true,
 	"mcpapps":                 true,
 	"pasted-images":           true,
-	"swarms":                  true,
 	"uploads":                 true,
 	"voice-dictation":         true,
 	"workshop":                true,

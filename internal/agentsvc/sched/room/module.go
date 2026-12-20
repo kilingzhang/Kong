@@ -18,9 +18,9 @@ import (
 const ModuleID = "room"
 
 var (
-	_ agentsvc.SchedulerModule       = (*Module)(nil)
-	_ agentsvc.IdleObserver          = (*Module)(nil)
-	_ agentsvc.SwarmPendingInspector = (*Module)(nil)
+	_ agentsvc.SchedulerModule      = (*Module)(nil)
+	_ agentsvc.IdleObserver         = (*Module)(nil)
+	_ agentsvc.PendingWorkInspector = (*Module)(nil)
 )
 
 // Options tunes a Module.
@@ -31,6 +31,19 @@ type Options struct {
 	// StartMember starts the sessions of members Kong adds; without it,
 	// room_open and room_invite are not available.
 	StartMember MemberStarter
+	// Copies gives members their own copies; without it, members share the
+	// project folder.
+	Copies Copies
+	// Computers says which of the user's computers are in reach; without
+	// it, every member runs on the project's computer.
+	Computers Computers
+	// OnChanged hears every room whose records grew. It is called with the
+	// module's lock held, so it must not block or call back into the module.
+	OnChanged func(roomID string)
+	// TellBot wakes the bot that opened a room with what is for the person
+	// and with the room's end (end true). It is called with the module's
+	// lock held, so it must not block or call back into the module.
+	TellBot func(botID, roomID, text string, end bool)
 }
 
 // Module is the organizer: it keeps every room on this computer moving,
@@ -40,11 +53,19 @@ type Module struct {
 	db          *kongdb.DB
 	now         func() time.Time
 	startMember MemberStarter
+	copies      Copies
+	computers   Computers
+	onChanged   func(roomID string)
+	tellBot     func(botID, roomID, text string, end bool)
 
 	mu        sync.Mutex
 	rooms     map[string]*liveRoom
 	bySession map[string]memberRef
-	ids       uint64
+	// ended keeps how each ended room looked at its end. An ended room is
+	// no longer organized, but the person still sees it whole: its members,
+	// and the Bot that opened it, which keeps it out of the sidebar.
+	ended map[string]agentproto.Room
+	ids   uint64
 }
 
 type memberRef struct{ room, member string }
@@ -69,6 +90,33 @@ type liveRoom struct {
 	reminded map[string]bool        // members reminded once about the task they hold
 	rounds   int                    // wakes since the person last spoke
 	said     map[string][]time.Time // when each member last said things, for its rate
+	// joining marks a member whose own turn opened the room. That turn has
+	// none of the room's tools, which an agent gets only when a turn starts,
+	// and with own copies it still runs where it started; Kong wakes the
+	// member the moment it ends.
+	joining map[string]bool
+	// merging marks finished tasks whose merge is under way.
+	merging map[string]bool
+	// held is, per member, which task it held from when on, so the checks a
+	// turn ran go to the task they were for.
+	held map[string][]heldFrom
+	// helped marks tasks another member was asked to look at after two
+	// failed checks; letGo, reviewers that let the review go.
+	helped map[string]bool
+	letGo  map[string]bool
+	// awaySince is when a member's computer went out of reach; freed marks
+	// members whose tasks went back after 30 minutes away.
+	awaySince map[string]time.Time
+	freed     map[string]bool
+	// behind says why a member's copy could not move up to the room's
+	// newest work before it was woken; its next brief tells it.
+	behind map[string]string
+}
+
+// heldFrom says a member held task from atMs on; an empty task, none.
+type heldFrom struct {
+	atMs int64
+	task string
 }
 
 func newLiveRoom(s *State, reads map[string]int64) *liveRoom {
@@ -76,23 +124,31 @@ func newLiveRoom(s *State, reads map[string]int64) *liveRoom {
 		reads = map[string]int64{}
 	}
 	return &liveRoom{
-		state:    s,
-		reads:    reads,
-		queued:   map[string]bool{},
-		inTurn:   map[string]bool{},
-		toHear:   map[string]bool{},
-		heard:    map[string]bool{},
-		offer:    map[string]string{},
-		passed:   map[string]map[string]bool{},
-		given:    map[string]bool{},
-		reminded: map[string]bool{},
-		said:     map[string][]time.Time{},
+		state:     s,
+		reads:     reads,
+		queued:    map[string]bool{},
+		inTurn:    map[string]bool{},
+		toHear:    map[string]bool{},
+		heard:     map[string]bool{},
+		offer:     map[string]string{},
+		passed:    map[string]map[string]bool{},
+		given:     map[string]bool{},
+		reminded:  map[string]bool{},
+		said:      map[string][]time.Time{},
+		joining:   map[string]bool{},
+		merging:   map[string]bool{},
+		held:      heldNow(s),
+		helped:    map[string]bool{},
+		letGo:     map[string]bool{},
+		awaySince: map[string]time.Time{},
+		freed:     map[string]bool{},
+		behind:    map[string]string{},
 	}
 }
 
 // New returns the organizer for host.
 func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
-	m := &Module{host: host, now: time.Now, rooms: map[string]*liveRoom{}, bySession: map[string]memberRef{}}
+	m := &Module{host: host, now: time.Now, rooms: map[string]*liveRoom{}, bySession: map[string]memberRef{}, ended: map[string]agentproto.Room{}}
 	for _, o := range opts {
 		if o.DB != nil {
 			m.db = o.DB
@@ -102,6 +158,18 @@ func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
 		}
 		if o.StartMember != nil {
 			m.startMember = o.StartMember
+		}
+		if o.Copies != nil {
+			m.copies = o.Copies
+		}
+		if o.Computers != nil {
+			m.computers = o.Computers
+		}
+		if o.OnChanged != nil {
+			m.onChanged = o.OnChanged
+		}
+		if o.TellBot != nil {
+			m.tellBot = o.TellBot
 		}
 	}
 	return m
@@ -153,6 +221,7 @@ func (m *Module) Start(ctx context.Context) error {
 	for _, id := range loaded {
 		m.restore(ctx, id)
 	}
+	go m.watchAway(ctx)
 	return nil
 }
 
@@ -221,6 +290,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, pla
 	lr.heard[member] = lr.toHear[member]
 	lr.toHear[member] = false
 	heard := lr.heard[member]
+	startTurnLocked(lr, member)
 	var unread []agentproto.RoomRecord
 	if rows, err := m.db.LoadRoomRecords(roomID, lr.reads[member], 0); err == nil {
 		for _, row := range rows {
@@ -229,7 +299,8 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, pla
 			}
 		}
 	}
-	text, readTo := brief(lr, member, unread)
+	text, readTo := brief(lr, member, s.WorktreePath, unread)
+	delete(lr.behind, member)
 	var save map[string]int64
 	if readTo > lr.reads[member] {
 		lr.reads[member] = readTo
@@ -254,11 +325,6 @@ func (m *Module) OnApprovalRequest(context.Context, *agentproto.Session, agentsv
 	return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 }
 
-// OnStepObserved does nothing yet; checks are recorded from steps in a later group.
-func (m *Module) OnStepObserved(context.Context, *agentproto.Session, agentsvc.StepEvent) error {
-	return nil
-}
-
 // OnTurnSettled lets the turn rest; the organizer acts once it does (OnSessionIdle).
 func (m *Module) OnTurnSettled(context.Context, *agentproto.Session, agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
@@ -281,11 +347,32 @@ func (m *Module) HasPendingWork(s *agentproto.Session) bool {
 func (m *Module) Room(id string) (agentproto.Room, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	lr := m.rooms[id]
-	if lr == nil {
+	return m.roomLocked(id)
+}
+
+func (m *Module) roomLocked(id string) (agentproto.Room, bool) {
+	if lr := m.rooms[id]; lr != nil {
+		return lr.state.View(), true
+	}
+	return m.endedLocked(id)
+}
+
+// endedLocked returns an ended room as it was at its end, read from its
+// records once and kept.
+func (m *Module) endedLocked(id string) (agentproto.Room, bool) {
+	if r, ok := m.ended[id]; ok {
+		return r, true
+	}
+	if m.db == nil {
 		return agentproto.Room{}, false
 	}
-	return lr.state.View(), true
+	s, err := Load(m.db, id)
+	if err != nil || s.phase != phaseEnded {
+		return agentproto.Room{}, false
+	}
+	r := s.View()
+	m.ended[id] = r
+	return r, true
 }
 
 // RoomOf returns the room a session is a member of and its member id.

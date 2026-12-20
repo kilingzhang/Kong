@@ -21,7 +21,6 @@ const (
 	CtrlMCPToolSessionSend     = "session_send"
 	CtrlMCPToolRemoteExec      = "remote_exec"
 	CtrlMCPToolServiceStart    = "service_start"
-	CtrlMCPToolSwarmWait       = "swarm_wait"
 	CtrlMCPToolWorktreeHandoff = "worktree_handoff"
 	CtrlMCPToolWorkspaceExec   = "workspace_exec"
 	CtrlMCPToolWorkspaceSearch = "workspace_search"
@@ -59,7 +58,6 @@ func CtrlMCPDirectToolNames() []string {
 		CtrlMCPToolBotRoutine,
 		CtrlMCPToolSessionHandoff,
 		CtrlMCPToolSessionStart,
-		CtrlMCPToolSwarmWait,
 		CtrlMCPToolWorktreeHandoff,
 	}
 }

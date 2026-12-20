@@ -48,8 +48,8 @@ func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 			ItemKey: "sched-1",
 			Source:  agentproto.TurnItemSourceSchedulerRelay,
 			Status:  agentproto.SubagentStatusCompleted,
-			Text:    "swarm #12 from @worker-1",
-			Cwd:     "swarm",
+			Text:    "Review the parser change",
+			Cwd:     "goal",
 			Output:  "All parser unit tests pass.",
 		},
 	}
@@ -415,5 +415,17 @@ func TestSystemEventNotificationRowsShowReferencedTitle(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
+	}
+}
+
+func TestRoomWakeReadsAsTheRoomAndWhy(t *testing.T) {
+	tx := locales.In("en")
+	it := &RenderItem{Source: agentproto.TurnItemSourceRoomWake, Text: "Ledger CLI", Cwd: "Jade: the parser is in, sums are yours", Output: "Jade: the parser is in, sums are yours"}
+	label, badge, _ := SystemEventNotificationLabel(tx, it)
+	if label != "Ledger CLI: Jade: the parser is in, sums are yours" || badge != "" {
+		t.Fatalf("label %q, badge %q", label, badge)
+	}
+	if label, _, _ := SystemEventNotificationLabel(tx, &RenderItem{Source: agentproto.TurnItemSourceRoomWake, Text: "Ledger CLI"}); label != "Ledger CLI" {
+		t.Fatalf("a wake without a reason reads %q", label)
 	}
 }

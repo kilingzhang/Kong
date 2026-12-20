@@ -170,8 +170,42 @@ func (s *Server) dispatchAgentRoomMethod(ctx context.Context, method string, pay
 			return nil, apiErr
 		}
 		return roomResp(in.RoomID, rooms.End(ctx, in.RoomID))
+
+	case "agent.room.delete":
+		var in struct {
+			RoomID string `json:"room_id"`
+		}
+		if apiErr := roomPayload(json.Unmarshal(payload, &in), in.RoomID); apiErr != nil {
+			return nil, apiErr
+		}
+		return s.deleteRoom(ctx, rooms, in.RoomID)
+
+	case "agent.room.diff", "agent.room.bring":
+		return roomBranchMethod(ctx, rooms, method, payload)
 	}
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown method "+method)
+}
+
+// deleteRoom deletes a room and archives the sessions Kong started for its
+// members. The chat that opened the room stays as it is.
+func (s *Server) deleteRoom(ctx context.Context, rooms *room.Module, roomID string) (json.RawMessage, *kongproto.APIError) {
+	r, err := rooms.Delete(ctx, roomID)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	for _, mem := range r.Members {
+		sess, _, ok := s.agent.FindSessionAndProject(mem.SessionID)
+		if !ok || sess.ArchivedAt != nil || sess.Lineage.Kind != agentproto.LineageKindRoomMember {
+			continue
+		}
+		if _, err := s.agent.ArchiveSession(ctx, mem.SessionID); err != nil {
+			s.logger.Printf("room %s: archive member session %s: %v", roomID, mem.SessionID, err)
+		}
+	}
+	s.mu.Lock()
+	s.broadcastAllLocked("agent_room_changed", agentproto.Room{ID: roomID, ProjectID: r.ProjectID, State: agentproto.RoomStateDeleted})
+	s.mu.Unlock()
+	return marshalResp(map[string]any{"ok": true})
 }
 
 // roomPayload checks a decoded payload that names a room.
@@ -183,4 +217,28 @@ func roomPayload(err error, roomID string) *kongproto.APIError {
 		return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "room_id is required")
 	}
 	return nil
+}
+
+// roomBranchMethod serves a room branch: what it changed, and Bring into my
+// branch, which only the person does, confirming in the app
+// (docs/specs/hive.md 4.5).
+func roomBranchMethod(ctx context.Context, rooms *room.Module, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in struct {
+		RoomID string `json:"room_id"`
+	}
+	if apiErr := roomPayload(json.Unmarshal(payload, &in), in.RoomID); apiErr != nil {
+		return nil, apiErr
+	}
+	if method == "agent.room.diff" {
+		d, err := rooms.Diff(ctx, in.RoomID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(d)
+	}
+	res, err := rooms.BringIn(ctx, in.RoomID)
+	if err != nil {
+		return nil, mapAgentError(err)
+	}
+	return marshalResp(map[string]any{"commit": res.Commit, "files": res.Files, "conflicts": res.Conflicts})
 }

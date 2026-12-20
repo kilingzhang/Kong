@@ -72,6 +72,9 @@ func (s *Controller) sessionAttentionRank(sess agentproto.Session) (int, bool) {
 }
 
 func (s *Controller) familyAttentionRank(fam SessionFamily) (int, bool) {
+	if r, room := s.roomRow(fam.Parent.ID); room {
+		return s.roomAttentionRank(fam, r)
+	}
 	best := sidebarAttentionNone
 	found := false
 	check := func(sess agentproto.Session) {
@@ -85,6 +88,22 @@ func (s *Controller) familyAttentionRank(fam SessionFamily) (int, bool) {
 		check(fam.Children[i])
 	}
 	return best, found
+}
+
+// roomAttentionRank is a room's call on the person: a question waiting on
+// them, or a member asking for an approval. A member that finished, failed or
+// has unread replies does not count; the room speaks for its members.
+func (s *Controller) roomAttentionRank(fam SessionFamily, r RoomRow) (int, bool) {
+	for i := range fam.Children {
+		pending, approvals := s.SessionPendingCounts(fam.Children[i])
+		if pending > 0 && kit.SessionHasPendingApproval(fam.Children[i], pending, approvals) {
+			return sidebarAttentionPendingApproval, true
+		}
+	}
+	if r.Waiting > 0 {
+		return sidebarAttentionAwaitingInput, true
+	}
+	return sidebarAttentionNone, false
 }
 
 func (s *Controller) summarizeBucketAlerts(families []SessionFamily) DrawerAlertSummary {
@@ -162,6 +181,16 @@ func (s *Controller) filterFamiliesBySession(pred func(agentproto.Session) bool,
 		for _, fam := range bucket {
 			parentSeen := seen[fam.Parent.ID]
 			seen[fam.Parent.ID] = true
+			// A room stays whole: its members fold under it, never beside it.
+			if _, room := s.roomRow(fam.Parent.ID); room {
+				if !parentSeen && (pred(fam.Parent) || slices.ContainsFunc(fam.Children, pred)) {
+					out = append(out, fam)
+				}
+				for i := range fam.Children {
+					seen[fam.Children[i].ID] = true
+				}
+				continue
+			}
 			keepParent := !parentSeen && pred(fam.Parent)
 			var keptChildren []agentproto.Session
 			for i := range fam.Children {
@@ -301,8 +330,20 @@ func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled 
 			actMs:    max(sess.UpdatedAt, sess.CreatedAt),
 		})
 	}
+	rooms := map[string]SessionFamily{}
 	for _, bucket := range [][]SessionFamily{working, pinned, recents, scheduled} {
 		for _, fam := range bucket {
+			// A busy room shows as one row with its members under it.
+			if _, room := s.roomRow(fam.Parent.ID); room {
+				if _, dup := rooms[fam.Parent.ID]; !dup && slices.ContainsFunc(fam.Children, kit.SessionHasActiveWork) {
+					rooms[fam.Parent.ID] = fam
+					out = append(out, rankedSession{sess: fam.Parent, priority: sidebarPriority(fam.Parent, 0), actMs: max(fam.Parent.UpdatedAt, fam.Parent.CreatedAt)})
+				}
+				for i := range fam.Children {
+					seen[fam.Children[i].ID] = true
+				}
+				continue
+			}
 			addSession(fam.Parent)
 			for i := range fam.Children {
 				addSession(fam.Children[i])
@@ -320,6 +361,10 @@ func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled 
 	})
 	res := make([]SessionFamily, len(out))
 	for i := range out {
+		if fam, room := rooms[out[i].sess.ID]; room {
+			res[i] = fam
+			continue
+		}
 		res[i] = SessionFamily{Parent: out[i].sess}
 	}
 	return res
@@ -420,6 +465,17 @@ func (s *Controller) computeDesktopTriageCounts(working, pinned, recents, schedu
 						counts.AttentionHasFailed = true
 					}
 				}
+			}
+			if _, room := s.roomRow(fam.Parent.ID); room {
+				// The Running list shows a busy room as one row.
+				if !seenSess[fam.Parent.ID] && slices.ContainsFunc(fam.Children, kit.SessionHasActiveWork) {
+					counts.RunningCount++
+				}
+				seenSess[fam.Parent.ID] = true
+				for i := range fam.Children {
+					seenSess[fam.Children[i].ID] = true
+				}
+				continue
 			}
 			considerRunning(fam.Parent)
 			for i := range fam.Children {

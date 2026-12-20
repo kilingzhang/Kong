@@ -647,9 +647,6 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 	if blk != nil && blk.Kind == kit.BlockKindTerminal {
 		return w.host.TerminalBlockTitle(tx, blk)
 	}
-	if blk != nil && blk.Kind == kit.BlockKindSwarmBoard {
-		return tx.SwarmBoardTitle()
-	}
 	if blk != nil && blk.Kind == kit.BlockKindOrchestrator {
 		return tx.SchedOrcPaneTitle()
 	}
@@ -661,6 +658,9 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 	}
 	if blk != nil && blk.Kind == kit.BlockKindRightPanel {
 		return tx.WorkspaceToggleChangesTooltip()
+	}
+	if blk != nil && blk.RoomID != "" {
+		return kit.FirstNonEmptyString(w.host.RoomTitle(blk.RoomID), tx.RoomOpenTitle())
 	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := w.host.FindSession(blk.SessionID); ok {
@@ -682,9 +682,6 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 func (w *Controller) BlockIcon(blk *kit.UIBlock) kit.IconRef {
 	if blk != nil && blk.Kind == kit.BlockKindTerminal {
 		return kit.TerminalIcon
-	}
-	if blk != nil && blk.Kind == kit.BlockKindSwarmBoard {
-		return kit.AgentCollabIcon
 	}
 	if blk != nil && blk.Kind == kit.BlockKindOrchestrator {
 		return kit.AgentPlanRunIcon

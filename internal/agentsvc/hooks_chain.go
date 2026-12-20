@@ -41,7 +41,7 @@ type sessionFailoverState struct {
 
 // HookChainRunner is the concrete in-process HookChain coordinator.
 // It enforces zero hook work in default single-model sessions (all three SessionSchedulers
-// pointers nil), deterministic Order() dispatch (Goal=10 -> Swarm=20 -> Orchestrator=30),
+// pointers nil), deterministic Order() dispatch (Goal=10 -> Room=20 -> Orchestrator=30),
 // non-blocking AskUserQuestion passthrough, and the strict P1 -> P2 -> P3 -> P4 OnTurnSettled
 // cascade with kernel (sessionID, moduleID, guardKey, stateSeq) idempotency watermarks.
 type HookChainRunner struct {
@@ -115,7 +115,7 @@ func (hc *HookChainRunner) ResetSessionWatermarks(sessionID string) {
 	delete(hc.failovers, sid)
 }
 
-// RunBeforeTurnStart invokes active modules sorted by Order() (Goal=10 -> Swarm=20 -> Orchestrator=30),
+// RunBeforeTurnStart invokes active modules sorted by Order() (Goal=10 -> Room=20 -> Orchestrator=30),
 // short-circuiting immediately when plan.AbortReason becomes non-empty.
 // Default single-model sessions (all three SessionSchedulers pointers nil) invoke zero hooks.
 func (hc *HookChainRunner) RunBeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error {
@@ -330,18 +330,19 @@ func (hc *HookChainRunner) evaluateSettledP2AndDynamic(ctx context.Context, s *a
 }
 
 func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *agentproto.Session, outcome TurnOutcome, activeMods, p3Mods []SchedulerModule, dynamicP3 []settledP3Candidate) (SettledAction, *SettledAction, bool, error) {
-	// Populate SwarmHasPending from any active SwarmPendingInspector before P3 guards run
-	// so Goal Guard [32] sees live Swarm pending state (DeferredToSwarmWake).
-	if !outcome.SwarmHasPending {
+	// Populate PeerWorkPending from any active PendingWorkInspector before P3
+	// guards run, so Goal Guard [32] sees work still in flight, such as its
+	// room's (SettledDeferredToPeers).
+	if !outcome.PeerWorkPending {
 		for _, mod := range activeMods {
-			if inspector, ok := mod.(SwarmPendingInspector); ok && inspector.HasPendingWork(s) {
-				outcome.SwarmHasPending = true
+			if inspector, ok := mod.(PendingWorkInspector); ok && inspector.HasPendingWork(s) {
+				outcome.PeerWorkPending = true
 				break
 			}
 		}
 	}
 
-	// P3: StopGuard ordered strictly by GuardPriority (31 Swarm ParkGuard -> 32 Goal Guard).
+	// P3: StopGuard ordered strictly by GuardPriority (32 Goal Guard).
 	p3Entries := make([]settledP3Candidate, 0, len(p3Mods)+len(dynamicP3))
 	for _, mod := range p3Mods {
 		p3Entries = append(p3Entries, settledP3Candidate{
@@ -385,8 +386,8 @@ func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *agent
 			action.GuardPriority = entry.priority
 		}
 
-		// Yielding cleanly without continuation (e.g. Goal Guard yielding to Swarm via DeferredToSwarmWake).
-		if action.Kind == SettledDeferredToSwarm {
+		// Yielding cleanly without continuation (e.g. Goal Guard yielding to its room).
+		if action.Kind == SettledDeferredToPeers {
 			if deferredAction == nil {
 				cp := action
 				deferredAction = &cp
@@ -404,7 +405,7 @@ func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *agent
 }
 
 func (hc *HookChainRunner) runSettledP4IdleObservers(ctx context.Context, s *agentproto.Session, outcome TurnOutcome, activeMods []SchedulerModule, deferredAction *SettledAction) (SettledAction, error) {
-	// P4: IdleObserver runs ONLY when P1..P3 let the turn rest (SettledLetRest or SettledDeferredToSwarm).
+	// P4: IdleObserver runs ONLY when P1..P3 let the turn rest (SettledLetRest or SettledDeferredToPeers).
 	var idleErrs []error
 	for _, mod := range activeMods {
 		if ctx != nil {
@@ -518,6 +519,23 @@ func (hc *HookChainRunner) clearSessionFailover(sessionID string) {
 // explicitly changes the execution selection. The new selection must become the
 // origin of any later automatic retry instead of inheriting the previous
 // profile's fallback chain.
+// RunOnTurnStartFailed runs only the P4 IdleObservers with a failed
+// outcome: a turn that never started has nothing to recover or continue.
+func (hc *HookChainRunner) RunOnTurnStartFailed(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error {
+	if s == nil || allSchedulersNil(s) {
+		return nil
+	}
+	outcome.Status = "failed"
+	var active []SchedulerModule
+	for _, mod := range hc.Modules() {
+		if isModuleActiveForSettled(s, mod, outcome) {
+			active = append(active, mod)
+		}
+	}
+	_, err := hc.runSettledP4IdleObservers(ctx, s, outcome, active, nil)
+	return err
+}
+
 func (hc *HookChainRunner) ClearSessionFailover(sessionID string) {
 	hc.clearSessionFailover(sessionID)
 }
@@ -544,7 +562,7 @@ func (hc *HookChainRunner) claimGuardWatermark(sessionID, moduleID, guardKey str
 }
 
 func allSchedulersNil(s *agentproto.Session) bool {
-	return s == nil || (s.Schedulers.Goal == nil && s.Schedulers.Orchestrator == nil && s.Schedulers.Swarm == nil && s.Schedulers.Room == nil)
+	return s == nil || (s.Schedulers.Goal == nil && s.Schedulers.Orchestrator == nil && s.Schedulers.Room == nil)
 }
 
 func isModuleActiveForSession(s *agentproto.Session, mod SchedulerModule) bool {
@@ -556,8 +574,6 @@ func isModuleActiveForSession(s *agentproto.Session, mod SchedulerModule) bool {
 		return s.Schedulers.Goal != nil && agentproto.NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active"
 	case "orchestrator":
 		return s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
-	case "swarm":
-		return s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != ""
 	case "room":
 		return s.Schedulers.Room != nil && strings.TrimSpace(s.Schedulers.Room.RoomID) != ""
 	default:
@@ -592,7 +608,7 @@ func classifySettledTier(mod SchedulerModule) SettledTier {
 	switch normalizeModuleID(mod.ID()) {
 	case "orchestrator":
 		return TierIntraTurnPhase
-	case "swarm", "goal":
+	case "goal":
 		return TierStopGuard
 	default:
 		return 0
@@ -606,8 +622,6 @@ func defaultGuardPriority(mod SchedulerModule) int {
 		}
 	}
 	switch normalizeModuleID(mod.ID()) {
-	case "swarm":
-		return GuardPrioritySwarmPark
 	case "goal":
 		return GuardPriorityGoal
 	default:

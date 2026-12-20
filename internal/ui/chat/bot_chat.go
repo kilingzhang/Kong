@@ -230,6 +230,11 @@ func (b *botTurn) work(items []*AgentRenderItem, ended bool) {
 			flush(true)
 			b.worked = true
 			b.rich(it)
+		case botOpenedRoom(it):
+			flush(true)
+			b.worked = true
+			roomID, title, _ := botRoomOpened(it)
+			b.room(roomID, title)
 		case agentIsToolTraceItem(it):
 			b.worked = true
 			steps = append(steps, it)

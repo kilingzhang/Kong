@@ -61,6 +61,10 @@ type WorkspaceAttachment struct {
 	CapabilityToken string      `json:"capability_token"`
 	InitialGen      uint64      `json:"initial_gen"`
 	ExpiresAtUnixMs int64       `json:"expires_at_unix_ms"`
+	// Room is the room the host session is a member of. The runner offers
+	// that session the room's tools and runs every call on the workspace
+	// host, where the room lives (docs/specs/hive.md 4.9).
+	Room string `json:"room,omitempty"`
 }
 
 // Clone returns a deep copy of WorkspaceAttachment.

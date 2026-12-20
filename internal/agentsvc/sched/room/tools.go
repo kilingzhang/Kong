@@ -87,14 +87,20 @@ func decode(args json.RawMessage, into any) error {
 	return nil
 }
 
+// openInput is what room_open takes.
+type openInput struct {
+	Title    string   `json:"title"`
+	Goal     string   `json:"goal"`
+	With     []With   `json:"with"`
+	Mode     string   `json:"mode"`
+	Files    string   `json:"files"`
+	Starters []string `json:"starters"`
+	// ProjectID is for a bot, whose chat is in no project of the person's.
+	ProjectID string `json:"project_id"`
+}
+
 func (m *Module) toolOpen(ctx context.Context, callerID string, args json.RawMessage) (json.RawMessage, error) {
-	var in struct {
-		Title    string   `json:"title"`
-		Goal     string   `json:"goal"`
-		With     []With   `json:"with"`
-		Mode     string   `json:"mode"`
-		Starters []string `json:"starters"`
-	}
+	var in openInput
 	if err := decode(args, &in); err != nil {
 		return nil, err
 	}
@@ -104,6 +110,12 @@ func (m *Module) toolOpen(ctx context.Context, callerID string, args json.RawMes
 	caller, _, ok := m.host.FindSession(callerID)
 	if !ok {
 		return nil, errors.New("room: only a session opens a room")
+	}
+	if caller.ActsAsBot() {
+		return m.botOpen(ctx, caller, in)
+	}
+	if p := strings.TrimSpace(in.ProjectID); p != "" && p != caller.ProjectID {
+		return nil, fmt.Errorf("%w: a room opens in your own project", ErrDenied)
 	}
 	if caller.Schedulers.Room != nil {
 		return nil, fmt.Errorf("%w: this session is in a room already", ErrDenied)
@@ -116,6 +128,9 @@ func (m *Module) toolOpen(ctx context.Context, callerID string, args json.RawMes
 	}
 	sel := caller.EffectiveUserSelection()
 	specs := []MemberSpec{{SessionID: caller.ID, Agent: agentproto.EngineForProfile(sel), Model: sel.Model}}
+	if err := m.checkFiles(in.Files, in.Mode); err != nil {
+		return nil, err
+	}
 	started, err := m.startMembers(ctx, caller, in.With, in.Title)
 	if err != nil {
 		return nil, err
@@ -126,33 +141,74 @@ func (m *Module) toolOpen(ctx context.Context, callerID string, args json.RawMes
 		Title:     in.Title,
 		Goal:      in.Goal,
 		Mode:      in.Mode,
+		Files:     in.Files,
 		Members:   specs,
 		Starters:  in.Starters,
 		By:        agentproto.RoomAuthorKong,
 		Caller:    caller.ID,
+		From:      caller.ID,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return m.reply(room.ID, "m1", fmt.Sprintf("Opened room %q (%s). You are the opener.", room.Title, room.ID), true)
+	what := fmt.Sprintf("Opened room %q (%s). You are the opener.", room.Title, room.ID)
+	if room.Files == agentproto.RoomFilesOwn {
+		what = fmt.Sprintf("Opened room %q (%s) on its own branch %s. You are the opener.", room.Title, room.ID, room.Branch)
+	}
+	if m.joiningNow(room.ID, "m1") {
+		// This turn cannot use the room's tools; the next one gets them,
+		// with the room's brief.
+		next := "to split the job"
+		if room.Mode == agentproto.RoomModeEach {
+			next = "to work out your answer"
+		}
+		where := ""
+		if room.Files == agentproto.RoomFilesOwn {
+			where = " It still runs in the project folder, not in your own copy, so change no files in it."
+		}
+		return json.Marshal(map[string]any{"result": fmt.Sprintf("%s This turn does not have the room's tools (room_task, room_say, room_read) yet.%s End your turn now, with nothing more for the room: Kong wakes you at once with them and the room's brief %s.", what, where, next)})
+	}
+	return m.reply(room.ID, "m1", what, true)
+}
+
+// joiningNow reports whether a member's running turn opened its room.
+func (m *Module) joiningNow(roomID, member string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lr := m.rooms[roomID]
+	return lr != nil && lr.joining[member]
 }
 
 // startMembers starts a session for each member asked for, naming none yet.
 func (m *Module) startMembers(ctx context.Context, caller agentproto.Session, with []With, title string) ([]MemberSpec, error) {
 	var out []MemberSpec
 	for _, w := range with {
-		if strings.TrimSpace(w.Computer) != "" {
-			return nil, errors.New("room: members on other computers are not supported yet")
-		}
 		if w.Work = strings.TrimSpace(w.Work); w.Work != "" && !slices.Contains(workKinds, w.Work) {
 			return nil, fmt.Errorf("room: work is one of %s", strings.Join(workKinds, ", "))
 		}
+		computer, computerName := "", ""
+		if ref := strings.TrimSpace(w.Computer); ref != "" {
+			if m.computers == nil {
+				return nil, errors.New("room: members on other computers are not available here")
+			}
+			id, name, local, err := m.computers.Resolve(ref)
+			if err != nil {
+				return nil, fmt.Errorf("room: %w", err)
+			}
+			if !local {
+				if !m.computers.Reachable(id) {
+					return nil, fmt.Errorf("room: %s is out of reach now", name)
+				}
+				computer, computerName = id, name
+			}
+		}
+		w.Computer = computer
 		sess, err := m.startMember(ctx, caller, w, title)
 		if err != nil {
 			return nil, fmt.Errorf("room: start a member: %w", err)
 		}
 		sel := sess.EffectiveUserSelection()
-		out = append(out, MemberSpec{SessionID: sess.ID, Name: w.Name, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Work: w.Work, Retitle: true})
+		out = append(out, MemberSpec{SessionID: sess.ID, Name: w.Name, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Work: w.Work, Computer: computer, ComputerName: computerName, Retitle: true})
 	}
 	return out, nil
 }
@@ -185,15 +241,26 @@ func (m *Module) toolInvite(ctx context.Context, callerID string, args json.RawM
 	return m.reply(roomID, member, "Added "+strings.Join(names, ", ")+".", false)
 }
 
+// sayInput is what room_say takes.
+type sayInput struct {
+	Text  string   `json:"text"`
+	To    string   `json:"to"`
+	Task  string   `json:"task"`
+	Files []string `json:"files"`
+	// Room is for a bot, which is in none of the rooms it opened.
+	Room string `json:"room"`
+}
+
 func (m *Module) toolSay(ctx context.Context, callerID string, args json.RawMessage) (json.RawMessage, error) {
-	var in struct {
-		Text  string   `json:"text"`
-		To    string   `json:"to"`
-		Task  string   `json:"task"`
-		Files []string `json:"files"`
-	}
+	var in sayInput
 	if err := decode(args, &in); err != nil {
 		return nil, err
+	}
+	if bot, ok := m.botCaller(callerID); ok {
+		return m.botSay(ctx, bot, in)
+	}
+	if in.Room != "" {
+		return nil, fmt.Errorf("%w: room names a room only for a bot; you speak in your own", ErrDenied)
 	}
 	roomID, member, err := m.callerMember(callerID)
 	if err != nil {
@@ -210,13 +277,20 @@ func (m *Module) toolSay(ctx context.Context, callerID string, args json.RawMess
 			return nil, fmt.Errorf("room: nobody called %s is in the room", to)
 		}
 	}
-	for _, p := range in.Files {
-		say.Files = append(say.Files, agentproto.RoomFile{Name: filepath.Base(p), Path: p})
-	}
+	say.Files = roomFiles(in.Files)
 	if err := m.Say(ctx, roomID, member, say); err != nil {
 		return nil, err
 	}
 	return m.reply(roomID, member, "Said.", false)
+}
+
+// roomFiles are the files a message shares, by their paths on this computer.
+func roomFiles(paths []string) []agentproto.RoomFile {
+	var out []agentproto.RoomFile
+	for _, p := range paths {
+		out = append(out, agentproto.RoomFile{Name: filepath.Base(p), Path: p})
+	}
+	return out
 }
 
 // allowSay holds a member to its message rate.
@@ -290,6 +364,13 @@ func (m *Module) toolTask(ctx context.Context, callerID string, args json.RawMes
 		return m.reply(roomID, member, "Added "+strings.Join(ids, ", ")+".", false)
 	}
 	task := strings.TrimSpace(in.Task)
+	if in.Action == "done" && m.concludes(roomID, member, task) {
+		what, err := m.FinishReview(ctx, roomID, member, in.Result)
+		if err != nil {
+			return nil, err
+		}
+		return m.reply(roomID, member, what, false)
+	}
 	if task == "" {
 		task = m.defaultTask(roomID, member, in.Action)
 		if task == "" {
@@ -311,15 +392,56 @@ func (m *Module) toolTask(ctx context.Context, callerID string, args json.RawMes
 	default:
 		return nil, fmt.Errorf("room: unknown action %q", in.Action)
 	}
-	if err := m.ChangeTask(ctx, roomID, member, c); err != nil {
+	note, late, err := m.changeTask(ctx, roomID, member, c)
+	if err != nil {
 		return nil, err
 	}
+	if late {
+		return m.reply(roomID, member, note, false)
+	}
 	what := map[string]string{"take": "Took", "step": "Noted the step on", "done": "Finished", "drop": "Gave back", "ask": "Asked the person about"}[in.Action]
-	note := ""
 	if in.Action == "ask" {
-		note = " You are told when they answer; meanwhile you may take other work or end your turn."
+		note = strings.TrimSpace(note + " You are told when they answer; meanwhile you may take other work or end your turn.")
+	}
+	if note != "" {
+		note = " " + note
 	}
 	return m.reply(roomID, member, fmt.Sprintf("%s %s.%s", what, task, note), false)
+}
+
+// concludes reports whether a reviewer's done with task is its conclusion:
+// with no task, "review", or a task it does not hold, such as one of the
+// done tasks it reviewed, which a model names now and then.
+func (m *Module) concludes(roomID, member, task string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lr := m.rooms[roomID]
+	if lr == nil || lr.state.phase != phaseReviewing || lr.state.reviewer != member {
+		return false
+	}
+	if task == "" || task == "review" {
+		return true
+	}
+	t, ok := lr.state.task(task)
+	return !ok || t.Holder != member || t.State != agentproto.RoomTaskDoing && t.State != agentproto.RoomTaskAsking
+}
+
+// checkFiles checks how a room asked for shares files before any member
+// session is started for it.
+func (m *Module) checkFiles(files, mode string) error {
+	switch files {
+	case "", agentproto.RoomFilesShared:
+		return nil
+	case agentproto.RoomFilesOwn:
+		if mode == agentproto.RoomModeEach {
+			return errors.New("room: in Each on their own nobody changes files, so there are no own copies")
+		}
+		if m.copies == nil {
+			return errors.New("room: own copies are not available here")
+		}
+		return nil
+	}
+	return fmt.Errorf("room: files is own or shared, not %q", files)
 }
 
 // defaultTask is the task a member means when it names none: the one it
@@ -347,18 +469,37 @@ func (m *Module) defaultTask(roomID, member, action string) string {
 	return ""
 }
 
+// readInput is what room_read takes.
+type readInput struct {
+	Task   string `json:"task"`
+	Seq    int64  `json:"seq"`
+	Before int64  `json:"before"`
+	// Room is for a bot, which is in none of the rooms it opened.
+	Room string `json:"room"`
+}
+
 func (m *Module) toolRead(callerID string, args json.RawMessage) (json.RawMessage, error) {
-	var in struct {
-		Task   string `json:"task"`
-		Seq    int64  `json:"seq"`
-		Before int64  `json:"before"`
-	}
+	var in readInput
 	if err := decode(args, &in); err != nil {
 		return nil, err
 	}
-	roomID, member, err := m.callerMember(callerID)
-	if err != nil {
-		return nil, err
+	roomID, member := "", ""
+	if bot, ok := m.botCaller(callerID); ok {
+		id, err := m.botRoom(bot, in.Room)
+		if err != nil {
+			return nil, err
+		}
+		if in.Task == "" && in.Seq == 0 && in.Before == 0 {
+			return m.botOverview(id)
+		}
+		roomID, member = id, agentproto.RoomAuthorPerson
+	} else if in.Room != "" {
+		return nil, fmt.Errorf("%w: room names a room only for a bot; you read your own", ErrDenied)
+	} else {
+		var err error
+		if roomID, member, err = m.callerMember(callerID); err != nil {
+			return nil, err
+		}
 	}
 	m.mu.Lock()
 	lr := m.rooms[roomID]
@@ -426,7 +567,9 @@ func fullLine(s *State, member string, rec agentproto.RoomRecord) string {
 		return fmt.Sprintf("#%d %s: %s", rec.Seq, displayName(s, rec.Author), rec.Say.Text)
 	}
 	if rec.Kind == agentproto.RoomRecordTask && rec.Task.Action == agentproto.RoomTaskFinish {
-		return fmt.Sprintf("#%d %s finished %s: %s", rec.Seq, displayName(s, rec.Author), rec.Task.Task, rec.Task.Result)
+		if t, ok := s.task(rec.Task.Task); !ok || !s.hidesResult(member, t) {
+			return fmt.Sprintf("#%d %s finished %s: %s", rec.Seq, displayName(s, rec.Author), rec.Task.Task, rec.Task.Result)
+		}
 	}
 	return fmt.Sprintf("#%d %s", rec.Seq, newsLine(s, member, rec))
 }
@@ -438,6 +581,9 @@ func taskForMember(s *State, member string, t agentproto.RoomTask) agentproto.Ro
 	mayTake := t.State == agentproto.RoomTaskOpen && (t.For == "" || t.For == member)
 	if t.Holder != member && !mayTake {
 		t.Details = ""
+	}
+	if s.hidesResult(member, &t) {
+		t.Result, t.Notes = "", nil
 	}
 	return t
 }
@@ -476,7 +622,17 @@ func (m *Module) reply(roomID, member, what string, withRules bool) (json.RawMes
 		return json.Marshal(map[string]any{"result": what})
 	}
 	after := lr.reads[member]
+	sessionID := ""
+	if mem, ok := lr.state.member(member); ok {
+		sessionID = mem.SessionID
+	}
 	m.mu.Unlock()
+	where := ""
+	if m.host != nil {
+		if sess, _, found := m.host.FindSession(sessionID); found {
+			where = sess.WorktreePath
+		}
+	}
 	var unread []agentproto.RoomRecord
 	if rows, err := m.db.LoadRoomRecords(roomID, after, 0); err == nil {
 		for _, row := range rows {
@@ -489,9 +645,9 @@ func (m *Module) reply(roomID, member, what string, withRules bool) (json.RawMes
 	var text string
 	var readTo int64
 	if withRules {
-		text, readTo = brief(lr, member, unread)
+		text, readTo = brief(lr, member, where, unread)
 	} else {
-		text, readTo = situation(lr, member, unread)
+		text, readTo = situation(lr, member, where, unread)
 	}
 	var save map[string]int64
 	if readTo > lr.reads[member] {

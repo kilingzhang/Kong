@@ -129,7 +129,7 @@ func isEligibleMissingReplyOutcome(sess *agentproto.Session, outcome TurnOutcome
 	if outcome.SkipMissingReplyContinue || sess.IsSubagent() || sess.IsHiddenChild() || sess.ResourcePaused() {
 		return false
 	}
-	if outcome.ControlSignal != "" || outcome.GoalCompleted || outcome.DelegatedWakePending || outcome.SwarmHasPending {
+	if outcome.ControlSignal != "" || outcome.GoalCompleted || outcome.DelegatedWakePending || outcome.PeerWorkPending {
 		return false
 	}
 	if !turnHasTraceActivity(outcome.TurnItems) {

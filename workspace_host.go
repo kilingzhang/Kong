@@ -37,7 +37,6 @@ const (
 	blockKindFilePreview   = kit.BlockKindFilePreview
 	blockKindGitChanges    = kit.BlockKindGitChanges
 	blockKindRightPanel    = kit.BlockKindRightPanel
-	blockKindSwarmBoard    = kit.BlockKindSwarmBoard
 	blockKindOrchestrator  = kit.BlockKindOrchestrator
 	blockKindWireInspector = kit.BlockKindWireInspector
 
@@ -374,6 +373,12 @@ func (h *workspaceHost) SessionActivity(sessionID string) (running, unread bool)
 func (h *workspaceHost) DefaultProject() (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentDefaultProject()
 }
+func (h *workspaceHost) RoomTitle(roomKey string) string {
+	if e, ok := h.a.rooms().Room(roomKey); ok {
+		return e.Title
+	}
+	return ""
+}
 func (h *workspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentPaneProject(blk)
 }
@@ -526,25 +531,12 @@ func (h *workspaceHost) ForceRefreshSession(sessionID string) {
 func (h *workspaceHost) OpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages) {
 	h.a.chatCtrl().AgentOpenTurnDiffPreview(blockID, sessionID, tx)
 }
-func (h *workspaceHost) SessionHasSwarmBoard(sessionID string) bool {
-	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
-		return sv.SwarmBoard != nil && len(sv.SwarmBoard.Members) > 0
-	}
-	return false
-}
-func (h *workspaceHost) EnsureSwarmBoardSplitOpen(blockID, sessionID string) {
-	h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
-}
-func (h *workspaceHost) CloseSwarmBoardBlock(blk *kit.UIBlock) { h.a.closeSwarmBoardBlock(blk) }
 func (h *workspaceHost) CloseOrchestratorPaneBlock(blk *kit.UIBlock) {
 	h.a.closeOrchestratorPaneBlock(blk)
 }
 
 func (h *workspaceHost) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32) {
 	h.a.chatCtrl().RenderAgentChatBlock(c, t, p, m, blk, fadeContent, paneW)
-}
-func (h *workspaceHost) RenderSwarmBoardBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, fadeContent bool) {
-	h.a.orchestrator().RenderSwarmBoardBlock(c, h.a.swarmBoardArgs(c, t, p, blk, fadeContent))
 }
 func (h *workspaceHost) RenderOrchestratorPaneBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock) {
 	h.a.orchestrator().RenderPaneBlock(c, h.a.orchestratorPaneArgs(c, t, p, blk))

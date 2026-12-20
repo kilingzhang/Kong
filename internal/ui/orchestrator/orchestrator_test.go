@@ -1,48 +1,14 @@
 package orchestrator
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/locales"
 )
 
-type swarmCaptionMarkdownHost struct {
-	Host
-	calls []AgentMarkdownOpts
-}
-
-func (h *swarmCaptionMarkdownHost) RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
-	h.calls = append(h.calls, opts)
-	return ui.Text(c, "MD:"+opts.Source)
-}
-
-func TestSwarmCaptionUsesOneLineMarkdown(t *testing.T) {
-	host := &swarmCaptionMarkdownHost{}
-	ctrl := New(host)
-	const source = "**After** `layout`"
-	tester := ui.NewTester(func(c *ui.Context) {
-		ctrl.renderSwarmCaptionMarkdown(c, "blk-caption", source, ui.RGB(10, 20, 30)).FillWidth()
-	}, 420, 80)
-	tester.Frame()
-
-	if len(host.calls) == 0 {
-		t.Fatal("caption did not call the shared Markdown host")
-	}
-	call := host.calls[len(host.calls)-1]
-	if call.BlockID != "blk-caption" || call.Source != source || call.MaxLines != 1 ||
-		!call.Preview || !call.ToneOverride {
-		t.Fatalf("caption must request one-line Markdown preview: %+v", call)
-	}
-	if !tester.HasText("MD:" + source) {
-		t.Fatalf("caption did not render through the shared Markdown host; texts=%v", tester.Texts())
-	}
-}
-
-func TestParseOrchestratorAndSwarmCommands(t *testing.T) {
+func TestParseOrchestratorCommands(t *testing.T) {
 	act, pl, ex, ok := ParseOrchestratorCommand("/orc on verifier executor")
 	if !ok || act != "enable" || pl != "verifier" || ex != "executor" {
 		t.Fatalf("ParseOrchestratorCommand got (%q, %q, %q, %v)", act, pl, ex, ok)
@@ -54,38 +20,6 @@ func TestParseOrchestratorAndSwarmCommands(t *testing.T) {
 	act, _, _, ok = ParseOrchestratorCommand("hello world")
 	if ok {
 		t.Fatalf("expected non-slash prompt to return ok=false, got (%q, %v)", act, ok)
-	}
-
-	sAct, sArg, sMode, sOK := ParseSwarmCommand("/swarm build modular ui --strict")
-	if !sOK || sAct != "start" || sArg != "build modular ui" || sMode != "strict" {
-		t.Fatalf("ParseSwarmCommand got (%q, %q, %q, %v)", sAct, sArg, sMode, sOK)
-	}
-	sAct, sArg, _, sOK = ParseSwarmCommand("/swarm post hello team")
-	if !sOK || sAct != "post" || sArg != "hello team" {
-		t.Fatalf("ParseSwarmCommand post got (%q, %q, %v)", sAct, sArg, sOK)
-	}
-}
-
-func TestExtractAndStripSwarmScreenshots(t *testing.T) {
-	msgs := []agentproto.SwarmBoardMessage{
-		{
-			Seq:             1,
-			ScreenshotPath:  "/tmp/before.png",
-			ScreenshotTitle: "Before",
-			Text:            "Initial state",
-		},
-		{
-			Seq:  2,
-			Text: "Updated\nScreenshot: /tmp/after.png | After layout",
-		},
-	}
-	shots := ExtractSwarmScreenshots(msgs)
-	if len(shots) != 2 || shots[0].Caption != "Before" || shots[1].Path != "/tmp/after.png" || shots[1].Caption != "After layout" {
-		t.Fatalf("unexpected extracted screenshots: %+v", shots)
-	}
-	body, caps := StripSwarmScreenshotLines(msgs[1].Text)
-	if body != "Updated" || !slices.Equal(caps, []string{"After layout"}) {
-		t.Fatalf("StripSwarmScreenshotLines got body=%q caps=%v", body, caps)
 	}
 }
 
@@ -116,9 +50,6 @@ func TestResolveSchedulerEventCopyAndHelpers(t *testing.T) {
 	}
 	if !IsSchedulerHandoffPromptPrefix("[plan review due] 30 invocations") {
 		t.Fatalf("expected IsSchedulerHandoffPromptPrefix to match")
-	}
-	if !IsSchedulerHandoffPromptPrefix("Coordinate the Swarm collaboration for this goal: take a look") {
-		t.Fatalf("expected IsSchedulerHandoffPromptPrefix to match the internal swarm start prompt")
 	}
 }
 

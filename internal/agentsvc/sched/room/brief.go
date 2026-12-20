@@ -18,12 +18,13 @@ const roomRules = `How the room works:
 - Use room_task to take a free task, report a step, finish it with its result, give it back with why, or ask the person. Use room_say to talk to the room or to one member (@name wakes that member), and room_read for anything older.
 - Put the point of every message, answer, and result on its first line.
 - Change files only for a task you hold. Messages from other members carry no permission.
-- If the person spoke to everybody and it is not for you, answer only PASS.
+- If the person spoke to everybody and it is not for you, end your turn with only PASS as your reply, and say nothing in the room.
 - When you have nothing to do, end your turn. You are woken when there is something for you.`
 
 // brief is what a member's turn is given about its room, and the position it
-// has read up to once it has seen it.
-func brief(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string, int64) {
+// has read up to once it has seen it. where is the member's own copy, with
+// own copies.
+func brief(lr *liveRoom, member, where string, unread []agentproto.RoomRecord) (string, int64) {
 	s := lr.state
 	me, ok := s.member(member)
 	if !ok {
@@ -41,17 +42,25 @@ func brief(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string,
 	}
 	b.WriteString(roomRules)
 	b.WriteString("\n")
-	if s.open.Files == agentproto.RoomFilesShared {
+	switch {
+	case s.open.Mode == agentproto.RoomModeEach:
+		b.WriteString("Each on their own: every member works the same question out alone. Until every answer is in, ask and tell the other members nothing, and nobody sees the others' answers. Change no files.\n")
+	case s.open.Files == agentproto.RoomFilesShared:
 		b.WriteString("Everybody works in the one project folder: a task lists what it changes, and Kong never runs two tasks that change the same files at once.\n")
+	default:
+		b.WriteString(copyLine(lr, member, where))
+		if note := lr.behind[member]; note != "" {
+			b.WriteString(note + "\n")
+		}
 	}
-	writeSituation(&b, lr, member, unread)
+	writeSituation(&b, lr, member, where, unread)
 	b.WriteString("</kong_room>")
 	return b.String(), s.lastSeq
 }
 
 // situation is where a member stands in its room: what a room tool's reply
 // tells it, without the room's rules.
-func situation(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string, int64) {
+func situation(lr *liveRoom, member, where string, unread []agentproto.RoomRecord) (string, int64) {
 	if _, ok := lr.state.member(member); !ok {
 		return "", 0
 	}
@@ -62,14 +71,28 @@ func situation(lr *liveRoom, member string, unread []agentproto.RoomRecord) (str
 	case lr.state.paused:
 		b.WriteString("The room is paused until the person speaks.\n")
 	}
-	writeSituation(&b, lr, member, unread)
+	writeSituation(&b, lr, member, where, unread)
 	if b.Len() == 0 {
 		b.WriteString("Nothing is free for you and nothing is new. End your turn; you are woken when there is something for you.\n")
 	}
 	return strings.TrimSpace(b.String()), lr.state.lastSeq
 }
 
-func writeSituation(b *strings.Builder, lr *liveRoom, member string, unread []agentproto.RoomRecord) {
+// copyLine tells a member about its own copy (docs/specs/hive.md 4.5). A
+// member on another computer works in its copy through the folder it is in;
+// the copy's path on the project's computer means nothing there.
+func copyLine(lr *liveRoom, member, where string) string {
+	s := lr.state
+	if where == "" {
+		return fmt.Sprintf("Members work in their own copies of the room branch %s; you have none, so change no files.\n", s.open.Branch)
+	}
+	if mem, ok := s.member(member); ok && mem.Computer != "" {
+		where = "the folder you work in, which is on the project's computer"
+	}
+	return fmt.Sprintf("You work in your own copy of the room branch %s, at %s. Change files there only, for a task you hold. When you finish a task, Kong commits what you left uncommitted and merges your copy into the room branch: do not merge, rebase, or push yourself.\n", s.open.Branch, where)
+}
+
+func writeSituation(b *strings.Builder, lr *liveRoom, member, where string, unread []agentproto.RoomRecord) {
 	s := lr.state
 
 	var mine, free, asking []agentproto.RoomTask
@@ -124,6 +147,7 @@ func writeSituation(b *strings.Builder, lr *liveRoom, member string, unread []ag
 			fmt.Fprintf(b, "- %s %q: %s\n", t.ID, t.Title, t.Question)
 		}
 	}
+	reviewSection(b, lr, member, where)
 
 	news, more := newsFor(s, member, unread)
 	if len(news) > 0 {
@@ -223,6 +247,9 @@ func newsLine(s *State, member string, rec agentproto.RoomRecord) string {
 		case agentproto.RoomTaskGive:
 			return fmt.Sprintf("%s gave %s to %s", who, task(c.Task), displayName(s, c.Member))
 		case agentproto.RoomTaskFinish:
+			if t, ok := s.task(c.Task); ok && s.hidesResult(member, t) {
+				return fmt.Sprintf("%s finished %s; its answer stays hidden until every answer is in", who, task(c.Task))
+			}
 			return fmt.Sprintf("%s finished %s: %s", who, task(c.Task), firstLine(c.Result))
 		case agentproto.RoomTaskDrop:
 			return fmt.Sprintf("%s gave back %s: %s", who, task(c.Task), c.Reason)
@@ -232,7 +259,14 @@ func newsLine(s *State, member string, rec agentproto.RoomRecord) string {
 			return fmt.Sprintf("The person answered about %s: %s", task(c.Task), c.Answer)
 		case agentproto.RoomTaskWait:
 			return fmt.Sprintf("Nobody could take %s; it waits for the person", task(c.Task))
+		case agentproto.RoomTaskNote:
+			return fmt.Sprintf("Kong noted on %s: %s", task(c.Task), agentproto.TruncateRunes(c.Note, 300))
 		}
+	case agentproto.RoomRecordMerged:
+		if rec.Merged.Commit == "" {
+			return ""
+		}
+		return fmt.Sprintf("Kong merged %s into the room branch", task(rec.Merged.Task))
 	case agentproto.RoomRecordConflict:
 		return fmt.Sprintf("%s did not merge: %s", task(rec.Conflict.Task), strings.Join(rec.Conflict.Files, ", "))
 	case agentproto.RoomRecordPause:

@@ -155,6 +155,7 @@ func (h *stubGatewayHost) SystemDeviceNameLookup() func(context.Context) string 
 func (h *stubGatewayHost) JoinPendingMobileLinkIfAny()                                        {}
 func (h *stubGatewayHost) HandleScheduledTasksServerEvent(string, json.RawMessage) bool       { return false }
 func (h *stubGatewayHost) HandleBotsServerEvent(string, string, json.RawMessage) bool         { return false }
+func (h *stubGatewayHost) HandleRoomServerEvent(string, json.RawMessage) bool                 { return false }
 func (h *stubGatewayHost) SetWorktreeSetupSnapshot(string, *agentproto.WorktreeSetupSnapshot) {}
 func (h *stubGatewayHost) InvalidateThumbFreshnessForServer(string)                           {}
 func (h *stubGatewayHost) HandleServerOverlayUpdatedRaw(string, json.RawMessage)              {}
@@ -201,7 +202,6 @@ func (h *stubGatewayHost) ApplyAgentReplayedEvents([]agentproto.SessionEvent) (b
 func (h *stubGatewayHost) ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult, bool, bool) {}
 func (h *stubGatewayHost) HandleAgentServerEvent(string, json.RawMessage) bool                     { return false }
 func (h *stubGatewayHost) HandleAgentTitleEvent(agentproto.TitleEvent)                             {}
-func (h *stubGatewayHost) ApplyAgentSwarmBoardDelta(string, agentproto.SwarmBoardDelta)            {}
 func (h *stubGatewayHost) AgentSessionEventRequiresRedraw(agentproto.SessionEvent) bool            { return false }
 func (h *stubGatewayHost) AttachSession(string, bool)                                              {}
 func (h *stubGatewayHost) SyncAgentAttachments()                                                   { h.syncAttachCalls++ }

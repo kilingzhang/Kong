@@ -1,10 +1,6 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"image/color"
 	"image/png"
 	"kong/internal/agentproto"
 	chat "kong/internal/ui/chat"
@@ -15,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
@@ -72,11 +67,6 @@ func TestSchedulingUIDefaultSingleModelUnchanged(t *testing.T) {
 	tt.SetSize(1200, 760)
 	tt.Frame()
 
-	wl := a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
-	if sb := a.findSwarmBoardBlockInWindow(win, sess.ID); sb != nil {
-		t.Fatalf("expected no Swarm Board split in default single-model chat, found %s", sb.ID)
-	}
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	if a.chatCtrl().EffectiveSessionGoal(sv, sess) != nil {
 		t.Fatalf("expected nil Goal in default session")
@@ -85,9 +75,6 @@ func TestSchedulingUIDefaultSingleModelUnchanged(t *testing.T) {
 		t.Fatalf("expected Orchestrator inactive in default session")
 	}
 	tx := a.msg()
-	if _, found := tt.Find(tx.SwarmBoardNeedsYou()); found {
-		t.Fatalf("expected no Swarm alerts in default chat")
-	}
 	if _, found := tt.Find(tx.AgentGoalPauseAction()); found {
 		t.Fatalf("expected no Goal banner in default chat")
 	}
@@ -117,7 +104,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	for _, it := range items {
 		seenSlash[it.SlashID] = true
 	}
-	for _, want := range []chat.AgentSlashCmdID{chat.AgentSlashGoal, chat.AgentSlashOrchestrator, chat.AgentSlashSwarm} {
+	for _, want := range []chat.AgentSlashCmdID{chat.AgentSlashGoal, chat.AgentSlashOrchestrator, chat.AgentSlashHive} {
 		if !seenSlash[want] {
 			t.Fatalf("expected slash command %q in autocomplete", want)
 		}
@@ -254,11 +241,11 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		},
 		{
 			ID: "se-3", TurnID: "t1", Kind: "scheduler_event", Completed: true, Status: "completed",
-			Text: "Worker hot-promoted to plan review", Output: "2 consecutive verification failures triggered Orchestrator promotion.",
+			Text: "Escalated to plan review", Output: "2 consecutive verification failures returned control to the planner.",
 			SchedulerEvent: &agentproto.SchedulerEventMeta{
-				Module: "swarm", EventKind: "scoped_edit_promote",
+				Module: "orchestrator", EventKind: "two_failure_escalation",
 				ToPhase: "plan_review",
-				Title:   "Worker hot-promoted to plan review", Detail: "2 consecutive verification failures triggered Orchestrator promotion.",
+				Title:   "Escalated to plan review", Detail: "2 consecutive verification failures returned control to the planner.",
 			},
 		},
 		{
@@ -429,222 +416,6 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 	}
 }
 
-func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
-	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
-		return agentsvc.MockJSONRPCResponse{}, false, nil
-	})
-	gw := a.setTestAgentService(h.svc)
-	gw.Handle("agent.swarm.mode", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-		return map[string]any{"ok": true}, nil
-	})
-	tt.SetSize(1280, 800)
-	a.motion = int(kit.MotionOff)
-
-	beforePath := filepath.Join(proj.RootPath, "before-ui.png")
-	afterPath := filepath.Join(proj.RootPath, "after-ui.png")
-	_ = os.WriteFile(beforePath, makeM2TestPNG(120, 72, color.RGBA{R: 210, G: 130, B: 60, A: 255}), 0o644)
-	_ = os.WriteFile(afterPath, makeM2TestPNG(120, 72, color.RGBA{R: 64, G: 162, B: 232, A: 255}), 0o644)
-
-	msgs := make([]agentproto.SwarmBoardMessage, 0, 26)
-	for i := 1; i <= 24; i++ {
-		text := fmt.Sprintf("Board update #%02d: verified module slice %d and synced cursor delta.", i, i)
-		if i == 3 {
-			text += "\nScreenshot: " + beforePath + " | Before layout fix"
-		}
-		if i == 18 {
-			text += "\nScreenshot: " + afterPath + " | After 61.8% split polish"
-		}
-		msgs = append(msgs, agentproto.SwarmBoardMessage{
-			Seq:         int64(i),
-			SwarmID:     "swarm-w2b",
-			Sender:      "ui-builder",
-			Kind:        "message",
-			Text:        text,
-			Done:        i == 24,
-			CreatedAtMs: time.Now().Add(-time.Duration(25-i) * time.Second).UnixMilli(),
-		})
-	}
-
-	a.chatCtrl().ApplyAgentSwarmBoardDelta(sess.ID, agentproto.SwarmBoardDelta{
-		SwarmID:              "swarm-w2b",
-		LastSeq:              24,
-		NeedsYouReason:       "Confirm release tag before pushing build",
-		WaitingOnCoordinator: []string{"ui-builder", "verifier"},
-		Plan: &agentproto.SwarmPlan{
-			Goal: "Wave 2b Multi-Engine Native UI",
-			Mode: "adaptive",
-		},
-		Members: []agentproto.SwarmMemberStatus{
-			{Name: "coordinator", Role: "coordinator", DerivedStatus: "idle", Profile: agentproto.ExecutionProfile{ID: "planner", Model: "claude-opus-4-6"}},
-			{Name: "ui-builder", Role: "worker", Archetype: "complex_module", DerivedStatus: "working", Profile: agentproto.ExecutionProfile{ID: "executor", Model: "gpt-5.3-codex-spark"}},
-			{Name: "verifier", Role: "verifier", Archetype: "verify", DerivedStatus: "waiting_on_coordinator", Profile: agentproto.ExecutionProfile{ID: "verifier", Model: "claude-sonnet-4-6", PreferHeteroAuthor: true}},
-		},
-		Messages: msgs,
-	})
-	tt.Frame()
-	tt.Frame()
-
-	wl := a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
-	sbBlk := a.findSwarmBoardBlockInWindow(win, sess.ID)
-	if sbBlk == nil {
-		t.Fatalf("expected blockKindSwarmBoard to open automatically on active Swarm delta")
-	}
-	rootLayout := win.Layers[0].Layout
-	if rootLayout == nil || rootLayout.Direction != "horizontal" || math.Abs(float64(rootLayout.Percent-61.8)) > 0.2 {
-		t.Fatalf("expected 61.8%% : 38.2%% horizontal split, got dir=%q pct=%.2f", rootLayout.Direction, rootLayout.Percent)
-	}
-
-	tx := a.msg()
-
-	if _, ok := tt.Find(tx.SwarmBoardNeedsYou()); !ok {
-		t.Fatalf("expected Needs you banner")
-	}
-	if _, ok := tt.Find("Confirm release tag before pushing build"); !ok {
-		t.Fatalf("expected NeedsYouReason text")
-	}
-	if _, ok := tt.Find(tx.SwarmBoardWaitingCoordFmt("ui-builder, verifier")); !ok {
-		t.Fatalf("expected calm Waiting on @coordinator indicator")
-	}
-
-	strictR, ok := tt.Find(tx.SwarmBoardModeStrict())
-	if !ok {
-		t.Fatalf("expected Strict mode button")
-	}
-	tt.ClickAt(strictR.X+strictR.W/2, strictR.Y+strictR.H/2)
-	tt.Frame()
-	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
-	if sv.SwarmBoard.Plan.Mode != "strict" {
-		t.Fatalf("expected mode=strict after click, got %q", sv.SwarmBoard.Plan.Mode)
-	}
-	adaptR, _ := tt.Find(tx.SwarmBoardModeAdaptive())
-	tt.ClickAt(adaptR.X+adaptR.W/2, adaptR.Y+adaptR.H/2)
-	tt.Frame()
-	if sv.SwarmBoard.Plan.Mode != "adaptive" {
-		t.Fatalf("expected mode=adaptive after click, got %q", sv.SwarmBoard.Plan.Mode)
-	}
-
-	st := a.ensureSwarmBoardUIState(sess.ID)
-	sliderR, ok := tt.Find(tx.SwarmBoardSliderCompare())
-	if !ok {
-		t.Fatalf("expected Screenshot comparison slider")
-	}
-	origPos := st.SliderPos
-	midX := sliderR.X + sliderR.W*0.5
-	midY := sliderR.Y + sliderR.H*0.5
-	dragDX := float32(60)
-	tt.Move(midX, midY)
-	tt.Press(midX, midY)
-	tt.Frame()
-	tt.Move(midX+dragDX, midY)
-	tt.Frame()
-	tt.Release(midX+dragDX, midY)
-	tt.Frame()
-	expectedDelta := dragDX / sliderR.W
-	gotDelta := st.SliderPos - origPos
-	if gotDelta <= 0.05 || math.Abs(float64(gotDelta-expectedDelta)) > 0.08 {
-		t.Fatalf("expected ~1:1 slider drag delta %.2f, got %.2f (orig=%.2f now=%.2f sliderW=%.1f)", expectedDelta, gotDelta, origPos, st.SliderPos, sliderR.W)
-	}
-
-	saveSchedulingRenderSnapshot(t, tt, "05-swarm-board-split-en")
-
-	if st.Scroll.MaxY < 60 {
-		t.Fatalf("expected scrollable Swarm Board log MaxY >= 60, got %.1f", st.Scroll.MaxY)
-	}
-	if !st.PinnedBottom {
-		t.Fatalf("expected Swarm Board initially pinned to bottom")
-	}
-	sbBounds := sbBlk.LastBounds
-	scrollX := sbBounds.X + sbBounds.W*0.5
-	scrollY := sbBounds.Y + sbBounds.H - 120
-	if sbBounds.W <= 0 {
-		scrollX = 1040
-		scrollY = 620
-	}
-
-	tt.Wheel(scrollX, scrollY, 0, -140)
-	tt.Advance(200 * time.Millisecond)
-	tt.Frame()
-	if st.PinnedBottom {
-		t.Fatalf("Swarm Board wheel up failed to unpin at frame zero")
-	}
-	tt.Wheel(scrollX, scrollY, 0, st.Scroll.MaxY+600)
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	if !st.PinnedBottom {
-		t.Fatalf("Swarm Board wheel down failed to re-pin")
-	}
-
-	for i := 0; i < 5; i++ {
-		tt.Scroll(scrollX, scrollY, 0, -8)
-		tt.Frame()
-	}
-	tt.Advance(150 * time.Millisecond)
-	tt.Frame()
-	if st.PinnedBottom {
-		t.Fatalf("Swarm Board small trackpad swipe up failed to unpin")
-	}
-	tt.Scroll(scrollX, scrollY, 0, st.Scroll.MaxY+600)
-	tt.Frame()
-	if !st.PinnedBottom {
-		t.Fatalf("Swarm Board trackpad swipe down failed to re-pin")
-	}
-
-	trackX := sbBounds.X + sbBounds.W - 6
-	if sbBounds.W <= 0 {
-		trackX = 1280 - 6
-	}
-	thumbY := scrollY + 20
-	tt.Move(trackX, thumbY)
-	tt.Frame()
-	tt.Press(trackX, thumbY)
-	tt.Frame()
-	tt.Move(trackX, thumbY-110)
-	tt.Frame()
-	tt.Release(trackX, thumbY-110)
-	tt.Advance(100 * time.Millisecond)
-	tt.Frame()
-	if st.PinnedBottom {
-		t.Fatalf("Swarm Board scrollbar drag up failed to unpin")
-	}
-
-	st.PinnedBottom = true
-	st.Scroll.Y = st.Scroll.MaxY
-	tt.Frame()
-	beforeJumpY := st.Scroll.Y
-	a.chatCtrl().SwarmBoardJumpToSeq(sess.ID, 2)
-	tt.Frame()
-	tt.Frame()
-	if st.HighlightSeq != 2 {
-		t.Fatalf("expected highlightSeq=2 after jump, got %d", st.HighlightSeq)
-	}
-	if st.PendingJumpSeq != 0 {
-		t.Fatalf("expected pendingJumpSeq cleared after jump resolution, got %d", st.PendingJumpSeq)
-	}
-	if st.Scroll.Y >= beforeJumpY-40 {
-		t.Fatalf("expected scroll.Y to jump upward toward #2, before=%.1f after=%.1f", beforeJumpY, st.Scroll.Y)
-	}
-
-	a.prefs.Interface.Language = "zh-Hans"
-	tt.Frame()
-	zhTx := a.msg()
-	if _, ok := tt.Find(zhTx.SwarmBoardNeedsYou()); !ok {
-		t.Fatalf("expected zh-Hans Needs you label %q", zhTx.SwarmBoardNeedsYou())
-	}
-	saveSchedulingRenderSnapshot(t, tt, "06-swarm-board-split-zh")
-
-	a.closeSwarmBoardBlock(sbBlk)
-	wl.CloseBlock(sbBlk.ID)
-	tt.Frame()
-	if a.findSwarmBoardBlockInWindow(win, sess.ID) != nil {
-		t.Fatalf("expected Swarm Board closed")
-	}
-	reopenedID := a.ensureSwarmBoardSplitOpen(blkID, sess.ID)
-	if reopenedID == "" || a.findSwarmBoardBlockInWindow(win, sess.ID) == nil {
-		t.Fatalf("expected Swarm Board to reopen cleanly")
-	}
-}
-
 func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
@@ -681,20 +452,6 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	for _, it := range sv.Items {
 		sv.IndexRenderItem(it)
 	}
-	a.chatCtrl().ApplyAgentSwarmBoardDelta(sess.ID, agentproto.SwarmBoardDelta{
-		SwarmID: "swarm-off",
-		LastSeq: 2,
-		Plan:    &agentproto.SwarmPlan{Goal: "Zero-timer Swarm check", Mode: "adaptive"},
-		Members: []agentproto.SwarmMemberStatus{
-			{Name: "coordinator", Role: "coordinator", DerivedStatus: "working", Profile: agentproto.ExecutionProfile{ID: "planner"}},
-			{Name: "worker-1", Role: "worker", Archetype: "scoped_edit", DerivedStatus: "working", Profile: agentproto.ExecutionProfile{ID: "executor"}},
-		},
-		Messages: []agentproto.SwarmBoardMessage{
-			{Seq: 1, SwarmID: "swarm-off", Sender: "coordinator", Text: "Working on motion-off test"},
-			{Seq: 2, SwarmID: "swarm-off", Sender: "worker-1", Text: "Checking zero timers"},
-		},
-	})
-
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
@@ -802,26 +559,6 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 
 func TestSchedulingSlashCommandParsingAndForwarding(t *testing.T) {
 
-	casesSwarm := []struct {
-		prompt     string
-		wantAction string
-		wantArg    string
-		wantMode   string
-	}{
-		{"/swarm", "open", "", "adaptive"},
-		{"/swarm status", "status", "", ""},
-		{"/swarm post @verifier please run race tests", "post", "@verifier please run race tests", ""},
-		{"/swarm stop", "stop", "", ""},
-		{"/swarm mode strict", "mode", "", "strict"},
-		{"/swarm refactor storage --strict", "start", "refactor storage", "strict"},
-	}
-	for _, tc := range casesSwarm {
-		act, arg, mode, ok := orchestratorui.ParseSwarmCommand(tc.prompt)
-		if !ok || act != tc.wantAction || arg != tc.wantArg || mode != tc.wantMode {
-			t.Fatalf("ParseSwarmCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, arg, mode, ok, tc.wantAction, tc.wantArg, tc.wantMode)
-		}
-	}
-
 	casesOrc := []struct {
 		prompt     string
 		wantAction string
@@ -839,47 +576,5 @@ func TestSchedulingSlashCommandParsingAndForwarding(t *testing.T) {
 		if !ok || act != tc.wantAction || pl != tc.wantPlan || ex != tc.wantExec {
 			t.Fatalf("ParseOrchestratorCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, pl, ex, ok, tc.wantAction, tc.wantPlan, tc.wantExec)
 		}
-	}
-}
-
-func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.motion = int(kit.MotionOff)
-
-	sv := a.chatCtrl().State.EnsureSessionView("sess-page")
-	a.chatCtrl().ApplyAgentSwarmBoardDelta("sess-page", agentproto.SwarmBoardDelta{
-		SwarmID: "swarm-page",
-		LastSeq: 2,
-		HasMore: true,
-		Plan:    &agentproto.SwarmPlan{Goal: "Paged board", Mode: "adaptive"},
-		Messages: []agentproto.SwarmBoardMessage{
-			{Seq: 1, SwarmID: "swarm-page", Sender: "coordinator", Text: "msg 1"},
-			{Seq: 2, SwarmID: "swarm-page", Sender: "worker-1", Text: "msg 2"},
-		},
-	})
-	if sv.SwarmBoard == nil || !sv.SwarmBoard.HasMore || sv.SwarmBoard.LastSeq != 2 {
-		t.Fatalf("expected first cursor page merged with HasMore=true LastSeq=2, got %+v", sv.SwarmBoard)
-	}
-
-	a.chatCtrl().ApplyAgentSwarmBoardDelta("sess-page", agentproto.SwarmBoardDelta{
-		SwarmID:  "swarm-page",
-		AfterSeq: 2,
-		LastSeq:  3,
-		HasMore:  false,
-		Messages: []agentproto.SwarmBoardMessage{
-			{Seq: 3, SwarmID: "swarm-page", Sender: "verifier", Text: "msg 3", Done: true},
-		},
-	})
-	if sv.SwarmBoard.HasMore || sv.SwarmBoard.LastSeq != 3 || len(sv.SwarmBoard.Messages) != 3 {
-		t.Fatalf("expected second cursor page merged cleanly, got HasMore=%v LastSeq=%d len=%d", sv.SwarmBoard.HasMore, sv.SwarmBoard.LastSeq, len(sv.SwarmBoard.Messages))
-	}
-
-	sv.Sched.SwarmDeltaInFlight = true
-	sv.Sched.SwarmDeltaLastAfterSeq = 3
-	a.chatCtrl().RequestSwarmBoardDeltaOnce("sess-page", "swarm-page", 3)
-	if sv.Sched.SwarmDeltaLastAfterSeq != 3 {
-		t.Fatalf("expected in-flight guard to keep cursor unchanged")
 	}
 }

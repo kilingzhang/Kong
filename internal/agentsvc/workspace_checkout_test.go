@@ -134,7 +134,7 @@ func checkoutTestBusy(t *testing.T, service *Service, root string, want bool) {
 
 func TestCheckoutOwnershipLeaseOnly(t *testing.T) {
 	root, linked := checkoutTestRepo(t)
-	for _, origin := range []string{"scheduled", "swarm"} {
+	for _, origin := range []string{"scheduled", "room"} {
 		t.Run(origin, func(t *testing.T) {
 			service := newCheckoutTestService(t)
 			session, project := checkoutTestSession(t, service, root)

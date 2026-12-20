@@ -28,10 +28,6 @@ const (
 	ToolKongAPI          = agentproto.CtrlMCPToolKongAPI
 	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
 	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
-	ToolSwarmManage      = "swarm_manage"
-	ToolSwarmPost        = "swarm_post"
-	ToolSwarmBoard       = "swarm_board"
-	ToolSwarmWait        = agentproto.CtrlMCPToolSwarmWait
 	ToolSessionRead      = "session_read"
 	ToolWorktreeStatus   = "worktree_status"
 	ToolWorktreeHandoff  = agentproto.CtrlMCPToolWorktreeHandoff
@@ -147,15 +143,8 @@ type TargetCheck int
 
 const (
 	// TargetCallerSelf allows modifying only the caller's own state
-	// (e.g. plan_exit, plan_enter, goal_complete, swarm_wait).
+	// (e.g. plan_exit, plan_enter, goal_complete).
 	TargetCallerSelf TargetCheck = iota
-	// TargetSwarmMember requires the caller to be an active non-killed member of the target Swarm.
-	TargetSwarmMember
-	// TargetOwnedChildrenOrCoord allows Coordinators to manage any member in their Swarm,
-	// while Workers may manage only helpers they spawned or their own model.
-	TargetOwnedChildrenOrCoord
-	// TargetCoordinatorOnly restricts global Swarm actions (title, end/close) strictly to the Coordinator.
-	TargetCoordinatorOnly
 	// TargetLineageRead allows read-only access to the caller's own session or sessions within its
 	// fork/sidechat lineage (enforced by the tool handler under store lookup).
 	TargetLineageRead
@@ -166,10 +155,7 @@ const (
 // CallerIdentity is resolved strictly from the authenticated Bearer Token SHA-256 hash
 // (HTTP /mcp) or trusted in-process session binding (Codex fast path), NEVER from JSON tool args.
 type CallerIdentity struct {
-	SessionID  string
-	SwarmID    string
-	MemberName string
-	Role       string // "coordinator" | "worker" | "verifier" | ""
+	SessionID string
 }
 
 // ToolHandler executes an authorized control tool invocation.
@@ -194,15 +180,9 @@ type ToolDecl struct {
 	// the user.
 	NoReview bool
 
-	// ResolveTargetCheck optionally refines TargetCheck from call arguments (for example,
-	// swarm_manage actions: status/models/add vs model/kill vs title/end).
-	ResolveTargetCheck func(args json.RawMessage) TargetCheck
 	// ResolveRisk optionally refines Risk from live session state and arguments (for example,
 	// session_update escalating to confirm when raising runtime_mode).
 	ResolveRisk func(sess *agentproto.Session, args json.RawMessage) agentproto.CapabilityRisk
-	// DescribeForSession optionally narrows the description and JSON schema exposed to a specific
-	// session role (for example, hiding Coordinator-only swarm_manage actions from Workers).
-	DescribeForSession func(sess *agentproto.Session) (description string, inputSchema json.RawMessage)
 }
 
 var (
@@ -211,16 +191,6 @@ var (
 	schemaOrcExitPlanMode = json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","description":"Approved implementation plan handed off to executor."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, key decisions/constraints, target files & symbols, verification commands, risks) when the executor runs on a different agent runtime."}},"required":["plan"],"additionalProperties":false}`)
 
 	schemaOrcEnterPlanMode = json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","description":"Why execution is returning to planner review."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed work, modified files & functions, verification results, remaining blockers & next step) when the planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`)
-
-	schemaSwarmManageCoordinator = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill","title","plan","mode","end"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"title":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"server_id":{"type":"string"},"workspace_attach":{"type":"string","enum":["attach","remote_native"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
-
-	schemaSwarmManageWorker = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"server_id":{"type":"string"},"workspace_attach":{"type":"string","enum":["attach","remote_native"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
-
-	schemaSwarmPostMessage = json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Message text to append to the shared Swarm board."},"kind":{"type":"string","enum":["message","brief","done","alert"]}},"required":["text"]}`)
-
-	schemaSwarmReadBoard = json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1},"seqs":{"type":"array","items":{"type":"integer","minimum":1}},"status":{"type":"boolean"}}}`)
-
-	schemaSwarmWait = json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer","minimum":0},"mentions_only":{"type":"boolean"}},"required":["since"]}`)
 
 	schemaSessionRead = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID to read (defaults to \"self\")."},"item_id":{"type":"string","description":"Specific omitted item ID to read in full (supports text_offset paging)."},"text_offset":{"type":"integer","minimum":0,"description":"Unicode character offset for continuing long item text."},"view":{"type":"string","enum":["summary","messages","activity","export"],"description":"summary (metadata and token usage), messages (default), activity (all historical items), or export (complete transcript)."},"format":{"type":"string","enum":["markdown","json"],"description":"Export format when view is \"export\" (default \"markdown\")."},"include_limits":{"type":"boolean","description":"When view is \"summary\", also include cached account usage limits."},"after_position":{"type":"integer","minimum":-1,"description":"Read forward after this position (-1 starts from the beginning)."},"before_position":{"type":"integer","minimum":0,"description":"Read older items before this position (newest-first)."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Max items per page (default 20, max 100)."},"max_chars_per_item":{"type":"integer","minimum":1,"maximum":20000,"description":"Max characters per item (default 4000, max 20000)."}}}`)
 
@@ -293,53 +263,6 @@ func builtInCoreToolDecls() []ToolDecl {
 			ExposeToModel: exposeOrcEnterPlanMode,
 			TargetCheck:   TargetCallerSelf,
 			NoReview:      true,
-		},
-		{
-			Name:               ToolSwarmManage,
-			Domain:             "swarm",
-			Action:             "manage",
-			Description:        "Manage Swarm members, models, and collaboration lifecycle.",
-			Risk:               agentproto.CapabilityRiskWrite,
-			CLIExposed:         true,
-			InputSchema:        schemaSwarmManageCoordinator,
-			ExposeToModel:      exposeSwarmTool,
-			TargetCheck:        TargetSwarmMember,
-			ResolveTargetCheck: resolveSwarmManageTargetCheck,
-			DescribeForSession: describeSwarmManageForSession,
-		},
-		{
-			Name:          ToolSwarmPost,
-			Domain:        "swarm",
-			Action:        "post",
-			Description:   "Post a message to the shared Swarm message board.",
-			Risk:          agentproto.CapabilityRiskWrite,
-			CLIExposed:    true,
-			InputSchema:   schemaSwarmPostMessage,
-			ExposeToModel: exposeSwarmTool,
-			TargetCheck:   TargetSwarmMember,
-			NoReview:      true,
-		},
-		{
-			Name:          ToolSwarmBoard,
-			Domain:        "swarm",
-			Action:        "board",
-			Description:   "Read messages or roster status from the shared Swarm message board.",
-			Risk:          agentproto.CapabilityRiskRead,
-			CLIExposed:    true,
-			InputSchema:   schemaSwarmReadBoard,
-			ExposeToModel: exposeSwarmTool,
-			TargetCheck:   TargetSwarmMember,
-		},
-		{
-			Name:          ToolSwarmWait,
-			Domain:        "swarm",
-			Action:        "wait",
-			Description:   "Sleep at zero token cost until a relevant Swarm message arrives.",
-			Risk:          agentproto.CapabilityRiskRead,
-			CLIExposed:    false,
-			InputSchema:   schemaSwarmWait,
-			ExposeToModel: exposeSwarmTool,
-			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolWorktreeStatus,
@@ -540,7 +463,7 @@ func builtInDeclByName(name string) (ToolDecl, bool) {
 }
 
 func allSchedulersNil(sess *agentproto.Session) bool {
-	return sess == nil || (sess.Schedulers.Goal == nil && sess.Schedulers.Orchestrator == nil && sess.Schedulers.Swarm == nil)
+	return sess == nil || (sess.Schedulers.Goal == nil && sess.Schedulers.Orchestrator == nil)
 }
 
 func hasControlOrHistoryTools(sess *agentproto.Session) bool {
@@ -577,111 +500,30 @@ func normalizedOrchestratorPhase(sess *agentproto.Session) string {
 	return phase
 }
 
-func isSwarmActive(sess *agentproto.Session) bool {
-	return swarmIDOf(sess) != ""
-}
-
-func swarmIDOf(sess *agentproto.Session) string {
-	if sess == nil || sess.Schedulers.Swarm == nil {
-		return ""
-	}
-	if id := strings.TrimSpace(sess.Schedulers.Swarm.SwarmID); id != "" {
-		return id
-	}
-	return strings.TrimSpace(sess.Lineage.SwarmID)
-}
-
-func memberNameOf(sess *agentproto.Session) string {
-	if sess == nil || sess.Schedulers.Swarm == nil {
-		return ""
-	}
-	return strings.TrimSpace(sess.Schedulers.Swarm.MemberName)
-}
-
-func isSwarmWorker(sess *agentproto.Session) bool {
-	if sess == nil {
-		return false
-	}
-	role := strings.ToLower(strings.TrimSpace(sess.Lineage.Role))
-	if role == agentproto.SessionRoleWorker || role == agentproto.SessionRoleVerifier {
-		return true
-	}
-	if sess.Lineage.Kind == agentproto.LineageKindSwarmChild {
-		return true
-	}
-	if sess.Schedulers.Swarm != nil && role != agentproto.SessionRoleCoordinator {
-		if strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func isSwarmCoordinator(sess *agentproto.Session) bool {
-	if !isSwarmActive(sess) || isSwarmWorker(sess) {
-		return false
-	}
-	role := strings.ToLower(strings.TrimSpace(sess.Lineage.Role))
-	if role == agentproto.SessionRoleCoordinator {
-		return true
-	}
-	if strings.EqualFold(memberNameOf(sess), agentproto.SessionRoleCoordinator) {
-		return true
-	}
-	// Root session with Swarm binding and no worker/child lineage defaults to Coordinator.
-	return strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
-}
-
-func callerRoleOf(sess *agentproto.Session) string {
-	if sess == nil {
-		return ""
-	}
-	role := strings.ToLower(strings.TrimSpace(sess.Lineage.Role))
-	if role != "" {
-		return role
-	}
-	if isSwarmActive(sess) {
-		if isSwarmCoordinator(sess) {
-			return agentproto.SessionRoleCoordinator
-		}
-		return agentproto.SessionRoleWorker
-	}
-	return ""
-}
-
-func buildCallerIdentity(sessionID string, sess *agentproto.Session) CallerIdentity {
-	return CallerIdentity{
-		SessionID:  strings.TrimSpace(sessionID),
-		SwarmID:    swarmIDOf(sess),
-		MemberName: memberNameOf(sess),
-		Role:       callerRoleOf(sess),
-	}
+func buildCallerIdentity(sessionID string) CallerIdentity {
+	return CallerIdentity{SessionID: strings.TrimSpace(sessionID)}
 }
 
 func isNonRootChild(sess *agentproto.Session) bool {
 	if sess == nil {
 		return true
 	}
-	if sess.IsHiddenChild() || isSwarmWorker(sess) {
+	if sess.IsHiddenChild() {
 		return true
 	}
 	return strings.TrimSpace(sess.Lineage.ParentSessionID) != ""
 }
 
 // exposeGoalComplete implements:
-// - Root sessions ONLY (sidechats, subagents, Swarm workers/children NEVER see goal_complete)
+// - Root sessions ONLY (sidechats, subagents and room members started as children NEVER see goal_complete)
 // - Goal solo -> exposed
 // - Goal + Orchestrator -> exposed in plan/plan_review ONLY; HIDDEN in execute so Executor cannot bypass Planner sign-off
-// - Swarm Coordinator + Goal -> exposed on root Coordinator
 func exposeGoalComplete(sess *agentproto.Session) bool {
 	if !isGoalActive(sess) {
 		return false
 	}
 	if isNonRootChild(sess) {
 		return false
-	}
-	if isSwarmCoordinator(sess) {
-		return true
 	}
 	if isOrchestratorActive(sess) {
 		phase := normalizedOrchestratorPhase(sess)
@@ -690,50 +532,26 @@ func exposeGoalComplete(sess *agentproto.Session) bool {
 	return true
 }
 
-// exposeOrcExitPlanMode exposes plan_exit during Orchestrator plan/plan_review
-// (except on Swarm Coordinator where CoordinatorPassthrough runs planner directly).
+// exposeOrcExitPlanMode exposes plan_exit during Orchestrator plan/plan_review.
 func exposeOrcExitPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
-		return false
-	}
-	if isSwarmCoordinator(sess) {
 		return false
 	}
 	phase := normalizedOrchestratorPhase(sess)
 	return phase == "plan" || phase == "plan_review"
 }
 
-// exposeOrcEnterPlanMode exposes plan_enter during Orchestrator execute
-// (except on Swarm Coordinator where CoordinatorPassthrough runs planner directly).
+// exposeOrcEnterPlanMode exposes plan_enter during Orchestrator execute.
 func exposeOrcEnterPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
-		return false
-	}
-	if isSwarmCoordinator(sess) {
 		return false
 	}
 	return normalizedOrchestratorPhase(sess) == "execute"
 }
 
-func exposeSwarmTool(sess *agentproto.Session) bool {
-	return isSwarmActive(sess)
-}
-
-func describeSwarmManageForSession(sess *agentproto.Session) (string, json.RawMessage) {
-	if isSwarmWorker(sess) {
-		return "Manage Swarm roster reads, add helper workers, switch your own or self-spawned helper models, or kill self-spawned helpers.", schemaSwarmManageWorker
-	}
-	return "Manage Swarm members, models, title, and collaboration lifecycle.", schemaSwarmManageCoordinator
-}
-
 type parsedToolArgs struct {
-	Action          string `json:"action"`
-	Name            string `json:"name"`
-	Target          string `json:"target"`
-	MemberName      string `json:"member_name"`
 	SessionID       string `json:"session_id"`
 	TargetSessionID string `json:"target_session_id"`
-	SwarmID         string `json:"swarm_id"`
 }
 
 func parseArgsForPolicy(raw json.RawMessage) parsedToolArgs {
@@ -742,29 +560,9 @@ func parseArgsForPolicy(raw json.RawMessage) parsedToolArgs {
 		return parsed
 	}
 	_ = json.Unmarshal(raw, &parsed)
-	parsed.Action = strings.ToLower(strings.TrimSpace(parsed.Action))
-	parsed.Name = strings.TrimSpace(parsed.Name)
-	parsed.Target = strings.TrimSpace(parsed.Target)
-	parsed.MemberName = strings.TrimSpace(parsed.MemberName)
 	parsed.SessionID = strings.TrimSpace(parsed.SessionID)
 	parsed.TargetSessionID = strings.TrimSpace(parsed.TargetSessionID)
-	parsed.SwarmID = strings.TrimSpace(parsed.SwarmID)
 	return parsed
-}
-
-func resolveSwarmManageTargetCheck(raw json.RawMessage) TargetCheck {
-	args := parseArgsForPolicy(raw)
-	switch args.Action {
-	case "status", "models", "add":
-		return TargetSwarmMember
-	case "model", "kill":
-		return TargetOwnedChildrenOrCoord
-	case "title", "plan", "mode", "end", "close":
-		return TargetCoordinatorOnly
-	default:
-		// Unknown or missing action fails closed to CoordinatorOnly (and is rejected in checkTargetAccess).
-		return TargetCoordinatorOnly
-	}
 }
 
 func checkTargetAccess(
@@ -774,17 +572,8 @@ func checkTargetAccess(
 	caller CallerIdentity,
 	liveSess *agentproto.Session,
 	rawArgs json.RawMessage,
-	swarmAuth SwarmAuthLookup,
 ) error {
 	args := parseArgsForPolicy(rawArgs)
-
-	if toolName == ToolSwarmManage {
-		switch args.Action {
-		case "status", "models", "add", "model", "kill", "title", "plan", "mode", "end", "close":
-		default:
-			return capabilityDenied(toolName, fmt.Sprintf("unsupported swarm_manage action %q", args.Action))
-		}
-	}
 
 	switch targetCheck {
 	case TargetCallerSelf:
@@ -794,112 +583,10 @@ func checkTargetAccess(
 		if args.TargetSessionID != "" && !strings.EqualFold(args.TargetSessionID, "self") && args.TargetSessionID != caller.SessionID {
 			return capabilityDenied(toolName, "cannot target another session from a caller-self tool")
 		}
-		if toolName == ToolSwarmWait {
-			if err := verifyActiveSwarmMember(toolName, caller, args.SwarmID, swarmAuth); err != nil {
-				return err
-			}
-		}
 		if toolName == ToolGoalComplete {
 			if !exposeGoalComplete(liveSess) {
 				return capabilityDenied(toolName, "goal_complete is not permitted in the current session role or phase")
 			}
-		}
-		return nil
-
-	case TargetSwarmMember:
-		return verifyActiveSwarmMember(toolName, caller, args.SwarmID, swarmAuth)
-
-	case TargetOwnedChildrenOrCoord:
-		liveMember, err := verifyActiveSwarmMemberInfo(toolName, caller, args.SwarmID, swarmAuth)
-		if err != nil {
-			return err
-		}
-		effectiveRole := caller.Role
-		if liveMember != nil && strings.TrimSpace(liveMember.Role) != "" {
-			effectiveRole = strings.ToLower(strings.TrimSpace(liveMember.Role))
-		}
-		effectiveName := caller.MemberName
-		if liveMember != nil && strings.TrimSpace(liveMember.MemberName) != "" {
-			effectiveName = strings.TrimSpace(liveMember.MemberName)
-		}
-
-		targetName, conflict := singleTargetName(args.Name, args.Target, args.MemberName)
-		if conflict {
-			return capabilityDenied(toolName, "conflicting target member names in tool arguments")
-		}
-		targetSessionID := args.TargetSessionID
-		if args.SessionID != "" && args.SessionID != caller.SessionID {
-			if targetSessionID != "" && targetSessionID != args.SessionID {
-				return capabilityDenied(toolName, "conflicting target session IDs in tool arguments")
-			}
-			targetSessionID = args.SessionID
-		}
-
-		if effectiveRole == agentproto.SessionRoleCoordinator {
-			// Coordinator may manage any member within its own Swarm, never another Swarm.
-			if swarmAuth != nil && targetSessionID != "" {
-				if info, ok := swarmAuth.LookupSessionMember(targetSessionID); ok && info.SwarmID != caller.SwarmID {
-					return capabilityDenied(toolName, "cannot manage a member belonging to a different swarm")
-				}
-			}
-			return nil
-		}
-
-		// Non-coordinator (Worker / Verifier):
-		// - For action "model": allowed on self (omitted target or matching caller) OR owned child.
-		// - For action "kill" (or other management): allowed ONLY on owned children it spawned, NEVER peers or self.
-		if args.Action == "model" {
-			if targetName == "" && targetSessionID == "" {
-				return nil
-			}
-			if (targetName != "" && targetName == effectiveName && (targetSessionID == "" || targetSessionID == caller.SessionID)) ||
-				(targetName == "" && targetSessionID == caller.SessionID) {
-				return nil
-			}
-		}
-		if targetName == "" && targetSessionID == "" {
-			return capabilityDenied(toolName, "target member is required for worker management action")
-		}
-		if (targetName != "" && targetName == effectiveName) || (targetSessionID != "" && targetSessionID == caller.SessionID) {
-			return capabilityDenied(toolName, "worker cannot perform this action on itself")
-		}
-		if swarmAuth == nil {
-			return capabilityDenied(toolName, "worker target ownership cannot be verified")
-		}
-		var targetInfo SwarmMemberInfo
-		var found bool
-		if targetSessionID != "" {
-			targetInfo, found = swarmAuth.LookupSessionMember(targetSessionID)
-			if found && targetName != "" && strings.TrimSpace(targetInfo.MemberName) != targetName {
-				return capabilityDenied(toolName, "target name and target session ID refer to different members")
-			}
-		} else {
-			targetInfo, found = swarmAuth.LookupMember(caller.SwarmID, targetName)
-		}
-		if !found {
-			return capabilityDenied(toolName, fmt.Sprintf("target member %q not found in caller swarm", firstNonEmpty(targetName, targetSessionID)))
-		}
-		if targetInfo.SwarmID != caller.SwarmID {
-			return capabilityDenied(toolName, "cannot manage a member belonging to another swarm")
-		}
-		ownedByName := effectiveName != "" && strings.TrimSpace(targetInfo.SpawnedBy) == effectiveName
-		ownedBySession := caller.SessionID != "" && strings.TrimSpace(targetInfo.ParentSessionID) == caller.SessionID
-		if !ownedByName && !ownedBySession {
-			return capabilityDenied(toolName, fmt.Sprintf("worker %q does not own target %q", firstNonEmpty(effectiveName, caller.SessionID), firstNonEmpty(targetInfo.MemberName, targetInfo.SessionID)))
-		}
-		return nil
-
-	case TargetCoordinatorOnly:
-		liveMember, err := verifyActiveSwarmMemberInfo(toolName, caller, args.SwarmID, swarmAuth)
-		if err != nil {
-			return err
-		}
-		effectiveRole := caller.Role
-		if liveMember != nil && strings.TrimSpace(liveMember.Role) != "" {
-			effectiveRole = strings.ToLower(strings.TrimSpace(liveMember.Role))
-		}
-		if effectiveRole != agentproto.SessionRoleCoordinator {
-			return capabilityDenied(toolName, "action is restricted to the swarm coordinator")
 		}
 		return nil
 
@@ -915,63 +602,4 @@ func checkTargetAccess(
 	default:
 		return capabilityDenied(toolName, "unknown target authorization policy")
 	}
-}
-
-func verifyActiveSwarmMember(toolName string, caller CallerIdentity, requestedSwarmID string, swarmAuth SwarmAuthLookup) error {
-	_, err := verifyActiveSwarmMemberInfo(toolName, caller, requestedSwarmID, swarmAuth)
-	return err
-}
-
-func verifyActiveSwarmMemberInfo(toolName string, caller CallerIdentity, requestedSwarmID string, swarmAuth SwarmAuthLookup) (*SwarmMemberInfo, error) {
-	if strings.TrimSpace(caller.SwarmID) == "" {
-		return nil, capabilityDenied(toolName, "caller session is not bound to an active swarm")
-	}
-	if requestedSwarmID != "" && requestedSwarmID != caller.SwarmID {
-		return nil, capabilityDenied(toolName, "cannot access a different swarm than the caller's bound swarm")
-	}
-	if swarmAuth == nil {
-		return nil, nil
-	}
-	var info SwarmMemberInfo
-	var ok bool
-	if caller.SessionID != "" {
-		info, ok = swarmAuth.LookupSessionMember(caller.SessionID)
-	}
-	if !ok && caller.MemberName != "" {
-		info, ok = swarmAuth.LookupMember(caller.SwarmID, caller.MemberName)
-	}
-	if !ok {
-		return nil, capabilityDenied(toolName, "caller is not a registered member of the swarm")
-	}
-	if info.SwarmID != caller.SwarmID {
-		return nil, capabilityDenied(toolName, "caller swarm membership mismatch")
-	}
-	if info.Killed {
-		return nil, capabilityDenied(toolName, "killed swarm member cannot invoke swarm tools")
-	}
-	return &info, nil
-}
-
-func singleTargetName(vals ...string) (string, bool) {
-	chosen := ""
-	for _, v := range vals {
-		t := strings.TrimSpace(v)
-		if t == "" {
-			continue
-		}
-		if chosen != "" && chosen != t {
-			return "", true
-		}
-		chosen = t
-	}
-	return chosen, false
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
 }

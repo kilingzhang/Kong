@@ -10,14 +10,6 @@ import (
 
 type AgentSessionHydrateState = agentchat.SessionHydrateState
 
-func (a *Controller) SwarmBoardJumpToSeq(sessionID string, seq int64) {
-	if sessionID == "" || seq <= 0 {
-		return
-	}
-	a.Host.SwarmBoardJumpToSeq(sessionID, seq)
-	a.Host.InvalidateAllWindows()
-}
-
 func (a *Controller) EffectiveSessionOrchestrator(sv *SessionView, sess agentproto.Session) *agentproto.OrchestratorState {
 	if sv != nil && sv.Orchestrator != nil {
 		return sv.Orchestrator

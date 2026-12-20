@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -170,6 +171,149 @@ func TestRoomToolsAndCommandsGiveTheSameResults(t *testing.T) {
 	for _, id := range []string{lead.ID, member.ID} {
 		if got := visible(id); !slices.Equal(got, []string{ctrlmcp.ToolRoomOpen}) {
 			t.Fatalf("after the end, %s sees %v", id, got)
+		}
+	}
+}
+
+// TestBotRoomMembersAreTheBotsWork: a Bot's room_open through the gateway
+// starts every member as the Bot's work, in the Bot's permission mode and the
+// project it names, and the Bot's chat stays out of the room
+// (docs/specs/hive.md 7.6).
+func TestBotRoomMembersAreTheBotsWork(t *testing.T) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		ps.CompleteTurn(turnID, "completed", "PASS", "")
+	})
+	srv, projID, _ := newTestSchedulingServer(t, codexDrv, nil, nil)
+	ctx := context.Background()
+	name := "Helper"
+	prof := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-5.5", "", "")
+	bot, err := srv.agent.UpsertBot(ctx, agentproto.BotUpsertInput{Name: &name, Profile: &prof})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := srv.sched.Gateway
+	chat, _, ok := srv.agent.FindSession(bot.ChatSessionID)
+	if !ok {
+		t.Fatal("the bot has no chat")
+	}
+	var tools []string
+	for _, d := range gw.VisibleTools(&chat) {
+		if strings.HasPrefix(d.Name, "room_") {
+			tools = append(tools, d.Name)
+		}
+	}
+	slices.Sort(tools)
+	if want := []string{ctrlmcp.ToolRoomOpen, ctrlmcp.ToolRoomRead, ctrlmcp.ToolRoomSay}; !slices.Equal(tools, want) {
+		t.Fatalf("a bot's chat sees %v, want %v", tools, want)
+	}
+
+	raw, err := gw.CallTool(ctx, chat.ID, ctrlmcp.ToolRoomOpen, json.RawMessage(`{"title":"Fix login","goal":"Stop the login timeout","project_id":"`+projID+`","with":[{"agent":"codex"},{"agent":"codex","name":"Bo"}]}`))
+	if err != nil {
+		t.Fatalf("room_open: %v", err)
+	}
+	var out struct {
+		RoomID string `json:"room_id"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.RoomID == "" {
+		t.Fatalf("room_open gave %s", raw)
+	}
+	room, _ := srv.sched.Room.Room(out.RoomID)
+	if room.Bot != bot.ID || room.ProjectID != projID || len(room.Members) != 2 {
+		t.Fatalf("room %+v", room)
+	}
+	if chat, _, _ = srv.agent.FindSession(chat.ID); chat.Schedulers.Room != nil {
+		t.Fatal("the bot's chat joined the room")
+	}
+	for _, mem := range room.Members {
+		sess, _, ok := srv.agent.FindSession(mem.SessionID)
+		if !ok || sess.BotID != bot.ID || sess.ActsAsBot() || sess.ProjectID != projID ||
+			sess.RuntimeMode != agentproto.RuntimeModeReviewed || sess.Lineage.Kind != agentproto.LineageKindRoomMember {
+			t.Fatalf("member %s is not the bot's work: %+v", mem.Name, sess)
+		}
+	}
+	if _, err := gw.CallTool(ctx, chat.ID, ctrlmcp.ToolRoomRead, json.RawMessage(`{"room":"`+out.RoomID+`"}`)); err != nil {
+		t.Fatalf("room_read for the bot: %v", err)
+	}
+}
+
+// TestKongPicksOnlyWhatRuns: a kind of work whose model slot names an engine
+// this computer cannot run (Claude for checking, by default) gets a member
+// on an engine that runs instead.
+func TestKongPicksOnlyWhatRuns(t *testing.T) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		ps.CompleteTurn(turnID, "completed", "PASS", "")
+	})
+	srv, projID, _ := newTestSchedulingServer(t, codexDrv, nil, nil)
+	ctx := context.Background()
+	// Claude cannot run on this computer.
+	if _, err := srv.agent.ProviderBinaryConfigure(ctx, agentproto.DriverClaude, agentproto.ProviderBinaryConfig{Mode: "custom", CustomBinaryPath: "/usr/bin/false"}, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := srv.agent.ProviderBinaryStatus(ctx, agentproto.DriverClaude); st.Compatibility != "unavailable" {
+		t.Fatalf("claude still runs: %+v", st)
+	}
+	lead, _, err := srv.agent.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
+		ProjectID: projID, Title: "Login check", Engine: agentproto.EngineCodex, Model: "gpt-5.5",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := srv.sched.Gateway.CallTool(ctx, lead.ID, ctrlmcp.ToolRoomOpen, json.RawMessage(`{"title":"Check it","goal":"Check the login","with":[{"work":"verifier"},{"work":"planner"}]}`))
+	if err != nil {
+		t.Fatalf("room_open: %v", err)
+	}
+	id := regexp.MustCompile(`room-[0-9]+-[0-9]+`).FindString(string(raw))
+	room, ok := srv.sched.Room.Room(id)
+	if !ok || len(room.Members) != 3 {
+		t.Fatalf("room %s: %+v", raw, room)
+	}
+	for _, mem := range room.Members {
+		if mem.Agent != agentproto.EngineCodex {
+			t.Fatalf("Kong picked %s for %s, which does not run here", mem.Agent, mem.Name)
+		}
+	}
+}
+
+func TestDeletingARoomArchivesOnlyWhatKongStarted(t *testing.T) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		ps.CompleteTurn(turnID, "completed", "PASS", "")
+	})
+	srv, projID, _ := newTestSchedulingServer(t, codexDrv, nil, nil)
+	ctx := context.Background()
+	lead, _, err := srv.agent.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
+		ProjectID: projID, Title: "Login check", Engine: agentproto.EngineCodex, Model: "gpt-5.5",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := srv.sched.Gateway.CallTool(ctx, lead.ID, ctrlmcp.ToolRoomOpen, json.RawMessage(`{"title":"Check it","goal":"Check the login","with":[{"agent":"codex"},{"agent":"codex"}]}`))
+	if err != nil {
+		t.Fatalf("room_open: %v", err)
+	}
+	id := regexp.MustCompile(`room-[0-9]+-[0-9]+`).FindString(string(raw))
+	room, ok := srv.sched.Room.Room(id)
+	if !ok || len(room.Members) != 3 {
+		t.Fatalf("room %s: %+v", raw, room)
+	}
+	if _, apiErr := srv.dispatchAgentRoomMethod(ctx, "agent.room.delete", json.RawMessage(`{"room_id":"`+id+`"}`)); apiErr != nil {
+		t.Fatalf("delete: %v", apiErr)
+	}
+	if _, ok := srv.sched.Room.Room(id); ok {
+		t.Fatal("the room still shows")
+	}
+	for _, mem := range room.Members {
+		sess, _, ok := srv.agent.FindSessionAny(mem.SessionID)
+		if !ok {
+			t.Fatalf("%s's session is gone", mem.Name)
+		}
+		archived := sess.ArchivedAt != nil
+		if want := mem.SessionID != lead.ID; archived != want {
+			t.Fatalf("%s (lead %v): archived %v", mem.Name, mem.SessionID == lead.ID, archived)
+		}
+		if sess.Schedulers.Room != nil {
+			t.Fatalf("%s's session still names the room", mem.Name)
 		}
 	}
 }

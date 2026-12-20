@@ -76,12 +76,6 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 			a.HandleAgentTitleEvent(tev)
 			return true
 		}
-	case "agent/swarmBoardDelta":
-		var notif AgentSwarmBoardDeltaNotification
-		if json.Unmarshal(raw, &notif) == nil && notif.SessionID != "" {
-			a.ApplyAgentSwarmBoardDelta(notif.SessionID, notif.Delta)
-			return true
-		}
 	case "worktree_setup_changed":
 		var ev struct {
 			SessionID string                            `json:"session_id"`
@@ -129,6 +123,8 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		return a.Host.ScheduledTasks().HandleServerEvent(gateway.LocalServerID, raw)
 	case "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen":
 		return a.Host.Bots().HandleServerEvent(gateway.LocalServerID, evType, raw)
+	case "agent_room_changed":
+		return a.Host.Rooms().HandleServerEvent(gateway.LocalServerID, raw)
 	}
 	return false
 }
@@ -232,9 +228,6 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 		} else {
 			sv.Goal = nil
 		}
-		if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" && sv.SwarmBoard == nil && a.HasAttachedServerForSession(sess.ID) {
-			a.RequestSwarmBoardDeltaOnce(sess.ID, sess.Schedulers.Swarm.SwarmID, 0)
-		}
 		if sess.Status != "" && !sess.HasActiveWork() {
 			sv.WorkingNotified = false
 			a.Host.ClearAgentWorkingActivity(sess.ID)
@@ -284,6 +277,9 @@ func (a *Controller) ActiveSidebarSessionID(wl *kit.WorkspaceLayout) string {
 	blk := wl.Blocks[win.FocusedBlockID]
 	if blk == nil {
 		return ""
+	}
+	if blk.Kind == kit.BlockKindAgentChat && blk.RoomID != "" {
+		return blk.RoomID
 	}
 	if blk.Kind == kit.BlockKindAgentChat && blk.SessionID != "" {
 		return blk.SessionID
@@ -454,6 +450,8 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	if blk == nil || blk.Kind != kit.BlockKindAgentChat {
 		return
 	}
+	// A block shows a room or a chat: going to a chat or a new one leaves the room.
+	blk.RoomID = ""
 	pv := a.State.EnsurePaneView(blk.ID)
 	prevSessionID := blk.SessionID
 	prevOwnerKey := a.Host.ChatBlockOwnerKey(blk, prevSessionID, "")

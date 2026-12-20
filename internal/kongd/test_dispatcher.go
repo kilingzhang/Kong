@@ -17,7 +17,6 @@ import (
 	"kong/internal/agentsvc/fake"
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
-	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -47,12 +46,9 @@ func NewInMemoryAgentDispatcher(svc *agentsvc.Service) *InMemoryAgentDispatcher 
 	if svc != nil {
 		goalMod := goal.New(svc)
 		orcMod := orchestrator.New(svc)
-		swarmMod := swarm.New(svc)
-		goalMod.SetSwarmPendingInspector(swarmMod)
 		srv.sched = &SchedulingRuntime{
 			Goal:         goalMod,
 			Orchestrator: orcMod,
-			Swarm:        swarmMod,
 		}
 		if _, hasCodex := svc.DriverForEngine(agentproto.EngineCodex); !hasCodex {
 			svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))

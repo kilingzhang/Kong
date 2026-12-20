@@ -161,7 +161,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 
 	var pinSlot ui.Element
 	btn.Children(func() {
-		if !rc.flags.hideProjectMeta {
+		if rc.flags.meta == rowMetaProject {
 			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
 				Dark: t.Dark, P: p, Name: projLabel,
 				Size: monogramSize, Radius: monogramRadius, FontSize: 7.5,

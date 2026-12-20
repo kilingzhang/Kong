@@ -169,6 +169,7 @@ func (h *chatHost) Gateway() gateway.Client              { return h.a.gateway() 
 func (h *chatHost) ActiveKongdClient() *kongrpc.Client   { return h.a.activeKongdClient() }
 
 func (h *chatHost) Bots() *agentchat.BotsController { return h.a.bots() }
+func (h *chatHost) Rooms() *agentchat.RoomsController { return h.a.rooms() }
 func (h *chatHost) ConnectBotApp(serverID, appID, accountID string) {
 	h.a.botsUI().ConnectApp(h.a.msg(), serverID, appID, accountID)
 }

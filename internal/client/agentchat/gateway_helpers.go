@@ -9,12 +9,6 @@ import (
 	"kong/internal/pathfmt"
 )
 
-// SwarmBoardDeltaNotification matches kongd's dirty-checked cursor-paged `agent/swarmBoardDelta` event frame.
-type SwarmBoardDeltaNotification struct {
-	SessionID string                     `json:"session_id"`
-	Delta     agentproto.SwarmBoardDelta `json:"delta"`
-}
-
 // RemoteStatEntry caches existence and retry backoff metadata for a remote file path.
 type RemoteStatEntry struct {
 	Exists      bool
@@ -23,27 +17,6 @@ type RemoteStatEntry struct {
 	CheckedAt   time.Time
 	NextCheckAt time.Time
 	FailCount   int
-}
-
-// QualifySwarmDeltaNotification qualifies session IDs inside a swarm board delta event for remote servers.
-func QualifySwarmDeltaNotification(serverID string, notif SwarmBoardDeltaNotification) SwarmBoardDeltaNotification {
-	if serverID == "" || serverID == pathfmt.LocalServerID {
-		return notif
-	}
-	if notif.SessionID != "" {
-		notif.SessionID = pathfmt.QualifyServerEntityID(serverID, notif.SessionID)
-	}
-	for i := range notif.Delta.Members {
-		if notif.Delta.Members[i].SessionID != "" {
-			notif.Delta.Members[i].SessionID = pathfmt.QualifyServerEntityID(serverID, notif.Delta.Members[i].SessionID)
-		}
-	}
-	for i := range notif.Delta.Messages {
-		if notif.Delta.Messages[i].SenderSessionID != "" {
-			notif.Delta.Messages[i].SenderSessionID = pathfmt.QualifyServerEntityID(serverID, notif.Delta.Messages[i].SenderSessionID)
-		}
-	}
-	return notif
 }
 
 // UnqualifyComposerDraftKey strips remote `@serverID/` prefixes from persisted draft keys.

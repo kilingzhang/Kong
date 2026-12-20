@@ -29,7 +29,8 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"service_list", "service_start", "service_stop", "service_logs",
 		"worktree_status", "worktree_handoff",
 		"device_list", "device_open", "device_screenshot", "device_close",
-		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
+		agentproto.CtrlMCPToolRoomOpen, agentproto.CtrlMCPToolRoomInvite, agentproto.CtrlMCPToolRoomSay,
+		agentproto.CtrlMCPToolRoomTask, agentproto.CtrlMCPToolRoomRead,
 		"render_html", "render_ui", "preview_html",
 		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "routine", "kong_api",
 		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
@@ -543,26 +544,31 @@ func controlMCPDeviceStepLabel(tx locales.Messages, name string, running bool) (
 
 func controlMCPAgentStepLabel(tx locales.Messages, name string, running bool) (string, bool) {
 	switch name {
-	case "swarm_manage":
+	case agentproto.CtrlMCPToolRoomOpen:
 		if running {
-			return tx.CtrlMcpSwarmManageRunning(), true
+			return tx.CtrlMcpRoomOpenRunning(), true
 		}
-		return tx.CtrlMcpSwarmManageDone(), true
-	case "swarm_post":
+		return tx.CtrlMcpRoomOpenDone(), true
+	case agentproto.CtrlMCPToolRoomInvite:
 		if running {
-			return tx.CtrlMcpSwarmPostRunning(), true
+			return tx.CtrlMcpRoomInviteRunning(), true
 		}
-		return tx.CtrlMcpSwarmPostDone(), true
-	case "swarm_board":
+		return tx.CtrlMcpRoomInviteDone(), true
+	case agentproto.CtrlMCPToolRoomSay:
 		if running {
-			return tx.CtrlMcpSwarmBoardRunning(), true
+			return tx.CtrlMcpRoomSayRunning(), true
 		}
-		return tx.CtrlMcpSwarmBoardDone(), true
-	case "swarm_wait":
+		return tx.CtrlMcpRoomSayDone(), true
+	case agentproto.CtrlMCPToolRoomTask:
 		if running {
-			return tx.CtrlMcpSwarmWaitRunning(), true
+			return tx.CtrlMcpRoomTaskRunning(), true
 		}
-		return tx.CtrlMcpSwarmWaitDone(), true
+		return tx.CtrlMcpRoomTaskDone(), true
+	case agentproto.CtrlMCPToolRoomRead:
+		if running {
+			return tx.CtrlMcpRoomReadRunning(), true
+		}
+		return tx.CtrlMcpRoomReadDone(), true
 	case "plan_exit":
 		if running {
 			return tx.CtrlMcpPlanExitRunning(), true

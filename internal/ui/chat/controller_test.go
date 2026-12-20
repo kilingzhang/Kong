@@ -74,6 +74,13 @@ func (h *fakeChatHost) Bots() *agentchat.BotsController       { return nil }
 func (h *fakeChatHost) Tx(*ui.Context) locales.Messages       { return locales.In("en") }
 func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.layout }
 func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout }
+
+func (h *fakeChatHost) Rooms() *agentchat.RoomsController                    { return nil }
+func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
+func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}
+func (h *fakeChatHost) OpenRoomSheet(string, string, string)                 {}
+func (h *fakeChatHost) OpenRoom(string)                                      {}
+
 func (h *fakeChatHost) Viewport() kit.ViewportProfile {
 	return kit.ViewportProfile{WindowW: 900, WindowH: 700, UsableW: 900, UsableH: 700}
 }
@@ -122,6 +129,13 @@ func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL st
 }
 func (h *fakeChatHost) SupportsHooksForServer(string, string) bool { return false }
 func (h *fakeChatHost) TouchHapticSelection(*ui.Context)           {}
+func (h *fakeChatHost) TouchHapticLight(*ui.Context)               {}
+func (h *fakeChatHost) TouchHapticSuccess(*ui.Context)             {}
+func (h *fakeChatHost) UseTouchUI(*ui.Context) bool                { return false }
+func (h *fakeChatHost) TouchControlSize(_ *ui.Context, std float32) float32 {
+	return std
+}
+func (h *fakeChatHost) ContentFontSize() float32 { return 14 }
 
 func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
 	var h Host = newFakeChatHost()

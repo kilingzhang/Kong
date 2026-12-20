@@ -210,7 +210,6 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 		PendingRequests:  len(sv.PendingRequests),
 		PendingApprovals: approvals,
 		Goal:             sv.Goal,
-		HasSwarmBoard:    sv.SwarmBoard != nil,
 	}
 }
 func (h *sidebarHost) SessionPreviewInfo(sessionID string) sidebarui.SessionPreview {
@@ -262,6 +261,40 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 	return out
 }
 
+func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
+	entries := h.a.rooms().Rooms()
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]sidebarui.RoomRow, 0, len(entries))
+	for _, e := range entries {
+		if e.Bot != "" {
+			continue // a bot's room shows only in its chat (docs/specs/hive.md 7.6)
+		}
+		r := sidebarui.RoomRow{Key: e.Key, Title: e.Title, ProjectID: e.ProjectID, State: e.State,
+			Done: e.DoneCount(), Total: len(e.Tasks), OpenedAtMs: e.OpenedAtMs, ChangedMs: e.ChangedMs,
+			Busy: h.a.roomBusy(e), Waiting: len(h.a.roomUI().WaitingLines(e, h.a.msg()))}
+		for _, m := range e.Members {
+			if m.SessionID != "" {
+				r.MemberSessions = append(r.MemberSessions, m.SessionID)
+			}
+			if !m.Left {
+				r.Agents = append(r.Agents, m.Agent)
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+func (h *sidebarHost) OpenRoom(roomKey string) { h.a.openRoom(roomKey) }
+func (h *sidebarHost) RoomMemberStatus(tx locales.Messages, sessionID string) string {
+	return h.a.roomUI().MemberStatus(sessionID, tx)
+}
+func (h *sidebarHost) DeleteRoom(roomKey string) {
+	h.a.openRoom(roomKey)
+	h.a.roomUI().AskDelete(roomKey)
+}
+func (h *sidebarHost) RoomsRev() uint64 { return h.a.rooms().Rev() }
 func (h *sidebarHost) ActiveSidebarSessionID() string {
 	if h.a.wsCtrl().UsesPhoneSessionRoot() {
 		return ""
@@ -576,9 +609,6 @@ func (h *sidebarHost) ToggleWorkspaceRightPanel(bid string) {
 }
 func (h *sidebarHost) ToggleWorkspaceTerminalSplit(bid string) {
 	h.a.wsCtrl().ToggleWorkspaceTerminalSplit(bid)
-}
-func (h *sidebarHost) EnsureSwarmBoardSplitOpen(bid, sid string) {
-	h.a.ensureSwarmBoardSplitOpen(bid, sid)
 }
 func (h *sidebarHost) StepContentWidth(delta float64)      { h.a.stepContentWidth(delta) }
 func (h *sidebarHost) ExecuteShortcut(id string) bool      { return h.a.executeShortcut(id) }

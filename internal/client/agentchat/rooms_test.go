@@ -1,0 +1,217 @@
+package agentchat
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"kong/internal/agentproto"
+)
+
+// roomsTestHost answers room calls from rooms and records kept per host, as
+// kongd does.
+type roomsTestHost struct {
+	hosts   []string
+	rooms   map[string][]agentproto.Room
+	records map[string][]agentproto.RoomRecord // by raw room id
+	calls   []string
+}
+
+func (h *roomsTestHost) NormalizeServerID(id string) string {
+	if id == "" {
+		return localServerID
+	}
+	return id
+}
+func (h *roomsTestHost) QualifyServerEntityID(sid, raw string) string {
+	if sid == localServerID || strings.HasPrefix(raw, "@") {
+		return raw
+	}
+	return "@" + sid + "/" + raw
+}
+func (h *roomsTestHost) SplitServerEntityID(id string) (string, string) {
+	if !strings.HasPrefix(id, "@") {
+		return localServerID, id
+	}
+	sid, raw, _ := strings.Cut(id[1:], "/")
+	return sid, raw
+}
+func (h *roomsTestHost) HasControlBackendFor(sid string) bool { return slices.Contains(h.hosts, sid) }
+func (h *roomsTestHost) ServerIDs() []string                  { return h.hosts }
+func (h *roomsTestHost) RunAgentRPC(fn func())                { fn() }
+func (h *roomsTestHost) PostUIUpdate(fn func())               { fn() }
+func (h *roomsTestHost) InvalidateAllWindows()                {}
+
+func (h *roomsTestHost) CallServerNode(_ context.Context, sid, method string, params, out any) error {
+	raw, _ := json.Marshal(params)
+	h.calls = append(h.calls, sid+" "+method+" "+string(raw))
+	var in map[string]any
+	_ = json.Unmarshal(raw, &in)
+	switch method {
+	case "agent.room.list":
+		*out.(*struct {
+			Rooms []agentproto.Room `json:"rooms"`
+		}) = struct {
+			Rooms []agentproto.Room `json:"rooms"`
+		}{Rooms: h.rooms[sid]}
+	case "agent.room.delta":
+		after := int64(in["after_seq"].(float64))
+		d := out.(*agentproto.RoomDelta)
+		// One record a call, as a delta cut short by its byte limit.
+		for _, rec := range h.records[in["room_id"].(string)] {
+			if rec.Seq > after {
+				d.Records = []agentproto.RoomRecord{rec}
+				break
+			}
+		}
+	case "agent.room.say":
+		for _, r := range h.rooms[sid] {
+			if r.ID == in["room_id"] {
+				r.Said++
+				r.LastSeq++
+				*out.(*struct {
+					Room *agentproto.Room `json:"room"`
+				}) = struct {
+					Room *agentproto.Room `json:"room"`
+				}{Room: &r}
+			}
+		}
+	}
+	return nil
+}
+
+func TestRoomsQualifyIDsOfOtherComputers(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID, "mini"}, rooms: map[string][]agentproto.Room{
+		localServerID: {{ID: "room-1", ProjectID: "p1", Title: "Here", ChangedMs: 10, Members: []agentproto.RoomMember{{ID: "m1", SessionID: "s1"}}}},
+		"mini":        {{ID: "room-1", ProjectID: "p9", Title: "There", ChangedMs: 20, Members: []agentproto.RoomMember{{ID: "m1", SessionID: "s9"}}}},
+	}}
+	c := NewRoomsController(h)
+	list := c.Rooms()
+	if len(list) != 2 || list[0].Title != "There" || list[1].Title != "Here" {
+		t.Fatalf("rooms = %+v, want the most recently changed first", list)
+	}
+	there := list[0]
+	if there.Key != "@mini/room-1" || there.ID != "room-1" || there.ProjectID != "@mini/p9" || there.Members[0].SessionID != "@mini/s9" {
+		t.Fatalf("the other computer's room = %+v, want its ids qualified and its own id kept", there.Room)
+	}
+	if e, ok := c.Room("@mini/room-1"); !ok || e != there {
+		t.Fatal("the room is not found by its key")
+	}
+	if e, m, ok := c.ForSession("@mini/s9"); !ok || e != there || m.ID != "m1" {
+		t.Fatal("a member's session does not name its room")
+	}
+	if _, _, ok := c.ForSession("s9"); ok {
+		t.Fatal("a session of this Mac with the same raw id names the other computer's room")
+	}
+}
+
+// A Bot's card looks its room up by key, with no list on screen: after a
+// restart that lookup alone must load the computer's rooms.
+func TestRoomLookupLoadsTheRoomsOfAConnectedComputer(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID}, rooms: map[string][]agentproto.Room{
+		localServerID: {{ID: "room-1", Title: "Ledger", Bot: "bot-1"}},
+	}}
+	c := NewRoomsController(h)
+	if e, ok := c.Room("room-1"); !ok || e.Title != "Ledger" {
+		t.Fatalf("room = %+v, %v; want it loaded by the lookup", e, ok)
+	}
+}
+
+func TestRoomsApplyChangesAndReadRecordsOnlyWhenShown(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID}, rooms: map[string][]agentproto.Room{
+		localServerID: {{ID: "room-1", Title: "Ledger", LastSeq: 2}},
+	}, records: map[string][]agentproto.RoomRecord{
+		"room-1": {{Seq: 1, Kind: agentproto.RoomRecordOpen}, {Seq: 2, Kind: agentproto.RoomRecordSay}, {Seq: 3, Kind: agentproto.RoomRecordSay}},
+	}}
+	c := NewRoomsController(h)
+	c.Rooms()
+	raw, _ := json.Marshal(agentproto.Room{ID: "room-1", Title: "Ledger", LastSeq: 3, State: agentproto.RoomStatePaused})
+	rev := c.Rev()
+	if !c.HandleServerEvent("", raw) || c.Rev() == rev {
+		t.Fatal("a changed room is not applied")
+	}
+	e, _ := c.Room("room-1")
+	if e.State != agentproto.RoomStatePaused || len(e.Records) != 0 {
+		t.Fatalf("room = %+v with %d records, want the new state and no records read before something shows it", e.Room, len(e.Records))
+	}
+	c.Watch("room-1")
+	if len(e.Records) != 3 || e.ReadSeq != 3 {
+		t.Fatalf("records = %d up to %d, want all three read one delta after another", len(e.Records), e.ReadSeq)
+	}
+	// The next change brings the record it adds.
+	h.records["room-1"] = append(h.records["room-1"], agentproto.RoomRecord{Seq: 4, Kind: agentproto.RoomRecordSay})
+	raw, _ = json.Marshal(agentproto.Room{ID: "room-1", LastSeq: 4})
+	c.HandleServerEvent(localServerID, raw)
+	if e.ReadSeq != 4 {
+		t.Fatalf("read up to %d, want the shown room to follow its records", e.ReadSeq)
+	}
+	if c.HandleServerEvent(localServerID, json.RawMessage(`{"title":"no id"}`)) {
+		t.Fatal("a room without an id is applied")
+	}
+}
+
+func TestRoomCallsSendTheComputersOwnIDs(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID, "mini"}, rooms: map[string][]agentproto.Room{
+		"mini": {{ID: "room-7", Title: "Far"}},
+	}}
+	c := NewRoomsController(h)
+	c.Rooms()
+	var got error = errSentinel
+	c.Say("@mini/room-7", "m2", "hi", func(err error) { got = err })
+	if got != nil {
+		t.Fatalf("say = %v", got)
+	}
+	last := h.calls[len(h.calls)-1]
+	if !strings.HasPrefix(last, "mini agent.room.say ") || !strings.Contains(last, `"room_id":"room-7"`) || !strings.Contains(last, `"to":"m2"`) {
+		t.Fatalf("call = %s, want the room's own id sent to its computer", last)
+	}
+	if e, _ := c.Room("@mini/room-7"); e.Said != 1 {
+		t.Fatal("the room a call returns is not applied at once")
+	}
+	got = errSentinel
+	c.Say("@gone/room-1", "", "hi", func(err error) { got = err })
+	if got != ErrRoomHostOffline {
+		t.Fatalf("say to an unknown room = %v, want ErrRoomHostOffline", got)
+	}
+	// Opening from a chat goes to the chat's computer with raw ids.
+	c.Open(RoomOpenRequest{ProjectID: "@mini/p1", SessionID: "@mini/s1", Goal: "Fix it", With: []RoomWith{{Work: "verifier"}}}, nil)
+	last = h.calls[len(h.calls)-1]
+	if !strings.HasPrefix(last, "mini agent.room.open ") || !strings.Contains(last, `"project_id":"p1"`) || !strings.Contains(last, `"session_id":"s1"`) || !strings.Contains(last, `"work":"verifier"`) {
+		t.Fatalf("open = %s", last)
+	}
+}
+
+type sentinelErr struct{}
+
+func (sentinelErr) Error() string { return "not called" }
+
+var errSentinel error = sentinelErr{}
+
+// Deleting a room drops it at once on the Mac that asked, and on every other
+// client when the computer says so.
+func TestDeletedRoomsLeaveTheList(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID}, rooms: map[string][]agentproto.Room{
+		localServerID: {{ID: "room-1", Title: "Ledger"}, {ID: "room-2", Title: "Uploads"}},
+	}}
+	c := NewRoomsController(h)
+	if len(c.Rooms()) != 2 {
+		t.Fatal("rooms are not loaded")
+	}
+	var got error = sentinelErr{}
+	c.Delete("room-1", func(err error) { got = err })
+	if got != nil || len(h.calls) == 0 || !strings.Contains(h.calls[len(h.calls)-1], `agent.room.delete {"room_id":"room-1"}`) {
+		t.Fatalf("delete: %v, calls %q", got, h.calls)
+	}
+	if _, ok := c.Room("room-1"); ok {
+		t.Fatal("the deleted room still shows")
+	}
+	raw, _ := json.Marshal(agentproto.Room{ID: "room-2", State: agentproto.RoomStateDeleted})
+	if !c.HandleServerEvent(localServerID, raw) {
+		t.Fatal("the deletion is not applied")
+	}
+	if list := c.Rooms(); len(list) != 0 {
+		t.Fatalf("rooms = %+v, want none", list)
+	}
+}

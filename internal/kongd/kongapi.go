@@ -54,8 +54,7 @@ var kongAPIWiring = map[string]bool{
 	"capability.invoke": true, "capability.list": true,
 	"management.command.ack": true, "management.client.preferences": true,
 	"ai.proxy.stream": true, "agent.session.attach": true, "agent.session.detach": true,
-	"agent.swarm.board.delta": true,
-	"provider.auth.callback":  true, "provider.mcp.oauth_callback": true,
+	"provider.auth.callback": true, "provider.mcp.oauth_callback": true,
 	"mesh.journal.upload": true, "mesh.links.journal": true, "mesh.peers.reconcile": true,
 	"mesh.profile.sync": true, "devices.sync": true, "devices.remove": true, "mesh.translate.invoke": true, "p2p.probe": true,
 	// Adding a device takes a person: a bot never answers the question,
@@ -71,7 +70,7 @@ var kongAPIWiring = map[string]bool{
 	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
 	"agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
-	"agent.room.say": true, "agent.room.task": true, "agent.room.resume": true,
+	"agent.room.say": true, "agent.room.task": true, "agent.room.resume": true, "agent.room.bring": true,
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed

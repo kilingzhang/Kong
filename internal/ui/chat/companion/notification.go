@@ -76,13 +76,15 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 		return tx.SysNotifExtensionEventFmt(src), "", detail
 	case agentproto.TurnItemSourceBotRoutine:
 		return tx.SysNotifBotRoutineFmt(title), "", ""
+	case agentproto.TurnItemSourceRoomWake:
+		// The room woke this member: the room's name and why, without the
+		// room's rules and news, which the turn gets out of sight.
+		if detail == "" {
+			return title, "", ""
+		}
+		return tx.SysNotifRoomWakeFmt(title, detail), "", detail
 	case agentproto.TurnItemSourceSchedulerRelay:
 		switch strings.ToLower(detail) {
-		case "swarm":
-			if title != "" {
-				return tx.SysNotifSchedulerSwarm() + " · " + title, "", ""
-			}
-			return tx.SysNotifSchedulerSwarm(), "", ""
 		case "orchestrator":
 			if title != "" {
 				return tx.SysNotifSchedulerPlan() + " · " + title, "", ""

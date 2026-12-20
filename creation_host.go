@@ -551,6 +551,14 @@ type botsHost struct {
 
 func (h *botsHost) ServerLabel(sid string) string { return h.a.gwMgr().ServerLabel(sid) }
 
+// rooms is the store of every room on every connected computer.
+func (a *app) rooms() *agentchat.RoomsController {
+	if a.chatCtrl().State.Rooms == nil {
+		a.chatCtrl().State.Rooms = agentchat.NewRoomsController(&scheduledTasksHost{a: a})
+	}
+	return a.chatCtrl().State.Rooms
+}
+
 func (a *app) bots() *agentchat.BotsController {
 	if a.chatCtrl().State.Bots == nil {
 		bots := agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
@@ -617,26 +625,8 @@ func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, bl
 	}
 }
 
-func (a *app) swarmBoardArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIBlock, fadeContent bool) orchestratorui.SwarmBoardBlockArgs {
-	sessID := blk.OwnerSessionID
-	if sessID == "" {
-		sessID = blk.SessionID
-	}
-	sv := a.chatCtrl().State.EnsureSessionView(sessID)
-	st := a.ensureSwarmBoardUIState(sessID)
-	return orchestratorui.SwarmBoardBlockArgs{
-		Theme: t, Palette: p, Tones: a.agentChatTones(t, p), Tx: a.tx(c), BlockID: blk.ID, SessionID: sessID,
-		ContentSeq: sv.ContentSeq, FadeContent: fadeContent, DisableMotion: a.agentMotionDisabled(c),
-		MotionMode: kit.MotionMode(a.motion), Board: sv.SwarmBoard, State: st,
-	}
-}
-
 func (a *app) findOrchestratorBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
 	return a.findCompanionBlockByKind(win, blockKindOrchestrator, sessionID)
-}
-
-func (a *app) findSwarmBoardBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
-	return a.findCompanionBlockByKind(win, blockKindSwarmBoard, sessionID)
 }
 
 func (a *app) findCompanionBlockByKind(win *WorkspaceWindow, kind, sessionID string) *UIBlock {
@@ -751,22 +741,6 @@ func (a *app) closeOrchestratorPaneBlock(blk *UIBlock) {
 	}
 }
 
-func (a *app) ensureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
-	return a.ensureCompanionSplitOpen(chatBlockID, sessionID, blockKindSwarmBoard, orchestratorui.SwarmBoardGoldenSplitPct, a.findSwarmBoardBlockInWindow, false, func() {
-		a.ensureSwarmBoardUIState(sessionID).DismissedSwarmID = ""
-	})
-}
-
-func (a *app) maybeAutoOpenSwarmBoardSplit(sessionID, swarmID string) {
-	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(swarmID) == "" {
-		return
-	}
-	if a.ensureSwarmBoardUIState(sessionID).DismissedSwarmID == swarmID {
-		return
-	}
-	a.autoOpenCompanionSplit(sessionID, blockKindSwarmBoard, a.findSwarmBoardBlockInWindow, a.ensureSwarmBoardSplitOpen)
-}
-
 func (a *app) autoOpenCompanionSplit(sessionID, _ string, find func(*WorkspaceWindow, string) *UIBlock, open func(string, string) string) {
 	wl := a.wsCtrl().EnsureLayout()
 	for _, win := range wl.Windows {
@@ -782,17 +756,6 @@ func (a *app) autoOpenCompanionSplit(sessionID, _ string, find func(*WorkspaceWi
 				open(blk.ID, sessionID)
 				return
 			}
-		}
-	}
-}
-
-func (a *app) closeSwarmBoardBlock(blk *UIBlock) {
-	if blk == nil || blk.Kind != blockKindSwarmBoard {
-		return
-	}
-	if sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID); sessID != "" {
-		if sv := a.chatCtrl().State.Sessions[sessID]; sv != nil && sv.SwarmBoard != nil {
-			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.SwarmBoard.SwarmID
 		}
 	}
 }

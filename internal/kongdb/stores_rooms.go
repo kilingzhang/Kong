@@ -89,6 +89,25 @@ func (db *DB) ListRooms() ([]RoomRow, error) {
 	return out, rows.Err()
 }
 
+// DeleteRoom removes a room with its records and read positions.
+func (db *DB) DeleteRoom(roomID string) error {
+	if db == nil || db.core == nil {
+		return errors.New("kongdb: nil database handle")
+	}
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM room_reads WHERE room_id = ?`,
+			`DELETE FROM room_records WHERE room_id = ?`,
+			`DELETE FROM rooms WHERE id = ?`,
+		} {
+			if _, err := tx.Exec(q, roomID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // LoadRoomRecords returns a room's records after afterSeq, in order, at most
 // limit of them (all when limit is not positive).
 func (db *DB) LoadRoomRecords(roomID string, afterSeq int64, limit int) ([]RoomRecordRow, error) {

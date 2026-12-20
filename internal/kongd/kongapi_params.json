@@ -1160,6 +1160,14 @@
   },
   "type": "object"
  },
+ "agent.room.delete": {
+  "properties": {
+   "room_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.room.delta": {
   "properties": {
    "after_seq": {
@@ -1168,6 +1176,14 @@
    "max_bytes": {
     "type": "integer"
    },
+   "room_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.room.diff": {
+  "properties": {
    "room_id": {
     "type": "string"
    }
@@ -1233,6 +1249,9 @@
  },
  "agent.room.open": {
   "properties": {
+   "files": {
+    "type": "string"
+   },
    "goal": {
     "type": "string"
    },
@@ -1836,6 +1855,10 @@
      "repo_name": {
       "type": "string"
      },
+     "room": {
+      "description": "Room is the room the host session is a member of. The runner offers that session the room's tools and runs every call on the workspace host, where the room lives (docs/specs/hive.md 4.9).",
+      "type": "string"
+     },
      "runtime_mode": {
       "type": "string"
      },
@@ -2184,20 +2207,17 @@
       "type": "string"
      },
      "kind": {
-      "description": "\"root\" | \"sidechat_fleeting\" | \"swarm_child\" | \"subagent\" | \"bot\"",
+      "description": "\"root\" | \"sidechat_fleeting\" | \"subagent\" | \"room_member\" | \"bot\"",
       "type": "string"
      },
      "parent_session_id": {
       "type": "string"
      },
      "role": {
-      "description": "\"coordinator\" | \"worker\" | \"verifier\" | \"creation\"",
+      "description": "\"creation\" or empty",
       "type": "string"
      },
      "spawned_by_session_id": {
-      "type": "string"
-     },
-     "swarm_id": {
       "type": "string"
      },
      "wake_parent_session_id": {
@@ -2791,118 +2811,6 @@
     "type": "string"
    },
    "project_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.swarm.member.kill": {
-  "properties": {
-   "name": {
-    "type": "string"
-   },
-   "session_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.swarm.member.model": {
-  "properties": {
-   "effort": {
-    "type": "string"
-   },
-   "model": {
-    "type": "string"
-   },
-   "name": {
-    "type": "string"
-   },
-   "profile": {
-    "type": "string"
-   },
-   "session_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.swarm.mode": {
-  "properties": {
-   "mode": {
-    "type": "string"
-   },
-   "session_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.swarm.post": {
-  "properties": {
-   "session_id": {
-    "type": "string"
-   },
-   "text": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.swarm.start": {
-  "properties": {
-   "goal": {
-    "type": "string"
-   },
-   "mode": {
-    "type": "string"
-   },
-   "session_id": {
-    "type": "string"
-   },
-   "swarm_id": {
-    "type": "string"
-   },
-   "tasks": {
-    "items": {
-     "properties": {
-      "assignee": {
-       "type": "string"
-      },
-      "id": {
-       "type": "string"
-      },
-      "status": {
-       "type": "string"
-      },
-      "title": {
-       "type": "string"
-      }
-     },
-     "type": "object"
-    },
-    "type": "array"
-   },
-   "threads": {
-    "items": {
-     "properties": {
-      "description": {
-       "type": "string"
-      },
-      "name": {
-       "type": "string"
-      }
-     },
-     "type": "object"
-    },
-    "type": "array"
-   }
-  },
-  "type": "object"
- },
- "agent.swarm.stop": {
-  "properties": {
-   "session_id": {
     "type": "string"
    }
   },

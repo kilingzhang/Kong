@@ -48,11 +48,6 @@ func (s Session) Reviewed() bool {
 	return s.BotID != "" && NormalizeRuntimeMode(s.RuntimeMode) == RuntimeModeReviewed
 }
 
-// IsSwarmChild reports whether the session is a child worker spawned by Swarm.
-func (s Session) IsSwarmChild() bool {
-	return s.Lineage.Kind == LineageKindSwarmChild
-}
-
 // SessionAlwaysNeedsThreadReadTool reports whether the session's lineage or portable side-chat
 // context requires `session_read` from Turn 1 across every native thread.
 func (s Session) SessionAlwaysNeedsThreadReadTool() bool {
@@ -92,7 +87,7 @@ func (s Session) IsSubagent() bool {
 
 // IsHiddenChild reports whether the session is hidden from top-level sidebar/switcher lists.
 func (s Session) IsHiddenChild() bool {
-	return s.IsSideChat() || s.IsSubagent() || s.IsSwarmChild()
+	return s.IsSideChat() || s.IsSubagent()
 }
 
 // SidebarGroupParentID returns the parent/origin session ID used to group visible child
@@ -129,9 +124,6 @@ func (s Session) HasActiveSchedulers() bool {
 		return true
 	}
 	if s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled {
-		return true
-	}
-	if s.Schedulers.Swarm != nil && s.Schedulers.Swarm.SwarmID != "" {
 		return true
 	}
 	if s.Schedulers.ClaudeCron != nil && len(s.Schedulers.ClaudeCron.Jobs) > 0 {

@@ -96,8 +96,8 @@ func TestSystemEventNormalizationAndLocalHistoryDedup(t *testing.T) {
 			},
 			{
 				kind:   agentproto.TurnItemSourceSchedulerRelay,
-				prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSchedulerRelay, Title: "Swarm update", Detail: "swarm", Body: "All done"}),
-				title:  "Swarm update",
+				prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSchedulerRelay, Title: "Goal update", Detail: "goal", Body: "All done"}),
+				title:  "Goal update",
 			},
 		}
 		for _, tc := range sources {

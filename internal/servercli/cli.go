@@ -105,7 +105,7 @@ func Run(args []string) (bool, int) {
 		return true, dispatchServerGroup(target, rest[1:])
 	case "api":
 		return true, dispatchAPIGroup(target, rest[1:])
-	case "session", "schedule", "worktree", "device", "swarm", "room":
+	case "session", "schedule", "worktree", "device", "room":
 		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
 	case "devices":
 		return true, dispatchDevicesGroup(target, rest[1:])

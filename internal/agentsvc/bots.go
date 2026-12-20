@@ -52,6 +52,7 @@ type botManager struct {
 	peerSearch        func(ctx context.Context, args json.RawMessage) []PeerSearch
 	devices           func() []BotDevice
 	computers         BotComputers
+	rooms             botRooms
 	closed            bool
 	ctx               context.Context // ends when Kong closes, and everything bots do with it
 	cancel            context.CancelFunc

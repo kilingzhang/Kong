@@ -51,12 +51,6 @@ func (h *orchestratorHost) SlotProfileDetail(tx locales.Messages, slotID string)
 func (h *orchestratorHost) ExecutionProfiles() []agentproto.ExecutionProfile {
 	return h.a.settings.ExecutionProfilesList()
 }
-func (h *orchestratorHost) LoadScreenshotImage(path string) ui.ImageSource {
-	if thumb := h.a.toolCards().LoadImageThumb(path); thumb != nil && thumb.OK {
-		return thumb.Src
-	}
-	return nil
-}
 func (h *orchestratorHost) RenderAgentMarkdown(c *ui.Context, opts orchestratorui.AgentMarkdownOpts) ui.Element {
 	style := chat.AgentMarkdownChatStyle
 	if opts.Preview {
@@ -105,45 +99,4 @@ func (h *orchestratorHost) OpenOrchestrationPicker(blockID string) {
 	pv.PickerUI.ModelListOpen = true
 	pv.PickerUI.ModelPickerScope = chat.ComposerScopeOrchestration
 	h.a.invalidateAllWindows()
-}
-func (h *orchestratorHost) EnsureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
-	return h.a.ensureSwarmBoardSplitOpen(chatBlockID, sessionID)
-}
-func (h *orchestratorHost) TriggerSwarmSetMode(sessionID, mode string) {
-	h.a.chatCtrl().TriggerSwarmSetMode(sessionID, mode)
-}
-func (h *orchestratorHost) TriggerSwarmStop(sessionID string) {
-	h.a.chatCtrl().TriggerSwarmStop(sessionID)
-}
-func (h *orchestratorHost) TriggerSwarmPost(sessionID, text string, onDone func(error)) {
-	h.a.chatCtrl().TriggerSwarmPost(sessionID, text, onDone)
-}
-func (h *orchestratorHost) TriggerSwarmMemberKill(sessionID, name string) {
-	h.a.chatCtrl().TriggerSwarmMemberKill(sessionID, name)
-}
-func (h *orchestratorHost) TriggerSwarmMemberModel(sessionID, name, profileID string) {
-	h.a.chatCtrl().TriggerSwarmMemberModel(sessionID, name, profileID)
-}
-func (h *orchestratorHost) SwarmBoardJumpToSeq(sessionID string, seq int64) {
-	h.a.chatCtrl().SwarmBoardJumpToSeq(sessionID, seq)
-}
-func (h *orchestratorHost) RequestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int64) {
-	h.a.chatCtrl().RequestSwarmBoardDeltaOnce(sessionID, swarmID, afterSeq)
-}
-func (h *orchestratorHost) StartSwarm(blockID, sessionID, goal, mode string) {
-	if h.a.chatCtrl().HasAttachedServerForSession(sessionID) {
-		h.a.chatCtrl().AgentSwarmStart(sessionID, goal, mode, func(_ chat.AgentSwarmStartResult, err error) {
-			if err != nil {
-				h.a.shell().QueueErrorToast(err)
-				return
-			}
-			h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
-		})
-		return
-	}
-	h.a.chatCtrl().ApplyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
-		SwarmID: "swarm-" + sessionID,
-		Plan:    &agentproto.SwarmPlan{Goal: goal, Mode: mode},
-	})
-	h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
 }

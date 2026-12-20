@@ -317,26 +317,26 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 		a.AgentOpenHooksPopover(blk, pv)
 		return
 	}
-	// Bare "/swarm" opens the Swarm Board companion split directly when already active on a bound session.
-	// All other /swarm and /orchestrator (/orc) commands forward to kongd's authoritative slash router
-	// whenever attached to a server or starting from a draft pane (so /swarm <goal> starts the Coordinator turn).
+	// /hive opens the sheet that has agents work together on the goal typed
+	// after it, or the room this chat is in already.
+	if goal, ok := ParseHiveCommand(prompt); ok && !a.isBotChatBlock(blk) {
+		pv := a.State.EnsurePaneView(blockID)
+		pv.Draft = ""
+		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+		if e, _, inRoom := a.Host.Rooms().ForSession(blk.SessionID); inRoom && e.Live() {
+			a.Host.OpenRoom(e.Key)
+			return
+		}
+		proj, _ := a.AgentPaneProject(blk)
+		a.Host.OpenRoomSheet(proj.ID, blk.SessionID, goal)
+		return
+	}
+	// /orchestrator (/orc) commands forward to kongd's authoritative slash router whenever attached
+	// to a server or starting from a draft pane.
 	if orcAction, orcPlanner, orcExecutor, ok := a.Host.ParseOrchestratorCommand(prompt); ok {
 		if blk.SessionID != "" && !a.HasAttachedServerForSession(blk.SessionID) {
 			a.State.EnsurePaneView(blockID).Draft = ""
 			a.Host.HandleOrchestratorCommand(blockID, blk.SessionID, orcAction, orcPlanner, orcExecutor, OrchestrationIDOrchestrator)
-			return
-		}
-	}
-	if swarmAction, swarmArg, swarmMode, ok := a.Host.ParseSwarmCommand(prompt); ok {
-		if swarmAction == "open" && blk.SessionID != "" {
-			pv := a.State.EnsurePaneView(blockID)
-			pv.Draft = ""
-			a.Host.EnsureSwarmBoardSplitOpen(blockID, blk.SessionID)
-			return
-		}
-		if blk.SessionID != "" && !a.HasAttachedServerForSession(blk.SessionID) {
-			a.State.EnsurePaneView(blockID).Draft = ""
-			a.Host.HandleSwarmCommand(blockID, blk.SessionID, swarmAction, swarmArg, swarmMode)
 			return
 		}
 	}

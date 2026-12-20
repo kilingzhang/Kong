@@ -377,7 +377,9 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			}
 			sessTitle := tx.AgentUntitledSession()
 			agentTitle := false
-			if blk.SessionID != "" {
+			if blk.RoomID != "" {
+				sessTitle = w.BlockTitle(tx, blk)
+			} else if blk.SessionID != "" {
 				if sess, ok := w.host.FindSession(blk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
 					sessTitle = citation.PromptDisplayText(sess.Title)
 					agentTitle = true

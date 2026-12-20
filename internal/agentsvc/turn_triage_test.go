@@ -567,6 +567,16 @@ func TestCompletedTurnItemsReadsAttachedOrLiveTurnItems(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "cmd-1" || got[0].Command != "go test ./..." {
 		t.Fatalf("the live stream must yield only this turn's items, got %+v", got)
 	}
+	// An engine that attaches only its final reply (Codex) still yields the
+	// whole turn: the live items, with the attached ones in their final form.
+	final := []agentproto.TurnItem{
+		{ID: "cmd-1", Kind: "command", Command: "go test ./...", Status: "completed", ExitCode: new(int32)},
+		{ID: "reply-1", Kind: "assistant", Text: "Done."},
+	}
+	got = svc.completedTurnItems(sessID, turnID, final)
+	if len(got) != 2 || got[0].ID != "cmd-1" || got[0].ExitCode == nil || got[1].ID != "reply-1" {
+		t.Fatalf("the live items and the attached reply make the whole turn, got %+v", got)
+	}
 
 	svc.deliverSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
 	if got := svc.completedTurnItems(sessID, turnID, nil); len(got) != 0 {

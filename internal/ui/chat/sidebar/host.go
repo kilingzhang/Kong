@@ -69,7 +69,6 @@ type SessionViewInfo struct {
 	PendingRequests  int
 	PendingApprovals int
 	Goal             *agentproto.GoalState
-	HasSwarmBoard    bool
 }
 
 // ConnectionsIndicator summarizes connection link health for the sidebar monitor button.
@@ -226,6 +225,16 @@ type Host interface {
 	BuildSessionReference(sess agentproto.Session, projectName string) any
 	ResolveSessionDragTarget(rawID, serverOrHostID string) string
 	SidebarSessionGroups() map[string]string
+	// SidebarRooms lists the rooms to show, each with its members' sessions.
+	SidebarRooms() []RoomRow
+	// RoomsRev changes whenever a room changes.
+	RoomsRev() uint64
+	OpenRoom(roomKey string)
+	// DeleteRoom opens a room and asks whether to delete it.
+	DeleteRoom(roomKey string)
+	// RoomMemberStatus says in a few words what a member's session does in
+	// its room.
+	RoomMemberStatus(tx locales.Messages, sessionID string) string
 	SetSidebarSessionGroup(childSessionID, parentSessionID string)
 
 	HasRemoteHosts() bool
@@ -286,7 +295,6 @@ type Host interface {
 	ToggleSidebar()
 	ToggleWorkspaceRightPanel(blockID string)
 	ToggleWorkspaceTerminalSplit(blockID string)
-	EnsureSwarmBoardSplitOpen(blockID, sessionID string)
 	StepContentWidth(delta float64)
 	ExecuteShortcut(id string) bool
 	ShortcutDisplayFor(id string) string
@@ -342,6 +350,8 @@ type Controller struct {
 	palette           *PaletteState
 	searchQuery       *string
 	settleReadConfirm SettleReadConfirmState
+	// rooms are the rooms the sidebar shows this frame, by key.
+	rooms map[string]RoomRow
 }
 
 // New constructs a Controller sharing search, shelf, and palette state owned by the app.

@@ -504,7 +504,7 @@ func (tp *translatePlugin) sessionTranslationEligible(sessionID string) bool {
 	engine := ""
 	if tp.server.agent != nil {
 		if sess, _, ok := tp.server.agent.FindSession(sessionID); ok {
-			if sess.IsProviderNativeSubagent() || sess.IsSwarmChild() {
+			if sess.IsProviderNativeSubagent() {
 				return false
 			}
 			engine = sess.EffectiveEngine()

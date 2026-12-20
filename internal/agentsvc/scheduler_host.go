@@ -170,40 +170,6 @@ func (s *Service) ResolveProfile(slotOrID string, parent agentproto.Session, aut
 	return s.profiles.Resolve(slotOrID, parent, author)
 }
 
-// SpawnChildSession creates and persists an isolated Swarm worker or verifier child session.
-func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (agentproto.Session, error) {
-	if err := s.checkSessionCreationPolicy(opts.ParentSessionID); err != nil {
-		return agentproto.Session{}, err
-	}
-	parent, project, ok := s.store.FindSession(opts.ParentSessionID)
-	if !ok {
-		return agentproto.Session{}, ErrSessionNotFound
-	}
-	if strings.TrimSpace(opts.Profile.ID) == "" && strings.TrimSpace(opts.Profile.Driver) == "" {
-		resolved, err := s.ResolveProfile(agentproto.ProfileSlotInherit, parent, nil)
-		if err == nil {
-			opts.Profile = resolved
-		}
-	}
-	selected, err := s.selectSessionDevice(ctx, agentproto.CreateSessionOptions{
-		ProjectID:       parent.ProjectID,
-		UserSelection:   &opts.Profile,
-		WorktreeLeaseID: opts.WorktreeLeaseID,
-	}, project)
-	if err != nil {
-		return agentproto.Session{}, err
-	}
-	if selected.UserSelection != nil {
-		opts.Profile = selected.UserSelection.Clone()
-	}
-	child, snap, err := s.store.CreateSwarmChildSession(parent, opts)
-	if err != nil {
-		return agentproto.Session{}, err
-	}
-	s.notifyIndexChanged(s.withPendingCounts(snap))
-	return child, nil
-}
-
 // InterruptSession cancels the currently running turn on sessionID, if any.
 func (s *Service) InterruptSession(ctx context.Context, sessionID string) error {
 	return s.InterruptTurn(ctx, sessionID)
@@ -330,14 +296,33 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 }
 
 // completedTurnItems returns the items of the turn that has just settled as
-// its transcript shows them: the items the driver attached to its
-// turn_completed event, or else the items the live stream still holds for
-// that turn. The live stream drops a turn's items once turn_completed is
-// delivered, so callers must read them before that.
+// its transcript shows them: the items the live stream holds for that turn,
+// with the items the driver attached to its turn_completed event in their
+// final form. An engine may attach only part of the turn (Codex attaches
+// little more than its final reply), so the live stream comes first. It
+// drops a turn's items once turn_completed is delivered, so callers must
+// read them before that.
 func (s *Service) completedTurnItems(sessionID, turnID string, attached []agentproto.TurnItem) []agentproto.TurnItem {
-	if len(attached) > 0 {
+	live := s.liveTurnItems(sessionID, turnID)
+	if len(live) == 0 {
 		return attached
 	}
+	at := make(map[string]int, len(live))
+	for i, it := range live {
+		at[it.ID] = i
+	}
+	for _, it := range attached {
+		if i, ok := at[it.ID]; ok && it.ID != "" {
+			live[i] = it
+			continue
+		}
+		live = append(live, it)
+	}
+	return live
+}
+
+// liveTurnItems are the items the live stream holds for one turn, in order.
+func (s *Service) liveTurnItems(sessionID, turnID string) []agentproto.TurnItem {
 	turnID = strings.TrimSpace(turnID)
 	if turnID == "" {
 		return nil
@@ -362,7 +347,7 @@ func (s *Service) completedTurnItems(sessionID, turnID string, attached []agentp
 }
 
 // EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers
-// and persists it per session so Goal/Orchestrator/Swarm milestone cards survive app & daemon restarts.
+// and persists it per session so Goal and Orchestrator milestone cards survive app & daemon restarts.
 func (s *Service) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	s.emitSchedulerEvent(sessionID, newID("sched"), ev)
 }
@@ -695,7 +680,7 @@ func (s *Service) prunePersistedSchedulerEventsAgainstHydrate(sessionID string, 
 }
 
 // overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards
-// (Goal lifecycle, Orchestrator handoffs, Swarm alerts) into hydrated turns in
+// (Goal lifecycle, Orchestrator handoffs) into hydrated turns in
 // chronological order, skipping any event IDs already present from live overlay.
 func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
 	return overlaySchedulerEventRecords(s.loadPersistedSchedulerEvents(sessionID), turns)
@@ -867,19 +852,6 @@ func insertTurnItemAt(items []agentproto.TurnItem, idx int, ti agentproto.TurnIt
 	out = append(out, ti)
 	out = append(out, items[idx:]...)
 	return out
-}
-
-// EmitSwarmBoardDelta broadcasts a bounded cursor-paged SwarmBoardDelta frame to session subscribers.
-func (s *Service) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
-	if strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	cp := delta
-	s.emitEvent(agentproto.SessionEvent{
-		SessionID:  sessionID,
-		Type:       "swarm_board_delta",
-		SwarmDelta: &cp,
-	})
 }
 
 // Gateway returns the attached MCPGateway, if configured.

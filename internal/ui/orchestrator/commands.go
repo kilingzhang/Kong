@@ -52,58 +52,6 @@ func ParseOrchestratorCommand(prompt string) (action, plannerSlot, executorSlot 
 	}
 }
 
-// ParseSwarmCommand parses /swarm slash commands into action, argument text, and mode.
-func ParseSwarmCommand(prompt string) (action, argText, mode string, ok bool) {
-	trimmed := strings.TrimSpace(prompt)
-	lower := strings.ToLower(trimmed)
-	if lower == "/swarm" {
-		return "open", "", "adaptive", true
-	}
-	if !strings.HasPrefix(lower, "/swarm ") {
-		return "", "", "", false
-	}
-	rest := strings.TrimSpace(trimmed[len("/swarm "):])
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
-		return "open", "", "adaptive", true
-	}
-	first := strings.ToLower(fields[0])
-	switch first {
-	case "stop", "end":
-		return "stop", "", "", true
-	case "status":
-		return "status", "", "", true
-	case "post":
-		return "post", strings.TrimSpace(rest[len(fields[0]):]), "", true
-	case "mode":
-		if len(fields) >= 2 && strings.EqualFold(fields[1], "strict") {
-			return "mode", "", "strict", true
-		}
-		return "mode", "", "adaptive", true
-	case "--strict":
-		if len(fields) == 1 {
-			return "mode", "", "strict", true
-		}
-	case "--adaptive", "--auto":
-		if len(fields) == 1 {
-			return "mode", "", "adaptive", true
-		}
-	}
-	mode = "adaptive"
-	goalWords := make([]string, 0, len(fields))
-	for _, tok := range fields {
-		switch strings.ToLower(tok) {
-		case "--strict":
-			mode = "strict"
-		case "--adaptive", "--auto":
-			mode = "adaptive"
-		default:
-			goalWords = append(goalWords, tok)
-		}
-	}
-	return "start", strings.TrimSpace(strings.Join(goalWords, " ")), mode, true
-}
-
 // HandleOrchestratorCommand dispatches parsed /orchestrator commands against draft or bound sessions.
 func (ctrl *Controller) HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot string, isOrchestratorID string) {
 	if ctrl == nil || ctrl.host == nil {
@@ -146,28 +94,6 @@ func (ctrl *Controller) HandleOrchestratorCommand(blockID, sessionID, action, pl
 			ctrl.host.TriggerOrchestratorEnable(sessionID, plannerSlot, executorSlot)
 			ctrl.host.EnsureOrchestratorSplitOpen(blockID, sessionID)
 		}
-	}
-}
-
-// HandleSwarmCommand dispatches parsed /swarm commands for an active session block.
-func (ctrl *Controller) HandleSwarmCommand(blockID, sessionID, action, argText, mode string) {
-	if ctrl == nil || ctrl.host == nil || sessionID == "" {
-		return
-	}
-	switch action {
-	case "stop":
-		ctrl.host.TriggerSwarmStop(sessionID)
-	case "mode":
-		ctrl.host.TriggerSwarmSetMode(sessionID, mode)
-	case "status", "open":
-		ctrl.host.EnsureSwarmBoardSplitOpen(blockID, sessionID)
-	case "post":
-		ctrl.host.TriggerSwarmPost(sessionID, argText, nil)
-	case "start":
-		if mode == "" {
-			mode = "adaptive"
-		}
-		ctrl.host.StartSwarm(blockID, sessionID, argText, mode)
 	}
 }
 

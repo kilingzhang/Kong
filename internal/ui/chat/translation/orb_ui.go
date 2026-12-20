@@ -16,7 +16,7 @@ func (ctrl *Controller) SideOrbVisible(sessionID string, hasPane, hasMessages bo
 	if !tp.Enabled {
 		return false
 	}
-	if sessionID != "" && ctrl.host.IsSubagentOrSwarmSession(sessionID) {
+	if sessionID != "" && ctrl.host.IsSubagentSession(sessionID) {
 		return false
 	}
 	return true

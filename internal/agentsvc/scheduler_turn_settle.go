@@ -19,6 +19,17 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 		}
 	}
 
+	// A session's own plan or to-do list reaches the schedulers as a step,
+	// whatever engine wrote it.
+	if it := ev.Item; it != nil && it.Kind == "plan" && it.Source == "checklist" && (ev.Type == "turn_plan_updated" || ev.Type == "item_completed") {
+		s.observeStep(context.Background(), sessionID, StepEvent{
+			TurnID: firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
+			ItemID: it.ID,
+			Kind:   StepKindPlan,
+			Output: it.Text,
+		})
+	}
+
 	switch ev.Type {
 	case "turn_started":
 		if ev.TurnID != "" {
@@ -463,7 +474,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return
 	}
-	// If a newer turn has already started on sessionID (e.g., via Swarm doorbell WakeSession
+	// If a newer turn has already started on sessionID (e.g., via a room's WakeSession
 	// or an explicit user turn), skip stale settlement hooks to avoid duplicate overlapping turns.
 	if s.sessionTurnEpoch(sessionID) != settledEpoch || s.isTurnActive(sessionID) {
 		return
@@ -585,7 +596,7 @@ func (s *Service) releaseSettledTurn(sessionID, threadID string, epoch uint64, o
 
 func moduleEmitsOwnSettledEvent(module string) bool {
 	switch strings.ToLower(strings.TrimSpace(module)) {
-	case "goal", "orchestrator", "swarm":
+	case "goal", "orchestrator":
 		return true
 	default:
 		return false
@@ -674,8 +685,8 @@ func (s *Service) runSettledHookContinuation(
 		}
 		return true, willDrainQueue
 
-	case SettledDeferredToSwarm:
-		// Coordinator sleeps cleanly at zero token cost while Swarm workers remain in flight.
+	case SettledDeferredToPeers:
+		// The session sleeps at zero token cost while work it waits on, such as its room's, is in flight.
 		s.clearTurnCycleStartedAt(sessionID)
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return true, willDrainQueue

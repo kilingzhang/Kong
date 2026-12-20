@@ -40,7 +40,7 @@ func (m *testInMemMounter) Mount(_ context.Context, client *wsfsclient.Client, r
 	}, nil
 }
 
-func TestAttachedWorkspaceEndToEndExtraRootsSwarmAndZeroPersistence(t *testing.T) {
+func TestAttachedWorkspaceEndToEndExtraRootsAndZeroPersistence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 

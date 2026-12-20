@@ -29,6 +29,10 @@ type agentSidebarSessionRowSpec struct {
 }
 
 func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSpec) {
+	if r, ok := s.roomRow(spec.sess.ID); ok {
+		s.renderRoomRow(c, spec, r)
+		return
+	}
 	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
 	sess, active, keyPrefix := spec.sess, spec.active, spec.keyPrefix
 	searchHighlighted, recentPosition, previews := spec.searchHighlighted, spec.recentPosition, spec.previews
@@ -107,6 +111,16 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	if title == "" {
 		title = tx.AgentUntitledSession()
 	}
+	// Under its room a member's chat is the member: its name, not the
+	// room's title again, and what it does there.
+	meta, roomStatus := rowMetaProject, ""
+	if spec.hideProjectMeta {
+		meta = rowMetaBranch
+	}
+	if r, ok := s.roomRow(spec.familyRootID); ok && spec.familyRootID != sess.ID {
+		meta, roomStatus = rowMetaRoomMember, s.h.RoomMemberStatus(tx, sess.ID)
+		title = kit.FirstNonEmptyString(strings.TrimSuffix(title, " · "+r.Title), title)
+	}
 	singleProjFiltered := hasProj && len(s.search.ProjectFilterIDs) == 1 && s.search.ProjectFilterIDs[proj.ID]
 	stalledBackground := sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0
 	stalledTurn := kit.SessionHasActiveTurnStall(sess)
@@ -138,12 +152,13 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		pendingApprovals: pendingApprovals,
 		recentPosition:   recentPosition,
 		searchSubtitle:   spec.searchSubtitle,
+		roomStatus:       roomStatus,
 		searchSemantic:   spec.searchSemantic,
 		rowRole:          spec.rowRole, density: density, familyRootID: spec.familyRootID, drag: spec.drag,
 		flags: sidebarRowFlags{
 			active: active, phoneRoot: phoneRoot,
 			glass: glass, searchHighlighted: searchHighlighted, hasProj: hasProj,
-			hideProjectMeta: spec.hideProjectMeta,
+			meta: meta,
 		},
 		work: sidebarRowWorkFlags{
 			singleProjFiltered: singleProjFiltered, activelyRunning: activelyRunning,

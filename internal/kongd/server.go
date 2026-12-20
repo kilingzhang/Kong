@@ -355,7 +355,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		RemoteDialer:           s.dialRemoteAgentHost,
 		ClaudeProbe:            deps.ClaudeProbe,
 		AntigravityConnFactory: deps.AntigravityConnFactory,
-		DB:                     db,
+		Rooms:                  RoomRuntimeOptions{DB: db, Computers: roomComputers{s: s}, OnChanged: s.noteRoomChanged},
 	})
 	if err != nil {
 		_ = agentSvc.Close()
@@ -371,9 +371,6 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		return nil, err
 	}
 	agentSvc.ReconcilePendingSessionWakes()
-	if s.sched != nil && s.sched.Swarm != nil {
-		s.sched.Swarm.ReconcilePendingSwarms(agentSvc.SchedulerContext(), 0)
-	}
 	if s.sched != nil && s.sched.Room != nil {
 		if err := s.sched.Room.Start(agentSvc.SchedulerContext()); err != nil {
 			logger.Printf("rooms: %v", err)

@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -213,10 +212,6 @@ func (h *schedHost) ResolveProfile(slotOrID string, parent agentproto.Session, a
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
 
-func (h *schedHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
-	return agentproto.Session{}, errors.New("spawn child not implemented in sched fake")
-}
-
 func (h *schedHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
 }
@@ -256,8 +251,6 @@ func (h *schedHost) EmitSchedulerEvent(sessionID string, ev agentproto.Scheduler
 	})
 	h.mu.Unlock()
 }
-
-func (h *schedHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {}
 
 func (h *schedHost) Gateway() agentsvc.MCPGateway { return h.gw }
 

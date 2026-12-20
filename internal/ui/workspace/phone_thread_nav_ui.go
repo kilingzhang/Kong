@@ -283,6 +283,9 @@ func (w *Controller) resolvePhoneThreadNavTitle(
 	if hasSess && strings.TrimSpace(sess.Title) != "" {
 		return citation.PromptDisplayText(sess.Title)
 	}
+	if chatBlk != nil && chatBlk.RoomID != "" {
+		return w.BlockTitle(tx, chatBlk)
+	}
 	if hasSess && chatBlk != nil {
 		return w.BlockTitle(tx, chatBlk)
 	}
@@ -642,14 +645,6 @@ func (w *Controller) buildPhoneNavOverflowActions(
 					Label: tx.AgentSideChatNew(),
 					Icon:  &scIc,
 					Run:   func() { w.host.StartSideChat(blk.ID, "") },
-				})
-			}
-			if w.host.SessionHasSwarmBoard(blk.SessionID) {
-				swarmIc := kit.AgentCollabIcon
-				threadItems = append(threadItems, kit.ActionSheetItem{
-					Label: tx.SwarmBoardOpenTooltip(),
-					Icon:  &swarmIc,
-					Run:   func() { w.host.EnsureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
 				})
 			}
 			pinLbl := tx.AgentPinSession()

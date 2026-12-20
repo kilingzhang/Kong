@@ -731,7 +731,7 @@ func (c *Controller) RenderComposerErrorBar(ctx *ui.Context, opts ComposerErrorB
 	if !tp.Enabled {
 		return
 	}
-	if sessionID != "" && c.host.IsSubagentOrSwarmSession(sessionID) {
+	if sessionID != "" && c.host.IsSubagentSession(sessionID) {
 		return
 	}
 	disableMotion := c.host.MotionDisabled(ctx)

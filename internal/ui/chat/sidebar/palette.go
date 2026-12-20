@@ -370,12 +370,6 @@ func (s *Controller) appendPaletteActiveBlockCommands(
 					s.h.StartSideChat(chatID)
 				})
 			}
-			if s.h.SessionViewInfo(chat.SessionID).HasSwarmBoard {
-				chatSessID := chat.SessionID
-				addCmd("cmd-open-swarm-board", tx.PaletteCmdOpenSwarmBoard(), "", func() {
-					s.h.EnsureSwarmBoardSplitOpen(chatID, chatSessID)
-				})
-			}
 		}
 	}
 	if panePalette {

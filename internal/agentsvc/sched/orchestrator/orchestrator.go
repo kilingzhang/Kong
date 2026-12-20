@@ -425,9 +425,6 @@ func (m *Module) ForceReview(s *agentproto.Session) error {
 	if s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
 		return ErrOrchestratorInactive
 	}
-	if isCoordinatorPassthrough(s) {
-		return nil
-	}
 
 	phase := normalizePhase(s.Schedulers.Orchestrator.Phase)
 	if phase == PhaseExecute {
@@ -488,7 +485,7 @@ func (m *Module) NotifyUserInterjection(sessionID, text string) {
 	m.engageSoftGate(sessionID, SoftGateUserInterjection, notice, "[plan review due] User follow-up received", "")
 }
 
-// BeforeTurnStart yields immediately when Orchestrator is disabled or Swarm CoordinatorPassthrough is set.
+// BeforeTurnStart yields immediately when Orchestrator is disabled.
 // Otherwise it resolves the active planner or executor profile via host.ResolveProfile, sets TurnPlan.ProfileOverride,
 // and in execute phase injects <plan> with the exact PlanNonEscalationNotice (plus soft-gate guidance if gated).
 func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *agentsvc.TurnPlan) error {
@@ -497,9 +494,6 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, pla
 		return nil
 	}
 	if s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
-		return nil
-	}
-	if isCoordinatorPassthrough(s) {
 		return nil
 	}
 

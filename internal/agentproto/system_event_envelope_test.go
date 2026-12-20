@@ -41,11 +41,7 @@ default-session-exposure -> yes
 		t.Fatalf("legacy extension parse failed: ok=%v got=%+v", ok, extEv)
 	}
 
-	// Legacy [swarm #...] and [plan review] normalize into scheduler_relay.
-	swEv, ok := ParseSystemEventPrompt("[swarm #7 from @worker-1] Finished fixing parser tests.")
-	if !ok || swEv.Kind != TurnItemSourceSchedulerRelay || swEv.Detail != "swarm" || !strings.Contains(swEv.Body, "Finished fixing") {
-		t.Fatalf("legacy swarm parse failed: ok=%v got=%+v", ok, swEv)
-	}
+	// Legacy [plan review] normalizes into scheduler_relay.
 	prEv, ok := ParseSystemEventPrompt("[plan review] Review the executor report.\nAll tests passed.")
 	if !ok || prEv.Kind != TurnItemSourceSchedulerRelay || prEv.Detail != "orchestrator" {
 		t.Fatalf("legacy plan review parse failed: ok=%v got=%+v", ok, prEv)

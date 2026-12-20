@@ -48,7 +48,7 @@ func exposeSessionReadCapability(sess *agentproto.Session) bool {
 	if sess == nil {
 		return false
 	}
-	return exposeRootSessionCapability(sess) || sess.IsSideChat() || isSwarmActive(sess) || exposeThreadRead(sess)
+	return exposeRootSessionCapability(sess) || sess.IsSideChat() || exposeThreadRead(sess)
 }
 
 func resolveSessionUpdateRisk(liveSess *agentproto.Session, rawArgs json.RawMessage) agentproto.CapabilityRisk {

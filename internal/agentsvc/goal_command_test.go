@@ -111,7 +111,7 @@ func TestBuiltInControlToolBaseName(t *testing.T) {
 		{"mcp_kong-ctrlmcp_3eb8732a_goal_complete", "goal_complete", true},
 		{"mcp_kong-ctrlmcp_goal_complete", "goal_complete", true},
 		{"kong-ctrlmcp:plan_exit", "plan_exit", true},
-		{"kong-ctrlmcp/swarm_wait", "swarm_wait", true},
+		{"kong-ctrlmcp/room_say", "room_say", true},
 		{"mcp_kong-ctrlmcp_3eb8732a_session_read", "session_read", true},
 		{"mcp__other-server__goal_complete", "", false},
 		{"Bash", "", false},

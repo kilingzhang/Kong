@@ -266,12 +266,6 @@ func (w *Controller) AttachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element,
 				Run:   func() { w.host.StartSideChat(blk.ID, "") },
 			})
 		}
-		if w.host.SessionHasSwarmBoard(blk.SessionID) {
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.SwarmBoardOpenTooltip(),
-				Run:   func() { w.host.EnsureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
-			})
-		}
 	}
 	if isTiled {
 		items = append(items, kit.ActionSheetItem{

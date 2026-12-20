@@ -302,15 +302,8 @@ func (m *Module) collectWorkspaceContext(
 	return unifiedDiff, recentCmds, touchedFiles
 }
 
-func isCoordinatorPassthrough(s *agentproto.Session) bool {
-	return s != nil && s.Schedulers.Swarm != nil && s.Schedulers.Swarm.CoordinatorPassthrough
-}
-
 func isOrchestratorActive(s *agentproto.Session) bool {
-	if s == nil || s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
-		return false
-	}
-	return !isCoordinatorPassthrough(s)
+	return s != nil && s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
 }
 
 func normalizePhase(raw string) string {

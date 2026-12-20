@@ -152,57 +152,6 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	if got := toolNames(gw.VisibleTools(goalOrcExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
 		t.Fatalf("goal+orc execute MUST hide goal_complete and expose %v, got %v", withRootSessionTools(ToolPlanEnter), got)
 	}
-
-	// 5. Swarm Coordinator (+ Goal + optional Orchestrator passthrough).
-	coordSess := &agentproto.Session{
-		ID:      "sess-coord",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-1", Role: agentproto.SessionRoleCoordinator},
-		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
-			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true},
-		},
-	}
-	coordTools := gw.VisibleTools(coordSess)
-	wantCoord := withRootSessionTools(ToolGoalComplete, ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait)
-	if got := toolNames(coordTools); !slices.Equal(got, wantCoord) {
-		t.Fatalf("coordinator expected %v, got %v", wantCoord, got)
-	}
-	for _, td := range coordTools {
-		if td.Name == ToolSwarmManage {
-			if !strings.Contains(string(td.InputSchema), `"title"`) || !strings.Contains(string(td.InputSchema), `"end"`) {
-				t.Fatalf("coordinator swarm_manage schema must include title/end, got %s", string(td.InputSchema))
-			}
-		}
-	}
-
-	// 6. Swarm Worker (+ embedded Orchestrator, NEVER goal_complete even if Goal pointer were present).
-	workerExec := &agentproto.Session{
-		ID: "sess-worker-1",
-		Lineage: agentproto.SessionLineage{
-			ParentSessionID: "sess-coord",
-			Kind:            agentproto.LineageKindSwarmChild,
-			SwarmID:         "sw-1",
-			Role:            agentproto.SessionRoleWorker,
-		},
-		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"}, // must STILL never expose goal_complete on Worker
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
-			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "worker-1"},
-		},
-	}
-	workerTools := gw.VisibleTools(workerExec)
-	wantWorker := []string{ToolPlanEnter, ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait, ToolSessionList, ToolSessionRead, ToolSessionSearch}
-	if got := toolNames(workerTools); !slices.Equal(got, wantWorker) {
-		t.Fatalf("worker expected %v (never goal_complete), got %v", wantWorker, got)
-	}
-	for _, td := range workerTools {
-		if td.Name == ToolSwarmManage {
-			if strings.Contains(string(td.InputSchema), `"title"`) || strings.Contains(string(td.InputSchema), `"end"`) {
-				t.Fatalf("worker swarm_manage schema must be narrowed without title/end, got %s", string(td.InputSchema))
-			}
-		}
-	}
 }
 
 func TestDualClockBearerTokenHashAndExpiry(t *testing.T) {
@@ -474,72 +423,22 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 }
 
 func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
-	coordSess := &agentproto.Session{
-		ID:      "sess-coord",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-1", Role: agentproto.SessionRoleCoordinator},
-		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
-		},
+	goalSess := func(id string) *agentproto.Session {
+		return &agentproto.Session{
+			ID:      id,
+			Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal: &agentproto.GoalState{Status: "active", Objective: "ship"},
+			},
+		}
 	}
-	worker1Sess := &agentproto.Session{
-		ID: "sess-w1",
-		Lineage: agentproto.SessionLineage{
-			ParentSessionID: "sess-coord",
-			Kind:            agentproto.LineageKindSwarmChild,
-			SwarmID:         "sw-1",
-			Role:            agentproto.SessionRoleWorker,
-		},
-		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
-		},
-	}
-	killedWorkerSess := &agentproto.Session{
-		ID: "sess-killed",
-		Lineage: agentproto.SessionLineage{
-			ParentSessionID: "sess-coord",
-			Kind:            agentproto.LineageKindSwarmChild,
-			SwarmID:         "sw-1",
-			Role:            agentproto.SessionRoleWorker,
-		},
-		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
-		},
-	}
-
-	sessions := map[string]*agentproto.Session{
-		coordSess.ID:        coordSess,
-		worker1Sess.ID:      worker1Sess,
-		killedWorkerSess.ID: killedWorkerSess,
-	}
-	membersByName := map[string]SwarmMemberInfo{
-		"coordinator": {SwarmID: "sw-1", SessionID: "sess-coord", MemberName: "coordinator", Role: agentproto.SessionRoleCoordinator},
-		"w1":          {SwarmID: "sw-1", SessionID: "sess-w1", MemberName: "w1", Role: agentproto.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord"},
-		"w2":          {SwarmID: "sw-1", SessionID: "sess-w2", MemberName: "w2", Role: agentproto.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord"},
-		"w1-helper":   {SwarmID: "sw-1", SessionID: "sess-w1-helper", MemberName: "w1-helper", Role: agentproto.SessionRoleWorker, SpawnedBy: "w1", ParentSessionID: "sess-w1"},
-		"killed-w":    {SwarmID: "sw-1", SessionID: "sess-killed", MemberName: "killed-w", Role: agentproto.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord", Killed: true},
-	}
-	membersBySess := map[string]SwarmMemberInfo{}
-	for _, info := range membersByName {
-		membersBySess[info.SessionID] = info
-	}
+	aSess, bSess := goalSess("sess-a"), goalSess("sess-b")
+	sessions := map[string]*agentproto.Session{aSess.ID: aSess, bSess.ID: bSess}
 
 	gw, err := NewGateway(Options{
 		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			s, ok := sessions[sessionID]
 			return s, ok
-		},
-		SwarmAuth: SwarmAuthFuncs{
-			MemberFn: func(swarmID, memberName string) (SwarmMemberInfo, bool) {
-				info, ok := membersByName[memberName]
-				if !ok || info.SwarmID != swarmID {
-					return SwarmMemberInfo{}, false
-				}
-				return info, true
-			},
-			SessionMemberFn: func(sessionID string) (SwarmMemberInfo, bool) {
-				info, ok := membersBySess[sessionID]
-				return info, ok
-			},
 		},
 	})
 	if err != nil {
@@ -548,101 +447,37 @@ func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
 	defer func() { _ = gw.Close() }()
 
 	var lastCaller CallerIdentity
-	okHandler := func(_ context.Context, caller CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+	if err := gw.SetToolHandler(ToolGoalComplete, func(_ context.Context, caller CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
 		lastCaller = caller
 		return json.RawMessage(`{"ok":true}`), nil
-	}
-	for _, tool := range []string{ToolSwarmManage, ToolSwarmPost, ToolSwarmBoard, ToolSwarmWait} {
-		if err := gw.SetToolHandler(tool, okHandler); err != nil {
-			t.Fatalf("SetToolHandler(%s): %v", tool, err)
-		}
+	}); err != nil {
+		t.Fatalf("SetToolHandler: %v", err)
 	}
 
-	ep, w1Token, err := gw.AttachSession(worker1Sess)
+	ep, aToken, err := gw.AttachSession(aSess)
 	if err != nil {
-		t.Fatalf("AttachSession w1: %v", err)
+		t.Fatalf("AttachSession a: %v", err)
 	}
-	_, coordToken, err := gw.AttachSession(coordSess)
-	if err != nil {
-		t.Fatalf("AttachSession coord: %v", err)
+	if _, _, err := gw.AttachSession(bSess); err != nil {
+		t.Fatalf("AttachSession b: %v", err)
 	}
 
-	// 1. Worker attempting to kill peer w2 (not created by w1) -> capability_denied.
-	status, body := postMCP(t, ep, w1Token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"swarm_manage","arguments":{"action":"kill","name":"w2"}}}`)
+	// 1. A caller-self tool naming another session in its arguments -> capability_denied.
+	status, body := postMCP(t, ep, aToken, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"goal_complete","arguments":{"summary":"x","evidence":"y","session_id":"sess-b"}}}`)
 	if status != http.StatusOK || !strings.Contains(body, `"capability_denied"`) {
-		t.Fatalf("worker killing peer must be capability_denied, got status=%d body=%s", status, body)
+		t.Fatalf("targeting another session must be capability_denied, got status=%d body=%s", status, body)
+	}
+	if _, err := gw.CallTool(context.Background(), aSess.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y","target_session_id":"sess-b"}`)); !IsCapabilityDenied(err) {
+		t.Fatalf("target_session_id naming another session must be capability_denied, got %v", err)
 	}
 
-	// 2. Worker attempting to forge coordinator identity via JSON args -> MUST STILL BE capability_denied!
-	status, body = postMCP(t, ep, w1Token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"swarm_manage","arguments":{"action":"title","title":"hijacked","caller_session_id":"sess-coord","role":"coordinator","session_id":"sess-coord"}}}`)
-	if status != http.StatusOK || !strings.Contains(body, `"capability_denied"`) {
-		t.Fatalf("worker forging coordinator in JSON args must be capability_denied, got status=%d body=%s", status, body)
-	}
-
-	// 3. Worker attempting to kill itself -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"kill","name":"w1"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("worker killing self must be capability_denied, got %v", err)
-	}
-
-	// 4. Worker killing its OWN spawned helper (w1-helper) -> ALLOWED, and caller identity is strictly w1.
-	status, body = postMCP(t, ep, w1Token, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"swarm_manage","arguments":{"action":"kill","name":"w1-helper","caller_session_id":"sess-coord"}}}`)
+	// 2. Identity fields forged in JSON args are ignored: the handler sees the token's session.
+	status, body = postMCP(t, ep, aToken, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"goal_complete","arguments":{"summary":"x","evidence":"y","caller_session_id":"sess-b","session_id":"self"}}}`)
 	if status != http.StatusOK || !strings.Contains(body, `"isError":false`) {
-		t.Fatalf("worker killing owned helper should succeed, got status=%d body=%s", status, body)
+		t.Fatalf("own call should succeed, got status=%d body=%s", status, body)
 	}
-	if lastCaller.SessionID != "sess-w1" || lastCaller.MemberName != "w1" || lastCaller.Role != agentproto.SessionRoleWorker {
+	if lastCaller.SessionID != aSess.ID {
 		t.Fatalf("handler received untrusted/wrong caller identity: %+v", lastCaller)
-	}
-
-	// 5. Worker switching own model (omitted or self) & owned helper model -> ALLOWED; peer w2 model -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"model","model":"gpt-5.4"}`)); err != nil {
-		t.Fatalf("worker switching own model (omitted name) failed: %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"model","name":"w1","model":"gpt-5.4"}`)); err != nil {
-		t.Fatalf("worker switching own model (explicit name) failed: %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"model","name":"w1-helper","model":"gpt-5.4"}`)); err != nil {
-		t.Fatalf("worker switching owned helper model failed: %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"model","name":"w2","model":"gpt-5.4"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("worker switching peer w2 model must be capability_denied, got %v", err)
-	}
-
-	// 6. Worker calling Coordinator-only end action -> capability_denied; Coordinator calling title/end/kill w2 -> ALLOWED.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"end"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("worker calling end must be capability_denied, got %v", err)
-	}
-	status, body = postMCP(t, ep, coordToken, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"swarm_manage","arguments":{"action":"title","title":"Wave 1"}}}`)
-	if status != http.StatusOK || !strings.Contains(body, `"isError":false`) {
-		t.Fatalf("coordinator title action failed: status=%d body=%s", status, body)
-	}
-	if _, err := gw.CallTool(context.Background(), coordSess.ID, ToolSwarmManage, json.RawMessage(`{"action":"kill","name":"w2"}`)); err != nil {
-		t.Fatalf("coordinator kill w2 failed: %v", err)
-	}
-
-	// 7. Cross-Swarm board write attempt -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmPost, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("cross-swarm post must be capability_denied, got %v", err)
-	}
-
-	// 8. Killed Swarm member cannot invoke swarm_post or swarm_wait -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), killedWorkerSess.ID, ToolSwarmPost, json.RawMessage(`{"text":"zombie"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("killed member post must be capability_denied, got %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), killedWorkerSess.ID, ToolSwarmWait, json.RawMessage(`{"since":1}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("killed member wait must be capability_denied, got %v", err)
-	}
-
-	// 9. TargetCallerSelf forging another session_id -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmWait, json.RawMessage(`{"since":1,"session_id":"sess-coord"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("caller-self tool targeting another session must be capability_denied, got %v", err)
-	}
-
-	// 10. Alias-confusion attack (peer name + owned target_session_id) -> capability_denied.
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"kill","name":"w2","target_session_id":"sess-w1-helper"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("alias-confusion kill must be capability_denied, got %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), worker1Sess.ID, ToolSwarmManage, json.RawMessage(`{"action":"model","name":"w1","target":"w2"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("conflicting target names must be capability_denied, got %v", err)
 	}
 }
 
@@ -731,45 +566,48 @@ func TestCustomToolRegisterToolOverride(t *testing.T) {
 	defer func() { _ = gw.Close() }()
 
 	if err := gw.RegisterTool(ToolDecl{
-		Name:        "custom_coord_tool",
-		Description: "Coordinator-only custom control tool",
+		Name:        "custom_member_tool",
+		Description: "Room-member-only custom control tool",
 		ExposeToModel: func(sess *agentproto.Session) bool {
-			return sess != nil && sess.Schedulers.Swarm != nil
+			return sess != nil && sess.Schedulers.Room != nil
 		},
-		TargetCheck: TargetCoordinatorOnly,
+		TargetCheck: TargetCallerSelf,
 	}, func(_ context.Context, caller CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
-		return json.Marshal(map[string]string{"role": caller.Role})
+		return json.Marshal(map[string]string{"session": caller.SessionID})
 	}); err != nil {
 		t.Fatalf("RegisterTool: %v", err)
 	}
 
-	workerSess := &agentproto.Session{
-		ID:      "sess-w",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, SwarmID: "sw-9", Role: agentproto.SessionRoleWorker},
+	memberSess := &agentproto.Session{
+		ID:      "sess-m",
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember, SpawnedBySessionID: "sess-o"},
 		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-9", MemberName: "w"},
+			Room: &agentproto.RoomBinding{RoomID: "room-9", MemberID: "m"},
 		},
 	}
-	coordSess := &agentproto.Session{
-		ID:      "sess-c",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-9", Role: agentproto.SessionRoleCoordinator},
+	outsiderSess := &agentproto.Session{
+		ID:      "sess-x",
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
 		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-9", MemberName: "coordinator"},
+			Goal: &agentproto.GoalState{Status: "active"},
 		},
 	}
-	_, _, _ = gw.AttachSession(workerSess)
-	_, _, _ = gw.AttachSession(coordSess)
+	_, _, _ = gw.AttachSession(memberSess)
+	_, _, _ = gw.AttachSession(outsiderSess)
 
-	if _, err := gw.CallTool(context.Background(), workerSess.ID, "custom_coord_tool", nil); !errors.Is(err, ErrCapabilityDenied) {
-		t.Fatalf("worker calling TargetCoordinatorOnly custom tool expected ErrCapabilityDenied, got %v", err)
+	if _, err := gw.CallTool(context.Background(), outsiderSess.ID, "custom_member_tool", nil); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("session the custom tool is not exposed to expected ErrCapabilityDenied, got %v", err)
 	}
-	res, err := gw.CallTool(context.Background(), coordSess.ID, "custom_coord_tool", nil)
-	if err != nil || !strings.Contains(string(res), `"coordinator"`) {
-		t.Fatalf("coordinator calling custom tool failed: res=%s err=%v", string(res), err)
+	if _, err := gw.CallTool(context.Background(), memberSess.ID, "custom_member_tool", json.RawMessage(`{"session_id":"sess-x"}`)); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("custom caller-self tool targeting another session expected ErrCapabilityDenied, got %v", err)
+	}
+	res, err := gw.CallTool(context.Background(), memberSess.ID, "custom_member_tool", nil)
+	if err != nil || !strings.Contains(string(res), `"sess-m"`) {
+		t.Fatalf("member calling custom tool failed: res=%s err=%v", string(res), err)
 	}
 }
 
-func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
+func TestNonRootGoalCompleteRestrictions(t *testing.T) {
 	gw, err := NewGateway(Options{DisableHTTP: true})
 	if err != nil {
 		t.Fatalf("NewGateway: %v", err)
@@ -782,25 +620,7 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 		t.Fatalf("SetToolHandler: %v", err)
 	}
 
-	// Regression #1a: Unbound &SwarmBinding{} (empty SwarmID) must NOT expose swarm_* tools,
-	// must NOT suppress orc_* tools, and must NOT bypass hiding goal_complete in execute phase.
-	unboundSwarmExec := &agentproto.Session{
-		ID: "sess-unbound-swarm-exec",
-		Schedulers: agentproto.SessionSchedulers{
-			Goal:         &agentproto.GoalState{Status: "active"},
-			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
-			Swarm:        &agentproto.SwarmBinding{}, // empty SwarmID
-		},
-	}
-	if got := toolNames(gw.VisibleTools(unboundSwarmExec)); !slices.Equal(got, withRootSessionTools(ToolPlanEnter)) {
-		t.Fatalf("unbound SwarmBinding in execute phase must expose %v, got %v", withRootSessionTools(ToolPlanEnter), got)
-	}
-	_, _, _ = gw.AttachSession(unboundSwarmExec)
-	if _, err := gw.CallTool(context.Background(), unboundSwarmExec.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("unbound SwarmBinding in execute phase must deny goal_complete, got %v", err)
-	}
-
-	// Regression #1b: Non-root child sessions (sidechat, subagent, parented child) NEVER expose or allow goal_complete.
+	// Non-root child sessions (sidechat, subagent, parented child) NEVER expose or allow goal_complete.
 	nonRootCases := []*agentproto.Session{
 		{
 			ID:      "sess-sidechat-fleeting",
@@ -846,65 +666,31 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 }
 
 func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
-	killedSess := &agentproto.Session{
-		ID:      "sess-killed-reg",
-		Lineage: agentproto.SessionLineage{ParentSessionID: "root", Kind: agentproto.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentproto.SessionRoleWorker},
-		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
-		},
-	}
-	activeSess := &agentproto.Session{
-		ID:      "sess-active-reg",
-		Lineage: agentproto.SessionLineage{ParentSessionID: "root", Kind: agentproto.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentproto.SessionRoleWorker},
-		Schedulers: agentproto.SessionSchedulers{
-			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "active-w"},
-		},
-	}
-
-	gw, err := NewGateway(Options{
-		DisableHTTP: true,
-		SwarmAuth: SwarmAuthFuncs{
-			SessionMemberFn: func(sessionID string) (SwarmMemberInfo, bool) {
-				switch sessionID {
-				case killedSess.ID:
-					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: killedSess.ID, MemberName: "killed-w", Role: agentproto.SessionRoleWorker, Killed: true}, true
-				case activeSess.ID:
-					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: activeSess.ID, MemberName: "active-w", Role: agentproto.SessionRoleWorker, Killed: false}, true
-				default:
-					return SwarmMemberInfo{}, false
-				}
-			},
-		},
-	})
+	gw, err := NewGateway(Options{DisableHTTP: true})
 	if err != nil {
 		t.Fatalf("NewGateway: %v", err)
 	}
 	defer func() { _ = gw.Close() }()
 
-	// Regression #2: Registering built-in ToolSwarmPost with a custom ExposeToModel
-	// and omitted (zero-value) TargetCheck MUST preserve TargetSwarmMember, not downgrade to TargetCallerSelf.
+	builtin, ok := builtInDeclByName(ToolWorktreeStatus)
+	if !ok || builtin.TargetCheck == TargetCallerSelf {
+		t.Fatalf("worktree_status must be a built-in with its own target check, got %+v", builtin)
+	}
+	// Registering a built-in with a custom ExposeToModel and an omitted
+	// (zero-value) TargetCheck MUST keep the built-in check, not downgrade to TargetCallerSelf.
 	if err := gw.RegisterTool(ToolDecl{
-		Name: ToolSwarmPost,
-		ExposeToModel: func(sess *agentproto.Session) bool {
-			return sess != nil && sess.Schedulers.Swarm != nil
-		},
+		Name:          ToolWorktreeStatus,
+		ExposeToModel: func(*agentproto.Session) bool { return true },
 	}, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"ok":true}`), nil
 	}); err != nil {
 		t.Fatalf("RegisterTool: %v", err)
 	}
-
-	_, _, _ = gw.AttachSession(killedSess)
-	_, _, _ = gw.AttachSession(activeSess)
-
-	if _, err := gw.CallTool(context.Background(), killedSess.ID, ToolSwarmPost, json.RawMessage(`{"text":"hi"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("killed member must be rejected by preserved TargetSwarmMember, got %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPost, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
-		t.Fatalf("cross-swarm post must be rejected by preserved TargetSwarmMember, got %v", err)
-	}
-	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPost, json.RawMessage(`{"text":"hello"}`)); err != nil {
-		t.Fatalf("active member same-swarm post should succeed, got %v", err)
+	gw.mu.RLock()
+	got := gw.tools[ToolWorktreeStatus].decl.TargetCheck
+	gw.mu.RUnlock()
+	if got != builtin.TargetCheck {
+		t.Fatalf("custom expose downgraded the built-in target check: got %v want %v", got, builtin.TargetCheck)
 	}
 }
 

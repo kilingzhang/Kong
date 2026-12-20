@@ -117,12 +117,9 @@ func IsBuiltInProfileSlot(id string) bool {
 	return slices.Contains(BuiltInProfileSlotIDs, strings.ToLower(strings.TrimSpace(id)))
 }
 
-// Session roles & project metadata keys for internal workflows such as Creation Mode and Swarm.
+// Session roles & project metadata keys for internal workflows such as Creation Mode.
 const (
-	SessionRoleCreation    = "creation"
-	SessionRoleCoordinator = "coordinator"
-	SessionRoleWorker      = "worker"
-	SessionRoleVerifier    = "verifier"
+	SessionRoleCreation = "creation"
 	// SessionRoleBot marks the hidden project all bot chats live in (Project.Meta[ProjectMetaSystemKey]).
 	SessionRoleBot = "bot"
 
@@ -135,7 +132,6 @@ const (
 const (
 	LineageKindRoot             = "root"
 	LineageKindSideChatFleeting = "sidechat_fleeting"
-	LineageKindSwarmChild       = "swarm_child"
 	LineageKindSubagent         = "subagent"
 	// LineageKindRoomMember is a session Kong started to be a member of a room.
 	LineageKindRoomMember = "room_member"
@@ -324,15 +320,14 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 	return out
 }
 
-// SessionLineage describes parent/fork/swarm ownership and kind for a Schema v2 Session.
+// SessionLineage describes parent/fork ownership and kind for a Schema v2 Session.
 type SessionLineage struct {
 	ParentSessionID     string `json:"parent_session_id,omitempty"`
 	ForkedFromID        string `json:"forked_from_id,omitempty"`
 	SpawnedBySessionID  string `json:"spawned_by_session_id,omitempty"`
 	WakeParentSessionID string `json:"wake_parent_session_id,omitempty"`
-	Kind                string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent" | "bot"
-	SwarmID             string `json:"swarm_id,omitempty"`
-	Role                string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
+	Kind                string `json:"kind"`           // "root" | "sidechat_fleeting" | "subagent" | "room_member" | "bot"
+	Role                string `json:"role,omitempty"` // "creation" or empty
 }
 
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
@@ -449,27 +444,6 @@ func (o *OrchestratorState) Clone() *OrchestratorState {
 		return nil
 	}
 	cp := *o
-	return &cp
-}
-
-// SwarmBinding binds a coordinator or worker session to a Swarm collaboration board.
-type SwarmBinding struct {
-	SwarmID                string `json:"swarm_id"`
-	MemberName             string `json:"member_name"`
-	Archetype              string `json:"archetype,omitempty"` // "research" | "scoped_edit" | "complex_module" | "verify"
-	Mode                   string `json:"mode"`                // "adaptive" | "strict"
-	CoordinatorPassthrough bool   `json:"coordinator_passthrough,omitempty"`
-	PriorOrchestratorOn    bool   `json:"prior_orchestrator_on,omitempty"`
-	LastReadSeq            int64  `json:"last_read_seq"`
-	LastParkBlockedSeq     int64  `json:"last_park_blocked_seq"`
-}
-
-// Clone returns a deep copy of SwarmBinding.
-func (sw *SwarmBinding) Clone() *SwarmBinding {
-	if sw == nil {
-		return nil
-	}
-	cp := *sw
 	return &cp
 }
 

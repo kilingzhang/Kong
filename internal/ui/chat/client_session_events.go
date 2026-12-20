@@ -180,11 +180,6 @@ func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentpr
 	case agentproto.SessionEventExtensionOverlay:
 		a.Host.Translation().ApplyExtensionOverlayEvent(NewSessionOverlayTarget(sv, ev.SessionID), ev)
 		return true
-	case "swarm_board_delta":
-		if ev.SwarmDelta != nil {
-			a.ApplyAgentSwarmBoardDelta(ev.SessionID, *ev.SwarmDelta)
-		}
-		return true
 	case "warning_dismissed":
 		key := strings.TrimSpace(ev.WarningKey)
 		if key == "" {

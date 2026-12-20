@@ -9,77 +9,6 @@ import (
 	"strings"
 )
 
-// CreateSwarmChildSession persists an isolated Swarm worker or verifier child session inheriting parent RuntimeMode.
-func (s *Store) CreateSwarmChildSession(parent agentproto.Session, opts SpawnChildSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	hasProj := false
-	for i := range s.projects {
-		if s.projects[i].ID == parent.ProjectID && s.projects[i].ArchivedAt == nil {
-			hasProj = true
-			break
-		}
-	}
-	if !hasProj {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrProjectNotFound
-	}
-
-	nowMs := s.now().UnixMilli()
-	role := strings.TrimSpace(opts.Role)
-	if role == "" {
-		role = agentproto.SessionRoleWorker
-	}
-	sched := opts.InitialSchedulers.Clone()
-	if sched.Swarm == nil && opts.SwarmID != "" {
-		mode := strings.TrimSpace(opts.Mode)
-		if mode == "" {
-			mode = "adaptive"
-		}
-		sched.Swarm = &agentproto.SwarmBinding{
-			SwarmID:    opts.SwarmID,
-			MemberName: opts.MemberName,
-			Archetype:  opts.Archetype,
-			Mode:       mode,
-		}
-	}
-	var attached *agentproto.AttachedWorkspaceState
-	normProf := agentproto.NormalizeExecutionProfile(opts.Profile)
-	if isRemoteTargetServerID(normProf.ServerID) && normProf.WorkspaceAttachMode != "remote_native" {
-		mode := normProf.WorkspaceAttachMode
-		if mode == "" {
-			mode = "attach"
-		}
-		attached = &agentproto.AttachedWorkspaceState{Mode: mode}
-	}
-	child := agentproto.Session{
-		ID:        newID("sess"),
-		ProjectID: parent.ProjectID,
-		Title:     strings.TrimSpace(opts.Title),
-		TitleAuto: strings.TrimSpace(opts.Title) != "",
-		Lineage: agentproto.SessionLineage{
-			ParentSessionID: parent.ID,
-			ForkedFromID:    strings.TrimSpace(opts.ForkFromSessionID),
-			Kind:            agentproto.LineageKindSwarmChild,
-			SwarmID:         strings.TrimSpace(opts.SwarmID),
-			Role:            role,
-		},
-		UserSelection:     normProf,
-		RuntimeMode:       agentproto.NormalizeRuntimeMode(parent.RuntimeMode),
-		WorktreeLeaseID:   strings.TrimSpace(opts.WorktreeLeaseID),
-		AttachedWorkspace: attached,
-		ProviderThreads:   []agentproto.ProviderThreadBinding{},
-		Schedulers:        sched,
-		Status:            "idle",
-		CreatedAt:         nowMs,
-		UpdatedAt:         nowMs,
-	}
-	if err := s.appendSessionLocked(child); err != nil {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
-	}
-	return agentproto.CloneSession(child), s.snapshotLocked(), nil
-}
-
 // SideChatIDs returns the live side chats opened beside parentID.
 func (s *Store) SideChatIDs(parentID string) []string {
 	parentID = strings.TrimSpace(parentID)
@@ -99,7 +28,7 @@ func (s *Store) SideChatIDs(parentID string) []string {
 	return ids
 }
 
-// ChildSessionIDs returns direct hidden children (side chats, subagents, swarm children) owned by parentID.
+// ChildSessionIDs returns direct hidden children (side chats, subagents) owned by parentID.
 func (s *Store) ChildSessionIDs(parentID string) []string {
 	parentID = strings.TrimSpace(parentID)
 	if parentID == "" {

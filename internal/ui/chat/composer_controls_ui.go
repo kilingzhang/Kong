@@ -713,7 +713,7 @@ func (a *Controller) handleComposerTextKey(
 			}
 			if len(trigItems) > 0 {
 				chosen := trigItems[pv.TriggerUI.composerTriggerIdx]
-				if chosen.Kind == "/" && chosen.providerSlash == "" && chosen.SlashID != agentSlashBtw && chosen.SlashID != AgentSlashGoal && chosen.SlashID != AgentSlashOrchestrator && chosen.SlashID != AgentSlashOrc && chosen.SlashID != AgentSlashSwarm {
+				if chosen.Kind == "/" && chosen.providerSlash == "" && chosen.SlashID != agentSlashBtw && chosen.SlashID != AgentSlashGoal && chosen.SlashID != AgentSlashOrchestrator && chosen.SlashID != AgentSlashOrc && chosen.SlashID != AgentSlashHive {
 					k.SetText("")
 					pv.Draft = ""
 				}

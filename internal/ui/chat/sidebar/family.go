@@ -196,6 +196,7 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 	}
 
 	overrides := s.h.SidebarSessionGroups()
+	activePool, overrides = s.addRoomParents(allByID, activePool, overrides)
 	activeFamilies := agentproto.BuildSessionFamilies(activePool, allByID, overrides, true)
 	// Settled sessions are history entries, not working folders. Show each one as a
 	// standalone row so completed families never keep a folder toggle in the sidebar.
@@ -484,6 +485,11 @@ func (s *Controller) isFamilyExpanded(fam SessionFamily, activeSessionID string)
 		if expanded, ok := s.shelves.FamilyExpanded[fam.Parent.ID]; ok {
 			return expanded
 		}
+	}
+	// A room's member chats stay folded: the room's row already says how
+	// its members are doing and what waits on the person (hive.md 7.3).
+	if _, room := s.roomRow(fam.Parent.ID); room {
+		return false
 	}
 	for i := range fam.Children {
 		child := fam.Children[i]

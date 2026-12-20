@@ -6,7 +6,6 @@ package agentproto
 type SessionSchedulers struct {
 	Goal         *GoalState         `json:"goal,omitempty"`
 	Orchestrator *OrchestratorState `json:"orchestrator,omitempty"`
-	Swarm        *SwarmBinding      `json:"swarm,omitempty"`
 	Room         *RoomBinding       `json:"room,omitempty"`
 	ClaudeCron   *ClaudeCronState   `json:"claude_cron,omitempty"`
 }
@@ -16,7 +15,6 @@ func (sc SessionSchedulers) Clone() SessionSchedulers {
 	return SessionSchedulers{
 		Goal:         sc.Goal.Clone(),
 		Orchestrator: sc.Orchestrator.Clone(),
-		Swarm:        sc.Swarm.Clone(),
 		Room:         sc.Room.Clone(),
 		ClaudeCron:   sc.ClaudeCron.Clone(),
 	}

@@ -616,7 +616,7 @@ func TestClaudeIdleExitGuardedByDelegatedTaskWillWakeAndTransparentResume(t *tes
 	claudeSess.SetResumeSessionAt("msg-uuid-rewind-7")
 	turnID, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
 		SessionID: "sess-idle",
-		Prompt:    "Resume after swarm wake",
+		Prompt:    "Resume after room wake",
 	})
 	if err != nil || turnID == "" {
 		t.Fatalf("StartTurn after idle exit: (%q, %v)", turnID, err)

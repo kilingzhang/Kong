@@ -184,9 +184,6 @@ func (h *mockHost) UpdateSession(sessionID string, fn func(*agentproto.Session))
 func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
-func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
-	return agentproto.Session{}, errors.New("unused")
-}
 func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
 }
@@ -204,32 +201,8 @@ func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerE
 	h.events[sessionID] = append(h.events[sessionID], ev)
 	h.mu.Unlock()
 }
-func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {}
 func (h *mockHost) Gateway() agentsvc.MCPGateway                                           { return h.gw }
 func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                    { return nil }
-
-type mockSwarmInspector struct {
-	mu      sync.Mutex
-	pending map[string]bool
-}
-
-func (i *mockSwarmInspector) HasPendingWork(s *agentproto.Session) bool {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if s == nil {
-		return false
-	}
-	return i.pending[s.ID]
-}
-
-func (i *mockSwarmInspector) setPending(sessionID string, v bool) {
-	i.mu.Lock()
-	if i.pending == nil {
-		i.pending = make(map[string]bool)
-	}
-	i.pending[sessionID] = v
-	i.mu.Unlock()
-}
 
 func newRootSession(id string) agentproto.Session {
 	return agentproto.Session{
@@ -401,7 +374,7 @@ func TestGoalCommandLifecycleAndEngines(t *testing.T) {
 	// Child session cannot set a goal.
 	child := agentproto.Session{
 		ID:      "child-1",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, ParentSessionID: "sess-claude", SwarmID: "sw-1", Role: "worker"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: "sess-claude"},
 	}
 	host.putSession(child)
 	if _, err := mod.SetGoal(ctx, child.ID, SetOptions{Objective: "illegal"}); !errors.Is(err, ErrCapabilityDenied) {
@@ -506,49 +479,9 @@ func TestBeforeTurnStartBudgetsAndGoalContract(t *testing.T) {
 	})
 }
 
-func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
+func TestOnTurnSettledPeerDeferOrchestratorReviewAndWatermark(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
-
-	t.Run("defers to swarm via outcome.SwarmHasPending or SwarmPendingInspector", func(t *testing.T) {
-		host := newMockHost()
-		insp := &mockSwarmInspector{}
-		mod := New(host, WithClock(func() time.Time { return now }), WithSwarmPendingInspector(insp))
-
-		sess := newRootSession("s-swarm")
-		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship swarm"}
-		sess.Schedulers.Swarm = &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
-		host.putSession(sess)
-
-		// Case 1: outcome.SwarmHasPending == true
-		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", SwarmHasPending: true})
-		if err != nil {
-			t.Fatalf("OnTurnSettled: %v", err)
-		}
-		if act.Kind != agentsvc.SettledDeferredToSwarm || act.GuardPriority != agentsvc.GuardPriorityGoal {
-			t.Fatalf("expected SettledDeferredToSwarm, got %+v", act)
-		}
-
-		// Case 2: SwarmPendingInspector.HasPendingWork == true
-		insp.setPending(sess.ID, true)
-		act, err = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", SwarmHasPending: false})
-		if err != nil {
-			t.Fatalf("OnTurnSettled inspector: %v", err)
-		}
-		if act.Kind != agentsvc.SettledDeferredToSwarm {
-			t.Fatalf("expected SettledDeferredToSwarm via inspector, got %+v", act)
-		}
-
-		// Case 3: Swarm finishes -> Coordinator continues concisely without Orchestrator detour.
-		insp.setPending(sess.ID, false)
-		act, err = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t2", Status: "completed"})
-		if err != nil {
-			t.Fatalf("OnTurnSettled after swarm settled: %v", err)
-		}
-		if act.Kind != agentsvc.SettledContinueTurn || act.GuardKey != GuardKeyGoal || act.StateSeq != 1 {
-			t.Fatalf("expected concise goal continuation, got %+v", act)
-		}
-	})
 
 	t.Run("sleeps while the room it is in has work", func(t *testing.T) {
 		host := newMockHost()
@@ -559,12 +492,12 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		sess.Schedulers.Room = &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"}
 		host.putSession(sess)
 
-		// The hook chain sets SwarmHasPending from every module that has pending work, the room module included.
-		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", SwarmHasPending: true})
+		// The hook chain sets PeerWorkPending from every module that has pending work, the room module included.
+		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", PeerWorkPending: true})
 		if err != nil {
 			t.Fatalf("OnTurnSettled: %v", err)
 		}
-		if act.Kind != agentsvc.SettledDeferredToSwarm {
+		if act.Kind != agentsvc.SettledDeferredToPeers || act.GuardPriority != agentsvc.GuardPriorityGoal {
 			t.Fatalf("a Goal in a room with work sleeps, got %+v", act)
 		}
 		act, err = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t2", Status: "completed"})
@@ -647,7 +580,7 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 
 		child := agentproto.Session{
 			ID:      "worker-1",
-			Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, ParentSessionID: "root-1"},
+			Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: "root-1"},
 			Schedulers: agentproto.SessionSchedulers{
 				Goal: &agentproto.GoalState{Status: StatusActive, Objective: "Should ignore"},
 			},
@@ -696,17 +629,17 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 		t.Fatalf("must never deny IsUserInput request, got %+v", userQ)
 	}
 
-	// 2. Non-root Swarm worker -> capability_denied & hidden.
+	// 2. Non-root child session -> capability_denied & hidden.
 	worker := agentproto.Session{
 		ID:      "s-worker",
-		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, ParentSessionID: "s-exec", SwarmID: "sw-1", Role: "worker"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: "s-exec"},
 		Schedulers: agentproto.SessionSchedulers{
 			Goal: &agentproto.GoalState{Status: StatusActive, Objective: "Should not complete"},
 		},
 	}
 	host.putSession(worker)
 	if ExposeGoalComplete(&worker) {
-		t.Fatal("goal_complete must be hidden on Swarm worker")
+		t.Fatal("goal_complete must be hidden on a child session")
 	}
 	if _, err := mod.HandleGoalComplete(ctx, worker.ID, json.RawMessage(`{"summary":"done","evidence":"tests"}`)); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected capability_denied on worker, got %v", err)
@@ -889,22 +822,20 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 
 	t.Run("OnTurnSettled usage reconciliation is idempotent per TurnID across deferral and replay", func(t *testing.T) {
 		host := newMockHost()
-		insp := &mockSwarmInspector{}
-		mod := New(host, WithSwarmPendingInspector(insp))
+		mod := New(host)
 		sess := newRootSession("s-reconcile-idem")
 		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 3000, UsedTurns: 1}
-		sess.Schedulers.Swarm = &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
+		sess.Schedulers.Room = &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"}
 		host.putSession(sess)
 
-		// 1st settle on t1 defers to Swarm; reconciles 2000 tokens and 10s once.
-		insp.setPending(sess.ID, true)
-		out := agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", TokensUsed: 2000, DurationMs: 10_000}
+		// 1st settle on t1 defers to the room; reconciles 2000 tokens and 10s once.
+		out := agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", TokensUsed: 2000, DurationMs: 10_000, PeerWorkPending: true}
 		act1, err := mod.OnTurnSettled(ctx, &sess, out)
-		if err != nil || act1.Kind != agentsvc.SettledDeferredToSwarm {
-			t.Fatalf("expected SettledDeferredToSwarm, got %+v err=%v", act1, err)
+		if err != nil || act1.Kind != agentsvc.SettledDeferredToPeers {
+			t.Fatalf("expected SettledDeferredToPeers, got %+v err=%v", act1, err)
 		}
 		// 2nd settle on SAME TurnID t1 (post-deferral re-evaluation) must NOT double-count 2000 -> 4000 (which would trip MaxTokens=3000!).
-		insp.setPending(sess.ID, false)
+		out.PeerWorkPending = false
 		cur := host.getSession(sess.ID)
 		act2, err := mod.OnTurnSettled(ctx, &cur, out)
 		if err != nil || act2.Kind != agentsvc.SettledContinueTurn {

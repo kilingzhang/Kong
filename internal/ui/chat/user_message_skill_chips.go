@@ -487,8 +487,6 @@ func agentBuiltinSlashDesc(tx locales.Messages, cmdName string) string {
 		return tx.AgentSlashGoalDesc()
 	case "orchestrator", "orc":
 		return tx.AgentSlashOrchestratorDesc()
-	case "swarm":
-		return tx.AgentSlashSwarmDesc()
 	default:
 		return ""
 	}

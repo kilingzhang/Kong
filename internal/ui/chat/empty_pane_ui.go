@@ -7,6 +7,7 @@ import (
 
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneArgs) {
@@ -132,6 +133,9 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
 				IsDraft: true, columnWidth: heroLane.Width, OnSubmit: submitPrompt,
 			})
+			if pv != nil && !proj.IsCreation() && !sess.IsBotChat() && !sess.IsHiddenChild() && !kit.IsDraftSideChatBlock(blk) {
+				a.renderWorkTogetherButton(c, p, tx, blk, pv, proj)
+			}
 		})
 
 		bottomSpacerMinH := float32(8)
@@ -151,6 +155,30 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 			})
 		}
 	})
+}
+
+// renderWorkTogetherButton opens the sheet that has several agents work on
+// what the composer holds, together in a room (docs/specs/hive.md 7.1).
+func (a *Controller) renderWorkTogetherButton(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView, proj agentproto.Project) {
+	label := tx.RoomOpenTitle()
+	btn := ui.ButtonBase(c.Key("new-sess-work-together-"+blk.ID)).Height(kit.WorkspaceControlSize(c, 28)).Padding(0, 12, 0, 10).Radius(14).Gap(6).
+		AlignItems(ui.Center).Label(label).Tooltip(tx.RoomOpenDesc())
+	tone := p.Muted
+	switch {
+	case btn.Pressed():
+		btn.Background(p.Pressed)
+		tone = p.Text
+	case kit.TouchHover(c, btn):
+		btn.Background(p.Hover)
+		tone = p.Text
+	}
+	kit.ApplyHoverColorTransition(c, btn)
+	kit.ApplyTouchPressScale(c, btn, .96, a.Host.AgentMotionDisabled(c))
+	btn.Children(func() {
+		kit.AgentCollabIcon.View(c, 14, tone)
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(tone).SingleLine()
+	})
+	btn.OnClick(func() { a.Host.OpenRoomSheet(proj.ID, "", pv.Draft) })
 }
 
 func (a *Controller) composerMetaControlHeight(c *ui.Context) float32 {

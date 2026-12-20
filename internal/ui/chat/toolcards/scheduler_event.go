@@ -1,7 +1,6 @@
 package toolcards
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -56,7 +55,6 @@ type schedCardRenderState struct {
 	preview               string
 	compSummary           string
 	compEvidence          string
-	targetSeq             int64
 	accentColor           ui.Color
 	cardBg                ui.Color
 	cardBorder            ui.Color
@@ -92,7 +90,6 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 	title := strings.TrimSpace(item.Text)
 	detail := strings.TrimSpace(item.Output)
 	transition := ""
-	var targetSeq int64
 	if meta != nil {
 		eventKind = meta.EventKind
 		if strings.TrimSpace(meta.Title) != "" {
@@ -101,7 +98,6 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 		if strings.TrimSpace(meta.Detail) != "" {
 			detail = strings.TrimSpace(meta.Detail)
 		}
-		targetSeq = meta.TargetSeq
 		if strings.EqualFold(eventKind, agentproto.EventKindProviderSwitch) {
 			if strings.TrimSpace(meta.ToSlot) != "" {
 				transition = strings.TrimSpace(meta.ToSlot)
@@ -189,18 +185,18 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 	}
 
 	expanded := sv != nil && sv.IsToolExpanded(itemKey, item.ID)
-	hasDetails := detail != "" || targetSeq > 0
-	if isProviderSwitch && targetSeq == 0 {
+	hasDetails := detail != ""
+	if isProviderSwitch {
 		hasDetails = false
 	}
-	if (kindLower == "goal_set" || kindLower == "goal_resumed") && targetSeq == 0 && !strings.Contains(detail, "\n") {
+	if (kindLower == "goal_set" || kindLower == "goal_resumed") && !strings.Contains(detail, "\n") {
 		hasDetails = false
 	}
 
 	return schedCardRenderState{
 		itemKey: itemKey, title: title, detail: detail, transition: transition,
 		kindLower: kindLower, switchToEngine: switchToEngine, preview: preview,
-		compSummary: compSummary, compEvidence: compEvidence, targetSeq: targetSeq,
+		compSummary: compSummary, compEvidence: compEvidence,
 		accentColor: accentColor, cardBg: cardBg, cardBorder: cardBorder, titleColor: titleColor,
 		goalIcon: goalIcon, isProviderSwitch: isProviderSwitch, isGoalEvent: isGoalEvent,
 		hasStructuredComplete: hasStructuredComplete, expanded: expanded, hasDetails: hasDetails,
@@ -224,10 +220,10 @@ func (ctrl *Controller) RenderSchedulerEventCard(c *ui.Context, args SchedulerEv
 }
 
 func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args SchedulerEventCardArgs, st schedCardRenderState) {
-	t, p, tones, tx, sv, blockID, item := args.T, args.P, args.Tones, args.Tx, args.Session, args.BlockID, args.Item
+	t, p, tones, tx, sv, item := args.T, args.P, args.Tones, args.Tx, args.Session, args.Item
 	itemKey, title, detail, transition := st.itemKey, st.title, st.detail, st.transition
 	switchToEngine, preview, compSummary, compEvidence := st.switchToEngine, st.preview, st.compSummary, st.compEvidence
-	targetSeq, accentColor, cardBg, cardBorder, titleColor := st.targetSeq, st.accentColor, st.cardBg, st.cardBorder, st.titleColor
+	accentColor, cardBg, cardBorder, titleColor := st.accentColor, st.cardBg, st.cardBorder, st.titleColor
 	goalIcon, isProviderSwitch, isGoalEvent := st.goalIcon, st.isProviderSwitch, st.isGoalEvent
 	hasStructuredComplete, expanded, hasDetails := st.hasStructuredComplete, st.expanded, st.hasDetails
 	ui.Box(c.Key("sched-event-wrap-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Padding(2, 0).Children(func() {
@@ -316,19 +312,6 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 							if detail != "" {
 								ctrl.renderSchedulerEventMarkdown(c, args, detail, tones.Secondary, 0)
-							}
-							if targetSeq > 0 {
-								jumpLabel := fmt.Sprintf("#%d", targetSeq)
-								jumpBtn := ui.ButtonBase(c.Key("sched-event-jump-"+itemKey)).
-									Height(20).Padding(0, 6).Radius(4).Background(p.Accent.Alpha(0.12)).
-									Center().Label(jumpLabel)
-								jumpBtn.Children(func() {
-									ui.Text(c, jumpLabel).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
-								})
-								seq := targetSeq
-								jumpBtn.OnClick(func() {
-									ctrl.host.OpenSwarmBoardAtSeq(blockID, seq)
-								})
 							}
 						})
 					})

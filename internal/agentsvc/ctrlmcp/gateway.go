@@ -35,10 +35,8 @@ type Options struct {
 	// SessionLookup resolves the latest live Session snapshot by session ID (e.g. Service.FindSession).
 	// When nil or not found, Gateway falls back to the snapshot captured at AttachSession/UpdateSession.
 	SessionLookup func(sessionID string) (*agentproto.Session, bool)
-	// SwarmAuth resolves live Swarm membership and ownership state for lock-held TargetCheck validation.
-	SwarmAuth SwarmAuthLookup
 	// WithAuthLock optionally wraps lock-held authorization revalidation with a caller-supplied lock
-	// (such as a session or Swarm mutex) before handler execution.
+	// (such as a session mutex) before handler execution.
 	WithAuthLock func(sessionID string, fn func() error) error
 	// OnToolsChanged is invoked whenever NotifyToolsChanged fires for a session.
 	OnToolsChanged func(sessionID string)
@@ -81,7 +79,6 @@ func (s *notificationSub) close() {
 type Gateway struct {
 	tokens            *TokenRegistry
 	sessionLookup     func(sessionID string) (*agentproto.Session, bool)
-	swarmAuth         SwarmAuthLookup
 	withAuthLock      func(sessionID string, fn func() error) error
 	onToolsChanged    func(sessionID string)
 	worktreeEligible  func(sess *agentproto.Session) bool
@@ -116,7 +113,6 @@ func NewGateway(opts Options) (*Gateway, error) {
 	g := &Gateway{
 		tokens:           NewTokenRegistry(opts.TokenTTL, opts.WallNowMs, opts.MonotonicNowMs),
 		sessionLookup:    opts.SessionLookup,
-		swarmAuth:        opts.SwarmAuth,
 		withAuthLock:     opts.WithAuthLock,
 		onToolsChanged:   opts.OnToolsChanged,
 		worktreeEligible: opts.WorktreeEligible,
@@ -212,13 +208,6 @@ func (g *Gateway) SetSessionLookup(fn func(sessionID string) (*agentproto.Sessio
 	g.mu.Unlock()
 }
 
-// SetSwarmAuth updates the pluggable Swarm membership/ownership lookup used during TargetCheck validation.
-func (g *Gateway) SetSwarmAuth(lookup SwarmAuthLookup) {
-	g.mu.Lock()
-	g.swarmAuth = lookup
-	g.mu.Unlock()
-}
-
 // SetOnToolsChanged updates the callback invoked on NotifyToolsChanged.
 func (g *Gateway) SetOnToolsChanged(fn func(sessionID string)) {
 	g.mu.Lock()
@@ -261,14 +250,8 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 		if decl.TargetCheck == TargetCallerSelf && builtin.TargetCheck != TargetCallerSelf {
 			decl.TargetCheck = builtin.TargetCheck
 		}
-		if decl.ResolveTargetCheck == nil {
-			decl.ResolveTargetCheck = builtin.ResolveTargetCheck
-		}
 		if decl.ResolveRisk == nil {
 			decl.ResolveRisk = builtin.ResolveRisk
-		}
-		if decl.DescribeForSession == nil {
-			decl.DescribeForSession = builtin.DescribeForSession
 		}
 		if !decl.NoEnginePrompt {
 			decl.NoEnginePrompt = builtin.NoEnginePrompt
@@ -330,12 +313,19 @@ func (g *Gateway) SetDeviceEligible(fn func(sess *agentproto.Session) bool) {
 	}
 }
 
-// SetAttachedCapabilityForwarder installs a hook that routes service_* and device_*
-// calls from remote attached workspace sessions back to Workspace Host A.
+// SetAttachedCapabilityForwarder installs a hook that routes service_*, device_*
+// and room_* calls from remote attached workspace sessions back to Workspace Host A.
 func (g *Gateway) SetAttachedCapabilityForwarder(fn func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)) {
 	g.mu.Lock()
 	g.attachedForwarder = fn
 	g.mu.Unlock()
+}
+
+// AttachedHostTool reports whether a tool called by a remote attached
+// workspace session runs on the workspace host: its services, its devices, and
+// the room it is a member of all live there.
+func AttachedHostTool(name string) bool {
+	return strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_") || strings.HasPrefix(name, "room_")
 }
 
 // ToolReview judges a bot's call of a tool before it runs, and may wait for
@@ -527,9 +517,6 @@ func (g *Gateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescri
 		}
 		desc := decl.Description
 		schema := decl.InputSchema
-		if decl.DescribeForSession != nil {
-			desc, schema = decl.DescribeForSession(sess)
-		}
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
@@ -765,7 +752,6 @@ func (g *Gateway) executeToolCall(
 		}
 		entry, exists := g.tools[name]
 		gate := g.gates[sid]
-		swarmAuth := g.swarmAuth
 		review = nil
 		if liveSess.Reviewed() {
 			review = g.review
@@ -806,17 +792,14 @@ func (g *Gateway) executeToolCall(
 		}
 
 		// 4. Derive caller identity STRICTLY from the authenticated session (never JSON args)
-		//    and validate TargetCheck against live session & Swarm ownership state.
-		caller = buildCallerIdentity(sid, liveSess)
+		//    and validate TargetCheck against the live session state.
+		caller = buildCallerIdentity(sid)
 		effectiveCheck := decl.TargetCheck
-		if decl.ResolveTargetCheck != nil {
-			effectiveCheck = decl.ResolveTargetCheck(args)
-		}
 		effectiveRisk := agentproto.NormalizeCapabilityRisk(decl.Risk)
 		if decl.ResolveRisk != nil {
 			effectiveRisk = agentproto.NormalizeCapabilityRisk(decl.ResolveRisk(liveSess, args))
 		}
-		if err := checkTargetAccess(effectiveCheck, name, effectiveRisk, caller, liveSess, args, swarmAuth); err != nil {
+		if err := checkTargetAccess(effectiveCheck, name, effectiveRisk, caller, liveSess, args); err != nil {
 			return err
 		}
 		risk = effectiveRisk
@@ -824,7 +807,9 @@ func (g *Gateway) executeToolCall(
 			review = nil
 		}
 
-		if liveSess != nil && liveSess.HasAttachedWorkspace() && (strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_")) {
+		// Only the runner's copy forwards: the workspace host's own session
+		// holds the same lease, and runs the forwarded call here.
+		if liveSess != nil && liveSess.RunsForWorkspaceHost() && AttachedHostTool(name) {
 			g.mu.RLock()
 			fwd := g.attachedForwarder
 			g.mu.RUnlock()

@@ -570,9 +570,6 @@ func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt strin
 	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") {
 		return userPrompt
 	}
-	if sess.Schedulers.Swarm != nil && sess.Schedulers.Swarm.CoordinatorPassthrough {
-		return userPrompt
-	}
 	return schedulerContextOpenTag + "\n" +
 		"[plan review due] The user sent the message below while you were working. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call plan_enter now with a concise status report as its reason (which plan steps are done, what verifications ran and showed, and what remains).\n" +
 		schedulerContextCloseTag + "\n\n" + userPrompt

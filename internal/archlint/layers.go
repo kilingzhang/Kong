@@ -147,7 +147,6 @@ var driverPkgs = map[string]bool{
 	"internal/agentsvc/sched/goal":         true,
 	"internal/agentsvc/sched/orchestrator": true,
 	"internal/agentsvc/sched/room":         true,
-	"internal/agentsvc/sched/swarm":        true,
 	"internal/agentsvc/worktree":           true,
 }
 

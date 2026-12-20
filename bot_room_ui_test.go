@@ -1,0 +1,198 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+)
+
+const botRoomTestID = "room-1700000000000-7"
+
+// botRoom is a room the primary bot opened for the person: one task done,
+// one under way, and a question for the person.
+func botRoom(state string) (r agentproto.Room) {
+	r = agentproto.Room{
+		ID: botRoomTestID, ProjectID: "proj-1", Title: "Upload timeouts", Bot: "b1", State: state,
+		Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesOwn, Opener: "m1",
+		Goal: "Find why large uploads time out and fix it.",
+		Members: []agentproto.RoomMember{
+			{ID: "m1", Name: "Kai", SessionID: "bot-work-1", Agent: "codex", Done: 1},
+			{ID: "m2", Name: "Mira", SessionID: "bot-work-2", Agent: "claude"},
+		},
+		Tasks: []agentproto.RoomTask{
+			{ID: "t1", Title: "Find the cause", State: agentproto.RoomTaskDone, Holder: "m1", Result: "The proxy cuts requests after 30 seconds."},
+			{ID: "t2", Title: "Raise the proxy limit", State: agentproto.RoomTaskAsking, Holder: "m2", Question: "Raise it on staging only, or on live too?"},
+		},
+		OpenedAtMs: time.Now().Add(-12 * time.Minute).UnixMilli(), ChangedMs: time.Now().UnixMilli(),
+	}
+	defer func() { r.LastSeq = int64(len(botRoomRecords(r))) }()
+	if state == agentproto.RoomStateFinished {
+		r.Tasks[1].State, r.Tasks[1].Question, r.Tasks[1].Result = agentproto.RoomTaskDone, "", "Raised the limit to 5 minutes on staging."
+		r.Members[1].Done = 1
+		r.Conclusion = "Large uploads no longer time out on staging. The proxy `read_timeout` is now 5 minutes; live still needs the same change."
+	}
+	return r
+}
+
+// botRoomRecords are the room's records so far, as its computer sends them.
+func botRoomRecords(r agentproto.Room) []agentproto.RoomRecord {
+	you, kong := agentproto.RoomAuthorPerson, agentproto.RoomAuthorKong
+	task := func(author, id, action string, ch agentproto.RoomTaskChange) agentproto.RoomRecord {
+		ch.Task, ch.Action = id, action
+		return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordTask, Task: &ch}
+	}
+	recs := []agentproto.RoomRecord{
+		{Author: you, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{ProjectID: r.ProjectID, Title: r.Title, Goal: r.Goal, Bot: r.Bot}},
+		{Author: kong, Kind: agentproto.RoomRecordMember, Member: &r.Members[0]},
+		{Author: kong, Kind: agentproto.RoomRecordMember, Member: &r.Members[1]},
+		{Author: "m1", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t1", Title: "Find the cause"}},
+		{Author: "m1", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t2", Title: "Raise the proxy limit"}},
+		task("m1", "t1", agentproto.RoomTaskTake, agentproto.RoomTaskChange{}),
+		task("m1", "t1", agentproto.RoomTaskFinish, agentproto.RoomTaskChange{Result: "The proxy cuts requests after 30 seconds."}),
+		task("m2", "t2", agentproto.RoomTaskTake, agentproto.RoomTaskChange{}),
+		task("m2", "t2", agentproto.RoomTaskAsk, agentproto.RoomTaskChange{Question: "Raise it on staging only, or on live too?"}),
+	}
+	if r.State == agentproto.RoomStateFinished {
+		recs = append(recs,
+			task(you, "t2", agentproto.RoomTaskAnswer, agentproto.RoomTaskChange{Answer: "Staging only for now."}),
+			task("m2", "t2", agentproto.RoomTaskFinish, agentproto.RoomTaskChange{Result: "Raised the limit to 5 minutes on staging."}),
+			agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Conclusion: r.Conclusion}},
+		)
+	}
+	at := time.Now().Add(-12 * time.Minute).UnixMilli()
+	for i := range recs {
+		recs[i].Seq, recs[i].AtMs = int64(i+1), at+int64(i)*40_000
+	}
+	return recs
+}
+
+// botRoomTurn is the turn in which the bot opened the room.
+func botRoomTurn() agentproto.HydrateTurn {
+	ms := time.Now().Add(-13 * time.Minute).UnixMilli()
+	args, _ := json.Marshal(map[string]any{"title": "Upload timeouts", "goal": "Find why large uploads time out and fix it.", "project_id": "proj-1", "with": []map[string]string{{"name": "Kai"}, {"agent": "claude", "name": "Mira"}}})
+	out, _ := json.Marshal(map[string]any{"room_id": botRoomTestID, "result": "Opened room."})
+	return agentproto.HydrateTurn{TurnID: "t-room", Status: "completed", Items: []agentproto.TurnItem{
+		{ID: "t-room-user", Kind: "user", Status: "completed", Text: "Large uploads keep timing out. Get a couple of agents on it.", StartedAtMs: ms},
+		{ID: "t-room-open", Kind: "mcp_tool", Status: "completed", ToolServer: "kong-ctrlmcp", ToolName: agentproto.CtrlMCPToolRoomOpen, Query: string(args), Output: string(out), StartedAtMs: ms + 500, CompletedAtMs: ms + 900},
+		{ID: "t-room-last", Kind: "assistant", Status: "completed", Text: "Kai and Mira are on it. I'll tell you when they need you or are done.", CompletedAtMs: ms + 1000},
+	}}
+}
+
+// TestBotRoomShowsOnlyAsACardInItsChat checks docs/specs/hive.md 7.6: a room
+// the bot opened is a card where the bot opened it, not a room of the
+// sidebar or the overview, and the card opens the room.
+func TestBotRoomShowsOnlyAsACardInItsChat(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	seedPhoneBots(a, gw, testAssistant())
+	room := botRoom(agentproto.RoomStateWorking)
+	gw.Handle("agent.room.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return map[string]any{"rooms": []agentproto.Room{room}}, nil
+	})
+	gw.Handle("agent.room.delta", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			After int64 `json:"after_seq"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		recs := botRoomRecords(room)
+		return agentproto.RoomDelta{RoomID: botRoomTestID, AfterSeq: in.After, Records: recs[min(int(in.After), len(recs)):], Room: &room}, nil
+	})
+	raw, _ := json.Marshal(room)
+	if !a.rooms().HandleServerEvent(localServerID, raw) {
+		t.Fatal("the room was not taken")
+	}
+	openDesktopBotChat(a, gw, tt, "", botRoomTurn())
+	for range 4 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+
+	for _, want := range []string{"Upload timeouts", tx.RoomBotCardOverFmt("Kong"), tx.RoomMemberAsksFmt("Mira", "Raise the proxy limit"), tx.RoomTasksProgressFmt("1", "2"), "Kai and Mira are on it."} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if n := countTestText(tt, "Upload timeouts"); n != 1 {
+		t.Fatalf("the room's title shows %d times; a bot's room is only its card; texts=%v", n, tt.Texts())
+	}
+	if len((&sidebarHost{a: a}).SidebarRooms()) != 0 || len(a.roomsByMemberSession()) != 0 {
+		t.Fatal("a bot's room is listed in the sidebar or the overview")
+	}
+	if tt.HasText(agentproto.CtrlMCPToolRoomOpen) || tt.HasText("Opened room.") {
+		t.Fatalf("the tool step shows beside its card; texts=%v", tt.Texts())
+	}
+	snapshotBothSchemes(t, a, tt, "bot-room-card")
+
+	// Finished, the card says what came of it.
+	room = botRoom(agentproto.RoomStateFinished)
+	raw, _ = json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	tt.Frame()
+	tt.Frame()
+	if !hasTextContaining(tt, "Large uploads no longer time out") || !tt.HasText(tx.RoomStateFinished()) {
+		t.Fatalf("the finished card has no conclusion; texts=%v", tt.Texts())
+	}
+	// The conclusion is Markdown: a code span shows as code, not backticks.
+	if hasTextContaining(tt, "`") {
+		t.Fatalf("the finished card shows Markdown marks; texts=%v", tt.Texts())
+	}
+	snapshotBothSchemes(t, a, tt, "bot-room-card-finished")
+
+	clickNamed(t, tt, ui.RoleButton, tx.RoomOpenRoom())
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	wl := a.wsCtrl().EnsureLayout()
+	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	if blk == nil || blk.RoomID != botRoomTestID {
+		t.Fatalf("Open room did not open the room: %+v", blk)
+	}
+	if !tt.HasText("Staging only for now.") || !hasTextContaining(tt, "Large uploads no longer time out") {
+		t.Fatalf("the opened room has no conversation; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-room-opened", tt)
+}
+
+// TestBotRoomCardOnAPhone checks the card and the room it opens on a phone,
+// where the card is as wide as the chat and the room takes the screen.
+func TestBotRoomCardOnAPhone(t *testing.T) {
+	s := newPhoneBotsScene(t, nil)
+	room := botRoom(agentproto.RoomStateWorking)
+	s.gw.Handle("agent.room.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return map[string]any{"rooms": []agentproto.Room{room}}, nil
+	})
+	s.gw.Handle("agent.room.delta", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			After int64 `json:"after_seq"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		recs := botRoomRecords(room)
+		return agentproto.RoomDelta{RoomID: botRoomTestID, AfterSeq: in.After, Records: recs[min(int(in.After), len(recs)):], Room: &room}, nil
+	})
+	raw, _ := json.Marshal(room)
+	s.a.rooms().HandleServerEvent(localServerID, raw)
+	openDesktopBotChat(s.a, s.gw, s.tt, "", botRoomTurn())
+	s.settle()
+	tx := s.a.msg()
+	if !s.tt.HasText("Upload timeouts") || !s.tt.HasText(tx.RoomMemberAsksFmt("Mira", "Raise the proxy limit")) {
+		t.Fatalf("the phone shows no room card; texts=%v", s.tt.Texts())
+	}
+	s.shot(t, "phone-bot-room-card")
+	clickNamed(t, s.tt, ui.RoleButton, tx.RoomOpenRoom())
+	s.settle()
+	if !s.tt.HasText("Raise it on staging only, or on live too?") {
+		t.Fatalf("the room did not open on the phone; texts=%v", s.tt.Texts())
+	}
+	s.shot(t, "phone-bot-room-opened")
+}
+
+// hasTextContaining reports whether any text on screen holds part.
+func hasTextContaining(tt *ui.Tester, part string) bool {
+	return strings.Contains(strings.Join(tt.Texts(), "\n"), part)
+}

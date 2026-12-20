@@ -791,7 +791,7 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 		ev.Item = &itemCopy
 	}
 
-	if ev.SessionID != "" && ev.Type != "swarm_board_delta" {
+	if ev.SessionID != "" {
 		s.stallMonitor.noteSessionEvent(ev)
 		s.streams.streamMu.Lock()
 		st := s.ensureSessionStreamLocked(ev.SessionID)

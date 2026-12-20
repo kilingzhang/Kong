@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/wsfs"
@@ -595,7 +596,7 @@ func (s *Server) handleWorkspaceCapability(ctx context.Context, p kongproto.Prin
 		return nil, apiErr
 	}
 	name := strings.TrimSpace(in.Name)
-	if !strings.HasPrefix(name, "service_") && !strings.HasPrefix(name, "device_") {
+	if !ctrlmcp.AttachedHostTool(name) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, fmt.Sprintf("capability %q cannot be invoked via workspace.capability", name))
 	}
 	if s.sched == nil || s.sched.Gateway == nil {

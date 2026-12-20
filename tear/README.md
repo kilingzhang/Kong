@@ -33,7 +33,7 @@ indexes the findings from the full repository scan.
 | `bridge/gitpanel.go` | Git changes controller with a scripted async host |
 | `bridge/schedhost.go` | Shared fake `SchedulerHost` for the orchestrator and goal targets |
 | `bridge/orchestrator.go` | Planner/executor phase module with fixed clock and scripted steps |
-| `bridge/goal.go` | Goal module with fixed clock, budgets, progress steps, and swarm state |
+| `bridge/goal.go` | Goal module with fixed clock, budgets, progress steps, and room state |
 | `bridge/outbox.go` | Outbox controller in synchronous mode with a file-backed fake host |
 | `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
 | `batcher.tear.ts` | `agentsvc.DeltaBatcher`: coalescing, flushes, chunking, close |
@@ -202,7 +202,7 @@ model owns the tracker that production keeps in memory (per-turn token
 watermarks, transient failure streak, `(goal, stateSeq)` fingerprint) and the
 session's goal state, and checks set/pause/resume/clear, budget aborts at turn
 start and after settlement, token deltas from both `TokensDelta` and
-`TotalTokens` steps, rate-limited versus transient versus hard failures, swarm
+`TotalTokens` steps, rate-limited versus transient versus hard failures, room
 deferral with `ResumeOnWake`, watermark dedup, orchestrator review routing, and
 `goal_complete` authorization and exposure.
 

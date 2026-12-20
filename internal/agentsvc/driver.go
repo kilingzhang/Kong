@@ -198,7 +198,7 @@ type WorktreeLease struct {
 	ProjectRoot    string `json:"project_root"`
 	SessionID      string `json:"session_id,omitempty"`
 	MemberName     string `json:"member_name,omitempty"`
-	Origin         string `json:"origin,omitempty"` // "session" | "swarm" | "scheduled" | "creation"
+	Origin         string `json:"origin,omitempty"` // "session" | "room" | "scheduled" | "creation"
 	Path           string `json:"path"`
 	TaskFolderRoot string `json:"task_folder_root,omitempty"`
 	Branch         string `json:"branch"`

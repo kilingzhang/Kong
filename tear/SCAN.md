@@ -82,7 +82,7 @@ approximation had produced a model-side failure at 50 trials.
 These models found no new product defects; three mismatches were defects in
 the throwaway bridge reply shapes (a missing resume start prompt and two
 classification fields), not in the production packages. The goal model now
-also covers swarm deferral and `ResumeOnWake`, and the outbox model reproduces
+also covers room deferral and `ResumeOnWake`, and the outbox model reproduces
 Go slice-range aliasing while `DrainForAllConnected` removes entries during
 synchronous dispatch. `orchestrator.tear.ts` covers slot combinations, soft
 gates (two failures, cadence, user interjection, force review), `plan_enter` /
@@ -159,7 +159,6 @@ logic of its own.
 | `internal/agentsvc/remote` | review | review note R4 |
 | `internal/agentsvc/sched/goal` | review + model | PASS (`goal.tear.ts`) |
 | `internal/agentsvc/sched/orchestrator` | review + model | PASS (`orchestrator.tear.ts`); review note R5 |
-| `internal/agentsvc/sched/swarm` | review | no defect found |
 | `internal/agentsvc/services` | review | review note R6 (downgraded) |
 | `internal/agentsvc/worktree` | model | PASS (`worktree.tear.ts`); review note R7 |
 | `internal/aiprovider` | review | no defect found |

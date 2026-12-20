@@ -295,6 +295,9 @@ func (s *Controller) filterFamilySlice(filter kit.PhoneSessionFilter, src []Sess
 			}
 		}
 		if parentMatch || len(children) > 0 {
+			if _, room := s.roomRow(fam.Parent.ID); room {
+				children = fam.Children // a room keeps all its members under it
+			}
 			out = append(out, SessionFamily{Parent: fam.Parent, Children: children})
 		}
 	}

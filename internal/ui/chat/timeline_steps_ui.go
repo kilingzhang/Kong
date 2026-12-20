@@ -332,6 +332,10 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 					})
 				}
 			}
+			// Have another agent check: the last reply of a resting session.
+			if sessID != "" && !botChat && isLatestTurn && AgentTurnCanFork(sv, item) {
+				a.renderCheckReplyButton(c, checkReplyButton{t: t, p: p, tones: tones, tx: tx, itemKey: itemKey, sessionID: sessID, w: btnW, h: btnH, disableMotion: disableMotion})
+			}
 			a.Host.Translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
 				P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine,
 				Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: disableMotion,

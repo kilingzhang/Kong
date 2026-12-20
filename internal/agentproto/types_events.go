@@ -332,10 +332,9 @@ type SessionEventRetry struct {
 	RetryDelayMs     int64 `json:"retry_delay_ms,omitempty"`
 }
 
-// SessionEventExtensions carries optional overlay and swarm payloads.
+// SessionEventExtensions carries optional overlay payloads.
 type SessionEventExtensions struct {
-	Overlay    *TurnItemOverlay `json:"overlay,omitempty"`
-	SwarmDelta *SwarmBoardDelta `json:"swarm_delta,omitempty"`
+	Overlay *TurnItemOverlay `json:"overlay,omitempty"`
 }
 
 // SessionEvent is a live streamed update emitted to attached session subscribers.

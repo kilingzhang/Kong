@@ -348,7 +348,7 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 			ID:     "g-citation",
 			TurnID: "t-2",
 			Kind:   "user",
-			Text:   "/swarm 参考 " + fileCit + " 与\n" + quoteCit + "\n处理 @docs/specs/remote-attached-workspaces.md",
+			Text:   "/orc 参考 " + fileCit + " 与\n" + quoteCit + "\n处理 @docs/specs/remote-attached-workspaces.md",
 			Mentions: []agentproto.MentionInput{
 				{Name: "docs/specs/remote-attached-workspaces.md", Path: specPath},
 			},
@@ -394,7 +394,7 @@ func TestAgentUserMessageAllChipStylesGallery(t *testing.T) {
 		"/goal",
 		"$plain-language",
 		"@docs/specs/remote-attached-workspaces.md",
-		"/swarm",
+		"/orc",
 		"remote-attached-workspaces.md:10-24",
 		tx.AgentSteeredBadge(),
 		"$review",

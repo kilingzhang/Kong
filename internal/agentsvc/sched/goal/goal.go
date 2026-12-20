@@ -62,14 +62,6 @@ type ToolHandler func(ctx context.Context, callerSessionID string, args json.Raw
 // Option configures a goal Module.
 type Option func(*Module)
 
-// WithSwarmPendingInspector binds a SwarmPendingInspector so Goal Guard [32] defers
-// cleanly while Swarm workers remain in flight (DeferredToSwarmWake).
-func WithSwarmPendingInspector(inspector agentsvc.SwarmPendingInspector) Option {
-	return func(m *Module) {
-		m.swarmInspector = inspector
-	}
-}
-
 // WithClock overrides the wall clock used for deadline checks and event timestamps (for tests).
 func WithClock(now func() time.Time) Option {
 	return func(m *Module) {
@@ -134,11 +126,10 @@ type sessionTracker struct {
 
 // Module implements the built-in cross-engine Goal & budget SchedulerModule.
 type Module struct {
-	host           agentsvc.SchedulerHost
-	nowFn          func() time.Time
-	mu             sync.Mutex
-	swarmInspector agentsvc.SwarmPendingInspector
-	sessions       map[string]*sessionTracker
+	host     agentsvc.SchedulerHost
+	nowFn    func() time.Time
+	mu       sync.Mutex
+	sessions map[string]*sessionTracker
 }
 
 // New constructs a built-in Goal SchedulerModule wired to host.
@@ -154,13 +145,6 @@ func New(host agentsvc.SchedulerHost, opts ...Option) *Module {
 		}
 	}
 	return m
-}
-
-// SetSwarmPendingInspector attaches or replaces the SwarmPendingInspector at runtime.
-func (m *Module) SetSwarmPendingInspector(inspector agentsvc.SwarmPendingInspector) {
-	m.mu.Lock()
-	m.swarmInspector = inspector
-	m.mu.Unlock()
 }
 
 // ID returns "goal".
@@ -203,13 +187,6 @@ func (m *Module) emitGoalState(sessionID string, g *agentproto.GoalState) {
 	}
 }
 
-func (m *Module) inspector() agentsvc.SwarmPendingInspector {
-	m.mu.Lock()
-	insp := m.swarmInspector
-	m.mu.Unlock()
-	return insp
-}
-
 func (m *Module) trackerLocked(sessionID string) *sessionTracker {
 	st, ok := m.sessions[sessionID]
 	if !ok {
@@ -229,8 +206,7 @@ func ToolDescriptor() agentproto.ToolDescriptor {
 }
 
 // ExposeGoalComplete reports whether goal_complete should be exposed to the model on sess.
-// It is exposed only on root sessions with an active Goal and NEVER while Orchestrator is in execute phase
-// (unless CoordinatorPassthrough is active for a Swarm Coordinator).
+// It is exposed only on root sessions with an active Goal and NEVER while Orchestrator is in execute phase.
 func ExposeGoalComplete(sess *agentproto.Session) bool {
 	if !isRootSession(sess) {
 		return false
@@ -489,7 +465,7 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 	}, nil
 }
 
-// ClearGoal removes GoalState from sessionID while leaving conversation, Orchestrator, and Swarm intact.
+// ClearGoal removes GoalState from sessionID while leaving conversation and Orchestrator intact.
 func (m *Module) ClearGoal(ctx context.Context, sessionID string) (CommandResult, error) {
 	_ = ctx
 	if m.host == nil {

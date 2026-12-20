@@ -75,7 +75,7 @@ func (s *Service) SideChatIDs(parentID string) []string {
 	return s.store.SideChatIDs(parentID)
 }
 
-// ChildSessionIDs returns direct hidden children (side chats, subagents, swarm workers) owned by parentID.
+// ChildSessionIDs returns direct hidden children (side chats, subagents) owned by parentID.
 func (s *Service) ChildSessionIDs(parentID string) []string {
 	return s.store.ChildSessionIDs(parentID)
 }

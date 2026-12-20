@@ -190,7 +190,7 @@ func (h *chatHost) RenderTDResidentOverlay(c *ui.Context, opts chat.TDResidentOv
 	})
 }
 
-// Orchestrator & Swarm bridge
+// Orchestrator bridge
 func (h *chatHost) RenderOrchestratorTopStrip(c *ui.Context, opts chat.OrchestratorTopStripOpts) {
 	h.a.orchestrator().RenderTopStrip(c, orchestratorui.TopStripArgs{
 		Palette: opts.Palette, Tones: opts.Tones, Tx: opts.Tx, BlockID: opts.BlockID, SessionID: opts.SessionID,
@@ -204,12 +204,6 @@ func (h *chatHost) ParseOrchestratorCommand(prompt string) (action, plannerSlot,
 func (h *chatHost) HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID string) {
 	h.a.orchestrator().HandleOrchestratorCommand(blockID, sessionID, action, plannerSlot, executorSlot, orchID)
 }
-func (h *chatHost) ParseSwarmCommand(prompt string) (action, argText, mode string, ok bool) {
-	return orchestratorui.ParseSwarmCommand(prompt)
-}
-func (h *chatHost) HandleSwarmCommand(blockID, sessionID, action, argText, mode string) {
-	h.a.orchestrator().HandleSwarmCommand(blockID, sessionID, action, argText, mode)
-}
 func (h *chatHost) ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string) {
 	return orchestratorui.ResolveSchedulerEventCopy(tx, meta, fallbackTitle, fallbackDetail)
 }
@@ -219,25 +213,6 @@ func (h *chatHost) EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) st
 func (h *chatHost) MaybeAutoOpenOrchestratorSplit(sessionID string) {
 	h.a.maybeAutoOpenOrchestratorSplit(sessionID)
 }
-func (h *chatHost) EnsureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
-	return h.a.ensureSwarmBoardSplitOpen(chatBlockID, sessionID)
-}
-func (h *chatHost) MaybeAutoOpenSwarmBoardSplit(sessionID, swarmID string) {
-	h.a.maybeAutoOpenSwarmBoardSplit(sessionID, swarmID)
-}
-func (h *chatHost) FindSwarmBoardBlockInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock {
-	return h.a.findSwarmBoardBlockInWindow(win, sessionID)
-}
-func (h *chatHost) SwarmBoardJumpToSeq(sessionID string, seq int64) {
-	if sessionID == "" || seq <= 0 {
-		return
-	}
-	st := h.a.ensureSwarmBoardUIState(sessionID)
-	st.HighlightSeq = seq
-	st.PendingJumpSeq = seq
-	st.PinnedBottom = false
-}
-
 // Browser & Translation hooks
 func (h *chatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)

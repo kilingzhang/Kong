@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"reflect"
 	"strings"
@@ -57,6 +56,8 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		needRedraw = g.host.HandleScheduledTasksServerEvent(sid, ev.Data)
 	case "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen":
 		needRedraw = g.host.HandleBotsServerEvent(sid, ev.Type, ev.Data)
+	case "agent_room_changed":
+		needRedraw = g.host.HandleRoomServerEvent(sid, ev.Data)
 	case "device_state_changed":
 		g.host.HandleDeviceStateChangedEvent(sid, ev.Data)
 	case "agent_session_event":
@@ -75,14 +76,6 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 				batch[i] = qualifyAgentSessionEvent(sid, batch[i])
 			}
 			_, needRedraw = g.host.ApplyAgentReplayedEvents(batch)
-		} else {
-			needRedraw = false
-		}
-	case "agent/swarmBoardDelta":
-		var notif agentchat.SwarmBoardDeltaNotification
-		if json.Unmarshal(ev.Data, &notif) == nil && notif.SessionID != "" {
-			q := agentchat.QualifySwarmDeltaNotification(sid, notif)
-			g.host.ApplyAgentSwarmBoardDelta(q.SessionID, q.Delta)
 		} else {
 			needRedraw = false
 		}

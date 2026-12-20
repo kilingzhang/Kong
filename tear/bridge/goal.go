@@ -55,8 +55,8 @@ type goalAction struct {
 	Seconds       int    `json:"seconds"`
 	ToolName      string `json:"toolName"`
 	IsUserInput   bool   `json:"isUserInput"`
-	SwarmEnabled  bool   `json:"swarmEnabled"`
-	SwarmPending  bool   `json:"swarmPending"`
+	RoomEnabled   bool   `json:"roomEnabled"`
+	PeerPending   bool   `json:"peerPending"`
 	DelegatedWake bool   `json:"delegatedWake"`
 }
 
@@ -152,7 +152,7 @@ func (s *goalServer) reset() {
 	child := schedRootSession(goalChild)
 	child.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: goalSession}
 	s.host.putSession(child)
-	s.module = goal.New(s.host, goal.WithClock(func() time.Time { return goalFixedNow.Add(s.offset) }), goal.WithSwarmPendingInspector(nil))
+	s.module = goal.New(s.host, goal.WithClock(func() time.Time { return goalFixedNow.Add(s.offset) }))
 }
 
 func goalID(a goalAction) string {
@@ -325,7 +325,7 @@ func (s *goalServer) handle(req request) response {
 			IsTransientFault:     a.Transient,
 			TokensUsed:           a.TokensUsed,
 			DurationMs:           a.DurationMs,
-			SwarmHasPending:      a.SwarmPending,
+			PeerWorkPending:      a.PeerPending,
 			DelegatedWakePending: a.DelegatedWake,
 		}
 		var settled agentsvc.SettledAction
@@ -358,13 +358,13 @@ func (s *goalServer) handle(req request) response {
 		})
 	case "advance":
 		s.offset += time.Duration(a.Seconds) * time.Second
-	case "swarm_state":
+	case "room_state":
 		_, err = s.host.UpdateSession(id, func(cur *agentproto.Session) {
-			if !a.SwarmEnabled {
-				cur.Schedulers.Swarm = nil
+			if !a.RoomEnabled {
+				cur.Schedulers.Room = nil
 				return
 			}
-			cur.Schedulers.Swarm = &agentproto.SwarmBinding{SwarmID: "swarm-1", MemberName: "coordinator"}
+			cur.Schedulers.Room = &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"}
 		})
 	case "approval":
 		sess := s.session(a)

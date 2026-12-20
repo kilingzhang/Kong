@@ -10,6 +10,7 @@ import (
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	overviewui "kong/internal/ui/overview"
+	roomui "kong/internal/ui/room"
 	shortcutsui "kong/internal/ui/shortcuts"
 	"kong/locales"
 )
@@ -86,7 +87,11 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 		OnClose:        a.closeSessionOverview,
 		OnSelect: func(sessionID string) {
 			a.closeSessionOverview()
-			a.chatCtrl().BindActivePaneToSession(sessionID)
+			if _, ok := a.rooms().Room(sessionID); ok {
+				a.openRoom(sessionID)
+			} else {
+				a.chatCtrl().BindActivePaneToSession(sessionID)
+			}
 			if blockID := a.sessionOverviewFocusedChatBlock(); blockID != "" {
 				a.overviewFocusBlock = blockID
 			}
@@ -98,6 +103,12 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 			a.refreshMain()
 		},
 		RenderTranscript: func(previewCtx *ui.Context, sessionID string, width, height float32) {
+			if _, ok := a.rooms().Room(sessionID); ok {
+				a.roomUI().RenderOverview(previewCtx, roomui.OverviewArgs{
+					Theme: t, Palette: p, Tones: a.agentChatTones(t, p), Tx: a.tx(previewCtx), RoomKey: sessionID, Width: width, Height: height,
+				})
+				return
+			}
 			sess, ok := a.chatCtrl().AgentFindSession(sessionID)
 			if !ok {
 				return
@@ -128,10 +139,21 @@ func (a *app) sessionOverviewCards(c *ui.Context) []overviewui.SessionCard {
 	chatCtrl := a.chatCtrl()
 	activeID := chatCtrl.ActiveSidebarSessionID(nil)
 	cards := make([]overviewui.SessionCard, 0)
+	// A room stands for its members: it gets one card while any of their
+	// sessions would get one.
+	rooms := a.roomsByMemberSession()
+	shownRooms := map[string]bool{}
 	for i := range chatCtrl.State.Index.Sessions {
 		sess := chatCtrl.State.Index.Sessions[i]
 		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
 			chat.IsUntouchedEmptySession(sess) {
+			continue
+		}
+		if e := rooms[sess.ID]; e != nil {
+			if !shownRooms[e.Key] {
+				shownRooms[e.Key] = true
+				cards = append(cards, a.roomOverviewCard(tx, e, activeID))
+			}
 			continue
 		}
 		sv := chatCtrl.State.Sessions[sess.ID]

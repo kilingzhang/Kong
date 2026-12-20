@@ -314,7 +314,7 @@ func (d *Driver) attach(ctx context.Context, client ControlClient, key remoteSes
 }
 
 // AttachedSessionReady implements agentsvc.AttachedSessionChecker.
-func (d *Driver) AttachedSessionReady(ctx context.Context, serverID, nativeThreadID, attachmentID string) (bool, error) {
+func (d *Driver) AttachedSessionReady(ctx context.Context, serverID, nativeThreadID string, want kongproto.WorkspaceAttachment) (bool, error) {
 	client, err := d.clientForServer(ctx, serverID)
 	if err != nil {
 		return false, err
@@ -327,7 +327,7 @@ func (d *Driver) AttachedSessionReady(ctx context.Context, serverID, nativeThrea
 		return false, err
 	}
 	att := res.Session.AttachedWorkspace.ToWire()
-	return att != nil && att.AttachmentID == attachmentID, nil
+	return att != nil && att.AttachmentID == want.AttachmentID && att.Room == want.Room, nil
 }
 
 // runnerSelection is profile as the computer that runs the agent stores it:

@@ -41,7 +41,7 @@ type PendingHandoffState struct {
 // SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
 // (phase handoff, 2-failure escalation, soft-gate notice, goal pause/complete, failover).
 type SchedulerEventMeta struct {
-	Module        string                   `json:"module"`                // "goal" | "orchestrator" | "swarm" | "switch" | "bot"
+	Module        string                   `json:"module"`                // "goal" | "orchestrator" | "switch" | "bot"
 	EventKind     string                   `json:"event_kind"`            // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
 	ReasonCode    string                   `json:"reason_code,omitempty"` // structured fixed-flow code for localized UI rendering
 	FromPhase     string                   `json:"from_phase,omitempty"`
@@ -54,74 +54,9 @@ type SchedulerEventMeta struct {
 	Title         string                   `json:"title"`
 	Detail        string                   `json:"detail,omitempty"`
 	TargetTurnID  string                   `json:"target_turn_id,omitempty"`
-	TargetSeq     int64                    `json:"target_seq,omitempty"`
 	CreatedAtMs   int64                    `json:"created_at_ms,omitempty"`
 	ResourceUsage *resourcediag.Exceedance `json:"resource_usage,omitempty"`
 	Bot           *BotEventDetail          `json:"bot,omitempty"`
-}
-
-// SwarmTask describes one task entry inside a narrator-free Swarm plan.json.
-type SwarmTask struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Assignee string `json:"assignee,omitempty"`
-	Status   string `json:"status,omitempty"`
-}
-
-// SwarmThreadMeta describes a named channel/thread inside a Swarm plan.json.
-type SwarmThreadMeta struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-}
-
-// SwarmPlan represents the static narrator-free plan.json written by the Coordinator.
-type SwarmPlan struct {
-	Goal    string            `json:"goal"`
-	Mode    string            `json:"mode,omitempty"` // "adaptive" | "strict"
-	Tasks   []SwarmTask       `json:"tasks,omitempty"`
-	Threads []SwarmThreadMeta `json:"threads,omitempty"`
-}
-
-// SwarmMemberStatus summarizes derived live state for one Swarm member on the board.
-type SwarmMemberStatus struct {
-	Name            string           `json:"name"`
-	SessionID       string           `json:"session_id"`
-	Role            string           `json:"role"`                // "coordinator" | "worker" | "verifier"
-	Archetype       string           `json:"archetype,omitempty"` // "research" | "scoped_edit" | "complex_module" | "verify"
-	DerivedStatus   string           `json:"derived_status"`      // "working" | "waiting_on_coordinator" | "needs_you" | "idle" | "done" | "killed"
-	Profile         ExecutionProfile `json:"profile"`
-	WorktreeLeaseID string           `json:"worktree_lease_id,omitempty"`
-	SpawnedBy       string           `json:"spawned_by,omitempty"`
-	LastSeq         int64            `json:"last_seq,omitempty"`
-	OrcPromoted     bool             `json:"orc_promoted,omitempty"`
-}
-
-// SwarmBoardMessage is one monotonic #seq entry from board.jsonl.
-type SwarmBoardMessage struct {
-	Seq             int64    `json:"seq"`
-	SwarmID         string   `json:"swarm_id,omitempty"`
-	Sender          string   `json:"sender"`
-	SenderSessionID string   `json:"sender_session_id,omitempty"`
-	Kind            string   `json:"kind,omitempty"` // "message" | "brief" | "done" | "alert"
-	Text            string   `json:"text"`
-	Mentions        []string `json:"mentions,omitempty"`
-	Done            bool     `json:"done,omitempty"`
-	ScreenshotPath  string   `json:"screenshot_path,omitempty"`
-	ScreenshotTitle string   `json:"screenshot_title,omitempty"`
-	CreatedAtMs     int64    `json:"created_at_ms"`
-}
-
-// SwarmBoardDelta carries a cursor-paged (after_seq, <= 32 KiB/frame) Swarm board update.
-type SwarmBoardDelta struct {
-	SwarmID              string              `json:"swarm_id"`
-	AfterSeq             int64               `json:"after_seq"`
-	LastSeq              int64               `json:"last_seq"`
-	HasMore              bool                `json:"has_more,omitempty"`
-	Plan                 *SwarmPlan          `json:"plan,omitempty"`
-	Members              []SwarmMemberStatus `json:"members,omitempty"`
-	Messages             []SwarmBoardMessage `json:"messages,omitempty"`
-	NeedsYouReason       string              `json:"needs_you_reason,omitempty"`
-	WaitingOnCoordinator []string            `json:"waiting_on_coordinator,omitempty"`
 }
 
 // ThreadAttachmentMeta describes an attachment record on a Codex thread.

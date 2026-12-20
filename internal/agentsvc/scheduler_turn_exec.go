@@ -630,10 +630,11 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 			"kong_api",
 			"plan_exit",
 			"plan_enter",
-			"swarm_manage",
-			"swarm_post",
-			"swarm_board",
-			"swarm_wait",
+			"room_open",
+			"room_invite",
+			"room_say",
+			"room_task",
+			"room_read",
 			"session_list",
 			"session_read",
 			"session_search",
@@ -684,7 +685,7 @@ func isBuiltInControlToolName(name string) bool {
 		return false
 	}
 	switch base {
-	case "goal_complete", "bot_report", "plan_exit", "plan_enter", "swarm_manage", "swarm_post", "swarm_board", "swarm_wait":
+	case "goal_complete", "bot_report", "plan_exit", "plan_enter":
 		return true
 	default:
 		return false

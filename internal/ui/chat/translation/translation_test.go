@@ -115,7 +115,7 @@ func (h *fakeTranslationHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, 
 	return false
 }
 func (h *fakeTranslationHost) TouchHapticLight(*ui.Context)                 {}
-func (h *fakeTranslationHost) IsSubagentOrSwarmSession(string) bool         { return false }
+func (h *fakeTranslationHost) IsSubagentSession(string) bool                { return false }
 func (h *fakeTranslationHost) ItemTextForTranslation(string, string) string { return "" }
 func (h *fakeTranslationHost) ApplyDirectItemOverlay(string, string, *agentproto.TurnItemOverlay) {
 }

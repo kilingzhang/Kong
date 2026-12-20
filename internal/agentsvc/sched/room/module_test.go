@@ -4,11 +4,13 @@ package room
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
@@ -29,6 +31,22 @@ type fakeHost struct {
 	sessions map[string]*agentproto.Session
 	pending  []fakeWake
 	renewed  []string // sessions whose asks the person's words renewed
+	failed   []string // sessions whose waiting asks failed
+	stopped  []string // sessions whose turn Kong stopped
+	root     string   // the project's folder
+}
+
+func (h *fakeHost) InterruptSession(_ context.Context, sessionID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopped = append(h.stopped, sessionID)
+	return nil
+}
+
+func (h *fakeHost) FailAsksTo(sessionID, _ string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.failed = append(h.failed, sessionID)
 }
 
 func (h *fakeHost) RenewAsks(sessionID string) {
@@ -65,7 +83,7 @@ func (h *fakeHost) FindSession(id string) (agentproto.Session, agentproto.Projec
 	if !ok {
 		return agentproto.Session{}, agentproto.Project{}, false
 	}
-	return agentproto.CloneSession(*s), agentproto.Project{}, true
+	return agentproto.CloneSession(*s), agentproto.Project{ID: s.ProjectID, RootPath: h.root}, true
 }
 
 func (h *fakeHost) UpdateSession(id string, fn func(*agentproto.Session)) (agentproto.Session, error) {
@@ -139,6 +157,11 @@ func startModule(t failer, h *fakeHost) *Module {
 // turn runs one member turn: it starts (the room brief is built), the
 // member acts, and the turn ends with status.
 func turn(t failer, h *fakeHost, m *Module, sessionID string, act func(brief string), status, reply string) {
+	turnOutcome(t, h, m, sessionID, act, agentsvc.TurnOutcome{Status: status, AssistantItemText: reply})
+}
+
+// turnOutcome is turn with everything the turn did, as Kong observed it.
+func turnOutcome(t failer, h *fakeHost, m *Module, sessionID string, act func(brief string), outcome agentsvc.TurnOutcome) {
 	h.setStatus(sessionID, "running")
 	plan := &agentsvc.TurnPlan{IsSchedulerTurn: true}
 	if err := m.BeforeTurnStart(context.Background(), h.session(sessionID), plan); err != nil {
@@ -149,7 +172,7 @@ func turn(t failer, h *fakeHost, m *Module, sessionID string, act func(brief str
 		act(brief)
 	}
 	h.setStatus(sessionID, "idle")
-	if err := m.OnSessionIdle(context.Background(), h.session(sessionID), agentsvc.TurnOutcome{Status: status, AssistantItemText: reply}); err != nil {
+	if err := m.OnSessionIdle(context.Background(), h.session(sessionID), outcome); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -246,6 +269,17 @@ func TestProp_OrganizerKeepsEveryTaskSomewhere(t *testing.T) {
 // memberActs does what a member might do in a turn.
 func memberActs(rt *rapid.T, m *Module, roomID, member, brief string) {
 	ctx := context.Background()
+	if m.concludes(roomID, member, "") {
+		if !strings.Contains(brief, "you review the whole") {
+			rt.Fatalf("%s reviews, but its brief does not say so:\n%s", member, brief)
+		}
+		if rapid.IntRange(0, 2).Draw(rt, "finish_review") > 0 {
+			if _, err := m.FinishReview(ctx, roomID, member, "It holds together\nEvery part is in"); err != nil {
+				rt.Fatalf("the reviewer could not finish: %v", err)
+			}
+			return
+		}
+	}
 	if task := m.offerFor(roomID, member); task != "" {
 		if !strings.Contains(brief, "Kong offers you task "+task) {
 			rt.Fatalf("offered %s but the brief does not say so:\n%s", task, brief)
@@ -279,7 +313,7 @@ func memberActs(rt *rapid.T, m *Module, roomID, member, brief string) {
 		other := rapid.SampledFrom(room.Members).Draw(rt, "other")
 		_ = m.Say(ctx, roomID, member, agentproto.RoomSay{Text: "@" + other.Name + " can you look?"})
 	case 1:
-		_, _ = m.AddTasks(ctx, roomID, member, []agentproto.RoomTaskAdd{{Title: "Follow up"}})
+		_, _ = m.AddTasks(ctx, roomID, member, []agentproto.RoomTaskAdd{{Title: "Follow up", Changes: []string{"follow"}}})
 	}
 }
 
@@ -302,11 +336,19 @@ func personActs(rt *rapid.T, m *Module, roomID string) bool {
 	return false
 }
 
-// checkQuiet holds whenever nobody is woken and nobody works.
+// checkQuiet holds whenever nobody is woken and nobody works. A room whose
+// tasks are all done is reviewed; a review nobody works on was handed on or
+// paused the room.
 func checkQuiet(rt *rapid.T, m *Module, roomID string) {
 	room, _ := m.Room(roomID)
+	if room.State == agentproto.RoomStateReviewing {
+		rt.Fatalf("quiet room, but %s neither finished the review nor was it handed on", room.Reviewer)
+	}
 	if room.State != agentproto.RoomStateWorking {
 		return
+	}
+	if len(room.Tasks) > 0 && !slices.ContainsFunc(room.Tasks, func(t agentproto.RoomTask) bool { return t.State != agentproto.RoomTaskDone }) {
+		rt.Fatalf("quiet room, but every task is done and nobody reviews the whole")
 	}
 	m.mu.Lock()
 	s := m.rooms[roomID].state.Clone()
@@ -396,7 +438,7 @@ func TestATaskNobodyTakesGoesToOneMemberThenThePerson(t *testing.T) {
 	m := newModule(t, h)
 	room := openTestRoom(t, h, m, "s1", "s2")
 	turn(t, h, m, "s1", func(string) {
-		_, _ = m.AddTasks(context.Background(), room.ID, "m1", []agentproto.RoomTaskAdd{{Title: "Hard part"}})
+		_, _ = m.AddTasks(context.Background(), room.ID, "m1", []agentproto.RoomTaskAdd{{Title: "Hard part", Changes: []string{"hard"}}})
 	}, "completed", "")
 	// Offered to each member once; both let it go by.
 	var offered []string
@@ -482,6 +524,13 @@ func TestTheRoomPausesAfterSixtyRoundsWithoutThePerson(t *testing.T) {
 	if last.Kind != agentproto.RoomRecordSay || last.Say.To != agentproto.RoomAuthorPerson || last.Author != "m1" {
 		t.Fatalf("the member's reply goes back to the person, last record %+v", last)
 	}
+	// A member that says PASS in the room instead says nothing.
+	if err := m.Say(context.Background(), room.ID, "m2", agentproto.RoomSay{Text: " pass "}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := m.Room(room.ID); r.LastSeq != last.Seq {
+		t.Fatalf("PASS is no message: last seq %d, want %d", r.LastSeq, last.Seq)
+	}
 }
 
 func TestRoomsComeBackAfterARestart(t *testing.T) {
@@ -490,7 +539,7 @@ func TestRoomsComeBackAfterARestart(t *testing.T) {
 	room := openTestRoom(t, h, m, "s1", "s2")
 	h.next()
 	turn(t, h, m, "s1", func(string) {
-		_, _ = m.AddTasks(context.Background(), room.ID, "m1", []agentproto.RoomTaskAdd{{Title: "Part"}})
+		_, _ = m.AddTasks(context.Background(), room.ID, "m1", []agentproto.RoomTaskAdd{{Title: "Part", Changes: []string{"part"}}})
 		_ = m.ChangeTask(context.Background(), room.ID, "m1", agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskTake})
 		h.setStatus("s1", "running")
 	}, "completed", "")
@@ -509,6 +558,13 @@ func TestRoomsComeBackAfterARestart(t *testing.T) {
 	}
 	if w, ok := h.next(); !ok || w.sessionID != "s1" {
 		t.Fatalf("the member whose task the restart interrupted is reminded once, got %+v", w)
+	}
+	// The checks it runs from then on are still its task's.
+	turnOutcome(t, h, m2, "s1", nil, agentsvc.TurnOutcome{Status: "completed", TurnItems: []agentproto.TurnItem{
+		command("go test ./...", 0, ""),
+	}})
+	if got, _ := m2.Room(room.ID); len(got.Tasks[0].Checks) != 1 {
+		t.Fatalf("a check after a restart counts for the task under way: %+v", got.Tasks[0].Checks)
 	}
 }
 
@@ -532,5 +588,170 @@ func TestInviteAddsMembersWhoGetTheFreeWork(t *testing.T) {
 	}
 	if got := m.offerFor(room.ID, "m2"); got != "t2" {
 		t.Fatalf("the new member is offered the free task, got %q", got)
+	}
+}
+
+// An ended room is no longer organized, but it stays whole wherever it shows:
+// what Kong announces at the end, the list, and the list after a restart all
+// carry its members and the Bot that opened it.
+func TestAnEndedRoomStaysWhole(t *testing.T) {
+	ctx := context.Background()
+	h := newFakeHost(t, "s1", "s2")
+	db, err := kongdb.OpenStateDir(h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var announced []agentproto.Room
+	var m *Module
+	m = New(h, Options{DB: db, OnChanged: func(id string) {
+		// Kong reads the room after the change, once the module let go.
+		go func() {
+			if r, ok := m.Room(id); ok {
+				h.mu.Lock()
+				announced = append(announced, r)
+				h.mu.Unlock()
+			}
+		}()
+	}})
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	room, err := m.Open(ctx, OpenOptions{ProjectID: "p", Title: "Fix uploads", Goal: "Stop timeouts", Bot: "bot-1", Members: []MemberSpec{
+		{SessionID: "s1", Agent: "codex"}, {SessionID: "s2", Agent: "codex"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.End(ctx, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	whole := func(where string, r agentproto.Room) {
+		t.Helper()
+		if r.State != agentproto.RoomStateEnded || len(r.Members) != 2 || r.Bot != "bot-1" {
+			t.Fatalf("%s: %s with %d members, bot %q; want the ended room whole", where, r.State, len(r.Members), r.Bot)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		h.mu.Lock()
+		var last agentproto.Room
+		if len(announced) > 0 {
+			last = announced[len(announced)-1]
+		}
+		h.mu.Unlock()
+		if last.State == agentproto.RoomStateEnded {
+			whole("announced", last)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the end is never announced")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rooms, err := m.Rooms("")
+	if err != nil || len(rooms) != 1 {
+		t.Fatalf("rooms: %+v %v", rooms, err)
+	}
+	whole("listed", rooms[0])
+	_ = db.Close()
+
+	again := newModule(t, h)
+	rooms, err = again.Rooms("")
+	if err != nil || len(rooms) != 1 {
+		t.Fatalf("rooms after a restart: %+v %v", rooms, err)
+	}
+	whole("listed after a restart", rooms[0])
+	if _, _, bound := again.RoomOf("s1"); bound {
+		t.Fatal("an ended room binds its members again after a restart")
+	}
+}
+
+func TestDeletedRoomIsGoneForGood(t *testing.T) {
+	ctx := context.Background()
+	h := newFakeHost(t, "s1", "s2", "s3", "s4")
+	m := newModule(t, h)
+	going, err := m.Open(ctx, OpenOptions{ProjectID: "p", Title: "Fix uploads", Goal: "Stop timeouts", Members: []MemberSpec{
+		{SessionID: "s1", Agent: "codex"}, {SessionID: "s2", Agent: "codex"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := m.Open(ctx, OpenOptions{ProjectID: "p", Title: "Old work", Goal: "Done", Members: []MemberSpec{
+		{SessionID: "s3", Agent: "codex"}, {SessionID: "s4", Agent: "codex"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.End(ctx, ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{going.ID, ended.ID} {
+		r, err := m.Delete(ctx, id)
+		if err != nil || r.ID != id || len(r.Members) != 2 {
+			t.Fatalf("delete %s: %+v %v", id, r, err)
+		}
+		if _, ok := m.Room(id); ok {
+			t.Fatalf("%s still shows after it was deleted", id)
+		}
+	}
+	if _, err := m.Delete(ctx, going.ID); !errors.Is(err, ErrNoRoom) {
+		t.Fatalf("deleting twice: %v, want ErrNoRoom", err)
+	}
+	if _, _, bound := m.RoomOf("s1"); bound {
+		t.Fatal("a deleted room keeps its members")
+	}
+	if s, _, _ := h.FindSession("s1"); s.Schedulers.Room != nil {
+		t.Fatal("a member's session still names the deleted room")
+	}
+	if rooms, err := m.Rooms(""); err != nil || len(rooms) != 0 {
+		t.Fatalf("rooms: %+v %v", rooms, err)
+	}
+	if rooms, err := newModule(t, h).Rooms(""); err != nil || len(rooms) != 0 {
+		t.Fatalf("rooms after a restart: %+v %v", rooms, err)
+	}
+}
+
+func TestRoomTitlesFromTheGoalAreShort(t *testing.T) {
+	for goal, want := range map[string]string{
+		"Build a small ledger CLI: read a CSV of transactions, sum them by category, and print a report.": "Build a small ledger CLI",
+		"fix the upload timeouts\nThey started last week.":                                                "Fix the upload timeouts",
+		"Make the settings page load faster on old phones without changing how it looks":                  "Make the settings page load…",
+		"修复上传超时，然后补上测试":                                                                                   "修复上传超时",
+		"Refactor": "Refactor",
+		"Say in one sentence what greet.py does. Change no files.": "Say in one sentence what…",
+		"Bump Go to 1.27.5, then rebuild":                          "Bump Go to 1.27.5",
+	} {
+		if got := shortTitle(goal); got != want {
+			t.Errorf("shortTitle(%q) = %q, want %q", goal, got, want)
+		}
+	}
+}
+
+// A member that stops without putting anything in the room, when the room
+// has no tasks and nobody works, is reminded once; the second time the room
+// pauses for the person instead of showing Working with nothing going on.
+func TestARoomThatStandsStillPausesForThePerson(t *testing.T) {
+	h := newFakeHost(t, "s1")
+	m := newModule(t, h)
+	room, err := m.Open(context.Background(), OpenOptions{ProjectID: "p", Title: "Explain greet", Goal: "Say what greet.py does", Members: []MemberSpec{{SessionID: "s1", Agent: "codex"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.next(); !ok {
+		t.Fatal("the opener is not woken")
+	}
+	// It answers in its own chat and uses none of the room's tools.
+	turn(t, h, m, "s1", nil, "completed", "greet.py says hello.")
+	w, ok := h.next()
+	if !ok || !strings.Contains(w.prompt, "nothing on its list") {
+		t.Fatalf("wake = %+v, %v; want one reminder", w, ok)
+	}
+	turn(t, h, m, "s1", nil, "completed", "Done.")
+	if w, ok := h.next(); ok {
+		t.Fatalf("woken again: %q", w.prompt)
+	}
+	r, _ := m.Room(room.ID)
+	if r.State != agentproto.RoomStatePaused || r.PausedBy != agentproto.RoomAuthorKong || !strings.Contains(r.PausedWhy, "stopped twice") {
+		t.Fatalf("room %s, paused by %q: %q; want it paused for the person", r.State, r.PausedBy, r.PausedWhy)
 	}
 }

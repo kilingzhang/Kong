@@ -4,7 +4,6 @@ package kongd
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,16 +26,14 @@ import (
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/room"
-	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/agentsvc/worktree"
-	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
 )
 
 // SchedulingRuntimeOptions configures wiring concrete drivers, worktrees, ctrlmcp gateway,
-// HookChain, and built-in Goal/Orchestrator/Swarm scheduler modules onto an *agentsvc.Service.
+// HookChain, and built-in Goal/Room/Orchestrator scheduler modules onto an *agentsvc.Service.
 type SchedulingRuntimeOptions struct {
 	KongExecutable         string
 	Drivers                map[string]agentsvc.ProviderDriver
@@ -46,8 +43,7 @@ type SchedulingRuntimeOptions struct {
 	RemoteDialer           remote.ClientDialer
 	ClaudeProbe            agentproto.ClaudeProbeFunc
 	AntigravityConnFactory agentproto.AntigravityConnFactory
-	// DB is kong.db, where rooms keep their records.
-	DB *kongdb.DB
+	Rooms                  RoomRuntimeOptions
 }
 
 // SchedulingRuntime holds the concrete multi-engine scheduling modules wired onto an *agentsvc.Service.
@@ -58,14 +54,13 @@ type SchedulingRuntime struct {
 	Worktrees    agentsvc.WorktreeManager
 	Goal         *goal.Module
 	Orchestrator *orchestrator.Module
-	Swarm        *swarm.Module
 	Room         *room.Module
 }
 
 // AttachSchedulingRuntime wires concrete drivers (codex, claude, acp, remote), worktree pool
 // (+ startup orphan reclamation), lazy HTTP ctrlmcp Gateway, HookChainRunner, built-in Goal,
-// Orchestrator, and Swarm modules, all 7 control tools, SwarmAuthLookup, slash command routing,
-// and user-interjection handling onto svc.
+// Room, and Orchestrator modules, the control tools, slash command routing, and user-interjection
+// handling onto svc.
 func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOptions) (*SchedulingRuntime, error) {
 	if svc == nil {
 		return nil, errors.New("agentsvc service is required")
@@ -108,28 +103,18 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 	svc.SetMCPGateway(gw)
 
-	// 3. HookChain + orthogonal built-in scheduler modules (Goal 10 -> Swarm 20 -> Orchestrator 30).
+	// 3. HookChain + orthogonal built-in scheduler modules (Goal 10 -> Room 20 -> Orchestrator 30).
+	// The hook chain asks every module for pending work, so a Goal sleeps while its room has work.
 	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
 	goalMod := goal.New(svc)
 	orcMod := orchestrator.New(svc)
-	swarmMod := swarm.New(svc)
-	roomMod := room.New(svc, room.Options{DB: opts.DB, StartMember: roomMemberStarter(svc)})
-
-	// Link Goal Guard [32] to Swarm pending work inspector (DeferredToSwarmWake).
-	// The hook chain asks every module, so a Goal also sleeps while its room has work.
-	goalMod.SetSwarmPendingInspector(swarmMod)
+	roomMod := newRoomModule(svc, opts)
+	svc.SetBotRooms(roomMod.BotRoomLines)
 
 	hc.Register(goalMod)
-	hc.Register(swarmMod)
 	hc.Register(roomMod)
 	hc.Register(orcMod)
 	svc.SetHookChain(hc)
-
-	// Wire live Swarm membership & spawn ownership checks into ctrlmcp lock-held TargetCheck validation.
-	gw.SetSwarmAuth(swarmAuthAdapter{
-		swarmMod: swarmMod,
-		svc:      svc,
-	})
 
 	kongExe := strings.TrimSpace(opts.KongExecutable)
 	if kongExe == "" {
@@ -137,7 +122,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 
 	// Register all built-in control tool handlers on ctrlmcp Gateway (preserving built-in policy defaults).
-	registerBuiltInControlTools(gw, svc, goalMod, orcMod, swarmMod, kongExe)
+	registerBuiltInControlTools(gw, svc, goalMod, orcMod, kongExe)
 	registerRoomTools(gw, roomMod)
 
 	// 4. Register concrete ProviderDrivers (codex, claude, acp, pi, remote, fake) plus any caller overrides.
@@ -194,8 +179,8 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		svc.RegisterDriver(drv)
 	}
 
-	// 5. All-engine slash commands (/goal, /orchestrator / /orc, /swarm) & Orchestrator user interjection.
-	sc := schedulingSlashCtx{Svc: svc, GoalMod: goalMod, OrcMod: orcMod, SwarmMod: swarmMod}
+	// 5. All-engine slash commands (/goal, /orchestrator / /orc) & Orchestrator user interjection.
+	sc := schedulingSlashCtx{Svc: svc, GoalMod: goalMod, OrcMod: orcMod}
 	svc.RegisterSlashCommandHandler(func(ctx context.Context, sessionID, prompt string, hasNonText bool) (agentsvc.SlashCommandResult, error) {
 		return handleSchedulingSlashCommand(ctx, sc, sessionID, prompt, hasNonText)
 	})
@@ -208,7 +193,6 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		Worktrees:    wtMgr,
 		Goal:         goalMod,
 		Orchestrator: orcMod,
-		Swarm:        swarmMod,
 		Room:         roomMod,
 	}, nil
 }
@@ -218,11 +202,9 @@ func registerBuiltInControlTools(
 	svc *agentsvc.Service,
 	goalMod *goal.Module,
 	orcMod *orchestrator.Module,
-	swarmMod *swarm.Module,
 	kongExe string,
 ) {
 	registerGoalAndPlanTools(gw, svc, goalMod, orcMod)
-	registerSwarmTools(gw, svc, swarmMod)
 	registerWorktreeTools(gw, svc)
 	registerServiceTools(gw, svc)
 	registerScheduleTools(gw, svc)
@@ -286,28 +268,6 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 		res, err := orcMod.HandleEnterPlanMode(ctx, caller.SessionID, args)
 		if err == nil {
 			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolPlanEnter, args)
-		}
-		return res, err
-	})
-}
-
-func registerSwarmTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, swarmMod *swarm.Module) {
-	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmManage, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmManage, args)
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmPost, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmPost, args)
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmBoard, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmBoard, args)
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmWait, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmWait, args)
-		if err == nil {
-			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolSwarmWait, args)
 		}
 		return res, err
 	})
@@ -468,71 +428,10 @@ func scheduleSaveRisk(sess *agentproto.Session, _ json.RawMessage) agentproto.Ca
 	return agentproto.CapabilityRiskWrite
 }
 
-type swarmAuthAdapter struct {
-	swarmMod *swarm.Module
-	svc      *agentsvc.Service
-}
-
-func (a swarmAuthAdapter) LookupMember(swarmID, memberName string) (ctrlmcp.SwarmMemberInfo, bool) {
-	if a.swarmMod == nil {
-		return ctrlmcp.SwarmMemberInfo{}, false
-	}
-	rec, found, err := a.swarmMod.Board().FindMember(swarmID, memberName)
-	if err != nil || !found {
-		return ctrlmcp.SwarmMemberInfo{}, false
-	}
-	return a.memberInfoFromRecord(swarmID, rec), true
-}
-
-func (a swarmAuthAdapter) LookupSessionMember(sessionID string) (ctrlmcp.SwarmMemberInfo, bool) {
-	if a.swarmMod == nil || a.svc == nil {
-		return ctrlmcp.SwarmMemberInfo{}, false
-	}
-	sess, _, ok := a.svc.FindSession(sessionID)
-	if !ok {
-		sess, _, ok = a.svc.FindSessionAny(sessionID)
-	}
-	if !ok || sess.Schedulers.Swarm == nil || strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) == "" {
-		return ctrlmcp.SwarmMemberInfo{}, false
-	}
-	swarmID := sess.Schedulers.Swarm.SwarmID
-	rec, found, err := a.swarmMod.Board().FindMemberBySession(swarmID, sess.ID)
-	if err != nil || !found {
-		rec, found, err = a.swarmMod.Board().FindMember(swarmID, sess.Schedulers.Swarm.MemberName)
-	}
-	if err != nil || !found {
-		return ctrlmcp.SwarmMemberInfo{}, false
-	}
-	info := a.memberInfoFromRecord(swarmID, rec)
-	if info.ParentSessionID == "" {
-		info.ParentSessionID = sess.Lineage.ParentSessionID
-	}
-	return info, true
-}
-
-func (a swarmAuthAdapter) memberInfoFromRecord(swarmID string, rec swarm.MemberRecord) ctrlmcp.SwarmMemberInfo {
-	parentSessID := ""
-	if a.svc != nil && strings.TrimSpace(rec.SessionID) != "" {
-		if sess, _, ok := a.svc.FindSessionAny(rec.SessionID); ok {
-			parentSessID = sess.Lineage.ParentSessionID
-		}
-	}
-	return ctrlmcp.SwarmMemberInfo{
-		SwarmID:         swarmID,
-		SessionID:       rec.SessionID,
-		MemberName:      rec.Name,
-		Role:            rec.Role,
-		SpawnedBy:       rec.SpawnedBy,
-		ParentSessionID: parentSessID,
-		Killed:          rec.Killed,
-	}
-}
-
 type schedulingSlashCtx struct {
-	Svc      *agentsvc.Service
-	GoalMod  *goal.Module
-	OrcMod   *orchestrator.Module
-	SwarmMod *swarm.Module
+	Svc     *agentsvc.Service
+	GoalMod *goal.Module
+	OrcMod  *orchestrator.Module
 }
 
 func handleSchedulingSlashCommand(
@@ -542,7 +441,7 @@ func handleSchedulingSlashCommand(
 	prompt string,
 	hasNonText bool,
 ) (agentsvc.SlashCommandResult, error) {
-	svc, goalMod, orcMod, swarmMod := sc.Svc, sc.GoalMod, sc.OrcMod, sc.SwarmMod
+	svc, goalMod, orcMod := sc.Svc, sc.GoalMod, sc.OrcMod
 	// 1. All-engine /goal command routing.
 	if gCmd, err := goal.ParseCommand(prompt, hasNonText); err != nil {
 		return agentsvc.SlashCommandResult{Handled: true}, err
@@ -610,220 +509,10 @@ func handleSchedulingSlashCommand(
 		}, nil
 	}
 
-	// 3. All-engine /swarm command routing.
-	trimmed := strings.TrimSpace(prompt)
-	low := strings.ToLower(trimmed)
-	if strings.HasPrefix(low, "/swarm") {
-		rest := trimmed[len("/swarm"):]
-		if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n' || rest[0] == '\r' {
-			return applySwarmSlashCommand(ctx, svc, swarmMod, sessionID, strings.TrimSpace(rest), hasNonText)
-		}
-	}
-
 	return agentsvc.SlashCommandResult{}, nil
 }
 
-func applySwarmSlashCommand(
-	ctx context.Context,
-	svc *agentsvc.Service,
-	swarmMod *swarm.Module,
-	sessionID string,
-	arg string,
-	hasNonText bool,
-) (agentsvc.SlashCommandResult, error) {
-	fields := strings.Fields(arg)
-	if len(fields) == 0 || strings.EqualFold(fields[0], "status") || strings.EqualFold(fields[0], "show") {
-		if hasNonText {
-			return agentsvc.SlashCommandResult{}, nil
-		}
-		sess, _, ok := svc.FindSession(sessionID)
-		if !ok {
-			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-		}
-		detail := "Swarm collaboration is not active."
-		if sess.Schedulers.Swarm != nil && sess.Schedulers.Swarm.SwarmID != "" {
-			if snap, err := swarmMod.DeriveSnapshot(sess.Schedulers.Swarm.SwarmID); err == nil {
-				detail = fmt.Sprintf("Swarm %s: %d members, head #%d", snap.SwarmID, len(snap.Members), snap.HeadSeq)
-			}
-		}
-		svc.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
-			Module:      swarm.ModuleID,
-			EventKind:   "swarm_status",
-			Title:       "Swarm status",
-			Detail:      detail,
-			CreatedAtMs: time.Now().UnixMilli(),
-		})
-		return agentsvc.SlashCommandResult{Handled: true, Session: sess}, nil
-	}
-
-	sub := strings.ToLower(fields[0])
-	switch sub {
-	case "stop", "end", "off":
-		if hasNonText {
-			return agentsvc.SlashCommandResult{}, nil
-		}
-		if _, _, ok := svc.FindSession(sessionID); !ok {
-			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-		}
-		if err := swarmMod.EndCollaboration(ctx, sessionID); err != nil {
-			return agentsvc.SlashCommandResult{Handled: true}, err
-		}
-		latest, _, _ := svc.FindSession(sessionID)
-		return agentsvc.SlashCommandResult{Handled: true, Session: latest}, nil
-
-	case "mode":
-		if hasNonText {
-			return agentsvc.SlashCommandResult{}, nil
-		}
-		if _, _, ok := svc.FindSession(sessionID); !ok {
-			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-		}
-		if len(fields) < 2 {
-			return agentsvc.SlashCommandResult{Handled: true}, fmt.Errorf("%w: mode requires adaptive or strict", swarm.ErrInvalidArgument)
-		}
-		_, err := swarmMod.HandleManage(ctx, sessionID, swarm.ManageArgs{
-			Action: "mode",
-			Mode:   fields[1],
-		})
-		if err != nil {
-			return agentsvc.SlashCommandResult{Handled: true}, err
-		}
-		latest, _, _ := svc.FindSession(sessionID)
-		return agentsvc.SlashCommandResult{Handled: true, Session: latest}, nil
-
-	case "post":
-		if hasNonText {
-			return agentsvc.SlashCommandResult{}, nil
-		}
-		if _, _, ok := svc.FindSession(sessionID); !ok {
-			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-		}
-		text := strings.TrimSpace(arg[len(fields[0]):])
-		if text == "" {
-			return agentsvc.SlashCommandResult{Handled: true}, fmt.Errorf("%w: message text is required", swarm.ErrInvalidArgument)
-		}
-		_, err := swarmMod.HandlePostMessage(ctx, sessionID, swarm.PostMessageArgs{Text: text})
-		if err != nil {
-			return agentsvc.SlashCommandResult{Handled: true}, err
-		}
-		latest, _, _ := svc.FindSession(sessionID)
-		return agentsvc.SlashCommandResult{Handled: true, Session: latest}, nil
-
-	default:
-		if _, _, ok := svc.FindSession(sessionID); !ok {
-			return agentsvc.SlashCommandResult{Handled: true}, agentsvc.ErrSessionNotFound
-		}
-		mode := swarm.ModeAdaptive
-		var goalWords []string
-		for _, tok := range fields {
-			switch strings.ToLower(tok) {
-			case "--strict":
-				mode = swarm.ModeStrict
-			case "--adaptive", "--auto":
-				mode = swarm.ModeAdaptive
-			default:
-				goalWords = append(goalWords, tok)
-			}
-		}
-		goalText := strings.TrimSpace(strings.Join(goalWords, " "))
-		if goalText == "" {
-			return agentsvc.SlashCommandResult{Handled: true}, fmt.Errorf("%w: swarm goal is required", swarm.ErrInvalidArgument)
-		}
-		_, err := swarmMod.StartCollaboration(ctx, sessionID, swarm.StartOptions{
-			Goal: goalText,
-			Mode: mode,
-		})
-		if err != nil {
-			return agentsvc.SlashCommandResult{Handled: true}, err
-		}
-		latest, _, _ := svc.FindSession(sessionID)
-		return agentsvc.SlashCommandResult{
-			Handled:     true,
-			Session:     latest,
-			StartPrompt: fmt.Sprintf("Coordinate the Swarm collaboration for this goal: %s", goalText),
-			TitleSeed:   goalText,
-		}, nil
-	}
-}
-
-// SwarmBoardDeltaNotification is the wire payload for dirty-checked cursor-paged `agent/swarmBoardDelta` notifications.
-type SwarmBoardDeltaNotification struct {
-	SessionID string                     `json:"session_id"`
-	Delta     agentproto.SwarmBoardDelta `json:"delta"`
-}
-
-func marshalBoundedSwarmBoardDeltaNotification(sessionID string, delta agentproto.SwarmBoardDelta) (SwarmBoardDeltaNotification, []byte, bool) {
-	notif := SwarmBoardDeltaNotification{
-		SessionID: sessionID,
-		Delta:     delta,
-	}
-	raw, err := json.Marshal(notif)
-	if err != nil {
-		return SwarmBoardDeltaNotification{}, nil, false
-	}
-	if len(raw) <= swarm.MaxBoardDeltaBytes {
-		return notif, raw, true
-	}
-
-	// Enforce strict <= 32 KiB per-frame wire ceiling by popping trailing messages one by one,
-	// setting HasMore=true and recomputing LastSeq from the last retained message (or 0 if none fit)
-	// so the client cursor never skips dropped messages.
-	trimmed := delta
-	if len(delta.Messages) > 0 {
-		trimmed.Messages = append([]agentproto.SwarmBoardMessage(nil), delta.Messages...)
-	}
-	for len(raw) > swarm.MaxBoardDeltaBytes && len(trimmed.Messages) > 0 {
-		trimmed.Messages = trimmed.Messages[:len(trimmed.Messages)-1]
-		trimmed.HasMore = true
-		if len(trimmed.Messages) > 0 {
-			trimmed.LastSeq = trimmed.Messages[len(trimmed.Messages)-1].Seq
-		} else {
-			trimmed.LastSeq = 0
-		}
-		notif.Delta = trimmed
-		raw, err = json.Marshal(notif)
-		if err != nil {
-			return SwarmBoardDeltaNotification{}, nil, false
-		}
-	}
-	if len(raw) > swarm.MaxBoardDeltaBytes {
-		return SwarmBoardDeltaNotification{}, nil, false
-	}
-	return notif, raw, true
-}
-
-func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
-	if sessionID == "" || strings.TrimSpace(delta.SwarmID) == "" {
-		return
-	}
-	_, raw, ok := marshalBoundedSwarmBoardDeltaNotification(sessionID, delta)
-	if !ok {
-		return
-	}
-
-	digest := sha256.Sum256(raw)
-	key := sessionID + "\x00" + delta.SwarmID
-
-	s.agentSubState.swarmDeltaMu.Lock()
-	if s.agentSubState.swarmDeltaDigests == nil {
-		s.agentSubState.swarmDeltaDigests = make(map[string][32]byte)
-	}
-	if prev, ok := s.agentSubState.swarmDeltaDigests[key]; ok && prev == digest {
-		s.agentSubState.swarmDeltaMu.Unlock()
-		return
-	}
-	s.agentSubState.swarmDeltaDigests[key] = digest
-	s.agentSubState.swarmDeltaMu.Unlock()
-
-	s.agentSubState.agentSubMu.RLock()
-	peers := s.agentSubState.agentSubs[sessionID]
-	for cl := range peers {
-		cl.enqueueEvent("agent/swarmBoardDelta", raw)
-	}
-	s.agentSubState.agentSubMu.RUnlock()
-}
-
-// Scheduling returns the daemon's wired SchedulingRuntime (Goal, Orchestrator, Swarm, ctrlmcp, Worktrees).
+// Scheduling returns the daemon's wired SchedulingRuntime (Goal, Room, Orchestrator, ctrlmcp, Worktrees).
 func (s *Server) Scheduling() *SchedulingRuntime {
 	return s.sched
 }

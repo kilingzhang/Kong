@@ -332,6 +332,7 @@ func (s *Controller) BucketsSignature() uint64 {
 	mix(uint64(s.h.GatewayStateRev()))
 	mix(uint64(s.h.PendingRequestsRev()))
 	mix(s.h.GitBranchCacheRev())
+	mix(s.h.RoomsRev())
 	mix(uint64(len(s.h.IndexSessions())))
 	mix(uint64(len(s.search.ProjectFilterIDs)))
 	mix(uint64(len(s.search.MachineFilterIDs)))

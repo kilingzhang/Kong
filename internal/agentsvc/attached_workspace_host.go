@@ -110,8 +110,8 @@ func attachedStateFromCreateOpts(opts agentproto.CreateSessionOptions) *agentpro
 // other computers.
 type AttachedSessionChecker interface {
 	// AttachedSessionReady reports whether serverID still has the session and
-	// works on the workspace of attachmentID.
-	AttachedSessionReady(ctx context.Context, serverID, nativeThreadID, attachmentID string) (bool, error)
+	// works on the workspace of att, as a member of the same room.
+	AttachedSessionReady(ctx context.Context, serverID, nativeThreadID string, att kongproto.WorkspaceAttachment) (bool, error)
 }
 
 // attachSessionWorkspace shares the project with the computer that runs the
@@ -140,7 +140,10 @@ func (s *Service) attachSessionWorkspace(ctx context.Context, sess agentproto.Se
 	if err != nil {
 		return sess, fmt.Errorf("share the project with the other computer: %w", err)
 	}
-	lost, err := s.lostAttachedThread(ctx, sess, profile, att.AttachmentID)
+	if sess.Schedulers.Room != nil {
+		att.Room = sess.Schedulers.Room.RoomID
+	}
+	lost, err := s.lostAttachedThread(ctx, sess, profile, *att)
 	if err != nil {
 		return sess, err
 	}
@@ -164,9 +167,10 @@ func (s *Service) attachSessionWorkspace(ctx context.Context, sess agentproto.Se
 }
 
 // lostAttachedThread returns the remote session profile would go on with when
-// that session cannot work on the workspace of attachmentID any more: its
-// computer restarted, or this one did and the lease is a new one.
-func (s *Service) lostAttachedThread(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile, attachmentID string) (string, error) {
+// that session cannot work on the workspace of att any more: its computer
+// restarted, this one did and the lease is a new one, or the session joined or
+// left a room since, so the remote session offers the wrong room tools.
+func (s *Service) lostAttachedThread(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile, att kongproto.WorkspaceAttachment) (string, error) {
 	profile = agentproto.NormalizeExecutionProfile(profile)
 	thread, ok := sess.NativeThreadIDForInstance(profile.Driver, profile.ProviderInstanceID, profile.ServerID)
 	if !ok {
@@ -180,7 +184,7 @@ func (s *Service) lostAttachedThread(ctx context.Context, sess agentproto.Sessio
 	if !ok {
 		return "", nil
 	}
-	ready, err := checker.AttachedSessionReady(ctx, profile.ServerID, thread.NativeThreadID, attachmentID)
+	ready, err := checker.AttachedSessionReady(ctx, profile.ServerID, thread.NativeThreadID, att)
 	if err != nil || ready {
 		return "", err
 	}

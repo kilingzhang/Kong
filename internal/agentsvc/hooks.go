@@ -14,19 +14,17 @@ type SettledTier int
 const (
 	TierFaultRecovery  SettledTier = 10 // P1: 429 quota / transient failover along FailoverChain
 	TierIntraTurnPhase SettledTier = 20 // P2: Orchestrator plan <-> execute handoff (skips P3 when continuing)
-	TierStopGuard      SettledTier = 30 // P3: Swarm ParkGuard [31] -> Goal Guard [32]
-	TierIdleObserver   SettledTier = 40 // P4: runs only after P1..P3 let the turn rest (Swarm deadlock check)
+	TierStopGuard      SettledTier = 30 // P3: Goal Guard [32]
+	TierIdleObserver   SettledTier = 40 // P4: runs only after P1..P3 let the turn rest (the room organizer)
 )
 
 // Canonical BeforeTurnStart order and P3 StopGuard sub-priority constants.
 const (
 	OrderGoal         = 10
-	OrderSwarm        = 20
 	OrderRoom         = 20
 	OrderOrchestrator = 30
 
-	GuardPrioritySwarmPark = 31
-	GuardPriorityGoal      = 32
+	GuardPriorityGoal = 32
 )
 
 // TurnPlan carries per-turn scheduler overrides and injected context prepared during BeforeTurnStart.
@@ -88,6 +86,9 @@ const (
 	StepKindControlTool StepKind = "control_tool"
 	StepKindMessage     StepKind = "message"
 	StepKindCompaction  StepKind = "compaction"
+	// StepKindPlan carries a session's own plan or to-do list, as checklist
+	// lines in Output (`- [ ]`, `- [-]`, `- [x]`).
+	StepKindPlan StepKind = "plan"
 )
 
 // StepEvent captures one live tool, command, diff, or token update delivered to OnStepObserved.
@@ -115,7 +116,9 @@ const (
 	SettledLetRest           SettledDecisionKind = ""
 	SettledContinueTurn      SettledDecisionKind = "continue_turn"
 	SettledRetryWithFailover SettledDecisionKind = "retry_with_failover"
-	SettledDeferredToSwarm   SettledDecisionKind = "deferred_to_swarm_wake"
+	// SettledDeferredToPeers lets a session sleep while work it waits on,
+	// such as its room's, is still in flight; it is woken when that is done.
+	SettledDeferredToPeers SettledDecisionKind = "deferred_to_peers"
 )
 
 // TurnOutcome summarizes a completed, failed, or interrupted turn passed to OnTurnSettled.
@@ -132,9 +135,9 @@ type TurnOutcome struct {
 	DurationMs               int64                       `json:"duration_ms,omitempty"`
 	ActiveProfile            agentproto.ExecutionProfile `json:"active_profile"`
 	GoalCompleted            bool                        `json:"goal_complete_called,omitempty"`
-	ControlSignal            string                      `json:"control_signal,omitempty"` // "plan_exit" | "plan_enter" | "swarm_wait" | "goal_complete"
+	ControlSignal            string                      `json:"control_signal,omitempty"` // "plan_exit" | "plan_enter" | "goal_complete"
 	ControlPayload           json.RawMessage             `json:"control_payload,omitempty"`
-	SwarmHasPending          bool                        `json:"swarm_has_pending,omitempty"`
+	PeerWorkPending          bool                        `json:"peer_work_pending,omitempty"`
 	DelegatedWakePending     bool                        `json:"delegated_wake_pending,omitempty"`
 	ErrorText                string                      `json:"error_text,omitempty"`
 	IsRateLimited            bool                        `json:"is_rate_limited,omitempty"`
@@ -148,7 +151,7 @@ type TurnOutcome struct {
 type SettledAction struct {
 	Kind            SettledDecisionKind            `json:"kind,omitempty"`
 	Tier            SettledTier                    `json:"tier,omitempty"`
-	GuardPriority   int                            `json:"guard_priority,omitempty"` // e.g. 31 Swarm ParkGuard, 32 Goal Guard
+	GuardPriority   int                            `json:"guard_priority,omitempty"` // e.g. 32 Goal Guard
 	GuardKey        string                         `json:"guard_key,omitempty"`      // idempotency watermark key paired with StateSeq
 	StateSeq        int64                          `json:"state_seq,omitempty"`      // monotonic sequence for (moduleID, guardKey, stateSeq) watermark
 	NextPrompt      string                         `json:"next_prompt,omitempty"`
@@ -159,20 +162,21 @@ type SettledAction struct {
 	TimelineEvent   *agentproto.SchedulerEventMeta `json:"timeline_event,omitempty"`
 }
 
-// SchedulerModule is implemented by built-in Go scheduler packages (Goal, Swarm, Orchestrator).
+// SchedulerModule is implemented by built-in Go scheduler packages (Goal, Room, Orchestrator).
 // package agentsvc imports zero subpackages; modules import kong/internal/agentsvc one-way.
 type SchedulerModule interface {
 	ID() string
-	Order() int // BeforeTurnStart execution order: Goal=10, Swarm=20, Orchestrator=30
+	Order() int // BeforeTurnStart execution order: Goal=10, Room=20, Orchestrator=30
 	BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error
 	OnApprovalRequest(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error)
 	OnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error
 	OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error)
 }
 
-// SwarmPendingInspector may be implemented by the Swarm module so Goal Guard [32] can query
-// whether active workers remain in flight (DeferredToSwarmWake).
-type SwarmPendingInspector interface {
+// PendingWorkInspector may be implemented by a module, such as Room, so Goal
+// Guard [32] can ask whether work the session waits on is still in flight
+// (SettledDeferredToPeers).
+type PendingWorkInspector interface {
 	HasPendingWork(s *agentproto.Session) bool
 }
 
@@ -192,25 +196,14 @@ type HookChain interface {
 	RunOnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error)
 	ResetSessionWatermarks(sessionID string)
 	ClearSessionFailover(sessionID string)
-}
-
-// SpawnChildSessionOptions configures creating a child Swarm worker session from SchedulerHost.
-type SpawnChildSessionOptions struct {
-	ParentSessionID   string
-	ForkFromSessionID string
-	Title             string
-	SwarmID           string
-	MemberName        string
-	Role              string // "worker" | "verifier"
-	Archetype         string // "research" | "scoped_edit" | "complex_module" | "verify"
-	Mode              string // "adaptive" | "strict"
-	Profile           agentproto.ExecutionProfile
-	WorktreeLeaseID   string
-	InitialSchedulers agentproto.SessionSchedulers
+	// RunOnTurnStartFailed tells the IdleObservers of a session that its
+	// turn could not even start, as a failed turn, so a room learns its
+	// member cannot go on. Nothing is retried or continued from here.
+	RunOnTurnStartFailed(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error
 }
 
 // SlashCommandResult describes the outcome of an injected all-engine slash command handler
-// (/goal, /orchestrator, /orc, /swarm) without importing scheduler subpackages into agentsvc.
+// (/goal, /orchestrator, /orc) without importing scheduler subpackages into agentsvc.
 type SlashCommandResult struct {
 	Handled       bool
 	Session       agentproto.Session
@@ -235,13 +228,11 @@ type SchedulerHost interface {
 	ChildSessions(parentSessionID string) []agentproto.Session
 	UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error)
 	ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error)
-	SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (agentproto.Session, error)
 	WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error
 	InterruptSession(ctx context.Context, sessionID string) error
 	CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error
 	SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []agentproto.CommandSummary, touchedFiles []string)
 	EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta)
-	EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta)
 	Gateway() MCPGateway
 	Worktrees() WorktreeManager
 }

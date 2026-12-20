@@ -582,3 +582,32 @@ func TestForkSelectionProfilesUsesLatestSameProviderSelection(t *testing.T) {
 		t.Fatalf("fork target profile = %+v, want the latest same-provider selection", selected)
 	}
 }
+
+// A room member whose turn cannot even start is a failed turn to its room,
+// so the room shows its trouble instead of waiting on it forever.
+func TestStartFailureReachesTheRoom(t *testing.T) {
+	svc, _, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	chain := NewHookChain(NewProfileRegistry())
+	var got TurnOutcome
+	room := &stubRoomModule{stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom}, idleFn: func(_ context.Context, _ *agentproto.Session, outcome TurnOutcome) error {
+		got = outcome
+		return nil
+	}}
+	chain.Register(room)
+	svc.SetHookChain(chain)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Room = &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.handleSynchronousStartError(context.Background(), sess.ID, "work", sess.UserSelection.Clone(), true, false,
+		errors.New("claude initialize failed: claude: not found")); err == nil {
+		t.Fatal("expected the original start error")
+	}
+	if room.idleCalls.Load() != 1 || got.Status != "failed" || got.ErrorText == "" {
+		t.Fatalf("the room heard %d times: %+v", room.idleCalls.Load(), got)
+	}
+	if room.settledCalls.Load() != 0 {
+		t.Fatal("a start that failed is retried or continued from the room")
+	}
+}

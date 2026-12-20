@@ -23,13 +23,10 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/sched/goal"
 
-	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
 type mockSwitchCall struct {
@@ -316,12 +313,6 @@ func (s *scriptedMockSession) CompleteTurn(turnID, status, text, errText string)
 	}
 }
 
-func (s *scriptedMockSession) EmitStep(step agentsvc.StepEvent) {
-	if s.cfg.OnStep != nil {
-		s.cfg.OnStep(step)
-	}
-}
-
 func (s *scriptedMockSession) EmitDiff(diff string) {
 	if s.cfg.OnEvent != nil {
 		s.cfg.OnEvent(agentproto.SessionEvent{
@@ -532,6 +523,9 @@ func (s *spyHookChain) ResetSessionWatermarks(sessionID string) {
 func (s *spyHookChain) ClearSessionFailover(sessionID string) {
 	s.inner.ClearSessionFailover(sessionID)
 }
+func (s *spyHookChain) RunOnTurnStartFailed(ctx context.Context, sess *agentproto.Session, outcome agentsvc.TurnOutcome) error {
+	return s.inner.RunOnTurnStartFailed(ctx, sess, outcome)
+}
 
 func scrubLiveKongEnv(t *testing.T) {
 	t.Helper()
@@ -720,7 +714,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	if sess.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("expected default RuntimeMode=%q, got %q", agentproto.RuntimeModeFullAccess, sess.RuntimeMode)
 	}
-	if sess.Schedulers.Goal != nil || sess.Schedulers.Orchestrator != nil || sess.Schedulers.Swarm != nil {
+	if sess.Schedulers.Goal != nil || sess.Schedulers.Orchestrator != nil || sess.Schedulers.Room != nil {
 		t.Fatalf("expected all schedulers nil on default session, got %+v", sess.Schedulers)
 	}
 
@@ -757,7 +751,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	}
 	visible := toolNames(srv.Scheduling().Gateway.VisibleTools(&sess))
 	for _, name := range visible {
-		if name == "goal_complete" || name == "plan_exit" || name == "plan_enter" || strings.HasPrefix(name, "swarm_") {
+		if name == "goal_complete" || name == "plan_exit" || name == "plan_enter" {
 			t.Fatalf("unexpected scheduler-mode tool %q in default single-model session: %v", name, visible)
 		}
 	}
@@ -820,444 +814,6 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	}
 }
 
-func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
-	var (
-		coordTurnNum        atomic.Int32
-		workerRelease       = make(chan struct{})
-		verifierRelease     = make(chan struct{})
-		verifierReleaseOnce sync.Once
-		verifierPosted      = make(chan struct{})
-		verifierPostedOnce  sync.Once
-		workerStarted       = make(chan string, 2)
-		verifierRan         = make(chan agentproto.Session, 1)
-		coordCompleted      = make(chan struct{}, 1)
-		editWakeSeen        atomic.Bool
-		parkGuardBeatGoal   atomic.Bool
-		coordPassthru       atomic.Bool
-		coordDoneGuard      sync.Once
-	)
-
-	var srv *Server
-	var coordSessID string
-
-	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
-		sess, _, _ := srv.agent.FindSession(req.SessionID)
-		mcpURL, mcpTok := ps.MCPCredentials()
-
-		if sess.IsSwarmChild() && sess.Lineage.Role == agentproto.SessionRoleVerifier {
-			select {
-			case verifierRan <- sess:
-			default:
-			}
-
-			select {
-			case <-verifierRelease:
-			case <-ctx.Done():
-				return
-			}
-
-			_, _ = postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-				"name":      ctrlmcp.ToolSwarmPost,
-				"arguments": map[string]any{"text": "@coordinator [done] Verified edits and tests pass."},
-			})
-			verifierPostedOnce.Do(func() { close(verifierPosted) })
-			ps.CompleteTurn(turnID, "completed", "verifier finished", "")
-			return
-		}
-
-		if sess.Schedulers.Swarm != nil && sess.Schedulers.Swarm.CoordinatorPassthrough {
-			coordPassthru.Store(true)
-		}
-		n := coordTurnNum.Add(1)
-		switch n {
-		case 1:
-
-			_, addRes := postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-				"name": ctrlmcp.ToolSwarmManage,
-				"arguments": map[string]any{
-					"action":    "add",
-					"name":      "edit-1",
-					"archetype": swarm.ArchetypeScopedEdit,
-					"brief":     "Implement feature module",
-				},
-			})
-			rawAdd, _ := json.Marshal(addRes)
-			if strings.Contains(string(rawAdd), `"isError":true`) {
-				ps.CompleteTurn(turnID, "failed", "", "failed to add edit-1: "+string(rawAdd))
-				return
-			}
-
-			_, verRes := postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-				"name": ctrlmcp.ToolSwarmManage,
-				"arguments": map[string]any{
-					"action":    "add",
-					"name":      "verifier-1",
-					"archetype": swarm.ArchetypeVerify,
-					"author":    "edit-1",
-					"brief":     "Verify edit-1 changes",
-				},
-			})
-			rawVer, _ := json.Marshal(verRes)
-			if strings.Contains(string(rawVer), `"isError":true`) {
-				ps.CompleteTurn(turnID, "failed", "", "failed to add verifier-1: "+string(rawVer))
-				return
-			}
-
-			ps.CompleteTurn(turnID, "completed", "delegated to workers", "")
-
-		case 2:
-
-			if strings.Contains(req.Prompt, "edit-1") || strings.Contains(strings.Join(req.AppendContext, "\n"), "edit-1") {
-				editWakeSeen.Store(true)
-			}
-
-			verifierReleaseOnce.Do(func() { close(verifierRelease) })
-			select {
-			case <-verifierPosted:
-			case <-ctx.Done():
-				return
-			}
-			ps.CompleteTurn(turnID, "completed", "reviewing edit-1 before verifier report", "")
-
-		default:
-
-			combined := req.Prompt + "\n" + strings.Join(req.AppendContext, "\n")
-			if strings.Contains(combined, "verifier-1") && strings.Contains(combined, "Verified edits and tests pass.") {
-				parkGuardBeatGoal.Store(true)
-			}
-
-			_, _ = postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-				"name": ctrlmcp.ToolGoalComplete,
-				"arguments": map[string]any{
-					"summary":  "Swarm workers completed and verified",
-					"evidence": "edit-1 + verifier-1 [done]",
-				},
-			})
-			ps.CompleteTurn(turnID, "completed", "swarm goal done", "")
-			coordDoneGuard.Do(func() { close(coordCompleted) })
-		}
-	})
-
-	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
-		select {
-		case workerStarted <- req.SessionID:
-		default:
-		}
-
-		select {
-		case <-workerRelease:
-		case <-ctx.Done():
-			return
-		}
-		mcpURL, mcpTok := ps.MCPCredentials()
-		_, _ = postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
-			"name":      ctrlmcp.ToolSwarmPost,
-			"arguments": map[string]any{"text": "@coordinator [done] Feature implemented cleanly."},
-		})
-		ps.CompleteTurn(turnID, "completed", "edit-1 done", "")
-	})
-
-	wtMgr := newMockWorktreeManager(t.TempDir())
-	var projID string
-	srv, projID, _ = newTestSchedulingServer(t, codexDrv, claudeDrv, wtMgr)
-
-	srvCtx, srvCancel := context.WithCancel(context.Background())
-	srvErrCh := make(chan error, 1)
-	go func() { srvErrCh <- srv.Run(srvCtx) }()
-	t.Cleanup(func() {
-		srvCancel()
-		<-srvErrCh
-	})
-	waitForCondition(t, 3*time.Second, "kongd unix socket ready", func() bool {
-		conn, err := net.DialTimeout("unix", srv.cfg.SocketPath, 100*time.Millisecond)
-		if err != nil {
-			return false
-		}
-		_ = conn.Close()
-		return true
-	})
-
-	var deltaMu sync.Mutex
-	var receivedDeltas []SwarmBoardDeltaNotification
-	var receivedDeltaBytes []int
-	wsClient, err := kongrpc.ConnectControl(context.Background(), kongrpc.ClientOptions{
-		Endpoint:    kongproto.UnixEndpoint(srv.cfg.SocketPath),
-		ClientLabel: "test-swarm-ui",
-		ClientKind:  "app",
-		OnEvent: func(ev kongrpc.SequencedEvent) {
-			if ev.Type == "agent/swarmBoardDelta" {
-				var notif SwarmBoardDeltaNotification
-				if json.Unmarshal(ev.Data, &notif) == nil {
-					deltaMu.Lock()
-					receivedDeltas = append(receivedDeltas, notif)
-					receivedDeltaBytes = append(receivedDeltaBytes, len(ev.Data))
-					deltaMu.Unlock()
-				}
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("ConnectControl: %v", err)
-	}
-	t.Cleanup(func() { wsClient.Close(context.Background()) })
-
-	// Create root session (full-access default) & attach WebSocket subscriber.
-	var createResp struct {
-		Session agentproto.Session `json:"session"`
-	}
-	if err := wsClient.Call(context.Background(), "agent.session.create", map[string]any{
-		"project_id": projID,
-		"engine":     agentproto.EngineCodex,
-		"model":      "gpt-5.3-codex",
-		"attach":     true,
-	}, &createResp); err != nil {
-		t.Fatalf("ws agent.session.create: %v", err)
-	}
-	coordSessID = createResp.Session.ID
-
-	if apiErr := callRPCJSON(t, srv, "agent.orchestrator.enable", map[string]any{
-		"session_id": coordSessID,
-	}, nil); apiErr != nil {
-		t.Fatalf("enable orchestrator: %v", apiErr)
-	}
-	if _, err := srv.sched.Goal.SetGoal(context.Background(), coordSessID, goal.SetOptions{
-		Objective: "Deliver feature via 3-layer swarm",
-		MaxTurns:  10,
-	}); err != nil {
-		t.Fatalf("SetGoal: %v", err)
-	}
-	var swarmStartResp struct {
-		SwarmID string                     `json:"swarm_id"`
-		Session agentproto.Session         `json:"session"`
-		Delta   agentproto.SwarmBoardDelta `json:"delta"`
-	}
-	if apiErr := callRPCJSON(t, srv, "agent.swarm.start", map[string]any{
-		"session_id": coordSessID,
-		"goal":       "Build and verify feature",
-		"mode":       swarm.ModeAdaptive,
-	}, &swarmStartResp); apiErr != nil {
-		t.Fatalf("start swarm: %v", apiErr)
-	}
-	swarmID := swarmStartResp.SwarmID
-	if !swarmStartResp.Session.Schedulers.Swarm.CoordinatorPassthrough {
-		t.Fatal("expected CoordinatorPassthrough=true when Orchestrator co-enabled with Swarm")
-	}
-
-	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
-		"session_id": coordSessID,
-		"prompt":     "Decompose and coordinate feature build",
-	}, nil); apiErr != nil {
-		t.Fatalf("start coordinator turn: %v", apiErr)
-	}
-
-	// Wait for edit-1 worker to start running and verify verifier-1 inherited full-access + PreferHeteroAuthor (Claude).
-	var editSessID string
-	select {
-	case editSessID = <-workerStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for edit-1 worker to start")
-	}
-	select {
-	case verSess := <-verifierRan:
-		if verSess.RuntimeMode != agentproto.RuntimeModeFullAccess {
-			t.Fatalf("expected verifier to inherit full-access RuntimeMode, got %q", verSess.RuntimeMode)
-		}
-		if verSess.UserSelection.Driver != agentproto.DriverClaude {
-			t.Fatalf("expected PreferHeteroAuthor verifier against Codex author to use Claude, got %+v", verSess.UserSelection)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for verifier-1 to run on Claude")
-	}
-
-	waitForCondition(t, 3*time.Second, "coordinator settled idle while edit-1 running", func() bool {
-		cur, _, ok := srv.agent.FindSession(coordSessID)
-		return ok && cur.Status == "idle"
-	})
-	time.Sleep(120 * time.Millisecond)
-	if got := coordTurnNum.Load(); got != 1 {
-		t.Fatalf("expected DeferredToSwarmWake (0-token sleep) to keep Coordinator at 1 turn while edit-1 runs, got %d turns", got)
-	}
-	if !coordPassthru.Load() {
-		t.Fatal("expected CoordinatorPassthrough observed during Coordinator turn")
-	}
-
-	editSess, _, ok := srv.agent.FindSession(editSessID)
-	if !ok {
-		t.Fatal("edit-1 session not found")
-	}
-	if editSess.Schedulers.Orchestrator != nil {
-		t.Fatal("scoped_edit worker must NOT start with Orchestrator enabled")
-	}
-	notifCh, _, unsubNotif := srv.Scheduling().Gateway.SubscribeNotifications(editSessID)
-	defer unsubNotif()
-
-	// Find edit-1's live mock session to emit 2 consecutive failing test steps.
-	var editMockPS *scriptedMockSession
-	codexDrv.mu.Lock()
-	for _, ps := range codexDrv.sessions {
-		if ps.cfg.SessionID == editSessID {
-			editMockPS = ps
-		}
-	}
-	codexDrv.mu.Unlock()
-	if editMockPS == nil {
-		t.Fatal("edit-1 mock provider session not found")
-	}
-	exitFail := int32(1)
-	editMockPS.EmitStep(agentsvc.StepEvent{
-		TurnID: "w-turn", ItemID: "w-cmd-1", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: &exitFail, StderrTail: "fail 1",
-	})
-	editMockPS.EmitStep(agentsvc.StepEvent{
-		TurnID: "w-turn", ItemID: "w-cmd-2", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: &exitFail, StderrTail: "fail 2",
-	})
-
-	editPromoted, _, _ := srv.agent.FindSession(editSessID)
-	if editPromoted.ID != editSessID {
-		t.Fatalf("hot promotion must preserve same Session.ID")
-	}
-	if editPromoted.Schedulers.Orchestrator == nil || !editPromoted.Schedulers.Orchestrator.Enabled || editPromoted.Schedulers.Orchestrator.Phase != "plan_review" {
-		t.Fatalf("expected scoped_edit hot-promoted to Orchestrator plan_review, got %+v", editPromoted.Schedulers.Orchestrator)
-	}
-	select {
-	case msg := <-notifCh:
-		if !strings.Contains(string(msg), "notifications/tools/list_changed") {
-			t.Fatalf("expected notifications/tools/list_changed, got %s", string(msg))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for notifications/tools/list_changed after scoped_edit hot promotion")
-	}
-
-	editMCPURL, editMCPTok := editMockPS.MCPCredentials()
-	if editMCPURL == "" || editMCPTok == "" {
-		t.Fatal("edit-1 missing MCP credentials")
-	}
-	unauthorizedCalls := []struct {
-		desc string
-		tool string
-		args map[string]any
-	}{
-		{"worker calling goal_complete", ctrlmcp.ToolGoalComplete, map[string]any{"summary": "x", "evidence": "y"}},
-		{"worker killing peer it did not spawn", ctrlmcp.ToolSwarmManage, map[string]any{"action": "kill", "name": "verifier-1"}},
-		{"worker setting swarm title", ctrlmcp.ToolSwarmManage, map[string]any{"action": "title", "title": "hijacked"}},
-		{"worker ending swarm", ctrlmcp.ToolSwarmManage, map[string]any{"action": "end"}},
-		{"worker posting to another swarm", ctrlmcp.ToolSwarmPost, map[string]any{"swarm_id": "other-swarm", "text": "spoof"}},
-	}
-	for _, tc := range unauthorizedCalls {
-		_, body := postControlMCP(t, editMCPURL, editMCPTok, "tools/call", map[string]any{
-			"name":      tc.tool,
-			"arguments": tc.args,
-		})
-		raw, _ := json.Marshal(body)
-		if !strings.Contains(string(raw), ctrlmcp.ErrCodeCapabilityDenied) {
-			t.Fatalf("%s: expected capability_denied, got %s", tc.desc, string(raw))
-		}
-	}
-
-	close(workerRelease)
-	select {
-	case <-coordCompleted:
-	case <-time.After(6 * time.Second):
-		t.Fatalf("timed out waiting for Coordinator wake and goal_complete after edit-1 finished")
-	}
-	waitForCondition(t, 3*time.Second, "coordinator goal completed & idle", func() bool {
-		cur, _, ok := srv.agent.FindSession(coordSessID)
-		return ok && cur.Status == "idle" && cur.Schedulers.Goal != nil && cur.Schedulers.Goal.Status == "completed"
-	})
-	if !editWakeSeen.Load() {
-		t.Fatal("expected Coordinator Turn 2 wake after edit-1 posted @coordinator [done]")
-	}
-	if !parkGuardBeatGoal.Load() {
-		t.Fatal("expected ParkGuard [31] to run ahead of Goal Guard [32] and deliver verifier-1's unread @coordinator mention on Turn 3")
-	}
-	if got := coordTurnNum.Load(); got != 3 {
-		t.Fatalf("expected exactly 3 Coordinator turns (1 delegate + 1 edit-1 wake + 1 ParkGuard verifier-1 wake), got %d", got)
-	}
-
-	bigBody := strings.Repeat("A", 6*1024)
-	for i := 0; i < 12; i++ {
-		if _, err := srv.Scheduling().Swarm.Board().AppendMessage(swarmID, agentproto.SwarmBoardMessage{
-			Sender: "edit-1",
-			Text:   fmt.Sprintf("chunk-%02d %s", i, bigBody),
-		}, false); err != nil {
-			t.Fatalf("AppendMessage %d: %v", i, err)
-		}
-	}
-	var cursor int64
-	seenSeqs := make(map[int64]bool)
-	pages := 0
-	for {
-		pages++
-		if pages > 30 {
-			t.Fatal("cursor paging exceeded expected page count")
-		}
-		var rawDelta json.RawMessage
-		payload, _ := json.Marshal(map[string]any{
-			"session_id": coordSessID,
-			"after_seq":  cursor,
-		})
-		var apiErr *kongproto.APIError
-		rawDelta, apiErr = srv.dispatchAgentMethod(context.Background(), nil, "agent.swarm.board.delta", payload)
-		if apiErr != nil {
-			t.Fatalf("agent.swarm.board.delta page %d: %v", pages, apiErr)
-		}
-		if len(rawDelta) > swarm.MaxBoardDeltaBytes {
-			t.Fatalf("page %d delta frame %d bytes exceeded 32 KiB cap (%d)", pages, len(rawDelta), swarm.MaxBoardDeltaBytes)
-		}
-		var d agentproto.SwarmBoardDelta
-		if err := json.Unmarshal(rawDelta, &d); err != nil {
-			t.Fatalf("decode delta: %v", err)
-		}
-		for _, m := range d.Messages {
-			if seenSeqs[m.Seq] {
-				t.Fatalf("duplicate seq #%d across cursor pages", m.Seq)
-			}
-			seenSeqs[m.Seq] = true
-		}
-		if !d.HasMore {
-			break
-		}
-		if d.LastSeq <= cursor {
-			t.Fatalf("cursor failed to advance: prev=%d next=%d", cursor, d.LastSeq)
-		}
-		cursor = d.LastSeq
-	}
-	if pages < 2 {
-		t.Fatalf("expected multi-page cursor pagination for >64 KiB board, got %d page(s)", pages)
-	}
-	if len(seenSeqs) < 12 {
-		t.Fatalf("expected all posted messages paged cleanly, saw %d", len(seenSeqs))
-	}
-
-	deltaMu.Lock()
-	nDeltas := len(receivedDeltas)
-	sizes := slices.Clone(receivedDeltaBytes)
-	deltaMu.Unlock()
-	if nDeltas == 0 {
-		t.Fatal("expected live WebSocket client to receive agent/swarmBoardDelta notifications")
-	}
-	for i, sz := range sizes {
-		if sz > swarm.MaxBoardDeltaBytes {
-			t.Fatalf("ws delta %d exceeded 32 KiB: %d bytes", i, sz)
-		}
-	}
-
-	if apiErr := callRPCJSON(t, srv, "agent.swarm.stop", map[string]any{
-		"session_id": coordSessID,
-	}, nil); apiErr != nil {
-		t.Fatalf("agent.swarm.stop: %v", apiErr)
-	}
-	afterStop, _, _ := srv.agent.FindSession(coordSessID)
-	if afterStop.Schedulers.Swarm != nil {
-		t.Fatalf("expected Swarm nil after EndCollaboration, got %+v", afterStop.Schedulers.Swarm)
-	}
-	if afterStop.Schedulers.Orchestrator == nil || !afterStop.Schedulers.Orchestrator.Enabled {
-		t.Fatalf("expected prior Orchestrator cleanly restored on EndCollaboration, got %+v", afterStop.Schedulers.Orchestrator)
-	}
-	if len(wtMgr.ReleasedLeaseIDs()) == 0 {
-		t.Fatal("expected clean worker worktree lease released on EndCollaboration")
-	}
-}
-
 func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testing.T) {
 	scrubLiveKongEnv(t)
 
@@ -1292,13 +848,13 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 	}
 
 	cleanLease, err := wtMgr.Acquire(context.Background(), agentsvc.WorktreeAcquireOptions{
-		ProjectID: proj.ID, ProjectRoot: projDir, MemberName: "clean-worker", Branch: "swarm/clean",
+		ProjectID: proj.ID, ProjectRoot: projDir, MemberName: "clean-worker", Branch: "room/clean",
 	})
 	if err != nil {
 		t.Fatalf("Acquire clean: %v", err)
 	}
 	dirtyLease, err := wtMgr.Acquire(context.Background(), agentsvc.WorktreeAcquireOptions{
-		ProjectID: proj.ID, ProjectRoot: projDir, MemberName: "dirty-worker", Branch: "swarm/dirty",
+		ProjectID: proj.ID, ProjectRoot: projDir, MemberName: "dirty-worker", Branch: "room/dirty",
 	})
 	if err != nil {
 		t.Fatalf("Acquire dirty: %v", err)
@@ -1376,55 +932,4 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 	waitForCondition(t, 2*time.Second, "goroutines settled after Close", func() bool {
 		return runtime.NumGoroutine() <= baseGoroutines+2
 	})
-}
-
-func TestMarshalBoundedSwarmBoardDeltaNotification_PopsTrailingWithoutSkippingSeq(t *testing.T) {
-	chunk := strings.Repeat("Z", 7*1024)
-	msgs := make([]agentproto.SwarmBoardMessage, 0, 5)
-	for i := 1; i <= 5; i++ {
-		msgs = append(msgs, agentproto.SwarmBoardMessage{
-			Seq:    int64(i),
-			Sender: "worker-1",
-			Text:   fmt.Sprintf("msg-%d %s", i, chunk),
-		})
-	}
-	delta := agentproto.SwarmBoardDelta{
-		SwarmID:  "swarm-trim-1",
-		LastSeq:  5,
-		HasMore:  false,
-		Messages: msgs,
-	}
-
-	notif, raw, ok := marshalBoundedSwarmBoardDeltaNotification("sess-coord", delta)
-	if !ok {
-		t.Fatal("expected marshalBoundedSwarmBoardDeltaNotification to succeed")
-	}
-	if len(raw) > swarm.MaxBoardDeltaBytes {
-		t.Fatalf("marshaled notification exceeded 32 KiB cap: %d > %d", len(raw), swarm.MaxBoardDeltaBytes)
-	}
-	if len(notif.Delta.Messages) == 0 || len(notif.Delta.Messages) >= len(msgs) {
-		t.Fatalf("expected trailing messages popped (preserving leading ones), got %d of %d", len(notif.Delta.Messages), len(msgs))
-	}
-	if !notif.Delta.HasMore {
-		t.Fatal("expected HasMore=true when trailing messages were popped")
-	}
-	wantLastSeq := notif.Delta.Messages[len(notif.Delta.Messages)-1].Seq
-	if notif.Delta.LastSeq != wantLastSeq || notif.Delta.LastSeq >= 5 {
-		t.Fatalf("expected LastSeq recomputed to last retained message seq (%d < 5), got %d", wantLastSeq, notif.Delta.LastSeq)
-	}
-
-	oversized := agentproto.SwarmBoardDelta{
-		SwarmID: "swarm-trim-2",
-		LastSeq: 9,
-		Messages: []agentproto.SwarmBoardMessage{
-			{Seq: 9, Sender: "worker-1", Text: strings.Repeat("Q", swarm.MaxBoardDeltaBytes+1024)},
-		},
-	}
-	notif2, raw2, ok2 := marshalBoundedSwarmBoardDeltaNotification("sess-coord", oversized)
-	if !ok2 || len(raw2) > swarm.MaxBoardDeltaBytes {
-		t.Fatalf("expected bounded fallback notification, ok=%v len=%d", ok2, len(raw2))
-	}
-	if len(notif2.Delta.Messages) != 0 || !notif2.Delta.HasMore || notif2.Delta.LastSeq != 0 {
-		t.Fatalf("expected empty messages + HasMore=true + LastSeq=0 for oversized single message, got %+v", notif2.Delta)
-	}
 }

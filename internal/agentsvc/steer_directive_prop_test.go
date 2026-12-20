@@ -15,8 +15,7 @@ import (
 
 // TestProp_SteerDirectiveOnlyDuringOrchestratorExecute covers 32227f65. A user
 // message steered into a running turn carries the hand-back directive exactly
-// when the session's orchestrator is enabled and executing (and the session is
-// not a pass-through swarm coordinator). The directive only ever goes in front
+// when the session's orchestrator is enabled and executing. The directive only ever goes in front
 // of the user's words, and stripping Kong context from the wire text gives the
 // user's message back, so chat history shows what the user typed.
 func TestProp_SteerDirectiveOnlyDuringOrchestratorExecute(t *testing.T) {
@@ -30,14 +29,8 @@ func TestProp_SteerDirectiveOnlyDuringOrchestratorExecute(t *testing.T) {
 			sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: enabled, Phase: phase}
 			executing = enabled && strings.ToLower(strings.TrimSpace(phase)) == "execute"
 		}
-		passthrough := false
-		if rapid.Bool().Draw(t, "hasSwarm") {
-			passthrough = rapid.Bool().Draw(t, "coordinatorPassthrough")
-			sess.Schedulers.Swarm = &agentproto.SwarmBinding{CoordinatorPassthrough: passthrough}
-		}
-
 		wire := orchestratorExecuteSteerDirective(sess, prompt)
-		if !executing || passthrough {
+		if !executing {
 			if wire != prompt {
 				t.Fatalf("steer text changed outside orchestrator execution: %q", wire)
 			}

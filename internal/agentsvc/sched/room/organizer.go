@@ -16,6 +16,9 @@ import (
 // pauses and asks whether to go on (docs/specs/hive.md 4.8).
 const maxRounds = 60
 
+// reviewReminder wakes a reviewer that stopped without finishing.
+const reviewReminder = "You are reviewing the whole: finish with room_task done and your conclusion, or say in the room why you cannot"
+
 // passReply is the whole reply of a member a message to everybody was not for.
 const passReply = "PASS"
 
@@ -25,9 +28,21 @@ var ErrNoRoom = errors.New("room: no such room")
 // effects are what the organizer does outside its lock: waking members and
 // marking sessions as members.
 type effects struct {
-	wakes []wakeCall
-	bind  []bindCall
+	wakes   []wakeCall
+	bind    []bindCall
+	refresh []refreshCall
+	merges  []mergeCall
+	fails   []failCall
 }
+
+// failCall fails the asks waiting on a session that cannot answer them.
+type failCall struct{ sessionID, why string }
+
+// refreshCall moves a member's copy up to the room branch before its wake.
+type refreshCall struct{ roomID, member, sessionID, branch string }
+
+// mergeCall brings a finished task's work into the room branch.
+type mergeCall struct{ roomID, task string }
 
 type wakeCall struct {
 	roomID, member, sessionID, prompt string
@@ -42,6 +57,9 @@ type bindCall struct {
 func (fx *effects) add(o effects) {
 	fx.wakes = append(fx.wakes, o.wakes...)
 	fx.bind = append(fx.bind, o.bind...)
+	fx.refresh = append(fx.refresh, o.refresh...)
+	fx.merges = append(fx.merges, o.merges...)
+	fx.fails = append(fx.fails, o.fails...)
 }
 
 func (m *Module) apply(ctx context.Context, fx effects) {
@@ -60,6 +78,26 @@ func (m *Module) apply(ctx context.Context, fx effects) {
 			if gw := m.host.Gateway(); gw != nil {
 				gw.NotifyToolsChanged(b.sessionID)
 			}
+		}
+	}
+	if af, ok := m.host.(AskFailer); ok {
+		for _, f := range fx.fails {
+			af.FailAsksTo(f.sessionID, f.why)
+		}
+	}
+	for _, rc := range fx.refresh {
+		// A copy left behind is in the member's next brief.
+		if note := m.refresh(ctx, rc); note != "" {
+			m.mu.Lock()
+			if lr := m.rooms[rc.roomID]; lr != nil {
+				lr.behind[rc.member] = note
+			}
+			m.mu.Unlock()
+		}
+	}
+	for _, mc := range fx.merges {
+		if _, err := m.mergeTask(ctx, mc.roomID, mc.task, true); err == nil {
+			defer m.organize(ctx, mc.roomID, "")
 		}
 	}
 	for _, w := range fx.wakes {
@@ -86,6 +124,14 @@ func (m *Module) commitLocked(lr *liveRoom, recs ...agentproto.RoomRecord) error
 		return err
 	}
 	lr.state = next
+	if m.onChanged != nil {
+		m.onChanged(next.id)
+	}
+	if bot := next.open.Bot; bot != "" && m.tellBot != nil {
+		if text, end := botNews(next, recs); text != "" {
+			m.tellBot(bot, next.id, text, end)
+		}
+	}
 	return nil
 }
 
@@ -171,26 +217,69 @@ func (m *Module) organize(ctx context.Context, roomID, resting string) {
 	m.apply(ctx, fx)
 }
 
-func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effects {
+// leaveLocked lets members go that cannot go on: a member whose session is
+// gone leaves, and one whose computer stays out of reach gives its work back.
+func (m *Module) leaveLocked(lr *liveRoom, st map[string]memberStatus) effects {
 	var fx effects
 	s := lr.state
-	// A member whose session is gone leaves, giving its tasks back first.
+	// A member whose session is gone leaves, giving its tasks and its review
+	// to the others first.
 	for _, mem := range s.members {
 		if mem.Left || !st[mem.ID].gone {
 			continue
 		}
+		if s.phase == phaseReviewing && s.reviewer == mem.ID {
+			fx.add(m.startReviewLocked(lr, mem.ID, "its session is gone"))
+			if lr.state.reviewer == mem.ID {
+				continue // nobody took the review over; the member stays until somebody does
+			}
+		}
 		recs := m.freeRecords(lr, mem.ID, mem.Name+"'s session is gone")
 		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMemberLeft, MemberLeft: &agentproto.RoomMemberLeft{Member: mem.ID, Why: "its session is gone"}})
-		if s.phase == phaseReviewing && s.reviewer == mem.ID {
-			continue // the review is handed on in a later group; keep the member until then
-		}
 		if m.commitLocked(lr, recs...) == nil {
 			delete(m.bySession, mem.SessionID)
 		}
 		s = lr.state
 	}
-	if s.phase != phaseWorking || s.paused {
+	// A member whose computer stays out of reach gives its tasks and its
+	// review back, and the asks waiting on it fail (docs/specs/hive.md 4.9).
+	gone, recs := m.awayLongLocked(lr)
+	if len(recs) > 0 {
+		_ = m.commitLocked(lr, recs...)
+	}
+	for _, mem := range gone {
+		why := fmt.Sprintf("%s's computer is out of reach", mem.Name)
+		fx.fails = append(fx.fails, failCall{sessionID: mem.SessionID, why: why})
+		if lr.state.phase == phaseReviewing && lr.state.reviewer == mem.ID {
+			fx.add(m.startReviewLocked(lr, mem.ID, why))
+		}
+	}
+	return fx
+}
+
+func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effects {
+	fx := m.leaveLocked(lr, st)
+	s := lr.state
+	if s.paused {
 		return fx
+	}
+	if s.phase == phaseReviewing {
+		// A reviewer with no wake on its way (after a restart, or once the
+		// person let a paused room go on) is reminded of the review once.
+		if r := s.reviewer; !st[r].busy && !lr.queued[r] && !lr.reminded[r] {
+			if w, ok := m.wakeLocked(lr, r, reviewReminder); ok {
+				lr.reminded[r] = true
+				fx.add(w)
+			}
+		}
+		return fx
+	}
+	if s.phase != phaseWorking {
+		return fx
+	}
+	away := func(id string) bool {
+		mem, ok := s.member(id)
+		return ok && m.awayLocked(*mem)
 	}
 	idle := func(id string) bool { return !st[id].busy && !lr.queued[id] }
 	anyBusy := false
@@ -248,7 +337,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 		}
 		var pending, free []string
 		for _, mem := range s.members {
-			if !s.canWork(mem.ID) || (t.For != "" && t.For != mem.ID) || lr.passed[t.ID][mem.ID] {
+			if !s.canWork(mem.ID) || away(mem.ID) || (t.For != "" && t.For != mem.ID) || lr.passed[t.ID][mem.ID] {
 				continue
 			}
 			pending = append(pending, mem.ID)
@@ -264,6 +353,9 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 				lr.offer[t.ID] = mem
 				offered[mem] = true
 			} else if w, ok := m.wakeLocked(lr, mem, fmt.Sprintf("Task %s is free for you: %s", t.ID, t.Title)); ok {
+				if rc := refreshFor(lr, mem); rc.sessionID != "" {
+					w.refresh = append(w.refresh, rc)
+				}
 				lr.offer[t.ID] = mem
 				offered[mem] = true
 				fx.add(w)
@@ -276,7 +368,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 		if !lr.given[t.ID] {
 			target := ""
 			for _, mem := range s.members {
-				if s.canWork(mem.ID) && !holding[mem.ID] && (t.For == "" || t.For == mem.ID) {
+				if s.canWork(mem.ID) && !away(mem.ID) && !holding[mem.ID] && (t.For == "" || t.For == mem.ID) {
 					target = mem.ID
 					break
 				}
@@ -291,6 +383,10 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 			s = lr.state
 			lr.given[taskID] = true
 			holding[target] = true
+			m.holdLocked(lr, target, taskID)
+			if rc := refreshFor(lr, target); rc.sessionID != "" {
+				fx.refresh = append(fx.refresh, rc)
+			}
 			if w, ok := m.wakeLocked(lr, target, fmt.Sprintf("Nobody took task %s, so it is yours: %s", taskID, title)); ok {
 				fx.add(w)
 				anyBusy = true
@@ -301,6 +397,18 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 		if m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: t.ID, Action: agentproto.RoomTaskWait, Reason: "nobody in the room could do it"}}) == nil {
 			s = lr.state
 		}
+	}
+	// Finished work not merged yet (after a restart, or once the person let
+	// the room go on after a failed merge) is merged now.
+	if s.open.Files == agentproto.RoomFilesOwn {
+		for _, t := range s.tasks {
+			if t.State == agentproto.RoomTaskDone && !t.Merged && !lr.merging[t.ID] {
+				fx.merges = append(fx.merges, mergeCall{roomID: s.id, task: t.ID})
+			}
+		}
+	}
+	if reviewDueLocked(lr) {
+		fx.add(m.startReviewLocked(lr, "", ""))
 	}
 	return fx
 }
@@ -322,17 +430,27 @@ func (m *Module) freeRecords(lr *liveRoom, member, why string) []agentproto.Room
 }
 
 // OnSessionIdle runs when a member's turn has ended and rests: the reply to
-// the person goes back to them, offers it let go by pass on, a task it still
-// holds gets one reminder and is then freed, and a member that cannot go on
-// gives its tasks back (docs/specs/hive.md 4.4).
+// the person goes back to them, what Kong saw the turn do is recorded on its
+// tasks, offers it let go by pass on, a task it still holds gets one
+// reminder and is then freed, and a member that cannot go on gives its
+// tasks back (docs/specs/hive.md 4.4, 4.6).
 func (m *Module) OnSessionIdle(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) error {
+	root := ""
+	if s != nil && m.host != nil {
+		root = s.WorktreePath
+		if root == "" {
+			if _, proj, ok := m.host.FindSession(s.ID); ok {
+				root = proj.RootPath
+			}
+		}
+	}
 	m.mu.Lock()
 	lr, member, ok := m.memberForLocked(s)
 	if !ok {
 		m.mu.Unlock()
 		return nil
 	}
-	fx := m.restLocked(lr, member, outcome)
+	fx := m.restLocked(lr, member, root, outcome)
 	roomID := lr.state.id
 	m.mu.Unlock()
 	m.apply(ctx, fx)
@@ -340,7 +458,7 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentproto.Session, outco
 	return nil
 }
 
-func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOutcome) effects {
+func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.TurnOutcome) effects {
 	var fx effects
 	mem, ok := lr.state.member(member)
 	if !ok || mem.Left || lr.state.phase == phaseEnded {
@@ -353,6 +471,7 @@ func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOu
 		lr.queued[member] = false
 	}
 	lr.inTurn[member] = false
+	replied := lr.heard[member]
 	if lr.heard[member] {
 		lr.heard[member] = false
 		reply := strings.TrimSpace(firstNonEmpty(outcome.AssistantItemText, outcome.AssistantText))
@@ -360,24 +479,28 @@ func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOu
 			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: member, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: reply, To: agentproto.RoomAuthorPerson}})
 		}
 	}
+	fx.add(m.evidenceLocked(lr, member, root, outcome))
 	switch outcome.Status {
 	case "interrupted":
 		// Stopping any member pauses the whole room until the person speaks.
+		lr.joining[member] = false
 		if !lr.state.paused && lr.state.phase != phaseFinished {
 			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorPerson, Why: "you stopped " + name}})
 		}
 		return fx
 	case "failed":
+		lr.joining[member] = false
 		why := strings.TrimSpace(outcome.ErrorText)
 		if why == "" {
 			why = "its turn failed"
 		}
-		recs := m.freeRecords(lr, member, name+" cannot go on: "+agentproto.TruncateRunes(why, 200))
+		why = agentproto.TruncateRunes(why, 200)
 		if lr.state.phase == phaseReviewing && lr.state.reviewer == member {
-			return fx
+			fx.add(m.startReviewLocked(lr, member, name+" cannot go on: "+why))
 		}
-		if mem.Trouble == "" {
-			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: member, Why: agentproto.TruncateRunes(why, 200)}})
+		recs := m.freeRecords(lr, member, name+" cannot go on: "+why)
+		if mem.Trouble == "" && !(lr.state.phase == phaseReviewing && lr.state.reviewer == member) {
+			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: member, Why: why}})
 		}
 		if len(recs) > 0 {
 			_ = m.commitLocked(lr, recs...)
@@ -392,6 +515,40 @@ func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOu
 		}
 		return fx
 	}
+	// This turn opened the room without its tools; the next one has them,
+	// and with own copies runs in the member's copy.
+	if lr.joining[member] {
+		lr.joining[member] = false
+		if !lr.state.paused && lr.state.phase == phaseWorking {
+			why := "The room is open and its tools are yours now: go on with the room"
+			if lr.state.open.Files == agentproto.RoomFilesOwn {
+				why = "The room is open, its tools are yours now, and you work in your own copy: go on with the room"
+			}
+			if w, ok := m.wakeLocked(lr, member, why); ok {
+				fx.add(w)
+			}
+		}
+		return fx
+	}
+	if lr.state.phase == phaseReviewing && lr.state.reviewer == member {
+		if lr.queued[member] {
+			// The review came while this turn ran; the wake on its way
+			// starts the review, so this turn did not stop on it.
+			return fx
+		}
+		if !lr.reminded[member] {
+			lr.reminded[member] = true
+			if !lr.state.paused {
+				if w, ok := m.wakeLocked(lr, member, reviewReminder); ok {
+					fx.add(w)
+				}
+			}
+			return fx
+		}
+		lr.reminded[member] = false
+		fx.add(m.startReviewLocked(lr, member, name+" stopped twice without finishing it"))
+		return fx
+	}
 	held := false
 	for _, t := range lr.state.tasks {
 		if t.Holder == member && t.State == agentproto.RoomTaskDoing {
@@ -399,6 +556,9 @@ func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOu
 		}
 	}
 	if !held {
+		if !replied && m.standsStillLocked(lr) {
+			return m.nudgeLocked(lr, member, name)
+		}
 		lr.reminded[member] = false
 		return fx
 	}
@@ -423,6 +583,50 @@ func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOu
 	}
 	return fx
 }
+
+// standsStillLocked reports whether a room that splits its work has nothing
+// to move it on: no task on the list, nobody working or about to, and no
+// word from a member since the last thing Kong or the person did.
+func (m *Module) standsStillLocked(lr *liveRoom) bool {
+	s := lr.state
+	if s.phase != phaseWorking || s.paused || len(s.tasks) > 0 {
+		return false
+	}
+	if _, byMember := s.member(s.lastAuthor); byMember {
+		return false
+	}
+	for _, mem := range s.members {
+		if !mem.Left && (lr.inTurn[mem.ID] || lr.queued[mem.ID]) {
+			return false
+		}
+	}
+	return true
+}
+
+// nudgeLocked reminds a member that stopped with the room standing still
+// once; the second time, Kong pauses the room for the person, so it never
+// shows Working with nothing going on.
+func (m *Module) nudgeLocked(lr *liveRoom, member, name string) effects {
+	if !lr.reminded[member] {
+		lr.reminded[member] = true
+		if w, ok := m.wakeLocked(lr, member, standStillReminder); ok {
+			return w
+		}
+		return effects{}
+	}
+	lr.reminded[member] = false
+	_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{
+		On: true, By: agentproto.RoomAuthorKong, Why: name + " stopped twice without putting anything in the room: say what to do next",
+	}})
+	return effects{}
+}
+
+// standStillReminder wakes a member that stopped while the room has no tasks
+// and nobody works.
+const standStillReminder = "You stopped, but the room has nothing on its list and nobody is working. " +
+	"If the job splits, put its parts on the list with room_task and take one. " +
+	"If you did it alone, say what you found in the room, and finish the room with room_task done and your conclusion " +
+	"(or have another member look it over first)."
 
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {

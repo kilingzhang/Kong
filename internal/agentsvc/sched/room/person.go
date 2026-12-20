@@ -20,6 +20,7 @@ type PersonOpen struct {
 	Title       string   `json:"title"`
 	Goal        string   `json:"goal"`
 	Mode        string   `json:"mode,omitempty"`
+	Files       string   `json:"files,omitempty"`
 	With        []With   `json:"with"`
 	Starters    []string `json:"starters,omitempty"`
 	RuntimeMode string   `json:"runtime_mode,omitempty"`
@@ -34,7 +35,7 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 		return agentproto.Room{}, errors.New("room: say what the job is")
 	}
 	if strings.TrimSpace(in.Title) == "" {
-		in.Title = agentproto.TruncateRunes(firstLine(in.Goal), 40)
+		in.Title = shortTitle(in.Goal)
 	}
 	var specs []MemberSpec
 	caller := agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode}
@@ -56,6 +57,9 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 	if len(in.With) == 0 && len(specs) == 0 {
 		return agentproto.Room{}, errors.New("room: name at least one member")
 	}
+	if err := m.checkFiles(in.Files, in.Mode); err != nil {
+		return agentproto.Room{}, err
+	}
 	started, err := m.startMembers(ctx, caller, in.With, in.Title)
 	if err != nil {
 		return agentproto.Room{}, err
@@ -66,9 +70,11 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 		Title:     in.Title,
 		Goal:      in.Goal,
 		Mode:      in.Mode,
+		Files:     in.Files,
 		Members:   specs,
 		Starters:  in.Starters,
 		By:        agentproto.RoomAuthorPerson,
+		From:      strings.TrimSpace(in.SessionID),
 	})
 }
 

@@ -119,14 +119,6 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 	if sv.Orchestrator == nil || !sv.Orchestrator.Enabled || !strings.EqualFold(sv.Orchestrator.Phase, "execute") {
 		sv.Sched.OrchestratorSoftGateNotice = ""
 	}
-	if force && res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" {
-		sv.SwarmBoard = nil
-		sv.Sched.SwarmDeltaLastAfterSeq = 0
-		sv.Sched.SwarmDeltaRequestedZero = false
-	}
-	if res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" && sv.SwarmBoard == nil && a.HasAttachedServerForSession(res.Session.ID) {
-		a.RequestSwarmBoardDeltaOnce(res.Session.ID, res.Session.Schedulers.Swarm.SwarmID, 0)
-	}
 	if len(res.Warnings) > 0 {
 		sv.Warnings = append([]string(nil), res.Warnings...)
 	} else {

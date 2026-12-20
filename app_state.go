@@ -27,6 +27,7 @@ import (
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/ui/remotedesktop"
+	roomui "kong/internal/ui/room"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
@@ -123,24 +124,11 @@ func (a *app) ensureOrchestratorPaneUIState(sessionID string) *orchestratorui.Pa
 	return st
 }
 
-func (a *app) ensureSwarmBoardUIState(sessionID string) *orchestratorui.SwarmBoardUIState {
-	if a.paneMaps.swarmBoardUI == nil {
-		a.paneMaps.swarmBoardUI = make(map[string]*orchestratorui.SwarmBoardUIState)
-	}
-	st := a.paneMaps.swarmBoardUI[sessionID]
-	if st == nil {
-		st = orchestratorui.NewSwarmBoardUIState()
-		a.paneMaps.swarmBoardUI[sessionID] = st
-	}
-	return st
-}
-
 type appWorkspacePaneMaps struct {
 	explorerCtrl        *explorer.Controller
 	remoteMediaCacheDir string
 	paneTD              map[string]*paneTDState
 	orchPaneUI          map[string]*orchestratorui.PaneUIState
-	swarmBoardUI        map[string]*orchestratorui.SwarmBoardUIState
 	terminalCwdMu       sync.Mutex
 }
 
@@ -176,6 +164,7 @@ type appFeatureSubsystems struct {
 	shell            *shellui.Controller
 	sidebar          *sidebarui.Controller
 	bots             *botsui.Controller
+	room             *roomui.Controller
 	botNotices       botNoticeState
 	phoneAlerts      phoneAlertState
 	gwMgr            *gateway.Manager

@@ -192,7 +192,7 @@ func (w *reclaimWorld) mayRemove(e *reclaimEntry) bool {
 
 func (w *reclaimWorld) addLease(rt *rapid.T, e *reclaimEntry, id, mainRepo string) {
 	origin := rapid.SampledFrom([]string{
-		"", agentproto.WorktreeOriginSwarm, agentproto.WorktreeOriginScheduled,
+		"", agentproto.WorktreeOriginRoom, agentproto.WorktreeOriginScheduled,
 		agentproto.WorktreeOriginSession, agentproto.WorktreeOriginCreation,
 	}).Draw(rt, "origin-"+id)
 	projectRoot := mainRepo
@@ -441,8 +441,8 @@ func TestReclaimOrphansKeepsWorktreeSharedWithLiveLease(t *testing.T) {
 		runCmd:  git.run,
 		nowFn:   time.Now,
 		leases: map[string]agentsvc.WorktreeLease{
-			"wt-live":  {ID: "wt-live", ProjectID: "p0", ProjectRoot: mainRepo, Path: wt, Origin: agentproto.WorktreeOriginSwarm},
-			"wt-stale": {ID: "wt-stale", ProjectID: "p0", ProjectRoot: mainRepo, Path: wt, Origin: agentproto.WorktreeOriginSwarm},
+			"wt-live":  {ID: "wt-live", ProjectID: "p0", ProjectRoot: mainRepo, Path: wt, Origin: agentproto.WorktreeOriginRoom},
+			"wt-stale": {ID: "wt-stale", ProjectID: "p0", ProjectRoot: mainRepo, Path: wt, Origin: agentproto.WorktreeOriginRoom},
 		},
 		cache:    make(map[string]cachedSample),
 		inflight: make(map[string]*inflightSample),

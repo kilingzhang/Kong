@@ -26,7 +26,7 @@ type Op =
   | "advance"
   | "approval"
   | "orc_state"
-  | "swarm_state"
+  | "room_state"
   | "snapshot";
 
 interface Act {
@@ -55,8 +55,8 @@ interface Act {
   isUserInput: boolean;
   orcEnabled: boolean;
   orcPhase: string;
-  swarmEnabled: boolean;
-  swarmPending: boolean;
+  roomEnabled: boolean;
+  peerPending: boolean;
   delegatedWake: boolean;
 }
 
@@ -143,7 +143,7 @@ interface State {
   offset: number;
   orcEnabled: boolean;
   orcPhase: string;
-  swarmEnabled: boolean;
+  roomEnabled: boolean;
   resumeOnWake: boolean;
   activeTurnID: string;
   accounted: number;
@@ -192,8 +192,8 @@ function baseAct(op: Op): Act {
     isUserInput: false,
     orcEnabled: false,
     orcPhase: "",
-    swarmEnabled: false,
-    swarmPending: false,
+    roomEnabled: false,
+    peerPending: false,
     delegatedWake: false,
   };
 }
@@ -212,7 +212,7 @@ function initState(): State {
     offset: 0,
     orcEnabled: false,
     orcPhase: "",
-    swarmEnabled: false,
+    roomEnabled: false,
     resumeOnWake: false,
     activeTurnID: "",
     accounted: 0,
@@ -523,10 +523,10 @@ function apply(s: State, a: Act): Rule {
         rule.action = pauseAction(s, "goal_paused");
         break;
       }
-      if (a.delegatedWake || (s.swarmEnabled && a.swarmPending)) {
+      if (a.delegatedWake || (s.roomEnabled && a.peerPending)) {
         s.resumeOnWake = true;
         rule.action = {
-          kind: "deferred_to_swarm_wake",
+          kind: "deferred_to_peers",
           tier: 30,
           guardPriority: 32,
           guardKey: "",
@@ -623,9 +623,9 @@ function apply(s: State, a: Act): Rule {
       s.orcPhase = a.orcEnabled ? a.orcPhase.trim() || "execute" : "";
       break;
     }
-    case "swarm_state": {
+    case "room_state": {
       if (!isRoot) break;
-      s.swarmEnabled = a.swarmEnabled;
+      s.roomEnabled = a.roomEnabled;
       break;
     }
     case "snapshot":
@@ -731,12 +731,12 @@ export default test<Act, State, { goal: typeof goalHost }>({
     out.push(choice({ ...baseAct("settled"), status: "completed", turnId: "t5", goalDone: true, tokensUsed: 30, durationMs: 5000 }, 2));
     out.push(choice({ ...baseAct("settled"), status: "completed", turnId: "t5", signal: "goal_complete", tokensUsed: 9, durationMs: 1500 }, 1));
     out.push(choice({ ...baseAct("settled"), status: "completed", turnId: "", tokensUsed: 12, durationMs: 2000 }, 1));
-    out.push(choice({ ...baseAct("settled"), status: "completed", turnId: "t6", swarmPending: true }, 2));
-    out.push(choice({ ...baseAct("settled"), status: "failed", turnId: "t6", transient: true, errorText: "timeout", swarmPending: true }, 1));
+    out.push(choice({ ...baseAct("settled"), status: "completed", turnId: "t6", peerPending: true }, 2));
+    out.push(choice({ ...baseAct("settled"), status: "failed", turnId: "t6", transient: true, errorText: "timeout", peerPending: true }, 1));
     out.push(choice({ ...baseAct("settled"), status: "completed", turnId: "t7", delegatedWake: true }, 1));
 
-    out.push(choice({ ...baseAct("swarm_state"), swarmEnabled: true }, 2));
-    out.push(choice({ ...baseAct("swarm_state"), swarmEnabled: false }, 1));
+    out.push(choice({ ...baseAct("room_state"), roomEnabled: true }, 2));
+    out.push(choice({ ...baseAct("room_state"), roomEnabled: false }, 1));
 
     out.push(choice({ ...baseAct("complete"), summary: "done", evidence: "tests pass" }, 2));
     out.push(choice({ ...baseAct("complete"), summary: "", evidence: "tests pass" }, 1));

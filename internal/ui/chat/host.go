@@ -123,6 +123,16 @@ type SubsystemHost interface {
 	ProfileSync() *gateway.ProfileSync
 	ScheduledTasks() *agentchat.ScheduledTasksController
 	Bots() *agentchat.BotsController
+	Rooms() *agentchat.RoomsController
+	// RenderRoomPane draws the room a chat block shows.
+	RenderRoomPane(c *ui.Context, opts RoomPaneOpts)
+	// RenderRoomMemberLine names the room a session is a member of, if any.
+	RenderRoomMemberLine(c *ui.Context, opts RoomMemberLineOpts)
+	// RenderBotRoomCard draws a room a bot opened as a card in its chat.
+	RenderBotRoomCard(c *ui.Context, opts BotRoomCardOpts)
+	// OpenRoomSheet asks who works together on goal, in a project or from a chat.
+	OpenRoomSheet(projectID, sessionID, goal string)
+	OpenRoom(roomKey string)
 	// ConnectBotApp signs in to an app of a computer's bots, or opens its page
 	// when the user has to enter something first. OpenBotApp opens that page.
 	ConnectBotApp(serverID, appID, accountID string)
