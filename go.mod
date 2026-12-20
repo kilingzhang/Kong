@@ -19,6 +19,7 @@ require (
 	github.com/kilingzhang/claude-sdk-go v0.0.0
 	github.com/kilingzhang/fake-agent-sdk-go v0.0.0
 	github.com/klauspost/compress v1.20.5
+	github.com/mitchellh/go-ps v1.0.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtcp v1.2.20
@@ -32,7 +33,7 @@ require (
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 	pgregory.net/rapid v1.3.0
 	tailscale.com v1.104.6
 )
@@ -72,7 +73,6 @@ require (
 	github.com/mattn/go-runewidth v0.0.27 // indirect
 	github.com/mdlayher/netlink v1.11.2 // indirect
 	github.com/mdlayher/socket v0.7.0 // indirect
-	github.com/mitchellh/go-ps v1.0.0
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pion/logging v0.2.4 // indirect
