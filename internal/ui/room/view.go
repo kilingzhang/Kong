@@ -122,7 +122,14 @@ func (v *view) still(c *ui.Context) bool { return kit.MotionDisabled(v.ctrl.host
 // actions: pause or go on, details, and end.
 func (v *view) bar(c *ui.Context) {
 	p, tx, e, st := v.p, v.tx, v.e, v.st
-	ui.Row(c.Key("room-bar-"+v.args.BlockID)).FillWidth().Height(40).Shrink(0).Padding(0, 12, 0, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+	padL := float32(16)
+	if v.args.Back != nil {
+		padL = 8
+	}
+	ui.Row(c.Key("room-bar-"+v.args.BlockID)).FillWidth().Height(40).Shrink(0).Padding(0, 12, 0, padL).Gap(10).AlignItems(ui.Center).Children(func() {
+		if back := v.args.Back; back != nil {
+			v.iconButton(c, "room-back", kit.BackIcon, tx.RoomBackToChat(), false).OnClick(back)
+		}
 		v.statePill(c)
 		ui.Row(c).Shrink(1).MinWidth(0).Gap(0).AlignItems(ui.Center).Children(func() {
 			shown := 0
@@ -283,18 +290,23 @@ func (v *view) rows() []feedRow {
 func (v *view) feed(c *ui.Context) {
 	p, st, e := v.p, v.st, v.e
 	rows := v.rows()
-	if !st.feed.scroll.Scrolling() {
-		if st.feed.scroll.MaxY != st.feed.lastMaxY {
-			// The conversation or the room for it changed size: an end that
-			// showed stays in view.
-			if st.feed.pinned {
-				st.feed.scroll.Y = math.MaxFloat32
-			}
-		} else {
-			st.feed.pinned = st.feed.scroll.Y >= st.feed.scroll.MaxY-48
+	if sc := &st.feed.scroll; !sc.Scrolling() {
+		switch {
+		case st.feed.following:
+			// The feed's own glide to its end ended.
+			st.feed.following, st.feed.pinned = false, true
+		case sc.MaxY == st.feed.lastMaxY && sc.Y != st.feed.lastY:
+			// Only the person's own scrolling lets go of the end, or takes
+			// the feed back to it.
+			st.feed.pinned = sc.Y >= sc.MaxY-48
+		}
+		// A feed that follows its end stays there however the conversation
+		// or the room for it changes size.
+		if st.feed.pinned && sc.Y < sc.MaxY {
+			sc.Y = math.MaxFloat32
 		}
 	}
-	st.feed.lastMaxY = st.feed.scroll.MaxY
+	st.feed.lastMaxY, st.feed.lastY = st.feed.scroll.MaxY, st.feed.scroll.Y
 	// New records take the reader to them once any scroll of theirs ends.
 	if e.ReadSeq != st.feed.lastSeq && !st.feed.scroll.Scrolling() {
 		if st.feed.pinned {
@@ -302,9 +314,16 @@ func (v *view) feed(c *ui.Context) {
 				st.feed.scroll.Y = math.MaxFloat32
 			} else {
 				st.feed.scroll.ScrollTo(0, math.MaxFloat32, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
+				st.feed.following = true
 			}
 		}
 		st.feed.lastSeq = e.ReadSeq
+	}
+	if st.feed.following {
+		// The glide aims at the end as the last frame laid it out, and its
+		// last step asks for no frame after it: ask for one, so the feed
+		// still reaches an end that grew on the way.
+		c.Invalidate()
 	}
 	ui.Scroll(c.Key("room-feed-" + v.args.BlockID)).TrackScroll(&st.feed.scroll).Grow(1).FillWidth().MinHeight(0).Label(v.tx.RoomConversation()).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(14, 20, 16, 20).Children(func() {
@@ -629,16 +648,20 @@ func (v *view) changeActions(c *ui.Context, where string) {
 				v.ctrl.host.ShowDiff(v.args.BlockID, tx.RoomDiffTitleFmt(e.Title), d)
 			})
 		})
-		if e.Files == agentproto.RoomFilesOwn && e.BaseBranch != "" {
+		// Brought in, and nothing came since: the room keeps that, so the
+		// button stays away after a restart too.
+		brought := e.Brought != nil && e.LastSeq <= e.BroughtSeq
+		if e.Files == agentproto.RoomFilesOwn && e.BaseBranch != "" && !brought {
 			bring := kit.SettingsPrimaryButton(c, "room-bring-"+where+"-"+v.args.BlockID, p, tx.RoomBringFmt(e.BaseBranch)).Disabled(st.busy["bring"])
 			bring.OnClick(func() { st.confirmBring = true })
 		}
-		if st.bring.result != "" {
-			tone := v.tones.Secondary
-			if st.bring.conflict {
-				tone = p.Warning
-			}
-			ui.Text(c, st.bring.result).FontSize(12).TextColor(tone).Shrink(1).MinWidth(0)
+		switch {
+		case st.bringConflict != "" && !brought:
+			ui.Text(c, st.bringConflict).FontSize(12).TextColor(p.Warning).Shrink(1).MinWidth(0)
+		case brought && e.Brought.Commit == "":
+			ui.Text(c, tx.RoomBringNothing()).FontSize(12).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
+		case brought:
+			ui.Text(c, tx.RoomBroughtFmt(shortCommit(e.Brought.Commit), len(e.Brought.Files))).FontSize(12).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
 		}
 	})
 }
@@ -733,14 +756,10 @@ func (v *view) confirmBring(c *ui.Context) {
 					v.ctrl.fail(tx, err)
 					return
 				}
-				st.bring.conflict = len(res.Conflicts) > 0
-				switch {
-				case st.bring.conflict:
-					st.bring.result = tx.RoomBringConflictFmt(strings.Join(res.Conflicts, ", "))
-				case res.Commit == "":
-					st.bring.result = tx.RoomBringNothing()
-				default:
-					st.bring.result = tx.RoomBroughtFmt(shortCommit(res.Commit), len(res.Files))
+				// Brought in, the room records it and shows it from there.
+				st.bringConflict = ""
+				if len(res.Conflicts) > 0 {
+					st.bringConflict = tx.RoomBringConflictFmt(strings.Join(res.Conflicts, ", "))
 				}
 			})
 		},

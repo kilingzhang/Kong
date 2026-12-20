@@ -187,3 +187,19 @@ func TestFirstLineIsPlainText(t *testing.T) {
 		}
 	}
 }
+
+// TestBotCardPreviewIsPlainWords checks the Bot card's conclusion preview:
+// headings, marks, and link targets go; a conclusion that is only a heading
+// still shows its words.
+func TestBotCardPreviewIsPlainWords(t *testing.T) {
+	cases := map[string]string{
+		"Done. See [the PR](https://x/1).\n\n## Next\n\n- **Ship** `v2`": "Done. See the PR. Ship v2",
+		"## All good": "All good",
+		"one\ntwo":    "one two",
+	}
+	for in, want := range cases {
+		if got := plainPreview(in); got != want {
+			t.Errorf("plainPreview(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

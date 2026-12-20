@@ -273,7 +273,7 @@ func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
 		}
 		r := sidebarui.RoomRow{Key: e.Key, Title: e.Title, ProjectID: e.ProjectID, State: e.State,
 			Done: e.DoneCount(), Total: len(e.Tasks), OpenedAtMs: e.OpenedAtMs, ChangedMs: e.ChangedMs,
-			Busy: h.a.roomBusy(e), Waiting: len(h.a.roomUI().WaitingLines(e, h.a.msg()))}
+			Busy: h.a.roomBusy(e), Waiting: h.a.roomUI().NeedsYou(e, h.a.msg())}
 		for _, m := range e.Members {
 			if m.SessionID != "" {
 				r.MemberSessions = append(r.MemberSessions, m.SessionID)

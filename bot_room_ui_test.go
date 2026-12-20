@@ -35,7 +35,9 @@ func botRoom(state string) (r agentproto.Room) {
 	if state == agentproto.RoomStateFinished {
 		r.Tasks[1].State, r.Tasks[1].Question, r.Tasks[1].Result = agentproto.RoomTaskDone, "", "Raised the limit to 5 minutes on staging."
 		r.Members[1].Done = 1
-		r.Conclusion = "Large uploads no longer time out on staging. The proxy `read_timeout` is now 5 minutes; live still needs the same change."
+		r.Conclusion = "Large uploads no longer time out on staging. The proxy `read_timeout` is now 5 minutes; live still needs the same change.\n\n" +
+			"## What changed\n\n- **Proxy**: `read_timeout` went from 30 seconds to 5 minutes on staging.\n- **Uploads**: a 2 GB file now goes through in about 3 minutes.\n\n" +
+			"## Still to do\n\nRaise the same limit on live once you say so, then upload one large file there to check it."
 	}
 	return r
 }
@@ -64,6 +66,9 @@ func botRoomRecords(r agentproto.Room) []agentproto.RoomRecord {
 			task("m2", "t2", agentproto.RoomTaskFinish, agentproto.RoomTaskChange{Result: "Raised the limit to 5 minutes on staging."}),
 			agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Conclusion: r.Conclusion}},
 		)
+	}
+	if r.Brought != nil {
+		recs = append(recs, agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordBrought, Brought: r.Brought})
 	}
 	at := time.Now().Add(-12 * time.Minute).UnixMilli()
 	for i := range recs {
@@ -137,8 +142,8 @@ func TestBotRoomShowsOnlyAsACardInItsChat(t *testing.T) {
 	if !hasTextContaining(tt, "Large uploads no longer time out") || !tt.HasText(tx.RoomStateFinished()) {
 		t.Fatalf("the finished card has no conclusion; texts=%v", tt.Texts())
 	}
-	// The conclusion is Markdown: a code span shows as code, not backticks.
-	if hasTextContaining(tt, "`") {
+	// The conclusion is Markdown: the card shows its words, without marks.
+	if hasTextContaining(tt, "`") || hasTextContaining(tt, "## ") {
 		t.Fatalf("the finished card shows Markdown marks; texts=%v", tt.Texts())
 	}
 	snapshotBothSchemes(t, a, tt, "bot-room-card-finished")
@@ -148,15 +153,32 @@ func TestBotRoomShowsOnlyAsACardInItsChat(t *testing.T) {
 		tt.Advance(150 * time.Millisecond)
 		tt.Frame()
 	}
+	// The room opens in place of the Bot's chat: the sidebar stays on the
+	// Bots, and Back to the chat returns to it.
 	wl := a.wsCtrl().EnsureLayout()
-	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
-	if blk == nil || blk.RoomID != botRoomTestID {
-		t.Fatalf("Open room did not open the room: %+v", blk)
+	blk := wl.BotChatBlock()
+	if !wl.InBots() || blk == nil || blk.RoomID != botRoomTestID {
+		t.Fatalf("Open room did not open the room on the Bots side: bots=%v %+v", wl.InBots(), blk)
 	}
 	if !tt.HasText("Staging only for now.") || !hasTextContaining(tt, "Large uploads no longer time out") {
 		t.Fatalf("the opened room has no conversation; texts=%v", tt.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-room-opened", tt)
+	clickNamed(t, tt, ui.RoleButton, tx.RoomBackToChat())
+	for range 3 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	if blk.RoomID != "" || !wl.InBots() || !tt.HasText("Kai and Mira are on it.") {
+		t.Fatalf("Back to the chat did not return to the Bot's chat: room=%q bots=%v", blk.RoomID, wl.InBots())
+	}
+
+	// Tapping the conclusion opens the room too.
+	clickNamed(t, tt, ui.RoleButton, "Large uploads no longer time out on staging. The proxy read_timeout is now 5 minutes; live still needs the same change. Proxy: read_timeout went from 30 seconds to 5 minutes on staging. Uploads: a 2 GB file now goes through in about 3 minutes. Raise the same limit on live once you say so, then upload one large file there to check it.")
+	tt.Frame()
+	if blk.RoomID != botRoomTestID {
+		t.Fatal("tapping the conclusion did not open the room")
+	}
 }
 
 // TestBotRoomCardOnAPhone checks the card and the room it opens on a phone,
@@ -195,4 +217,80 @@ func TestBotRoomCardOnAPhone(t *testing.T) {
 // hasTextContaining reports whether any text on screen holds part.
 func hasTextContaining(tt *ui.Tester, part string) bool {
 	return strings.Contains(strings.Join(tt.Texts(), "\n"), part)
+}
+
+// TestBroughtInRoomOffersNothingMore checks that once a room's branch came
+// into its base, Bring into main goes away until the room has more.
+func TestBroughtInRoomOffersNothingMore(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	room := botRoom(agentproto.RoomStateFinished)
+	room.Bot, room.BaseBranch, room.Branch = "", "main", "kong/"+botRoomTestID
+	var later []agentproto.RoomRecord // records after the work came in
+	gw.Handle("agent.room.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return map[string]any{"rooms": []agentproto.Room{room}}, nil
+	})
+	gw.Handle("agent.room.delta", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			After int64 `json:"after_seq"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		recs := botRoomRecords(room)
+		for _, rec := range later {
+			rec.Seq = int64(len(recs) + 1)
+			recs = append(recs, rec)
+		}
+		return agentproto.RoomDelta{RoomID: botRoomTestID, AfterSeq: in.After, Records: recs[min(int(in.After), len(recs)):], Room: &room}, nil
+	})
+	brought := 0
+	gw.Handle("agent.room.bring", func(context.Context, string, json.RawMessage) (any, error) {
+		brought++
+		return map[string]any{"commit": "24d61b2aa", "files": []string{"todo.py", "README.md"}}, nil
+	})
+	room.LastSeq = int64(len(botRoomRecords(room)))
+	raw, _ := json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	a.openRoom(a.rooms().Rooms()[0].Key)
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.RoomDetails())
+	clickNamed(t, tt, ui.RoleButton, tx.RoomBringFmt("main"))
+	clickNamed(t, tt, ui.RoleButton, tx.RoomBringOK())
+	for range 3 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	if brought != 1 {
+		t.Fatalf("bring ran %d times", brought)
+	}
+	// The room records what came in and tells every client, as after a
+	// restart: the app keeps nothing of its own about it.
+	room.Brought = &agentproto.RoomBrought{Commit: "24d61b2aa", Files: []string{"todo.py", "README.md"}}
+	room.LastSeq++
+	room.BroughtSeq = room.LastSeq
+	raw, _ = json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	for range 3 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	if !hasTextContaining(tt, "Brought in as 24d61b2") {
+		t.Fatalf("what came in is not shown; texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RoomBringFmt("main")); ok {
+		t.Fatal("Bring into main still shows with nothing new to bring in")
+	}
+	// Anything after it may be new work: the button comes back.
+	later = append(later, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "One more thing"}})
+	room.LastSeq++
+	raw, _ = json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	for range 3 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RoomBringFmt("main")); !ok {
+		t.Fatal("Bring into main stays away after the room went on")
+	}
 }

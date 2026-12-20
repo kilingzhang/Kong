@@ -166,3 +166,35 @@ func TestReviewAndFinish(t *testing.T) {
 	r.ok(agentproto.RoomAuthorPerson, agentproto.RoomRecord{Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Ended: true}})
 	r.refused(agentproto.RoomAuthorPerson, agentproto.RoomRecord{Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "hi"}}, "ended")
 }
+
+// TestAWordToThePersonLeavesTheRoomWaiting checks AskedBy: a member's word
+// to the person is the room's last record, and anything after it, the
+// person's answer too, ends the wait.
+func TestAWordToThePersonLeavesTheRoomWaiting(t *testing.T) {
+	r := newRoom(t, agentproto.RoomFilesShared)
+	say := func(to, text string) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: text, To: to}}
+	}
+	r.ok("m1", say(agentproto.RoomAuthorPerson, "Which letters mark the priorities?"))
+	if got := r.s.View().AskedBy; got != "m1" {
+		t.Fatalf("AskedBy = %q after a word to the person, want m1", got)
+	}
+	// Pausing and going on answer nothing: the question stands.
+	r.ok(agentproto.RoomAuthorPerson, agentproto.RoomRecord{Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorPerson}})
+	r.ok(agentproto.RoomAuthorPerson, agentproto.RoomRecord{Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{By: agentproto.RoomAuthorPerson}})
+	if got := r.s.View().AskedBy; got != "m1" {
+		t.Fatalf("AskedBy = %q after a pause and going on, want m1", got)
+	}
+	r.ok(agentproto.RoomAuthorPerson, say("m1", "H, N and L."))
+	if got := r.s.View().AskedBy; got != "" {
+		t.Fatalf("AskedBy = %q after the answer", got)
+	}
+	r.ok("m2", say("m1", "I'll take the list output."))
+	if got := r.s.View().AskedBy; got != "" {
+		t.Fatalf("AskedBy = %q after a word between members", got)
+	}
+	r.ok("m2", say("", "Should the list count from 0 or from 1?"))
+	if got := r.s.View().AskedBy; got != "m2" {
+		t.Fatalf("AskedBy = %q after a word to everybody, want m2", got)
+	}
+}

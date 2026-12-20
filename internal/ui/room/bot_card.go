@@ -1,6 +1,9 @@
 package room
 
 import (
+	"regexp"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -73,7 +76,14 @@ func (ctrl *Controller) RenderBotCard(c *ui.Context, args BotCardArgs) {
 		waiting := len(v.overviewWaiting())
 		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 			if e.State == agentproto.RoomStateFinished && e.Conclusion != "" {
-				v.markdown(c, e.Conclusion, tones.Secondary, size, 4)
+				// Four lines of the conclusion end in an ellipsis when it
+				// says more; tapping it opens the room, where it is whole.
+				more := ui.ButtonBase(c.Key("conclusion-" + blockID)).FillWidth().MinWidth(0)
+				more.OnClick(func() { ctrl.host.OpenRoom(e.Key) })
+				more.Children(func() {
+					ui.Text(c, plainPreview(e.Conclusion)).FontSize(size).LineHeight(1.45).TextColor(tones.Secondary).
+						MaxLines(4).Ellipsis("…").FillWidth().MinWidth(0)
+				})
 				return
 			}
 			v.glance(c, size-1, 3)
@@ -83,4 +93,23 @@ func (ctrl *Controller) RenderBotCard(c *ui.Context, args BotCardArgs) {
 			kit.BindTouchClick(c, open, func() { ctrl.host.OpenRoom(e.Key) })
 		})
 	})
+}
+
+var markdownLink = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+
+// plainPreview is Markdown as one run of plain text, for a preview cut to a
+// few lines with an ellipsis: headings, marks, and link targets go, the
+// words stay.
+func plainPreview(s string) string {
+	lines := strings.Split(markdownLink.ReplaceAllString(s, "$1"), "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			kept = append(kept, line)
+		}
+	}
+	if text := agentproto.CleanSubagentResultPreview(strings.Join(kept, "\n"), 0); text != "" {
+		return text
+	}
+	return agentproto.CleanSubagentResultPreview(strings.Join(lines, "\n"), 0)
 }

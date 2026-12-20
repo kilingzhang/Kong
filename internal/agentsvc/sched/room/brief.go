@@ -38,7 +38,7 @@ func brief(lr *liveRoom, member, where string, unread []agentproto.RoomRecord) (
 	case s.phase == phaseFinished:
 		fmt.Fprintf(&b, "The room has finished: %s\n", s.conclusion)
 	case s.paused:
-		b.WriteString("The room is paused until the person speaks.\n")
+		b.WriteString(pausedNote)
 	}
 	b.WriteString(roomRules)
 	b.WriteString("\n")
@@ -69,7 +69,7 @@ func situation(lr *liveRoom, member, where string, unread []agentproto.RoomRecor
 	case lr.state.phase == phaseFinished:
 		fmt.Fprintf(&b, "The room has finished: %s\n", lr.state.conclusion)
 	case lr.state.paused:
-		b.WriteString("The room is paused until the person speaks.\n")
+		b.WriteString(pausedNote)
 	}
 	writeSituation(&b, lr, member, where, unread)
 	if b.Len() == 0 {
@@ -286,6 +286,8 @@ func newsLine(s *State, member string, rec agentproto.RoomRecord) string {
 			return "The person ended the room"
 		}
 		return "The room finished: " + rec.Finished.Conclusion
+	case agentproto.RoomRecordBrought:
+		return "The person brought the room's work into their checkout"
 	}
 	return ""
 }
@@ -310,3 +312,7 @@ func indent(s string) string {
 	}
 	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
 }
+
+// pausedNote is what members are told of a paused room: Kong only holds back
+// its own handing out; members still reach each other.
+const pausedNote = "The room is paused until the person lets it go on: Kong offers no tasks and starts no review meanwhile. What you say still reaches the members you name, so carry on with what you hold and do not ask the person to wake anybody.\n"

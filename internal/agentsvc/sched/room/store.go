@@ -112,6 +112,8 @@ func DecodeRecord(row kongdb.RoomRecordRow) (agentproto.RoomRecord, error) {
 		rec.Review = &agentproto.RoomReview{}
 	case agentproto.RoomRecordFinished:
 		rec.Finished = &agentproto.RoomFinished{}
+	case agentproto.RoomRecordBrought:
+		rec.Brought = &agentproto.RoomBrought{}
 	default:
 		return rec, fmt.Errorf("record %d: unknown kind %q", row.Seq, row.Kind)
 	}
@@ -150,6 +152,45 @@ func recordBody(rec *agentproto.RoomRecord) any {
 		return rec.Review
 	case agentproto.RoomRecordFinished:
 		return rec.Finished
+	case agentproto.RoomRecordBrought:
+		return rec.Brought
+	}
+	return nil
+}
+
+// checkBody accepts a record whose one body matches its kind.
+func checkBody(rec agentproto.RoomRecord) error {
+	set := map[string]bool{
+		agentproto.RoomRecordOpen:       rec.Open != nil,
+		agentproto.RoomRecordMember:     rec.Member != nil,
+		agentproto.RoomRecordMemberLeft: rec.MemberLeft != nil,
+		agentproto.RoomRecordSay:        rec.Say != nil,
+		agentproto.RoomRecordTaskAdd:    rec.TaskAdd != nil,
+		agentproto.RoomRecordTask:       rec.Task != nil,
+		agentproto.RoomRecordMerged:     rec.Merged != nil,
+		agentproto.RoomRecordConflict:   rec.Conflict != nil,
+		agentproto.RoomRecordCheck:      rec.Check != nil,
+		agentproto.RoomRecordPause:      rec.Pause != nil,
+		agentproto.RoomRecordTrouble:    rec.Trouble != nil,
+		agentproto.RoomRecordReview:     rec.Review != nil,
+		agentproto.RoomRecordFinished:   rec.Finished != nil,
+		agentproto.RoomRecordBrought:    rec.Brought != nil,
+	}
+	has, known := set[rec.Kind]
+	if !known {
+		return fmt.Errorf("unknown record kind %q", rec.Kind)
+	}
+	if !has {
+		return fmt.Errorf("%s record has no %s body", rec.Kind, rec.Kind)
+	}
+	n := 0
+	for _, v := range set {
+		if v {
+			n++
+		}
+	}
+	if n != 1 {
+		return fmt.Errorf("%s record carries %d bodies", rec.Kind, n)
 	}
 	return nil
 }

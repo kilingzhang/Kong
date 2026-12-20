@@ -33,6 +33,7 @@ type fakeHost struct {
 	renewed  []string // sessions whose asks the person's words renewed
 	failed   []string // sessions whose waiting asks failed
 	stopped  []string // sessions whose turn Kong stopped
+	updated  []string // sessions Kong changed
 	root     string   // the project's folder
 }
 
@@ -93,6 +94,7 @@ func (h *fakeHost) UpdateSession(id string, fn func(*agentproto.Session)) (agent
 	if !ok {
 		return agentproto.Session{}, agentsvc.ErrSessionNotFound
 	}
+	h.updated = append(h.updated, id)
 	fn(s)
 	return agentproto.CloneSession(*s), nil
 }
@@ -548,9 +550,13 @@ func TestRoomsComeBackAfterARestart(t *testing.T) {
 
 	// Kong restarts while m1 holds t1; its turn never ended.
 	h.setStatus("s1", "idle")
+	h.updated = nil
 	m2 := New(h, Options{DB: m.db})
 	if err := m2.Start(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if len(h.updated) != 0 {
+		t.Fatalf("members already in the room are left as they are, so they do not move up the sidebar: %v", h.updated)
 	}
 	got, ok := m2.Room(room.ID)
 	if !ok || got.LastSeq != want.LastSeq || got.Tasks[0].Holder != "m1" {

@@ -54,15 +54,6 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 			break
 		}
 		a := v.activityOf(m)
-		if !e.Live() {
-			a.text, a.since, a.quiet, a.warn = tx.RoomActivityDoneFmt(m.Done), 0, 0, false
-			switch {
-			case m.ID == e.Reviewer:
-				a.text = tx.RoomActivityReviewed()
-			case m.Done == 0:
-				a.text = tx.RoomActivityNoTasks()
-			}
-		}
 		ui.Row(c.Key("room-glance-member-" + v.args.BlockID + "-" + m.ID)).FillWidth().Height(size + 14).Gap(7).AlignItems(ui.Center).Children(func() {
 			v.avatar(c, m, size+6, false)
 			ui.Text(c, m.Name).FontSize(size).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
@@ -81,11 +72,16 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 	}
 }
 
-// WaitingLines are one-line forms of what in a room waits on the person,
-// the same things Waiting on you shows above the room's composer.
-func (ctrl *Controller) WaitingLines(e *agentchat.RoomEntry, tx locales.Messages) []string {
+// NeedsYou counts what in a room waits on the person, the things Waiting on
+// you shows above the room's composer, besides a pause of their own: what
+// the sidebar and the overview flag.
+func (ctrl *Controller) NeedsYou(e *agentchat.RoomEntry, tx locales.Messages) int {
 	v := &view{ctrl: ctrl, tx: tx, e: e, names: names{e: e, tx: tx}}
-	return v.overviewWaiting()
+	n := len(v.overviewWaiting())
+	if e.State == agentproto.RoomStatePaused && e.PausedBy == agentproto.RoomAuthorPerson {
+		n--
+	}
+	return n
 }
 
 func (v *view) overviewWaiting() []string {
@@ -110,6 +106,9 @@ func (v *view) overviewWaiting() []string {
 		} else {
 			out = append(out, tx.RoomAsksYouFmt(t.Title))
 		}
+	}
+	if m, ok := v.asked(); ok {
+		out = append(out, tx.RoomMemberWaitsAnswerFmt(m.Name))
 	}
 	for _, m := range v.activeMembers() {
 		sess, ok := v.ctrl.host.FindSession(m.SessionID)

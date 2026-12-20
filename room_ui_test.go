@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -296,6 +297,184 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	}
 }
 
+// TestRoomFeedFollowsItsEnd checks that a room read at its end stays at its
+// end while messages come in, also when more come while it glides there.
+func TestRoomFeedFollowsItsEnd(t *testing.T) {
+	rt := newRoomUITest(t, 1440, 900)
+	r, recs := rt.workingRoom()
+	rt.put(r, recs)
+	rt.a.openRoom(r.ID)
+	for range 4 {
+		rt.tt.Advance(200 * time.Millisecond)
+		rt.tt.Frame()
+	}
+	long := strings.Repeat("The sums now group by category and keep the order of first appearance. ", 6)
+	say := func(text string) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Author: "m2", Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: text}}
+	}
+	// One message, then two more before the glide to the first ends.
+	recs = append(recs, say("First: "+long))
+	rt.put(r, recs)
+	rt.tt.Frame()
+	rt.tt.Advance(60 * time.Millisecond)
+	rt.tt.Frame()
+	recs = append(recs, say("Second: "+long), say("Last one: the report prints plain text."))
+	rt.put(r, recs)
+	for range 8 {
+		rt.tt.Advance(150 * time.Millisecond)
+		rt.tt.Frame()
+	}
+	at, ok := rt.tt.Find("Last one: the report prints plain text.")
+	if !ok {
+		t.Fatalf("the last message is not drawn; texts=%v", rt.tt.Texts())
+	}
+	composer, ok := rt.tt.Find("Message everyone, or start with @name for one")
+	if !ok {
+		composer = ui.Rect{Y: 900}
+	}
+	if at.Y <= 0 || at.Y+at.H > composer.Y {
+		t.Fatalf("the feed stopped short of its end: last message at %+v, composer at %+v", at, composer)
+	}
+
+	// Scrolled up by the person, it stays where they are when more comes.
+	rt.tt.Scroll(800, 400, 0, -600)
+	for range 4 {
+		rt.tt.Advance(150 * time.Millisecond)
+		rt.tt.Frame()
+	}
+	before, _ := rt.tt.Find("Last one: the report prints plain text.")
+	recs = append(recs, say("After you looked up: "+long))
+	rt.put(r, recs)
+	for range 6 {
+		rt.tt.Advance(150 * time.Millisecond)
+		rt.tt.Frame()
+	}
+	if after, ok := rt.tt.Find("Last one: the report prints plain text."); before.Y+before.H <= composer.Y || !ok || after.Y != before.Y {
+		t.Fatalf("the feed moved under a person who scrolled up: before %+v, after %+v (composer at %v)", before, after, composer.Y)
+	}
+}
+
+// TestShortRoomFollowsAsItGrows checks a room that starts short enough to
+// fit: when a member speaks and the bar below grows to say it waits on the
+// person, the feed moves to show the whole message.
+func TestShortRoomFollowsAsItGrows(t *testing.T) {
+	rt := newRoomUITest(t, 1024, 700)
+	members := []agentproto.RoomMember{
+		{ID: "m1", Name: "Jade", SessionID: rt.ids[0], Agent: "codex"},
+		{ID: "m2", Name: "Opal", SessionID: rt.ids[2], Agent: "codex"},
+	}
+	r := agentproto.Room{
+		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Undone", Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesShared,
+		Goal: "Add an undone command. Ask me one question first.", State: agentproto.RoomStateWorking,
+		Members: members, OpenedAtMs: time.Now().Add(-5 * time.Minute).UnixMilli(),
+	}
+	recs := []agentproto.RoomRecord{
+		{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: r.Goal, Title: r.Title}},
+		{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &members[0]},
+		{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &members[1]},
+	}
+	// Both stopped at first, as when their agent could not start.
+	for i := range members {
+		members[i].Trouble = "Custom executable did not report a valid Codex version"
+		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: members[i].ID, Why: members[i].Trouble}})
+	}
+	r.Members = slices.Clone(members)
+	rt.put(r, recs)
+	rt.a.openRoom(r.ID)
+	for range 4 {
+		rt.tt.Advance(200 * time.Millisecond)
+		rt.tt.Frame()
+	}
+	// The person speaks and both go on.
+	for i := range members {
+		members[i].Trouble = ""
+	}
+	r.Members = slices.Clone(members)
+	recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Codex is fixed now, please go on."}})
+	rt.put(r, recs)
+	for range 6 {
+		rt.tt.Advance(150 * time.Millisecond)
+		rt.tt.Frame()
+	}
+	ask := func(author, text string) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: text, To: agentproto.RoomAuthorPerson}}
+	}
+	long := strings.Repeat("Should it print a warning, or stay silent and leave the item as it is? ", 3)
+	for i, line := range []string{"First question. " + long, "Second question. " + long, "Third question. " + long, "Last: warning or silent?"} {
+		recs = append(recs, ask(members[i%2].ID, line))
+		r.AskedBy = members[i%2].ID
+		rt.put(r, recs)
+		// The one frame the change asks for, then only those the app asks
+		// for, as a window draws.
+		rt.tt.Frame()
+		rt.tt.Advance(time.Second)
+	}
+	at, ok := rt.tt.Find("Last: warning or silent?")
+	if !ok {
+		t.Fatalf("the last message is not drawn; texts=%v", rt.tt.Texts())
+	}
+	bar, ok := rt.tt.Find("Jade waits for your answer")
+	if !ok {
+		bar, ok = rt.tt.Find("Opal waits for your answer")
+	}
+	if !ok {
+		t.Fatalf("the room does not say it waits; texts=%v", rt.tt.Texts())
+	}
+	if at.Y+at.H > bar.Y-8 {
+		t.Fatalf("the feed stopped short of its end: last message at %+v, the bar at %+v", at, bar)
+	}
+}
+
+// TestRoomWaitsForThePersonsAnswer checks a member that said something to
+// the person and stopped: the room waits on the person, not "Idle".
+func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
+	rt := newRoomUITest(t, 1100, 760)
+	members := []agentproto.RoomMember{
+		{ID: "m1", Name: "Jade", SessionID: rt.ids[0], Agent: "codex"},
+		{ID: "m3", Name: "Orin", SessionID: rt.ids[2], Agent: "codex"},
+	}
+	r := agentproto.Room{
+		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Priorities", Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesShared,
+		Goal: "Add a priority to to-do items. Ask me which letters to use first.", State: agentproto.RoomStateWorking,
+		Members: members, AskedBy: "m1", OpenedAtMs: time.Now().Add(-5 * time.Minute).UnixMilli(),
+	}
+	rt.put(r, []agentproto.RoomRecord{
+		{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: r.Goal, Title: r.Title}},
+		{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &members[0]},
+		{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &members[1]},
+		{Author: "m1", Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Which letters mark high, normal and low?", To: agentproto.RoomAuthorPerson}},
+	})
+	rt.a.openRoom(r.ID)
+	rt.tt.Frame()
+	rt.tt.Advance(600 * time.Millisecond)
+	rt.see("Jade waits for your answer")
+	if rows := (&sidebarHost{a: rt.a}).SidebarRooms(); len(rows) != 1 || rows[0].Waiting != 1 {
+		t.Fatalf("the sidebar does not count the room as waiting on the person: %+v", rows)
+	}
+	rt.snapshot("waits-for-answer-light")
+
+	// A pause of the person's own is no news to them; one Kong made is.
+	tx := rt.a.msg()
+	e, _ := rt.a.rooms().Room(r.ID)
+	e.State, e.PausedBy, e.AskedBy = agentproto.RoomStatePaused, agentproto.RoomAuthorPerson, ""
+	if n := rt.a.roomUI().NeedsYou(e, tx); n != 0 {
+		t.Errorf("a room the person paused flags %d things", n)
+	}
+	e.PausedBy = agentproto.RoomAuthorKong
+	if n := rt.a.roomUI().NeedsYou(e, tx); n != 1 {
+		t.Errorf("a room Kong paused flags %d things, want 1", n)
+	}
+	e.State, e.PausedBy, e.AskedBy = agentproto.RoomStateWorking, "", "m1"
+	rt.click(ui.RoleButton, "Reply")
+	if !rt.tt.HasText(rt.a.msg().RoomToFmt("Jade")) {
+		t.Error("Reply does not start the answer to Jade")
+	}
+	rt.tt.Frame()
+	if !rt.tt.Focused(rt.a.msg().RoomComposerLabel()) {
+		t.Error("Reply leaves the caret out of the composer, so typing goes nowhere")
+	}
+}
+
 func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	rt := newRoomUITest(t, 1100, 760)
 	r, recs := rt.workingRoom()
@@ -306,6 +485,7 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 		r.Tasks[i].State, r.Tasks[i].Question, r.Tasks[i].Options = agentproto.RoomTaskDone, "", nil
 	}
 	r.Tasks[2].Holder = "m2"
+	r.Reviewer = "m3"
 	recs = append(recs,
 		agentproto.RoomRecord{Author: "m3", Kind: agentproto.RoomRecordReview, Review: &agentproto.RoomReview{Reviewer: "m3"}},
 		agentproto.RoomRecord{Author: "m3", Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Conclusion: r.Conclusion}},
@@ -322,6 +502,14 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 		t.Error("a finished room still shows who is doing what")
 	}
 	rt.snapshot("finished-light")
+
+	// Details say what each member did, as the overview does.
+	rt.click(ui.RoleButton, "Details")
+	rt.see("Reviewed the work", "Done with 1 task")
+	if hasAccessContaining(rt.tt, "Idle") || rt.tt.HasText("Codex · Idle") {
+		t.Error("a member of a finished room shows as idle")
+	}
+	rt.click(ui.RoleButton, "Details")
 
 	// A member's own chat says how the room came out.
 	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[0])

@@ -30,6 +30,11 @@ func (a *app) openBotChat(chatSessionID string) {
 	ws := a.wsCtrl()
 	ws.NavA.CompactSidebarOpen = false
 	ws.EnterPhoneThreadView()
+	// A Bot's room may show in place of its chat; picking the Bot brings
+	// the chat back.
+	if blk := ws.EnsureLayout().BotChatBlock(); blk != nil {
+		blk.RoomID = ""
+	}
 	a.chatCtrl().BindActivePaneToSession(chatSessionID)
 }
 

@@ -57,7 +57,7 @@ func (v *view) memberBusy(m agentproto.RoomMember) bool {
 // question, its trouble, or its approval. Who's doing what leaves it out,
 // so nothing that waits on the person shows twice above the composer.
 func (v *view) waitsOnPerson(m agentproto.RoomMember) bool {
-	if m.Trouble != "" {
+	if a, ok := v.asked(); m.Trouble != "" || ok && a.ID == m.ID {
 		return true
 	}
 	if sess, ok := v.ctrl.host.FindSession(m.SessionID); ok && sess.PendingApprovalCount > 0 {
@@ -69,6 +69,25 @@ func (v *view) waitsOnPerson(m agentproto.RoomMember) bool {
 		}
 	}
 	return false
+}
+
+// asked is the member whose word to the person ended the room's talk, while
+// nobody works: the room waits on the person's answer.
+func (v *view) asked() (agentproto.RoomMember, bool) {
+	e := v.e
+	if e.AskedBy == "" || e.State == agentproto.RoomStatePaused || !e.Live() {
+		return agentproto.RoomMember{}, false
+	}
+	m, ok := e.Member(e.AskedBy)
+	if !ok || m.Left {
+		return agentproto.RoomMember{}, false
+	}
+	for _, other := range v.activeMembers() {
+		if v.memberBusy(other) {
+			return agentproto.RoomMember{}, false
+		}
+	}
+	return m, true
 }
 
 // heldTask is the task a member works on or asks about.
@@ -97,10 +116,25 @@ func taskStep(t agentproto.RoomTask) string {
 func (v *view) activityOf(m agentproto.RoomMember) activity {
 	tx := v.tx
 	a := activity{m: m}
+	// Once the room is over, what each member did there.
+	if !v.e.Live() {
+		switch {
+		case m.ID == v.e.Reviewer:
+			a.text = tx.RoomActivityReviewed()
+		case m.Done == 0:
+			a.text = tx.RoomActivityNoTasks()
+		default:
+			a.text = tx.RoomActivityDoneFmt(m.Done)
+		}
+		return a
+	}
 	sess, ok := v.ctrl.host.FindSession(m.SessionID)
 	a.busy = ok && sess.HasActiveWork()
 	task, holds := v.heldTask(m.ID)
+	asked, waits := v.asked()
 	switch {
+	case waits && asked.ID == m.ID:
+		a.text = tx.RoomActivityWaitsAnswer()
 	case m.Trouble != "":
 		a.text, a.warn = tx.RoomActivityTroubleFmt(m.Trouble), true
 	case ok && sess.PendingApprovalCount > 0:
@@ -492,6 +526,9 @@ func (v *view) waiting(c *ui.Context) {
 			v.askItem(c, t)
 		}
 	}
+	if m, ok := v.asked(); ok {
+		v.answerItem(c, m)
+	}
 	for _, m := range v.activeMembers() {
 		sess, ok := v.ctrl.host.FindSession(m.SessionID)
 		switch {
@@ -604,6 +641,25 @@ func (v *view) waitItem(c *ui.Context, key string, m *agentproto.RoomMember, tex
 	})
 }
 
+// answerItem is a member that said something to the person and waits for
+// the answer: Reply starts it in the composer.
+func (v *view) answerItem(c *ui.Context, m agentproto.RoomMember) {
+	p, st := v.p, v.st
+	key := "answer-" + m.ID
+	v.waitSurface(c, key, func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			v.avatar(c, m, 20, false)
+			ui.Text(c, v.tx.RoomMemberWaitsAnswerFmt(m.Name)).FontSize(12.5).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
+			kit.SettingsButton(c, key+"-reply-"+v.args.BlockID, p, v.tx.RoomReply()).OnClick(func() {
+				if strings.TrimSpace(st.composer.draft) == "" {
+					st.composer.draft = "@" + m.Name + " "
+				}
+				st.composer.input.Focus(c)
+			})
+		})
+	})
+}
+
 // waitTaskItem is a task nobody can take, which the person gives to somebody.
 func (v *view) waitTaskItem(c *ui.Context, t agentproto.RoomTask, text string) {
 	p := v.p
@@ -692,7 +748,7 @@ func (v *view) composer(c *ui.Context) {
 			})
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
-			in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Grow(1).MinWidth(0).MinHeight(22).MaxHeight(160).
+			in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).Grow(1).MinWidth(0).MinHeight(22).MaxHeight(160).
 				FontSize(14).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(placeholder).Label(tx.RoomComposerLabel()).
 				Padding(3, 0)
 			in.OnTextKey(func(k ui.TextKey) bool {

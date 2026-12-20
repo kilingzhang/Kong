@@ -34,6 +34,7 @@ const (
 	RoomRecordTrouble    = "trouble"
 	RoomRecordReview     = "review"
 	RoomRecordFinished   = "finished"
+	RoomRecordBrought    = "brought"
 )
 
 // Authors that are not members.
@@ -120,6 +121,7 @@ type RoomRecord struct {
 	Trouble    *RoomTrouble    `json:"trouble,omitempty"`
 	Review     *RoomReview     `json:"review,omitempty"`
 	Finished   *RoomFinished   `json:"finished,omitempty"`
+	Brought    *RoomBrought    `json:"brought,omitempty"`
 }
 
 // RoomOpen is a room's first record.
@@ -234,6 +236,14 @@ type RoomMerged struct {
 	Files  []string `json:"files,omitempty"`
 }
 
+// RoomBrought records that the person brought the room's work into their
+// checkout of the project. Commit is empty when there was nothing new; Files
+// are what the merge changed there.
+type RoomBrought struct {
+	Commit string   `json:"commit"`
+	Files  []string `json:"files,omitempty"`
+}
+
 // RoomConflict records that a finished task did not merge; it goes back to its holder.
 type RoomConflict struct {
 	Task  string   `json:"task"`
@@ -318,20 +328,28 @@ type RoomTask struct {
 
 // Room is a room as worked out from its records.
 type Room struct {
-	ID         string       `json:"id"`
-	ProjectID  string       `json:"project_id"`
-	Title      string       `json:"title"`
-	Goal       string       `json:"goal"`
-	Mode       string       `json:"mode"`
-	Files      string       `json:"files"`
-	BaseBranch string       `json:"base_branch,omitempty"`
-	Branch     string       `json:"branch,omitempty"`
-	Starters   []string     `json:"starters,omitempty"`
-	Bot        string       `json:"bot,omitempty"`
-	Opener     string       `json:"opener,omitempty"`
-	State      string       `json:"state"`
-	PausedBy   string       `json:"paused_by,omitempty"`
-	PausedWhy  string       `json:"paused_why,omitempty"`
+	ID         string   `json:"id"`
+	ProjectID  string   `json:"project_id"`
+	Title      string   `json:"title"`
+	Goal       string   `json:"goal"`
+	Mode       string   `json:"mode"`
+	Files      string   `json:"files"`
+	BaseBranch string   `json:"base_branch,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	Starters   []string `json:"starters,omitempty"`
+	Bot        string   `json:"bot,omitempty"`
+	Opener     string   `json:"opener,omitempty"`
+	State      string   `json:"state"`
+	PausedBy   string   `json:"paused_by,omitempty"`
+	PausedWhy  string   `json:"paused_why,omitempty"`
+	// AskedBy is the member whose word to the person, or to everybody, is
+	// the room's last word while it goes: the room waits on the person's
+	// answer.
+	AskedBy string `json:"asked_by,omitempty"`
+	// Brought is the room's work last brought into the person's checkout, at
+	// record BroughtSeq; a later record means there may be more to bring.
+	Brought    *RoomBrought `json:"brought,omitempty"`
+	BroughtSeq int64        `json:"brought_seq,omitempty"`
 	Members    []RoomMember `json:"members,omitempty"`
 	Tasks      []RoomTask   `json:"tasks,omitempty"`
 	Reviewer   string       `json:"reviewer,omitempty"`

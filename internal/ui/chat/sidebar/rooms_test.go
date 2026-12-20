@@ -38,6 +38,14 @@ func TestRoomMembersStayUnderTheRoomAndQuiet(t *testing.T) {
 	if len(room.Children) != 3 {
 		t.Fatalf("room family = %+v, want its three members under it", room)
 	}
+	for _, child := range room.Children {
+		if child.HasUnread {
+			t.Errorf("member %s asks to be read; its result is the room's", child.ID)
+		}
+	}
+	if host.sessions[0].HasUnread != true {
+		t.Error("quieting a member changed the shared index")
+	}
 	if ctrl.isFamilyExpanded(room, "") {
 		t.Error("a room's member chats open by themselves")
 	}

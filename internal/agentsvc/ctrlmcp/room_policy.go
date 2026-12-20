@@ -79,7 +79,7 @@ func roomToolDecls() []ToolDecl {
 			NoReview:      true,
 		}
 	}
-	open := decl(ToolRoomOpen, "open", "Open a room: agents that do one job together from a shared task list, with you as the opener who splits the job. Kong runs the list, wakes members when there is something for them, and starts a session for each member you name. A bot opens one for the person in one of their projects; the first member opens it, and Kong tells the bot when it needs the person or ends.", agentproto.CapabilityRiskWrite, schemaRoomOpen, exposeRoomOpen)
+	open := decl(ToolRoomOpen, "open", "Open a room: agents that do one job together from a shared task list, with you as the opener who splits the job. Kong runs the list, wakes members when there is something for them, and starts a session for each member you name. A bot opens one for the person in one of their projects; the first member opens it, and Kong tells the bot when it needs the person or ends. Open one instead of using your own subagents when the person asks for several agents to work together, or when the job needs different agents or another computer; for quick lookups inside your own work, keep using your own subagents.", agentproto.CapabilityRiskWrite, schemaRoomOpen, exposeRoomOpen)
 	// A bot's room starts sessions, which Auto Review sees as it sees
 	// session_start (docs/specs/bots.md 9.2). Nobody else is reviewed.
 	open.NoReview = false

@@ -70,6 +70,9 @@ type Args struct {
 	PaneW   float32
 	// Phone is a full-width phone page: the details open over the room.
 	Phone bool
+	// Back, when set, returns the pane to the chat it showed before: a
+	// Bot's room opens in place of the Bot's chat (docs/specs/hive.md 7.6).
+	Back func()
 }
 
 // Controller draws rooms and keeps each room pane's state.
@@ -101,7 +104,8 @@ type paneState struct {
 	feed     feedState
 	composer composerState
 	shown    shownState
-	bring    bringState
+	// bringConflict says why the last Bring into my branch did not go in.
+	bringConflict string
 	// confirmEnd, confirmDelete and confirmBring ask before ending the
 	// room, before deleting it, and before bringing its work into the
 	// person's branch.
@@ -118,14 +122,19 @@ type paneState struct {
 // feedState is the conversation: where it is scrolled, whether it follows
 // its end, and its rows as of the store's rev, in tx's words.
 type feedState struct {
-	scroll   ui.ScrollState
-	pinned   bool
-	lastSeq  int64
-	lastMaxY float32
-	rows     []feedRow
-	rev      uint64
-	tx       locales.Messages
-	expanded map[int64]bool
+	scroll ui.ScrollState
+	pinned bool
+	// following is the feed's own glide to its end: the end may grow while
+	// it glides, so the feed lands on the end there is once it stops.
+	following bool
+	lastSeq   int64
+	// lastMaxY and lastY are the scroll as the last frame left it, which
+	// tells the person's scrolling from the conversation's growing.
+	lastMaxY, lastY float32
+	rows            []feedRow
+	rev             uint64
+	tx              locales.Messages
+	expanded        map[int64]bool
 }
 
 // composerState is the person's message being written. sendNow sends it:
@@ -134,6 +143,8 @@ type composerState struct {
 	draft   string
 	sending bool
 	sendNow bool
+	// input is the text area, which Reply puts the caret in.
+	input ui.Handle
 }
 
 // shownState says which of the pane's parts are open.
@@ -141,12 +152,6 @@ type shownState struct {
 	details bool
 	who     bool
 	tasks   bool
-}
-
-// bringState is how the last Bring into my branch went.
-type bringState struct {
-	result   string
-	conflict bool
 }
 
 func (ctrl *Controller) pane(blockID, roomKey string) *paneState {

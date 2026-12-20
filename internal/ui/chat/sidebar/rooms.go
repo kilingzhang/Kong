@@ -41,6 +41,10 @@ func (s *Controller) addRoomParents(allByID map[string]*agentproto.Session, pool
 	merged := make(map[string]string, len(overrides)+4*len(rooms))
 	maps.Copy(merged, overrides)
 	parents := make([]agentproto.Session, len(rooms))
+	// A member's result is the room's: the person reads it in the room, so
+	// its chat asks nobody to read it. Such members show as copies, since
+	// the index is shared.
+	var quiet map[string]*agentproto.Session
 	for i, r := range rooms {
 		parents[i] = agentproto.Session{ID: r.Key, Title: r.Title, ProjectID: r.ProjectID, Status: "idle", CreatedAt: r.OpenedAtMs, UpdatedAt: r.ChangedMs}
 		if r.Busy {
@@ -53,9 +57,24 @@ func (s *Controller) addRoomParents(allByID map[string]*agentproto.Session, pool
 		allByID[r.Key] = &parents[i]
 		pool = append(pool, &parents[i])
 		for _, sid := range r.MemberSessions {
-			if _, ok := allByID[sid]; ok {
-				merged[rawSessionID(sid)] = rawSessionID(r.Key)
+			sess, ok := allByID[sid]
+			if !ok {
+				continue
 			}
+			merged[rawSessionID(sid)] = rawSessionID(r.Key)
+			if sess.HasUnread {
+				cp := *sess
+				cp.HasUnread = false
+				if quiet == nil {
+					quiet = map[string]*agentproto.Session{}
+				}
+				quiet[sid], allByID[sid] = &cp, &cp
+			}
+		}
+	}
+	for i, sess := range pool {
+		if cp, ok := quiet[sess.ID]; ok {
+			pool[i] = cp
 		}
 	}
 	return pool, merged

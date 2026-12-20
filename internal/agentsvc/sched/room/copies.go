@@ -269,7 +269,11 @@ func (m *Module) BringIn(ctx context.Context, roomID string) (Merge, error) {
 			return Merge{}, fmt.Errorf("room: %s is not merged into the room branch yet", t.ID)
 		}
 	}
-	return m.copies.BringIn(ctx, room.ProjectID, room.BaseBranch, room.Branch, fmt.Sprintf("Bring in %s (%s)", room.Title, room.ID))
+	res, err := m.copies.BringIn(ctx, room.ProjectID, room.BaseBranch, room.Branch, fmt.Sprintf("Bring in %s (%s)", room.Title, room.ID))
+	if err == nil && len(res.Conflicts) == 0 {
+		m.recordBrought(roomID, res)
+	}
+	return res, err
 }
 
 // roomAnyState is a room, live or ended.

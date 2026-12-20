@@ -724,6 +724,7 @@ func (s *Service) CheckReply(ctx context.Context, sessionID string, choice *agen
 		if sel, err = s.ResolveProfile(agentproto.ProfileSlotVerifier, sess, &author); err != nil {
 			return agentproto.Session{}, err
 		}
+		sel = s.RunnableProfile(ctx, sel, sess)
 	}
 	ask, err := s.beginAsk(sess, true)
 	if err != nil {

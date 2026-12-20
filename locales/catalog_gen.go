@@ -54260,6 +54260,48 @@ func (msgs Messages) RoomOpenRoom() string {
 	return Catalog.Format(msgs.locale, "roomOpenRoom", nil)
 }
 
+// RoomMemberWaitsAnswerFmt says "{name} waits for your answer"
+// in the language the app shows.
+func RoomMemberWaitsAnswerFmt(name string) string {
+	return In(i18n.Locale()).RoomMemberWaitsAnswerFmt(name)
+}
+
+// RoomMemberWaitsAnswerFmt says "{name} waits for your answer"
+// in the language of msgs.
+func (msgs Messages) RoomMemberWaitsAnswerFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomMemberWaitsAnswerFmt", map[string]any{"name": name})
+}
+
+// RoomActivityWaitsAnswer says "Waits for your answer"
+// in the language the app shows.
+func RoomActivityWaitsAnswer() string { return In(i18n.Locale()).RoomActivityWaitsAnswer() }
+
+// RoomActivityWaitsAnswer says "Waits for your answer"
+// in the language of msgs.
+func (msgs Messages) RoomActivityWaitsAnswer() string {
+	return Catalog.Format(msgs.locale, "roomActivityWaitsAnswer", nil)
+}
+
+// RoomReply says "Reply"
+// in the language the app shows.
+func RoomReply() string { return In(i18n.Locale()).RoomReply() }
+
+// RoomReply says "Reply"
+// in the language of msgs.
+func (msgs Messages) RoomReply() string {
+	return Catalog.Format(msgs.locale, "roomReply", nil)
+}
+
+// RoomBackToChat says "Back to the chat"
+// in the language the app shows.
+func RoomBackToChat() string { return In(i18n.Locale()).RoomBackToChat() }
+
+// RoomBackToChat says "Back to the chat"
+// in the language of msgs.
+func (msgs Messages) RoomBackToChat() string {
+	return Catalog.Format(msgs.locale, "roomBackToChat", nil)
+}
+
 // SysNotifRoomWakeFmt says "{room}: {why}"
 // in the language the app shows.
 func SysNotifRoomWakeFmt(room string, why string) string {

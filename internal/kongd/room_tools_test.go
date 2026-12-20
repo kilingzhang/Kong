@@ -273,6 +273,15 @@ func TestKongPicksOnlyWhatRuns(t *testing.T) {
 			t.Fatalf("Kong picked %s for %s, which does not run here", mem.Agent, mem.Name)
 		}
 	}
+
+	// Have another agent check, with Kong picking, does the same.
+	checker, err := srv.agent.CheckReply(ctx, lead.ID, nil)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if got := agentproto.EngineForProfile(checker.EffectiveUserSelection()); got != agentproto.EngineCodex {
+		t.Fatalf("the check runs on %s, which does not run here", got)
+	}
 }
 
 func TestDeletingARoomArchivesOnlyWhatKongStarted(t *testing.T) {

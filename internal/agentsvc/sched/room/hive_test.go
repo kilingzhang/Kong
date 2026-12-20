@@ -368,6 +368,24 @@ func TestOwnCopiesComeTogetherOnTheRoomBranch(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(c.repo, "b.txt")); err != nil || string(b) != "from m2\n" {
 		t.Fatalf("bringing the work in puts it on main: %q %v", b, err)
 	}
+	r = roomNow(t, m, room.ID)
+	if r.Brought == nil || r.Brought.Commit == "" || r.BroughtSeq != r.LastSeq {
+		t.Fatalf("the room keeps what came in: %+v at %d of %d", r.Brought, r.BroughtSeq, r.LastSeq)
+	}
+	// Ended, it still takes its work being brought in, and keeps it over a restart.
+	if err := m.End(ctx, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.BringIn(ctx, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	m2 := New(h, Options{DB: m.db, Copies: c})
+	if err := m2.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m2.roomAnyState(room.ID); err != nil || got.State != agentproto.RoomStateEnded || got.Brought == nil || got.BroughtSeq != got.LastSeq || got.LastSeq != r.LastSeq+2 {
+		t.Fatalf("an ended room brought in again, after a restart: %+v %v", got, err)
+	}
 }
 
 func TestWorkThatDoesNotMergeGoesBackToItsMember(t *testing.T) {

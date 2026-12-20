@@ -611,6 +611,14 @@ func (a *Controller) BindActivePaneToSession(sessionID string) {
 // already, or puts it into the block new chats go to.
 func (a *Controller) BindActivePaneToRoom(roomKey string) {
 	wl := a.Host.EnsureLayout()
+	// On the Bots side the room is a Bot's: it shows in place of the Bot's
+	// chat, so the sidebar stays on the Bots (docs/specs/hive.md 7.6).
+	if blk := wl.BotChatBlock(); wl.InBots() && blk != nil {
+		blk.RoomID = roomKey
+		a.Host.EnterPhoneThreadView()
+		a.Host.InvalidateAllWindows()
+		return
+	}
 	if wl.ShowSessions() == nil {
 		return
 	}

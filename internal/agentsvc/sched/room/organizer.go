@@ -68,6 +68,11 @@ func (m *Module) apply(ctx context.Context, fx effects) {
 	}
 	for _, b := range fx.bind {
 		binding, title := b.binding, b.title
+		if cur, _, ok := m.host.FindSession(b.sessionID); ok && sameBinding(cur.Schedulers.Room, binding) && (title == "" || cur.Title == title) {
+			// Already bound, as after a restart: touching the session would
+			// move it up the sidebar as if it had done something.
+			continue
+		}
 		if _, err := m.host.UpdateSession(b.sessionID, func(s *agentproto.Session) {
 			s.Schedulers.Room = binding.Clone()
 			if title != "" {
@@ -635,4 +640,11 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func sameBinding(a, b *agentproto.RoomBinding) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

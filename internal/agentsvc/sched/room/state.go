@@ -43,12 +43,14 @@ type State struct {
 	// checks are the checks the final review ran on the whole.
 	checks []agentproto.RoomCheck
 	said   int
-	// lastAuthor wrote the room's last record.
-	lastAuthor string
-	members    []agentproto.RoomMember
-	tasks      []agentproto.RoomTask
-	memberIdx  map[string]int
-	taskIdx    map[string]int
+	// lastAuthor wrote the room's last record, and askedBy is the member
+	// whose word to the person it was, if it was one.
+	lastAuthor, askedBy string
+	brought             broughtIn
+	members             []agentproto.RoomMember
+	tasks               []agentproto.RoomTask
+	memberIdx           map[string]int
+	taskIdx             map[string]int
 }
 
 // NewState returns a room with no records yet.
@@ -78,6 +80,7 @@ func Replay(id string, records []agentproto.RoomRecord) (*State, error) {
 func (s *State) Clone() *State {
 	c := *s
 	c.open = cloneOpen(s.open)
+	c.brought.files = slices.Clone(s.brought.files)
 	c.members = slices.Clone(s.members)
 	c.tasks = make([]agentproto.RoomTask, len(s.tasks))
 	for i, t := range s.tasks {
@@ -126,6 +129,13 @@ func (s *State) View() agentproto.Room {
 	}
 	if s.paused {
 		r.PausedBy, r.PausedWhy = s.pausedBy, s.pausedWhy
+	}
+	if s.phase == phaseWorking || s.phase == phaseReviewing {
+		r.AskedBy = s.askedBy
+	}
+	if b := s.brought; b.seq != 0 {
+		r.Brought = &agentproto.RoomBrought{Commit: b.commit, Files: slices.Clone(b.files)}
+		r.BroughtSeq = b.seq
 	}
 	if len(s.members) > 0 {
 		r.Members = slices.Clone(s.members)
@@ -187,7 +197,8 @@ func (s *State) Apply(rec agentproto.RoomRecord) error {
 	if !s.opened && rec.Kind != agentproto.RoomRecordOpen {
 		return errors.New("the room is not open yet")
 	}
-	if s.phase == phaseEnded {
+	if s.phase == phaseEnded && rec.Kind != agentproto.RoomRecordBrought {
+		// Work can still be brought in from a room that ended.
 		return errors.New("the room has ended")
 	}
 	// Every rule checks the whole record before it changes anything.
@@ -195,6 +206,20 @@ func (s *State) Apply(rec agentproto.RoomRecord) error {
 		return err
 	}
 	s.lastSeq, s.lastAuthor = rec.Seq, rec.Author
+	_, byMember := s.member(rec.Author)
+	switch rec.Kind {
+	case agentproto.RoomRecordSay:
+		s.askedBy = ""
+		// A member's word to the person, or to everybody, is for the
+		// person to take up: a word to a member wakes that member instead.
+		if byMember && (rec.Say.To == agentproto.RoomAuthorPerson || rec.Say.To == "") {
+			s.askedBy = rec.Author
+		}
+	case agentproto.RoomRecordPause, agentproto.RoomRecordTrouble, agentproto.RoomRecordBrought:
+		// They say nothing to anybody: a question to the person stands.
+	default:
+		s.askedBy = ""
+	}
 	if rec.AtMs > s.changedMs {
 		s.changedMs = rec.AtMs
 	}
@@ -229,44 +254,10 @@ func (s *State) apply(rec agentproto.RoomRecord) error {
 		return s.applyReview(rec.Author, *rec.Review)
 	case agentproto.RoomRecordFinished:
 		return s.applyFinished(rec.Author, *rec.Finished)
+	case agentproto.RoomRecordBrought:
+		return s.applyBrought(rec.Seq, rec.Author, *rec.Brought)
 	}
 	return fmt.Errorf("unknown record kind %q", rec.Kind)
-}
-
-// checkBody accepts a record whose one body matches its kind.
-func checkBody(rec agentproto.RoomRecord) error {
-	set := map[string]bool{
-		agentproto.RoomRecordOpen:       rec.Open != nil,
-		agentproto.RoomRecordMember:     rec.Member != nil,
-		agentproto.RoomRecordMemberLeft: rec.MemberLeft != nil,
-		agentproto.RoomRecordSay:        rec.Say != nil,
-		agentproto.RoomRecordTaskAdd:    rec.TaskAdd != nil,
-		agentproto.RoomRecordTask:       rec.Task != nil,
-		agentproto.RoomRecordMerged:     rec.Merged != nil,
-		agentproto.RoomRecordConflict:   rec.Conflict != nil,
-		agentproto.RoomRecordCheck:      rec.Check != nil,
-		agentproto.RoomRecordPause:      rec.Pause != nil,
-		agentproto.RoomRecordTrouble:    rec.Trouble != nil,
-		agentproto.RoomRecordReview:     rec.Review != nil,
-		agentproto.RoomRecordFinished:   rec.Finished != nil,
-	}
-	has, known := set[rec.Kind]
-	if !known {
-		return fmt.Errorf("unknown record kind %q", rec.Kind)
-	}
-	if !has {
-		return fmt.Errorf("%s record has no %s body", rec.Kind, rec.Kind)
-	}
-	n := 0
-	for _, v := range set {
-		if v {
-			n++
-		}
-	}
-	if n != 1 {
-		return fmt.Errorf("%s record carries %d bodies", rec.Kind, n)
-	}
-	return nil
 }
 
 func (s *State) applyOpen(rec agentproto.RoomRecord) error {

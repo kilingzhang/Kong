@@ -137,10 +137,18 @@ func (h *chatHost) RenderBotRoomCard(c *ui.Context, o chat.BotRoomCardOpts) {
 
 // RenderRoomPane draws a room in a chat block.
 func (h *chatHost) RenderRoomPane(c *ui.Context, o chat.RoomPaneOpts) {
-	h.a.roomUI().Render(c, roomui.Args{
+	args := roomui.Args{
 		Theme: o.Theme, Palette: o.Palette, Metrics: o.Metrics, Tx: o.Tx,
 		BlockID: o.Block.ID, RoomKey: o.Block.RoomID, PaneW: o.PaneW, Phone: kit.IsPhoneWorkspace(c),
-	})
+	}
+	// A Bot's room shows in place of the Bot's chat, which it goes back to.
+	if blk := o.Block; blk == h.a.wsCtrl().EnsureLayout().BotChatBlock() {
+		args.Back = func() {
+			blk.RoomID = ""
+			h.a.invalidateAllWindows()
+		}
+	}
+	h.a.roomUI().Render(c, args)
 }
 
 // roomBusy reports whether any member of a room has a turn going.
@@ -170,7 +178,7 @@ func (a *app) roomOverviewCard(tx locales.Messages, e *agentchat.RoomEntry, acti
 		}
 	}
 	busy := a.roomBusy(e)
-	waiting := len(a.roomUI().WaitingLines(e, tx))
+	waiting := a.roomUI().NeedsYou(e, tx)
 	card := overviewui.SessionCard{
 		ID: e.Key, Title: kit.FirstNonEmptyString(e.Title, tx.RoomOpenTitle()), Project: project,
 		Host:   kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr().ServerLabel(e.ServerID)),
