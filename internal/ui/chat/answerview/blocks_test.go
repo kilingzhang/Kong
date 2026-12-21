@@ -203,3 +203,19 @@ func TestAlignReadsCSSNames(t *testing.T) {
 		}
 	}
 }
+
+func TestSliderValueGroupsLargeNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		value, step float64
+		want        string
+	}{
+		{25000, 500, "25,000"},
+		{2024, 1, "2024"},
+		{6.5, 0.1, "6.5"},
+		{-12500.25, 0.25, "-12,500.25"},
+	} {
+		if got := formatSliderValue(tc.value, tc.step); got != tc.want {
+			t.Errorf("formatSliderValue(%v, %v) = %q, want %q", tc.value, tc.step, got, tc.want)
+		}
+	}
+}

@@ -302,13 +302,19 @@ func drawSlider(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	})
 }
 
-// formatSliderValue shows a slider's value to its step's precision.
+// formatSliderValue shows a slider's value to its step's precision, with
+// thousands separated from five digits up so a year such as 2024 stays whole.
 func formatSliderValue(f, step float64) string {
 	decimals := 0
 	if step > 0 && step < 1 {
-		decimals = int(math.Ceil(-math.Log10(step) - 1e-9))
+		_, frac, _ := strings.Cut(strconv.FormatFloat(step, 'f', -1, 64), ".")
+		decimals = len(frac)
 	}
-	return strconv.FormatFloat(f, 'f', min(decimals, 4), 64)
+	num := strconv.FormatFloat(f, 'f', min(decimals, 4), 64)
+	if math.Abs(f) >= 10000 {
+		num = groupChartDigits(num)
+	}
+	return num
 }
 
 // drawTabs draws a Tabs' Tab children as a segmented control above the
