@@ -78,6 +78,8 @@ func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout 
 func (h *fakeChatHost) Rooms() *agentchat.RoomsController                    { return nil }
 func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
 func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}
+func (h *fakeChatHost) RenderRoomWakeRow(*ui.Context, RoomWakeRowOpts)       {}
+func (h *fakeChatHost) RoomMemberName(string) string                         { return "" }
 func (h *fakeChatHost) OpenRoomSheet(string, string, string)                 {}
 func (h *fakeChatHost) OpenRoom(string)                                      {}
 

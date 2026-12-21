@@ -128,6 +128,10 @@ type SubsystemHost interface {
 	RenderRoomPane(c *ui.Context, opts RoomPaneOpts)
 	// RenderRoomMemberLine names the room a session is a member of, if any.
 	RenderRoomMemberLine(c *ui.Context, opts RoomMemberLineOpts)
+	// RoomMemberName is the name a session has in its room, or empty.
+	RoomMemberName(sessionID string) string
+	// RenderRoomWakeRow shows who woke a room member and why.
+	RenderRoomWakeRow(c *ui.Context, opts RoomWakeRowOpts)
 	// RenderBotRoomCard draws a room a bot opened as a card in its chat.
 	RenderBotRoomCard(c *ui.Context, opts BotRoomCardOpts)
 	// OpenRoomSheet asks who works together on goal, in a project or from a chat.

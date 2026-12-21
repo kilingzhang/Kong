@@ -76,7 +76,21 @@ func agentUnphasedNoteBeforeWork(it, next *AgentRenderItem) bool {
 	return false
 }
 
+// agentHookWorthShowing reports a hook run the person needs to see: one that
+// did not go through. A hook that ran fine, or is still running, is the
+// engine's own setup and nothing the agent did, so the chat passes over it.
+func agentHookWorthShowing(it *AgentRenderItem) bool {
+	switch strings.TrimSpace(it.Status) {
+	case "", "running", "completed":
+		return false
+	}
+	return true
+}
+
 func flushAgentTurnSegmentItems(curItems []*AgentRenderItem, curTurnID string, active bool) []AgentTurnSegment {
+	curItems = slices.DeleteFunc(slices.Clone(curItems), func(it *AgentRenderItem) bool {
+		return it != nil && it.Kind == "hook" && !agentHookWorthShowing(it)
+	})
 	if len(curItems) == 0 {
 		return nil
 	}
@@ -111,6 +125,21 @@ func flushAgentTurnSegmentItems(curItems []*AgentRenderItem, curTurnID string, a
 			continue
 		}
 		prefix = append(prefix, it)
+	}
+	if emittedAnswer {
+		// A hook that failed after the answer, such as a Stop hook, belongs
+		// to the work that led to it: it joins that work's summary line
+		// instead of standing as a step of its own under the answer.
+		var rest []*AgentRenderItem
+		for _, it := range prefix {
+			if it != nil && it.Kind == "hook" {
+				last := &out[len(out)-1]
+				last.TraceItems = append(slices.Clip(last.TraceItems), it)
+				continue
+			}
+			rest = append(rest, it)
+		}
+		prefix = rest
 	}
 	if !emittedAnswer {
 		out = append(out, AgentTurnSegment{

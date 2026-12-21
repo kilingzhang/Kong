@@ -204,14 +204,14 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 		if opts.Caller != "" && mem.SessionID == opts.Caller {
 			continue
 		}
-		why := "The room opened: read up, and take a part as soon as there is one for you"
+		why, reason := "The room opened: read up, and take a part as soon as there is one for you", agentproto.RoomWakeOpenJoin
 		switch {
 		case opts.Mode == agentproto.RoomModeEach:
-			why = "The room opened: work the question out on your own"
+			why, reason = "The room opened: work the question out on your own", agentproto.RoomWakeOpenEach
 		case mid == lr.state.opener():
-			why = "The room opened and you split the job"
+			why, reason = "The room opened and you split the job", agentproto.RoomWakeOpenSplit
 		}
-		if w, ok := m.wakeLocked(lr, mid, why); ok {
+		if w, ok := m.wakeLocked(lr, mid, why, agentproto.KongWake(reason, "")); ok {
 			fx.add(w)
 		}
 	}
@@ -372,7 +372,8 @@ func (m *Module) Say(ctx context.Context, roomID, author string, say agentproto.
 		from = mem.Name
 	}
 	for _, id := range wake {
-		if w, ok := m.wakeLocked(lr, id, from+": "+agentproto.TruncateRunes(firstLine(say.Text), 120)); ok {
+		said := agentproto.TruncateRunes(firstLine(say.Text), 120)
+		if w, ok := m.wakeLocked(lr, id, from+": "+said, agentproto.RoomWakeNote{From: from, Text: said}); ok {
 			fx.add(w)
 		}
 	}
@@ -481,7 +482,7 @@ func (m *Module) changeTask(ctx context.Context, roomID, author string, c agentp
 		refresh = refreshFor(lr, holder)
 		if c.Action == agentproto.RoomTaskGive && author == agentproto.RoomAuthorPerson {
 			lr.rounds = 0
-			if w, ok := m.wakeLocked(lr, holder, fmt.Sprintf("You were given task %s: %s", t.ID, t.Title)); ok {
+			if w, ok := m.wakeLocked(lr, holder, fmt.Sprintf("You were given task %s: %s", t.ID, t.Title), agentproto.KongWake(agentproto.RoomWakeTaskGiven, t.Title)); ok {
 				fx.add(w)
 			}
 		}
@@ -499,7 +500,8 @@ func (m *Module) changeTask(ctx context.Context, roomID, author string, c agentp
 		}
 	case agentproto.RoomTaskAnswer:
 		lr.rounds = 0
-		if w, ok := m.wakeLocked(lr, holder, fmt.Sprintf("The person answered about task %s: %s", t.ID, agentproto.TruncateRunes(firstLine(c.Answer), 120))); ok {
+		answer := agentproto.TruncateRunes(firstLine(c.Answer), 120)
+		if w, ok := m.wakeLocked(lr, holder, fmt.Sprintf("The person answered about task %s: %s", t.ID, answer), agentproto.RoomWakeNote{From: agentproto.RoomAuthorPerson, Text: answer}); ok {
 			fx.add(w)
 		}
 	}

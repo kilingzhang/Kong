@@ -566,6 +566,10 @@ func (a *Controller) renderWorkedForDisclosure(
 	if sum.CompactionCount > 0 {
 		compactionSuffix = tx.AgentTraceCompactions(sum.CompactionCount)
 	}
+	hookSuffix := ""
+	if sum.FailedHookCount > 0 {
+		hookSuffix = tx.AgentTraceFailedHooks(sum.FailedHookCount)
+	}
 	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
 	bodyProg := a.Host.AgentProgress(col, "worked-open-"+traceKey, workedExpanded, c)
 	if pv != nil && ((workedExpanded && bodyProg < 0.999) || (!workedExpanded && bodyProg > 0.005)) {
@@ -579,6 +583,9 @@ func (a *Controller) renderWorkedForDisclosure(
 			}
 			if compactionSuffix != "" {
 				accessLabel += " " + compactionSuffix
+			}
+			if hookSuffix != "" {
+				accessLabel += " " + hookSuffix
 			}
 			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
 				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(kit.TraceRowSize(c, 26)).
@@ -608,6 +615,9 @@ func (a *Controller) renderWorkedForDisclosure(
 							labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
 						if compactionSuffix != "" {
 							ui.Text(c, compactionSuffix).FontSize(traceFont).TextColor(chevCol).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+						if hookSuffix != "" {
+							ui.Text(c, hookSuffix).FontSize(traceFont).TextColor(p.Warning).FontFeatures("tnum").SingleLine().Shrink(0)
 						}
 					})
 					kit.RenderAgentTraceCompactChevron(c, bodyProg*90, chevCol)

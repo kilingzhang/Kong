@@ -162,16 +162,10 @@ func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
 		})
 	})
 	v.ctrl.host.AttachMenu(c, p, row, "room-member-menu-"+m.ID, m.Name, func() []kit.ActionSheetItem {
-		items := []kit.ActionSheetItem{{Label: tx.RoomOpenSession(), Run: func() { v.ctrl.host.OpenSession(m.SessionID) }}}
+		items := v.memberActions(m)
 		if m.Left || !e.Live() {
 			return items
 		}
-		items = append(items, kit.ActionSheetItem{Label: tx.RoomTalkTo(), Run: func() {
-			st.composer.draft = "@" + m.Name + " " + strings.TrimLeft(dropMention(v, st.composer.draft), " ")
-			if v.args.Phone {
-				st.shown.details = false
-			}
-		}})
 		items = append(items, kit.ActionSheetItem{Separator: true}, kit.ActionSheetItem{Label: tx.RoomRemoveMember(), Destructive: true, Run: func() {
 			key := "remove-" + m.ID
 			st.busy[key] = true
@@ -310,50 +304,64 @@ func (v *view) filesSection(c *ui.Context) {
 	})
 }
 
-// timeline is a thin line of the room's main moments.
-func (v *view) timeline(c *ui.Context) {
-	p := v.p
-	type moment struct {
-		at   int64
-		text string
-		tone ui.Color
-	}
-	var list []moment
-	for _, r := range v.rows() {
-		switch r.kind {
-		case rowSystem, rowWarn:
-			tone := p.Tertiary
-			if r.kind == rowWarn {
-				tone = p.Warning
+// moments are the room's main moments, from every record: what the
+// conversation folds away is still in the timeline.
+func (v *view) moments() []feedRow {
+	st := v.st
+	if rev := v.ctrl.host.Rooms().Rev(); st.timeline == nil || st.timelineRev != rev {
+		out := []feedRow{}
+		for _, r := range buildFeed(v.e, v.tx) {
+			switch r.kind {
+			case rowSystem, rowWarn, rowTaskDone, rowFinished:
+				out = append(out, r)
 			}
-			list = append(list, moment{r.atMs, r.text, tone})
-		case rowTaskDone:
-			list = append(list, moment{r.atMs, v.tx.RoomFinishedTaskByFmt(v.names.of(r.author), v.names.task(r.task)), p.Success})
-		case rowFinished:
-			list = append(list, moment{r.atMs, v.tx.RoomFinishedTitle(), p.Accent})
 		}
+		st.timeline, st.timelineRev = out, rev
 	}
+	return st.timeline
+}
+
+// timeline is a thin line of the room's main moments; one takes the
+// conversation there.
+func (v *view) timeline(c *ui.Context) {
+	p, tx := v.p, v.tx
+	list := v.moments()
 	if len(list) == 0 {
 		return
 	}
 	if len(list) > 40 {
 		list = list[len(list)-40:]
 	}
-	v.section(c, v.tx.RoomTimeline(), func() {
+	v.section(c, tx.RoomTimeline(), func() {
 		ui.Column(c).FillWidth().Children(func() {
 			for i, m := range list {
-				ui.Row(c.Key(i)).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+				text, tone := m.text, p.Tertiary
+				switch m.kind {
+				case rowWarn:
+					tone = p.Warning
+				case rowTaskDone:
+					text, tone = tx.RoomFinishedTaskByFmt(v.names.of(m.author), v.names.task(m.task)), p.Success
+				case rowFinished:
+					text, tone = tx.RoomFinishedTitle(), p.Accent
+				}
+				row := ui.ButtonBase(c.Key("moment-" + strconv.FormatInt(m.seq, 10))).FillWidth().Gap(8).Radius(6).AlignItems(ui.Start).Justify(ui.Start).Label(text)
+				if kit.TouchHover(c, row) {
+					row.Background(p.Hover)
+				}
+				row.Children(func() {
 					ui.Column(c).Width(9).Shrink(0).AlignItems(ui.Center).FillHeight().Children(func() {
-						ui.Box(c).Size(7, 7).Radius(4).Background(m.tone).Margin(5, 0, 0, 0)
+						ui.Box(c).Size(7, 7).Radius(4).Background(tone).Margin(5, 0, 0, 0)
 						if i < len(list)-1 {
 							ui.Box(c).Width(1).Grow(1).MinHeight(8).Background(p.Border)
 						}
 					})
 					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Padding(0, 0, 8, 0).Children(func() {
-						ui.Text(c, m.text).FontSize(12).TextColor(p.Text).Shrink(1).MinWidth(0)
-						ui.Text(c, clock(m.at)).FontSize(10.5).TextColor(p.Tertiary)
+						ui.Text(c, text).FontSize(12).TextColor(p.Text).Shrink(1).MinWidth(0)
+						ui.Text(c, clock(m.atMs)).FontSize(10.5).TextColor(p.Tertiary)
 					})
 				})
+				seq := m.seq
+				row.OnClick(func() { v.show(seq) })
 			}
 		})
 	})

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -297,6 +298,48 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	}
 }
 
+// TestRoomFeedLetsGoOnASmallScroll checks that the wheel and the touchpad
+// leave the end of a room however little each step moves.
+func TestRoomFeedLetsGoOnASmallScroll(t *testing.T) {
+	for name, scroll := range map[string]func(*testpreview.Tester){
+		"wheel":    func(tt *testpreview.Tester) { tt.Wheel(740, 400, 0, -12) },
+		"touchpad": func(tt *testpreview.Tester) { tt.Scroll(740, 400, 0, -6) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newRoomUITest(t, 1440, 900)
+			r, recs := rt.workingRoom()
+			for i := range 30 {
+				recs = append(recs, agentproto.RoomRecord{Author: "m" + strconv.Itoa(1+i%3), Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "The sums now group by category."}})
+			}
+			recs = append(recs, agentproto.RoomRecord{Author: "m2", Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "The last line."}})
+			rt.put(r, recs)
+			rt.a.openRoom(r.ID)
+			settle := func() {
+				for range 4 {
+					rt.tt.Advance(100 * time.Millisecond)
+					rt.tt.Frame()
+				}
+			}
+			settle()
+			lastLine := func() float32 {
+				at, ok := rt.tt.Find("The last line.")
+				if !ok {
+					t.Fatalf("the last line is not drawn; texts=%v", rt.tt.Texts())
+				}
+				return at.Y
+			}
+			end := lastLine()
+			for range 3 {
+				scroll(rt.tt)
+				settle()
+			}
+			if got := lastLine(); got <= end {
+				t.Fatalf("the feed stayed at its end: last line at %v, was %v", got, end)
+			}
+		})
+	}
+}
+
 // TestRoomFeedFollowsItsEnd checks that a room read at its end stays at its
 // end while messages come in, also when more come while it glides there.
 func TestRoomFeedFollowsItsEnd(t *testing.T) {
@@ -466,7 +509,7 @@ func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
 	}
 	e.State, e.PausedBy, e.AskedBy = agentproto.RoomStateWorking, "", "m1"
 	rt.click(ui.RoleButton, "Reply")
-	if !rt.tt.HasText(rt.a.msg().RoomToFmt("Jade")) {
+	if !rt.tt.HasText("→ Jade") {
 		t.Error("Reply does not start the answer to Jade")
 	}
 	rt.tt.Frame()
@@ -494,7 +537,11 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	rt.a.openRoom(r.ID)
 	rt.tt.Frame()
 	rt.tt.Advance(600 * time.Millisecond)
-	rt.see("Room finished", "View changes", "Bring into main")
+	// The conclusion closes the round: what led up to it folds under it.
+	rt.see("Conclusion", "View changes", "Bring into main", "How it went · 1 task · 1 message")
+	if rt.tt.HasText("Got it, plain text. Sums are next.") {
+		t.Error("a concluded round still shows the messages that led up to it")
+	}
 	if !hasPlaceholder(rt.tt, "Ask a follow-up") {
 		t.Error("a finished room does not offer a follow-up")
 	}
@@ -576,12 +623,22 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 	rt.tt.Frame()
 	rt.tt.Advance(600 * time.Millisecond)
 	rt.see("Orin asks about Write tests", "Round to cents", "Tasks")
-	if _, ok := rt.tt.AccessByRole(ui.RoleButton, "Ledger CLI"); !ok {
-		t.Error("the phone header does not name the room")
+	// One bar: the phone's header names the room and says how it is, and the
+	// room draws none of its own.
+	rt.see("Working · 1 of 4 done")
+	if _, ok := rt.tt.AccessByRole(ui.RoleButton, "Details"); ok {
+		t.Error("the room draws a second bar under the phone's header")
 	}
 	rt.snapshot("phone-light")
 
-	rt.click(ui.RoleButton, "Details")
+	rt.click(ui.RoleButton, rt.a.msg().LayoutPaneActions())
+	rt.see("Pause", "Details", "End room")
+	rt.snapshot("phone-menu-light")
+	rt.tt.Key(0, ui.KeyEscape)
+	rt.tt.Frame()
+	rt.tt.Advance(600 * time.Millisecond)
+
+	rt.click(ui.RoleButton, "Ledger CLI")
 	rt.see("Summary", "Members", "Timeline")
 	rt.snapshot("phone-details-light")
 	rt.click(ui.RoleButton, "Close details")

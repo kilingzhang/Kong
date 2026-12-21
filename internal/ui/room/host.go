@@ -84,6 +84,10 @@ type Controller struct {
 	// askDelete marks rooms whose pane asks to delete them when it next
 	// shows, as Delete room in the sidebar does.
 	askDelete map[string]bool
+	// wakeOpen marks the wake rows in members' chats opened to their whole line.
+	wakeOpen map[string]bool
+	// jumps are the records panes are asked to go to, by room.
+	jumps map[string]func(*agentchat.RoomEntry) int64
 }
 
 // AskDelete has the pane that shows roomKey ask whether to delete it.
@@ -113,6 +117,11 @@ type paneState struct {
 	confirmDelete bool
 	confirmBring  bool
 	taskDraft     string
+	// openTask is the task of the list that shows everything about it.
+	openTask string
+	// timeline is the details' timeline as of timelineRev.
+	timeline    []feedRow
+	timelineRev uint64
 	// answers are the answers typed to members' questions, by task.
 	answers map[string]*string
 	// busy marks the actions on their way, so each runs once at a time.
@@ -135,6 +144,16 @@ type feedState struct {
 	rev             uint64
 	tx              locales.Messages
 	expanded        map[int64]bool
+	// open marks the folds of the conversation the person opened: earlier
+	// rounds, a conclusion's answers, and the rest of a round.
+	open map[string]bool
+	// seen is the last record that came while the person was at the end.
+	seen int64
+	// reveal is the row the person was taken to, since revealAt; it is
+	// scrolled to once, while revealScroll.
+	reveal       int64
+	revealAt     time.Time
+	revealScroll bool
 }
 
 // composerState is the person's message being written. sendNow sends it:
@@ -143,8 +162,14 @@ type composerState struct {
 	draft   string
 	sending bool
 	sendNow bool
-	// input is the text area, which Reply puts the caret in.
+	// input is the text area; put is a message started elsewhere in the room,
+	// which goes into it with the caret after it on the next frame.
 	input ui.Handle
+	put   string
+	// pick is the member suggested for a leading @name, and dismissed the
+	// draft the person closed the suggestions of.
+	pick      int
+	dismissed string
 }
 
 // shownState says which of the pane's parts are open.

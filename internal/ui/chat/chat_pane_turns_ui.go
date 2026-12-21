@@ -865,6 +865,9 @@ func (a *Controller) renderChatPaneTurnSegments(
 			return
 		}
 		if seg.NotificationItem != nil {
+			if a.renderRoomWakeNotification(c, t, p, kit.AgentTones(tones), tx, sess.ID, seg.NotificationItem) {
+				return
+			}
 			ownerSID, _ := kit.SplitServerEntityID(sess.ID)
 			targetBlockID := blk.ID
 			a.Host.Companion().RenderNotificationRow(c, companionui.NotificationRowArgs{

@@ -52780,6 +52780,306 @@ func (msgs Messages) CtrlMcpBotRoutineDeleted() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpBotRoutineDeleted", nil)
 }
 
+// RoomWakeLabelFmt says "{who}: {text}"
+// in the language the app shows.
+func RoomWakeLabelFmt(who string, text string) string {
+	return In(i18n.Locale()).RoomWakeLabelFmt(who, text)
+}
+
+// RoomWakeLabelFmt says "{who}: {text}"
+// in the language of msgs.
+func (msgs Messages) RoomWakeLabelFmt(who string, text string) string {
+	return Catalog.Format(msgs.locale, "roomWakeLabelFmt", map[string]any{"who": who, "text": text})
+}
+
+// RoomWakeOpenSplit says "The room opened: split the job"
+// in the language the app shows.
+func RoomWakeOpenSplit() string { return In(i18n.Locale()).RoomWakeOpenSplit() }
+
+// RoomWakeOpenSplit says "The room opened: split the job"
+// in the language of msgs.
+func (msgs Messages) RoomWakeOpenSplit() string {
+	return Catalog.Format(msgs.locale, "roomWakeOpenSplit", nil)
+}
+
+// RoomWakeOpenJoin says "The room opened: read up and take a part when there is one"
+// in the language the app shows.
+func RoomWakeOpenJoin() string { return In(i18n.Locale()).RoomWakeOpenJoin() }
+
+// RoomWakeOpenJoin says "The room opened: read up and take a part when there is one"
+// in the language of msgs.
+func (msgs Messages) RoomWakeOpenJoin() string {
+	return Catalog.Format(msgs.locale, "roomWakeOpenJoin", nil)
+}
+
+// RoomWakeOpenEach says "The room opened: work the question out on your own"
+// in the language the app shows.
+func RoomWakeOpenEach() string { return In(i18n.Locale()).RoomWakeOpenEach() }
+
+// RoomWakeOpenEach says "The room opened: work the question out on your own"
+// in the language of msgs.
+func (msgs Messages) RoomWakeOpenEach() string {
+	return Catalog.Format(msgs.locale, "roomWakeOpenEach", nil)
+}
+
+// RoomWakeToolsReady says "The room is open: go on with it"
+// in the language the app shows.
+func RoomWakeToolsReady() string { return In(i18n.Locale()).RoomWakeToolsReady() }
+
+// RoomWakeToolsReady says "The room is open: go on with it"
+// in the language of msgs.
+func (msgs Messages) RoomWakeToolsReady() string {
+	return Catalog.Format(msgs.locale, "roomWakeToolsReady", nil)
+}
+
+// RoomWakeTaskGivenFmt says "You were given {task}"
+// in the language the app shows.
+func RoomWakeTaskGivenFmt(task string) string { return In(i18n.Locale()).RoomWakeTaskGivenFmt(task) }
+
+// RoomWakeTaskGivenFmt says "You were given {task}"
+// in the language of msgs.
+func (msgs Messages) RoomWakeTaskGivenFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomWakeTaskGivenFmt", map[string]any{"task": task})
+}
+
+// RoomWakeTaskFreeFmt says "{task} is free for you"
+// in the language the app shows.
+func RoomWakeTaskFreeFmt(task string) string { return In(i18n.Locale()).RoomWakeTaskFreeFmt(task) }
+
+// RoomWakeTaskFreeFmt says "{task} is free for you"
+// in the language of msgs.
+func (msgs Messages) RoomWakeTaskFreeFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomWakeTaskFreeFmt", map[string]any{"task": task})
+}
+
+// RoomWakeTaskYoursFmt says "Nobody took {task}, so it is yours"
+// in the language the app shows.
+func RoomWakeTaskYoursFmt(task string) string { return In(i18n.Locale()).RoomWakeTaskYoursFmt(task) }
+
+// RoomWakeTaskYoursFmt says "Nobody took {task}, so it is yours"
+// in the language of msgs.
+func (msgs Messages) RoomWakeTaskYoursFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomWakeTaskYoursFmt", map[string]any{"task": task})
+}
+
+// RoomWakeTaskHeldFmt says "You still hold {task}"
+// in the language the app shows.
+func RoomWakeTaskHeldFmt(task string) string { return In(i18n.Locale()).RoomWakeTaskHeldFmt(task) }
+
+// RoomWakeTaskHeldFmt says "You still hold {task}"
+// in the language of msgs.
+func (msgs Messages) RoomWakeTaskHeldFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomWakeTaskHeldFmt", map[string]any{"task": task})
+}
+
+// RoomWakeTaskStopped says "You stopped while holding a task: finish it or give it back"
+// in the language the app shows.
+func RoomWakeTaskStopped() string { return In(i18n.Locale()).RoomWakeTaskStopped() }
+
+// RoomWakeTaskStopped says "You stopped while holding a task: finish it or give it back"
+// in the language of msgs.
+func (msgs Messages) RoomWakeTaskStopped() string {
+	return Catalog.Format(msgs.locale, "roomWakeTaskStopped", nil)
+}
+
+// RoomWakeSplitNowFmt says "{name} cannot go on: you split the job now"
+// in the language the app shows.
+func RoomWakeSplitNowFmt(name string) string { return In(i18n.Locale()).RoomWakeSplitNowFmt(name) }
+
+// RoomWakeSplitNowFmt says "{name} cannot go on: you split the job now"
+// in the language of msgs.
+func (msgs Messages) RoomWakeSplitNowFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomWakeSplitNowFmt", map[string]any{"name": name})
+}
+
+// RoomWakeConflictFmt says "{task} did not merge with the room's work"
+// in the language the app shows.
+func RoomWakeConflictFmt(task string) string { return In(i18n.Locale()).RoomWakeConflictFmt(task) }
+
+// RoomWakeConflictFmt says "{task} did not merge with the room's work"
+// in the language of msgs.
+func (msgs Messages) RoomWakeConflictFmt(task string) string {
+	return Catalog.Format(msgs.locale, "roomWakeConflictFmt", map[string]any{"task": task})
+}
+
+// RoomWakeReview says "Every task is done: check the whole result and write the conclusion"
+// in the language the app shows.
+func RoomWakeReview() string { return In(i18n.Locale()).RoomWakeReview() }
+
+// RoomWakeReview says "Every task is done: check the whole result and write the conclusion"
+// in the language of msgs.
+func (msgs Messages) RoomWakeReview() string {
+	return Catalog.Format(msgs.locale, "roomWakeReview", nil)
+}
+
+// RoomWakeReviewEach says "Every answer is in: write the one conclusion"
+// in the language the app shows.
+func RoomWakeReviewEach() string { return In(i18n.Locale()).RoomWakeReviewEach() }
+
+// RoomWakeReviewEach says "Every answer is in: write the one conclusion"
+// in the language of msgs.
+func (msgs Messages) RoomWakeReviewEach() string {
+	return Catalog.Format(msgs.locale, "roomWakeReviewEach", nil)
+}
+
+// RoomWakeReviewTakeoverFmt says "{name} could not finish the check: you check the whole result now"
+// in the language the app shows.
+func RoomWakeReviewTakeoverFmt(name string) string {
+	return In(i18n.Locale()).RoomWakeReviewTakeoverFmt(name)
+}
+
+// RoomWakeReviewTakeoverFmt says "{name} could not finish the check: you check the whole result now"
+// in the language of msgs.
+func (msgs Messages) RoomWakeReviewTakeoverFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomWakeReviewTakeoverFmt", map[string]any{"name": name})
+}
+
+// RoomWakeReviewReminder says "You are checking the whole result: write the conclusion, or say why you cannot"
+// in the language the app shows.
+func RoomWakeReviewReminder() string { return In(i18n.Locale()).RoomWakeReviewReminder() }
+
+// RoomWakeReviewReminder says "You are checking the whole result: write the conclusion, or say why you cannot"
+// in the language of msgs.
+func (msgs Messages) RoomWakeReviewReminder() string {
+	return Catalog.Format(msgs.locale, "roomWakeReviewReminder", nil)
+}
+
+// RoomWakeFreshLookFmt says "{name} failed a check twice: take a fresh look"
+// in the language the app shows.
+func RoomWakeFreshLookFmt(name string) string { return In(i18n.Locale()).RoomWakeFreshLookFmt(name) }
+
+// RoomWakeFreshLookFmt says "{name} failed a check twice: take a fresh look"
+// in the language of msgs.
+func (msgs Messages) RoomWakeFreshLookFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomWakeFreshLookFmt", map[string]any{"name": name})
+}
+
+// RoomWakeStandStill says "Nothing is on the list and nobody is working: split the job or finish the room"
+// in the language the app shows.
+func RoomWakeStandStill() string { return In(i18n.Locale()).RoomWakeStandStill() }
+
+// RoomWakeStandStill says "Nothing is on the list and nobody is working: split the job or finish the room"
+// in the language of msgs.
+func (msgs Messages) RoomWakeStandStill() string {
+	return Catalog.Format(msgs.locale, "roomWakeStandStill", nil)
+}
+
+// RoomWakeRoomNews says "The room has news for you to pass on"
+// in the language the app shows.
+func RoomWakeRoomNews() string { return In(i18n.Locale()).RoomWakeRoomNews() }
+
+// RoomWakeRoomNews says "The room has news for you to pass on"
+// in the language of msgs.
+func (msgs Messages) RoomWakeRoomNews() string {
+	return Catalog.Format(msgs.locale, "roomWakeRoomNews", nil)
+}
+
+// RoomWakeOther says "The room has something for you"
+// in the language the app shows.
+func RoomWakeOther() string { return In(i18n.Locale()).RoomWakeOther() }
+
+// RoomWakeOther says "The room has something for you"
+// in the language of msgs.
+func (msgs Messages) RoomWakeOther() string {
+	return Catalog.Format(msgs.locale, "roomWakeOther", nil)
+}
+
+// RoomConclusion says "Conclusion"
+// in the language the app shows.
+func RoomConclusion() string { return In(i18n.Locale()).RoomConclusion() }
+
+// RoomConclusion says "Conclusion"
+// in the language of msgs.
+func (msgs Messages) RoomConclusion() string {
+	return Catalog.Format(msgs.locale, "roomConclusion", nil)
+}
+
+// RoomConclusionByFmt says "{name} combined {count, plural, one {# answer} other {# answers}}"
+// in the language the app shows.
+func RoomConclusionByFmt(name string, count int) string {
+	return In(i18n.Locale()).RoomConclusionByFmt(name, count)
+}
+
+// RoomConclusionByFmt says "{name} combined {count, plural, one {# answer} other {# answers}}"
+// in the language of msgs.
+func (msgs Messages) RoomConclusionByFmt(name string, count int) string {
+	return Catalog.Format(msgs.locale, "roomConclusionByFmt", map[string]any{"name": name, "count": count})
+}
+
+// RoomAnswersFmt says "Answers from {names} · {count}"
+// in the language the app shows.
+func RoomAnswersFmt(names string, count int) string {
+	return In(i18n.Locale()).RoomAnswersFmt(names, count)
+}
+
+// RoomAnswersFmt says "Answers from {names} · {count}"
+// in the language of msgs.
+func (msgs Messages) RoomAnswersFmt(names string, count int) string {
+	return Catalog.Format(msgs.locale, "roomAnswersFmt", map[string]any{"names": names, "count": count})
+}
+
+// RoomWorkFmt says "How it went · {tasks, plural, one {# task} other {# tasks}} · {messages, plural, one {# message} other {# messages}}"
+// in the language the app shows.
+func RoomWorkFmt(tasks int, messages int) string {
+	return In(i18n.Locale()).RoomWorkFmt(tasks, messages)
+}
+
+// RoomWorkFmt says "How it went · {tasks, plural, one {# task} other {# tasks}} · {messages, plural, one {# message} other {# messages}}"
+// in the language of msgs.
+func (msgs Messages) RoomWorkFmt(tasks int, messages int) string {
+	return Catalog.Format(msgs.locale, "roomWorkFmt", map[string]any{"tasks": tasks, "messages": messages})
+}
+
+// RoomRoundAnswersFmt says "Conclusion · {count, plural, one {# answer} other {# answers}}"
+// in the language the app shows.
+func RoomRoundAnswersFmt(count int) string { return In(i18n.Locale()).RoomRoundAnswersFmt(count) }
+
+// RoomRoundAnswersFmt says "Conclusion · {count, plural, one {# answer} other {# answers}}"
+// in the language of msgs.
+func (msgs Messages) RoomRoundAnswersFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomRoundAnswersFmt", map[string]any{"count": count})
+}
+
+// RoomRoundTasksFmt says "Conclusion · {count, plural, one {# task} other {# tasks}}"
+// in the language the app shows.
+func RoomRoundTasksFmt(count int) string { return In(i18n.Locale()).RoomRoundTasksFmt(count) }
+
+// RoomRoundTasksFmt says "Conclusion · {count, plural, one {# task} other {# tasks}}"
+// in the language of msgs.
+func (msgs Messages) RoomRoundTasksFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomRoundTasksFmt", map[string]any{"count": count})
+}
+
+// RoomShowAllFmt says "Show all · {count, plural, one {# more section} other {# more sections}}"
+// in the language the app shows.
+func RoomShowAllFmt(count int) string { return In(i18n.Locale()).RoomShowAllFmt(count) }
+
+// RoomShowAllFmt says "Show all · {count, plural, one {# more section} other {# more sections}}"
+// in the language of msgs.
+func (msgs Messages) RoomShowAllFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomShowAllFmt", map[string]any{"count": count})
+}
+
+// RoomReadAll says "Read all"
+// in the language the app shows.
+func RoomReadAll() string { return In(i18n.Locale()).RoomReadAll() }
+
+// RoomReadAll says "Read all"
+// in the language of msgs.
+func (msgs Messages) RoomReadAll() string {
+	return Catalog.Format(msgs.locale, "roomReadAll", nil)
+}
+
+// AgentTraceFailedHooks says "· {count, plural, one {# hook failed} other {# hooks failed}}"
+// in the language the app shows.
+func AgentTraceFailedHooks(count int) string { return In(i18n.Locale()).AgentTraceFailedHooks(count) }
+
+// AgentTraceFailedHooks says "· {count, plural, one {# hook failed} other {# hooks failed}}"
+// in the language of msgs.
+func (msgs Messages) AgentTraceFailedHooks(count int) string {
+	return Catalog.Format(msgs.locale, "agentTraceFailedHooks", map[string]any{"count": count})
+}
+
 // RoomYou says "You"
 // in the language the app shows.
 func RoomYou() string { return In(i18n.Locale()).RoomYou() }
@@ -53978,16 +54278,6 @@ func (msgs Messages) RoomShowLess() string {
 	return Catalog.Format(msgs.locale, "roomShowLess", nil)
 }
 
-// RoomShowMore says "Show more"
-// in the language the app shows.
-func RoomShowMore() string { return In(i18n.Locale()).RoomShowMore() }
-
-// RoomShowMore says "Show more"
-// in the language of msgs.
-func (msgs Messages) RoomShowMore() string {
-	return Catalog.Format(msgs.locale, "roomShowMore", nil)
-}
-
 // RoomStateEnded says "Ended"
 // in the language the app shows.
 func RoomStateEnded() string { return In(i18n.Locale()).RoomStateEnded() }
@@ -54186,6 +54476,48 @@ func (msgs Messages) RoomToFmt(name string) string {
 	return Catalog.Format(msgs.locale, "roomToFmt", map[string]any{"name": name})
 }
 
+// RoomNewMessagesFmt says "{count, plural, one {# new message} other {# new messages}}"
+// in the language the app shows.
+func RoomNewMessagesFmt(count int) string { return In(i18n.Locale()).RoomNewMessagesFmt(count) }
+
+// RoomNewMessagesFmt says "{count, plural, one {# new message} other {# new messages}}"
+// in the language of msgs.
+func (msgs Messages) RoomNewMessagesFmt(count int) string {
+	return Catalog.Format(msgs.locale, "roomNewMessagesFmt", map[string]any{"count": count})
+}
+
+// RoomViewInRoom says "View in room"
+// in the language the app shows.
+func RoomViewInRoom() string { return In(i18n.Locale()).RoomViewInRoom() }
+
+// RoomViewInRoom says "View in room"
+// in the language of msgs.
+func (msgs Messages) RoomViewInRoom() string {
+	return Catalog.Format(msgs.locale, "roomViewInRoom", nil)
+}
+
+// RoomMemberOptionsFmt says "{name}: options"
+// in the language the app shows.
+func RoomMemberOptionsFmt(name string) string { return In(i18n.Locale()).RoomMemberOptionsFmt(name) }
+
+// RoomMemberOptionsFmt says "{name}: options"
+// in the language of msgs.
+func (msgs Messages) RoomMemberOptionsFmt(name string) string {
+	return Catalog.Format(msgs.locale, "roomMemberOptionsFmt", map[string]any{"name": name})
+}
+
+// RoomWakesWaitingFmt says "Waiting until {name} is free ({count})"
+// in the language the app shows.
+func RoomWakesWaitingFmt(name string, count int) string {
+	return In(i18n.Locale()).RoomWakesWaitingFmt(name, count)
+}
+
+// RoomWakesWaitingFmt says "Waiting until {name} is free ({count})"
+// in the language of msgs.
+func (msgs Messages) RoomWakesWaitingFmt(name string, count int) string {
+	return Catalog.Format(msgs.locale, "roomWakesWaitingFmt", map[string]any{"name": name, "count": count})
+}
+
 // RoomViewChanges says "View changes"
 // in the language the app shows.
 func RoomViewChanges() string { return In(i18n.Locale()).RoomViewChanges() }
@@ -54366,18 +54698,6 @@ func RoomBackToChat() string { return In(i18n.Locale()).RoomBackToChat() }
 // in the language of msgs.
 func (msgs Messages) RoomBackToChat() string {
 	return Catalog.Format(msgs.locale, "roomBackToChat", nil)
-}
-
-// SysNotifRoomWakeFmt says "{room}: {why}"
-// in the language the app shows.
-func SysNotifRoomWakeFmt(room string, why string) string {
-	return In(i18n.Locale()).SysNotifRoomWakeFmt(room, why)
-}
-
-// SysNotifRoomWakeFmt says "{room}: {why}"
-// in the language of msgs.
-func (msgs Messages) SysNotifRoomWakeFmt(room string, why string) string {
-	return Catalog.Format(msgs.locale, "sysNotifRoomWakeFmt", map[string]any{"room": room, "why": why})
 }
 
 // AgentCheckReply says "Have another agent check"

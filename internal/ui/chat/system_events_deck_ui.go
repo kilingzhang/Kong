@@ -41,6 +41,10 @@ type PendingSystemEventsStripOpts struct {
 	// Markdown. The label can combine localized prefixes with agent-authored
 	// subjects, so it must use the transcript renderer rather than raw text.
 	RenderLabelMarkdown func(c *ui.Context, src string, tone ui.Color) ui.Element
+	// Title, when set, replaces the strip's title and its hint.
+	Title string
+	// RenderRoomWake draws a room wake as who woke the member and why.
+	RenderRoomWake func(c *ui.Context, key string, ev agentproto.PendingSystemEvent)
 }
 
 func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args AgentComposerDeckArgs) {
@@ -62,6 +66,7 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 		Tx:                args.Tx,
 		KeyBase:           blk.ID,
 		Events:            sv.Sched.PendingSystemEvents,
+		Title:             a.roomWaitingTitle(args.Tx, blk.SessionID, sv.Sched.PendingSystemEvents),
 		Running:           args.Running,
 		DisableMotion:     args.DisableMotion,
 		CompactMobile:     compactMobile,
@@ -80,6 +85,12 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 				Source: src, Style: AgentMarkdownChatStyle, Tone: tone,
 			})
 		},
+		RenderRoomWake: func(rc *ui.Context, key string, ev agentproto.PendingSystemEvent) {
+			a.Host.RenderRoomWakeRow(rc, RoomWakeRowOpts{
+				Palette: args.P, Tones: args.Tones, Tx: args.Tx, Dark: args.T.Dark, SessionID: blk.SessionID,
+				Key: key, Detail: ev.Detail, AtMs: ev.CreatedAtMs, Plain: true,
+			})
+		},
 		RenderLabelMarkdown: func(rc *ui.Context, src string, tone ui.Color) ui.Element {
 			return a.RenderAgentMarkdown(rc, AgentMarkdownRenderOpts{
 				BlockID: blk.ID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
@@ -90,6 +101,29 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 	})
 }
 
+// roomWaitingTitle names what waits for a room member whose wakes are all
+// that wait; anything else keeps the strip's own title.
+func (a *Controller) roomWaitingTitle(tx locales.Messages, sessionID string, events []agentproto.PendingSystemEvent) string {
+	for _, ev := range events {
+		if ev.Kind != agentproto.TurnItemSourceRoomWake {
+			return ""
+		}
+	}
+	name := a.Host.RoomMemberName(sessionID)
+	if name == "" {
+		return ""
+	}
+	return tx.RoomWakesWaitingFmt(name, len(events))
+}
+
+// title is the strip's title and the hint beside it.
+func (o PendingSystemEventsStripOpts) title() (title, hint string) {
+	if o.Title != "" {
+		return o.Title, ""
+	}
+	return o.Tx.SysNotifPendingDeckTitle(len(o.Events)), o.Tx.SysNotifPendingDeckHint()
+}
+
 // RenderPendingSystemEventsStrip renders read-only pending system notifications separate
 // from the user's editable message queue.
 func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStripOpts) {
@@ -97,7 +131,8 @@ func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStrip
 	if c == nil || opts.Theme == nil || len(events) == 0 {
 		return
 	}
-	t, p, tones, surf, tx := opts.Theme, opts.Palette, opts.Tones, opts.Surf, opts.Tx
+	t, p, tones, surf := opts.Theme, opts.Palette, opts.Tones, opts.Surf
+	title, hint := opts.title()
 	keyBase := kit.FirstNonEmptyString(strings.TrimSpace(opts.KeyBase), "sys-events")
 	st := *ui.Local(c.Root(), systemEventsStripStateKey(keyBase), func() *systemEventsStripUIState {
 		return &systemEventsStripUIState{expanded: make(map[string]bool)}
@@ -143,16 +178,16 @@ func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStrip
 			ui.Row(c.Key("composer-sys-events-hdr-" + keyBase)).FillWidth().MinWidth(0).
 				Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, opts.DisableMotion)
-				ui.Text(c, tx.SysNotifPendingDeckTitle(len(events))).
+				ui.Text(c, title).
 					FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Shrink(0)
 				ui.Box(c).Grow(1).MinWidth(4)
-				ui.Text(c, tx.SysNotifPendingDeckHint()).
+				ui.Text(c, hint).
 					FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if opts.CanCollapseMobile {
 					colBtn := ui.ButtonBase(c.Key("composer-sys-events-collapse-"+keyBase)).
 						Size(34, 30).Radius(8).Center().Shrink(0).
 						Background(surf.PopoverBg).Border(0.5, tones.CardBorder).
-						Label(tx.SysNotifPendingDeckTitle(len(events)))
+						Label(title)
 					colBtn.KeepFocus()
 					kit.ApplyTouchPressScale(c, colBtn, 0.93, opts.DisableMotion)
 					colBtn.Children(func() {
@@ -186,6 +221,7 @@ func renderCollapsedMobileSystemEventsBar(
 	keyBase string,
 ) {
 	tx, p, tones := opts.Tx, opts.Palette, opts.Tones
+	title, _ := opts.title()
 	barH := float32(40)
 	if opts.KeyboardOpen {
 		barH = 36
@@ -203,12 +239,12 @@ func renderCollapsedMobileSystemEventsBar(
 		Background(sectionBg).Children(func() {
 		btn := ui.ButtonBase(c.Key("composer-sys-events-expand-"+keyBase)).
 			FillWidth().MinWidth(0).Height(barH).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-			Label(tx.SysNotifPendingDeckTitle(len(opts.Events)))
+			Label(title)
 		btn.KeepFocus()
 		kit.ApplyTouchPressScale(c, btn, 0.98, opts.DisableMotion)
 		btn.Children(func() {
 			kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, opts.DisableMotion)
-			ui.Text(c, tx.SysNotifPendingDeckTitle(len(opts.Events))).
+			ui.Text(c, title).
 				FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
 			if preview != "" {
 				ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
@@ -240,6 +276,10 @@ func renderPendingSystemEventRow(
 	keyBase string,
 	ev agentproto.PendingSystemEvent,
 ) {
+	if ev.Kind == agentproto.TurnItemSourceRoomWake && opts.RenderRoomWake != nil {
+		opts.RenderRoomWake(c, "pending-"+keyBase+"-"+ev.ID, ev)
+		return
+	}
 	p, tones, tx := opts.Palette, opts.Tones, opts.Tx
 	status := kit.FirstNonEmptyString(ev.Status, agentproto.SubagentStatusCompleted)
 	label, badge, tooltip := companionui.SystemEventNotificationLabel(tx, &companionui.RenderItem{

@@ -30,6 +30,21 @@ type RoomMemberLineOpts struct {
 	SessionID string
 }
 
+// RoomWakeRowOpts place the row of a room wake in a member's chat.
+type RoomWakeRowOpts struct {
+	Palette   kit.Palette
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	Dark      bool
+	SessionID string
+	Key       string
+	Detail    string
+	Time      string
+	// AtMs is when the wake came.
+	AtMs  int64
+	Plain bool
+}
+
 // ParseHiveCommand reads "/hive" and the goal typed after it.
 func ParseHiveCommand(prompt string) (goal string, ok bool) {
 	t := strings.TrimSpace(prompt)

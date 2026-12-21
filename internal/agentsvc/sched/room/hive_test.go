@@ -918,6 +918,21 @@ func TestEachOnTheirOwnKeepsAnswersApartUntilAllAreIn(t *testing.T) {
 	} else if len(r.Checks) != 1 || r.Checks[0].Command != "go test ./db" {
 		t.Fatalf("a review turn that settles after the room finished still leaves its checks: %+v", r.Checks)
 	}
+
+	// The person asks everybody again: the conclusion waits for every answer.
+	if err := m.Say(ctx, room.ID, agentproto.RoomAuthorPerson, agentproto.RoomSay{Text: "And for logs?"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range []string{"s1", "s2"} {
+		if r := roomNow(t, m, room.ID); r.State == agentproto.RoomStateReviewing {
+			t.Fatalf("the review started before %s answered", sid)
+		}
+		mustNext(t, h, sid)
+		turn(t, h, m, sid, nil, "completed", "Logs go to "+sid)
+	}
+	if r := roomNow(t, m, room.ID); r.State != agentproto.RoomStateReviewing {
+		t.Fatalf("once everybody answered, the room is reviewed: %s", r.State)
+	}
 }
 
 // fakeComputers says which computers are in reach.

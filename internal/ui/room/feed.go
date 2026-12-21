@@ -5,6 +5,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -26,8 +27,12 @@ const (
 	rowTaskDone
 	// rowQuestion is a member asking the person about a task.
 	rowQuestion
-	// rowFinished is the room's conclusion.
+	// rowFinished is a conclusion of the room, with the answers it stands
+	// for and the rest of its round folded under it.
 	rowFinished
+	// rowRound is an earlier round folded into one line: the person's
+	// question and the first line of its conclusion.
+	rowRound
 )
 
 // feedRow is one row of the room's conversation.
@@ -41,6 +46,22 @@ type feedRow struct {
 	to    string
 	task  string
 	files []agentproto.RoomFile
+	// take marks a task taken, so takes in a row share one line; added
+	// counts the tasks a line of added tasks names; review marks Kong
+	// asking a member to review the whole.
+	take   bool
+	added  int
+	review bool
+	// answers are the members' answers a conclusion stands for, and work
+	// the rest of its round; both fold under it. last marks the room's
+	// latest conclusion, which carries the room's checks and changes.
+	answers, work []feedRow
+	last          bool
+	// inner is a folded round as it shows once opened; summary is its
+	// conclusion's first line, and tasks the number of tasks it worked on.
+	inner   []feedRow
+	summary string
+	tasks   int
 }
 
 // names gives the display name of a record's author or a member id.
@@ -99,6 +120,7 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 	flushAdded := func() {
 		if addedRow != nil {
 			addedRow.text = tx.RoomTasksAddedFmt(n.of(addedRow.author), strings.Join(added, " · "))
+			addedRow.added = len(added)
 			rows = append(rows, *addedRow)
 		}
 		added, addedRow = nil, nil
@@ -202,6 +224,7 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 				text = tx.RoomEachReviewFmt(n.of(rec.Review.Reviewer))
 			}
 			sys(rec, rowSystem, text)
+			rows[len(rows)-1].review = true
 		case agentproto.RoomRecordFinished:
 			if rec.Finished == nil {
 				continue
@@ -226,7 +249,12 @@ func appendTaskRow(rows []feedRow, n names, rec agentproto.RoomRecord) []feedRow
 	row := feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, task: ch.Task}
 	switch ch.Action {
 	case agentproto.RoomTaskTake:
-		row.text = tx.RoomTookFmt(n.of(rec.Author), title)
+		row.text, row.take = tx.RoomTookFmt(n.of(rec.Author), title), true
+		// Takes in a row share one line.
+		if last := len(rows) - 1; last >= 0 && rows[last].take {
+			rows[last].text += tx.RoomNamesSep() + row.text
+			return rows
+		}
 	case agentproto.RoomTaskGive:
 		row.text = tx.RoomGaveFmt(title, n.of(ch.Member))
 	case agentproto.RoomTaskStep:
@@ -258,7 +286,7 @@ func appendTaskRow(rows []feedRow, n names, rec agentproto.RoomRecord) []feedRow
 			return rows
 		}
 		// A note is a compact line, so Markdown marks would show as typed.
-		row.text = n.of(rec.Author) + " · " + strings.TrimSpace(markdownMarks.Replace(ch.Note))
+		row.text = n.of(rec.Author) + " · " + strings.TrimSpace(kit.MarkdownMarks.Replace(ch.Note))
 	default:
 		return rows
 	}

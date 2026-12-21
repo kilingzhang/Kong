@@ -325,6 +325,9 @@ func AnalyzeAgentTurnTrace(sv *SessionView, seg AgentTurnSegment) AgentTurnTrace
 		if it.Kind == "compaction" {
 			sum.CompactionCount++
 		}
+		if it.Kind == "hook" && agentHookWorthShowing(it) {
+			sum.FailedHookCount++
+		}
 		for _, act := range it.Actions {
 			if act.Kind == "read" {
 				sum.ReadCount++

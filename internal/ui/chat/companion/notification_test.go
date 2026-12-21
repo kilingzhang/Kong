@@ -418,14 +418,19 @@ func TestSystemEventNotificationRowsShowReferencedTitle(t *testing.T) {
 	}
 }
 
-func TestRoomWakeReadsAsTheRoomAndWhy(t *testing.T) {
+func TestRoomWakeReadsAsWhoWokeTheMember(t *testing.T) {
 	tx := locales.In("en")
-	it := &RenderItem{Source: agentproto.TurnItemSourceRoomWake, Text: "Ledger CLI", Cwd: "Jade: the parser is in, sums are yours", Output: "Jade: the parser is in, sums are yours"}
-	label, badge, _ := SystemEventNotificationLabel(tx, it)
-	if label != "Ledger CLI: Jade: the parser is in, sums are yours" || badge != "" {
-		t.Fatalf("label %q, badge %q", label, badge)
-	}
-	if label, _, _ := SystemEventNotificationLabel(tx, &RenderItem{Source: agentproto.TurnItemSourceRoomWake, Text: "Ledger CLI"}); label != "Ledger CLI" {
-		t.Fatalf("a wake without a reason reads %q", label)
+	for _, tc := range []struct{ detail, want string }{
+		{agentproto.RoomWakeNote{From: "Jade", Text: "the parser is in, sums are yours"}.Detail(), "Jade: the parser is in, sums are yours"},
+		{agentproto.RoomWakeNote{From: agentproto.RoomAuthorPerson, Text: "use the CSV module"}.Detail(), "You: use the CSV module"},
+		{agentproto.KongWake(agentproto.RoomWakeTaskGiven, "Parse the CSV").Detail(), "Kong: " + tx.RoomWakeTaskGivenFmt("Parse the CSV")},
+		{"", "Kong: " + tx.RoomWakeOther()},
+		{"The person asked you something: read the room", "Kong: " + tx.RoomWakeOther()},
+	} {
+		it := &RenderItem{Source: agentproto.TurnItemSourceRoomWake, Text: "Ledger CLI", Cwd: tc.detail}
+		label, badge, _ := SystemEventNotificationLabel(tx, it)
+		if label != tc.want || badge != "" {
+			t.Errorf("detail %q reads %q, badge %q; want %q", tc.detail, label, badge, tc.want)
+		}
 	}
 }

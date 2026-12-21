@@ -128,6 +128,20 @@ func (h *chatHost) RenderRoomMemberLine(c *ui.Context, o chat.RoomMemberLineOpts
 	})
 }
 
+// RoomMemberName is the name a session has in its room, or empty.
+func (h *chatHost) RoomMemberName(sessionID string) string {
+	_, m, _ := h.a.rooms().ForSession(sessionID)
+	return m.Name
+}
+
+// RenderRoomWakeRow shows who woke a room member and why.
+func (h *chatHost) RenderRoomWakeRow(c *ui.Context, o chat.RoomWakeRowOpts) {
+	h.a.roomUI().RenderWakeRow(c, roomui.WakeRowArgs{
+		Palette: o.Palette, Tones: o.Tones, Tx: o.Tx, Dark: o.Dark, SessionID: o.SessionID,
+		Key: o.Key, Detail: o.Detail, Time: o.Time, AtMs: o.AtMs, Plain: o.Plain,
+	})
+}
+
 // RenderBotRoomCard draws a room a bot opened as a card in its chat.
 func (h *chatHost) RenderBotRoomCard(c *ui.Context, o chat.BotRoomCardOpts) {
 	h.a.roomUI().RenderBotCard(c, roomui.BotCardArgs{

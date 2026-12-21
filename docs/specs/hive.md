@@ -95,6 +95,8 @@ Every wake is a Kong system event (`<kong_system_event>`): it renders as a notif
 - What an agent says to everybody wakes nobody; members see it with the next thing they do. `@member` in the text, or `room_say` to one member, wakes that member.
 - A wake carries what is new for that member since it last looked, at most 12 messages and a count of the rest. It is built when it is delivered, so it is never stale. An offer or a review that went stale before delivery is dropped.
 - A member may send at most 20 room messages in 10 seconds (Swarm's rate limit).
+- Members put the point of every message on its first line and keep what they say to a few lines, since the person reads the room as a chat; a long report goes in a file the message names.
+- A wake's event says who woke the member, for its row in the member's chat (7.4): the detail is `<name>: <what they said>` for the person (`you`) or a member, and `kong/<reason>[: <task or member>]` for Kong's own wakes, whose reasons the app words in the person's language. The body is what the member reads: the room's news and Kong's instruction.
 
 ### 4.4 The organizer's rules
 
@@ -105,6 +107,7 @@ Every wake is a Kong system event (`<kong_system_event>`): it renders as a notif
 - A member that cannot go on (an error it cannot get past, its computer out of reach, its session gone) says why in the room, and its tasks are freed for the others. If the opener cannot go on before the job is split, the next member splits it.
 - A member whose action the person did not allow is told so, then finds another way or asks the person. The room does not stop.
 - When a member finishes a task, members that have not seen the free tasks since get a fresh look.
+- The review starts only once every member the person last spoke to has ended that turn, so a conclusion after a question to everybody sees every answer.
 - A member that has nothing to do and looks for work is told what it holds, what is free, and to end its turn; it is woken when there is something for it.
 - Nothing here calls a model.
 
@@ -213,11 +216,22 @@ Kong's look throughout (T3 Code surfaces, [DESIGN.md](../../DESIGN.md)). English
 
 A room opens in the main pane like a session.
 
-- **The conversation**: the person's and the members' messages in order, each member with its agent's logo, its name, and its computer. Task changes are compact rows ("Jade took Fix the timeout"). A message to one member starts with a small `@name` chip.
-- **Above the composer**, two stacked cards: **Who's doing what** (one line for the member that acted last and a count of the others; open, one line per busy member: the tool it is using and on what, its task and step, and for how long; a line opens that member's session; a member that Waiting on you already shows is left out) and **Tasks** (progress; open, the whole list with steps, results, checks, and who holds what, where the person can add a task, say something about one, or give it to a member).
-- **The bar** above the conversation: the room's state as a pill, its members' logos, the progress, **Pause** or **Go on**, **Details**, and **End room** in its menu.
+- **The conversation** goes by rounds: a round starts with the person's message to everybody, and runs to the next one.
+  - Messages show in order, each member with its agent's logo, its name, its agent, and its computer when the room spans several. A message to one member, the person's own too, carries a small `→ name` chip, and a leading `@name` for that member is dropped from the text.
+  - A member's logo or name opens **Talk to** (the composer starts with `@name`) and **Open session**, here and in the bar.
+  - A conversation scrolled away from its end floats a button back to it, which counts what members said, asked or concluded since.
+  - A long message shows its start, cut at a line or sentence end, with **Show all · N more sections**.
+  - Task changes and joins are compact left-aligned lines under the messages, one line for several takes ("Jade took Parse the CSV, Lyra took Sum by category").
+  - Opening anything in the conversation (a long message, the answers, a round) lets go of its end, so what opened reads from its start.
+  - A round that came to a conclusion shows the person's message and the **Conclusion** card: who combined how many answers, its start, and, for the latest one, the room's checks and **View changes**. Under it fold the members' answers (their logos and names in one line, each answer's start once opened) and, when the round worked on tasks, **How it went** with its tasks and messages. What comes after the conclusion stays in sight.
+  - Every concluded round before the latest one folds into one line: the person's question, the start of its conclusion, and how many answers or tasks; it opens in place.
+  - A round with no conclusion yet shows everything as it goes.
+- **Above the composer**, two stacked cards: **Who's doing what** (one line for the member that acted last, among those at work when anybody is, and a count of the others; open, one line per busy member: the tool it is using and on what, its task and step, and for how long; a line opens that member's session; a member that Waiting on you already shows is left out) and **Tasks** (progress; open, the whole list with steps and who holds what, where the person can add a task or give it to a member; a task opens to all it says: details, result, checks, changed files, merge, and **View in room**). A long list scrolls inside its card.
+- **The composer**: a leading `@` suggests the members with what each is doing; Up and Down move, Tab, Enter or a click pick, Escape closes.
+- **The bar** above the conversation: the room's state as a pill, its members' logos, the progress, **Pause** or **Go on**, **Details**, and **End room** in its menu. On the phone the header stands in for it (7.6).
 - **Waiting on you** items stand above the composer: questions, approvals, "stopped at", and a member whose word to the person, or to everybody, is the room's last while nobody works ("Jade waits for your answer", with **Reply**, which starts the composer with `@Jade`). Pausing and going on, a member's trouble, and bringing work in say nothing, so such a question stands through them; anything else said or done in the room answers it. A room the person paused waits on nobody but them, and the sidebar does not flag it for that.
-- **The details panel** on the right, over the conversation in a window narrower than 860 points and across the whole screen on the phone: a summary worked out from the records without a model (what is done, what is stuck and where, what waits on the person); members (open its session, talk to it next, remove it); files and images shared in the room; checks; the room's diff and **Bring into my branch** (own copies); and a thin timeline of the room.
+- **The details panel** on the right, over the conversation in a window narrower than 860 points and across the whole screen on the phone: a summary worked out from the records without a model (what is done, what is stuck and where, what waits on the person); members (open its session, talk to it next, remove it); files and images shared in the room; checks; the room's diff and **Bring into my branch** (own copies); and a thin timeline of the room, whose lines go to their moment in the conversation.
+- **Going to a moment** (a timeline line, a task's or a wake's **View in room**) opens the folds it stands under, folds the task list, scrolls there and marks the row for a moment.
 - A busy member with no activity for over 90 seconds shows "no activity for N minutes" wherever it appears.
 
 ### 7.3 Member sessions
@@ -230,6 +244,9 @@ A member's session is an ordinary session. In the sidebar a room is one row, wit
 
 In any session, an ask or a room wake from another agent shows as one clean row: the sender's logo, its name, and the message, without protocol text. The room tasks and unread count it carries fold into a thin note under it. The back-and-forth of one turn collapses into one exchange row.
 
+- A room wake reads from its event's detail (4.3): a member's agent logo and name, **You** with the person's initial, or **Kong** with the room sign and its reason in the person's language ("Every task is done: check the whole result and write the conclusion"). A leading `@name` for the member whose chat it is is dropped. The row is one line and opens to the whole message; wakes that wait while the member is busy show the same rows. Code and emphasis marks are dropped. An opened row offers **View in room**, which goes to what the wake came from: the message or answer, the task or review Kong names, or else the moment of the wake. When only room wakes wait, their list is titled "Waiting until <name> is free (N)". The room's title and Kong's instructions to the agent stay out of sight. A wake whose detail Kong cannot read shows as Kong's general line.
+- Hooks the agent's engine runs, such as a Stop hook, are the engine's setup, not the agent's work: one that ran fine is not shown. One that failed adds "N hook(s) failed" to the turn's "Worked for" line, and shows inside its work when that opens.
+
 ### 7.5 The overview
 
 The existing session overview shows rooms beside sessions: one card for each room, which stands for its members, whose own cards are left out, also once the room finished or ended. It shows the title, progress, each member's current activity, and Waiting on you, and opens the room. Every busy session there gets the same activity line as in the room view.
@@ -237,6 +254,7 @@ The existing session overview shows rooms beside sessions: one card for each roo
 ### 7.6 Phone, iPad, and the Bot
 
 - **iPhone and iPad**: the room view, its cards, its details, and Waiting on you, with the same actions. A room opened from the phone runs on the project's computer.
+- On the iPhone a room has one bar: the header shows its title over its state and progress, tapping the title opens the details, and the header's menu holds **Pause** or **Go on**, **Details**, **End room** and **Delete room**. A Bot's room keeps the room's bar, which holds the way back to the chat.
 - **The Bot**: a Bot can open rooms and ask agents for the user, with `room_open`, `room_say`, `room_read`, and `wake_when_done`. A room a Bot opens is Bot work ([bots.md](bots.md) 8.7):
   - Kong starts every member in the project the Bot names, as sessions of the Bot's in its permission mode; the first one opens the room. The Bot's chat is no member, so it stays free for the user.
   - The room shows only as a card in the Bot's chat, where the Bot opened it: its state, what waits on the person, what each member does, the progress, or once finished the conclusion (four lines of plain words, ending in an ellipsis when it says more; tapping it opens the room), and **Open room**. It is in no list of the sidebar or the overview. The room opens in place of the Bot's chat, so the sidebar stays on the Bots; the room's back button, or picking the Bot again, returns to the chat.

@@ -84,6 +84,12 @@ func (h *fakeWorkspaceHost) MatchProjectByRoot(serverID, rootPath string) (agent
 }
 func (h *fakeWorkspaceHost) SessionActivity(string) (bool, bool) { return false, false }
 func (h *fakeWorkspaceHost) RoomTitle(string) string { return "" }
+
+func (h *fakeWorkspaceHost) RoomPhoneStatus(locales.Messages, string) string { return "" }
+func (h *fakeWorkspaceHost) RoomPhoneActions(locales.Messages, string, string) []kit.ActionSheetItem {
+	return nil
+}
+func (h *fakeWorkspaceHost) RoomShowDetails(string, string) {}
 func (h *fakeWorkspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
 	if blk != nil && blk.ProjectID != "" {
 		return h.FindProject(blk.ProjectID)

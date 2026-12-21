@@ -142,8 +142,9 @@ func (m *Module) commitLocked(lr *liveRoom, recs ...agentproto.RoomRecord) error
 
 // wakeLocked wakes a member unless a wake is already on its way to it. Every
 // wake counts toward the room's rounds; the round after the last one pauses
-// the room for the person instead.
-func (m *Module) wakeLocked(lr *liveRoom, member, why string) (effects, bool) {
+// the room for the person instead. why is what the member reads, note what
+// its chat shows the person (docs/specs/hive.md 7.4).
+func (m *Module) wakeLocked(lr *liveRoom, member, why string, note agentproto.RoomWakeNote) (effects, bool) {
 	mem, ok := lr.state.member(member)
 	if !ok || mem.Left || lr.queued[member] {
 		return effects{}, false
@@ -162,7 +163,7 @@ func (m *Module) wakeLocked(lr *liveRoom, member, why string) (effects, bool) {
 		Kind:   agentproto.TurnItemSourceRoomWake,
 		Status: agentproto.SubagentStatusCompleted,
 		Title:  lr.state.open.Title,
-		Detail: why,
+		Detail: note.Detail(),
 		Ref:    lr.state.id,
 		Body:   strings.ReplaceAll(why, "</kong_system_event>", ""),
 	})
@@ -272,7 +273,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 		// A reviewer with no wake on its way (after a restart, or once the
 		// person let a paused room go on) is reminded of the review once.
 		if r := s.reviewer; !st[r].busy && !lr.queued[r] && !lr.reminded[r] {
-			if w, ok := m.wakeLocked(lr, r, reviewReminder); ok {
+			if w, ok := m.wakeLocked(lr, r, reviewReminder, agentproto.KongWake(agentproto.RoomWakeReviewReminder, "")); ok {
 				lr.reminded[r] = true
 				fx.add(w)
 			}
@@ -320,7 +321,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 	// wake that could not be delivered) is reminded of it once.
 	for _, t := range s.tasks {
 		if t.State == agentproto.RoomTaskDoing && idle(t.Holder) && !lr.reminded[t.Holder] {
-			if w, ok := m.wakeLocked(lr, t.Holder, fmt.Sprintf("You hold task %s: %s", t.ID, t.Title)); ok {
+			if w, ok := m.wakeLocked(lr, t.Holder, fmt.Sprintf("You hold task %s: %s", t.ID, t.Title), agentproto.KongWake(agentproto.RoomWakeTaskHeld, t.Title)); ok {
 				lr.reminded[t.Holder] = true
 				fx.add(w)
 			}
@@ -357,7 +358,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 			if lr.queued[mem] {
 				lr.offer[t.ID] = mem
 				offered[mem] = true
-			} else if w, ok := m.wakeLocked(lr, mem, fmt.Sprintf("Task %s is free for you: %s", t.ID, t.Title)); ok {
+			} else if w, ok := m.wakeLocked(lr, mem, fmt.Sprintf("Task %s is free for you: %s", t.ID, t.Title), agentproto.KongWake(agentproto.RoomWakeTaskFree, t.Title)); ok {
 				if rc := refreshFor(lr, mem); rc.sessionID != "" {
 					w.refresh = append(w.refresh, rc)
 				}
@@ -392,7 +393,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 			if rc := refreshFor(lr, target); rc.sessionID != "" {
 				fx.refresh = append(fx.refresh, rc)
 			}
-			if w, ok := m.wakeLocked(lr, target, fmt.Sprintf("Nobody took task %s, so it is yours: %s", taskID, title)); ok {
+			if w, ok := m.wakeLocked(lr, target, fmt.Sprintf("Nobody took task %s, so it is yours: %s", taskID, title), agentproto.KongWake(agentproto.RoomWakeTaskYours, title)); ok {
 				fx.add(w)
 				anyBusy = true
 			}
@@ -513,7 +514,7 @@ func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.
 		// If the opener cannot go on before the job is split, the next member splits it.
 		if len(lr.state.tasks) == 0 && lr.state.open.Mode == agentproto.RoomModeSplit {
 			if next := lr.state.opener(); next != "" && next != member {
-				if w, ok := m.wakeLocked(lr, next, "You split the job now: "+name+" cannot go on"); ok {
+				if w, ok := m.wakeLocked(lr, next, "You split the job now: "+name+" cannot go on", agentproto.KongWake(agentproto.RoomWakeSplitNow, name)); ok {
 					fx.add(w)
 				}
 			}
@@ -529,7 +530,7 @@ func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.
 			if lr.state.open.Files == agentproto.RoomFilesOwn {
 				why = "The room is open, its tools are yours now, and you work in your own copy: go on with the room"
 			}
-			if w, ok := m.wakeLocked(lr, member, why); ok {
+			if w, ok := m.wakeLocked(lr, member, why, agentproto.KongWake(agentproto.RoomWakeToolsReady, "")); ok {
 				fx.add(w)
 			}
 		}
@@ -544,7 +545,7 @@ func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.
 		if !lr.reminded[member] {
 			lr.reminded[member] = true
 			if !lr.state.paused {
-				if w, ok := m.wakeLocked(lr, member, reviewReminder); ok {
+				if w, ok := m.wakeLocked(lr, member, reviewReminder, agentproto.KongWake(agentproto.RoomWakeReviewReminder, "")); ok {
 					fx.add(w)
 				}
 			}
@@ -569,7 +570,7 @@ func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.
 	}
 	if !lr.reminded[member] {
 		lr.reminded[member] = true
-		if w, ok := m.wakeLocked(lr, member, "You stopped while holding a task: finish it, or give it back with why"); ok {
+		if w, ok := m.wakeLocked(lr, member, "You stopped while holding a task: finish it, or give it back with why", agentproto.KongWake(agentproto.RoomWakeTaskStopped, "")); ok {
 			fx.add(w)
 		}
 		return fx
@@ -614,7 +615,7 @@ func (m *Module) standsStillLocked(lr *liveRoom) bool {
 func (m *Module) nudgeLocked(lr *liveRoom, member, name string) effects {
 	if !lr.reminded[member] {
 		lr.reminded[member] = true
-		if w, ok := m.wakeLocked(lr, member, standStillReminder); ok {
+		if w, ok := m.wakeLocked(lr, member, standStillReminder, agentproto.KongWake(agentproto.RoomWakeStandStill, "")); ok {
 			return w
 		}
 		return effects{}

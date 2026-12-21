@@ -3,10 +3,12 @@ package companion
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -77,12 +79,11 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 	case agentproto.TurnItemSourceBotRoutine:
 		return tx.SysNotifBotRoutineFmt(title), "", ""
 	case agentproto.TurnItemSourceRoomWake:
-		// The room woke this member: the room's name and why, without the
-		// room's rules and news, which the turn gets out of sight.
-		if detail == "" {
-			return title, "", ""
-		}
-		return tx.SysNotifRoomWakeFmt(title, detail), "", detail
+		// Who woke the member and what they said, or for Kong why, in the
+		// person's words (docs/specs/hive.md 7.4). The room's rules and news
+		// the turn got stay out of sight.
+		_, who, text := kit.RoomWakeWords(tx, it.Cwd)
+		return tx.RoomWakeLabelFmt(who, text), "", ""
 	case agentproto.TurnItemSourceSchedulerRelay:
 		switch strings.ToLower(detail) {
 		case "orchestrator":
@@ -98,6 +99,14 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 		return SubagentStatusLabel(tx, firstNonEmptyString(status, agentproto.SubagentStatusCompleted)), "", detail
 	}
 	return title, detail, detail
+}
+
+// SentTimeLabel is the time a notification shows for ms.
+func (ctrl *Controller) SentTimeLabel(ms int64, now time.Time) string {
+	if ctrl == nil || ctrl.host == nil || ms <= 0 {
+		return ""
+	}
+	return ctrl.host.FormatSentTime(ms, now)
 }
 
 // RenderNotificationRow draws a system-initiated wake or event notification in the timeline.

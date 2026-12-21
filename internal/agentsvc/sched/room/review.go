@@ -65,11 +65,17 @@ func mustMember(s *State, id string) *agentproto.RoomMember {
 }
 
 // reviewDueLocked reports whether the room's work is all in: every task done
-// and, with own copies, merged.
+// and, with own copies, merged, and every member the person spoke to done
+// answering, so a conclusion sees every answer.
 func reviewDueLocked(lr *liveRoom) bool {
 	s := lr.state
 	if s.phase != phaseWorking || s.paused || !s.allDone() || len(lr.merging) > 0 {
 		return false
+	}
+	for _, mem := range s.members {
+		if !mem.Left && (lr.toHear[mem.ID] || lr.heard[mem.ID]) {
+			return false
+		}
 	}
 	if s.open.Files == agentproto.RoomFilesOwn {
 		for _, t := range s.tasks {
@@ -115,14 +121,15 @@ func (m *Module) startReviewLocked(lr *liveRoom, from, why string) effects {
 	if rc := refreshFor(lr, reviewer); rc.sessionID != "" {
 		fx.refresh = append(fx.refresh, rc)
 	}
-	wake := "Every task is done: review the whole, and finish with room_task done and your conclusion"
+	wake, note := "Every task is done: review the whole, and finish with room_task done and your conclusion", agentproto.KongWake(agentproto.RoomWakeReview, "")
 	if lr.state.open.Mode == agentproto.RoomModeEach {
-		wake = "Every answer is in: write the one conclusion, and finish with room_task done"
+		wake, note = "Every answer is in: write the one conclusion, and finish with room_task done", agentproto.KongWake(agentproto.RoomWakeReviewEach, "")
 	}
 	if from != "" {
 		wake = fmt.Sprintf("%s could not finish the review (%s): you review the whole now, and finish with room_task done and your conclusion", displayName(lr.state, from), why)
+		note = agentproto.KongWake(agentproto.RoomWakeReviewTakeover, displayName(lr.state, from))
 	}
-	if w, ok := m.wakeLocked(lr, reviewer, wake); ok {
+	if w, ok := m.wakeLocked(lr, reviewer, wake, note); ok {
 		fx.add(w)
 	}
 	return fx

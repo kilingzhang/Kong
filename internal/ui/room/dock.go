@@ -1,6 +1,7 @@
 package room
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -229,10 +230,12 @@ func (v *view) whoCard(c *ui.Context) {
 			ordered = append(ordered, a)
 		}
 	}
+	// The line leads with the member that acted last, among those at work
+	// when anybody is, so it never names an idle member while others work.
 	lead := ordered[0]
 	if id := v.lastActor(); id != "" {
 		for _, a := range ordered {
-			if a.m.ID == id {
+			if a.m.ID == id && (a.busy || busy == 0) {
 				lead = a
 				break
 			}
@@ -360,60 +363,135 @@ func (v *view) tasksCard(c *ui.Context) {
 		if !st.shown.tasks {
 			return
 		}
-		ui.Column(c.Key("room-task-list")).FillWidth().Padding(0, 4, 8, 4).Gap(1).Children(func() {
-			for _, t := range e.Tasks {
-				v.taskRow(c, t)
-			}
-			if e.Live() {
-				v.addTask(c)
-			}
+		// A long list, or a task opened to all it says, scrolls in the card
+		// and leaves the conversation its room.
+		_, winH := c.Size()
+		ui.Scroll(c.Key("room-task-scroll-" + v.args.BlockID)).FillWidth().MaxHeight(max(180, winH*.42)).Children(func() {
+			// The right side leaves the scroll bar its own room.
+			ui.Column(c.Key("room-task-list")).FillWidth().Padding(0, 12, 8, 4).Gap(1).Children(func() {
+				for _, t := range e.Tasks {
+					v.taskRow(c, t)
+				}
+				if e.Live() {
+					v.addTask(c)
+				}
+			})
 		})
 	})
 }
 
 func (v *view) taskRow(c *ui.Context, t agentproto.RoomTask) {
-	p, tx := v.p, v.tx
-	ui.Row(c.Key("task-"+t.ID)).FillWidth().MinHeight(30).Padding(5, 6).Gap(8).AlignItems(ui.Start).Children(func() {
-		v.taskIcon(c, t)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			title := ui.Text(c, t.Title).FontSize(12.5).TextColor(p.Text).Shrink(1).MinWidth(0)
-			if t.State == agentproto.RoomTaskDone {
-				title.TextColor(v.tones.Secondary)
+	p, tx, st := v.p, v.tx, v.st
+	open := st.openTask == t.ID
+	ui.Column(c.Key("task-" + t.ID)).FillWidth().Children(func() {
+		ui.Row(c).FillWidth().MinHeight(30).Padding(5, 6).Gap(8).AlignItems(ui.Start).Children(func() {
+			v.taskIcon(c, t)
+			btn := ui.ButtonBase(c.Key("task-open-" + t.ID)).Grow(1).Shrink(1).MinWidth(0).Radius(6).
+				AlignItems(ui.Start).Justify(ui.Start).Label(t.Title).Expanded(open)
+			if kit.TouchHover(c, btn) {
+				btn.Background(p.Hover)
 			}
-			if d := strings.TrimSpace(t.Details); d != "" {
-				title.Tooltip(d)
-			}
-			var sub string
-			switch {
-			case t.State == agentproto.RoomTaskDone && t.Result != "":
-				sub = firstLine(t.Result)
-			case t.State == agentproto.RoomTaskAsking:
-				sub = tx.RoomTaskAsking()
-			case t.Waiting:
-				sub = tx.RoomTaskWaiting()
-				if t.Reason != "" {
-					sub += " · " + t.Reason
+			btn.Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+					title := ui.Text(c, t.Title).FontSize(12.5).TextColor(p.Text).Shrink(1).MinWidth(0)
+					if t.State == agentproto.RoomTaskDone {
+						title.TextColor(v.tones.Secondary)
+					}
+					var sub string
+					switch {
+					case open:
+						// The whole of it shows below.
+					case t.State == agentproto.RoomTaskDone && t.Result != "":
+						sub = firstLine(t.Result)
+					case t.State == agentproto.RoomTaskAsking:
+						sub = tx.RoomTaskAsking()
+					case t.Waiting:
+						sub = tx.RoomTaskWaiting()
+						if t.Reason != "" {
+							sub += " · " + t.Reason
+						}
+					default:
+						sub = taskStep(t)
+					}
+					if sub != "" {
+						ui.Text(c, sub).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					}
+				})
+			})
+			id := t.ID
+			btn.OnClick(func() {
+				if st.openTask == id {
+					st.openTask = ""
+				} else {
+					st.openTask = id
 				}
-			default:
-				sub = taskStep(t)
+			})
+			if t.Holder != "" {
+				if m, ok := v.e.Member(t.Holder); ok {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+						v.avatar(c, m, 16, false)
+						ui.Text(c, m.Name).FontSize(11.5).TextColor(p.Muted).SingleLine()
+					})
+				}
+				return
 			}
-			if sub != "" {
-				ui.Text(c, sub).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if t.State == agentproto.RoomTaskOpen && v.e.Live() {
+				v.giveButton(c, t)
 			}
 		})
-		if t.Holder != "" {
-			if m, ok := v.e.Member(t.Holder); ok {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-					v.avatar(c, m, 16, false)
-					ui.Text(c, m.Name).FontSize(11.5).TextColor(p.Muted).SingleLine()
-				})
-			}
-			return
-		}
-		if t.State == agentproto.RoomTaskOpen && v.e.Live() {
-			v.giveButton(c, t)
+		if open {
+			v.taskBody(c, t)
 		}
 	})
+}
+
+// taskBody is everything a task says: what it asks for, its result, the
+// checks and files, and the way to it in the conversation.
+func (v *view) taskBody(c *ui.Context, t agentproto.RoomTask) {
+	p, tx := v.p, v.tx
+	ui.Column(c.Key("task-body-"+t.ID)).FillWidth().MinWidth(0).Gap(7).Padding(0, 8, 10, 30).Children(func() {
+		if d := strings.TrimSpace(t.Details); d != "" {
+			v.markdown(c, d, v.tones.Secondary, 12.5, 0)
+		}
+		if step := taskStep(t); step != "" && t.State != agentproto.RoomTaskDone {
+			ui.Text(c, step).FontSize(12.5).TextColor(p.Muted)
+		}
+		if t.State == agentproto.RoomTaskAsking && t.Question != "" {
+			v.markdown(c, t.Question, p.Text, 12.5, 0)
+		}
+		if r := strings.TrimSpace(t.Result); r != "" {
+			v.markdown(c, r, p.Text, 13, 0)
+		}
+		for _, note := range t.Notes {
+			v.markdown(c, note, v.tones.Secondary, 12.5, 0)
+		}
+		v.checkChips(c, t.Checks)
+		for i, f := range t.Changed {
+			if i == 8 {
+				ui.Text(c, tx.RoomMoreFilesFmt(len(t.Changed)-8)).FontSize(11.5).TextColor(p.Muted)
+				break
+			}
+			ui.Text(c.Key(f), f).FontSize(11.5).TextColor(p.Muted).SingleLine().TruncateMiddle()
+		}
+		switch {
+		case len(t.Conflicts) > 0:
+			ui.Text(c, tx.RoomMergeConflictFmt(strings.Join(t.Conflicts, ", "))).FontSize(12).TextColor(p.Warning)
+		case t.Merged && t.Commit != "":
+			ui.Text(c, tx.RoomMergedFmt(shortCommit(t.Commit), len(t.Changed))).FontSize(12).TextColor(v.tones.Secondary)
+		}
+		v.linkButton(c, "task-show-"+t.ID, tx.RoomViewInRoom(), func() { v.show(v.taskRecord(t)) })
+	})
+}
+
+// taskRecord is where the conversation tells of a task: its result, or else
+// where it was added.
+func (v *view) taskRecord(t agentproto.RoomTask) int64 {
+	for i := len(v.e.Records) - 1; i >= 0; i-- {
+		if ch := v.e.Records[i].Task; ch != nil && ch.Task == t.ID && ch.Action == agentproto.RoomTaskFinish {
+			return v.e.Records[i].Seq
+		}
+	}
+	return t.AddedSeq
 }
 
 // firstLine is the first line of a markdown result as plain text, for a
@@ -430,10 +508,8 @@ func firstLine(s string) string {
 	if i := strings.Index(s, ". "); i > 0 && i <= 3 && strings.Trim(s[:i], "0123456789") == "" {
 		s = s[i+2:]
 	}
-	return strings.TrimSpace(markdownMarks.Replace(s))
+	return strings.TrimSpace(kit.MarkdownMarks.Replace(s))
 }
-
-var markdownMarks = strings.NewReplacer("`", "", "**", "", "__", "")
 
 func (v *view) taskIcon(c *ui.Context, t agentproto.RoomTask) {
 	p := v.p
@@ -652,7 +728,7 @@ func (v *view) answerItem(c *ui.Context, m agentproto.RoomMember) {
 			ui.Text(c, v.tx.RoomMemberWaitsAnswerFmt(m.Name)).FontSize(12.5).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
 			kit.SettingsButton(c, key+"-reply-"+v.args.BlockID, p, v.tx.RoomReply()).OnClick(func() {
 				if strings.TrimSpace(st.composer.draft) == "" {
-					st.composer.draft = "@" + m.Name + " "
+					st.composer.put = "@" + m.Name + " "
 				}
 				st.composer.input.Focus(c)
 			})
@@ -741,17 +817,28 @@ func (v *view) composer(c *ui.Context) {
 	box := ui.Column(c.Key("room-composer-"+v.args.BlockID)).FillWidth().Radius(13).Padding(8, 8, 8, 12).Gap(6).
 		Background(p.SurfaceRaised).Border(1, p.Border)
 	box.Children(func() {
+		v.mentionList(c)
 		if mention {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("room-composer-to")).Gap(6).AlignItems(ui.Center).Children(func() {
 				v.avatar(c, to, 16, false)
-				ui.Text(c, tx.RoomToFmt(to.Name)).FontSize(11.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+				v.toChip(c, to.ID)
 			})
 		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
+		// Keyed: the lines that come and go above must not take the caret
+		// out of the message being typed.
+		ui.Row(c.Key("room-composer-row")).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
 			in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).Grow(1).MinWidth(0).MinHeight(22).MaxHeight(160).
 				FontSize(14).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(placeholder).Label(tx.RoomComposerLabel()).
 				Padding(3, 0)
+			if put := st.composer.put; put != "" {
+				st.composer.put = ""
+				in.ReplaceText(0, math.MaxInt, put)
+				st.composer.input.Focus(c)
+			}
 			in.OnTextKey(func(k ui.TextKey) bool {
+				if v.mentionKey(k) {
+					return true
+				}
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
 					st.composer.draft, st.composer.sendNow = k.Text(), true
 					return true

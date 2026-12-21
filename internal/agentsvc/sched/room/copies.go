@@ -202,7 +202,7 @@ func (m *Module) mergeTask(ctx context.Context, roomID, taskID string, wake bool
 				m.holdLocked(lr, t.Holder, taskID)
 			}
 			if t, _ := lr.state.task(taskID); wake && t.State == agentproto.RoomTaskDoing {
-				if w, ok := m.wakeLocked(lr, t.Holder, conflictNote(t, branch)); ok {
+				if w, ok := m.wakeLocked(lr, t.Holder, conflictNote(t, branch), agentproto.KongWake(agentproto.RoomWakeConflict, t.Title)); ok {
 					fx.add(w)
 				}
 			}

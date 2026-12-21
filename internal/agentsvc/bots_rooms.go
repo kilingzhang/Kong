@@ -117,6 +117,7 @@ func (s *Service) deliverRoomNews(roomID string) {
 	prompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 		Kind:   agentproto.TurnItemSourceRoomWake,
 		Status: agentproto.SubagentStatusCompleted,
+		Detail: agentproto.KongWake(agentproto.RoomWakeRoomNews, "").Detail(),
 		Ref:    roomID,
 		Body:   strings.ReplaceAll(strings.Join(w.texts, "\n\n"), "</kong_system_event>", ""),
 	})

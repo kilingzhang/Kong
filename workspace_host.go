@@ -379,6 +379,15 @@ func (h *workspaceHost) RoomTitle(roomKey string) string {
 	}
 	return ""
 }
+func (h *workspaceHost) RoomPhoneStatus(tx locales.Messages, roomKey string) string {
+	return h.a.roomUI().PhoneStatus(roomKey, tx)
+}
+func (h *workspaceHost) RoomPhoneActions(tx locales.Messages, blockID, roomKey string) []kit.ActionSheetItem {
+	return h.a.roomUI().PhoneActions(blockID, roomKey, tx)
+}
+func (h *workspaceHost) RoomShowDetails(blockID, roomKey string) {
+	h.a.roomUI().ShowDetails(blockID, roomKey)
+}
 func (h *workspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentPaneProject(blk)
 }

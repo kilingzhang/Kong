@@ -436,7 +436,7 @@ func (m *Module) secondLookLocked(lr *liveRoom, taskID string) effects {
 	}})
 	why := fmt.Sprintf("%s has failed `%s` twice in a row on task %s %q. Look at the approach with fresh eyes, and tell %s what you see with room_say to %s; do not take the task over. The last failing output:\n%s",
 		holder.Name, cmd, t.ID, t.Title, holder.Name, holder.Name, output)
-	w, _ := m.wakeLocked(lr, helper, why)
+	w, _ := m.wakeLocked(lr, helper, why, agentproto.KongWake(agentproto.RoomWakeFreshLook, holder.Name))
 	return w
 }
 

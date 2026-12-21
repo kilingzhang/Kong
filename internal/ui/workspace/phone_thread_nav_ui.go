@@ -255,6 +255,11 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	meta.engine = effEngine
 	meta.engineLabel = engineLbl
 	meta.subtitle = strings.Join(parts, " · ")
+	// A room says how it is where a chat says where it runs.
+	if meta.chatBlk != nil && meta.chatBlk.RoomID != "" {
+		meta.engine, meta.engineLabel, meta.devices = "", "", kit.SessionDevices{}
+		meta.subtitle = w.host.RoomPhoneStatus(tx, meta.chatBlk.RoomID)
+	}
 	meta.wsCount = w.countPhoneWorkspaceOpenTabs(win, meta.chatBlk)
 	return meta
 }
@@ -447,7 +452,10 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	})
 	titleBtn.OnClick(func() {
 		w.TouchHapticSelection(c)
-		if canOpenDetails {
+		if blk := meta.menuBlk; blk != nil && blk.RoomID != "" {
+			w.BlurFocusedInputs(c)
+			w.host.RoomShowDetails(blk.ID, blk.RoomID)
+		} else if canOpenDetails {
 			w.BlurFocusedInputs(c)
 			w.host.ThreadDetailsOpenWorkspacePopover(c, meta.menuBlk.ID, "")
 		} else {
@@ -618,6 +626,12 @@ func (w *Controller) buildPhoneNavOverflowActions(
 					},
 				})
 			}
+		}
+	}
+	if blk != nil && blk.RoomID != "" {
+		if roomItems := w.host.RoomPhoneActions(tx, blk.ID, blk.RoomID); len(roomItems) > 0 {
+			appendSep()
+			items = append(items, roomItems...)
 		}
 	}
 	if wl != nil && win != nil && layer != nil && blk != nil {

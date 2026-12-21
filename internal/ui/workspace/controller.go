@@ -365,6 +365,11 @@ type Host interface {
 	PaneProject(blk *kit.UIBlock) (agentproto.Project, bool)
 	// RoomTitle is the title of the room a chat block shows.
 	RoomTitle(roomKey string) string
+	// RoomPhoneStatus, RoomPhoneActions and RoomShowDetails give the phone's
+	// header what a room's own bar holds elsewhere.
+	RoomPhoneStatus(tx locales.Messages, roomKey string) string
+	RoomPhoneActions(tx locales.Messages, blockID, roomKey string) []kit.ActionSheetItem
+	RoomShowDetails(blockID, roomKey string)
 	PaneTargetProjectID(blockID string) string
 	BlockWorkspaceServerID(blk *kit.UIBlock) string
 	HasChatPane(blockID string) bool

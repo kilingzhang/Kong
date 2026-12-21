@@ -160,9 +160,21 @@ func TestBotRoomShowsOnlyAsACardInItsChat(t *testing.T) {
 	if !wl.InBots() || blk == nil || blk.RoomID != botRoomTestID {
 		t.Fatalf("Open room did not open the room on the Bots side: bots=%v %+v", wl.InBots(), blk)
 	}
-	if !tt.HasText("Staging only for now.") || !hasTextContaining(tt, "Large uploads no longer time out") {
-		t.Fatalf("the opened room has no conversation; texts=%v", tt.Texts())
+	if !hasTextContaining(tt, "Large uploads no longer time out") {
+		t.Fatalf("the opened room has no conclusion; texts=%v", tt.Texts())
 	}
+	// The conclusion closes the round: the person's answer and the tasks
+	// fold under it until opened.
+	if tt.HasText("Staging only for now.") {
+		t.Fatal("the concluded round still shows the answer that led up to it")
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.RoomWorkFmt(2, 1))
+	tt.Frame()
+	if !tt.HasText("Staging only for now.") {
+		t.Fatalf("the round does not open to how it went; texts=%v", tt.Texts())
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.RoomWorkFmt(2, 1))
+	tt.Frame()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-room-opened", tt)
 	clickNamed(t, tt, ui.RoleButton, tx.RoomBackToChat())
 	for range 3 {
