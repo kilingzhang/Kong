@@ -38,6 +38,9 @@ func newPrimaryEnv(t *testing.T, sys *fakeSystemOne, lang string) *botEnv {
 	}
 	env.waitPrompts(t, 1)
 	botWait(t, "the first offer", func() bool { return len(env.view(t, env.bot.ID).Offers) == 1 })
+	// The offer shows a moment before it marks the chat unread, and a mark
+	// that lands after the chat was read below reads as a later message.
+	botWait(t, "the offer's unread mark", func() bool { return strings.HasPrefix(env.chat(t).LastUnreadKey, "bot:") })
 	env.tick()
 	if _, _, err := env.svc.SetSessionUnread(env.bot.ChatSessionID, false); err != nil {
 		t.Fatalf("SetSessionUnread: %v", err)
