@@ -3808,6 +3808,8 @@
   "agentCardCopied": "Copied",
   "agentNativeCardLoading": "Loading card…",
   "agentNativeCardFailed": "This card could not be loaded.",
+  "agentAnswerUIFailedFmt": "This view could not be shown: {reason}",
+  "agentAnswerUIStopped": "This view stopped: it used too much time or memory.",
   "agentMcpAppLoading": "Loading app…",
   "agentMcpAppClosedFmt": "The {server} app was closed",
   "agentMcpAppShow": "Show app",

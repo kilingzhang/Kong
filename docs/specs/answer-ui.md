@@ -66,18 +66,18 @@ Every component looks right with no properties set, at any width from 320 to 1,4
 
 ## 4. Runtime
 
-- **One sandbox per block.** Kong compiles the block's markup and scripts into one JavaScript program: JSX becomes `h(type, props, children)` calls. The program runs in a pure-Go engine (decision 9.1) with no DOM, no network, no file access and no timers other than a bounded `setTimeout`. The program's output is a tree of component nodes that MyGo draws.
-- **API** inside the sandbox: `useState`, `useMemo`, and `kong.followUp(prompt)` (fills the composer for the user to send, as card follow-ups do today), `kong.copy(text)`, `kong.open(url)` (https only, on a tap). Nothing else.
-- **Budgets**: 100 ms for the first run, 20 ms per event, interrupted beyond that; a block that trips a budget twice stops reacting and says so.
-- **Identity**: a node's identity is its path in the tree plus its `key`. State, scroll position, an input's text and a picked tab stay with that identity across re-renders, across streamed updates (section 5), and when the timeline drops and rebuilds the block while scrolling. State lives in memory per message and block for as long as the app runs.
+- **One sandbox per block.** Kong compiles the block's markup and scripts into one JavaScript program: JSX becomes `h(type, props, children)` calls. The program runs in a pure-Go engine (decision 9.1) with no DOM, no network, no file access and no way to build code from text (`eval` and `Function` throw). Timers are `setTimeout` and `setInterval`, at least 16 ms and 100 ms apart, at most 16 pending, run by the app. The program's output is a tree of component nodes that MyGo draws.
+- **API** inside the sandbox: `useState`, `useMemo`, `useRef`, `useEffect`, `console`, and `kong.followUp(prompt)` (fills the composer for the user to send, as card follow-ups do today), `kong.copy(text)`, `kong.open(url)` (opens as a link in the answer would). The `kong` calls work only while the block handles a tap or a change the person made. Nothing else.
+- **Budgets**: 100 ms for the first run, 20 ms per event, 16 MiB of memory, interrupted beyond that; a block past its memory starts again from its saved state, and a block that trips a budget twice stops reacting and says so.
+- **Identity**: a node's identity is its path in the tree plus its `key`. State, scroll position, an input's text and a picked tab stay with that identity across re-renders, across streamed updates (section 5), and when the timeline drops and rebuilds the block while scrolling. State lives in memory per block, keyed by the block's place in the timeline (the message's keyed path plus the block's place in it), for the 48 blocks drawn most recently; older ones are let go of.
 - **Drawing** stays immediate mode: the program re-runs only after an event or a streamed update, and each frame draws the cached tree, so an idle block costs nothing.
 
 ## 5. Streaming
 
-- The Markdown pipeline hands each `kong-ui` fence to the answer UI renderer through the existing code block hook (`opts.CodeBlock` in `internal/ui/chat/markdown`), on the Mac, the iPhone and the iPad alike.
+- The Markdown pipeline hands each `kong-ui` fence to the answer UI renderer through the per-language code block hook (`opts.Code["kong-ui"]`, set with the answer's Markdown options), on the Mac, the iPhone and the iPad alike. A user's own message and short excerpts show the block as code.
 - While the fence is open, the parser closes open tags and strings at the end of the text it has, drops a trailing half-written attribute, and renders that tree. The user never sees raw tag text of a recognized block.
-- Scripts run when `</script>` arrives; a control whose handler names something not yet declared shows disabled until it is.
-- Re-parsing is incremental from the last complete top-level node and runs at most once per frame, so a long block streaming in costs about one parse per frame, not one per token.
+- Scripts run when `</script>` arrives; a handler that names something not yet declared fails quietly while the block streams, and works once it is declared. Emphasis whose closing marker has not come yet is held back rather than shown as `**`.
+- Each block compiles on a goroutine of its own, never on the window's thread: the whole block is parsed again, and while one compile runs, newer text replaces what the next compiles, so a block streaming in compiles its newest text, never a backlog. Measured on a recorded answer streamed token by token: frames of the block p50 0.2 ms and p95 3.6 ms, against 2.7 ms and 5.2 ms for the same text as a highlighted code block.
 - Because the interface lives in the answer text, the session store, sync to other devices, export, handoff and session reads carry it with no card file and no fetch from the executor.
 
 ## 6. The escape hatch and what goes away
@@ -100,7 +100,7 @@ Build in this order; each group's invariant is checked before the next starts, o
    - **Scope**: the pure-Go engine, the `h`, hooks and `kong` API, budgets, event dispatch, identity-keyed state that survives timeline rebuilds.
    - **Invariant**: a block cannot reach the network, files or Kong beyond the listed API (tests try each); an endless loop is interrupted within its budget; a moved slider keeps its value after the block scrolls away and back.
 4. **[Streaming: render blocks progressively in the answer]**
-   - **Scope**: the code block hook, incremental re-parse once per frame, scripts on close, disabled-until-declared controls.
+   - **Scope**: the code block hook, coalesced compiles off the window's thread, scripts on close, handlers that fail quietly until declared. Groups 3 and 4 land in one commit: the block store has no caller before the hook.
    - **Invariant**: replaying a recorded answer token by token never shows raw tags, never loses a control's state between updates, and keeps the frame time of a long streaming block within the timeline's budget (measured before and after).
 5. **[Guidance and retirement: teach `kong-ui`, retire `render_ui`]**
    - **Scope**: `VisualAnswerInstructions`, the MCP tool list (`render_ui` removed, `render_html` described as the escape hatch), reading old saved `render_ui` specs into the component tree, locale keys for the few new strings, [generative-ui.md](generative-ui.md) and this spec moved to Active.

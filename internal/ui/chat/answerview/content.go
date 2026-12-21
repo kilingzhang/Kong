@@ -202,7 +202,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 			b.WriteByte(text[i+1])
 			i += 2
 		case strings.HasPrefix(text[i:], "**") || strings.HasPrefix(text[i:], "__"):
-			if closes(text, i+2, text[i:i+2]) || bold {
+			if closes(text, i+2, text[i:i+2]) || bold || v.Streaming {
 				flush()
 				bold = !bold
 				i += 2
@@ -211,7 +211,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 			b.WriteString(text[i : i+2])
 			i += 2
 		case strings.HasPrefix(text[i:], "~~"):
-			if closes(text, i+2, "~~") || strike {
+			if closes(text, i+2, "~~") || strike || v.Streaming {
 				flush()
 				strike = !strike
 				i += 2

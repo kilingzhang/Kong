@@ -75,6 +75,26 @@ func (s *agentNativeCardState) snapshot() (spec *genui.UISpec, nodes []answerui.
 	return s.spec, s.nodes, s.failed
 }
 
+// nativeCardSource is a tree of answer UI components the full screen viewer
+// shows: a card render_ui saved, or a kong-ui block of an answer.
+type nativeCardSource interface {
+	// nativeSnapshot returns the tree, or whether it is still loading or
+	// failed to.
+	nativeSnapshot() (nodes []answerui.Node, loading, failed bool)
+	viewState() *answerview.State
+	// dispatcher runs the tree's event handlers; nil for a saved card.
+	dispatcher() func(id int, arg any)
+	retry()
+}
+
+func (s *agentNativeCardState) nativeSnapshot() ([]answerui.Node, bool, bool) {
+	spec, nodes, failed := s.snapshot()
+	return nodes, spec == nil && !failed, failed
+}
+
+func (s *agentNativeCardState) viewState() *answerview.State      { return &s.view }
+func (s *agentNativeCardState) dispatcher() func(id int, arg any) { return nil }
+
 func (a *Controller) ensureNativeCardState(el ui.Element, path, blockID, serverID, title string) *agentNativeCardState {
 	return ui.Local(el, "agent-native-state:"+path, func() agentNativeCardState {
 		return agentNativeCardState{blockID: blockID, serverID: serverID, path: path, title: title}

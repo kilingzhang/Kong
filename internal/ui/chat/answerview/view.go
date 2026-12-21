@@ -68,6 +68,9 @@ type View struct {
 	Fullscreen bool
 	// Touch sizes controls for fingers.
 	Touch bool
+	// Streaming tells the block is still coming in: text holds back
+	// emphasis whose closing marker has not come yet.
+	Streaming bool
 	// PlotHeight overrides the height of chart plots; 0 picks one from Width.
 	PlotHeight float32
 	// Surface is the opaque color the components sit on, for parts that

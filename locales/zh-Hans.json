@@ -2064,6 +2064,8 @@
   "agentCardCopied": "已复制",
   "agentNativeCardLoading": "正在加载卡片…",
   "agentNativeCardFailed": "无法加载这个卡片。",
+  "agentAnswerUIFailedFmt": "无法显示这个视图：{reason}",
+  "agentAnswerUIStopped": "这个视图已停止：它用了太多时间或内存。",
   "agentMcpAppLoading": "正在加载应用…",
   "agentMcpAppClosedFmt": "{server} 应用已关闭",
   "agentMcpAppShow": "显示应用",

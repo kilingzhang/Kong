@@ -32,6 +32,7 @@ type Controller struct {
 	sessionSearch        sessionSearchRuntime
 	cardMu               sync.Mutex
 	fullscreenCard       *agentCardFullscreen
+	answerUI             answerUIStore
 	mcpAppApprovedTools  map[string]map[string]bool
 	titleThemeMu         sync.Mutex
 	titleThemes          map[agentTitleThemeKey]*markdown.Theme

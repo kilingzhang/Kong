@@ -8,6 +8,7 @@ import (
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
 	"kong/internal/client/gateway"
+	"kong/internal/genui/answerui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -277,11 +278,15 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 			a.Host.Markdown().ConfigureStaticCodeBlock(opts)
 		} else {
 			a.Host.Markdown().ConfigureCodeBlock(opts, blockID)
+			uiArgs := answerUIArgs{BlockID: blockID, ProjectRoot: projectRoot, Pv: pv, Tx: tx, MdOpts: opts}
 			opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
 				"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
 					curDark := mc.Theme().Dark
 					curP := a.Host.ThemePalette(curDark, kit.Colors(curDark))
 					a.Host.RenderMermaidBlock(mc, curP, b)
+				},
+				answerui.Language: func(mc *ui.Context, b *markdown.CodeBlockView) {
+					a.renderAnswerUIBlock(mc, uiArgs, b)
 				},
 			}
 		}

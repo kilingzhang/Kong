@@ -18008,6 +18008,28 @@ func (msgs Messages) AgentNativeCardFailed() string {
 	return Catalog.Format(msgs.locale, "agentNativeCardFailed", nil)
 }
 
+// AgentAnswerUIFailedFmt says "This view could not be shown: {reason}"
+// in the language the app shows.
+func AgentAnswerUIFailedFmt(reason string) string {
+	return In(i18n.Locale()).AgentAnswerUIFailedFmt(reason)
+}
+
+// AgentAnswerUIFailedFmt says "This view could not be shown: {reason}"
+// in the language of msgs.
+func (msgs Messages) AgentAnswerUIFailedFmt(reason string) string {
+	return Catalog.Format(msgs.locale, "agentAnswerUIFailedFmt", map[string]any{"reason": reason})
+}
+
+// AgentAnswerUIStopped says "This view stopped: it used too much time or memory."
+// in the language the app shows.
+func AgentAnswerUIStopped() string { return In(i18n.Locale()).AgentAnswerUIStopped() }
+
+// AgentAnswerUIStopped says "This view stopped: it used too much time or memory."
+// in the language of msgs.
+func (msgs Messages) AgentAnswerUIStopped() string {
+	return Catalog.Format(msgs.locale, "agentAnswerUIStopped", nil)
+}
+
 // AgentMcpAppLoading says "Loading app…"
 // in the language the app shows.
 func AgentMcpAppLoading() string { return In(i18n.Locale()).AgentMcpAppLoading() }
