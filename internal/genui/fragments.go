@@ -13,11 +13,6 @@ import (
 )
 
 const (
-	// FragmentModeInline keeps a card at the width of the answer.
-	FragmentModeInline = "inline"
-	// FragmentModeWide lets a card use the wider surface.
-	FragmentModeWide = "wide"
-
 	// fragmentsPerSession bounds how many fragments one session keeps.
 	fragmentsPerSession = 32
 	// fragmentsMaxBytes bounds the bytes one session's fragments keep.
@@ -31,27 +26,17 @@ const (
 var ErrFragmentStore = errors.New("genui: no state directory for fragments")
 
 // SavedFragment is a fragment the built-in render tool stored on disk: the
-// path the conversation reads it back from, and how to show it.
+// path the conversation reads it back from, and what it holds.
 type SavedFragment struct {
 	Path  string `json:"path"`
 	Title string `json:"title,omitempty"`
-	Mode  string `json:"mode,omitempty"`
 	Kind  string `json:"kind,omitempty"`
-}
-
-// NormalizeFragmentMode maps a requested mode onto the modes a card
-// supports; anything else keeps the default inline mode.
-func NormalizeFragmentMode(mode string) string {
-	if strings.EqualFold(strings.TrimSpace(mode), FragmentModeWide) {
-		return FragmentModeWide
-	}
-	return FragmentModeInline
 }
 
 // SaveFragment validates a fragment an agent passed to the render tool and
 // writes it under stateDir, so the conversation can show it as a card later.
 // Saving the same fragment again reuses its file.
-func SaveFragment(stateDir, sessionID, fragment, title, mode string) (SavedFragment, error) {
+func SaveFragment(stateDir, sessionID, fragment, title string) (SavedFragment, error) {
 	if err := ValidateFragment(fragment); err != nil {
 		return SavedFragment{}, err
 	}
@@ -63,7 +48,6 @@ func SaveFragment(stateDir, sessionID, fragment, title, mode string) (SavedFragm
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		title = string([]rune(title)[:maxTitleRunes])
 	}
-	mode = NormalizeFragmentMode(mode)
 	dir := filepath.Join(stateDir, "cards", fragmentSessionDir(sessionID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return SavedFragment{}, err
@@ -73,7 +57,7 @@ func SaveFragment(stateDir, sessionID, fragment, title, mode string) (SavedFragm
 		return SavedFragment{}, err
 	}
 	pruneFragments(dir)
-	return SavedFragment{Path: path, Title: title, Mode: mode}, nil
+	return SavedFragment{Path: path, Title: title}, nil
 }
 
 // fragmentSessionDir names the directory a session's fragments live in,

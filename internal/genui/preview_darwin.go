@@ -227,7 +227,7 @@ func PreviewHTML(ctx context.Context, req PreviewRequest) (PreviewResult, error)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	doc, err := BuildDocumentThemed(norm.HTML, norm.Title, norm.Dark)
+	doc, err := BuildDocument(norm.HTML, DocumentOptions{Title: norm.Title, Dark: norm.Dark})
 	if err != nil {
 		return PreviewResult{}, err
 	}
@@ -318,14 +318,14 @@ func PreviewHTML(ctx context.Context, req PreviewRequest) (PreviewResult, error)
 }
 
 type previewObjC struct {
-	msgSendAddr     uintptr
-	msgInitWin      func(obj objc.ID, sel objc.SEL, r pvRect, style uint, backing uint, deferFlag bool) objc.ID
-	msgInitFrmCfg   func(obj objc.ID, sel objc.SEL, r pvRect, cfg objc.ID) objc.ID
-	msgSetFrame     func(obj objc.ID, sel objc.SEL, r pvRect)
-	msgSetSize      func(obj objc.ID, sel objc.SEL, s pvSize)
-	msgNextEvent    func(app objc.ID, sel objc.SEL, mask uint64, until objc.ID, mode objc.ID, dequeue bool) objc.ID
-	msgDateSince    func(cls objc.ID, sel objc.SEL, seconds float64) objc.ID
-	msgSendPtr      func(obj objc.ID, sel objc.SEL, args ...uintptr) objc.ID
+	msgSendAddr   uintptr
+	msgInitWin    func(obj objc.ID, sel objc.SEL, r pvRect, style uint, backing uint, deferFlag bool) objc.ID
+	msgInitFrmCfg func(obj objc.ID, sel objc.SEL, r pvRect, cfg objc.ID) objc.ID
+	msgSetFrame   func(obj objc.ID, sel objc.SEL, r pvRect)
+	msgSetSize    func(obj objc.ID, sel objc.SEL, s pvSize)
+	msgNextEvent  func(app objc.ID, sel objc.SEL, mask uint64, until objc.ID, mode objc.ID, dequeue bool) objc.ID
+	msgDateSince  func(cls objc.ID, sel objc.SEL, seconds float64) objc.ID
+	msgSendPtr    func(obj objc.ID, sel objc.SEL, args ...uintptr) objc.ID
 }
 
 var (
@@ -371,7 +371,7 @@ func initPreviewObjC() (*previewObjC, error) {
 	return pvInst, pvErr
 }
 
-func (p *previewObjC) cls(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
+func (p *previewObjC) cls(name string) objc.ID  { return objc.ID(objc.GetClass(name)) }
 func (p *previewObjC) sel(name string) objc.SEL { return objc.RegisterName(name) }
 
 func (p *previewObjC) send(obj objc.ID, sel objc.SEL, args ...any) objc.ID {

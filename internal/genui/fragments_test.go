@@ -11,15 +11,12 @@ import (
 
 func TestSaveFragmentWritesFragment(t *testing.T) {
 	stateDir := t.TempDir()
-	saved, err := SaveFragment(stateDir, "sess-1", "<div class=\"viz\">42</div>", "  Q4 Revenue  ", "")
+	saved, err := SaveFragment(stateDir, "sess-1", "<div class=\"viz\">42</div>", "  Q4 Revenue  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if saved.Title != "Q4 Revenue" {
 		t.Errorf("title = %q", saved.Title)
-	}
-	if saved.Mode != FragmentModeInline {
-		t.Errorf("mode = %q, want %q", saved.Mode, FragmentModeInline)
 	}
 	if !strings.HasPrefix(saved.Path, filepath.Join(stateDir, "cards")+string(os.PathSeparator)) {
 		t.Errorf("path = %q, want under the state dir's cards", saved.Path)
@@ -38,29 +35,26 @@ func TestSaveFragmentWritesFragment(t *testing.T) {
 
 func TestSaveFragmentReusesUnchangedContent(t *testing.T) {
 	stateDir := t.TempDir()
-	first, err := SaveFragment(stateDir, "sess-1", "<p>same</p>", "Card", FragmentModeWide)
+	first, err := SaveFragment(stateDir, "sess-1", "<p>same</p>", "Card")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := SaveFragment(stateDir, "sess-1", "<p>same</p>", "Card", FragmentModeWide)
+	second, err := SaveFragment(stateDir, "sess-1", "<p>same</p>", "Card")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Path != second.Path {
 		t.Errorf("paths differ: %q and %q", first.Path, second.Path)
 	}
-	if first.Mode != FragmentModeWide {
-		t.Errorf("mode = %q, want %q", first.Mode, FragmentModeWide)
-	}
 }
 
 func TestSaveFragmentSeparatesSessions(t *testing.T) {
 	stateDir := t.TempDir()
-	one, err := SaveFragment(stateDir, "sess-1", "<p>one</p>", "Card", "")
+	one, err := SaveFragment(stateDir, "sess-1", "<p>one</p>", "Card")
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := SaveFragment(stateDir, "sess-2", "<p>one</p>", "Card", "")
+	two, err := SaveFragment(stateDir, "sess-2", "<p>one</p>", "Card")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +77,12 @@ func TestSaveFragmentRejectsInvalidFragments(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := SaveFragment(stateDir, "sess-1", tc.fragment, "", ""); !errors.Is(err, tc.want) {
+			if _, err := SaveFragment(stateDir, "sess-1", tc.fragment, ""); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 		})
 	}
-	if _, err := SaveFragment("", "sess-1", "<p>x</p>", "", ""); !errors.Is(err, ErrFragmentStore) {
+	if _, err := SaveFragment("", "sess-1", "<p>x</p>", ""); !errors.Is(err, ErrFragmentStore) {
 		t.Fatalf("missing state dir err = %v", err)
 	}
 }
@@ -97,7 +91,7 @@ func TestSaveFragmentPrunesOldFragments(t *testing.T) {
 	stateDir := t.TempDir()
 	var last string
 	for i := 0; i < fragmentsPerSession+8; i++ {
-		saved, err := SaveFragment(stateDir, "sess-1", fmt.Sprintf("<p>card %d</p>", i), "Card", "")
+		saved, err := SaveFragment(stateDir, "sess-1", fmt.Sprintf("<p>card %d</p>", i), "Card")
 		if err != nil {
 			t.Fatal(err)
 		}

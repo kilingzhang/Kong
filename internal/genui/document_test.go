@@ -9,7 +9,7 @@ import (
 )
 
 func TestBuildDocumentWrapsFragment(t *testing.T) {
-	doc, err := BuildDocument("<div class=\"viz-stat\">42</div>", "Revenue <Report> & \"More\"")
+	doc, err := BuildDocument("<div class=\"viz-stat\">42</div>", DocumentOptions{Title: "Revenue <Report> & \"More\""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,29 +81,29 @@ func TestBuildDocumentRejectsDocuments(t *testing.T) {
 		"<head><title>x</title></head>",
 		"<body class=\"x\">y</body>",
 	} {
-		if _, err := BuildDocument(fragment, ""); !errors.Is(err, ErrFragmentDocument) {
+		if _, err := BuildDocument(fragment, DocumentOptions{}); !errors.Is(err, ErrFragmentDocument) {
 			t.Errorf("BuildDocument(%q) = %v", fragment, err)
 		}
 	}
 }
 
 func TestBuildDocumentAllowsTagNamesInText(t *testing.T) {
-	if _, err := BuildDocument("<p>Write &lt;body&gt; in HTML.</p>", ""); err != nil {
+	if _, err := BuildDocument("<p>Write &lt;body&gt; in HTML.</p>", DocumentOptions{}); err != nil {
 		t.Fatalf("escaped tags were rejected: %v", err)
 	}
 }
 
 func TestBuildDocumentRejectsEmptyAndOversize(t *testing.T) {
-	if _, err := BuildDocument("  \n", ""); !errors.Is(err, ErrFragmentUndefined) {
+	if _, err := BuildDocument("  \n", DocumentOptions{}); !errors.Is(err, ErrFragmentUndefined) {
 		t.Errorf("empty fragment = %v", err)
 	}
-	if _, err := BuildDocument(strings.Repeat("a", MaxFragmentBytes+1), ""); !errors.Is(err, ErrFragmentTooLarge) {
+	if _, err := BuildDocument(strings.Repeat("a", MaxFragmentBytes+1), DocumentOptions{}); !errors.Is(err, ErrFragmentTooLarge) {
 		t.Errorf("oversize fragment = %v", err)
 	}
 }
 
-func TestBuildDocumentThemedSetsColorScheme(t *testing.T) {
-	dark, err := BuildDocumentThemed("<p>42</p>", "Dark", true)
+func TestBuildDocumentSetsColorScheme(t *testing.T) {
+	dark, err := BuildDocument("<p>42</p>", DocumentOptions{Title: "Dark", Dark: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestBuildDocumentThemedSetsColorScheme(t *testing.T) {
 	if !strings.Contains(darkFrame, `style="color-scheme:dark"`) || !strings.Contains(darkFrame, `"theme":"dark"`) {
 		t.Fatalf("dark fragment frame does not pin the dark theme")
 	}
-	light, err := BuildDocumentThemed("<p>42</p>", "Light", false)
+	light, err := BuildDocument("<p>42</p>", DocumentOptions{Title: "Light", Dark: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +137,34 @@ func TestBuildDocumentThemedSetsColorScheme(t *testing.T) {
 	}
 }
 
+// A card's base text follows Kong's chat text size, within readable bounds,
+// so a larger text setting also enlarges cards on a phone.
+func TestBuildDocumentFollowsFontSize(t *testing.T) {
+	for _, tc := range []struct {
+		size int
+		want string
+	}{
+		{0, `style="color-scheme:light"`},
+		{17, `style="color-scheme:light;--font-size-base:17px"`},
+		{4, `style="color-scheme:light;--font-size-base:11px"`},
+		{60, `style="color-scheme:light;--font-size-base:24px"`},
+	} {
+		doc, err := BuildDocument("<p>42</p>", DocumentOptions{FontSize: tc.size})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := html.UnescapeString(attributeValue(t, doc.Shell, "data-srcdoc"))
+		if !strings.Contains(frame, tc.want) {
+			t.Errorf("font size %d: frame misses %s", tc.size, tc.want)
+		}
+	}
+}
+
 // The shell sizes the frame from the height the card reports. If the card
 // measured the document element, its scroll height would include the frame
 // viewport and the frame could grow but never shrink.
 func TestBuildDocumentMeasuresBodyHeight(t *testing.T) {
-	doc, err := BuildDocument("<p>42</p>", "Height")
+	doc, err := BuildDocument("<p>42</p>", DocumentOptions{Title: "Height"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +192,35 @@ func TestBuildDocumentMeasuresBodyHeight(t *testing.T) {
 	}
 	if strings.Contains(frame, "documentElement?.scrollHeight") {
 		t.Error("card frame measures the viewport through the document element")
+	}
+}
+
+// A card is read on a phone about 340px wide: the frame keeps a fragment's
+// outer blocks and media inside the card, and puts tables into a box that
+// scrolls sideways, rather than letting the card grow wider than the screen
+// or crushing table words into letters. preview_html's WebKit checks the
+// layout; this keeps the rules from being dropped.
+func TestBuildDocumentKeepsWideContentInsideTheCard(t *testing.T) {
+	doc, err := BuildDocument("<table><tr><td>42</td></tr></table>", DocumentOptions{Title: "Width"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := html.UnescapeString(attributeValue(t, doc.Shell, "data-srcdoc"))
+	for _, want := range []string{
+		"body > * {\n  max-width: 100%;\n  box-sizing: border-box;",
+		"table {\n  overflow-wrap: normal;",
+		".table-responsive { overflow-x: auto; }",
+		`box.className = "table-responsive";`,
+		"new MutationObserver(",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("card frame misses %q", want)
+		}
+	}
+	// The tables wrap before the card reports it is ready, so the first
+	// height the host sees is the final layout's.
+	if strings.Index(frame, "fitTables(document.body)") > strings.Index(frame, `postMessage({ type: "kong-card-ready" }`) {
+		t.Error("tables must be fitted before the card reports ready")
 	}
 }
 

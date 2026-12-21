@@ -148,7 +148,37 @@
     new ResizeObserver(sendHeight).observe(document.body);
   }
   document.fonts?.ready?.then(sendHeight).catch(() => {});
+  // A table wider than the card scrolls sideways in a box of its own rather
+  // than pushing the card wider: every table not already inside a box that
+  // scrolls sideways gets one, now and as the card adds tables later.
+  const scrollsSideways = (el) => {
+    for (let node = el.parentElement; node != null && node !== document.body; node = node.parentElement) {
+      const overflow = globalThis.getComputedStyle?.(node)?.overflowX;
+      if (overflow === "auto" || overflow === "scroll") return true;
+    }
+    return false;
+  };
+  const fitTables = (root) => {
+    const tables = root instanceof HTMLTableElement ? [root] : (root.querySelectorAll?.("table") ?? []);
+    for (const table of tables) {
+      if (table.parentElement == null || table.parentElement.closest("table") || scrollsSideways(table)) continue;
+      const box = document.createElement("div");
+      box.className = "table-responsive";
+      table.before(box);
+      box.append(table);
+    }
+  };
   const notifyReady = () => {
+    fitTables(document.body);
+    if (typeof MutationObserver === "function") {
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node instanceof Element) fitTables(node);
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    }
     globalThis.parent?.postMessage({ type: "kong-card-ready" }, "*");
   };
   if (document.readyState === "loading") {

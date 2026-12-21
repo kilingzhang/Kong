@@ -17,7 +17,7 @@ type cardProbe struct {
 
 func newTestRegistry(t *testing.T) (*Registry, *Document, *cardProbe) {
 	t.Helper()
-	doc, err := BuildDocument("<div>hi</div>", "Hi")
+	doc, err := BuildDocument("<div>hi</div>", DocumentOptions{Title: "Hi"})
 	if err != nil {
 		t.Fatal(err)
 	}

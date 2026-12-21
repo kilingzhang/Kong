@@ -73,17 +73,29 @@ func ValidateFragment(fragment string) error {
 	return nil
 }
 
+// DocumentOptions are how a card's document follows Kong: its title, the
+// app's appearance rather than the system's, and its text size.
+type DocumentOptions struct {
+	// Title names the card and its page.
+	Title string
+	// Dark shows the card in Kong's dark appearance.
+	Dark bool
+	// FontSize is the card's base text size in CSS pixels; 0 keeps the
+	// base styles' DefaultFontSize.
+	FontSize int
+}
+
+const (
+	// DefaultFontSize is the base text size of a card's styles in CSS pixels.
+	DefaultFontSize = 15
+	minFontSize     = 11
+	maxFontSize     = 24
+)
+
 // BuildDocument wraps an HTML fragment in the card's shell and document.
 // The fragment is the unit an agent writes: markup without a doctype,
 // <html>, <head> or <body>, at most MaxFragmentBytes.
-func BuildDocument(fragment, title string) (*Document, error) {
-	return BuildDocumentThemed(fragment, title, false)
-}
-
-// BuildDocumentThemed wraps a fragment in the card's shell using the
-// window's color scheme, so the card follows Kong's theme rather than the
-// system appearance the web view reports.
-func BuildDocumentThemed(fragment, title string, dark bool) (*Document, error) {
+func BuildDocument(fragment string, opts DocumentOptions) (*Document, error) {
 	if err := ValidateFragment(fragment); err != nil {
 		return nil, err
 	}
@@ -93,8 +105,8 @@ func BuildDocumentThemed(fragment, title string, dark bool) (*Document, error) {
 	}
 	return &Document{
 		ID:    id,
-		Title: title,
-		Shell: buildShell(buildFrame(fragment, title, dark), title, dark),
+		Title: opts.Title,
+		Shell: buildShell(buildFrame(fragment, opts), opts.Title, opts.Dark),
 	}, nil
 }
 
@@ -108,16 +120,21 @@ func newCardID() (string, error) {
 
 // buildFrame assembles the document the sandboxed frame shows: the card
 // styles, the runtime, and the agent's fragment.
-func buildFrame(fragment, title string, dark bool) string {
+func buildFrame(fragment string, opts DocumentOptions) string {
 	css, _ := assets.ReadFile("assets/card.css")
 	bridge, _ := assets.ReadFile("assets/bridge.js")
 	scheme := "light"
-	if dark {
+	if opts.Dark {
 		scheme = "dark"
+	}
+	title := opts.Title
+	style := "color-scheme:" + scheme
+	if opts.FontSize > 0 {
+		style += fmt.Sprintf(";--font-size-base:%dpx", max(minFontSize, min(maxFontSize, opts.FontSize)))
 	}
 	var b strings.Builder
 	b.Grow(len(fragment) + len(css) + len(bridge) + 1024)
-	fmt.Fprintf(&b, "<!doctype html>\n<html lang=\"en\" data-kong-card style=\"color-scheme:%s\">\n<head>\n", scheme)
+	fmt.Fprintf(&b, "<!doctype html>\n<html lang=\"en\" data-kong-card style=\"%s\">\n<head>\n", style)
 	b.WriteString("<meta charset=\"utf-8\">\n")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
 	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")

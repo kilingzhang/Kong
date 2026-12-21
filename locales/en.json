@@ -3767,9 +3767,26 @@
   "agentVisualizeTitle": "Visualization",
   "agentVisualizeLoading": "Loading…",
   "agentVisualizeFailed": "This visualization could not be loaded.",
-  "agentCardExpand": "Expand",
-  "agentCardCollapse": "Close",
-  "agentCardWideBadge": "Wide",
+  "agentCardFullScreen": "Full screen",
+  "agentCardCloseFullScreen": "Close",
+  "agentCardShowingFullScreen": "Showing in full screen",
+  "agentCardTryAgain": "Try again",
+  "agentCardShowAllRowsFmt": "{count, plural, one {Show # row} other {Show all # rows}}",
+  "@agentCardShowAllRowsFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentCardShowAllItemsFmt": "{count, plural, one {Show # item} other {Show all # items}}",
+  "@agentCardShowAllItemsFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "agentCardCopied": "Copied",
   "agentNativeCardLoading": "Loading card…",
   "agentNativeCardFailed": "This card could not be loaded.",
@@ -3779,7 +3796,6 @@
   "agentMcpAppCancel": "Cancel",
   "agentMcpAppAllow": "Allow",
   "agentMcpAppAllowSession": "Always in session",
-  "agentMcpAppExitFullscreen": "Exit fullscreen",
   "agentMcpAppToolConfirmTitle": "Allow this tool call?",
   "agentMcpAppToolConfirmMessageFmt": "{server} wants to run {tool}.",
   "agentMcpAppSaveFileTitle": "Save file",
@@ -8060,6 +8076,16 @@
   "ctrlMcpPlanEnterDone": "Returned to plan review",
   "ctrlMcpGoalCompleteRunning": "Completing goal",
   "ctrlMcpGoalCompleteDone": "Marked goal complete",
+  "ctrlMcpRoomOpenRunning": "Opening a room",
+  "ctrlMcpRoomOpenDone": "Opened a room",
+  "ctrlMcpRoomInviteRunning": "Inviting members",
+  "ctrlMcpRoomInviteDone": "Invited members",
+  "ctrlMcpRoomSayRunning": "Messaging the room",
+  "ctrlMcpRoomSayDone": "Messaged the room",
+  "ctrlMcpRoomTaskRunning": "Updating room tasks",
+  "ctrlMcpRoomTaskDone": "Updated room tasks",
+  "ctrlMcpRoomReadRunning": "Reading the room",
+  "ctrlMcpRoomReadDone": "Read the room",
   "ctrlMcpCopyTranscript": "Copy transcript",
   "sessionProposalOfferBadge": "Session offer",
   "sessionProposalWakeBadge": "Notify when done",
@@ -8076,16 +8102,6 @@
   "ctrlConfirmDeleteWorktreeWarn": "Force removal of attached dirty worktrees",
   "ctrlConfirmDeleteScheduleTitle": "Delete scheduled task?",
   "ctrlConfirmDeleteScheduleButton": "Delete task",
-  "ctrlMcpRoomOpenRunning": "Opening a room",
-  "ctrlMcpRoomOpenDone": "Opened a room",
-  "ctrlMcpRoomInviteRunning": "Inviting members",
-  "ctrlMcpRoomInviteDone": "Invited members",
-  "ctrlMcpRoomSayRunning": "Messaging the room",
-  "ctrlMcpRoomSayDone": "Messaged the room",
-  "ctrlMcpRoomTaskRunning": "Updating room tasks",
-  "ctrlMcpRoomTaskDone": "Updated room tasks",
-  "ctrlMcpRoomReadRunning": "Reading the room",
-  "ctrlMcpRoomReadDone": "Read the room",
   "ctrlConfirmRaiseModeTitle": "Raise session permission mode?",
   "ctrlConfirmRaiseModeButton": "Allow higher mode",
   "ctrlConfirmTargetModeFmt": "Requested mode: {mode}",

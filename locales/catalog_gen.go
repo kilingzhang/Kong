@@ -17872,34 +17872,68 @@ func (msgs Messages) AgentVisualizeFailed() string {
 	return Catalog.Format(msgs.locale, "agentVisualizeFailed", nil)
 }
 
-// AgentCardExpand says "Expand"
+// AgentCardFullScreen says "Full screen"
 // in the language the app shows.
-func AgentCardExpand() string { return In(i18n.Locale()).AgentCardExpand() }
+func AgentCardFullScreen() string { return In(i18n.Locale()).AgentCardFullScreen() }
 
-// AgentCardExpand says "Expand"
+// AgentCardFullScreen says "Full screen"
 // in the language of msgs.
-func (msgs Messages) AgentCardExpand() string {
-	return Catalog.Format(msgs.locale, "agentCardExpand", nil)
+func (msgs Messages) AgentCardFullScreen() string {
+	return Catalog.Format(msgs.locale, "agentCardFullScreen", nil)
 }
 
-// AgentCardCollapse says "Close"
+// AgentCardCloseFullScreen says "Close"
 // in the language the app shows.
-func AgentCardCollapse() string { return In(i18n.Locale()).AgentCardCollapse() }
+func AgentCardCloseFullScreen() string { return In(i18n.Locale()).AgentCardCloseFullScreen() }
 
-// AgentCardCollapse says "Close"
+// AgentCardCloseFullScreen says "Close"
 // in the language of msgs.
-func (msgs Messages) AgentCardCollapse() string {
-	return Catalog.Format(msgs.locale, "agentCardCollapse", nil)
+func (msgs Messages) AgentCardCloseFullScreen() string {
+	return Catalog.Format(msgs.locale, "agentCardCloseFullScreen", nil)
 }
 
-// AgentCardWideBadge says "Wide"
+// AgentCardShowingFullScreen says "Showing in full screen"
 // in the language the app shows.
-func AgentCardWideBadge() string { return In(i18n.Locale()).AgentCardWideBadge() }
+func AgentCardShowingFullScreen() string { return In(i18n.Locale()).AgentCardShowingFullScreen() }
 
-// AgentCardWideBadge says "Wide"
+// AgentCardShowingFullScreen says "Showing in full screen"
 // in the language of msgs.
-func (msgs Messages) AgentCardWideBadge() string {
-	return Catalog.Format(msgs.locale, "agentCardWideBadge", nil)
+func (msgs Messages) AgentCardShowingFullScreen() string {
+	return Catalog.Format(msgs.locale, "agentCardShowingFullScreen", nil)
+}
+
+// AgentCardTryAgain says "Try again"
+// in the language the app shows.
+func AgentCardTryAgain() string { return In(i18n.Locale()).AgentCardTryAgain() }
+
+// AgentCardTryAgain says "Try again"
+// in the language of msgs.
+func (msgs Messages) AgentCardTryAgain() string {
+	return Catalog.Format(msgs.locale, "agentCardTryAgain", nil)
+}
+
+// AgentCardShowAllRowsFmt says "{count, plural, one {Show # row} other {Show all # rows}}"
+// in the language the app shows.
+func AgentCardShowAllRowsFmt(count int) string {
+	return In(i18n.Locale()).AgentCardShowAllRowsFmt(count)
+}
+
+// AgentCardShowAllRowsFmt says "{count, plural, one {Show # row} other {Show all # rows}}"
+// in the language of msgs.
+func (msgs Messages) AgentCardShowAllRowsFmt(count int) string {
+	return Catalog.Format(msgs.locale, "agentCardShowAllRowsFmt", map[string]any{"count": count})
+}
+
+// AgentCardShowAllItemsFmt says "{count, plural, one {Show # item} other {Show all # items}}"
+// in the language the app shows.
+func AgentCardShowAllItemsFmt(count int) string {
+	return In(i18n.Locale()).AgentCardShowAllItemsFmt(count)
+}
+
+// AgentCardShowAllItemsFmt says "{count, plural, one {Show # item} other {Show all # items}}"
+// in the language of msgs.
+func (msgs Messages) AgentCardShowAllItemsFmt(count int) string {
+	return Catalog.Format(msgs.locale, "agentCardShowAllItemsFmt", map[string]any{"count": count})
 }
 
 // AgentCardCopied says "Copied"
@@ -17992,16 +18026,6 @@ func AgentMcpAppAllowSession() string { return In(i18n.Locale()).AgentMcpAppAllo
 // in the language of msgs.
 func (msgs Messages) AgentMcpAppAllowSession() string {
 	return Catalog.Format(msgs.locale, "agentMcpAppAllowSession", nil)
-}
-
-// AgentMcpAppExitFullscreen says "Exit fullscreen"
-// in the language the app shows.
-func AgentMcpAppExitFullscreen() string { return In(i18n.Locale()).AgentMcpAppExitFullscreen() }
-
-// AgentMcpAppExitFullscreen says "Exit fullscreen"
-// in the language of msgs.
-func (msgs Messages) AgentMcpAppExitFullscreen() string {
-	return Catalog.Format(msgs.locale, "agentMcpAppExitFullscreen", nil)
 }
 
 // AgentMcpAppToolConfirmTitle says "Allow this tool call?"
@@ -42922,106 +42946,6 @@ func (msgs Messages) CtrlMcpGoalCompleteDone() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpGoalCompleteDone", nil)
 }
 
-// CtrlMcpCopyTranscript says "Copy transcript"
-// in the language the app shows.
-func CtrlMcpCopyTranscript() string { return In(i18n.Locale()).CtrlMcpCopyTranscript() }
-
-// CtrlMcpCopyTranscript says "Copy transcript"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpCopyTranscript() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpCopyTranscript", nil)
-}
-
-// SessionProposalOfferBadge says "Session offer"
-// in the language the app shows.
-func SessionProposalOfferBadge() string { return In(i18n.Locale()).SessionProposalOfferBadge() }
-
-// SessionProposalOfferBadge says "Session offer"
-// in the language of msgs.
-func (msgs Messages) SessionProposalOfferBadge() string {
-	return Catalog.Format(msgs.locale, "sessionProposalOfferBadge", nil)
-}
-
-// SessionProposalWakeBadge says "Notify when done"
-// in the language the app shows.
-func SessionProposalWakeBadge() string { return In(i18n.Locale()).SessionProposalWakeBadge() }
-
-// SessionProposalWakeBadge says "Notify when done"
-// in the language of msgs.
-func (msgs Messages) SessionProposalWakeBadge() string {
-	return Catalog.Format(msgs.locale, "sessionProposalWakeBadge", nil)
-}
-
-// SessionProposalAutoDeviceBadge says "Auto device"
-// in the language the app shows.
-func SessionProposalAutoDeviceBadge() string {
-	return In(i18n.Locale()).SessionProposalAutoDeviceBadge()
-}
-
-// SessionProposalAutoDeviceBadge says "Auto device"
-// in the language of msgs.
-func (msgs Messages) SessionProposalAutoDeviceBadge() string {
-	return Catalog.Format(msgs.locale, "sessionProposalAutoDeviceBadge", nil)
-}
-
-// CtrlConfirmDeleteSessionsTitleFmt says "Delete {count} session(s) permanently?"
-// in the language the app shows.
-func CtrlConfirmDeleteSessionsTitleFmt(count int) string {
-	return In(i18n.Locale()).CtrlConfirmDeleteSessionsTitleFmt(count)
-}
-
-// CtrlConfirmDeleteSessionsTitleFmt says "Delete {count} session(s) permanently?"
-// in the language of msgs.
-func (msgs Messages) CtrlConfirmDeleteSessionsTitleFmt(count int) string {
-	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteSessionsTitleFmt", map[string]any{"count": count})
-}
-
-// CtrlConfirmDeleteSessionsButton says "Delete permanently"
-// in the language the app shows.
-func CtrlConfirmDeleteSessionsButton() string {
-	return In(i18n.Locale()).CtrlConfirmDeleteSessionsButton()
-}
-
-// CtrlConfirmDeleteSessionsButton says "Delete permanently"
-// in the language of msgs.
-func (msgs Messages) CtrlConfirmDeleteSessionsButton() string {
-	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteSessionsButton", nil)
-}
-
-// CtrlConfirmDeleteWorktreeWarn says "Force removal of attached dirty worktrees"
-// in the language the app shows.
-func CtrlConfirmDeleteWorktreeWarn() string { return In(i18n.Locale()).CtrlConfirmDeleteWorktreeWarn() }
-
-// CtrlConfirmDeleteWorktreeWarn says "Force removal of attached dirty worktrees"
-// in the language of msgs.
-func (msgs Messages) CtrlConfirmDeleteWorktreeWarn() string {
-	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteWorktreeWarn", nil)
-}
-
-// CtrlConfirmDeleteScheduleTitle says "Delete scheduled task?"
-// in the language the app shows.
-func CtrlConfirmDeleteScheduleTitle() string {
-	return In(i18n.Locale()).CtrlConfirmDeleteScheduleTitle()
-}
-
-// CtrlConfirmDeleteScheduleTitle says "Delete scheduled task?"
-// in the language of msgs.
-func (msgs Messages) CtrlConfirmDeleteScheduleTitle() string {
-	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteScheduleTitle", nil)
-}
-
-// CtrlConfirmDeleteScheduleButton says "Delete task"
-// in the language the app shows.
-func CtrlConfirmDeleteScheduleButton() string {
-	return In(i18n.Locale()).CtrlConfirmDeleteScheduleButton()
-}
-
-// CtrlConfirmDeleteScheduleButton says "Delete task"
-// in the language of msgs.
-func (msgs Messages) CtrlConfirmDeleteScheduleButton() string {
-	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteScheduleButton", nil)
-}
-
 // CtrlMcpRoomOpenRunning says "Opening a room"
 // in the language the app shows.
 func CtrlMcpRoomOpenRunning() string { return In(i18n.Locale()).CtrlMcpRoomOpenRunning() }
@@ -43120,6 +43044,106 @@ func CtrlMcpRoomReadDone() string { return In(i18n.Locale()).CtrlMcpRoomReadDone
 // in the language of msgs.
 func (msgs Messages) CtrlMcpRoomReadDone() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpRoomReadDone", nil)
+}
+
+// CtrlMcpCopyTranscript says "Copy transcript"
+// in the language the app shows.
+func CtrlMcpCopyTranscript() string { return In(i18n.Locale()).CtrlMcpCopyTranscript() }
+
+// CtrlMcpCopyTranscript says "Copy transcript"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpCopyTranscript() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpCopyTranscript", nil)
+}
+
+// SessionProposalOfferBadge says "Session offer"
+// in the language the app shows.
+func SessionProposalOfferBadge() string { return In(i18n.Locale()).SessionProposalOfferBadge() }
+
+// SessionProposalOfferBadge says "Session offer"
+// in the language of msgs.
+func (msgs Messages) SessionProposalOfferBadge() string {
+	return Catalog.Format(msgs.locale, "sessionProposalOfferBadge", nil)
+}
+
+// SessionProposalWakeBadge says "Notify when done"
+// in the language the app shows.
+func SessionProposalWakeBadge() string { return In(i18n.Locale()).SessionProposalWakeBadge() }
+
+// SessionProposalWakeBadge says "Notify when done"
+// in the language of msgs.
+func (msgs Messages) SessionProposalWakeBadge() string {
+	return Catalog.Format(msgs.locale, "sessionProposalWakeBadge", nil)
+}
+
+// SessionProposalAutoDeviceBadge says "Auto device"
+// in the language the app shows.
+func SessionProposalAutoDeviceBadge() string {
+	return In(i18n.Locale()).SessionProposalAutoDeviceBadge()
+}
+
+// SessionProposalAutoDeviceBadge says "Auto device"
+// in the language of msgs.
+func (msgs Messages) SessionProposalAutoDeviceBadge() string {
+	return Catalog.Format(msgs.locale, "sessionProposalAutoDeviceBadge", nil)
+}
+
+// CtrlConfirmDeleteSessionsTitleFmt says "Delete {count} session(s) permanently?"
+// in the language the app shows.
+func CtrlConfirmDeleteSessionsTitleFmt(count int) string {
+	return In(i18n.Locale()).CtrlConfirmDeleteSessionsTitleFmt(count)
+}
+
+// CtrlConfirmDeleteSessionsTitleFmt says "Delete {count} session(s) permanently?"
+// in the language of msgs.
+func (msgs Messages) CtrlConfirmDeleteSessionsTitleFmt(count int) string {
+	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteSessionsTitleFmt", map[string]any{"count": count})
+}
+
+// CtrlConfirmDeleteSessionsButton says "Delete permanently"
+// in the language the app shows.
+func CtrlConfirmDeleteSessionsButton() string {
+	return In(i18n.Locale()).CtrlConfirmDeleteSessionsButton()
+}
+
+// CtrlConfirmDeleteSessionsButton says "Delete permanently"
+// in the language of msgs.
+func (msgs Messages) CtrlConfirmDeleteSessionsButton() string {
+	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteSessionsButton", nil)
+}
+
+// CtrlConfirmDeleteWorktreeWarn says "Force removal of attached dirty worktrees"
+// in the language the app shows.
+func CtrlConfirmDeleteWorktreeWarn() string { return In(i18n.Locale()).CtrlConfirmDeleteWorktreeWarn() }
+
+// CtrlConfirmDeleteWorktreeWarn says "Force removal of attached dirty worktrees"
+// in the language of msgs.
+func (msgs Messages) CtrlConfirmDeleteWorktreeWarn() string {
+	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteWorktreeWarn", nil)
+}
+
+// CtrlConfirmDeleteScheduleTitle says "Delete scheduled task?"
+// in the language the app shows.
+func CtrlConfirmDeleteScheduleTitle() string {
+	return In(i18n.Locale()).CtrlConfirmDeleteScheduleTitle()
+}
+
+// CtrlConfirmDeleteScheduleTitle says "Delete scheduled task?"
+// in the language of msgs.
+func (msgs Messages) CtrlConfirmDeleteScheduleTitle() string {
+	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteScheduleTitle", nil)
+}
+
+// CtrlConfirmDeleteScheduleButton says "Delete task"
+// in the language the app shows.
+func CtrlConfirmDeleteScheduleButton() string {
+	return In(i18n.Locale()).CtrlConfirmDeleteScheduleButton()
+}
+
+// CtrlConfirmDeleteScheduleButton says "Delete task"
+// in the language of msgs.
+func (msgs Messages) CtrlConfirmDeleteScheduleButton() string {
+	return Catalog.Format(msgs.locale, "ctrlConfirmDeleteScheduleButton", nil)
 }
 
 // CtrlConfirmRaiseModeTitle says "Raise session permission mode?"

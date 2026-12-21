@@ -10,7 +10,6 @@ func TestValidateUISpecAcceptsAllBlockTypes(t *testing.T) {
 	raw := `{
 		"title": "Q4 Summary",
 		"subtitle": "All channels",
-		"mode": "wide",
 		"blocks": [
 			{"type": "metrics", "items": [{"label": "Revenue", "value": "$1.2M", "delta": "+14%", "tone": "positive"}]},
 			{"type": "chart", "kind": "bar", "labels": ["Oct", "Nov", "Dec"], "unit": "$k", "series": [{"name": "Sales", "tone": "accent", "values": [120, 140, 180]}]},
@@ -26,8 +25,8 @@ func TestValidateUISpecAcceptsAllBlockTypes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateUISpec: %v", err)
 	}
-	if spec.Mode != FragmentModeWide || len(spec.Blocks) != 8 {
-		t.Fatalf("unexpected spec: mode=%q blocks=%d", spec.Mode, len(spec.Blocks))
+	if spec.Title != "Q4 Summary" || len(spec.Blocks) != 8 {
+		t.Fatalf("unexpected spec: title=%q blocks=%d", spec.Title, len(spec.Blocks))
 	}
 }
 
@@ -56,14 +55,14 @@ func TestValidateUISpecRejectsInvalidInputs(t *testing.T) {
 func TestSaveUISpecPersistsAndDeduplicates(t *testing.T) {
 	dir := t.TempDir()
 	raw := `{"title":"Metrics","blocks":[{"type":"metrics","items":[{"label":"Users","value":"42"}]}]}`
-	first, err := SaveUISpec(dir, "sess-1", raw, "", "wide")
+	first, err := SaveUISpec(dir, "sess-1", raw, "")
 	if err != nil {
 		t.Fatalf("SaveUISpec: %v", err)
 	}
-	if first.Kind != FragmentKindUI || first.Mode != FragmentModeWide || !strings.HasSuffix(first.Path, ".json") {
+	if first.Kind != FragmentKindUI || !strings.HasSuffix(first.Path, ".json") {
 		t.Fatalf("unexpected saved descriptor: %+v", first)
 	}
-	second, err := SaveUISpec(dir, "sess-1", raw, "", "wide")
+	second, err := SaveUISpec(dir, "sess-1", raw, "")
 	if err != nil {
 		t.Fatalf("SaveUISpec 2: %v", err)
 	}

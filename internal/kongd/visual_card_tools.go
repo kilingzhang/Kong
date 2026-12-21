@@ -23,7 +23,6 @@ func registerVisualCardTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, kongExe
 		var in struct {
 			HTML  string `json:"html"`
 			Title string `json:"title"`
-			Mode  string `json:"mode"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
 			return nil, err
@@ -32,7 +31,7 @@ func registerVisualCardTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, kongExe
 		if sessionID == "" {
 			return nil, errors.New("render_html requires a session")
 		}
-		saved, err := genui.SaveFragment(svc.StateDir(), sessionID, in.HTML, in.Title, in.Mode)
+		saved, err := genui.SaveFragment(svc.StateDir(), sessionID, in.HTML, in.Title)
 		if err != nil {
 			return nil, err
 		}
@@ -42,14 +41,13 @@ func registerVisualCardTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, kongExe
 	_ = gw.SetToolHandler(ctrlmcp.ToolRenderUI, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var header struct {
 			Title string `json:"title"`
-			Mode  string `json:"mode"`
 		}
 		_ = json.Unmarshal(args, &header)
 		sessionID := strings.TrimSpace(caller.SessionID)
 		if sessionID == "" {
 			return nil, errors.New("render_ui requires a session")
 		}
-		saved, err := genui.SaveUISpec(svc.StateDir(), sessionID, string(args), header.Title, header.Mode)
+		saved, err := genui.SaveUISpec(svc.StateDir(), sessionID, string(args), header.Title)
 		if err != nil {
 			return nil, err
 		}

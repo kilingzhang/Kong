@@ -37,10 +37,13 @@ func TestRenderHTMLDecl(t *testing.T) {
 	if len(schema.Required) != 1 || schema.Required[0] != "html" {
 		t.Errorf("required = %v, want [html]", schema.Required)
 	}
-	for _, key := range []string{"html", "title", "mode"} {
+	for _, key := range []string{"html", "title"} {
 		if _, ok := schema.Properties[key]; !ok {
 			t.Errorf("schema misses %q", key)
 		}
+	}
+	if _, ok := schema.Properties["mode"]; ok {
+		t.Error("cards open full screen at any width, so the schema has no mode")
 	}
 
 	root := &agentproto.Session{ID: "sess-root"}

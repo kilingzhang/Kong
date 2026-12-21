@@ -81,8 +81,8 @@ Kong's Codex `initialize` capabilities match T3 Code, including the MCP Apps ext
   - Host context reports `Platform: "mobile"` on phone clients and `"desktop"` on desktop clients.
   - Non-read-only `tools/call` confirmations offer `Cancel`, `Allow`, and `Always in session` (`agentMcpAppAllowSession`), caching session-scoped tool approvals per `(session, server, tool)`.
   - Downloads use `Dialog.Save` / directory open on desktop and `Dialog.SaveCopy` via the system export sheet on mobile; existing files on desktop are never overwritten (`name 2.ext`).
-  - Fullscreen renders an exit header bar and binds `Esc` (`exitMcpAppFullscreen`), clearing fullscreen state and notifying the app via `ui/notifications/host-context-changed` (`inline`).
-  - Teardown leaves fullscreen first and then shows “The {server} app was closed” with “Show app”. Fullscreen expands the card to the window height minus 140 points (clamped 400..2000).
+  - An app asking for `fullscreen` opens in the full screen viewer that generative UI cards use ([generative-ui.md](generative-ui.md) §2): its live page moves out of the conversation, which keeps a placeholder of the card's height, and fills the window below a bar with the app's title and a close button. Closing the viewer, `Esc`, or the app asking for `inline` returns the page to the conversation; closing by the user notifies the app via `ui/notifications/host-context-changed` (`inline`, `exitMcpAppFullscreen`).
+  - Teardown leaves fullscreen first and then shows “The {server} app was closed” with “Show app”.
   - Appearance follows Kong's light or dark theme, not the system appearance the web view reports: the shell sets `color-scheme` on its document and iframe, `hostContext.theme` comes from the card's Kong theme (which wins over the frame's own system report), and a theme switch reloads the app under the new scheme. A torn-down app stays closed until “Show app”.
 - The card survives a stopped session with its stored snapshot, but tool calls, resource reads, tool info, and link/message actions that need the provider report that the session is not running.
 

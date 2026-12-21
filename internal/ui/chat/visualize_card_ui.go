@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -24,38 +22,8 @@ import (
 	"kong/locales"
 )
 
-const (
-	// agentVisualCardRadius rounds the card's web view and placeholder.
-	agentVisualCardRadius = 12
-	// agentVisualCardBorder is the card frame's border thickness in content DIPs.
-	agentVisualCardBorder = 0.5
-	// agentVisualCardLoadingHeight is the card's height before its page
-	// measured itself.
-	agentVisualCardLoadingHeight = 84
-	// agentVisualCardMinHeight keeps a measured card visible.
-	agentVisualCardMinHeight = 24
-	// agentVisualCardLoadTimeout bounds reading a fragment from its executor.
-	agentVisualCardLoadTimeout = 20 * time.Second
-)
-
-// agentVisualCardFrameHeight converts a card page's measured height (in
-// window DIPs, unscaled by UI zoom) into the outer card box's height in
-// content DIPs, accounting for its top and bottom border.
-func agentVisualCardFrameHeight(c *ui.Context, pageHeight int) float32 {
-	return agentVisualCardContentHeight(c, pageHeight) + 2*agentVisualCardBorder
-}
-
-// agentVisualCardContentHeight converts a card page's measured height (in
-// window DIPs, unscaled by UI zoom) into the inner content box's height in
-// content DIPs.
-func agentVisualCardContentHeight(c *ui.Context, pageHeight int) float32 {
-	h := max(pageHeight, agentVisualCardMinHeight)
-	zoom := c.Zoom()
-	if zoom <= 0 {
-		zoom = 1
-	}
-	return float32(h) / zoom
-}
+// agentVisualCardLoadTimeout bounds reading a fragment from its executor.
+const agentVisualCardLoadTimeout = 20 * time.Second
 
 // agentVisualCardArgs describe one card an answer references.
 type agentVisualCardArgs struct {
@@ -63,161 +31,14 @@ type agentVisualCardArgs struct {
 	P           kit.Palette
 	Tones       kit.AgentTones
 	Tx          locales.Messages
+	Pv          *PaneView
 	BlockID     string
 	ProjectRoot string
 	Key         string
 	Path        string
 	Title       string
-	Mode        string
 	Kind        string
 	MdOpts      *markdown.Options
-}
-
-// agentVisualCardState is what a card keeps while its element stays built:
-// the fragment it shows, the web view showing it, and the height its page
-// last reported.
-type agentVisualCardState struct {
-	mu      sync.Mutex
-	gen     uint64
-	started bool
-	closed  bool
-	failed  bool
-	height  int
-	view    *mygo.WebView
-	card    *genui.Card
-
-	blockID     string
-	projectRoot string
-	serverID    string
-	path        string
-	title       string
-	dark        bool
-}
-
-// Close destroys the card's web view and stops serving its page, as its
-// element goes or its window closes.
-func (s *agentVisualCardState) Close() error {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil
-	}
-	s.closed = true
-	s.gen++
-	view, card := s.view, s.card
-	s.view, s.card = nil, nil
-	s.mu.Unlock()
-	if view != nil {
-		_ = view.Close()
-	}
-	if card != nil {
-		_ = card.Close()
-	}
-	return nil
-}
-
-// begin reports whether the card should start loading, once per generation.
-func (s *agentVisualCardState) begin() (uint64, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.started || s.closed {
-		return 0, false
-	}
-	s.started = true
-	return s.gen, true
-}
-
-func (s *agentVisualCardState) isCurrent(gen uint64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.closed && s.gen == gen
-}
-
-func (s *agentVisualCardState) fail(gen uint64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.gen != gen {
-		return false
-	}
-	s.failed = true
-	return true
-}
-
-// noteTheme records Kong's current appearance and reports whether it changed,
-// so the card can reload under the matching color scheme.
-func (s *agentVisualCardState) noteTheme(dark bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dark == dark {
-		return false
-	}
-	s.dark = dark
-	return true
-}
-
-func (s *agentVisualCardState) isDark() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.dark
-}
-
-// reloadForTheme drops the served page so the next frame loads the fragment
-// again with the new appearance.
-func (s *agentVisualCardState) reloadForTheme() {
-	s.mu.Lock()
-	s.gen++
-	view, card := s.view, s.card
-	s.view, s.card = nil, nil
-	s.started = false
-	s.failed = false
-	s.height = 0
-	s.mu.Unlock()
-	if view != nil {
-		_ = view.Close()
-	}
-	if card != nil {
-		_ = card.Close()
-	}
-}
-
-// attachView adopts the web view and served page of the fragment for gen.
-// If the card closed or moved to a newer generation while loading, the new
-// view and card are closed immediately.
-func (s *agentVisualCardState) attachView(gen uint64, view *mygo.WebView, card *genui.Card) bool {
-	s.mu.Lock()
-	if s.closed || s.gen != gen {
-		s.mu.Unlock()
-		_ = view.Close()
-		_ = card.Close()
-		return false
-	}
-	prevView, prevCard := s.view, s.card
-	s.view, s.card = view, card
-	s.mu.Unlock()
-	if prevView != nil {
-		_ = prevView.Close()
-	}
-	if prevCard != nil {
-		_ = prevCard.Close()
-	}
-	return true
-}
-
-func (s *agentVisualCardState) noteHeight(gen uint64, height int) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.gen != gen || s.height == height {
-		return false
-	}
-	s.height = height
-	return true
-}
-
-// snapshot is what the card shows this frame.
-func (s *agentVisualCardState) snapshot() (view *mygo.WebView, height int, failed bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.view, s.height, s.failed
 }
 
 // agentVisualizeSegments cuts answer text into text runs and the fragment
@@ -271,7 +92,6 @@ func agentVisualToolRef(it *AgentRenderItem) (genui.Ref, bool) {
 	type rawRef struct {
 		Path  string `json:"path"`
 		Title string `json:"title"`
-		Mode  string `json:"mode"`
 		Kind  string `json:"kind"`
 	}
 	var saved struct {
@@ -292,14 +112,10 @@ func agentVisualToolRef(it *AgentRenderItem) (genui.Ref, bool) {
 	ref := genui.Ref{
 		Path:  strings.TrimSpace(chosen.Path),
 		Title: strings.TrimSpace(chosen.Title),
-		Mode:  chosen.Mode,
 		Kind:  genui.InferFragmentKind(kindHint, chosen.Path),
 	}
 	if ref.Path == "" || strings.ContainsRune(ref.Path, 0) {
 		return genui.Ref{}, false
-	}
-	if ref.Mode != genui.FragmentModeWide {
-		ref.Mode = ""
 	}
 	return ref, true
 }
@@ -316,10 +132,10 @@ func (a *Controller) renderAgentVisualToolStep(c *ui.Context, args AgentTraceToo
 		title = args.Tx.AgentVisualizeTitle()
 	}
 	a.renderAgentVisualCard(c, agentVisualCardArgs{
-		T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx,
+		T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Pv: args.Pv,
 		BlockID: args.BlockID, ProjectRoot: args.ProjectRoot,
 		Key:  "trace-viz-" + agentchat.ItemKey(args.Item),
-		Path: ref.Path, Title: title, Mode: ref.Mode, Kind: ref.Kind,
+		Path: ref.Path, Title: title, Kind: ref.Kind,
 	})
 	return true
 }
@@ -408,10 +224,10 @@ func (a *Controller) renderAgentVisualAnswer(c *ui.Context, args agentCitationCa
 					title = genui.DefaultTitle(ref)
 				}
 				a.renderAgentVisualCard(c, agentVisualCardArgs{
-					T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx,
+					T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Pv: args.Pv,
 					BlockID: args.BlockID, ProjectRoot: args.ProjectRoot,
 					Key:  fmt.Sprintf("%s-viz-%d", itemKey, cardIdx),
-					Path: ref.Path, Title: title, Mode: ref.Mode, Kind: ref.Kind,
+					Path: ref.Path, Title: title, Kind: ref.Kind,
 					MdOpts: args.mdOpts,
 				})
 				cardIdx++
@@ -541,120 +357,7 @@ func (a *Controller) renderAgentVisualCard(c *ui.Context, args agentVisualCardAr
 		a.renderAgentNativeCard(c, args)
 		return
 	}
-	box := ui.Column(c.Key(args.Key)).FillWidth().MinWidth(0)
-	serverID := a.visualCardServerID(args.BlockID)
-	st := ui.Local(box, "agent-visual:"+args.Path+":"+args.Mode, func() agentVisualCardState {
-		return agentVisualCardState{
-			blockID: args.BlockID, projectRoot: args.ProjectRoot,
-			serverID: serverID, path: args.Path, title: args.Title, dark: args.T.Dark,
-		}
-	})
-	if st == nil {
-		return
-	}
-	if st.noteTheme(args.T.Dark) {
-		st.reloadForTheme()
-	}
-	if gen, ok := st.begin(); ok {
-		a.startAgentVisualCardLoad(st, gen)
-	}
-	view, height, failed := st.snapshot()
-	box.Children(func() {
-		switch {
-		case failed:
-			a.renderAgentVisualCardNotice(c, args, st, args.Tx.AgentVisualizeFailed())
-		case view == nil:
-			a.renderAgentVisualCardNotice(c, args, st, args.Tx.AgentVisualizeLoading())
-		default:
-			if height <= 0 {
-				height = agentVisualCardLoadingHeight
-			}
-			frame := ui.Column(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
-				Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
-				Clip().Background(agentVisualCardBackgroundColor(args.T.Dark))
-			frame.Children(func() {
-				a.renderAgentVisualCardHeader(c, agentVisualHeaderArgs{
-					T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx,
-					Key:   args.Key + "-hdr",
-					Title: st.title,
-					Mode:  args.Mode,
-					OnAction: func() {
-						a.openExpandedCard(agentVisualExpandedOpenOpts{
-							BlockID:     args.BlockID,
-							ProjectRoot: args.ProjectRoot,
-							ServerID:    serverID,
-							Path:        args.Path,
-							Title:       st.title,
-							Mode:        args.Mode,
-							Kind:        genui.FragmentKindHTML,
-							Dark:        args.T.Dark,
-						})
-					},
-				})
-				ui.Box(c).FillWidth().Height(1).Background(args.Tones.CardBorder)
-				ui.Box(c.Key(args.Key+"-wv-wrap")).FillWidth().MinWidth(0).
-					Height(agentVisualCardContentHeight(c, height)).
-					Children(func() {
-						ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
-					})
-			})
-		}
-	})
-}
-
-// renderAgentVisualCardNotice shows a card's title with what the card is
-// doing, before its page shows or instead of it.
-func (a *Controller) renderAgentVisualCardNotice(c *ui.Context, args agentVisualCardArgs, st *agentVisualCardState, note string) {
-	title := ""
-	if st != nil {
-		title = st.title
-	}
-	if strings.TrimSpace(title) == "" {
-		title = args.Title
-	}
-	a.renderAgentVisualNoticeBody(c, args.Key+"-notice", title, note, args.P, args.Tones, args.Tx)
-}
-
-func (a *Controller) renderAgentVisualNoticeBody(c *ui.Context, key, title, note string, p kit.Palette, tones kit.AgentTones, tx locales.Messages) {
-	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).
-		Height(agentVisualCardLoadingHeight).Padding(14, 16).Gap(12).
-		AlignItems(ui.Center).Background(tones.CardBg).
-		Border(0.5, tones.CardBorder).Radius(agentVisualCardRadius)
-	row.Children(func() {
-		ui.Column(c.Key(key + "-text")).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			if strings.TrimSpace(title) == "" {
-				title = tx.AgentVisualizeTitle()
-			}
-			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).
-				SingleLine().Ellipsis("…")
-			ui.Text(c, note).FontSize(11).TextColor(tones.Secondary).SingleLine()
-		})
-	})
-}
-
-// startAgentVisualCardLoad reads the fragment off the UI thread and, on the
-// main thread, attaches the page that shows it.
-func (a *Controller) startAgentVisualCardLoad(st *agentVisualCardState, gen uint64) {
-	dark := st.isDark()
-	go func() {
-		fragment, err := a.readAgentVisualFragment(st.serverID, st.path)
-		var doc *genui.Document
-		if err == nil {
-			doc, err = genui.BuildDocumentThemed(fragment, st.title, dark)
-		}
-		a.Host.AgentRunOnMain(func() {
-			if !st.isCurrent(gen) {
-				return
-			}
-			if err != nil {
-				if st.fail(gen) {
-					a.Host.InvalidateAllWindows()
-				}
-				return
-			}
-			a.attachAgentVisualCard(st, gen, dark, doc)
-		})
-	}()
+	a.renderAgentHTMLCard(c, args)
 }
 
 // readAgentVisualFragment reads the fragment an agent wrote, through the
@@ -680,47 +383,6 @@ func (a *Controller) readAgentVisualFragment(serverID, path string) (string, err
 	return string(raw), nil
 }
 
-// attachAgentVisualCard serves the card's page and shows it in a web view
-// that follows the card's measurements and asks the app to open links.
-func (a *Controller) attachAgentVisualCard(st *agentVisualCardState, gen uint64, dark bool, doc *genui.Document) {
-	window := a.Host.MainWindow()
-	if window == nil {
-		if st.fail(gen) {
-			a.Host.InvalidateAllWindows()
-		}
-		return
-	}
-	card := genui.Default.Add(doc, genui.Handlers{
-		Height: func(height int) {
-			if st.noteHeight(gen, height) {
-				a.Host.PostHubUIUpdate(a.Host.InvalidateAllWindows)
-			}
-		},
-		Open: func(href string) {
-			a.Host.AgentRunOnMain(func() { _ = mygo.Shell.OpenExternal(href) })
-		},
-		FollowUp: func(prompt, title string) {
-			a.Host.AgentRunOnMain(func() { a.fillAgentVisualFollowup(st.blockID, prompt) })
-		},
-	})
-	view, err := window.NewWebView(mygo.WebViewOptions{
-		URL:               card.URL(),
-		Page:              mygo.PageOptions{Untrusted: true},
-		BackgroundColor:   agentVisualCardBackground(dark),
-		ScrollToContainer: true,
-	})
-	if err != nil {
-		_ = card.Close()
-		if st.fail(gen) {
-			a.Host.InvalidateAllWindows()
-		}
-		return
-	}
-	if st.attachView(gen, view, card) {
-		a.Host.InvalidateAllWindows()
-	}
-}
-
 // fillAgentVisualFollowup puts what a card asked to send into the composer
 // of the conversation that showed it, for the user to review and send.
 func (a *Controller) fillAgentVisualFollowup(blockID, prompt string) {
@@ -734,20 +396,4 @@ func (a *Controller) fillAgentVisualFollowup(blockID, prompt string) {
 	}
 	pv.Draft = prompt
 	a.Host.InvalidateAllWindows()
-}
-
-// agentVisualCardBackground is the page background of a card, matching the
-// --background token of the card styles for the appearance it shows in.
-func agentVisualCardBackground(dark bool) string {
-	if dark {
-		return "#181818"
-	}
-	return "#ffffff"
-}
-
-func agentVisualCardBackgroundColor(dark bool) ui.Color {
-	if dark {
-		return ui.RGB(24, 24, 24)
-	}
-	return ui.RGB(255, 255, 255)
 }

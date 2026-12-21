@@ -154,15 +154,9 @@ func TestAgentMcpAppThemeReload(t *testing.T) {
 	}
 }
 
-func TestAgentMcpAppExpandedHeight(t *testing.T) {
-	if got := agentMcpAppExpandedHeight(nil); got < agentMcpAppExpandedMinHeight || got > 2000 {
-		t.Errorf("no window = %d", got)
-	}
-}
-
 func TestAgentMcpAppSessionApprovalAndPlatform(t *testing.T) {
 	fake := newFakeChatHost()
-	host := &nativeCardTestHost{fakeChatHost: fake, desktop: false, winW: 390, winH: 844}
+	host := newNativeCardTestHost(fake, false, 390, 844)
 	ctrl, _ := newTestChatController(fake)
 	ctrl.Host = host
 	if got := ctrl.mcpAppPlatform(); got != "mobile" {
@@ -188,57 +182,67 @@ func TestAgentMcpAppSessionApprovalAndPlatform(t *testing.T) {
 	}
 }
 
-func TestAgentMcpAppFullscreenExitBarAndEscape(t *testing.T) {
+func TestAgentMcpAppFullscreenOpensViewerAndCloses(t *testing.T) {
 	fake := newFakeChatHost()
+	host := newNativeCardTestHost(fake, true, 800, 600)
 	ctrl, _ := newTestChatController(fake)
-	mcpHost := &mcpappui.Host{
-		App: mcpappui.App{Server: "weather", Tool: "forecast", DisplayMode: "fullscreen"},
-	}
+	ctrl.Host = host
 	st := &agentMcpAppCardState{
-		server:     "weather",
-		title:      "Forecast App",
-		fullscreen: true,
-		host:       mcpHost,
+		server: "weather", title: "Forecast App", blockID: "blk-app",
+		host: &mcpappui.Host{App: mcpappui.App{Server: "weather", Tool: "forecast"}},
 	}
+	surface := &agentMcpAppSurface{a: ctrl, st: st}
+	blk := &kit.UIBlock{ID: "blk-app", SessionID: "sess-app"}
 	tx := locales.In("en")
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := kit.Colors(tTheme.Dark)
 		tones := kit.AgentChatTones(1, tTheme, p)
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
-			ctrl.exitMcpAppFullscreen(st)
-		})
-		if st.isFullscreen() {
-			ctrl.renderAgentMcpAppFullscreenBar(c, agentMcpAppCardArgs{
-				T: tTheme, P: p, Tones: tones, Tx: tx,
-				Key: "fs-test", Meta: &agentproto.McpAppMeta{Server: "weather"},
-			}, st)
-		}
+		ctrl.renderAgentCardFullscreenOverlay(c, &chatPaneRenderCtx{T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk})
 	}, 800, 600)
+	showing := func() bool { return ctrl.cardFullscreenForBlock("blk-app") != nil }
+
+	// The app asking for full screen opens the viewer over the window.
+	if got := surface.RequestDisplayMode(t.Context(), "fullscreen"); got != "fullscreen" {
+		t.Fatalf("RequestDisplayMode = %q", got)
+	}
 	tt.Frame()
-	if !tt.HasText("Exit fullscreen") || !tt.HasText("Forecast App") {
-		t.Fatalf("missing fullscreen bar text; texts=%v", tt.Texts())
+	if !showing() || !st.isFullscreen() {
+		t.Fatal("the viewer should show the app")
 	}
-	if err := tt.Click("Exit fullscreen"); err != nil {
-		t.Fatalf("failed clicking Exit fullscreen: %v", err)
+	if !tt.HasText("Forecast App") || !tt.HasText("Close") {
+		t.Fatalf("the viewer should show the app's title and Close; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Frame()
-	if st.isFullscreen() {
-		t.Fatal("expected fullscreen cleared after button click")
-	}
-	if tt.HasText("Exit fullscreen") {
-		t.Fatalf("fullscreen bar should disappear after exit; texts=%v", tt.Texts())
+	if st.isFullscreen() || showing() {
+		t.Fatal("Close should return the app inline")
 	}
 
-	// Re-enter fullscreen and verify Escape key clears it.
-	st.setFullscreen(true)
+	// Escape closes it too.
+	surface.RequestDisplayMode(t.Context(), "fullscreen")
 	tt.Frame()
-	if !tt.HasText("Exit fullscreen") {
-		t.Fatalf("expected fullscreen bar after re-entering fullscreen; texts=%v", tt.Texts())
-	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if st.isFullscreen() {
-		t.Fatal("expected fullscreen cleared on Escape")
+	if st.isFullscreen() || showing() {
+		t.Fatal("Escape should return the app inline")
+	}
+
+	// The app going back inline, or tearing down, closes the viewer.
+	surface.RequestDisplayMode(t.Context(), "fullscreen")
+	tt.Frame()
+	surface.RequestDisplayMode(t.Context(), "inline")
+	tt.Frame()
+	if showing() {
+		t.Fatal("the app going inline should close the viewer")
+	}
+	surface.RequestDisplayMode(t.Context(), "fullscreen")
+	tt.Frame()
+	surface.RequestTeardown()
+	tt.Frame()
+	if showing() || st.isFullscreen() {
+		t.Fatal("a teardown in full screen should return the app inline")
 	}
 }

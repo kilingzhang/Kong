@@ -171,7 +171,7 @@ func (a *Controller) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap 
 		}
 		a.reconcileAgentItemReveal(c, pv)
 		a.renderCitationToolbar(c, timelineWrap, citationToolbarArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv})
-		a.renderAgentExpandedCardOverlay(c, rc)
+		a.renderAgentCardFullscreenOverlay(c, rc)
 		if a.Host.Viewport().DockedComposer {
 			if blk != nil && pv != nil {
 				hasOrbMsgs := (rc.Sv != nil && len(rc.Sv.Items) > 0) || rc.Sess.MessageCount > 0

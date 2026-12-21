@@ -33,10 +33,6 @@ const (
 	agentMcpAppLoadTimeout = 20 * time.Second
 	// agentMcpAppConfirmDetailBytes bounds the arguments a confirmation shows.
 	agentMcpAppConfirmDetailBytes = 800
-	// agentMcpAppExpandedMinHeight is the smallest height of an expanded card.
-	agentMcpAppExpandedMinHeight = 400
-	// agentMcpAppWindowInset keeps an expanded card under the window chrome.
-	agentMcpAppWindowInset = 140
 )
 
 // agentMcpAppRef reports whether a completed step is an MCP tool call that
@@ -250,6 +246,13 @@ func (s *agentMcpAppCardState) isFullscreen() bool {
 	return s.fullscreen
 }
 
+// isClosed reports whether the card's element went, closing its page.
+func (s *agentMcpAppCardState) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
 func (s *agentMcpAppCardState) exitFullscreen() (*mygo.WebView, *mcpappui.Host, bool) {
 	s.mu.Lock()
 	was := s.fullscreen
@@ -356,45 +359,34 @@ func (a *Controller) renderAgentMcpAppCard(c *ui.Context, args agentMcpAppCardAr
 		case appClosed:
 			a.renderAgentMcpAppClosed(c, args, st)
 		case failed:
-			a.renderAgentVisualCardNotice(c, agentVisualCardArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key,
-			}, &agentVisualCardState{title: st.snapshotTitle()}, args.Tx.AgentVisualizeFailed())
+			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
+				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-notice",
+				Title: st.snapshotTitle(), Note: args.Tx.AgentVisualizeFailed(), Failed: true,
+			})
 		case view == nil:
-			a.renderAgentVisualCardNotice(c, agentVisualCardArgs{
-				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key,
-			}, &agentVisualCardState{title: st.snapshotTitle()}, args.Tx.AgentMcpAppLoading())
+			a.renderAgentVisualNotice(c, agentVisualNoticeArgs{
+				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key + "-notice",
+				Title: st.snapshotTitle(), Note: args.Tx.AgentMcpAppLoading(),
+			})
 		default:
-			if fullscreen {
-				c.OnWindowShortcut(0, ui.KeyEscape, func() {
-					a.exitMcpAppFullscreen(st)
-				})
-				height = agentMcpAppExpandedHeight(a.Host.MainWindow())
-				frame := ui.Column(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
-					Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
-					Clip().Background(agentVisualCardBackgroundColor(args.T.Dark))
-				frame.Children(func() {
-					a.renderAgentMcpAppFullscreenBar(c, args, st)
-					ui.Box(c).FillWidth().Height(1).Background(args.Tones.CardBorder)
-					ui.Box(c.Key(args.Key+"-wv-wrap")).FillWidth().MinWidth(0).
-						Height(agentVisualCardContentHeight(c, max(height-34, 160))).
-						Children(func() {
-							ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
-						})
-				})
-			} else {
-				if height <= 0 {
-					// The shell starts the frame at the protocol's default height, so
-					// the box matches it until the app measures itself.
-					height = srvapp.DefaultHeight
-				}
-				frame := ui.Box(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
-					Height(agentVisualCardFrameHeight(c, height)).
-					Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
-					Clip().Background(args.Tones.CardBg)
-				frame.Children(func() {
-					ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
-				})
+			if height <= 0 {
+				// The shell starts the frame at the protocol's default height, so
+				// the box matches it until the app measures itself.
+				height = srvapp.DefaultHeight
 			}
+			frame := ui.Box(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
+				Height(agentVisualCardFrameHeight(c, height)).
+				Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
+				Clip().Background(args.Tones.CardBg)
+			frame.Children(func() {
+				if fullscreen {
+					// The app shows in the full screen viewer meanwhile.
+					a.renderAgentVisualFullscreenPlaceholder(c, args.Key+"-away",
+						agentVisualCardContentHeight(c, height), args.P, args.Tones, args.Tx)
+					return
+				}
+				ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
+			})
 		}
 	})
 }
@@ -416,36 +408,6 @@ func (a *Controller) exitMcpAppFullscreen(st *agentMcpAppCardState) {
 		}
 	}
 	a.Host.InvalidateAllWindows()
-}
-
-func (a *Controller) renderAgentMcpAppFullscreenBar(c *ui.Context, args agentMcpAppCardArgs, st *agentMcpAppCardState) {
-	title := strings.TrimSpace(st.snapshotTitle())
-	if title == "" {
-		title = strings.TrimSpace(args.Meta.Server)
-	}
-	hdr := ui.Row(c.Key(args.Key+"-fs-bar")).FillWidth().MinWidth(0).Padding(7, 12).Gap(8).
-		AlignItems(ui.Center).Background(args.Tones.CardBg)
-	hdr.Children(func() {
-		ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(args.P.Text).
-			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		exitLabel := args.Tx.AgentMcpAppExitFullscreen()
-		btn := ui.ButtonBase(c.Key(args.Key+"-exit-fs")).Height(24).Padding(0, 9).
-			Radius(6).Center().Shrink(0).Border(0.5, args.Tones.CardBorder).Label(exitLabel)
-		switch {
-		case btn.Pressed():
-			btn.Background(args.P.Accent.Alpha(0.16))
-		case kit.TouchHover(c, btn):
-			btn.Background(args.P.Accent.Alpha(0.09))
-		default:
-			btn.Background(args.Tones.CardBg)
-		}
-		btn.Children(func() {
-			ui.Text(c, exitLabel).FontSize(11).FontWeight(500).TextColor(args.P.Accent).SingleLine()
-		})
-		btn.OnClick(func() {
-			a.exitMcpAppFullscreen(st)
-		})
-	})
 }
 
 // renderAgentMcpAppClosed replaces a torn-down app with a row that brings it
@@ -478,21 +440,6 @@ func (a *Controller) renderAgentMcpAppClosed(c *ui.Context, args agentMcpAppCard
 			a.Host.InvalidateAllWindows()
 		})
 	})
-}
-
-// agentMcpAppExpandedHeight is the height of a card the app asked to show
-// fullscreen: as tall as the window allows, within the protocol's bounds.
-func agentMcpAppExpandedHeight(window *mygo.Window) int {
-	height := 1600
-	if window != nil {
-		if _, h := window.Size(); h > 0 {
-			height = h - agentMcpAppWindowInset
-		}
-	}
-	if height < agentMcpAppExpandedMinHeight {
-		height = agentMcpAppExpandedMinHeight
-	}
-	return srvapp.ClampHeight(float64(height))
 }
 
 // startAgentMcpAppLoad fetches the app document off the UI thread and, on
@@ -845,19 +792,27 @@ func writeMcpAppDownload(dir string, file mcpappui.Download) error {
 	return os.WriteFile(path, file.Bytes, 0o644)
 }
 
+// RequestDisplayMode shows the app in the full screen viewer, or back in
+// the conversation, as it asks.
 func (s *agentMcpAppSurface) RequestDisplayMode(ctx context.Context, mode string) string {
-	if mode != "fullscreen" {
-		s.st.setFullscreen(false)
-	} else {
-		s.st.setFullscreen(true)
-	}
-	s.a.Host.PostHubUIUpdate(s.a.Host.InvalidateAllWindows)
+	fullscreen := mode == "fullscreen"
+	s.st.setFullscreen(fullscreen)
+	s.a.Host.AgentRunOnMain(func() {
+		if !fullscreen {
+			s.a.closeCardFullscreenFor(s.st)
+			return
+		}
+		s.a.openCardFullscreen(&agentCardFullscreen{
+			blockID: s.st.blockID, title: s.st.snapshotTitle(), mcp: s.st,
+		})
+	})
 	return mode
 }
 
 func (s *agentMcpAppSurface) RequestTeardown() {
 	if s.st.isFullscreen() {
 		s.st.setFullscreen(false)
+		s.a.Host.AgentRunOnMain(func() { s.a.closeCardFullscreenFor(s.st) })
 	} else {
 		s.st.closeByApp()
 		s.a.Host.AgentRunOnMain(s.st.closeAttached)

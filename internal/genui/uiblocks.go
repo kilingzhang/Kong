@@ -16,18 +16,18 @@ const (
 	// FragmentKindUI identifies a declarative native UI block spec saved by render_ui.
 	FragmentKindUI = "ui"
 
-	maxUIBlocks       = 64
-	maxUIBlockDepth   = 3
-	maxUIMetrics      = 12
-	maxUIChartPoints  = 64
-	maxUIChartSeries  = 8
-	maxUITableCols    = 12
-	maxUITableRows    = 200
-	maxUIListItems    = 100
-	maxUICompareCols  = 4
-	maxUICompareRows  = 32
-	maxUITabs         = 8
-	maxUIActions      = 8
+	maxUIBlocks      = 64
+	maxUIBlockDepth  = 3
+	maxUIMetrics     = 12
+	maxUIChartPoints = 64
+	maxUIChartSeries = 8
+	maxUITableCols   = 12
+	maxUITableRows   = 200
+	maxUIListItems   = 100
+	maxUICompareCols = 4
+	maxUICompareRows = 32
+	maxUITabs        = 8
+	maxUIActions     = 8
 )
 
 var (
@@ -40,7 +40,6 @@ var (
 type UISpec struct {
 	Title    string    `json:"title,omitempty"`
 	Subtitle string    `json:"subtitle,omitempty"`
-	Mode     string    `json:"mode,omitempty"`
 	Blocks   []UIBlock `json:"blocks"`
 }
 
@@ -144,7 +143,6 @@ func ValidateUISpec(raw string) (*UISpec, error) {
 	}
 	spec.Title = clampRunes(strings.TrimSpace(spec.Title), maxTitleRunes)
 	spec.Subtitle = clampRunes(strings.TrimSpace(spec.Subtitle), 240)
-	spec.Mode = NormalizeFragmentMode(spec.Mode)
 	if len(spec.Blocks) == 0 {
 		return nil, fmt.Errorf("%w: blocks must be non-empty", ErrInvalidUISpec)
 	}
@@ -304,16 +302,13 @@ func clampRunes(s string, maxRunes int) string {
 
 // SaveUISpec validates a declarative native UI block JSON spec and stores it
 // under stateDir/cards/<session hash>/, returning the saved descriptor.
-func SaveUISpec(stateDir, sessionID, rawSpec, title, mode string) (SavedFragment, error) {
+func SaveUISpec(stateDir, sessionID, rawSpec, title string) (SavedFragment, error) {
 	spec, err := ValidateUISpec(rawSpec)
 	if err != nil {
 		return SavedFragment{}, err
 	}
 	if strings.TrimSpace(title) != "" {
 		spec.Title = clampRunes(strings.TrimSpace(title), maxTitleRunes)
-	}
-	if strings.TrimSpace(mode) != "" {
-		spec.Mode = NormalizeFragmentMode(mode)
 	}
 	stateDir = strings.TrimSpace(stateDir)
 	if stateDir == "" {
@@ -335,7 +330,6 @@ func SaveUISpec(stateDir, sessionID, rawSpec, title, mode string) (SavedFragment
 	return SavedFragment{
 		Path:  path,
 		Title: spec.Title,
-		Mode:  spec.Mode,
 		Kind:  FragmentKindUI,
 	}, nil
 }

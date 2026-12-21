@@ -48,6 +48,7 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 
 	registerVisualCardTools(gw, svc, "")
 
+	// An agent that still sends the retired mode field is not refused.
 	args, _ := json.Marshal(map[string]string{
 		"html":  `<div class="viz-stat">42</div>`,
 		"title": "Answer",
@@ -61,7 +62,7 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 	if err := json.Unmarshal(res, &saved); err != nil {
 		t.Fatalf("result %s: %v", res, err)
 	}
-	if saved.Title != "Answer" || saved.Mode != genui.FragmentModeWide {
+	if saved.Title != "Answer" {
 		t.Errorf("saved = %+v", saved)
 	}
 	if !strings.HasPrefix(saved.Path, filepath.Join(svc.StateDir(), "cards")+string(os.PathSeparator)) {
@@ -89,7 +90,7 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 	if err := json.Unmarshal(uiRes, &savedUI); err != nil {
 		t.Fatalf("decode render_ui: %v", err)
 	}
-	if savedUI.Kind != genui.FragmentKindUI || savedUI.Mode != genui.FragmentModeWide || !strings.HasSuffix(savedUI.Path, ".json") {
+	if savedUI.Kind != genui.FragmentKindUI || savedUI.Title != "Q4" || !strings.HasSuffix(savedUI.Path, ".json") {
 		t.Fatalf("unexpected render_ui saved: %+v", savedUI)
 	}
 

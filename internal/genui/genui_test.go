@@ -26,7 +26,7 @@ func TestSplitAnswerReference(t *testing.T) {
 		t.Fatalf("text runs = %q, %q", segments[0].Text, segments[2].Text)
 	}
 	ref := segments[1].Ref
-	if ref == nil || ref.Path != "/tmp/chart.html" || ref.Mode != "wide" || ref.Title != "Revenue" {
+	if ref == nil || ref.Path != "/tmp/chart.html" || ref.Title != "Revenue" {
 		t.Fatalf("ref = %+v", ref)
 	}
 }
@@ -43,10 +43,12 @@ func TestSplitAnswerDropsMalformedReference(t *testing.T) {
 	}
 }
 
-func TestSplitAnswerIgnoresUnknownMode(t *testing.T) {
+func TestSplitAnswerAcceptsCodexMode(t *testing.T) {
+	// Codex writes a mode; every card opens full screen, so it is read and
+	// ignored rather than rejected.
 	text := EntityStart + EntityKindVisualize + EntitySep + `{"path":"/tmp/a.html","mode":"huge"}` + EntityEnd
 	segments, _ := SplitAnswer(text)
-	if len(segments) != 1 || segments[0].Ref == nil || segments[0].Ref.Mode != "" {
+	if len(segments) != 1 || segments[0].Ref == nil || segments[0].Ref.Path != "/tmp/a.html" {
 		t.Fatalf("segments = %+v", segments)
 	}
 }

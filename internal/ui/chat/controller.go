@@ -31,7 +31,7 @@ type Controller struct {
 	sessionOverviewPanes map[string]*sessionOverviewPreviewPane
 	sessionSearch        sessionSearchRuntime
 	cardMu               sync.Mutex
-	expandedCard         *agentExpandedCardState
+	fullscreenCard       *agentCardFullscreen
 	mcpAppApprovedTools  map[string]map[string]bool
 	titleThemeMu         sync.Mutex
 	titleThemes          map[agentTitleThemeKey]*markdown.Theme

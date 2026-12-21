@@ -24,7 +24,6 @@ func TestAgentVisualToolRefReadsSavedFragment(t *testing.T) {
 		wantOK    bool
 		wantPath  string
 		wantTitle string
-		wantMode  string
 	}{
 		{
 			name: "codex result text",
@@ -33,7 +32,7 @@ func TestAgentVisualToolRefReadsSavedFragment(t *testing.T) {
 				Completed: true, Status: "completed",
 				Text: `{"path":"/tmp/cards/q4.html","title":"Q4 Revenue","mode":"wide"}`,
 			},
-			wantOK: true, wantPath: "/tmp/cards/q4.html", wantTitle: "Q4 Revenue", wantMode: "wide",
+			wantOK: true, wantPath: "/tmp/cards/q4.html", wantTitle: "Q4 Revenue",
 		},
 		{
 			name: "claude result output with envelope",
@@ -109,8 +108,8 @@ func TestAgentVisualToolRefReadsSavedFragment(t *testing.T) {
 			if !ok {
 				return
 			}
-			if ref.Path != tc.wantPath || ref.Title != tc.wantTitle || ref.Mode != tc.wantMode {
-				t.Fatalf("ref = %+v, want path %q title %q mode %q", ref, tc.wantPath, tc.wantTitle, tc.wantMode)
+			if ref.Path != tc.wantPath || ref.Title != tc.wantTitle {
+				t.Fatalf("ref = %+v, want path %q title %q", ref, tc.wantPath, tc.wantTitle)
 			}
 		})
 	}
@@ -209,8 +208,8 @@ type visualCardChatHost struct {
 	trans *translationui.Controller
 }
 
-func (h *visualCardChatHost) Translation() *translationui.Controller     { return h.trans }
-func (h *visualCardChatHost) BlockWorkspaceServerIDByID(string) string     { return gateway.LocalServerID }
+func (h *visualCardChatHost) Translation() *translationui.Controller   { return h.trans }
+func (h *visualCardChatHost) BlockWorkspaceServerIDByID(string) string { return gateway.LocalServerID }
 func (h *visualCardChatHost) AgentRunOnMain(fn func()) {
 	if fn != nil {
 		fn()
@@ -258,34 +257,77 @@ func TestRenderAgentAssistantBodyPreservesCardUnderChineseTranslation(t *testing
 	}
 }
 
-func TestAgentVisualCardStateRejectsStaleGeneration(t *testing.T) {
-	st := &agentVisualCardState{dark: false}
-	gen1, ok := st.begin()
+func TestAgentHTMLCardStateRejectsStaleGeneration(t *testing.T) {
+	st := &agentHTMLCardState{}
+	st.restyle(agentHTMLCardStyle{fontSize: 15})
+	gen1, _, ok := st.begin()
 	if !ok {
 		t.Fatal("first begin should succeed")
 	}
-	if !st.noteTheme(true) {
-		t.Fatal("theme change should report changed")
+	if !st.noteHeight(gen1, 300) {
+		t.Fatal("first height should be recorded")
 	}
-	st.reloadForTheme()
-	gen2, ok := st.begin()
-	if !ok || gen2 == gen1 {
-		t.Fatalf("second begin = (%d, %v), want new generation", gen2, ok)
+	if !st.restyle(agentHTMLCardStyle{dark: true, fontSize: 15}) {
+		t.Fatal("a theme change should restyle the page")
 	}
-	if st.isCurrent(gen1) {
-		t.Fatal("stale generation should not be current")
+	if st.restyle(agentHTMLCardStyle{dark: true, fontSize: 15}) {
+		t.Fatal("the same style must not reload the page")
 	}
-	if st.fail(gen1) {
-		t.Fatal("stale failure must be ignored")
+	gen2, style, ok := st.begin()
+	if !ok || gen2 == gen1 || !style.dark {
+		t.Fatalf("second begin = (%d, %+v, %v), want a new dark generation", gen2, style, ok)
 	}
-	if st.noteHeight(gen1, 900) {
-		t.Fatal("stale height must be ignored")
+	if st.isCurrent(gen1) || st.fail(gen1) || st.noteHeight(gen1, 900) {
+		t.Fatal("a stale generation must be ignored")
+	}
+	// The reloading page keeps the last height so the conversation does
+	// not jump.
+	if snap := st.snapshot(); snap.height != 300 {
+		t.Fatalf("height while reloading = %d, want 300", snap.height)
 	}
 	if !st.noteHeight(gen2, 420) {
 		t.Fatal("current generation height should be recorded")
 	}
-	_, height, failed := st.snapshot()
-	if height != 420 || failed {
-		t.Fatalf("snapshot = (height=%d, failed=%v), want (420, false)", height, failed)
+	if snap := st.snapshot(); snap.height != 420 || snap.failed {
+		t.Fatalf("snapshot = %+v, want height 420", snap)
+	}
+}
+
+func TestAgentHTMLCardStateFullscreenKeepsPageAndHeights(t *testing.T) {
+	st := &agentHTMLCardState{}
+	gen, _, _ := st.begin()
+	st.noteHeight(gen, 300)
+	if !st.enterFullscreen() {
+		t.Fatal("enterFullscreen should succeed")
+	}
+	// The page measured at the viewer's width does not change the height
+	// the conversation keeps for the card.
+	st.noteHeight(gen, 1200)
+	snap := st.snapshot()
+	if !snap.fullscreen || snap.height != 300 || snap.fullHeight != 1200 {
+		t.Fatalf("snapshot = %+v, want fullscreen with heights 300 and 1200", snap)
+	}
+	// The card's element going while it shows full screen keeps the page
+	// until the viewer closes.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !st.isCurrent(gen) {
+		t.Fatal("the page must stay while the viewer shows it")
+	}
+	st.exitFullscreen()
+	if st.isCurrent(gen) {
+		t.Fatal("closing the viewer must close the page of a card that went")
+	}
+	if st.enterFullscreen() {
+		t.Fatal("a closed card cannot show full screen")
+	}
+
+	st2 := &agentHTMLCardState{}
+	gen2, _, _ := st2.begin()
+	st2.enterFullscreen()
+	st2.exitFullscreen()
+	if !st2.isCurrent(gen2) || st2.snapshot().fullscreen {
+		t.Fatal("closing the viewer gives a live card its page back")
 	}
 }

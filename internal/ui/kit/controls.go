@@ -13,33 +13,136 @@ func SettingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 }
 
 func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float32, growDesktop bool, value *int, labels ...string) ui.Element {
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
+	return segmentedControl(c, key, anim, padX, value, labels, segmentedSizing{
+		track: func(track ui.Element) {
+			if !growDesktop {
+				track.Shrink(0)
+			}
+		},
+		seg: func(_ int, b ui.Element) {
+			if growDesktop || touch {
+				b.Grow(1)
+			} else {
+				b.Shrink(0)
+			}
+		},
+	})
+}
+
+// segmentedSizing says how wide a segmented control's track and each of its
+// segments are.
+type segmentedSizing struct {
+	track func(ui.Element)
+	seg   func(int, ui.Element)
+}
+
+// segmentedMetrics are a segmented control's sizes, larger for fingers.
+type segmentedMetrics struct {
+	trackH, trackPad, trackRadius float32
+	segH, segRadius, fontSize     float32
+}
+
+func segmentedMetricsFor(touch bool) segmentedMetrics {
+	if touch {
+		return segmentedMetrics{trackH: 34, trackPad: 3, trackRadius: 9, segH: 28, segRadius: 7, fontSize: 13}
+	}
+	return segmentedMetrics{trackH: 28, trackPad: 2, trackRadius: 8, segH: 24, segRadius: 6, fontSize: 12.5}
+}
+
+// SegmentedFitOpts place a SegmentedControlFit.
+type SegmentedFitOpts struct {
+	Key  any
+	Anim ui.Animation
+	// PadX is the room on each side of a label.
+	PadX float32
+	// Avail is the width the control has; 0 sizes it to its labels.
+	Avail float32
+	// Edge is the opaque color around the control, which the edge of a
+	// control too wide for Avail fades into while labels hide past it.
+	Edge ui.Color
+}
+
+// SegmentedControlFit is a segmented control that shows every label whole:
+// on a touch screen equal segments across the width while the longest
+// label fits one, else segments as wide as their labels spread across it;
+// with a pointer segments as wide as their labels. When even that is wider
+// than the room it has, the control scrolls sideways.
+func SegmentedControlFit(c *ui.Context, o SegmentedFitOpts, value *int, labels ...string) ui.Element {
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
+	m := segmentedMetricsFor(touch)
+	widths := make([]float32, len(labels))
+	widest, sum := float32(0), float32(0)
+	for i, label := range labels {
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.fontSize, Weight: 500})
+		widths[i] = float32(math.Ceil(float64(w))) + 2*o.PadX + 1
+		widest = max(widest, widths[i])
+		sum += widths[i]
+	}
+	n := float32(len(labels))
+	chrome := 2*m.trackPad + 2*max(0, n-1) + 2
+	avail := o.Avail
+	fill := func(track ui.Element) { track.FillWidth().MinWidth(0) }
+	// A track as wide as its segments, not stretched by its parent.
+	natural := segmentedSizing{
+		track: func(track ui.Element) { track.Shrink(0).AlignSelf(ui.Start) },
+		seg:   func(_ int, b ui.Element) { b.Shrink(0) },
+	}
+	switch {
+	case touch && (avail <= 0 || widest*n+chrome <= avail):
+		return segmentedControl(c, o.Key, o.Anim, o.PadX, value, labels, segmentedSizing{
+			track: fill, seg: func(_ int, b ui.Element) { b.Grow(1) },
+		})
+	case touch && sum+chrome <= avail:
+		return segmentedControl(c, o.Key, o.Anim, o.PadX, value, labels, segmentedSizing{
+			track: fill, seg: func(i int, b ui.Element) { b.Basis(widths[i]).Grow(1) },
+		})
+	case avail <= 0 || sum+chrome <= avail:
+		return segmentedControl(c, o.Key, o.Anim, o.PadX, value, labels, natural)
+	}
+	var track ui.Element
+	scr := ui.ScrollHorizontal(c.Key(fmt.Sprintf("%v-scroll", o.Key))).FillWidth().MinWidth(0)
+	pos := ui.Local(scr, "pos", func() ui.ScrollState { return ui.ScrollState{} })
+	scr.TrackScroll(pos).Children(func() {
+		track = segmentedControl(c, o.Key, o.Anim, o.PadX, value, labels, natural)
+	})
+	if o.Edge.A > 0 {
+		// Labels hidden past the edge fade it out, so the strip reads as
+		// one that scrolls.
+		edge := o.Edge
+		scr.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if hidden := pos.MaxX - pos.X; hidden > 1 {
+				const w = 32
+				p.FillGradient(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
+					From: edge.Alpha(0), To: edge.Alpha(min(1, hidden/w)), Angle: 90,
+				}, 0)
+			}
+			if pos.X > 1 {
+				const w = 24
+				p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
+					From: edge.Alpha(min(1, pos.X/w)), To: edge.Alpha(0), Angle: 90,
+				}, 0)
+			}
+		})
+	}
+	return track
+}
+
+// segmentedControl builds a segmented control sized as sizing says.
+func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, value *int, labels []string, sizing segmentedSizing) ui.Element {
 	c.Key(key)
 	parts := ui.SegmentedBase(c, value, len(labels))
 	track := parts.Track
 	t := c.Theme()
 	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	_, _, _, _, _, trackColor, segmentColor, _ := SettingsSurfacesFor(t)
-	trackH := float32(28)
-	trackPad := float32(2)
-	trackRadius := float32(8)
-	segH := float32(24)
-	segRadius := float32(6)
-	fontSize := float32(12.5)
-	if touch {
-		trackH = 34
-		trackPad = 3
-		trackRadius = 9
-		segH = 28
-		segRadius = 7
-		fontSize = 13
-	}
-	track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackRadius).Background(trackColor)
+	m := segmentedMetricsFor(touch)
+	segH, segRadius, fontSize := m.segH, m.segRadius, m.fontSize
+	track.Height(m.trackH).Padding(m.trackPad).Gap(2).Radius(m.trackRadius).Background(trackColor)
 	if !touch {
 		track.Border(1, t.Text.Alpha(.08))
 	}
-	if !growDesktop {
-		track.Shrink(0)
-	}
+	sizing.track(track)
 	if track.Changed() {
 		PlayTouchHapticSelection(c)
 	}
@@ -58,11 +161,7 @@ func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float3
 			c.Key(i)
 			b := parts.Segment(i).Bind(&(*handles)[i]).Label(label).
 				Height(segH).Padding(0, padX).Radius(segRadius).Center()
-			if growDesktop || touch {
-				b.Grow(1)
-			} else {
-				b.Shrink(0)
-			}
+			sizing.seg(i, b)
 			if i != *value && TouchHover(c, b) {
 				b.Background(t.Text.Alpha(.045))
 			} else if i != *value && b.Pressed() {

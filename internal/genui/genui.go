@@ -31,8 +31,6 @@ const (
 type Ref struct {
 	// Path is the absolute path of the fragment on the executor that wrote it.
 	Path string
-	// Mode is "wide" when the fragment asks for the expandable surface.
-	Mode string
 	// Title names the card; empty when the reference has none.
 	Title string
 	// Kind is "ui" for native UI block specs or "html" (default) for HTML fragments.
@@ -48,7 +46,6 @@ type Segment struct {
 
 type markerPayload struct {
 	Path  string `json:"path"`
-	Mode  string `json:"mode"`
 	Title string `json:"title"`
 	Kind  string `json:"kind"`
 }
@@ -197,9 +194,6 @@ func parsePayload(raw string) *Ref {
 	ref := &Ref{
 		Path: path,
 		Kind: InferFragmentKind(p.Kind, path),
-	}
-	if p.Mode == "wide" {
-		ref.Mode = "wide"
 	}
 	title := strings.TrimSpace(p.Title)
 	if utf8.RuneCountInString(title) > maxTitleRunes {
