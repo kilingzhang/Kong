@@ -60,7 +60,8 @@ func isAntigravityKongControlMCPRequest(rawTitle string, rawInput json.RawMessag
 		}
 	}
 	if m := antigravityControlMCPTitleRe.FindStringSubmatch(title); len(m) == 2 {
-		_, isCtrl := agentsvc.BuiltInControlToolBaseName(m[1])
+		// The full name lets a per-session prefix (`mcp_kong-ctrlmcp_06d8a612_<tool>`) fold away.
+		_, isCtrl := agentsvc.BuiltInControlToolBaseName("mcp_kong-ctrlmcp_" + m[1])
 		return isCtrl
 	}
 	return false

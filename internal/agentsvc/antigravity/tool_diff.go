@@ -117,9 +117,10 @@ func parseAntigravityToolIO(prev agentproto.TurnItem, u agyRawToolUpdate, projec
 	isMCP := (u.Meta != nil && u.Meta["is_mcp_tool_call"] == true) || prev.Kind == "mcp_tool"
 	serverName, toolName := inFields.ServerName, inFields.ToolName
 	// Kong's own server is loaded eagerly, so agy titles its calls `Run mcp_kong-ctrlmcp_<tool>`
-	// with only the tool's arguments in rawInput, as T3 Code reads `Run mcp_t3-code_<tool>`.
+	// with only the tool's arguments in rawInput, as T3 Code reads `Run mcp_t3-code_<tool>`. The name
+	// stays whole, as agy may put a per-session prefix before the tool (`mcp_kong-ctrlmcp_06d8a612_<tool>`).
 	if m := antigravityControlMCPTitleRe.FindStringSubmatch(title); len(m) == 2 && serverName == "" {
-		isMCP, serverName, toolName = true, agyKongMCPServerName, m[1]
+		isMCP, serverName, toolName = true, agyKongMCPServerName, "mcp_kong-ctrlmcp_"+m[1]
 	}
 	lowerTitle := strings.ToLower(title)
 	trimmedTitle := strings.TrimRight(lowerTitle, "? ")

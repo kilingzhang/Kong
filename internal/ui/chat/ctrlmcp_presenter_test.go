@@ -60,9 +60,9 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 			want:    tx.CtrlMcpWorktreeHandoffRunning(),
 		},
 		{
-			name: "preview_ui running",
+			name: "antigravity eager preview_ui running",
 			item: &agentchat.RenderItem{
-				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "preview_ui",
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "mcp_kong-ctrlmcp_06d8a612_preview_ui",
 			},
 			running: true,
 			want:    tx.AgentVisualizeLoading(),
