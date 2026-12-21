@@ -1,4 +1,4 @@
-package chat
+package answerview
 
 import (
 	"fmt"
@@ -12,32 +12,32 @@ import (
 )
 
 const (
-	nativeTableCellSize   = 12.5
-	nativeTableHeaderSize = 11.5
-	// nativeTableTextMax is the widest a column of words grows before its
+	tableCellSize   = 12.5
+	tableHeaderSize = 11.5
+	// tableTextMax is the widest a column of words grows before its
 	// cells wrap.
-	nativeTableTextMax = 240
-	// nativeTableTextScrollMax is how wide a column of words is in a table
+	tableTextMax = 240
+	// tableTextScrollMax is how wide a column of words is in a table
 	// too wide for its card, which scrolls sideways: narrow enough that
 	// a phone shows more than one column at a time.
-	nativeTableTextScrollMax = 172
-	// nativeTableTextMin is the narrowest a column of words gets.
-	nativeTableTextMin = 84
-	// nativeTableCellLines is how many lines a wrapping cell shows.
-	nativeTableCellLines = 3
+	tableTextScrollMax = 172
+	// tableTextMin is the narrowest a column of words gets.
+	tableTextMin = 84
+	// tableCellLines is how many lines a wrapping cell shows.
+	tableCellLines = 3
 )
 
-// nativeTableLayout is how a table spends its card's width: each column's
+// tableLayout is how a table spends its card's width: each column's
 // share, and whether the table is wider than the card and scrolls.
-type nativeTableLayout struct {
+type tableLayout struct {
 	widths  []float32
 	numeric []bool
 	scroll  bool
 }
 
-// nativeTableCellNumeric reports whether a cell reads as a figure: 1,234,
+// tableCellNumeric reports whether a cell reads as a figure: 1,234,
 // -3.5%, $12, 120 ms, +4.
-func nativeTableCellNumeric(s string) bool {
+func tableCellNumeric(s string) bool {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return false
@@ -63,45 +63,45 @@ func nativeTableCellNumeric(s string) bool {
 	return err == nil
 }
 
-// nativeTableNumericColumn reports whether most filled cells of a column
+// tableNumericColumn reports whether most filled cells of a column
 // are figures; those align at the end and never wrap.
-func nativeTableNumericColumn(rows [][]string, col int) bool {
+func tableNumericColumn(rows [][]string, col int) bool {
 	filled, numeric := 0, 0
 	for _, row := range rows {
 		if col >= len(row) || strings.TrimSpace(row[col]) == "" {
 			continue
 		}
 		filled++
-		if nativeTableCellNumeric(row[col]) {
+		if tableCellNumeric(row[col]) {
 			numeric++
 		}
 	}
 	return filled > 0 && numeric*4 >= filled*3
 }
 
-// nativeLongestWord is the width of the widest word of s.
-func nativeLongestWord(s string, size float32) float32 {
+// longestWord is the width of the widest word of s.
+func longestWord(s string, size float32) float32 {
 	w := float32(0)
 	for _, word := range strings.Fields(s) {
-		w = max(w, nativeTextWidth(word, size))
+		w = max(w, textWidth(word, size))
 	}
 	return w
 }
 
-// planNativeTable lays the columns out in width: each as wide as its
+// planTable lays the columns out in width: each as wide as its
 // content where they all fit, columns of words wrapping where they do not,
 // and the whole table scrolling sideways when even that is too wide. scale
 // is the text's size against the default.
-func planNativeTable(cols []genui.UITableColumn, rows [][]string, width, padX, scale float32, sortable bool) nativeTableLayout {
+func planTable(cols []genui.UITableColumn, rows [][]string, width, padX, scale float32, sortable bool) tableLayout {
 	n := len(cols)
-	lay := nativeTableLayout{widths: make([]float32, n), numeric: make([]bool, n)}
+	lay := tableLayout{widths: make([]float32, n), numeric: make([]bool, n)}
 	natural := make([]float32, n)
 	least := make([]float32, n)
 	if scale <= 0 {
 		scale = 1
 	}
-	headSize, cellSize := nativeTableHeaderSize*scale, nativeTableCellSize*scale
-	textMax, textMin := nativeTableTextMax*scale, nativeTableTextMin*scale
+	headSize, cellSize := tableHeaderSize*scale, tableCellSize*scale
+	textMax, textMin := tableTextMax*scale, tableTextMin*scale
 	// Estimates run a little short of the drawn text; the slack keeps a
 	// figure from being cut by its own column.
 	const slack = 1.08
@@ -111,14 +111,14 @@ func planNativeTable(cols []genui.UITableColumn, rows [][]string, width, padX, s
 		sortRoom = 14 * scale
 	}
 	for j, col := range cols {
-		lay.numeric[j] = nativeTableNumericColumn(rows, j)
-		head := nativeTextWidth(col.Label, headSize)*slack + sortRoom
-		headWord := nativeLongestWord(col.Label, headSize)*slack + sortRoom
+		lay.numeric[j] = tableNumericColumn(rows, j)
+		head := textWidth(col.Label, headSize)*slack + sortRoom
+		headWord := longestWord(col.Label, headSize)*slack + sortRoom
 		cell, word := float32(0), float32(0)
 		for _, row := range rows {
 			if j < len(row) {
-				cell = max(cell, nativeTextWidth(row[j], cellSize)*slack)
-				word = max(word, nativeLongestWord(row[j], cellSize)*slack)
+				cell = max(cell, textWidth(row[j], cellSize)*slack)
+				word = max(word, longestWord(row[j], cellSize)*slack)
 			}
 		}
 		if lay.numeric[j] {
@@ -152,7 +152,7 @@ func planNativeTable(cols []genui.UITableColumn, rows [][]string, width, padX, s
 		for j := range cols {
 			w := natural[j]
 			if !lay.numeric[j] {
-				w = max(least[j], min(w, nativeTableTextScrollMax*scale+pad))
+				w = max(least[j], min(w, tableTextScrollMax*scale+pad))
 			}
 			lay.widths[j] = w
 		}
@@ -165,13 +165,13 @@ func planNativeTable(cols []genui.UITableColumn, rows [][]string, width, padX, s
 	return lay
 }
 
-func (a *Controller) renderNativeTableBlock(c *ui.Context, ctx nativeRenderCtx, keys nativeBlockKeys, blk genui.UIBlock) {
+func drawTableBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 	if len(blk.Columns) == 0 {
 		return
 	}
 	sortSt := ctx.State.tableSort(keys.State)
-	rows := sortNativeTableRows(blk, sortSt)
-	shown := nativeVisibleRows(ctx, len(rows))
+	rows := sortTableRows(blk, sortSt)
+	shown := visibleRows(ctx, len(rows))
 	padX, padY := float32(10), float32(7)
 	if ctx.compact() {
 		padX = 8
@@ -181,7 +181,7 @@ func (a *Controller) renderNativeTableBlock(c *ui.Context, ctx nativeRenderCtx, 
 	}
 	// The plan reads every row, so showing them all later keeps the
 	// columns where they were.
-	lay := planNativeTable(blk.Columns, blk.Rows, max(1, ctx.Width-1), padX, ctx.fs(1), blk.Sortable)
+	lay := planTable(blk.Columns, blk.Rows, max(1, ctx.Width-1), padX, ctx.fs(1), blk.Sortable)
 	tracks := make([]ui.Track, len(lay.widths))
 	for j, w := range lay.widths {
 		if lay.scroll {
@@ -241,14 +241,14 @@ func (a *Controller) renderNativeTableBlock(c *ui.Context, ctx nativeRenderCtx, 
 					j := j
 					btn.OnClick(func() {
 						ctx.State.cycleTableSort(keys.State, j)
-						a.Host.TouchHapticSelection(c)
-						a.Host.InvalidateAllWindows()
+						ctx.Host.HapticSelection(c)
+						ctx.Host.Invalidate()
 					})
 				} else {
 					head = cell(ui.Column(c.Key(key)), j, headerBg, shown == 0)
 				}
 				head.Children(func() {
-					ui.Text(c, label).FontSize(ctx.fs(nativeTableHeaderSize)).FontWeight(600).TextColor(ctx.Tones.Secondary).
+					ui.Text(c, label).FontSize(ctx.fs(tableHeaderSize)).FontWeight(600).TextColor(ctx.Tones.Secondary).
 						FillWidth().TextAlign(align(j)).MaxLines(2).Ellipsis("…")
 				})
 			}
@@ -263,12 +263,12 @@ func (a *Controller) renderNativeTableBlock(c *ui.Context, ctx nativeRenderCtx, 
 						val = row[j]
 					}
 					cell(ui.Column(c.Key(fmt.Sprintf("%s-c-%d-%d", keys.Elem, r, j))), j, bg, r == shown-1).Children(func() {
-						txt := ui.Text(c, val).FontSize(ctx.fs(nativeTableCellSize)).FontFeatures("tnum").TextColor(ctx.P.Text).
+						txt := ui.Text(c, val).FontSize(ctx.fs(tableCellSize)).FontFeatures("tnum").TextColor(ctx.P.Text).
 							FillWidth().TextAlign(align(j))
 						if lay.numeric[j] {
 							txt.SingleLine().Ellipsis("…")
 						} else {
-							txt.MaxLines(nativeTableCellLines).Ellipsis("…")
+							txt.MaxLines(tableCellLines).Ellipsis("…")
 						}
 					})
 				}
@@ -276,7 +276,7 @@ func (a *Controller) renderNativeTableBlock(c *ui.Context, ctx nativeRenderCtx, 
 		})
 	}
 	ui.Column(c.Key(keys.el("-table"))).FillWidth().MinWidth(0).Gap(8).Children(func() {
-		renderNativeBlockTitle(c, ctx, blk.Title)
+		drawBlockTitle(c, ctx, blk.Title)
 		frame := ui.Column(c.Key(keys.el("-tbl"))).FillWidth().MinWidth(0).
 			Border(0.5, ctx.Tones.CardBorder).Radius(8).Clip()
 		frame.Children(func() {
@@ -302,12 +302,12 @@ func (a *Controller) renderNativeTableBlock(c *ui.Context, ctx nativeRenderCtx, 
 			})
 		})
 		if shown < len(rows) {
-			a.renderNativeShowAll(c, ctx, keys.el("-all"), ctx.Tx.AgentCardShowAllRowsFmt(len(rows)))
+			drawShowAll(c, ctx, keys.el("-all"), ctx.Tx.AgentCardShowAllRowsFmt(len(rows)))
 		}
 	})
 }
 
-func sortNativeTableRows(blk genui.UIBlock, sortSt agentTableSortState) [][]string {
+func sortTableRows(blk genui.UIBlock, sortSt tableSort) [][]string {
 	rows := make([][]string, len(blk.Rows))
 	copy(rows, blk.Rows)
 	if !blk.Sortable || sortSt.dir == 0 || sortSt.col < 0 || sortSt.col >= len(blk.Columns) {

@@ -31,6 +31,7 @@ type pkgRole struct {
 var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/aiprovider":            {"internal/kongproto": true},
 	"internal/genui":                 {"internal/agentsvc/mcpapp": true},
+	"internal/genui/answerui":        {"internal/genui": true},
 	"internal/agentsvc/autoreview":   {"internal/agentproto": true},
 	"internal/agentsvc/apphub":       {"internal/agentproto": true, "internal/sealedfile": true},
 	"internal/agentsvc/botsecrets":   {"internal/agentproto": true, "internal/sealedfile": true},
@@ -99,6 +100,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/daemonctl":           true,
 	"internal/fdlimit":             true,
 	"internal/genui":               true,
+	"internal/genui/answerui":      true,
 	"internal/ioskeyboard":         true,
 	"internal/irohp2p":             true,
 	"internal/kongdb":              true,

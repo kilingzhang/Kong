@@ -59,7 +59,7 @@ Every component looks right with no properties set, at any width from 320 to 1,4
 | Data | `Metric`, `Chart` (bar, line, progress), `Table` (sortable, pinned first column, sideways scroll), `List`/`ListItem` (kv, timeline, checklist), `Comparison`, `Callout`, `Actions` |
 | Frame | `Card` (`title`, `subtitle`): the framed card with header and full screen button, as cards are today |
 
-- **Data components are today's `render_ui` blocks** with the same fields as attributes, drawn by the same native code (`native_card_*.go`), now nestable inside layout components.
+- **Data components are today's `render_ui` blocks** with the same fields as attributes, drawn by the same native code, moved into `internal/ui/chat/answerview`, now nestable inside layout components. Old saved `render_ui` cards are read into the same tree (`answerui.FromUISpec`) and drawn by it.
 - **Tones** are names, not colors: `accent`, `positive`, `negative`, `warning`, `muted`.
 - **Without a `Card`**, a block flows in the answer like prose, with no frame. A `Card` adds the frame, title and full screen viewer from [generative-ui.md](generative-ui.md).
 - **Narrow widths** follow the native cards' rule: below 420pt content width, `Row` wraps, `Grid` drops to fewer columns, `Comparison` stacks and `Table` scrolls under its pinned first column.
@@ -91,10 +91,10 @@ Every component looks right with no properties set, at any width from 320 to 1,4
 Build in this order; each group's invariant is checked before the next starts, one commit per group.
 
 1. **[Language: parse `kong-ui` blocks into a component tree]**
-   - **Scope**: a new `internal/genui/answerui` package: tolerant JSX-subset parser with streaming closure, component schema and attribute validation, limits, JSX-to-JS compiler. Pure Go, no UI.
+   - **Scope**: a new `internal/genui/answerui` package: tolerant JSX-subset parser with streaming closure, component schema and attribute validation, limits, JSX-to-JS compiler, the moejs session that runs a block, and the reader of old `render_ui` specs. Pure Go, no UI.
    - **Invariant**: every prefix of a valid block parses without error to a tree that is a prefix of the full block's tree; malformed input never panics and yields a plain code block; fuzz tests cover it.
 2. **[Components: draw every component natively with good defaults]**
-   - **Scope**: layout, content, control and frame components in `internal/ui/chat` on `mygo/ui` and `kit`; the Data components reuse today's native block renderers, made nestable.
+   - **Scope**: layout, content, control and frame components in a new `internal/ui/chat/answerview` package on `mygo/ui` and `kit`, behind a small `Host` interface; the Data components reuse today's native block renderers, moved there and made nestable. Groups 1 and 2 land in one commit: archlint refuses a package nothing imports, and the drawing package is the language package's first importer.
    - **Invariant**: a gallery block using every component with no attributes renders without overlap, clipping or overflow at 320, 393, 760 and 1,400pt, light and dark, chat text 12 to 20, checked in rendered tests and by looking at the images.
 3. **[Runtime: run scripts in a sandbox and keep state by identity]**
    - **Scope**: the pure-Go engine, the `h`, hooks and `kong` API, budgets, event dispatch, identity-keyed state that survives timeline rebuilds.
@@ -104,7 +104,7 @@ Build in this order; each group's invariant is checked before the next starts, o
    - **Invariant**: replaying a recorded answer token by token never shows raw tags, never loses a control's state between updates, and keeps the frame time of a long streaming block within the timeline's budget (measured before and after).
 5. **[Guidance and retirement: teach `kong-ui`, retire `render_ui`]**
    - **Scope**: `VisualAnswerInstructions`, the MCP tool list (`render_ui` removed, `render_html` described as the escape hatch), reading old saved `render_ui` specs into the component tree, locale keys for the few new strings, [generative-ui.md](generative-ui.md) and this spec moved to Active.
-   - **Invariant**: live Codex, Claude Code and Antigravity sessions on the Mac write `kong-ui` blocks that render, stream and react, also seen on the iPhone; an old conversation with `render_ui` cards still shows them.
+   - **Invariant**: live Codex and Antigravity sessions on the Mac (never Claude Code, which the user does not allow as a test provider) write `kong-ui` blocks that render, stream and react, also seen on the iPhone; an old conversation with `render_ui` cards still shows them.
 6. **[Self-check: let an agent see its block before answering]**
    - **Scope**: a `preview_ui` tool that draws a block headless at a width and appearance and returns a screenshot plus warnings (overflow, clipped or tiny text, a script error, a budget hit), as `preview_html` does for HTML.
    - **Invariant**: the warnings fire on a deliberately broken block and stay quiet on the gallery block.

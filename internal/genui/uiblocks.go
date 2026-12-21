@@ -153,6 +153,14 @@ func ValidateUISpec(raw string) (*UISpec, error) {
 	return &spec, nil
 }
 
+// NormalizeUIBlock checks and normalizes one block on its own, as
+// ValidateUISpec does each block of a spec: an answer's data component is
+// drawn as the block its attributes make.
+func NormalizeUIBlock(b *UIBlock) error {
+	count := 0
+	return validateBlock(b, 1, &count)
+}
+
 func validateBlocks(blocks []UIBlock, depth int, count *int) error {
 	if depth > maxUIBlockDepth {
 		return fmt.Errorf("%w: nesting exceeds %d levels", ErrInvalidUISpec, maxUIBlockDepth)

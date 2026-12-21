@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/chat/answerview"
 	"kong/internal/ui/kit"
 )
 
@@ -29,8 +30,10 @@ type agentCardFullscreen struct {
 	subtitle    string
 
 	native *agentNativeCardState
-	html   *agentHTMLCardState
-	mcp    *agentMcpAppCardState
+	// nativePath names the Card of the native tree the viewer shows.
+	nativePath string
+	html       *agentHTMLCardState
+	mcp        *agentMcpAppCardState
 }
 
 // openCardFullscreen shows a card in the full screen viewer, in place of
@@ -248,7 +251,7 @@ func (a *Controller) agentFullscreenBodyPad(c *ui.Context) (side, bottom float32
 func (a *Controller) renderAgentCardFullscreenNative(c *ui.Context, rc *chatPaneRenderCtx, fs *agentCardFullscreen, bg ui.Color) {
 	t, p, tones, tx := rc.T, rc.P, rc.Tones, rc.Tx
 	st := fs.native
-	spec, failed := st.snapshot()
+	spec, nodes, failed := st.snapshot()
 	side, bottom := a.agentFullscreenBodyPad(c)
 	vp := a.Host.Viewport()
 	scr := ui.Scroll(c.Key("agent-card-fullscreen-scroll")).FillWidth().Grow(1).MinHeight(0)
@@ -281,14 +284,14 @@ func (a *Controller) renderAgentCardFullscreenNative(c *ui.Context, rc *chatPane
 					// Charts take about a third of the screen's height,
 					// within what reads well.
 					plotH := max(180, min(360, vp.WindowH*0.34))
-					a.renderNativeBlocks(c, nativeRenderCtx{
-						T: t, P: p, Tones: tones, Tx: tx,
-						BlockID: fs.blockID,
-						MdOpts:  a.agentNativeCardMarkdown(c, t, rc.Pv, fs.blockID, fs.projectRoot, tx),
-						Width:   width, Fullscreen: true, Touch: a.Host.UseTouchUI(c),
+					answerview.DrawCardBody(c, answerview.View{
+						Host:  answerViewHost{a: a, blockID: fs.blockID, t: t, p: p, tones: tones, tx: tx},
+						State: &st.view, T: t, P: p, Tones: tones, Tx: tx,
+						MdOpts: a.agentNativeCardMarkdown(c, t, rc.Pv, fs.blockID, fs.projectRoot, tx),
+						Width:  width, Fullscreen: true, Touch: a.Host.UseTouchUI(c),
 						PlotHeight: plotH, Surface: bg, Scale: a.agentCardTextScale(),
-						KeyPfx: "agent-card-fullscreen-nb", State: st,
-					}, spec.Blocks, "root", 0)
+						KeyPfx: "agent-card-fullscreen-nb",
+					}, nodes, fs.nativePath)
 				}
 			})
 		})

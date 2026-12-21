@@ -1,4 +1,4 @@
-package chat
+package answerview
 
 import (
 	"fmt"
@@ -12,28 +12,28 @@ import (
 )
 
 const (
-	// nativeChartLabelSize is the size of axis labels.
-	nativeChartLabelSize = 10.5
-	// nativeChartPlotPad keeps the top tick's label and the line's dots
+	// chartLabelSize is the size of axis labels.
+	chartLabelSize = 10.5
+	// chartPlotPad keeps the top tick's label and the line's dots
 	// inside the plot.
-	nativeChartPlotPad = 7
+	chartPlotPad = 7
 )
 
-func (a *Controller) renderNativeChartBlock(c *ui.Context, ctx nativeRenderCtx, keys nativeBlockKeys, blk genui.UIBlock) {
+func drawChartBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 	col := ui.Column(c.Key(keys.el("-chart"))).FillWidth().MinWidth(0).Gap(8)
 	col.Children(func() {
-		renderNativeBlockTitle(c, ctx, blk.Title)
+		drawBlockTitle(c, ctx, blk.Title)
 		if blk.Kind == "progress" {
-			renderNativeProgressChart(c, ctx, keys, blk)
+			drawProgressChart(c, ctx, keys, blk)
 			return
 		}
-		a.renderNativeCartesianChart(c, ctx, keys, blk)
+		drawCartesianChart(c, ctx, keys, blk)
 	})
 }
 
-// nativeProgressMax is the value a progress bar is full at: 100 for
+// progressMax is the value a progress bar is full at: 100 for
 // percentages and plain scores, else the largest value.
-func nativeProgressMax(blk genui.UIBlock) float64 {
+func progressMax(blk genui.UIBlock) float64 {
 	maxVal := 0.0
 	for _, s := range blk.Series {
 		for _, v := range s.Values {
@@ -50,19 +50,19 @@ func nativeProgressMax(blk genui.UIBlock) float64 {
 	return maxVal
 }
 
-func renderNativeProgressChart(c *ui.Context, ctx nativeRenderCtx, keys nativeBlockKeys, blk genui.UIBlock) {
+func drawProgressChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 	if len(blk.Series) == 0 {
 		return
 	}
 	s := blk.Series[0]
-	maxVal := nativeProgressMax(blk)
+	maxVal := progressMax(blk)
 	ui.Column(c.Key(keys.el("-prog"))).FillWidth().MinWidth(0).Gap(9).Children(func() {
 		for i, v := range s.Values {
 			lbl := fmt.Sprintf("#%d", i+1)
 			if i < len(blk.Labels) && strings.TrimSpace(blk.Labels[i]) != "" {
 				lbl = blk.Labels[i]
 			}
-			fillColor := nativeChartSeriesColor(ctx.T, ctx.P, s.Tone, i)
+			fillColor := chartSeriesColor(ctx.T, ctx.P, s.Tone, i)
 			frac := float32(max(0, min(1, v/maxVal)))
 			ui.Column(c.Key(fmt.Sprintf("%s-p-%d", keys.Elem, i))).FillWidth().MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
@@ -84,12 +84,12 @@ func renderNativeProgressChart(c *ui.Context, ctx nativeRenderCtx, keys nativeBl
 	})
 }
 
-// nativeChartRange is the span of values a bar or line chart plots. Bars
+// chartRange is the span of values a bar or line chart plots. Bars
 // always have zero inside it, so they grow from a real baseline; stacked
 // bars add their positive and their negative parts apart. Lines start near
 // their values when those sit far from zero, so a trend between 118 and 180
 // uses the plot's height rather than its top third.
-func nativeChartRange(blk genui.UIBlock) (pointCount int, lo, hi float64) {
+func chartRange(blk genui.UIBlock) (pointCount int, lo, hi float64) {
 	for _, s := range blk.Series {
 		pointCount = max(pointCount, len(s.Values))
 	}
@@ -131,9 +131,9 @@ func nativeChartRange(blk genui.UIBlock) (pointCount int, lo, hi float64) {
 	return pointCount, lo, hi
 }
 
-// nativeChartTicks picks round axis values covering lo..hi with about
+// chartTicks picks round axis values covering lo..hi with about
 // count steps: 0, 25, 50, 75, 100 rather than 0, 23.4, 46.8.
-func nativeChartTicks(lo, hi float64, count int) (ticks []float64, step float64) {
+func chartTicks(lo, hi float64, count int) (ticks []float64, step float64) {
 	if count < 1 {
 		count = 1
 	}
@@ -157,28 +157,28 @@ func nativeChartTicks(lo, hi float64, count int) (ticks []float64, step float64)
 	return ticks, step
 }
 
-// nativeChartPlot maps values to the plot's height.
-type nativeChartPlot struct {
+// chartPlot maps values to the plot's height.
+type chartPlot struct {
 	lo, hi float64
 	top    float32
 	usable float32
 }
 
-func newNativeChartPlot(lo, hi float64, height float32) nativeChartPlot {
-	return nativeChartPlot{lo: lo, hi: hi, top: nativeChartPlotPad, usable: max(1, height-2*nativeChartPlotPad)}
+func newChartPlot(lo, hi float64, height float32) chartPlot {
+	return chartPlot{lo: lo, hi: hi, top: chartPlotPad, usable: max(1, height-2*chartPlotPad)}
 }
 
 // y is the vertical position of v, from the plot's top.
-func (p nativeChartPlot) y(v float64) float32 {
+func (p chartPlot) y(v float64) float32 {
 	if p.hi <= p.lo {
 		return p.top + p.usable
 	}
 	return p.top + float32((p.hi-v)/(p.hi-p.lo))*p.usable
 }
 
-// nativeChartPointX is the horizontal center of point i of n in a plot w
+// chartPointX is the horizontal center of point i of n in a plot w
 // wide: bars sit in the middle of equal slots, line points run edge to edge.
-func nativeChartPointX(bar bool, i, n int, w float32) float32 {
+func chartPointX(bar bool, i, n int, w float32) float32 {
 	if bar {
 		return (float32(i) + 0.5) * w / float32(max(1, n))
 	}
@@ -188,8 +188,8 @@ func nativeChartPointX(bar bool, i, n int, w float32) float32 {
 	return float32(i) / float32(n-1) * w
 }
 
-// nativeChartPointAt is the point nearest x in a plot w wide.
-func nativeChartPointAt(bar bool, x float32, n int, w float32) int {
+// chartPointAt is the point nearest x in a plot w wide.
+func chartPointAt(bar bool, x float32, n int, w float32) int {
 	if n <= 1 || w <= 0 {
 		return 0
 	}
@@ -199,20 +199,20 @@ func nativeChartPointAt(bar bool, x float32, n int, w float32) int {
 	return max(0, min(n-1, int(math.Round(float64(x/w*float32(n-1))))))
 }
 
-// nativeChartLabelGap is the least room between two axis labels.
-const nativeChartLabelGap = 8
+// chartLabelGap is the least room between two axis labels.
+const chartLabelGap = 8
 
-// nativeChartLabelLeft is where a label width wide starts under the point
+// chartLabelLeft is where a label width wide starts under the point
 // at x, kept inside a plot w wide.
-func nativeChartLabelLeft(x, width, w float32) float32 {
+func chartLabelLeft(x, width, w float32) float32 {
 	return max(0, min(w-width, x-width/2))
 }
 
-// nativeChartXLabels picks which point labels the axis shows, given how
+// chartXLabels picks which point labels the axis shows, given how
 // wide each one draws: every step-th point from the first, at the smallest
 // step whose labels fit side by side without touching, so the labels keep
 // a regular rhythm, and the last point too when it fits after them.
-func nativeChartXLabels(bar bool, widths []float32, n int, w float32) []int {
+func chartXLabels(bar bool, widths []float32, n int, w float32) []int {
 	n = min(n, len(widths))
 	if n == 0 || w <= 0 {
 		return nil
@@ -223,8 +223,8 @@ func nativeChartXLabels(bar bool, widths []float32, n int, w float32) []int {
 	fits := func(picked []int) bool {
 		prevRight := float32(math.Inf(-1))
 		for _, i := range picked {
-			left := nativeChartLabelLeft(nativeChartPointX(bar, i, n, w), widths[i], w)
-			if left < prevRight+nativeChartLabelGap {
+			left := chartLabelLeft(chartPointX(bar, i, n, w), widths[i], w)
+			if left < prevRight+chartLabelGap {
 				return false
 			}
 			prevRight = left + widths[i]
@@ -249,10 +249,10 @@ func nativeChartXLabels(bar bool, widths []float32, n int, w float32) []int {
 	return []int{0}
 }
 
-// nativeChartTickLabels are the value axis's labels, top last. A percent
+// chartTickLabels are the value axis's labels, top last. A percent
 // sign follows every value; any other unit only the top one, as "2,000 k",
 // so the axis stays narrow.
-func nativeChartTickLabels(ticks []float64, step float64, unit string) []string {
+func chartTickLabels(ticks []float64, step float64, unit string) []string {
 	unit = strings.TrimSpace(unit)
 	labels := make([]string, len(ticks))
 	for i, v := range ticks {
@@ -265,8 +265,8 @@ func nativeChartTickLabels(ticks []float64, step float64, unit string) []string 
 	return labels
 }
 
-func (a *Controller) renderNativeCartesianChart(c *ui.Context, ctx nativeRenderCtx, keys nativeBlockKeys, blk genui.UIBlock) {
-	pointCount, lo, hi := nativeChartRange(blk)
+func drawCartesianChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
+	pointCount, lo, hi := chartRange(blk)
 	if pointCount == 0 {
 		return
 	}
@@ -282,14 +282,14 @@ func (a *Controller) renderNativeCartesianChart(c *ui.Context, ctx nativeRenderC
 	if plotH < 150 {
 		tickCount = 3
 	}
-	ticks, step := nativeChartTicks(lo, hi, tickCount)
+	ticks, step := chartTicks(lo, hi, tickCount)
 	lo, hi = ticks[0], ticks[len(ticks)-1]
-	tickLabels := nativeChartTickLabels(ticks, step, blk.Unit)
-	labelSize := ctx.fs(nativeChartLabelSize)
+	tickLabels := chartTickLabels(ticks, step, blk.Unit)
+	labelSize := ctx.fs(chartLabelSize)
 	gutter := float32(14)
 	for _, label := range tickLabels {
 		// Tabular figures run a little wider than the measured text.
-		gutter = max(gutter, nativeMeasure(c, label, labelSize, 400)*1.06+6)
+		gutter = max(gutter, measure(c, label, labelSize, 400)*1.06+6)
 	}
 	gutter = min(gutter, ctx.fs(72))
 	const gap = 6
@@ -302,7 +302,7 @@ func (a *Controller) renderNativeCartesianChart(c *ui.Context, ctx nativeRenderC
 	if plotW <= 1 {
 		plotW = max(1, ctx.Width-gutter-gap)
 	}
-	plot := newNativeChartPlot(lo, hi, plotH)
+	plot := newChartPlot(lo, hi, plotH)
 
 	// The point under the mouse, or else the one a finger tapped.
 	active := -1
@@ -311,7 +311,7 @@ func (a *Controller) renderNativeCartesianChart(c *ui.Context, ctx nativeRenderC
 	} else if idx, ok := ctx.State.pickedIndex(plotKey); ok && idx < pointCount {
 		active = idx
 	}
-	renderNativeChartLegend(c, ctx, keys, blk, active)
+	drawChartLegend(c, ctx, keys, blk, active)
 
 	ui.Row(c.Key(keys.el("-plot-row"))).FillWidth().MinWidth(0).Gap(gap).AlignItems(ui.Start).Children(func() {
 		ui.Box(c.Key(keys.el("-yaxis"))).Width(gutter).Height(plotH).Shrink(0).Children(func() {
@@ -328,16 +328,16 @@ func (a *Controller) renderNativeCartesianChart(c *ui.Context, ctx nativeRenderC
 			Label(strings.TrimSpace(blk.Title))
 		px, _, over := plotBox.PointerPosition()
 		if over && !ctx.Touch {
-			ctx.State.setHoverIdx(hoverKey, nativeChartPointAt(bar, px, pointCount, plotW))
+			ctx.State.setHoverIdx(hoverKey, chartPointAt(bar, px, pointCount, plotW))
 		} else {
 			ctx.State.setHoverIdx(hoverKey, -1)
 		}
 		// A tap keeps a point inspected, which is how touch reads values;
 		// a second tap on it lets it go.
 		plotBox.OnClick(func() {
-			ctx.State.pickIdx(plotKey, nativeChartPointAt(bar, px, pointCount, plotW))
-			a.Host.TouchHapticSelection(c)
-			a.Host.InvalidateAllWindows()
+			ctx.State.pickIdx(plotKey, chartPointAt(bar, px, pointCount, plotW))
+			ctx.Host.HapticSelection(c)
+			ctx.Host.Invalidate()
 		})
 		gridColor := ctx.P.Text.Alpha(0.08)
 		zeroColor := ctx.P.Text.Alpha(0.22)
@@ -353,24 +353,24 @@ func (a *Controller) renderNativeCartesianChart(c *ui.Context, ctx nativeRenderC
 				}
 				pt.Fill(ui.Rect{X: r.X, Y: r.Y + plot.y(v) - 0.375, W: r.W, H: 0.75}, colr, 0)
 			}
-			args := nativeChartPaintArgs{ctx: ctx, blk: blk, n: pointCount, plot: plot, active: active}
+			args := chartPaintArgs{ctx: ctx, blk: blk, n: pointCount, plot: plot, active: active}
 			if bar {
-				paintNativeBars(pt, r, args)
+				paintBars(pt, r, args)
 				return
 			}
-			paintNativeLines(pt, r, args)
+			paintLines(pt, r, args)
 		})
 	})
-	renderNativeChartXLabels(c, ctx, keys, blk.Labels, nativeChartXAxis{
+	drawChartXLabels(c, ctx, keys, blk.Labels, chartXAxis{
 		bar: bar, n: pointCount, plotW: plotW, offset: gutter + gap,
 	})
 }
 
-// renderNativeChartLegend names the series and, for the inspected point,
+// drawChartLegend names the series and, for the inspected point,
 // shows its label and every series' value. The row keeps its place while
 // nothing is inspected, so the plot does not move under a finger that
 // picks a point.
-func renderNativeChartLegend(c *ui.Context, ctx nativeRenderCtx, keys nativeBlockKeys, blk genui.UIBlock, active int) {
+func drawChartLegend(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock, active int) {
 	ui.Row(c.Key(keys.el("-legend"))).FillWidth().MinWidth(0).Wrap().GapX(12).GapY(4).AlignItems(ui.Center).MinHeight(16).Children(func() {
 		if active >= 0 && active < len(blk.Labels) && strings.TrimSpace(blk.Labels[active]) != "" {
 			ui.Text(c, blk.Labels[active]).FontSize(ctx.fs(11.5)).FontWeight(600).TextColor(ctx.P.Text).SingleLine()
@@ -388,7 +388,7 @@ func renderNativeChartLegend(c *ui.Context, ctx nativeRenderCtx, keys nativeBloc
 			if label == "" {
 				continue
 			}
-			colr := nativeChartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
+			colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
 			ui.Row(c.Key(fmt.Sprintf("%s-lg-%d", keys.Elem, sIdx))).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(2).Background(colr).Shrink(0)
 				ui.Text(c, label).FontSize(ctx.fs(11.5)).FontFeatures("tnum").TextColor(ctx.Tones.Secondary).SingleLine().Ellipsis("…")
@@ -397,8 +397,8 @@ func renderNativeChartLegend(c *ui.Context, ctx nativeRenderCtx, keys nativeBloc
 	})
 }
 
-// nativeChartXAxis is where a chart's points sit across its plot.
-type nativeChartXAxis struct {
+// chartXAxis is where a chart's points sit across its plot.
+type chartXAxis struct {
 	bar bool
 	// n is how many points the plot shows.
 	n int
@@ -407,22 +407,22 @@ type nativeChartXAxis struct {
 	plotW, offset float32
 }
 
-func renderNativeChartXLabels(c *ui.Context, ctx nativeRenderCtx, keys nativeBlockKeys, labels []string, axis nativeChartXAxis) {
+func drawChartXLabels(c *ui.Context, ctx View, keys blockKeys, labels []string, axis chartXAxis) {
 	if len(labels) == 0 {
 		return
 	}
 	bar, n, plotW, offset := axis.bar, axis.n, axis.plotW, axis.offset
 	n = min(n, len(labels))
 	// Each label is as wide as its text; a long one ends in an ellipsis.
-	labelSize := ctx.fs(nativeChartLabelSize)
+	labelSize := ctx.fs(chartLabelSize)
 	widths := make([]float32, n)
 	for i, l := range labels[:n] {
-		widths[i] = min(nativeMeasure(c, l, labelSize, 400)+4, ctx.fs(96))
+		widths[i] = min(measure(c, l, labelSize, 400)+4, ctx.fs(96))
 	}
-	picked := nativeChartXLabels(bar, widths, n, plotW)
+	picked := chartXLabels(bar, widths, n, plotW)
 	ui.Box(c.Key(keys.el("-xlabels"))).FillWidth().Height(labelSize * 1.35).Children(func() {
 		for _, i := range picked {
-			left := nativeChartLabelLeft(nativeChartPointX(bar, i, n, plotW), widths[i], plotW)
+			left := chartLabelLeft(chartPointX(bar, i, n, plotW), widths[i], plotW)
 			ui.Text(c, labels[i]).FontSize(labelSize).TextColor(ctx.Tones.Secondary).
 				SingleLine().Ellipsis("…").TextAlign(ui.Center).
 				Absolute().Left(offset + left).Width(widths[i]).Top(0)
@@ -430,15 +430,15 @@ func renderNativeChartXLabels(c *ui.Context, ctx nativeRenderCtx, keys nativeBlo
 	})
 }
 
-type nativeChartPaintArgs struct {
-	ctx    nativeRenderCtx
+type chartPaintArgs struct {
+	ctx    View
 	blk    genui.UIBlock
 	n      int
-	plot   nativeChartPlot
+	plot   chartPlot
 	active int
 }
 
-func paintNativeBars(pt *ui.Painter, r ui.Rect, args nativeChartPaintArgs) {
+func paintBars(pt *ui.Painter, r ui.Rect, args chartPaintArgs) {
 	ctx, blk, n, plot := args.ctx, args.blk, args.n, args.plot
 	slotW := r.W / float32(n)
 	innerGap := min(12, slotW*0.24)
@@ -468,7 +468,7 @@ func paintNativeBars(pt *ui.Painter, r ui.Rect, args nativeChartPaintArgs) {
 					continue
 				}
 				v := s.Values[i]
-				colr := nativeChartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
+				colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
 				if v > 0 {
 					fillBar(x, inner, pos, pos+v, colr, 2)
 					pos += v
@@ -485,26 +485,26 @@ func paintNativeBars(pt *ui.Painter, r ui.Rect, args nativeChartPaintArgs) {
 		for sIdx, s := range blk.Series {
 			if i < len(s.Values) {
 				fillBar(x+float32(sIdx)*(barW+barGap), barW, 0, s.Values[i],
-					nativeChartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx), 3)
+					chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx), 3)
 			}
 		}
 	}
 }
 
-func paintNativeLines(pt *ui.Painter, r ui.Rect, args nativeChartPaintArgs) {
+func paintLines(pt *ui.Painter, r ui.Rect, args chartPaintArgs) {
 	ctx, blk, n, plot := args.ctx, args.blk, args.n, args.plot
 	if args.active >= 0 && args.active < n {
-		hx := r.X + nativeChartPointX(false, args.active, n, r.W)
+		hx := r.X + chartPointX(false, args.active, n, r.W)
 		pt.Line(hx, r.Y+plot.top, hx, r.Y+plot.top+plot.usable, 1, ctx.P.Text.Alpha(0.24))
 	}
 	// Dots on every point while they stay apart; a dense series shows
 	// only the inspected one.
 	dots := n <= 1 || r.W/float32(n-1) >= 10
 	for sIdx, s := range blk.Series {
-		colr := nativeChartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
+		colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
 		pts := make([][2]float32, 0, len(s.Values))
 		for i, v := range s.Values {
-			pts = append(pts, [2]float32{r.X + nativeChartPointX(false, i, n, r.W), r.Y + plot.y(v)})
+			pts = append(pts, [2]float32{r.X + chartPointX(false, i, n, r.W), r.Y + plot.y(v)})
 		}
 		if len(pts) > 1 {
 			pt.StrokePolyline(pts, 2, colr)
