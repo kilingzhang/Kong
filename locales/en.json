@@ -3161,6 +3161,24 @@
     }
   },
   "agentDismissNotice": "Dismiss",
+  "agentMcpNotStartedFmt": "{name} didn't start",
+  "@agentMcpNotStartedFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentMcpTimedOutFmt": "No response after {seconds} seconds, so its tools are unavailable. To give it more time, raise startup_timeout_sec in Codex's config.toml.",
+  "@agentMcpTimedOutFmt": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "agentMcpToolsUnavailable": "Its tools are unavailable in this chat.",
+  "agentMcpCopySetting": "Copy setting",
   "agentUnarchiveAction": "Unarchive",
   "agentDeleteSessionPermAction": "Delete",
   "archiveAutoSettledLabel": "Auto-archive settled threads",

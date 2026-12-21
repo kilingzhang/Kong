@@ -288,7 +288,6 @@ func (a *Controller) renderAgentSessionNoticesBar(
 	if kit.UsesTouchControls(c) {
 		padEnd = 4
 	}
-	disableMotion := a.Host.AgentMotionDisabled(c)
 	ui.Column(c.Key("session-notices-" + sess.ID)).FillWidth().Gap(6).MinWidth(0).Children(func() {
 		if reroute := strings.TrimSpace(sv.ModelReroute); reroute != "" {
 			bar := ui.Row(c.Key("reroute-banner-"+sess.ID)).FillWidth().MinHeight(rowH).
@@ -315,28 +314,11 @@ func (a *Controller) renderAgentSessionNoticesBar(
 			if msg == "" {
 				continue
 			}
-			idx := i
-			bar := ui.Row(c.Key("warning-banner-"+sess.ID+"-"+strconv.Itoa(idx))).FillWidth().MinHeight(rowH).
-				Padding(5, padEnd, 5, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
-			style := kit.ApplyNoticeSurface(bar, c, kit.NoticeSurfaceOpts{
-				Palette:    p,
-				CardBorder: tones.CardBorder,
-				BaseBg:     surf.PopoverBg,
-				Tone:       kit.NoticeToneWarning,
-				Radius:     16,
-			})
-			bar.Children(func() {
-				kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
-				ui.Text(c, msg).FontSize(12).FontWeight(500).
-					TextColor(style.Text).Grow(1).MinWidth(0)
-				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
-					a.agentDismissAgentWarning(sess.ID, msg)
-				})
+			a.renderAgentSessionWarning(c, p, tx, "warning-banner-"+sess.ID+"-"+strconv.Itoa(i), msg, func() {
+				a.agentDismissAgentWarning(sess.ID, msg)
 			})
 		}
 	})
-	_ = surf
-	_ = tones
 }
 
 func (a *Controller) visibleAgentSessionWarnings(warnings []string) []string {

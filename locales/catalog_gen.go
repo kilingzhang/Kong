@@ -15670,6 +15670,48 @@ func (msgs Messages) AgentDismissNotice() string {
 	return Catalog.Format(msgs.locale, "agentDismissNotice", nil)
 }
 
+// AgentMcpNotStartedFmt says "{name} didn't start"
+// in the language the app shows.
+func AgentMcpNotStartedFmt(name string) string { return In(i18n.Locale()).AgentMcpNotStartedFmt(name) }
+
+// AgentMcpNotStartedFmt says "{name} didn't start"
+// in the language of msgs.
+func (msgs Messages) AgentMcpNotStartedFmt(name string) string {
+	return Catalog.Format(msgs.locale, "agentMcpNotStartedFmt", map[string]any{"name": name})
+}
+
+// AgentMcpTimedOutFmt says "No response after {seconds} seconds, so its tools are unavailable. To give it more time, raise startup_timeout_sec in…"
+// in the language the app shows.
+func AgentMcpTimedOutFmt(seconds string) string {
+	return In(i18n.Locale()).AgentMcpTimedOutFmt(seconds)
+}
+
+// AgentMcpTimedOutFmt says "No response after {seconds} seconds, so its tools are unavailable. To give it more time, raise startup_timeout_sec in…"
+// in the language of msgs.
+func (msgs Messages) AgentMcpTimedOutFmt(seconds string) string {
+	return Catalog.Format(msgs.locale, "agentMcpTimedOutFmt", map[string]any{"seconds": seconds})
+}
+
+// AgentMcpToolsUnavailable says "Its tools are unavailable in this chat."
+// in the language the app shows.
+func AgentMcpToolsUnavailable() string { return In(i18n.Locale()).AgentMcpToolsUnavailable() }
+
+// AgentMcpToolsUnavailable says "Its tools are unavailable in this chat."
+// in the language of msgs.
+func (msgs Messages) AgentMcpToolsUnavailable() string {
+	return Catalog.Format(msgs.locale, "agentMcpToolsUnavailable", nil)
+}
+
+// AgentMcpCopySetting says "Copy setting"
+// in the language the app shows.
+func AgentMcpCopySetting() string { return In(i18n.Locale()).AgentMcpCopySetting() }
+
+// AgentMcpCopySetting says "Copy setting"
+// in the language of msgs.
+func (msgs Messages) AgentMcpCopySetting() string {
+	return Catalog.Format(msgs.locale, "agentMcpCopySetting", nil)
+}
+
 // AgentUnarchiveAction says "Unarchive"
 // in the language the app shows.
 func AgentUnarchiveAction() string { return In(i18n.Locale()).AgentUnarchiveAction() }

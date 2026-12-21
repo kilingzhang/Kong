@@ -663,3 +663,51 @@ func TestAgentClaudePoolCooldownBannerRemoteSync(t *testing.T) {
 		t.Fatalf("expected Claude pool cooldown banner on %s after fallback fetch, texts=%v", qualSess1, tt.Texts())
 	}
 }
+
+func TestAgentSessionWarningReadsAsCard(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	raw := "MCP client for `codingspace-prod` timed out after 30 seconds. Add or adjust `startup_timeout_sec` in your config.toml:\n[mcp_servers.codingspace-prod]\nstartup_timeout_sec = XX"
+	for _, tc := range []struct {
+		name, lang string
+		width      int
+		dark       bool
+	}{
+		{"desktop-light", "en", 1100, false},
+		{"desktop-dark-zh", "zh-Hans", 1100, true},
+		{"phone", "en", 393, false},
+	} {
+		a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
+		a.prefs.Interface.Language = tc.lang
+		a.setLanguage(tc.lang)
+		a.prefs.Interface.Scheme = 1
+		if tc.dark {
+			a.prefs.Interface.Scheme = 2
+		}
+		a.prefs.Interface.HideModelServiceTierWarnings = false
+		a.invalidateThemeCache()
+		tx := a.msg()
+		seedLongScrollSession(t, a, sess.ID, t.TempDir(), 2)
+		a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+		a.chatCtrl().State.EnsurePaneView(blk.ID).Creating.PinnedBottom = true
+		sv.Warnings = []string{raw, "Fast mode fell back to standard capacity for this turn."}
+
+		prefs := ui.Preferences{ReduceMotion: true}
+		if tc.width < 500 {
+			prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true
+		}
+		tt := ui.NewTesterWith(a.view, tc.width, 800, ui.TesterOptions{Preferences: prefs, Dark: tc.dark})
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText(tx.AgentMcpNotStartedFmt("codingspace-prod")) || !tt.HasText(tx.AgentMcpTimedOutFmt("30")) || tt.HasText(raw) {
+			t.Fatalf("%s: expected the rewritten warning", tc.name)
+		}
+		saveMobileRenderPNG(t, dir, "session-warning-"+tc.name, tt)
+		if err := tt.Click(tx.AgentMcpCopySetting()); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		tt.Frame()
+		if !tt.HasText(tx.AgentCopiedMessage()) {
+			t.Fatalf("%s: expected copy confirmation", tc.name)
+		}
+	}
+}
