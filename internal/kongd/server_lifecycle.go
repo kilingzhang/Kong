@@ -588,5 +588,12 @@ func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Si
 		s.transports.peerHub.Start(ctx)
 		stopPeerHub = s.transports.peerHub.Stop
 	}
-	return stopPeerHub
+	stopUsageLimits := func() {}
+	if !stopping() {
+		stopUsageLimits = s.startUsageLimitsRefresh(ctx, usageLimitsFirstRefresh, usageLimitsRefreshInterval)
+	}
+	return func() {
+		stopUsageLimits()
+		stopPeerHub()
+	}
 }

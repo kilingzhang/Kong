@@ -103,7 +103,7 @@ func (u *Controller) ensureEmbeddedUsageFetched(host ui.Element) {
 		st.entered = true
 		st.connectedSig = connSig
 		u.HostData.LimitsNow = time.Now()
-		u.fetchUsageActive(false)
+		u.loadShownUsage()
 	}
 }
 

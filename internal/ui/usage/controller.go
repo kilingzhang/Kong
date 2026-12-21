@@ -66,6 +66,7 @@ type HostSnapshotsState struct {
 	SummarySeq        map[string]uint64
 	LimitsErr         map[string]string
 	LimitsLoading     map[string]bool
+	LimitsForcing     map[string]bool // hosts with a live provider read in flight
 	LimitsSeq         map[string]uint64
 	LimitsLastAutoAt  map[string]time.Time
 	LimitsNow         time.Time
@@ -142,6 +143,7 @@ func New(host Host) *Controller {
 			SummarySeq:       make(map[string]uint64),
 			LimitsErr:        make(map[string]string),
 			LimitsLoading:    make(map[string]bool),
+			LimitsForcing:    make(map[string]bool),
 			LimitsSeq:        make(map[string]uint64),
 			LimitsLastAutoAt: make(map[string]time.Time),
 			SettingsByHost:   make(map[string]kongproto.UsageSettings),
@@ -166,6 +168,7 @@ func (u *Controller) ResetForGatewaySwitch() {
 	u.HostData.SummarySeq = make(map[string]uint64)
 	u.HostData.LimitsErr = make(map[string]string)
 	u.HostData.LimitsLoading = make(map[string]bool)
+	u.HostData.LimitsForcing = make(map[string]bool)
 	u.HostData.LimitsSeq = make(map[string]uint64)
 	u.HostData.LimitsLastAutoAt = make(map[string]time.Time)
 	u.HostData.SettingsByHost = make(map[string]kongproto.UsageSettings)
@@ -238,7 +241,7 @@ func (u *Controller) ActivateEmbedded() {
 	u.Open = false
 	u.HostData.LimitsNow = time.Now()
 	u.ChartHoverIdx = -1
-	u.fetchUsageActive(false)
+	u.loadShownUsage()
 	if u.host != nil {
 		u.host.InvalidateAllWindows()
 	}
@@ -279,7 +282,7 @@ func (u *Controller) OpenModal() {
 	u.HostData.LimitsNow = time.Now()
 	u.ChartHoverIdx = -1
 	u.host.ShowMainWindow()
-	u.fetchUsageActive(false)
+	u.loadShownUsage()
 	u.host.InvalidateAllWindows()
 }
 
@@ -379,7 +382,7 @@ func (u *Controller) selectUsageMetric(metric string) {
 	}
 	u.host.PreferencesChanged()
 	if u.isVisible() {
-		u.fetchUsageActive(false)
+		u.loadShownUsage()
 	}
 }
 
@@ -504,6 +507,12 @@ func (u *Controller) usageSelectedHostIDs() []string {
 	return out
 }
 
+// loadShownUsage loads the view that was just opened. Quota windows move by
+// the minute, so opening them always reads the providers again.
+func (u *Controller) loadShownUsage() {
+	u.fetchUsageActive(u.host.UsagePrefs().Metric == "limits")
+}
+
 func (u *Controller) fetchUsageActive(force bool) {
 	if u.host.UsagePrefs().Metric == "limits" {
 		u.FetchLimits(force)
@@ -618,17 +627,19 @@ func (u *Controller) fetchUsageSummaries(force bool) {
 
 func (u *Controller) FetchLimits(force bool) {
 	now := time.Now()
-	targetIDs := u.usageSelectedHostIDs()
-	if len(targetIDs) == 0 {
-		return
-	}
-	var queued []string
-	for _, sid := range targetIDs {
+	queued := false
+	for _, sid := range u.usageSelectedHostIDs() {
 		conn, _, _ := u.host.HostReady(sid)
 		if !conn {
 			continue
 		}
-		if !force {
+		if force {
+			// A live read already on its way answers this request too.
+			if u.HostData.LimitsForcing[sid] {
+				continue
+			}
+			u.Refreshing = true
+		} else {
 			if u.HostData.LimitsLoading[sid] {
 				continue
 			}
@@ -641,62 +652,11 @@ func (u *Controller) FetchLimits(force bool) {
 				continue
 			}
 		}
-		queued = append(queued, sid)
+		u.requestLimits(sid, force)
+		queued = true
 	}
-	if len(queued) == 0 {
-		return
-	}
-
-	u.HostData.LimitsGen++
-	gen := u.HostData.LimitsGen
-	if force {
-		u.Refreshing = true
-	}
-	for _, sid := range queued {
-		u.HostData.LimitsLoading[sid] = true
-		delete(u.HostData.LimitsErr, sid)
-		u.HostData.LimitsLastAutoAt[sid] = now
-	}
-	u.host.InvalidateAllWindows()
-
-	remaining := len(queued)
-	for _, sid := range queued {
-		hostID := sid
-		u.HostData.LimitsSeq[hostID]++
-		token := u.HostData.LimitsSeq[hostID]
-		u.host.RunAsync(func() {
-			var snap kongproto.LimitsSnapshot
-			ctx := context.Background()
-			err := u.host.CallUsageRPC(ctx, hostID, "usage.limits", map[string]bool{"refresh": force}, &snap)
-			u.host.PublishUI(func() {
-				latest := u.HostData.LimitsSeq[hostID] == token
-				if u.HostData.LimitsGen != gen {
-					if latest {
-						delete(u.HostData.LimitsLoading, hostID)
-					}
-					return
-				}
-				delete(u.HostData.LimitsLoading, hostID)
-				if err != nil {
-					if kongproto.IsUnsupportedByPeer(err) {
-						u.HostData.HostIncompatible[hostID] = true
-						u.HostData.LimitsErr[hostID] = u.host.Msg().UsageHostNeedsUpdate()
-					} else {
-						delete(u.HostData.HostIncompatible, hostID)
-						u.HostData.LimitsErr[hostID] = u.host.FormatAppError(u.host.Msg(), err)
-					}
-				} else {
-					delete(u.HostData.HostIncompatible, hostID)
-					delete(u.HostData.LimitsErr, hostID)
-					u.Limits[hostID] = snap
-				}
-				remaining--
-				if remaining <= 0 || len(u.HostData.LimitsLoading) == 0 {
-					u.Refreshing = false
-				}
-				u.host.InvalidateAllWindows()
-			})
-		})
+	if queued {
+		u.host.InvalidateAllWindows()
 	}
 }
 
@@ -722,23 +682,28 @@ func (u *Controller) EnsureLimitsForServer(serverID string) {
 	if last, ok := u.HostData.LimitsLastAutoAt[sid]; ok && now.Sub(last) < usageAutoLimitsCooldown {
 		return
 	}
+	u.requestLimits(sid, false)
+}
+
+// requestLimits reads one host's quota windows. A later request for the same
+// host supersedes this one.
+func (u *Controller) requestLimits(sid string, refresh bool) {
 	gen := u.HostData.LimitsGen
 	u.HostData.LimitsSeq[sid]++
 	token := u.HostData.LimitsSeq[sid]
 	u.HostData.LimitsLoading[sid] = true
+	if refresh {
+		u.HostData.LimitsForcing[sid] = true
+	}
 	delete(u.HostData.LimitsErr, sid)
-	u.HostData.LimitsLastAutoAt[sid] = now
+	u.HostData.LimitsLastAutoAt[sid] = time.Now()
 
 	u.host.RunAsync(func() {
 		var snap kongproto.LimitsSnapshot
 		ctx := context.Background()
-		err := u.host.CallUsageRPC(ctx, sid, "usage.limits", map[string]bool{"refresh": false}, &snap)
+		err := u.host.CallUsageRPC(ctx, sid, "usage.limits", map[string]bool{"refresh": refresh}, &snap)
 		u.host.PublishUI(func() {
-			latest := u.HostData.LimitsSeq[sid] == token
-			if u.HostData.LimitsGen != gen {
-				if latest {
-					delete(u.HostData.LimitsLoading, sid)
-				}
+			if u.HostData.LimitsGen != gen || u.HostData.LimitsSeq[sid] != token {
 				return
 			}
 			delete(u.HostData.LimitsLoading, sid)
@@ -754,6 +719,13 @@ func (u *Controller) EnsureLimitsForServer(serverID string) {
 				delete(u.HostData.HostIncompatible, sid)
 				delete(u.HostData.LimitsErr, sid)
 				u.Limits[sid] = snap
+				u.HostData.LimitsNow = time.Now()
+			}
+			if refresh {
+				delete(u.HostData.LimitsForcing, sid)
+				if len(u.HostData.LimitsForcing) == 0 {
+					u.Refreshing = false
+				}
 			}
 			u.host.InvalidateAllWindows()
 		})

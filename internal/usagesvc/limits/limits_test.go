@@ -305,7 +305,7 @@ INSERT INTO credential VALUES ('cred-1', 'opencode-go', 1, 1000, '{"type":"key",
 			errGrok = &snap403.Accounts[i]
 		}
 	}
-	if errGrok == nil || errGrok.UnavailableReason != "probeFailed" || !strings.Contains(errGrok.Message, "Privacy Mode") {
+	if errGrok == nil || errGrok.UnavailableReason != "unsupported" || !strings.Contains(errGrok.Message, "Privacy Mode") {
 		t.Fatalf("expected Grok Privacy Mode 403 message, got %+v", errGrok)
 	}
 }
@@ -472,11 +472,11 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 		t.Fatalf("antigravity must not be probed via hub internal quota APIs: %+v", snap.Accounts)
 	}
 
-	// Simulate upstream api-call failure: keepLastGoodHubReadings preserves last good accounts.
+	// Simulate upstream api-call failure: keepLastGoodReadings preserves last good accounts.
 	apiCallDown = true
 	snapCached := svc.Limits(context.Background(), true)
 	if len(snapCached.Accounts) != 3 {
-		t.Fatalf("expected 3 cached accounts retained via keepLastGoodHubReadings, got %d (%+v)",
+		t.Fatalf("expected 3 cached accounts retained via keepLastGoodReadings, got %d (%+v)",
 			len(snapCached.Accounts), snapCached.Accounts)
 	}
 	for _, a := range snapCached.Accounts {

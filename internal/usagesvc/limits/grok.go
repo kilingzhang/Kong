@@ -885,7 +885,7 @@ func (m *Manager) probeGrokLimits(ctx context.Context, refresh bool) []kongproto
 				AccountKey:        acctKey,
 				Email:             cred.Email,
 				CheckedAt:         checkedAt,
-				UnavailableReason: "probeFailed",
+				UnavailableReason: "unsupported",
 				Message:           "Switch your xAI account to Privacy Mode to show Grok usage limits.",
 			}})
 		}

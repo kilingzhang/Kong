@@ -533,7 +533,7 @@ func cliproxyReadCodexHubAccount(
 	return base, true
 }
 
-func keepLastGoodHubReadings(prev []kongproto.ProviderAccountLimits, next []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
+func keepLastGoodReadings(prev []kongproto.ProviderAccountLimits, next []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
 	if len(prev) == 0 {
 		return next
 	}
@@ -677,7 +677,7 @@ func (m *Manager) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 		}
 		allAccounts = append(allAccounts, r.accounts...)
 	}
-	allAccounts = keepLastGoodHubReadings(prevGood, allAccounts)
+	allAccounts = keepLastGoodReadings(prevGood, allAccounts)
 
 	m.mu.Lock()
 	m.hub.lastLimits = append([]kongproto.ProviderAccountLimits(nil), allAccounts...)

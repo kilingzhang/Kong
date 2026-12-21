@@ -91,6 +91,7 @@ type Manager struct {
 	grok     grokQuotaState
 	openCode openCodeQuotaState
 	hub      hubQuotaState
+	recent   []kongproto.ProviderAccountLimits // last good reading of each account
 }
 
 // New constructs a quota limits Manager.
@@ -236,9 +237,34 @@ func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnap
 	return kongproto.LimitsSnapshot{
 		HostID:       m.hostID,
 		ReadAt:       now,
-		Accounts:     accounts,
+		Accounts:     m.keepRecentReadings(accounts),
 		SourceErrors: hubErrors,
 	}
+}
+
+// lastGoodReadingTTL bounds how long a reading stands in for failing probes.
+const lastGoodReadingTTL = 30 * time.Minute
+
+// keepRecentReadings stops a passing probe failure from blanking an account:
+// its last good reading stands in until that reading is too old to trust.
+func (m *Manager) keepRecentReadings(accounts []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cutoff := m.now().Add(-lastGoodReadingTTL)
+	var usable []kongproto.ProviderAccountLimits
+	for _, a := range m.recent {
+		if at, err := time.Parse(time.RFC3339, a.CheckedAt); err == nil && at.After(cutoff) {
+			usable = append(usable, a)
+		}
+	}
+	out := keepLastGoodReadings(usable, accounts)
+	m.recent = nil
+	for _, a := range out {
+		if a.UnavailableReason == "" {
+			m.recent = append(m.recent, kongproto.CloneProviderAccountLimit(a))
+		}
+	}
+	return out
 }
 
 // ConsumeResetCredit redeems a rate-limit reset credit for a native provider or CLIProxyAPI hub.
