@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"kong/internal/genui"
 )
 
@@ -143,6 +145,11 @@ func TestChartTickLabelsCarryTheUnitOnce(t *testing.T) {
 	if got := chartTickLabels([]float64{0, 50, 100}, 50, "%"); strings.Join(got, "|") != "0%|50%|100%" {
 		t.Fatalf("labels = %v, want a percent sign on every value", got)
 	}
+	for unit, want := range map[string]string{"/10": "10/10", "°C": "10°C", "ms": "10 ms"} {
+		if got := withChartUnit("10", unit); got != want {
+			t.Errorf("withChartUnit(10, %q) = %q, want %q", unit, got, want)
+		}
+	}
 }
 
 func TestChartXLabelsKeepARegularRhythm(t *testing.T) {
@@ -183,5 +190,16 @@ func TestChartXLabelsKeepARegularRhythm(t *testing.T) {
 	}
 	if got := chartXLabels(true, widths[:3], 3, 280); len(got) != 3 {
 		t.Fatalf("few labels should all show: %v", got)
+	}
+}
+
+func TestAlignReadsCSSNames(t *testing.T) {
+	for in, want := range map[string]ui.Align{
+		"between": ui.SpaceBetween, "space-between": ui.SpaceBetween, "flex-start": ui.Start,
+		"flex-end": ui.End, "Center": ui.Center, "space-around": ui.SpaceAround, "": ui.Stretch,
+	} {
+		if got := alignOf(in, ui.Stretch); got != want {
+			t.Errorf("alignOf(%q) = %v, want %v", in, got, want)
+		}
 	}
 }

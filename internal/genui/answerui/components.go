@@ -52,7 +52,7 @@ var Components = []Component{
 	{Name: "Option", Kind: KindInternal, Attrs: []string{"value"}},
 	{Name: "Toggle", Kind: KindControl, Attrs: []string{"checked", "label", "onChange"}, Events: []string{"onChange"}},
 	{Name: "Checkbox", Kind: KindControl, Attrs: []string{"checked", "label", "onChange"}, Events: []string{"onChange"}},
-	{Name: "Slider", Kind: KindControl, Attrs: []string{"value", "min", "max", "step", "label", "onChange"}, Events: []string{"onChange"}},
+	{Name: "Slider", Kind: KindControl, Attrs: []string{"value", "min", "max", "step", "label", "unit", "onChange"}, Events: []string{"onChange"}},
 	{Name: "Tabs", Kind: KindControl, Attrs: []string{"value", "onChange"}, Events: []string{"onChange"}},
 	{Name: "Tab", Kind: KindInternal, Attrs: []string{"title"}},
 	{Name: "Segmented", Kind: KindControl, Attrs: []string{"value", "options", "onChange"}, Events: []string{"onChange"}},

@@ -1,7 +1,7 @@
 # Answer UI (native interfaces an agent writes inside its answer)
 
-- **Status**: Approved by the user on 2026-12-22 with every recommendation of section 9 (moejs as the engine, old `render_ui` cards read into the component tree, blocks without a `Card` unframed). Being built, group by group (section 7).
-- **Domain**: How an agent's answer carries an interactive interface that Kong draws natively on every device while the answer is still streaming, and how that replaces `render_ui`.
+- **Status**: Active. Approved by the user on 2026-12-22 with every recommendation of section 9 (moejs as the engine, old `render_ui` cards read into the component tree, blocks without a `Card` unframed). Groups 1 to 5 are built; Group 6 is being built (section 7).
+- **Domain**: How an agent's answer carries an interactive interface that Kong draws natively on every device while the answer is still streaming. It replaced the `render_ui` tool.
 - **Product link**: [PRODUCT.md](../../PRODUCT.md): answers that show the work instead of describing it, on the Mac, the iPhone and the iPad alike.
 - **Related Specs**: [generative-ui.md](generative-ui.md) (HTML cards, the card host and the full screen viewer, which stay), [mcp-apps.md](mcp-apps.md), [mobile-experience.md](mobile-experience.md), [DESIGN.md](../../DESIGN.md)
 
@@ -49,18 +49,18 @@ const [sold, setSold] = useState(10)
 
 ## 3. Components
 
-Every component looks right with no properties set, at any width from 320 to 1,400pt, in light and dark, at every chat text size. Sizes, radii, spacing and colors come from [DESIGN.md](../../DESIGN.md) tokens; the agent picks only structure, content and a few named variants.
+The guidance an agent reads lists every component with its attributes (`answerui.Guidance`). Every component looks right with no properties set, at any width from 320 to 1,400pt, in light and dark, at every chat text size. Sizes, radii, spacing and colors come from [DESIGN.md](../../DESIGN.md) tokens; the agent picks only structure, content and a few named variants.
 
 | Kind | Components |
 |---|---|
-| Layout | `Stack` (vertical), `Row` (horizontal, wraps on narrow widths), `Grid` (fluid columns), `Box` (`variant`: plain, card, outline, inset), `Divider`, `Spacer` |
-| Content | `Text` (`variant`: title, heading, body, caption, mono; `muted`), `Badge`, `Avatar` (initials or image, Kong's avatar palette), `Icon` (Kong's icon set by name), `Image` (https URL or a file in the session's workspace), `Link`, `Code` |
-| Controls | `Button` (`variant`: primary, secondary, ghost, destructive), `Input`, `TextArea`, `Select`/`Option`, `Toggle`, `Checkbox`, `Slider`, `Tabs`/`Tab`, `Segmented` |
-| Data | `Metric`, `Chart` (bar, line, progress), `Table` (sortable, pinned first column, sideways scroll), `List`/`ListItem` (kv, timeline, checklist), `Comparison`, `Callout`, `Actions` |
+| Layout | `Stack` (vertical), `Row` (horizontal, wraps on narrow widths), `Grid` (fluid columns), `Box` (`variant`: outline, plain, selected; `tone`; `onPress`), `Divider`, `Spacer` |
+| Content | `Text` (`variant`: title, heading, label, caption; `muted`, `tone`), `Badge`, `Avatar` (initials or image, Kong's avatar palette), `Icon` (Kong's icon set by name), `Image` (https URL or a file in the session's workspace), `Link`, `Code` |
+| Controls | `Button` (`variant`: primary, secondary, ghost, danger), `Input`, `TextArea`, `Select`/`Option`, `Toggle`, `Checkbox`, `Slider`, `Tabs`/`Tab`, `Segmented` |
+| Data | `Metric`, `Metrics`, `Chart` (bar, line, progress), `Table` (sortable, pinned first column, sideways scroll), `List`/`ListItem` (kv, timeline, checklist), `Comparison`, `Callout`, `Actions` |
 | Frame | `Card` (`title`, `subtitle`): the framed card with header and full screen button, as cards are today |
 
-- **Data components are today's `render_ui` blocks** with the same fields as attributes, drawn by the same native code, moved into `internal/ui/chat/answerview`, now nestable inside layout components. Old saved `render_ui` cards are read into the same tree (`answerui.FromUISpec`) and drawn by it.
-- **Tones** are names, not colors: `accent`, `positive`, `negative`, `warning`, `muted`.
+- **Data components are the retired `render_ui` tool's blocks** with the same fields as attributes, drawn by the same native code, moved into `internal/ui/chat/answerview`, now nestable inside layout components. Old saved `render_ui` cards are read into the same tree (`answerui.FromUISpec`) and drawn by it.
+- **Tones** are names, not colors: `accent`, `positive`, `negative`, `warning`; no tone is neutral.
 - **Without a `Card`**, a block flows in the answer like prose, with no frame. A `Card` adds the frame, title and full screen viewer from [generative-ui.md](generative-ui.md).
 - **Narrow widths** follow the native cards' rule: below 420pt content width, `Row` wraps, `Grid` drops to fewer columns, `Comparison` stacks and `Table` scrolls under its pinned first column.
 
@@ -83,7 +83,7 @@ Every component looks right with no properties set, at any width from 320 to 1,4
 ## 6. The escape hatch and what goes away
 
 - **`render_html` stays** for what native components cannot draw (3D, audio, custom canvas, maps), with the base styles of [generative-ui.md](generative-ui.md).
-- **`render_ui` goes** (clean replacement): the tool, its schema and its guidance are deleted once Groups 1 to 5 work across engines. Its block types live on as the Data components. Cards it saved in past conversations keep rendering by reading the saved JSON spec into the same component tree (decision 9.2).
+- **`render_ui` is gone** (clean replacement): the tool, its schema and its guidance were deleted in Group 5. Its block types live on as the Data components. Cards it saved in past conversations keep rendering by reading the saved JSON spec into the same component tree (decision 9.2).
 - MCP Apps and Codex `visualize` references are unchanged.
 
 ## 7. Intention Groups
@@ -105,6 +105,8 @@ Build in this order; each group's invariant is checked before the next starts, o
 5. **[Guidance and retirement: teach `kong-ui`, retire `render_ui`]**
    - **Scope**: `VisualAnswerInstructions`, the MCP tool list (`render_ui` removed, `render_html` described as the escape hatch), reading old saved `render_ui` specs into the component tree, locale keys for the few new strings, [generative-ui.md](generative-ui.md) and this spec moved to Active.
    - **Invariant**: live Codex and Antigravity sessions on the Mac (never Claude Code, which the user does not allow as a test provider) write `kong-ui` blocks that render, stream and react, also seen on the iPhone; an old conversation with `render_ui` cards still shows them.
+   - **Built**: the guidance text is `answerui.Guidance` (a test runs its example and checks it names every component), carried as `agentsvc.VisualAnswerInstructions`. It also says that a tool the user wants to use now belongs in the answer, since a first live run had Codex start building a web page in the project for "give me a tip calculator". The `render_ui` tool, its schema, handler and `genui.SaveUISpec` are gone; old cards still render through `FromUISpec`. Answers in a Bot's chat go through the same Markdown path, so blocks render there too.
+   - **Checked** on 2026-12-22 against an isolated server (Claude disabled) with three plain Codex prompts that did not mention `kong-ui` (a weather comparison with a unit switch, a tip calculator, a laptop picker): each answer was a `kong-ui` block, and replayed token by token through the chat's Markdown at 393 and 760pt it never showed raw source, and a tap on its control updated every value that depended on it. Agents' CSS words (`justify="space-between"`) are accepted, and chart units starting with a sign join their number (`12°C`, `9/10`). Not yet checked: Antigravity (installed only on the dev Mac) and a real iPhone, which draws the same code.
 6. **[Self-check: let an agent see its block before answering]**
    - **Scope**: a `preview_ui` tool that draws a block headless at a width and appearance and returns a screenshot plus warnings (overflow, clipped or tiny text, a script error, a budget hit), as `preview_html` does for HTML.
    - **Invariant**: the warnings fire on a deliberately broken block and stay quiet on the gallery block.

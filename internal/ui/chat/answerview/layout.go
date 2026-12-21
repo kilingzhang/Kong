@@ -31,8 +31,10 @@ func gapOf(n *answerui.Node, name string, def float32) float32 {
 	return def
 }
 
+// alignOf reads align and justify, in Kong's words or the CSS ones agents
+// know (flex-start, space-between).
 func alignOf(s string, def ui.Align) ui.Align {
-	switch s {
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "flex-") {
 	case "start", "top", "left":
 		return ui.Start
 	case "center", "middle":
@@ -41,9 +43,9 @@ func alignOf(s string, def ui.Align) ui.Align {
 		return ui.End
 	case "stretch":
 		return ui.Stretch
-	case "between":
+	case "between", "space-between":
 		return ui.SpaceBetween
-	case "around":
+	case "around", "space-around", "space-evenly":
 		return ui.SpaceAround
 	}
 	return def

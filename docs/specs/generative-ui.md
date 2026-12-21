@@ -1,8 +1,8 @@
 # Generative UI (cards an agent writes as HTML)
 
-- **Status**: Active. Kong's built-in `render_html` (HTML cards) and `render_ui` (native UI block cards) work in every engine; Codex `visualize` markers and external `html_render` tool outputs remain supported inputs. MCP Apps reuse the same card host and full screen viewer ([mcp-apps.md](mcp-apps.md)).
-- **Domain**: An agent answer can reference an HTML fragment or structured native UI block spec, and Kong renders it inline in the conversation, laid out for the width it has, and full screen on request.
-- **Related Specs**: [mcp-apps.md](mcp-apps.md) (MCP server apps), [scheduling-and-sessions.md](scheduling-and-sessions.md) (follow-up turns), [mobile-experience.md](mobile-experience.md)
+- **Status**: Active. Kong's built-in `render_html` (HTML cards) works in every engine; Codex `visualize` markers and external `html_render` tool outputs remain supported inputs. Native interfaces are `kong-ui` blocks written in the answer ([answer-ui.md](answer-ui.md)), which replaced the `render_ui` tool; cards `render_ui` saved in past conversations still show. MCP Apps reuse the same card host and full screen viewer ([mcp-apps.md](mcp-apps.md)).
+- **Domain**: An agent answer can reference an HTML fragment (or, in old conversations, a native UI block spec), and Kong renders it inline in the conversation, laid out for the width it has, and full screen on request.
+- **Related Specs**: [answer-ui.md](answer-ui.md) (native `kong-ui` blocks in the answer), [mcp-apps.md](mcp-apps.md) (MCP server apps), [scheduling-and-sessions.md](scheduling-and-sessions.md) (follow-up turns), [mobile-experience.md](mobile-experience.md)
 
 ## 1. Decision
 
@@ -11,18 +11,19 @@ One card host serves every producer of generated interfaces:
 | Producer | Status |
 | --- | --- |
 | Kong `render_html` tool (built-in MCP) | Landed (plus `preview_html` headless WebKit check) |
-| Kong `render_ui` tool (built-in MCP native blocks) | Landed (desktop & mobile without WebView) |
+| Kong `render_ui` tool (built-in MCP native blocks) | Retired; saved cards still read ([answer-ui.md](answer-ui.md)) |
+| `kong-ui` blocks in the answer | Landed ([answer-ui.md](answer-ui.md)); a `Card` uses this spec's header and full screen viewer |
 | Codex `visualize` markers | Landed, compatible input |
 | External `html_render` tool outputs (such as T3 Code) | Landed, compatible input |
 | MCP Apps (`text/html;profile=mcp-app` resources) | Landed ([mcp-apps.md](mcp-apps.md)) |
 
-HTML fragments remain supported for custom canvas/SVG/diagram visualizations alongside native MyGo block cards (`render_ui`), which render with `mygo/ui` and `kit` primitives without WebView overhead on desktop or mobile.
+HTML fragments are the escape hatch for custom canvas/SVG/diagram visualizations that native `kong-ui` components ([answer-ui.md](answer-ui.md)) cannot draw; those render with `mygo/ui` and `kit` without a WebView on desktop or mobile.
 
 The host is one implementation with one set of rules, so fixing a card bug or a sandbox hole fixes it for all producers.
 
 ## 2. What the user sees
 
-- **The card.** A card inside the reply, where the agent referenced the fragment or called `render_html` / `render_ui` / `html_render`, in the reply's column at the column's full width. Its header shows the title, the subtitle of a native card, and a full screen button (`Full screen`, an icon; 26pt on desktop, the 44pt touch size on touch screens). Cards have no width modes: every card fits the column it is in.
+- **The card.** A card inside the reply, where the agent referenced the fragment, called `render_html` / `html_render` (or, in old conversations, `render_ui`), or wrote a `kong-ui` block with a `Card`, in the reply's column at the column's full width. Its header shows the title, the subtitle of a native card, and a full screen button (`Full screen`, an icon; 26pt on desktop, the 44pt touch size on touch screens). Cards have no width modes: every card fits the column it is in.
 - **Loading and failure.** While the card is being read, a placeholder with the card's title and a spinner. If it cannot be read or fails validation, the placeholder says the card could not be loaded and offers `Try again`, which reads it again.
 - **Full screen.** The full screen button opens the card over the whole window: an opaque page with a bar holding the title and a close button, and the card's content using all the room below, scrollable. On a phone the bar sits below the status bar and the close button is the 44pt glass circle of the phone top bars; on a Mac it sits beside the window controls, drags the window, and has a 28pt close button with an `Esc` tooltip. `Esc` closes it everywhere. Native content enters with a short rise and fade (none when motion is off); web content shows at once.
 - **The same card, not a copy.** The viewer shows the card's own state. A native card keeps its tab, sort, checks and the point picked on a chart; an HTML card's live page moves into the viewer (the conversation keeps a placeholder of the card's height reading `Showing in full screen`) and moves back on close, so what the user did in it stays. A follow-up action in the viewer fills the composer and closes the viewer.
@@ -52,17 +53,17 @@ Codex writes the reference on a line of its own, as the `visualize` plugin defin
 
 `genui.SplitAnswer` cuts answer text into text runs and references. A malformed reference renders nothing rather than garbage. While an answer streams, an unterminated reference is hidden; a complete entity that is not a `visualize` reference (such as Codex's `cite`) stays text.
 
-## 4. Built-in visual tools (`render_html`, `render_ui`, `preview_html`)
+## 4. Built-in visual tools (`render_html`, `preview_html`)
 
-Kong's own MCP gateway (`internal/agentsvc/ctrlmcp`) exposes `render_html`, `render_ui`, and `preview_html` to the root session of every engine, so visual cards do not depend on provider-specific plugins:
+Kong's own MCP gateway (`internal/agentsvc/ctrlmcp`) exposes `render_html` and `preview_html` to the root session of every engine, so visual cards do not depend on provider-specific plugins:
 
 - **`render_html`**: takes `html` (required) and `title`. Validates the fragment with `genui.ValidateFragment`, writes `.html` under `<state dir>/cards/<session hash>/`, and returns `{"path","title"}`.
-- **`render_ui`**: takes `spec` (structured JSON object matching `genui.UISpec`) or `blocks`, `title`, and `subtitle`. Validates with `genui.ValidateUISpec` across 10 block types (`metrics`, `chart` [`bar`, `line`, `progress`], `table` [with optional sorting], `list` [`kv`, `timeline`, `checklist`], `comparison`, `tabs`, `callout`, `actions`, `text`, `divider`), writes `.json` under `<state dir>/cards/<session hash>/`, and returns `{"path","title","kind":"ui"}`. Kong renders it natively via `mygo/ui` and `kit` without spawning a WebView.
+- **Retired `render_ui`**: the tool is gone ([answer-ui.md](answer-ui.md) section 6). The `.json` specs it saved under `<state dir>/cards/<session hash>/` still validate with `genui.ValidateUISpec` and are read into `kong-ui` components (`answerui.FromUISpec`), so old conversations show their cards.
 - **Retired `mode`**: the tools no longer declare a `mode` (`inline`/`wide`). Arguments are not schema-checked on the server, so an agent that still sends it gets its card.
 - **`preview_html`** (macOS desktop, read-only): invokes `kong __internal preview-html` to render an HTML fragment off-screen in `WKWebView` (`purego`, `CGO_ENABLED=0`), returning content height, horizontal overflow status, console logs, missing images, layout warnings (text touching the card's edge outside a box that scrolls, text of three or more characters under 11px as rendered, SVG text included, text cut off by hidden overflow, and an outer block that pads itself), and a PNG screenshot of the content area (the title Kong draws above it is not in it) so the agent can verify layout before finishing. Its `width` is 760 (a desktop answer) by default; 360 checks a phone.
-- **Storage & permissions**: directories are `0700` and files `0600`. One session keeps at most 32 fragments/specs and 16 MiB. All three tools are read-only risk (`readOnlyHint: true`) and write only to Kong's own cache directory.
-- **Rendering**: completed `render_html`, `render_ui`, and external `html_render` tool steps render as cards instead of tool rows and remain visible under collapsed work traces.
-- **Guidance**: `agentsvc.VisualAnswerInstructions` and the tool descriptions tell agents when to use `render_ui`, `render_html`, and `preview_html`, and that cards are read on phones (about 340pt wide) as well as desktops and open full screen at any width: native cards keep labels, values and cells short; HTML cards use fluid layouts (the base `viz-grid`, SVG and canvas sized to their container, wide tables in `.table-responsive`), avoid fixed widths over 320px and `vh` units, keep SVG text legible as its viewBox scales (labels in HTML beside the SVG, or at least 11px at 340px wide), and are checked with `preview_html` at 360 as well as 760. HTML cards leave the frame to Kong: no outer padding, border, background or heading repeating the title, a top-level `.bleed` element for content meant to reach the card's edges, and the base tokens, components and inherited text size, so a card matches Kong in light and dark.
+- **Storage & permissions**: directories are `0700` and files `0600`. One session keeps at most 32 fragments and 16 MiB. Both tools are read-only risk (`readOnlyHint: true`) and write only to Kong's own cache directory.
+- **Rendering**: completed `render_html`, external `html_render`, and old `render_ui` tool steps render as cards instead of tool rows and remain visible under collapsed work traces.
+- **Guidance**: `agentsvc.VisualAnswerInstructions` (the text is `answerui.Guidance`) teaches `kong-ui` blocks first and `render_html` only for what they cannot draw; the tool descriptions tell agents how to use `render_html` and `preview_html`, and that cards are read on phones (about 340pt wide) as well as desktops and open full screen at any width: HTML cards use fluid layouts (the base `viz-grid`, SVG and canvas sized to their container, wide tables in `.table-responsive`), avoid fixed widths over 320px and `vh` units, keep SVG text legible as its viewBox scales (labels in HTML beside the SVG, or at least 11px at 340px wide), and are checked with `preview_html` at 360 as well as 760. HTML cards leave the frame to Kong: no outer padding, border, background or heading repeating the title, a top-level `.bleed` element for content meant to reach the card's edges, and the base tokens, components and inherited text size, so a card matches Kong in light and dark.
 
 ## 5. The card host (`internal/genui`)
 

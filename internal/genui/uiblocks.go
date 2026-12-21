@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,7 +11,8 @@ import (
 const (
 	// FragmentKindHTML identifies an HTML fragment card saved by render_html.
 	FragmentKindHTML = "html"
-	// FragmentKindUI identifies a declarative native UI block spec saved by render_ui.
+	// FragmentKindUI identifies a native UI block spec the retired render_ui
+	// tool saved; old conversations still show them.
 	FragmentKindUI = "ui"
 
 	maxUIBlocks      = 64
@@ -35,8 +34,8 @@ var (
 	ErrInvalidUISpec = errors.New("genui: invalid native UI spec")
 )
 
-// UISpec is the declarative JSON payload written by render_ui and drawn
-// natively by Kong without a WebView.
+// UISpec is the declarative JSON payload the retired render_ui tool saved.
+// Old conversations still show these cards, read into kong-ui components.
 type UISpec struct {
 	Title    string    `json:"title,omitempty"`
 	Subtitle string    `json:"subtitle,omitempty"`
@@ -306,38 +305,4 @@ func clampRunes(s string, maxRunes int) string {
 		return s
 	}
 	return string([]rune(s)[:maxRunes])
-}
-
-// SaveUISpec validates a declarative native UI block JSON spec and stores it
-// under stateDir/cards/<session hash>/, returning the saved descriptor.
-func SaveUISpec(stateDir, sessionID, rawSpec, title string) (SavedFragment, error) {
-	spec, err := ValidateUISpec(rawSpec)
-	if err != nil {
-		return SavedFragment{}, err
-	}
-	if strings.TrimSpace(title) != "" {
-		spec.Title = clampRunes(strings.TrimSpace(title), maxTitleRunes)
-	}
-	stateDir = strings.TrimSpace(stateDir)
-	if stateDir == "" {
-		return SavedFragment{}, ErrFragmentStore
-	}
-	normalized, err := json.Marshal(spec)
-	if err != nil {
-		return SavedFragment{}, err
-	}
-	dir := filepath.Join(stateDir, "cards", fragmentSessionDir(sessionID))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return SavedFragment{}, err
-	}
-	path := filepath.Join(dir, fragmentFileNameWithExt(spec.Title, string(normalized), ".json"))
-	if err := os.WriteFile(path, normalized, 0o600); err != nil {
-		return SavedFragment{}, err
-	}
-	pruneFragments(dir)
-	return SavedFragment{
-		Path:  path,
-		Title: spec.Title,
-		Kind:  FragmentKindUI,
-	}, nil
 }

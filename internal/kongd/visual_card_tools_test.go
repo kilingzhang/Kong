@@ -81,19 +81,6 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 		t.Fatal("a whole document was accepted")
 	}
 
-	uiRes, err := gw.CallTool(context.Background(), sess.ID, ctrlmcp.ToolRenderUI,
-		json.RawMessage(`{"title":"Q4","mode":"wide","blocks":[{"type":"metrics","items":[{"label":"Users","value":"42"}]}]}`))
-	if err != nil {
-		t.Fatalf("render_ui: %v", err)
-	}
-	var savedUI genui.SavedFragment
-	if err := json.Unmarshal(uiRes, &savedUI); err != nil {
-		t.Fatalf("decode render_ui: %v", err)
-	}
-	if savedUI.Kind != genui.FragmentKindUI || savedUI.Title != "Q4" || !strings.HasSuffix(savedUI.Path, ".json") {
-		t.Fatalf("unexpected render_ui saved: %+v", savedUI)
-	}
-
 	pvRes, err := gw.CallTool(context.Background(), sess.ID, ctrlmcp.ToolPreviewHTML,
 		json.RawMessage(`{"html":"<p>42</p>","width":640,"appearance":"dark"}`))
 	if err != nil {

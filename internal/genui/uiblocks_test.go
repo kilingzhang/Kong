@@ -2,7 +2,6 @@ package genui
 
 import (
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -49,24 +48,5 @@ func TestValidateUISpecRejectsInvalidInputs(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestSaveUISpecPersistsAndDeduplicates(t *testing.T) {
-	dir := t.TempDir()
-	raw := `{"title":"Metrics","blocks":[{"type":"metrics","items":[{"label":"Users","value":"42"}]}]}`
-	first, err := SaveUISpec(dir, "sess-1", raw, "")
-	if err != nil {
-		t.Fatalf("SaveUISpec: %v", err)
-	}
-	if first.Kind != FragmentKindUI || !strings.HasSuffix(first.Path, ".json") {
-		t.Fatalf("unexpected saved descriptor: %+v", first)
-	}
-	second, err := SaveUISpec(dir, "sess-1", raw, "")
-	if err != nil {
-		t.Fatalf("SaveUISpec 2: %v", err)
-	}
-	if first.Path != second.Path {
-		t.Fatalf("expected deduplicated path %q, got %q", first.Path, second.Path)
 	}
 }

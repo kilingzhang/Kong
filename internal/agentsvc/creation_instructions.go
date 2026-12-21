@@ -9,14 +9,16 @@ import (
 	"slices"
 	"strings"
 
+	"kong/internal/genui/answerui"
 	"kong/internal/workshopslot"
 )
 
-// VisualAnswerInstructions tells the model when to draw an inline card with
-// Kong's render_ui / render_html tools. SessionBaseInstructions carries it to
-// every engine through the same developer/session instructions path each engine
-// already uses, so no provider needs a separate copy.
-const VisualAnswerInstructions = "When a chart, dashboard, diagram, comparison, timeline, table, checklist, or interactive explainer answers the user better than prose, prefer render_ui for structured native cards (KPIs, bar/line/progress charts, tables, comparisons, timelines, checklists, tabs, action buttons) and use render_html (calling preview_html first when layout or script checks help) for custom SVG/Canvas diagrams or bespoke HTML/JS. Cards are read on phones as well as desktops, so keep them fluid and their labels short. Keep the surrounding answer brief and do not paste HTML or raw UI JSON into the answer."
+// VisualAnswerInstructions teaches the model to draw native interfaces in its
+// answer as kong-ui blocks, with render_html kept for what they cannot draw.
+// SessionBaseInstructions carries it to every engine through the same
+// developer/session instructions path each engine already uses, so no provider
+// needs a separate copy.
+const VisualAnswerInstructions = answerui.Guidance
 
 // SessionExposesRenderHTML reports whether the session's control MCP catalog
 // includes render_html. Only root sessions own a visible timeline to draw into;

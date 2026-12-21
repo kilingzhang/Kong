@@ -13,11 +13,10 @@ import (
 	"kong/internal/genui"
 )
 
-// registerVisualCardTools wires the built-in render and preview tools: an agent
-// hands over native UI blocks (render_ui) or an HTML fragment (render_html,
-// optionally checked first with preview_html), and Kong validates/stores it so
-// the conversation shows it as an interactive card without depending on a
-// provider's own visual tool.
+// registerVisualCardTools wires the built-in HTML card tools: an agent hands
+// over an HTML fragment (render_html, optionally checked first with
+// preview_html), and Kong validates and stores it so the conversation shows it
+// as an interactive card without depending on a provider's own visual tool.
 func registerVisualCardTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, kongExe string) {
 	_ = gw.SetToolHandler(ctrlmcp.ToolRenderHTML, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
@@ -32,22 +31,6 @@ func registerVisualCardTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, kongExe
 			return nil, errors.New("render_html requires a session")
 		}
 		saved, err := genui.SaveFragment(svc.StateDir(), sessionID, in.HTML, in.Title)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(saved)
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolRenderUI, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		var header struct {
-			Title string `json:"title"`
-		}
-		_ = json.Unmarshal(args, &header)
-		sessionID := strings.TrimSpace(caller.SessionID)
-		if sessionID == "" {
-			return nil, errors.New("render_ui requires a session")
-		}
-		saved, err := genui.SaveUISpec(svc.StateDir(), sessionID, string(args), header.Title)
 		if err != nil {
 			return nil, err
 		}

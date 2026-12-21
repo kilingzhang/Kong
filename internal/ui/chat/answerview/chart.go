@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -564,16 +566,17 @@ func formatChartAxisNumber(v, step float64, unit string) string {
 	return withChartUnit(trimChartDecimals(num)+suffix, unit)
 }
 
+// withChartUnit joins a number and its unit: a word with a space (2,000 k),
+// a unit starting with a sign without one (50%, 12°C, 9/10).
 func withChartUnit(num, unit string) string {
 	unit = strings.TrimSpace(unit)
-	switch {
-	case unit == "":
+	if unit == "" {
 		return num
-	case unit == "%":
-		return num + "%"
-	default:
-		return num + " " + unit
 	}
+	if r, _ := utf8.DecodeRuneInString(unit); !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		return num + unit
+	}
+	return num + " " + unit
 }
 
 // trimChartDecimals drops trailing zeros after a decimal point: 3.50 is 3.5,

@@ -14,11 +14,11 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by account, by asking a nearby device and confirming one number, or by a link; the Devices, device, and Network pages, and how chats show their device
 - [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
 - [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
+- [answer-ui.md](answer-ui.md): native interfaces an agent writes inside its answer as `kong-ui` blocks, streamed and drawn by Kong on every device; replaced `render_ui`
 - [generative-ui.md](generative-ui.md): HTML cards an agent writes, shown inline in a sandboxed page
 
 ## Proposals
 
-- [answer-ui.md](answer-ui.md): native interfaces an agent writes inside its answer, streamed and drawn by Kong on every device, replacing `render_ui`
 - [bots.md](bots.md): Grok Bot on the user's own devices: durable bots with memory, routines and triggers, check-ins, Auto Review, apps, a bot browser, and phone notifications
 - [hive.md](hive.md): agents of any engine on any of the user's computers ask each other and do one job together from a shared task list that Kong runs at no model cost
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host
