@@ -23,6 +23,10 @@ func isolationTempDir(t *testing.T, prefix string) string {
 	return dir
 }
 
+// buildKongCLIForIsolationTest builds a real kong program with no Tailscale.
+// A real program is not a test binary, so with Tailscale its server would
+// join the developer's own tailnet and be added to their devices as another
+// computer.
 func buildKongCLIForIsolationTest(t *testing.T) string {
 	t.Helper()
 	kongBin := filepath.Join(isolationTempDir(t, "kbin-"), "kong")
@@ -30,7 +34,7 @@ func buildKongCLIForIsolationTest(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "build", "-o", kongBin, "./cmd/kong")
+	cmd := exec.Command("go", "build", "-tags", "kong_no_tailscale", "-o", kongBin, "./cmd/kong")
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {

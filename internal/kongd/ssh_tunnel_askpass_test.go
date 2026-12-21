@@ -419,7 +419,9 @@ func buildKongCLIBinary(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	buildCmd := exec.Command("go", "build", "-o", kongBin, "./cmd/kong")
+	// No Tailscale, as in buildKongCLIForIsolationTest: a real program's server
+	// would otherwise join the developer's own tailnet.
+	buildCmd := exec.Command("go", "build", "-tags", "kong_no_tailscale", "-o", kongBin, "./cmd/kong")
 	buildCmd.Dir = repoRoot
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
