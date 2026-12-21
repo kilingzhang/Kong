@@ -37,6 +37,11 @@
   --viz-series-6: var(--red);
   --font-size-base: 15px;
   --radius: 10px;
+  /*
+   * The card's inner spacing: the sides line up with the title Kong draws
+   * above the page, so a fragment needs no outer padding of its own.
+   */
+  --card-gutter: 14px;
   background: var(--background);
 }
 
@@ -50,6 +55,7 @@ html {
 body {
   display: flow-root;
   margin: 0;
+  padding: var(--card-gutter);
   color: var(--foreground);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-base);
@@ -59,6 +65,25 @@ body {
 
 h1, h2, h3, p, figure, blockquote {
   margin: 0;
+}
+
+/*
+ * A fragment written for a host without inner spacing pads its one outer
+ * block itself; the runtime marks it so the card does not double that room.
+ */
+:root[data-gutter="self"] body {
+  padding: 0;
+}
+
+h1, h2, h3 { text-wrap: balance; }
+p, li, figcaption { text-wrap: pretty; }
+
+::selection { background: color-mix(in srgb, var(--primary) 28%, transparent); }
+
+/* Scroll boxes inside a card take the thin overlay style of the chat. */
+:where(*) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 28%, transparent) transparent;
 }
 
 /*
@@ -81,6 +106,28 @@ img, video, canvas {
 body > * {
   max-width: 100%;
   box-sizing: border-box;
+}
+
+/*
+ * A top-level .bleed block (a map, canvas, image or full-width band) runs
+ * to the card's edges instead of stopping at its inner spacing; as the
+ * first or last block (scripts and styles aside) it also meets the card's
+ * top or bottom edge.
+ */
+body > .bleed {
+  width: calc(100% + 2 * var(--card-gutter));
+  max-width: none;
+  margin-inline: calc(-1 * var(--card-gutter));
+}
+body > .bleed:not(:not(script, style, link, meta, template) ~ .bleed) {
+  margin-top: calc(-1 * var(--card-gutter));
+}
+body > .bleed:not(:has(~ :not(script, style, link, meta, template, .tooltip))) {
+  margin-bottom: calc(-1 * var(--card-gutter));
+}
+:root[data-gutter="self"] body > .bleed {
+  width: 100%;
+  margin: 0;
 }
 
 /*
@@ -116,6 +163,128 @@ hr {
   border: 0;
   border-top: 1px solid var(--border);
   margin: 1em 0;
+}
+
+/*
+ * Plain elements look like Kong with no class set, so a fragment needs
+ * little CSS of its own. Every rule sits in :where(), at zero specificity:
+ * any rule a fragment writes for an element wins over these.
+ */
+
+/*
+ * Plain text blocks written straight into the card are spaced like prose,
+ * headings a little more. Layout blocks (div, section, svg) are not: their
+ * spacing is the fragment's own.
+ */
+body > :where(p, h1, h2, h3, h4, ul, ol, dl, table, .table-responsive, blockquote, details, pre, figure, form, hr)
+  + :where(p, ul, ol, dl, table, .table-responsive, blockquote, details, pre, figure, form) {
+  margin-top: calc(var(--font-size-base) * 0.6);
+}
+body > :where(p, h1, h2, h3, h4, ul, ol, dl, table, .table-responsive, blockquote, details, pre, figure, form, hr)
+  + :where(h1, h2, h3, h4) {
+  margin-top: calc(var(--font-size-base) * 1.1);
+}
+
+:where(button, input[type="button"], input[type="submit"], input[type="reset"]) {
+  padding: 0.35em 0.8em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-family: inherit;
+  font-size: calc(var(--font-size-base) * 0.9);
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where(button, input[type="button"], input[type="submit"], input[type="reset"]):hover {
+  background: color-mix(in oklab, var(--secondary) 92%, var(--foreground));
+}
+:where(button, input[type="button"], input[type="submit"], input[type="reset"]):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:where(button, input[type="submit"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"],
+  input[type="tel"], input[type="number"], input[type="password"], input[type="date"], input[type="time"],
+  input[type="datetime-local"], input[type="month"], input[type="week"], select, textarea) {
+  padding: 0.35em 0.55em;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: calc(var(--font-size-base) * 0.9);
+}
+:where(input, select, textarea):focus {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+:where(input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter) {
+  accent-color: var(--primary);
+}
+
+:where(table) {
+  border-collapse: collapse;
+  font-size: calc(var(--font-size-base) * 0.9);
+}
+:where(th, td) {
+  padding: 0.45em 0.5em;
+  text-align: start;
+  vertical-align: top;
+}
+/*
+ * Row lines sit on the top edge of the rows after the first: where a
+ * fragment draws its own line on that edge, or on the bottom edge of the
+ * row above, its line wins the collapsed border.
+ */
+:where(tr + tr, thead + tbody > tr:first-child) > :where(th, td) {
+  border-top: 1px solid var(--border);
+}
+:where(th) {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+:where(ul, ol) { padding-inline-start: 1.25em; }
+:where(li)::marker { color: var(--muted-foreground); }
+
+:where(:not(pre) > code) {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: var(--muted);
+}
+:where(kbd) {
+  padding: 0.05em 0.4em;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--secondary);
+  font-size: 0.85em;
+}
+:where(blockquote) {
+  padding-inline-start: 0.9em;
+  border-inline-start: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+:where(mark) {
+  padding: 0 0.15em;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--yellow) 30%, transparent);
+  color: inherit;
+}
+:where(summary) {
+  cursor: pointer;
+  font-weight: 500;
+}
+:where(figcaption) {
+  margin-top: 0.4em;
+  color: var(--muted-foreground);
+  font-size: 0.85em;
 }
 
 .text-small { font-size: calc(var(--font-size-base) * 0.8); }
@@ -247,6 +416,25 @@ hr {
   display: flex;
   gap: 2px;
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /*
+   * Tabs stay on one line and scroll sideways when the card is too narrow;
+   * the runtime fades the side with more tabs past it.
+   */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nav::-webkit-scrollbar { display: none; }
+.nav[data-more="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.nav[data-more="start"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.nav[data-more="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
 }
 
 .nav-pills .nav-link {
@@ -270,6 +458,31 @@ hr {
 }
 
 .nav-justified .nav-link { flex: 1; }
+
+.btn:focus-visible,
+.nav-link:focus-visible,
+[role="tab"]:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.nav .nav-link:focus-visible { outline-offset: -2px; }
+
+/* A vertical run of blocks with even spacing between them. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--font-size-base) * 0.75);
+  min-width: 0;
+}
+
+/* An outlined surface, for a block that should not be filled. */
+.card-outline {
+  padding: calc(var(--font-size-base) * 0.75);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+}
 
 .form-label {
   display: block;

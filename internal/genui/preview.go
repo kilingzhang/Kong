@@ -45,8 +45,11 @@ type PreviewResult struct {
 	OverflowX       bool                    `json:"overflowX"`
 	ConsoleMessages []PreviewConsoleMessage `json:"consoleMessages"`
 	MissingImages   []string                `json:"missingImages,omitempty"`
-	ScreenshotPNG   []byte                  `json:"-"`
-	ScreenshotB64   string                  `json:"screenshotBase64,omitempty"`
+	// LayoutWarnings name text touching the card's edge, text under 11px,
+	// text cut off, and an outer block that pads itself.
+	LayoutWarnings []string `json:"layoutWarnings,omitempty"`
+	ScreenshotPNG  []byte   `json:"-"`
+	ScreenshotB64  string   `json:"screenshotBase64,omitempty"`
 }
 
 // NormalizePreviewRequest validates the fragment and clamps preview dimensions.

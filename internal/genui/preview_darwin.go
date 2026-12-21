@@ -62,6 +62,52 @@ const previewProbeScript = `(() => {
     push("error", "Unhandled rejection: " + (r instanceof Error ? (r.stack || r.message) : String(r)));
   });
   if (!isTop) {
+    // Layout problems a screenshot hides at a glance: text touching the
+    // card's edge, text too small to read, and text cut off.
+    const layoutWarnings = () => {
+      const width = window.innerWidth;
+      const quote = (el) => JSON.stringify((el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40));
+      const scrolls = (el) => {
+        for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+          if (getComputedStyle(node).overflowX !== "visible") return true;
+        }
+        return false;
+      };
+      const edge = [], small = [], clipped = [];
+      const seen = new Set();
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const el = node.parentElement;
+        if (!el || !node.nodeValue.trim() || el.closest("script, style, template, .tooltip")) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const r = range.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === "hidden" || cs.opacity === "0") continue;
+        if ((r.left < 4 || r.right > width - 4) && !scrolls(el)) edge.push(quote(el));
+        if (seen.has(el)) continue;
+        seen.add(el);
+        let size = parseFloat(cs.fontSize) || 0;
+        const ctm = el instanceof SVGGraphicsElement ? el.getScreenCTM() : null;
+        if (ctm) size *= Math.hypot(ctm.a, ctm.b);
+        // Initials in an avatar or a single glyph are badges, not reading text.
+        const words = (el.textContent || "").replace(/\s+/g, "").length >= 3;
+        if (words && size > 0 && size < 11) small.push(quote(el) + " " + size.toFixed(1) + "px");
+        if (el instanceof HTMLElement && el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== "visible" && cs.overflowX !== "auto" && cs.overflowX !== "scroll") {
+          clipped.push(quote(el));
+        }
+      }
+      const list = (items) => Array.from(new Set(items)).slice(0, 3).join(", ");
+      const out = [];
+      if (document.documentElement.dataset.gutter === "self") {
+        out.push("The fragment pads its one outer block, so the card dropped its own inner spacing: remove that outer padding.");
+      }
+      if (edge.length) out.push("Text touches the card's edge: " + list(edge) + ". Keep text inside the card's spacing; drop negative margins.");
+      if (small.length) out.push("Text smaller than 11px at this width: " + list(small) + ".");
+      if (clipped.length) out.push("Text cut off: " + list(clipped) + ". Let it wrap, or shorten it.");
+      return out;
+    };
     const reportTelemetry = () => {
       const missing = [];
       for (const img of document.images || []) {
@@ -71,8 +117,10 @@ const previewProbeScript = `(() => {
       }
       const root = document.documentElement;
       const overflowX = !!(root && root.scrollWidth > root.clientWidth + 1);
+      let warnings = [];
+      try { warnings = layoutWarnings(); } catch (err) { warnings = ["Layout check failed: " + String(err)]; }
       try {
-        window.parent.postMessage({ type: "kong-preview-telemetry", missing, overflowX }, "*");
+        window.parent.postMessage({ type: "kong-preview-telemetry", missing, overflowX, warnings }, "*");
       } catch {}
     };
     window.addEventListener("load", () => {
@@ -83,7 +131,7 @@ const previewProbeScript = `(() => {
     return;
   }
   window.__kongPreviewLogs = [];
-  window.__kongPreviewTelemetry = { missing: [], overflowX: false, ready: false };
+  window.__kongPreviewTelemetry = { missing: [], overflowX: false, warnings: [], ready: false };
   window.addEventListener("message", (ev) => {
     const d = ev.data;
     if (!d || typeof d !== "object") return;
@@ -94,6 +142,7 @@ const previewProbeScript = `(() => {
       window.__kongPreviewTelemetry = {
         missing: Array.isArray(d.missing) ? d.missing : [],
         overflowX: !!d.overflowX,
+        warnings: Array.isArray(d.warnings) ? d.warnings.slice(0, 8).map(String) : [],
         ready: true,
       };
       fetch("preview-done", {
@@ -103,6 +152,7 @@ const previewProbeScript = `(() => {
           logs: window.__kongPreviewLogs,
           missing: window.__kongPreviewTelemetry.missing,
           overflowX: window.__kongPreviewTelemetry.overflowX,
+          warnings: window.__kongPreviewTelemetry.warnings,
         }),
       }).catch(() => {});
     }
@@ -113,6 +163,7 @@ type previewTelemetryPayload struct {
 	Logs      []PreviewConsoleMessage `json:"logs"`
 	Missing   []string                `json:"missing"`
 	OverflowX bool                    `json:"overflowX"`
+	Warnings  []string                `json:"warnings"`
 }
 
 type previewServerState struct {
@@ -301,6 +352,7 @@ func PreviewHTML(ctx context.Context, req PreviewRequest) (PreviewResult, error)
 	resLogs := append([]PreviewConsoleMessage(nil), st.telemetry.Logs...)
 	resMissing := append([]string(nil), st.telemetry.Missing...)
 	resOverflowX := st.telemetry.OverflowX
+	resWarnings := append([]string(nil), st.telemetry.Warnings...)
 	resH := st.height
 	st.mu.Unlock()
 	if resLogs == nil {
@@ -309,7 +361,8 @@ func PreviewHTML(ctx context.Context, req PreviewRequest) (PreviewResult, error)
 
 	res := PreviewResult{
 		Available: true, Width: norm.Width, ContentHeight: resH, CapturedHeight: capH,
-		OverflowX: resOverflowX, ConsoleMessages: resLogs, MissingImages: resMissing, ScreenshotPNG: png,
+		OverflowX: resOverflowX, ConsoleMessages: resLogs, MissingImages: resMissing,
+		LayoutWarnings: resWarnings, ScreenshotPNG: png,
 	}
 	if len(png) > 0 {
 		res.ScreenshotB64 = base64.StdEncoding.EncodeToString(png)

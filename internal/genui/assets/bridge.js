@@ -168,7 +168,48 @@
       box.append(table);
     }
   };
+  // The card gives a fragment its inner spacing. A fragment written for a
+  // host without it (an older card, or one from another app) pads its one
+  // outer block itself; the card then drops its own spacing rather than
+  // doubling the room. Styles a CDN script adds at load count too.
+  const fitGutter = () => {
+    const blocks = Array.from(document.body.children).filter((el) => {
+      if (/^(SCRIPT|STYLE|LINK|META|TEMPLATE)$/.test(el.tagName) || el.classList.contains("tooltip")) return false;
+      const cs = globalThis.getComputedStyle?.(el);
+      return cs != null && cs.display !== "none" && cs.position !== "absolute" && cs.position !== "fixed";
+    });
+    const only = blocks.length === 1 ? blocks[0] : null;
+    const cs = only == null || only.classList.contains("bleed") ? null : globalThis.getComputedStyle?.(only);
+    const selfPadded = cs != null && parseFloat(cs.paddingLeft) >= 8 && parseFloat(cs.paddingRight) >= 8;
+    if (selfPadded) root.dataset.gutter = "self";
+    else delete root.dataset.gutter;
+  };
+  // A tab row too wide for the card scrolls sideways; it fades on the side
+  // with more tabs past it, as the native cards' tabs do.
+  const markNavMore = (nav) => {
+    const max = nav.scrollWidth - nav.clientWidth;
+    const start = nav.scrollLeft > 1;
+    const end = max > 1 && nav.scrollLeft < max - 1;
+    const more = start && end ? "both" : start ? "start" : end ? "end" : "";
+    if (more) nav.dataset.more = more;
+    else delete nav.dataset.more;
+  };
+  const fitNavs = () => {
+    for (const nav of document.querySelectorAll(".nav")) markNavMore(nav);
+  };
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      if (event.target instanceof Element && event.target.matches(".nav")) markNavMore(event.target);
+    },
+    { capture: true, passive: true },
+  );
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(fitNavs).observe(document.documentElement);
+  }
   const notifyReady = () => {
+    fitGutter();
+    fitNavs();
     fitTables(document.body);
     if (typeof MutationObserver === "function") {
       new MutationObserver((records) => {
@@ -186,7 +227,11 @@
   } else {
     notifyReady();
   }
-  globalThis.addEventListener("load", sendHeight);
+  globalThis.addEventListener("load", () => {
+    fitGutter();
+    fitNavs();
+    sendHeight();
+  });
 
   globalThis.addEventListener("click", (event) => {
     if (event.defaultPrevented) return;
@@ -204,6 +249,7 @@
     const list = tab?.closest('[role="tablist"]');
     if (list == null) return;
     event.preventDefault();
+    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
     for (const item of list.querySelectorAll('[role="tab"]')) {
       const selected = item === tab;
       item.classList.toggle("active", selected);

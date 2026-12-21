@@ -1,0 +1,151 @@
+# Answer UI (native interfaces an agent writes inside its answer)
+
+- **Status**: Approved by the user on 2026-12-22 with every recommendation of section 9 (moejs as the engine, old `render_ui` cards read into the component tree, blocks without a `Card` unframed). Being built, group by group (section 7).
+- **Domain**: How an agent's answer carries an interactive interface that Kong draws natively on every device while the answer is still streaming, and how that replaces `render_ui`.
+- **Product link**: [PRODUCT.md](../../PRODUCT.md): answers that show the work instead of describing it, on the Mac, the iPhone and the iPad alike.
+- **Related Specs**: [generative-ui.md](generative-ui.md) (HTML cards, the card host and the full screen viewer, which stay), [mcp-apps.md](mcp-apps.md), [mobile-experience.md](mobile-experience.md), [DESIGN.md](../../DESIGN.md)
+
+## 1. Why
+
+Kong has two ways for an agent to show an interface, and neither fits everyday answers:
+
+- **`render_ui`** offers 10 fixed block types (metrics, chart, table, list, comparison, tabs, callout, actions, text, divider) that cannot be nested into new layouts. Anything they do not cover, such as two cities' weather side by side or a mock group chat, falls back to HTML.
+- **`render_html`** can draw anything, but it is a web view per card, slow to start, heavy on a phone, and free enough that every agent invents its own colors, sizes and controls. The card that started this work wrote about 60 lines of its own CSS before any content.
+- **Both are tool calls.** Providers do not stream tool arguments to Kong, so a card appears only after the whole call is written, and the card lives in a file on the executor that other devices must fetch.
+
+ChatGPT's Intelligent UI (source below) solved the same problem with a middle layer: small composable components that look right with no settings, a little JavaScript for state, written inside the answer so it streams, and drawn natively on phones. Kong's native UI (MyGo) and Markdown pipeline make the same design possible here.
+
+### 1.1 Source
+
+- OpenAI, "How we built Intelligent UI", 2026-12-18, <https://openai.com/index/how-we-built-intelligent-ui/>. Taken over: a format built from Markdown, JSX and JavaScript rather than a bespoke language; low-level components (`box`, `text`) next to higher ones; "every component had to look good with no properties set"; tags closed automatically while streaming; script placed just before the control it powers, so the top of an answer works while the rest streams; component identity and state kept across streamed updates; native views on phones; HTML kept as an escape hatch with the shared styles; model code sandboxed with no network. Not taken over: server-side compilation (Kong compiles on each client from the answer text), image search inside the answer, and training for taste (Kong relies on defaults, rules and a self-check, Group 6).
+
+## 2. The format
+
+An agent writes a fenced block with the info string `kong-ui` anywhere in its Markdown answer. Prose stays Markdown around it.
+
+````markdown
+Here is the sale so far.
+
+```kong-ui
+<script>
+const [sold, setSold] = useState(10)
+</script>
+<Card title="Bake sale">
+  <Row>
+    <Metric label="Cookies sold" value={sold} />
+    <Metric label="Raised" value={`$${sold * 2}`} tone="positive" />
+  </Row>
+  <Button onPress={() => setSold(sold + 1)}>Sell a cookie</Button>
+</Card>
+```
+````
+
+- **Markup** is a JSX subset: capitalized component tags from section 3, string and `{expression}` attributes, text children, `{expression}` children, and `key` on repeated children. No HTML tags, no `style`, no class names, no colors other than the tone names: looks come from Kong.
+- **Script** goes in `<script>` elements inside the block. A script runs when its closing tag arrives, so state declared before a control is live by the time the control shows. Names a script declares are visible to the markup and scripts after it.
+- **Text** inside `Text`, `Callout` and `ListItem` is inline Markdown (bold, italic, code, links).
+- **One block is one program.** Blocks in the same answer do not share state.
+- **Limits**: 64 KiB per block, 2,000 nodes, depth 24, 32 blocks per answer. A block over a limit shows as a plain code block with a one-line note.
+- **Outside Kong** (an export, a copy, a provider's own client) the block reads as a code block, so the answer still makes sense as text.
+
+## 3. Components
+
+Every component looks right with no properties set, at any width from 320 to 1,400pt, in light and dark, at every chat text size. Sizes, radii, spacing and colors come from [DESIGN.md](../../DESIGN.md) tokens; the agent picks only structure, content and a few named variants.
+
+| Kind | Components |
+|---|---|
+| Layout | `Stack` (vertical), `Row` (horizontal, wraps on narrow widths), `Grid` (fluid columns), `Box` (`variant`: plain, card, outline, inset), `Divider`, `Spacer` |
+| Content | `Text` (`variant`: title, heading, body, caption, mono; `muted`), `Badge`, `Avatar` (initials or image, Kong's avatar palette), `Icon` (Kong's icon set by name), `Image` (https URL or a file in the session's workspace), `Link`, `Code` |
+| Controls | `Button` (`variant`: primary, secondary, ghost, destructive), `Input`, `TextArea`, `Select`/`Option`, `Toggle`, `Checkbox`, `Slider`, `Tabs`/`Tab`, `Segmented` |
+| Data | `Metric`, `Chart` (bar, line, progress), `Table` (sortable, pinned first column, sideways scroll), `List`/`ListItem` (kv, timeline, checklist), `Comparison`, `Callout`, `Actions` |
+| Frame | `Card` (`title`, `subtitle`): the framed card with header and full screen button, as cards are today |
+
+- **Data components are today's `render_ui` blocks** with the same fields as attributes, drawn by the same native code (`native_card_*.go`), now nestable inside layout components.
+- **Tones** are names, not colors: `accent`, `positive`, `negative`, `warning`, `muted`.
+- **Without a `Card`**, a block flows in the answer like prose, with no frame. A `Card` adds the frame, title and full screen viewer from [generative-ui.md](generative-ui.md).
+- **Narrow widths** follow the native cards' rule: below 420pt content width, `Row` wraps, `Grid` drops to fewer columns, `Comparison` stacks and `Table` scrolls under its pinned first column.
+
+## 4. Runtime
+
+- **One sandbox per block.** Kong compiles the block's markup and scripts into one JavaScript program: JSX becomes `h(type, props, children)` calls. The program runs in a pure-Go engine (decision 9.1) with no DOM, no network, no file access and no timers other than a bounded `setTimeout`. The program's output is a tree of component nodes that MyGo draws.
+- **API** inside the sandbox: `useState`, `useMemo`, and `kong.followUp(prompt)` (fills the composer for the user to send, as card follow-ups do today), `kong.copy(text)`, `kong.open(url)` (https only, on a tap). Nothing else.
+- **Budgets**: 100 ms for the first run, 20 ms per event, interrupted beyond that; a block that trips a budget twice stops reacting and says so.
+- **Identity**: a node's identity is its path in the tree plus its `key`. State, scroll position, an input's text and a picked tab stay with that identity across re-renders, across streamed updates (section 5), and when the timeline drops and rebuilds the block while scrolling. State lives in memory per message and block for as long as the app runs.
+- **Drawing** stays immediate mode: the program re-runs only after an event or a streamed update, and each frame draws the cached tree, so an idle block costs nothing.
+
+## 5. Streaming
+
+- The Markdown pipeline hands each `kong-ui` fence to the answer UI renderer through the existing code block hook (`opts.CodeBlock` in `internal/ui/chat/markdown`), on the Mac, the iPhone and the iPad alike.
+- While the fence is open, the parser closes open tags and strings at the end of the text it has, drops a trailing half-written attribute, and renders that tree. The user never sees raw tag text of a recognized block.
+- Scripts run when `</script>` arrives; a control whose handler names something not yet declared shows disabled until it is.
+- Re-parsing is incremental from the last complete top-level node and runs at most once per frame, so a long block streaming in costs about one parse per frame, not one per token.
+- Because the interface lives in the answer text, the session store, sync to other devices, export, handoff and session reads carry it with no card file and no fetch from the executor.
+
+## 6. The escape hatch and what goes away
+
+- **`render_html` stays** for what native components cannot draw (3D, audio, custom canvas, maps), with the base styles of [generative-ui.md](generative-ui.md).
+- **`render_ui` goes** (clean replacement): the tool, its schema and its guidance are deleted once Groups 1 to 5 work across engines. Its block types live on as the Data components. Cards it saved in past conversations keep rendering by reading the saved JSON spec into the same component tree (decision 9.2).
+- MCP Apps and Codex `visualize` references are unchanged.
+
+## 7. Intention Groups
+
+Build in this order; each group's invariant is checked before the next starts, one commit per group.
+
+1. **[Language: parse `kong-ui` blocks into a component tree]**
+   - **Scope**: a new `internal/genui/answerui` package: tolerant JSX-subset parser with streaming closure, component schema and attribute validation, limits, JSX-to-JS compiler. Pure Go, no UI.
+   - **Invariant**: every prefix of a valid block parses without error to a tree that is a prefix of the full block's tree; malformed input never panics and yields a plain code block; fuzz tests cover it.
+2. **[Components: draw every component natively with good defaults]**
+   - **Scope**: layout, content, control and frame components in `internal/ui/chat` on `mygo/ui` and `kit`; the Data components reuse today's native block renderers, made nestable.
+   - **Invariant**: a gallery block using every component with no attributes renders without overlap, clipping or overflow at 320, 393, 760 and 1,400pt, light and dark, chat text 12 to 20, checked in rendered tests and by looking at the images.
+3. **[Runtime: run scripts in a sandbox and keep state by identity]**
+   - **Scope**: the pure-Go engine, the `h`, hooks and `kong` API, budgets, event dispatch, identity-keyed state that survives timeline rebuilds.
+   - **Invariant**: a block cannot reach the network, files or Kong beyond the listed API (tests try each); an endless loop is interrupted within its budget; a moved slider keeps its value after the block scrolls away and back.
+4. **[Streaming: render blocks progressively in the answer]**
+   - **Scope**: the code block hook, incremental re-parse once per frame, scripts on close, disabled-until-declared controls.
+   - **Invariant**: replaying a recorded answer token by token never shows raw tags, never loses a control's state between updates, and keeps the frame time of a long streaming block within the timeline's budget (measured before and after).
+5. **[Guidance and retirement: teach `kong-ui`, retire `render_ui`]**
+   - **Scope**: `VisualAnswerInstructions`, the MCP tool list (`render_ui` removed, `render_html` described as the escape hatch), reading old saved `render_ui` specs into the component tree, locale keys for the few new strings, [generative-ui.md](generative-ui.md) and this spec moved to Active.
+   - **Invariant**: live Codex, Claude Code and Antigravity sessions on the Mac write `kong-ui` blocks that render, stream and react, also seen on the iPhone; an old conversation with `render_ui` cards still shows them.
+6. **[Self-check: let an agent see its block before answering]**
+   - **Scope**: a `preview_ui` tool that draws a block headless at a width and appearance and returns a screenshot plus warnings (overflow, clipped or tiny text, a script error, a budget hit), as `preview_html` does for HTML.
+   - **Invariant**: the warnings fire on a deliberately broken block and stay quiet on the gallery block.
+
+## 8. Impact
+
+- **Shared code and contracts**: the Markdown code block hook (every answer passes through it), the native card renderers (made nestable), the MCP tool list every engine sees, `VisualAnswerInstructions` (in every session's base instructions), and `go.mod` (the JavaScript engine).
+- **Devices**: drawn by each client from the answer text, so the Mac, the iPhone, the iPad and Windows all render the same block; no web view involved.
+- **Size and cost**: the engine adds to the app and the iPhone binary (measured in Group 3); a block costs nothing when idle.
+- **Compatibility**: old `render_ui` cards keep rendering through the same components; HTML cards, MCP Apps and `visualize` references are untouched.
+
+## 9. Decisions for the user
+
+1. **Logic: a small JavaScript engine, or bindings only.** Recommended: a pure-Go JavaScript engine. It gives agents the logic they already know (filter, sort, compute) and matches the source's design. The alternative is a small binding language (set a value, show when, repeat over a list) with no engine, smaller and simpler, but agents will hit its walls and fall back to HTML.
+   - **Candidate: [moejs](https://github.com/MoeForge/moejs)** (Apache-2.0, pure Go, no cgo). Checked on 2026-12-22 at `v0.2.0-alpha.4` with a probe shaped like a block (hooks, `h()` tree of a card, a filtered and sorted list of 40 rows, a button press), on the dev Mac, beside goja (`v0.0.0-20261220122146`) running the same script:
+
+     | | moejs | goja |
+     |---|--:|--:|
+     | Compile the block | 126 µs | 134 µs |
+     | New sandbox and first run, per block | 5 µs | 5 µs |
+     | Render the tree | 17 µs | 45 µs |
+     | Button press and re-render | 14 µs | 38 µs |
+     | Endless loop stopped (20 ms budget) | 22 ms | 22 ms |
+     | Memory limit | yes, stopped a hog at 16 MiB in 3 ms | none |
+     | Stripped probe binary (hello world: 1.6 MB) | 8.3 MB | 10.8 MB |
+
+     With dynamic code turned off, the block saw no `fetch`, timers, `require`, `process` or `eval`. Its library packages build for iOS, Android, Windows and Linux without cgo. A runtime stopped by its memory limit stays stopped (`ClearInterrupt` does not revive it), so Kong discards it and starts a new one, which resets that block's state; that matches the budget rule of section 4.
+   - **Risks**: three months old (first commit 2026-09-24), alpha versions, one main author (22 of 39 commits), an alpha helper library (`moego`), and an open engine bug. Kong pins an exact version, keeps the engine behind one small interface in `answerui` so a swap to goja touches one file, and never enables its JIT (unsupported on iOS and hardened macOS apps).
+2. **Old `render_ui` cards.** Recommended: keep reading saved specs into the new component tree, since the Data components carry the same fields; it is a reader, not a second path. The alternative is to drop them, and past conversations show those cards as plain tool rows.
+3. **Blocks without a `Card` flow in the answer with no frame.** Recommended as written: it is what makes an answer read as an answer rather than a stack of cards. The alternative frames every block.
+
+## 10. Non-Goals
+
+- No network, files, tools or model calls from a block; follow-ups still go through the composer for the user to send.
+- No HTML, CSS, class names or custom colors in `kong-ui`; that is `render_html`'s job.
+- No state shared between blocks, and no block state kept across an app restart.
+- No change to HTML cards, MCP Apps, the full screen viewer, or approvals.
+- **Diff hygiene**: no renames or reformatting outside the groups; Group 2's reuse of native block renderers moves code only as far as nesting needs, with no behavior change to existing blocks.
+
+## 11. Execution and review contract
+
+- Implement the groups in order and verify each invariant before the next, one commit per group.
+- If the work needs a change outside these groups or touches a shared contract not listed in section 8, stop and add it as a new group rather than folding it into one.
+- Visual invariants are checked by looking at rendered images at the listed widths, not by passing tests alone.

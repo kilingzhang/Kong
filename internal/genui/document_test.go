@@ -275,3 +275,60 @@ func TestBuildMcpAppShellRejectsBadInput(t *testing.T) {
 		t.Error("missing proof was accepted")
 	}
 }
+
+// Kong frames a card: the page pads its content to line up with the title
+// Kong draws above it, lets a top-level .bleed block reach the edges, and
+// drops its own spacing for a fragment that pads its one outer block, so
+// older cards and other apps' fragments do not get the room twice.
+func TestBuildDocumentOwnsTheInnerSpacing(t *testing.T) {
+	doc, err := BuildDocument("<p>42</p>", DocumentOptions{Title: "Spacing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := html.UnescapeString(attributeValue(t, doc.Shell, "data-srcdoc"))
+	for _, want := range []string{
+		"--card-gutter: 14px;",
+		"padding: var(--card-gutter);",
+		"body > .bleed {",
+		`:root[data-gutter="self"] body {`,
+		`root.dataset.gutter = "self"`,
+		"fitNavs();",
+		".nav[data-more=\"end\"]",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("card frame misses %q", want)
+		}
+	}
+	// The spacing is settled before the card reports ready, so the first
+	// height the host sees already includes it.
+	if strings.Index(frame, "fitGutter();\n    fitNavs();\n    fitTables(document.body)") < 0 {
+		t.Error("the gutter must be settled before the card reports ready")
+	}
+}
+
+// Plain elements look like Kong with no class set, at zero specificity so
+// any rule a fragment writes wins.
+func TestBuildDocumentStylesPlainElements(t *testing.T) {
+	doc, err := BuildDocument("<button>Go</button>", DocumentOptions{Title: "Plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := html.UnescapeString(attributeValue(t, doc.Shell, "data-srcdoc"))
+	for _, want := range []string{
+		`:where(button, input[type="button"], input[type="submit"], input[type="reset"]) {`,
+		":where(tr + tr, thead + tbody > tr:first-child) > :where(th, td) {",
+		":where(:not(pre) > code) {",
+		"body > :where(p, h1, h2, h3, h4,",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("card frame misses %q", want)
+		}
+	}
+	// Controls keep the browser's line height: a fragment that sized its
+	// own buttons must not grow them.
+	start := strings.Index(frame, `:where(button, input[type="button"]`)
+	end := strings.Index(frame[start:], "}")
+	if block := frame[start : start+end]; strings.Contains(block, "font: inherit") {
+		t.Error("plain buttons must inherit the font family only, not the line height")
+	}
+}
