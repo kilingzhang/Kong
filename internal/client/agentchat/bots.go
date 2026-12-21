@@ -311,6 +311,11 @@ func (c *BotsController) refreshCache() {
 	for sid, st := range c.servers {
 		for _, v := range st.Bots {
 			v.Primary = sid == primarySID && v.ID == primaryID
+			// A bot at work is not yet something new to read. Its dot waits
+			// until it stops.
+			if v.State == agentproto.BotStateWorking {
+				v.UnreadCount = 0
+			}
 			e := BotEntry{BotView: v, ServerID: sid, ChatSessionID: c.host.QualifyServerEntityID(sid, v.ChatSessionID), Offline: !st.connected}
 			if hostsWithBots > 1 {
 				e.HostLabel = c.host.ServerLabel(sid)

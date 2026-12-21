@@ -477,7 +477,7 @@ Modeled on OpenClaw's heartbeat (the user's decision on 2026-12-17).
 
 ### 8.6 Attention and notifications (Group 3)
 
-**States.** A bot's row shows the first that applies: what it needs from the user (an unread message that asks for them, or an open card), what it is doing now, what it waits for, or its latest message, with a dot while that is unread. A bot waits for the user as long as a card it opened is open: until the user does the step, chooses **Not now**, or writes something else, and for 24 hours at most. Its character acts out the same states (3.1). Opening the chat reads it. The bot's menu marks it read or unread by hand. The Dock badge counts the bots with something unread.
+**States.** A bot's row shows the first that applies: what it needs from the user (an unread message that asks for them, or an open card), what it is doing now, what it waits for, or its latest message, with a dot while that is unread. A bot at work shows no unread dot and does not count as unread until it stops. A bot waits for the user as long as a card it opened is open: until the user does the step, chooses **Not now**, or writes something else, and for 24 hours at most. Its character acts out the same states (3.1). Opening the chat reads it. The bot's menu marks it read or unread by hand. The Dock badge counts the bots with something unread.
 
 **The switch.** `Bot.NotificationsOff`; a new bot notifies. The switch is in the bot's profile: **Notifications**, "Get notified when this Bot finishes or is waiting for you". The user can also ask: the primary bot changes it for any bot through `kong_api`, and each bot for itself once Group 4 gives every bot `kong_api`. Off also silences the phone. It never stops check-ins or routines.
 

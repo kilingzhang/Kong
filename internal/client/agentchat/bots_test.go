@@ -340,3 +340,18 @@ func TestUserPicture(t *testing.T) {
 		t.Fatalf("picture = %q, known = %v, want none", pic.Data, known)
 	}
 }
+
+func TestWorkingBotIsNotUnread(t *testing.T) {
+	bot := testBot("a", 1, func(v *agentproto.BotView) { v.State, v.UnreadCount = agentproto.BotStateWorking, 2 })
+	h := &botsTestHost{t: t, hosts: []string{localServerID}, lists: map[string]agentproto.BotListResult{
+		localServerID: {Bots: []agentproto.BotView{bot}},
+	}}
+	if r := NewBotsController(h).Roster(); r.Main[0].UnreadCount != 0 || r.Unread() != 0 {
+		t.Fatalf("a working bot reads as unread: %+v", r.Main[0])
+	}
+	bot.State = agentproto.BotStateQuiet
+	h.lists[localServerID] = agentproto.BotListResult{Bots: []agentproto.BotView{bot}}
+	if r := NewBotsController(h).Roster(); r.Main[0].UnreadCount != 2 || r.Unread() != 1 {
+		t.Fatalf("the unread mark did not come back: %+v", r.Main[0])
+	}
+}
