@@ -114,7 +114,13 @@ func parseAntigravityToolIO(prev agentproto.TurnItem, u agyRawToolUpdate, projec
 	}
 	mergedOutput := agentsvc.FirstNonEmptyString(rawOutText, contentText)
 
-	isMCP := u.Meta != nil && u.Meta["is_mcp_tool_call"] == true
+	isMCP := (u.Meta != nil && u.Meta["is_mcp_tool_call"] == true) || prev.Kind == "mcp_tool"
+	serverName, toolName := inFields.ServerName, inFields.ToolName
+	// Kong's own server is loaded eagerly, so agy titles its calls `Run mcp_kong-ctrlmcp_<tool>`
+	// with only the tool's arguments in rawInput, as T3 Code reads `Run mcp_t3-code_<tool>`.
+	if m := antigravityControlMCPTitleRe.FindStringSubmatch(title); len(m) == 2 && serverName == "" {
+		isMCP, serverName, toolName = true, agyKongMCPServerName, m[1]
+	}
 	lowerTitle := strings.ToLower(title)
 	trimmedTitle := strings.TrimRight(lowerTitle, "? ")
 	lowerToolName := strings.ToLower(strings.TrimSpace(inFields.ToolName))
@@ -145,8 +151,8 @@ func parseAntigravityToolIO(prev agentproto.TurnItem, u agyRawToolUpdate, projec
 		urlStr:           urlStr,
 		query:            inFields.Query,
 		queryCap:         inFields.QueryCap,
-		serverName:       inFields.ServerName,
-		toolName:         inFields.ToolName,
+		serverName:       serverName,
+		toolName:         toolName,
 		imagePath:        outFields.ImagePath,
 		mergedOutput:     mergedOutput,
 		exitCode:         outFields.ExitCode,

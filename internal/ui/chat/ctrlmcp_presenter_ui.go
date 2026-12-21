@@ -31,7 +31,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"device_list", "device_open", "device_screenshot", "device_close",
 		agentproto.CtrlMCPToolRoomOpen, agentproto.CtrlMCPToolRoomInvite, agentproto.CtrlMCPToolRoomSay,
 		agentproto.CtrlMCPToolRoomTask, agentproto.CtrlMCPToolRoomRead,
-		"render_html", "render_ui", "preview_html",
+		"render_html", "render_ui", "preview_html", "preview_ui",
 		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "routine", "kong_api",
 		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
 		agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolSecretRun,
@@ -584,7 +584,7 @@ func controlMCPAgentStepLabel(tx locales.Messages, name string, running bool) (s
 			return tx.CtrlMcpGoalCompleteRunning(), true
 		}
 		return tx.CtrlMcpGoalCompleteDone(), true
-	case "preview_html":
+	case "preview_html", "preview_ui":
 		if running {
 			return tx.AgentVisualizeLoading(), true
 		}
