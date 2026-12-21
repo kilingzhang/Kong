@@ -28,6 +28,6 @@ const Guidance = "When a chart, dashboard, comparison, table, timeline, checklis
 	"</Card>\n" +
 	"```\n" +
 	"\n" +
-	"Before answering with a block that has a script or more than a few components, call preview_ui with it (at width 393 as well as 760) and fix what it reports.\n" +
+	"Before answering with a block that has a script or more than a few components, call Kong's preview_ui tool with it (at width 393 as well as 760; it is a tool, not a shell command) and fix what it reports.\n" +
 	"\n" +
 	"Use render_html (calling preview_html first when layout or script checks help) only for what these components cannot draw, such as custom SVG or Canvas diagrams, maps, 3D or audio. Blocks are read on phones as well as desktops, so keep labels and values short. Keep the surrounding answer brief and never paste raw HTML into it."
