@@ -442,6 +442,7 @@ func (s *Server) devicesChanged(changed []kongproto.DeviceEntry, selfMembershipC
 	s.mu.Lock()
 	s.broadcastAllLocked(kongproto.DevicesChangedEvent, list)
 	s.mu.Unlock()
+	s.retireRemovedDeviceNames(list)
 	removed := 0
 	for _, e := range changed {
 		if e.Removed && e.Key != list.Self {
@@ -483,6 +484,24 @@ func (s *Server) devicesChanged(changed []kongproto.DeviceEntry, selfMembershipC
 	}()
 }
 
+// retireRemovedDeviceNames tells the saved computers which devices were
+// removed, so a removed device gives its name up to one still in the list
+// (hosts_labels.go).
+func (s *Server) retireRemovedDeviceNames(list kongproto.DevicesListOutput) {
+	if s == nil || s.transports.hosts == nil {
+		return
+	}
+	var keys []string
+	for _, e := range list.Devices {
+		if e.Removed && e.Key != list.Self {
+			keys = append(keys, e.Key)
+		}
+	}
+	if ok, out := s.transports.hosts.setRetired(keys); ok {
+		s.broadcastHostsChanged(out)
+	}
+}
+
 // relabelDevices carries renamed devices' names onto the computers this
 // device keeps records for.
 func (s *Server) relabelDevices(renamed []kongproto.DeviceEntry) {
@@ -505,7 +524,9 @@ func (s *Server) relabelDevices(renamed []kongproto.DeviceEntry) {
 // gives its saved computer a new name, so the list and every device agree.
 func (s *Server) renameFromHostRecord(rec kongproto.HostRecord) {
 	key := recordDeviceKey(rec)
-	label := strings.TrimSpace(rec.Label)
+	// The list keeps the name itself, never the suffix that tells two
+	// computers of the same name apart here.
+	label := labelBase(rec)
 	if key == "" || label == "" || peerSourceForHostRecord(rec) == "ssh" {
 		return
 	}

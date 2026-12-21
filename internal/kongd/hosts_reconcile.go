@@ -8,7 +8,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -86,39 +85,6 @@ func indexOfSameMachineRecord(records []kongproto.HostRecord, hostID, deviceKey 
 	return -1
 }
 
-func uniqueICloudPeerLabel(desired string, hostID string, existing []kongproto.HostRecord, skipID string) string {
-	base := strings.TrimSpace(desired)
-	if base == "" || strings.EqualFold(base, "local") {
-		base = strings.TrimSpace(hostID)
-	}
-	conflict := func(candidate string) bool {
-		for _, r := range existing {
-			if r.ID == skipID {
-				continue
-			}
-			if strings.EqualFold(r.Label, candidate) {
-				return true
-			}
-		}
-		return false
-	}
-	if !conflict(base) {
-		return base
-	}
-	suffix := strings.TrimPrefix(strings.TrimSpace(hostID), "hostid:")
-	if len(suffix) > 6 {
-		suffix = suffix[:6]
-	}
-	if suffix == "" {
-		suffix = randomHex(3)
-	}
-	cand := fmt.Sprintf("%s (%s)", base, suffix)
-	if !conflict(cand) {
-		return cand
-	}
-	return fmt.Sprintf("%s (%s)", base, randomHex(4))
-}
-
 // reconcileICloudPeers keeps one record for every computer of this iCloud
 // account. Phones and tablets get none: they dial the computers.
 func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string) (bool, kongproto.HostsListOutput) {
@@ -178,21 +144,20 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			id = prev.ID
 		}
 		sameIdentity := hadPrev && recordDeviceKey(prev) == key
-		desiredLabel := card.Label
-		if hadPrev && strings.TrimSpace(prev.Label) != "" {
+		label := card.Label
+		if prevBase := labelBase(prev); hadPrev && strings.TrimSpace(prev.Label) != "" {
 			prevCardLabel := ""
 			if prev.Card != nil {
 				prevCardLabel = strings.TrimSpace(prev.Card.Label)
 			}
 			remoteRenamed := prevCardLabel != "" &&
-				strings.EqualFold(strings.TrimSpace(prev.Label), prevCardLabel) &&
+				strings.EqualFold(prevBase, prevCardLabel) &&
 				strings.TrimSpace(card.Label) != "" &&
 				!strings.EqualFold(strings.TrimSpace(card.Label), prevCardLabel)
 			if !remoteRenamed {
-				desiredLabel = prev.Label
+				label = prev.Label
 			}
 		}
-		label := uniqueICloudPeerLabel(desiredLabel, card.HostID, kept, id)
 		cardCopy := card
 		rec := kongproto.HostRecord{
 			ID:              id,
@@ -220,14 +185,8 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		kept = append(kept, rec)
 	}
 
-	sort.Slice(kept, func(i, j int) bool {
-		li := strings.ToLower(kept[i].Label)
-		lj := strings.ToLower(kept[j].Label)
-		if li != lj {
-			return li < lj
-		}
-		return kept[i].ID < kept[j].ID
-	})
+	settleLabels(existing, kept, hs.retired)
+	sortHostRecords(kept)
 
 	nextAllHash := computeHostsHash(kept)
 	if nextAllHash == prevAllHash {
@@ -291,6 +250,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 		return false, kongproto.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
+	before := cloneHostRecords(existing)
 
 	selfLower := strings.ToLower(strings.TrimSpace(selfHostID))
 	nowRFC := time.Now().UTC().Format(time.RFC3339)
@@ -322,7 +282,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 			}
 			next := prev
 			if strings.TrimSpace(raw.Label) != "" && strings.TrimSpace(prev.Label) == "" {
-				next.Label = uniqueICloudPeerLabel(raw.Label, hid, existing, prev.ID)
+				next.Label = raw.Label
 			}
 			next.Endpoints = []string{kongproto.FormatIrohP2PEndpoint(key)}
 			next.IrohRelayURLs = card.Channels.P2P.RelayURLs
@@ -341,7 +301,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 		rec := kongproto.HostRecord{
 			ID:              id,
 			HostID:          hid,
-			Label:           uniqueICloudPeerLabel(raw.Label, hid, existing, id),
+			Label:           raw.Label,
 			Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 			IrohRelayURLs:   card.Channels.P2P.RelayURLs,
 			IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
@@ -354,14 +314,8 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 		existing = append(existing, rec)
 	}
 
-	sort.Slice(existing, func(i, j int) bool {
-		li := strings.ToLower(existing[i].Label)
-		lj := strings.ToLower(existing[j].Label)
-		if li != lj {
-			return li < lj
-		}
-		return existing[i].ID < existing[j].ID
-	})
+	settleLabels(before, existing, hs.retired)
+	sortHostRecords(existing)
 
 	nextAllHash := computeHostsHash(existing)
 	if nextAllHash == prevAllHash {
@@ -397,25 +351,25 @@ func (hs *hostStore) relabelDevice(key, name string) (bool, kongproto.HostsListO
 	if err != nil {
 		return false, kongproto.HostsListOutput{}
 	}
-	changed := false
-	for i, r := range existing {
-		if recordDeviceKey(r) != key || peerSourceForHostRecord(r) == "ssh" || r.Label == name {
+	next := cloneHostRecords(existing)
+	for i, r := range next {
+		if recordDeviceKey(r) != key || peerSourceForHostRecord(r) == "ssh" || labelBase(r) == name {
 			continue
 		}
-		r.Label = name
-		if err := hs.upsertRecordLocked(r); err != nil {
-			return false, kongproto.HostsListOutput{}
-		}
-		existing[i] = r
-		changed = true
+		next[i].Label = name
 	}
-	if !changed {
+	settleLabels(existing, next, hs.retired)
+	if computeHostsHash(next) == computeHostsHash(existing) {
 		return false, kongproto.HostsListOutput{}
 	}
-	publicHash := computeHostsHash(cloneHostRecords(existing))
+	sortHostRecords(next)
+	if err := hs.saveRecordsLocked(next); err != nil {
+		return false, kongproto.HostsListOutput{}
+	}
+	publicHash := computeHostsHash(cloneHostRecords(next))
 	hs.lastHash = publicHash
 	return true, kongproto.HostsListOutput{
-		Hosts: cloneHostRecords(existing),
+		Hosts: cloneHostRecords(next),
 		Hash:  publicHash,
 	}
 }
@@ -437,6 +391,7 @@ func (hs *hostStore) clearTailscalePeers() (bool, kongproto.HostsListOutput) {
 		}
 		kept = append(kept, r)
 	}
+	settleLabels(existing, kept, hs.retired)
 	nextAllHash := computeHostsHash(kept)
 	if nextAllHash == prevAllHash {
 		publicHash := computeHostsHash(cloneHostRecords(kept))
@@ -499,6 +454,18 @@ func (hs *hostStore) remove(id, label string) (bool, kongproto.HostsListOutput, 
 	if err := hs.deleteRecordLocked(removedIDs); err != nil {
 		return false, kongproto.HostsListOutput{}, false, err
 	}
+	// A computer that shared the removed one's name gets it back.
+	before := cloneHostRecords(nextRecords)
+	settleLabels(records, nextRecords, hs.retired)
+	for i, r := range nextRecords {
+		if r.Label == before[i].Label {
+			continue
+		}
+		if err := hs.upsertRecordLocked(r); err != nil {
+			return false, kongproto.HostsListOutput{}, false, err
+		}
+	}
+	sortHostRecords(nextRecords)
 
 	publicHash := computeHostsHash(cloneHostRecords(nextRecords))
 	changed := publicHash != hs.lastHash

@@ -114,6 +114,7 @@ Network   Connection details, accounts, relays                    ›
 ```
 
 - One row per device, this device first. A row is its icon, name, status, and how many chats run there; clicking it opens its page. Nothing else on the row.
+- Two computers with the same name are told apart by a short suffix: the one that had the name here first keeps it, and each later one shows "name (1a2b3c)", the start of its host ID. A removed device gives its name up to one still in the list. The suffix goes away as soon as no other computer shows that name, and it is never written into the list's name (hosts_labels.go).
 - **Nearby** lists Kong devices found on the LAN, on the tailnet, or in the iCloud zone that are not in the list, removed ones included (**Add Back**, no question asked, for a device the account still shows). It is hidden when empty.
 - A device with no other devices yet shows the Connect panel (3.4) instead of the list.
 
@@ -362,7 +363,7 @@ As in mesh-network.md section 8: the release is pushed to every device over the 
 - Round 2 (the user, 2026-12-19, after reviewing mockups): a nearby device may ask; the person confirms one number and clicks Add. This replaces round 1's rule that nothing reaches a device that is not in the list, and the typed 6-digit code. The ask is limited to the LAN or tailnet, one at a time, and needs a click.
 - Round 2: the interface says device and the device's name only; each device has one page; Settings has no device switcher; a chat has one chip; the phone picks its computer by itself.
 - Account adds and the upgrade use the oldest change time instead of removed records in the CloudKit zone (2.2, 2.4).
-- A device has one name, shared by the list and the saved computer (3.2). Names need not be unique: two computers both called "MacBook Pro" are two devices, told apart by their keys.
+- A device has one name, shared by the list and the saved computer (3.2). Names need not be unique: two computers both called "MacBook Pro" are two devices, told apart by their keys, and the later one shows a suffix (3.2).
 
 ### 11.2 Needs the owner
 

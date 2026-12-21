@@ -9,7 +9,6 @@ import (
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +53,9 @@ type hostStore struct {
 	stateDir string
 	db       *kongdb.DB
 	lastHash string
+	// retired holds the device keys of removed devices, which give their
+	// names up to the devices still in the list (hosts_labels.go).
+	retired map[string]bool
 }
 
 func newHostStore(stateDir string) *hostStore {
@@ -270,14 +272,7 @@ func (hs *hostStore) loadRecordsLocked() ([]kongproto.HostRecord, error) {
 		}
 		records = append(records, r)
 	}
-	sort.Slice(records, func(i, j int) bool {
-		li := strings.ToLower(records[i].Label)
-		lj := strings.ToLower(records[j].Label)
-		if li != lj {
-			return li < lj
-		}
-		return records[i].ID < records[j].ID
-	})
+	sortHostRecords(records)
 	return records, nil
 }
 
@@ -480,6 +475,7 @@ func (hs *hostStore) put(in kongproto.HostRecord) (kongproto.HostRecord, kongpro
 	if err != nil {
 		return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, err
 	}
+	prev := cloneHostRecords(existingRecords)
 
 	trimmedID := strings.TrimSpace(in.ID)
 	trimmedHostID := strings.TrimSpace(in.HostID)
@@ -553,15 +549,28 @@ func (hs *hostStore) put(in kongproto.HostRecord) (kongproto.HostRecord, kongpro
 	if !replaced {
 		existingRecords = append(existingRecords, norm)
 	}
-	sort.Slice(existingRecords, func(i, j int) bool {
-		li := strings.ToLower(existingRecords[i].Label)
-		lj := strings.ToLower(existingRecords[j].Label)
-		if li != lj {
-			return li < lj
+	settleLabels(prev, existingRecords, hs.retired)
+	// Settling names can give another record its name back or a suffix; then
+	// every record is saved, otherwise just this one.
+	others := false
+	prevLabels := make(map[string]string, len(prev))
+	for _, r := range prev {
+		prevLabels[r.ID] = r.Label
+	}
+	for _, r := range existingRecords {
+		if r.ID == norm.ID {
+			norm = r
+		} else if prevLabels[r.ID] != r.Label {
+			others = true
 		}
-		return existingRecords[i].ID < existingRecords[j].ID
-	})
-	if err := hs.upsertRecordLocked(norm); err != nil {
+	}
+	sortHostRecords(existingRecords)
+	if others {
+		err = hs.saveRecordsLocked(existingRecords)
+	} else {
+		err = hs.upsertRecordLocked(norm)
+	}
+	if err != nil {
 		return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, err
 	}
 

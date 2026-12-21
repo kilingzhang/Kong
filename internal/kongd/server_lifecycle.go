@@ -575,6 +575,9 @@ func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Si
 		}
 	}
 	if !stopping() {
+		s.retireRemovedDeviceNames(s.devicesList().snapshot())
+	}
+	if !stopping() {
 		s.startMeshRegistrar(ctx)
 	}
 	if !stopping() {
