@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -36,24 +35,6 @@ func isAntigravityNativeAudioMime(mimeType string) bool {
 	default:
 		return false
 	}
-}
-
-func isASCIIWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
-}
-
-// antigravityModelAcceptsVideo matches T3 Code AntigravityAcpSupport.antigravityModelAcceptsVideo:
-// only Gemini models take linked MP4 video attachments.
-func antigravityModelAcceptsVideo(modelID, modelDisplayName string) bool {
-	idLower := strings.ToLower(strings.TrimSpace(modelID))
-	if strings.HasPrefix(idLower, "gemini-") {
-		return true
-	}
-	nameLower := strings.ToLower(strings.TrimSpace(modelDisplayName))
-	if nameLower == "gemini" {
-		return true
-	}
-	return strings.HasPrefix(nameLower, "gemini") && len(nameLower) > len("gemini") && !isASCIIWordByte(nameLower[len("gemini")])
 }
 
 // decodeAntigravityTextAttachment decodes UTF-8, UTF-16LE (BOM), or UTF-16BE (BOM) text files,
@@ -101,19 +82,16 @@ func decodeAntigravityTextAttachment(raw []byte) (string, bool) {
 }
 
 type antigravityPromptBuildInput struct {
-	prompt           string
-	media            []agentproto.MediaInput
-	skills           []agentproto.SkillInput
-	mentions         []agentproto.MentionInput
-	caps             agyInitResult
-	runtimeVer       string
-	modelID          string
-	modelDisplayName string
+	prompt   string
+	media    []agentproto.MediaInput
+	skills   []agentproto.SkillInput
+	mentions []agentproto.MentionInput
+	caps     agyInitResult
 }
 
 func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]any, error) {
 	prompt, media, skills, mentions := in.prompt, in.media, in.skills, in.mentions
-	caps, runtimeVer, modelID, modelDisplayName := in.caps, in.runtimeVer, in.modelID, in.modelDisplayName
+	caps := in.caps
 	var textParts []string
 	if strings.TrimSpace(prompt) != "" {
 		textParts = append(textParts, prompt)
@@ -137,10 +115,6 @@ func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]
 
 	var blocks []map[string]any
 	var totalBytes int64
-	qualifiedVideoRuntime := initResultAgentVersion(caps, runtimeVer) == "1.4.5" &&
-		runtime.GOOS != "windows" &&
-		antigravityModelAcceptsVideo(modelID, modelDisplayName)
-
 	for _, m := range media {
 		if m.Path == "" {
 			if m.URL != "" {
@@ -192,18 +166,8 @@ func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]
 			})
 
 		case m.Kind == agentproto.MediaKindLocalVideo || mimeType == "video/mp4" || strings.HasPrefix(mimeType, "video/"):
-			if mimeType == "video/mp4" && qualifiedVideoRuntime && sz <= agyMaxVideoBytes && totalBytes+sz <= agyMaxTotalMediaBytes {
-				totalBytes += sz
-				blocks = append(blocks, map[string]any{
-					"type":     "resource_link",
-					"uri":      filePathToFileURI(m.Path),
-					"name":     agentsvc.FirstNonEmptyString(m.Name, filepath.Base(m.Path)),
-					"mimeType": mimeType,
-					"size":     sz,
-				})
-			} else {
-				textParts = append(textParts, fmt.Sprintf("[File: %s]", m.Path))
-			}
+			// agy takes no video blocks, so the model gets the path, as in T3 Code.
+			textParts = append(textParts, fmt.Sprintf("[File: %s]", m.Path))
 
 		case mimeType == "application/pdf":
 			if caps.AgentCapabilities.PromptCapabilities.EmbeddedContext && totalBytes+sz <= agyMaxTotalMediaBytes {

@@ -341,7 +341,7 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	capsEmbed.AgentCapabilities.PromptCapabilities.EmbeddedContext = true
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
 		prompt: "check file", media: []agentproto.MediaInput{{Path: badTxt, Kind: agentproto.MediaKindFile, Name: "raw.txt", MimeType: "text/plain"}},
-		caps: capsEmbed, runtimeVer: "1.5.2", modelID: "gemini-3-pro",
+		caps: capsEmbed,
 	})
 	if err != nil || len(blocks) == 0 || !strings.Contains(blocks[0]["text"].(string), "[File: "+badTxt+"]") {
 		t.Fatalf("expected invalid text attachment to fall back to [File: ...], got blocks=%+v err=%v", blocks, err)

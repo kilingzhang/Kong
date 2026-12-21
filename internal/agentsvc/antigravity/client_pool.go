@@ -616,12 +616,9 @@ func initResultAgentVersion(initRes agyInitResult, runtimeVer string) string {
 	return normalizeAntigravityVersionString(agentsvc.FirstNonEmptyString(initRes.AgentInfo.Version, infoVer, runtimeVer))
 }
 
-// antigravityAppendsSystemPrompt matches T3 Code AntigravityAcpSupport.appendsSystemPrompt:
-// only emit `_meta.antigravity.systemPrompt.append` on 1.4.5 or when `initialize` explicitly advertises it.
-func antigravityAppendsSystemPrompt(initRes agyInitResult, runtimeVer string) bool {
-	if initResultAgentVersion(initRes, runtimeVer) == "1.4.5" {
-		return true
-	}
+// antigravityAppendsSystemPrompt matches T3 Code AntigravityAcpSupport.antigravityAppendsSystemPrompt:
+// emit `_meta.antigravity.systemPrompt.append` only when `initialize` advertises it.
+func antigravityAppendsSystemPrompt(initRes agyInitResult) bool {
 	if initRes.AgentCapabilities.Meta == nil {
 		return false
 	}
@@ -637,16 +634,29 @@ func antigravityAppendsSystemPrompt(initRes agyInitResult, runtimeVer string) bo
 	return flag
 }
 
-func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer, creationInstructions string) map[string]any {
+// agyKongMCPServerName names Kong's own tool server in session/new and session/resume.
+const agyKongMCPServerName = "kong-ctrlmcp"
+
+// agyEagerMCPServersRelease is the first agy that lazy-loads client MCP servers behind
+// `call_mcp_tool` unless `_meta.antigravity.eagerMcpServers` names them (T3 Code #56001).
+const agyEagerMCPServersRelease = "1.5.26"
+
+// buildAntigravitySessionMeta matches T3 Code antigravitySessionMeta. Kong's own tool server is
+// loaded eagerly so the model sees its tools directly; the user's servers stay lazy.
+func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer, creationInstructions string, mcpServers []map[string]any) map[string]any {
 	agyMeta := map[string]any{}
-	normVer := initResultAgentVersion(initRes, runtimeVer)
-	if normVer != "" && agentsvc.CompareSemverStrings(normVer, "1.4.2") >= 0 && agentsvc.CompareSemverStrings(normVer, "1.4.5") <= 0 {
-		agyMeta["disabledTools"] = []string{"run_workflow"}
-	}
-	if antigravityAppendsSystemPrompt(initRes, runtimeVer) {
-		instr := strings.TrimSpace(creationInstructions)
-		if instr != "" {
+	if antigravityAppendsSystemPrompt(initRes) {
+		if instr := strings.TrimSpace(creationInstructions); instr != "" {
 			agyMeta["systemPrompt"] = map[string]any{"append": instr}
+		}
+	}
+	normVer := initResultAgentVersion(initRes, runtimeVer)
+	if normVer != "" && agentsvc.CompareSemverStrings(normVer, agyEagerMCPServersRelease) >= 0 {
+		for _, srv := range mcpServers {
+			if name, _ := srv["name"].(string); name == agyKongMCPServerName {
+				agyMeta["eagerMcpServers"] = []string{agyKongMCPServerName}
+				break
+			}
 		}
 	}
 	if len(agyMeta) == 0 {

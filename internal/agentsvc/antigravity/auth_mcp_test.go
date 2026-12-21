@@ -505,7 +505,7 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 			"systemPrompt": map[string]any{"append": true},
 		},
 	}
-	meta := buildAntigravitySessionMeta(initAdv, "1.5.12", "")
+	meta := buildAntigravitySessionMeta(initAdv, "1.5.12", "", nil)
 	if agyMeta, ok := meta["antigravity"].(map[string]any); ok {
 		if _, hasSP := agyMeta["systemPrompt"]; hasSP {
 			t.Fatalf("expected no _meta.antigravity.systemPrompt for regular session, got %+v", meta)
@@ -605,11 +605,11 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 		}
 	}
 
-	var caps145 agyInitResult
-	caps145.AgentInfo.Version = "1.4.5"
-	caps145.AgentCapabilities.PromptCapabilities.Image = true
-	caps145.AgentCapabilities.PromptCapabilities.Audio = true
-	caps145.AgentCapabilities.PromptCapabilities.EmbeddedContext = true
+	var caps agyInitResult
+	caps.AgentInfo.Version = "1.5.26"
+	caps.AgentCapabilities.PromptCapabilities.Image = true
+	caps.AgentCapabilities.PromptCapabilities.Audio = true
+	caps.AgentCapabilities.PromptCapabilities.EmbeddedContext = true
 
 	// 1. Supported image/png becomes native image block; gif & svg fall back to text path.
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
@@ -619,7 +619,7 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 			{Kind: agentproto.MediaKindLocalImage, Path: gifPath},
 			{Kind: agentproto.MediaKindLocalImage, Path: svgPath},
 		},
-		caps: caps145, runtimeVer: "1.4.5", modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash",
+		caps: caps,
 	})
 	if err != nil {
 		t.Fatalf("buildAntigravityPromptBlocks images: %v", err)
@@ -632,42 +632,16 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 		t.Fatalf("expected gif and svg paths to fall back into text block, got %q", text0)
 	}
 
-	// 2. MP4 video becomes resource_link ONLY on 1.4.5 + Gemini model (non-Windows).
-	if runtime.GOOS != "windows" {
-		vBlocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-			prompt: "watch clip", media: []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: mp4Path}},
-			caps: caps145, runtimeVer: "1.4.5", modelID: "agy-opaque", modelDisplayName: "Gemini Pro",
-		})
-		if err != nil {
-			t.Fatalf("buildAntigravityPromptBlocks video 1.4.5 gemini: %v", err)
-		}
-		if len(vBlocks) != 2 || vBlocks[1]["type"] != "resource_link" || vBlocks[1]["mimeType"] != "video/mp4" {
-			t.Fatalf("expected resource_link video/mp4 on 1.4.5 + Gemini display name, got %+v", vBlocks)
-		}
-	}
-
-	// 3. Non-Gemini model or non-1.4.5 runtime falls back to text path for MP4.
-	vClaude, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
+	// 2. agy takes no video blocks: MP4 goes as its path, as in T3 Code.
+	vBlocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
 		prompt: "watch clip", media: []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: mp4Path}},
-		caps: caps145, runtimeVer: "1.4.5", modelID: "claude-opus-5-5", modelDisplayName: "Claude Opus 5.5",
+		caps: caps,
 	})
 	if err != nil {
-		t.Fatalf("buildAntigravityPromptBlocks video claude: %v", err)
+		t.Fatalf("buildAntigravityPromptBlocks video: %v", err)
 	}
-	if len(vClaude) != 1 || vClaude[0]["type"] != "text" || !strings.Contains(vClaude[0]["text"].(string), mp4Path) {
-		t.Fatalf("expected MP4 on Claude to fall back to text path, got %+v", vClaude)
-	}
-	caps151 := caps145
-	caps151.AgentInfo.Version = "1.5.1"
-	v151, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-		prompt: "watch clip", media: []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: mp4Path}},
-		caps: caps151, runtimeVer: "1.5.1", modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash",
-	})
-	if err != nil {
-		t.Fatalf("buildAntigravityPromptBlocks video 1.5.1: %v", err)
-	}
-	if len(v151) != 1 || v151[0]["type"] != "text" {
-		t.Fatalf("expected MP4 on 1.5.1 to fall back to text path, got %+v", v151)
+	if len(vBlocks) != 1 || vBlocks[0]["type"] != "text" || !strings.Contains(vBlocks[0]["text"].(string), mp4Path) {
+		t.Fatalf("expected MP4 to fall back to its path, got %+v", vBlocks)
 	}
 
 	// 4. legacyAntigravityFamily resolves 1.3 suffixed IDs to the longest matching 1.4 family.

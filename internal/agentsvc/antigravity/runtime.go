@@ -17,7 +17,6 @@ import (
 const (
 	agyMaxImageBytes      = 10 * 1024 * 1024
 	agyMaxAudioBytes      = 20 * 1024 * 1024
-	agyMaxVideoBytes      = 20 * 1024 * 1024
 	agyMaxTextFileBytes   = 1024 * 1024
 	agyMaxTotalMediaBytes = 50 * 1024 * 1024
 	agyMaxClientReadBytes = 8 * 1024 * 1024

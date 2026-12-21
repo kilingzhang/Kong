@@ -198,7 +198,7 @@ func (d *Driver) prepareAntigravityContextualPrompt(
 		}
 
 		creationFallbackText := ""
-		if !antigravityAppendsSystemPrompt(client.initRes, client.runtimeVersion) {
+		if !antigravityAppendsSystemPrompt(client.initRes) {
 			creationFallbackText = strings.TrimSpace(d.svc.SessionBaseInstructions(sess, proj))
 		}
 		// Match T3 Code t3AcpPromptWithInstructions: per-profile AppendPrompt is delivered via the
@@ -254,21 +254,12 @@ func (d *Driver) prepareAntigravityContextualPrompt(
 		}
 	}
 
-	d.agy.rt.mu.Lock()
-	loadedCfgOpts := d.agy.rt.loadedSessions[threadID].configOptions
-	d.agy.rt.mu.Unlock()
-	activeModelID := agentsvc.FirstNonEmptyString(resolvedModel, effModel)
-	activeModelName := modelDisplayNameFromConfigOptions(loadedCfgOpts, activeModelID)
-
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-		prompt:           providerPrompt,
-		media:            cleanMedia,
-		skills:           cleanSkills,
-		mentions:         cleanMentions,
-		caps:             client.initRes,
-		runtimeVer:       client.runtimeVersion,
-		modelID:          activeModelID,
-		modelDisplayName: activeModelName,
+		prompt:   providerPrompt,
+		media:    cleanMedia,
+		skills:   cleanSkills,
+		mentions: cleanMentions,
+		caps:     client.initRes,
 	})
 	if err != nil {
 		return agyPromptPrepResult{}, err

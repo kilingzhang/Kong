@@ -51,15 +51,6 @@ func legacyAntigravityFamily(opts []agyConfigOption, modelID string) string {
 	return best
 }
 
-func modelDisplayNameFromConfigOptions(opts []agyConfigOption, modelID string) string {
-	for _, m := range parseModelsFromConfigOptions(opts) {
-		if m.ID == modelID {
-			return m.DisplayName
-		}
-	}
-	return ""
-}
-
 type antigravityTurnStartRequest struct {
 	sess        agentproto.Session
 	proj        agentproto.Project
@@ -250,21 +241,12 @@ func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess ag
 	if !agentsvc.IsNativeSlashCommandPrompt(opts.Prompt) {
 		providerPrompt = neutralizeAntigravitySlashCommands(opts.Prompt, kongReservedAntigravitySlashCommands)
 	}
-	d.agy.rt.mu.Lock()
-	loadedCfgOpts := d.agy.rt.loadedSessions[ts.threadID].configOptions
-	d.agy.rt.mu.Unlock()
-	activeModelID := agentsvc.FirstNonEmptyString(opts.Model, sess.UserSelection.Model)
-	activeModelName := modelDisplayNameFromConfigOptions(loadedCfgOpts, activeModelID)
-
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-		prompt:           providerPrompt,
-		media:            cleanMedia,
-		skills:           cleanSkills,
-		mentions:         cleanMentions,
-		caps:             ts.client.initRes,
-		runtimeVer:       ts.client.runtimeVersion,
-		modelID:          activeModelID,
-		modelDisplayName: activeModelName,
+		prompt:   providerPrompt,
+		media:    cleanMedia,
+		skills:   cleanSkills,
+		mentions: cleanMentions,
+		caps:     ts.client.initRes,
 	})
 	if err != nil {
 		return agentproto.Session{}, "", err

@@ -479,7 +479,7 @@ func (d *Driver) resolveAntigravitySessionMCPServers(ctx context.Context, client
 		cfg.MCPOverHTTP = true
 		cfg.HTTPServers = append(slices.Clone(cfg.HTTPServers), agentproto.AntigravityMCPServer{
 			Type: "http",
-			Name: "kong-ctrlmcp",
+			Name: agyKongMCPServerName,
 			URL:  ep,
 			Headers: []agentproto.AntigravityMCPKeyValue{
 				{Name: "Authorization", Value: "Bearer " + tok},
@@ -488,7 +488,7 @@ func (d *Driver) resolveAntigravitySessionMCPServers(ctx context.Context, client
 		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
 			cfg.StdioServers = append(slices.Clone(cfg.StdioServers), agentproto.AntigravityMCPServer{
 				Type:    "stdio",
-				Name:    "kong-ctrlmcp",
+				Name:    agyKongMCPServerName,
 				Command: exe,
 				Args:    []string{"__internal", "mcp-bridge", "--endpoint", ep, "--token-env", "KONG_MCP_TOKEN"},
 				Env: []agentproto.AntigravityMCPKeyValue{

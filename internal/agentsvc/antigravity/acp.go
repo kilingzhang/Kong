@@ -377,7 +377,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	defer cancel()
 
 	clientInfo := antigravityClientInfo(opts.ClientVersion)
-	readTextFile := opts.ClientFileReads && normalizeAntigravityVersionString(c.runtimeVersion) != "1.4.5"
+	readTextFile := opts.ClientFileReads
 	elicitationCap := map[string]any{
 		"form": map[string]any{},
 		"url":  map[string]any{},

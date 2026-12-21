@@ -24,27 +24,52 @@ func TestAntigravitySessionMetaCreationInstructions(t *testing.T) {
 		version      string
 		instructions string
 		wantAppend   string
-		wantDisabled bool
 	}{
 		{name: "default off", init: advertised, version: "1.5.12"},
 		{name: "empty policy text", init: advertised, version: "1.5.12", instructions: " \n "},
 		{name: "precomputed policy text", init: advertised, version: "1.5.12", instructions: " creation policy \n", wantAppend: "creation policy"},
 		{name: "unadvertised fallback", version: "1.5.12", instructions: "creation policy"},
-		{name: "legacy disabled tools", version: "1.4.3", wantDisabled: true},
-		{name: "legacy implicit append", version: "1.4.5", instructions: "creation policy", wantAppend: "creation policy", wantDisabled: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			meta := buildAntigravitySessionMeta(test.init, test.version, test.instructions)
+			meta := buildAntigravitySessionMeta(test.init, test.version, test.instructions, nil)
 			agyMeta, _ := meta["antigravity"].(map[string]any)
 			prompt, hasPrompt := agyMeta["systemPrompt"].(map[string]any)
 			if hasPrompt != (test.wantAppend != "") || (hasPrompt && prompt["append"] != test.wantAppend) {
 				t.Fatalf("system prompt = %#v, want append %q", prompt, test.wantAppend)
 			}
-			_, hasDisabled := agyMeta["disabledTools"]
-			if hasDisabled != test.wantDisabled {
-				t.Fatalf("disabled tools = %#v, want present %v", agyMeta["disabledTools"], test.wantDisabled)
+			if test.wantAppend == "" && meta != nil {
+				t.Fatalf("unexpected metadata: %#v", meta)
 			}
-			if test.wantAppend == "" && !test.wantDisabled && meta != nil {
+		})
+	}
+}
+
+func TestAntigravitySessionMetaLoadsKongToolsEagerly(t *testing.T) {
+	kong := []map[string]any{{"name": "user-server"}, {"name": agyKongMCPServerName}}
+	userOnly := []map[string]any{{"name": "user-server"}}
+	for _, test := range []struct {
+		name      string
+		version   string
+		servers   []map[string]any
+		wantEager bool
+	}{
+		{name: "before 1.5.26", version: "1.5.25", servers: kong},
+		{name: "unknown version", servers: kong},
+		{name: "kong tools from 1.5.26", version: "1.5.26", servers: kong, wantEager: true},
+		{name: "later runtime", version: "1.6.1", servers: kong, wantEager: true},
+		{name: "no kong server", version: "1.6.1", servers: userOnly},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := buildAntigravitySessionMeta(agyInitResult{}, test.version, "", test.servers)
+			agyMeta, _ := meta["antigravity"].(map[string]any)
+			eager, hasEager := agyMeta["eagerMcpServers"].([]string)
+			if hasEager != test.wantEager {
+				t.Fatalf("eagerMcpServers = %#v, want present %v", agyMeta["eagerMcpServers"], test.wantEager)
+			}
+			if hasEager && (len(eager) != 1 || eager[0] != agyKongMCPServerName) {
+				t.Fatalf("eagerMcpServers = %#v, want only Kong's server", eager)
+			}
+			if !test.wantEager && meta != nil {
 				t.Fatalf("unexpected metadata: %#v", meta)
 			}
 		})
