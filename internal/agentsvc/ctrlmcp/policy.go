@@ -46,6 +46,7 @@ const (
 	ToolServiceLogs      = "service_logs"
 	ToolRenderHTML       = "render_html"
 	ToolPreviewHTML      = "preview_html"
+	ToolPreviewUI        = "preview_ui"
 )
 
 // ServerInstructions is returned in the MCP initialize response so every
@@ -216,6 +217,8 @@ var (
 	schemaRenderHTML = json.RawMessage(`{"type":"object","properties":{"html":{"type":"string","description":"HTML fragment to show as a card: markup only, without a doctype, <html>, <head> or <body>, at most 1048576 bytes. Inline CSS and JavaScript are allowed."},"title":{"type":"string","description":"Short title naming the card."}},"required":["html"],"additionalProperties":false}`)
 
 	schemaPreviewHTML = json.RawMessage(`{"type":"object","properties":{"html":{"type":"string","description":"HTML fragment to render off-screen before render_html, without doctype, <html>, <head> or <body>."},"title":{"type":"string","description":"Optional title for the preview card."},"width":{"type":"integer","minimum":240,"maximum":1440,"description":"Viewport width in CSS pixels: 760 (default) is a desktop answer, 360 a phone."},"appearance":{"type":"string","enum":["light","dark"],"description":"Color scheme to preview (default light)."}},"required":["html"],"additionalProperties":false}`)
+
+	schemaPreviewUI = json.RawMessage(`{"type":"object","properties":{"source":{"type":"string","description":"The kong-ui block as written in the answer, with or without its fence, at most 65536 bytes."},"width":{"type":"integer","minimum":280,"maximum":1440,"description":"Width of the answer in points: 760 (default) is a desktop answer, 393 a phone."},"appearance":{"type":"string","enum":["light","dark"],"description":"Appearance to preview (default light)."}},"required":["source"],"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical built-in control tool declarations.
@@ -370,6 +373,17 @@ func builtInUIToolDecls() []ToolDecl {
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    false,
 			InputSchema:   schemaPreviewHTML,
+			ExposeToModel: exposeRenderHTML,
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolPreviewUI,
+			Domain:        "ui",
+			Action:        "preview",
+			Description:   "Draw a kong-ui block off-screen as Kong will show it in the answer, before writing it there. Returns a PNG screenshot and warnings to fix first: a block that does not compile, a script that fails or runs out of time, components or attributes Kong does not have, data components with nothing to draw, and values or labels cut off at that width. Check complex blocks at width 393 as well as 760. Without Kong's app on the computer the block is run but not drawn, and the result says so.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    false,
+			InputSchema:   schemaPreviewUI,
 			ExposeToModel: exposeRenderHTML,
 			TargetCheck:   TargetCallerSelf,
 		},

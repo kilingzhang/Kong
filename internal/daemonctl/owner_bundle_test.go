@@ -130,3 +130,50 @@ func TestOwnerWinFspMSIEnvFindsInstallerBesideServer(t *testing.T) {
 		t.Fatalf("env = %v, want %s=%s", got, kongproto.EnvWinFspMSIPath, msi)
 	}
 }
+
+func TestOwnerAppExecutableFindsTheAppAroundTheServer(t *testing.T) {
+	root := t.TempDir()
+	hostApp := filepath.Join(root, "Kong Beta.app")
+	writeOwnerBundleFixture(t, hostApp, "app.kong.beta")
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>app.kong.beta</string>
+<key>CFBundleExecutable</key><string>Kong</string>
+</dict></plist>`
+	if err := os.WriteFile(filepath.Join(hostApp, "Contents", "Info.plist"), []byte(plist), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	helperApp := filepath.Join(hostApp, "Contents", "Resources", "KongServer", "Kong Server.app")
+	helperExe := writeOwnerBundleFixture(t, helperApp, kongproto.ServerBundleID)
+
+	// Without the app's code the bundle is not Kong's app.
+	if got := ownerAppExecutable("darwin", helperExe); got != "" {
+		t.Fatalf("app without libKongCore.dylib = %q, want none", got)
+	}
+	core := filepath.Join(hostApp, "Contents", "Frameworks", "libKongCore.dylib")
+	if err := os.MkdirAll(filepath.Dir(core), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core, []byte("fixture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(hostApp, "Contents", "MacOS", "Kong")
+	if got := ownerAppExecutable("darwin", helperExe); got != want {
+		t.Fatalf("app = %q, want %q past the nested server app", got, want)
+	}
+	if got := ownerAppExecutableEnv(""); len(got) != 0 {
+		t.Fatalf("empty executable must set nothing, got %v", got)
+	}
+
+	install := t.TempDir()
+	server := filepath.Join(install, ServerHelperExeName)
+	if got := ownerAppExecutable("windows", server); got != "" {
+		t.Fatalf("windows without Kong.exe = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(install, appExeName), []byte("fixture"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ownerAppExecutable("windows", server); got != filepath.Join(install, appExeName) {
+		t.Fatalf("windows app = %q", got)
+	}
+}

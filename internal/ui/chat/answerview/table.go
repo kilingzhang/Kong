@@ -267,6 +267,7 @@ func drawTableBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) 
 							FillWidth().TextAlign(align(j))
 						if lay.numeric[j] {
 							txt.SingleLine().Ellipsis("…")
+							ctx.noteCut(c, txt, "The table value", val, ctx.fs(tableCellSize), 400)
 						} else {
 							txt.MaxLines(tableCellLines).Ellipsis("…")
 						}

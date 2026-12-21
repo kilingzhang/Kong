@@ -10,7 +10,9 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/client/screenapp"
 	"kong/internal/daemonctl"
+	"kong/internal/genui/answerui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/chat/answerview"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/internal/ui/workspace"
@@ -449,7 +451,13 @@ func (a *app) releaseSingleInstance() {
 	a.winLifecycle.singleInstance = nil
 }
 
+// runMain starts the app. Started with answerui.PreviewArg, as the server's
+// preview_ui tool does, it only draws one block headless: no window, no
+// settings, no single-instance guard.
 func runMain(args []string, baseOpts LaunchOptions) int {
+	if len(args) > 1 && args[1] == answerui.PreviewArg {
+		return answerview.RunPreviewCommand(os.Stdin, os.Stdout)
+	}
 	kongproto.SetTransportWords(kit.TransportErrorText)
 	opts := parseLaunchOptions(args, baseOpts)
 	if opts.Canary && opts.CanaryUserDataDir == "" {

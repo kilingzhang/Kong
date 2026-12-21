@@ -299,32 +299,18 @@ func buildMCPCallContent(toolName string, res json.RawMessage) []mcpContentBlock
 			}
 		}
 	}
-	if toolName == ToolPreviewHTML {
-		var preview struct {
-			Available       bool            `json:"available"`
-			Note            string          `json:"note,omitempty"`
-			Width           int             `json:"width"`
-			ContentHeight   int             `json:"contentHeight"`
-			CapturedHeight  int             `json:"capturedHeight,omitempty"`
-			OverflowX       bool            `json:"overflowX"`
-			ConsoleMessages json.RawMessage `json:"consoleMessages"`
-			MissingImages   json.RawMessage `json:"missingImages,omitempty"`
-			ScreenshotB64   string          `json:"screenshotBase64,omitempty"`
-		}
+	if toolName == ToolPreviewHTML || toolName == ToolPreviewUI {
+		// The screenshot goes as an image; every other field, warnings
+		// included, as text beside it.
+		var preview map[string]json.RawMessage
 		if json.Unmarshal(res, &preview) == nil {
-			meta, _ := json.Marshal(map[string]any{
-				"available":       preview.Available,
-				"note":            preview.Note,
-				"width":           preview.Width,
-				"contentHeight":   preview.ContentHeight,
-				"capturedHeight":  preview.CapturedHeight,
-				"overflowX":       preview.OverflowX,
-				"consoleMessages": preview.ConsoleMessages,
-				"missingImages":   preview.MissingImages,
-			})
-			if preview.ScreenshotB64 != "" {
+			var shot string
+			_ = json.Unmarshal(preview["screenshotBase64"], &shot)
+			delete(preview, "screenshotBase64")
+			meta, _ := json.Marshal(preview)
+			if shot != "" {
 				return []mcpContentBlock{
-					{Type: "image", MimeType: "image/png", Data: preview.ScreenshotB64},
+					{Type: "image", MimeType: "image/png", Data: shot},
 					{Type: "text", Text: string(meta)},
 				}
 			}

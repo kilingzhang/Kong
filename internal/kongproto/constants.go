@@ -92,6 +92,10 @@ const (
 	// dir>\drivers\winfsp for the same reason: the staged helper does not run
 	// from the install directory.
 	EnvWinFspMSIPath = "KONG_WINFSP_MSI_PATH"
+	// EnvAppExecutable names the executable of the Kong app that owns the
+	// server. The server's preview_ui tool starts it headless to draw a
+	// kong-ui block; the staged helper could not find it beside itself.
+	EnvAppExecutable = "KONG_APP_EXECUTABLE"
 	EnvDetachMode    = "KONG_DETACH_MODE"
 	EnvServerBin     = "KONG_SERVER_BIN"
 

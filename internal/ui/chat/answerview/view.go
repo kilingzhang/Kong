@@ -89,6 +89,9 @@ type View struct {
 	// changed to (nil for a press). Nil for a card without a program, as
 	// an old saved one: its controls keep their own state.
 	Dispatch func(id int, arg any)
+	// Warn, when set, hears of what the block could not show whole, such
+	// as a value cut short at this width; a preview reports it.
+	Warn func(string)
 
 	// inRow tells the component sits in a Row, where it keeps the row's
 	// height; elsewhere one sized by its content sits at the start.

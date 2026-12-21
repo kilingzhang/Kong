@@ -80,7 +80,8 @@ func drawButton(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 		if hasIcon {
 			icon.StandardView(c, fg)
 		}
-		ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
+		txt := ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
+		v.noteCut(c, txt, "The button", label, fontSize, 500)
 	})
 	btn.OnClick(func() {
 		if dispatch(v, n, "onPress", nil) {

@@ -12,6 +12,17 @@ import (
 	"kong/internal/ui/kit"
 )
 
+// noteCut tells Warn that el, a single line of text drawn last frame, is
+// narrower than its text, so the text shows cut short.
+func (v View) noteCut(c *ui.Context, el ui.Element, what, text string, size float32, weight int) {
+	if v.Warn == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	if w := el.Bounds().W; w > 1 && measure(c, text, size, weight) > w+0.5 {
+		v.Warn(fmt.Sprintf("%s %q is cut off at this width; make it shorter.", what, text))
+	}
+}
+
 // measure is how wide text set at size and weight is, as drawn.
 func measure(c *ui.Context, text string, size float32, weight int) float32 {
 	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
@@ -185,8 +196,9 @@ func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 				if item.Label != "" {
 					ui.Text(c, item.Label).FontSize(ctx.fs(11.5)).TextColor(ctx.Tones.Secondary).MaxLines(2)
 				}
-				ui.Text(c, item.Value).FontSize(valueSize).FontWeight(600).FontFeatures("tnum").
+				value := ui.Text(c, item.Value).FontSize(valueSize).FontWeight(600).FontFeatures("tnum").
 					TextColor(ctx.P.Text).SingleLine().Ellipsis("…")
+				ctx.noteCut(c, value, "The Metric value", item.Value, valueSize, 600)
 				if item.Delta != "" {
 					deltaColor := toneColor(ctx.T, ctx.P, item.Tone)
 					if item.Tone == "" || item.Tone == "neutral" {
@@ -475,7 +487,8 @@ func drawActionsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 				}
 			}
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
+				txt := ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
+				ctx.noteCut(c, txt, "The action", label, fontSize, 500)
 			})
 			prompt, copyText := strings.TrimSpace(item.Prompt), item.CopyText
 			btn.OnClick(func() {

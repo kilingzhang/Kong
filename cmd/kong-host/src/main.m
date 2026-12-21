@@ -490,6 +490,9 @@ int main(int argc, char *argv[]) {
         BOOL isCLI = (argc >= 2 && (strcmp(argv[1], "server") == 0 || strcmp(argv[1], "api") == 0 || strcmp(argv[1], "plugin") == 0 || strcmp(argv[1], "creation") == 0 || strcmp(argv[1], "inspect") == 0));
         BOOL isCanary = NO;
         BOOL isScreenApp = NO;
+        // The server's preview_ui tool starts the app headless to draw one
+        // block; like a screen app, that is no launch of the app itself.
+        BOOL isPreview = (argc >= 2 && strcmp(argv[1], "__preview-ui") == 0);
         NSString *cliSlot = nil;
         for (int i = 1; i < argc; i++) {
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
@@ -504,9 +507,9 @@ int main(int argc, char *argv[]) {
             }
         }
         // Only a launch of the app itself counts toward crash-loop recovery: the
-        // CLI, a canary, and a remote computer's screen app (which the running
-        // app starts on its own slot) leave that state alone.
-        BOOL tracksBoot = !isCLI && !isCanary && !isScreenApp;
+        // CLI, a canary, a remote computer's screen app (which the running app
+        // starts on its own slot) and a block preview leave that state alone.
+        BOOL tracksBoot = !isCLI && !isCanary && !isScreenApp && !isPreview;
         // Kong draws its own Metal performance overlay from in-process metrics,
         // so never load Apple's libMTLHud (which deadlocks on Paravirt GPUs).
         applyMetalHUDLaunchEnvironment(NO);

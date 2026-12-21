@@ -1,6 +1,6 @@
 # Answer UI (native interfaces an agent writes inside its answer)
 
-- **Status**: Active. Approved by the user on 2026-12-22 with every recommendation of section 9 (moejs as the engine, old `render_ui` cards read into the component tree, blocks without a `Card` unframed). Groups 1 to 5 are built; Group 6 is being built (section 7).
+- **Status**: Active. Approved by the user on 2026-12-22 with every recommendation of section 9 (moejs as the engine, old `render_ui` cards read into the component tree, blocks without a `Card` unframed). All six groups of section 7 are built.
 - **Domain**: How an agent's answer carries an interactive interface that Kong draws natively on every device while the answer is still streaming. It replaced the `render_ui` tool.
 - **Product link**: [PRODUCT.md](../../PRODUCT.md): answers that show the work instead of describing it, on the Mac, the iPhone and the iPad alike.
 - **Related Specs**: [generative-ui.md](generative-ui.md) (HTML cards, the card host and the full screen viewer, which stay), [mcp-apps.md](mcp-apps.md), [mobile-experience.md](mobile-experience.md), [DESIGN.md](../../DESIGN.md)
@@ -110,6 +110,7 @@ Build in this order; each group's invariant is checked before the next starts, o
 6. **[Self-check: let an agent see its block before answering]**
    - **Scope**: a `preview_ui` tool that draws a block headless at a width and appearance and returns a screenshot plus warnings (overflow, clipped or tiny text, a script error, a budget hit), as `preview_html` does for HTML.
    - **Invariant**: the warnings fire on a deliberately broken block and stay quiet on the gallery block.
+   - **Built**: `preview_ui` (root sessions, read-only) takes the block's `source` with or without its fence, a `width` (760 by default, 393 a phone) and an `appearance`. The server cannot draw: Kong's architecture keeps UI code out of the command-line binary it runs from. So it starts Kong's app headless as `<app> __preview-ui`, which reads the request on stdin, draws the block with the chat's components and card header at that width, and writes the result on stdout without opening a window (about 0.9 s). The app launching the server names its executable in `KONG_APP_EXECUTABLE` (the Kong.app holding `libKongCore.dylib` on macOS, `Kong.exe` beside `KongServer.exe` on Windows), and the Mac launcher does not count such a start toward crash-loop recovery. The result is a PNG screenshot and warnings: from running the block (`answerui.Check`: does not compile, script failed or took too long, a component or attribute Kong does not have, a data component with nothing to draw, an Image without an https src) and from drawing it (a Metric value, button, action or table figure cut off at that width). Without the app, as on a Linux server, the block is only run, and the result says it was not drawn. Text size is not checked: components pick their own sizes, all at least 11pt.
 
 ## 8. Impact
 

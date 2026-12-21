@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -85,6 +86,8 @@ func (c Config) associatedBundleIdentifiers() []string {
 const (
 	fskitExtensionBundleName = "KongFSKitExtension.appex"
 	winfspMSIFileName        = "winfsp.msi"
+	// appExeName is the Windows app, installed beside KongServer.exe.
+	appExeName = "Kong.exe"
 )
 
 // ownerMountComponentEnv names the per-OS component the remote workspace mount
@@ -99,6 +102,56 @@ func ownerMountComponentEnv(exePath string) map[string]string {
 		env[name] = value
 	}
 	return env
+}
+
+// ownerAppExecutableEnv names the executable of the Kong app that holds
+// exePath: Contents/MacOS/<CFBundleExecutable> of the Kong.app holding the
+// app's code (libKongCore.dylib) on macOS, Kong.exe beside KongServer.exe on
+// Windows. The server starts it headless to draw kong-ui previews. A server
+// that is not part of an app, as a bare build or a Linux install, gets
+// nothing and previews without a screenshot.
+func ownerAppExecutableEnv(exePath string) map[string]string {
+	exePath = strings.TrimSpace(exePath)
+	if exePath == "" {
+		return nil
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	if app := ownerAppExecutable(runtime.GOOS, exePath); app != "" {
+		return map[string]string{kongproto.EnvAppExecutable: app}
+	}
+	return nil
+}
+
+func ownerAppExecutable(goos, exePath string) string {
+	if goos == "windows" {
+		app := filepath.Join(filepath.Dir(exePath), appExeName)
+		if isRegularFile(app) {
+			return app
+		}
+		return ""
+	}
+	for dir := filepath.Dir(exePath); ; dir = filepath.Dir(dir) {
+		if isAppBundle(dir) && isRegularFile(filepath.Join(dir, "Contents", "Frameworks", "libKongCore.dylib")) {
+			name, _ := parsePlistRoot(readFileOrNil(filepath.Join(dir, "Contents", "Info.plist")))["CFBundleExecutable"].(string)
+			if name = strings.TrimSpace(name); name != "" && !strings.ContainsAny(name, `/\`) {
+				if app := filepath.Join(dir, "Contents", "MacOS", name); isRegularFile(app) {
+					return app
+				}
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+	}
+}
+
+func readFileOrNil(path string) []byte {
+	raw, _ := os.ReadFile(path)
+	return raw
 }
 
 // ownerWinFspMSIEnv names the WinFsp installer in the install directory that

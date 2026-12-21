@@ -241,6 +241,9 @@ func Start(ctx context.Context, cfg Config) (kongproto.StartResult, error) {
 	for name, value := range ownerMountComponentEnv(resolved.Executable) {
 		envVars[name] = value
 	}
+	for name, value := range ownerAppExecutableEnv(resolved.Executable) {
+		envVars[name] = value
+	}
 
 	rotateServerLog(resolved.LogPath())
 

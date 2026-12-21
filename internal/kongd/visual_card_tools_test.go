@@ -14,6 +14,8 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/genui"
+	"kong/internal/genui/answerui"
+	"kong/internal/kongproto"
 )
 
 func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
@@ -92,5 +94,22 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 	}
 	if pv.Width != 640 {
 		t.Fatalf("preview width = %d, want 640", pv.Width)
+	}
+
+	// Without Kong's app beside the server, preview_ui runs the block and
+	// reports what it found, without a screenshot.
+	t.Setenv(kongproto.EnvAppExecutable, "")
+	uiRes, err := gw.CallTool(context.Background(), sess.ID, ctrlmcp.ToolPreviewUI,
+		json.RawMessage(`{"source":"`+"```kong-ui\\n<Card><Carousel /></Card>\\n```"+`","width":393}`))
+	if err != nil {
+		t.Fatalf("preview_ui: %v", err)
+	}
+	var pu answerui.PreviewResult
+	if err := json.Unmarshal(uiRes, &pu); err != nil {
+		t.Fatalf("decode preview_ui: %v", err)
+	}
+	if pu.Available || pu.Width != 393 || pu.ScreenshotB64 != "" || pu.Note == "" ||
+		len(pu.Warnings) != 1 || !strings.Contains(pu.Warnings[0], "<Carousel> is not a Kong component") {
+		t.Fatalf("preview_ui = %+v", pu)
 	}
 }

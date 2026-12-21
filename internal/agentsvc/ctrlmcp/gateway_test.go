@@ -45,6 +45,7 @@ func rootSessionTools() []string {
 		ToolServiceList,
 		ToolServiceLogs,
 		ToolPreviewHTML,
+		ToolPreviewUI,
 		ToolRenderHTML,
 	}
 }

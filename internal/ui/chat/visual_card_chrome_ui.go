@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/chat/answerview"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -36,54 +37,13 @@ type agentVisualHeaderArgs struct {
 }
 
 // renderAgentVisualCardHeader shows a card's title and subtitle, and the
-// button that opens it full screen. On touch the button is a full 44pt
-// target and the header grows to hold it.
+// button that opens it full screen, sized for touch and the chat's text.
 func (a *Controller) renderAgentVisualCardHeader(c *ui.Context, args agentVisualHeaderArgs) {
-	title := strings.TrimSpace(args.Title)
-	if title == "" {
-		title = args.Tx.AgentVisualizeTitle()
-	}
-	sub := strings.TrimSpace(args.Subtitle)
-	bg := args.Tones.CardBg
-	if args.Bg.A != 0 {
-		bg = args.Bg
-	}
-	btnSize := a.Host.TouchControlSize(c, 26)
-	hdr := ui.Row(c.Key(args.Key)).FillWidth().MinWidth(0).MinHeight(max(btnSize, 36)).
-		Padding(4, 5, 4, 14).Gap(8).AlignItems(ui.Center).Background(bg)
-	scale := a.agentCardTextScale()
-	hdr.Children(func() {
-		// A long title takes a second line on a phone rather than losing
-		// its end.
-		ui.Column(c.Key(args.Key+"-titles")).Grow(1).MinWidth(0).Gap(1).Padding(3, 0).Children(func() {
-			ui.Text(c, title).FontSize(13 * scale).FontWeight(600).TextColor(args.P.Text).
-				MaxLines(2).Ellipsis("…")
-			if sub != "" {
-				ui.Text(c, sub).FontSize(11.5 * scale).TextColor(args.Tones.Secondary).MaxLines(2).Ellipsis("…")
-			}
-		})
-		if args.OnFullscreen == nil {
-			return
-		}
-		label := args.Tx.AgentCardFullScreen()
-		btn := ui.ButtonBase(c.Key(args.Key+"-fullscreen")).Size(btnSize, btnSize).
-			Radius(min(btnSize/2, 8)).Center().Shrink(0).Label(label).Tooltip(label)
-		fg := args.Tones.Secondary
-		switch {
-		case btn.Pressed():
-			btn.Background(args.P.Text.Alpha(0.10))
-			fg = args.P.Text
-		case kit.TouchHover(c, btn):
-			btn.Background(args.P.Text.Alpha(0.06))
-			fg = args.P.Text
-		}
-		btn.Children(func() {
-			kit.RDFullScreenIcon.StandardView(c, fg)
-		})
-		btn.OnClick(func() {
-			a.Host.TouchHapticLight(c)
-			args.OnFullscreen()
-		})
+	answerview.DrawCardHeader(c, answerview.CardHeader{
+		P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key, Title: args.Title, Subtitle: args.Subtitle,
+		Bg: args.Bg, ButtonSize: a.Host.TouchControlSize(c, 26), Scale: a.agentCardTextScale(),
+		OnFullscreen: args.OnFullscreen,
+		Tapped:       func() { a.Host.TouchHapticLight(c) },
 	})
 }
 
