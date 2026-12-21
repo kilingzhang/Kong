@@ -109,7 +109,7 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261220174149-1b8dae6c875c
+replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261221022804-bc9b41e8b1cd
 
 replace github.com/dominicnunez/codex-sdk-go => ./third_party/codex-sdk-go
 
