@@ -217,8 +217,6 @@ type SettingsHost interface {
 	EnsureUsageLimitsForServer(serverID string)
 
 	OpenSettingsCategory(catID string)
-	// OpenBotReview opens Auto-review in Settings, at the rule with ruleID when it names one.
-	OpenBotReview(ruleID string)
 	OpenDeviceSettingsForHost(serverID, categoryID string)
 	ProviderCapabilitiesForServer(serverID, engine string) agentproto.ProviderCapabilities
 	EngineDisplayLabel(tx locales.Messages, engine string) string

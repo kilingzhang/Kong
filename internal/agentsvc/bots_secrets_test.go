@@ -12,14 +12,14 @@ import (
 	"kong/internal/agentproto"
 )
 
-// secretCall runs a tool the way the gateway does: the review first, then the tool.
-func (e *reviewEnv) secretCall(tool, args string) (string, error) {
+// secretCall runs a tool the way the gateway does: the check first, then the tool.
+func (e *cardEnv) secretCall(tool, args string) (string, error) {
 	ctx, raw, sid := context.Background(), json.RawMessage(args), e.bot.ChatSessionID
 	if tool == agentproto.CtrlMCPToolSecretRequest { // the card is the question
 		out, err := e.svc.HandleSecretRequest(sid, raw)
 		return string(out), err
 	}
-	if err := e.svc.ReviewBotTool(ctx, sid, tool, agentproto.CapabilityRiskWrite, raw); err != nil {
+	if err := e.svc.CheckBotTool(ctx, sid, tool, agentproto.CapabilityRiskWrite, raw); err != nil {
 		return "", err
 	}
 	out, err := e.svc.HandleSecretRun(ctx, sid, raw)
@@ -30,7 +30,7 @@ func TestSecretReachesOnlyTheCommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")
 	}
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	end := e.begin(t, "List my issues")
 	if _, err := e.secretCall("secret_run", `{"command":"true","secrets":["LINEAR_API_KEY"]}`); err == nil || !strings.Contains(err.Error(), "secret_request") {
 		t.Fatalf("without the secret: %v", err)
@@ -69,21 +69,11 @@ func TestSecretReachesOnlyTheCommand(t *testing.T) {
 
 	end = e.begin(t, "Go")
 	defer end()
-	reviewed := len(e.reviews())
 	run := `{"command":"echo \"key $LINEAR_API_KEY\"; printf %s \"$LINEAR_API_KEY\" | base64; exit 3","secrets":["LINEAR_API_KEY"],"reason":"Lists issues"}`
 	out, err = e.secretCall("secret_run", run)
 	if err != nil || !strings.Contains(out, `"exit_code":3`) || !strings.Contains(out, `key [LINEAR_API_KEY]\n[LINEAR_API_KEY]`) {
 		t.Fatalf("run = %s %v", out, err)
 	}
-	// Even a command that seems only to read is reviewed, because it has the key.
-	if r := e.reviews(); len(r) != reviewed+1 || !strings.Contains(r[reviewed], ": secret_run") || !strings.Contains(r[reviewed], "LINEAR_API_KEY (Your Linear key)") || strings.Contains(r[reviewed], value) {
-		t.Fatalf("the reviewer read %q", r[len(r)-1])
-	}
-	e.answers(`{"decision":"block","why":"It would show the key"}`)
-	if _, err = e.secretCall("secret_run", `{"command":"env","secrets":["LINEAR_API_KEY"]}`); err == nil || !strings.Contains(err.Error(), "show the key") {
-		t.Fatalf("a blocked command: %v", err)
-	}
-	e.answers(`{"decision":"run"}`)
 	if out, err = e.secretCall("secret_run", `{"command":"sleep 20","secrets":["LINEAR_API_KEY"],"timeout_seconds":1}`); err != nil || !strings.Contains(out, "stopped after 1s") {
 		t.Fatalf("a slow command = %s %v", out, err)
 	}

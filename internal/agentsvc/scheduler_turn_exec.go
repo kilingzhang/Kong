@@ -95,6 +95,10 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	}
 
 	// Resolve effective profile & RuntimeMode while strictly separating UserSelection / persisted RuntimeMode from TurnOverride.
+	// A Bot on a computer it may not use by itself has its engine ask Kong.
+	if strings.TrimSpace(plan.RuntimeModeOverride) == "" && s.botMustAsk(ctx, sess) {
+		plan.RuntimeModeOverride = agentproto.RuntimeModeReviewed
+	}
 	persistedRuntime := sess.RuntimeModeFor(opts.RuntimeMode)
 	effRuntime := persistedRuntime
 	if strings.TrimSpace(plan.RuntimeModeOverride) != "" {

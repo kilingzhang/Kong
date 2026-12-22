@@ -76,13 +76,13 @@ func roomToolDecls() []ToolDecl {
 			InputSchema:   schema,
 			ExposeToModel: expose,
 			TargetCheck:   TargetCallerSelf,
-			NoReview:      true,
+			NoBotCheck:    true,
 		}
 	}
 	open := decl(ToolRoomOpen, "open", "Open a room (the person calls it a hive): agents that do one job together from a shared task list, with you as the opener who splits the job. Kong runs the list, wakes members when there is something for them, and starts a session for each member you name. A bot opens one for the person in one of their projects; the first member opens it, and Kong tells the bot when it needs the person or ends. Open one instead of using your own subagents when the person asks for several agents to work together, or when the job needs different agents or another computer; for quick lookups inside your own work, keep using your own subagents.", agentproto.CapabilityRiskWrite, schemaRoomOpen, exposeRoomOpen)
-	// A bot's room starts sessions, which Auto Review sees as it sees
-	// session_start (docs/specs/bots.md 9.2). Nobody else is reviewed.
-	open.NoReview = false
+	// A bot's room starts sessions, so the computer setting for Bots applies to
+	// it as to session_start (docs/specs/bots.md 10.3).
+	open.NoBotCheck = false
 	return []ToolDecl{
 		open,
 		decl(ToolRoomInvite, "invite", "Add members to your room. Only the opener and the person can.", agentproto.CapabilityRiskWrite, schemaRoomInvite, exposeRoomMember),

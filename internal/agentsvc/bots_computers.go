@@ -11,8 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc/autoreview"
-	"kong/locales"
+	"kong/internal/agentsvc/botaction"
 )
 
 // Every computer says how bots may use it: by themselves, after asking, or
@@ -25,7 +24,7 @@ const computerSaveTimeout = 8 * time.Second
 // BotComputers finds the user's computers for bots.
 type BotComputers struct {
 	// Find names a computer by its ID or its name. Empty means this one.
-	Find func(host string) (agentproto.ReviewComputer, error)
+	Find func(host string) (agentproto.CardComputer, error)
 	// Access asks another computer how bots may use it, and changes that
 	// first when set is not empty.
 	Access func(ctx context.Context, id, set string) (string, error)
@@ -71,7 +70,7 @@ func (s *Service) SetBotComputerAccess(access string) (agentproto.BotComputerAcc
 
 // accessTo looks up how bots may use a computer. A setting that cannot be
 // read counts as asking.
-func (s *Service) accessTo(ctx context.Context, c agentproto.ReviewComputer) (string, error) {
+func (s *Service) accessTo(ctx context.Context, c agentproto.CardComputer) (string, error) {
 	if c.Here {
 		return s.BotComputerAccess().Access, nil
 	}
@@ -88,7 +87,7 @@ func (s *Service) accessTo(ctx context.Context, c agentproto.ReviewComputer) (st
 	return got, err
 }
 
-func (s *Service) findComputer(host string) (agentproto.ReviewComputer, error) {
+func (s *Service) findComputer(host string) (agentproto.CardComputer, error) {
 	s.bots.mu.Lock()
 	find := s.bots.computers.Find
 	s.bots.mu.Unlock()
@@ -96,13 +95,13 @@ func (s *Service) findComputer(host string) (agentproto.ReviewComputer, error) {
 		return find(strings.TrimSpace(host))
 	}
 	if isRemoteTargetServerID(host) {
-		return agentproto.ReviewComputer{}, errors.New("no other computer is connected")
+		return agentproto.CardComputer{}, errors.New("no other computer is connected")
 	}
-	return agentproto.ReviewComputer{Here: true}, nil
+	return agentproto.CardComputer{Here: true}, nil
 }
 
 // errBotsNever is what a bot hears about a computer it may not use.
-func errBotsNever(c agentproto.ReviewComputer) error {
+func errBotsNever(c agentproto.CardComputer) error {
 	if c.Here {
 		return errors.New("The user does not let Bots change anything on this computer. Do not try it another way. Finish what you can without it, and tell them they can change this under Settings, Bots, Computer.")
 	}
@@ -110,9 +109,9 @@ func errBotsNever(c agentproto.ReviewComputer) error {
 }
 
 // toolComputer returns the computer a call of one of Kong's own tools would
-// work on when the user has to be asked first, nil when it may go on to Auto
-// Review, and an error when bots may not use that computer.
-func (s *Service) toolComputer(ctx context.Context, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) (*agentproto.ReviewComputer, error) {
+// work on when the user has to be asked first, nil when it may go on, and an
+// error when bots may not use that computer.
+func (s *Service) toolComputer(ctx context.Context, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) (*agentproto.CardComputer, error) {
 	host, works := s.toolHost(tool, risk, args)
 	if !works {
 		return nil, nil
@@ -211,7 +210,7 @@ func runsHere(tool string, args json.RawMessage) bool {
 // works on. On this one, looking and the bots' own folders are always free,
 // and ask is the card to show. Another computer was asked about when the
 // session started, so only a no counts from then on.
-func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, proj agentproto.Project, a autoreview.Action) (ask *agentproto.ReviewComputer, err error) {
+func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, proj agentproto.Project, a botaction.Action) (ask *agentproto.CardComputer, err error) {
 	c, err := s.findComputer(sess.UserSelection.ServerID)
 	if err != nil {
 		return nil, nil
@@ -222,8 +221,8 @@ func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, 
 			own = s.botFolders(sess, proj)
 		}
 		cwd := firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj))
-		a.InPlace = a.Kind == autoreview.KindFiles && autoreview.FilesInside(own, cwd, a.Files)
-		if a.Harmless(agentproto.BotReviewSettings{}) {
+		a.InPlace = a.Kind == botaction.KindFiles && botaction.FilesInside(own, cwd, a.Files)
+		if a.Harmless() {
 			return nil, nil
 		}
 	}
@@ -240,24 +239,18 @@ func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, 
 }
 
 // askComputer is the card about a computer bots may not use by themselves.
-func (s *Service) askComputer(sessionID string, c agentproto.ReviewComputer) *agentproto.RequestReview {
-	lang := ""
-	if sess, _, ok := s.store.FindSession(sessionID); ok {
-		if b, ok := s.Bot(sess.BotID); ok {
-			lang = b.Language
-		}
-	}
-	tx := locales.In(lang)
+func (s *Service) askComputer(sessionID string, c agentproto.CardComputer) *agentproto.RequestCard {
+	tx := s.botMessages(sessionID)
 	title := tx.BotsComputerAsk(c.Name)
 	if c.Here {
 		title = tx.BotsComputerAskHere()
 	}
-	return &agentproto.RequestReview{Title: title, Computer: &c, Must: true}
+	return &agentproto.RequestCard{Title: title, Computer: &c}
 }
 
 // answerComputer keeps what the user said about a computer for good, and
 // reports whether it could be saved.
-func (s *Service) answerComputer(c agentproto.ReviewComputer, access string) bool {
+func (s *Service) answerComputer(c agentproto.CardComputer, access string) bool {
 	var err error
 	if c.Here {
 		_, err = s.SetBotComputerAccess(access)

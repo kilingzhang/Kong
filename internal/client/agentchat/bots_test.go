@@ -71,12 +71,6 @@ func (h *botsTestHost) CallServerNode(_ context.Context, sid, method string, par
 		case "agent.bots.avatar.get":
 			*out.(*agentproto.BotAvatarImage) = agentproto.BotAvatarImage{ID: in.ID, Hash: "h1", Data: []byte("png")}
 		}
-	case agentproto.BotReviewSettings:
-		if in.UpdatedAtMs > list.Review.UpdatedAtMs {
-			list.Review = in
-			h.lists[sid] = list
-		}
-		*out.(*agentproto.BotReviewSettings) = list.Review
 	case agentproto.BotUsageInput:
 		*out.(*agentproto.BotUsageResult) = agentproto.BotUsageResult{Days: []string{"2026-12-14", "2026-12-15"}, Rows: []agentproto.BotUsageRow{{Day: "2026-12-15", BotID: "b-" + sid, Source: agentproto.BotUsageChat, Tokens: 10}}}
 	}
@@ -261,52 +255,6 @@ func TestBotPicturesUsageAndOffers(t *testing.T) {
 	c.EnableRoutineAsync(e, "rt_1", false, nil)
 	if e, _ = c.Primary(); !e.Routines[0].Enabled {
 		t.Fatal("a switch the host refused must go back")
-	}
-}
-
-func TestAutoReviewIsTheSameOnEveryComputer(t *testing.T) {
-	rules := func(h *botsTestHost, sid string) string {
-		var out []string
-		for _, r := range h.lists[sid].Review.Rules {
-			out = append(out, r.Action+":"+r.Text)
-		}
-		return strings.Join(out, " ")
-	}
-	old := agentproto.BotReviewSettings{UpdatedAtMs: 10, Rules: []agentproto.BotReviewRule{{ID: "r0", Text: "old", Action: agentproto.BotReviewAllow}}}
-	newer := agentproto.BotReviewSettings{UpdatedAtMs: 20, Rules: []agentproto.BotReviewRule{{ID: "r1", Text: "emails", Action: agentproto.BotReviewAskFirst}}}
-	h := &botsTestHost{t: t, hosts: []string{localServerID, "game"}, lists: map[string]agentproto.BotListResult{localServerID: {Review: old}, "game": {Review: newer}}}
-	c := NewBotsController(h)
-	if got := c.Review(); len(got.Rules) != 1 || got.Rules[0].ID != "r1" {
-		t.Fatalf("review = %+v, want the newest", got)
-	}
-	if rules(h, localServerID) != "ask_first:emails" || len(h.calls) != 1 {
-		t.Fatalf("the older computer has %q after %v", rules(h, localServerID), h.calls)
-	}
-
-	// A computer that is away gets the change when it is back.
-	h.hosts = []string{localServerID}
-	c.AllowAlwaysAsync("run the tests", func(err error) {
-		if err != nil {
-			t.Fatal(err)
-		}
-	})
-	if rules(h, localServerID) != "ask_first:emails allow:run the tests" || rules(h, "game") != "ask_first:emails" {
-		t.Fatalf("local %q, game %q", rules(h, localServerID), rules(h, "game"))
-	}
-	h.hosts = []string{localServerID, "game"}
-	c.Review()
-	if rules(h, "game") != rules(h, localServerID) {
-		t.Fatalf("game has %q once it is back", rules(h, "game"))
-	}
-
-	// What no computer took is not shown as set.
-	h.fail = "agent.bots.review.save"
-	set := c.Review()
-	set.On = true
-	var failed error
-	c.SetReviewAsync(set, func(err error) { failed = err })
-	if failed == nil || c.Review().On {
-		t.Fatalf("err = %v, on = %v", failed, c.Review().On)
 	}
 }
 

@@ -183,14 +183,9 @@ func (b *botTurn) notice(it *AgentRenderItem) {
 			b.event("routine-"+it.ID, b.routine)
 		}
 	case agentproto.TurnItemSourceBotHello:
-	case botReviewSource:
-		icon, outcome, rule := b.a.botReviewOutcome(args)
-		switch {
-		case outcome == "":
-		case rule != "":
-			b.card(func(c *ui.Context) { b.a.renderBotReview(c, args, outcome, rule) })
-		default:
-			b.event("review-"+it.ID, botReviewAct(args, icon, outcome))
+	case botCardSource:
+		if icon, outcome := b.a.botCardOutcome(args); outcome != "" {
+			b.event("card-"+it.ID, botCardAct(args, icon, outcome))
 		}
 	default:
 		b.card(func(c *ui.Context) { b.a.renderBotTimelineRow(c, args) })

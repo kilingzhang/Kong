@@ -541,7 +541,7 @@ type KongCLICommandState struct {
 // ClonePendingRequest returns a deep copy of r with all slice and pointer fields cloned.
 func ClonePendingRequest(r PendingRequest) PendingRequest {
 	cp := r
-	cp.Review = CloneRequestReview(r.Review)
+	cp.Card = CloneRequestCard(r.Card)
 	if len(r.ExecpolicyAmendment) > 0 {
 		cp.ExecpolicyAmendment = append([]string(nil), r.ExecpolicyAmendment...)
 	}

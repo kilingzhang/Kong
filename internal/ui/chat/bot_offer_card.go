@@ -55,11 +55,9 @@ func (a *Controller) renderBotOffer(c *ui.Context, args botTimelineRowArgs) {
 	a.renderBotCard(c, args, card)
 }
 
-// botReviewOutcome is how an action ended that Auto Review did not let run by
-// itself, in a few words. rule is what the user can still allow for the next
-// time, after nobody answered in time.
-func (a *Controller) botReviewOutcome(args botTimelineRowArgs) (icon kit.IconRef, text, rule string) {
-	tx, rec := args.Tx, args.Item.SchedulerEvent.Bot.Review
+// botCardOutcome is how a card ended, in a few words.
+func (a *Controller) botCardOutcome(args botTimelineRowArgs) (icon kit.IconRef, text string) {
+	tx, rec := args.Tx, args.Item.SchedulerEvent.Bot.Card
 	computer := ""
 	if rec.Computer != nil {
 		if computer = rec.Computer.Name; rec.Computer.Here {
@@ -68,35 +66,27 @@ func (a *Controller) botReviewOutcome(args botTimelineRowArgs) (icon kit.IconRef
 		}
 	}
 	switch rec.Outcome {
-	case agentproto.BotReviewAllowed:
-		return kit.CheckIcon, tx.BotsReviewAllowedOnce(), ""
-	case agentproto.BotReviewSaved:
+	case agentproto.BotCardAllowed:
+		return kit.CheckIcon, tx.BotsCardAllowedOnce()
+	case agentproto.BotCardSaved:
+		return kit.CheckIcon, tx.BotsComputerOpened(computer)
+	case agentproto.BotCardDenied:
 		if computer != "" {
-			return kit.CheckIcon, tx.BotsComputerOpened(computer), ""
+			return kit.CloseIcon, tx.BotsComputerClosed(computer)
 		}
-		return kit.CheckIcon, tx.BotsReviewSaved(), ""
-	case agentproto.BotReviewDenied:
-		if computer != "" {
-			return kit.CloseIcon, tx.BotsComputerClosed(computer), ""
-		}
-		return kit.CloseIcon, tx.BotsReviewDenied(), ""
-	case agentproto.BotReviewExpired, agentproto.BotReviewClosed:
-		if rec.Rule != "" && a.Host.Bots().Review().Allows(rec.Rule) {
-			return kit.CheckIcon, tx.BotsReviewSaved(), ""
-		}
-		return kit.CloseIcon, tx.BotsReviewExpired(), rec.Rule
-	case agentproto.BotReviewBlocked:
-		return kit.AgentShieldWriteIcon, tx.BotsReviewBlocked(), ""
-	case agentproto.BotReviewAnswered:
-		return kit.CheckIcon, FirstSingleLine(rec.Detail), ""
+		return kit.CloseIcon, tx.BotsCardDenied()
+	case agentproto.BotCardExpired, agentproto.BotCardClosed:
+		return kit.CloseIcon, tx.BotsCardExpired()
+	case agentproto.BotCardAnswered:
+		return kit.CheckIcon, FirstSingleLine(rec.Detail)
 	}
-	return kit.IconRef{}, "", ""
+	return kit.IconRef{}, ""
 }
 
-// botReviewAct is the line for a reviewed action, with what it was about
+// botCardAct is the line for an answered card, with what it was about
 // behind a click.
-func botReviewAct(args botTimelineRowArgs, icon kit.IconRef, outcome string) *botAct {
-	rec := args.Item.SchedulerEvent.Bot.Review
+func botCardAct(args botTimelineRowArgs, icon kit.IconRef, outcome string) *botAct {
+	rec := args.Item.SchedulerEvent.Bot.Card
 	title := kit.FirstNonEmptyString(rec.Title, args.Item.SchedulerEvent.Title)
 	act := &botAct{icon: icon, text: outcome}
 	if title != "" {
@@ -108,26 +98,4 @@ func botReviewAct(args botTimelineRowArgs, icon kit.IconRef, outcome string) *bo
 		}
 	}
 	return act
-}
-
-// renderBotReview lets the user allow an action for the next time, after
-// nobody answered in time.
-func (a *Controller) renderBotReview(c *ui.Context, args botTimelineRowArgs, outcome, rule string) {
-	tx, rec := args.Tx, args.Item.SchedulerEvent.Bot.Review
-	title := kit.FirstNonEmptyString(rec.Title, args.Item.SchedulerEvent.Title)
-	card := botCard{key: "bot-review-" + args.Item.ID, over: outcome, title: title}
-	if detail := strings.TrimSpace(rec.Detail); detail != title {
-		card.text = detail
-	}
-	card.buttons = func() {
-		kit.ChatButton(c, "bot-review-next-"+args.Item.ID, tx.BotsReviewAllowNext(), false).Tooltip(tx.BotsReviewAlwaysSaves(rule)).OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			a.Host.Bots().AllowAlwaysAsync(rule, func(err error) {
-				if err != nil {
-					a.Host.QueueToast("error", title, err.Error())
-				}
-			})
-		})
-	}
-	a.renderBotCard(c, args, card)
 }

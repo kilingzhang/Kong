@@ -183,7 +183,7 @@ func TestCheckInWakesFreshBesideTheChat(t *testing.T) {
 	ev := env.checkedIn(t, time.Minute)
 	mustContain(t, "the wake-up", ev.Body, "Go through your HEARTBEAT.md")
 	beat := env.checkInSession(t)
-	if beat.ID == env.bot.ChatSessionID || beat.BotID != env.bot.ID || beat.RuntimeMode != botRuntimeMode {
+	if beat.ID == env.bot.ChatSessionID || beat.BotID != env.bot.ID || beat.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("check-in session = %+v", beat)
 	}
 	block, ok := env.svc.botTurnBlock(beat)
@@ -311,8 +311,8 @@ func TestEveryBotWakesOnItsOwnList(t *testing.T) {
 	env.noPrompts(t, 2, "another bot does not hear about sessions")
 }
 
-// What the bot starts where it wakes reports to its chat, under the same
-// review, whatever it asks for.
+// What the bot starts where it wakes reports to its chat, in the bot's mode,
+// whatever it asks for.
 func TestCheckInWorkReportsToTheChat(t *testing.T) {
 	env := newPrimaryEnv(t, nil, "en")
 	var startErr error
@@ -335,7 +335,7 @@ func TestCheckInWorkReportsToTheChat(t *testing.T) {
 		t.Fatalf("session_start: %v", startErr)
 	}
 	chat := env.bot.ChatSessionID
-	if work.BotID != env.bot.ID || work.Lineage.SpawnedBySessionID != chat || work.Lineage.WakeParentSessionID != chat || work.RuntimeMode != botRuntimeMode {
+	if work.BotID != env.bot.ID || work.Lineage.SpawnedBySessionID != chat || work.Lineage.WakeParentSessionID != chat || work.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("work = mode %q, lineage %+v", work.RuntimeMode, work.Lineage)
 	}
 	for _, args := range []string{`{"offer":true,"title":"x"}`, `{"proposal":true,"prompt":"x"}`, `{"proposal_id":"p1"}`} {

@@ -22,7 +22,7 @@ import (
 
 // appEnv is a bot with a mail app that stands in for Gmail, and the calls it got.
 type appEnv struct {
-	*reviewEnv
+	*cardEnv
 	mu    sync.Mutex
 	calls []string
 	fail  bool
@@ -40,7 +40,7 @@ func (t toServer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func newAppEnv(t *testing.T) *appEnv {
 	t.Helper()
-	e := &appEnv{reviewEnv: newReviewEnv(t)}
+	e := &appEnv{cardEnv: newCardEnv(t)}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mail", Version: "1"}, nil)
 	for name, reads := range map[string]bool{"search_threads": true, "label_thread": false, "send_message": false} {
 		srv.AddTool(&mcp.Tool{Name: name, InputSchema: map[string]any{"type": "object"}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: reads}},
@@ -86,10 +86,10 @@ func (e *appEnv) sent() []string {
 	return append([]string(nil), e.calls...)
 }
 
-// call runs a tool the way the gateway does: the review first, then the tool.
+// call runs a tool the way the gateway does: the check first, then the tool.
 func (e *appEnv) call(tool, args string) (string, error) {
 	risk := agentproto.CapabilityRiskWrite
-	if err := e.svc.ReviewBotTool(context.Background(), e.bot.ChatSessionID, tool, risk, json.RawMessage(args)); err != nil {
+	if err := e.svc.CheckBotTool(context.Background(), e.bot.ChatSessionID, tool, risk, json.RawMessage(args)); err != nil {
 		return "", err
 	}
 	handle := e.svc.HandleBotApps
@@ -130,9 +130,6 @@ func TestBotUsesApps(t *testing.T) {
 	if out, err = e.call("apps", `{"action":"add","app":"gmail"}`); err != nil || !strings.Contains(out, `"needs_auth"`) {
 		t.Fatalf("add = %s %v", out, err)
 	}
-	if n := len(e.reviews()); n != 1 || !strings.Contains(e.reviews()[0], "gmail") {
-		t.Fatalf("adding an app had %d reviews", n)
-	}
 	cards := e.events(agentproto.BotEventConnect)
 	if len(cards) != 1 || cards[0].Bot.Connect.Name != "Gmail" {
 		t.Fatalf("connect cards = %+v", cards)
@@ -153,61 +150,22 @@ func TestBotUsesApps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Looking runs at once in an app of Kong's own list. A change is reviewed as the app's own tool.
-	before := len(e.reviews())
+	// Looking and changing both run, the bot having full access.
 	if out, err = e.call("app_call", `{"app":"gmail","tool":"search_threads","arguments":{"query":"invoice"}}`); err != nil || !strings.Contains(out, `"text":"ok"`) {
 		t.Fatalf("looking = %s %v", out, err)
 	}
-	if len(e.reviews()) != before {
-		t.Fatal("looking was reviewed")
-	}
-	e.answers(`{"decision":"block","why":"Not yours"}`)
-	if _, err = e.call("app_call", `{"app":"Gmail","tool":"label_thread","arguments":{"threadId":"1"}}`); err == nil || !strings.Contains(err.Error(), "Not yours") {
-		t.Fatalf("a blocked change: %v", err)
-	}
-	if r := e.reviews(); len(r) != before+1 || !strings.Contains(r[before], "Gmail: label_thread") || !strings.Contains(r[before], "threadId") {
-		t.Fatalf("the reviewer read %q", r[len(r)-1])
+	if _, err = e.call("app_call", `{"app":"Gmail","tool":"label_thread","arguments":{"threadId":"1"}}`); err != nil {
+		t.Fatalf("a change: %v", err)
 	}
 	if _, err = e.call("app_call", `{"app":"Gmail","tool":"nope"}`); err == nil {
 		t.Fatal("a tool it does not have")
 	}
-	if got := e.sent(); len(got) != 1 || got[0] != `search_threads {"query":"invoice"}` {
+	if got := e.sent(); len(got) != 2 || got[0] != `search_threads {"query":"invoice"}` || got[1] != `label_thread {"threadId":"1"}` {
 		t.Fatalf("calls = %q", got)
 	}
 	blk, _ := e.svc.botTurnBlock(e.chat(t))
 	mustContain(t, "the bot block", blk, "The user's apps", "- Gmail\n")
 	end()
-}
-
-func TestBotAddsProgramsOnlyWithTheUser(t *testing.T) {
-	e := newAppEnv(t)
-	defer e.begin(t, "Add my notes server")()
-	if err := e.svc.storeBotReview(func(s agentproto.BotReviewSettings) (agentproto.BotReviewSettings, error) {
-		s.On = true
-		return s, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct{ args, title string }{
-		{`{"action":"add","custom":{"name":"Notes","type":"command","command":"/bin/sh"}}`, "runs a program"},
-		{`{"action":"add","custom":{"name":"Home","type":"remote","url":"http://192.168.1.4/mcp"}}`, "your own network"},
-	} {
-		done := make(chan error, 1)
-		go func() { _, err := e.call("apps", c.args); done <- err }()
-		card := e.card(t)
-		if !strings.Contains(card.Review.Title, c.title) || card.Review.Rule != "" {
-			t.Fatalf("card = %+v", card.Review)
-		}
-		if err := e.svc.RespondRequest(t.Context(), e.bot.ChatSessionID, card.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err == nil || !strings.Contains(err.Error(), "said no") {
-			t.Fatalf("after a no: %v", err)
-		}
-	}
-	if apps, _ := e.svc.BotApps().List(); len(apps) != 0 {
-		t.Fatalf("apps = %+v", apps)
-	}
 }
 
 func TestBotDrafts(t *testing.T) {
@@ -225,9 +183,8 @@ func TestBotDrafts(t *testing.T) {
 		}})
 		return string(raw)
 	}
-	before := len(e.reviews())
 	out, err := e.call("app_call", mail("Plan"))
-	if err != nil || !strings.Contains(out, "Not sent") || len(e.sent()) != 0 || len(e.reviews()) != before {
+	if err != nil || !strings.Contains(out, "Not sent") || len(e.sent()) != 0 {
 		t.Fatalf("a draft = %s %v, calls %q", out, err, e.sent())
 	}
 	d := e.drafts()[0]
@@ -270,16 +227,13 @@ func TestBotDrafts(t *testing.T) {
 	blk, _ := e.svc.botTurnBlock(e.chat(t))
 	mustContain(t, "the bot block", blk, `"Plan" to sam@example.com, kim@example.com: the user changed it and sent it`, `"Second" to sam@example.com: discarded, not sent`)
 
-	// With drafts off, mail the user asked for is reviewed like any other change. On its own the bot still drafts.
+	// With drafts off, mail the user asked for goes out like any other change. On its own the bot still drafts.
 	off := true
 	if _, err := e.svc.UpsertBot(t.Context(), agentproto.BotUpsertInput{ID: e.bot.ID, DraftsOff: &off}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err = e.call("app_call", mail("Third")); err != nil || !strings.Contains(out, `"ok"`) || len(e.sent()) != 2 {
 		t.Fatalf("without drafts = %s %v", out, err)
-	}
-	if r := e.reviews(); !strings.Contains(r[len(r)-1], "Gmail: send_message") {
-		t.Fatal("mail without a draft was not reviewed")
 	}
 	end()
 	if out, err = e.call("app_call", mail("Fourth")); err != nil || !strings.Contains(out, "Not sent") || len(e.sent()) != 2 {

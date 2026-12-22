@@ -51,7 +51,7 @@ func builtInBotToolDecls() []ToolDecl {
 			ExposeToModel: exposeInBotChat,
 			ResolveRisk:   personalAppsRisk,
 			TargetCheck:   TargetCallerSelf,
-			// Auto Review checks each change, so an engine prompt would ask twice.
+			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 			NoEnginePrompt: true,
 		},
 		{
@@ -66,7 +66,7 @@ func builtInBotToolDecls() []ToolDecl {
 			TargetCheck:   TargetCallerSelf,
 			// The card is the question; a prompt before it would ask twice.
 			NoEnginePrompt: true,
-			NoReview:       true,
+			NoBotCheck:     true,
 		},
 		{
 			Name:          ToolSecretRun,
@@ -78,7 +78,7 @@ func builtInBotToolDecls() []ToolDecl {
 			InputSchema:   schemaSecretRun,
 			ExposeToModel: exposeInBotSession,
 			TargetCheck:   TargetCallerSelf,
-			// Auto Review checks each command, so an engine prompt would ask twice.
+			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 			NoEnginePrompt: true,
 		},
 		{
@@ -92,7 +92,7 @@ func builtInBotToolDecls() []ToolDecl {
 			ExposeToModel: exposeInBotSession,
 			ResolveRisk:   botAppsRisk,
 			TargetCheck:   TargetCallerSelf,
-			// Auto Review checks what changes something, so an engine prompt would ask twice.
+			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 			NoEnginePrompt: true,
 		},
 		{
@@ -105,7 +105,7 @@ func builtInBotToolDecls() []ToolDecl {
 			InputSchema:   schemaBotAppCall,
 			ExposeToModel: exposeInBotSession,
 			TargetCheck:   TargetCallerSelf,
-			// Auto Review checks each call, so an engine prompt would ask twice.
+			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 			NoEnginePrompt: true,
 		},
 		{
@@ -120,7 +120,7 @@ func builtInBotToolDecls() []ToolDecl {
 			TargetCheck:   TargetCallerSelf,
 			// A report only lands in the bot's own chat; a prompt would stall the routine until someone answers.
 			NoEnginePrompt: true,
-			NoReview:       true,
+			NoBotCheck:     true,
 		},
 		{
 			Name:          ToolBotRoutine,
@@ -133,7 +133,7 @@ func builtInBotToolDecls() []ToolDecl {
 			ExposeToModel: exposeInBotChat,
 			ResolveRisk:   botRoutineRisk,
 			TargetCheck:   TargetCallerSelf,
-			// Auto Review checks each change, so an engine prompt would ask twice.
+			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 			NoEnginePrompt: true,
 		},
 		{
@@ -148,7 +148,7 @@ func builtInBotToolDecls() []ToolDecl {
 			TargetCheck:   TargetCallerSelf,
 			// The card is the question; a prompt before it would ask twice.
 			NoEnginePrompt: true,
-			NoReview:       true,
+			NoBotCheck:     true,
 		},
 	}
 }
@@ -165,7 +165,7 @@ func botAppsRisk(_ *agentproto.Session, args json.RawMessage) agentproto.Capabil
 }
 
 // personalAppsRisk is read for looking. Where the user is and how they are
-// count as a change, so Auto Review checks each reading.
+// count as a change.
 func personalAppsRisk(_ *agentproto.Session, args json.RawMessage) agentproto.CapabilityRisk {
 	var in struct {
 		App    string `json:"app"`

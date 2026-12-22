@@ -1,9 +1,8 @@
 //go:build !ios && !android
 
-// Package autoreview judges what a bot wants to do before it happens: run it,
-// ask the user, or stop it. It holds the judgement only. Agentsvc finds out
-// what the bot wants, asks a model, and shows the card.
-package autoreview
+// Package botaction describes what a Bot wants to do before it happens: what
+// it is, whether it only looks, and how to know it again when it comes back.
+package botaction
 
 import (
 	"crypto/sha256"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"kong/internal/agentproto"
 )
@@ -26,10 +24,7 @@ const (
 	KindPermission = "permission" // more access for the engine
 )
 
-// maxInputRunes caps the command or the tool inputs the reviewer reads.
-const maxInputRunes = 20000
-
-// Action is one thing a bot wants to do.
+// Action is one thing a Bot wants to do.
 type Action struct {
 	Kind    string
 	Command string // for a command
@@ -55,7 +50,7 @@ func FromRequest(req agentproto.PendingRequest) (a Action, ok bool) {
 			a.Inputs = mustJSON(map[string]string{"network_host": req.NetworkHost, "protocol": req.NetworkProtocol})
 		}
 		_, reason, _, _ := agentproto.ClassifyApprovalRisk(req)
-		a.Reads = reason == agentproto.RiskReasonReadOnly && a.Inputs == ""
+		a.Reads = a.Inputs == "" && (reason == agentproto.RiskReasonReadOnly || readsOnly(a.Command))
 	case agentproto.PendingRequestFileChange:
 		a.Kind, a.Files = KindFiles, req.Changes
 		if req.GrantRoot != "" {
@@ -76,6 +71,10 @@ func FromRequest(req agentproto.PendingRequest) (a Action, ok bool) {
 			a.Command = strings.TrimSpace(req.Command)
 		}
 		// A tool's name is no proof that it only reads, so a.Reads stays unset.
+		if req.Kind == agentproto.PendingRequestMcpElicitation && req.ToolName == "" && a.Inputs == "" {
+			// An app's own question: its words are all that tells it from the next.
+			a.Inputs = mustJSON(map[string]string{"asks": a.Reason})
+		}
 	}
 	return a, true
 }
@@ -118,22 +117,9 @@ func (a Action) Detail() string {
 	return a.Reason
 }
 
-// cut reports whether the action is too long for the reviewer to read in full.
-func (a Action) cut() bool {
-	size := utf8.RuneCountInString(a.Command) + utf8.RuneCountInString(a.Inputs)
-	for _, f := range a.Files {
-		size += utf8.RuneCountInString(f.Diff)
-	}
-	return size > maxInputRunes
-}
-
-// Harmless reports an action that needs no reviewer: it only looks at
-// things, or changes the bot's own work. With an Ask first rule nothing is
-// harmless by itself, because the rule may be about exactly this.
-func (a Action) Harmless(set agentproto.BotReviewSettings) bool {
-	if len(set.RulesFor(agentproto.BotReviewAskFirst)) > 0 {
-		return false
-	}
+// Harmless reports an action that changes nothing of the user's: it only
+// looks at things, or changes the Bot's own work.
+func (a Action) Harmless() bool {
 	return a.Reads || (a.Kind == KindFiles && a.InPlace && a.Inputs == "")
 }
 

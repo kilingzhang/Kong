@@ -21,13 +21,13 @@ const (
 	botLiveRunSource = "bot_live_run"
 	// botOfferSource is something the bot offers, with its buttons.
 	botOfferSource = "bot_offer_card"
-	// botReviewSource is how the review of one action ended.
-	botReviewSource = "bot_review_row"
+	// botCardSource is how the card about one action ended.
+	botCardSource = "bot_card_row"
 )
 
 // isBotTimelineRow reports a row the bot chat projection made to head its own
 // display turn: work the bot started itself is not part of the turn before
-// it, so the earlier turn keeps its footer and duration. The review of an
+// it, so the earlier turn keeps its footer and duration. The card of an
 // action stays in the turn that wanted it.
 func isBotTimelineRow(it *AgentRenderItem) bool {
 	if it == nil {
@@ -105,7 +105,7 @@ type botAutoTurn struct {
 // their work folded. From the message on that the user writes into such a
 // turn, everything shows as in any chat; what the turn did before shows only
 // when the bot had said something. Offers show as cards after the turn that
-// made them. How the review of an action ended shows where it happened, in a
+// made them. How the card about an action ended shows where it happened, in a
 // quiet turn as well, and before the answer once the turn has ended.
 func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRenderItem {
 	items = quietBotGoOns(dropBotHelloWork(items, activeTurnID))
@@ -126,7 +126,7 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 			if turn := autos[botReportTurnID(it)]; turn != nil {
 				turn.report = it.SchedulerEvent.Bot
 			}
-		case botEvent(it) == agentproto.BotEventOffer, botEvent(it) == agentproto.BotEventReview, slices.Contains(botCardEvents, botEvent(it)), isBotChatTool(it):
+		case botEvent(it) == agentproto.BotEventOffer, botEvent(it) == agentproto.BotEventCard, slices.Contains(botCardEvents, botEvent(it)), isBotChatTool(it):
 			found = true
 		}
 	}
@@ -170,8 +170,8 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 				offers, offersTurn = append(offers, card), it.TurnID
 			}
 			continue
-		case agentproto.BotEventReview:
-			row := botReviewRow(it)
+		case agentproto.BotEventCard:
+			row := botCardRow(it)
 			if row == nil {
 				continue
 			}
@@ -218,12 +218,12 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 		}
 	}
 	flushOffers()
-	return reviewsBeforeAnswers(out, activeTurnID)
+	return cardsBeforeAnswers(out, activeTurnID)
 }
 
-// reviewsBeforeAnswers moves the review rows of ended turns down to the next
+// cardsBeforeAnswers moves the card rows of ended turns down to the next
 // answer, so that a row does not split the folded work of a turn in two.
-func reviewsBeforeAnswers(items []*AgentRenderItem, activeTurnID string) []*AgentRenderItem {
+func cardsBeforeAnswers(items []*AgentRenderItem, activeTurnID string) []*AgentRenderItem {
 	out := make([]*AgentRenderItem, 0, len(items))
 	var held []*AgentRenderItem
 	for _, it := range items {
@@ -231,7 +231,7 @@ func reviewsBeforeAnswers(items []*AgentRenderItem, activeTurnID string) []*Agen
 			out = append(out, held...)
 			held = nil
 		}
-		if it.Source == botReviewSource && (activeTurnID == "" || it.TurnID != activeTurnID) {
+		if it.Source == botCardSource && (activeTurnID == "" || it.TurnID != activeTurnID) {
 			held = append(held, it)
 			continue
 		}
@@ -307,13 +307,13 @@ func botOfferCard(it *AgentRenderItem) *AgentRenderItem {
 	}
 }
 
-func botReviewRow(it *AgentRenderItem) *AgentRenderItem {
-	if it.SchedulerEvent.Bot == nil || it.SchedulerEvent.Bot.Review == nil {
+func botCardRow(it *AgentRenderItem) *AgentRenderItem {
+	if it.SchedulerEvent.Bot == nil || it.SchedulerEvent.Bot.Card == nil {
 		return nil
 	}
 	return &AgentRenderItem{
-		ID: "bot-review-" + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: agentproto.TurnItemKindNotification,
-		Source: botReviewSource, Status: "completed", Completed: true, SchedulerEvent: it.SchedulerEvent,
+		ID: "bot-card-" + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: agentproto.TurnItemKindNotification,
+		Source: botCardSource, Status: "completed", Completed: true, SchedulerEvent: it.SchedulerEvent,
 	}
 }
 

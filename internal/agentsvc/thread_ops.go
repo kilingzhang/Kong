@@ -477,7 +477,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 			changedAny = true
 		}
 		if nextRuntime := strings.TrimSpace(upd.RuntimeMode); nextRuntime != "" {
-			nextRuntime = st.RuntimeModeFor(nextRuntime)
+			nextRuntime = agentproto.NormalizeRuntimeMode(nextRuntime)
 			if st.RuntimeMode != nextRuntime {
 				st.RuntimeMode = nextRuntime
 				changedAny = true
@@ -492,6 +492,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if changed {
+		s.shareBotMode(sess)
 		s.syncSelectionMutation(sessionID, priorSess, sess)
 		s.resetSelectionFailover(sessionID, priorSess, sess)
 		if sameEngine && agentproto.EngineForProfile(sess.EffectiveUserSelection()) == sess.EffectiveEngine() {

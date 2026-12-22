@@ -175,10 +175,10 @@ type ToolDecl struct {
 	// NoEnginePrompt marks a write tool whose only effect is on the caller's
 	// own Kong turn, so engines run it without their own approval prompt.
 	NoEnginePrompt bool
-	// NoReview marks a write tool Auto Review leaves alone in a bot's
-	// session: it only keeps the bot's own notes, or is itself a question to
+	// NoBotCheck marks a write tool Kong's check of a bot's calls leaves
+	// alone: it only keeps the bot's own notes, or is itself a question to
 	// the user.
-	NoReview bool
+	NoBotCheck bool
 
 	// ResolveRisk optionally refines Risk from live session state and arguments (for example,
 	// session_update escalating to confirm when raising runtime_mode).
@@ -238,7 +238,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaGoalComplete,
 			ExposeToModel: exposeGoalComplete,
 			TargetCheck:   TargetCallerSelf,
-			NoReview:      true,
+			NoBotCheck:    true,
 		},
 		{
 			Name:          ToolPlanExit,
@@ -250,7 +250,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaOrcExitPlanMode,
 			ExposeToModel: exposeOrcExitPlanMode,
 			TargetCheck:   TargetCallerSelf,
-			NoReview:      true,
+			NoBotCheck:    true,
 		},
 		{
 			Name:          ToolPlanEnter,
@@ -262,7 +262,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaOrcEnterPlanMode,
 			ExposeToModel: exposeOrcEnterPlanMode,
 			TargetCheck:   TargetCallerSelf,
-			NoReview:      true,
+			NoBotCheck:    true,
 		},
 		{
 			Name:          ToolWorktreeStatus,

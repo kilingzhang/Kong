@@ -507,6 +507,34 @@ func TestChangeCheckIns(t *testing.T) {
 	}
 }
 
+// TestChangeTheMode: a new mode alone leaves the agent as it is, so that one
+// that is signed out does not hold it up.
+func TestChangeTheMode(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) {
+		v.Primary = true
+		v.Profile = agentproto.ExecutionProfile{Driver: agentproto.DriverCodex, Model: "gpt-6"}
+		v.RuntimeMode = agentproto.RuntimeModeFullAccess
+	}))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b1"](), tx.BotsAgent())
+	frames(tt)
+	if app.agent.RuntimeMode == nil || *app.agent.RuntimeMode != agentproto.RuntimeModeFullAccess {
+		t.Fatalf("the dialog offers no mode: %+v", app.agent)
+	}
+	*app.agent.RuntimeMode = agentproto.RuntimeModeReadOnly
+	click(t, tt, ui.RoleButton, tx.BotsSave())
+	calls := app.takeCalls()
+	if len(calls) != 1 {
+		t.Fatalf("calls = %q", calls)
+	}
+	var in agentproto.BotUpsertInput
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(calls[0], "upsert ")), &in); err != nil || in.Profile != nil || in.RuntimeMode == nil || *in.RuntimeMode != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("input = %+v, %v", in, err)
+	}
+}
+
 func TestChangeTheAgent(t *testing.T) {
 	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) {
 		v.Primary = true

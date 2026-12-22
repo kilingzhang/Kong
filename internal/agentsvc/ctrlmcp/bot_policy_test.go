@@ -91,7 +91,7 @@ func TestBotReportRunsWithoutAnEnginePrompt(t *testing.T) {
 	t.Fatalf("tools/list in a bot chat is missing %s: %s", ToolBotReport, body)
 }
 
-// TestPersonalAppsRisk has Auto Review check each change, and each reading of
+// TestPersonalAppsRisk counts each change as a write, and each reading of
 // where the user is and how they are.
 func TestPersonalAppsRisk(t *testing.T) {
 	for args, want := range map[string]agentproto.CapabilityRisk{

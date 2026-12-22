@@ -57,7 +57,7 @@ func TestPickBotDevice(t *testing.T) {
 }
 
 func TestBotUsesAnAppOfADevice(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	var calls []agentproto.BotDeviceCall
 	answer := agentproto.BotDeviceAnswerInput{Result: json.RawMessage(`[{"asleep_minutes":432}]`)}
 	e.svc.callbacks.onBotDeviceCall = func(c agentproto.BotDeviceCall) {

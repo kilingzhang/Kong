@@ -3,7 +3,6 @@ package agentchat
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -34,8 +33,6 @@ type BotServerState struct {
 	// choice, empty to follow the host.
 	TimeZone        string
 	TimeZoneSetting string
-	// Review is Auto Review as the host has it.
-	Review agentproto.BotReviewSettings
 	// Apps are what the bots there can use, by name.
 	Apps []agentproto.BotApp
 	// Secrets are the names of the secrets they can use in commands.
@@ -119,14 +116,10 @@ type BotsController struct {
 	pictures map[string][]byte
 	// steppedBack names the primary bots this client asked to step back.
 	steppedBack map[string]bool
-	// review is the newest Auto Review any computer reported, or the user
-	// just set. reviewSent is the one each computer was last sent.
-	review     agentproto.BotReviewSettings
-	reviewSent map[string]int64
-	notices    botNotices
-	signIns    map[appAccountKey]*AppSignIn
-	device     botDevice
-	screens    botScreens
+	notices     botNotices
+	signIns     map[appAccountKey]*AppSignIn
+	device      botDevice
+	screens     botScreens
 
 	// OnNotice shows a bot's notification in this app, or removes it when the
 	// notice says Clear. OnChanged runs after a host's list arrived.
@@ -146,7 +139,7 @@ type BotsController struct {
 
 // NewBotsController creates a BotsController backed by host.
 func NewBotsController(host BotsHost) *BotsController {
-	return &BotsController{host: host, servers: map[string]*BotServerState{}, pictures: map[string][]byte{}, steppedBack: map[string]bool{}, reviewSent: map[string]int64{}, notices: newBotNotices(), signIns: map[appAccountKey]*AppSignIn{}, screens: newBotScreens()}
+	return &BotsController{host: host, servers: map[string]*BotServerState{}, pictures: map[string][]byte{}, steppedBack: map[string]bool{}, notices: newBotNotices(), signIns: map[appAccountKey]*AppSignIn{}, screens: newBotScreens()}
 }
 
 func (c *BotsController) stateFor(serverID string) *BotServerState {
@@ -170,15 +163,11 @@ func (c *BotsController) ApplyList(serverID string, res agentproto.BotListResult
 		c.forgetScreens(c.host.NormalizeServerID(serverID))
 	}
 	st.Bots = res.Bots
-	st.TimeZone, st.TimeZoneSetting, st.Review = res.TimeZone, res.TimeZoneSetting, res.Review
+	st.TimeZone, st.TimeZoneSetting = res.TimeZone, res.TimeZoneSetting
 	st.Apps, st.Secrets = sortApps(res.Apps), res.Secrets
-	if res.Review.UpdatedAtMs > c.review.UpdatedAtMs {
-		c.review = res.Review
-	}
 	st.Loaded, st.Loading, st.Err = true, false, ""
 	c.rev++
 	c.keepOnePrimary()
-	c.keepReviewSame()
 	c.dropReadNotices(c.host.NormalizeServerID(serverID), afterAway)
 	if c.OnChanged != nil {
 		c.OnChanged()
@@ -242,7 +231,6 @@ func (c *BotsController) syncConnections() {
 		st := c.stateFor(sid)
 		if !st.connected {
 			st.connected, st.Loaded, st.userAsked = true, false, false
-			delete(c.reviewSent, sid)
 			c.rev++
 			maps.DeleteFunc(c.pictures, func(_ string, data []byte) bool { return data == nil })
 		}
@@ -726,86 +714,6 @@ func (c *BotsController) SetTimeZoneAsync(zone string, onDone func(error)) {
 				onDone(firstErr)
 			}
 		})
-	}
-}
-
-// Review returns Auto Review as the user set it last, on any computer.
-func (c *BotsController) Review() agentproto.BotReviewSettings {
-	c.refreshCache()
-	return c.review
-}
-
-// SetReviewAsync saves Auto Review on every connected computer. A computer
-// that is away gets it when it is back. It fails only when none took it.
-func (c *BotsController) SetReviewAsync(next agentproto.BotReviewSettings, onDone func(error)) {
-	before := c.review
-	next.UpdatedAtMs = max(time.Now().UnixMilli(), before.UpdatedAtMs+1)
-	ids := c.host.ServerIDs()
-	if len(ids) == 0 {
-		onDone(ErrBotHostOffline)
-		return
-	}
-	c.review = next
-	c.rev++
-	left, saved := len(ids), false
-	var firstErr error
-	for _, sid := range ids {
-		c.sendReview(sid, next, func(err error) {
-			saved, firstErr = saved || err == nil, cmp.Or(firstErr, err)
-			if left--; left > 0 {
-				return
-			}
-			if saved {
-				firstErr = nil
-			} else if c.review.UpdatedAtMs == next.UpdatedAtMs {
-				c.review = before
-				c.rev++
-			}
-			onDone(firstErr)
-		})
-	}
-}
-
-// AllowAlwaysAsync saves the rule an action offered, for the next time.
-func (c *BotsController) AllowAlwaysAsync(rule string, onDone func(error)) {
-	next, err := c.Review().WithAlwaysAllow(NewBotReviewRule(rule, agentproto.BotReviewAllow))
-	if err != nil {
-		onDone(err)
-		return
-	}
-	c.SetReviewAsync(next, onDone)
-}
-
-// NewBotReviewRule makes a rule with its own ID.
-func NewBotReviewRule(text, action string) agentproto.BotReviewRule {
-	return agentproto.BotReviewRule{ID: "rule_" + strings.ToLower(rand.Text()[:16]), Text: strings.TrimSpace(text), Action: action, CreatedAtMs: time.Now().UnixMilli()}
-}
-
-func (c *BotsController) sendReview(serverID string, set agentproto.BotReviewSettings, onDone func(error)) {
-	sid := c.host.NormalizeServerID(serverID)
-	c.reviewSent[sid] = set.UpdatedAtMs
-	var inUse agentproto.BotReviewSettings
-	c.call(sid, "agent.bots.review.save", 15*time.Second, set, &inUse, func(err error) {
-		if err != nil {
-			onDone(err)
-			return
-		}
-		c.stateFor(sid).Review = inUse
-		if inUse.UpdatedAtMs > c.review.UpdatedAtMs {
-			c.review = inUse
-			c.rev++
-		}
-		onDone(nil)
-	})
-}
-
-// keepReviewSame gives the newest Auto Review to the connected computers
-// that have an older one. Each is sent one version once.
-func (c *BotsController) keepReviewSame() {
-	for sid, st := range c.servers {
-		if st.connected && st.Loaded && st.Err == "" && st.Review.UpdatedAtMs < c.review.UpdatedAtMs && c.reviewSent[sid] != c.review.UpdatedAtMs {
-			c.sendReview(sid, c.review, func(error) {})
-		}
 	}
 }
 

@@ -299,7 +299,9 @@ func (s *Service) persistAndDispatchDriverTurn(
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.ClearErrorState()
-		if strings.TrimSpace(plan.RuntimeModeOverride) == "" {
+		// A Bot's mode is only the user's to set. This turn may have read it
+		// before they changed it.
+		if strings.TrimSpace(plan.RuntimeModeOverride) == "" && st.BotID == "" {
 			st.RuntimeMode = effRuntime
 		}
 		if !isScheduledOverride &&

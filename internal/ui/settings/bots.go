@@ -11,21 +11,19 @@ import (
 // copiedNoticeFor is how long the Copy button says Copied.
 const copiedNoticeFor = 2 * time.Second
 
-// BotsSettingsState is the Bots page: the usage it shows, the custom rules
-// being written, and the Import memory dialog.
+// BotsSettingsState is the Bots page: the usage it shows and the Import memory
+// dialog.
 type BotsSettingsState struct {
 	ImportOpen   bool
 	ImportAnswer string
 	CopiedAt     time.Time
 	Usage        botsUsageState
-	Review       botReviewState
 	Computer     botComputerState
 	Keys         botKeysState
 }
 
-// botsSettings is the Bots page: the time zone routines run in, Auto-review
-// with its custom rules, what each computer keeps for bots, what
-// the bots used, and Import memory.
+// botsSettings is the Bots page: the time zone routines run in, what each
+// computer keeps for bots, what the bots used, and Import memory.
 func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	switch s.Nav.Subpage {
 	case botsComputerPage:
@@ -53,11 +51,8 @@ func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 			}
 		})
 		kit.SettingsRule(c, p)
-		s.botReviewRow(c, p, tx)
-		kit.SettingsRule(c, p)
 		kit.SettingsDrillRow(c, "bots-open-computer", p, tx.BotsComputer(), tx.BotsComputerDesc(), "", s.openBotComputer)
 	})
-	s.renderBotReviewRules(c, p, card, tx)
 	s.renderBotsUsage(c, p, card, tx)
 
 	primary, hasPrimary := b.Primary()

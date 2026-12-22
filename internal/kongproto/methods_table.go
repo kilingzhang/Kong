@@ -64,7 +64,6 @@ var methodTable = []MethodSpec{
 	{Name: "agent.bots.new_chat", Lane: LaneNormal, Description: "Clear a bot chat's working context. The timeline, memory, and routines stay."},
 	{Name: "agent.bots.offers.answer", Lane: LaneNormal, Description: "Answer yes or no to something a bot offered, for the user."},
 	{Name: "agent.bots.presence", Lane: LaneNormal, Description: "For apps: say which bot's chat is on screen and whether someone is at this computer, so a bot's message reaches the user where they are."},
-	{Name: "agent.bots.review.save", Lane: LaneNormal, Description: "Save Auto Review's switch and custom rules, unless this computer has newer ones. Returns the ones in use."},
 	{Name: "agent.bots.routines.delete", Lane: LaneNormal, Description: "Delete a bot's routine."},
 	{Name: "agent.bots.routines.enable", Lane: LaneNormal, Description: "Pause or resume a bot's routine."},
 	{Name: "agent.bots.routines.get", Lane: LaneNormal, Idempotent: true, Description: "Get a bot's routine with its run history and webhook address."},

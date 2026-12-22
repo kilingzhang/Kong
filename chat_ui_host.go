@@ -49,7 +49,6 @@ func (h *chatHost) EnsureUsageLimitsForServer(serverID string) {
 	h.a.usage.EnsureLimitsForServer(serverID)
 }
 func (h *chatHost) OpenSettingsCategory(catID string) { h.a.settingsCtrl().OpenSettingsCategory(catID) }
-func (h *chatHost) OpenBotReview(ruleID string)       { h.a.settingsCtrl().OpenBotReview(ruleID) }
 func (h *chatHost) OpenDeviceSettingsForHost(serverID, categoryID string) {
 	h.a.settingsCtrl().OpenDeviceSettingsForHost(serverID, categoryID)
 }

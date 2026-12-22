@@ -177,17 +177,9 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	call("agent.bots.set_primary", agentproto.BotIDInput{ID: bot.ID}, nil)
 	call("agent.bots.settings", map[string]any{"time_zone": "Europe/Paris"}, nil)
 	expectCode(cl.Call(ctx, "agent.bots.settings", map[string]any{"time_zone": "Mars"}, &ok), 400)
-	review := agentproto.BotReviewSettings{UpdatedAtMs: 5, Rules: []agentproto.BotReviewRule{{ID: "r1", Text: "Deleting mail", Action: agentproto.BotReviewAskFirst}}}
-	var inUse agentproto.BotReviewSettings
-	call("agent.bots.review.save", review, &inUse)
-	call("agent.bots.review.save", agentproto.BotReviewSettings{On: true, UpdatedAtMs: 4}, &inUse)
-	if inUse.On || len(inUse.Rules) != 1 {
-		t.Fatalf("an older copy won: %+v", inUse)
-	}
-	expectCode(cl.Call(ctx, "agent.bots.review.save", agentproto.BotReviewSettings{UpdatedAtMs: 6, Rules: []agentproto.BotReviewRule{{ID: "r1", Action: "sometimes"}}}, &ok), 400)
 	call("agent.bots.arrange", agentproto.BotArrangeInput{Bots: []agentproto.BotPlace{{ID: bot.ID, Section: "Work", Order: 3}}}, nil)
 	call("agent.bots.list", nil, &list)
-	if len(list.Review.Rules) != 1 || list.TimeZone != "Europe/Paris" || !list.Bots[0].Primary || list.Bots[0].Section != "Work" {
+	if list.TimeZone != "Europe/Paris" || !list.Bots[0].Primary || list.Bots[0].Section != "Work" {
 		t.Fatalf("list = %+v", list)
 	}
 	var usage agentproto.BotUsageResult

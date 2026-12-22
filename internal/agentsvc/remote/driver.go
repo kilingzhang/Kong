@@ -835,14 +835,7 @@ func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	wait := 5 * time.Minute
-	s.mu.Lock()
-	if s.runtimeMode == agentproto.RuntimeModeReviewed {
-		// Auto Review closes a card nobody answers, and waits for a user who is there.
-		wait = 65 * time.Minute
-	}
-	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, wait)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 
 	var rawArgs json.RawMessage

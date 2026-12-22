@@ -312,7 +312,8 @@ func (d *Driver) commitAntigravityTurnSession(
 		st.SettledAt = nil
 		st.LastError = ""
 		st.LastErrorActionURL = ""
-		if strings.TrimSpace(opts.RuntimeModeOverride) == "" {
+		// A Bot's mode is only the user's to set.
+		if strings.TrimSpace(opts.RuntimeModeOverride) == "" && st.BotID == "" {
 			st.RuntimeMode = persistedRuntime
 		}
 		if persistUserSelection {

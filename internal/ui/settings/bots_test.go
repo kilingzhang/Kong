@@ -48,10 +48,6 @@ func (h *fakeBotsHost) CallServerNode(_ context.Context, _, method string, param
 	case agentproto.BotSettingsInput:
 		h.list.TimeZoneSetting, h.list.TimeZone = *in.TimeZone, *in.TimeZone
 	}
-	if in, ok := params.(agentproto.BotReviewSettings); ok {
-		h.list.Review = in
-		*out.(*agentproto.BotReviewSettings) = in
-	}
 	switch out := out.(type) {
 	case *agentproto.BotListResult:
 		*out = h.list
@@ -275,99 +271,5 @@ func TestBotsUsageChart(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(tx.BotsUsageEmpty()) {
 		t.Fatalf("no usage should say so, texts=%v", tt.Texts())
-	}
-}
-
-// TestCustomRules walks Auto-review on the Bots page: switch it on, which shows
-// the rules, add one, change it, delete it, and switch the whole thing off,
-// which hides the rules and keeps them.
-func TestCustomRules(t *testing.T) {
-	for _, lang := range []string{"en", "zh-Hans"} {
-		host := newFakeHost()
-		host.prefs.Interface.Language = lang
-		bh := withBots(host, testBotView("b1", "Assistant", true))
-		bh.list.Review = agentproto.BotReviewSettings{UpdatedAtMs: 5, Rules: []agentproto.BotReviewRule{
-			{ID: "r1", Text: "send any email outside the company", Action: agentproto.BotReviewAskFirst},
-			{ID: "r2", Text: "run `git status` and the tests in ~/reports, whatever the branch is called, and read the log files they leave behind", Action: agentproto.BotReviewAllow},
-		}}
-		s := New(host)
-		s.Window.InWindowOpen = true
-		s.Navigate(CategoryIndex("bots"))
-		tx := locales.In(lang)
-		tt := newBotsSettingsTester(host, s)
-		tt.Frame()
-		click := func(label string) {
-			t.Helper()
-			if err := tt.Click(label); err != nil {
-				t.Fatalf("click %s: %v", label, err)
-			}
-			tt.Frame()
-		}
-		rules := func() string {
-			var out []string
-			for _, r := range bh.list.Review.Rules {
-				out = append(out, r.Action+":"+r.Text)
-			}
-			return strings.Join(out, " | ")
-		}
-		if bh.list.Review.On || tt.HasText(tx.BotsReviewRulesNote()) || !tt.HasText(tx.BotsReviewOffDesc()) {
-			t.Fatalf("bots act without asking until the user wants a check: texts=%v", tt.Texts())
-		}
-		click(tx.BotsReview())
-		if !bh.list.Review.On || !tt.HasText(tx.BotsReviewRulesNote()) {
-			t.Fatalf("switched on: %+v, texts=%v", bh.list.Review, tt.Texts())
-		}
-		saveSettingsShot(tt, "bots-review-rules-"+lang+".png")
-		tt.SetSize(390, 1000)
-		tt.SetDark(true)
-		tt.Frame()
-		saveSettingsShot(tt, "bots-review-rules-"+lang+"-phone-dark.png")
-		tt.SetSize(920, 900)
-		tt.SetDark(false)
-		tt.Frame()
-
-		// Nothing to add until an action is described.
-		_ = tt.Click(tx.BotsReviewRuleAdd())
-		if len(bh.list.Review.Rules) != 2 {
-			t.Fatalf("an empty rule was saved: %v", bh.calls)
-		}
-		box, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsReviewRuleWhen())
-		if !ok || box.Placeholder != tx.BotsReviewRuleHint() {
-			t.Fatalf("rule box = %+v, %v", box, ok)
-		}
-		tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
-		tt.Type("post in the team channel")
-		tt.Frame()
-		click(tx.BotsReviewAllowRule())
-		click(tx.BotsReviewRuleAdd())
-		if got := bh.list.Review.Rules; len(got) != 3 || got[2].Text != "post in the team channel" || got[2].Action != agentproto.BotReviewAllow || got[2].ID == "" {
-			t.Fatalf("rules = %s", rules())
-		}
-		if s.Bots.Review.Add.Text != "" {
-			t.Fatal("the form keeps the rule it added")
-		}
-
-		// The card's Edit rule opens the rule it names.
-		s.OpenBotReview("r1")
-		tt.Frame()
-		tt.Type(" or chat")
-		tt.Frame()
-		saveSettingsShot(tt, "bots-review-edit-"+lang+".png")
-		click(tx.BotsReviewRuleSave())
-		if got := bh.list.Review.Rules[0]; got.ID != "r1" || got.Text != "send any email outside the company or chat" || got.Action != agentproto.BotReviewAskFirst {
-			t.Fatalf("rules = %s", rules())
-		}
-		click(tx.BotsReviewRuleEdit())
-		click(tx.BotsReviewRuleCancel())
-		click(tx.BotsReviewRuleDelete())
-		if got := bh.list.Review.Rules; len(got) != 2 || got[0].ID != "r2" {
-			t.Fatalf("rules = %s", rules())
-		}
-
-		click(tx.BotsReview())
-		if got := bh.list.Review; got.On || len(got.Rules) != 2 || tt.HasText(tx.BotsReviewRulesNote()) || !tt.HasText(tx.BotsReviewOffDesc()) {
-			t.Fatalf("switched off: %+v, texts=%v", got, tt.Texts())
-		}
-		saveSettingsShot(tt, "bots-review-off-"+lang+".png")
 	}
 }

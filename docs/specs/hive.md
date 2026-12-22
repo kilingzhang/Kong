@@ -217,7 +217,7 @@ Declared once in `ctrlmcp.Gateway`; the CLI exposes the same set as `kong room <
 
 `session_targets` lists, for each computer, its installed agents with their models and whether it can mount the project, so an agent that opens a room chooses from what is there. Each computer answers for itself, within five seconds; one that does not lists no agents. A long list of models is cut at 30 with a count of the rest.
 
-Every reply of `room_task` returns the member's task, what is free, and what is new since it last looked. `room_read` is a `read` risk; the others are `write`. Auto Review ([bots.md](bots.md) 9.2) sees only a Bot's `room_open`, because it starts sessions; the steps of a room are its own work.
+Every reply of `room_task` returns the member's task, what is free, and what is new since it last looked. `room_read` is a `read` risk; the others are `write`. A Bot's `room_open` starts sessions, which take the Bot's mode ([bots.md](bots.md) 9.2); the steps of a room are its own work.
 
 ## 7. Interface
 

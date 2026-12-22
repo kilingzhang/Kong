@@ -30,22 +30,13 @@ func (s Session) ActsAsBot() bool {
 	return s.IsBotChat() || s.IsBotCheckIn()
 }
 
-// RuntimeModeFor resolves the mode a turn asks for. A bot itself always works
-// under Auto Review, whatever a client sends.
+// RuntimeModeFor resolves the mode a turn asks for. A Bot's sessions keep the
+// mode the user picked for it, whatever a turn asks for.
 func (s Session) RuntimeModeFor(requested string) string {
-	if s.ActsAsBot() {
-		return RuntimeModeReviewed
-	}
-	if strings.TrimSpace(requested) == "" {
+	if strings.TrimSpace(requested) == "" || s.BotID != "" {
 		requested = s.RuntimeMode
 	}
 	return NormalizeRuntimeMode(requested)
-}
-
-// Reviewed reports whether Auto Review answers for this session: it is a
-// bot's, and its engine asks before it acts.
-func (s Session) Reviewed() bool {
-	return s.BotID != "" && NormalizeRuntimeMode(s.RuntimeMode) == RuntimeModeReviewed
 }
 
 // SessionAlwaysNeedsThreadReadTool reports whether the session's lineage or portable side-chat

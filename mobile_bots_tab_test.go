@@ -21,8 +21,9 @@ func testBot(id, name string, created int64, change func(*agentproto.BotView)) a
 			ID: id, Name: name, Avatar: agentproto.BotAvatarFor(uint64(created) * 13), Language: "en",
 			ChatSessionID: "chat-" + id, CreatedAt: created,
 		},
-		Profile: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex},
-		State:   agentproto.BotStateQuiet,
+		Profile:     agentproto.ExecutionProfile{Driver: agentproto.EngineCodex},
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		State:       agentproto.BotStateQuiet,
 	}
 	if change != nil {
 		change(&v)

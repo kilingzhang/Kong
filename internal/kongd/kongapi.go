@@ -38,7 +38,7 @@ const kongAPIResultLimit = 48 << 10
 // tickets for live connections, and calls forwarded for an attached
 // workspace. The wsfs file-sync protocol is wiring too. server.stop is left
 // out as well: a stopped Kong stays stopped until someone at that computer
-// opens it again. Answering an offer, changing Auto Review, and saying how bots
+// opens it again. Answering an offer and saying how bots
 // may use a computer are the user's alone, and so are sending a draft, taking
 // over a bot's browser, saving a key, and removing one of the user's devices.
 // So is speaking, answering, or handing out work in a room as the person: a
@@ -66,7 +66,7 @@ var kongAPIWiring = map[string]bool{
 	"workspace.loopback_ticket": true, "device.hub_ticket": true,
 	"remotehost.capture.start": true, "remotehost.capture.stop": true,
 	"workspace.capability": true, "server.stop": true, "agent.bots.offers.answer": true,
-	"agent.bots.presence": true, "agent.bots.review.save": true, "agent.bots.drafts.answer": true,
+	"agent.bots.presence": true, "agent.bots.drafts.answer": true,
 	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
 	"agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
@@ -74,8 +74,8 @@ var kongAPIWiring = map[string]bool{
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed
-// at a session Auto Review watches, they would let a bot allow its own
-// actions or put words in the user's mouth.
+// at a bot's session, they would let a bot allow its own actions or put words
+// in the user's mouth.
 var kongAPIForUser = map[string]bool{
 	"agent.request.respond": true, "agent.turn.start": true, "agent.turn.enqueue": true, "agent.turn.steer": true,
 }
@@ -126,7 +126,7 @@ func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service)
 		ExposeToModel: func(sess *agentproto.Session) bool { return sess != nil && sess.ActsAsBot() },
 		ResolveRisk:   kongAPIRisk,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
-		// Auto Review checks each change, so an engine prompt would ask twice.
+		// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 		NoEnginePrompt: true,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return s.handleKongAPI(ctx, svc, caller.SessionID, args)
@@ -160,7 +160,7 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	case "describe":
 		return s.kongAPIDescribe(strings.TrimSpace(in.Method))
 	case "call":
-		return s.kongAPICall(ctx, svc, in)
+		return s.kongAPICall(ctx, svc, sessionID, in)
 	}
 	return nil, kongAPIError("bad_request", "action must be find, describe, or call")
 }
@@ -262,7 +262,7 @@ func (s *Server) kongAPIDescribe(method string) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
-func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, in kongAPIArgs) (json.RawMessage, error) {
+func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sessionID string, in kongAPIArgs) (json.RawMessage, error) {
 	method := strings.TrimSpace(in.Method)
 	if _, err := kongAPICallable(method); err != nil {
 		return nil, err
@@ -277,6 +277,10 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, in kong
 	if method == "agent.bots.upsert" && turnsDraftsOff(params) {
 		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user can turn drafts off, in the menu of a draft")
 	}
+	params, err := keepBotMode(svc, sessionID, method, params)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := s.kongAPIRun(ctx, method, params, in.Host)
 	if err != nil {
 		return nil, err
@@ -289,6 +293,68 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, in kong
 		out["result"] = raw
 	}
 	return json.Marshal(out)
+}
+
+// sessionStarts are the methods that make a session from nothing or from
+// another one, and take its mode.
+var sessionStarts = map[string]bool{
+	"agent.session.create": true, "agent.session.fork": true, "agent.sidechat.create": true, "agent.room.open": true,
+}
+
+// keepBotMode keeps a bot from getting more freedom than the user gave it: it
+// changes no bot's mode, gives no session more than its own, and what it makes
+// without saying starts in its own.
+func keepBotMode(svc *agentsvc.Service, sessionID, method string, params json.RawMessage) (json.RawMessage, error) {
+	denied := func(why string) error { return kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, why) }
+	mine, _, ok := svc.FindSessionAny(sessionID)
+	if !ok {
+		return nil, denied("the calling bot is gone")
+	}
+	above := func(mode string) bool {
+		return agentproto.RuntimeModeRank(mode) > agentproto.RuntimeModeRank(mine.RuntimeMode)
+	}
+	var in struct {
+		ID          string  `json:"id"`
+		SessionID   string  `json:"session_id"`
+		RuntimeMode *string `json:"runtime_mode"`
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(params, &in); err != nil {
+		return nil, kongAPIError("bad_request", err.Error())
+	}
+	if err := json.Unmarshal(params, &fields); err != nil {
+		return nil, kongAPIError("bad_request", err.Error())
+	}
+	starts := sessionStarts[method]
+	switch method {
+	case "agent.bots.duplicate":
+		// A copy takes the mode of the bot it copies.
+		if source, ok := svc.Bot(in.ID); ok {
+			if chat, _, ok := svc.FindSessionAny(source.ChatSessionID); ok && above(chat.RuntimeMode) {
+				return nil, denied("that bot may do more than you; make a new one with agent.bots.upsert instead")
+			}
+		}
+	case "agent.bots.upsert":
+		if in.RuntimeMode != nil {
+			return nil, denied("only the user can change a bot's mode, in the menu of its chat")
+		}
+		starts = strings.TrimSpace(in.ID) == ""
+	case "agent.session.set_selection":
+		if target, _, ok := svc.FindSessionAny(in.SessionID); ok && target.BotID != "" && in.RuntimeMode != nil && *in.RuntimeMode != "" {
+			return nil, denied("only the user can change a bot's mode, in the menu of its chat")
+		}
+	}
+	if in.RuntimeMode != nil && *in.RuntimeMode != "" {
+		if above(*in.RuntimeMode) {
+			return nil, denied("you cannot give a session more than your own mode, " + agentproto.NormalizeRuntimeMode(mine.RuntimeMode))
+		}
+		return params, nil
+	}
+	if !starts {
+		return params, nil
+	}
+	fields["runtime_mode"], _ = json.Marshal(agentproto.NormalizeRuntimeMode(mine.RuntimeMode))
+	return json.Marshal(fields)
 }
 
 // turnsDraftsOff reports whether a change to a bot would let it send without a draft.

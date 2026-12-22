@@ -21,9 +21,6 @@ import (
 // botNotifyDelay coalesces bot list broadcasts caused by bursts of session updates.
 const botNotifyDelay = 150 * time.Millisecond
 
-// botRuntimeMode is how bot chats run: the engine asks, and Auto Review answers.
-const botRuntimeMode = agentproto.RuntimeModeReviewed
-
 // botsProjectName names the hidden project all bot chats live in.
 const botsProjectName = "Bots"
 
@@ -39,7 +36,7 @@ type botManager struct {
 	meta              botsMetaDoc
 	files             *botFiles
 	engine            botEngine
-	review            botReviewState
+	refused           botRefusals
 	apps              *apphub.Hub
 	secrets           *botsecrets.Store
 	browser           *botBrowserState
@@ -81,8 +78,7 @@ type botsMetaDoc struct {
 	// CheckIns is each bot's check-ins, by bot ID.
 	CheckIns map[string]*botCheckInState `json:"check_ins,omitempty"`
 	// OwnTurns are the turns under way that bots started themselves, by chat.
-	OwnTurns map[string]*botOwnTurn       `json:"own_turns,omitempty"`
-	Review   agentproto.BotReviewSettings `json:"review,omitzero"`
+	OwnTurns map[string]*botOwnTurn `json:"own_turns,omitempty"`
 	// Access is how bots may use this computer, empty until the user chose.
 	Access string `json:"access,omitempty"`
 }
@@ -134,6 +130,7 @@ func (s *Service) initBots() {
 	s.loadBotRoutines()
 	s.recoverBots()
 	s.moveOldBots(old, metaJSON)
+	s.leaveReviewedMode(metaJSON)
 	s.restoreBotAsks()
 	s.startBotEngine()
 }
@@ -218,7 +215,7 @@ func (s *Service) repairBotChat(ctx context.Context, b agentproto.Bot) (string, 
 		_, _, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) { st.ProjectID = proj.ID })
 		return sess.ID, err
 	}
-	chat, err := s.createBotChat(ctx, b, s.defaultBotProfile())
+	chat, err := s.createBotChat(ctx, b, s.defaultBotProfile(), agentproto.RuntimeModeFullAccess)
 	if err != nil {
 		return "", err
 	}
@@ -248,7 +245,7 @@ func (s *Service) ensureBotsProject() (agentproto.Project, error) {
 	return proj, nil
 }
 
-func (s *Service) createBotChat(ctx context.Context, b agentproto.Bot, profile agentproto.ExecutionProfile) (agentproto.Session, error) {
+func (s *Service) createBotChat(ctx context.Context, b agentproto.Bot, profile agentproto.ExecutionProfile, mode string) (agentproto.Session, error) {
 	proj, err := s.ensureBotsProject()
 	if err != nil {
 		return agentproto.Session{}, err
@@ -258,7 +255,7 @@ func (s *Service) createBotChat(ctx context.Context, b agentproto.Bot, profile a
 		ProjectID:     proj.ID,
 		Title:         b.Name,
 		UserSelection: &profile,
-		RuntimeMode:   botRuntimeMode,
+		RuntimeMode:   mode,
 		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindBot},
 		BotID:         b.ID,
 	})
@@ -365,6 +362,9 @@ func (s *Service) applyBotInput(b *agentproto.Bot, in agentproto.BotUpsertInput)
 	if in.DraftsOff != nil {
 		b.DraftsOff = *in.DraftsOff
 	}
+	if in.RuntimeMode != nil && !slices.Contains(botModes, *in.RuntimeMode) {
+		return &agentproto.BotInvalidError{Field: "runtime_mode", Reason: "use one of " + strings.Join(botModes, ", ")}
+	}
 	if in.NotificationsOff != nil {
 		b.NotificationsOff = *in.NotificationsOff
 	}
@@ -422,7 +422,11 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 		}
 		profile = p
 	}
-	chat, err := s.createBotChat(ctx, b, profile)
+	mode := agentproto.RuntimeModeFullAccess
+	if in.RuntimeMode != nil {
+		mode = *in.RuntimeMode
+	}
+	chat, err := s.createBotChat(ctx, b, profile, mode)
 	if err != nil {
 		return agentproto.BotView{}, err
 	}
@@ -462,10 +466,16 @@ func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (
 			return agentproto.BotView{}, err
 		}
 	}
-	if chatOK && in.Profile != nil {
-		p, err := s.checkBotProfile(*in.Profile)
-		if err != nil {
-			return agentproto.BotView{}, err
+	if chatOK && (in.Profile != nil || in.RuntimeMode != nil) {
+		p, mode := chat.EffectiveUserSelection(), chat.RuntimeMode
+		if in.Profile != nil {
+			var err error
+			if p, err = s.checkBotProfile(*in.Profile); err != nil {
+				return agentproto.BotView{}, err
+			}
+		}
+		if in.RuntimeMode != nil {
+			mode = *in.RuntimeMode
 		}
 		if _, _, err := s.SetSessionSelectionFull(chat.ID, agentproto.SessionSelectionUpdate{
 			Engine:             agentproto.EngineForProfile(p),
@@ -473,7 +483,7 @@ func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (
 			Model:              p.Model,
 			Effort:             p.Effort,
 			ServiceTier:        p.ServiceTier,
-			RuntimeMode:        chat.RuntimeMode,
+			RuntimeMode:        mode,
 		}); err != nil {
 			return agentproto.BotView{}, err
 		}
@@ -583,7 +593,8 @@ func (s *Service) DuplicateBot(ctx context.Context, botID, name string) (agentpr
 	in := agentproto.BotUpsertInput{Name: &name, Label: &src.Label, Avatar: &src.Avatar, Language: &src.Language, Section: &src.Section, Pinned: &src.Pinned}
 	if chat, _, found := s.store.FindSession(src.ChatSessionID); found {
 		p := chat.EffectiveUserSelection()
-		in.Profile = &p
+		mode := agentproto.NormalizeRuntimeMode(chat.RuntimeMode)
+		in.Profile, in.RuntimeMode = &p, &mode
 	}
 	view, err := s.UpsertBot(ctx, in)
 	if err != nil {
@@ -673,7 +684,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	if err := m.files.remove(b.ID); err != nil {
 		s.diagEvent("agent", "bots.files_remove_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 	}
-	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool { return a.BotID == b.ID })
+	s.closeBotAsks(agentproto.BotCardClosed, func(a botAsk) bool { return a.BotID == b.ID })
 	s.clearBotNotice(b.ID)
 
 	m.mu.Lock()
@@ -726,7 +737,7 @@ func (s *Service) NewBotChat(ctx context.Context, botID string) error {
 	if _, err := s.ClearSessionContext(ctx, b.ChatSessionID); err != nil {
 		return err
 	}
-	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool { return a.WorkID == b.ChatSessionID })
+	s.closeBotAsks(agentproto.BotCardClosed, func(a botAsk) bool { return a.WorkID == b.ChatSessionID })
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
 		Module:    agentproto.SchedulerModuleBot,
 		EventKind: agentproto.BotEventNewChat,
@@ -803,7 +814,7 @@ func (s *Service) primaryBot() (agentproto.Bot, bool) {
 
 // ListBots returns every bot with its computed state.
 func (s *Service) ListBots() agentproto.BotListResult {
-	out := agentproto.BotListResult{Bots: []agentproto.BotView{}, TimeZone: agentproto.ServerLocalTimeZoneName(), Review: s.BotReview()}
+	out := agentproto.BotListResult{Bots: []agentproto.BotView{}, TimeZone: agentproto.ServerLocalTimeZoneName()}
 	if s == nil || s.bots == nil {
 		return out
 	}
@@ -864,6 +875,7 @@ func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot
 	}
 	if chat != nil {
 		v.Profile = chat.EffectiveUserSelection()
+		v.RuntimeMode = agentproto.NormalizeRuntimeMode(chat.RuntimeMode)
 	}
 	s.bots.mu.Lock()
 	s.fillBotActivityLocked(&v, chat)

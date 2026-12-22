@@ -21,7 +21,7 @@ import (
 // browserEnv is a bot with a real browser and a small shop to use it on.
 // Name the browser with KONG_TEST_BROWSER.
 type browserEnv struct {
-	*reviewEnv
+	*cardEnv
 	shop string
 	sent chan string // forms that reached the shop
 }
@@ -32,7 +32,7 @@ func newBrowserEnv(t *testing.T) *browserEnv {
 	if exe == "" {
 		t.Skip("KONG_TEST_BROWSER is not set")
 	}
-	e := &browserEnv{reviewEnv: newReviewEnv(t), sent: make(chan string, 10)}
+	e := &browserEnv{cardEnv: newCardEnv(t), sent: make(chan string, 10)}
 	e.svc.openBotBrowser(exe, "--ignore-certificate-errors")
 	mux := http.NewServeMux()
 	page := func(path, body string) {
@@ -55,7 +55,7 @@ func newBrowserEnv(t *testing.T) *browserEnv {
 	return e
 }
 
-// use runs a tool the way the gateway does: the review first, then the tool.
+// use runs a tool the way the gateway does: the check first, then the tool.
 func (e *browserEnv) use(t *testing.T, tool, args string) (string, error) {
 	t.Helper()
 	ctx, raw, sid := t.Context(), json.RawMessage(args), e.bot.ChatSessionID
@@ -66,7 +66,7 @@ func (e *browserEnv) use(t *testing.T, tool, args string) (string, error) {
 		if in.Action == "look" || in.Action == "read" {
 			risk = agentproto.CapabilityRiskRead
 		}
-		if err := e.svc.ReviewBotTool(ctx, sid, tool, risk, raw); err != nil {
+		if err := e.svc.CheckBotTool(ctx, sid, tool, risk, raw); err != nil {
 			return "", err
 		}
 	}
@@ -108,34 +108,19 @@ func (e *browserEnv) settled(t *testing.T) {
 	botWait(t, "the turn to end", func() bool { return !e.svc.isTurnActive(e.bot.ChatSessionID) })
 }
 
-func TestBotBrowserReviewsWhatCounts(t *testing.T) {
+func TestBotUsesTheBrowser(t *testing.T) {
 	e := newBrowserEnv(t)
 	end := e.begin(t, "Buy beans")
 	defer end()
 	page := e.must(t, "browser", `{"action":"open","address":%q}`, e.shop)
 	e.must(t, "browser", `{"action":"look","picture":true}`)
-	if n := len(e.reviews()); n != 0 {
-		t.Fatalf("looking was reviewed %d times", n)
-	}
 	out := e.must(t, "browser", `{"action":"click","ref":%q,"reason":"They want beans"}`, pageRef(t, page, "Add to cart"))
 	mustContain(t, "the page", out, "In the cart")
-	if r := e.reviews(); len(r) != 1 || !strings.Contains(r[0], `\"element\":\"button \\\"Add to cart\\\"\"`) || !strings.Contains(r[0], "They want beans") {
-		t.Fatalf("the reviewer read %q", r)
-	}
 	e.must(t, "browser", `{"action":"click","ref":%q}`, pageRef(t, page, "Sign in"))
-	if n := len(e.reviews()); n != 1 {
-		t.Fatal("a link was reviewed")
-	}
-	e.answers(`{"decision":"block","why":"It sends data"}`)
 	page = e.must(t, "browser", `{"action":"look"}`)
-	if _, err := e.use(t, "browser", fmt.Sprintf(`{"action":"type","ref":%q,"text":"ann","submit":true}`, pageRef(t, page, "Email"))); err == nil || !strings.Contains(err.Error(), "It sends data") {
-		t.Fatalf("a blocked step: %v", err)
-	}
-	if len(e.sent) != 0 {
-		t.Fatal("the form was sent")
-	}
-	if row := e.lastRow(t); !strings.HasPrefix(row.Detail, agentproto.SiteName(e.shop)+"\n") || !strings.Contains(row.Detail, "ann") {
-		t.Fatalf("the row names no website or text: %+v", row)
+	e.must(t, "browser", `{"action":"type","ref":%q,"text":"ann"}`, pageRef(t, page, "Email"))
+	if cards := e.svc.PendingRequests(e.bot.ChatSessionID); len(cards) != 0 {
+		t.Fatalf("cards = %+v", cards)
 	}
 	list := e.svc.BotScreens(e.bot.ID).Screens
 	if len(list) != 1 || list[0].Title != "Login" || list[0].SessionID != e.bot.ChatSessionID {
@@ -180,11 +165,6 @@ func TestUserSignsInForTheBot(t *testing.T) {
 	mustContain(t, "the page", e.must(t, "browser", `{"action":"click","ref":%q}`, pageRef(t, page, "Sign in")), "Welcome ann")
 	if got := <-e.sent; got != "pw=hunter22&user=ann" {
 		t.Fatalf("the shop got %s", got)
-	}
-	for _, r := range e.reviews() {
-		if strings.Contains(r, "hunter22") {
-			t.Fatal("the reviewer reads the password")
-		}
 	}
 }
 
@@ -336,38 +316,4 @@ func TestUserEndsTheWork(t *testing.T) {
 		t.Fatalf("events = %+v", evs)
 	}
 	e.noPrompts(t, before, "the user ended it")
-}
-
-func TestHarmlessSteps(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		e    botbrowser.Element
-		want bool
-	}{
-		{"a link", botbrowser.Element{Role: "link", Name: "About us", Link: "https://a.example/about"}, true},
-		{"a link that ends something", botbrowser.Element{Role: "link", Name: "Unsubscribe", Link: "https://a.example/u"}, false},
-		{"a link that carries data", botbrowser.Element{Role: "link", Name: "Next", Link: "https://a.example/?d=" + strings.Repeat("x", 500)}, false},
-		{"a link that runs code", botbrowser.Element{Role: "link", Name: "Go", Link: "javascript:pay()"}, false},
-		{"a tab", botbrowser.Element{Role: "tab", Name: "Reviews"}, true},
-		{"a menu", botbrowser.Element{Role: "button", Name: "Account", Opens: true}, true},
-		{"a cookie notice", botbrowser.Element{Role: "button", Name: " Accept  all "}, true},
-		{"a search", botbrowser.Element{Role: "button", Name: "Go", Submits: true, Search: true}, true},
-		{"a form", botbrowser.Element{Role: "button", Name: "Close", Submits: true}, false},
-		{"a button", botbrowser.Element{Role: "button", Name: "Publish"}, false},
-		{"a switch", botbrowser.Element{Role: "switch", Name: "Public"}, false},
-		{"something without a name", botbrowser.Element{Role: "div"}, false},
-	} {
-		if got := harmlessClick(tc.e); got != tc.want {
-			t.Errorf("%s: harmless = %v", tc.name, got)
-		}
-	}
-	field := botbrowser.Element{Role: "textbox", Field: true}
-	for key, want := range map[string]bool{"a": true, "Backspace": true, "Enter": false, "Mod+Enter": false, "Shift+Enter": false} {
-		if got := harmlessKey(key, field); got != want {
-			t.Errorf("%s: harmless = %v", key, got)
-		}
-	}
-	if harmlessKey("e", botbrowser.Element{Role: "button"}) || !harmlessKey("Enter", botbrowser.Element{Field: true, Search: true}) {
-		t.Error("a shortcut runs unseen, or a search is held up")
-	}
 }

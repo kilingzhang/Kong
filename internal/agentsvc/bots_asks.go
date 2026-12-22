@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc/autoreview"
+	"kong/internal/agentsvc/botaction"
 )
 
 // A bot never stops to wait for the user. An action they have to allow, or a
@@ -72,15 +72,15 @@ func (a botAsk) open() bool { return a.Answer == nil }
 
 func (a botAsk) allowed() bool { return a.Answer != nil && acceptsRequest(*a.Answer) }
 
-// text says what the bot wants, for the bot and the reviewer.
+// text says what the bot wants, for the bot.
 func (a botAsk) text() string {
 	if a.Req.Kind == agentproto.PendingRequestUserInput {
 		return botRequestText(a.Req)
 	}
-	act, _ := autoreview.FromRequest(a.Req)
-	title, detail := "", firstNonEmptyString(reviewDetail(act, a.Req), strings.TrimSpace(a.Req.Reason))
-	if a.Req.Review != nil {
-		title = a.Req.Review.Title
+	act, _ := botaction.FromRequest(a.Req)
+	title, detail := "", firstNonEmptyString(cardDetail(act, a.Req), strings.TrimSpace(a.Req.Reason))
+	if a.Req.Card != nil {
+		title = a.Req.Card.Title
 	}
 	if title != "" && detail != "" && title != detail {
 		detail = title + "\n" + detail
@@ -100,12 +100,18 @@ func botAskKey(req agentproto.PendingRequest) string {
 			req.ToolArguments = string(raw)
 		}
 	}
-	if a, ok := autoreview.FromRequest(req); ok {
+	if a, ok := botaction.FromRequest(req); ok {
 		return a.Key()
 	}
 	raw, _ := json.Marshal([]any{req.Kind, req.ServerName, req.Reason, req.ElicitationURL, req.ElicitationFields, req.Questions})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// settlingRequest is an approval Kong looks at right now.
+type settlingRequest struct {
+	req    agentproto.PendingRequest
+	cancel context.CancelFunc
 }
 
 // resolveRequest turns a decision into what the engine or the tool waits for.
@@ -114,26 +120,27 @@ type resolveRequest = func(agentproto.RequestDecision) (any, string, error)
 // answerForBot answers a request of a bot's session at once: the action runs,
 // or it does not, or the user gets a card and the bot goes on without it.
 func (s *Service) answerForBot(ctx context.Context, req agentproto.PendingRequest, defaultResp any, resolve resolveRequest) (any, error) {
-	// Stopping the turn stops its review, up to the moment the card opens.
+	// Stopping the turn stops this too, up to the moment the card opens:
+	// finding out about another computer takes a while.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	reviewing := &reviewingRequest{req: clonePendingRequest(req), cancel: cancel}
+	settling := &settlingRequest{req: clonePendingRequest(req), cancel: cancel}
 	s.reqs.reqMu.Lock()
-	if s.reqs.reviewing == nil {
-		s.reqs.reviewing = map[*reviewingRequest]struct{}{}
+	if s.reqs.settling == nil {
+		s.reqs.settling = map[*settlingRequest]struct{}{}
 	}
-	s.reqs.reviewing[reviewing] = struct{}{}
+	s.reqs.settling[settling] = struct{}{}
 	s.reqs.reqMu.Unlock()
 	defer func() {
 		s.reqs.reqMu.Lock()
-		delete(s.reqs.reviewing, reviewing)
+		delete(s.reqs.settling, settling)
 		s.reqs.reqMu.Unlock()
 	}()
 	sess, _, ok := s.store.FindSession(req.SessionID)
 	if !ok {
 		return defaultResp, nil
 	}
-	resp, answered := s.reviewBotRequest(ctx, &req, resolve)
+	resp, answered := s.settleBotRequest(ctx, &req, resolve)
 	if !answered && ctx.Err() == nil {
 		resp, answered = s.askLater(ctx, sess, req, resolve)
 	}
@@ -154,7 +161,7 @@ func (s *Service) askLater(ctx context.Context, sess agentproto.Session, req age
 		return s.refuseBot(sess, req, resolve, askedSecret)
 	}
 	s.openBotAsk(ctx, sess, req)
-	if _, isAction := autoreview.FromRequest(req); !isAction {
+	if _, isAction := botaction.FromRequest(req); !isAction {
 		return s.refuseBot(sess, req, resolve, askedQuestion)
 	}
 	return s.refuseBot(sess, req, resolve, askedForOK)
@@ -162,7 +169,7 @@ func (s *Service) askLater(ctx context.Context, sess agentproto.Session, req age
 
 // refuseBot answers a request with no, and has the bot hear why.
 func (s *Service) refuseBot(sess agentproto.Session, req agentproto.PendingRequest, resolve resolveRequest, why string) (resp any, answered bool) {
-	d := agentproto.RequestDecision{Action: "decline", HandlerAttribution: agentproto.HandledByAutoReview, Answers: reviewReason(why)}
+	d := agentproto.RequestDecision{Action: "decline", HandlerAttribution: agentproto.HandledByKong, Answers: map[string][]string{"reason": {why}}}
 	codex := sess.ActiveEngine() == agentproto.EngineCodex && !fromKongTools(req)
 	if codex || req.Kind == agentproto.PendingRequestMcpElicitation {
 		// Codex has no place for a reason, and neither has an app's question.
@@ -234,7 +241,7 @@ func (s *Service) openBotAsk(ctx context.Context, sess agentproto.Session, req a
 	s.saveBotsNoteLocked("ask")
 	m.mu.Unlock()
 	if count >= maxBotAsks {
-		_ = s.answerBotAsk(oldest, agentproto.RequestDecision{Action: "decline"}, agentproto.BotReviewExpired, "")
+		_ = s.answerBotAsk(oldest, agentproto.RequestDecision{Action: "decline"}, agentproto.BotCardExpired, "")
 	}
 	s.showBotAsk(ask)
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
@@ -307,8 +314,8 @@ func (s *Service) tendBotAsks(now time.Time) {
 		work, _, ok := s.store.FindSession(a.WorkID)
 		gone[a.WorkID] = !ok || work.ArchivedAt != nil
 	}
-	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool { return gone[a.WorkID] })
-	s.closeBotAsks(agentproto.BotReviewExpired, func(a botAsk) bool { return max(a.Req.CreatedAt, a.AnsweredMs) < old })
+	s.closeBotAsks(agentproto.BotCardClosed, func(a botAsk) bool { return gone[a.WorkID] })
+	s.closeBotAsks(agentproto.BotCardExpired, func(a botAsk) bool { return max(a.Req.CreatedAt, a.AnsweredMs) < old })
 	for _, id := range start {
 		s.startAllowed(id)
 	}

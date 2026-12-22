@@ -4,31 +4,15 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
-// reviewWarning says what to look out for.
-func reviewWarning(tx locales.Messages, warning string) string {
-	switch warning {
-	case agentproto.BotReviewCannotUndo:
-		return tx.BotsReviewCannotUndo()
-	case agentproto.BotReviewSecurity:
-		return tx.BotsReviewSecurity()
-	case agentproto.BotReviewSharesData:
-		return tx.BotsReviewSharesData()
-	}
-	return ""
-}
-
 // RenderRequestDetails shows the action a bot asks about with everything it
-// gets, and what to look out for. Its card is in the bot's chat.
+// gets. Its card is in the bot's chat.
 func (ctrl *Controller) RenderRequestDetails(c *ui.Context, args DeckRenderArgs, req agentproto.PendingRequest) {
 	st := ctrl.host.DeckState(args.BlockID, true)
 	if st == nil {
@@ -38,25 +22,14 @@ func (ctrl *Controller) RenderRequestDetails(c *ui.Context, args DeckRenderArgs,
 		Theme: args.Theme, Palette: args.Palette, Tones: args.Tones, Surface: ctrl.host.Surfaces(args.Theme, args.Palette), Tx: args.Tx,
 		BlockID: args.BlockID, Draft: args.Draft, Deck: st, Req: req, SessionID: args.SessionID, DisableMotion: args.DisableMotion,
 	}
-	ctrl.renderReviewDetails(c, rc)
-	if req.Review == nil {
-		return
-	}
-	for _, w := range req.Review.Warnings {
-		if text := reviewWarning(args.Tx, w); text != "" {
-			renderSessionScopeWarningRow(c, args.Palette, "req-review-"+w+"-"+req.ID, text)
-		}
-	}
+	ctrl.renderCardDetails(c, rc)
 }
 
-// renderReviewDetails shows the action itself with everything it gets.
-func (ctrl *Controller) renderReviewDetails(c *ui.Context, rc reqRenderCtx) {
+// renderCardDetails shows the action itself with everything it gets.
+func (ctrl *Controller) renderCardDetails(c *ui.Context, rc reqRenderCtx) {
 	req := rc.Req
-	step, inPage := browserStep(req)
 	command, rest, runs := remoteCommand(req)
 	switch {
-	case inPage:
-		ctrl.renderBrowserStep(c, rc, step)
 	case runs:
 		rc.Req = command
 		ctrl.renderCommandDetails(c, rc)
@@ -69,47 +42,29 @@ func (ctrl *Controller) renderReviewDetails(c *ui.Context, rc reqRenderCtx) {
 		ctrl.renderPermissionDetails(c, rc)
 	case req.ToolName == "" && req.ServerName == "":
 	default:
-		ui.Row(c.Key("req-review-tool-" + req.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.ExtensionIcon.StandardView(c, rc.Tones.Secondary).Shrink(0)
-			name := plainName(req.ToolName)
-			if server := strings.TrimSpace(req.ServerName); server != "" && !isConfirmCtrlMCPNamespace(server) && server != name {
-				name = strings.TrimSuffix(server+" · "+name, " · ")
-			}
-			ui.Text(c, name).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-		})
-		ctrl.renderReviewScroll(c, rc, func() { ctrl.renderReviewInputs(c, rc) })
-	}
-}
-
-func (ctrl *Controller) renderReviewScroll(c *ui.Context, rc reqRenderCtx, content func()) {
-	ui.Scroll(c.Key("req-review-args-"+rc.Req.ID)).FillWidth().MaxHeight(160).MinWidth(0).TrackScroll(rc.Deck.scrollForCommand(rc.Req.ID)).
-		ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(rc.Tones)).Children(content)
-}
-
-// plainName writes the name of a tool or of an input as words: "send_email"
-// and "sendEmail" are "Send email".
-func plainName(name string) string {
-	var words []rune
-	for _, r := range name {
-		switch last := len(words) - 1; {
-		case r == '_' || r == '-':
-			r = ' '
-		case last >= 0 && unicode.IsUpper(r) && unicode.IsLower(words[last]):
-			words, r = append(words, ' '), unicode.ToLower(r)
+		// A card whose title already asks about this tool does not name it again.
+		if r := req.Card; r == nil || r.Title == "" || r.Computer != nil {
+			ui.Row(c.Key("req-card-tool-" + req.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				kit.ExtensionIcon.StandardView(c, rc.Tones.Secondary).Shrink(0)
+				name := agentproto.PlainName(req.ToolName)
+				if server := strings.TrimSpace(req.ServerName); server != "" && !isConfirmCtrlMCPNamespace(server) && server != name {
+					name = strings.TrimSuffix(server+" · "+name, " · ")
+				}
+				ui.Text(c, name).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			})
 		}
-		words = append(words, r)
+		ctrl.renderCardScroll(c, rc, func() { ctrl.renderCardInputs(c, rc) })
 	}
-	plain := strings.Join(strings.Fields(string(words)), " ")
-	if plain == "" {
-		return name
-	}
-	first, size := utf8.DecodeRuneInString(plain)
-	return string(unicode.ToUpper(first)) + plain[size:]
+}
+
+func (ctrl *Controller) renderCardScroll(c *ui.Context, rc reqRenderCtx, content func()) {
+	ui.Scroll(c.Key("req-card-args-"+rc.Req.ID)).FillWidth().MaxHeight(160).MinWidth(0).TrackScroll(rc.Deck.scrollForCommand(rc.Req.ID)).
+		ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(rc.Tones)).Children(content)
 }
 
 // remoteCommand reads a command a bot wants to run on another computer. The
 // card shows it as any other command, with the rest of its inputs below.
-func remoteCommand(req agentproto.PendingRequest) (command agentproto.PendingRequest, rest []reviewInput, ok bool) {
+func remoteCommand(req agentproto.PendingRequest) (command agentproto.PendingRequest, rest []cardInput, ok bool) {
 	if req.ToolName != "remote_exec" || !isConfirmCtrlMCPNamespace(req.ServerName) {
 		return req, nil, false
 	}
@@ -117,7 +72,7 @@ func remoteCommand(req agentproto.PendingRequest) (command agentproto.PendingReq
 	if json.Unmarshal([]byte(req.ToolArguments), &in) != nil || len(in.Command) == 0 {
 		return req, nil, false
 	}
-	inputs, ok := reviewInputs(req.ToolArguments)
+	inputs, ok := cardInputs(req.ToolArguments)
 	if !ok {
 		return req, nil, false
 	}
@@ -134,7 +89,7 @@ func remoteCommand(req agentproto.PendingRequest) (command agentproto.PendingReq
 		case "command", "cwd", "timeout_ms", "max_output_bytes":
 			continue
 		case "host":
-			if req.Review != nil && req.Review.Computer != nil {
+			if req.Card != nil && req.Card.Computer != nil {
 				continue // the card's title names the computer
 			}
 		}
@@ -143,12 +98,12 @@ func remoteCommand(req agentproto.PendingRequest) (command agentproto.PendingReq
 	return req, rest, true
 }
 
-// reviewInput is one thing a tool call gets.
-type reviewInput struct{ name, value string }
+// cardInput is one thing a tool call gets.
+type cardInput struct{ name, value string }
 
-// reviewInputs splits the arguments of a tool call into their fields, in the
+// cardInputs splits the arguments of a tool call into their fields, in the
 // order the bot wrote them. ok is false when they are not an object.
-func reviewInputs(raw string) (out []reviewInput, ok bool) {
+func cardInputs(raw string) (out []cardInput, ok bool) {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
 		return nil, false
@@ -162,7 +117,7 @@ func reviewInputs(raw string) (out []reviewInput, ok bool) {
 		if dec.Decode(&value) != nil {
 			return nil, false
 		}
-		in := reviewInput{name: name.(string), value: string(value)}
+		in := cardInput{name: name.(string), value: string(value)}
 		if strings.HasPrefix(in.value, `"`) && json.Unmarshal(value, &in.value) != nil {
 			return nil, false
 		}
@@ -179,9 +134,9 @@ func reviewInputs(raw string) (out []reviewInput, ok bool) {
 	return out, true
 }
 
-// renderReviewInputs shows the inputs of a tool call one by one.
-func (ctrl *Controller) renderReviewInputs(c *ui.Context, rc reqRenderCtx) {
-	inputs, ok := reviewInputs(rc.Req.ToolArguments)
+// renderCardInputs shows the inputs of a tool call one by one.
+func (ctrl *Controller) renderCardInputs(c *ui.Context, rc reqRenderCtx) {
+	inputs, ok := cardInputs(rc.Req.ToolArguments)
 	if !ok {
 		ctrl.renderToolArguments(c, rc)
 		return
@@ -189,19 +144,19 @@ func (ctrl *Controller) renderReviewInputs(c *ui.Context, rc reqRenderCtx) {
 	ctrl.renderInputRows(c, rc, inputs)
 }
 
-func (ctrl *Controller) renderInputRows(c *ui.Context, rc reqRenderCtx, inputs []reviewInput) {
+func (ctrl *Controller) renderInputRows(c *ui.Context, rc reqRenderCtx, inputs []cardInput) {
 	if len(inputs) == 0 {
 		return
 	}
 	for i := range inputs {
-		inputs[i].name = plainName(inputs[i].name)
+		inputs[i].name = agentproto.PlainName(inputs[i].name)
 	}
-	ctrl.renderReviewRows(c, rc, inputs, "", ctrl.host.ScaledDocFont(12))
+	ctrl.renderCardRows(c, rc, inputs, "", ctrl.host.ScaledDocFont(12))
 }
 
-// renderReviewRows shows names and values. Each name has its own column, so a
+// renderCardRows shows names and values. Each name has its own column, so a
 // value cannot pass for another input.
-func (ctrl *Controller) renderReviewRows(c *ui.Context, rc reqRenderCtx, inputs []reviewInput, font string, size float32) {
+func (ctrl *Controller) renderCardRows(c *ui.Context, rc reqRenderCtx, inputs []cardInput, font string, size float32) {
 	p, tones, tx, req := rc.Palette, rc.Tones, rc.Tx, rc.Req
 	nameW := float32(112)
 	if kit.IsPhoneWorkspace(c) {
@@ -212,13 +167,13 @@ func (ctrl *Controller) renderReviewRows(c *ui.Context, rc reqRenderCtx, inputs 
 			Key: key + "-" + req.ID, Text: text, Font: font, FontSize: size, TextColor: color,
 		})
 	}
-	box := ui.Column(c.Key("req-review-inputs-"+req.ID)).FillWidth().MinWidth(0).Padding(8, 10).Gap(5)
+	box := ui.Column(c.Key("req-card-inputs-"+req.ID)).FillWidth().MinWidth(0).Padding(8, 10).Gap(5)
 	kit.AgentPixelBracketSurface(box, rc.dark(), p, tones, false)
 	box.Children(func() {
 		for i, in := range inputs {
 			ui.Row(c.Key(i)).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Row(c).Width(nameW).Shrink(0).Children(func() { text("req-review-input", in.name, tones.Tertiary) })
-				ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Children(func() { text("req-review-value", in.value, p.Text) })
+				ui.Row(c).Width(nameW).Shrink(0).Children(func() { text("req-card-input", in.name, tones.Tertiary) })
+				ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Children(func() { text("req-card-value", in.value, p.Text) })
 			})
 		}
 	})

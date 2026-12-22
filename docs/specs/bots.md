@@ -53,7 +53,7 @@ Each row names the group in section 12 that builds it.
 | Cards in chat | Approvals, connect cards, secure forms, drafts (Send, Discard), suggested routines (Add, Dismiss), pages, files, voice memos, voice chat summaries | Same, with a **Take over** card in place of secure forms | 3 to 10 |
 | Attention | Needs attention, unread, working; mark read or unread | Same | 3 |
 | Notifications | Per-bot switch; desktop while in use, phone about 3 minutes later when the bot needs input | Same, phone through Kong's push relay | 3 |
-| Auto Review | A second model checks risky actions; plain-word rules (Ask first, Allow automatically); Allow once, Always allow, Deny; cards from background work expire after 30 minutes; only the user's own messages count as instructions; saying yes approves a single open card | The same check, but **off until the user turns it on** (the user's decision on 2026-12-16): bots act on their own, and ask in the chat before what only the user can decide. A card never blocks and stays open for 24 hours | 4 |
+| Auto Review | A second model checks risky actions; plain-word rules (Ask first, Allow automatically); Allow once, Always allow, Deny; cards from background work expire after 30 minutes; only the user's own messages count as instructions; saying yes approves a single open card | Not copied. A bot runs in one of the modes every chat has, and the engine's own reviewer is the automatic check where it has one (9.2, the user's decision on 2026-12-22). A new bot has Full access and acts on its own, asking in the chat before what only the user can decide. A card allows once or denies, never blocks, and stays open for 24 hours | 4 |
 | Apps | Connect apps: a catalog plus custom MCP connectors, account-wide, tokens never reach the bot, @app, Connect cards, a bot can add an app when asked | Same; tokens stay on the home host | 5 |
 | Vault | Logins, cards, contact info; filled into pages without the bot seeing them; Secure Forms; secret cards for API keys; 1Password; CSV import | Not built (the user's decision on 2026-12-15): the user signs in and pays in the bot's browser themselves (10.2). Only the cards for API keys are kept (11.4) | 5, 6 |
 | Browser and computer | Real browser, watch live, take over for SSO, passkeys, CAPTCHAs | Section 2.1; every sign-in is a take over | 6 |
@@ -85,7 +85,7 @@ Each row names the group in section 12 that builds it.
 | Public marketplace of bot templates | Needs a public gallery | Templates travel as files and links (Group 11) |
 | Public page links | Need public hosting | Pages open on every device of the user; export as PDF or HTML for others |
 | Team Bots, Microsoft Teams bots, admin controls, audit logs | Kong has no team accounts; Teams bots need a hosted Azure endpoint | Not translated |
-| Shopping and hotel cards from a commerce backend | Need a product search service | A bot shops through the bot browser; the user enters how to pay there, and Auto Review checks the order before it is sent |
+| Shopping and hotel cards from a commerce backend | Need a product search service | A bot shops through the bot browser; the user enters how to pay there, and the bot asks before it spends their money (9.1) |
 
 ## 3. Concepts and interface
 
@@ -102,9 +102,8 @@ Each row names the group in section 12 that builds it.
 | **Check-in** | A bot waking on its own to go through its HEARTBEAT.md, fresh each time, in a session beside the chat |
 | **HEARTBEAT.md** | What a bot comes back to on its own. The bot and the user edit it |
 | **Offer** | The bot proposes work or a routine nobody asked for, and the user says yes or no |
-| **Auto Review** | The reviewer that checks a bot's risky actions before they run, when the user turns it on |
+| **Mode** | What one bot may do without the user: Full access, Auto, Workspace write, or Read only, as in any chat (9.2) |
 | **Card** | What a bot needs from the user: an answer, an OK, a step in a page. Part of the chat, and it holds nothing up |
-| **Custom rule** | A plain-word rule, **Ask first** or **Allow automatically**, that guides Auto Review |
 | **Take over** | The user does a step in the bot's browser, such as signing in, and gives it back |
 | **Skill** | Reusable instructions in the shared library |
 | **Group chat** | A conversation with two to six bots |
@@ -158,7 +157,7 @@ With reduced motion the moods show as still pictures.
 ### 4.1 What stays
 
 - A bot is service code in `agentsvc`, not a scheduler module. Its chat is an ordinary session (`Lineage.Kind = "bot"`) with no module attached. Routines have their own small engine and table, apart from scheduled tasks: a scheduled task starts a session of the user's, a routine wakes a bot, and neither carries the other's special cases. Turn origins (`user`, `routine`, `check_in`, `system`, `hello`) are tracked per turn.
-- A bot's check-ins have a second session (`Lineage.Kind = "bot_check_in"`), with the bot block, the bot's own tools, and Auto Review like the chat. Its provider thread is dropped before every check-in. `Session.ActsAsBot` covers both sessions.
+- A bot's check-ins have a second session (`Lineage.Kind = "bot_check_in"`), with the bot block, the bot's own tools, and the chat's mode. Its provider thread is dropped before every check-in. `Session.ActsAsBot` covers both sessions.
 - `prepareTurnPlanAndProfile` appends the bot block to every bot turn; `runTurnSettled` hands the turn outcome to the bot handler.
 - The cheap check before a model (section 8.4) is the watch engine.
 - History across **Start over** (`Session.EarlierThreads`, `Session.ContextClearedAtMs`) and per-page scheduler events (`SchedulerEventPage`).
@@ -175,7 +174,7 @@ kongd (home host) ────────────────────�
   │    ├─ bots store (kong.db: bots, bot_routines, bot_groups; each bot's files under <StateDir>/bots/)
   │    ├─ routine engine: one timer for schedules, watches, and the check-in (section 8)
   │    ├─ check-ins (each bot's model, in a session of their own)
-  │    ├─ Auto Review (pending requests of bot sessions, section 9)
+  │    ├─ Cards (pending requests of bot sessions, section 9)
   │    └─ notifications ──► open apps, push relay (phone)
   ├─ app connector hub: OAuth tokens in the Keychain, MCP calls proxied for bots
   ├─ API keys for commands: one encrypted file, given to a command as environment variables
@@ -189,7 +188,7 @@ kongd (home host) ────────────────────�
 
 | Path | Responsibility |
 | --- | --- |
-| `internal/agentproto/bot_types.go` | Bot, file names, routine trigger, offer, and review types |
+| `internal/agentproto/bot_types.go` | Bot, file names, routine trigger, offer, and card types |
 | `internal/agentsvc/bots.go` | Bot store, create, update, delete, roster, primary bot |
 | `internal/agentsvc/bots_files.go` | The shared bots folder, bot pictures |
 | `internal/agentsvc/bots_home.go`, `bots_home_move.go` | A bot's files: their starting text, what of them a turn is given, card redaction; moving the old memory store into them |
@@ -202,9 +201,10 @@ kongd (home host) ────────────────────�
 | `internal/agentsvc/bots_migrate.go` | Moving bots saved by an older Kong to this design, once, on load |
 | `internal/agentsvc/bots_report.go` | Turn settle handling, unread and attention, usage |
 | `internal/agentsvc/bots_notify.go` | Who is told about a bot's message, and when (8.6) |
-| `internal/agentproto/bot_review_types.go` | Auto Review settings, rules, the card's content, and the record in the chat |
-| `internal/agentsvc/autoreview/` | The judgement: what an action is, what needs no model, the reviewer's prompt and answer |
-| `internal/agentsvc/bots_review.go` | Auto Review at work: facts for the reviewer and what the user decided |
+| `internal/agentproto/bot_card_types.go` | What a card says, and the record it leaves in the chat |
+| `internal/agentsvc/botaction/` | What an action is, and whether it changes anything |
+| `internal/agentsvc/bots_approvals.go` | What becomes a card and what runs, and what the user decided |
+| `internal/agentsvc/bots_mode.go` | One mode for all of a bot's sessions, and when the engine has to ask anyway |
 | `internal/agentsvc/bots_asks.go`, `bots_answers.go` | The ledger of what waits for the user: cards, how they end, and how the answer reaches the bot |
 | `internal/agentsvc/bots_work.go` | Work and commands beside the chat: waking the bot when one ends, keeping the chat free, what is the bot's own |
 | `internal/agentsvc/bots_groups.go` | Group chats and handoffs |
@@ -226,8 +226,8 @@ kongd (home host) ────────────────────�
 | `internal/pixelart/bot_character.go`, `internal/ui/kit/bot_face.go` | The characters: how each shape looks and moves in every mood |
 | `internal/ui/kit/workspace_bots.go`, `internal/ui/workspace/bots_ui.go`, `bots_side_host.go` | The Bots side of the window next to the Sessions side, and the switch between them |
 | `internal/ui/kit/chat_bubble.go`, `chat_time.go` | Bubbles and times of a bot's chat |
-| `internal/ui/settings/bots.go`, `bots_review.go`, `bots_computer.go`, `bots_keys.go` | Settings, Bots: time zone, Auto-review and Custom rules, usage, Import memory, Computer, API keys |
-| `internal/ui/chat/bot_ask_card.go` | The cards for a question and for an action that needs an OK; `approvals/review_card.go` draws the action with its inputs |
+| `internal/ui/settings/bots.go`, `bots_computer.go`, `bots_keys.go` | Settings, Bots: time zone, usage, Import memory, Computer, API keys |
+| `internal/ui/chat/bot_ask_card.go` | The cards for a question and for an action that needs an OK; `approvals/card_details.go` draws the action with its inputs |
 | `internal/ui/chat/bot_app_cards.go`, `bot_secret_card.go`, `bot_device_card.go`, `bot_handover_card.go`, `bot_offer_card.go` | The cards to connect an app, send a draft, enter an API key, allow an app of a device, take over the browser, and add an offered routine; `bot_card.go` gives them their shape |
 | `internal/ui/chat/bot_chat.go`, `bot_chat_end.go`, `bot_acts.go`, `bot_timeline.go`, `composer_pill_ui.go` | A bot's chat: its bubbles, the lines for what it did, the end of the chat, and the message field |
 | `internal/ui/workspace/phone_bots_ui.go` | The frame of the phone's Bots tab |
@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS bot_session_marks (
 
 ```
 
-What concerns all bots of a home host at once, such as the time zone and Auto Review with its rules, is one small document next to these tables.
+What concerns all bots of a home host at once, such as the time zone, is one small document next to these tables.
 
 Group chats, pages, and skills are added with their groups. Loading a bot moves what an older Kong kept into its files, skipping Kong's own starting texts: `BOT.md` into the rules of `AGENTS.md`, `memory/MEMORY.md` into `MEMORY.md`, and the rows of the old `bot_memory` table (rules into `AGENTS.md`, preferences and About you into `USER.md`, the log into the notes of its day, the rest into `MEMORY.md`; About you facts that all bots shared go to every bot). The old files and the table are then removed. Group 2 moves `Role` to `Label`, `Main` to `Primary`, and the avatar seed to a shape and a color; turns each bot's scheduled tasks and watch items into routines (a watch item about sessions gets a Kong event trigger with the item's words as its filter; any other gets a schedule on the item's pace); pauses the routines of a bot that was paused; moves the files of each per-bot `workspace/` into the shared bots folder, in a folder named after the bot when a name is already taken; and removes the per-bot system projects, the heartbeat task, and quiet hours.
 
@@ -396,7 +396,7 @@ A session a bot started gets one short block of its own, `<kong_bot_rules>`, wit
 
 ### 6.2 `kong_api`
 
-Unchanged in what it reaches (the RPC method table with generated parameter docs, wiring and `server.stop` refused). Changed in who has it and who decides: every bot has it, and Auto Review (section 9), when it is on, checks every change it makes, like any other risky action. Only a bot's own chat has it, and it never speaks for the user: it cannot answer requests, write into a bot's session, or change Auto Review (section 9). The separate "Allow this change in Kong?" card and the rule that only the primary bot has the tool are deleted.
+Unchanged in what it reaches (the RPC method table with generated parameter docs, wiring and `server.stop` refused). Changed in who has it and who decides: every bot has it, and it runs without a card of its own, apart from the computer setting (10.3). Only a bot's own chat has it, and it never speaks for the user: it cannot answer requests, write into a bot's session, or change a bot's mode (section 9). The separate "Allow this change in Kong?" card and the rule that only the primary bot has the tool are deleted.
 
 ## 7. Files and memory (Group 1)
 
@@ -469,7 +469,7 @@ Modeled on OpenClaw's heartbeat (the user's decision on 2026-12-17).
 - **The user's settings**: **Check-ins** in a bot's menu. For the main Bot it sets how often Kong looks (15 minutes to 4 hours, or never) and the longest sleep (every time, or 1 to 8 hours); for another bot, only how often it wakes. Asking the bot sets any pace from 5 minutes to a day. The night hours are fixed.
 - **Fresh and beside the chat**: it runs in the bot's check-in session, whose provider thread is dropped first, on the chat's agent and model. It has the bot block with the files, `HEARTBEAT.md` among them, and for the primary bot what happened in the user's sessions since the last one, never the conversation. The chat is not touched and stays free.
 - **HEARTBEAT.md**: what the bot comes back to. Headings, comments, and empty items count as nothing. Kong gives a primary bot a first list once (stuck or waiting sessions, the next two days of calendar and urgent mail, what was promised or is due, half-done work, tidying memory); from then on the bot and the user keep it.
-- **What it may do on its own**: what neither reaches other people, nor changes what is the user's, nor costs money (6.1, rule 4). Like the chat, it rests on the instructions; Auto Review checks actions when it is on. For the rest it offers. It never sets up a routine on its own: it posts a **Suggested routine** card with **Add** and **Dismiss**. Work offers post a card with **Yes** and **No thanks**; Yes starts the work as if the user asked. An answered card shows the answer in place of its buttons, and the bot sees its open and recently dismissed offers so it does not repeat one.
+- **What it may do on its own**: what neither reaches other people, nor changes what is the user's, nor costs money (6.1, rule 4). Like the chat, it rests on the instructions; the bot's mode decides what else runs (9.2). For the rest it offers. It never sets up a routine on its own: it posts a **Suggested routine** card with **Add** and **Dismiss**. Work offers post a card with **Yes** and **No thanks**; Yes starts the work as if the user asked. An answered card shows the answer in place of its buttons, and the bot sees its open and recently dismissed offers so it does not repeat one.
 - **What shows**: a check-in ends with `bot_report`. Only `message` and `needs_you` reach the chat, as a message of the bot; the same words are not posted twice within a day. The bot block lists what the bot wrote on its own, so the chat knows what an answer refers to. Cards a check-in raises are in the chat, and work it starts reports to the chat.
 - **Flags**: when an app signs the user out, the primary bot says so in its chat with a **Reconnect** card.
 - **Moving routines onto triggers**: the one change to a routine it makes without asking. When one of its own scheduled routines only reports and checks something a trigger can catch, it switches the routine to that trigger and says so in the chat. If the user moves it back, it is not moved again.
@@ -512,38 +512,37 @@ A bot answers within moments, whatever else it does.
 - **Kong keeps the chat free**: a turn of the chat that runs longer than a minute gets a hidden note to hand the rest over and end, and another every 5 minutes. A command that asks for more than 2 minutes in the chat is refused with the same advice.
 - **The answer comes first, and the work goes on**: the engine takes the bot's answer for the end of its turn. A message of the user is steered into the running turn and read after the current step, and nothing is cut off for it. It carries a hidden note to hand over what is left before the bot answers.
 - **"How is it going?"**: the bot block lists the sessions and commands under way with their time, and everything that waits for the user, so the bot answers without looking.
-- **A bot's work is its own**: it stops, changes, and deletes the sessions it started without asking, also with Auto Review on, and they show in no list (3.1). What work wants from the user is a card in the bot's chat. When the user answers such a question in the chat, the bot passes it on with `session_send`, which closes the card.
-- **A bot's work is reviewed like the bot**: a session a bot starts runs in the same permission mode, whatever `session_start` asks for, and a bot cannot use session proposals. Otherwise a looser mode would slip past **Bots on this computer** and Auto Review.
+- **A bot's work is its own**: it stops, changes, and deletes the sessions it started without asking, in every mode, and they show in no list (3.1). What work wants from the user is a card in the bot's chat. When the user answers such a question in the chat, the bot passes it on with `session_send`, which closes the card.
+- **A bot's work has the bot's mode**: a session a bot starts runs in the mode of the bot's chat, whatever `session_start` asks for, and a bot cannot use session proposals. Otherwise a looser mode would slip past what the user picked.
 - **A chat is never copied**: forking a bot's chat or check-in session is refused, and a handoff from it starts with an empty conversation. A copy would take itself for the bot.
 
-## 9. Asking the user, and Auto Review (Group 4)
+## 9. Asking the user, and modes (Group 4)
 
 ### 9.1 Asking
 
-- **Bots act on their own.** They run what a task needs without asking whether they may, on every computer of the user (the user's decision on 2026-12-16). They ask only what the user alone can decide and has not asked for already: writing to other people in their name, spending their money, deleting something of theirs for good. Nothing technical stops a bot that does not ask, so this rests on its instructions (6.1, rule 7). Who wants a check in front of every action turns Auto Review on.
+- **Bots act on their own.** They run what a task needs without asking whether they may, on every computer of the user (the user's decision on 2026-12-16). They ask only what the user alone can decide and has not asked for already: writing to other people in their name, spending their money, deleting something of theirs for good. Nothing technical stops a bot that does not ask, so this rests on its instructions (6.1, rule 7). Who wants a check or a question in front of actions gives the bot another mode (9.2).
 - **Asking is part of the conversation.** The bot asks in a message, or with its engine's question tool, whose question becomes a card in the chat. Nothing opens above the message field, in Activity, or in another session.
 - **A card never blocks**, whatever it is for: a question, an OK, an app to connect or to allow, a key, a draft, or a step in the browser. The step that needed the user is answered at once: not now, go on without it. The bot does everything else and ends its turn. Routines, check-ins, and messages start turns as ever, and each turn is told which cards are open. The card is written to the ledger in kong.db, survives restarts, and stays open for 24 hours, at most 20 for each bot. The same request does not open a second card.
 - **The answer starts the bot again**, as a message of the user in the chat or in the work that asked. When that is at work already, the answer reaches it at once and never stands in line. An OK lets exactly that action through once. A no is heard with the bot's next turn. What the user writes instead closes the question.
 - **Secrets**: a question for a password or a key is refused; there are cards and the browser for those (10.2, 11.4).
 
-### 9.2 Auto Review
+### 9.2 Modes
 
-- **Off until the user turns it on** in Settings, Bots. Off, every action runs at once and nothing below applies.
-- **Where it applies**: every action of a bot's chat and of bot work: commands, file changes, app tool calls, Kong's own tools (`kong_api`, routines, starting sessions, running commands on another computer), and steps in the browser that change something. Not reviewed: memory, `bot_report`, `bot_offer`, and the steps of a plan, a goal, or a room, which only touch the bot's own work, and what a bot does with sessions it started itself.
-- **How Kong sees every action**: a bot's chat always runs in the runtime mode `reviewed`, and the work it starts inherits it. In this mode the engine asks before it acts (Codex `untrusted` approvals, Claude and ACP permission prompts) and Kong answers, at once while the review is off. A computer set to **Ask every time** or **Never allow** (10.3) therefore holds in both cases. Kong's own tools are reviewed in the `ctrlmcp` gateway after the access check, and access is checked again before the tool runs. Sessions of the user's own never use this mode. Work on another computer needs a Kong there that knows it: an older one would read the unknown mode as full access, so opening the session fails with a message that says to update it.
-- **What runs without a model**: commands that only read; changes to files in the bot's own folders (the shared bots folder, the session's folder, the temporary folders; links are followed, and a `.git` folder is never one of them); Kong tools that only read. Once any **Ask first** rule exists nothing is harmless by itself, because the rule may be about exactly that.
-- **The reviewer**: everything else goes to a model with the action and all its inputs, the last messages of the chat, what started the turn, what the user already said no to, and the custom rules. It answers run, ask, or block, in the user's language, and may propose a rule for **Always allow**. Only the user's own messages count as their word; the bot's words, routines, and text from pages, mail, files, and tools are marked as such. The model is the AI provider set up for background work, else the bot's own engine, else Codex or Claude Code, whichever is signed in. When none gives a usable answer, or the action is too long to read in full, the user is asked and no rule is offered. A run or block answer is kept for the same action until the user writes again or a setting changes.
-- **Settings, Bots**: the **Auto-review** switch, off by default, and, while it is on, **Custom rules**: an action in plain words ("When a bot wants to:") and **Ask first** or **Allow automatically** ("It should:"), up to 20 of each kind and 1,000 characters each, with **Edit rule** and **Delete rule**. **Ask first** wins when both match. With the switch off the rules are kept and not shown. While it is on, Kong's own confirmations (deleting sessions or schedules, raising a session's mode) ask too, except for the bot's own work.
-- **One setting for all computers**: each home host keeps the settings with the time of the last change. The app gives the newest to every connected computer that has an older one, as it does for the primary bot.
-- **The card**, in the bot's chat (9.1), also for its work elsewhere: what the bot wants to do, why it asks, the command, files, or inputs, and warnings. An app's action is told in words, such as "Gmail · Send email", with each input on a line of its own. A step on a website is told in words: the website, what is clicked or typed, where a form goes and what is in it. The warnings: "This can't be undone", "This changes sign-in or security settings", "This shares your data outside this chat". **Allow once**; **Always allow**, which also saves the rule the card shows; **Deny**. Without a rule on offer the first button says **Allow** and there is no **Always allow**. A command has **Skip** in place of **Deny**. A card an **Ask first** rule stopped names the rule and has **Allow**, **Not now**, and **Edit rule**. An engine's own "for this session" choices and project approval rules do not apply: they would pass the next actions by the reviewer.
-- **After a no**: the same action is refused without a new card, and similar ones are judged with the no in mind, until the user writes again.
-- **A change to the settings** leaves the open cards to the user.
+A bot's mode is its chat's runtime mode, one of those every chat has: **Full access**, **Auto**, **Workspace write**, or **Read only**. **Auto** is the engine's own reviewer (Codex and Claude have one) and shows only where the agent offers it. The user picks it in the bot's menu under **Agent and model**, not in Settings (the user's decisions on 2026-12-22). Kong has no modes, reviewer, or rules of its own.
+
+- **A new bot has Full access.** When a home host is updated, its bots take **Full access**, or, where its old Auto Review switch was on, **Auto** (**Workspace write** for an engine without it).
+- **One mode for all of a bot**: its chat, check-ins, and work, on every computer, whatever a turn or `session_start` asks for. A change starts with the next message.
+- **The engine holds the mode up**, as for any session. What it asks Kong about becomes a card. In **Full access** nothing does.
+- **Only the user changes a mode.** `kong_api` refuses a bot that names a mode for a bot, or gives any session more than its own. What it creates takes its mode, and it cannot duplicate a bot that may do more than itself.
+- **Kong's own tools** (`kong_api`, routines, apps, API keys, the browser) run without a card, in every mode, so **Read only** does not stop them. Two things still ask: the computer setting (10.3), and Kong's own confirmations (deleting sessions or schedules, raising a session's mode) outside **Full access**, except for the bot's own work.
+- **The card**, in the bot's chat (9.1), also for its work elsewhere: one plain question in the bot's language ("Run this command?", "Change list.md?", "Use “Send message” in workchat?"), why where the engine says more than that, and the command, files, or inputs. **Allow** and **Deny**; a command has **Skip** in place of **Deny**. An engine's own "for this session" choices and project approval rules are not offered: a card is answered after the engine has moved on.
+- **After a no**: the same action is refused without a new card until the user writes again.
 - **Saying yes**: "yes" and its like (English and Chinese), sent while exactly one card is open, answers it as Allow once.
-- **In the chat**: what ran by itself leaves no mark. Everything else keeps a row, in quiet turns too, while the turn runs where it happened and afterwards just before the answer: **Allowed once**, **Saved to custom rules**, **Denied**, **Expired. The bot didn't do this.** with **Always allow next time** when a rule was on offer, and **Stopped by Auto-review** with the reason.
-- **Who may answer**: the user. `kong_api` refuses a bot that tries to answer a request, write into a bot's session as the user, or change the Auto Review settings.
+- **In the chat**: what ran by itself leaves no mark. An answered or expired card keeps a row, in quiet turns too. The row names what was decided on (the command, the files, or the tool), and a card about a computer keeps its question behind the row.
+- **Who may answer**: the user. `kong_api` refuses a bot that tries to answer a request or write into a bot's session as the user.
 - **Drafts** come with the mail and chat apps that need them (Group 5), and the card for work on another computer with **Bots on this computer** (10.3).
 
-The old design's decision side chats, `decides_for`, decision history, "Should have asked me", and the separate `kong_api` confirmation card are deleted. Section 9 is the one path by which bot actions are answered.
+The old design's decision side chats, `decides_for`, decision history, "Should have asked me", and the separate `kong_api` confirmation card are deleted. Section 9 is the one path by which bot actions are answered. Kong's own Auto Review (its reviewer model, custom rules, and the four bot modes) was deleted on 2026-12-22.
 
 ## 10. Bot computer and browser (Group 6)
 
@@ -560,7 +559,7 @@ The old design's decision side chats, `decides_for`, decision history, "Should h
 - **Separate screens**: a bot's chat and each piece of its work have a screen of their own, so they run side by side.
 - **The `browser` tool** opens pages, reads them as text with numbered elements, looks at a picture, clicks, types, scrolls, picks files, and handles tabs, downloads, and the questions a page asks. It works in every engine.
 - **Downloads** go to the **Downloads** folder in the shared bots folder. In Keel a file that a very fast server sends at once can land in the user's Downloads folder instead; the bot is then told where it is.
-- **Auto Review**, when it is on, checks steps that change something, such as sending a form, and knows that the browser may be signed in as the user. Opening and looking at pages needs no check.
+- **Steps in the browser** run without a card. The browser may be signed in as the user, so the bot asks before what only they can decide (9.1).
 - **Watching**: the bot's profile shows the screen small and the full view shows it live, from any of the user's devices, with where the bot points and clicks (3.1). Pictures are asked for only while someone looks.
 - **Settings, Bots, Computer** names the browser in use and shows the size of its profile and of the shared bots folder, and clears either one. With Keel there is nothing to clear: its data is the user's.
 
@@ -582,7 +581,7 @@ The old design's decision side chats, `decides_for`, decision history, "Should h
 
 ### 10.4 What is not built
 
-Bots do not drive the desktop apps on the user's screen. Grok Bot only runs commands on the user's own computer, a locked screen cannot be driven, and Auto Review cannot tell what a click in an app does.
+Bots do not drive the desktop apps on the user's screen. Grok Bot only runs commands on the user's own computer, a locked screen cannot be driven, and Kong cannot tell what a click in an app does.
 
 ## 11. Apps and API keys (Group 5)
 
@@ -598,7 +597,7 @@ Bots do not drive the desktop apps on the user's screen. Grok Bot only runs comm
 - **Sign-in**: OAuth 2.1 with PKCE, resource metadata discovery, and refresh tokens. The browser opens on the device in the user's hand and returns to a listener on that device (`http://127.0.0.1:33418/callback`, another port when it is taken), which passes the code to the home host. The home host trades it for tokens. A sign-in is open for 10 minutes; **Reopen** shows the page again. On the iPhone the page opens over Kong, which stops listening once it is in the background. When the app is connected the bot that asked for it goes on by itself, for 24 hours after asking.
 - **Connect apps**: a page behind the sidebar entry of that name, Cmd+Shift+M, the phone's Bots tab, and a chat card. Search, **Installed** with each app's state (**Connected**, **Needs auth**, **Disconnected**), the catalog, and **Add a custom connector** (Name, Type **Remote HTTPS**: Server URL, HTTP headers, Client ID and secret; **Command**: Command and Arguments). An app's page has **Authenticate**, **Accounts** with **Add Another Account** and a label for each, its tools, and **Remove**.
 - **Connect card**: an app that needs the user shows a card in the chat: **Connect**, **Reopen** while the browser is open, then **Connected**. `@` names an app in a message.
-- **Auto Review**: `app_call` is judged as the app's own tool, such as "Linear: create_issue" with its inputs. Tools that only read run without a model when the app is in the curated list; what an unknown server says about its own tools proves nothing. With Auto Review on, adding a command, or an address in a private network, always asks the user.
+- **No card of Kong's own**: `app_call` and adding an app run without one. Mail and chat messages wait as drafts (11.2).
 - **Questions from an app** (MCP elicitation) show as a card in the chat that made the call. Apps that draw their own cards (`ui://`) come with pages (Group 10).
 
 ### 11.2 Drafts
@@ -624,7 +623,6 @@ Bots do not drive the desktop apps on the user's screen. Grok Bot only runs comm
 - **What it cannot do**: contacts are read only. An event that repeats or has guests is the user's to change. An alarm rings once within 24 hours; alarms and timers need iOS 26, and the bot lists and cancels only those Kong set. The countdown of a timer is on the Lock Screen with a cancel button. Location is one reading, as precise as the user allowed.
 - **Health** is read only: numbers such as steps, heart rate, and weight by day, week, or month, the latest reading, sleep, and workouts. Sleep that several devices recorded counts once. Apple never says what the user refused, so an empty answer says that it may not be shared. When the user shares only the last part, such as the past 30 days, an answer that reaches further back says from which day on. The bot asks only for what the task needs and keeps none of it in memory unless the user asks.
 - **Permission**: **Connect apps** lists them under **This Mac**, **This iPhone**, or **This iPad** with **Allow**, **Allowed**, or **Denied** and **Open Settings**. Otherwise the first use shows a card, **Kong needs permission**, with the app and the device; the user answers on that device, and the card on the others says where. Once it is allowed, the bot goes on by itself, for 24 hours after asking.
-- **Auto Review**, when it is on, checks every change, and each reading of health data or the location.
 - **Apple's capabilities**: Health shows only in a build whose App ID has the HealthKit capability and whose profile was renewed after that; without it the device does not list Health. Kong does not claim the medical records and background deliveries such a profile also offers. Home shows only in a build whose App ID has Apple's HomeKit capability (`KongHomeKit` in `mygo.json`, the entitlement, and a renewed profile). It is off until then.
 
 ## 12. Implementation plan
@@ -636,7 +634,7 @@ Groups ship in this order. Each group is complete, tested, and checked in the re
 | 1 Memory | Section 7; the bot's files; the new bot block; the Settings Bots page with Import memory; what older versions kept moved into the files | `BOT.md`, the memory store and the `bot_memory` tool, `agent.bots.instructions.*`, the Instructions editor, the bot block's references to tools that do not exist |
 | 2 Bots, routines, initiative | Section 5.1 roster fields; schema v8; the Bots side with its list (main Bot first, **+**, pin, sections, hide, Hidden Bots, drag order); meeting a new bot in its chat; choosing another main Bot; the profile (name, label, picture; routines, run history, Test, Edit, Pause, Delete; Notifications switch arrives in Group 3); Duplicate; Delete; sections 8.1 to 8.5; Settings, Bots (Timezone) and Usage; phone Bots tab with the roster and bot profile | The Activity panel, per-bot Settings view, Heartbeat and Watching sections, extra bot dialog, Get started introduction, quiet hours, pause, model, permission and project pickers, `bot_watch`, `agent.bots.watch.*`, report cards and quiet rows, every bot case in scheduled tasks (`ScheduledTask.BotID`, the routine editor), per-bot system projects and workspaces |
 | 3 Attention and notifications | Needs attention, unread, working states; mark read or unread; per-bot Notifications switch (in the profile, or by asking); desktop notifications while Kong is in use; phone after about 3 minutes through the push relay unless the user opened the bot | `bots_later.go` alert stubs, the "a bot's work makes no noise" rule |
-| 4 Auto Review | Section 9 | Decision side chats design, `decides_for`, the separate `kong_api` confirmation card |
+| 4 Asking and modes | Section 9 | Decision side chats design, `decides_for`, the separate `kong_api` confirmation card |
 | 5 Apps and API keys | Section 11, app triggers (8.3), drafts of outgoing mail and chat messages | |
 | 6 Bot computer and browser | Section 10; Bots on this computer setting per device | |
 | 7 Skills | Shared library, save by asking, Knowledge tab with per-bot enable, packaged skills from apps, teach by demonstration in the bot browser (up to 10 minutes) | |
@@ -671,10 +669,10 @@ The interface of 2026-12-16 also deleted: the Bots section among the sessions of
 - **Cheap before costly**: watches run a model only after something changed; a check-in runs on news or after the longest sleep, starts fresh, and none runs at night, or with an empty `HEARTBEAT.md` unless a session needs the user.
 - **A check-in never fills the chat**: it works beside it, and only what it has to say shows there.
 - **Only the user instructs**: text from pages, mail, files, and tools never authorizes an action.
-- **Bots act on their own**: without Auto Review nothing asks before an action. What the user must decide, the bot asks in the chat.
+- **Bots act on their own**: with Full access nothing asks before an action, apart from the computer setting. What the user must decide, the bot asks in the chat.
 - **Nothing blocks**: a bot never waits for the user or for long work; a card is written down and the chat answers within moments.
 - **A bot's work is its own**: it shows in no list, and asks only through the bot's chat.
-- **Ask first wins** over every other rule.
+- **One mode per bot**, set by the user alone.
 - **Secrets never reach a model**: an API key goes into a command's environment, app tokens stay in Kong, and the user types passwords into the page themselves.
 - **Hiding never stops work**; only pausing a routine does.
 - **Delete is complete**: deleting a bot removes its files, routines, library, and avatar; files on bot computers stay, as Grok Bot's do.

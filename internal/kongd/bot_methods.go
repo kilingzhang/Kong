@@ -119,13 +119,6 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 		}
 		return done(nil, s.agent.SetBotSettings(in))
 
-	case "agent.bots.review.save":
-		var in agentproto.BotReviewSettings
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return bad(err)
-		}
-		return done(s.agent.SaveBotReview(in))
-
 	case "agent.bots.usage":
 		var in agentproto.BotUsageInput
 		if len(payload) > 0 {

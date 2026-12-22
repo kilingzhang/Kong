@@ -158,9 +158,10 @@ const (
 	RuntimeModeAuto           = "auto"
 	RuntimeModeWorkspaceWrite = "workspace-write"
 	RuntimeModeReadOnly       = "read-only"
-	// RuntimeModeReviewed is how bots work: the engine asks before it acts, and
-	// Kong's Auto Review answers. What it lets through runs without a sandbox.
-	// Kong sets it; nobody picks it.
+	// RuntimeModeReviewed has the engine ask Kong before it acts, without a
+	// sandbox. Kong runs a Bot's turn in it on a computer the user does not let
+	// Bots use by themselves. It is never saved as a Bot's mode, and nobody
+	// picks it.
 	RuntimeModeReviewed = "reviewed"
 
 	// CodexSandboxDangerFullAccess is the Codex wire-protocol sandbox string for RuntimeModeFullAccess.
@@ -188,8 +189,7 @@ func NormalizeRuntimeMode(raw string) string {
 }
 
 // RuntimeModeRank orders runtime modes from least to most permissive. A
-// session may give another one at most its own rank, so reviewed work can
-// never start work that nobody reviews.
+// session may give another one at most its own rank.
 func RuntimeModeRank(mode string) int {
 	switch NormalizeRuntimeMode(mode) {
 	case RuntimeModeReadOnly:

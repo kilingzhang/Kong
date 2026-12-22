@@ -16,7 +16,7 @@ func TestBotHearsOfItsRooms(t *testing.T) {
 	old := roomNewsWait
 	roomNewsWait = 30 * time.Millisecond
 	t.Cleanup(func() { roomNewsWait = old })
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	// The block comes whole when a conversation begins, and what changed
 	// since with each message.
 	e.say(t, "Hi")

@@ -590,6 +590,7 @@ func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts setti
 		Cwd:       opts.Cwd,
 		Selected:  opts.Selected,
 		Effective: opts.Effective,
+		Labeled:   true,
 	})
 }
 func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {

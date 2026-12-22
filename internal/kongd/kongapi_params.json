@@ -439,6 +439,10 @@
     },
     "type": "object"
    },
+   "runtime_mode": {
+    "description": "RuntimeMode is what the Bot's sessions may do, one of the modes of a chat. A new Bot without one is in full access. Only the user may change it.",
+    "type": "string"
+   },
    "section": {
     "type": "string"
    }
@@ -1051,7 +1055,7 @@
       "type": "string"
      },
      "alwaysAllow": {
-      "description": "AlwaysAllow saves the rule an Auto Review card offers, along with accepting, or opens the computer the card is about to bots.",
+      "description": "AlwaysAllow opens the computer the card is about to bots, along with accepting.",
       "type": "boolean"
      },
      "answers": {
@@ -6965,15 +6969,8 @@
       "type": "string"
      },
      "review": {
-      "description": "Review is set on a request of a bot that Auto Review leaves to the user.",
+      "description": "Review is set on a request of a bot that Kong leaves to the user.",
       "properties": {
-       "ask_rule": {
-        "type": "string"
-       },
-       "ask_rule_id": {
-        "description": "AskRuleID and AskRule are the Ask first rule that stopped the action.",
-        "type": "string"
-       },
        "computer": {
         "description": "Computer is set on a card that asks whether bots may use a computer.",
         "properties": {
@@ -6990,19 +6987,9 @@
         },
         "type": "object"
        },
-       "rule": {
-        "description": "Rule is what Always allow saves. Empty when there is no rule to offer.",
-        "type": "string"
-       },
        "title": {
         "description": "what the bot wants to do, in the user's language",
         "type": "string"
-       },
-       "warnings": {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
        },
        "why": {
         "description": "why it asks",

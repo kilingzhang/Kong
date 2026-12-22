@@ -14,7 +14,7 @@ import (
 // the person's chats outside rooms and for a bot's chat, room_say and
 // room_read for members and the bot's chat, the rest for members only, all on
 // the command line as `kong room <action>` and loaded without a tool search.
-// Only a bot's room_open goes through Auto Review.
+// Only a bot's room_open is checked before it runs.
 func TestRoomToolsReachWhoUsesThem(t *testing.T) {
 	root := &agentproto.Session{ID: "root"}
 	member := &agentproto.Session{ID: "member", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember},
@@ -42,8 +42,8 @@ func TestRoomToolsReachWhoUsesThem(t *testing.T) {
 		if decl.Domain != "room" || decl.Action != c.action || !decl.CLIExposed || decl.Risk != c.risk || !json.Valid(decl.InputSchema) {
 			t.Fatalf("decl = %+v", decl)
 		}
-		if decl.NoReview != (c.tool != ToolRoomOpen) {
-			t.Errorf("%s NoReview = %v", c.tool, decl.NoReview)
+		if decl.NoBotCheck != (c.tool != ToolRoomOpen) {
+			t.Errorf("%s NoBotCheck = %v", c.tool, decl.NoBotCheck)
 		}
 		if !slices.Contains(DirectToolNames(), c.tool) {
 			t.Errorf("%s must be a direct tool: a member's brief tells it to use it straight away", c.tool)

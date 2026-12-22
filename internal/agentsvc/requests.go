@@ -74,8 +74,8 @@ func normalizeHandlerAttribution(raw string) string {
 		return "dispatcher"
 	case "rule":
 		return "rule"
-	case agentproto.HandledByAutoReview:
-		return agentproto.HandledByAutoReview
+	case agentproto.HandledByKong:
+		return agentproto.HandledByKong
 	default:
 		return ""
 	}
@@ -280,7 +280,7 @@ func (s *Service) waitPendingRequest(
 	if req.CreatedAt == 0 {
 		req.CreatedAt = time.Now().UnixMilli()
 	}
-	if s.botRequestReviewed(req.SessionID) {
+	if s.isBotSession(req.SessionID) {
 		return s.answerForBot(ctx, req, defaultResp, resolve)
 	}
 	if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
@@ -522,7 +522,7 @@ func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool,
 		outcome = "cancelled"
 	}
 	s.reqs.reqMu.Lock()
-	for r := range s.reqs.reviewing {
+	for r := range s.reqs.settling {
 		if pred(r.req) {
 			r.cancel()
 		}

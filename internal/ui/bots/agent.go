@@ -9,8 +9,8 @@ import (
 	"kong/internal/ui/kit"
 )
 
-// agentState changes what a Bot runs on. It sits in the Bot's menu: the chat
-// and the profile do not say which agent is at work.
+// agentState changes what a Bot runs on and its mode. It sits in the Bot's
+// menu: the chat and the profile do not show either.
 type agentState struct {
 	open bool
 	busy bool
@@ -18,16 +18,26 @@ type agentState struct {
 	bot  agentchat.BotEntry
 	// The draft, as the model field edits it. An empty one means the default.
 	engine, model, effort, tier string
-	picker                      kit.ModelPickerUI
+	// opened is the agent part of the draft as the dialog opened.
+	opened [4]string
+	// mode is the Bot's runtime mode, or empty when the Bot's computer runs an
+	// older Kong.
+	mode   string
+	picker kit.ModelPickerUI
 }
 
-// OpenAgent shows the agent, model and effort of a Bot.
+func (st *agentState) agentDraft() [4]string {
+	return [4]string{st.engine, st.model, st.effort, st.tier}
+}
+
+// OpenAgent shows the agent, model, effort and runtime mode of a Bot.
 func (ctl *Controller) OpenAgent(e agentchat.BotEntry) {
-	st := agentState{open: true, bot: e, engine: agentproto.EngineForProfile(e.Profile), model: e.Profile.Model, effort: e.Profile.Effort}
+	st := agentState{open: true, bot: e, engine: agentproto.EngineForProfile(e.Profile), model: e.Profile.Model, effort: e.Profile.Effort, mode: e.RuntimeMode}
 	if strings.EqualFold(e.Profile.ServiceTier, "fast") {
 		st.tier = "fast"
 	}
 	st.picker.Reset(st.engine)
+	st.opened = st.agentDraft()
 	ctl.agent = st
 	ctl.host.LoadAgents(e.ServerID)
 }
@@ -63,9 +73,22 @@ func (ctl *Controller) saveAgent() {
 		return
 	}
 	st.picker.Close()
+	in := agentproto.BotUpsertInput{ID: st.bot.ID}
+	// Only what changed: a new mode must not wait on an agent that is signed out.
+	if st.agentDraft() != st.opened {
+		next := st.profile()
+		in.Profile = &next
+	}
+	if st.mode != st.bot.RuntimeMode {
+		mode := st.mode
+		in.RuntimeMode = &mode
+	}
+	if in.Profile == nil && in.RuntimeMode == nil {
+		ctl.agent = agentState{}
+		return
+	}
 	st.busy, st.err = true, ""
-	next := st.profile()
-	ctl.host.Bots().UpsertAsync(st.bot.ServerID, agentproto.BotUpsertInput{ID: st.bot.ID, Profile: &next}, func(_ agentproto.BotView, err error) {
+	ctl.host.Bots().UpsertAsync(st.bot.ServerID, in, func(_ agentproto.BotView, err error) {
 		st.busy = false
 		if err != nil {
 			st.err = ctl.host.FormatError(err)
@@ -80,10 +103,14 @@ func (ctl *Controller) renderAgent(c *ui.Context, p kit.Palette) {
 	st := &ctl.agent
 	ctl.dialog(c, dialogSpec{key: "bots-agent", open: &st.open, width: 380, close: ctl.closeAgent, body: func(float32) {
 		dialogTitle(c, p, tx.BotsAgent(), tx.BotsAgentDesc(st.bot.Name))
-		ctl.host.RenderAgentFields(c, p, kit.ModelRuntimeFieldsOpts{
+		fields := kit.ModelRuntimeFieldsOpts{
 			Key: "bots-agent", ServerID: st.bot.ServerID, Engine: &st.engine, Model: &st.model, Effort: &st.effort, ServiceTier: &st.tier,
 			Picker: &st.picker, Disabled: st.busy, NameAgent: true,
-		})
+		}
+		if st.mode != "" {
+			fields.RuntimeMode = &st.mode
+		}
+		ctl.host.RenderAgentFields(c, p, fields)
 		dialogError(c, p, "bots-agent-err", st.err)
 		ui.Row(c).Gap(8).FillWidth().Children(func() {
 			ctl.dialogButtons(c,

@@ -118,7 +118,7 @@ func (s *botsScene) waits(question bool) {
 	said := "The notes are sorted and the draft for Mira is done. Sending it waits for your OK."
 	card := agentproto.PendingRequest{ID: "ok_1", Kind: agentproto.PendingRequestDynamicToolCall, ServerName: "Gmail", ToolName: "send_email",
 		ToolArguments: `{"to":["mira@example.com"],"subject":"Saturday","body":"Saturday at 3 works. I'll bring the keys."}`,
-		Review:        &agentproto.RequestReview{Title: "Email Mira about Saturday", Why: "One of your rules asks for your OK before any email.", AskRuleID: "r1", AskRule: "send any email"}}
+		Card:        &agentproto.RequestCard{Title: "Email Mira about Saturday", Why: "It goes out in your name."}}
 	if question {
 		said = "The notes are sorted. For the draft to Mira I need to know one thing."
 		card = agentproto.PendingRequest{ID: "ok_2", Kind: agentproto.PendingRequestUserInput, Questions: []agentproto.PendingQuestion{{

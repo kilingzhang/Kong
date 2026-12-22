@@ -47,9 +47,9 @@ type BotComputerResetInput struct {
 	Folder  bool `json:"folder,omitempty"`
 }
 
-// ReviewComputer is the computer a card asks about, when bots may use it
+// CardComputer is the computer a card asks about, when bots may use it
 // only after the user said so.
-type ReviewComputer struct {
+type CardComputer struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Here bool   `json:"here,omitempty"` // the computer the bot lives on

@@ -10552,6 +10552,16 @@ func (msgs Messages) AgentReqCommandTitle() string {
 	return Catalog.Format(msgs.locale, "agentReqCommandTitle", nil)
 }
 
+// AgentReqToolTitle says "Tool approval"
+// in the language the app shows.
+func AgentReqToolTitle() string { return In(i18n.Locale()).AgentReqToolTitle() }
+
+// AgentReqToolTitle says "Tool approval"
+// in the language of msgs.
+func (msgs Messages) AgentReqToolTitle() string {
+	return Catalog.Format(msgs.locale, "agentReqToolTitle", nil)
+}
+
 // AgentReqFileChangeTitle says "File change approval"
 // in the language the app shows.
 func AgentReqFileChangeTitle() string { return In(i18n.Locale()).AgentReqFileChangeTitle() }
@@ -48326,186 +48336,6 @@ func (msgs Messages) BotsOfferAcceptMessage(title string) string {
 	return Catalog.Format(msgs.locale, "botsOfferAcceptMessage", map[string]any{"title": title})
 }
 
-// BotsReviewUnchecked says "Auto Review could not check this, so it asks you."
-// in the language the app shows.
-func BotsReviewUnchecked() string { return In(i18n.Locale()).BotsReviewUnchecked() }
-
-// BotsReviewUnchecked says "Auto Review could not check this, so it asks you."
-// in the language of msgs.
-func (msgs Messages) BotsReviewUnchecked() string {
-	return Catalog.Format(msgs.locale, "botsReviewUnchecked", nil)
-}
-
-// BotsReview says "Auto-review"
-// in the language the app shows.
-func BotsReview() string { return In(i18n.Locale()).BotsReview() }
-
-// BotsReview says "Auto-review"
-// in the language of msgs.
-func (msgs Messages) BotsReview() string {
-	return Catalog.Format(msgs.locale, "botsReview", nil)
-}
-
-// BotsReviewDesc says "Your Bots are checked before they act. Most of it runs by itself, and they ask you in the chat about the rest."
-// in the language the app shows.
-func BotsReviewDesc() string { return In(i18n.Locale()).BotsReviewDesc() }
-
-// BotsReviewDesc says "Your Bots are checked before they act. Most of it runs by itself, and they ask you in the chat about the rest."
-// in the language of msgs.
-func (msgs Messages) BotsReviewDesc() string {
-	return Catalog.Format(msgs.locale, "botsReviewDesc", nil)
-}
-
-// BotsReviewOffDesc says "Your Bots act on their own, without asking. Turn this on to have them checked first."
-// in the language the app shows.
-func BotsReviewOffDesc() string { return In(i18n.Locale()).BotsReviewOffDesc() }
-
-// BotsReviewOffDesc says "Your Bots act on their own, without asking. Turn this on to have them checked first."
-// in the language of msgs.
-func (msgs Messages) BotsReviewOffDesc() string {
-	return Catalog.Format(msgs.locale, "botsReviewOffDesc", nil)
-}
-
-// BotsReviewRules says "Custom rules"
-// in the language the app shows.
-func BotsReviewRules() string { return In(i18n.Locale()).BotsReviewRules() }
-
-// BotsReviewRules says "Custom rules"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRules() string {
-	return Catalog.Format(msgs.locale, "botsReviewRules", nil)
-}
-
-// BotsReviewRulesNote says "Ask first always stops a matching action and asks you. Allow automatically lets it run unless the check finds another…"
-// in the language the app shows.
-func BotsReviewRulesNote() string { return In(i18n.Locale()).BotsReviewRulesNote() }
-
-// BotsReviewRulesNote says "Ask first always stops a matching action and asks you. Allow automatically lets it run unless the check finds another…"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRulesNote() string {
-	return Catalog.Format(msgs.locale, "botsReviewRulesNote", nil)
-}
-
-// BotsReviewRulesEmpty says "No rules yet. Describe one action in plain words, like “send an email”."
-// in the language the app shows.
-func BotsReviewRulesEmpty() string { return In(i18n.Locale()).BotsReviewRulesEmpty() }
-
-// BotsReviewRulesEmpty says "No rules yet. Describe one action in plain words, like “send an email”."
-// in the language of msgs.
-func (msgs Messages) BotsReviewRulesEmpty() string {
-	return Catalog.Format(msgs.locale, "botsReviewRulesEmpty", nil)
-}
-
-// BotsReviewRuleWhen says "When a Bot wants to:"
-// in the language the app shows.
-func BotsReviewRuleWhen() string { return In(i18n.Locale()).BotsReviewRuleWhen() }
-
-// BotsReviewRuleWhen says "When a Bot wants to:"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleWhen() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleWhen", nil)
-}
-
-// BotsReviewRuleHint says "reply to emails for me"
-// in the language the app shows.
-func BotsReviewRuleHint() string { return In(i18n.Locale()).BotsReviewRuleHint() }
-
-// BotsReviewRuleHint says "reply to emails for me"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleHint() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleHint", nil)
-}
-
-// BotsReviewRuleThen says "It should:"
-// in the language the app shows.
-func BotsReviewRuleThen() string { return In(i18n.Locale()).BotsReviewRuleThen() }
-
-// BotsReviewRuleThen says "It should:"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleThen() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleThen", nil)
-}
-
-// BotsReviewAllowRule says "Allow automatically"
-// in the language the app shows.
-func BotsReviewAllowRule() string { return In(i18n.Locale()).BotsReviewAllowRule() }
-
-// BotsReviewAllowRule says "Allow automatically"
-// in the language of msgs.
-func (msgs Messages) BotsReviewAllowRule() string {
-	return Catalog.Format(msgs.locale, "botsReviewAllowRule", nil)
-}
-
-// BotsReviewAskRule says "Ask first"
-// in the language the app shows.
-func BotsReviewAskRule() string { return In(i18n.Locale()).BotsReviewAskRule() }
-
-// BotsReviewAskRule says "Ask first"
-// in the language of msgs.
-func (msgs Messages) BotsReviewAskRule() string {
-	return Catalog.Format(msgs.locale, "botsReviewAskRule", nil)
-}
-
-// BotsReviewRuleAdd says "Add rule"
-// in the language the app shows.
-func BotsReviewRuleAdd() string { return In(i18n.Locale()).BotsReviewRuleAdd() }
-
-// BotsReviewRuleAdd says "Add rule"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleAdd() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleAdd", nil)
-}
-
-// BotsReviewRuleSave says "Save rule"
-// in the language the app shows.
-func BotsReviewRuleSave() string { return In(i18n.Locale()).BotsReviewRuleSave() }
-
-// BotsReviewRuleSave says "Save rule"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleSave() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleSave", nil)
-}
-
-// BotsReviewRuleCancel says "Cancel"
-// in the language the app shows.
-func BotsReviewRuleCancel() string { return In(i18n.Locale()).BotsReviewRuleCancel() }
-
-// BotsReviewRuleCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleCancel() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleCancel", nil)
-}
-
-// BotsReviewRuleEdit says "Edit rule"
-// in the language the app shows.
-func BotsReviewRuleEdit() string { return In(i18n.Locale()).BotsReviewRuleEdit() }
-
-// BotsReviewRuleEdit says "Edit rule"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleEdit() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleEdit", nil)
-}
-
-// BotsReviewRuleDelete says "Delete rule"
-// in the language the app shows.
-func BotsReviewRuleDelete() string { return In(i18n.Locale()).BotsReviewRuleDelete() }
-
-// BotsReviewRuleDelete says "Delete rule"
-// in the language of msgs.
-func (msgs Messages) BotsReviewRuleDelete() string {
-	return Catalog.Format(msgs.locale, "botsReviewRuleDelete", nil)
-}
-
-// BotsReviewRulesFull says "You can have up to {count} rules of each kind. Delete one first."
-// in the language the app shows.
-func BotsReviewRulesFull(count int) string { return In(i18n.Locale()).BotsReviewRulesFull(count) }
-
-// BotsReviewRulesFull says "You can have up to {count} rules of each kind. Delete one first."
-// in the language of msgs.
-func (msgs Messages) BotsReviewRulesFull(count int) string {
-	return Catalog.Format(msgs.locale, "botsReviewRulesFull", map[string]any{"count": count})
-}
-
 // BotsAskWrite says "Write your answer below"
 // in the language the app shows.
 func BotsAskWrite() string { return In(i18n.Locale()).BotsAskWrite() }
@@ -48526,278 +48356,162 @@ func (msgs Messages) BotsAskWriteInstead() string {
 	return Catalog.Format(msgs.locale, "botsAskWriteInstead", nil)
 }
 
-// BotsReviewAllow says "Allow"
+// BotsCardRunTitle says "Run this command?"
 // in the language the app shows.
-func BotsReviewAllow() string { return In(i18n.Locale()).BotsReviewAllow() }
+func BotsCardRunTitle() string { return In(i18n.Locale()).BotsCardRunTitle() }
 
-// BotsReviewAllow says "Allow"
+// BotsCardRunTitle says "Run this command?"
 // in the language of msgs.
-func (msgs Messages) BotsReviewAllow() string {
-	return Catalog.Format(msgs.locale, "botsReviewAllow", nil)
+func (msgs Messages) BotsCardRunTitle() string {
+	return Catalog.Format(msgs.locale, "botsCardRunTitle", nil)
 }
 
-// BotsReviewAlwaysAllow says "Always allow"
+// BotsCardConnectTitle says "Connect to {host}?"
 // in the language the app shows.
-func BotsReviewAlwaysAllow() string { return In(i18n.Locale()).BotsReviewAlwaysAllow() }
+func BotsCardConnectTitle(host string) string { return In(i18n.Locale()).BotsCardConnectTitle(host) }
 
-// BotsReviewAlwaysAllow says "Always allow"
+// BotsCardConnectTitle says "Connect to {host}?"
 // in the language of msgs.
-func (msgs Messages) BotsReviewAlwaysAllow() string {
-	return Catalog.Format(msgs.locale, "botsReviewAlwaysAllow", nil)
+func (msgs Messages) BotsCardConnectTitle(host string) string {
+	return Catalog.Format(msgs.locale, "botsCardConnectTitle", map[string]any{"host": host})
 }
 
-// BotsReviewDeny says "Deny"
+// BotsCardChangeTitle says "Change {file}?"
 // in the language the app shows.
-func BotsReviewDeny() string { return In(i18n.Locale()).BotsReviewDeny() }
+func BotsCardChangeTitle(file string) string { return In(i18n.Locale()).BotsCardChangeTitle(file) }
 
-// BotsReviewDeny says "Deny"
+// BotsCardChangeTitle says "Change {file}?"
 // in the language of msgs.
-func (msgs Messages) BotsReviewDeny() string {
-	return Catalog.Format(msgs.locale, "botsReviewDeny", nil)
+func (msgs Messages) BotsCardChangeTitle(file string) string {
+	return Catalog.Format(msgs.locale, "botsCardChangeTitle", map[string]any{"file": file})
 }
 
-// BotsReviewSkip says "Skip"
+// BotsCardChangeManyTitle says "{count, plural, one {Change # file?} other {Change # files?}}"
 // in the language the app shows.
-func BotsReviewSkip() string { return In(i18n.Locale()).BotsReviewSkip() }
-
-// BotsReviewSkip says "Skip"
-// in the language of msgs.
-func (msgs Messages) BotsReviewSkip() string {
-	return Catalog.Format(msgs.locale, "botsReviewSkip", nil)
+func BotsCardChangeManyTitle(count int) string {
+	return In(i18n.Locale()).BotsCardChangeManyTitle(count)
 }
 
-// BotsReviewNotNow says "Not now"
+// BotsCardChangeManyTitle says "{count, plural, one {Change # file?} other {Change # files?}}"
+// in the language of msgs.
+func (msgs Messages) BotsCardChangeManyTitle(count int) string {
+	return Catalog.Format(msgs.locale, "botsCardChangeManyTitle", map[string]any{"count": count})
+}
+
+// BotsCardDeleteTitle says "Delete {file}?"
 // in the language the app shows.
-func BotsReviewNotNow() string { return In(i18n.Locale()).BotsReviewNotNow() }
+func BotsCardDeleteTitle(file string) string { return In(i18n.Locale()).BotsCardDeleteTitle(file) }
 
-// BotsReviewNotNow says "Not now"
+// BotsCardDeleteTitle says "Delete {file}?"
 // in the language of msgs.
-func (msgs Messages) BotsReviewNotNow() string {
-	return Catalog.Format(msgs.locale, "botsReviewNotNow", nil)
+func (msgs Messages) BotsCardDeleteTitle(file string) string {
+	return Catalog.Format(msgs.locale, "botsCardDeleteTitle", map[string]any{"file": file})
 }
 
-// BotsStep says "What"
+// BotsCardDeleteManyTitle says "{count, plural, one {Delete # file?} other {Delete # files?}}"
 // in the language the app shows.
-func BotsStep() string { return In(i18n.Locale()).BotsStep() }
-
-// BotsStep says "What"
-// in the language of msgs.
-func (msgs Messages) BotsStep() string {
-	return Catalog.Format(msgs.locale, "botsStep", nil)
+func BotsCardDeleteManyTitle(count int) string {
+	return In(i18n.Locale()).BotsCardDeleteManyTitle(count)
 }
 
-// BotsStepClick says "Click {name}"
+// BotsCardDeleteManyTitle says "{count, plural, one {Delete # file?} other {Delete # files?}}"
+// in the language of msgs.
+func (msgs Messages) BotsCardDeleteManyTitle(count int) string {
+	return Catalog.Format(msgs.locale, "botsCardDeleteManyTitle", map[string]any{"count": count})
+}
+
+// BotsCardToolTitle says "Use “{tool}”?"
 // in the language the app shows.
-func BotsStepClick(name string) string { return In(i18n.Locale()).BotsStepClick(name) }
+func BotsCardToolTitle(tool string) string { return In(i18n.Locale()).BotsCardToolTitle(tool) }
 
-// BotsStepClick says "Click {name}"
+// BotsCardToolTitle says "Use “{tool}”?"
 // in the language of msgs.
-func (msgs Messages) BotsStepClick(name string) string {
-	return Catalog.Format(msgs.locale, "botsStepClick", map[string]any{"name": name})
+func (msgs Messages) BotsCardToolTitle(tool string) string {
+	return Catalog.Format(msgs.locale, "botsCardToolTitle", map[string]any{"tool": tool})
 }
 
-// BotsStepType says "Type into {name} and press Enter"
+// BotsCardServerToolTitle says "Use “{tool}” in {server}?"
 // in the language the app shows.
-func BotsStepType(name string) string { return In(i18n.Locale()).BotsStepType(name) }
-
-// BotsStepType says "Type into {name} and press Enter"
-// in the language of msgs.
-func (msgs Messages) BotsStepType(name string) string {
-	return Catalog.Format(msgs.locale, "botsStepType", map[string]any{"name": name})
+func BotsCardServerToolTitle(tool string, server string) string {
+	return In(i18n.Locale()).BotsCardServerToolTitle(tool, server)
 }
 
-// BotsStepKey says "Press {key} on {name}"
+// BotsCardServerToolTitle says "Use “{tool}” in {server}?"
+// in the language of msgs.
+func (msgs Messages) BotsCardServerToolTitle(tool string, server string) string {
+	return Catalog.Format(msgs.locale, "botsCardServerToolTitle", map[string]any{"tool": tool, "server": server})
+}
+
+// BotsCardAppTitle says "{app} asks for your OK"
 // in the language the app shows.
-func BotsStepKey(key string, name string) string { return In(i18n.Locale()).BotsStepKey(key, name) }
+func BotsCardAppTitle(app string) string { return In(i18n.Locale()).BotsCardAppTitle(app) }
 
-// BotsStepKey says "Press {key} on {name}"
+// BotsCardAppTitle says "{app} asks for your OK"
 // in the language of msgs.
-func (msgs Messages) BotsStepKey(key string, name string) string {
-	return Catalog.Format(msgs.locale, "botsStepKey", map[string]any{"key": key, "name": name})
+func (msgs Messages) BotsCardAppTitle(app string) string {
+	return Catalog.Format(msgs.locale, "botsCardAppTitle", map[string]any{"app": app})
 }
 
-// BotsStepUpload says "Hand files to the page"
+// BotsCardAccessTitle says "Give it more access?"
 // in the language the app shows.
-func BotsStepUpload() string { return In(i18n.Locale()).BotsStepUpload() }
+func BotsCardAccessTitle() string { return In(i18n.Locale()).BotsCardAccessTitle() }
 
-// BotsStepUpload says "Hand files to the page"
+// BotsCardAccessTitle says "Give it more access?"
 // in the language of msgs.
-func (msgs Messages) BotsStepUpload() string {
-	return Catalog.Format(msgs.locale, "botsStepUpload", nil)
+func (msgs Messages) BotsCardAccessTitle() string {
+	return Catalog.Format(msgs.locale, "botsCardAccessTitle", nil)
 }
 
-// BotsStepAgree says "Say yes to the page's question"
+// BotsCardAllow says "Allow"
 // in the language the app shows.
-func BotsStepAgree() string { return In(i18n.Locale()).BotsStepAgree() }
+func BotsCardAllow() string { return In(i18n.Locale()).BotsCardAllow() }
 
-// BotsStepAgree says "Say yes to the page's question"
+// BotsCardAllow says "Allow"
 // in the language of msgs.
-func (msgs Messages) BotsStepAgree() string {
-	return Catalog.Format(msgs.locale, "botsStepAgree", nil)
+func (msgs Messages) BotsCardAllow() string {
+	return Catalog.Format(msgs.locale, "botsCardAllow", nil)
 }
 
-// BotsStepOpen says "Open this address"
+// BotsCardAlwaysAllow says "Always allow"
 // in the language the app shows.
-func BotsStepOpen() string { return In(i18n.Locale()).BotsStepOpen() }
+func BotsCardAlwaysAllow() string { return In(i18n.Locale()).BotsCardAlwaysAllow() }
 
-// BotsStepOpen says "Open this address"
+// BotsCardAlwaysAllow says "Always allow"
 // in the language of msgs.
-func (msgs Messages) BotsStepOpen() string {
-	return Catalog.Format(msgs.locale, "botsStepOpen", nil)
+func (msgs Messages) BotsCardAlwaysAllow() string {
+	return Catalog.Format(msgs.locale, "botsCardAlwaysAllow", nil)
 }
 
-// BotsStepPage says "Page"
+// BotsCardDeny says "Deny"
 // in the language the app shows.
-func BotsStepPage() string { return In(i18n.Locale()).BotsStepPage() }
+func BotsCardDeny() string { return In(i18n.Locale()).BotsCardDeny() }
 
-// BotsStepPage says "Page"
+// BotsCardDeny says "Deny"
 // in the language of msgs.
-func (msgs Messages) BotsStepPage() string {
-	return Catalog.Format(msgs.locale, "botsStepPage", nil)
+func (msgs Messages) BotsCardDeny() string {
+	return Catalog.Format(msgs.locale, "botsCardDeny", nil)
 }
 
-// BotsStepAsks says "The page asks"
+// BotsCardSkip says "Skip"
 // in the language the app shows.
-func BotsStepAsks() string { return In(i18n.Locale()).BotsStepAsks() }
+func BotsCardSkip() string { return In(i18n.Locale()).BotsCardSkip() }
 
-// BotsStepAsks says "The page asks"
+// BotsCardSkip says "Skip"
 // in the language of msgs.
-func (msgs Messages) BotsStepAsks() string {
-	return Catalog.Format(msgs.locale, "botsStepAsks", nil)
+func (msgs Messages) BotsCardSkip() string {
+	return Catalog.Format(msgs.locale, "botsCardSkip", nil)
 }
 
-// BotsStepText says "Text"
+// BotsCardAllowedMessage says "I allowed this once: {what}\n\nDo it now, exactly as it was, then go on with what was left."
 // in the language the app shows.
-func BotsStepText() string { return In(i18n.Locale()).BotsStepText() }
+func BotsCardAllowedMessage(what string) string {
+	return In(i18n.Locale()).BotsCardAllowedMessage(what)
+}
 
-// BotsStepText says "Text"
+// BotsCardAllowedMessage says "I allowed this once: {what}\n\nDo it now, exactly as it was, then go on with what was left."
 // in the language of msgs.
-func (msgs Messages) BotsStepText() string {
-	return Catalog.Format(msgs.locale, "botsStepText", nil)
-}
-
-// BotsStepForm says "Sends"
-// in the language the app shows.
-func BotsStepForm() string { return In(i18n.Locale()).BotsStepForm() }
-
-// BotsStepForm says "Sends"
-// in the language of msgs.
-func (msgs Messages) BotsStepForm() string {
-	return Catalog.Format(msgs.locale, "botsStepForm", nil)
-}
-
-// BotsStepFiles says "Files"
-// in the language the app shows.
-func BotsStepFiles() string { return In(i18n.Locale()).BotsStepFiles() }
-
-// BotsStepFiles says "Files"
-// in the language of msgs.
-func (msgs Messages) BotsStepFiles() string {
-	return Catalog.Format(msgs.locale, "botsStepFiles", nil)
-}
-
-// BotsStepSendsTo says "Sends to"
-// in the language the app shows.
-func BotsStepSendsTo() string { return In(i18n.Locale()).BotsStepSendsTo() }
-
-// BotsStepSendsTo says "Sends to"
-// in the language of msgs.
-func (msgs Messages) BotsStepSendsTo() string {
-	return Catalog.Format(msgs.locale, "botsStepSendsTo", nil)
-}
-
-// BotsStepLeadsTo says "Leads to"
-// in the language the app shows.
-func BotsStepLeadsTo() string { return In(i18n.Locale()).BotsStepLeadsTo() }
-
-// BotsStepLeadsTo says "Leads to"
-// in the language of msgs.
-func (msgs Messages) BotsStepLeadsTo() string {
-	return Catalog.Format(msgs.locale, "botsStepLeadsTo", nil)
-}
-
-// BotsStepAround says "Next to it"
-// in the language the app shows.
-func BotsStepAround() string { return In(i18n.Locale()).BotsStepAround() }
-
-// BotsStepAround says "Next to it"
-// in the language of msgs.
-func (msgs Messages) BotsStepAround() string {
-	return Catalog.Format(msgs.locale, "botsStepAround", nil)
-}
-
-// BotsReviewManage says "Manage settings"
-// in the language the app shows.
-func BotsReviewManage() string { return In(i18n.Locale()).BotsReviewManage() }
-
-// BotsReviewManage says "Manage settings"
-// in the language of msgs.
-func (msgs Messages) BotsReviewManage() string {
-	return Catalog.Format(msgs.locale, "botsReviewManage", nil)
-}
-
-// BotsReviewCannotUndo says "This can't be undone"
-// in the language the app shows.
-func BotsReviewCannotUndo() string { return In(i18n.Locale()).BotsReviewCannotUndo() }
-
-// BotsReviewCannotUndo says "This can't be undone"
-// in the language of msgs.
-func (msgs Messages) BotsReviewCannotUndo() string {
-	return Catalog.Format(msgs.locale, "botsReviewCannotUndo", nil)
-}
-
-// BotsReviewSecurity says "This changes sign-in or security settings"
-// in the language the app shows.
-func BotsReviewSecurity() string { return In(i18n.Locale()).BotsReviewSecurity() }
-
-// BotsReviewSecurity says "This changes sign-in or security settings"
-// in the language of msgs.
-func (msgs Messages) BotsReviewSecurity() string {
-	return Catalog.Format(msgs.locale, "botsReviewSecurity", nil)
-}
-
-// BotsReviewSharesData says "This shares your data outside this chat"
-// in the language the app shows.
-func BotsReviewSharesData() string { return In(i18n.Locale()).BotsReviewSharesData() }
-
-// BotsReviewSharesData says "This shares your data outside this chat"
-// in the language of msgs.
-func (msgs Messages) BotsReviewSharesData() string {
-	return Catalog.Format(msgs.locale, "botsReviewSharesData", nil)
-}
-
-// BotsReviewStoppedByRule says "Your rule: {rule}"
-// in the language the app shows.
-func BotsReviewStoppedByRule(rule string) string {
-	return In(i18n.Locale()).BotsReviewStoppedByRule(rule)
-}
-
-// BotsReviewStoppedByRule says "Your rule: {rule}"
-// in the language of msgs.
-func (msgs Messages) BotsReviewStoppedByRule(rule string) string {
-	return Catalog.Format(msgs.locale, "botsReviewStoppedByRule", map[string]any{"rule": rule})
-}
-
-// BotsReviewAlwaysSaves says "Always allow saves this rule: {rule}"
-// in the language the app shows.
-func BotsReviewAlwaysSaves(rule string) string { return In(i18n.Locale()).BotsReviewAlwaysSaves(rule) }
-
-// BotsReviewAlwaysSaves says "Always allow saves this rule: {rule}"
-// in the language of msgs.
-func (msgs Messages) BotsReviewAlwaysSaves(rule string) string {
-	return Catalog.Format(msgs.locale, "botsReviewAlwaysSaves", map[string]any{"rule": rule})
-}
-
-// BotsReviewAllowedMessage says "I allowed this once: {what}\n\nDo it now, exactly as it was, then go on with what was left."
-// in the language the app shows.
-func BotsReviewAllowedMessage(what string) string {
-	return In(i18n.Locale()).BotsReviewAllowedMessage(what)
-}
-
-// BotsReviewAllowedMessage says "I allowed this once: {what}\n\nDo it now, exactly as it was, then go on with what was left."
-// in the language of msgs.
-func (msgs Messages) BotsReviewAllowedMessage(what string) string {
-	return Catalog.Format(msgs.locale, "botsReviewAllowedMessage", map[string]any{"what": what})
+func (msgs Messages) BotsCardAllowedMessage(what string) string {
+	return Catalog.Format(msgs.locale, "botsCardAllowedMessage", map[string]any{"what": what})
 }
 
 // BotsFormDoneMessage says "I filled in what {name} asked for. Do that step again and go on."
@@ -48810,64 +48524,34 @@ func (msgs Messages) BotsFormDoneMessage(name string) string {
 	return Catalog.Format(msgs.locale, "botsFormDoneMessage", map[string]any{"name": name})
 }
 
-// BotsReviewAllowedOnce says "Allowed once"
+// BotsCardAllowedOnce says "Allowed once"
 // in the language the app shows.
-func BotsReviewAllowedOnce() string { return In(i18n.Locale()).BotsReviewAllowedOnce() }
+func BotsCardAllowedOnce() string { return In(i18n.Locale()).BotsCardAllowedOnce() }
 
-// BotsReviewAllowedOnce says "Allowed once"
+// BotsCardAllowedOnce says "Allowed once"
 // in the language of msgs.
-func (msgs Messages) BotsReviewAllowedOnce() string {
-	return Catalog.Format(msgs.locale, "botsReviewAllowedOnce", nil)
+func (msgs Messages) BotsCardAllowedOnce() string {
+	return Catalog.Format(msgs.locale, "botsCardAllowedOnce", nil)
 }
 
-// BotsReviewSaved says "Saved to custom rules"
+// BotsCardDenied says "Denied"
 // in the language the app shows.
-func BotsReviewSaved() string { return In(i18n.Locale()).BotsReviewSaved() }
+func BotsCardDenied() string { return In(i18n.Locale()).BotsCardDenied() }
 
-// BotsReviewSaved says "Saved to custom rules"
+// BotsCardDenied says "Denied"
 // in the language of msgs.
-func (msgs Messages) BotsReviewSaved() string {
-	return Catalog.Format(msgs.locale, "botsReviewSaved", nil)
+func (msgs Messages) BotsCardDenied() string {
+	return Catalog.Format(msgs.locale, "botsCardDenied", nil)
 }
 
-// BotsReviewDenied says "Denied"
+// BotsCardExpired says "Expired. The Bot didn't do this."
 // in the language the app shows.
-func BotsReviewDenied() string { return In(i18n.Locale()).BotsReviewDenied() }
+func BotsCardExpired() string { return In(i18n.Locale()).BotsCardExpired() }
 
-// BotsReviewDenied says "Denied"
+// BotsCardExpired says "Expired. The Bot didn't do this."
 // in the language of msgs.
-func (msgs Messages) BotsReviewDenied() string {
-	return Catalog.Format(msgs.locale, "botsReviewDenied", nil)
-}
-
-// BotsReviewExpired says "Expired. The Bot didn't do this."
-// in the language the app shows.
-func BotsReviewExpired() string { return In(i18n.Locale()).BotsReviewExpired() }
-
-// BotsReviewExpired says "Expired. The Bot didn't do this."
-// in the language of msgs.
-func (msgs Messages) BotsReviewExpired() string {
-	return Catalog.Format(msgs.locale, "botsReviewExpired", nil)
-}
-
-// BotsReviewBlocked says "Stopped by Auto-review"
-// in the language the app shows.
-func BotsReviewBlocked() string { return In(i18n.Locale()).BotsReviewBlocked() }
-
-// BotsReviewBlocked says "Stopped by Auto-review"
-// in the language of msgs.
-func (msgs Messages) BotsReviewBlocked() string {
-	return Catalog.Format(msgs.locale, "botsReviewBlocked", nil)
-}
-
-// BotsReviewAllowNext says "Always allow next time"
-// in the language the app shows.
-func BotsReviewAllowNext() string { return In(i18n.Locale()).BotsReviewAllowNext() }
-
-// BotsReviewAllowNext says "Always allow next time"
-// in the language of msgs.
-func (msgs Messages) BotsReviewAllowNext() string {
-	return Catalog.Format(msgs.locale, "botsReviewAllowNext", nil)
+func (msgs Messages) BotsCardExpired() string {
+	return Catalog.Format(msgs.locale, "botsCardExpired", nil)
 }
 
 // BotsAppConnectNote says "{name} needs you to sign in"
@@ -48878,46 +48562,6 @@ func BotsAppConnectNote(name string) string { return In(i18n.Locale()).BotsAppCo
 // in the language of msgs.
 func (msgs Messages) BotsAppConnectNote(name string) string {
 	return Catalog.Format(msgs.locale, "botsAppConnectNote", map[string]any{"name": name})
-}
-
-// BotsAppAddCommand says "Add {name}, an app that runs a program on this computer"
-// in the language the app shows.
-func BotsAppAddCommand(name string) string { return In(i18n.Locale()).BotsAppAddCommand(name) }
-
-// BotsAppAddCommand says "Add {name}, an app that runs a program on this computer"
-// in the language of msgs.
-func (msgs Messages) BotsAppAddCommand(name string) string {
-	return Catalog.Format(msgs.locale, "botsAppAddCommand", map[string]any{"name": name})
-}
-
-// BotsAppAddCommandWhy says "The program starts whenever a Bot uses the app, and can do what you can do on this computer."
-// in the language the app shows.
-func BotsAppAddCommandWhy() string { return In(i18n.Locale()).BotsAppAddCommandWhy() }
-
-// BotsAppAddCommandWhy says "The program starts whenever a Bot uses the app, and can do what you can do on this computer."
-// in the language of msgs.
-func (msgs Messages) BotsAppAddCommandWhy() string {
-	return Catalog.Format(msgs.locale, "botsAppAddCommandWhy", nil)
-}
-
-// BotsAppAddPrivate says "Add {name}, an app in your own network"
-// in the language the app shows.
-func BotsAppAddPrivate(name string) string { return In(i18n.Locale()).BotsAppAddPrivate(name) }
-
-// BotsAppAddPrivate says "Add {name}, an app in your own network"
-// in the language of msgs.
-func (msgs Messages) BotsAppAddPrivate(name string) string {
-	return Catalog.Format(msgs.locale, "botsAppAddPrivate", map[string]any{"name": name})
-}
-
-// BotsAppAddPrivateWhy says "Its address is only reachable from your computers, so Bots would get into your private network through it."
-// in the language the app shows.
-func BotsAppAddPrivateWhy() string { return In(i18n.Locale()).BotsAppAddPrivateWhy() }
-
-// BotsAppAddPrivateWhy says "Its address is only reachable from your computers, so Bots would get into your private network through it."
-// in the language of msgs.
-func (msgs Messages) BotsAppAddPrivateWhy() string {
-	return Catalog.Format(msgs.locale, "botsAppAddPrivateWhy", nil)
 }
 
 // BotsDraftFileChanged says "{name} changed since the Bot wrote this. Nothing was sent. Look at it again, then send."
@@ -49166,24 +48810,24 @@ func (msgs Messages) BotsComputerAskNote() string {
 	return Catalog.Format(msgs.locale, "botsComputerAskNote", nil)
 }
 
-// BotsReviewNever says "Never"
+// BotsCardNever says "Never"
 // in the language the app shows.
-func BotsReviewNever() string { return In(i18n.Locale()).BotsReviewNever() }
+func BotsCardNever() string { return In(i18n.Locale()).BotsCardNever() }
 
-// BotsReviewNever says "Never"
+// BotsCardNever says "Never"
 // in the language of msgs.
-func (msgs Messages) BotsReviewNever() string {
-	return Catalog.Format(msgs.locale, "botsReviewNever", nil)
+func (msgs Messages) BotsCardNever() string {
+	return Catalog.Format(msgs.locale, "botsCardNever", nil)
 }
 
-// BotsReviewDenyOnce says "Deny once"
+// BotsCardDenyOnce says "Deny once"
 // in the language the app shows.
-func BotsReviewDenyOnce() string { return In(i18n.Locale()).BotsReviewDenyOnce() }
+func BotsCardDenyOnce() string { return In(i18n.Locale()).BotsCardDenyOnce() }
 
-// BotsReviewDenyOnce says "Deny once"
+// BotsCardDenyOnce says "Deny once"
 // in the language of msgs.
-func (msgs Messages) BotsReviewDenyOnce() string {
-	return Catalog.Format(msgs.locale, "botsReviewDenyOnce", nil)
+func (msgs Messages) BotsCardDenyOnce() string {
+	return Catalog.Format(msgs.locale, "botsCardDenyOnce", nil)
 }
 
 // BotsAccess says "Bots on this computer"
@@ -51366,11 +51010,11 @@ func (msgs Messages) BotsAgent() string {
 	return Catalog.Format(msgs.locale, "botsAgent", nil)
 }
 
-// BotsAgentDesc says "What {name} runs on. A change starts with its next message. Its chat, memory, and routines stay."
+// BotsAgentDesc says "What {name} runs on, and what it may do without asking. A change starts with its next message. Its chat, memory, and …"
 // in the language the app shows.
 func BotsAgentDesc(name string) string { return In(i18n.Locale()).BotsAgentDesc(name) }
 
-// BotsAgentDesc says "What {name} runs on. A change starts with its next message. Its chat, memory, and routines stay."
+// BotsAgentDesc says "What {name} runs on, and what it may do without asking. A change starts with its next message. Its chat, memory, and …"
 // in the language of msgs.
 func (msgs Messages) BotsAgentDesc(name string) string {
 	return Catalog.Format(msgs.locale, "botsAgentDesc", map[string]any{"name": name})

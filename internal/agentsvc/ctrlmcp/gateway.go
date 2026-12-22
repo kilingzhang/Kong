@@ -84,7 +84,7 @@ type Gateway struct {
 	worktreeEligible  func(sess *agentproto.Session) bool
 	deviceEligible    func(sess *agentproto.Session) bool
 	attachedForwarder func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)
-	review            ToolReview
+	botCheck          BotToolCheck
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
@@ -256,8 +256,8 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 		if !decl.NoEnginePrompt {
 			decl.NoEnginePrompt = builtin.NoEnginePrompt
 		}
-		if !decl.NoReview {
-			decl.NoReview = builtin.NoReview
+		if !decl.NoBotCheck {
+			decl.NoBotCheck = builtin.NoBotCheck
 		}
 	}
 	decl = normalizeToolDecl(decl)
@@ -322,20 +322,20 @@ func (g *Gateway) SetAttachedCapabilityForwarder(fn func(ctx context.Context, ca
 }
 
 // AttachedHostTool reports whether a tool called by a remote attached
-// workspace session runs on the workspace host: its services, its devices, and
-// the room it is a member of all live there.
+// workspace session runs on the workspace host: its services, its devices, the
+// room it is a member of, and the chat that keeps its cards all live there.
 func AttachedHostTool(name string) bool {
-	return strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_") || strings.HasPrefix(name, "room_")
+	return strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_") || strings.HasPrefix(name, "room_") || name == ToolRenderHTML
 }
 
-// ToolReview judges a bot's call of a tool before it runs, and may wait for
-// the user. An error says why the call must not run.
-type ToolReview func(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) error
+// BotToolCheck looks at a bot's call of a tool before it runs, and may wait
+// for the user. An error says why the call must not run.
+type BotToolCheck func(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) error
 
-// SetToolReview installs the review of the calls of bots.
-func (g *Gateway) SetToolReview(fn ToolReview) {
+// SetBotToolCheck installs the check of the calls of bots.
+func (g *Gateway) SetBotToolCheck(fn BotToolCheck) {
 	g.mu.Lock()
-	g.review = fn
+	g.botCheck = fn
 	g.mu.Unlock()
 }
 
@@ -702,10 +702,10 @@ func (g *Gateway) executeToolCall(
 	}
 
 	var (
-		handler ToolHandler
-		caller  CallerIdentity
-		review  ToolReview // set when Auto Review has a say in this call
-		risk    agentproto.CapabilityRisk
+		handler  ToolHandler
+		caller   CallerIdentity
+		botCheck BotToolCheck // set when the call is a bot's
+		risk     agentproto.CapabilityRisk
 	)
 
 	revalidate := func() error {
@@ -752,9 +752,9 @@ func (g *Gateway) executeToolCall(
 		}
 		entry, exists := g.tools[name]
 		gate := g.gates[sid]
-		review = nil
-		if liveSess.Reviewed() {
-			review = g.review
+		botCheck = nil
+		if liveSess.BotID != "" {
+			botCheck = g.botCheck
 		}
 		var decl ToolDecl
 		if exists && entry != nil {
@@ -803,8 +803,8 @@ func (g *Gateway) executeToolCall(
 			return err
 		}
 		risk = effectiveRisk
-		if decl.NoReview {
-			review = nil
+		if decl.NoBotCheck {
+			botCheck = nil
 		}
 
 		// Only the runner's copy forwards: the workspace host's own session
@@ -847,8 +847,8 @@ func (g *Gateway) executeToolCall(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if review != nil {
-		if err := review(ctx, sid, name, risk, args); err != nil {
+	if botCheck != nil {
+		if err := botCheck(ctx, sid, name, risk, args); err != nil {
 			return nil, capabilityDenied(name, err.Error())
 		}
 		// The user may have taken a while, and the session may be gone.

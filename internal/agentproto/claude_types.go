@@ -175,8 +175,6 @@ const (
 	ClaudeTextGenKindBranch = "branch"
 	ClaudeTextGenKindCommit = "commit"
 	ClaudeTextGenKindPR     = "pr"
-	// TextGenKindReview asks for the plain answer to Prompt, with no tools.
-	TextGenKindReview = "review"
 )
 
 // ClaudeTextGenRequest configures a non-persistent Claude CLI text generation call

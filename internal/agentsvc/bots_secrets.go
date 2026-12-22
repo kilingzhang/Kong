@@ -235,26 +235,6 @@ func (s *Service) HandleSecretRun(ctx context.Context, sessionID string, raw jso
 	return json.Marshal(out)
 }
 
-// reviewSecretRun describes a command with secrets to Auto Review.
-func (s *Service) reviewSecretRun(raw json.RawMessage) (shown json.RawMessage, err error) {
-	args, use, err := s.parseSecretRun(raw)
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(use.Secrets))
-	for _, x := range use.Secrets {
-		if x.Description != "" {
-			x.Name += " (" + x.Description + ")"
-		}
-		names = append(names, x.Name)
-	}
-	in := map[string]any{"command": args.Command, "secrets": strings.Join(names, ", ")}
-	if args.Reason != "" {
-		in["reason"] = args.Reason
-	}
-	return json.Marshal(in)
-}
-
 // botSecretsNote lists the secrets a bot can use, one line each.
 func botSecretsNote(list []agentproto.BotSecret) []string {
 	var out []string

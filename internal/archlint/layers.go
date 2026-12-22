@@ -32,7 +32,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/aiprovider":            {"internal/kongproto": true},
 	"internal/genui":                 {"internal/agentsvc/mcpapp": true},
 	"internal/genui/answerui":        {"internal/genui": true},
-	"internal/agentsvc/autoreview":   {"internal/agentproto": true},
+	"internal/agentsvc/botaction":    {"internal/agentproto": true},
 	"internal/agentsvc/apphub":       {"internal/agentproto": true, "internal/sealedfile": true},
 	"internal/agentsvc/botsecrets":   {"internal/agentproto": true, "internal/sealedfile": true},
 	"internal/sealedfile":            {"internal/pathfmt": true},
@@ -82,7 +82,7 @@ var foundationUIPkgs = map[string]bool{
 }
 
 var foundationInfraPkgs = map[string]bool{
-	"internal/agentsvc/autoreview": true,
+	"internal/agentsvc/botaction":  true,
 	"internal/agentsvc/apphub":     true,
 	"internal/agentsvc/botsecrets": true,
 	"internal/botbrowser":          true,

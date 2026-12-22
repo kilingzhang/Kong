@@ -4,6 +4,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
 	"strings"
@@ -129,6 +130,9 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 		PushHooks:         agentsvc.DetectGitPushRepoHooks(cwd, params.Message),
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
+	if sess.BotID != "" {
+		describeToolCall(&req, params.Meta)
+	}
 
 	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		switch strings.TrimSpace(decision.Action) {
@@ -161,4 +165,24 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 	}
 	typed, _ := resp.(protocol.McpServerElicitationRequestResponse)
 	return typed, nil
+}
+
+// describeToolCall fills in which tool Codex asks about and what it gets,
+// which it says only in _meta. A Bot's card shows the call by them, and tells
+// one call from another when it keeps the answer.
+func describeToolCall(req *agentproto.PendingRequest, meta any) {
+	var call struct {
+		Kind   string          `json:"codex_approval_kind"`
+		Tool   string          `json:"tool_name"`
+		Params json.RawMessage `json:"tool_params"`
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil || json.Unmarshal(raw, &call) != nil || call.Kind != "mcp_tool_call" {
+		return
+	}
+	req.ToolName, req.ToolArguments = call.Tool, string(call.Params)
+	// Codex words the question itself, and it says no more than the card does.
+	if call.Tool != "" && strings.Contains(req.Reason, `run tool "`+call.Tool+`"`) {
+		req.Reason = ""
+	}
 }

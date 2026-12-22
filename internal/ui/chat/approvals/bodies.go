@@ -136,6 +136,10 @@ func RequestTitle(tx locales.Messages, req agentproto.PendingRequest) string {
 		return tx.AgentReqUserInputTitle()
 	case agentproto.PendingRequestDynamicToolCall:
 		return tx.AgentReqDynamicToolTitle()
+	case agentproto.PendingRequestMcpElicitation:
+		if req.ToolName != "" {
+			return tx.AgentReqToolTitle()
+		}
 	}
 	return tx.AgentReqCommandTitle()
 }

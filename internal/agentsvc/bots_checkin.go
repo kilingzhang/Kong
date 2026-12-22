@@ -252,7 +252,7 @@ func (s *Service) freshCheckInSession(ctx context.Context, b agentproto.Bot, las
 		if _, err := s.dropProviderThreads(last, true); err != nil {
 			return "", err
 		}
-		_, _, err := s.store.UpdateSession(last, func(st *agentproto.Session) { st.UserSelection = profile.Clone() })
+		_, _, err := s.store.UpdateSession(last, func(st *agentproto.Session) { st.UserSelection, st.RuntimeMode = profile.Clone(), chat.RuntimeMode })
 		return last, err
 	}
 	proj, err := s.ensureBotsProject()
@@ -263,7 +263,7 @@ func (s *Service) freshCheckInSession(ctx context.Context, b agentproto.Bot, las
 		ProjectID:     proj.ID,
 		Title:         b.Name,
 		UserSelection: &profile,
-		RuntimeMode:   botRuntimeMode,
+		RuntimeMode:   chat.RuntimeMode,
 		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindBotCheckIn},
 		BotID:         b.ID,
 	})

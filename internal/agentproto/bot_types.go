@@ -88,7 +88,7 @@ const (
 	BotEventOffer         = "bot_offer"
 	BotEventNewChat       = "new_chat"
 	BotEventChatRecreated = "chat_recreated"
-	BotEventReview        = "bot_review"
+	BotEventCard        = "bot_review"
 	BotEventConnect       = "bot_connect"
 	BotEventDraft         = "bot_draft"
 	BotEventSecret        = "bot_secret"
@@ -107,8 +107,8 @@ type BotEventDetail struct {
 	RoutineName string `json:"routine_name,omitempty"`
 	// Offers.
 	Offer *BotOffer `json:"offer,omitempty"`
-	// Auto Review.
-	Review *BotReviewRecord `json:"review,omitempty"`
+	// How a card ended.
+	Card *BotCardRecord `json:"review,omitempty"`
 	// Apps.
 	Connect *BotConnectCard `json:"connect,omitempty"`
 	Draft   *BotDraft       `json:"draft,omitempty"`
@@ -203,7 +203,9 @@ func NormalizeBotAvatar(a BotAvatar) BotAvatar {
 type BotView struct {
 	Bot
 	// Profile is the engine, model, and effort the bot's chat runs on.
-	Profile        ExecutionProfile `json:"profile"`
+	Profile ExecutionProfile `json:"profile"`
+	// RuntimeMode is the mode of the Bot's chat.
+	RuntimeMode    string           `json:"runtime_mode,omitempty"`
 	State          string           `json:"state"`
 	UnreadCount    int              `json:"unread_count,omitempty"`
 	AttentionCount int              `json:"attention_count,omitempty"`
@@ -230,8 +232,6 @@ type BotListResult struct {
 	// choice, empty to follow this computer.
 	TimeZone        string `json:"time_zone"`
 	TimeZoneSetting string `json:"time_zone_setting,omitempty"`
-	// Review is Auto Review as this computer has it.
-	Review BotReviewSettings `json:"review"`
 	// Apps are the apps its bots can use, oldest first.
 	Apps []BotApp `json:"apps,omitempty"`
 	// Secrets are the names of the secrets its bots can use in commands.
@@ -255,8 +255,11 @@ type BotUpsertInput struct {
 	// NotificationsOff true stops the bot's notifications on every device.
 	NotificationsOff *bool `json:"notifications_off,omitempty"`
 	// DraftsOff true stops drafts for mail and messages the user asks for. Only the user may change it.
-	DraftsOff *bool       `json:"drafts_off,omitempty"`
-	CheckIn   *BotCheckIn `json:"check_in,omitempty"`
+	DraftsOff *bool `json:"drafts_off,omitempty"`
+	// RuntimeMode is what the Bot's sessions may do, one of the modes of a
+	// chat. A new Bot without one is in full access. Only the user may change it.
+	RuntimeMode *string     `json:"runtime_mode,omitempty"`
+	CheckIn     *BotCheckIn `json:"check_in,omitempty"`
 	// Profile is the engine, model, and effort of the bot's chat. A new bot
 	// without one starts on the primary bot's, or on the first installed engine.
 	Profile *ExecutionProfile `json:"profile,omitempty"`

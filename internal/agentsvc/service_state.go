@@ -88,8 +88,8 @@ type pendingRequestStore struct {
 	reqMu       sync.Mutex
 	reqClosed   bool
 	pendingReqs map[string]*pendingRequestEntry
-	// reviewing is what Auto Review judges right now, before any card exists.
-	reviewing map[*reviewingRequest]struct{}
+	// settling is what Kong looks at for a Bot right now, before any card exists.
+	settling map[*settlingRequest]struct{}
 }
 
 type schedCoordinatorState struct {

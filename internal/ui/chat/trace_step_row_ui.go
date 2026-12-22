@@ -371,8 +371,6 @@ func renderAgentTraceApprovalBadges(c *ui.Context, p kit.Palette, tones kit.Agen
 	}
 	badge(label, bg, border, fg)
 	switch item.HandlerAttribution {
-	case agentproto.HandledByAutoReview:
-		badge(tx.BotsReview(), tones.CardBg, tones.CardBorder, tones.Secondary)
 	case "user":
 		badge(tx.AgentReqAttrByUser(), tones.CardBg, tones.CardBorder, tones.Secondary)
 	case "dispatcher":

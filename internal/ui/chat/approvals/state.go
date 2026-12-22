@@ -442,10 +442,10 @@ func QuestionSelectedIndex(draft DraftState, q agentproto.PendingQuestion) int {
 }
 
 // IsDockedInteractiveRequest reports whether req renders in the docked card above the composer.
-// What Auto Review leaves to the user is a card of the deck, whoever asked.
+// What Kong leaves to the user on a card is part of the deck, whoever asked.
 func IsDockedInteractiveRequest(req agentproto.PendingRequest) bool {
 	return (req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0) ||
-		(req.Kind == agentproto.PendingRequestMcpElicitation && req.Review == nil)
+		(req.Kind == agentproto.PendingRequestMcpElicitation && req.Card == nil)
 }
 
 // BuildUserInputAnswers collects answers for req from draft, omitting unanswered optional questions

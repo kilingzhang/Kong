@@ -300,8 +300,12 @@ func botRequestText(req agentproto.PendingRequest) string {
 			return line
 		}
 	}
-	if req.Review != nil && req.Review.Title != "" {
-		return req.Review.Title
+	if r := req.Card; r != nil && r.Title != "" {
+		// "Run this command?" alone would not say which.
+		if r.Computer == nil && req.Kind == agentproto.PendingRequestCommandExecution {
+			return firstNonEmptyString(firstLine(req.Reason), firstLine(req.Command), r.Title)
+		}
+		return r.Title
 	}
 	return firstNonEmptyString(firstLine(req.Reason), firstLine(req.Command), strings.TrimSpace(req.ToolName))
 }

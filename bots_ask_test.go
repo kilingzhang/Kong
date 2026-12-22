@@ -72,31 +72,28 @@ func TestBotAsksInTheChat(t *testing.T) {
 			always, never := yes, no
 			always.AlwaysAllow, never.NeverAllow = true, true
 
-			command := agentproto.PendingRequest{ID: "cmd", Kind: agentproto.PendingRequestCommandExecution, Command: "git push origin main", Review: &agentproto.RequestReview{
-				Title: "Push 3 commits", Why: "A push to main publishes it.", Rule: "Push to the main branch",
-				Warnings: []string{agentproto.BotReviewCannotUndo, agentproto.BotReviewSharesData},
-			}}
-			mail := agentproto.PendingRequest{ID: "mail", Kind: agentproto.PendingRequestMcpElicitation, ServerName: "gmail", ToolName: "send_email", ToolArguments: `{"subject":"Receipt"}`, Review: &agentproto.RequestReview{
-				Title: "Email the receipt to finance", AskRuleID: "r1", AskRule: "send any email",
-			}}
+			command := agentproto.PendingRequest{ID: "cmd", Kind: agentproto.PendingRequestCommandExecution, Command: "git push origin main", Card: &agentproto.RequestCard{Title: tx.BotsCardRunTitle(), Why: "A push to main publishes it."}}
+			mail := agentproto.PendingRequest{ID: "mail", Kind: agentproto.PendingRequestMcpElicitation, ServerName: "gmail", ToolName: "send_email", ToolArguments: `{"subject":"Receipt"}`, Card: &agentproto.RequestCard{Title: tx.BotsCardServerToolTitle("Send email", "gmail")}}
 			computer := agentproto.PendingRequest{ID: "exec", Kind: agentproto.PendingRequestDynamicToolCall, ServerName: "kong-ctrlmcp", ToolNamespace: "kong-ctrlmcp", ToolName: "remote_exec", ToolArguments: `{"command":["df","-h"]}`,
-				Review: &agentproto.RequestReview{Title: tx.BotsComputerAsk("Sam's laptop"), Computer: &agentproto.ReviewComputer{ID: "laptop", Name: "Sam's laptop"}}}
+				Card: &agentproto.RequestCard{Title: tx.BotsComputerAsk("Sam's laptop"), Computer: &agentproto.CardComputer{ID: "laptop", Name: "Sam's laptop"}}}
 			deletes := agentproto.PendingRequest{ID: "del", Kind: agentproto.PendingRequestPermissions, ServerName: "kong-ctrlmcp", ToolNamespace: "kong-ctrlmcp", ToolName: "session_delete", ToolArguments: `{"session_ids":["sess-1"]}`}
 			s.asks(command, computer)
 			s.shot(t, "asks-"+name)
+			s.asks(mail)
+			s.shot(t, "asks-tool-"+name)
 			for _, step := range []struct {
 				card    agentproto.PendingRequest
 				shows   []string
 				answers map[string]agentproto.RequestDecision
 			}{
-				{command, []string{"Push 3 commits", "A push to main publishes it.", "git push origin main", tx.BotsReviewCannotUndo(), tx.BotsReviewSharesData(), tx.BotsReviewAlwaysSaves("Push to the main branch")},
-					map[string]agentproto.RequestDecision{tx.AgentReqAllowOnce(): yes, tx.BotsReviewAlwaysAllow(): always, tx.BotsReviewSkip(): no}},
-				{mail, []string{"gmail · Send email", "Receipt", tx.BotsReviewStoppedByRule("send any email")},
-					map[string]agentproto.RequestDecision{tx.BotsReviewAllow(): yes, tx.BotsReviewNotNow(): no}},
+				{command, []string{tx.BotsCardRunTitle(), "A push to main publishes it.", "git push origin main"},
+					map[string]agentproto.RequestDecision{tx.BotsCardAllow(): yes, tx.BotsCardSkip(): no}},
+				{mail, []string{tx.BotsCardServerToolTitle("Send email", "gmail"), "Receipt"},
+					map[string]agentproto.RequestDecision{tx.BotsCardAllow(): yes, tx.BotsCardDeny(): no}},
 				{computer, []string{tx.BotsComputerAsk("Sam's laptop"), tx.BotsComputerAskNote()},
-					map[string]agentproto.RequestDecision{tx.AgentReqAllowOnce(): yes, tx.BotsReviewAlwaysAllow(): always, tx.BotsReviewDenyOnce(): no, tx.BotsReviewNever(): never}},
+					map[string]agentproto.RequestDecision{tx.AgentReqAllowOnce(): yes, tx.BotsCardAlwaysAllow(): always, tx.BotsCardDenyOnce(): no, tx.BotsCardNever(): never}},
 				{deletes, []string{tx.CtrlConfirmDeleteSessionsTitleFmt(1), "sess-1"},
-					map[string]agentproto.RequestDecision{tx.BotsReviewAllow(): yes, tx.BotsReviewDeny(): no}},
+					map[string]agentproto.RequestDecision{tx.BotsCardAllow(): yes, tx.BotsCardDeny(): no}},
 			} {
 				for label, want := range step.answers {
 					s.asks(step.card)
@@ -104,6 +101,10 @@ func TestBotAsksInTheChat(t *testing.T) {
 						if !s.tt.HasText(text) {
 							t.Errorf("%s: missing %q in %q", step.card.ID, text, s.tt.Texts())
 						}
+					}
+					// The title asks about the tool, so no line below names it again.
+					if s.tt.HasText("gmail · Send email") {
+						t.Errorf("%s: the tool is named twice: %q", step.card.ID, s.tt.Texts())
 					}
 					s.click(t, label)
 					wantBotAnswer(t, got, want)

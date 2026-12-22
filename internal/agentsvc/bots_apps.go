@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/apphub"
-	"kong/internal/agentsvc/autoreview"
 	"kong/internal/kongproto"
 	"kong/internal/sealedfile"
 	"kong/locales"
@@ -478,55 +476,4 @@ func (s *Service) readAppFile(path string) ([]byte, error) {
 		return nil, &agentproto.BotInvalidError{Field: "arguments", Reason: path + " is not a file of at most 25 MB"}
 	}
 	return os.ReadFile(full)
-}
-
-// reviewAppTool describes an apps or app_call call to Auto Review. ok is false
-// for one that needs no review.
-func (s *Service) reviewAppTool(ctx context.Context, sessionID, tool string, args json.RawMessage) (req agentproto.PendingRequest, a autoreview.Action, ok bool, err error) {
-	a.Kind = autoreview.KindTool
-	if tool == agentproto.CtrlMCPToolBotApps {
-		var in botAppsArgs
-		if json.Unmarshal(args, &in) != nil || (in.Action != "add" && in.Action != "remove") {
-			return req, a, false, nil
-		}
-		a.Tool = "apps: " + in.Action
-		req.ToolName, req.ServerName, req.ToolArguments = tool, kongToolServer, string(args)
-		// With Auto Review on, a program that stays and a way into the user's
-		// own network are always theirs to allow.
-		if in.Action == "add" && in.App == "" && s.BotReview().On {
-			lang := ""
-			if b, err := s.botOfSession(sessionID, tool); err == nil {
-				lang = b.Language
-			}
-			if in.Custom.Type == agentproto.BotAppCommand {
-				req.Review = &agentproto.RequestReview{Title: locales.In(lang).BotsAppAddCommand(in.Custom.Name), Why: locales.In(lang).BotsAppAddCommandWhy(), Must: true}
-			} else if privateAddress(in.Custom.URL) {
-				req.Review = &agentproto.RequestReview{Title: locales.In(lang).BotsAppAddPrivate(in.Custom.Name), Why: locales.In(lang).BotsAppAddPrivateWhy(), Must: true}
-			}
-		}
-		return req, a, true, nil
-	}
-	c, err := s.resolveBotAppCall(ctx, args)
-	if err != nil {
-		return req, a, false, err
-	}
-	b, err := s.botOfSession(sessionID, tool)
-	if err != nil {
-		return req, a, false, err
-	}
-	if c.drafts(b, s.TurnUserDirected(sessionID)) {
-		return req, a, false, nil
-	}
-	inputs, err := json.Marshal(c.Arguments)
-	if err != nil {
-		return req, a, false, err
-	}
-	req.ToolName, req.ServerName, req.ToolArguments = c.Tool, c.info.App.Name, string(inputs)
-	a.Tool, a.Inputs, a.Reads = c.info.App.Name+": "+c.Tool, string(inputs), c.info.Reads
-	return req, a, true, nil
-}
-
-func privateAddress(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && agentproto.IsPrivateHost(u.Hostname())
 }

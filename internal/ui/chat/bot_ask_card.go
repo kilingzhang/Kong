@@ -11,7 +11,7 @@ import (
 )
 
 // What a bot wants from the user is part of the conversation: a question, or
-// an action Auto Review left to them, stands at the end of the chat until they
+// an action that needs their OK, stands at the end of the chat until they
 // answer it there or write something else. Nothing covers the input.
 
 // renderBotAsks draws everything the bot waits for, oldest first. The forms of
@@ -20,7 +20,7 @@ func (a *Controller) renderBotAsks(c *ui.Context, rc *chatPaneRenderCtx) {
 	deck := a.approvalDeckArgs(AgentComposerDeckArgs{T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Blk: rc.Blk, Pv: rc.Pv, Sv: rc.Sv, DisableMotion: a.Host.AgentMotionDisabled(c)})
 	form := false
 	for _, req := range deck.PendingRequests {
-		isForm := req.Kind == agentproto.PendingRequestMcpElicitation && req.Review == nil
+		isForm := req.Kind == agentproto.PendingRequestMcpElicitation && req.Card == nil
 		if isForm && form {
 			continue
 		}
@@ -158,9 +158,9 @@ func (a *Controller) botAnswerButton(c *ui.Context, rc *chatPaneRenderCtx, key a
 // bot asks, and the answers.
 func (a *Controller) renderBotAsk(c *ui.Context, rc *chatPaneRenderCtx, deck approvalsui.DeckRenderArgs, req agentproto.PendingRequest) {
 	tx := rc.Tx
-	r := agentproto.RequestReview{}
-	if req.Review != nil {
-		r = *req.Review
+	r := agentproto.RequestCard{}
+	if req.Card != nil {
+		r = *req.Card
 	}
 	card := botCard{
 		key:   "bot-ask-card-" + req.ID,
@@ -168,13 +168,8 @@ func (a *Controller) renderBotAsk(c *ui.Context, rc *chatPaneRenderCtx, deck app
 		text:  strings.TrimSpace(kit.FirstNonEmptyString(r.Why, req.Reason)),
 		body:  func() { a.Host.Approvals().RenderRequestDetails(c, deck, req) },
 	}
-	switch {
-	case r.Computer != nil:
+	if r.Computer != nil {
 		card.note = tx.BotsComputerAskNote()
-	case r.AskRule != "":
-		card.note = tx.BotsReviewStoppedByRule(r.AskRule)
-	case r.Rule != "":
-		card.note = tx.BotsReviewAlwaysSaves(r.Rule)
 	}
 	button := func(key, label string, primary bool, d agentproto.RequestDecision) {
 		kit.ChatButton(c, key, label, primary).Disabled(a.State.ReqInFlight[req.ID]).OnClick(func() {
@@ -186,33 +181,28 @@ func (a *Controller) renderBotAsk(c *ui.Context, rc *chatPaneRenderCtx, deck app
 	card.buttons = func() {
 		allow, deny := botAskLabels(rc, req, r)
 		button("bot-ask-allow", allow, true, agentproto.RequestDecision{Action: "accept"})
-		if r.Rule != "" || r.Computer != nil {
-			button("bot-ask-always", tx.BotsReviewAlwaysAllow(), false, agentproto.RequestDecision{Action: "accept", AlwaysAllow: true})
+		if r.Computer != nil {
+			button("bot-ask-always", tx.BotsCardAlwaysAllow(), false, agentproto.RequestDecision{Action: "accept", AlwaysAllow: true})
 		}
 		button("bot-ask-deny", deny, false, agentproto.RequestDecision{Action: "decline"})
 		if r.Computer != nil {
-			button("bot-ask-never", tx.BotsReviewNever(), false, agentproto.RequestDecision{Action: "decline", NeverAllow: true})
-		}
-		if r.AskRule != "" {
-			kit.ChatButton(c, "bot-ask-edit-rule", tx.BotsReviewRuleEdit(), false).OnClick(func() { a.Host.OpenBotReview(r.AskRuleID) })
+			button("bot-ask-never", tx.BotsCardNever(), false, agentproto.RequestDecision{Action: "decline", NeverAllow: true})
 		}
 	}
 	a.renderBotCard(c, botTimelineRowArgs{T: rc.T, P: rc.P, Tones: rc.Tones, Tx: tx, Session: rc.Sess, Item: &AgentRenderItem{}}, card)
 }
 
 // botAskLabels are the words on a card's yes and no.
-func botAskLabels(rc *chatPaneRenderCtx, req agentproto.PendingRequest, r agentproto.RequestReview) (allow, deny string) {
-	allow, deny = rc.Tx.BotsReviewAllow(), rc.Tx.BotsReviewDeny()
-	if r.Rule != "" || r.Computer != nil {
+func botAskLabels(rc *chatPaneRenderCtx, req agentproto.PendingRequest, r agentproto.RequestCard) (allow, deny string) {
+	allow, deny = rc.Tx.BotsCardAllow(), rc.Tx.BotsCardDeny()
+	if r.Computer != nil {
 		allow = rc.Tx.AgentReqAllowOnce()
 	}
 	switch {
 	case r.Computer != nil:
-		deny = rc.Tx.BotsReviewDenyOnce()
-	case r.AskRule != "":
-		deny = rc.Tx.BotsReviewNotNow()
+		deny = rc.Tx.BotsCardDenyOnce()
 	case req.Kind == agentproto.PendingRequestCommandExecution:
-		deny = rc.Tx.BotsReviewSkip()
+		deny = rc.Tx.BotsCardSkip()
 	}
 	return allow, deny
 }

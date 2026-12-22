@@ -168,14 +168,6 @@ func testBotUsesAPage(t *testing.T, b *Browser, opts Options) {
 		t.Fatalf("a covered button should not be pressed: %v", err)
 	}
 
-	x, y := 40.0, 40.0
-	if e, err := s.Element(ctx, Target{Ref: refOf(t, page, `button "Go"`)}); err != nil || !e.Search || !e.Submits || e.Role != "button" || e.Name != "Go" {
-		t.Fatalf("search button: %+v %v", e, err)
-	}
-	if e, err := s.Element(ctx, Target{X: &x, Y: &y}); err != nil || e.Page == "" {
-		t.Fatalf("element at a place: %+v %v", e, err)
-	}
-
 	// Frames of the same and of another website.
 	frames := page[strings.Index(page, `frame "Same"`):]
 	other := frames[strings.Index(frames, `frame "Other"`):]
@@ -267,12 +259,8 @@ func testPasswordsStayHidden(t *testing.T, b *Browser, _ Options) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e, err := s.Element(ctx, Target{}); err != nil || !e.Field || e.Type != "password" || e.Search {
-		t.Fatalf("the password field has the keyboard: %+v %v", e, err)
-	}
-	e, err := s.Element(ctx, Target{Ref: refOf(t, r.Text, "Sign in")})
-	if err != nil || !e.Submits || e.Sends != site+"/in" || e.Site != site || strings.Contains(e.Form, "hunter2") || !strings.Contains(e.Form, "Password: (hidden)") {
-		t.Fatalf("element: %+v %v", e, err)
+	if typing, err := s.Typing(ctx); err != nil || !typing {
+		t.Fatalf("the password field has the keyboard: %v %v", typing, err)
 	}
 	look, err := s.Look(ctx, Look{})
 	if err != nil {

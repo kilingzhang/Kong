@@ -251,8 +251,8 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	}
 	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.ActsAsBot()
 	if caller != nil && caller.BotID != "" {
-		// A bot's work is reviewed like the bot itself, so it picks no other
-		// mode, and it offers work with bot_offer rather than a proposal.
+		// A bot's work runs in the bot's mode, so it picks no other one, and it
+		// offers work with bot_offer rather than a proposal.
 		if in.Proposal || in.Offer || strings.TrimSpace(in.ProposalID) != "" {
 			return nil, fmt.Errorf("%w: a bot offers work with bot_offer, and starts it without proposal fields", ErrCapabilityDenied)
 		}
@@ -763,6 +763,9 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		}
 	}
 
+	if in.RuntimeMode != nil && caller != nil && caller.BotID != "" && target.BotID != "" {
+		return nil, fmt.Errorf("%w: only the user can change a Bot's mode", ErrCapabilityDenied)
+	}
 	if in.RuntimeMode != nil {
 		wantMode := agentproto.NormalizeRuntimeMode(*in.RuntimeMode)
 		if agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(target.RuntimeMode) {
@@ -793,6 +796,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		if changed {
 			s.notifyIndexChanged(snap)
 			s.retargetQueuedTurnSelection(targetID, updated.EffectiveUserSelection(), updated.RuntimeMode)
+			s.shareBotMode(updated)
 		}
 		target = updated
 	}

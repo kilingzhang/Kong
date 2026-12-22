@@ -24,7 +24,7 @@ func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, w
 	i := slices.IndexFunc(m.meta.Asks, func(a botAsk) bool { return a.Req.ID == id && a.open() })
 	if i < 0 {
 		m.mu.Unlock()
-		s.hideBotAsk(id, agentproto.BotReviewClosed)
+		s.hideBotAsk(id, agentproto.BotCardClosed)
 		return agentproto.ErrRequestNotFound
 	}
 	ask := m.meta.Asks[i]
@@ -36,7 +36,7 @@ func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, w
 	// An answer in words reaches the bot as a message. Of a no, the chat's
 	// next turn hears.
 	inWords := yes && ask.Req.Kind == agentproto.PendingRequestUserInput
-	if inWords || ended == agentproto.BotReviewClosed {
+	if inWords || ended == agentproto.BotCardClosed {
 		m.meta.Asks = slices.Delete(m.meta.Asks, i, i+1)
 	} else {
 		m.meta.Asks[i] = ask
@@ -44,13 +44,13 @@ func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, w
 	s.saveBotsNoteLocked("ask")
 	m.mu.Unlock()
 
-	outcome := firstNonEmptyString(ended, agentproto.BotReviewDenied)
+	outcome := firstNonEmptyString(ended, agentproto.BotCardDenied)
 	if yes {
-		outcome = agentproto.BotReviewAllowed
+		outcome = agentproto.BotCardAllowed
 	}
 	s.hideBotAsk(id, outcome)
-	if ask.Req.Review != nil {
-		s.noteReviewAnswer(ask, d, ended)
+	if ask.Req.Card != nil {
+		s.noteCardAnswer(ask, d, ended)
 	}
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 	s.noteBotSessionChange()
@@ -60,12 +60,12 @@ func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, w
 	case yes:
 		s.goOnWithOK(ask, writing)
 	case ended == "" && s.isTurnActive(ask.WorkID):
-		said := reviewSaidNo
-		if ask.Req.Review == nil {
+		said := botSaidNo
+		if ask.Req.Card == nil {
 			said = skippedCard
 		}
 		s.tellRunningTurn(ask.WorkID, said+"\nThis is about: "+ask.text())
-	case ended != agentproto.BotReviewClosed && ask.WorkID != ask.Req.SessionID:
+	case ended != agentproto.BotCardClosed && ask.WorkID != ask.Req.SessionID:
 		// The work ended long ago and only this kept it open.
 		s.triggerSessionWakeOnDone(ask.WorkID, "completed", "")
 	}
@@ -94,7 +94,7 @@ func (s *Service) sayBotAnswer(ask botAsk) {
 	if ask.WorkID != ask.Req.SessionID {
 		// The message shows in the other session, so the chat keeps a line.
 		if chat, _, ok := s.store.FindSession(ask.Req.SessionID); ok {
-			s.recordReview(chat, ask.Req, agentproto.BotReviewRecord{Outcome: agentproto.BotReviewAnswered, Title: botRequestText(ask.Req), Detail: text})
+			s.recordBotCard(chat, ask.Req, agentproto.BotCardRecord{Outcome: agentproto.BotCardAnswered, Title: botRequestText(ask.Req), Detail: text})
 		}
 	}
 	s.startFromUser(ask.WorkID, text, newBotRandomID(agentproto.BotAnswerIDPrefix, 12), nil)
@@ -162,10 +162,10 @@ func (s *Service) startAllowed(sessionID string) {
 	tx := locales.In(lang)
 	var parts []string
 	for _, a := range asks {
-		if a.Req.Review == nil {
+		if a.Req.Card == nil {
 			parts = append(parts, tx.BotsFormDoneMessage(firstNonEmptyString(a.Req.ServerName, a.text())))
 		} else {
-			parts = append(parts, tx.BotsReviewAllowedMessage(a.text()))
+			parts = append(parts, tx.BotsCardAllowedMessage(a.text()))
 		}
 	}
 	s.startFromUser(sessionID, strings.Join(parts, "\n\n"), newBotRandomID(agentproto.BotOKIDPrefix, 12), func() {
@@ -241,7 +241,7 @@ func (s *Service) answerCardsInWords(sessionID, text string) {
 	for _, a := range m.meta.Asks {
 		switch {
 		case !a.open() || a.Req.SessionID != sessionID && a.WorkID != sessionID:
-		case a.Req.Review != nil:
+		case a.Req.Card != nil:
 			actions = append(actions, a.Req.ID)
 		case a.WorkID == sessionID && a.Req.Kind == agentproto.PendingRequestUserInput:
 			questions = append(questions, a.Req.ID)
@@ -257,14 +257,14 @@ func (s *Service) answerCardsInWords(sessionID, text string) {
 		}
 	}
 	for _, id := range questions {
-		_ = s.answerBotAsk(id, agentproto.RequestDecision{Action: "decline"}, agentproto.BotReviewClosed, sessionID)
+		_ = s.answerBotAsk(id, agentproto.RequestDecision{Action: "decline"}, agentproto.BotCardClosed, sessionID)
 	}
 }
 
 // dropWorkQuestions takes away what a piece of work asks the user once the bot
 // tells it how to go on, with what they wrote in the chat or by itself.
 func (s *Service) dropWorkQuestions(workID string) {
-	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool {
+	s.closeBotAsks(agentproto.BotCardClosed, func(a botAsk) bool {
 		return a.open() && a.WorkID == workID && a.Req.Kind == agentproto.PendingRequestUserInput
 	})
 }
@@ -306,7 +306,7 @@ func (s *Service) botAskLines(b agentproto.Bot, chat bool) (waiting, decided []s
 			waiting = append(waiting, line)
 		case a.allowed():
 			decided = append(decided, line+"\n  Allowed once and not done yet. Do it now, exactly as it was.")
-		case a.Ended == agentproto.BotReviewExpired:
+		case a.Ended == agentproto.BotCardExpired:
 			decided = append(decided, line+"\n  They did not answer in time, so it is not done.")
 		case a.Req.Kind == agentproto.PendingRequestUserInput:
 			decided = append(decided, line+"\n  They skipped the question.")

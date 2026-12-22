@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,9 +23,8 @@ import (
 
 // Bots use websites in the browser of this computer, through the browser tool:
 // in the user's Keel, or in a browser Kong starts for them. Package botbrowser
-// runs it. This file says what a bot may do
-// there without a question and passes the rest to Auto Review; what the user
-// is asked to do there is in bots_handover.go.
+// runs it. This file is what a bot does there;
+// what the user is asked to do there is in bots_handover.go.
 
 const (
 	botBrowserDir      = "bot-browser"
@@ -38,8 +36,6 @@ const (
 	botBrowserInstallWait = 90 * time.Second
 	// botScreenNews gathers changes of a screen before the apps hear of them.
 	botScreenNews = 150 * time.Millisecond
-	// longAddress is from where on an address could carry the user's data out.
-	longAddress = 400
 
 	// userHasBrowser is what a step hears while the user is in control.
 	userHasBrowser = "The user has taken over your browser. Do everything that does not need it, then end your turn. They tell you when they are done."
@@ -338,149 +334,6 @@ func (s *Service) botUploads(sessionID string, files []string) ([]string, error)
 	return out, nil
 }
 
-// reviewBrowserStep describes a step in a page to Auto Review. ok is false
-// for one that only looks, or changes nothing outside the page.
-func (s *Service) reviewBrowserStep(ctx context.Context, sessionID string, raw json.RawMessage) (shown json.RawMessage, ok bool, err error) {
-	in, err := parseBrowserArgs(raw)
-	if err != nil {
-		return nil, false, err
-	}
-	f := agentproto.BrowserStep{Do: in.Action, Reason: agentproto.TruncateRunes(in.Reason, 300)}
-	if in.Action == "open" {
-		if len(in.Address) < longAddress {
-			return nil, false, nil
-		}
-		f.Page = in.Address
-		shown, err = json.Marshal(f)
-		return shown, true, err
-	}
-	if st := s.bots.browser; st == nil || st.engine == nil {
-		return nil, false, nil
-	}
-	scr, open := s.bots.browser.engine.Find(sessionID)
-	if !open {
-		return nil, false, nil // the tool says that no page is open
-	}
-	if scr.State().User {
-		return nil, false, errors.New(userHasBrowser)
-	}
-	at := botbrowser.Target{Ref: in.Ref, X: in.X, Y: in.Y}
-	harmless := func(botbrowser.Element) bool { return false }
-	switch in.Action {
-	case "click":
-		harmless = harmlessClick
-	case "type":
-		if !in.Submit {
-			return nil, false, nil
-		}
-		f.Types, harmless = in.Text, func(e botbrowser.Element) bool { return e.Search }
-	case "key":
-		if slices.Contains(quietKeys, strings.ToLower(strings.ReplaceAll(in.Key, " ", ""))) {
-			return nil, false, nil
-		}
-		f.Do += " " + in.Key
-		harmless = func(e botbrowser.Element) bool { return harmlessKey(in.Key, e) }
-	case "upload":
-		if f.Files, err = s.botUploads(sessionID, in.Files); err != nil {
-			return nil, false, err
-		}
-		if in.Ref == "" {
-			_, f.Page = scr.Page()
-			shown, err = json.Marshal(f)
-			return shown, true, err
-		}
-	case "dialog":
-		d := scr.State().Dialog
-		if !in.Yes || d == nil {
-			return nil, false, nil
-		}
-		f.Do, f.Question, f.Types = "agree", d.Text, in.Text
-		_, f.Page = scr.Page()
-		shown, err = json.Marshal(f)
-		return shown, true, err
-	default:
-		return nil, false, nil
-	}
-	e, err := scr.Element(ctx, at)
-	if err != nil {
-		return nil, false, err
-	}
-	if harmless(e) {
-		return nil, false, nil
-	}
-	f.Element = strings.TrimSpace(e.Role + " " + quoteName(e.Name))
-	f.Page, f.LeadsTo, f.Form, f.Around = e.Page, e.Link, e.Form, e.Around
-	if e.Submits || e.Field {
-		f.SendsTo = e.Sends
-	}
-	shown, err = json.Marshal(f)
-	return shown, true, err
-}
-
-func quoteName(name string) string {
-	if name == "" {
-		return ""
-	}
-	return `"` + name + `"`
-}
-
-// quietKeys only move around in a page or edit the field with the cursor.
-var quietKeys = []string{
-	"escape", "esc", "tab", "shift+tab", "arrowup", "arrowdown", "arrowleft", "arrowright", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
-	"mod+a", "mod+c", "mod+x", "mod+v", "mod+z", "meta+a", "control+a", "ctrl+a",
-}
-
-// harmlessKey reports a key that only types, or searches.
-func harmlessKey(key string, e botbrowser.Element) bool {
-	if !e.Field {
-		// Many pages do something on a single letter.
-		return false
-	}
-	if strings.EqualFold(key, "Enter") || strings.EqualFold(key, "Return") {
-		return e.Search
-	}
-	return !strings.Contains(strings.TrimSuffix(key, "+"), "+")
-}
-
-// plainButtons are names of buttons that only move around in a page.
-var plainButtons = map[string]bool{
-	"menu": true, "main menu": true, "open menu": true, "close menu": true, "close": true, "dismiss": true, "back": true, "next": true, "previous": true, "prev": true,
-	"show more": true, "show less": true, "see more": true, "see all": true, "load more": true, "more": true, "view more": true, "read more": true, "expand": true, "collapse": true,
-	"search": true, "filter": true, "filters": true, "sort": true, "play": true, "pause": true, "got it": true, "no thanks": true, "not now": true, "maybe later": true, "skip": true,
-	"accept all": true, "accept all cookies": true, "accept cookies": true, "reject all": true, "reject all cookies": true,
-	"菜单": true, "关闭": true, "返回": true, "上一页": true, "下一页": true, "更多": true, "查看更多": true, "加载更多": true, "展开": true, "收起": true,
-	"搜索": true, "筛选": true, "排序": true, "播放": true, "暂停": true, "知道了": true, "我知道了": true, "以后再说": true, "稍后": true, "跳过": true, "全部接受": true, "接受所有 cookie": true, "全部拒绝": true,
-}
-
-// quietRoles change only what the page shows or what a form holds.
-var quietRoles = map[string]bool{
-	"tab": true, "textbox": true, "searchbox": true, "combobox": true, "listbox": true, "option": true, "checkbox": true, "radio": true, "slider": true, "spinbutton": true,
-	"treeitem": true, "expander": true, "DisclosureTriangle": true, "heading": true, "image": true, "Date": true, "DateTime": true, "InputTime": true, "ColorWell": true, "scrollbar": true,
-}
-
-// weightyLinks are words in a link that does more than lead to a page.
-var weightyLinks = []string{
-	"delete", "remove", "unsubscribe", "log out", "logout", "sign out", "buy", "order now", "place order", "pay", "confirm", "approve", "accept invit", "cancel subscription", "deactivate", "revoke",
-	"删除", "移除", "退订", "退出登录", "注销", "购买", "下单", "支付", "付款", "确认", "批准", "解除", "停用", "取消订阅", "取消订单",
-}
-
-// harmlessClick reports a click that needs no reviewer: it leads to a page,
-// or changes only what is shown.
-func harmlessClick(e botbrowser.Element) bool {
-	name := strings.ToLower(strings.Join(strings.Fields(e.Name), " "))
-	switch {
-	case e.Submits:
-		return e.Search
-	case e.Field, e.Opens, quietRoles[e.Role]:
-		return true
-	case e.Link != "":
-		u, err := url.Parse(e.Link)
-		return err == nil && (u.Scheme == "http" || u.Scheme == "https") && len(e.Link) < longAddress &&
-			!slices.ContainsFunc(weightyLinks, func(w string) bool { return strings.Contains(name, w) })
-	}
-	return plainButtons[name]
-}
-
 // BotScreens lists what a bot has open in its browser, the last used first.
 func (s *Service) BotScreens(botID string) agentproto.BotScreensResult {
 	out := agentproto.BotScreensResult{Screens: []agentproto.BotScreen{}}
@@ -605,8 +458,7 @@ func (s *Service) UseBotScreen(ctx context.Context, in agentproto.BotScreenInput
 		}
 	}
 	if slices.ContainsFunc(in.Events, func(e agentproto.BotScreenEvent) bool { return e.Do == "up" }) {
-		field, _ := scr.Element(ctx, botbrowser.Target{})
-		out.Typing = field.Field
+		out.Typing, _ = scr.Typing(ctx)
 	}
 	if in.Copy {
 		out.Copied, err = scr.Selected(ctx)

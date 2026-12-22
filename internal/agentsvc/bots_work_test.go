@@ -15,7 +15,7 @@ import (
 
 // startWork has the bot start a session from its chat, whose turn runs until
 // the returned function is called.
-func (e *reviewEnv) startWork(t *testing.T, title string) (id string, end func()) {
+func (e *cardEnv) startWork(t *testing.T, title string) (id string, end func()) {
 	t.Helper()
 	hold := make(chan struct{})
 	e.driver.push(botTurnStep{hold: hold, reply: title + " is ready."})
@@ -37,7 +37,7 @@ func (e *reviewEnv) startWork(t *testing.T, title string) (id string, end func()
 }
 
 // woken waits until a prompt of Kong's own with these words reached the engine.
-func (e *reviewEnv) woken(t *testing.T, words ...string) string {
+func (e *cardEnv) woken(t *testing.T, words ...string) string {
 	t.Helper()
 	found := ""
 	botWait(t, "the bot to hear "+strings.Join(words, ", "), func() bool {
@@ -58,7 +58,7 @@ func (e *reviewEnv) woken(t *testing.T, words ...string) string {
 }
 
 // wakes counts the times Kong told the bot that its work ended.
-func (e *reviewEnv) wakes() (n int) {
+func (e *cardEnv) wakes() (n int) {
 	for _, p := range e.driver.allPrompts() {
 		if strings.Contains(p, agentproto.TurnItemSourceSessionWake) {
 			n++
@@ -70,7 +70,7 @@ func (e *reviewEnv) wakes() (n int) {
 // TestBotWorkReportsBack: work the bot starts from its chat always reports
 // back, the chat stays free meanwhile, and the bot knows what is under way.
 func TestBotWorkReportsBack(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	endTurn := e.begin(t, "Build the app")
 	work, endWork := e.startWork(t, "Build the app")
 	endTurn()
@@ -111,11 +111,10 @@ func TestBotWorkReportsBack(t *testing.T) {
 func TestBotWorkAsksInTheChat(t *testing.T) {
 	for _, yes := range []bool{true, false} {
 		t.Run(fmt.Sprintf("yes=%v", yes), func(t *testing.T) {
-			e := newReviewEnv(t)
+			e := newCardEnv(t)
 			endTurn := e.begin(t, "Clean up")
 			work, endWork := e.startWork(t, "Clean up")
 			endTurn()
-			e.answers(askToDelete)
 			req := e.command("rm -rf build")
 			req.SessionID, req.TurnID = work, e.svc.activeTurn(work)
 			if d := answerOf(t, e.ask(req)); d.Action == "accept" {
@@ -155,7 +154,7 @@ func TestBotWorkAsksInTheChat(t *testing.T) {
 // TestBotPassesAnAnswerOn: what the user writes in the chat answers a question
 // of the bot's work as soon as the bot hands it on.
 func TestBotPassesAnAnswerOn(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	endTurn := e.begin(t, "Book a table")
 	work, endWork := e.startWork(t, "Book a table")
 	endTurn()
@@ -182,7 +181,7 @@ func TestBotPassesAnAnswerOn(t *testing.T) {
 // TestBotCommandsThatOutliveATurn: a shell command that was still running when
 // the turn ended wakes the bot with how it ended, and only a bot.
 func TestBotCommandsThatOutliveATurn(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	end := e.begin(t, "Run the tests")
 	end()
 	code := int32(1)
@@ -205,7 +204,7 @@ func TestBotCommandsThatOutliveATurn(t *testing.T) {
 // TestBotScripts: a command the bot left running wakes it when it ends, with
 // how it ended and the last it wrote.
 func TestBotScripts(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	end := e.begin(t, "Back up my photos")
 	res, err := e.svc.StartSessionService(context.Background(), e.bot.ChatSessionID, agentproto.SessionServiceStartRequest{
 		Name: "backup", Command: "echo 'disk is full'; sleep 1; exit 3", WaitMs: 200,
@@ -241,7 +240,7 @@ func TestBotScripts(t *testing.T) {
 // TestBotBusyChat: a bot that stays busy in its chat is asked to move the rest
 // out of the way, now and then but not all the time.
 func TestBotBusyChat(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	end := e.begin(t, "Sort my photos")
 	defer end()
 	chat := e.bot.ChatSessionID
@@ -268,7 +267,7 @@ func TestBotBusyChat(t *testing.T) {
 
 // TestBotLongCommands: a command that may take long has no place in the chat.
 func TestBotLongCommands(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	endTurn := e.begin(t, "Build")
 	work, endWork := e.startWork(t, "Build")
 	defer endWork()
@@ -293,7 +292,7 @@ func TestBotLongCommands(t *testing.T) {
 // TestBotHearsTheUserAtWork: a message goes into the running turn, with a
 // note on what the answer ends, and the turn is left alone.
 func TestBotHearsTheUserAtWork(t *testing.T) {
-	e := newReviewEnv(t)
+	e := newCardEnv(t)
 	chat := e.bot.ChatSessionID
 	end := e.turn(t, func() {
 		if _, _, err := e.svc.StartTurnWithOptions(context.Background(), chat, "Write a book", agentproto.TurnOptions{}); err != nil {

@@ -449,14 +449,12 @@ func SummarizePendingRequestForIndex(req PendingRequest) *PendingRequestSummary 
 	if reason == "" && len(req.Questions) > 0 {
 		reason = strings.TrimSpace(req.Questions[0].Question)
 	}
-	if r := req.Review; r != nil {
-		// Project rules do not count for what Auto Review left to the user.
+	if r := req.Card; r != nil {
+		// A Bot's card allows one action, so project rules do not count.
 		pattern, canRemember = "", false
-		if what := strings.TrimSpace(r.Title); what != "" {
+		// Why a command should run says more than the card's question about it.
+		if what := strings.TrimSpace(r.Title); what != "" && (r.Computer != nil || reason == "" || req.Kind != PendingRequestCommandExecution) {
 			reason = what
-		}
-		if len(r.Warnings) > 0 {
-			level = ApprovalRiskHigh
 		}
 	}
 	return ProjectPendingSummaryForWire(&PendingRequestSummary{

@@ -54,7 +54,11 @@ func botActs(tx locales.Messages, projectRoot, botFolder string, items []*AgentR
 		if it == nil || !agentIsToolTraceItem(it) || isBotCardStep(it) || botRichItem(it) {
 			continue
 		}
-		failed := it.Status == "failed" || it.Status == "declined"
+		// A refused step did nothing, and its approval line already says so.
+		if it.Status == "declined" {
+			continue
+		}
+		failed := it.Status == "failed"
 		if agentTurnItemRunning(it) && !ended {
 			continue
 		}

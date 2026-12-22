@@ -64,7 +64,7 @@ func TestBotCardsStandInTheMiddle(t *testing.T) {
 		"question": {asks(agentproto.PendingRequest{ID: "q", Kind: agentproto.PendingRequestUserInput, Questions: []agentproto.PendingQuestion{{
 			ID: "when", Question: "When should you meet?", Options: []agentproto.PendingQuestionOption{{Label: "At 3"}, {Label: "At 5"}}}}}), "When should you meet?"},
 		"approval": {asks(agentproto.PendingRequest{ID: "cmd", Kind: agentproto.PendingRequestCommandExecution, Command: "git push",
-			Review: &agentproto.RequestReview{Title: "Push 3 commits"}}), "Push 3 commits"},
+			Card: &agentproto.RequestCard{Title: "Push 3 commits"}}), "Push 3 commits"},
 		"app": {shows(agentproto.BotEventConnect, agentproto.BotEventDetail{Connect: &agentproto.BotConnectCard{
 			AppID: "gmail", AccountID: "a1", Name: "Gmail", CatalogID: "gmail"}}), "Gmail"},
 		"draft": {shows(agentproto.BotEventDraft, agentproto.BotEventDetail{Draft: &agentproto.BotDraft{

@@ -12,17 +12,17 @@ import (
 
 // findBotComputer names the computer a bot wants to work on, by its ID or its
 // name. Empty means this one.
-func (s *Server) findBotComputer(host string) (agentproto.ReviewComputer, error) {
+func (s *Server) findBotComputer(host string) (agentproto.CardComputer, error) {
 	device, here, err := s.remoteExecPlanner().resolve(host)
 	if err != nil {
-		return agentproto.ReviewComputer{}, remoteExecDeviceError(err, host)
+		return agentproto.CardComputer{}, remoteExecDeviceError(err, host)
 	}
 	if here {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return agentproto.ReviewComputer{ID: s.hostID, Name: s.currentHostLabelLocked(), Here: true}, nil
+		return agentproto.CardComputer{ID: s.hostID, Name: s.currentHostLabelLocked(), Here: true}, nil
 	}
-	return agentproto.ReviewComputer{ID: device.ID, Name: kongAPIFirstNonEmpty(device.Label, device.ID)}, nil
+	return agentproto.CardComputer{ID: device.ID, Name: kongAPIFirstNonEmpty(device.Label, device.ID)}, nil
 }
 
 // botAccessElsewhere asks another of the user's computers how bots may use

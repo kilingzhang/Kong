@@ -36,6 +36,11 @@ func TestBotActsNoteTheBotsOwnFiles(t *testing.T) {
 	if got = lines("", wrote("1", "/state/bots/b1/USER.md")); len(got) != 1 || got[0] != tx.BotsDidFiles(1) {
 		t.Fatalf("no folder: %q", got)
 	}
+	refused := wrote("1", "/bots/workspace/list.md")
+	refused.Status = "declined"
+	if got = lines("/state/bots/b1", refused, &AgentRenderItem{ID: "2", Kind: "command", Command: "rm a", Status: "declined", Completed: true}); len(got) != 0 {
+		t.Fatalf("refused steps: %q", got)
+	}
 	ran := func(id, command string) *AgentRenderItem {
 		return &AgentRenderItem{ID: id, Kind: "command", Command: command, Status: "completed", Completed: true}
 	}

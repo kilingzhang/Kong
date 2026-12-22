@@ -539,14 +539,12 @@ func TestBotNoticeOpensItsChat(t *testing.T) {
 	}
 }
 
-// TestBotApprovalCardInTheChat shows what Auto Review left to the user above
-// the composer of the bot's chat, opens the rule that stopped it, and answers
-// with Always allow.
+// TestBotApprovalCardInTheChat shows what waits for the user above the composer
+// of the bot's chat, and answers about a computer with Always allow.
 func TestBotApprovalCardInTheChat(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	seedBotHost(a, gw, nil, nil, testAssistant())
-	review := agentproto.BotReviewSettings{UpdatedAtMs: 5, Rules: []agentproto.BotReviewRule{{ID: "r1", Text: "push to main", Action: agentproto.BotReviewAskFirst}}}
-	a.bots().ApplyList(localServerID, agentproto.BotListResult{Bots: []agentproto.BotView{testAssistant()}, Review: review})
+	a.bots().ApplyList(localServerID, agentproto.BotListResult{Bots: []agentproto.BotView{testAssistant()}})
 	var decision agentproto.RequestDecision
 	gw.Handle("agent.request.respond", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in struct {
@@ -557,50 +555,39 @@ func TestBotApprovalCardInTheChat(t *testing.T) {
 		return map[string]any{"ok": true}, err
 	})
 	nowMs := time.Now().UnixMilli()
-	denied := agentproto.BotReviewRecord{Outcome: agentproto.BotReviewDenied, Title: "Delete the old branches", Detail: "git push origin --delete old-nav old-footer"}
+	denied := agentproto.BotCardRecord{Outcome: agentproto.BotCardDenied, Title: "Delete the old branches", Detail: "git push origin --delete old-nav old-footer"}
 	openDesktopBotChat(a, gw, tt, "turn-1", agentproto.HydrateTurn{
 		TurnID: "turn-1", Status: "in_progress", Items: []agentproto.TurnItem{
 			{ID: "u1", Kind: "user", Text: "Clean up the website repository and publish it", Status: "completed"},
-			{ID: "c1", Kind: "command", Command: "git status", Status: "completed", ApprovalOutcome: "accepted", HandlerAttribution: agentproto.HandledByAutoReview},
+			{ID: "c1", Kind: "command", Command: "git status", Status: "completed", ApprovalOutcome: "accepted", HandlerAttribution: agentproto.HandledByKong},
 			{ID: "e1", Kind: "scheduler_event", Status: "completed", SchedulerEvent: &agentproto.SchedulerEventMeta{
-				Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventReview, Title: denied.Title, TargetTurnID: "turn-1", CreatedAtMs: nowMs,
-				Bot: &agentproto.BotEventDetail{BotID: "b1", Review: &denied},
+				Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventCard, Title: denied.Title, TargetTurnID: "turn-1", CreatedAtMs: nowMs,
+				Bot: &agentproto.BotEventDetail{BotID: "b1", Card: &denied},
 			}},
 			{ID: "a1", Kind: "commentary", Text: "I kept those branches. The site builds, so I can publish it now.", Status: "completed"},
 		},
 	})
 	chat := kit.QualifyServerEntityID(localServerID, "chat-b1")
-	ask := func(req agentproto.PendingRequest) {
-		t.Helper()
-		req.SessionID = "chat-b1"
-		sv := a.chatCtrl().State.EnsureSessionView(chat)
-		sv.PendingRequests = []agentproto.PendingRequest{req}
-		for range 4 {
-			tt.Frame()
-		}
+	sv := a.chatCtrl().State.EnsureSessionView(chat)
+	sv.PendingRequests = []agentproto.PendingRequest{{
+		ID: "q1", SessionID: "chat-b1", Kind: agentproto.PendingRequestCommandExecution, Command: "git push origin main", Cwd: "/Users/sam/site",
+		Card: &agentproto.RequestCard{Title: tx.BotsComputerAskHere(), Computer: &agentproto.CardComputer{ID: "home", Name: "Studio", Here: true}},
+	}}
+	for range 4 {
+		tt.Frame()
 	}
-	ask(agentproto.PendingRequest{ID: "q1", Kind: agentproto.PendingRequestCommandExecution, Command: "git push origin main", Cwd: "/Users/sam/site", Review: &agentproto.RequestReview{
-		Title: "Publish the website", Why: "A push to main puts the site online.", Warnings: []string{agentproto.BotReviewCannotUndo}, Rule: "Push to the main branch of the website repository",
-	}})
-	for _, want := range []string{"Publish the website", "A push to main puts the site online.", tx.BotsReviewCannotUndo(), denied.Title, tx.BotsReviewDenied()} {
+	for _, want := range []string{tx.BotsComputerAskHere(), denied.Title, tx.BotsCardDenied()} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q, texts=%v", want, tt.Texts())
 		}
 	}
 	if tt.HasText(tx.AgentReqOutcomeAccepted()) {
-		t.Fatal("what Auto Review let run reads as an approval")
+		t.Fatal("what Kong let run reads as an approval")
 	}
 	snapshotBothSchemes(t, a, tt, "desktop-bots-approval")
-	clickNamed(t, tt, ui.RoleButton, tx.BotsReviewAlwaysAllow())
+	clickNamed(t, tt, ui.RoleButton, tx.BotsCardAlwaysAllow())
 	if decision.Action != "accept" || !decision.AlwaysAllow || decision.HandlerAttribution != "user" {
 		t.Fatalf("decision = %+v", decision)
-	}
-
-	ask(agentproto.PendingRequest{ID: "q2", Kind: agentproto.PendingRequestCommandExecution, Command: "git push origin main", Review: &agentproto.RequestReview{
-		Title: "Publish the website", AskRuleID: "r1", AskRule: "push to main",
-	}})
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsReviewRuleEdit()); !ok {
-		t.Fatalf("no way to the rule that stopped the bot, texts=%v", tt.Texts())
 	}
 }
 

@@ -76,7 +76,6 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if sess.BotID == "" {
 		return
 	}
-	s.noteReviewBotReply(sess.ID, firstNonEmptyString(outcome.AssistantItemText, outcome.AssistantText))
 	s.tendAnswersAfterTurn(sess.ID, outcome.Status == "interrupted")
 	b, ok := s.Bot(sess.BotID)
 	if !ok {

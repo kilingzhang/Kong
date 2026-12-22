@@ -1,7 +1,6 @@
 package agentproto
 
 import (
-	"encoding/json"
 	"strings"
 )
 
@@ -157,35 +156,4 @@ func SiteName(site string) string {
 	}
 	host, _, _ = strings.Cut(host, "/")
 	return strings.TrimPrefix(host, "www.")
-}
-
-// BrowserStep is a step in a page, as Auto Review and the approval card see it.
-type BrowserStep struct {
-	Do       string   `json:"do"` // click, type, "key Enter", upload, agree, open
-	Element  string   `json:"element,omitempty"`
-	Page     string   `json:"page,omitempty"`
-	LeadsTo  string   `json:"leads_to,omitempty"`
-	SendsTo  string   `json:"sends_form_to,omitempty"`
-	Form     string   `json:"form,omitempty"`
-	Types    string   `json:"types,omitempty"`
-	Files    []string `json:"files,omitempty"`
-	Question string   `json:"page_asks,omitempty"`
-	Around   string   `json:"text_around,omitempty"`
-	Reason   string   `json:"reason,omitempty"`
-}
-
-// ParseBrowserStep reads a step back from its JSON.
-func ParseBrowserStep(raw string) (st BrowserStep, ok bool) {
-	return st, json.Unmarshal([]byte(raw), &st) == nil && st.Do != ""
-}
-
-// Detail names the website and what the step sends there.
-func (st BrowserStep) Detail() string {
-	parts := []string{SiteName(st.Page)}
-	for _, p := range []string{st.Question, st.Types, st.Form, strings.Join(st.Files, "\n")} {
-		if p != "" {
-			parts = append(parts, p)
-		}
-	}
-	return strings.Join(parts, "\n")
 }

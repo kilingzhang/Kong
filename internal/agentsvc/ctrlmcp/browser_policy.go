@@ -17,9 +17,9 @@ var (
 )
 
 func browserToolDecls() []ToolDecl {
-	// Auto Review checks what these do, or their card is the question, so an
-	// engine prompt would ask twice.
-	decl := func(name, description string, schema json.RawMessage, review bool) ToolDecl {
+	// The browser is the Bot's own and hand_over is itself the question, so
+	// neither an engine prompt nor Kong's check has anything to ask.
+	decl := func(name, description string, schema json.RawMessage) ToolDecl {
 		return ToolDecl{
 			Name:           name,
 			Domain:         "bot",
@@ -30,18 +30,18 @@ func browserToolDecls() []ToolDecl {
 			ExposeToModel:  exposeInBotSession,
 			TargetCheck:    TargetCallerSelf,
 			NoEnginePrompt: true,
-			NoReview:       !review,
+			NoBotCheck:     true,
 		}
 	}
-	browser := decl(ToolBrowser, "Use websites in the browser of this computer, in tabs of your own. It may be the user's own browser, already signed in as them, and it keeps its sign-ins. You work in the background and never touch the user's tabs. The user can watch you. Downloads are saved, and you get their paths.", schemaBrowser, true)
+	browser := decl(ToolBrowser, "Use websites in the browser of this computer, in tabs of your own. It may be the user's own browser, already signed in as them, and it keeps its sign-ins. You work in the background and never touch the user's tabs. The user can watch you. Downloads are saved, and you get their paths.", schemaBrowser)
 	browser.ResolveRisk = browserRisk
 	return []ToolDecl{
 		browser,
-		decl(ToolHandOver, "Let the user do a step in your browser that only they can do: signing in, a code or a passkey, a CAPTCHA, a QR code, card details, or a bank's check. Open the page first, and see whether it is signed in already. Your browser stays signed in afterwards.", schemaHandOver, false),
+		decl(ToolHandOver, "Let the user do a step in your browser that only they can do: signing in, a code or a passkey, a CAPTCHA, a QR code, card details, or a bank's check. Open the page first, and see whether it is signed in already. Your browser stays signed in afterwards.", schemaHandOver),
 	}
 }
 
-// browserRisk is read for looking around. Auto Review looks at what the rest does.
+// browserRisk is read for looking around.
 func browserRisk(_ *agentproto.Session, args json.RawMessage) agentproto.CapabilityRisk {
 	var in struct {
 		Action string `json:"action"`
