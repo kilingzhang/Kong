@@ -29,6 +29,17 @@ func (d *installedDriver) BinaryStatus(context.Context) (agentproto.ProviderBina
 	return agentproto.ProviderBinaryState{Driver: d.name, Installed: d.installed}, nil
 }
 
+// accountDriver is an installedDriver whose agent keeps an account of its own.
+type accountDriver struct {
+	*installedDriver
+	agentsvc.StatusProvider
+	signedIn bool
+}
+
+func (d *accountDriver) Status(context.Context, agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
+	return agentproto.ProviderStatusSnapshot{Driver: d.name, Installed: d.installed, Authenticated: d.signedIn}, nil
+}
+
 // TestMemberRunsWhatTheOtherComputerHas is Group 12's check between two
 // linked servers (docs/specs/hive.md 4.1, 4.9): Codex is only on the other
 // computer, so a member can be Codex there and not here, with a model that
@@ -43,6 +54,9 @@ func TestMemberRunsWhatTheOtherComputerHas(t *testing.T) {
 	}
 	pair.host.agent.RegisterDriver(&installedDriver{recordingDriver: agentHere(agentproto.EngineCodex)})
 	pair.host.agent.RegisterDriver(agentHere(agentproto.EngineFake))
+	pair.runner.agent.RegisterDriver(&installedDriver{recordingDriver: &recordingDriver{
+		name: agentproto.EngineAntigravity, Driver: fake.NewDriverWithOptions(fake.Options{ComplianceMode: true, Service: pair.runner.agent}),
+	}})
 	// The runner's files come from the test's own mounter, not from what the
 	// machine running the test can mount.
 	setMount := func(status string) {

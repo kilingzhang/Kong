@@ -15,6 +15,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/fake"
 )
 
 // TestRoomToolsAndCommandsGiveTheSameResults is the other half of Group 3's
@@ -246,19 +247,29 @@ func TestMembersRunOnlyWhatTheComputerHas(t *testing.T) {
 	}
 	srv, projID, _ := newTestSchedulingServer(t, newScriptedMockDriver(agentproto.DriverCodex, done), nil, nil)
 	ctx := context.Background()
-	// Only Codex runs on this computer.
+	// Only Codex runs on this computer, whatever the machine running the test
+	// has.
+	antigravity := &accountDriver{installedDriver: &installedDriver{recordingDriver: &recordingDriver{
+		name: agentproto.EngineAntigravity, Driver: fake.NewDriverWithOptions(fake.Options{ComplianceMode: true, Service: srv.agent}),
+	}}}
+	srv.agent.RegisterDriver(antigravity)
 	for _, eng := range agentproto.ExternalCLIDrivers {
 		if _, err := srv.agent.ProviderBinaryConfigure(ctx, eng, agentproto.ProviderBinaryConfig{Mode: "custom", CustomBinaryPath: "/usr/bin/false"}, "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	lead, _, err := srv.agent.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
-		ProjectID: projID, Title: "Login check", Engine: agentproto.EngineCodex, Model: "gpt-5.5", ReasoningEffort: "high",
-		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
-	})
-	if err != nil {
-		t.Fatal(err)
+	newLead := func() agentproto.Session {
+		t.Helper()
+		sess, _, err := srv.agent.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
+			ProjectID: projID, Title: "Login check", Engine: agentproto.EngineCodex, Model: "gpt-5.5", ReasoningEffort: "high",
+			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
 	}
+	lead := newLead()
 	before := len(srv.agent.Index().Sessions)
 	open := func(with string) (json.RawMessage, error) {
 		return srv.sched.Gateway.CallTool(ctx, lead.ID, ctrlmcp.ToolRoomOpen, json.RawMessage(`{"title":"Check it","goal":"Check the login","with":`+with+`}`))
@@ -283,12 +294,24 @@ func TestMembersRunOnlyWhatTheComputerHas(t *testing.T) {
 		t.Fatalf("a member with no agent named is not like the opener: %+v", sel)
 	}
 
-	checker, err := srv.agent.CheckReply(ctx, lead.ID, nil)
-	if err != nil {
-		t.Fatalf("check: %v", err)
+	checksOn := func(sess agentproto.Session) string {
+		t.Helper()
+		checker, err := srv.agent.CheckReply(ctx, sess.ID, nil)
+		if err != nil {
+			t.Fatalf("check: %v", err)
+		}
+		return agentproto.EngineForProfile(checker.EffectiveUserSelection())
 	}
-	if got := agentproto.EngineForProfile(checker.EffectiveUserSelection()); got != agentproto.EngineCodex {
+	if got := checksOn(lead); got != agentproto.EngineCodex {
 		t.Fatalf("the check runs on %s, which does not run here", got)
+	}
+	antigravity.installed = true
+	if got := checksOn(newLead()); got != agentproto.EngineCodex {
+		t.Fatalf("the check runs on %s, which is signed out", got)
+	}
+	antigravity.signedIn = true
+	if got := checksOn(newLead()); got != agentproto.EngineAntigravity {
+		t.Fatalf("the check runs on %s, not the other signed-in agent", got)
 	}
 }
 

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"slices"
 
 	"kong/internal/agentproto"
 )
@@ -22,9 +23,19 @@ func (s *Service) InstalledAgents(ctx context.Context) []string {
 func (s *Service) otherAgent(ctx context.Context, own agentproto.ExecutionProfile) agentproto.ExecutionProfile {
 	binaries := s.ProviderBinaryList(ctx)
 	for _, eng := range agentproto.InstalledAgents(binaries) {
-		if eng != agentproto.EngineForProfile(own) && binaries[eng].AuthStatus != agentproto.ExternalCLIAuthUnauthenticated {
+		if eng != agentproto.EngineForProfile(own) && !s.signedOut(ctx, eng, binaries[eng]) {
 			return agentproto.NewUserSelectionProfile(eng, "", "", "")
 		}
 	}
 	return own
+}
+
+// signedOut reports an agent known to have no account on this computer. A
+// CLI agent says so with its program; the others keep an account of their own.
+func (s *Service) signedOut(ctx context.Context, eng string, binary agentproto.ProviderBinaryState) bool {
+	if slices.Contains(agentproto.ExternalCLIDrivers, eng) {
+		return binary.AuthStatus == agentproto.ExternalCLIAuthUnauthenticated
+	}
+	status, err := s.ProviderStatus(ctx, eng, agentproto.ProviderStatusOptions{Cached: true})
+	return err == nil && !status.Authenticated
 }

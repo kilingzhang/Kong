@@ -615,14 +615,22 @@ func (s *Controller) ModelCatalogLoadingForEngine(serverID, engine string) bool 
 	}
 }
 
-// EngineSignedOutForServer reports a CLI agent on serverID that says it has
-// no account. The agents with a status of their own never say so here.
+// EngineSignedOutForServer reports an agent on serverID that is known to have
+// no account there.
 func (s *Controller) EngineSignedOutForServer(serverID, engine string) bool {
+	sid, eng := kit.NormalizeServerID(serverID), agentproto.NormalizeEngine(engine)
+	switch eng {
+	case agentproto.EngineCodex:
+		st, ok := s.host.CodexStatusForServer(sid)
+		return ok && st.Account.RequiresOpenaiAuth && !st.Account.SignedIn
+	case agentproto.EngineAntigravity:
+		st, ok := s.host.AntigravityStatusForServer(sid)
+		return ok && !st.Account.SignedIn
+	}
 	ext := s.host.ProviderRuntime().ExtBin
 	if ext == nil {
 		return false
 	}
-	sid, eng := kit.NormalizeServerID(serverID), agentproto.NormalizeEngine(engine)
 	st := ext.ExtBinariesByServer[sid][eng]
 	if sid == kit.LocalServerID {
 		st = ext.ExtBinaries[eng]
