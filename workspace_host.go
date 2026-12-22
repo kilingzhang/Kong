@@ -373,11 +373,18 @@ func (h *workspaceHost) SessionActivity(sessionID string) (running, unread bool)
 func (h *workspaceHost) DefaultProject() (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentDefaultProject()
 }
+
+// RoomTitle names a room's pane: a group keeps the title of the chat it
+// lives in.
 func (h *workspaceHost) RoomTitle(roomKey string) string {
-	if e, ok := h.a.rooms().Room(roomKey); ok {
-		return e.Title
+	e, ok := h.a.rooms().Room(roomKey)
+	if !ok {
+		return ""
 	}
-	return ""
+	if sess, found := h.a.chatCtrl().AgentFindSession(e.Home); found && strings.TrimSpace(sess.Title) != "" {
+		return sess.Title
+	}
+	return e.Title
 }
 func (h *workspaceHost) RoomPhoneStatus(tx locales.Messages, roomKey string) string {
 	return h.a.roomUI().PhoneStatus(roomKey, tx)
@@ -404,15 +411,26 @@ func (h *workspaceHost) HasChatPane(blockID string) bool {
 	return h.a.chatCtrl().State.Panes[blockID] != nil
 }
 
-func (h *workspaceHost) ChatPaneDraftState(blockID string) (draft string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, model, effort, sandbox string, creating bool) {
+func (h *workspaceHost) ChatPaneDraftState(blockID string) (workspace.ClosedSideChatDraftSnapshot, bool) {
 	pv := h.a.chatCtrl().State.Panes[blockID]
 	if pv == nil {
-		return "", nil, nil, nil, nil, "", "", "", false
+		return workspace.ClosedSideChatDraftSnapshot{}, false
 	}
-	return pv.Draft, pv.Attachments, pv.Media,
-		pv.SelectedSkills, pv.Mentions,
-		pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride,
-		pv.Creating.CreatingSession
+	return workspace.ClosedSideChatDraftSnapshot{
+		Draft:                    pv.Draft,
+		Attachments:              pv.Attachments,
+		Media:                    pv.Media,
+		SelectedSkills:           pv.SelectedSkills,
+		Mentions:                 pv.Mentions,
+		EngineOverride:           pv.PickerUI.EngineOverride,
+		ModelOverride:            pv.PickerUI.ModelOverride,
+		EffortOverride:           pv.PickerUI.EffortOverride,
+		SandboxOverride:          pv.PickerUI.SandboxOverride,
+		ContextWindowOverride:    pv.PickerUI.ContextWindowOverride,
+		AlwaysThinkingOverride:   pv.AlwaysThinkingOverride,
+		UltracodeOverride:        pv.UltracodeOverride,
+		ProviderInstanceOverride: pv.ProviderInstanceOverride,
+	}, pv.Creating.CreatingSession
 }
 
 func (h *workspaceHost) RestoreChatPaneDraftState(blockID string, snap workspace.ClosedSideChatDraftSnapshot) {
@@ -422,9 +440,14 @@ func (h *workspaceHost) RestoreChatPaneDraftState(blockID string, snap workspace
 	pv.Media = append([]agentproto.MediaInput(nil), snap.Media...)
 	pv.SelectedSkills = append([]agentproto.SkillInput(nil), snap.SelectedSkills...)
 	pv.Mentions = append([]agentproto.MentionInput(nil), snap.Mentions...)
+	pv.PickerUI.EngineOverride = snap.EngineOverride
 	pv.PickerUI.ModelOverride = snap.ModelOverride
 	pv.PickerUI.EffortOverride = snap.EffortOverride
 	pv.PickerUI.SandboxOverride = snap.SandboxOverride
+	pv.PickerUI.ContextWindowOverride = snap.ContextWindowOverride
+	pv.AlwaysThinkingOverride = snap.AlwaysThinkingOverride
+	pv.UltracodeOverride = snap.UltracodeOverride
+	pv.ProviderInstanceOverride = snap.ProviderInstanceOverride
 }
 
 func (h *workspaceHost) ChatPaneUIState(blockID string) (composerFocused, wsPopoverOpen, tdBlocking, rpOverlayBlocking bool, creationPopoverOpen *bool) {
@@ -454,15 +477,6 @@ func (h *workspaceHost) SessionTurnDiffNonEmpty(sessionID string) bool {
 		return strings.TrimSpace(sv.TurnDiff) != ""
 	}
 	return false
-}
-
-func (h *workspaceHost) ResolvePaneTurnOptions(blk *kit.UIBlock) (model, effort, sandbox string) {
-	var pv *chat.PaneView
-	if blk != nil {
-		pv = h.a.chatCtrl().State.Panes[blk.ID]
-	}
-	model, effort, sandbox, _ = h.a.chatCtrl().AgentResolvePaneTurnOptions(blk, pv)
-	return model, effort, sandbox
 }
 
 func (h *workspaceHost) FocusChatComposer(blockID string) {

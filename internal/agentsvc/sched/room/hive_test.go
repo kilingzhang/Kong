@@ -920,7 +920,7 @@ func TestEachOnTheirOwnKeepsAnswersApartUntilAllAreIn(t *testing.T) {
 	}
 
 	// The person asks everybody again: the conclusion waits for every answer.
-	if err := m.Say(ctx, room.ID, agentproto.RoomAuthorPerson, agentproto.RoomSay{Text: "And for logs?"}); err != nil {
+	if err := m.Say(ctx, room.ID, agentproto.RoomAuthorPerson, agentproto.RoomSay{Text: "And for logs?", All: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, sid := range []string{"s1", "s2"} {
@@ -939,6 +939,22 @@ func TestEachOnTheirOwnKeepsAnswersApartUntilAllAreIn(t *testing.T) {
 type fakeComputers struct {
 	mu    sync.Mutex
 	reach map[string]bool
+	// blocked says why a computer cannot hold a member, agents what each
+	// has, "" for this one, and models what an agent offers there, by
+	// "computer/agent".
+	blocked map[string]string
+	agents  map[string][]string
+	models  map[string][]agentproto.ModelOption
+}
+
+func (c *fakeComputers) CannotHold(id string) string { return c.blocked[id] }
+
+func (c *fakeComputers) Agents(_ context.Context, id string) ([]string, error) {
+	return c.agents[id], nil
+}
+
+func (c *fakeComputers) Models(_ context.Context, id, agent string) ([]agentproto.ModelOption, error) {
+	return c.models[id+"/"+agent], nil
 }
 
 func (c *fakeComputers) Resolve(ref string) (string, string, bool, error) {
@@ -1026,7 +1042,7 @@ func TestTheOpenerWorksInItsCopyFromItsNextTurn(t *testing.T) {
 	st := &starts{h: h}
 	m.startMember = st.start
 	turn(t, h, m, "lead", func(string) {
-		out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","with":[{"work":"verifier"}]}`)
+		out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","with":[{"agent":"claude"}]}`)
 		res := fmt.Sprint(out["result"])
 		if !strings.Contains(res, "kong/room-") || !strings.Contains(res, "not in your own copy") || !strings.Contains(res, "End your turn now") {
 			t.Fatalf("the opener is told the room's branch and to end this turn: %v", out)
@@ -1054,7 +1070,7 @@ func TestAnOpenerInASharedFolderIsWokenWithTheRoomsTools(t *testing.T) {
 	h.sessions["lead"].ProjectID = "p1"
 	m, _ := withStarter(t, h)
 	turn(t, h, m, "lead", func(string) {
-		out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","files":"shared","with":[{"work":"verifier"}]}`)
+		out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","files":"shared","with":[{"agent":"claude"}]}`)
 		if res := fmt.Sprint(out["result"]); !strings.Contains(res, "End your turn now") || strings.Contains(res, "own copy") {
 			t.Fatalf("the opener is told to end this turn: %v", out)
 		}

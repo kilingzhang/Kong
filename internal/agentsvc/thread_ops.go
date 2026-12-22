@@ -291,6 +291,7 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	}
 	s.cancelUsageLimitRecovery(sessionID)
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
+	s.dropMessageQuestions(sessionID)
 	s.clearActiveTurn(sessionID)
 	s.clearTurnCycleStartedAt(sessionID)
 	s.closeLiveProviderSession(sessionID)

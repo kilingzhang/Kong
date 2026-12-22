@@ -176,9 +176,9 @@ func TestRoomCallsSendTheComputersOwnIDs(t *testing.T) {
 		t.Fatalf("say to an unknown room = %v, want ErrRoomHostOffline", got)
 	}
 	// Opening from a chat goes to the chat's computer with raw ids.
-	c.Open(RoomOpenRequest{ProjectID: "@mini/p1", SessionID: "@mini/s1", Goal: "Fix it", With: []RoomWith{{Work: "verifier"}}}, nil)
+	c.Open(RoomOpenRequest{ProjectID: "@mini/p1", SessionID: "@mini/s1", Goal: "Fix it", With: []RoomWith{{Agent: "claude", Model: "opus", ReasoningEffort: "high", ServiceTier: "fast", Computer: "host-win"}}}, nil)
 	last = h.calls[len(h.calls)-1]
-	if !strings.HasPrefix(last, "mini agent.room.open ") || !strings.Contains(last, `"project_id":"p1"`) || !strings.Contains(last, `"session_id":"s1"`) || !strings.Contains(last, `"work":"verifier"`) {
+	if !strings.HasPrefix(last, "mini agent.room.open ") || !strings.Contains(last, `"project_id":"p1"`) || !strings.Contains(last, `"session_id":"s1"`) || !strings.Contains(last, `"with":[{"agent":"claude","model":"opus","reasoning_effort":"high","service_tier":"fast","computer":"host-win"}]`) {
 		t.Fatalf("open = %s", last)
 	}
 }

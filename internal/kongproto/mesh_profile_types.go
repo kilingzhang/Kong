@@ -322,7 +322,7 @@ func DefaultMeshProfile() MeshProfile {
 			LineHeight:                    1.62,
 			AutoContinueRestartedSessions: true,
 			DefaultGitAction:              "commit_push",
-			FollowUpBehavior:              "queue",
+			FollowUpBehavior:              "steer",
 		},
 		Themes: MeshThemesConfig{
 			LightID: "starlight-mist",

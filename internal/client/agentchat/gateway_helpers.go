@@ -11,7 +11,7 @@ import (
 
 // RemoteStatEntry caches existence and retry backoff metadata for a remote file path.
 type RemoteStatEntry struct {
-	Exists      bool
+	Stat        pathfmt.PathStat
 	Loaded      bool
 	Loading     bool
 	CheckedAt   time.Time

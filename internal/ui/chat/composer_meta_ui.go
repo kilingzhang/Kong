@@ -495,7 +495,7 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 		Ultracode:             ultra,
 		ProviderInstanceID:    provInstID,
 		HasOverride:           pv.PickerUI.EngineOverride != "" || pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" || pv.PickerUI.ContextWindowOverride != "" || pv.AlwaysThinkingOverride != nil || pv.UltracodeOverride != nil || pv.ProviderInstanceOverride != "",
-		orchestrations:        a.availableComposerOrchestrations(tx),
+		orchestrations:        a.availableComposerOrchestrations(blk, tx),
 		activeOrchestrationID: activeOrchID,
 		onConfigureOrchestration: func() {
 			a.Host.OpenDeviceSettingsForHost(popSID, "agents")

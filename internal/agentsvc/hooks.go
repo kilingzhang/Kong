@@ -227,7 +227,7 @@ type SchedulerHost interface {
 	FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool)
 	ChildSessions(parentSessionID string) []agentproto.Session
 	UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error)
-	ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error)
+	ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error)
 	WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error
 	InterruptSession(ctx context.Context, sessionID string) error
 	CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error

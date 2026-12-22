@@ -42,10 +42,15 @@ type composerModelRowItem struct {
 // canSwitchPaneEngine reports whether the pane can switch agents/engines in place.
 // Drafts and all normal sessions (including started sessions with existing turns) support
 // in-session engine switching via ProviderSwitchService + context handoff (matching T3 Code).
-// Hidden child sessions, Creation Mode sessions, and provider-native subagents stay pinned.
+// A side chat can switch until its first message is sent. Started side chats,
+// Creation Mode sessions, bot chats and provider-native subagents stay pinned.
 func (a *Controller) CanSwitchPaneEngine(blk *kit.UIBlock) bool {
 	if kit.IsDraftSideChatBlock(blk) {
-		return false
+		if pv := a.State.Panes[blk.ID]; pv != nil && pv.Creating.CreatingSession {
+			return false
+		}
+		parent, ok := a.AgentFindSession(blk.OwnerSessionID)
+		return ok && !parent.IsCreation()
 	}
 	if blk == nil || blk.SessionID == "" {
 		return true
@@ -59,8 +64,8 @@ func (a *Controller) CanSwitchPaneEngine(blk *kit.UIBlock) bool {
 
 func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string {
 	if kit.IsDraftSideChatBlock(blk) {
-		if parent, ok := a.AgentFindSession(blk.OwnerSessionID); ok {
-			return parent.EffectiveUserSelectionEngine()
+		if draft, ok := a.Host.Companion().DraftSideChatPreviewSession(blk.ID); ok {
+			return draft.EffectiveUserSelectionEngine()
 		}
 	}
 	if blk != nil && blk.SessionID != "" {

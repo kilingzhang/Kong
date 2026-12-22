@@ -54,6 +54,8 @@ func syncMarkdownOptionsFields(dst, src *markdown.Options) {
 	dst.OnTask = src.OnTask
 	dst.Resolve = src.Resolve
 	dst.CodeLink = src.CodeLink
+	dst.FindLinks = src.FindLinks
+	dst.TextLink = src.TextLink
 	dst.ColorLiterals = src.ColorLiterals
 	dst.RichTokens = src.RichTokens
 	dst.OnTokenClick = src.OnTokenClick

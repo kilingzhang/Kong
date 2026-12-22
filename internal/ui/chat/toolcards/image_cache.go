@@ -67,6 +67,7 @@ func decodeThumbBytes(ext string, data []byte, totalSize int64, hash [32]byte, m
 	if err != nil || src == nil {
 		return ThumbEntry{
 			Loaded:      true,
+			Failure:     kit.ImageFailureUnreadable,
 			Size:        totalSize,
 			ContentHash: hash,
 			HasHash:     true,
@@ -173,6 +174,12 @@ func isKongdNotFoundErr(err error) bool {
 	return false
 }
 
+// isKongdRefusedErr reports an answer that asking again will not change.
+func isKongdRefusedErr(err error) bool {
+	var apiErr *kongproto.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 403
+}
+
 // ReadNodeImageBytes fetches an image from serverID via gateway preview, direct download, or fs.read RPC.
 func (ctrl *Controller) ReadNodeImageBytes(serverID, path string, maxBytes int64) (data []byte, totalSize int64, truncated bool, transientErr bool, err error) {
 	res, err := ctrl.ReadNodeImagePreviewBytes(context.Background(), serverID, path, maxBytes, true)
@@ -216,7 +223,9 @@ func (ctrl *Controller) ReadNodeImagePreviewBytes(ctx context.Context, serverID,
 				IsPreview: meta.IsPreview,
 			}, nil
 		}
-		if prevErr != nil && !unsupported && isKongdNotFoundErr(prevErr) {
+		// The computer's own answer about this file stands: the download and
+		// fs.read below would only be told the same.
+		if prevErr != nil && !unsupported && (isKongdNotFoundErr(prevErr) || isKongdRefusedErr(prevErr)) {
 			return RemoteImageFetchResult{TransientErr: false}, prevErr
 		}
 	}
@@ -252,7 +261,7 @@ func (ctrl *Controller) ReadNodeImagePreviewBytes(ctx context.Context, serverID,
 			Truncated: truncated,
 		}, nil
 	}
-	if isKongdNotFoundErr(rpcErr) {
+	if isKongdNotFoundErr(rpcErr) || isKongdRefusedErr(rpcErr) {
 		return RemoteImageFetchResult{TransientErr: false}, rpcErr
 	}
 	return RemoteImageFetchResult{TransientErr: true}, rpcErr
@@ -262,6 +271,7 @@ type thumbReadResult struct {
 	found        bool
 	tooLarge     bool
 	transientErr bool
+	refused      bool
 	isPreview    bool
 	remotePath   string
 	ext          string
@@ -291,7 +301,7 @@ func (ctrl *Controller) readCachedThumbCandidates(sid string, candidates []strin
 
 func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFallback, hasBackend, preferDiskCache bool, candidates []string) thumbReadResult {
 	runtimeReady := ctrl.host.RuntimeReady()
-	var sawTransient bool
+	var sawTransient, sawRefused bool
 	if remoteFS && hasBackend {
 		if preferDiskCache && runtimeReady {
 			if cached := ctrl.readCachedThumbCandidates(sid, candidates); cached.found {
@@ -319,9 +329,8 @@ func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFall
 					hash:       sha256.Sum256(res.Data),
 				}
 			}
-			if res.TransientErr {
-				sawTransient = true
-			}
+			sawTransient = sawTransient || res.TransientErr
+			sawRefused = sawRefused || isKongdRefusedErr(err)
 		}
 	}
 	if !remoteFS || allowLocalFallback {
@@ -352,7 +361,20 @@ func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFall
 			return cached
 		}
 	}
-	return thumbReadResult{transientErr: sawTransient}
+	return thumbReadResult{transientErr: sawTransient, refused: sawRefused}
+}
+
+func (rd thumbReadResult) failure() kit.ImageFailure {
+	switch {
+	case rd.tooLarge:
+		return kit.ImageFailureTooLarge
+	case rd.refused:
+		return kit.ImageFailureRefused
+	case rd.transientErr:
+		return kit.ImageFailureUnreachable
+	default:
+		return kit.ImageFailureMissing
+	}
 }
 
 // InvalidateThumbFreshnessForServer marks all cached thumbnails on serverID for revalidation.
@@ -517,19 +539,22 @@ func (ctrl *Controller) LoadMarkdownImage(serverID, baseDir, rawDest string) *Th
 	return ctrl.loadImageCandidatesForServer(sid, cacheKey, isDataURI, allowLocalFallback, candidates)
 }
 
-// RetryMarkdownImage clears freshness for rawDest and triggers a reload.
+// RetryMarkdownImage reloads rawDest now, however recently it failed.
 func (ctrl *Controller) RetryMarkdownImage(serverID, baseDir, rawDest string) {
 	sid, cacheKey, isDataURI, candidates, ok := ctrl.markdownImageCacheSpec(serverID, baseDir, rawDest)
 	if !ok || isDataURI || ctrl == nil {
 		return
 	}
-	if ctrl.thumbs != nil {
-		if entry, exists := ctrl.thumbs[cacheKey]; exists && entry != nil {
-			entry.CheckedAt = time.Time{}
-		}
+	entry := ctrl.thumbs[cacheKey]
+	if entry != nil {
+		entry.CheckedAt, entry.Failures = time.Time{}, 0
 	}
 	allowLocalFallback := ctrl.host.CanOpenInLocalHostShell(sid)
 	ctrl.loadImageCandidatesForServer(sid, cacheKey, false, allowLocalFallback, candidates)
+	// A failed picture has nothing to keep on screen, so show the load.
+	if entry != nil && !entry.OK && entry.Revalidating {
+		entry.Loading = true
+	}
 }
 
 // LoadImageThumbForServer loads a local path or data URI image for serverID.
@@ -659,10 +684,14 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 	now := time.Now()
 	ttl := imageThumbRevalidateLocalTTL
 	if remoteFS {
-		if entry.Loaded && entry.OK && entry.Src != nil {
+		switch {
+		case entry.Loaded && entry.OK && entry.Src != nil:
 			ttl = imageThumbRevalidateRemoteOKTTL
-		} else {
-			ttl = imageThumbRevalidateRemoteFailTTL
+		case entry.Failure == kit.ImageFailureRefused:
+			ttl = imageThumbRevalidateRemoteMaxTTL
+		default:
+			// Double the wait with each failure in a row.
+			ttl = min(imageThumbRevalidateRemoteMaxTTL, imageThumbRevalidateRemoteFailTTL<<min(max(entry.Failures-1, 0), 5))
 		}
 	}
 	runtimeReady := ctrl.host.RuntimeReady()
@@ -681,23 +710,21 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 	prevHash := entry.ContentHash
 	candsCopy := append([]string(nil), candidates...)
 
-	eval := func() (next ThumbEntry, unchanged bool, changed bool, transient bool) {
+	eval := func() (next ThumbEntry, unchanged bool, transient bool) {
 		rd := ctrl.readThumbCandidates(sid, remoteFS, allowLocalFallback, hasBackend, !prevLoaded, candsCopy)
 		if !rd.found || rd.tooLarge || len(rd.data) == 0 {
 			if rd.transientErr && prevLoaded && prevOK {
-				return ThumbEntry{}, true, false, true
-			}
-			if prevLoaded && !prevOK && !prevHasHash {
-				return ThumbEntry{}, true, false, rd.transientErr
+				return ThumbEntry{}, true, true
 			}
 			return ThumbEntry{
 				Loaded:    true,
+				Failure:   rd.failure(),
 				Size:      rd.totalSize,
 				CheckedAt: time.Now(),
-			}, false, prevOK || prevHasHash || !prevLoaded, rd.transientErr
+			}, false, rd.transientErr
 		}
 		if prevLoaded && prevHasHash && rd.hash == prevHash {
-			return ThumbEntry{}, true, false, false
+			return ThumbEntry{}, true, false
 		}
 		maxSide := 0
 		if rd.remotePath != "" {
@@ -712,18 +739,40 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 			decoded.RemoteSID = sid
 			decoded.RemotePath = rd.remotePath
 		}
-		return decoded, false, true, false
+		return decoded, false, false
+	}
+
+	// apply stores one load's outcome and reports whether the screen changed.
+	apply := func(dst *ThumbEntry, next ThumbEntry, unchanged, transient bool) bool {
+		offline := transient && remoteFS && !ctrl.host.HasControlBackendFor(sid)
+		showedLoad := dst.Loading
+		if unchanged {
+			dst.Loading, dst.Revalidating, dst.Loaded = false, false, true
+			dst.CheckedAt = time.Now()
+			if offline {
+				dst.CheckedAt = time.Time{}
+			}
+			if !dst.OK {
+				dst.Failures++
+			}
+			return showedLoad
+		}
+		changed := showedLoad || !prevLoaded || prevOK || prevHasHash || next.OK || next.Failure != dst.Failure
+		if !next.OK {
+			next.Failures = dst.Failures + 1
+			if offline {
+				next.CheckedAt = time.Time{}
+			}
+		}
+		lastUsed := dst.LastUsedAt
+		*dst = next
+		dst.LastUsedAt = lastUsed
+		return changed
 	}
 
 	if !runtimeReady {
-		next, unchanged, _, _ := eval()
-		if unchanged {
-			entry.CheckedAt = time.Now()
-			return
-		}
-		lastUsed := entry.LastUsedAt
-		*entry = next
-		entry.LastUsedAt = lastUsed
+		next, unchanged, transient := eval()
+		apply(entry, next, unchanged, transient)
 		return
 	}
 
@@ -733,26 +782,9 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 		entry.Revalidating = true
 	}
 	go func(dst *ThumbEntry) {
-		next, unchanged, changed, transient := eval()
+		next, unchanged, transient := eval()
 		mygo.RunOnMain(func() {
-			if unchanged {
-				dst.Loading = false
-				dst.Revalidating = false
-				dst.Loaded = true
-				if transient && remoteFS && !ctrl.host.HasControlBackendFor(sid) {
-					dst.CheckedAt = time.Time{}
-				} else {
-					dst.CheckedAt = time.Now()
-				}
-				return
-			}
-			lastUsed := dst.LastUsedAt
-			*dst = next
-			dst.LastUsedAt = lastUsed
-			if transient && !dst.OK && remoteFS && !ctrl.host.HasControlBackendFor(sid) {
-				dst.CheckedAt = time.Time{}
-			}
-			if changed {
+			if apply(dst, next, unchanged, transient) {
 				ctrl.host.InvalidateAllWindows()
 			}
 		})

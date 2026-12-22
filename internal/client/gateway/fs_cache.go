@@ -31,23 +31,44 @@ const (
 
 var remoteCodeLinkStatSem = make(chan struct{}, remoteCodeLinkStatMaxConcurrency)
 
-func (g *Manager) AgentCachedFileExists(absPath string) bool {
+func (g *Manager) localPathKind(absPath string) pathfmt.PathKind {
 	if absPath == "" || !filepath.IsAbs(absPath) || strings.HasPrefix(absPath, "/Volumes/") {
-		return false
+		return pathfmt.PathMissing
 	}
-	if g.fsCache.CodeLinkStatCache != nil {
-		if ok, cached := g.fsCache.CodeLinkStatCache[absPath]; cached {
-			return ok
+	if kind, cached := g.fsCache.CodeLinkStatCache[absPath]; cached {
+		return kind
+	}
+	kind := pathfmt.PathMissing
+	if info, err := os.Stat(absPath); err == nil {
+		kind = pathfmt.PathFile
+		if info.IsDir() {
+			kind = pathfmt.PathDir
 		}
 	}
-	ok := pathfmt.FileExistsOnDisk(absPath)
 	if g.fsCache.CodeLinkStatCache != nil {
 		if len(g.fsCache.CodeLinkStatCache) >= pathfmt.FilePreviewMaxCacheSize {
 			clear(g.fsCache.CodeLinkStatCache)
 		}
-		g.fsCache.CodeLinkStatCache[absPath] = ok
+		g.fsCache.CodeLinkStatCache[absPath] = kind
 	}
-	return ok
+	return kind
+}
+
+// ForgetMissingPaths drops the "not there" answers about serverID's paths, so
+// that each is asked again: what was missing may have been made since.
+func (g *Manager) ForgetMissingPaths(serverID string) {
+	for path, kind := range g.fsCache.CodeLinkStatCache {
+		if kind == pathfmt.PathMissing {
+			delete(g.fsCache.CodeLinkStatCache, path)
+		}
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	for key, entry := range g.fsCache.RemoteCodeLinkStatCache {
+		owner, _ := pathfmt.SplitServerEntityID(key)
+		if pathfmt.NormalizeServerID(owner) == sid && entry.Loaded && !entry.Loading && entry.Stat.Kind == pathfmt.PathMissing {
+			delete(g.fsCache.RemoteCodeLinkStatCache, key)
+		}
+	}
 }
 
 func (g *Manager) EvictCodeLinkStatCache(serverID, absPath string) bool {
@@ -76,7 +97,8 @@ func isValidRemoteStatPath(p string) bool {
 	if p == "" || strings.ContainsRune(p, 0) || len(p) > 4096 {
 		return false
 	}
-	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) ||
+		strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) {
 		return true
 	}
 	return len(p) >= 3 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
@@ -90,16 +112,23 @@ func isTerminalBadStatError(err error) bool {
 	return apiErr.Status == 400 || apiErr.Code == "bad_request"
 }
 
-// agentCachedFileExistsForServer resolves whether absPath exists as a regular
-// file on serverID via GatewayClient fs.stat (falling back to local stat only in
-// pure-UI tests constructed with no gateway).
+// AgentCachedFileExistsForServer resolves whether absPath exists as a regular
+// file on serverID.
 func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exists bool, pending bool) {
+	stat, pending := g.AgentCachedPathForServer(serverID, absPath)
+	return stat.Kind == pathfmt.PathFile, pending
+}
+
+// AgentCachedPathForServer resolves what absPath, or a path from the home
+// folder, names on serverID via GatewayClient fs.stat (falling back to local
+// stat only in pure-UI tests constructed with no gateway).
+func (g *Manager) AgentCachedPathForServer(serverID, absPath string) (stat pathfmt.PathStat, pending bool) {
 	if g == nil || !isValidRemoteStatPath(absPath) {
-		return false, false
+		return pathfmt.PathStat{}, false
 	}
 	sid := pathfmt.NormalizeServerID(serverID)
 	if !g.UsesGatewayFS(sid) {
-		return g.AgentCachedFileExists(absPath), false
+		return pathfmt.PathStat{Kind: g.localPathKind(absPath)}, false
 	}
 	if g.fsCache.RemoteCodeLinkStatCache == nil {
 		g.fsCache.RemoteCodeLinkStatCache = make(map[string]*agentchat.RemoteStatEntry)
@@ -109,20 +138,20 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 	now := time.Now()
 	if entry != nil {
 		if entry.Loading {
-			return entry.Exists, true
+			return entry.Stat, true
 		}
 		if !entry.NextCheckAt.IsZero() && now.Before(entry.NextCheckAt) {
-			return entry.Exists, !entry.Loaded
+			return entry.Stat, !entry.Loaded
 		}
 		if entry.Loaded && entry.NextCheckAt.IsZero() {
-			return entry.Exists, false
+			return entry.Stat, false
 		}
 	}
 	if !g.HasControlBackendFor(sid) {
 		if entry != nil && entry.Loaded {
-			return entry.Exists, false
+			return entry.Stat, false
 		}
-		return false, true
+		return pathfmt.PathStat{}, true
 	}
 	if entry == nil {
 		if len(g.fsCache.RemoteCodeLinkStatCache) >= pathfmt.FilePreviewMaxCacheSize {
@@ -156,11 +185,13 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 			}
 			doneAt := time.Now()
 			prevLoaded := cur != nil && cur.Loaded
-			prevExists := cur != nil && cur.Exists
+			var prevStat pathfmt.PathStat
+			if cur != nil {
+				prevStat = cur.Stat
+			}
 			if err != nil {
 				if isTerminalBadStatError(err) {
 					g.fsCache.RemoteCodeLinkStatCache[cacheKey] = &agentchat.RemoteStatEntry{
-						Exists:      false,
 						Loaded:      true,
 						CheckedAt:   doneAt,
 						NextCheckAt: doneAt.Add(remoteCodeLinkStatOKTTL),
@@ -179,7 +210,7 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 					backoff = remoteCodeLinkStatMaxBackoff
 				}
 				g.fsCache.RemoteCodeLinkStatCache[cacheKey] = &agentchat.RemoteStatEntry{
-					Exists:      prevExists,
+					Stat:        prevStat,
 					Loaded:      prevLoaded,
 					CheckedAt:   doneAt,
 					NextCheckAt: doneAt.Add(backoff),
@@ -187,18 +218,24 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 				}
 				return
 			}
-			nextExists := st.Exists && !st.IsDir && st.Kind != "directory"
+			var next pathfmt.PathStat
+			if st.Exists {
+				next = pathfmt.PathStat{Kind: pathfmt.PathFile, Path: st.Path}
+				if st.IsDir || st.Kind == "directory" {
+					next.Kind = pathfmt.PathDir
+				}
+			}
 			ttl := remoteCodeLinkStatMissingTTL
-			if nextExists {
+			if next.Kind != pathfmt.PathMissing {
 				ttl = remoteCodeLinkStatOKTTL
 			}
 			g.fsCache.RemoteCodeLinkStatCache[cacheKey] = &agentchat.RemoteStatEntry{
-				Exists:      nextExists,
+				Stat:        next,
 				Loaded:      true,
 				CheckedAt:   doneAt,
 				NextCheckAt: doneAt.Add(ttl),
 			}
-			changed := (!prevLoaded && nextExists) || (prevLoaded && prevExists != nextExists)
+			changed := (!prevLoaded && next.Kind != pathfmt.PathMissing) || (prevLoaded && prevStat.Kind != next.Kind)
 			if changed {
 				g.host.InvalidateAgentCodeLinkCachesForServer(sid)
 				g.host.InvalidateAllWindows()
@@ -214,13 +251,13 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 
 	if g.host.IsRuntimeReady() {
 		go run()
-		return entry.Exists, true
+		return entry.Stat, true
 	}
 	run()
 	if updated := g.fsCache.RemoteCodeLinkStatCache[cacheKey]; updated != nil {
-		return updated.Exists, false
+		return updated.Stat, !updated.Loaded
 	}
-	return false, false
+	return pathfmt.PathStat{}, false
 }
 
 const (

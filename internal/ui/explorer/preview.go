@@ -34,6 +34,10 @@ func (ex *Controller) openFilePreviewFromBlock(sourceBlockID, projectRoot string
 	if target.ServerID == "" {
 		target.ServerID = defaultSID
 	}
+	if target.IsDir {
+		ex.openExplorerInWorkspaceForServer(sourceBlockID, target.Path, target.ServerID)
+		return
+	}
 	if ex.host.OpenFileInRightPanel(rpID, projectRoot, target) {
 		ex.host.RecordWorkspaceNav()
 		ex.host.InvalidateAllWindows()
@@ -56,6 +60,7 @@ const (
 	fileKindCSV
 	fileKindHTML
 	fileKindPDF
+	fileKindAsset
 	fileKindJSONL
 	fileKindNotebook
 	fileKindPatch
@@ -64,7 +69,6 @@ const (
 	fileKindEnv
 	fileKindNotFound
 	fileKindDirectory
-	fileKindBinary
 	fileKindError
 )
 
@@ -98,28 +102,30 @@ type filePreviewPane struct {
 	fileSize          int64
 	modTime           time.Time
 	truncated         bool
-	lineCount         int
-	langName          string
-	textContent       string
-	frontMatter       *markdownFrontMatter
-	agentContext      *agentContextPreview
-	tokenEstimate     int
-	git               previewfs.GitFileInfo
-	contextCopiedAt   time.Time
-	gitDiffLoading    bool
-	gitDiffErr        string
-	edState           editor.State
-	mdView            fpMarkdownViewState
-	mdOptsLight       *markdown.Options
-	mdOptsDark        *markdown.Options
-	richView          fpStructuredViewState
-	mediaView         fpMediaViewState
-	softWrap          bool
-	copiedAt          time.Time
-	diffView          fpDiffViewState
-	edit              fpEditState
-	outline           fpOutlineState
-	siblings          fpSiblingState
+	// readOnly marks text that saving would change the encoding of.
+	readOnly        bool
+	lineCount       int
+	langName        string
+	textContent     string
+	frontMatter     *markdownFrontMatter
+	agentContext    *agentContextPreview
+	tokenEstimate   int
+	git             previewfs.GitFileInfo
+	contextCopiedAt time.Time
+	gitDiffLoading  bool
+	gitDiffErr      string
+	edState         editor.State
+	mdView          fpMarkdownViewState
+	mdOptsLight     *markdown.Options
+	mdOptsDark      *markdown.Options
+	richView        fpStructuredViewState
+	mediaView       fpMediaViewState
+	softWrap        bool
+	copiedAt        time.Time
+	diffView        fpDiffViewState
+	edit            fpEditState
+	outline         fpOutlineState
+	siblings        fpSiblingState
 }
 
 func newFilePreviewPane() *filePreviewPane {

@@ -62,23 +62,6 @@ func defaultClientExecutionProfiles() []agentproto.ExecutionProfile {
 			ServiceTier:        "fast",
 			FailoverChain:      []string{agentproto.ProfileSlotPlanner},
 		},
-		{
-			ID:                 agentproto.ProfileSlotVerifier,
-			ProviderInstanceID: "claude:default",
-			Driver:             agentproto.DriverClaude,
-			Model:              "claude-sonnet-4-6",
-			Effort:             "high",
-			PreferHeteroAuthor: true,
-			FailoverChain:      []string{agentproto.ProfileSlotExecutor, agentproto.ProfileSlotPlanner},
-		},
-		{
-			ID:                 agentproto.ProfileSlotResearcher,
-			ProviderInstanceID: "claude:default",
-			Driver:             agentproto.DriverClaude,
-			Model:              "claude-haiku-4-5",
-			Effort:             "low",
-			FailoverChain:      []string{agentproto.ProfileSlotExecutor},
-		},
 	}
 }
 
@@ -123,10 +106,6 @@ func executionProfileSlotDesc(tx locales.Messages, id string) string {
 		return tx.SchedProfilesSlotPlannerDesc()
 	case agentproto.ProfileSlotExecutor:
 		return tx.SchedProfilesSlotExecutorDesc()
-	case agentproto.ProfileSlotVerifier:
-		return tx.SchedProfilesSlotVerifierDesc()
-	case agentproto.ProfileSlotResearcher:
-		return tx.SchedProfilesSlotResearcherDesc()
 	default:
 		return ""
 	}
@@ -150,8 +129,6 @@ var fallbackProfileModelLabels = map[string]string{
 	"gpt-5.4":             "GPT-5.4",
 	"gpt-5.3-codex-spark": "GPT-5.3 Codex Spark",
 	"claude-opus-4-6":     "Claude Opus 4.6",
-	"claude-sonnet-4-6":   "Claude Sonnet 4.6",
-	"claude-haiku-4-5":    "Claude Haiku 4.5",
 }
 
 func (s *Controller) ProfileModelDisplayName(tx locales.Messages, driver, providerInstance, model string) string {
@@ -413,20 +390,20 @@ func (s *Controller) renderProfileModelEffortPopover(
 
 	previewSID := s.SettingsPreviewServerID()
 	s.host.RenderModelEffortPopover(c, anchor, ModelEffortPopoverOpts{
-		KeyID:                       "profile-" + keyID,
-		AttachFrom:                  ui.AnchorBottomEnd,
-		AttachTo:                    ui.AnchorTopEnd,
-		ServerID:                    previewSID,
-		Engine:                      effEngine,
-		CanSwitchEngine:             true,
-		Model:                       prof.Model,
-		ShownEffort:                 shownEffort,
-		FastMode:                    isFast,
-		ContextWindow:               prof.ContextWindow,
-		AlwaysThinking:              prof.AlwaysThinking,
-		Ultracode:                   prof.Ultracode,
-		ProviderInstanceID:          prof.ProviderInstanceID,
-		HasOverride:                 !strings.EqualFold(shownEffort, recEffort) || prof.ContextWindow != "" || prof.AlwaysThinking != nil || prof.Ultracode,
+		KeyID:              "profile-" + keyID,
+		AttachFrom:         ui.AnchorBottomEnd,
+		AttachTo:           ui.AnchorTopEnd,
+		ServerID:           previewSID,
+		Engine:             effEngine,
+		CanSwitchEngine:    true,
+		Model:              prof.Model,
+		ShownEffort:        shownEffort,
+		FastMode:           isFast,
+		ContextWindow:      prof.ContextWindow,
+		AlwaysThinking:     prof.AlwaysThinking,
+		Ultracode:          prof.Ultracode,
+		ProviderInstanceID: prof.ProviderInstanceID,
+		HasOverride:        !strings.EqualFold(shownEffort, recEffort) || prof.ContextWindow != "" || prof.AlwaysThinking != nil || prof.Ultracode,
 		State: ModelEffortPickerState{
 			Open:           &ps.PickerOpen,
 			ListOpen:       &ps.PickerListOpen,
@@ -518,15 +495,7 @@ func (s *Controller) renderExecutionProfileRow(c *ui.Context, p kit.Palette, tx 
 
 	ui.Row(c.Key("profile-row-"+prof.ID)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {
-				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-				if prof.PreferHeteroAuthor {
-					ui.Box(c.Key("profile-hetero-badge-"+prof.ID)).Padding(1.5, 6).Radius(4).Shrink(0).
-						Background(p.Accent.Alpha(0.12)).Children(func() {
-						ui.Text(c, tx.SchedProfilesHeteroBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
-					})
-				}
-			})
+			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if desc != "" {
 				ui.Text(c, desc).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			}

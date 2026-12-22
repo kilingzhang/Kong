@@ -25,6 +25,7 @@ type networkTransportRuntime struct {
 	aiProxy         *aiProxyModule
 	wsfs            *wsfsModule
 	wsfsMounts      *runnerMountManager
+	mountSetup      mountSetupWatch
 }
 
 type meshSyncState struct {

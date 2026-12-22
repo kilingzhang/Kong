@@ -377,6 +377,8 @@ func cloneMarkdownOptions(opts *markdown.Options) *markdown.Options {
 		OnTask:         opts.OnTask,
 		Resolve:        opts.Resolve,
 		CodeLink:       opts.CodeLink,
+		FindLinks:      opts.FindLinks,
+		TextLink:       opts.TextLink,
 		Preview:        opts.Preview,
 		LoadImage:      opts.LoadImage,
 		CodeBlock:      opts.CodeBlock,

@@ -726,6 +726,9 @@ func TestRoomTitlesFromTheGoalAreShort(t *testing.T) {
 		"Refactor": "Refactor",
 		"Say in one sentence what greet.py does. Change no files.": "Say in one sentence what…",
 		"Bump Go to 1.27.5, then rebuild":                          "Bump Go to 1.27.5",
+		"todo.json or SQLite? Say why":                             "todo.json or SQLite",
+		"iPhone layout breaks":                                     "iPhone layout breaks",
+		"done 命令删掉的任务要不要放进回收站？各自说说理由。":                             "done 命令删掉的任务要不要放进回收站",
 	} {
 		if got := shortTitle(goal); got != want {
 			t.Errorf("shortTitle(%q) = %q, want %q", goal, got, want)
@@ -759,5 +762,95 @@ func TestARoomThatStandsStillPausesForThePerson(t *testing.T) {
 	r, _ := m.Room(room.ID)
 	if r.State != agentproto.RoomStatePaused || r.PausedBy != agentproto.RoomAuthorKong || !strings.Contains(r.PausedWhy, "stopped twice") {
 		t.Fatalf("room %s, paused by %q: %q; want it paused for the person", r.State, r.PausedBy, r.PausedWhy)
+	}
+}
+
+func TestThePersonsPlainWordGoesToTheLeadOnly(t *testing.T) {
+	h := newFakeHost(t, "s1", "s2", "s3")
+	m := newModule(t, h)
+	room := openTestRoom(t, h, m, "s1", "s2", "s3")
+	if room.Lead != "m1" || room.Home != "s1" {
+		t.Fatalf("the room lives in its first member's chat, which leads: lead %q home %q", room.Lead, room.Home)
+	}
+	w, _ := h.next()
+	turn(t, h, m, w.sessionID, func(brief string) {
+		if !strings.Contains(brief, "You are the lead") {
+			t.Fatalf("the lead is told it hears the person's plain words:\n%s", brief)
+		}
+	}, "completed", "")
+	ctx := context.Background()
+	woken := func() []string {
+		var out []string
+		for {
+			w, ok := h.next()
+			if !ok {
+				return out
+			}
+			out = append(out, w.sessionID)
+			turn(t, h, m, w.sessionID, nil, "completed", "")
+		}
+	}
+	woken()
+
+	if err := m.PersonSay(ctx, room.ID, "", agentproto.RoomSay{Text: "Check the tray icon"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := woken(); !slices.Equal(got, []string{"s1"}) {
+		t.Fatalf("a plain word wakes the lead alone, woke %v", got)
+	}
+	// The others read the person's words to the lead the next time they look.
+	if out := fmt.Sprint(call(t, m, "s3", ToolRead, `{}`)); !strings.Contains(out, "The person to "+room.Members[0].Name+", the lead: Check the tray icon") {
+		t.Fatalf("a member sees what the person told the lead: %s", out)
+	}
+	if err := m.PersonSay(ctx, room.ID, room.Members[1].Name, agentproto.RoomSay{Text: "Look at Windows"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := woken(); !slices.Equal(got, []string{"s2"}) {
+		t.Fatalf("a word to one member wakes that member, woke %v", got)
+	}
+	if err := m.PersonSay(ctx, room.ID, "everyone", agentproto.RoomSay{Text: "Anything else?"}); err != nil {
+		t.Fatal(err)
+	}
+	got := woken()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"s1", "s2", "s3"}) {
+		t.Fatalf("a word to everyone wakes every member, woke %v", got)
+	}
+
+}
+
+func TestTalkingToTheLeadKeepsAFinishedRoomFinished(t *testing.T) {
+	h := newFakeHost(t, "s1", "s2")
+	m := newModule(t, h)
+	room := openTestRoom(t, h, m, "s1", "s2")
+	ctx := context.Background()
+	m.mu.Lock()
+	lr := m.rooms[room.ID]
+	recs := []agentproto.RoomRecord{
+		{Author: "m1", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t1", Title: "Fix it"}},
+		{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskTake}},
+		{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskFinish, Result: "Fixed."}},
+		{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordReview, Review: &agentproto.RoomReview{Reviewer: "m2", Tasks: []string{"t1"}}},
+		{Author: "m2", Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Conclusion: "Done."}},
+	}
+	if err := m.commitLocked(lr, recs...); err != nil {
+		m.mu.Unlock()
+		t.Fatal(err)
+	}
+	m.mu.Unlock()
+	if err := m.PersonSay(ctx, room.ID, "", agentproto.RoomSay{Text: "Now add a release note"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := m.Room(room.ID); r.State != agentproto.RoomStateFinished {
+		t.Fatalf("talking to the lead after the job keeps the room finished, got %s", r.State)
+	}
+	if err := m.PersonRemove(ctx, room.ID, "m1", ""); !errors.Is(err, ErrDenied) {
+		t.Fatalf("the lead is the chat itself and is not removed: %v", err)
+	}
+	if err := m.PersonSay(ctx, room.ID, "everyone", agentproto.RoomSay{Text: "One more round, please"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := m.Room(room.ID); r.State != agentproto.RoomStateWorking {
+		t.Fatalf("a word to every member takes the room up again, got %s", r.State)
 	}
 }

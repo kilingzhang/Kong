@@ -206,6 +206,7 @@ func cloneDirectOptions(c *ui.Context, src *markdown.Options) *markdown.Options 
 			Theme: src.Theme, Extensions: src.Extensions, LinkMenu: src.LinkMenu, OnLink: src.OnLink,
 			LinkIcon: src.LinkIcon, LinkColor: src.LinkColor, Anchor: src.Anchor, AnchorVersion: src.AnchorVersion,
 			AnchorBlock: src.AnchorBlock, OnTask: src.OnTask, Resolve: src.Resolve, CodeLink: src.CodeLink,
+			FindLinks: src.FindLinks, TextLink: src.TextLink,
 			ColorLiterals: src.ColorLiterals, RichTokens: src.RichTokens, InlineChip: src.InlineChip,
 			OnTokenClick: src.OnTokenClick, TokenPreview: src.TokenPreview, TokenMenu: src.TokenMenu,
 			Preview: src.Preview, LoadImage: src.LoadImage, CodeBlock: src.CodeBlock, Code: src.Code,
@@ -249,6 +250,8 @@ func copyMarkdownOptionsFields(dst, src *markdown.Options) {
 	dst.OnTask = src.OnTask
 	dst.Resolve = src.Resolve
 	dst.CodeLink = src.CodeLink
+	dst.FindLinks = src.FindLinks
+	dst.TextLink = src.TextLink
 	dst.ColorLiterals = src.ColorLiterals
 	dst.RichTokens = src.RichTokens
 	dst.InlineChip = src.InlineChip

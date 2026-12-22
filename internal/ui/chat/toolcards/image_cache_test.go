@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
@@ -166,5 +167,74 @@ func TestSeedThumbSharesCacheLimit(t *testing.T) {
 	}
 	if ctrl.thumbs["new"] != entry || ctrl.thumbs["alias"] != entry || entry.LastUsedAt.IsZero() {
 		t.Fatal("seeding did not preserve the image aliases and recency")
+	}
+}
+
+func (h *imageCacheTestHost) CanOpenInLocalHostShell(string) bool { return false }
+func (h *imageCacheTestHost) ResolveMediaCandidates(raw, _ string, _ bool, _ func(string) bool) []string {
+	return []string{raw}
+}
+
+// A failed picture says why, is not asked for again on every frame, and loads
+// when the user retries.
+func TestFailedRemoteImageWaitsAndRetries(t *testing.T) {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	answer := error(kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Kong's own files stay on this computer"))
+	host := &imageCacheTestHost{cacheDir: t.TempDir(), read: func(context.Context) ([]byte, error) {
+		reads++
+		if answer != nil {
+			return nil, answer
+		}
+		return picture.Bytes(), nil
+	}}
+	ctrl := NewController(host)
+	load := func() *ThumbEntry { return ctrl.LoadMarkdownImage("device", "", "/remote/shot.png") }
+
+	entry := load()
+	if entry.OK || entry.Failure != kit.ImageFailureRefused || entry.Failures != 1 || reads != 1 {
+		t.Fatalf("a refused picture = %+v after %d reads", entry, reads)
+	}
+	// Later frames leave it alone.
+	host.runtimeReady = true
+	entry.CheckedAt = time.Now().Add(-time.Minute)
+	if load(); reads != 1 || entry.Revalidating {
+		t.Fatalf("a refused picture was asked for again within a minute (%d reads)", reads)
+	}
+	host.runtimeReady = false
+
+	answer = nil
+	ctrl.RetryMarkdownImage("device", "", "/remote/shot.png")
+	host.runtimeReady = true // a fresh result is not read again
+	if entry = load(); !entry.OK || entry.Failure != kit.ImageFailureNone || entry.Failures != 0 || reads != 2 {
+		t.Fatalf("after a retry = %+v after %d reads", entry, reads)
+	}
+}
+
+func TestFailedRemoteImageSpacesOutRetries(t *testing.T) {
+	ttl := func(failures int) time.Duration {
+		entry := &ThumbEntry{Loaded: true, Failure: kit.ImageFailureUnreachable, Failures: failures}
+		reads := 0
+		ctrl := NewController(&imageCacheTestHost{cacheDir: t.TempDir(), runtimeReady: true, read: func(context.Context) ([]byte, error) {
+			reads++
+			return nil, context.DeadlineExceeded
+		}})
+		// The shortest age, in seconds, at which a load is due.
+		for age := 5; age <= 600; age += 5 {
+			entry.CheckedAt, entry.Revalidating = time.Now().Add(-time.Duration(age)*time.Second-time.Second), false
+			ctrl.revalidateImageCandidates("device", false, []string{"/remote/slow.png"}, entry)
+			if entry.Revalidating {
+				return time.Duration(age) * time.Second
+			}
+		}
+		return 0
+	}
+	for failures, want := range map[int]time.Duration{1: 10 * time.Second, 2: 20 * time.Second, 3: 40 * time.Second, 9: 5 * time.Minute} {
+		if got := ttl(failures); got != want {
+			t.Fatalf("after %d failures the next load waits %s, want %s", failures, got, want)
+		}
 	}
 }

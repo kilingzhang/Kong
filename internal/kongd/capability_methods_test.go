@@ -45,11 +45,10 @@ func TestCapabilityListAndInvokeRPC(t *testing.T) {
 }
 
 func TestSessionTargetsEnrichedHardwareAndResources(t *testing.T) {
-	srv := &Server{
-		hostID: "host-local",
-	}
+	srv, _, _ := newTestSchedulingServer(t, newScriptedMockDriver(agentproto.DriverCodex, nil), nil, nil)
+	srv.hostID = "host-local"
 	dir := t.TempDir()
-	raw, err := srv.handleSessionTargetsCapability(dir)
+	raw, err := srv.handleSessionTargetsCapability(context.Background(), dir)
 	if err != nil {
 		t.Fatalf("handleSessionTargetsCapability: %v", err)
 	}

@@ -54,9 +54,17 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 	}
 	rooms.Watch(args.RoomKey)
 	st := ctrl.pane(args.BlockID, args.RoomKey)
+	if draft, ok := ctrl.drafts[args.RoomKey]; ok {
+		delete(ctrl.drafts, args.RoomKey)
+		st.composer.put = draft
+	}
 	if ctrl.askDelete[args.RoomKey] {
 		delete(ctrl.askDelete, args.RoomKey)
 		st.confirmDelete = true
+	}
+	if ctrl.askEnd[args.RoomKey] {
+		delete(ctrl.askEnd, args.RoomKey)
+		st.confirmEnd = true
 	}
 	v := &view{ctrl: ctrl, args: args, p: args.Palette, tx: args.Tx, e: e, st: st, now: ctrl.now(),
 		tones: ctrl.host.AgentTones(args.Theme, args.Palette), names: names{e: e, tx: args.Tx}}
@@ -177,17 +185,29 @@ func (v *view) bar(c *ui.Context) {
 		// stays to back the Bot's card.
 		if e.Bot == "" || e.Live() {
 			more := v.iconButton(c, "room-more", kit.RDMoreIcon, tx.RoomMore(), false)
-			v.ctrl.host.AttachMenu(c, p, more, "room-more-menu-"+v.args.BlockID, e.Title, func() []kit.ActionSheetItem {
-				return removals(tx, e, st)
+			v.ctrl.host.AttachMenu(c, p, more, "room-more-menu-"+v.args.BlockID, v.ctrl.title(e), func() []kit.ActionSheetItem {
+				return v.moreItems()
 			})
 		}
 	})
 }
 
+// moreItems are the group's menu: its chat as it was before, then ending
+// or deleting the group.
+func (v *view) moreItems() []kit.ActionSheetItem {
+	var items []kit.ActionSheetItem
+	if home := v.e.Home; home != "" {
+		items = append(items, kit.ActionSheetItem{Label: v.tx.RoomOpenFullChat(), Run: func() { v.ctrl.host.OpenSession(home) }},
+			kit.ActionSheetItem{Separator: true})
+	}
+	return append(items, removals(v.tx, v.e, v.st)...)
+}
+
 // removals are the menu entries that end or delete a room.
 func removals(tx locales.Messages, e *agentchat.RoomEntry, st *paneState) []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
-	if e.Live() {
+	// A finished hive ends too: that hands its chat back as a plain chat.
+	if e.State != agentproto.RoomStateEnded {
 		items = append(items, kit.ActionSheetItem{Label: tx.RoomEnd(), Destructive: true, Run: func() { st.confirmEnd = true }})
 	}
 	if e.Bot == "" {
@@ -309,7 +329,7 @@ func (v *view) avatar(c *ui.Context, m agentproto.RoomMember, size float32, ring
 func (v *view) rows() []feedRow {
 	rev := v.ctrl.host.Rooms().Rev()
 	if v.st.feed.rev != rev || v.st.feed.tx != v.tx || v.st.feed.rows == nil {
-		v.st.feed.rows, v.st.feed.rev, v.st.feed.tx = foldRounds(buildFeed(v.e, v.tx)), rev, v.tx
+		v.st.feed.rows, v.st.feed.rev, v.st.feed.tx = foldRounds(buildChatFeed(v.e, v.tx, v.fromChat())), rev, v.tx
 	}
 	return v.st.feed.rows
 }
@@ -382,6 +402,7 @@ func (v *view) conversation(c *ui.Context, rows []feedRow) {
 					})
 					return
 				}
+				v.earlier(c)
 				for i := range rows {
 					v.row(c, rows, i)
 				}
@@ -390,10 +411,54 @@ func (v *view) conversation(c *ui.Context, rows []feedRow) {
 	})
 }
 
+// earlier leads from the group to what was said in its chat before it
+// became a group (docs/specs/hive.md 7.2).
+func (v *view) earlier(c *ui.Context) {
+	p, tx, e := v.p, v.tx, v.e
+	if !v.fromChat() {
+		return
+	}
+	btn := ui.ButtonBase(c.Key("room-earlier-"+v.args.BlockID)).AlignSelf(ui.Center).Padding(4, 10).Radius(12).Gap(6).AlignItems(ui.Center).
+		Margin(0, 0, 18, 0).Label(tx.RoomEarlierInChat())
+	if kit.TouchHover(c, btn) {
+		btn.Background(p.Hover)
+	} else {
+		btn.Background(p.Text.Alpha(.04))
+	}
+	btn.Children(func() {
+		ui.Text(c, tx.RoomEarlierInChat()).FontSize(12).TextColor(p.Muted).SingleLine()
+		kit.WSChevronDownIcon.View(c, 10, p.Muted)
+	})
+	btn.OnClick(func() { v.ctrl.host.OpenSession(e.Home) })
+}
+
+// fromChat reports a hive that grew out of one of the person's chats, rather
+// than one started fresh, whose first chat Kong made for it.
+// deleteDesc says what stays once the hive is deleted: the chat it grew in
+// (or the Bot's chat) and its branch, when it has them.
+func (v *view) deleteDesc() string {
+	chat, branch := v.e.Home == "" || v.fromChat(), v.e.Branch != ""
+	switch {
+	case chat && branch:
+		return v.tx.RoomDeleteDesc()
+	case chat:
+		return v.tx.RoomDeleteDescChat()
+	case branch:
+		return v.tx.RoomDeleteDescBranch()
+	}
+	return v.tx.RoomDeleteDescPlain()
+}
+
+func (v *view) fromChat() bool {
+	home, ok := v.ctrl.host.FindSession(v.e.Home)
+	return ok && home.Lineage.Kind != agentproto.LineageKindRoomMember
+}
+
 // changeActions are View changes and, with own copies, Bring into my branch.
+// Until a task changed a file there is nothing to view or bring in.
 func (v *view) changeActions(c *ui.Context, where string) {
 	p, tx, e, st := v.p, v.tx, v.e, v.st
-	if e.Mode == agentproto.RoomModeEach || e.Branch == "" {
+	if e.Mode == agentproto.RoomModeEach || e.Branch == "" || len(v.changedFiles()) == 0 {
 		return
 	}
 	ui.Row(c.Key("changes-" + where)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
@@ -410,7 +475,7 @@ func (v *view) changeActions(c *ui.Context, where string) {
 					v.ctrl.host.QueueToast("info", tx.RoomNoChanges(), "")
 					return
 				}
-				v.ctrl.host.ShowDiff(v.args.BlockID, tx.RoomDiffTitleFmt(e.Title), d)
+				v.ctrl.host.ShowDiff(v.args.BlockID, tx.RoomDiffTitleFmt(v.ctrl.title(e)), d)
 			})
 		})
 		// Brought in, and nothing came since: the room keeps that, so the
@@ -465,6 +530,21 @@ func (v *view) confirmEnd(c *ui.Context) {
 				delete(st.busy, "end")
 				st.confirmEnd = false
 				v.ctrl.fail(tx, err)
+				if err != nil {
+					return
+				}
+				// The person followed the members' work in the hive, so their
+				// chats do not come back as unread once they fold under it.
+				for _, mem := range e.Members {
+					if !mem.Left && mem.SessionID != "" {
+						v.ctrl.host.MarkRead(mem.SessionID)
+					}
+				}
+				// An ended group hands its chat back to the lead's own
+				// transcript (docs/specs/hive.md 3).
+				if e.Home != "" {
+					v.ctrl.host.OpenSession(e.Home)
+				}
 			})
 		},
 	})
@@ -485,7 +565,7 @@ func (v *view) confirmDelete(c *ui.Context) {
 	}
 	v.ctrl.confirm(c, v.p, v.tx, confirmSpec{
 		key: "room-delete-" + v.args.BlockID, open: &st.confirmDelete,
-		title: tx.RoomDeleteTitle(), desc: tx.RoomDeleteDesc(), ok: tx.RoomDelete(), danger: true,
+		title: tx.RoomDeleteTitle(), desc: v.deleteDesc(), ok: tx.RoomDelete(), danger: true,
 		busy: st.busy["delete"],
 		run: func() {
 			st.busy["delete"] = true
@@ -510,7 +590,7 @@ func (v *view) confirmBring(c *ui.Context) {
 	tx, e, st := v.tx, v.e, v.st
 	v.ctrl.confirm(c, v.p, v.tx, confirmSpec{
 		key: "room-bring-" + v.args.BlockID, open: &st.confirmBring,
-		title: tx.RoomBringFmt(e.BaseBranch), desc: tx.RoomBringDescFmt(e.Branch, e.BaseBranch), ok: tx.RoomBringOK(),
+		title: tx.RoomBringFmt(e.BaseBranch), desc: tx.RoomBringDescFmt(e.BaseBranch), ok: tx.RoomBringOK(),
 		busy: st.busy["bring"],
 		run: func() {
 			st.busy["bring"] = true

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
+	"kong/internal/assetviewer"
 	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -35,6 +36,10 @@ func (ex *Controller) ensureFilePreviewPane(blockID string) *filePreviewPane {
 func (ex *Controller) followPreviewLink(blockID string, fp *filePreviewPane, target kit.FilePreviewTarget) {
 	if target.ServerID == "" {
 		target.ServerID = fp.serverID
+	}
+	if target.IsDir {
+		ex.openExplorerInWorkspaceForServer(previewHostBlockID(blockID), target.Path, target.ServerID)
+		return
 	}
 	if !strings.HasSuffix(blockID, "#preview") && ex.host.ShowOpenFileTab(previewHostBlockID(blockID), fp.projectRoot, target) {
 		ex.host.RecordWorkspaceNav()
@@ -77,6 +82,8 @@ func (fp *filePreviewPane) diskHasReadableText() bool {
 	case fileKindCode, fileKindMarkdown, fileKindCSV, fileKindHTML,
 		fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig:
 		return !fp.loading
+	case fileKindAsset:
+		return !fp.loading && fp.textContent != ""
 	}
 	return false
 }
@@ -87,6 +94,8 @@ func (fp *filePreviewPane) supportsPreviewMode() bool {
 	switch fp.kind {
 	case fileKindMarkdown, fileKindCSV, fileKindHTML, fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig:
 		return true
+	case fileKindAsset:
+		return fp.textContent != ""
 	}
 	return false
 }
@@ -101,6 +110,8 @@ func (fp *filePreviewPane) previewModeActive() bool {
 		return fp.richView.htmlPreviewMode
 	case fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig:
 		return fp.richView.structuredPreviewMode
+	case fileKindAsset:
+		return fp.richView.asset.previewMode
 	}
 	return false
 }
@@ -115,6 +126,8 @@ func (fp *filePreviewPane) setPreviewMode(on bool) {
 		fp.richView.htmlPreviewMode = on
 	case fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig:
 		fp.richView.structuredPreviewMode = on
+	case fileKindAsset:
+		fp.richView.asset.previewMode = on
 	}
 }
 
@@ -124,6 +137,8 @@ func (fp *filePreviewPane) showingSourceText() bool {
 		return true
 	case fileKindMarkdown, fileKindCSV, fileKindHTML, fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig:
 		return !fp.previewModeActive()
+	case fileKindAsset:
+		return fp.textContent != "" && !fp.previewModeActive()
 	}
 	return false
 }
@@ -483,6 +498,9 @@ func (fp *filePreviewPane) clampedTargetPos() editor.Pos {
 }
 
 type fileLoadResult struct {
+	// assetKind is the viewer of a fileKindAsset result.
+	assetKind      assetviewer.Kind
+	readOnly       bool
 	kind           fileContentKind
 	errText        string
 	size           int64

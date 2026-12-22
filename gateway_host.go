@@ -58,7 +58,7 @@ func (a *app) gwMgr() *gateway.Manager {
 	cc := a.ensureChatCtrl()
 	st := &cc.State
 	if st.StatCaches.CodeLinkStatCache == nil {
-		st.StatCaches.CodeLinkStatCache = make(map[string]bool)
+		st.StatCaches.CodeLinkStatCache = make(map[string]pathfmt.PathKind)
 	}
 	if st.StatCaches.RemoteCodeLinkStatCache == nil {
 		st.StatCaches.RemoteCodeLinkStatCache = make(map[string]*chat.AgentRemoteStatEntry)

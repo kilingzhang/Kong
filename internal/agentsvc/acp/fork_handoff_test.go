@@ -305,8 +305,14 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		if !strings.Contains(lastPrompt, "LAST_ASSISTANT_OPENCODE: deployed everywhere") {
 			t.Fatalf("forked turn prompt missing portable handoff context")
 		}
-		if len(lastPrompt) > agentsvc.DefaultHandoffTokenCap+2048 {
-			t.Fatalf("forked turn prompt len=%d unexpectedly large", len(lastPrompt))
+		// Kong's instructions come ahead of the handoff and are not part of its
+		// budget.
+		_, carried, found := strings.Cut(lastPrompt, "</kong_instructions>")
+		if !found {
+			carried = lastPrompt
+		}
+		if len(carried) > agentsvc.DefaultHandoffTokenCap+2048 {
+			t.Fatalf("forked turn prompt len=%d unexpectedly large", len(carried))
 		}
 
 		// Hydrate forked session and verify conversation context is stripped cleanly from the visible user turn.

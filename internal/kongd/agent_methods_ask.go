@@ -18,7 +18,7 @@ func (s *Server) dispatchAgentAskMethod(ctx context.Context, method string, payl
 	case "agent.session.check":
 		var in struct {
 			SessionID string `json:"session_id"`
-			Agent     string `json:"agent"` // empty: the verifier, on another engine when there is one
+			Agent     string `json:"agent"` // empty: an agent on another engine when there is one
 			Model     string `json:"model"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {

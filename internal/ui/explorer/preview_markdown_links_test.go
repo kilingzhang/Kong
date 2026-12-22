@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
 
@@ -14,11 +15,15 @@ type remoteCodeLinkHost struct {
 	shownTargets []kit.FilePreviewTarget
 }
 
-func (h *remoteCodeLinkHost) CachedFileExistsForServer(serverID, path string) (bool, bool) {
-	if h.existsFn != nil {
-		return h.existsFn(serverID, path)
+func (h *remoteCodeLinkHost) CachedPathForServer(serverID, path string) (pathfmt.PathStat, bool) {
+	if h.existsFn == nil {
+		return pathfmt.PathStat{}, false
 	}
-	return false, false
+	exists, pending := h.existsFn(serverID, path)
+	if exists {
+		return pathfmt.PathStat{Kind: pathfmt.PathFile}, pending
+	}
+	return pathfmt.PathStat{}, pending
 }
 
 func (h *remoteCodeLinkHost) ShowOpenFileTab(_ string, _ string, target kit.FilePreviewTarget) bool {
@@ -40,7 +45,7 @@ func TestConfigureMarkdownPreviewLinksRemotePendingAndProjectRootFallback(t *tes
 	}
 	h.existsFn = func(serverID, path string) (bool, bool) {
 		if serverID != "win-magic" {
-			t.Fatalf("CachedFileExistsForServer serverID = %q, want win-magic", serverID)
+			t.Fatalf("CachedPathForServer serverID = %q, want win-magic", serverID)
 		}
 		if pendingPaths[path] {
 			return false, true

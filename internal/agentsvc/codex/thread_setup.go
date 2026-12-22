@@ -169,7 +169,7 @@ func (d *Driver) tryForkSideChatThread(
 		return "", "", "", false, nil
 	}
 	parent, _, found := d.svc.FindSessionByID(sess.Lineage.ParentSessionID)
-	if !found || parent.ActiveNativeThreadID() == "" || parent.Status == "running" || d.svc.HasBackgroundWorkOrQueuedTurns(parent.ID) {
+	if !found || parent.EffectiveEngine() != agentproto.EngineCodex || parent.ActiveNativeThreadID() == "" || parent.Status == "running" || d.svc.HasBackgroundWorkOrQueuedTurns(parent.ID) {
 		return "", "", "", false, nil
 	}
 

@@ -11,17 +11,24 @@ import (
 
 // foldRounds groups the conversation by what the person asked
 // (docs/specs/hive.md 7.2). A round starts with the person's message to
-// everybody. A round that came to a conclusion shows the person's message and
+// everybody, or with any message of theirs once the round before came to a
+// conclusion, so a later round never takes an earlier conclusion or the
+// person's later word into its fold. A round that came to a conclusion shows the person's message and
 // the conclusion, with the members' answers and the rest of the round folded
 // under it; every round before the latest such one folds into one line. A
 // round with no conclusion yet shows as it goes.
 func foldRounds(rows []feedRow) []feedRow {
 	var rounds [][]feedRow
+	concluded := false
 	for i, r := range rows {
-		if i == 0 || startsRound(r) {
+		if i == 0 || startsRound(r) || (concluded && r.kind == rowPerson) {
 			rounds = append(rounds, nil)
+			concluded = false
 		}
 		rounds[len(rounds)-1] = append(rounds[len(rounds)-1], r)
+		if r.kind == rowFinished {
+			concluded = true
+		}
 	}
 	latest := -1
 	for i, rd := range rounds {
@@ -98,7 +105,21 @@ func settleRound(rd []feedRow, at int, last bool) []feedRow {
 			fin.work = append(fin.work, r)
 		}
 	}
+	// A talk with nothing but notes beside its answers (who joined) keeps
+	// them in sight: a fold of no task and no message says nothing.
+	if !worked && !hasMessage(fin.work) {
+		out, fin.work = append(out, fin.work...), nil
+	}
 	return append(append(out, fin), after...)
+}
+
+func hasMessage(rows []feedRow) bool {
+	for _, r := range rows {
+		if r.kind == rowMember || r.kind == rowPerson {
+			return true
+		}
+	}
+	return false
 }
 
 // isAnswer reports a member's message to everybody or to the person.

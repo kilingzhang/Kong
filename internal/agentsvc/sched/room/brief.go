@@ -14,7 +14,9 @@ const maxNews = 12
 
 // roomRules is what every member is told about how a room works.
 const roomRules = `How the room works:
-- Kong keeps the task list and wakes you when something is for you. Nobody leads; you take work yourself.
+- The person calls the room a hive (蜂群 in Chinese): say hive, never room, when you write to them.
+- Kong keeps the task list and wakes you when something is for you. Members take work themselves; nobody hands it out.
+- The person's plain messages go to the lead, who passes on what is for another member with room_say to that member. The person may also write to one member, or to everybody.
 - Use room_task to take a free task, report a step, finish it with its result, give it back with why, or ask the person. Use room_say to talk to the room or to one member (@name wakes that member), and room_read for anything older.
 - Put the point of every message, answer, and result on its first line.
 - Keep what you say in the room short, a few lines at most: the person reads the room as a chat. Put a long report in a file and say where it is.
@@ -35,6 +37,9 @@ func brief(lr *liveRoom, member, where string, unread []agentproto.RoomRecord) (
 	b.WriteString("<kong_room>\n")
 	fmt.Fprintf(&b, "Room %q (%s). Goal: %s\n", s.open.Title, s.id, s.open.Goal)
 	fmt.Fprintf(&b, "You are %s. %s\n", me.Name, othersLine(s, member))
+	if s.lead() == member && s.open.Bot == "" {
+		b.WriteString("You are the lead: this room grew out of your chat with the person, so what they say without naming anybody comes to you. When part of it is for another member, pass it on with room_say to that member, which wakes only them.\n")
+	}
 	switch {
 	case s.phase == phaseFinished:
 		fmt.Fprintf(&b, "The room has finished: %s\n", s.conclusion)
@@ -216,15 +221,24 @@ func newsLine(s *State, member string, rec agentproto.RoomRecord) string {
 	switch rec.Kind {
 	case agentproto.RoomRecordSay:
 		say := rec.Say
-		if say.To != "" && say.To != member && rec.Author != agentproto.RoomAuthorPerson {
-			return ""
-		}
-		if say.To != "" && say.To != member {
+		// Members hear what is said to them and to the room; what the
+		// person says to anybody is open to all of them.
+		person := rec.Author == agentproto.RoomAuthorPerson
+		if say.To != "" && say.To != member && !person {
 			return ""
 		}
 		to := "everybody"
-		if say.To == member {
+		switch {
+		case say.To == member:
 			to = "you"
+		case say.To != "":
+			to = displayName(s, say.To)
+		case person && !say.All:
+			if lead := s.lead(); lead == member {
+				to = "you, the lead"
+			} else if lead != "" {
+				to = displayName(s, lead) + ", the lead"
+			}
 		}
 		text := say.Text
 		if r := []rune(text); len(r) > maxNewsRunes {

@@ -520,12 +520,20 @@ func (h *markdownHost) StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand
 func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *markdownui.ImageThumb {
 	thumb := h.a.toolCards().LoadMarkdownImage(serverID, baseDir, rawDest)
 	if thumb == nil {
+		// A file on a computer that is not connected failed; an address this
+		// app does not load at all is only its name.
+		sid := normalizeServerID(serverID)
+		if !h.a.gwMgr().HasControlBackendFor(sid) &&
+			len(resolveMarkdownImageCandidatesForFS(rawDest, baseDir, h.a.gwMgr().UsesGatewayFS(sid))) > 0 {
+			return &markdownui.ImageThumb{Failure: kit.ImageFailureUnreachable}
+		}
 		return nil
 	}
 	return &markdownui.ImageThumb{
 		Src:     thumb.Src,
 		OK:      thumb.OK,
 		Loading: thumb.Loading,
+		Failure: thumb.Failure,
 		Raw:     thumb,
 	}
 }

@@ -281,6 +281,7 @@ func (h *creationHost) RenderPopoverActionButton(c *ui.Context, o creationui.Pop
 type uiContinuityPaneDraft struct {
 	SessionID       string `json:"session_id,omitempty"`
 	Draft           string `json:"draft,omitempty"`
+	EngineOverride  string `json:"engine_override,omitempty"`
 	ModelOverride   string `json:"model_override,omitempty"`
 	EffortOverride  string `json:"effort_override,omitempty"`
 	SandboxOverride string `json:"sandbox_override,omitempty"`
@@ -317,7 +318,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		if pv == nil {
 			continue
 		}
-		if pv.Draft == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" && pv.DevicePlacement.Target() == "" {
+		if pv.Draft == "" && pv.PickerUI.EngineOverride == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" && pv.DevicePlacement.Target() == "" {
 			continue
 		}
 		var sessID string
@@ -327,6 +328,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		drafts[blockID] = uiContinuityPaneDraft{
 			SessionID:       sessID,
 			Draft:           pv.Draft,
+			EngineOverride:  pv.PickerUI.EngineOverride,
 			ModelOverride:   pv.PickerUI.ModelOverride,
 			EffortOverride:  pv.PickerUI.EffortOverride,
 			SandboxOverride: pv.PickerUI.SandboxOverride,
@@ -417,6 +419,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		pv := a.chatCtrl().State.EnsurePaneView(blockID)
 		pv.ScrollAnchor.LastSessionID = d.SessionID
 		pv.Draft = d.Draft
+		pv.PickerUI.EngineOverride = d.EngineOverride
 		pv.PickerUI.ModelOverride = d.ModelOverride
 		pv.PickerUI.EffortOverride = d.EffortOverride
 		pv.PickerUI.SandboxOverride = d.SandboxOverride
@@ -787,16 +790,19 @@ func (h *companionHost) IsPendingAction(c *ui.Context, kind, sessionID string) b
 	return h.a.chatCtrl().AgentPendingOpActive(c, kind+":"+sessionID)
 }
 func (h *companionHost) FinishPendingOp(opKey string) { h.a.chatCtrl().FinishAgentPendingOp(opKey) }
-func (h *companionHost) PanePickerOverrides(blockID string) (model, effort, sandbox string) {
+func (h *companionHost) PanePickerOverrides(blockID string) (engine, model, effort, sandbox string) {
 	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
-		return pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride
+		return pv.PickerUI.EngineOverride, pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride
 	}
-	return "", "", ""
+	return "", "", "", ""
 }
-func (h *companionHost) ResolvePaneTurnOptions(blockID string) (model, effort, sandbox, serviceTier string) {
-	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
+func (h *companionHost) PaneShownSelection(blockID string) (agentproto.ExecutionProfile, string) {
+	blk := h.a.wsCtrl().FindBlockIncludingHidden(blockID)
 	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
-	return h.a.chatCtrl().AgentResolvePaneTurnOptions(blk, pv)
+	return h.a.chatCtrl().PaneShownSelection(blk, pv)
+}
+func (h *companionHost) SessionShownSelection(sess agentproto.Session) (agentproto.ExecutionProfile, string) {
+	return h.a.chatCtrl().SessionShownSelection(sess)
 }
 func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt string, fromComposer bool) (companionui.ComposerSideChatPayload, bool) {
 	out := companionui.ComposerSideChatPayload{Prompt: prompt}
@@ -861,7 +867,7 @@ func (h *companionHost) SubmitAgentTurn(opts companionui.SubmitTurnOpts) {
 		optItem = ri
 	}
 	h.a.chatCtrl().SubmitAgentTurn(chat.AgentTurnSubmitRequest{
-		SessionID: opts.SessionID, BlockID: opts.BlockID, Prompt: opts.Prompt,
+		SessionID: opts.SessionID, BlockID: opts.BlockID, Prompt: opts.Prompt, Engine: opts.Engine,
 		Model: opts.Model, Effort: opts.Effort, SandboxMode: opts.SandboxMode, ServiceTier: opts.ServiceTier,
 		Attachments: opts.Attachments, Media: opts.Media, Skills: opts.Skills, Mentions: opts.Mentions,
 		PrebuiltOpt: optItem, OnStart: opts.OnStart,

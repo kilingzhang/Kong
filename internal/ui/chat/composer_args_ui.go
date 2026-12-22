@@ -246,6 +246,7 @@ type agentMarkdownLinkArgs struct {
 	ProjectRoot string
 	remoteFS    bool
 	Tx          locales.Messages
+	Excerpt     bool // a preview inside another control, which has no text links
 }
 
 type AgentMarkdownOptsArgs struct {

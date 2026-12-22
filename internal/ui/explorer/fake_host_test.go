@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -229,9 +230,15 @@ func (f *fakeHost) ProxyNodeFile(_ context.Context, w http.ResponseWriter, r *ht
 	http.NotFound(w, r)
 	return nil
 }
-func (f *fakeHost) CachedFileExists(p string) bool { return kit.FileExistsOnDisk(p) }
-func (f *fakeHost) CachedFileExistsForServer(_ string, p string) (bool, bool) {
-	return kit.FileExistsOnDisk(p), false
+func (f *fakeHost) CachedPathForServer(_ string, p string) (pathfmt.PathStat, bool) {
+	info, err := os.Stat(p)
+	if err != nil {
+		return pathfmt.PathStat{}, false
+	}
+	if info.IsDir() {
+		return pathfmt.PathStat{Kind: pathfmt.PathDir}, false
+	}
+	return pathfmt.PathStat{Kind: pathfmt.PathFile}, false
 }
 func (f *fakeHost) EvictCodeLinkStatCache(string, string) bool { return false }
 func (f *fakeHost) InvalidateCodeLinkCachesForServer(string)   {}
@@ -357,7 +364,7 @@ func (f *fakeHost) SetFilePreviewBlockMeta(id, sid, filePath, turnDiffSID string
 	b.TurnDiffSessionID = turnDiffSID
 	f.blocks[id] = b
 }
-func (f *fakeHost) RecordWorkspaceNav()                                              { f.navRecords++ }
+func (f *fakeHost) RecordWorkspaceNav() { f.navRecords++ }
 func (f *fakeHost) PostUIUpdate(fn func()) {
 	if fn != nil {
 		fn()

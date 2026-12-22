@@ -615,6 +615,21 @@ func (s *Controller) ModelCatalogLoadingForEngine(serverID, engine string) bool 
 	}
 }
 
+// EngineSignedOutForServer reports a CLI agent on serverID that says it has
+// no account. The agents with a status of their own never say so here.
+func (s *Controller) EngineSignedOutForServer(serverID, engine string) bool {
+	ext := s.host.ProviderRuntime().ExtBin
+	if ext == nil {
+		return false
+	}
+	sid, eng := kit.NormalizeServerID(serverID), agentproto.NormalizeEngine(engine)
+	st := ext.ExtBinariesByServer[sid][eng]
+	if sid == kit.LocalServerID {
+		st = ext.ExtBinaries[eng]
+	}
+	return st.AuthStatus == agentproto.ExternalCLIAuthUnauthenticated
+}
+
 func (s *Controller) ModelCatalogLoadedForEngine(serverID, engine string) bool {
 	sid := kit.NormalizeServerID(serverID)
 	switch norm := agentproto.NormalizeEngine(engine); norm {

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"kong/internal/agentproto"
 )
@@ -27,7 +28,6 @@ type MemberSpec struct {
 	// ComputerName its name; both empty for this computer.
 	Computer     string
 	ComputerName string
-	Work         string
 	// Retitle names the session after the member, for a session Kong started for the room.
 	Retitle bool
 }
@@ -133,7 +133,7 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 		memberIDs = append(memberIDs, mid)
 		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{
 			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model,
-			Computer: spec.Computer, ComputerName: spec.ComputerName, Work: spec.Work,
+			Computer: spec.Computer, ComputerName: spec.ComputerName,
 		}})
 	}
 	for _, ref := range opts.Starters {
@@ -174,6 +174,10 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 		if opts.Members[i].Retitle {
 			mem, _ := lr.state.member(mid)
 			b.title = mem.Name + " · " + opts.Title
+			if mem.SessionID == lr.state.home() {
+				// The first chat of a fresh hive is the hive's own chat.
+				b.title = opts.Title
+			}
 		}
 		fx.bind = append(fx.bind, b)
 	}
@@ -283,7 +287,7 @@ func (m *Module) Invite(ctx context.Context, roomID, author string, specs []Memb
 		mid := "m" + strconv.Itoa(next)
 		recs = append(recs, agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{
 			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model,
-			Computer: spec.Computer, ComputerName: spec.ComputerName, Work: spec.Work,
+			Computer: spec.Computer, ComputerName: spec.ComputerName,
 		}})
 		b := bindCall{sessionID: spec.SessionID, binding: &agentproto.RoomBinding{RoomID: roomID, MemberID: mid}}
 		if spec.Retitle {
@@ -312,7 +316,8 @@ var mentionRE = regexp.MustCompile(`@([\p{L}\p{N}_-]+)`)
 
 // Say records a message in the room and wakes who it is for
 // (docs/specs/hive.md 4.3): the person's words wake the member they are for,
-// or everybody; an agent's words wake only the member they name.
+// every member when they are for everybody, or else the lead; an agent's
+// words wake only the member they name.
 func (m *Module) Say(ctx context.Context, roomID, author string, say agentproto.RoomSay) error {
 	m.mu.Lock()
 	lr := m.rooms[roomID]
@@ -343,13 +348,18 @@ func (m *Module) Say(ctx context.Context, roomID, author string, say agentproto.
 	switch {
 	case author == agentproto.RoomAuthorPerson:
 		lr.personSpoke()
-		if say.To != "" {
+		switch {
+		case say.To != "":
 			wake = []string{say.To}
-		} else {
+		case say.All:
 			for _, mem := range lr.state.members {
 				if !mem.Left {
 					wake = append(wake, mem.ID)
 				}
+			}
+		default:
+			if lead := lr.state.lead(); lead != "" {
+				wake = []string{lead}
 			}
 		}
 		for _, id := range wake {
@@ -663,8 +673,14 @@ func shortTitle(goal string) string {
 		}
 		t = strings.TrimSpace(cut) + "…"
 	}
-	if r := []rune(t); len(r) > 0 {
-		t = strings.ToUpper(string(r[0])) + string(r[1:])
+	// A sentence starts with a capital, but a name such as todo.json or
+	// iPhone keeps its own case, and so does a word in a Chinese sentence,
+	// which has no capitals ("done 命令…" names the command).
+	hanzi := strings.IndexFunc(t, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0
+	if first, _, _ := strings.Cut(t, " "); !hanzi && !strings.ContainsAny(first, "./_-0123456789") && strings.ToLower(first) == first {
+		if r := []rune(t); len(r) > 0 {
+			t = strings.ToUpper(string(r[0])) + string(r[1:])
+		}
 	}
 	return t
 }

@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"kong/internal/assetviewer"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 	"os"
@@ -194,8 +195,8 @@ func TestLoadFilePreviewDataAdaptiveKinds(t *testing.T) {
 	if res := loadFilePreviewData(filepath.Join(dir, "table.csv"), 0); res.csv == nil || res.csv.dataRowCount() != 1 {
 		t.Fatalf("CSV load data = %+v", res.csv)
 	}
-	if res := loadFilePreviewData(filepath.Join(dir, "picture.png"), 0); res.kind != fileKindBinary {
-		t.Fatalf("invalid PNG = kind %d, want binary", res.kind)
+	if res := loadFilePreviewData(filepath.Join(dir, "picture.png"), 0); res.assetKind != assetviewer.Hex {
+		t.Fatalf("invalid PNG = kind %d, want its bytes", res.kind)
 	}
 }
 

@@ -115,7 +115,7 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 				Kind:     "$",
 				Title:    sk.Name,
 				subtitle: desc,
-				nsBadge: ns,
+				nsBadge:  ns,
 				skill:    sk,
 			},
 		})
@@ -166,16 +166,8 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 	if hasSession {
 		addBuiltIn(AgentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
 	}
-	isRootPane := true
-	if kit.IsDraftSideChatBlock(blk) {
-		isRootPane = false
-	} else if hasSession {
-		if sess, ok := a.AgentFindSession(blk.SessionID); ok && (sess.IsSideChat() || sess.IsSubagent()) {
-			isRootPane = false
-		}
-	}
 	// A bot schedules its own work, so its chat offers no Goal, Orchestrator, or room.
-	if isRootPane && !a.isBotChatBlock(blk) {
+	if a.isRootChatPane(blk) && !a.isBotChatBlock(blk) {
 		addBuiltIn(AgentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
 		addBuiltIn(AgentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
 		addBuiltIn(AgentSlashHive, tx.AgentSlashHiveDesc(), tx.AgentSlashHiveDesc()+" room team together")

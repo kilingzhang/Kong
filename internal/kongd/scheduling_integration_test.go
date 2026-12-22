@@ -677,8 +677,8 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	if apiErr := callRPCJSON(t, srv, "agent.profile.list", map[string]any{}, &listResp); apiErr != nil {
 		t.Fatalf("agent.profile.list: %v", apiErr)
 	}
-	if len(listResp.Profiles) < 5 {
-		t.Fatalf("expected 5 built-in semantic slots, got %d", len(listResp.Profiles))
+	if len(listResp.Profiles) != len(agentproto.BuiltInProfileSlotIDs) {
+		t.Fatalf("expected the built-in semantic slots alone, got %+v", listResp.Profiles)
 	}
 	customProf := agentproto.ExecutionProfile{
 		ID:                 "custom-auditor",
@@ -686,7 +686,6 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 		Driver:             agentproto.DriverClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
-		PreferHeteroAuthor: true,
 		FailoverChain:      []string{"planner", "executor"},
 	}
 	var upsertResp struct {
@@ -695,7 +694,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", customProf, &upsertResp); apiErr != nil {
 		t.Fatalf("agent.profile.upsert: %v", apiErr)
 	}
-	if !upsertResp.Profile.PreferHeteroAuthor || !slices.Equal(upsertResp.Profile.FailoverChain, []string{"planner", "executor"}) {
+	if !slices.Equal(upsertResp.Profile.FailoverChain, []string{"planner", "executor"}) {
 		t.Fatalf("upserted profile lost fields: %+v", upsertResp.Profile)
 	}
 

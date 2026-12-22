@@ -512,7 +512,7 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 					kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
 				})
 				return
-			case fp.kind == fileKindPDF || fp.richView.docErr != "":
+			case fp.kind == fileKindPDF || fp.kind == fileKindAsset || fp.richView.docErr != "":
 				ex.renderFilePreviewDocUnavailable(c, p, tx, blockID, fp)
 				return
 			default:
@@ -547,8 +547,11 @@ func (ex *Controller) renderFilePreviewDocUnavailable(c *ui.Context, p kit.Palet
 		desc = fmt.Sprintf("%s (%s)\n\n%s", baseName, kit.FormatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
 	}
 	icon := kit.FileHTMLIcon
-	if fp.kind == fileKindPDF {
+	switch fp.kind {
+	case fileKindPDF:
 		icon = kit.FilePDFIcon
+	case fileKindAsset:
+		icon = kit.FilePreviewIconForPath(fp.path)
 	}
 	var docActions func()
 	if ex.host.CanOpenInLocalHostShell(fp.serverID) {

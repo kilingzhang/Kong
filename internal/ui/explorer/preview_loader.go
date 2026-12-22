@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"io"
+	"kong/internal/assetviewer"
 	"kong/internal/client/previewfs"
 	"kong/internal/previewfmt"
 	"os"
@@ -112,6 +113,14 @@ func (fp *filePreviewPane) applyLoadDetails(d filePreviewDetails) {
 }
 
 func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, path string, st kongrpc.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
+	if isAssetPath(path) {
+		read := func() ([]byte, bool, error) {
+			raw, _, truncated, err := ex.host.ReadNodeFileBytes(parentCtx, serverID, path, kit.FilePreviewMaxBytes)
+			return raw, truncated, err
+		}
+		return remoteDetailsPending(loadAssetPreview(path, st.Size, modTime, read)), true
+	}
+
 	if kit.IsVideoPreviewExt(path) {
 		if ex.host.RuntimeReady() {
 			if streamURL := ex.host.RemoteMediaStreamURL(serverID, path); streamURL != "" {
@@ -121,7 +130,7 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 			}
 		}
 		if st.Size > kit.FilePreviewMaxRemoteVideoSize {
-			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(hexResult(st.Size, modTime)), true
 		}
 		localPath, dlErr := ex.host.FetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, kit.FilePreviewMaxRemoteVideoSize, ".mp4")
 		if dlErr != nil {
@@ -139,7 +148,7 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 			}), true
 		}
 		if st.Size > kit.FilePreviewMaxRemoteAudioSize {
-			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(hexResult(st.Size, modTime)), true
 		}
 		localPath, dlErr := ex.host.FetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, kit.FilePreviewMaxRemoteAudioSize, ".wav")
 		if dlErr != nil {
@@ -154,7 +163,7 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 
 	if kit.IsPDFPreviewExt(path) || st.Kind == "pdf" {
 		if st.Size > kit.FilePreviewMaxRemotePDFSize {
-			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(hexResult(st.Size, modTime)), true
 		}
 		localPath, dlErr := ex.host.FetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, kit.FilePreviewMaxRemotePDFSize, ".pdf")
 		if dlErr != nil {
@@ -176,12 +185,12 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 				localMediaPath: localPath, sqlite: loadSQLitePreview(parentCtx, localPath),
 			}), true
 		}
-		return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+		return remoteDetailsPending(hexResult(st.Size, modTime)), true
 	}
 
 	if kit.IsImageFileExt(path) || st.Kind == "image" {
 		if st.Size > kit.FilePreviewMaxImageSize {
-			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(hexResult(st.Size, modTime)), true
 		}
 		data, rErr := ex.host.ReadNodeFileBytesFast(parentCtx, serverID, path, st.Size, kit.FilePreviewMaxImageSize)
 		if rErr != nil {
@@ -195,7 +204,7 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 			src, err = ui.DecodeBitmap(data)
 		}
 		if err != nil || src == nil {
-			return remoteDetailsPending(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}), true
+			return remoteDetailsPending(hexResult(st.Size, modTime)), true
 		}
 		w, h := ui.ImageSize(src)
 		return remoteDetailsPending(fileLoadResult{
@@ -241,7 +250,7 @@ func (ex *Controller) loadRemotePlistPreviewData(parentCtx context.Context, serv
 // remotePreviewMayBeText reports whether path's extension leaves it on the
 // text path, so its first bytes can be requested before fs.stat answers.
 func remotePreviewMayBeText(path string) bool {
-	return !kit.IsVideoPreviewExt(path) && !kit.IsAudioPreviewExt(path) && !kit.IsPDFPreviewExt(path) &&
+	return !isAssetPath(path) && !kit.IsVideoPreviewExt(path) && !kit.IsAudioPreviewExt(path) && !kit.IsPDFPreviewExt(path) &&
 		!previewfmt.IsSQLitePath(path) && !kit.IsImageFileExt(path) && !previewfmt.IsPlistPath(path)
 }
 
@@ -338,6 +347,12 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 		return fileLoadResult{kind: fileKindDirectory, size: info.Size(), modTime: info.ModTime()}
 	}
 
+	if isAssetPath(path) {
+		return loadAssetPreview(path, info.Size(), info.ModTime(), func() ([]byte, bool, error) {
+			return readFileHead(path, kit.FilePreviewMaxBytes)
+		})
+	}
+
 	if kit.IsVideoPreviewExt(path) {
 		return fileLoadResult{kind: fileKindVideo, size: info.Size(), modTime: info.ModTime()}
 	}
@@ -352,7 +367,7 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 
 	if kit.IsImageFileExt(path) {
 		if info.Size() > kit.FilePreviewMaxImageSize {
-			return fileLoadResult{kind: fileKindBinary, size: info.Size(), modTime: info.ModTime()}
+			return hexResult(info.Size(), info.ModTime())
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -365,7 +380,7 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 			src, err = ui.DecodeBitmap(data)
 		}
 		if err != nil || src == nil {
-			return fileLoadResult{kind: fileKindBinary, size: info.Size(), modTime: info.ModTime()}
+			return hexResult(info.Size(), info.ModTime())
 		}
 		w, h := ui.ImageSize(src)
 		return fileLoadResult{
@@ -417,22 +432,78 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 	if targetLine > 0 && info.Size() > limit {
 		limit = int64(kit.FilePreviewMaxLineBytes)
 	}
-	f, err := os.Open(path)
+	raw, truncated, err := readFileHead(path, limit)
 	if err != nil {
 		return fileLoadResult{kind: fileKindError, errText: err.Error()}
-	}
-	defer f.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return fileLoadResult{kind: fileKindError, errText: err.Error()}
-	}
-	truncated := int64(len(raw)) > limit
-	if truncated {
-		raw = raw[:limit]
 	}
 
 	return classifyLoadedTextBytes(path, info.Size(), info.ModTime(), raw, truncated)
+}
+
+// readFileHead reads up to limit bytes of a local file and whether more follow.
+func readFileHead(path string, limit int64) ([]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(raw)) > limit {
+		return raw[:limit], true, nil
+	}
+	return raw, false, nil
+}
+
+// isAssetPath reports whether path opens in the viewer page by its name alone.
+func isAssetPath(path string) bool {
+	return assetviewer.KindOf(path) != assetviewer.None && !strings.EqualFold(kit.RemotePathExt(path), ".key")
+}
+
+// hexResult shows a file as bytes, read a page at a time.
+func hexResult(size int64, modTime time.Time) fileLoadResult {
+	return fileLoadResult{kind: fileKindAsset, assetKind: assetviewer.Hex, size: size, modTime: modTime}
+}
+
+// binaryResult is a file that turned out not to be text.
+func binaryResult(path string, size int64, modTime time.Time, head []byte) fileLoadResult {
+	res := hexResult(size, modTime)
+	// A .key file is a Keynote deck when it is a zip and a text key otherwise.
+	if strings.EqualFold(kit.RemotePathExt(path), ".key") && bytes.HasPrefix(head, []byte("PK")) {
+		res.assetKind = assetviewer.Document
+	}
+	return res
+}
+
+// loadAssetPreview loads a file the viewer page shows. The page reads it
+// itself; read fetches the source of the formats that are also text.
+func loadAssetPreview(path string, size int64, modTime time.Time, read func() ([]byte, bool, error)) fileLoadResult {
+	res := fileLoadResult{kind: fileKindAsset, assetKind: assetviewer.KindOf(path), size: size, modTime: modTime}
+	if size > assetPreviewMaxBytes {
+		return hexResult(size, modTime)
+	}
+	if !assetviewer.HasSource(path) {
+		return res
+	}
+	raw, truncated, err := read()
+	if err != nil {
+		return fileLoadResult{kind: fileKindError, errText: err.Error()}
+	}
+	if slices.Index(raw[:min(len(raw), 8192)], 0) >= 0 {
+		// A compiler's object file is not a model.
+		if strings.EqualFold(kit.RemotePathExt(path), ".obj") {
+			return hexResult(size, modTime)
+		}
+		return res
+	}
+	if truncated {
+		raw = trimIncompleteUTF8AndLastLine(raw)
+	}
+	res.text, res.truncated = string(raw), truncated
+	res.tokens = estimateTextTokens(res.text)
+	return res
 }
 
 // classifyLoadedTextBytes classifies raw without touching any filesystem. A
@@ -440,16 +511,22 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 // host, so loadFilePreviewDetailsRemote adds them for remote previews.
 func classifyLoadedTextBytes(path string, size int64, modTime time.Time, raw []byte, truncated bool) fileLoadResult {
 	csvFile := kit.IsCSVPreviewExt(path)
+	// Windows tools often save text as UTF-16. Saving it back would change its
+	// encoding, so it opens read only.
+	utf16 := !csvFile && (bytes.HasPrefix(raw, []byte{0xff, 0xfe}) || bytes.HasPrefix(raw, []byte{0xfe, 0xff}))
+	if utf16 {
+		raw = []byte(decodeCSVText(raw[:len(raw)&^1]))
+	}
 	sampleLen := min(len(raw), 8192)
 	if !csvFile && sampleLen > 0 && slices.Index(raw[:sampleLen], 0) >= 0 {
-		return fileLoadResult{kind: fileKindBinary, size: size, modTime: modTime}
+		return binaryResult(path, size, modTime, raw)
 	}
 
 	var text string
 	if csvFile {
 		text = decodeCSVText(raw)
 		if strings.ContainsRune(text, '\x00') {
-			return fileLoadResult{kind: fileKindBinary, size: size, modTime: modTime}
+			return binaryResult(path, size, modTime, raw)
 		}
 		if truncated {
 			text = string(trimIncompleteUTF8AndLastLine([]byte(text)))
@@ -495,6 +572,7 @@ func classifyLoadedTextBytes(path string, size int64, modTime time.Time, raw []b
 		envData = parseEnvPreview(text)
 	}
 	return fileLoadResult{
+		readOnly:    utf16,
 		kind:        kind,
 		size:        size,
 		modTime:     modTime,
@@ -531,6 +609,8 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	fp.modTime = res.modTime
 	fp.mediaView.localMediaPath = res.localMediaPath
 	fp.truncated = res.truncated
+	fp.readOnly = res.readOnly
+	fp.richView.asset.kind = res.assetKind
 	if res.detailsPending {
 		// Keep the last Git status, skill scan and instruction stack of this
 		// file on screen until loadFilePreviewDetailsRemote replaces them;
@@ -613,12 +693,17 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 		fp.richView.htmlPreviewMode = false
 	}
 
+	if res.kind == fileKindAsset && (prevKind != fileKindAsset || prevPath != fp.path) {
+		fp.richView.asset.previewMode = true
+	}
+
 	// Deferred: an HTML page may load from fp.textContent, set below.
 	defer ex.syncFilePreviewRichMedia(fp)
 
 	if res.kind != fileKindCode && res.kind != fileKindMarkdown && res.kind != fileKindCSV &&
 		res.kind != fileKindHTML && res.kind != fileKindJSONL && res.kind != fileKindNotebook &&
-		res.kind != fileKindPatch && res.kind != fileKindConfig && res.kind != fileKindEnv {
+		res.kind != fileKindPatch && res.kind != fileKindConfig && res.kind != fileKindEnv &&
+		!(res.kind == fileKindAsset && res.text != "") {
 		fp.textContent = ""
 		fp.lineCount = 0
 		fp.langName = ""

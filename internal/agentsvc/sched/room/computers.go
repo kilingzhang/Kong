@@ -19,6 +19,13 @@ type Computers interface {
 	Resolve(ref string) (id, name string, local bool, err error)
 	// Reachable reports whether Kong's network reaches the computer now.
 	Reachable(id string) bool
+	// CannotHold says why a computer cannot open the project's files, for
+	// the caller to read; "" when it can.
+	CannotHold(id string) string
+	// Agents lists the agents installed on a computer, as it says itself.
+	Agents(ctx context.Context, id string) ([]string, error)
+	// Models lists what an agent offers on a computer, as it says itself.
+	Models(ctx context.Context, id, agent string) ([]agentproto.ModelOption, error)
 }
 
 // awayFor is how long a member's computer may be out of reach before its

@@ -869,7 +869,7 @@ func (s *Store) FindSessionByThreadIDAny(threadID string) (agentproto.Session, a
 }
 
 // CreateSideChatSession persists a hidden fleeting side chat beside parent.
-func (s *Store) CreateSideChatSession(parent agentproto.Session, title, model, effort, runtimeMode string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+func (s *Store) CreateSideChatSession(parent agentproto.Session, title string, sel agentproto.ExecutionProfile, runtimeMode string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -885,13 +885,6 @@ func (s *Store) CreateSideChatSession(parent agentproto.Session, title, model, e
 	}
 
 	nowMs := s.now().UnixMilli()
-	sel := parent.EffectiveUserSelection()
-	if strings.TrimSpace(model) != "" {
-		sel.Model = strings.TrimSpace(model)
-	}
-	if strings.TrimSpace(effort) != "" {
-		sel.Effort = strings.TrimSpace(effort)
-	}
 	mode := parent.RuntimeMode
 	if strings.TrimSpace(runtimeMode) != "" {
 		mode = runtimeMode

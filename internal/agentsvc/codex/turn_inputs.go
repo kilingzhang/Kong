@@ -123,10 +123,13 @@ func protocolSandboxConfig(runtimeMode string) (protocol.SandboxMode, protocol.S
 	return mode, protocol.SandboxPolicyWrapper{Value: pol}, approval
 }
 
+// normalizeCodexEffort keeps the efforts Codex knows and drops values meant for other
+// agents, such as Claude's ultrathink. Max, Ultra and Persistent come from newer model
+// catalogs; Persistent makes Codex keep working on long tasks.
 func normalizeCodexEffort(raw string) *protocol.ReasoningEffort {
 	clean := strings.ToLower(strings.TrimSpace(raw))
 	switch clean {
-	case "none", "minimal", "low", "medium", "high", "xhigh":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
 		eff := protocol.ReasoningEffort(clean)
 		return &eff
 	default:

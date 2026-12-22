@@ -13,6 +13,7 @@ import (
 	"kong/internal/ui/kit"
 	"math"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -378,6 +379,7 @@ func (fp *filePreviewPane) closeDocView() {
 	fp.releaseDocRoute()
 	fp.richView.docRouteID = ""
 	fp.richView.docErr = ""
+	fp.richView.asset.loaded = ""
 }
 
 func (fp *filePreviewPane) closeDocMount() {
@@ -480,12 +482,20 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 				options = *fp.richView.docRoutePage
 			}
 		}
-		wv, err := ex.host.MainWindow().NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: options})
+		background := "#ffffff"
+		if fp.kind == fileKindAsset {
+			if fp.richView.asset.query == "" {
+				return // the first render says how the viewer looks
+			}
+			background = fp.richView.asset.background
+		}
+		wv, err := ex.host.MainWindow().NewWebView(mygo.WebViewOptions{BackgroundColor: background, Page: options})
 		if err != nil {
 			fp.richView.docErr = err.Error()
 			return
 		}
 		fp.richView.docView = wv
+		fp.richView.docKind = fp.kind
 		fp.richView.docErr = ""
 		if fp.richView.docRoute != nil {
 			fp.richView.docRoute.Attach(wv)
@@ -547,12 +557,38 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 		fp.richView.docErr = ""
 		return
 	}
+	if fp.kind == fileKindAsset {
+		ex.loadAssetViewer(fp)
+		return
+	}
 	source := fp.mediaSourcePath()
 	fp.closeDocMount()
 	if err := fp.richView.docView.Page().LoadFile(source); err != nil {
 		fp.richView.docErr = err.Error()
 	} else {
 		fp.richView.docErr = ""
+	}
+}
+
+// loadAssetViewer mounts the pane's asset and opens the viewer page on it.
+func (ex *Controller) loadAssetViewer(fp *filePreviewPane) {
+	proxy, isLocal := ex.htmlPreviewFileProxy(fp)
+	rootDir, entryRel, ok := resolveHTMLPreviewMount(fp.projectRoot, fp.path)
+	if proxy == nil || !ok {
+		fp.richView.docErr = os.ErrNotExist.Error()
+		return
+	}
+	page := fp.richView.docView.Page()
+	if !fp.richView.docMount.Matches(fp.serverID, isLocal, rootDir, entryRel, page) {
+		fp.closeDocMount()
+		fp.richView.docMount = defaultHTMLPreviewRegistry.Mount(fp.serverID, isLocal, rootDir, entryRel, page, proxy)
+	}
+	if fp.richView.docMount == nil {
+		return
+	}
+	fp.richView.docErr = ""
+	if err := page.LoadURL(fp.richView.docMount.assetViewerURL(fp.richView.asset.kind, fp.fileSize, fp.richView.asset.query)); err != nil {
+		fp.richView.docErr = err.Error()
 	}
 }
 
@@ -631,7 +667,7 @@ func (ex *Controller) syncFilePreviewRichMedia(fp *filePreviewPane) {
 	}
 	// A view made for one computer's traffic never shows another's file.
 	if fp.richView.docView != nil || fp.richView.docRoute != nil || fp.richView.docMount != nil {
-		if (fp.kind != fileKindHTML && fp.kind != fileKindPDF) || fp.richView.docRouteID != ex.docRouteTarget(fp) {
+		if fp.kind != fp.richView.docKind || fp.richView.docRouteID != ex.docRouteTarget(fp) {
 			fp.closeDocView()
 		}
 	}

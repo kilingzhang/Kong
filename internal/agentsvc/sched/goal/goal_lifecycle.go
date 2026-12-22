@@ -473,7 +473,7 @@ func (m *Module) routeToOrchestratorReview(s *agentproto.Session, outcome agents
 
 	var profileOverride *agentproto.ExecutionProfile
 	if m.host != nil {
-		resolved, err := m.host.ResolveProfile(plannerSlot, *s, nil)
+		resolved, err := m.host.ResolveProfile(plannerSlot, *s)
 		if err != nil {
 			return agentsvc.SettledAction{}, err
 		}

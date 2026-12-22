@@ -706,8 +706,8 @@ func (s *Service) failAskIfNotResumed(sessionID string) {
 
 // CheckReply is Have another agent check: the session asks another agent to
 // check its last reply, and tells the person what came back. Without a
-// choice, the checker is the verifier, on a different engine when there is
-// one.
+// choice, the checker is an agent of a different engine on this computer, or
+// the session's own agent when there is no other.
 func (s *Service) CheckReply(ctx context.Context, sessionID string, choice *agentproto.ExecutionProfile) (_ agentproto.Session, err error) {
 	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
 	if !ok {
@@ -720,11 +720,7 @@ func (s *Service) CheckReply(ctx context.Context, sessionID string, choice *agen
 	if choice != nil && (strings.TrimSpace(choice.Driver) != "" || strings.TrimSpace(choice.ProviderInstanceID) != "") {
 		sel = choice.Clone()
 	} else {
-		author := sess.EffectiveUserSelection()
-		if sel, err = s.ResolveProfile(agentproto.ProfileSlotVerifier, sess, &author); err != nil {
-			return agentproto.Session{}, err
-		}
-		sel = s.RunnableProfile(ctx, sel, sess)
+		sel = s.otherAgent(ctx, sess.EffectiveUserSelection())
 	}
 	ask, err := s.beginAsk(sess, true)
 	if err != nil {

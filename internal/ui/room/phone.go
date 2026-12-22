@@ -47,5 +47,8 @@ func (ctrl *Controller) PhoneActions(blockID, roomKey string, tx locales.Message
 		}})
 	}
 	items = append(items, kit.ActionSheetItem{Label: tx.RoomDetails(), Run: func() { st.shown.details = true }})
+	if home := e.Home; home != "" {
+		items = append(items, kit.ActionSheetItem{Label: tx.RoomOpenFullChat(), Run: func() { ctrl.host.OpenSession(home) }})
+	}
 	return append(items, removals(tx, e, st)...)
 }

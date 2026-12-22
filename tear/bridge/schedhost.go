@@ -208,8 +208,8 @@ func (h *schedHost) UpdateSession(sessionID string, fn func(*agentproto.Session)
 	return schedCloneSession(cp), nil
 }
 
-func (h *schedHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
-	return h.profiles.Resolve(slotOrID, parent, author)
+func (h *schedHost) ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error) {
+	return h.profiles.Resolve(slotOrID, parent)
 }
 
 func (h *schedHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {

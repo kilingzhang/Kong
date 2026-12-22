@@ -258,7 +258,8 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 	if a == nil || pv == nil || blk == nil {
 		return
 	}
-	if blk.Kind != kit.BlockKindAgentChat {
+	// What a side chat is opened with does not change what new sessions start with.
+	if blk.Kind != kit.BlockKindAgentChat || kit.IsDraftSideChatBlock(blk) {
 		return
 	}
 	projectID := ""

@@ -466,6 +466,7 @@ func TestMobileStreamingInputUX(t *testing.T) {
 		}
 		t.Run(modeName, func(t *testing.T) {
 			a, _, _, blk, sv, streamAns := seedLongStreamingMobileApp(t, "en")
+			a.prefs.Interface.FollowUpBehavior = "queue" // this test covers the Queue button
 			if reduceMotion {
 				a.motion = int(kit.MotionOff)
 				a.prefs.Interface.Motion = int(kit.MotionOff)

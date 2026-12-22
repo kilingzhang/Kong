@@ -192,14 +192,20 @@ type HiddenRightPanel struct {
 
 // ClosedSideChatDraftSnapshot preserves an unsent right-panel side-chat draft for Cmd+Shift+T reopen.
 type ClosedSideChatDraftSnapshot struct {
-	Draft           string
-	Attachments     []string
-	Media           []agentproto.MediaInput
-	SelectedSkills  []agentproto.SkillInput
-	Mentions        []agentproto.MentionInput
-	ModelOverride   string
-	EffortOverride  string
-	SandboxOverride string
+	Draft          string
+	Attachments    []string
+	Media          []agentproto.MediaInput
+	SelectedSkills []agentproto.SkillInput
+	Mentions       []agentproto.MentionInput
+	// The composer's own picks, agent included.
+	EngineOverride           string
+	ModelOverride            string
+	EffortOverride           string
+	SandboxOverride          string
+	ContextWindowOverride    string
+	AlwaysThinkingOverride   *bool
+	UltracodeOverride        *bool
+	ProviderInstanceOverride string
 }
 
 // ClosedRightPanelTab records closed right-panel tab metadata for Cmd+Shift+T reopen.
@@ -373,11 +379,10 @@ type Host interface {
 	PaneTargetProjectID(blockID string) string
 	BlockWorkspaceServerID(blk *kit.UIBlock) string
 	HasChatPane(blockID string) bool
-	ChatPaneDraftState(blockID string) (draft string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, model, effort, sandbox string, creating bool)
+	ChatPaneDraftState(blockID string) (snap ClosedSideChatDraftSnapshot, creating bool)
 	RestoreChatPaneDraftState(blockID string, snap ClosedSideChatDraftSnapshot)
 	ChatPaneUIState(blockID string) (composerFocused, wsPopoverOpen, tdBlocking, rpOverlayBlocking bool, creationPopoverOpen *bool)
 	SessionTurnDiffNonEmpty(sessionID string) bool
-	ResolvePaneTurnOptions(blk *kit.UIBlock) (model, effort, sandbox string)
 	FocusChatComposer(blockID string)
 	BlurChatInputs(c *ui.Context) bool
 	ParkAndSavePaneDraft(blk *kit.UIBlock)

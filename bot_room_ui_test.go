@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +238,8 @@ func TestBroughtInRoomOffersNothingMore(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	room := botRoom(agentproto.RoomStateFinished)
 	room.Bot, room.BaseBranch, room.Branch = "", "main", "kong/"+botRoomTestID
+	room.Tasks = slices.Clone(room.Tasks)
+	room.Tasks[1].Changed = []string{"todo.py", "README.md"}
 	var later []agentproto.RoomRecord // records after the work came in
 	gw.Handle("agent.room.list", func(context.Context, string, json.RawMessage) (any, error) {
 		return map[string]any{"rooms": []agentproto.Room{room}}, nil
@@ -304,5 +307,39 @@ func TestBroughtInRoomOffersNothingMore(t *testing.T) {
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RoomBringFmt("main")); !ok {
 		t.Fatal("Bring into main stays away after the room went on")
+	}
+}
+
+// TestAHiveThatChangedNothingOffersNothingToBring: a finished hive whose
+// tasks changed no file shows its conclusion without View changes and Bring.
+func TestAHiveThatChangedNothingOffersNothingToBring(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	room := botRoom(agentproto.RoomStateFinished)
+	room.Bot, room.BaseBranch, room.Branch = "", "main", "kong/"+botRoomTestID
+	room.Tasks = slices.Clone(room.Tasks)
+	for i := range room.Tasks {
+		room.Tasks[i].Changed = nil
+	}
+	gw.Handle("agent.room.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return map[string]any{"rooms": []agentproto.Room{room}}, nil
+	})
+	gw.Handle("agent.room.delta", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		return agentproto.RoomDelta{RoomID: botRoomTestID, Records: botRoomRecords(room), Room: &room}, nil
+	})
+	room.LastSeq = int64(len(botRoomRecords(room)))
+	raw, _ := json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	a.openRoom(a.rooms().Rooms()[0].Key)
+	for range 4 {
+		tt.Advance(150 * time.Millisecond)
+		tt.Frame()
+	}
+	if !hasTextContaining(tt, tx.RoomConclusion()) {
+		t.Fatalf("no conclusion; texts=%v", tt.Texts())
+	}
+	for _, name := range []string{tx.RoomViewChanges(), tx.RoomBringFmt("main")} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, name); ok {
+			t.Fatalf("%s shows with nothing changed", name)
+		}
 	}
 }

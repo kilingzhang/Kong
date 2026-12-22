@@ -3,11 +3,13 @@ package main
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/kongproto"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	overviewui "kong/internal/ui/overview"
@@ -45,13 +47,39 @@ func (h *roomUIHost) FindProject(id string) (agentproto.Project, bool) {
 func (h *roomUIHost) ServerLabel(serverID string) string {
 	return (&botsUIHost{a: h.a}).ServerLabel(serverID)
 }
-func (h *roomUIHost) ConnectedServerIDs() []string {
-	ids := h.a.scheduledTasks().ServerIDs()
-	if i := slices.Index(ids, localServerID); i > 0 {
-		ids = append([]string{localServerID}, append(ids[:i:i], ids[i+1:]...)...)
+
+// Computers lists the computers in reach with what keeps a member off each,
+// as Run on Another Device does. The room's own needs nothing.
+func (h *roomUIHost) Computers(tx locales.Messages, roomServer string) []roomui.Computer {
+	gw := h.a.gwMgr()
+	cards := map[string]kongproto.NodeCard{}
+	for _, card := range gw.DeviceNodeCards() {
+		if id := strings.TrimSpace(card.HostID); id != "" {
+			cards[normalizeServerID(gw.ServerIDForDevice(id))] = card
+		}
 	}
+	room := normalizeServerID(roomServer)
+	ids := h.a.scheduledTasks().ServerIDs()
 	sortRemoteServerIDs(ids, h.ServerLabel)
-	return ids
+	if i := slices.Index(ids, room); i > 0 {
+		ids = slices.Insert(slices.Delete(ids, i, i+1), 0, room)
+	}
+	var out []roomui.Computer
+	for _, sid := range ids {
+		pc := roomui.Computer{ServerID: sid, Label: h.ServerLabel(sid)}
+		pc.Ref = pc.Label
+		if card, ok := cards[sid]; ok {
+			pc.Ref = card.HostID
+			if sid != room {
+				pc.Why, pc.CanSetUp = kit.FileAccessNeed(tx, &card)
+			}
+		}
+		out = append(out, pc)
+	}
+	return out
+}
+func (h *roomUIHost) SetUpFileAccess(tx locales.Messages, serverID string, done func(string)) {
+	h.a.chatCtrl().SetUpFileAccess(tx, serverID, done)
 }
 func (h *roomUIHost) RenderMarkdown(c *ui.Context, o roomui.MarkdownOpts) ui.Element {
 	style := chat.AgentMarkdownChatStyle
@@ -67,18 +95,22 @@ func (h *roomUIHost) OpenSession(sessionID string) {
 		return
 	}
 	h.a.wsCtrl().NavA.CompactSidebarOpen = false
-	h.a.chatCtrl().BindActivePaneToSession(sessionID)
+	h.a.chatCtrl().OpenFullChat(sessionID)
 }
 func (h *roomUIHost) OpenRoom(roomKey string) { h.a.openRoom(roomKey) }
+func (h *roomUIHost) MarkRead(sessionID string) {
+	h.a.chatCtrl().AgentSetSessionUnread(sessionID, false)
+}
 func (h *roomUIHost) NewChat(projectID, blockID string) {
 	h.a.chatCtrl().AgentCreateSession(projectID, blockID)
 }
 
 // ShowDiff opens what the room changed as a tab of the right panel, beside
-// the room.
+// the room. The tab is named by the path's last part, so a slash in the
+// title ("high/normal/low") becomes a look-alike that does not split it.
 func (h *roomUIHost) ShowDiff(blockID, title string, diff agentproto.RoomDiff) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, "", kit.FilePreviewTarget{
-		Path: title, Diff: diff.Patch, DiffKind: "update", PreferDiff: true,
+		Path: strings.ReplaceAll(title, "/", "\u2215"), Diff: diff.Patch, DiffKind: "update", PreferDiff: true,
 	})
 }
 func (h *roomUIHost) QueueToast(kind, title, detail string) {
@@ -113,6 +145,19 @@ func (h *roomUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.Model
 }
 func (h *roomUIHost) DefaultEngine(serverID string) string {
 	return h.a.chatCtrl().DefaultEngineForServer(normalizeServerID(serverID))
+}
+func (h *roomUIHost) Installed(serverID, engine string) (bool, bool) {
+	return h.a.settingsCtrl().EngineInstalledStatusForServer(serverID, engine)
+}
+func (h *roomUIHost) SignedOut(serverID, engine string) bool {
+	return h.a.settingsCtrl().EngineSignedOutForServer(serverID, engine)
+}
+func (h *roomUIHost) HasModel(serverID, engine, model string) (bool, bool) {
+	if !h.a.settingsCtrl().ModelCatalogLoadedForEngine(serverID, engine) {
+		return false, false
+	}
+	_, has := h.a.settingsCtrl().ModelOptionForEngine(serverID, engine, model)
+	return has, true
 }
 
 func (h *chatHost) OpenRoomSheet(projectID, sessionID, goal string) {

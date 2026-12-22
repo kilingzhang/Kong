@@ -25,6 +25,9 @@ type pendingRequestEntry struct {
 	cancelCh   chan struct{}
 	cancelOnce sync.Once
 	resolve    func(agentproto.RequestDecision) (any, string, error)
+	// byMessage marks a question the agent asked without waiting
+	// (message_questions.go). Its answer goes out as the user's message.
+	byMessage bool
 }
 
 func (e *pendingRequestEntry) cancel() {
@@ -378,7 +381,6 @@ func (s *Service) waitPendingRequest(
 
 // RespondRequest submits the user or dispatcher decision for an open PendingRequest.
 func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID string, decision agentproto.RequestDecision) error {
-	_ = ctx
 	reqID := strings.TrimSpace(requestID)
 	if reqID == "" {
 		return agentproto.ErrRequestNotFound
@@ -390,6 +392,12 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	if !ok || (sessID != "" && entry.req.SessionID != sessID) {
 		s.reqs.reqMu.Unlock()
 		return agentproto.ErrRequestNotFound
+	}
+	if entry.byMessage {
+		delete(s.reqs.pendingReqs, reqID)
+		req := clonePendingRequest(entry.req)
+		s.reqs.reqMu.Unlock()
+		return s.answerMessageQuestion(ctx, req, decision)
 	}
 	if entry.req.Parked {
 		s.reqs.reqMu.Unlock()

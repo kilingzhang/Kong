@@ -146,9 +146,9 @@ func TestProfileSyncApplyPushAndNodeConfig(t *testing.T) {
 		t.Fatalf("expected initial ApplyServerLive to hydrate profile: loaded=%v applied=%d", ps.Loaded(), host.applied)
 	}
 
-	host.prefs.Interface.FollowUpBehavior = "steer"
+	host.prefs.Interface.FollowUpBehavior = "queue"
 	ps.PushMeshProfileAsync()
-	if ps.Current().Revision != 5 || ps.Current().Interface.FollowUpBehavior != "steer" {
+	if ps.Current().Revision != 5 || ps.Current().Interface.FollowUpBehavior != "queue" {
 		t.Fatalf("expected inline push to update revision and follow-up behavior, got %+v", ps.Current())
 	}
 

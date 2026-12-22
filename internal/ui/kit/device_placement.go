@@ -281,18 +281,31 @@ func devicePlacementChoices(tx locales.Messages, state *DevicePlacementState, ca
 			serverID: hid, label: label, detail: DeviceHardwareSummary(card),
 			selected: state.Requirements == nil && strings.EqualFold(hid, strings.TrimSpace(state.TargetServerID)), card: card,
 		}
-		switch status := strings.TrimSpace(card.Capabilities.AttachedWorkspaceStatus); {
-		case card.Capabilities.SupportsAttachedWorkspace, status == "", status == kongproto.AttachedWorkspaceStatusReady:
-		case status == kongproto.AttachedWorkspaceStatusFSKitDisabled,
-			status == kongproto.AttachedWorkspaceStatusWinFspMissing && strings.EqualFold(card.Capabilities.OS, "windows"):
+		if why, canSetUp := FileAccessNeed(tx, card); canSetUp {
 			choice.needsAccess = true
-		default:
-			choice.blocked = true
-			choice.detail = attachedWorkspaceStatusLabel(tx, status)
+		} else if why != "" {
+			choice.blocked, choice.detail = true, why
 		}
 		choices = append(choices, choice)
 	}
 	return choices
+}
+
+// FileAccessNeed says why a device cannot open another computer's project
+// files yet, and whether Set Up can fix that there; "" when it can open them.
+func FileAccessNeed(tx locales.Messages, card *kongproto.NodeCard) (why string, canSetUp bool) {
+	if card == nil {
+		return "", false
+	}
+	switch status := card.Capabilities.MountStatus(); {
+	case status == kongproto.AttachedWorkspaceStatusReady:
+		return "", false
+	case status == kongproto.AttachedWorkspaceStatusFSKitDisabled,
+		status == kongproto.AttachedWorkspaceStatusWinFspMissing && strings.EqualFold(card.Capabilities.OS, "windows"):
+		return tx.RunElsewhereNeedsAccess(), true
+	default:
+		return attachedWorkspaceStatusLabel(tx, status), false
+	}
 }
 
 // placementHostLabel is a device name worth showing: not a placeholder

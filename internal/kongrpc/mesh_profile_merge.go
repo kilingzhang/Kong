@@ -103,10 +103,10 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 		iface.DefaultGitAction = "commit_push"
 	}
 	switch strings.ToLower(strings.TrimSpace(iface.FollowUpBehavior)) {
-	case "steer":
-		iface.FollowUpBehavior = "steer"
-	default:
+	case "queue":
 		iface.FollowUpBehavior = "queue"
+	default:
+		iface.FollowUpBehavior = "steer"
 	}
 	// Onboarding completion and model favorites are strictly per-device and must
 	// never replicate via kongproto.MeshProfile.

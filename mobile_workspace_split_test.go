@@ -798,9 +798,8 @@ func TestPhoneTapWindowsRemoteInlineCodeFileOpensPreview(t *testing.T) {
 	if missingURL, missingOK := opts.CodeLink("xuanyuan_cinematic_after_canal_market.png"); missingOK {
 		t.Fatalf("expected non-existent relative path to stay plain code, got (%q, %v)", missingURL, missingOK)
 	}
-	pal := a.themePalette(true, kit.Colors(true))
-	if col, has := opts.LinkColor(dest); !has || col != pal.Text.Alpha(0.92) {
-		t.Fatalf("LinkColor(%q) = (%+v, %v), want calm ink color %+v", dest, col, has, pal.Text.Alpha(0.92))
+	if col, has := opts.LinkColor(dest); has {
+		t.Fatalf("LinkColor(%q) = %+v, want the theme's link color so linked code reads as a link", dest, col)
 	}
 
 	linkText := "docs/04-production/assets/xuanyuan-masterplan-8tiles/process_banana_textures.py:1"

@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"fmt"
 	"strconv"
 	"time"
 
@@ -53,7 +52,8 @@ func filePreviewNoticeMessage(tx locales.Messages, fp *filePreviewPane) string {
 			fp.kind == fileKindJSONL || fp.kind == fileKindNotebook ||
 			fp.kind == fileKindPatch || fp.kind == fileKindConfig || fp.kind == fileKindEnv ||
 			(fp.kind == fileKindCSV && fp.richView.csvPreviewMode) ||
-			(fp.kind == fileKindHTML && !fp.richView.htmlPreviewMode))
+			(fp.kind == fileKindHTML && !fp.richView.htmlPreviewMode) ||
+			(fp.kind == fileKindAsset && !fp.richView.asset.previewMode))
 	switch {
 	case !fp.isShowingDiff() && fp.kind == fileKindCSV && fp.richView.csvPreviewMode && fp.richView.csvData != nil && fp.richView.csvData.TruncatedRows:
 		return tx.FilePreviewCSVRowsLimit(filePreviewCSVMaxRows)
@@ -78,7 +78,7 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 			ui.Text(c, tx.FilePreviewLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
 		})
 	case fp.kind == fileKindNotFound:
-		ex.renderEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), nil)
+		ex.renderEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), ex.retryLoadAction(c, p, tx, blockID, fp))
 	case fp.kind == fileKindDirectory:
 		var dirActions func()
 		if canOpenShell {
@@ -91,26 +91,8 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 			}
 		}
 		ex.renderEmptyCard(c, p, tx, kit.FolderIcon, tx.FilePreviewDirectoryTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewDirectoryBody(), dirActions)
-	case fp.kind == fileKindBinary:
-		desc := fmt.Sprintf("%s (%s)\n\n%s", pathfmt.ShortenHome(fp.path), kit.FormatByteSize(fp.fileSize), tx.FilePreviewBinaryBody())
-		var binActions func()
-		if canOpenShell {
-			binActions = func() {
-				ex.renderShellBtn(c, p, "fp-open-bin-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
-					if ex.host.RuntimeReady() {
-						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
-					}
-				})
-				ex.renderShellBtn(c, p, "fp-reveal-bin-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
-					if ex.host.RuntimeReady() {
-						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
-					}
-				})
-			}
-		}
-		ex.renderEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewBinaryTitle(), desc, binActions)
 	case fp.kind == fileKindError:
-		ex.renderEmptyCard(c, p, tx, kit.StatusErrorIcon, tx.FilePreviewPaneTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+pathfmt.ShortenHomeInText(fp.errText), nil)
+		ex.renderEmptyCard(c, p, tx, kit.StatusErrorIcon, tx.FilePreviewPaneTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+pathfmt.ShortenHomeInText(fp.errText), ex.retryLoadAction(c, p, tx, blockID, fp))
 	case fp.kind == fileKindImage:
 		ex.renderFilePreviewImageBody(c, p, blk, fp, paneW)
 	case fp.kind == fileKindAudio:
@@ -121,6 +103,8 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 		ex.renderFilePreviewCSVView(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blockID, fp: fp, paneW: paneW})
 	case fp.kind == fileKindHTML && fp.richView.htmlPreviewMode:
 		ex.renderFilePreviewDocView(c, t, p, tx, blockID, fp)
+	case fp.kind == fileKindAsset && fp.richView.asset.previewMode:
+		ex.renderFilePreviewAssetView(c, t, p, tx, blockID, fp)
 	case fp.kind == fileKindPDF:
 		ex.renderFilePreviewDocView(c, t, p, tx, blockID, fp)
 	case fp.kind == fileKindJSONL && fp.richView.structuredPreviewMode:
@@ -258,7 +242,7 @@ func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePre
 			fp.kind == fileKindImage || fp.kind == fileKindAudio || fp.kind == fileKindVideo ||
 			fp.kind == fileKindCSV || fp.kind == fileKindHTML || fp.kind == fileKindPDF ||
 			fp.kind == fileKindJSONL || fp.kind == fileKindNotebook || fp.kind == fileKindPatch ||
-			fp.kind == fileKindSQLite || fp.kind == fileKindConfig || fp.kind == fileKindEnv {
+			fp.kind == fileKindSQLite || fp.kind == fileKindConfig || fp.kind == fileKindEnv || fp.kind == fileKindAsset {
 			ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
 			ex.renderFilePreviewStatusFooter(c, p, tx, previewKey, fp)
 		}
@@ -408,6 +392,17 @@ func (ex *Controller) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx
 					item.run()
 				}
 			}
+		})
+	}
+}
+
+// retryLoadAction is the button under a file that did not load.
+func (ex *Controller) retryLoadAction(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) func() {
+	return func() {
+		ex.renderShellBtn(c, p, "fp-retry-"+blockID, kit.RefreshIcon, tx.AgentRetryAction(), func() {
+			// A retry shows its spinner, also after a load that kept the page.
+			fp.arrival = arriveAtTarget
+			fp.reloadDiskData(ex)
 		})
 	}
 }

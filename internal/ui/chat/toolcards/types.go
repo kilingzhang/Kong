@@ -26,6 +26,7 @@ const (
 	imageThumbRevalidateLocalTTL      = 1 * time.Second
 	imageThumbRevalidateRemoteOKTTL   = 5 * time.Minute
 	imageThumbRevalidateRemoteFailTTL = 10 * time.Second
+	imageThumbRevalidateRemoteMaxTTL  = 5 * time.Minute
 	remoteImagePreviewMaxDim          = 1440
 	remoteImagePreviewQuality         = 82
 	remoteImageDiskCacheMaxBytes      = 128 * 1024 * 1024
@@ -168,8 +169,12 @@ type ThumbEntry struct {
 	OrigH        int
 	Size         int64
 	ContentHash  [32]byte
-	CheckedAt    time.Time
-	LastUsedAt   time.Time
+	// Failure says why the last load failed; Failures counts the loads that
+	// failed in a row, which spaces out the next ones.
+	Failure    kit.ImageFailure
+	Failures   int
+	CheckedAt  time.Time
+	LastUsedAt time.Time
 }
 
 // ImageView keeps the last successful image decode bound to a timeline step element.

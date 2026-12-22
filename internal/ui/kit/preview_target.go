@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"kong/internal/agentproto"
+	"kong/internal/assetviewer"
 	"kong/internal/pathfmt"
 	"kong/internal/previewfmt"
 	"kong/locales"
@@ -38,6 +40,7 @@ const (
 type FilePreviewTarget struct {
 	ServerID      string // Explicit host for navigation replay.
 	Path          string
+	IsDir         bool // Path is a folder; it opens in the file tree.
 	Line          int
 	EndLine       int
 	Col           int
@@ -79,6 +82,9 @@ func EncodeFilePreviewURL(t FilePreviewTarget) string {
 	default:
 		u.Path = t.Path
 	}
+	if t.IsDir {
+		u.Path = strings.TrimRight(u.Path, "/") + "/"
+	}
 	if t.Line > 0 {
 		switch {
 		case t.EndLine > t.Line:
@@ -97,6 +103,22 @@ func ParseFilePreviewTarget(raw, projectRoot string) (FilePreviewTarget, bool) {
 }
 
 func ParseFilePreviewTargetWithExists(raw, projectRoot string, existsFn func(string) bool) (FilePreviewTarget, bool) {
+	return parseFilePreviewTarget(raw, projectRoot, existsFn, false)
+}
+
+// ParseHostFilePreviewTarget parses a path written about the computer a
+// session runs on. When that computer's files are read through its server
+// (remote), "~" stays for the server to expand, as this computer's home says
+// nothing about it.
+func ParseHostFilePreviewTarget(raw, projectRoot string, remote bool) (FilePreviewTarget, bool) {
+	existsFn := FileExistsOnDisk
+	if remote {
+		existsFn = nil
+	}
+	return parseFilePreviewTarget(raw, projectRoot, existsFn, remote)
+}
+
+func parseFilePreviewTarget(raw, projectRoot string, existsFn func(string) bool, keepHome bool) (FilePreviewTarget, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "//") {
 		return FilePreviewTarget{}, false
@@ -138,12 +160,18 @@ func ParseFilePreviewTargetWithExists(raw, projectRoot string, existsFn func(str
 		return FilePreviewTarget{}, false
 	}
 
-	resolved, ok := resolvePreviewFSPath(candidate, projectRoot)
+	resolved, ok := "", false
+	if keepHome && isHomePath(candidate) {
+		resolved, ok = path.Clean(strings.ReplaceAll(candidate, `\`, "/")), true
+	} else {
+		resolved, ok = resolvePreviewFSPath(candidate, projectRoot)
+	}
 	if !ok {
 		return FilePreviewTarget{}, false
 	}
 
 	return FilePreviewTarget{
+		IsDir:   strings.HasSuffix(candidate, "/") || strings.HasSuffix(candidate, `\`),
 		Path:    resolved,
 		Line:    line,
 		EndLine: endLine,
@@ -275,23 +303,28 @@ func MakeFileChangePreviewTarget(ch agentproto.FileChangeMeta, projectRoot strin
 	return tgt, true
 }
 
-func ResolveInlineCodeFileTarget(code, projectRoot string, existsFn func(string) bool) (FilePreviewTarget, bool) {
+// parseCodePath reads code that may name a file or folder. A path written
+// from the root or home may hold spaces and parentheses, as
+// "~/Library/Application Support" does; other code may not, so that commands
+// and expressions stay code. Whether the path exists is for the caller.
+func parseCodePath(code, projectRoot string, existsFn func(string) bool, keepHome bool) (FilePreviewTarget, bool) {
 	trimmed := strings.TrimSpace(code)
-	if trimmed == "" || len(trimmed) > 512 || strings.ContainsAny(trimmed, " \t\r\n\"'`<>|*?()") {
+	if trimmed == "" || len(trimmed) > 512 || strings.ContainsAny(trimmed, "\t\r\n\"'`<>|*?") {
+		return FilePreviewTarget{}, false
+	}
+	anchored := isHomePath(trimmed) || isAnyOSAbsPath(trimmed)
+	if !anchored && strings.ContainsAny(trimmed, " ()") {
 		return FilePreviewTarget{}, false
 	}
 	if HasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
 		return FilePreviewTarget{}, false
 	}
-	target, ok := ParseFilePreviewTargetWithExists(trimmed, projectRoot, existsFn)
-	if !ok {
+	target, ok := parseFilePreviewTarget(trimmed, projectRoot, existsFn, keepHome)
+	if !ok || target.Path == "/" {
 		return FilePreviewTarget{}, false
 	}
 	base := RemotePathBase(target.Path)
 	if !strings.ContainsAny(trimmed, "/\\") && !strings.Contains(base, ".") && !isKnownExtensionlessFilename(base) {
-		return FilePreviewTarget{}, false
-	}
-	if existsFn != nil && !existsFn(target.Path) {
 		return FilePreviewTarget{}, false
 	}
 	return target, true
@@ -438,7 +471,7 @@ func resolvePreviewFSPath(candidate, projectRoot string) (string, bool) {
 	if p == "" {
 		return "", false
 	}
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+	if isHomePath(p) {
 		expanded := ExpandHomePath(p)
 		if expanded != p || p == "~" {
 			return CleanRemoteOrLocalPath(expanded), true
@@ -546,6 +579,10 @@ func FilePreviewIconForPath(path string) IconRef {
 		return SkillIcon
 	}
 	switch {
+	case assetviewer.KindOf(path) == assetviewer.Model, assetviewer.KindOf(path) == assetviewer.Blend:
+		return FileModelIcon
+	case assetviewer.KindOf(path) == assetviewer.Texture:
+		return FileImageIcon
 	case IsVideoPreviewExt(path):
 		return FileVideoIcon
 	case IsAudioPreviewExt(path):

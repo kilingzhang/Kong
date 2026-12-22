@@ -54,7 +54,8 @@ func (d *Driver) tryForkClaudeSideChat(sess agentproto.Session, cfg *agentsvc.Pr
 		return
 	}
 	parent, _, found := d.svc.FindSessionByID(sess.Lineage.ParentSessionID)
-	if !found || parent.EffectiveEngine() != agentproto.EngineClaude || parent.Status == "running" || d.svc.HasBackgroundWorkOrQueuedTurns(parent.ID) {
+	if !found || parent.EffectiveEngine() != agentproto.EngineClaude ||
+		agentproto.NormalizeExecutionProfile(parent.UserSelection).ProviderInstanceID != agentproto.NormalizeExecutionProfile(sess.UserSelection).ProviderInstanceID || parent.Status == "running" || d.svc.HasBackgroundWorkOrQueuedTurns(parent.ID) {
 		return
 	}
 	srcNativeID := parent.ActiveNativeThreadID()

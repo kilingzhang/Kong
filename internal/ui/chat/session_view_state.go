@@ -17,7 +17,10 @@ func (a *Controller) EffectiveSessionOrchestrator(sv *SessionView, sess agentpro
 	return sess.Schedulers.Orchestrator
 }
 
-func (a *Controller) availableComposerOrchestrations(tx locales.Messages) []composerModelRowItem {
+func (a *Controller) availableComposerOrchestrations(blk *kit.UIBlock, tx locales.Messages) []composerModelRowItem {
+	if !a.isRootChatPane(blk) {
+		return nil
+	}
 	return []composerModelRowItem{
 		{
 			Engine:          ComposerScopeOrchestration,
@@ -29,6 +32,19 @@ func (a *Controller) availableComposerOrchestrations(tx locales.Messages) []comp
 			IsOrchestration: true,
 		},
 	}
+}
+
+// isRootChatPane reports whether blk can run Goal, Orchestrator, or a room.
+// Side chats and subagents cannot.
+func (a *Controller) isRootChatPane(blk *kit.UIBlock) bool {
+	if kit.IsDraftSideChatBlock(blk) {
+		return false
+	}
+	if blk == nil || blk.SessionID == "" {
+		return true
+	}
+	sess, ok := a.AgentFindSession(blk.SessionID)
+	return !ok || (!sess.IsSideChat() && !sess.IsSubagent())
 }
 
 func (a *Controller) ActivePaneOrchestration(blk *kit.UIBlock, pv *PaneView, sv *SessionView) (string, *agentproto.OrchestratorState) {

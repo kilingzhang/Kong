@@ -163,7 +163,7 @@ func (s *Server) handleFSDownloadBinary(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, apiErr.Message, apiErr.Status)
 		return
 	}
-	targetPath, _, apiErr := s.resolveFSPathForCaller(p, rawPath)
+	targetPath, apiErr := s.resolveFSReadPathForCaller(p, rawPath)
 	if apiErr != nil {
 		http.Error(w, apiErr.Message, apiErr.Status)
 		return

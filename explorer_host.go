@@ -15,6 +15,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	companionui "kong/internal/ui/chat/companion"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/explorer"
@@ -117,12 +118,8 @@ func (h *explorerHost) ProxyNodeFile(ctx context.Context, w http.ResponseWriter,
 	return h.a.gwMgr().ProxyNodeFile(ctx, w, r, serverID, remotePath)
 }
 
-func (h *explorerHost) CachedFileExists(absPath string) bool {
-	return h.a.gwMgr().AgentCachedFileExists(absPath)
-}
-
-func (h *explorerHost) CachedFileExistsForServer(serverID, absPath string) (bool, bool) {
-	return h.a.gwMgr().AgentCachedFileExistsForServer(serverID, absPath)
+func (h *explorerHost) CachedPathForServer(serverID, absPath string) (pathfmt.PathStat, bool) {
+	return h.a.gwMgr().AgentCachedPathForServer(serverID, absPath)
 }
 
 func (h *explorerHost) EvictCodeLinkStatCache(serverID, absPath string) bool {

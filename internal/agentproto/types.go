@@ -13,6 +13,21 @@ const StoreSchemaVersion = 2
 // ExternalCLIDrivers lists managed external coding-agent CLIs in display order.
 var ExternalCLIDrivers = []string{EngineClaude, EngineCursor, EnginePi, EngineOpenCode, EngineGrok, EngineKimi}
 
+// AgentEngines lists every coding agent Kong runs, in the order it offers them.
+var AgentEngines = []string{EngineCodex, EngineClaude, EngineAntigravity, EngineCursor, EnginePi, EngineOpenCode, EngineGrok, EngineKimi}
+
+// InstalledAgents are the agents of AgentEngines that run on a computer,
+// from what it reports of their binaries.
+func InstalledAgents(binaries map[string]ProviderBinaryState) []string {
+	var out []string
+	for _, eng := range AgentEngines {
+		if st, ok := binaries[eng]; ok && st.Installed && st.Compatibility != "unavailable" {
+			out = append(out, eng)
+		}
+	}
+	return out
+}
+
 // IsExternalCLIDriver reports whether driver is one of the external CLI runtimes managed by Service.
 func IsExternalCLIDriver(driver string) bool {
 	switch strings.ToLower(strings.TrimSpace(driver)) {
@@ -73,7 +88,7 @@ func EngineForProfile(p ExecutionProfile) string {
 	}
 }
 
-// VendorFamily returns the vendor family identifier used for cross-vendor PreferHeteroAuthor checks.
+// VendorFamily returns the vendor family identifier a profile's provider belongs to.
 func VendorFamily(p ExecutionProfile) string {
 	inst := strings.ToLower(strings.TrimSpace(p.ProviderInstanceID))
 	drv := strings.ToLower(strings.TrimSpace(p.Driver))
@@ -96,23 +111,19 @@ func VendorFamily(p ExecutionProfile) string {
 
 // Built-in semantic ExecutionProfile slot identifiers.
 const (
-	ProfileSlotInherit    = "inherit"
-	ProfileSlotPlanner    = "planner"
-	ProfileSlotExecutor   = "executor"
-	ProfileSlotVerifier   = "verifier"
-	ProfileSlotResearcher = "researcher"
+	ProfileSlotInherit  = "inherit"
+	ProfileSlotPlanner  = "planner"
+	ProfileSlotExecutor = "executor"
 )
 
-// BuiltInProfileSlotIDs lists the 5 standard semantic profile slots in canonical order.
+// BuiltInProfileSlotIDs lists the standard semantic profile slots in canonical order.
 var BuiltInProfileSlotIDs = []string{
 	ProfileSlotInherit,
 	ProfileSlotPlanner,
 	ProfileSlotExecutor,
-	ProfileSlotVerifier,
-	ProfileSlotResearcher,
 }
 
-// IsBuiltInProfileSlot reports whether id is one of the 5 standard semantic profile slots.
+// IsBuiltInProfileSlot reports whether id is one of the standard semantic profile slots.
 func IsBuiltInProfileSlot(id string) bool {
 	return slices.Contains(BuiltInProfileSlotIDs, strings.ToLower(strings.TrimSpace(id)))
 }
@@ -212,7 +223,7 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 // service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
 type ExecutionProfile struct {
 	DeviceRequirements  *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
-	ID                  string                        `json:"id"`                     // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
+	ID                  string                        `json:"id"`                     // "inherit" | "planner" | "executor" | custom ID
 	ProviderInstanceID  string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
 	Driver              string                        `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
 	ServerID            string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
@@ -224,7 +235,6 @@ type ExecutionProfile struct {
 	Ultracode           bool                          `json:"ultracode,omitempty"`
 	DefaultSkills       []string                      `json:"default_skills,omitempty"`
 	AppendPrompt        string                        `json:"append_prompt,omitempty"`
-	PreferHeteroAuthor  bool                          `json:"prefer_hetero_author,omitempty"`  // verifier prefers a different vendor than the author under review
 	FailoverChain       []string                      `json:"failover_chain,omitempty"`        // fallback profile IDs on 429 limits or transient outages
 	AIProxy             *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`              // Tier 1 remote model inference bridge
 	WorkspaceAttachMode string                        `json:"workspace_attach_mode,omitempty"` // "" | "attach" | "remote_native"

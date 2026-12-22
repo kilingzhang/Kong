@@ -921,7 +921,7 @@ func TestInheritProfileUsesEffectiveSelection(t *testing.T) {
 	}
 	parent, _, _ = svc.store.FindSession(parent.ID)
 
-	inherited, err := svc.ResolveProfile(agentproto.ProfileSlotInherit, parent, nil)
+	inherited, err := svc.ResolveProfile(agentproto.ProfileSlotInherit, parent)
 	if err != nil {
 		t.Fatalf("ResolveProfile: %v", err)
 	}

@@ -278,7 +278,9 @@ func (a *Controller) ActiveSidebarSessionID(wl *kit.WorkspaceLayout) string {
 	if blk == nil {
 		return ""
 	}
-	if blk.Kind == kit.BlockKindAgentChat && blk.RoomID != "" {
+	// A group's row in the sidebar is its chat's; only a room that lives in
+	// no chat, a Bot's, keys its own.
+	if blk.Kind == kit.BlockKindAgentChat && blk.RoomID != "" && blk.SessionID == "" {
 		return blk.RoomID
 	}
 	if blk.Kind == kit.BlockKindAgentChat && blk.SessionID != "" {
@@ -450,8 +452,9 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	if blk == nil || blk.Kind != kit.BlockKindAgentChat {
 		return
 	}
-	// A block shows a room or a chat: going to a chat or a new one leaves the room.
-	blk.RoomID = ""
+	// A chat that grew into a group shows the group; any other chat, or a
+	// new one, leaves the room a block showed (docs/specs/hive.md 3).
+	blk.RoomID = a.chatGroupKey(blk, sessionID)
 	pv := a.State.EnsurePaneView(blk.ID)
 	prevSessionID := blk.SessionID
 	prevOwnerKey := a.Host.ChatBlockOwnerKey(blk, prevSessionID, "")

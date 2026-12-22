@@ -933,6 +933,7 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
+	a.prefs.Interface.FollowUpBehavior = "queue" // this test queues first, then steers from the deck
 	tx := a.msg()
 	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	svHist := a.chatCtrl().State.Sessions[sess.ID]

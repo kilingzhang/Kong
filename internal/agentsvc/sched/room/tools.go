@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -30,33 +29,11 @@ const (
 	sayWindow = 10 * time.Second
 )
 
-// workKinds are the model slots Kong fills a member from.
-var workKinds = []string{
-	agentproto.ProfileSlotResearcher,
-	agentproto.ProfileSlotExecutor,
-	agentproto.ProfileSlotPlanner,
-	agentproto.ProfileSlotVerifier,
-}
-
 // readPage is how many messages room_read returns at a time.
 const readPage = 30
 
 // ErrDenied is returned when a session may not do what it asked.
 var ErrDenied = errors.New("room: not allowed")
-
-// With is one member asked for: an agent with a model, or a kind of work for
-// Kong to fill from the user's settings.
-type With struct {
-	Agent    string `json:"agent,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Work     string `json:"work,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Computer string `json:"computer,omitempty"`
-}
-
-// MemberStarter starts the session of a member Kong adds, in the caller's
-// project, never with a looser permission mode than the caller's.
-type MemberStarter func(ctx context.Context, caller agentproto.Session, w With, title string) (agentproto.Session, error)
 
 // HandleTool runs a room tool for the session that called it.
 func (m *Module) HandleTool(ctx context.Context, callerSessionID, tool string, args json.RawMessage) (json.RawMessage, error) {
@@ -177,40 +154,6 @@ func (m *Module) joiningNow(roomID, member string) bool {
 	defer m.mu.Unlock()
 	lr := m.rooms[roomID]
 	return lr != nil && lr.joining[member]
-}
-
-// startMembers starts a session for each member asked for, naming none yet.
-func (m *Module) startMembers(ctx context.Context, caller agentproto.Session, with []With, title string) ([]MemberSpec, error) {
-	var out []MemberSpec
-	for _, w := range with {
-		if w.Work = strings.TrimSpace(w.Work); w.Work != "" && !slices.Contains(workKinds, w.Work) {
-			return nil, fmt.Errorf("room: work is one of %s", strings.Join(workKinds, ", "))
-		}
-		computer, computerName := "", ""
-		if ref := strings.TrimSpace(w.Computer); ref != "" {
-			if m.computers == nil {
-				return nil, errors.New("room: members on other computers are not available here")
-			}
-			id, name, local, err := m.computers.Resolve(ref)
-			if err != nil {
-				return nil, fmt.Errorf("room: %w", err)
-			}
-			if !local {
-				if !m.computers.Reachable(id) {
-					return nil, fmt.Errorf("room: %s is out of reach now", name)
-				}
-				computer, computerName = id, name
-			}
-		}
-		w.Computer = computer
-		sess, err := m.startMember(ctx, caller, w, title)
-		if err != nil {
-			return nil, fmt.Errorf("room: start a member: %w", err)
-		}
-		sel := sess.EffectiveUserSelection()
-		out = append(out, MemberSpec{SessionID: sess.ID, Name: w.Name, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Work: w.Work, Computer: computer, ComputerName: computerName, Retitle: true})
-	}
-	return out, nil
 }
 
 func (m *Module) toolInvite(ctx context.Context, callerID string, args json.RawMessage) (json.RawMessage, error) {

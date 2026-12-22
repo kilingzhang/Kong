@@ -246,3 +246,35 @@ func (a *Controller) agentResolveServiceTierForSelection(blk *kit.UIBlock, engin
 	}
 	return "default"
 }
+
+// PaneShownSelection is the execution selection and access mode the pane's
+// composer shows: its unsent picker choices over the saved selection.
+func (a *Controller) PaneShownSelection(blk *kit.UIBlock, pv *PaneView) (agentproto.ExecutionProfile, string) {
+	var sess agentproto.Session
+	if blk != nil && blk.SessionID != "" {
+		sess, _ = a.AgentFindSession(blk.SessionID)
+	} else if blk != nil {
+		sess, _ = a.Host.Companion().DraftSideChatPreviewSession(blk.ID)
+	}
+	profile := sess.EffectiveUserSelection()
+	engine := a.effectivePaneEngine(blk, pv)
+	if engine != agentproto.EngineForProfile(profile) {
+		profile.Driver, profile.ProviderInstanceID = agentproto.DriverAndInstanceForEngine(engine)
+	}
+	var sandbox, instanceID string
+	profile.Model, profile.Effort, sandbox, profile.ServiceTier = a.AgentResolvePaneTurnOptions(blk, pv)
+	profile.ContextWindow, profile.AlwaysThinking, profile.Ultracode, instanceID = a.agentResolvePaneClaudeExtras(blk, pv)
+	if instanceID != "" {
+		profile.ProviderInstanceID = instanceID
+	}
+	return profile, sandbox
+}
+
+// SessionShownSelection is PaneShownSelection for the pane that shows sess,
+// falling back to the saved selection when no pane does.
+func (a *Controller) SessionShownSelection(sess agentproto.Session) (agentproto.ExecutionProfile, string) {
+	if blk, pv := a.sessionBoundPaneForSelection(sess.ID); blk != nil {
+		return a.PaneShownSelection(blk, pv)
+	}
+	return sess.EffectiveUserSelection(), sess.RuntimeMode
+}

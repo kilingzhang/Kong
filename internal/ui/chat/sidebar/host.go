@@ -230,11 +230,9 @@ type Host interface {
 	// RoomsRev changes whenever a room changes.
 	RoomsRev() uint64
 	OpenRoom(roomKey string)
-	// DeleteRoom opens a room and asks whether to delete it.
+	// DeleteRoom and EndRoom open a room and ask whether to delete or end it.
 	DeleteRoom(roomKey string)
-	// RoomMemberStatus says in a few words what a member's session does in
-	// its room.
-	RoomMemberStatus(tx locales.Messages, sessionID string) string
+	EndRoom(roomKey string)
 	SetSidebarSessionGroup(childSessionID, parentSessionID string)
 
 	HasRemoteHosts() bool

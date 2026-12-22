@@ -14,6 +14,10 @@ import (
 // changes, the files shared, and a thin timeline.
 func (v *view) details(c *ui.Context) {
 	p, tx, st := v.p, v.tx, v.st
+	if m, ok := v.e.Member(st.shown.member); ok {
+		v.memberWork(c, m)
+		return
+	}
 	ui.Column(c.Key("room-details-col")).Fill().MinHeight(0).Children(func() {
 		ui.Row(c).FillWidth().Height(40).Shrink(0).Padding(0, 8, 0, 16).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.RoomDetails()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1)
@@ -124,7 +128,8 @@ func (v *view) membersSection(c *ui.Context) {
 				v.memberLine(c, m)
 			}
 		})
-		if e.Live() {
+		// People join at any time until the hive ends, as from the @ card.
+		if e.State != agentproto.RoomStateEnded {
 			kit.SettingsButton(c, "room-invite-"+v.args.BlockID, p, tx.RoomAddMembers()).AlignSelf(ui.Start).OnClick(func() {
 				v.ctrl.OpenInvite(e.Key)
 			})
@@ -148,7 +153,12 @@ func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
 	row.Children(func() {
 		v.avatar(c, m, 26, false)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, m.Name).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, m.Name).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if m.ID == e.Lead {
+					v.leadTag(c)
+				}
+			})
 			sub := []string{agentLabel(m)}
 			if m.ComputerName != "" {
 				sub = append(sub, m.ComputerName)
@@ -163,7 +173,8 @@ func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
 	})
 	v.ctrl.host.AttachMenu(c, p, row, "room-member-menu-"+m.ID, m.Name, func() []kit.ActionSheetItem {
 		items := v.memberActions(m)
-		if m.Left || !e.Live() {
+		// The lead is the chat the group lives in: it stays until the group ends.
+		if m.Left || !e.Live() || (m.ID == e.Lead && e.Home != "") {
 			return items
 		}
 		items = append(items, kit.ActionSheetItem{Separator: true}, kit.ActionSheetItem{Label: tx.RoomRemoveMember(), Destructive: true, Run: func() {
@@ -176,14 +187,6 @@ func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
 		}})
 		return items
 	})
-}
-
-// dropMention takes a leading @name off a draft, so Talk to replaces it.
-func dropMention(v *view, draft string) string {
-	if _, rest, ok := v.mentioned(draft); ok {
-		return rest
-	}
-	return draft
 }
 
 // agentLabel names a member's agent and model.
@@ -252,16 +255,7 @@ func (v *view) changesSection(c *ui.Context) {
 		return
 	}
 	v.section(c, tx.RoomChanges(), func() {
-		var files []string
-		seen := map[string]bool{}
-		for _, t := range e.Tasks {
-			for _, f := range t.Changed {
-				if !seen[f] {
-					seen[f] = true
-					files = append(files, f)
-				}
-			}
-		}
+		files := v.changedFiles()
 		if len(files) > 0 {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				for i, f := range files {
@@ -274,11 +268,23 @@ func (v *view) changesSection(c *ui.Context) {
 			})
 		}
 		ui.Text(c, tx.RoomBranchFmt(e.Branch)).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-		// Nothing merged yet: there is nothing to view or bring in.
-		if len(files) > 0 {
-			v.changeActions(c, "details")
-		}
+		v.changeActions(c, "details")
 	})
+}
+
+// changedFiles are the files the hive's tasks changed.
+func (v *view) changedFiles() []string {
+	var files []string
+	seen := map[string]bool{}
+	for _, t := range v.e.Tasks {
+		for _, f := range t.Changed {
+			if !seen[f] {
+				seen[f] = true
+				files = append(files, f)
+			}
+		}
+	}
+	return files
 }
 
 func (v *view) filesSection(c *ui.Context) {
@@ -310,7 +316,7 @@ func (v *view) moments() []feedRow {
 	st := v.st
 	if rev := v.ctrl.host.Rooms().Rev(); st.timeline == nil || st.timelineRev != rev {
 		out := []feedRow{}
-		for _, r := range buildFeed(v.e, v.tx) {
+		for _, r := range buildChatFeed(v.e, v.tx, v.fromChat()) {
 			switch r.kind {
 			case rowSystem, rowWarn, rowTaskDone, rowFinished:
 				out = append(out, r)

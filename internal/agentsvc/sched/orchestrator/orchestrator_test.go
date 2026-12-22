@@ -212,8 +212,8 @@ func (h *mockHost) UpdateSession(sessionID string, fn func(*agentproto.Session))
 	h.sessions[sessionID] = cloneSession(cp)
 	return cloneSession(cp), nil
 }
-func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
-	return h.profiles.Resolve(slotOrID, parent, author)
+func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error) {
+	return h.profiles.Resolve(slotOrID, parent)
 }
 func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
@@ -237,8 +237,8 @@ func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerE
 	h.events[sessionID] = append(h.events[sessionID], ev)
 	h.mu.Unlock()
 }
-func (h *mockHost) Gateway() agentsvc.MCPGateway                                           { return h.gw }
-func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                    { return nil }
+func (h *mockHost) Gateway() agentsvc.MCPGateway        { return h.gw }
+func (h *mockHost) Worktrees() agentsvc.WorktreeManager { return nil }
 
 func newRootSession(id string) agentproto.Session {
 	return agentproto.Session{

@@ -34,9 +34,6 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 	if strings.TrimSpace(in.Goal) == "" {
 		return agentproto.Room{}, errors.New("room: say what the job is")
 	}
-	if strings.TrimSpace(in.Title) == "" {
-		in.Title = shortTitle(in.Goal)
-	}
 	var specs []MemberSpec
 	caller := agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" {
@@ -51,8 +48,15 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 			return agentproto.Room{}, fmt.Errorf("%w: a room opens from one of the person's chats", ErrDenied)
 		}
 		caller = sess
+		if strings.TrimSpace(in.Title) == "" {
+			// The room lives in this chat, so it goes by the chat's title.
+			in.Title = strings.TrimSpace(sess.Title)
+		}
 		sel := sess.EffectiveUserSelection()
 		specs = append(specs, MemberSpec{SessionID: sess.ID, Agent: agentproto.EngineForProfile(sel), Model: sel.Model})
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		in.Title = shortTitle(in.Goal)
 	}
 	if len(in.With) == 0 && len(specs) == 0 {
 		return agentproto.Room{}, errors.New("room: name at least one member")
@@ -78,10 +82,15 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 	})
 }
 
-// PersonSay is the person saying something in a room, to everybody or to one
-// member by name or id.
+// PersonSay is the person saying something in a room: to one member by name
+// or id, to every member with "everyone", or else to the lead.
 func (m *Module) PersonSay(ctx context.Context, roomID, to string, say agentproto.RoomSay) error {
-	if to = strings.TrimSpace(to); to != "" {
+	to = strings.TrimSpace(to)
+	switch {
+	case to == "":
+	case isEveryone(to):
+		say.All = true
+	default:
 		if say.To = m.memberID(roomID, to); say.To == "" {
 			return fmt.Errorf("room: nobody called %s is in the room", to)
 		}
@@ -90,6 +99,15 @@ func (m *Module) PersonSay(ctx context.Context, roomID, to string, say agentprot
 		return errors.New("room: say something")
 	}
 	return m.Say(ctx, roomID, agentproto.RoomAuthorPerson, say)
+}
+
+// isEveryone reports whether to names every member rather than one.
+func isEveryone(to string) bool {
+	switch strings.ToLower(to) {
+	case "everyone", "everybody", "all":
+		return true
+	}
+	return false
 }
 
 // PersonAssign gives a task to a member, by name or id.
@@ -142,6 +160,9 @@ func (m *Module) PersonRemove(ctx context.Context, roomID, member, why string) e
 	id := m.memberID(roomID, member)
 	if id == "" {
 		return fmt.Errorf("room: nobody called %s is in the room", member)
+	}
+	if room, ok := m.Room(roomID); ok && room.Home != "" && id == room.Lead {
+		return fmt.Errorf("%w: the lead is the chat the room lives in; end the teamwork instead", ErrDenied)
 	}
 	if strings.TrimSpace(why) == "" {
 		why = "the person removed it"

@@ -27,6 +27,8 @@ func AgentEffortLabel(tx locales.Messages, effort string) string {
 		return tx.AgentEffortMax()
 	case "ultra":
 		return tx.AgentEffortUltra()
+	case "persistent":
+		return tx.AgentEffortPersistent()
 	case "ultrathink":
 		return tx.AgentEffortUltrathink()
 	case "ultracode":

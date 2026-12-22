@@ -1,10 +1,10 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	chat "kong/internal/ui/chat"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +61,7 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
+	a.prefs.Interface.FollowUpBehavior = "queue" // this test covers the queued path
 	h.pump(a, tt)
 	pv := a.chatCtrl().State.EnsurePaneView(blockID)
 	tx := a.msg()

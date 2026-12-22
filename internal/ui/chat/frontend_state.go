@@ -4,6 +4,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	companionui "kong/internal/ui/chat/companion"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	worktreeui "kong/internal/ui/chat/worktree"
@@ -83,7 +84,7 @@ type agentFrontendCaches struct {
 	pendingReqSeq           uint64
 	derived                 indexDerivedCache
 	search                  matchingSessionsCache
-	CodeLinkStatCache       map[string]bool
+	CodeLinkStatCache       map[string]pathfmt.PathKind
 	RemoteCodeLinkStatCache map[string]*AgentRemoteStatEntry
 	GitBranchCache          map[string]*AgentGitBranchEntry
 	GitBranchCacheRev       uint64

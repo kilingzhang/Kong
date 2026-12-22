@@ -63,6 +63,9 @@ type fpStructuredViewState struct {
 	docRoute     kit.WebRoute
 	docRoutePage *mygo.PageOptions
 	docMount     *htmlPreviewMount
+	// docKind is the file kind docView was made for.
+	docKind fileContentKind
+	asset   fpAssetState
 }
 
 type fpMediaViewState struct {

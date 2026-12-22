@@ -1,7 +1,6 @@
 package room
 
 import (
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -73,7 +72,8 @@ func (v *view) waitsOnPerson(m agentproto.RoomMember) bool {
 }
 
 // asked is the member whose word to the person ended the room's talk, while
-// nobody works: the room waits on the person's answer.
+// nobody works and no question of its task already asks the person: the
+// room waits on the person's answer.
 func (v *view) asked() (agentproto.RoomMember, bool) {
 	e := v.e
 	if e.AskedBy == "" || e.State == agentproto.RoomStatePaused || !e.Live() {
@@ -82,6 +82,12 @@ func (v *view) asked() (agentproto.RoomMember, bool) {
 	m, ok := e.Member(e.AskedBy)
 	if !ok || m.Left {
 		return agentproto.RoomMember{}, false
+	}
+	// A question of its task stands for it already, with its answer box.
+	for _, t := range e.Tasks {
+		if t.Holder == m.ID && t.State == agentproto.RoomTaskAsking && strings.TrimSpace(t.Question) != "" {
+			return agentproto.RoomMember{}, false
+		}
 	}
 	for _, other := range v.activeMembers() {
 		if v.memberBusy(other) {
@@ -141,9 +147,9 @@ func (v *view) activityOf(m agentproto.RoomMember) activity {
 	case ok && sess.PendingApprovalCount > 0:
 		a.text, a.warn = tx.RoomActivityApproval(), true
 	case holds && task.State == agentproto.RoomTaskAsking:
-		a.text = tx.RoomActivityAskingFmt(task.Title)
+		a.text = tx.RoomActivityAskingFmt(taskTitle(tx, v.e, task))
 	case holds && a.busy:
-		a.text = task.Title
+		a.text = taskTitle(tx, v.e, task)
 		if step := taskStep(task); step != "" {
 			a.text += " · " + step
 		}
@@ -387,13 +393,13 @@ func (v *view) taskRow(c *ui.Context, t agentproto.RoomTask) {
 		ui.Row(c).FillWidth().MinHeight(30).Padding(5, 6).Gap(8).AlignItems(ui.Start).Children(func() {
 			v.taskIcon(c, t)
 			btn := ui.ButtonBase(c.Key("task-open-" + t.ID)).Grow(1).Shrink(1).MinWidth(0).Radius(6).
-				AlignItems(ui.Start).Justify(ui.Start).Label(t.Title).Expanded(open)
+				AlignItems(ui.Start).Justify(ui.Start).Label(taskTitle(tx, v.e, t)).Expanded(open)
 			if kit.TouchHover(c, btn) {
 				btn.Background(p.Hover)
 			}
 			btn.Children(func() {
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					title := ui.Text(c, t.Title).FontSize(12.5).TextColor(p.Text).Shrink(1).MinWidth(0)
+					title := ui.Text(c, taskTitle(tx, v.e, t)).FontSize(12.5).TextColor(p.Text).Shrink(1).MinWidth(0)
 					if t.State == agentproto.RoomTaskDone {
 						title.TextColor(v.tones.Secondary)
 					}
@@ -539,7 +545,7 @@ func (v *view) giveButton(c *ui.Context, t agentproto.RoomTask) {
 		btn.Background(p.Text.Alpha(.05))
 	}
 	btn.Children(func() { ui.Text(c, tx.RoomGiveTo()).FontSize(11.5).TextColor(p.Text).SingleLine() })
-	v.ctrl.host.AttachMenu(c, p, btn, "room-give-menu-"+t.ID, tx.RoomGiveTaskFmt(t.Title), func() []kit.ActionSheetItem {
+	v.ctrl.host.AttachMenu(c, p, btn, "room-give-menu-"+t.ID, tx.RoomGiveTaskFmt(taskTitle(tx, v.e, t)), func() []kit.ActionSheetItem {
 		var items []kit.ActionSheetItem
 		for _, m := range v.activeMembers() {
 			id := m.ID
@@ -616,9 +622,9 @@ func (v *view) waiting(c *ui.Context) {
 	}
 	for _, t := range e.Tasks {
 		if t.Waiting && t.State == agentproto.RoomTaskOpen {
-			text := v.tx.RoomWaitsFmt(t.Title)
+			text := v.tx.RoomWaitsFmt(taskTitle(v.tx, v.e, t))
 			if why := strings.TrimSpace(t.Reason); why != "" {
-				text = v.tx.RoomWaitsWhyFmt(t.Title, why)
+				text = v.tx.RoomWaitsWhyFmt(taskTitle(v.tx, v.e, t), why)
 			}
 			v.waitTaskItem(c, t, text)
 		}
@@ -676,9 +682,9 @@ func (v *view) askItem(c *ui.Context, t agentproto.RoomTask) {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if m, ok := e.Member(t.Holder); ok {
 				v.avatar(c, m, 20, false)
-				ui.Text(c, tx.RoomMemberAsksFmt(m.Name, t.Title)).FontSize(12).FontWeight(500).TextColor(v.tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Text(c, tx.RoomMemberAsksFmt(m.Name, taskTitle(tx, v.e, t))).FontSize(12).FontWeight(500).TextColor(v.tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, tx.RoomAsksYouFmt(t.Title)).FontSize(12).FontWeight(500).TextColor(v.tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Text(c, tx.RoomAsksYouFmt(taskTitle(tx, v.e, t))).FontSize(12).FontWeight(500).TextColor(v.tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			}
 		})
 		v.markdown(c, t.Question, p.Text, 13.5, 6)
@@ -720,18 +726,13 @@ func (v *view) waitItem(c *ui.Context, key string, m *agentproto.RoomMember, tex
 // answerItem is a member that said something to the person and waits for
 // the answer: Reply starts it in the composer.
 func (v *view) answerItem(c *ui.Context, m agentproto.RoomMember) {
-	p, st := v.p, v.st
+	p := v.p
 	key := "answer-" + m.ID
 	v.waitSurface(c, key, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			v.avatar(c, m, 20, false)
 			ui.Text(c, v.tx.RoomMemberWaitsAnswerFmt(m.Name)).FontSize(12.5).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
-			kit.SettingsButton(c, key+"-reply-"+v.args.BlockID, p, v.tx.RoomReply()).OnClick(func() {
-				if strings.TrimSpace(st.composer.draft) == "" {
-					st.composer.put = "@" + m.Name + " "
-				}
-				st.composer.input.Focus(c)
-			})
+			kit.SettingsButton(c, key+"-reply-"+v.args.BlockID, p, v.tx.RoomReply()).OnClick(func() { v.talkTo(m) })
 		})
 	})
 }
@@ -744,118 +745,6 @@ func (v *view) waitTaskItem(c *ui.Context, t agentproto.RoomTask, text string) {
 			kit.StatusBlockedIcon.View(c, 14, p.Warning).Shrink(0)
 			ui.Text(c, text).FontSize(12.5).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
 			v.giveButton(c, t)
-		})
-	})
-}
-
-// ---- The composer ----
-
-// mentioned reads a leading @name as a message to that member, and returns
-// the member and the message without the name.
-func (v *view) mentioned(text string) (agentproto.RoomMember, string, bool) {
-	t := strings.TrimLeft(text, " \t")
-	if !strings.HasPrefix(t, "@") {
-		return agentproto.RoomMember{}, text, false
-	}
-	rest := t[1:]
-	var best agentproto.RoomMember
-	found := false
-	for _, m := range v.activeMembers() {
-		if len(rest) >= len(m.Name) && strings.EqualFold(rest[:len(m.Name)], m.Name) {
-			after := rest[len(m.Name):]
-			if after == "" || after[0] == ' ' || after[0] == '\n' || after[0] == ',' || after[0] == ':' {
-				if !found || len(m.Name) > len(best.Name) {
-					best, found = m, true
-				}
-			}
-		}
-	}
-	if !found {
-		return agentproto.RoomMember{}, text, false
-	}
-	return best, strings.TrimLeft(rest[len(best.Name):], " ,:\n"), true
-}
-
-func (v *view) composer(c *ui.Context) {
-	p, tx, e, st := v.p, v.tx, v.e, v.st
-	if e.State == agentproto.RoomStateEnded {
-		ui.Row(c.Key("room-ended-note")).FillWidth().Justify(ui.Center).Padding(6, 0).Children(func() {
-			ui.Text(c, tx.RoomEndedNote()).FontSize(12).TextColor(p.Muted)
-		})
-		return
-	}
-	to, body, mention := v.mentioned(st.composer.draft)
-	send := func() {
-		to, body, mention := v.mentioned(st.composer.draft)
-		text := strings.TrimSpace(body)
-		if text == "" || st.composer.sending {
-			return
-		}
-		target := ""
-		if mention {
-			target = to.ID
-		}
-		st.composer.sending = true
-		v.ctrl.host.Rooms().Say(e.Key, target, text, func(err error) {
-			st.composer.sending = false
-			if err != nil {
-				v.ctrl.fail(tx, err)
-				return
-			}
-			st.composer.draft = ""
-			st.feed.pinned = true
-		})
-	}
-	if st.composer.sendNow {
-		st.composer.sendNow = false
-		send()
-	}
-	placeholder := tx.RoomComposerPlaceholder()
-	if e.State == agentproto.RoomStateFinished {
-		placeholder = tx.RoomComposerFinishedPlaceholder()
-	}
-	box := ui.Column(c.Key("room-composer-"+v.args.BlockID)).FillWidth().Radius(13).Padding(8, 8, 8, 12).Gap(6).
-		Background(p.SurfaceRaised).Border(1, p.Border)
-	box.Children(func() {
-		v.mentionList(c)
-		if mention {
-			ui.Row(c.Key("room-composer-to")).Gap(6).AlignItems(ui.Center).Children(func() {
-				v.avatar(c, to, 16, false)
-				v.toChip(c, to.ID)
-			})
-		}
-		// Keyed: the lines that come and go above must not take the caret
-		// out of the message being typed.
-		ui.Row(c.Key("room-composer-row")).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
-			in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).Grow(1).MinWidth(0).MinHeight(22).MaxHeight(160).
-				FontSize(14).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(placeholder).Label(tx.RoomComposerLabel()).
-				Padding(3, 0)
-			if put := st.composer.put; put != "" {
-				st.composer.put = ""
-				in.ReplaceText(0, math.MaxInt, put)
-				st.composer.input.Focus(c)
-			}
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if v.mentionKey(k) {
-					return true
-				}
-				if k.Key == ui.KeyEnter && k.Mods == 0 {
-					st.composer.draft, st.composer.sendNow = k.Text(), true
-					return true
-				}
-				return false
-			})
-			side := v.ctrl.host.TouchControlSize(c, 28)
-			ready := strings.TrimSpace(body) != "" && !st.composer.sending
-			btn := ui.ButtonBase(c.Key("room-send-"+v.args.BlockID)).Size(side, side).Radius(side / 2).Center().Shrink(0).Label(tx.RoomSend()).Disabled(!ready)
-			bg, fg := p.Text.Alpha(.08), p.Tertiary
-			if ready {
-				bg, fg = p.Accent, p.AccentOnSolid
-			}
-			btn.Background(bg)
-			kit.ApplyTouchPressScale(c, btn, .92, v.still(c))
-			btn.Children(func() { kit.AgentSendIcon.View(c, 14, fg) })
-			btn.OnClick(send)
 		})
 	})
 }

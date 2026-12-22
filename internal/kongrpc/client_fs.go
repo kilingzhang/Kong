@@ -184,6 +184,10 @@ func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePat
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return ImagePreviewMeta{}, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "file not found")
 	}
+	if resp.StatusCode == http.StatusForbidden && supported {
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return ImagePreviewMeta{}, false, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, strings.TrimSpace(string(rawErr)))
+	}
 	if resp.StatusCode != http.StatusOK {
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return ImagePreviewMeta{}, false, fmt.Errorf("image preview failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))

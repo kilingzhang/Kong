@@ -12,9 +12,9 @@ func TestEncodeAndParseWindowsRemotePreviewURLRoundTrip(t *testing.T) {
 	projectRoot := `F:\Game\g0`
 	code := "docs/04-production/assets/xuanyuan-masterplan-8tiles/process_banana_textures.py:1"
 
-	target, ok := ResolveInlineCodeFileTarget(code, projectRoot, nil)
+	target, ok := parseCodePath(code, projectRoot, nil, false)
 	if !ok {
-		t.Fatalf("ResolveInlineCodeFileTarget(%q, %q) failed", code, projectRoot)
+		t.Fatalf("parseCodePath(%q, %q) failed", code, projectRoot)
 	}
 	wantPath := `F:\Game\g0\docs\04-production\assets\xuanyuan-masterplan-8tiles\process_banana_textures.py`
 	if target.Path != wantPath || target.Line != 1 {
@@ -169,8 +169,8 @@ func TestCrossOSRemotePathDisplayHelpers(t *testing.T) {
 	if icon := FilePreviewIconForPath(`F:\dir.v1\SKILL.md`); icon != SkillIcon {
 		t.Fatalf("FilePreviewIconForPath(SKILL.md) = %v, want SkillIcon", icon)
 	}
-	if tgt, ok := ResolveInlineCodeFileTarget(`F:\dir.v1\Makefile`, projectRoot, nil); !ok || tgt.Path != `F:\dir.v1\Makefile` {
-		t.Fatalf("ResolveInlineCodeFileTarget(Makefile) = (%+v, %v)", tgt, ok)
+	if tgt, ok := parseCodePath(`F:\dir.v1\Makefile`, projectRoot, nil, false); !ok || tgt.Path != `F:\dir.v1\Makefile` {
+		t.Fatalf("parseCodePath(Makefile) = (%+v, %v)", tgt, ok)
 	}
 	if !IsAnyOSAbsPath(winFile) || !IsAnyOSAbsPath(`\\fileserver\share\a.go`) || IsAnyOSAbsPath(`docs\a.py`) {
 		t.Fatal("IsAnyOSAbsPath mismatch on Windows/relative paths")

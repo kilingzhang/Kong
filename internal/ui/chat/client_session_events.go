@@ -800,6 +800,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 	a.recordAgentTurnCompletedDiag(sv, ev)
 	if a.State.ReplayingEvents == 0 {
 		a.refreshGitStateAfterTurn(ev.SessionID)
+		a.recheckTextLinks(ev.SessionID)
 	}
 	a.pruneHistoryAfterSessionWork(ev.SessionID)
 }

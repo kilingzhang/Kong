@@ -75,7 +75,7 @@ func formatSchedulerToken(tx locales.Messages, tok string) string {
 		return tx.SchedOrcPhaseExecute()
 	case "plan_review":
 		return tx.SchedOrcPhaseReview()
-	case agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, agentproto.ProfileSlotVerifier, agentproto.ProfileSlotResearcher, agentproto.ProfileSlotInherit:
+	case agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, agentproto.ProfileSlotInherit:
 		return kit.ExecutionProfileSlotTitle(tx, tok)
 	default:
 		return tok

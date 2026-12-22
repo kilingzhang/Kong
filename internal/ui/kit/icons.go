@@ -196,7 +196,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	GlobeIcon    = IconRef{
+	GlobeIcon = IconRef{
 		Symbol: "globe",
 		Weight: sfsymbols.Medium,
 		SVG: ui.MustParseSVG([]byte(
@@ -474,6 +474,15 @@ var (
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">` +
 				`<rect x="2" y="2.75" width="12" height="10.5" rx="1.6"/><path d="M2 6.25h12M2 9.75h12M6 6.25v7M10 6.25v7"/>` +
+				`</svg>`,
+		)),
+	}
+	FileModelIcon = IconRef{
+		Symbol: "cube",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">` +
+				`<path d="M8 1.9l5.4 3v6.2L8 14.1l-5.4-3V4.9z"/><path d="M2.6 4.9L8 8l5.4-3.1M8 8v6.1"/>` +
 				`</svg>`,
 		)),
 	}

@@ -89,10 +89,17 @@ func (ctrl *Controller) DraftSideChatPreviewSession(blockID string) (agentproto.
 	if !ok {
 		return agentproto.Session{}, false
 	}
-	sel := parent.EffectiveUserSelection()
+	sel, sandbox := ctrl.host.SessionShownSelection(parent)
 	sel.ID = agentproto.ProfileSlotInherit
-	sandbox := parent.RuntimeMode
-	model, effort, paneSandbox := ctrl.host.PanePickerOverrides(blockID)
+	engine, model, effort, paneSandbox := ctrl.host.PanePickerOverrides(blockID)
+	if engine != "" && agentproto.NormalizeEngine(engine) != agentproto.EngineForProfile(sel) {
+		engine = agentproto.NormalizeEngine(engine)
+		drv, inst := agentproto.DriverAndInstanceForEngine(engine)
+		sel = agentproto.ExecutionProfile{
+			ID: sel.ID, Driver: drv, ProviderInstanceID: inst,
+			ServerID: sel.ServerID, DeviceRequirements: sel.DeviceRequirements,
+		}
+	}
 	if model != "" {
 		sel.Model = model
 	}

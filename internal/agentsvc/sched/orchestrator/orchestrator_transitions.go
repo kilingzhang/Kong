@@ -259,10 +259,10 @@ func (m *Module) engageSoftGate(sessionID string, reason SoftGateReason, notice,
 
 func (m *Module) resolveProfile(slot string, sess agentproto.Session) (agentproto.ExecutionProfile, error) {
 	if m.host != nil {
-		return m.host.ResolveProfile(slot, sess, nil)
+		return m.host.ResolveProfile(slot, sess)
 	}
 	reg := agentsvc.NewProfileRegistry()
-	return reg.Resolve(slot, sess, nil)
+	return reg.Resolve(slot, sess)
 }
 
 func (m *Module) collectWorkspaceContext(

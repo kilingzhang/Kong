@@ -619,6 +619,21 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 		ex.renderFilePreviewCSVFooter(c, p, tx, blockID, fp)
 		return
 	}
+	if fp.kind == fileKindAsset && (fp.richView.asset.previewMode || fp.textContent == "") {
+		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+		row.Children(func() {
+			ui.Text(c, assetKindLabel(tx, fp.richView.asset.kind, fp.path)).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			if !fp.modTime.IsZero() {
+				if mt := explorerFormatCompactTime(tx, fp.modTime); mt != "" {
+					ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+					ui.Text(c, tx.FilePreviewModifiedAt(mt)).FontSize(11).TextColor(p.Muted).SingleLine()
+				}
+			}
+		})
+		return
+	}
 	langText := fp.langName
 	if fp.kind == fileKindCSV {
 		langText = "CSV"

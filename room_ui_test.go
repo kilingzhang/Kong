@@ -16,6 +16,7 @@ import (
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
 	"kong/internal/agentproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 // roomUITest is an app with three member sessions and a room drawn from
@@ -39,7 +40,8 @@ func newRoomUITest(t *testing.T, w, h int) *roomUITest {
 	}
 	rt := &roomUITest{t: t, a: a, proj: proj}
 	var snap agentproto.IndexSnapshot
-	for _, title := range []string{"Jade · Ledger CLI", "Lyra · Ledger CLI", "Orin · Ledger CLI"} {
+	// The first is the chat the group grew out of; Kong started the others.
+	for _, title := range []string{"Ledger CLI", "Lyra · Ledger CLI", "Orin · Ledger CLI"} {
 		sess, s, err := harness.svc.CreateSession(proj.ID, title, "", "")
 		if err != nil {
 			t.Fatal(err)
@@ -159,7 +161,7 @@ func (rt *roomUITest) workingRoom() (agentproto.Room, []agentproto.RoomRecord) {
 	r := agentproto.Room{
 		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Ledger CLI", Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesOwn,
 		Goal:       "Build a small ledger CLI: read a CSV of transactions, sum them by category, and print a report. Add tests.",
-		BaseBranch: "main", Branch: "kong/" + roomUITestID, State: agentproto.RoomStateWorking, Members: members,
+		BaseBranch: "main", Branch: "kong/" + roomUITestID, State: agentproto.RoomStateWorking, Members: members, Lead: "m1", Home: rt.ids[0],
 		Tasks: []agentproto.RoomTask{
 			{ID: "t1", Title: "Parse the CSV", State: agentproto.RoomTaskDone, Holder: "m1", Result: "Parsed rows into `Txn{Date, Category, Amount}`.",
 				Checks: []agentproto.RoomCheck{{Task: "t1", Member: "m1", Command: "go test ./ledger/...", Passed: true}},
@@ -209,12 +211,12 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	rt.tt.Advance(600 * time.Millisecond)
 
 	blk := rt.a.wsCtrl().EnsureLayout().Blocks[rt.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	if blk == nil || blk.RoomID != r.ID || blk.SessionID != "" {
-		t.Fatalf("the active pane does not show the room: %+v", blk)
+	if blk == nil || blk.RoomID != r.ID || blk.SessionID != rt.ids[0] {
+		t.Fatalf("the active pane does not show the group in its chat: %+v", blk)
 	}
 	rt.see(
 		"Build a small ledger CLI",        // the person's goal
-		"Jade, Lyra and Orin joined",      // joins folded into one line
+		"Lyra and Orin joined",            // the chat's own agent was there already
 		"Jade added tasks: Parse the CSV", // added tasks folded
 		"Jade took Parse the CSV",
 		"Finished Parse the CSV",
@@ -224,36 +226,21 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 		"Round to cents",
 		"Who's doing what",
 		"Tasks",
-		"Message the room",
-		"Ledger CLI", // the title in the header
+		"Message the hive",
+		"Ledger CLI", // the chat's title in the header
+		"Lead",
+		"Jade replies · the others see it next time they act", // the person's word went to the lead
 	)
-	if _, ok := rt.tt.AccessByRole(ui.RoleButton, "Ledger CLI"); !ok {
-		t.Error("the sidebar has no row for the room")
+	if !rt.sidebarRow("Ledger CLI") {
+		t.Error("the sidebar has no row for the group's chat")
 	}
-	// The members' own chats sit folded under the room, not beside it.
-	rt.see("3 member chats")
-	if rt.sidebarRow("Lyra") {
-		t.Error("the member chats open by themselves")
-	}
-	toggle, ok := rt.tt.Find("3 member chats")
-	if !ok {
-		t.Fatal("the room has no member chats toggle")
-	}
-	rt.tt.ClickAt(toggle.X+toggle.W/2, toggle.Y+toggle.H/2)
-	rt.tt.Frame()
-	rt.tt.Advance(600 * time.Millisecond)
-	rt.tt.Frame()
-	room, _ := rt.tt.AccessByRole(ui.RoleButton, "Ledger CLI")
-	// Each member's row is its name and what it does, not the room again.
-	rt.see("Grouping rows by category", "Asking you about Write tests")
-	for _, member := range []string{"Jade", "Lyra", "Orin"} {
-		if info, ok := rt.tt.AccessByRole(ui.RoleButton, member); !ok || info.Bounds.Y < room.Bounds.Y || info.Bounds.X > room.Bounds.X+room.Bounds.W {
-			t.Errorf("%q is not under the room", member)
+	// The group is one row: its members' chats show nowhere else.
+	for _, member := range []string{"Lyra · Ledger CLI", "Orin · Ledger CLI"} {
+		if rt.sidebarRow(member) {
+			t.Errorf("%q shows in the sidebar beside its group", member)
 		}
 	}
-	if hasAccessContaining(rt.tt, "Lyra · Ledger CLI") {
-		t.Error("a member's row repeats the room's title")
-	}
+	rt.see("Orin asks about Write tests") // what waits on the person, on the row too
 	rt.snapshot("working-light")
 
 	rt.click(ui.RoleButton, "Who's doing what")
@@ -292,10 +279,58 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 	rt.tt.Advance(400 * time.Millisecond)
 	rt.see("In Ledger CLI")
 	rt.snapshot("member-chat-light")
-	rt.click(ui.RoleButton, "Open room")
+	rt.click(ui.RoleButton, "Open hive")
 	if blk := rt.a.wsCtrl().EnsureLayout().Blocks[rt.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk == nil || blk.RoomID != r.ID {
 		t.Fatal("Open room did not show the room")
 	}
+
+	// Opening the group's chat any other way shows the group too.
+	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[1])
+	rt.tt.Frame()
+	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[0])
+	rt.tt.Frame()
+	focused := func() *kit.UIBlock {
+		return rt.a.wsCtrl().EnsureLayout().Blocks[rt.a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
+	}
+	if blk := focused(); blk == nil || blk.RoomID != r.ID {
+		t.Fatal("the group's chat opened as a plain chat")
+	}
+	// Open full chat steps out to the lead's own transcript, which leads
+	// back to the group.
+	rt.a.chatCtrl().OpenFullChat(rt.ids[0])
+	rt.tt.Frame()
+	rt.tt.Advance(400 * time.Millisecond)
+	if blk := focused(); blk == nil || blk.RoomID != "" || blk.SessionID != rt.ids[0] {
+		t.Fatalf("Open full chat did not show the lead's chat: %+v", blk)
+	}
+	rt.see(rt.a.msg().RoomBackToGroup())
+	rt.snapshot("lead-chat-light")
+	rt.click(ui.RoleButton, rt.a.msg().RoomBackToGroup())
+	if blk := focused(); blk == nil || blk.RoomID != r.ID || blk.SessionID != rt.ids[0] {
+		t.Fatalf("Back to the hive did not show the group: %+v", blk)
+	}
+
+	// An ended group hands its chat back: the chat opens as itself, its row
+	// is the chat's own, and its line says the hive ended and still leads to
+	// it, without naming the chat inside itself.
+	r.State = agentproto.RoomStateEnded
+	rt.put(r, recs)
+	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[1])
+	rt.tt.Frame()
+	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[0])
+	rt.tt.Frame()
+	rt.tt.Advance(400 * time.Millisecond)
+	if blk := focused(); blk == nil || blk.RoomID != "" || blk.SessionID != rt.ids[0] {
+		t.Fatalf("an ended group still holds its chat: %+v", blk)
+	}
+	rt.see(rt.a.msg().RoomEndedLine(), rt.a.msg().RoomOpenRoom())
+	if rt.tt.HasText("In Ledger CLI") {
+		t.Error("the ended hive's own chat names itself as the hive it is in")
+	}
+	if !rt.sidebarRow("Ledger CLI") {
+		t.Error("the chat lost its sidebar row when its group ended")
+	}
+	rt.snapshot("ended-chat-light")
 }
 
 // TestRoomFeedLetsGoOnASmallScroll checks that the wheel and the touchpad
@@ -407,7 +442,7 @@ func TestShortRoomFollowsAsItGrows(t *testing.T) {
 		{ID: "m2", Name: "Opal", SessionID: rt.ids[2], Agent: "codex"},
 	}
 	r := agentproto.Room{
-		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Undone", Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesShared,
+		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Undone", Lead: "m1", Home: rt.ids[0], Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesShared,
 		Goal: "Add an undone command. Ask me one question first.", State: agentproto.RoomStateWorking,
 		Members: members, OpenedAtMs: time.Now().Add(-5 * time.Minute).UnixMilli(),
 	}
@@ -456,12 +491,19 @@ func TestShortRoomFollowsAsItGrows(t *testing.T) {
 	if !ok {
 		t.Fatalf("the last message is not drawn; texts=%v", rt.tt.Texts())
 	}
-	bar, ok := rt.tt.Find("Jade waits for your answer")
-	if !ok {
-		bar, ok = rt.tt.Find("Opal waits for your answer")
-	}
-	if !ok {
+	if !rt.tt.HasText("Jade waits for your answer") && !rt.tt.HasText("Opal waits for your answer") {
 		t.Fatalf("the room does not say it waits; texts=%v", rt.tt.Texts())
+	}
+	// The line above the composer that waits on the person ends in Reply,
+	// the lowest Reply in the pane.
+	var bar ui.Rect
+	for _, info := range rt.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Reply" && info.Bounds.X > 290 && info.Bounds.Y > bar.Y {
+			bar = info.Bounds
+		}
+	}
+	if bar.H == 0 {
+		t.Fatal("the line that waits on the person has no Reply")
 	}
 	if at.Y+at.H > bar.Y-8 {
 		t.Fatalf("the feed stopped short of its end: last message at %+v, the bar at %+v", at, bar)
@@ -477,7 +519,7 @@ func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
 		{ID: "m3", Name: "Orin", SessionID: rt.ids[2], Agent: "codex"},
 	}
 	r := agentproto.Room{
-		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Priorities", Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesShared,
+		ID: roomUITestID, ProjectID: rt.proj.ID, Title: "Priorities", Lead: "m1", Home: rt.ids[0], Mode: agentproto.RoomModeSplit, Files: agentproto.RoomFilesShared,
 		Goal: "Add a priority to to-do items. Ask me which letters to use first.", State: agentproto.RoomStateWorking,
 		Members: members, AskedBy: "m1", OpenedAtMs: time.Now().Add(-5 * time.Minute).UnixMilli(),
 	}
@@ -508,8 +550,15 @@ func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
 		t.Errorf("a room Kong paused flags %d things, want 1", n)
 	}
 	e.State, e.PausedBy, e.AskedBy = agentproto.RoomStateWorking, "", "m1"
-	rt.click(ui.RoleButton, "Reply")
-	if !rt.tt.HasText("→ Jade") {
+	var reply ui.AccessInfo
+	for _, info := range rt.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Reply" && info.Bounds.Y > reply.Bounds.Y {
+			reply = info
+		}
+	}
+	rt.tt.ClickAt(reply.Bounds.X+reply.Bounds.W/2, reply.Bounds.Y+reply.Bounds.H/2)
+	rt.tt.Frame()
+	if !rt.addressed("Jade") {
 		t.Error("Reply does not start the answer to Jade")
 	}
 	rt.tt.Frame()
@@ -542,8 +591,8 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	if rt.tt.HasText("Got it, plain text. Sums are next.") {
 		t.Error("a concluded round still shows the messages that led up to it")
 	}
-	if !hasPlaceholder(rt.tt, "Ask a follow-up") {
-		t.Error("a finished room does not offer a follow-up")
+	if !hasPlaceholder(rt.tt, "Message Jade") {
+		t.Error("a finished group does not let the person go on with the lead")
 	}
 	if hasAccessContaining(rt.tt, "Who's doing what") {
 		t.Error("a finished room still shows who is doing what")
@@ -559,7 +608,7 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	rt.click(ui.RoleButton, "Details")
 
 	// A member's own chat says how the room came out.
-	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[0])
+	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[1])
 	rt.tt.Frame()
 	rt.tt.Advance(400 * time.Millisecond)
 	rt.see("In Ledger CLI", "Finished: The ledger CLI reads the CSV")
@@ -574,22 +623,28 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 
 	rt.tt.SetDark(false)
 
-	// Delete room, from the room's row in the sidebar, asks first.
-	row, ok := rt.tt.AccessByRole(ui.RoleButton, "Ledger CLI")
-	if !ok {
-		t.Fatal("the sidebar has no row for the room")
+	// Delete hive, from the group's row in the sidebar, asks first.
+	var row ui.AccessInfo
+	found := false
+	for _, info := range rt.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "Ledger CLI" && info.Bounds.X < 290 {
+			row, found = info, true
+		}
+	}
+	if !found {
+		t.Fatal("the sidebar has no row for the group")
 	}
 	rt.tt.RightClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
 	rt.tt.Frame()
-	if err := rt.tt.ChooseMenuItem("Delete room"); err != nil {
+	if err := rt.tt.ChooseMenuItem("Delete hive"); err != nil {
 		t.Fatalf("room row menu: %v %v", err, rt.tt.Menu())
 	}
 	rt.tt.Frame()
 	rt.tt.Advance(400 * time.Millisecond)
-	rt.see("Delete this room?", "The chats Kong started for its members move to Archive")
+	rt.see("Delete this hive?", "The chats Kong started for its members move to Archive")
 	rt.snapshot("delete-confirm-light")
 	rt.click(ui.RoleButton, "Cancel")
-	if rt.tt.HasText("Delete this room?") {
+	if rt.tt.HasText("Delete this hive?") {
 		t.Fatal("Cancel leaves the question open")
 	}
 	if _, ok := rt.a.rooms().Room(r.ID); !ok {
@@ -602,7 +657,7 @@ func TestWorkTogetherOpensTheRoomSheet(t *testing.T) {
 	rt.a.roomUI().OpenNew(rt.proj.ID, "", "Build the ledger")
 	rt.tt.Frame()
 	rt.tt.Advance(500 * time.Millisecond)
-	rt.see("Work together", "What should they do?", "Kong picks one to build", "Kong picks one to check the work", "Split the work", "Let Kong choose", "Start")
+	rt.see("Start a hive", "What should they do?", "Codex", "Split the work", "Kong picks", "Start")
 	rt.snapshot("sheet-light")
 	rt.tt.SetDark(true)
 	rt.tt.Frame()
@@ -632,7 +687,7 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 	rt.snapshot("phone-light")
 
 	rt.click(ui.RoleButton, rt.a.msg().LayoutPaneActions())
-	rt.see("Pause", "Details", "End room")
+	rt.see("Pause", "Details", "End hive")
 	rt.snapshot("phone-menu-light")
 	rt.tt.Key(0, ui.KeyEscape)
 	rt.tt.Frame()
@@ -755,5 +810,25 @@ func TestLastReplyOffersAnotherAgentsCheck(t *testing.T) {
 			_ = png.Encode(f, tt.Image())
 			_ = f.Close()
 		}
+	}
+}
+
+// TestTaskQuestionStandsForItsAsker checks that a member whose task asks the
+// person shows that question once, not also as "waits for your answer".
+func TestTaskQuestionStandsForItsAsker(t *testing.T) {
+	rt := newRoomUITest(t, 1100, 760)
+	r, recs := rt.workingRoom()
+	r.AskedBy = "m3" // Orin, whose task asks the person
+	rt.put(r, recs)
+	rt.a.openRoom(r.ID)
+	rt.tt.Frame()
+	rt.tt.Advance(600 * time.Millisecond)
+	rt.see("Orin asks about Write tests")
+	if rt.tt.HasText("Orin waits for your answer") {
+		t.Error("Orin's question shows twice above the composer")
+	}
+	e, _ := rt.a.rooms().Room(r.ID)
+	if n := rt.a.roomUI().NeedsYou(e, rt.a.msg()); n != 1 {
+		t.Errorf("the room flags %d things, want Orin's one question", n)
 	}
 }

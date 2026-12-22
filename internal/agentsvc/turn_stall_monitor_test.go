@@ -473,3 +473,88 @@ func (m *turnStallMonitor) isRunning() bool {
 	defer m.mu.Unlock()
 	return m.running
 }
+
+// Codex's Persistent mode sleeps between checks, up to 12 hours. A planned sleep
+// is waiting on purpose: no stall warning and no auto-stop until it is due, and
+// silence after it ends counts again.
+func TestTurnStallMonitorPlannedSleepIsNotAStall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var (
+		emitMu       sync.Mutex
+		emitFn       func(agentproto.SessionEvent)
+		activeTurnID atomic.Value
+		interrupted  atomic.Int32
+	)
+	drv := &stallTestDriver{
+		name: agentproto.DriverClaude,
+		onStart: func(turnID string, emit func(agentproto.SessionEvent)) {
+			activeTurnID.Store(turnID)
+			emitMu.Lock()
+			emitFn = emit
+			emitMu.Unlock()
+			emit(agentproto.SessionEvent{Type: "turn_started", TurnID: turnID, Status: "inProgress"})
+			emit(agentproto.SessionEvent{
+				Type:   "item_started",
+				TurnID: turnID,
+				Item:   &agentproto.TurnItem{ID: "sleep-1", Kind: "sleep", DurationMs: int64(time.Hour / time.Millisecond), Status: "running"},
+			})
+		},
+		onInterrupt: func(turnID string, emit func(agentproto.SessionEvent)) {
+			interrupted.Add(1)
+			emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: turnID, Status: "interrupted"})
+		},
+	}
+	svc, err := New(Options{
+		StateDir: t.TempDir(),
+		Drivers:  map[string]ProviderDriver{agentproto.DriverClaude: drv},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	configureFastStallMonitor(svc, 15*time.Millisecond, 50*time.Millisecond, 120*time.Millisecond, 50*time.Millisecond, 120*time.Millisecond, 120*time.Millisecond)
+
+	proj, _, err := svc.AddProject("SleepStall", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineClaude, Title: "Sleeping"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "watch the deploy", agentproto.TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Several times the auto-stop limit passes while the hour-long sleep is open.
+	deadline := time.Now().Add(600 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		for _, s := range svc.Index().Sessions {
+			if s.ID == sess.ID && s.TurnStall != nil {
+				t.Fatalf("planned sleep reported as a stall: %+v", s.TurnStall)
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if interrupted.Load() != 0 {
+		t.Fatalf("planned sleep was auto-stopped %d times", interrupted.Load())
+	}
+
+	// Once the sleep ends, silence counts again.
+	emitMu.Lock()
+	emit := emitFn
+	emitMu.Unlock()
+	emit(agentproto.SessionEvent{
+		Type:   "item_completed",
+		TurnID: activeTurnID.Load().(string),
+		Item:   &agentproto.TurnItem{ID: "sleep-1", Kind: "sleep", Status: "completed"},
+	})
+	waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s agentproto.Session) bool {
+		return s.Status == "error"
+	})
+	if interrupted.Load() != 1 {
+		t.Fatalf("silence after the sleep should auto-stop once, got %d", interrupted.Load())
+	}
+}

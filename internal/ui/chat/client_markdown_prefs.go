@@ -61,6 +61,10 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 		return kit.MarkdownFileLinkIcon(dest, projectRoot, size, dark, p)
 	}
 	opts.LinkColor = func(dest string) (ui.Color, bool) {
+		// Code that became a link has no icon, so only the link color tells.
+		if strings.HasPrefix(dest, "file:") {
+			return ui.Color{}, false
+		}
 		return kit.MarkdownFileLinkColor(dest, projectRoot, dark, p)
 	}
 	opts.OnLink = func(dest string) {
@@ -74,46 +78,19 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			services.Invalidate()
 			return
 		}
-		if target, ok := kit.ParseFilePreviewTarget(dest, projectRoot); ok {
+		if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
 			a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 			services.Invalidate()
 			return
 		}
 		a.openMarkdownLink(blockID, sid, dest, services)
 	}
-	opts.CodeLink = func(code string) (string, bool) {
-		if pv != nil {
-			if pv.MdLayout.codeLinkCacheRoot != projectRoot || pv.MdLayout.codeLinkCacheRemoteFS != remoteFS || pv.MdLayout.CodeLinkCacheServerID != sid {
-				clear(pv.MdLayout.CodeLinkCache)
-				pv.MdLayout.codeLinkCacheRoot = projectRoot
-				pv.MdLayout.codeLinkCacheRemoteFS = remoteFS
-				pv.MdLayout.CodeLinkCacheServerID = sid
-			}
-			if cached, ok := pv.MdLayout.CodeLinkCache[code]; ok {
-				return cached.Url, cached.Ok
-			}
-		}
-		target, ok := kit.ResolveInlineCodeFileTarget(code, projectRoot, nil)
-		if !ok {
-			if pv != nil {
-				a.cacheAgentCodeLink(pv, code, "", false)
-			}
-			return "", false
-		}
-		exists, pending := a.gwMgr.AgentCachedFileExistsForServer(sid, target.Path)
-		encoded := ""
-		if exists {
-			encoded = kit.EncodeFilePreviewURL(target)
-		}
-		if pv != nil && !pending {
-			a.cacheAgentCodeLink(pv, code, encoded, exists)
-		}
-		return encoded, exists
-	}
+	lookup := a.textLinkLookup(pv, sid, projectRoot, remoteFS)
+	opts.CodeLink = lookup
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		services := getServices()
 		curTx := getTx()
-		if target, ok := kit.ParseFilePreviewTarget(dest, projectRoot); ok {
+		if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
 			if m.Item(curTx.FilePreviewOpenSplit()).Chosen() {
 				a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
@@ -156,6 +133,10 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 		}
 		opts.LoadImage = a.Host.NewMarkdownImageLoader(sid, localClient, projectRoot, remoteFS)
 		a.Host.Markdown().ConfigureMediaBlock(opts, sid, blockID, projectRoot, remoteFS)
+	}
+	opts.FindLinks, opts.TextLink = nil, nil
+	if !args.Excerpt {
+		opts.FindLinks, opts.TextLink = kit.ScanTextPaths, lookup
 	}
 }
 
@@ -292,7 +273,7 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 		}
 	}
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
-		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx,
+		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx, Excerpt: compact,
 	})
 	if userBubble {
 		a.configureAgentUserMessageSkillChips(userMessageInlineChipArgs{

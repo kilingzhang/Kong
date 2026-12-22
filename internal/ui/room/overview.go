@@ -102,9 +102,9 @@ func (v *view) overviewWaiting() []string {
 			continue
 		}
 		if m, ok := e.Member(t.Holder); ok {
-			out = append(out, tx.RoomMemberAsksFmt(m.Name, t.Title))
+			out = append(out, tx.RoomMemberAsksFmt(m.Name, taskTitle(tx, e, t)))
 		} else {
-			out = append(out, tx.RoomAsksYouFmt(t.Title))
+			out = append(out, tx.RoomAsksYouFmt(taskTitle(tx, e, t)))
 		}
 	}
 	if m, ok := v.asked(); ok {
@@ -121,8 +121,62 @@ func (v *view) overviewWaiting() []string {
 	}
 	for _, t := range e.Tasks {
 		if t.Waiting && t.State == agentproto.RoomTaskOpen {
-			out = append(out, tx.RoomWaitsFmt(t.Title))
+			out = append(out, tx.RoomWaitsFmt(taskTitle(tx, e, t)))
 		}
 	}
 	return out
+}
+
+// SidebarStatus is the group's line under its chat in the sidebar: what
+// waits on the person first, then who works and how far the tasks got, or
+// how the group ended.
+func (ctrl *Controller) SidebarStatus(e *agentchat.RoomEntry, tx locales.Messages) string {
+	v := &view{ctrl: ctrl, tx: tx, e: e, now: ctrl.now(), names: names{e: e, tx: tx}}
+	if e.State != agentproto.RoomStatePaused || e.PausedBy != agentproto.RoomAuthorPerson {
+		if w := v.overviewWaiting(); len(w) > 0 {
+			return w[0]
+		}
+	}
+	switch e.State {
+	case agentproto.RoomStateEnded:
+		return tx.RoomStateEnded()
+	case agentproto.RoomStateFinished:
+		if c := firstLine(e.Conclusion); c != "" {
+			return tx.RoomSidebarDoneFmt(c)
+		}
+		return tx.RoomStateFinished()
+	case agentproto.RoomStatePaused:
+		return tx.RoomStatePaused()
+	}
+	active := v.activeMembers()
+	var busy []string
+	for _, m := range active {
+		if v.memberBusy(m) {
+			busy = append(busy, m.Name)
+		}
+	}
+	progress := ""
+	if total := len(e.Tasks); total > 0 {
+		progress = tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(total))
+	}
+	switch {
+	case len(busy) > 0 && progress != "":
+		return tx.RoomSidebarWorkingFmt(joinNames(tx, busy)) + " · " + progress
+	case len(busy) > 0:
+		return tx.RoomSidebarWorkingFmt(joinNames(tx, busy))
+	case progress != "":
+		return progress
+	}
+	return tx.RoomSidebarMetaFmt(len(active))
+}
+
+// title names a hive: one that lives in a chat goes by that chat's title,
+// as its row in the sidebar does.
+func (c *Controller) title(e *agentchat.RoomEntry) string {
+	if e.Home != "" {
+		if sess, ok := c.host.FindSession(e.Home); ok && strings.TrimSpace(sess.Title) != "" {
+			return sess.Title
+		}
+	}
+	return e.Title
 }

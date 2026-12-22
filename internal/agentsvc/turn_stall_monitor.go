@@ -26,6 +26,11 @@ const (
 	stallMinExtendDuration     = time.Minute
 	stallMaxExtendDuration     = 4 * time.Hour
 	stallInterruptGrace        = 5 * time.Second
+	// stallSleepMax bounds a sleep step whose planned length is unknown. It
+	// matches Codex's longest clock.sleep, which Persistent mode uses between checks.
+	stallSleepMax = 12 * time.Hour
+	// stallSleepGrace lets a sleep end and its step close before silence counts again.
+	stallSleepGrace = time.Minute
 )
 
 type stallTimeoutRecord struct {
@@ -43,11 +48,14 @@ type trackedTurnStall struct {
 	activeCommand  string
 	openToolIDs    map[string]struct{}
 	openCommands   map[string]string
-	taskLogPaths   map[string]string
-	taskLogStats   map[string]TurnStallTaskLogStat
-	childStepIdx   map[string]int64
-	stall          *agentproto.SessionStallState
-	endedCh        chan struct{}
+	// sleepUntil holds the planned end of each open sleep step. While one is
+	// open the turn is waiting on purpose, not stuck.
+	sleepUntil   map[string]time.Time
+	taskLogPaths map[string]string
+	taskLogStats map[string]TurnStallTaskLogStat
+	childStepIdx map[string]int64
+	stall        *agentproto.SessionStallState
+	endedCh      chan struct{}
 }
 
 type turnStallMonitor struct {
@@ -292,7 +300,7 @@ func (m *turnStallMonitor) noteSessionEvent(ev agentproto.SessionEvent) {
 			cur.stall = nil
 			clearedStall = true
 		}
-		updateTrackedToolStateLocked(cur, ev)
+		updateTrackedToolStateLocked(cur, ev, now)
 	}
 	m.mu.Unlock()
 	if clearedStall && m.svc != nil {
@@ -341,7 +349,20 @@ func isStallTrackedToolKind(kind string) bool {
 	}
 }
 
-func updateTrackedToolStateLocked(cur *trackedTurnStall, ev agentproto.SessionEvent) {
+// plannedSleepEnd is when a sleep step that started now is due to wake.
+func plannedSleepEnd(it agentproto.TurnItem, now time.Time) time.Time {
+	start := now
+	if it.StartedAtMs > 0 {
+		start = time.UnixMilli(it.StartedAtMs)
+	}
+	d := time.Duration(it.DurationMs) * time.Millisecond
+	if d <= 0 || d > stallSleepMax {
+		d = stallSleepMax
+	}
+	return start.Add(d + stallSleepGrace)
+}
+
+func updateTrackedToolStateLocked(cur *trackedTurnStall, ev agentproto.SessionEvent, now time.Time) {
 	if ev.Item == nil || ev.Item.ID == "" {
 		return
 	}
@@ -354,6 +375,12 @@ func updateTrackedToolStateLocked(cur *trackedTurnStall, ev agentproto.SessionEv
 			cur.openToolIDs = make(map[string]struct{})
 		}
 		cur.openToolIDs[ev.Item.ID] = struct{}{}
+		if ev.Item.Kind == "sleep" {
+			if cur.sleepUntil == nil {
+				cur.sleepUntil = make(map[string]time.Time)
+			}
+			cur.sleepUntil[ev.Item.ID] = plannedSleepEnd(*ev.Item, now)
+		}
 		if ev.Item.Kind == "command" {
 			cmd := strings.TrimSpace(firstNonEmptyString(ev.Item.Command, ev.Item.Text))
 			if cmd != "" {
@@ -366,6 +393,7 @@ func updateTrackedToolStateLocked(cur *trackedTurnStall, ev agentproto.SessionEv
 		}
 	case "item_completed":
 		delete(cur.openToolIDs, ev.Item.ID)
+		delete(cur.sleepUntil, ev.Item.ID)
 		delete(cur.openCommands, ev.Item.ID)
 		if len(cur.openCommands) == 0 {
 			cur.activeCommand = ""
@@ -489,6 +517,7 @@ type stallEvalSnapshot struct {
 	extendedUntil  time.Time
 	activeCommand  string
 	hasOpenTools   bool
+	sleepingUntil  time.Time
 	cachedLogPaths map[string]string
 	cachedLogStats map[string]TurnStallTaskLogStat
 	cachedChildren map[string]int64
@@ -561,12 +590,23 @@ func (m *turnStallMonitor) collectSnapshots() []stallEvalSnapshot {
 			extendedUntil:  tr.extendedUntil,
 			activeCommand:  tr.activeCommand,
 			hasOpenTools:   len(tr.openToolIDs) > 0,
+			sleepingUntil:  latestSleepEnd(tr.sleepUntil),
 			cachedLogPaths: maps.Clone(tr.taskLogPaths),
 			cachedLogStats: maps.Clone(tr.taskLogStats),
 			cachedChildren: maps.Clone(tr.childStepIdx),
 		})
 	}
 	return snaps
+}
+
+func latestSleepEnd(ends map[string]time.Time) time.Time {
+	var latest time.Time
+	for _, end := range ends {
+		if end.After(latest) {
+			latest = end
+		}
+	}
+	return latest
 }
 
 func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now time.Time) stallEvalOutcome {
@@ -590,7 +630,7 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 		out.untrack = true
 		return out
 	}
-	if s.WaitsOnUser(snap.sessionID) {
+	if s.WaitsOnUser(snap.sessionID) || now.Before(snap.sleepingUntil) {
 		out.pauseClock = true
 		return out
 	}

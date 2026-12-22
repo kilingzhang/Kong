@@ -14,7 +14,7 @@ import (
 )
 
 func (fp *filePreviewPane) canEdit() bool {
-	if fp == nil || fp.loading || fp.truncated || fp.path == "" || fp.turnDiffSessionID != "" {
+	if fp == nil || fp.loading || fp.truncated || fp.readOnly || fp.path == "" || fp.turnDiffSessionID != "" {
 		return false
 	}
 	if fp.edState.Buffer == nil {

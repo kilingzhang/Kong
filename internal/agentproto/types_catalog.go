@@ -89,9 +89,17 @@ type ForkSessionOptions struct {
 type CreateSideChatOptions struct {
 	ParentSessionID string `json:"parent_session_id"`
 	Title           string `json:"title,omitempty"`
-	Model           string `json:"model,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	RuntimeMode     string `json:"runtime_mode,omitempty"`
+	// Engine is the side chat's agent. Empty keeps the parent's. When it is set,
+	// ServiceTier, ContextWindow, AlwaysThinking and Ultracode are taken as sent.
+	Engine             string `json:"engine,omitempty"`
+	ProviderInstanceID string `json:"provider_instance_id,omitempty"`
+	Model              string `json:"model,omitempty"`
+	ReasoningEffort    string `json:"reasoning_effort,omitempty"`
+	ServiceTier        string `json:"service_tier,omitempty"`
+	ContextWindow      string `json:"context_window,omitempty"`
+	AlwaysThinking     *bool  `json:"always_thinking,omitempty"`
+	Ultracode          bool   `json:"ultracode,omitempty"`
+	RuntimeMode        string `json:"runtime_mode,omitempty"`
 }
 
 // Subagent origin and lifecycle status constants aligned with T3 Code orchestration contracts.
@@ -489,23 +497,23 @@ type PendingRequest struct {
 	ToolNamespace          string              `json:"toolNamespace,omitempty"`
 	ToolArguments          string              `json:"toolArguments,omitempty"`
 	// Review is set on a request of a bot that Auto Review leaves to the user.
-	Review                 *RequestReview              `json:"review,omitempty"`
+	Review *RequestReview `json:"review,omitempty"`
 	// Parked is set on a request of a bot, which goes on without the answer.
 	// The answer starts it again.
-	Parked                 bool                        `json:"parked,omitempty"`
+	Parked                bool                        `json:"parked,omitempty"`
 	ForwardedToDispatcher bool                        `json:"forwardedToDispatcher,omitempty"`
-	HandlerAttribution     string                      `json:"handlerAttribution,omitempty"`
-	SubagentSessionID      string                      `json:"subagentSessionId,omitempty"`
-	SubagentTitle          string                      `json:"subagentTitle,omitempty"`
-	ExtensionOverlays      map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
+	HandlerAttribution    string                      `json:"handlerAttribution,omitempty"`
+	SubagentSessionID     string                      `json:"subagentSessionId,omitempty"`
+	SubagentTitle         string                      `json:"subagentTitle,omitempty"`
+	ExtensionOverlays     map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
 }
 
 // RequestDecision supplies the user or dispatcher response to a PendingRequest.
 type RequestDecision struct {
-	Action             string              `json:"action"`
-	GrantScope         string              `json:"grantScope,omitempty"`
-	RememberForProject bool                `json:"rememberForProject,omitempty"`
-	RulePattern        string              `json:"rulePattern,omitempty"`
+	Action             string `json:"action"`
+	GrantScope         string `json:"grantScope,omitempty"`
+	RememberForProject bool   `json:"rememberForProject,omitempty"`
+	RulePattern        string `json:"rulePattern,omitempty"`
 	// AlwaysAllow saves the rule an Auto Review card offers, along with
 	// accepting, or opens the computer the card is about to bots.
 	AlwaysAllow bool `json:"alwaysAllow,omitempty"`

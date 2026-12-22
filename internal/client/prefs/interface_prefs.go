@@ -101,7 +101,7 @@ func DefaultInterfacePreferences() InterfacePreferences {
 		ShowOnLaunch:                  true,
 		ScreensaverIdle:               "Off",
 		AutoContinueRestartedSessions: true,
-		FollowUpBehavior:              FollowUpBehaviorQueue,
+		FollowUpBehavior:              FollowUpBehaviorSteer,
 	}
 }
 
@@ -223,12 +223,14 @@ func NormalizeScreensaverIdle(raw string) string {
 	}
 }
 
+// NormalizeFollowUpBehavior defaults to steering, as T3 Code does: a message sent
+// while the agent works goes into that turn unless the user chose to queue it.
 func NormalizeFollowUpBehavior(v string) string {
 	switch strings.TrimSpace(strings.ToLower(v)) {
-	case FollowUpBehaviorSteer:
-		return FollowUpBehaviorSteer
-	default:
+	case FollowUpBehaviorQueue:
 		return FollowUpBehaviorQueue
+	default:
+		return FollowUpBehaviorSteer
 	}
 }
 

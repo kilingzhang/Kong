@@ -534,6 +534,10 @@ func (d *Driver) onItemStarted(n protocol.ItemStartedNotification) {
 	if d.handleParentSubagentWireItem(sess, n.ThreadID, n.TurnID, n.Item.Value) {
 		return
 	}
+	// A question asked without waiting becomes a card once the item completes.
+	if _, ok := asyncQuestionItem(n.Item.Value); ok {
+		return
+	}
 	clientID := userMessageClientID(n.Item.Value)
 	ti, ok := convertThreadItem(n.Item.Value)
 	if !ok {
@@ -663,6 +667,10 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 		d.svc.FlushItem(sess.ID, n.TurnID, itemID)
 	}
 	if d.handleParentSubagentWireItem(sess, n.ThreadID, n.TurnID, n.Item.Value) {
+		return
+	}
+	if it, ok := asyncQuestionItem(n.Item.Value); ok {
+		d.svc.OpenMessageQuestion(messageQuestionRequest(sess.ID, n.ThreadID, n.TurnID, it))
 		return
 	}
 	clientID := userMessageClientID(n.Item.Value)

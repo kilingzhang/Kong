@@ -271,9 +271,13 @@ func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
 		if e.Bot != "" {
 			continue // a bot's room shows only in its chat (docs/specs/hive.md 7.6)
 		}
-		r := sidebarui.RoomRow{Key: e.Key, Title: e.Title, ProjectID: e.ProjectID, State: e.State,
-			Done: e.DoneCount(), Total: len(e.Tasks), OpenedAtMs: e.OpenedAtMs, ChangedMs: e.ChangedMs,
-			Busy: h.a.roomBusy(e), Waiting: h.a.roomUI().NeedsYou(e, h.a.msg())}
+		if e.Home == "" {
+			continue
+		}
+		tx := h.a.msg()
+		r := sidebarui.RoomRow{Key: e.Key, Home: e.Home, Title: e.Title, ProjectID: e.ProjectID, State: e.State,
+			Done: e.DoneCount(), Total: len(e.Tasks), Busy: h.a.roomBusy(e),
+			Waiting: h.a.roomUI().NeedsYou(e, tx), Status: h.a.roomUI().SidebarStatus(e, tx)}
 		for _, m := range e.Members {
 			if m.SessionID != "" {
 				r.MemberSessions = append(r.MemberSessions, m.SessionID)
@@ -287,12 +291,13 @@ func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
 	return out
 }
 func (h *sidebarHost) OpenRoom(roomKey string) { h.a.openRoom(roomKey) }
-func (h *sidebarHost) RoomMemberStatus(tx locales.Messages, sessionID string) string {
-	return h.a.roomUI().MemberStatus(sessionID, tx)
-}
 func (h *sidebarHost) DeleteRoom(roomKey string) {
 	h.a.openRoom(roomKey)
 	h.a.roomUI().AskDelete(roomKey)
+}
+func (h *sidebarHost) EndRoom(roomKey string) {
+	h.a.openRoom(roomKey)
+	h.a.roomUI().AskEnd(roomKey)
 }
 func (h *sidebarHost) RoomsRev() uint64 { return h.a.rooms().Rev() }
 func (h *sidebarHost) ActiveSidebarSessionID() string {

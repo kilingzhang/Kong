@@ -1,6 +1,7 @@
 # Hive (agents working together)
 
 - **Status**: Built on `main` (2026-12-20), not released yet. All eleven groups of section 10 are built: rooms with own copies or one shared folder, merging, recorded checks, a second member after two failures, the review and its conclusion, Each on their own, members on other computers, asks between sessions, the room as a group chat in the app on the Mac, the iPhone, and the iPad, Have another agent check, and rooms a Bot opens for the person. Swarm is deleted (section 11). Checked with live Codex agents through the tools, also across two computers; the interface is checked in rendered tests, not yet on a real phone or iPad.
+- **Group 12, "Agent on a computer"**: built on `main` (2026-12-22), not released yet. Members are picked as an agent on a computer; kinds of work, **Let Kong pick** in rooms, and the Researcher and Verifier slots are deleted.
 - **Domain**: How agent sessions of any engine, on any of the user's computers, ask each other for help and do one job together from a shared task list, with Kong's own code keeping the work moving and the user in charge.
 - **Product link**: [PRODUCT.md](../../PRODUCT.md) section 1 ("Kong breaks it down, delegates the work to the best-suited machines and models on hand, and drives it forward autonomously"), core scenarios 1 and 4, and core problems 1, 2, and 4.
 - **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [remote-attached-workspaces.md](remote-attached-workspaces.md), [mesh-network.md](mesh-network.md), [devices.md](devices.md), [bots.md](bots.md), [mobile-experience.md](mobile-experience.md)
@@ -14,12 +15,14 @@ Hive is the one way agents work together in Kong. It has two parts:
 - **Asking**: one agent asks another agent something and gets the answer back, without waiting inside its turn.
 - **Rooms**: a few agents do one job together from a shared task list.
 
+In the app a room is called a **hive** (Chinese: 蜂群): every screen, menu, and status line says hive, and the old words room and group are not used. Room stays the name in the code, the records, and the agents' tools (`room_open`, `room_say`, ...).
+
 Kong's own code runs a room: it hands out tasks, wakes whoever has something to do, notices who stalled, brings finished work together in one place, and asks for a final check. That code never calls a model, so keeping the work moving costs nothing; agents spend tokens only on the work itself. There is no boss agent whose stall stops everybody. The user is a member of every room: what they say wakes the members it is for, stopping one member pauses the room, and only they make the calls the agents leave to them.
 
 ### 1.2 Sources
 
 - **DSH Go Hive**, version 2.1.2 (commit `f5fd6e51f`, 2026-12-19): `docs/design/agent-hive.md`, `runtime/bridge/dsh-go-bridge/lib/hive/{feed,node,room}.js`, and `lib/agents/{peers,peer-tools,rooms,neighbours}.js`. Its rules for running a room are taken over nearly unchanged; its transport between computers is not (2.1).
-- **Kong Swarm** as of `5925b819`: `internal/agentsvc/sched/swarm` and `internal/ui/orchestrator/swarm_*.go`. Its worktree isolation, remote workers, model slots per kind of work, failed-check tracking, wake watermarks, and rate limit carry over; its lead agent, plan file, channels, and modes do not.
+- **Kong Swarm** as of `5925b819`: `internal/agentsvc/sched/swarm` and `internal/ui/orchestrator/swarm_*.go`. Its worktree isolation, remote workers, failed-check tracking, wake watermarks, and rate limit carry over; its lead agent, plan file, channels, modes, and model slots per kind of work do not.
 
 Visual design stays Kong's (T3 Code surfaces and [DESIGN.md](../../DESIGN.md)). Hive's honeycomb map and its look are not copied.
 
@@ -35,7 +38,7 @@ Visual design stays Kong's (T3 Code surfaces and [DESIGN.md](../../DESIGN.md)). 
 | Stalls | Remind once, then free the task; when nobody takes it, give it to one; then the person | An idle detector wakes the lead | Hive's rules, read from Kong's one busy rule (4.4) | No model is needed to notice a stall |
 | Files | One shared folder; members are asked to keep to different files | An own worktree per editing worker; nothing brings them together | An own copy per member, and Kong merges each finished task into the room's copy; one shared folder with file claims where copies are impossible (4.5) | Real isolation without a manual merge at the end, and very large projects still work |
 | Checking | The first member reviews the whole | A verify kind of worker; two failed checks promote a worker to plan review | Evidence from the commands members really ran; two failures in a row bring in a second member; the final review goes to fresh eyes (4.6) | "Done" should not rest on the model's word (PRODUCT.md problem 4) |
-| Models | The person picks agents | A model slot per kind of work (researcher, executor, planner, verifier) | The person may pick; otherwise Kong fills each place from the user's model slots and device placement (4.1) | The user states the goal, and Kong picks machines and models |
+| Models | The person picks agents | A model slot per kind of work (researcher, executor, planner, verifier) | Whoever opens the room names each member as an agent on a computer, with that computer's own models (4.1) | Each computer has its own agents and models, so a choice made from another computer's settings can name what is not there |
 | Other computers | Every host keeps a copy of the room; hosts reach each other only through the phone app | The board stays on the project's computer; remote workers mount the project | The room lives on the project's computer; members may be on any computer on Kong's network; the room is never copied (4.9) | The files are on that computer anyway, so a copy of the room elsewhere buys nothing |
 | Asking outside a room | `send`, `wait` up to 150 s, `read`; a tree of asks; 20 asks per request | `session_start` with `wake_when_done`; `session_send` brings nothing back | `session_start` and `session_send` both take `wake_when_done`, and the answer comes back as a wake; Hive's tree and limits (5) | One path, and no agent ever blocks waiting for another |
 | Independent opinions | "Each on their own", then one member combines the answers | None | Kept (4.7) | Cross-checking between engines (PRODUCT.md scenario 4) |
@@ -52,9 +55,11 @@ Visual design stays Kong's (T3 Code surfaces and [DESIGN.md](../../DESIGN.md)). 
 ## 3. Concepts
 
 - **Ask**: a question from one agent session to another. Its answer is the last message of the turn the question started. Every ask ends with an answer, a failure, or a withdrawal.
-- **Room**: one job some agents do together. It belongs to one project and lives on that project's computer.
+- **Room** (a group, in the interface): one job some agents do together. It belongs to one project and lives on that project's computer, and in one chat, its home.
+- **Home**: the session a room lives in, the first member's. A room opened from a chat makes that chat a group: same sidebar row, title and history, and every agent that joins belongs to it. A room opened with **Work together** has the first member Kong started as its home. A Bot's room has no home (7.6).
+- **Lead**: the first member still in the room, the agent of its home. The person's plain messages go to it.
 - **Member**: one agent session in a room, with its own name, engine, model, and computer. A member is a session, not an engine, so a room can hold two Codex members.
-- **Opener**: the member that works out how the job splits. By default the first member.
+- **Opener**: the member that works out how the job splits. By default the first member, the lead.
 - **Task**: one part of the job, on the room's task list.
 - **Organizer**: Kong's code that keeps a room moving. It never calls a model.
 - **Room branch and own copies**: when the project allows it, the room works on a branch of its own (the room branch), and each member works in its own copy of that branch (4.5).
@@ -64,15 +69,20 @@ Visual design stays Kong's (T3 Code surfaces and [DESIGN.md](../../DESIGN.md)). 
 
 ### 4.1 Opening
 
-- **Ways to open**: `/hive <goal>` in any session's composer (that session becomes the first member and the opener); **Work together** on the new chat screen; the overview; an agent with `room_open` (6); the Bot (7.6).
-- **Choosing members**: the person picks agents, each with a model and a computer, or leaves places to Kong. An unpicked place is filled from the user's model slot for its kind of work (`researcher`, `executor`, `planner`, or `verifier`, set in Settings) and placed by Kong's device placement rules ([scheduling-and-sessions.md](scheduling-and-sessions.md) section 2, item 5). Kong fills a place only with an agent that can run on the computer: when the slot's agent cannot, the next agent in the slot's fallback list that can, or else the opener's own agent; a model the agent does not list falls back to the agent's default. A member whose first turn cannot start counts as finished with a failure, so the room never waits on it. A computer is offered only when it can reach the project's files: the project's own computer, or one that can mount the project ([remote-attached-workspaces.md](remote-attached-workspaces.md)).
+- **Ways to open**: `/hive <goal>` in any session's composer (that session becomes the first member, the opener and the lead, and the chat becomes the group; in a chat that is a group already, `/hive` goes back to the group with what was typed waiting in its composer); **Work together** on the new chat screen; the overview; an agent with `room_open` (6); the Bot (7.6).
+- **Choosing members**: a member is an agent on a computer. The person names each one in the sheet or the @ card (7.1, 7.2); an agent that opens a room names them with `with`, from what `session_targets` lists (6). Kong does not pick members, and rooms do not read the model slots in Settings.
+  - **Agent and model** come from the member's own computer: the agents installed there, and the models that agent lists there. With no model named, the agent's default on that computer is used. Effort and speed, when chosen, go with the model.
+  - **Computer**: the project's own unless another is named (4.9 says which can be).
+  - **The opener's own**: an agent that names none gets its own, with its own model and effort on its own computer, and that agent's default elsewhere.
+  - **Nothing is swapped silently**: an agent, model, effort, speed, or computer that is not available is refused with what is, so what the person saw before starting is what starts. Every member is checked before any starts, so a refusal leaves no sessions behind.
+- **A member that cannot start**: one whose first turn cannot start counts as finished with a failure, so the room never waits on it.
 - **Title**: when the person gives none, the room is named after the goal's first phrase, about 32 characters at most, with no model call.
 - **How the job is done**: **Split the work** (the default) or **Each on their own** (4.7).
 - **Who starts**: the opener alone, by default. The person may name more starters. They are woken together: the opener splits the job and puts the parts on the list; the others read up meanwhile, take a part as soon as there is one for them, and change no files before they have taken one.
 - **What the opener is told**: if the job splits into parts, put them on the list and take one, and the others are woken for the rest. If it does not split, do it alone, and before finishing have another member look over the result.
 - **When an agent opens one**: `room_open` tells agents to open a room rather than use their own subagents when the person asks for several agents to work together, or when the job needs different agents or another computer. Quick lookups inside an agent's own work stay with its own subagents, since a room starts sessions and costs more.
 - **An agent opening a room**: an agent gets a room's tools only when a turn starts, so the turn in which it calls `room_open` has none of them. `room_open` tells it to end that turn at once, and Kong wakes it as soon as the turn ends, with the tools and the room's brief.
-- **Adding members later**: the person or the opener, with `room_invite`.
+- **Adding members later**: at any time, the person from the @ card or the details (7.2), or the opener with `room_invite`.
 
 ### 4.2 The task list
 
@@ -91,7 +101,8 @@ States: `open` (free), `doing` (held by one member), `asking` (waiting for the p
 
 Every wake is a Kong system event (`<kong_system_event>`): it renders as a notification row, waits in `PendingSystemEvents` while the member is busy, and drains with the others as one wakeup turn. Event-sequence watermarks keep one settled turn from waking anybody twice.
 
-- What the person says to one member wakes that member, and its last message goes back to the person. What the person says to everybody wakes everybody; a member it is not for answers only `PASS`, which is not shown.
+- What the person says goes to the lead unless they pick someone. A plain message wakes the lead alone; a message to one member wakes that member; a message to **Everyone**, which the person picks on purpose since each member spends a turn, wakes every member, and a member it is not for answers only `PASS`, which is not shown. The woken member's last message goes back to the person. Members a message did not wake read it with the next thing they do, worded as said to the lead or to that member, and the lead passes on with `room_say` what is for others.
+- A finished room stays finished when the person talks to the lead or to one member; a message to Everyone, or a new task, takes the room up again.
 - What an agent says to everybody wakes nobody; members see it with the next thing they do. `@member` in the text, or `room_say` to one member, wakes that member.
 - A wake carries what is new for that member since it last looked, at most 12 messages and a count of the rest. It is built when it is delivered, so it is never stale. An offer or a review that went stale before delivery is dropped.
 - A member may send at most 20 room messages in 10 seconds (Swarm's rate limit).
@@ -149,10 +160,10 @@ Every member gets the same question and works it out alone: no asking the others
 
 ### 4.8 The person in the room
 
-- They talk to everybody or to one member, attach images and files, add tasks, give a task to a member, and answer the questions members ask.
+- They talk to the lead, to one member, or to everybody (4.3), attach images and files, add members at any time, add tasks, give a task to a member, and answer the questions members ask.
 - Questions from tasks (`asking`), approvals members wait for, and "stopped at" tasks are the room's **Waiting on you** items. They show in the room, in the overview, and on the phone.
 - Stopping any member pauses the whole room until the person speaks again. While a room is paused Kong offers no tasks and starts no review, but members' words still wake the members they name, and members are told so.
-- Removing a member gives its tasks back to the list and stops the turn it is in, so it changes nothing more; the room goes on. Its session stays an ordinary session.
+- Removing a member gives its tasks back to the list and stops the turn it is in, so it changes nothing more; the room goes on. Its session stays an ordinary session. The lead cannot be removed while the room lives in its chat; ending the room hands the chat back instead.
 - After 60 wakes and asks without the person saying anything, the room pauses and asks whether to go on. The person speaking resets the count, lets members that gave up try again, and has every free task offered afresh.
 - No message carries permission. Every member keeps its own permission mode, a room never gives a member a looser mode than the session or person that added it, and no agent can approve anything for the person.
 
@@ -160,6 +171,8 @@ Every member gets the same question and works it out alone: no asking the others
 
 - The room, its records, and its organizer live on the project's computer. A member on another computer is a remote session driven from there (`internal/agentsvc/remote`), reached over Kong's network ([mesh-network.md](mesh-network.md)). There is no copy of the room anywhere else, so there is nothing to reconcile.
 - A member on another computer is a session started with that computer as its server, attaching the project's folder ([remote-attached-workspaces.md](remote-attached-workspaces.md)). `with` names the computer by name or id.
+- **Which computers can hold a member**: the project's own, and any computer in reach that can mount the project, as its card reports (`attached_workspace_status`). It needs no copy of the project. A phone or iPad cannot hold one. Computers that cannot mount are shown with the reason, and `room_open` and `room_invite` refuse them with it.
+- **What is on a computer**: the project's computer asks the member's computer for its installed agents and their models before starting the member there. It never answers from its own list.
 - Its lease names its room, so that computer offers it the room's member tools and sends every call back to the project's computer, which runs it as the member's own session. A session that joins or leaves a room after its agent started on the other computer gets a new session there at its next turn, told what came before, so its tools match. Its brief says it works in its own copy through the folder it is in, never a path on the project's computer.
 - Whether a member's computer is reachable comes from Kong's live connections to the user's computers ([devices.md](devices.md)). A member out of reach is offered no tasks, is not given one, is not asked for a fresh look, and is not picked to review. After 30 minutes out of reach, its tasks are freed, asks waiting on it fail with that reason, and a review it held is handed on. The organizer looks at such rooms every minute, so this happens even when nothing else moves in the room.
 - A result that arrives late from a member whose task has meanwhile moved to another member is kept as a note on the task, not as its result, and that member is told the task moved.
@@ -185,7 +198,7 @@ Rooms and their member sessions survive a Kong restart. Kong releases clean work
 - **Limits**: one message from the person can lead to at most 20 asks in all. An ask lends its answerer half of what is left, and what the answerer does not use comes back when it answers, is withdrawn, or fails. When the limit is reached, the agent stops and tells the person.
 - **Every ask gets a result**: an answer, a failure with its reason, a withdrawal, or "out of reach" (4.9). None is lost silently. An answer longer than 4,000 characters is cut with a note on how to read the rest (`session_read`).
 - **Messages lead with the point**: every ask, answer, and room message puts its conclusion in the first line, and Kong shows that line as its summary.
-- **Have another agent check**: the menu of an agent's last reply offers **Have another agent check**. The person picks an agent, by default one on a different engine, and when Kong picks, only an agent that can run on the computer, as for room members (4.1). The session asks that agent to check its reply, and when the answer comes back it tells the person what the other agent found and what it makes of it.
+- **Have another agent check**: the menu of an agent's last reply offers **Have another agent check**. The person picks an agent, or lets Kong pick: an agent of a different engine installed on this computer, with its default model, passing over one that is signed out; when there is no other, the same agent in a new session. The session asks that agent to check its reply, and when the answer comes back it tells the person what the other agent found and what it makes of it.
 - **An answer is final**: an answerer that is still waiting for answers of its own does not answer yet; the turn that brings them back answers instead. Once it has answered, it asks nothing more for that request until the person speaks to it.
 - **Who can ask**: root sessions and room members. Side chats keep their read-only session tools. A Bot's sessions report back to the Bot as before ([bots.md](bots.md)).
 - **A new request**: the person's message in a session's chat, or in a room the session is a member of, starts a new request with its own 20 asks.
@@ -196,11 +209,13 @@ Declared once in `ctrlmcp.Gateway`; the CLI exposes the same set as `kong room <
 
 | Tool | Does | Who has it |
 | --- | --- | --- |
-| `room_open` | Open a room: `title`, `goal`, `with` (agents with an optional model and `computer`, or kinds of work for Kong to fill), `mode` (`split` or `each`), `starters`, `files` (`own` or `shared`; own copies when the project can have them); a Bot chat also names the `project_id` | Root sessions, Bot chats |
+| `room_open` | Open a room: `title`, `goal`, `with` (each an `agent` with an optional `model`, `reasoning_effort`, `service_tier`, `name`, and `computer`; without `agent`, the opener's own), `mode` (`split` or `each`), `starters`, `files` (`own` or `shared`; own copies when the project can have them); a Bot chat also names the `project_id` | Root sessions, Bot chats |
 | `room_invite` | Add members, given the same way as `with` | The opener |
-| `room_say` | Say something to the room or to one member (`to`), with optional files. A Bot chat names the `room`, and its word with `task` on a question the person was asked answers it | Members; Bot chats, for rooms they opened |
+| `room_say` | Say something to the room or to one member (`to`), with optional files. A Bot chat names the `room`; its word goes to the lead, to one member with `to`, or to every member with `to: everyone`, and with `task` on a question the person was asked it answers it | Members; Bot chats, for rooms they opened |
 | `room_task` | `add` tasks, `take` one, report a `step`, finish it with `done`, give it back with `drop` and why, `ask` the person with optional `options`; the reviewer finishes the review with `done` and no task | Members |
 | `room_read` | Read the room's recent messages, one task in full, or a cut message in full. A Bot chat names the `room`, and with nothing else gets where the room stands | Members; Bot chats, for rooms they opened |
+
+`session_targets` lists, for each computer, its installed agents with their models and whether it can mount the project, so an agent that opens a room chooses from what is there. Each computer answers for itself, within five seconds; one that does not lists no agents. A long list of models is cut at 30 with a count of the rest.
 
 Every reply of `room_task` returns the member's task, what is free, and what is new since it last looked. `room_read` is a `read` risk; the others are `write`. Auto Review ([bots.md](bots.md) 9.2) sees only a Bot's `room_open`, because it starts sessions; the steps of a room are its own work.
 
@@ -210,15 +225,20 @@ Kong's look throughout (T3 Code surfaces, [DESIGN.md](../../DESIGN.md)). English
 
 ### 7.1 Opening a room
 
-`/hive` in the composer and **Work together** on the new chat screen open the same sheet: the goal; members (agent, model, and computer, each with **Let Kong pick**); Split the work or Each on their own; own copies or one shared folder, with Kong's choice preselected and a sentence saying why; and optional starters.
+`/hive` in a chat opens **Make this chat a group**: the chat's agent stays as the lead and keeps everything said so far, and the others join to help. **Work together** on the new chat screen opens the same sheet for a group with no history. The sheet holds the goal; members; Split the work or Each on their own; own copies or one shared folder, with Kong's choice preselected and a sentence saying why; and optional starters.
+
+- **A member's row** reads agent, model, computer, and each can be changed. Changing the computer keeps the agent and model when that computer has them, or else shows its default agent and model.
+- **Rows filled in at first**, all on the project's computer, passing over agents that are signed out, and following what that computer says it has until the person changes a row: from a chat, one member beside the chat's agent, on a different engine when one is installed; from **Work together**, the default agent and up to two more on other engines, and never fewer than two members.
+- **A computer that cannot hold a member** stays in the list with the reason, as in Run on Another Device ([devices.md](devices.md) 3.8). Where Kong can fix it, it can be picked: the row then says what is missing beside **Set Up**, and nothing starts until that is done. The others are dimmed. After **Set Up** the row says that the system on that computer now asks the person there; that computer tells the others as soon as file access is on, and the row clears by itself.
+- **Rows never keep an agent the computer lacks.** One filled in before the computer said what it has goes over to an agent that is there. The simulated agent of the developer sandbox is never listed.
 
 ### 7.2 The room view
 
-A room opens in the main pane like a session.
+A group shows in the pane of its chat. Opening the chat any way (its sidebar row, search, a link) shows the group, and the pane's title is the chat's. **Open full chat** (the bar's menu, the phone header's menu, a member's menu, and **Earlier in this chat** at the top of the conversation) shows the lead's own transcript, whose room line offers **Back to the group**. Ending the group hands the chat back to that transcript.
 
-- **The conversation** goes by rounds: a round starts with the person's message to everybody, and runs to the next one.
-  - Messages show in order, each member with its agent's logo, its name, its agent, and its computer when the room spans several. A message to one member, the person's own too, carries a small `→ name` chip, and a leading `@name` for that member is dropped from the text.
-  - A member's logo or name opens **Talk to** (the composer starts with `@name`) and **Open session**, here and in the bar.
+- **The conversation** goes by rounds: a round starts with the person's message to the lead or to everybody (not to one member), and runs to the next one. Above the first round, **Earlier in this chat** leads to what was said in the chat before it became a group.
+  - Messages show in order, each member with its agent's logo, its name, a **Lead** tag for the lead, its agent, and its computer when the room spans several. A message to one member, the person's own too, carries a small `→ name` chip, and one to every member `→ Everyone`. Under each of the person's messages a line says who replies and that the others see it next time they act, or that all N woke up.
+  - A member's logo or name opens **Talk to** (the composer's recipient becomes that member), **See work** and **Open full chat**, here and in the bar. A member's message offers **Reply** on hover, which does the same as Talk to.
   - A conversation scrolled away from its end floats a button back to it, which counts what members said, asked or concluded since.
   - A long message shows its start, cut at a line or sentence end, with **Show all · N more sections**.
   - Task changes and joins are compact left-aligned lines under the messages, one line for several takes ("Jade took Parse the CSV, Lyra took Sum by category").
@@ -227,16 +247,17 @@ A room opens in the main pane like a session.
   - Every concluded round before the latest one folds into one line: the person's question, the start of its conclusion, and how many answers or tasks; it opens in place.
   - A round with no conclusion yet shows everything as it goes.
 - **Above the composer**, two stacked cards: **Who's doing what** (one line for the member that acted last, among those at work when anybody is, and a count of the others; open, one line per busy member: the tool it is using and on what, its task and step, and for how long; a line opens that member's session; a member that Waiting on you already shows is left out) and **Tasks** (progress; open, the whole list with steps and who holds what, where the person can add a task or give it to a member; a task opens to all it says: details, result, checks, changed files, merge, and **View in room**). A long list scrolls inside its card.
-- **The composer**: a leading `@` suggests the members with what each is doing; Up and Down move, Tab, Enter or a click pick, Escape closes.
-- **The bar** above the conversation: the room's state as a pill, its members' logos, the progress, **Pause** or **Go on**, **Details**, and **End room** in its menu. On the phone the header stands in for it (7.6).
-- **Waiting on you** items stand above the composer: questions, approvals, "stopped at", and a member whose word to the person, or to everybody, is the room's last while nobody works ("Jade waits for your answer", with **Reply**, which starts the composer with `@Jade`). Pausing and going on, a member's trouble, and bringing work in say nothing, so such a question stands through them; anything else said or done in the room answers it. A room the person paused waits on nobody but them, and the sidebar does not flag it for that.
-- **The details panel** on the right, over the conversation in a window narrower than 860 points and across the whole screen on the phone: a summary worked out from the records without a model (what is done, what is stuck and where, what waits on the person); members (open its session, talk to it next, remove it); files and images shared in the room; checks; the room's diff and **Bring into my branch** (own copies); and a thin timeline of the room, whose lines go to their moment in the conversation.
+- **The composer** says whom the message goes to with its **To** chip: the lead, by default, and again after every send. The chip, or an `@` at the start of a word, opens the **@ card**: **In this group** (each member with its agent, its computer when the room spans several, and what it does, with **See work**), **Everyone** (all N wake up, each one spends a turn), and **Add to the group** (the default agent of each computer that can hold a member, with **Add and message** and **Add only**; and **Choose agent and model…**, the full sheet). Typing after the `@` filters the card by name, agent and computer. Up and Down move, Enter, Tab or a click pick, Escape closes, and Backspace in an empty message goes back to the lead.
+- **See work** shows one member's work in the details panel: who it is, what it does now, **Message** and **Open full chat**, its tasks, and what it said in the group lately.
+- **The bar** above the conversation: the room's state as a pill, its members' logos, the progress, **Pause** or **Go on**, **Details**, and **Open full chat**, **End room** and **Delete room** in its menu. On the phone the header stands in for it (7.6).
+- **Waiting on you** items stand above the composer: questions, approvals, "stopped at", and a member whose word to the person, or to everybody, is the room's last while nobody works ("Jade waits for your answer", with **Reply**, which addresses the composer to Jade). Pausing and going on, a member's trouble, and bringing work in say nothing, so such a question stands through them; anything else said or done in the room answers it. A room the person paused waits on nobody but them, and the sidebar does not flag it for that.
+- **The details panel** on the right, over the conversation in a window narrower than 860 points and across the whole screen on the phone: a summary worked out from the records without a model (what is done, what is stuck and where, what waits on the person); members (talk to it, see its work, open its full chat, remove it, except the lead); files and images shared in the room; checks; the room's diff and **Bring into my branch** (own copies); and a thin timeline of the room, whose lines go to their moment in the conversation.
 - **Going to a moment** (a timeline line, a task's or a wake's **View in room**) opens the folds it stands under, folds the task list, scrolls there and marks the row for a moment.
 - A busy member with no activity for over 90 seconds shows "no activity for N minutes" wherever it appears.
 
 ### 7.3 Member sessions
 
-A member's session is an ordinary session. In the sidebar a room is one row, with its members' sessions folded under it as "member chats". A member's session shows a line naming its room and its task, and can be opened, steered, and stopped like any session. Stopping it pauses the room (4.8). Under its room a member's chat shows the member's name and what it does there, with no room title, project, or branch, and the member chats stay folded unless the person opens them or one of them is on screen. A room speaks for its members: the sidebar's Attention counts the room once, when something waits on the person or a member waits for an approval, and never for a member's unread reply or finished turn; filtered lists keep the members under the room. When a room finishes or ends, the member line shows how it came out: Finished or Ended and the conclusion's first line. An ended room is no longer organized and its members are unbound, but it still shows whole, as Ended, with its members and the Bot that opened it.
+A member's session is an ordinary session. In the sidebar a group is its chat's one row: the members' logos, the chat's title, and one line on how the group goes (what waits on the person, in the accent color; else who is working and how far the tasks got; or Done and the conclusion's first line). The other members' sessions show nowhere else in the sidebar. A member's session shows a line naming its room and its task, and can be opened, steered, and stopped like any session. Stopping it pauses the room (4.8). A room speaks for its members: the sidebar's Attention counts the room once, when something waits on the person or a member waits for an approval, and never for a member's unread reply or finished turn; filtered lists keep the members under the room. When a room finishes or ends, the member line shows how it came out: Finished or Ended and the conclusion's first line. An ended room is no longer organized and its members are unbound; its chat's row is the chat's own again, with the members' chats folded under it, and the overview and a Bot's card still show it whole, as Ended.
 
 **Delete room** (the room's menu, or the room's row in the sidebar, after a confirmation) removes a room that is not a Bot's, going or not: its records go, its members are unbound, and the sessions Kong started for it move to Archive. The chat that opened it and the room branch stay.
 
@@ -254,7 +275,7 @@ The existing session overview shows rooms beside sessions: one card for each roo
 ### 7.6 Phone, iPad, and the Bot
 
 - **iPhone and iPad**: the room view, its cards, its details, and Waiting on you, with the same actions. A room opened from the phone runs on the project's computer.
-- On the iPhone a room has one bar: the header shows its title over its state and progress, tapping the title opens the details, and the header's menu holds **Pause** or **Go on**, **Details**, **End room** and **Delete room**. A Bot's room keeps the room's bar, which holds the way back to the chat.
+- On the iPhone a room has one bar: the header shows its chat's title over its state and progress, tapping the title opens the details, and the header's menu holds **Pause** or **Go on**, **Details**, **Open full chat**, **End room** and **Delete room**. The To chip and the @ card are the same as on the Mac, without the keys' hint. A Bot's room keeps the room's bar, which holds the way back to the chat.
 - **The Bot**: a Bot can open rooms and ask agents for the user, with `room_open`, `room_say`, `room_read`, and `wake_when_done`. A room a Bot opens is Bot work ([bots.md](bots.md) 8.7):
   - Kong starts every member in the project the Bot names, as sessions of the Bot's in its permission mode; the first one opens the room. The Bot's chat is no member, so it stays free for the user.
   - The room shows only as a card in the Bot's chat, where the Bot opened it: its state, what waits on the person, what each member does, the progress, or once finished the conclusion (four lines of plain words, ending in an ellipsis when it says more; tapping it opens the room), and **Open room**. It is in no list of the sidebar or the overview. The room opens in place of the Bot's chat, so the sidebar stays on the Bots; the room's back button, or picking the Bot again, returns to the chat.
@@ -270,7 +291,7 @@ A room is its records, in order. Its state is worked out from them by fixed rule
 | Record | Holds |
 | --- | --- |
 | `open` | title, goal, mode, file sharing, base branch and room branch, starters |
-| `member` / `member_left` | id, name, session, agent, model, computer, kind of work / who left and why |
+| `member` / `member_left` | id, name, session, agent, model, computer / who left and why |
 | `say` | text, to whom, files (described, never their bytes), the task it answers, whether the person opened the room with it |
 | `task_add` | id, title, details, steps, needs, for, changes |
 | `task` | what happens (`take`, `give`, `step`, `done`, `drop`, `ask`, `answer`, `wait`, `note`, or `changed`, the files Kong saw a task change in a shared folder), the member, step or steps, result, question and options, answer, reason, note, files |
@@ -320,6 +341,7 @@ Built in this order on `main`, each group with its checks. Group 11 landed befor
 | 9. Phone and iPad | 7.6 | Checked on a device: the room, its cards, and Waiting on you |
 | 10. The Bot | 7.6 | A Bot's room shows only through its chat, and the Bot reports its end |
 | 11. Swarm removed | 11 | No Swarm code, tool, call, command, string, or spec text remains; Goal and Orchestrator tests pass unchanged |
+| 12. Agent on a computer | 4.1, 4.9, `with` and `session_targets` in 6, the sheet and the @ card in 7.1 and 7.2. Deleted with it: kinds of work in rooms (`work` in `with`, in `RoomWith`, and in the `member` record), **Let Kong pick** in the @ card and the sheet, their strings, and the Researcher and Verifier slots with their preference for another vendor, which only rooms and Have another agent check used | A member never starts with an agent or model its computer does not list; a computer that cannot mount is refused with the reason; what the sheet shows, effort and speed included, is what starts; a room stored with a kind of work still opens |
 
 Tests never start live agents ([scheduling-and-sessions.md](scheduling-and-sessions.md) section 4). Rooms are tested with the fake driver and recorded replays, including random runs in which members drop out and computers go out of reach.
 
@@ -340,15 +362,19 @@ Rooms replaced Swarm. Deleted with it:
 - **One home, one writer**: a room lives on its project's computer, and its organizer is the only writer of its records.
 - **Every task ends somewhere**: done, waiting on the person, or free and offered to everybody.
 - **Every ask gets a result**, and no agent waits inside its turn for another.
+- **A word wakes whom it is for**: the person's plain message wakes the lead alone, a word to one member wakes that member, and only a word to Everyone wakes every member.
+- **One chat, one group**: a chat holds at most one group that has not ended, and shows it in its own pane and sidebar row.
 - **The person decides**: their words wake members, stopping one member pauses all, 60 rounds without them pause the room, no agent approves anything for them, and a room never loosens a member's permission mode.
 - **The person's branch is theirs**: Kong merges members' work into the room branch, never into the person's branch.
 - **No overlapping edits**: with own copies, members never share a working folder; in a shared folder, two tasks that change the same file are never in progress at once.
+- **A member runs what its computer has**: its agent and model come from the computer it runs on, never from another computer's settings.
 - **Evidence over word**: what a task changed and which checks passed come from what Kong observed, not from the member's report alone.
 
 ## 13. Not included
 
 - Hive's honeycomb map and its replay slider.
 - Friends' devices and anybody else's agents.
-- Copies of a room on several computers.
+- Copies of a room on several computers, and copying the project to a member's computer.
+- Placing members by how busy a computer is.
 - Changes to Goal or Orchestrator beyond Goal reading rooms instead of Swarm.
 - Merging a room's result into the person's branch without them.

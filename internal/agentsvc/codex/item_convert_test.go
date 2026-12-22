@@ -140,6 +140,32 @@ func TestBuildTurnStartParamsUsesCatalogDefaultEffortWhenUnset(t *testing.T) {
 	}
 }
 
+func TestBuildTurnStartParamsSendsEveryCodexEffort(t *testing.T) {
+	sess := &Session{driver: &Driver{}}
+	for _, effort := range []string{"low", "xhigh", "max", "ultra", "persistent"} {
+		params, _, _ := sess.buildTurnStartParams(context.Background(), turnStartParamsInput{
+			req:       agentsvc.ProviderTurnRequest{Prompt: "hello"},
+			threadID:  "thr-1",
+			effModel:  "gpt-6.3-astra",
+			effEffort: effort,
+			effMode:   agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if params.Effort == nil || string(*params.Effort) != effort {
+			t.Fatalf("effort %q: turn/start carried %v", effort, params.Effort)
+		}
+	}
+	params, _, _ := sess.buildTurnStartParams(context.Background(), turnStartParamsInput{
+		req:       agentsvc.ProviderTurnRequest{Prompt: "hello"},
+		threadID:  "thr-1",
+		effModel:  "gpt-6.3-astra",
+		effEffort: "ultrathink",
+		effMode:   agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if params.Effort != nil {
+		t.Fatalf("a Claude-only effort reached Codex: %v", *params.Effort)
+	}
+}
+
 func TestConvertThreadItemMcpAppMetadata(t *testing.T) {
 	legacyURI := "ui://legacy/app.html"
 	contextURI := "ui://context/app.html"

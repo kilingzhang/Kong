@@ -8,6 +8,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -89,6 +90,9 @@ type agentRuntimeModeLimitEntry struct {
 }
 
 type PaneView struct {
+	// FullChatOf is the group whose chat this pane shows as its own
+	// transcript, because the person stepped out of the group to read it.
+	FullChatOf               string
 	Draft                    string
 	DevicePlacement          kit.DevicePlacementState
 	Scroll                   ui.ScrollState
@@ -243,7 +247,7 @@ func NewFrontendState() FrontendState {
 			NavIndex: -1,
 		},
 		StatCaches: agentFrontendCaches{
-			CodeLinkStatCache:       make(map[string]bool),
+			CodeLinkStatCache:       make(map[string]pathfmt.PathKind),
 			RemoteCodeLinkStatCache: make(map[string]*AgentRemoteStatEntry),
 			GitBranchCache:          make(map[string]*AgentGitBranchEntry),
 			GitSummaryCache:         make(map[string]*agentGitSummaryEntry),

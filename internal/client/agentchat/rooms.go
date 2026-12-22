@@ -189,6 +189,9 @@ func (c *RoomsController) apply(sid string, r agentproto.Room) *RoomEntry {
 	if r.ProjectID != "" {
 		r.ProjectID = c.host.QualifyServerEntityID(sid, r.ProjectID)
 	}
+	if r.Home != "" {
+		r.Home = c.host.QualifyServerEntityID(sid, r.Home)
+	}
 	for i := range r.Members {
 		if r.Members[i].SessionID != "" {
 			r.Members[i].SessionID = c.host.QualifyServerEntityID(sid, r.Members[i].SessionID)
@@ -280,6 +283,27 @@ func (c *RoomsController) ForSession(sessionID string) (*RoomEntry, agentproto.R
 	return best, bestMem, best != nil
 }
 
+// ForHome finds the group a chat became: the room whose home is the
+// session and that has not ended. An ended room hands the chat back to its
+// own transcript (docs/specs/hive.md 3).
+func (c *RoomsController) ForHome(sessionID string) (*RoomEntry, bool) {
+	if c == nil || sessionID == "" {
+		return nil, false
+	}
+	var best *RoomEntry
+	for _, st := range c.servers {
+		for _, e := range st.rooms {
+			if e.Home != sessionID || e.State == agentproto.RoomStateEnded {
+				continue
+			}
+			if best == nil || e.OpenedAtMs > best.OpenedAtMs {
+				best = e
+			}
+		}
+	}
+	return best, best != nil
+}
+
 // Watch has the room's records loaded and kept current while something
 // shows it.
 func (c *RoomsController) Watch(key string) {
@@ -354,14 +378,15 @@ type RoomOpenRequest struct {
 	Starters  []string
 }
 
-// RoomWith is one member asked for: an agent and model, or a kind of work
-// for Kong to fill, on a computer or on the project's.
+// RoomWith is one member asked for: an agent on a computer, by its name or
+// host id, or on the project's.
 type RoomWith struct {
-	Agent    string `json:"agent,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Work     string `json:"work,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Computer string `json:"computer,omitempty"`
+	Agent           string `json:"agent,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	ServiceTier     string `json:"service_tier,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Computer        string `json:"computer,omitempty"`
 }
 
 func (c *RoomsController) openPayload(in RoomOpenRequest) (string, map[string]any) {

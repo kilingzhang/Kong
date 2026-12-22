@@ -76,7 +76,7 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 
 	kit.SettingsHeading(c, p, tx.AgentsOrchestrationHeading())
 	kit.SettingsCard(c, card, func() {
-		kit.SettingsDrillRow(c, "agents-open-profiles", p, tx.SchedProfilesBuiltInHeading(), "", tx.AgentsRoleSlotsCountFmt(4), func() {
+		kit.SettingsDrillRow(c, "agents-open-profiles", p, tx.SchedProfilesBuiltInHeading(), "", tx.AgentsRoleSlotsCountFmt(len(agentproto.BuiltInProfileSlotIDs)-1), func() {
 			s.NavigateSubpage("agent_profiles")
 		})
 		kit.SettingsRule(c, p)

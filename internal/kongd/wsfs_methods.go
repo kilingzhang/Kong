@@ -348,12 +348,13 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 				openErr = err.Error()
 			}
 		}
-		var ok bool
-		var status string
+		mounter := wsfsmount.NewMounter(s.cfg.StateDir)
 		if s.transports.wsfsMounts != nil && s.transports.wsfsMounts.mounter != nil {
-			ok, status = s.transports.wsfsMounts.mounter.CheckAvailable()
-		} else {
-			ok, status = wsfsmount.NewMounter(s.cfg.StateDir).CheckAvailable()
+			mounter = s.transports.wsfsMounts.mounter
+		}
+		ok, status := mounter.CheckAvailable()
+		if opened {
+			s.transports.mountSetup.start(s, func() bool { ok, _ := mounter.CheckAvailable(); return ok }, mountSetupCheckEvery, mountSetupCheckFor)
 		}
 		return kongproto.WSFSOpenSettingsOutput{
 			Opened:                    opened,

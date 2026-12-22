@@ -154,3 +154,76 @@ func TestLeadingMentionDropsOnlyTheName(t *testing.T) {
 		}
 	}
 }
+
+// A word to one member after a conclusion starts a round of its own: the
+// next conclusion never folds the earlier one or that word away.
+func TestWordAfterAConclusionStartsItsOwnRound(t *testing.T) {
+	you := agentproto.RoomAuthorPerson
+	e := testRoom(
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Any risks left?", All: true}},
+		say("m1", "Ordering.", ""),
+		say("m2", "Parsing.", ""),
+		finished("m2", "Two risks: ordering and parsing."),
+		say(you, "Altair, add a README example.", "m3"),
+		agentproto.RoomRecord{Author: "m3", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t3", Title: "README example"}},
+		agentproto.RoomRecord{Author: "m3", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t3", Action: agentproto.RoomTaskTake}},
+		finished("m2", "The README example matches."),
+	)
+	rows := foldRounds(buildFeed(e, tx))
+	var kinds []rowKind
+	for _, r := range rows {
+		kinds = append(kinds, r.kind)
+	}
+	want := []rowKind{rowRound, rowPerson, rowFinished}
+	if len(kinds) != len(want) {
+		t.Fatalf("rows = %v (%q), want kinds %v", kinds, rowTexts(rows), want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("row %d is %v, want %v; rows %q", i, kinds[i], want[i], rowTexts(rows))
+		}
+	}
+	if rows[0].summary != "Two risks: ordering and parsing." || len(rows[0].answers) != 2 {
+		t.Fatalf("the earlier round reads %q with %d answers", rows[0].summary, len(rows[0].answers))
+	}
+	if rows[1].text != "Altair, add a README example." || rows[2].text != "The README example matches." {
+		t.Fatalf("the latest round reads %q", rowTexts(rows[1:]))
+	}
+}
+
+func TestCheckChipsShowEachCommandsLatestRun(t *testing.T) {
+	got := latestRuns([]agentproto.RoomCheck{
+		{Command: "go test ./...", Passed: false},
+		{Command: "go vet ./...", Passed: true},
+		{Command: "go test ./... ", Passed: true},
+	})
+	if len(got) != 2 || got[0].Command != "go test ./... " || !got[0].Passed || got[1].Command != "go vet ./..." {
+		t.Fatalf("latest runs = %+v", got)
+	}
+}
+
+// Where each member answers alone, their results are the answers the
+// conclusion gathers, not work folded away.
+func TestEachAnswersGatherUnderTheConclusion(t *testing.T) {
+	you := agentproto.RoomAuthorPerson
+	e := testRoom(
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: "JSON or SQLite?", Mode: agentproto.RoomModeEach}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m1", Name: "Jade", Agent: "codex"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m2", Name: "Lyra", Agent: "codex"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t1", Title: "Jade's answer", For: "m1"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskGive, Member: "m1"}},
+		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskFinish, Result: "JSON is fine."}},
+		agentproto.RoomRecord{Author: "m2", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t2", Action: agentproto.RoomTaskFinish, Result: "Keep JSON."}},
+		finished("m1", "Keep JSON."),
+	)
+	e.Mode = agentproto.RoomModeEach
+	rows := foldRounds(buildFeed(e, tx))
+	// Who joined stays in sight: a fold with no task and no message in it
+	// would only say "0 tasks · 0 messages".
+	if len(rows) != 3 || rows[1].kind != rowSystem || rows[2].kind != rowFinished {
+		t.Fatalf("rows = %q", rowTexts(rows))
+	}
+	if fin := rows[2]; len(fin.answers) != 2 || len(fin.work) != 0 {
+		t.Fatalf("conclusion gathers %q, folds %q", rowTexts(fin.answers), rowTexts(fin.work))
+	}
+}

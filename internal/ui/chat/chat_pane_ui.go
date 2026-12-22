@@ -29,6 +29,13 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			_, _, inact, _ := kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), t, p)
 			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
 		}
+		if blk.RoomID == "" && blk.SessionID != "" {
+			// The chat on screen became a group: show the group in its place.
+			if key := a.chatGroupKey(blk, blk.SessionID); key != "" {
+				blk.RoomID = key
+				a.Host.InvalidateAllWindows()
+			}
+		}
 		if blk.RoomID != "" {
 			a.Host.RenderRoomPane(c, RoomPaneOpts{Theme: t, Palette: p, Metrics: m, Tx: tx, Block: blk, PaneW: paneW})
 			return

@@ -138,6 +138,17 @@ type NodeCapabilities struct {
 	Features                   []string `json:"features,omitempty"`
 }
 
+// MountStatus is whether the device can open another computer's project
+// files: AttachedWorkspaceStatusReady, also for one that does not say, or
+// what keeps it from it.
+func (c NodeCapabilities) MountStatus() string {
+	status := strings.TrimSpace(c.AttachedWorkspaceStatus)
+	if c.SupportsAttachedWorkspace || status == "" {
+		return AttachedWorkspaceStatusReady
+	}
+	return status
+}
+
 // NodeChannelManifest lists the roads a device's one link is reached on.
 // The device key (P2P.EndpointID) is the device's identity.
 type NodeChannelManifest struct {

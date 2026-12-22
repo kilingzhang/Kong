@@ -1,7 +1,6 @@
 package room
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -10,38 +9,6 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
-
-// workKinds are the kinds of work Kong fills a member for, from the user's
-// model slots, in the order the sheet offers them.
-var workKinds = []string{
-	agentproto.ProfileSlotExecutor,
-	agentproto.ProfileSlotVerifier,
-	agentproto.ProfileSlotPlanner,
-	agentproto.ProfileSlotResearcher,
-}
-
-func workLabel(tx locales.Messages, work string) string {
-	switch work {
-	case agentproto.ProfileSlotVerifier:
-		return tx.RoomWorkCheck()
-	case agentproto.ProfileSlotPlanner:
-		return tx.RoomWorkPlan()
-	case agentproto.ProfileSlotResearcher:
-		return tx.RoomWorkResearch()
-	}
-	return tx.RoomWorkBuild()
-}
-
-// memberDraft is one member the sheet asks for: a kind of work Kong fills,
-// or an agent and model the person picks, on a computer.
-type memberDraft struct {
-	pick                        bool
-	work                        string
-	engine, model, effort, tier string
-	picker                      kit.ModelPickerUI
-	// computer is a server id; "" runs the member on the room's computer.
-	computer string
-}
 
 // OpenSheet opens a room (docs/specs/hive.md 7.1), or adds members to one.
 type OpenSheet struct {
@@ -55,6 +22,9 @@ type OpenSheet struct {
 	sessionID string
 	goal      string
 	members   []*memberDraft
+	// filled marks rows Kong filled in: they follow what the computer says it
+	// has until the person changes one.
+	filled bool
 	// mode is 0 for Split the work, 1 for Each on their own; files is 0 for
 	// Kong's choice, 1 for own copies, 2 for one shared folder.
 	mode, files int
@@ -70,14 +40,21 @@ func (ctrl *Controller) serverOf(id string) string {
 // OpenNew shows the sheet that opens a room in a project, from a chat when
 // sessionID is set, with goal written in already.
 func (ctrl *Controller) OpenNew(projectID, sessionID, goal string) {
-	s := OpenSheet{open: true, projectID: projectID, sessionID: sessionID, goal: strings.TrimSpace(goal)}
-	if sessionID != "" {
-		s.members = []*memberDraft{{pick: true, work: agentproto.ProfileSlotExecutor}, {pick: true, work: agentproto.ProfileSlotVerifier}}
-	} else {
-		s.members = []*memberDraft{{pick: true, work: agentproto.ProfileSlotExecutor}, {pick: true, work: agentproto.ProfileSlotExecutor}, {pick: true, work: agentproto.ProfileSlotVerifier}}
+	// A chat that is a group already goes back to its group, with what the
+	// person wrote waiting in the composer.
+	if e, ok := ctrl.host.Rooms().ForHome(sessionID); ok {
+		if goal = strings.TrimSpace(goal); goal != "" {
+			if ctrl.drafts == nil {
+				ctrl.drafts = map[string]string{}
+			}
+			ctrl.drafts[e.Key] = goal
+		}
+		ctrl.host.OpenRoom(e.Key)
+		return
 	}
-	ctrl.sheet = s
-	ctrl.host.LoadAgents(ctrl.serverOf(kit.FirstNonEmptyString(sessionID, projectID)))
+	ctrl.sheet = OpenSheet{open: true, projectID: projectID, sessionID: sessionID, goal: strings.TrimSpace(goal), filled: true}
+	ctrl.fillMembers()
+	ctrl.host.LoadAgents(ctrl.roomServer())
 }
 
 // OpenInvite shows the sheet that adds members to a room.
@@ -86,30 +63,13 @@ func (ctrl *Controller) OpenInvite(roomKey string) {
 	if !ok {
 		return
 	}
-	ctrl.sheet = OpenSheet{open: true, invite: roomKey, projectID: e.ProjectID, members: []*memberDraft{{pick: true, work: agentproto.ProfileSlotExecutor}}}
+	ctrl.sheet = OpenSheet{open: true, invite: roomKey, projectID: e.ProjectID, filled: true}
+	ctrl.fillMembers()
 	ctrl.host.LoadAgents(e.ServerID)
 }
 
 // SheetOpen reports whether the open sheet shows.
 func (ctrl *Controller) SheetOpen() bool { return ctrl.sheet.open }
-
-// with is what the sheet asks the room's computer for.
-func (ctrl *Controller) with(roomServer string) []agentchat.RoomWith {
-	var out []agentchat.RoomWith
-	for _, d := range ctrl.sheet.members {
-		w := agentchat.RoomWith{}
-		if d.pick {
-			w.Work = d.work
-		} else {
-			w.Agent, w.Model = agentproto.NormalizeEngine(d.engine), strings.TrimSpace(d.model)
-		}
-		if d.computer != "" && d.computer != roomServer {
-			w.Computer = ctrl.host.ServerLabel(d.computer)
-		}
-		out = append(out, w)
-	}
-	return out
-}
 
 func (ctrl *Controller) submitSheet(tx locales.Messages) {
 	s := &ctrl.sheet
@@ -122,12 +82,11 @@ func (ctrl *Controller) submitSheet(tx locales.Messages) {
 	s.busy, s.err = true, ""
 	rooms := ctrl.host.Rooms()
 	if s.invite != "" {
-		e, ok := rooms.Room(s.invite)
-		if !ok {
+		if _, ok := rooms.Room(s.invite); !ok {
 			s.busy, s.err = false, tx.RoomMissingDesc()
 			return
 		}
-		rooms.Invite(s.invite, ctrl.with(e.ServerID), func(err error) {
+		rooms.Invite(s.invite, ctrl.with(tx), func(err error) {
 			s.busy = false
 			if err != nil {
 				s.err = ctrl.host.FormatError(err)
@@ -137,7 +96,7 @@ func (ctrl *Controller) submitSheet(tx locales.Messages) {
 		})
 		return
 	}
-	req := agentchat.RoomOpenRequest{ProjectID: s.projectID, SessionID: s.sessionID, Goal: strings.TrimSpace(s.goal), With: ctrl.with(ctrl.serverOf(kit.FirstNonEmptyString(s.sessionID, s.projectID)))}
+	req := agentchat.RoomOpenRequest{ProjectID: s.projectID, SessionID: s.sessionID, Goal: strings.TrimSpace(s.goal), With: ctrl.with(tx)}
 	if s.mode == 1 {
 		req.Mode = agentproto.RoomModeEach
 	}
@@ -178,9 +137,14 @@ func (ctrl *Controller) RenderOverlays(c *ui.Context, p kit.Palette, tx locales.
 		return
 	}
 	s := &ctrl.sheet
+	ctrl.settleMembers()
 	title, desc, ok := tx.RoomOpenTitle(), tx.RoomOpenDesc(), tx.RoomOpenOK()
-	if s.invite != "" {
+	switch {
+	case s.invite != "":
 		title, desc, ok = tx.RoomAddMembers(), tx.RoomInviteDesc(), tx.RoomInviteOK()
+	case s.sessionID != "":
+		// The chat becomes the group (docs/specs/hive.md 3).
+		title, desc, ok = tx.RoomMakeGroupTitle(), tx.RoomMakeGroupDesc(), tx.RoomMakeGroupOK()
 	}
 	ctrl.dialog(c, dialogSpec{key: "room-open-sheet", open: &s.open, width: 520, close: ctrl.closeSheet, body: func(maxH float32) {
 		dialogTitle(c, p, title, desc)
@@ -207,6 +171,7 @@ func (ctrl *Controller) RenderOverlays(c *ui.Context, p kit.Palette, tx locales.
 			} else {
 				ready = len(s.members) > 0
 			}
+			ready = ready && ctrl.membersCanStart(tx)
 			label := ok
 			if s.busy {
 				label = tx.RoomOpening()
@@ -214,105 +179,6 @@ func (ctrl *Controller) RenderOverlays(c *ui.Context, p kit.Palette, tx locales.
 			kit.SettingsPrimaryButton(c, "room-open-ok", p, label).Grow(1).Basis(0).MinHeight(h).Disabled(s.busy || !ready).OnClick(func() { ctrl.submitSheet(tx) })
 		})
 	}})
-}
-
-func (ctrl *Controller) sheetMembers(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	s := &ctrl.sheet
-	formField(c, p, tx.RoomMembers(), func() {
-		if s.sessionID != "" {
-			ui.Text(c, tx.RoomOpenerJoins()).FontSize(12).TextColor(p.Muted)
-		}
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			for i, d := range s.members {
-				ctrl.memberDraftRow(c, p, tx, i, d)
-			}
-		})
-		if len(s.members) < 8 {
-			kit.SettingsButton(c, "room-open-add-member", p, tx.RoomAddMember()).AlignSelf(ui.Start).Disabled(s.busy).OnClick(func() {
-				s.members = append(s.members, &memberDraft{pick: true, work: agentproto.ProfileSlotExecutor})
-			})
-		}
-	})
-}
-
-// memberDraftRow is one member: Kong picks for a kind of work, or the agent
-// and model the person picks; and the computer it runs on.
-func (ctrl *Controller) memberDraftRow(c *ui.Context, p kit.Palette, tx locales.Messages, i int, d *memberDraft) {
-	s := &ctrl.sheet
-	key := "room-draft-" + strconv.Itoa(i)
-	roomServer := ctrl.serverOf(kit.FirstNonEmptyString(s.sessionID, s.projectID))
-	if s.invite != "" {
-		if e, ok := ctrl.host.Rooms().Room(s.invite); ok {
-			roomServer = e.ServerID
-		}
-	}
-	ui.Column(c.Key(key)).FillWidth().Padding(10, 10, 10, 12).Gap(8).Radius(10).Background(p.Text.Alpha(.035)).Border(1, p.Border).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			who := tx.RoomKongPicksFmt(workLabel(tx, d.work))
-			if !d.pick {
-				who = tx.RoomChooseAgent()
-			}
-			whoBtn := kit.SettingsButton(c, key+"-who", p, who+" ▾").Disabled(s.busy)
-			ctrl.host.AttachMenu(c, p, whoBtn, key+"-who-menu", tx.RoomMemberWho(), func() []kit.ActionSheetItem {
-				var items []kit.ActionSheetItem
-				for _, w := range workKinds {
-					items = append(items, kit.ActionSheetItem{Label: tx.RoomKongPicksFmt(workLabel(tx, w)), Checked: d.pick && d.work == w, Run: func() {
-						d.pick, d.work = true, w
-					}})
-				}
-				items = append(items, kit.ActionSheetItem{Separator: true}, kit.ActionSheetItem{Label: tx.RoomChooseAgent(), Checked: !d.pick, Run: func() {
-					if d.pick {
-						d.pick = false
-						if d.engine == "" {
-							d.engine = ctrl.host.DefaultEngine(kit.FirstNonEmptyString(d.computer, roomServer))
-						}
-						d.picker.Reset(d.engine)
-					}
-				}})
-				return items
-			})
-			if ids := ctrl.host.ConnectedServerIDs(); len(ids) > 1 {
-				place := tx.RoomOnProjectComputer()
-				if d.computer != "" && d.computer != roomServer {
-					place = tx.RoomOnComputerFmt(ctrl.host.ServerLabel(d.computer))
-				}
-				placeBtn := kit.SettingsButton(c, key+"-where", p, place+" ▾").Disabled(s.busy).Shrink(1).MinWidth(0)
-				ctrl.host.AttachMenu(c, p, placeBtn, key+"-where-menu", tx.RoomMemberWhere(), func() []kit.ActionSheetItem {
-					items := []kit.ActionSheetItem{{Label: tx.RoomOnProjectComputer(), Checked: d.computer == "" || d.computer == roomServer, Run: func() { d.computer = "" }}}
-					for _, sid := range ids {
-						if sid == roomServer {
-							continue
-						}
-						items = append(items, kit.ActionSheetItem{Label: ctrl.host.ServerLabel(sid), Checked: d.computer == sid, Run: func() {
-							d.computer = sid
-							ctrl.host.LoadAgents(sid)
-						}})
-					}
-					return items
-				})
-			}
-			ui.Box(c).Grow(1)
-			if len(s.members) > 1 || s.sessionID != "" {
-				rm := ui.ButtonBase(c.Key(key+"-rm")).Size(24, 24).Radius(6).Center().Shrink(0).Label(tx.RoomRemoveMember()).Tooltip(tx.RoomRemoveMember()).Disabled(s.busy)
-				tone := p.Muted
-				if kit.TouchHover(c, rm) {
-					rm.Background(p.Hover)
-					tone = p.Text
-				}
-				rm.Children(func() { kit.CloseIcon.View(c, 12, tone) })
-				rm.OnClick(func() {
-					d.picker.Close()
-					s.members = append(s.members[:i:i], s.members[i+1:]...)
-				})
-			}
-		})
-		if !d.pick {
-			ctrl.host.RenderAgentFields(c, p, kit.ModelRuntimeFieldsOpts{
-				Key: key + "-agent", ServerID: kit.FirstNonEmptyString(d.computer, roomServer), Engine: &d.engine, Model: &d.model, Effort: &d.effort, ServiceTier: &d.tier,
-				Picker: &d.picker, Disabled: s.busy, NameAgent: true,
-			})
-		}
-	})
 }
 
 // sheetHow is Split the work or Each on their own, and how the members share

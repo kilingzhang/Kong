@@ -410,16 +410,12 @@
       "type": "array"
      },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
       "type": "string"
      },
      "model": {
       "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
       "type": "string"
-     },
-     "prefer_hetero_author": {
-      "description": "verifier prefers a different vendor than the author under review",
-      "type": "boolean"
      },
      "provider_instance_id": {
       "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
@@ -777,16 +773,12 @@
     "type": "array"
    },
    "id": {
-    "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+    "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
     "type": "string"
    },
    "model": {
     "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
     "type": "string"
-   },
-   "prefer_hetero_author": {
-    "description": "verifier prefers a different vendor than the author under review",
-    "type": "boolean"
    },
    "profile": {
     "properties": {
@@ -878,16 +870,12 @@
       "type": "array"
      },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
       "type": "string"
      },
      "model": {
       "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
       "type": "string"
-     },
-     "prefer_hetero_author": {
-      "description": "verifier prefers a different vendor than the author under review",
-      "type": "boolean"
      },
      "provider_instance_id": {
       "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
@@ -1236,7 +1224,10 @@
       "name": {
        "type": "string"
       },
-      "work": {
+      "reasoning_effort": {
+       "type": "string"
+      },
+      "service_tier": {
        "type": "string"
       }
      },
@@ -1292,7 +1283,10 @@
       "name": {
        "type": "string"
       },
-      "work": {
+      "reasoning_effort": {
+       "type": "string"
+      },
+      "service_tier": {
        "type": "string"
       }
      },
@@ -1628,16 +1622,12 @@
       "type": "array"
      },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
       "type": "string"
      },
      "model": {
       "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
       "type": "string"
-     },
-     "prefer_hetero_author": {
-      "description": "verifier prefers a different vendor than the author under review",
-      "type": "boolean"
      },
      "provider_instance_id": {
       "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
@@ -1774,7 +1764,7 @@
  "agent.session.check": {
   "properties": {
    "agent": {
-    "description": "empty: the verifier, on another engine when there is one",
+    "description": "empty: an agent on another engine when there is one",
     "type": "string"
    },
    "model": {
@@ -2130,16 +2120,12 @@
         "type": "array"
        },
        "id": {
-        "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+        "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
         "type": "string"
        },
        "model": {
         "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
         "type": "string"
-       },
-       "prefer_hetero_author": {
-        "description": "verifier prefers a different vendor than the author under review",
-        "type": "boolean"
        },
        "provider_instance_id": {
         "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
@@ -2340,16 +2326,12 @@
       "type": "array"
      },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
       "type": "string"
      },
      "model": {
       "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
       "type": "string"
-     },
-     "prefer_hetero_author": {
-      "description": "verifier prefers a different vendor than the author under review",
-      "type": "boolean"
      },
      "provider_instance_id": {
       "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
@@ -2754,10 +2736,23 @@
  },
  "agent.sidechat.create": {
   "properties": {
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "engine": {
+    "description": "Engine is the side chat's agent. Empty keeps the parent's. When it is set, ServiceTier, ContextWindow, AlwaysThinking and Ultracode are taken as sent.",
+    "type": "string"
+   },
    "model": {
     "type": "string"
    },
    "parent_session_id": {
+    "type": "string"
+   },
+   "provider_instance_id": {
     "type": "string"
    },
    "reasoning_effort": {
@@ -2766,8 +2761,14 @@
    "runtime_mode": {
     "type": "string"
    },
+   "service_tier": {
+    "type": "string"
+   },
    "title": {
     "type": "string"
+   },
+   "ultracode": {
+    "type": "boolean"
    }
   },
   "type": "object"
@@ -3231,16 +3232,12 @@
       "type": "array"
      },
      "id": {
-      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "description": "\"inherit\" | \"planner\" | \"executor\" | custom ID",
       "type": "string"
      },
      "model": {
       "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
       "type": "string"
-     },
-     "prefer_hetero_author": {
-      "description": "verifier prefers a different vendor than the author under review",
-      "type": "boolean"
      },
      "provider_instance_id": {
       "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",

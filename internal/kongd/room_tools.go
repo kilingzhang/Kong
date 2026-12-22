@@ -5,7 +5,6 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
@@ -41,24 +40,15 @@ func newRoomModule(svc *agentsvc.Service, opts SchedulingRuntimeOptions) *room.M
 }
 
 // roomMemberStarter starts the session of a member Kong adds to a room: the
-// agent and model asked for, or the user's model slot for its kind of work,
-// placed by Kong's device rules, in the caller's project and permission mode.
+// agent and model settled on for its computer, in the caller's project and
+// permission mode.
 // A bot's member is the bot's work, as the room is (docs/specs/hive.md 7.6).
 func roomMemberStarter(svc *agentsvc.Service) room.MemberStarter {
 	return func(ctx context.Context, caller agentproto.Session, w room.With, title string) (agentproto.Session, error) {
-		var sel agentproto.ExecutionProfile
-		if strings.TrimSpace(w.Agent) == "" {
-			slot := w.Work
-			if slot == "" {
-				slot = agentproto.ProfileSlotExecutor
-			}
-			prof, err := svc.ResolveProfile(slot, caller, nil)
-			if err != nil {
-				return agentproto.Session{}, err
-			}
-			sel = svc.RunnableProfile(ctx, prof, caller)
-		} else {
-			sel = agentproto.NewUserSelectionProfile(w.Agent, w.Model, "", "")
+		sel := agentproto.NewUserSelectionProfile(w.Agent, w.Model, w.ReasoningEffort, w.ServiceTier)
+		// The opener's own agent runs with the opener's account.
+		if own := caller.EffectiveUserSelection(); w.Computer == "" && own.ServerID == "" && agentproto.EngineForProfile(own) == w.Agent {
+			sel.ProviderInstanceID = agentproto.NormalizeExecutionProfile(own).ProviderInstanceID
 		}
 		// A member on another computer works on this one's files through
 		// Kong's network (docs/specs/remote-attached-workspaces.md 8.3).

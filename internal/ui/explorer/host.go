@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -120,8 +121,7 @@ type FilesystemPort interface {
 	FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error)
 	RemoteMediaStreamURL(serverID, path string) string
 	ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error
-	CachedFileExists(absPath string) bool
-	CachedFileExistsForServer(serverID, absPath string) (bool, bool)
+	CachedPathForServer(serverID, absPath string) (pathfmt.PathStat, bool)
 	EvictCodeLinkStatCache(serverID, absPath string) bool
 	InvalidateCodeLinkCachesForServer(serverID string)
 	CacheRemoteAudioPath(key, localPath string)

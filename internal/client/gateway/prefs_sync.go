@@ -141,7 +141,7 @@ func ClientStateConfigPath() string {
 
 func (g *Manager) FollowUpBehavior() string {
 	if g == nil {
-		return prefs.FollowUpBehaviorQueue
+		return prefs.FollowUpBehaviorSteer
 	}
 	return prefs.NormalizeFollowUpBehavior(g.prefs.Interface.FollowUpBehavior)
 }

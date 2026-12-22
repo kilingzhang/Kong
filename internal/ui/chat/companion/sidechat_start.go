@@ -33,13 +33,9 @@ func (ctrl *Controller) dispatchSideChatStart(in sideChatStartInput) {
 		restoreComposerDraft()
 		return
 	}
-	model, effort, sandbox, serviceTier := ctrl.host.ResolvePaneTurnOptions(parentBlockID)
-	opts := agentproto.CreateSideChatOptions{
-		ParentSessionID: parent.ID,
-		Model:           model,
-		ReasoningEffort: effort,
-		RuntimeMode:     sandbox,
-	}
+	selection, sandbox := ctrl.host.PaneShownSelection(parentBlockID)
+	opts := sideChatOptions(parent.ID, selection, sandbox)
+	engine, model, effort, serviceTier := opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier
 	sid, _ := ctrl.host.SplitServerEntityID(parent.ID)
 	recordOpenFailure := func(stage, sessionID string, err error) {
 		if !ctrl.host.DiagEnabled() {
@@ -101,6 +97,7 @@ func (ctrl *Controller) dispatchSideChatStart(in sideChatStartInput) {
 			ctrl.host.SubmitAgentTurn(SubmitTurnOpts{
 				SessionID:   sess.ID,
 				Prompt:      sendPrompt,
+				Engine:      engine,
 				Model:       model,
 				Effort:      effort,
 				SandboxMode: sandbox,
@@ -196,6 +193,9 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 		ctrl.host.InvalidateAllWindows()
 		return
 	}
+	// Read the picks before the pane turns into a starting session.
+	selection, sandbox := ctrl.host.PaneShownSelection(req.BlockID)
+	opts := sideChatOptions(parent.ID, selection, sandbox)
 	prep := ctrl.host.PrepareDraftSideChatStart(DraftStartOpts{
 		BlockID:     req.BlockID,
 		ProjectID:   parent.ProjectID,
@@ -213,12 +213,6 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 	}
 	ctrl.host.InvalidateAllWindows()
 
-	opts := agentproto.CreateSideChatOptions{
-		ParentSessionID: parent.ID,
-		Model:           req.Model,
-		ReasoningEffort: req.Effort,
-		RuntimeMode:     req.SandboxMode,
-	}
 	sid, _ := ctrl.host.SplitServerEntityID(parent.ID)
 	failCreate := func(err error) {
 		restoreFailed(prep.Attachments, prep.Media, prep.Skills, prep.Mentions)
@@ -241,6 +235,7 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 			SessionID:   sess.ID,
 			BlockID:     req.BlockID,
 			Prompt:      req.Prompt,
+			Engine:      opts.Engine,
 			Model:       req.Model,
 			Effort:      req.Effort,
 			SandboxMode: req.SandboxMode,
@@ -280,4 +275,20 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 			bindAndStart(out.Session, out.Index)
 		})
 	})
+}
+
+// sideChatOptions asks for a side chat on the selection a composer shows.
+func sideChatOptions(parentSessionID string, selection agentproto.ExecutionProfile, runtimeMode string) agentproto.CreateSideChatOptions {
+	return agentproto.CreateSideChatOptions{
+		ParentSessionID:    parentSessionID,
+		Engine:             agentproto.EngineForProfile(selection),
+		ProviderInstanceID: selection.ProviderInstanceID,
+		Model:              selection.Model,
+		ReasoningEffort:    selection.Effort,
+		ServiceTier:        selection.ServiceTier,
+		ContextWindow:      selection.ContextWindow,
+		AlwaysThinking:     selection.AlwaysThinking,
+		Ultracode:          selection.Ultracode,
+		RuntimeMode:        runtimeMode,
+	}
 }

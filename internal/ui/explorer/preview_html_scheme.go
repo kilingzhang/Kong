@@ -133,6 +133,9 @@ func (r *htmlPreviewRegistry) serve(w http.ResponseWriter, req *http.Request, ca
 		http.NotFound(w, req)
 		return
 	}
+	if serveAssetViewer(w, req) {
+		return
+	}
 	targetPath, ok := m.ResolveURLPath(req.URL.Path)
 	if !ok {
 		http.NotFound(w, req)

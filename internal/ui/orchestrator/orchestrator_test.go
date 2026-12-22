@@ -9,8 +9,8 @@ import (
 )
 
 func TestParseOrchestratorCommands(t *testing.T) {
-	act, pl, ex, ok := ParseOrchestratorCommand("/orc on verifier executor")
-	if !ok || act != "enable" || pl != "verifier" || ex != "executor" {
+	act, pl, ex, ok := ParseOrchestratorCommand("/orc on auditor executor")
+	if !ok || act != "enable" || pl != "auditor" || ex != "executor" {
 		t.Fatalf("ParseOrchestratorCommand got (%q, %q, %q, %v)", act, pl, ex, ok)
 	}
 	act, _, _, ok = ParseOrchestratorCommand("/orchestrator off")

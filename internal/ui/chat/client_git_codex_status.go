@@ -1,15 +1,15 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
-	"kong/internal/ui/kit"
 	"context"
 	"github.com/egoist/mygo"
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"os"
 	"path"
 	"path/filepath"
@@ -637,6 +637,20 @@ func (a *Controller) BindActivePaneToRoom(roomKey string) {
 			}
 		}
 	}
+	// A group lives in its chat: open the chat, and show the group there.
+	if e, ok := a.Host.Rooms().Room(roomKey); ok && e.Home != "" {
+		if _, found := a.AgentFindSession(e.Home); found {
+			a.BindWorkspaceSession(e.Home, "")
+			if win := wl.ActiveWindow(); win != nil {
+				if blk := wl.Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == kit.BlockKindAgentChat && blk.SessionID == e.Home {
+					a.State.EnsurePaneView(blk.ID).FullChatOf = ""
+					blk.RoomID = roomKey
+				}
+			}
+			a.Host.InvalidateAllWindows()
+			return
+		}
+	}
 	_, blk := a.workspaceChatTarget("")
 	if blk == nil {
 		return
@@ -649,6 +663,36 @@ func (a *Controller) BindActivePaneToRoom(roomKey string) {
 	}
 	a.Host.EnterPhoneThreadView()
 	a.RecordWorkspaceNav()
+	a.Host.InvalidateAllWindows()
+}
+
+// chatGroupKey is the group a chat grew into, which a block showing the chat
+// shows in its place: none when the person stepped out to the chat's own
+// transcript, or when the group ended (docs/specs/hive.md 3).
+func (a *Controller) chatGroupKey(blk *kit.UIBlock, sessionID string) string {
+	if blk == nil || sessionID == "" || a.isSideChatBlock(blk) {
+		return ""
+	}
+	e, ok := a.Host.Rooms().ForHome(sessionID)
+	if !ok || a.State.EnsurePaneView(blk.ID).FullChatOf == e.Key {
+		return ""
+	}
+	return e.Key
+}
+
+// OpenFullChat opens a session as its own transcript, also when it is the
+// chat a group lives in: the person steps out of the group to read it.
+func (a *Controller) OpenFullChat(sessionID string) {
+	a.BindWorkspaceSession(sessionID, "")
+	for _, blk := range a.Host.EnsureLayout().Blocks {
+		if blk == nil || blk.Kind != kit.BlockKindAgentChat || blk.SessionID != sessionID || blk.RoomID == "" {
+			continue
+		}
+		if e, ok := a.Host.Rooms().Room(blk.RoomID); ok && e.Home == sessionID {
+			a.State.EnsurePaneView(blk.ID).FullChatOf = e.Key
+			blk.RoomID = ""
+		}
+	}
 	a.Host.InvalidateAllWindows()
 }
 

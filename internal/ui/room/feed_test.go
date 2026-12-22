@@ -93,8 +93,8 @@ func TestFeedShowsTaskChangesAndLeavesOutWhatCardsCarry(t *testing.T) {
 		{rowSystem, "Sum totals went to Lyra"},
 		{rowWarn, "Lyra put Sum totals back: Needs the parser"},
 		{rowWarn, "Sum totals conflicts in a.go, b.go"},
-		{rowSystem, "You paused the room"},
-		{rowSystem, "The room goes on"},
+		{rowSystem, "You paused the hive"},
+		{rowSystem, "The hive goes on"},
 		{rowSystem, "Orin reviews the work"},
 		{rowFinished, "All good."},
 	}
@@ -142,27 +142,6 @@ func TestSameGroupKeepsOneMembersCloseMessagesTogether(t *testing.T) {
 	}
 }
 
-func TestMentionReadsALeadingName(t *testing.T) {
-	v := &view{e: testRoom()}
-	cases := []struct {
-		draft, member, rest string
-		ok                  bool
-	}{
-		{"@Jade fix it", "m1", "fix it", true},
-		{"@jade, fix it", "m1", "fix it", true},
-		{"  @Lyra:\nhello", "m2", "hello", true},
-		{"@Jadeite hi", "", "@Jadeite hi", false},
-		{"hello @Jade", "", "hello @Jade", false},
-		{"@Nobody hi", "", "@Nobody hi", false},
-	}
-	for _, tc := range cases {
-		m, rest, ok := v.mentioned(tc.draft)
-		if ok != tc.ok || m.ID != tc.member || rest != tc.rest {
-			t.Errorf("mentioned(%q) = %q %q %v, want %q %q %v", tc.draft, m.ID, rest, ok, tc.member, tc.rest, tc.ok)
-		}
-	}
-}
-
 func TestElapsedReadsAsAClock(t *testing.T) {
 	for d, want := range map[int]string{0: "0:00", 42: "0:42", 725: "12:05", 3729: "1:02:09"} {
 		if got := elapsed(timeSeconds(d)); got != want {
@@ -202,4 +181,54 @@ func TestBotCardPreviewIsPlainWords(t *testing.T) {
 			t.Errorf("plainPreview(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// A word to everyone says how many woke up then, not how many are in the
+// room now; a plain word says the lead answers it.
+func TestDeliveryLineCountsWhoWasThere(t *testing.T) {
+	you := agentproto.RoomAuthorPerson
+	e := testRoom(
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m1", Name: "Jade"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m2", Name: "Lyra"}},
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "All of you", All: true}},
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m3", Name: "Orin"}},
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Lead, please"}},
+	)
+	e.Lead = "m1"
+	v := &view{e: e, tx: tx}
+	var lines []string
+	for _, r := range buildFeed(e, tx) {
+		if r.kind == rowPerson {
+			lines = append(lines, v.delivery(r))
+		}
+	}
+	want := []string{tx.RoomDeliveredAllFmt(2), tx.RoomDeliveredFmt("Jade")}
+	if len(lines) != 2 || lines[0] != want[0] || lines[1] != want[1] {
+		t.Fatalf("delivery lines %q, want %q", lines, want)
+	}
+}
+
+// The chat's own agent was there before the room: only the others join.
+func TestChatsOwnAgentDoesNotJoin(t *testing.T) {
+	e := testRoom(
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: "Build a ledger"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m1", Name: "Jade", SessionID: "s-home"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m2", Name: "Lyra"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m3", Name: "Orin"}},
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Hello all", All: true}},
+	)
+	e.Home = "s-home"
+	rows := buildFeed(e, tx)
+	if got := rowTexts(rows); len(got) != 3 || got[1] != "Lyra and Orin joined" {
+		t.Fatalf("feed = %q", got)
+	}
+	if rows[2].members != 3 {
+		t.Fatalf("the word to everyone counts %d members, want 3", rows[2].members)
+	}
+}
+
+// buildFeed builds the feed of a room that grew out of a chat when it has a
+// home, as the tests' rooms do.
+func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
+	return buildChatFeed(e, tx, e.Home != "")
 }

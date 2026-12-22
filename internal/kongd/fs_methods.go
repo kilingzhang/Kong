@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -77,6 +78,22 @@ func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (stri
 	return target, home, nil
 }
 
+// resolveFSReadPathForCaller is resolveFSPathForCaller for the calls that
+// only read one file. The user's devices also read there what an agent made
+// inside Kong's state directory, so a picture in a chat opens on all of them.
+func (s *Server) resolveFSReadPathForCaller(p kongproto.Principal, raw string) (string, *kongproto.APIError) {
+	target, _, apiErr := s.resolveFSPathForCaller(p, raw)
+	if apiErr == nil {
+		return target, nil
+	}
+	if isYourDevice(p) {
+		if target, _, err := resolveFSPath(raw); err == nil && s.fsPathIsAgentArtifact(target) {
+			return target, nil
+		}
+	}
+	return "", apiErr
+}
+
 // fsSharedStateEntries are the top-level folders of the daemon's state
 // directory that hold what the user made in Kong: attachments, pasted
 // images, cards, session worktrees and Creation projects.
@@ -138,6 +155,31 @@ func (s *Server) fsPathIsBotFile(path string) bool {
 		}
 		bots := filepath.Dir(dir)
 		return agentproto.IsBotFile(filepath.Base(dir), name) && filepath.Base(bots) == "bots" && s.fsDirIsStateDir(filepath.Dir(bots))
+	}
+	return is(path) && is(fsResolveSymlinks(path))
+}
+
+// fsPathIsAgentArtifact reports whether path lies in the folder an agent keeps
+// for one conversation: what it screenshots, draws and writes for the user.
+// Antigravity is the one harness whose home is inside the state directory
+// (providers/antigravity/<instance>/antigravity-acp/brain/<conversation>).
+// The logins and databases beside that folder stay private, and a link that
+// leads out of it is not one.
+func (s *Server) fsPathIsAgentArtifact(path string) bool {
+	is := func(target string) bool {
+		var below []string // nearest first
+		for dir := target; !s.fsDirIsStateDir(dir); {
+			below = append(below, filepath.Base(dir))
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				return false
+			}
+			dir = parent
+		}
+		slices.Reverse(below)
+		return len(below) > 6 &&
+			strings.EqualFold(below[0], "providers") && strings.EqualFold(below[1], "antigravity") &&
+			strings.EqualFold(below[3], "antigravity-acp") && strings.EqualFold(below[4], "brain")
 	}
 	return is(path) && is(fsResolveSymlinks(path))
 }
@@ -466,7 +508,7 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	targetPath, apiErr := s.resolveFSReadPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -540,7 +582,7 @@ func (s *Server) handleFSRead(_ context.Context, p kongproto.Principal, payload 
 	if in.Offset < 0 {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "offset must be >= 0")
 	}
-	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	targetPath, apiErr := s.resolveFSReadPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}

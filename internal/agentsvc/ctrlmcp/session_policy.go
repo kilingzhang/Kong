@@ -177,7 +177,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionTargets,
 			Domain:        "session",
 			Action:        "targets",
-			Description:   "List available execution devices, hardware attributes, labels, memory/disk resources, active turn counts, and local project path accessibility.",
+			Description:   "List available execution devices with the agents installed on each and their models, whether each can open this computer's project files (attached_workspace_status), hardware attributes, labels, memory/disk resources, active turn counts, and local project path accessibility. Pick room members from it.",
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionTargets,

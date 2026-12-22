@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/meshjournal"
 	"kong/internal/transport/sshaskpass"
 	"kong/locales"
@@ -62,7 +63,7 @@ func NewExtCLIBinState() ExtCLIBinState {
 
 // FSCacheState holds client-side file stat and remote code-link caches.
 type FSCacheState struct {
-	CodeLinkStatCache       map[string]bool
+	CodeLinkStatCache       map[string]pathfmt.PathKind
 	RemoteCodeLinkStatCache map[string]*agentchat.RemoteStatEntry
 }
 

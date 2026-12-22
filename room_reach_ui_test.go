@@ -78,60 +78,105 @@ func TestRoomOffersTheWayBackToItsEnd(t *testing.T) {
 	}
 }
 
-func TestRoomSuggestsWhoToWriteTo(t *testing.T) {
+// addressed reports whether the composer's To chip names name.
+func (rt *roomUITest) addressed(name string) bool {
+	rt.tt.Frame()
+	info, ok := rt.tt.AccessByRole(ui.RolePopUpButton, rt.a.msg().RoomToFmt(name))
+	return ok && info.Bounds.H > 0
+}
+
+// TestRoomAtCardPicksWhoToWriteTo checks the To chip and the @ card: a
+// message goes to the lead unless the person picks a member or everyone,
+// with the keys, a click, or the chip (docs/specs/hive.md 7.2).
+func TestRoomAtCardPicksWhoToWriteTo(t *testing.T) {
 	rt := newRoomUITest(t, 1100, 760)
 	r, recs := rt.workingRoom()
 	rt.put(r, recs)
 	rt.a.openRoom(r.ID)
 	rt.settle()
 	tx := rt.a.msg()
+	if !rt.addressed("Jade") || !hasPlaceholder(rt.tt, tx.RoomComposerLeadFmt("Jade")) {
+		t.Fatal("a new message does not go to the lead")
+	}
 	if err := rt.tt.Click(tx.RoomComposerLabel()); err != nil {
 		t.Fatal(err)
 	}
 	rt.tt.Frame()
 	rt.tt.Type("@")
 	rt.settle()
+	rt.see(tx.RoomCardInGroup(), tx.RoomCardEveryone(), tx.RoomCardAdd(), tx.RoomCardEveryoneDescFmt(3))
 	for _, name := range []string{"Jade", "Lyra", "Orin"} {
-		if !rt.inView(tx.RoomToFmt(name)) {
-			t.Fatalf("\"@\" does not suggest %s", name)
+		if !rt.inView(name) {
+			t.Fatalf("\"@\" does not offer %s", name)
 		}
 	}
-	rt.snapshot("mentions-light")
+	// Each line's actions are controls of their own.
+	found := false
+	for _, info := range rt.tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Add Codex · ") && strings.HasSuffix(info.Name, " only") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the default agent has no Add only of its own")
+	}
+	rt.snapshot("at-card-light")
 	rt.tt.Key(0, ui.KeyDown)
 	rt.tt.Frame()
-	rt.tt.Key(0, ui.KeyTab)
+	rt.tt.Key(0, ui.KeyEnter)
 	rt.settle()
+	if got := rt.composed(); got != "" {
+		t.Fatalf("picking with the keys left %q in the message", got)
+	}
+	if !rt.addressed("Lyra") || !hasPlaceholder(rt.tt, tx.RoomComposerToFmt("Lyra")) {
+		t.Fatal("picking Lyra with the keys does not address the message to her")
+	}
+	if rt.tt.HasText(tx.RoomCardInGroup()) {
+		t.Error("the card stays after a pick")
+	}
 	rt.tt.Type("hello")
 	rt.settle()
-	if got := rt.composed(); got != "@Lyra hello" {
-		t.Fatalf("picking with the keys left %q", got)
+	if got := rt.composed(); got != "hello" {
+		t.Fatalf("typing after the pick left %q", got)
 	}
-	if rt.inView(tx.RoomToFmt("Lyra")) {
-		t.Error("the suggestions stay after the name is in")
-	}
-	rt.see("→ Lyra")
-
-	// A click picks too, and Escape puts the list away.
-	for range len("@Lyra hello") {
+	// Backspace in an empty message goes back to the lead.
+	for range len("hello") + 1 {
 		rt.tt.Key(0, ui.KeyBackspace)
+		rt.tt.Frame()
 	}
-	rt.tt.Type("@o")
+	if !rt.addressed("Jade") {
+		t.Fatal("Backspace in an empty message does not go back to the lead")
+	}
+
+	// An @ after words filters the card, and a click picks.
+	rt.tt.Type("check this @or")
 	rt.settle()
-	rt.click(ui.RoleButton, tx.RoomToFmt("Orin"))
-	rt.tt.Type("hi")
+	if rt.inView("Lyra") {
+		t.Error("\"@or\" still offers Lyra")
+	}
+	rt.click(ui.RoleButton, "Orin")
 	rt.settle()
-	if got := rt.composed(); got != "@Orin hi" {
+	if got := rt.composed(); got != "check this " {
 		t.Fatalf("picking with a click left %q", got)
 	}
-	for range len("@Orin hi") {
-		rt.tt.Key(0, ui.KeyBackspace)
+	if !rt.addressed("Orin") {
+		t.Fatal("clicking Orin does not address the message to Orin")
 	}
+
+	// Escape puts the card away; the chip opens it, and Everyone is a pick.
 	rt.tt.Type("@")
 	rt.settle()
 	rt.tt.Key(0, ui.KeyEscape)
 	rt.settle()
-	if rt.inView(tx.RoomToFmt("Jade")) {
-		t.Error("Escape leaves the suggestions up")
+	if rt.tt.HasText(tx.RoomCardInGroup()) {
+		t.Error("Escape leaves the card up")
+	}
+	rt.click(ui.RolePopUpButton, tx.RoomToFmt("Orin"))
+	rt.settle()
+	rt.click(ui.RoleButton, tx.RoomCardEveryone())
+	rt.settle()
+	if !rt.addressed(tx.RoomCardEveryone()) {
+		t.Fatal("picking Everyone does not address the message to everyone")
 	}
 }
 
@@ -162,7 +207,7 @@ func TestRoomMemberOffersWhatToDoWithIt(t *testing.T) {
 	rt.settle()
 	rt.tt.Type("ping")
 	rt.settle()
-	if got := rt.composed(); got != "@Jade ping" {
+	if got := rt.composed(); got != "ping" || !rt.addressed("Jade") {
 		t.Fatalf("\"Talk to\" then typing left %q", got)
 	}
 	rt.openMemberMenu("Orin")
@@ -171,12 +216,22 @@ func TestRoomMemberOffersWhatToDoWithIt(t *testing.T) {
 		t.Fatalf("member menu: %v %v", err, rt.tt.Menu())
 	}
 	rt.settle()
-	if got := rt.composed(); got != "@Orin ping" {
+	if got := rt.composed(); got != "ping" || !rt.addressed("Orin") {
 		t.Fatalf("talking to another member left %q", got)
 	}
+	// See work shows what the member does, beside the conversation.
 	rt.openMemberMenu("Lyra")
 	rt.settle()
-	if err := rt.tt.ChooseMenuItem(tx.RoomOpenSession()); err != nil {
+	if err := rt.tt.ChooseMenuItem(tx.RoomCardSeeWork()); err != nil {
+		t.Fatalf("member menu: %v %v", err, rt.tt.Menu())
+	}
+	rt.settle()
+	rt.see("Sum by category", tx.RoomMessageFmt("Lyra"), tx.RoomOpenFullChat())
+	rt.snapshot("member-work-light")
+	rt.click(ui.RoleButton, tx.RoomDetailsClose())
+	rt.openMemberMenu("Lyra")
+	rt.settle()
+	if err := rt.tt.ChooseMenuItem(tx.RoomOpenFullChat()); err != nil {
 		t.Fatalf("member menu: %v %v", err, rt.tt.Menu())
 	}
 	rt.settle()
@@ -203,10 +258,10 @@ func TestRoomTaskOpensToAllItSays(t *testing.T) {
 	rt.settle()
 	rt.snapshot("task-jumped-light")
 	if !rt.inView(tx.AgentJumpToLatest()) {
-		t.Fatal("\"View in room\" did not leave the end for the result")
+		t.Fatal("\"View in hive\" did not leave the end for the result")
 	}
 	if _, ok := rt.tt.Find("Finished Parse the CSV"); !ok {
-		t.Fatal("\"View in room\" does not show where the task finished")
+		t.Fatal("\"View in hive\" does not show where the task finished")
 	}
 	if rt.tt.HasText(tx.RoomViewInRoom()) {
 		t.Error("the task list stays open over the conversation it went to")
@@ -222,7 +277,7 @@ func TestRoomTimelineGoesToItsMoment(t *testing.T) {
 	tx := rt.a.msg()
 	rt.click(ui.RoleButton, tx.RoomDetails())
 	rt.settle()
-	joined := "Jade, Lyra and Orin joined"
+	joined := "Lyra and Orin joined"
 	info, ok := rt.tt.AccessByRole(ui.RoleButton, joined)
 	if !ok {
 		t.Fatal("the timeline line is not a button")
@@ -284,12 +339,12 @@ func TestMemberChatLeadsBackToTheRoom(t *testing.T) {
 	rt.snapshot("member-wake-jumped-light")
 	ws := rt.a.wsCtrl().EnsureLayout()
 	if blk := ws.Blocks[ws.ActiveWindow().FocusedBlockID]; blk == nil || blk.RoomID != r.ID {
-		t.Fatalf("\"View in room\" did not open the room: %+v", blk)
+		t.Fatalf("\"View in hive\" did not open the room: %+v", blk)
 	}
 	if !rt.inView(tx.AgentJumpToLatest()) {
-		t.Fatal("\"View in room\" left the room at its end")
+		t.Fatal("\"View in hive\" left the room at its end")
 	}
 	if !hasAccessContaining(rt.tt, "struct first") {
-		t.Fatal("\"View in room\" does not show the message")
+		t.Fatal("\"View in hive\" does not show the message")
 	}
 }

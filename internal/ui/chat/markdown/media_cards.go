@@ -88,25 +88,59 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 	if label == "" {
 		label = kit.RemotePathBase(item.rawDest)
 	}
+	if thumb != nil && !thumb.Loading && thumb.Failure != kit.ImageFailureNone {
+		ctl.renderFailedImageCard(mc, args, label, thumb.Failure)
+		return
+	}
 	isLoading := thumb != nil && thumb.Loading
 	ph := ui.Row(mc.Key("md-img-ph-"+cardKey)).Padding(6, 10).Radius(6).Gap(6).AlignItems(ui.Center).
 		Background(tones.CardBg).Border(0.5, tones.CardBorder)
 	ph.Role(ui.RoleImage).Label(item.alt)
-	if !isLoading {
-		ph.Cursor(ui.CursorPointer)
-		if ph.Hovered() {
-			ph.Background(p.Hover)
-		}
-		if ph.Clicked() {
-			ctl.host.RetryMarkdownImage(sid, baseDir, item.rawDest)
-			mc.Services().Invalidate()
-		}
-	}
 	ph.Children(func() {
 		if isLoading {
-			kit.StatusWorkingIcon.StandardView(mc, tones.Secondary).Shrink(0)
+			kit.RenderPixelOrbitSpinner(mc, 14, args.t.Dark, p, ctl.host.MotionDisabled(mc))
 		}
 		ui.Text(mc, label).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+	})
+}
+
+// renderFailedImageCard says which picture failed and why, and loads it again
+// when tapped.
+func (ctl *Controller) renderFailedImageCard(mc *ui.Context, args inlineMediaCardArgs, label string, failure kit.ImageFailure) {
+	p, tones, tx := args.p, args.tones, args.tx
+	reason := failure.Text(tx)
+	touch := kit.UsesTouchControls(mc)
+	buttonH := float32(28)
+	if touch {
+		buttonH = 36
+	}
+	card := ui.ButtonBase(mc.Key("md-img-failed-"+args.cardKey)).
+		Width(440).MaxWidthPercent(100).Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
+		Background(tones.CardBg).Border(0.5, tones.CardBorder).
+		Label(tx.AgentRetryAction() + ": " + label + ". " + reason)
+	if card.Pressed() {
+		card.Background(p.Pressed)
+	} else if card.Hovered() {
+		card.Background(p.Hover)
+	}
+	card.OnClick(func() {
+		ctl.host.RetryMarkdownImage(args.serverID, args.baseDir, args.item.rawDest)
+		mc.Services().Invalidate()
+	})
+	card.Children(func() {
+		ui.Box(mc).Size(32, 32).Radius(8).Center().Shrink(0).
+			Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Children(func() {
+			kit.AgentVisionIcon.StandardView(mc, tones.Secondary)
+		})
+		ui.Column(mc).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(mc, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(mc, reason).FontSize(11).TextColor(tones.Secondary)
+		})
+		ui.Row(mc).Height(buttonH).Padding(0, 11).Radius(6).Gap(6).Center().Shrink(0).
+			Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).Children(func() {
+			kit.RefreshIcon.StandardView(mc, p.Text)
+			ui.Text(mc, tx.AgentRetryAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
 	})
 }
 

@@ -59,6 +59,7 @@ type SubmitTurnOpts struct {
 	SessionID   string
 	BlockID     string
 	Prompt      string
+	Engine      string
 	Model       string
 	Effort      string
 	SandboxMode string
@@ -162,8 +163,9 @@ type Host interface {
 	BeginPendingAction(kind, sessionID string, timeout time.Duration) (opKey string, ok bool)
 	IsPendingAction(c *ui.Context, kind, sessionID string) bool
 	FinishPendingOp(opKey string)
-	PanePickerOverrides(blockID string) (model, effort, sandbox string)
-	ResolvePaneTurnOptions(blockID string) (model, effort, sandbox, serviceTier string)
+	PanePickerOverrides(blockID string) (engine, model, effort, sandbox string)
+	PaneShownSelection(blockID string) (selection agentproto.ExecutionProfile, runtimeMode string)
+	SessionShownSelection(sess agentproto.Session) (selection agentproto.ExecutionProfile, runtimeMode string)
 	PrepareComposerSideChatStart(parentBlockID, prompt string, fromComposer bool) (ComposerSideChatPayload, bool)
 	RestoreComposerSideChatDraft(parentBlockID, rawCommand string)
 	ConsumeComposerSideChatDraft(parentBlockID, rawCommand string, sent ComposerSideChatPayload)

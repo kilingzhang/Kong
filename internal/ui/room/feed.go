@@ -42,10 +42,16 @@ type feedRow struct {
 	atMs   int64
 	author string
 	text   string
-	// to is who a message is for: a member id, or the person.
-	to    string
-	task  string
-	files []agentproto.RoomFile
+	// to is who a message is for: a member id, or the person; all marks
+	// the person's word to every member, and said the person's word to the
+	// room rather than an answer or the goal.
+	to   string
+	all  bool
+	said bool
+	// members is how many members the room had when the person said it.
+	members int
+	task    string
+	files   []agentproto.RoomFile
 	// take marks a task taken, so takes in a row share one line; added
 	// counts the tasks a line of added tasks names; review marks Kong
 	// asking a member to review the whole.
@@ -85,9 +91,21 @@ func (n names) of(id string) string {
 
 func (n names) task(id string) string {
 	if t, ok := n.e.Task(id); ok && strings.TrimSpace(t.Title) != "" {
-		return t.Title
+		return taskTitle(n.tx, n.e, t)
 	}
 	return id
+}
+
+// taskTitle is a task's title as the person reads it. Kong names the tasks of
+// a hive where each member answers alone after the member, in English; they
+// read as that member's answer in the person's language.
+func taskTitle(tx locales.Messages, e *agentchat.RoomEntry, t agentproto.RoomTask) string {
+	if e.Mode == agentproto.RoomModeEach && t.For != "" {
+		if m, ok := e.Member(t.For); ok && t.Title == m.Name+"'s answer" {
+			return tx.RoomEachAnswerFmt(m.Name)
+		}
+	}
+	return t.Title
 }
 
 func joinNames(tx locales.Messages, list []string) string {
@@ -100,12 +118,16 @@ func joinNames(tx locales.Messages, list []string) string {
 	return tx.RoomNamesAndFmt(strings.Join(list[:len(list)-1], tx.RoomNamesSep()), list[len(list)-1])
 }
 
-// buildFeed turns a room's records into its conversation. Runs of joins and
-// of added tasks fold into one line; merges and checks show on the card of
-// the task they belong to, not as rows of their own.
-func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
+// buildChatFeed turns a room's records into its conversation, for a room
+// that grew out of one of the person's chats (fromChat) or was started fresh.
+// Runs of joins and of added tasks fold into one line; merges and checks show
+// on the card of the task they belong to, not as rows of their own.
+func buildChatFeed(e *agentchat.RoomEntry, tx locales.Messages, fromChat bool) []feedRow {
 	n := names{e: e, tx: tx}
 	var rows []feedRow
+	// inRoom is how many members the room had at each record, for the line
+	// under a word to everyone.
+	inRoom := 0
 	var joined []string
 	var joinedRow *feedRow
 	flushJoined := func() {
@@ -125,10 +147,19 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 		}
 		added, addedRow = nil, nil
 	}
+	// A room that grew out of a chat has that chat's agent as its first
+	// member: it was there already, so it does not join.
+	homeJoined := e.Home == "" || !fromChat
 	sys := func(rec agentproto.RoomRecord, kind rowKind, text string) {
 		rows = append(rows, feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: text})
 	}
 	for _, rec := range e.Records {
+		// Where each member answers alone, Kong hands everybody their own
+		// task at the start; saying so is noise.
+		if e.Mode == agentproto.RoomModeEach && rec.Author == agentproto.RoomAuthorKong &&
+			(rec.Kind == agentproto.RoomRecordTaskAdd || (rec.Kind == agentproto.RoomRecordTask && rec.Task != nil && rec.Task.Action == agentproto.RoomTaskGive)) {
+			continue
+		}
 		if rec.Kind != agentproto.RoomRecordMember {
 			flushJoined()
 		}
@@ -149,6 +180,11 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 			if rec.Member == nil {
 				continue
 			}
+			inRoom++
+			if !homeJoined {
+				homeJoined = true
+				continue
+			}
 			if joinedRow == nil {
 				joinedRow = &feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: agentproto.RoomAuthorKong}
 			}
@@ -157,6 +193,7 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 			if rec.MemberLeft == nil {
 				continue
 			}
+			inRoom--
 			text := tx.RoomLeftFmt(n.of(rec.MemberLeft.Member))
 			if why := strings.TrimSpace(rec.MemberLeft.Why); why != "" {
 				text = tx.RoomLeftWhyFmt(n.of(rec.MemberLeft.Member), why)
@@ -173,7 +210,8 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 			case agentproto.RoomAuthorKong:
 				kind = rowSystem
 			}
-			rows = append(rows, feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: rec.Say.Text, to: rec.Say.To, task: rec.Say.Task, files: rec.Say.Files})
+			rows = append(rows, feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: rec.Say.Text, to: rec.Say.To, all: rec.Say.All,
+				said: kind == rowPerson, members: inRoom, task: rec.Say.Task, files: rec.Say.Files})
 		case agentproto.RoomRecordTaskAdd:
 			if rec.TaskAdd == nil {
 				continue
@@ -238,6 +276,19 @@ func buildFeed(e *agentchat.RoomEntry, tx locales.Messages) []feedRow {
 	}
 	flushJoined()
 	flushAdded()
+	if e.Mode == agentproto.RoomModeEach {
+		// Where each member answers alone, a task is only the place for one
+		// answer: its result reads as that member's answer, so the
+		// conclusion gathers it with the others.
+		for i := range rows {
+			switch rows[i].kind {
+			case rowTaskDone:
+				rows[i].kind, rows[i].task = rowMember, ""
+			case rowStep:
+				rows[i].task = ""
+			}
+		}
+	}
 	return rows
 }
 

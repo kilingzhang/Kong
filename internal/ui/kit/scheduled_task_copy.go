@@ -22,10 +22,6 @@ func ExecutionProfileSlotTitle(tx locales.Messages, id string) string {
 		return tx.SchedProfilesSlotPlanner()
 	case agentproto.ProfileSlotExecutor:
 		return tx.SchedProfilesSlotExecutor()
-	case agentproto.ProfileSlotVerifier:
-		return tx.SchedProfilesSlotVerifier()
-	case agentproto.ProfileSlotResearcher:
-		return tx.SchedProfilesSlotResearcher()
 	default:
 		return id
 	}

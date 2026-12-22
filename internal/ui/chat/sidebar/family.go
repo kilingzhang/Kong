@@ -196,13 +196,15 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 	}
 
 	overrides := s.h.SidebarSessionGroups()
-	activePool, overrides = s.addRoomParents(allByID, activePool, overrides)
+	activePool, overrides, roomMembers := s.addRoomParents(allByID, activePool, overrides)
 	activeFamilies := agentproto.BuildSessionFamilies(activePool, allByID, overrides, true)
 	// Settled sessions are history entries, not working folders. Show each one as a
 	// standalone row so completed families never keep a folder toggle in the sidebar.
 	settled = make([]SessionFamily, 0, len(settledPool))
 	for _, sess := range settledPool {
-		settled = append(settled, SessionFamily{Parent: *sess})
+		if !roomMembers[sess.ID] {
+			settled = append(settled, SessionFamily{Parent: *sess})
+		}
 	}
 
 	const (
@@ -463,7 +465,7 @@ func (s *Controller) KeepActiveSidebarRecentFamilies(activeID string, recents []
 }
 
 func (s *Controller) isFamilyExpanded(fam SessionFamily, activeSessionID string) bool {
-	if len(fam.Children) == 0 {
+	if s.showsAlone(fam) {
 		return false
 	}
 	activeIsChild := false
@@ -485,11 +487,6 @@ func (s *Controller) isFamilyExpanded(fam SessionFamily, activeSessionID string)
 		if expanded, ok := s.shelves.FamilyExpanded[fam.Parent.ID]; ok {
 			return expanded
 		}
-	}
-	// A room's member chats stay folded: the room's row already says how
-	// its members are doing and what waits on the person (hive.md 7.3).
-	if _, room := s.roomRow(fam.Parent.ID); room {
-		return false
 	}
 	for i := range fam.Children {
 		child := fam.Children[i]
@@ -569,7 +566,7 @@ func (s *Controller) familyCardMetricsForDensity(c *ui.Context, m kit.UIMetrics,
 
 func (s *Controller) estimateFamilyHeightWithDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity, fam SessionFamily, activeSessionID string) float32 {
 	rowH := s.sidebarSessionRowHeightForDensity(c, m, density)
-	if len(fam.Children) == 0 {
+	if s.showsAlone(fam) {
 		return rowH
 	}
 	compact := density != rowDensityFull
@@ -628,7 +625,7 @@ type agentSidebarFamilyRowsArgs struct {
 }
 
 func (s *Controller) renderFamilySlot(c *ui.Context, args agentSidebarFamilyRowsArgs, fam SessionFamily, recentPos int) {
-	if len(fam.Children) == 0 {
+	if s.showsAlone(fam) {
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
 			t:               args.t,
 			p:               args.p,

@@ -10,7 +10,7 @@ import (
 )
 
 func ExpandHomePath(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+	if isHomePath(p) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			if p == "~" {
 				return home
@@ -20,6 +20,11 @@ func ExpandHomePath(p string) string {
 		}
 	}
 	return p
+}
+
+// isHomePath reports whether p is written from a home folder.
+func isHomePath(p string) bool {
+	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)
 }
 
 func isASCIIAlpha(b byte) bool {

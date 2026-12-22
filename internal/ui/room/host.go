@@ -21,13 +21,19 @@ type Host interface {
 	FindProject(id string) (agentproto.Project, bool)
 	// ServerLabel names a connected computer by its server id.
 	ServerLabel(serverID string) string
-	// ConnectedServerIDs lists the computers a member can run on, this Mac first.
-	ConnectedServerIDs() []string
+	// Computers lists the user's computers in reach that a member of a room
+	// on roomServer could run on, roomServer first.
+	Computers(tx locales.Messages, roomServer string) []Computer
+	// SetUpFileAccess asks serverID to let Kong open another computer's
+	// files there; done gets why nothing happened, or "".
+	SetUpFileAccess(tx locales.Messages, serverID string, done func(problem string))
 	RenderMarkdown(c *ui.Context, opts MarkdownOpts) ui.Element
 	// OpenSession shows a member's session in the active pane.
 	OpenSession(sessionID string)
 	// OpenRoom shows a room in the active pane.
 	OpenRoom(roomKey string)
+	// MarkRead clears a session's unread marker.
+	MarkRead(sessionID string)
 	// NewChat turns a room's pane into a new chat in projectID.
 	NewChat(projectID, blockID string)
 	// ShowDiff shows what the room changed beside the room's block.
@@ -48,6 +54,26 @@ type Host interface {
 	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
 	// DefaultEngine is the engine a new session on serverID starts with.
 	DefaultEngine(serverID string) string
+	// Installed reports whether serverID has engine; known is false until
+	// that computer has said.
+	Installed(serverID, engine string) (installed, known bool)
+	// SignedOut reports an agent on serverID that is known to have no account.
+	SignedOut(serverID, engine string) bool
+	// HasModel reports whether engine lists model on serverID; known is
+	// false until that computer has said.
+	HasModel(serverID, engine, model string) (has, known bool)
+}
+
+// Computer is a computer a member could run on.
+type Computer struct {
+	ServerID string
+	Label    string
+	// Ref names the computer to another one: its host id, or its name.
+	Ref string
+	// Why keeps a member off the computer, "" when nothing does; CanSetUp
+	// says that Set Up can fix it there.
+	Why      string
+	CanSetUp bool
 }
 
 // MarkdownOpts selects how a message's Markdown is drawn.
@@ -81,13 +107,16 @@ type Controller struct {
 	panes map[string]*paneState
 	sheet OpenSheet
 	now   func() time.Time
-	// askDelete marks rooms whose pane asks to delete them when it next
-	// shows, as Delete room in the sidebar does.
-	askDelete map[string]bool
+	// askDelete and askEnd mark rooms whose pane asks to delete or end them
+	// when it next shows, as Delete hive and End hive in the sidebar do.
+	askDelete, askEnd map[string]bool
 	// wakeOpen marks the wake rows in members' chats opened to their whole line.
 	wakeOpen map[string]bool
 	// jumps are the records panes are asked to go to, by room.
 	jumps map[string]func(*agentchat.RoomEntry) int64
+	// drafts are messages started outside a room, which go into its
+	// composer when it next shows, by room.
+	drafts map[string]string
 }
 
 // AskDelete has the pane that shows roomKey ask whether to delete it.
@@ -96,6 +125,14 @@ func (ctrl *Controller) AskDelete(roomKey string) {
 		ctrl.askDelete = map[string]bool{}
 	}
 	ctrl.askDelete[roomKey] = true
+}
+
+// AskEnd has the pane that shows roomKey ask whether to end it.
+func (ctrl *Controller) AskEnd(roomKey string) {
+	if ctrl.askEnd == nil {
+		ctrl.askEnd = map[string]bool{}
+	}
+	ctrl.askEnd[roomKey] = true
 }
 
 // New returns a room Controller backed by host.
@@ -163,13 +200,23 @@ type composerState struct {
 	sending bool
 	sendNow bool
 	// input is the text area; put is a message started elsewhere in the room,
-	// which goes into it with the caret after it on the next frame.
+	// which goes into it with the caret after it on the next frame, and
+	// clear empties it then. focus puts the caret in it on the next frame.
 	input ui.Handle
 	put   string
-	// pick is the member suggested for a leading @name, and dismissed the
-	// draft the person closed the suggestions of.
+	clear bool
+	focus bool
+	// to is who the message goes to: a member id, toEveryone, or "" for
+	// the lead (docs/specs/hive.md 4.3).
+	to string
+	// card says the @ card is open from the To chip; an @ typed at the start
+	// of a word opens it too. pick is its line the keys are on, dismissed
+	// the draft the person closed it for, and adding a member on its way
+	// in from it.
+	card      bool
 	pick      int
 	dismissed string
+	adding    bool
 }
 
 // shownState says which of the pane's parts are open.
@@ -177,6 +224,9 @@ type shownState struct {
 	details bool
 	who     bool
 	tasks   bool
+	// member is the member whose work the panel shows instead of the
+	// details.
+	member string
 }
 
 func (ctrl *Controller) pane(blockID, roomKey string) *paneState {

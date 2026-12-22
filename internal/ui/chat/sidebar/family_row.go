@@ -286,9 +286,6 @@ func (s *Controller) renderFamilyToggleBar(
 			}
 		}
 		countLabel := tx.SidebarFamilyChildrenCount(summary.Total)
-		if _, room := s.roomRow(parentID); room {
-			countLabel = tx.RoomSidebarMemberChats(summary.Total)
-		}
 		if barW > 0 && barW < 236 && badgeCount >= 2 {
 			countLabel = strconv.Itoa(summary.Total)
 		}

@@ -19,8 +19,8 @@ var (
 	ErrInvalidProfileID = errors.New("execution profile id is required")
 )
 
-// DefaultBuiltInProfiles returns fresh copies of the 5 standard semantic ExecutionProfile slots:
-// inherit, planner, executor, verifier (with PreferHeteroAuthor: true), and researcher.
+// DefaultBuiltInProfiles returns fresh copies of the standard semantic ExecutionProfile slots:
+// inherit, planner, and executor.
 // RuntimeMode is never stored on ExecutionProfile because child turns/sessions inherit parent RuntimeMode.
 func DefaultBuiltInProfiles() []agentproto.ExecutionProfile {
 	return []agentproto.ExecutionProfile{
@@ -46,31 +46,18 @@ func DefaultBuiltInProfiles() []agentproto.ExecutionProfile {
 			ServiceTier:        "fast",
 			FailoverChain:      []string{agentproto.ProfileSlotPlanner},
 		},
-		{
-			ID:                 agentproto.ProfileSlotVerifier,
-			ProviderInstanceID: "claude:default",
-			Driver:             agentproto.DriverClaude,
-			Model:              "claude-sonnet-4-6",
-			Effort:             "high",
-			PreferHeteroAuthor: true,
-			FailoverChain:      []string{agentproto.ProfileSlotExecutor, agentproto.ProfileSlotPlanner},
-		},
-		{
-			ID:                 agentproto.ProfileSlotResearcher,
-			ProviderInstanceID: "claude:default",
-			Driver:             agentproto.DriverClaude,
-			Model:              "claude-haiku-4-5",
-			Effort:             "low",
-			FailoverChain:      []string{agentproto.ProfileSlotExecutor},
-		},
 	}
 }
 
-// ProfileRegistry stores the 5 built-in semantic slots plus user-defined custom ExecutionProfiles.
+// ProfileRegistry stores the built-in semantic slots plus user-defined custom ExecutionProfiles.
 type ProfileRegistry struct {
 	mu       sync.RWMutex
 	profiles map[string]agentproto.ExecutionProfile
 }
+
+// deletedProfileSlots are slots Kong no longer has. Older versions saved one
+// entry for each, which must not come back as a custom profile.
+var deletedProfileSlots = []string{"verifier", "researcher"}
 
 // NewProfileRegistry constructs a ProfileRegistry seeded with DefaultBuiltInProfiles and optional custom overrides.
 func NewProfileRegistry(custom ...agentproto.ExecutionProfile) *ProfileRegistry {
@@ -81,7 +68,7 @@ func NewProfileRegistry(custom ...agentproto.ExecutionProfile) *ProfileRegistry 
 		r.profiles[p.ID] = p.Clone()
 	}
 	for _, p := range custom {
-		if strings.TrimSpace(p.ID) == "" {
+		if id := strings.ToLower(strings.TrimSpace(p.ID)); id == "" || slices.Contains(deletedProfileSlots, id) {
 			continue
 		}
 		norm := agentproto.NormalizeExecutionProfile(p)
@@ -108,7 +95,7 @@ func (r *ProfileRegistry) Get(id string) (agentproto.ExecutionProfile, bool) {
 	return p.Clone(), true
 }
 
-// List returns all registered ExecutionProfiles: the 5 built-in slots in canonical order followed by sorted custom profiles.
+// List returns all registered ExecutionProfiles: the built-in slots in canonical order followed by sorted custom profiles.
 func (r *ProfileRegistry) List() []agentproto.ExecutionProfile {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -132,27 +119,6 @@ func (r *ProfileRegistry) List() []agentproto.ExecutionProfile {
 		out = append(out, r.profiles[id].Clone())
 	}
 	return out
-}
-
-// ReplaceAll resets built-in defaults and applies the supplied persisted profile list.
-func (r *ProfileRegistry) ReplaceAll(persisted []agentproto.ExecutionProfile) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.profiles = make(map[string]agentproto.ExecutionProfile, len(agentproto.BuiltInProfileSlotIDs)+len(persisted))
-	for _, p := range DefaultBuiltInProfiles() {
-		r.profiles[p.ID] = p.Clone()
-	}
-	for _, p := range persisted {
-		if strings.TrimSpace(p.ID) == "" {
-			continue
-		}
-		norm := agentproto.NormalizeExecutionProfile(p)
-		if agentproto.IsBuiltInProfileSlot(norm.ID) {
-			norm.ID = strings.ToLower(norm.ID)
-		}
-		r.profiles[norm.ID] = norm
-	}
 }
 
 // Upsert inserts or updates a built-in slot configuration or custom ExecutionProfile.
@@ -199,9 +165,9 @@ func (r *ProfileRegistry) Delete(id string) error {
 	return nil
 }
 
-// Resolve resolves slotOrID against the parent's newest user selection and optional author profile for PreferHeteroAuthor.
+// Resolve resolves slotOrID against the parent's newest user selection.
 // An empty slotOrID or "inherit" copies parent.EffectiveUserSelection while keeping parent RuntimeMode untouched.
-func (r *ProfileRegistry) Resolve(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
+func (r *ProfileRegistry) Resolve(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error) {
 	slot := strings.TrimSpace(slotOrID)
 	if slot == "" || strings.EqualFold(slot, agentproto.ProfileSlotInherit) {
 		inherited := parent.EffectiveUserSelection()
@@ -214,62 +180,7 @@ func (r *ProfileRegistry) Resolve(slotOrID string, parent agentproto.Session, au
 		return agentproto.ExecutionProfile{}, fmt.Errorf("%w: %s", ErrProfileNotFound, slot)
 	}
 
-	if base.PreferHeteroAuthor && author != nil {
-		authorVendor := agentproto.VendorFamily(*author)
-		if authorVendor != "" && agentproto.VendorFamily(base) == authorVendor {
-			if hetero, found := r.findHeteroCandidate(base, authorVendor, parent); found {
-				return hetero, nil
-			}
-		}
-	}
 	return base, nil
-}
-
-func (r *ProfileRegistry) findHeteroCandidate(base agentproto.ExecutionProfile, authorVendor string, parent agentproto.Session) (agentproto.ExecutionProfile, bool) {
-	// 1. Prefer explicit FailoverChain entries from a different vendor family.
-	visited := map[string]bool{base.ID: true}
-	for _, candidateID := range base.FailoverChain {
-		cid := strings.TrimSpace(candidateID)
-		if cid == "" || visited[cid] {
-			continue
-		}
-		visited[cid] = true
-		cand, err := r.Resolve(cid, parent, nil)
-		if err == nil && agentproto.VendorFamily(cand) != authorVendor {
-			cand.PreferHeteroAuthor = base.PreferHeteroAuthor
-			return cand, true
-		}
-	}
-
-	// 2. Check registered profiles for an alternate vendor family.
-	for _, cand := range r.List() {
-		if cand.ID == agentproto.ProfileSlotInherit || visited[cand.ID] {
-			continue
-		}
-		if agentproto.VendorFamily(cand) != authorVendor {
-			cand.PreferHeteroAuthor = base.PreferHeteroAuthor
-			return cand, true
-		}
-	}
-
-	// 3. Deterministic cross-vendor synthesis between Codex and Claude when all configured slots share one vendor.
-	synthesized := base.Clone()
-	if authorVendor == agentproto.DriverCodex {
-		synthesized.Driver = agentproto.DriverClaude
-		synthesized.ProviderInstanceID = "claude:default"
-		synthesized.Model = "claude-sonnet-4-6"
-		if synthesized.Effort == "" {
-			synthesized.Effort = "high"
-		}
-		return synthesized, true
-	}
-	synthesized.Driver = agentproto.DriverCodex
-	synthesized.ProviderInstanceID = "codex:default"
-	synthesized.Model = "gpt-5.4"
-	if synthesized.Effort == "" {
-		synthesized.Effort = "high"
-	}
-	return synthesized, true
 }
 
 // NextFailover walks FailoverChain from current, skipping any profile IDs already present in attempted,
@@ -298,7 +209,7 @@ func (r *ProfileRegistry) NextFailover(current agentproto.ExecutionProfile, atte
 			continue
 		}
 		seen[nextID] = true
-		cand, err := r.Resolve(nextID, parent, nil)
+		cand, err := r.Resolve(nextID, parent)
 		if err != nil {
 			continue
 		}

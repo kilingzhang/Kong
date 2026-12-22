@@ -895,6 +895,71 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 	}
 }
 
+func TestCreateSideChatOnAnotherAgent(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Engine: agentproto.EngineClaude})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if side.EffectiveEngine() != agentproto.EngineClaude || side.UserSelection.Model != "" || side.UserSelection.Effort != "" {
+		t.Fatalf("another agent must not inherit the parent's model: %+v", side.UserSelection)
+	}
+	picked, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{
+		ParentSessionID: parent.ID, Engine: agentproto.EngineAntigravity, Model: "gemini-4-neon", ReasoningEffort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if picked.EffectiveEngine() != agentproto.EngineAntigravity || picked.UserSelection.Model != "gemini-4-neon" || picked.UserSelection.Effort != "high" {
+		t.Fatalf("side chat lost its picks: %+v", picked.UserSelection)
+	}
+}
+
+func TestSideChatDoesNotCopyParentOnAnotherAgent(t *testing.T) {
+	var mu sync.Mutex
+	forks, starts := 0, 0
+	svc, _, parent, _ := newSideChatTurnService(t, func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		var result any = map[string]any{}
+		switch req.Method {
+		case "thread/fork":
+			forks++
+		case "thread/start":
+			starts++
+			result = map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": "/tmp/repo", "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread":  m2ThreadWire("thr-side", "/tmp/repo", []any{}),
+			}
+		case "turn/start":
+			result = map[string]any{"turn": map[string]any{"id": "turn-side", "status": "inProgress", "items": []any{}}}
+		}
+		body, err := json.Marshal(result)
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
+	})
+	// The parent still holds a Codex thread but now runs another agent.
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(st *agentproto.Session) {
+		st.SetActiveNativeThreadID("parent-thread")
+		st.UserSelection.Driver, st.UserSelection.ProviderInstanceID = agentproto.DriverAndInstanceForEngine(agentproto.EngineAntigravity)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Engine: agentproto.EngineCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "What changed?", agentproto.TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if forks != 0 || starts != 1 {
+		t.Fatalf("want a fresh Codex thread, got forks=%d starts=%d", forks, starts)
+	}
+}
+
 func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

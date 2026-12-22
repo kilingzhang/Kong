@@ -153,8 +153,6 @@ type RoomMember struct {
 	// ComputerName its name; both empty for the project's computer.
 	Computer     string `json:"computer,omitempty"`
 	ComputerName string `json:"computer_name,omitempty"`
-	// Work is the kind of work Kong filled the place for, when Kong picked it.
-	Work string `json:"work,omitempty"`
 
 	// Worked out from later records.
 	Left    bool   `json:"left,omitempty"`
@@ -177,10 +175,14 @@ type RoomFile struct {
 	Size int64  `json:"size,omitempty"`
 }
 
-// RoomSay is something said in the room, to everybody or to one member.
+// RoomSay is something said in the room. A member's word goes to one member
+// (To) or to the room, which wakes nobody. The person's word goes to one
+// member (To), to every member (All), or else to the lead
+// (docs/specs/hive.md 4.3).
 type RoomSay struct {
 	Text  string     `json:"text"`
 	To    string     `json:"to,omitempty"`
+	All   bool       `json:"all,omitempty"`
 	Files []RoomFile `json:"files,omitempty"`
 	// Task is the task the message is about.
 	Task string `json:"task,omitempty"`
@@ -339,9 +341,15 @@ type Room struct {
 	Starters   []string `json:"starters,omitempty"`
 	Bot        string   `json:"bot,omitempty"`
 	Opener     string   `json:"opener,omitempty"`
-	State      string   `json:"state"`
-	PausedBy   string   `json:"paused_by,omitempty"`
-	PausedWhy  string   `json:"paused_why,omitempty"`
+	// Lead is the member the person's plain messages go to: the chat the room
+	// lives in, while it is in the room (docs/specs/hive.md 3).
+	Lead string `json:"lead,omitempty"`
+	// Home is the session of the chat the room lives in: its first member's.
+	// A Bot's room has none; it shows only through the Bot's chat.
+	Home      string `json:"home,omitempty"`
+	State     string `json:"state"`
+	PausedBy  string `json:"paused_by,omitempty"`
+	PausedWhy string `json:"paused_why,omitempty"`
 	// AskedBy is the member whose word to the person, or to everybody, is
 	// the room's last word while it goes: the room waits on the person's
 	// answer.

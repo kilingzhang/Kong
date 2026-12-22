@@ -70,6 +70,7 @@ type ImageThumb struct {
 	Src     ui.ImageSource
 	OK      bool
 	Loading bool
+	Failure kit.ImageFailure
 	Raw     any
 }
 

@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 func mapSessionCapErr(toolName string, err error) error {
@@ -53,14 +54,14 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionSearch, err)
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionTargets, func(_ context.Context, _ ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolSessionTargets, func(ctx context.Context, _ ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
 			ProjectRoot string `json:"project_root"`
 		}
 		if len(args) > 0 {
 			_ = json.Unmarshal(args, &in)
 		}
-		return s.handleSessionTargetsCapability(strings.TrimSpace(in.ProjectRoot))
+		return s.handleSessionTargetsCapability(ctx, strings.TrimSpace(in.ProjectRoot))
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolSessionStart, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
@@ -108,9 +109,11 @@ type sessionTargetInfo struct {
 	ProjectAccessible         *bool                     `json:"project_accessible,omitempty"`
 	SupportsAttachedWorkspace bool                      `json:"supports_attached_workspace"`
 	AttachedWorkspaceStatus   string                    `json:"attached_workspace_status,omitempty"`
+	// Agents are the agents installed there, as the device says itself.
+	Agents []computerAgent `json:"agents,omitempty"`
 }
 
-func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMessage, error) {
+func (s *Server) handleSessionTargetsCapability(ctx context.Context, projectRoot string) (json.RawMessage, error) {
 	s.mu.Lock()
 	hostID := s.hostID
 	hostLabel := s.currentHostLabelLocked()
@@ -134,15 +137,15 @@ func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMes
 	}
 
 	targets := []sessionTargetInfo{{
-		ServerID:             hostID,
-		Label:                hostLabel,
-		Local:                true,
-		Online:               true,
-		OS:                   localOS,
-		Arch:                 localArch,
-		Hardware:             localCard.Hardware,
-		Labels:               localCard.Labels,
-		ActiveTurns:          resources.ActiveTurns,
+		ServerID:                  hostID,
+		Label:                     hostLabel,
+		Local:                     true,
+		Online:                    true,
+		OS:                        localOS,
+		Arch:                      localArch,
+		Hardware:                  localCard.Hardware,
+		Labels:                    localCard.Labels,
+		ActiveTurns:               resources.ActiveTurns,
 		AvailableMemoryBytes:      resources.AvailableMemoryBytes,
 		FreeDiskBytes:             resources.FreeDiskBytes,
 		ProjectAccessible:         accessible,
@@ -181,6 +184,15 @@ func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMes
 			targets = append(targets, info)
 		}
 	}
+
+	computers := roomComputers{s}
+	var asks sync.WaitGroup
+	for i := range targets {
+		if t := &targets[i]; t.Online {
+			asks.Go(func() { t.Agents = computers.listAgents(ctx, t.ServerID) })
+		}
+	}
+	asks.Wait()
 
 	return json.Marshal(map[string]any{
 		"targets": targets,

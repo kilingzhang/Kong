@@ -53,11 +53,7 @@ func (s *Service) CreateSideChat(opts agentproto.CreateSideChatOptions) (agentpr
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return reject("project_stat", parent, fmt.Errorf("project directory unavailable: %w", err))
 	}
-	parentSelection := parent.EffectiveUserSelection()
-	model := firstNonEmptyString(opts.Model, parentSelection.Model)
-	effort := firstNonEmptyString(opts.ReasoningEffort, parentSelection.Effort)
-	runtimeMode := firstNonEmptyString(opts.RuntimeMode, parent.RuntimeMode)
-	sess, snap, err := s.store.CreateSideChatSession(parent, opts.Title, model, effort, runtimeMode)
+	sess, snap, err := s.store.CreateSideChatSession(parent, opts.Title, sideChatSelection(parent, opts), opts.RuntimeMode)
 	if err != nil {
 		return reject("persist_session", parent, err)
 	}
@@ -68,6 +64,22 @@ func (s *Service) CreateSideChat(opts agentproto.CreateSideChatOptions) (agentpr
 	}
 	s.notifyIndexChanged(snap)
 	return sess, s.withPendingCounts(snap), nil
+}
+
+// sideChatSelection is the parent's selection with the side chat's own choices.
+func sideChatSelection(parent agentproto.Session, opts agentproto.CreateSideChatOptions) agentproto.ExecutionProfile {
+	sel := parent.EffectiveUserSelection()
+	selectProfileEngine(&sel, opts.Engine)
+	sel.ProviderInstanceID = firstNonEmptyString(opts.ProviderInstanceID, sel.ProviderInstanceID)
+	sel.Model = firstNonEmptyString(opts.Model, sel.Model)
+	sel.Effort = firstNonEmptyString(opts.ReasoningEffort, sel.Effort)
+	if strings.TrimSpace(opts.Engine) != "" {
+		sel.ServiceTier = opts.ServiceTier
+		sel.ContextWindow = opts.ContextWindow
+		sel.AlwaysThinking = cloneOptionalBool(opts.AlwaysThinking)
+		sel.Ultracode = opts.Ultracode
+	}
+	return agentproto.NormalizeExecutionProfile(sel)
 }
 
 // SideChatIDs returns the sessions that will be removed with their parent.

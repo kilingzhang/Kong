@@ -162,12 +162,12 @@ func (s *Service) UpdateSession(sessionID string, fn func(*agentproto.Session)) 
 	return sess, nil
 }
 
-// ResolveProfile resolves slotOrID against parent.UserSelection and optional producing author profile.
-func (s *Service) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
+// ResolveProfile resolves slotOrID against parent.UserSelection.
+func (s *Service) ResolveProfile(slotOrID string, parent agentproto.Session) (agentproto.ExecutionProfile, error) {
 	if s.profiles == nil {
 		s.profiles = NewProfileRegistry()
 	}
-	return s.profiles.Resolve(slotOrID, parent, author)
+	return s.profiles.Resolve(slotOrID, parent)
 }
 
 // InterruptSession cancels the currently running turn on sessionID, if any.

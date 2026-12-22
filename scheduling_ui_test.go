@@ -493,8 +493,8 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 		t.Fatalf("expected applyAgentIndex to sync phase=execute, got %+v", sv.Orchestrator)
 	}
 
-	a.chatCtrl().TriggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotVerifier, agentproto.ProfileSlotExecutor)
-	if sv.Orchestrator == nil || sv.Orchestrator.Phase != "execute" || sv.Orchestrator.PlannerSlot != agentproto.ProfileSlotVerifier {
+	a.chatCtrl().TriggerOrchestratorEnable(sess.ID, sv, "custom-auditor", agentproto.ProfileSlotExecutor)
+	if sv.Orchestrator == nil || sv.Orchestrator.Phase != "execute" || sv.Orchestrator.PlannerSlot != "custom-auditor" {
 		t.Fatalf("expected active slot override to keep phase=execute and update planner slot, got %+v", sv.Orchestrator)
 	}
 

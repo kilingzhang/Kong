@@ -466,8 +466,8 @@ func (w *Controller) IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool {
 	if !w.host.HasChatPane(subBlk.ID) {
 		return true
 	}
-	draft, atts, media, skills, mentions, _, _, _, creating := w.host.ChatPaneDraftState(subBlk.ID)
-	return strings.TrimSpace(draft) == "" && len(atts) == 0 && len(media) == 0 && len(skills) == 0 && len(mentions) == 0 && !creating
+	d, creating := w.host.ChatPaneDraftState(subBlk.ID)
+	return strings.TrimSpace(d.Draft) == "" && len(d.Attachments) == 0 && len(d.Media) == 0 && len(d.SelectedSkills) == 0 && len(d.Mentions) == 0 && !creating
 }
 
 func (w *Controller) FocusActiveRightPanelSurface(rpID string) {
@@ -697,17 +697,8 @@ func (w *Controller) recordClosedRightPanelTab(rpID string, s *RightPanelSurface
 				return
 			}
 			if w.host.HasChatPane(subBlk.ID) {
-				draft, atts, media, skills, mentions, mOv, eOv, sOv, _ := w.host.ChatPaneDraftState(subBlk.ID)
-				entry.DraftSide = &ClosedSideChatDraftSnapshot{
-					Draft:           draft,
-					Attachments:     atts,
-					Media:           media,
-					SelectedSkills:  skills,
-					Mentions:        mentions,
-					ModelOverride:   mOv,
-					EffortOverride:  eOv,
-					SandboxOverride: sOv,
-				}
+				snap, _ := w.host.ChatPaneDraftState(subBlk.ID)
+				entry.DraftSide = &snap
 			}
 		} else {
 			return
@@ -847,9 +838,7 @@ func (w *Controller) initDraftSideChatSubBlock(ownerChat *kit.UIBlock, subBlk *k
 	subBlk.Companion = true
 	w.SetAuxiliaryBlockOwner(subBlk, parent.ID, "")
 	subBlk.ProjectID = parent.ProjectID
-	model, effort, sandbox := w.host.ResolvePaneTurnOptions(ownerChat)
-	w.host.RestoreChatPaneDraftState(subBlk.ID, ClosedSideChatDraftSnapshot{
-		ModelOverride: model, EffortOverride: effort, SandboxOverride: sandbox,
-	})
+	// A new draft has no picks of its own, so it follows the main composer.
+	w.host.RestoreChatPaneDraftState(subBlk.ID, ClosedSideChatDraftSnapshot{})
 	w.host.FocusChatComposer(subBlk.ID)
 }

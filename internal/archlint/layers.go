@@ -58,7 +58,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/creation":              {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
 	"internal/remoteview":            {"internal/remoteview/mfdec": true},
 	"internal/workbench":             {"internal/streamreveal": true},
-	"internal/ui/kit":                {"resources/ui": true, "resources/appmarks": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
+	"internal/ui/kit":                {"resources/ui": true, "resources/appmarks": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/assetviewer": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
@@ -67,6 +67,7 @@ var foundationZeroLeaves = map[string]bool{
 }
 
 var foundationUIPkgs = map[string]bool{
+	"internal/assetviewer":      true,
 	"internal/cosmos":           true,
 	"internal/imageeditor":      true,
 	"internal/labelmotion":      true,

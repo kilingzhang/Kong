@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
@@ -162,36 +163,19 @@ func (fp *filePreviewPane) configureMarkdownPreviewLinks(
 		fp.mdView.mdCodeLinkRemoteFS = remoteFS
 		fp.mdView.mdCodeLinkLoadGen = fp.loadGen
 	}
-	checkExists := func(path string) (exists, pending bool) {
-		if remoteFS {
-			return ex.host.CachedFileExistsForServer(fp.serverID, path)
+	probe := func(path string) (pathfmt.PathStat, bool) {
+		server := fp.serverID
+		if !remoteFS {
+			server = kit.LocalServerID
 		}
-		return ex.host.CachedFileExists(path), false
+		return ex.host.CachedPathForServer(server, path)
 	}
+	resolver := kit.TextLinkResolver{Roots: []string{rootForRel, fp.projectRoot}, Remote: remoteFS, Probe: probe}
 	opts.CodeLink = func(code string) (string, bool) {
 		if cached, hit := fp.mdView.mdCodeLinkCache[code]; hit {
 			return cached.url, cached.ok
 		}
-		target, ok := kit.ResolveInlineCodeFileTarget(code, rootForRel, nil)
-		if !ok && fp.projectRoot != "" && fp.projectRoot != rootForRel {
-			target, ok = kit.ResolveInlineCodeFileTarget(code, fp.projectRoot, nil)
-		}
-		var pending bool
-		if ok {
-			ok, pending = checkExists(target.Path)
-			if !ok && !pending && fp.projectRoot != "" && fp.projectRoot != rootForRel {
-				if alt, altOK := kit.ResolveInlineCodeFileTarget(code, fp.projectRoot, nil); altOK {
-					altExists, altPending := checkExists(alt.Path)
-					if altExists || altPending {
-						target, ok, pending = alt, altExists, altPending
-					}
-				}
-			}
-		}
-		urlStr := ""
-		if ok {
-			urlStr = kit.EncodeFilePreviewURL(target)
-		}
+		urlStr, ok, pending := resolver.Resolve(code)
 		if fp.mdView.mdCodeLinkCache == nil {
 			fp.mdView.mdCodeLinkCache = make(map[string]filePreviewCodeLinkEntry, 64)
 		}
@@ -210,12 +194,12 @@ func (fp *filePreviewPane) configureMarkdownPreviewLinks(
 			services.Invalidate()
 			return
 		}
-		target, ok := kit.ParseFilePreviewTarget(dest, rootForRel)
+		target, ok := kit.ParseHostFilePreviewTarget(dest, rootForRel, remoteFS)
 		if ok && fp.projectRoot != "" && fp.projectRoot != rootForRel {
-			exists, pending := checkExists(target.Path)
-			if !pending && !exists {
-				if alt, aok := kit.ParseFilePreviewTarget(dest, fp.projectRoot); aok {
-					if altExists, altPending := checkExists(alt.Path); altExists || (remoteFS && altPending) {
+			stat, pending := probe(target.Path)
+			if !pending && stat.Kind == pathfmt.PathMissing {
+				if alt, aok := kit.ParseHostFilePreviewTarget(dest, fp.projectRoot, remoteFS); aok {
+					if altStat, altPending := probe(alt.Path); altStat.Kind != pathfmt.PathMissing || (remoteFS && altPending) {
 						target = alt
 					}
 				}

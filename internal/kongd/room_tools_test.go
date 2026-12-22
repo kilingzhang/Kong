@@ -236,51 +236,86 @@ func TestBotRoomMembersAreTheBotsWork(t *testing.T) {
 	}
 }
 
-// TestKongPicksOnlyWhatRuns: a kind of work whose model slot names an engine
-// this computer cannot run (Claude for checking, by default) gets a member
-// on an engine that runs instead.
-func TestKongPicksOnlyWhatRuns(t *testing.T) {
-	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+// TestMembersRunOnlyWhatTheComputerHas: a member on an agent this computer
+// does not have is refused with what it has, and leaves no session behind;
+// without an agent it is the opener's own. Have another agent check, with
+// Kong picking, stays with what runs here too (docs/specs/hive.md 4.1, 5).
+func TestMembersRunOnlyWhatTheComputerHas(t *testing.T) {
+	done := func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "PASS", "")
-	})
-	srv, projID, _ := newTestSchedulingServer(t, codexDrv, nil, nil)
-	ctx := context.Background()
-	// Claude cannot run on this computer.
-	if _, err := srv.agent.ProviderBinaryConfigure(ctx, agentproto.DriverClaude, agentproto.ProviderBinaryConfig{Mode: "custom", CustomBinaryPath: "/usr/bin/false"}, "", 0); err != nil {
-		t.Fatal(err)
 	}
-	if st, _ := srv.agent.ProviderBinaryStatus(ctx, agentproto.DriverClaude); st.Compatibility != "unavailable" {
-		t.Fatalf("claude still runs: %+v", st)
+	srv, projID, _ := newTestSchedulingServer(t, newScriptedMockDriver(agentproto.DriverCodex, done), nil, nil)
+	ctx := context.Background()
+	// Only Codex runs on this computer.
+	for _, eng := range agentproto.ExternalCLIDrivers {
+		if _, err := srv.agent.ProviderBinaryConfigure(ctx, eng, agentproto.ProviderBinaryConfig{Mode: "custom", CustomBinaryPath: "/usr/bin/false"}, "", 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lead, _, err := srv.agent.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
-		ProjectID: projID, Title: "Login check", Engine: agentproto.EngineCodex, Model: "gpt-5.5",
+		ProjectID: projID, Title: "Login check", Engine: agentproto.EngineCodex, Model: "gpt-5.5", ReasoningEffort: "high",
 		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := srv.sched.Gateway.CallTool(ctx, lead.ID, ctrlmcp.ToolRoomOpen, json.RawMessage(`{"title":"Check it","goal":"Check the login","with":[{"work":"verifier"},{"work":"planner"}]}`))
+	before := len(srv.agent.Index().Sessions)
+	open := func(with string) (json.RawMessage, error) {
+		return srv.sched.Gateway.CallTool(ctx, lead.ID, ctrlmcp.ToolRoomOpen, json.RawMessage(`{"title":"Check it","goal":"Check the login","with":`+with+`}`))
+	}
+	if _, err := open(`[{"agent":"codex"},{"agent":"claude"}]`); err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), "codex") {
+		t.Fatalf("an agent that is not here gives %v", err)
+	}
+	if got := len(srv.agent.Index().Sessions); got != before {
+		t.Fatalf("a refused room left %d sessions behind", got-before)
+	}
+	raw, err := open(`[{}]`)
 	if err != nil {
 		t.Fatalf("room_open: %v", err)
 	}
 	id := regexp.MustCompile(`room-[0-9]+-[0-9]+`).FindString(string(raw))
 	room, ok := srv.sched.Room.Room(id)
-	if !ok || len(room.Members) != 3 {
+	if !ok || len(room.Members) != 2 {
 		t.Fatalf("room %s: %+v", raw, room)
 	}
-	for _, mem := range room.Members {
-		if mem.Agent != agentproto.EngineCodex {
-			t.Fatalf("Kong picked %s for %s, which does not run here", mem.Agent, mem.Name)
-		}
+	mem, _, _ := srv.agent.FindSession(room.Members[1].SessionID)
+	if sel := mem.EffectiveUserSelection(); agentproto.EngineForProfile(sel) != agentproto.EngineCodex || sel.Model != "gpt-5.5" || sel.Effort != "high" {
+		t.Fatalf("a member with no agent named is not like the opener: %+v", sel)
 	}
 
-	// Have another agent check, with Kong picking, does the same.
 	checker, err := srv.agent.CheckReply(ctx, lead.ID, nil)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if got := agentproto.EngineForProfile(checker.EffectiveUserSelection()); got != agentproto.EngineCodex {
 		t.Fatalf("the check runs on %s, which does not run here", got)
+	}
+}
+
+// TestSessionTargetsListTheAgentsOfEachComputer: an agent that opens a room
+// can see what each computer has before it names a member.
+func TestSessionTargetsListTheAgentsOfEachComputer(t *testing.T) {
+	srv, _, _ := newTestSchedulingServer(t, newScriptedMockDriver(agentproto.DriverCodex, nil), nil, nil)
+	raw, err := srv.handleSessionTargetsCapability(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Targets []sessionTargetInfo `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Targets) != 1 {
+		t.Fatalf("targets %s: %v", raw, err)
+	}
+	var agents []string
+	for _, a := range out.Targets[0].Agents {
+		agents = append(agents, a.Agent)
+	}
+	if !slices.Contains(agents, agentproto.EngineCodex) {
+		t.Fatalf("this computer lists no Codex: %s", raw)
+	}
+	// Every server carries the simulated agent; nobody is offered it.
+	if _, ok := srv.agent.DriverForEngine(agentproto.EngineFake); !ok || slices.Contains(agents, agentproto.EngineFake) {
+		t.Fatalf("the simulated agent is here (%v) and the list is %v", ok, agents)
 	}
 }
 

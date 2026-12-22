@@ -215,6 +215,8 @@ func fileKindSnapshotName(k fileContentKind) string {
 		return "html"
 	case fileKindPDF:
 		return "pdf"
+	case fileKindAsset:
+		return "asset"
 	case fileKindJSONL:
 		return "jsonl"
 	case fileKindNotebook:
@@ -227,8 +229,6 @@ func fileKindSnapshotName(k fileContentKind) string {
 		return "config"
 	case fileKindEnv:
 		return "env"
-	case fileKindBinary:
-		return "binary"
 	case fileKindDirectory:
 		return "directory"
 	case fileKindNotFound:

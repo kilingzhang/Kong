@@ -160,6 +160,7 @@ func (v View) markdownFor(look textLook) *markdown.Options {
 	o := &markdown.Options{
 		Theme: &th, Extensions: base.Extensions, LinkMenu: base.LinkMenu, OnLink: base.OnLink,
 		LinkColor: base.LinkColor, Resolve: base.Resolve, CodeLink: base.CodeLink,
+		FindLinks: base.FindLinks, TextLink: base.TextLink,
 		ColorLiterals: base.ColorLiterals, RichTokens: base.RichTokens, Preview: base.Preview,
 		LoadImage: base.LoadImage, CodeBlock: base.CodeBlock, WrapCode: base.WrapCode,
 		Math: base.Math, InlineMath: base.InlineMath, ShareSelection: base.ShareSelection,

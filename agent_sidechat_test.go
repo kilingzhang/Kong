@@ -1897,6 +1897,92 @@ func TestPhoneSideChatHeaderKeepsParentContextAndActions(t *testing.T) {
 	}
 }
 
+func TestDraftSideChatFollowsTheParentComposerAndCanSwitchAgents(t *testing.T) {
+	_, a, tt, _, parent, parentBlockID := newM2AppHarness(t, nil)
+	parentBlock := a.wsCtrl().EnsureLayout().Blocks[parentBlockID]
+	parentBlock.SessionID = parent.ID
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
+		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
+	}
+	// Picked in the main composer, not sent yet.
+	parentPV := a.chatCtrl().State.EnsurePaneView(parentBlockID)
+	parentPV.PickerUI.EngineOverride = agentproto.EngineAntigravity
+	parentPV.PickerUI.ModelOverride = "gemini-4-neon"
+
+	if id := a.wsCtrl().OpenRightPanelSurface(parentBlockID, rpKindSideChat, ""); id == "" {
+		t.Fatal("failed to open draft side chat")
+	}
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(a.wsCtrl().EnsureLayout().ActiveWindow(), parentBlock)
+	subBlk := a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
+	tt.Frame()
+
+	draft, ok := a.companion().DraftSideChatPreviewSession(subBlk.ID)
+	if !ok || draft.EffectiveEngine() != agentproto.EngineAntigravity || draft.UserSelection.Model != "gemini-4-neon" {
+		t.Fatalf("draft must show the main composer's agent and model: %+v", draft.UserSelection)
+	}
+	if !a.chatCtrl().CanSwitchPaneEngine(subBlk) {
+		t.Fatal("an unsent side chat must allow switching agents")
+	}
+
+	subPV := a.chatCtrl().State.EnsurePaneView(subBlk.ID)
+	a.chatCtrl().SelectComposerEngineAndModel(a.msg(), subBlk, subPV, "", agentproto.EngineClaude, "", true)
+	tt.Frame()
+	selection, _ := a.chatCtrl().PaneShownSelection(subBlk, subPV)
+	if agentproto.EngineForProfile(selection) != agentproto.EngineClaude || selection.Model != "" {
+		t.Fatalf("the side chat's own pick must win without the other agent's model: %+v", selection)
+	}
+
+	subPV.PickerUI.ModelPickerOpen = true
+	subPV.PickerUI.ModelListOpen = true
+	tt.Frame()
+	tt.Frame()
+	other, ok := tt.AccessByRole(ui.RoleButton, a.msg().ComposerEngineCodex())
+	if !ok || other.Disabled {
+		t.Fatalf("other agents must be selectable: ok=%v %+v", ok, other)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "side-chat-agent-picker.png", tt)
+	}
+
+	// Sending creates the side chat on the picked agent, not the main chat's.
+	a.chatCtrl().SelectComposerEngineAndModel(a.msg(), subBlk, subPV, "", agentproto.EngineCodex, "gpt-5.4-mini", true)
+	a.chatCtrl().AgentSubmitOrSteer(subBlk.ID, "What changed?")
+	tt.Frame()
+	chats := a.companion().SideChatsFor(parent.ID)
+	if len(chats) != 1 || chats[0].EffectiveEngine() != agentproto.EngineCodex || chats[0].UserSelection.Model != "gpt-5.4-mini" {
+		t.Fatalf("side chat was not created on the picked agent: %+v", chats)
+	}
+	if a.chatCtrl().CanSwitchPaneEngine(subBlk) {
+		t.Fatal("a started side chat keeps its agent")
+	}
+}
+
+func TestSlashBtwUsesTheAgentShownInTheMainComposer(t *testing.T) {
+	h, a, tt, _, parent, parentBlockID := newM2AppHarness(t, nil)
+	parentBlock := a.wsCtrl().EnsureLayout().Blocks[parentBlockID]
+	parentBlock.SessionID = parent.ID
+	// The parent is saved as Claude Code, and its composer has Codex picked.
+	_, snap, err := h.svc.UpdateSessionWithIndex(parent.ID, func(st *agentproto.Session) {
+		st.UserSelection.Driver, st.UserSelection.ProviderInstanceID = agentproto.DriverAndInstanceForEngine(agentproto.EngineClaude)
+		st.UserSelection.Model = "claude-opus-5-5"
+		st.MessageCount = 1
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	pv := a.chatCtrl().State.EnsurePaneView(parentBlockID)
+	pv.PickerUI.EngineOverride = agentproto.EngineCodex
+	pv.PickerUI.ModelOverride = "gpt-5.4-mini"
+
+	a.chatCtrl().AgentSubmitOrSteer(parentBlockID, "/btw why is it slow?")
+	tt.Frame()
+	chats := a.companion().SideChatsFor(parent.ID)
+	if len(chats) != 1 || chats[0].EffectiveEngine() != agentproto.EngineCodex || chats[0].UserSelection.Model != "gpt-5.4-mini" {
+		t.Fatalf("/btw must start on the agent the main composer shows: %+v", chats)
+	}
+}
+
 func TestSideChatEmptyStateSuggestionStartsFirstTurn(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	var turnRequests []mockTurnStartParams

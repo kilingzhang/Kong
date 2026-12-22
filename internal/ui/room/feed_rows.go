@@ -99,7 +99,13 @@ func clock(ms int64) string {
 func (v *view) personRow(c *ui.Context, r feedRow) {
 	p := v.p
 	ui.Column(c).FillWidth().AlignItems(ui.End).Gap(4).Children(func() {
-		if r.to != "" && r.to != agentproto.RoomAuthorPerson {
+		switch {
+		case r.all:
+			v.chip(c, "→ "+v.tx.RoomCardEveryone())
+		case r.task != "" && v.asker(r) != "":
+			// An answer names whose question it answers.
+			v.chip(c, "↩ "+v.tx.RoomAnswerToFmt(v.asker(r)))
+		case r.to != "" && r.to != agentproto.RoomAuthorPerson:
 			v.toChip(c, r.to)
 		}
 		bubble := ui.Column(c).MaxWidthPercent(82).MaxWidth(560).MinWidth(0).Shrink(1).Padding(8, 12).Radius(14).Background(v.tones.UserBubbleBg).Tooltip(clock(r.atMs))
@@ -107,7 +113,52 @@ func (v *view) personRow(c *ui.Context, r feedRow) {
 			v.markdown(c, r.text, p.Text, 14, 0)
 			v.fileChips(c, r.files)
 		})
+		if line := v.delivery(r); line != "" {
+			ui.Text(c, line).FontSize(11.5).TextColor(p.Tertiary).SingleLine().Ellipsis("…").MaxWidth(560)
+		}
 	})
+}
+
+// asker names the member whose question about r's task the person answers.
+func (v *view) asker(r feedRow) string {
+	id := r.to
+	if id == "" || id == agentproto.RoomAuthorPerson {
+		if t, ok := v.e.Task(r.task); ok {
+			id = t.Holder
+		}
+	}
+	if m, ok := v.e.Member(id); ok {
+		return m.Name
+	}
+	return ""
+}
+
+// delivery says under the person's word who answers it, and that the
+// others read it when they next act (docs/specs/hive.md 4.3).
+func (v *view) delivery(r feedRow) string {
+	tx := v.tx
+	if !r.said || r.task != "" {
+		return ""
+	}
+	active := r.members
+	if active == 0 {
+		active = len(v.activeMembers())
+	}
+	if r.all {
+		return tx.RoomDeliveredAllFmt(active)
+	}
+	to := r.to
+	if to == "" {
+		to = v.e.Lead
+	}
+	m, ok := v.e.Member(to)
+	if !ok {
+		return ""
+	}
+	if active <= 1 {
+		return tx.RoomDeliveredAloneFmt(m.Name)
+	}
+	return tx.RoomDeliveredFmt(m.Name)
 }
 
 // memberRow puts a member's logo, name, agent, and time before the first of
@@ -125,7 +176,9 @@ func (v *view) memberRow(c *ui.Context, r feedRow, grouped bool, body func()) {
 				}
 			}
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+		col := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3)
+		hovered := kit.TouchHover(c, col)
+		col.Children(func() {
 			if !grouped {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Baseline).Children(func() {
 					name := func() {
@@ -136,7 +189,10 @@ func (v *view) memberRow(c *ui.Context, r feedRow, grouped bool, body func()) {
 					} else {
 						name()
 					}
-					if known && m.Agent != "" {
+					if known && m.ID == v.e.Lead {
+						v.leadTag(c)
+					}
+					if known && m.Agent != "" && engineName(m.Agent) != m.Name {
 						ui.Text(c, engineName(m.Agent)).FontSize(11.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
 					}
 					if known && m.ComputerName != "" && v.multiComputer() {
@@ -145,6 +201,20 @@ func (v *view) memberRow(c *ui.Context, r feedRow, grouped bool, body func()) {
 					ui.Text(c, clock(r.atMs)).FontSize(11).TextColor(p.Tertiary).SingleLine().Shrink(0)
 					if r.kind == rowMember && r.to != "" && r.to != agentproto.RoomAuthorPerson {
 						v.toChip(c, r.to)
+					}
+					// Reply writes back to the member that said it.
+					if known && !m.Left && r.kind == rowMember && v.e.State != agentproto.RoomStateEnded && !v.args.Phone {
+						ui.Box(c).Grow(1)
+						reply := ui.ButtonBase(c.Key("reply-"+strconv.FormatInt(r.seq, 10))).Padding(1, 7).Radius(6).Shrink(0).Label(v.tx.RoomReply())
+						if !hovered && !reply.Focused() {
+							reply.Opacity(0)
+						} else if kit.TouchHover(c, reply) {
+							reply.Background(p.Hover)
+						}
+						reply.Children(func() {
+							ui.Text(c, v.tx.RoomReply()).FontSize(11.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+						})
+						reply.OnClick(func() { v.talkTo(m) })
 					}
 				})
 			}
@@ -155,9 +225,14 @@ func (v *view) memberRow(c *ui.Context, r feedRow, grouped bool, body func()) {
 
 // toChip names the one member a message is for.
 func (v *view) toChip(c *ui.Context, to string) {
+	v.chip(c, "→ "+v.names.of(to))
+}
+
+// chip is a small accent label above or beside a message.
+func (v *view) chip(c *ui.Context, text string) {
 	p := v.p
 	ui.Box(c).Padding(0, 6).Radius(6).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-		ui.Text(c, "→ "+v.names.of(to)).FontSize(11.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+		ui.Text(c, text).FontSize(11.5).FontWeight(500).TextColor(p.Accent).SingleLine()
 	})
 }
 
@@ -330,8 +405,10 @@ func (v *view) linkButton(c *ui.Context, key, label string, run func()) {
 	btn.OnClick(run)
 }
 
-// checkChips shows commands a member ran to check its work, passed or failed.
+// checkChips shows commands a member ran to check its work, passed or failed:
+// each command once, as its latest run came out.
 func (v *view) checkChips(c *ui.Context, checks []agentproto.RoomCheck) {
+	checks = latestRuns(checks)
 	if len(checks) == 0 {
 		return
 	}
@@ -551,4 +628,21 @@ func (v *view) roundLine(c *ui.Context, r feedRow) {
 			ui.Box(c).FillWidth().Padding(6, 0, 14, 0).Children(func() { v.rowsIn(c, key+"-rows", r.inner) })
 		}
 	})
+}
+
+// latestRuns keeps each command's latest run, in the order the commands
+// first ran, so a check run again after a fix shows once, as it ended.
+func latestRuns(checks []agentproto.RoomCheck) []agentproto.RoomCheck {
+	at := map[string]int{}
+	var out []agentproto.RoomCheck
+	for _, ch := range checks {
+		k := strings.TrimSpace(ch.Command)
+		if i, ok := at[k]; ok {
+			out[i] = ch
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, ch)
+	}
+	return out
 }

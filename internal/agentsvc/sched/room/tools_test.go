@@ -75,13 +75,13 @@ func TestRoomOpenStartsTheMembersItNames(t *testing.T) {
 	h.sessions["lead"].Title = "Login bug"
 	m, st := withStarter(t, h)
 
-	out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","with":[{"work":"researcher"},{"agent":"claude","model":"opus","name":"Ada"}]}`)
+	out := call(t, m, "lead", ToolOpen, `{"title":"Fix login","goal":"Stop the login timeout","with":[{},{"agent":"claude","model":"opus","name":"Ada"}]}`)
 	// The turn that opened the room has none of its tools: it ends, and the
 	// opener is woken with them.
 	if res := fmt.Sprint(out["result"]); !strings.Contains(res, "You are the opener") || !strings.Contains(res, "End your turn now") || out["room"] != nil {
 		t.Fatalf("the opener is told to end this turn: %v", out)
 	}
-	if len(st.calls) != 2 || st.calls[0].with.Work != "researcher" || st.calls[1].with.Agent != "claude" || st.calls[1].with.Model != "opus" {
+	if len(st.calls) != 2 || st.calls[0].with.Agent != "" || st.calls[1].with.Agent != "claude" || st.calls[1].with.Model != "opus" {
 		t.Fatalf("started %+v", st.calls)
 	}
 	for _, c := range st.calls {
@@ -133,7 +133,7 @@ func TestRoomToolsRefuseWhoMayNotUseThem(t *testing.T) {
 	}
 	for _, args := range []string{
 		`{"title":"x","goal":"y","with":[{"computer":"game"}]}`,
-		`{"title":"x","goal":"y","with":[{"work":"boss"}]}`,
+		`{"title":"x","goal":"y","with":[{"work":"executor"}]}`,
 		`{"title":"x","goal":"y","with":[{}],"colour":"red"}`,
 	} {
 		if _, err := m.HandleTool(context.Background(), "loner", ToolOpen, json.RawMessage(args)); err == nil {
@@ -234,7 +234,7 @@ func TestThePersonRunsARoomFromTheApp(t *testing.T) {
 	m, st := withStarter(t, h)
 	ctx := context.Background()
 
-	room, err := m.OpenByPerson(ctx, PersonOpen{ProjectID: "p1", Goal: "Make the build faster\nIt takes ten minutes", With: []With{{Work: "executor"}, {Work: "verifier"}, {Agent: "claude"}}})
+	room, err := m.OpenByPerson(ctx, PersonOpen{ProjectID: "p1", Goal: "Make the build faster\nIt takes ten minutes", With: []With{{Agent: "codex"}, {Agent: "codex"}, {Agent: "claude"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestThePersonRunsARoomFromTheApp(t *testing.T) {
 	if s := h.session(m3.SessionID); s.Schedulers.Room != nil {
 		t.Fatal("a removed member's session is still bound to the room")
 	}
-	added, err := m.PersonInvite(ctx, room.ID, []With{{Work: "researcher", Name: "Quill"}})
+	added, err := m.PersonInvite(ctx, room.ID, []With{{Agent: "codex", Name: "Quill"}})
 	if err != nil || len(added) != 1 || added[0].Name != "Quill" {
 		t.Fatalf("invite: %+v %v", added, err)
 	}

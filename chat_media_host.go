@@ -348,6 +348,12 @@ func (a *app) loadImagePreviewThumbSync(serverID string, m agentproto.MediaInput
 	}
 	// Inline composer/message image cards don't pre-warm a thumbnail tray on every frame,
 	// and mobile/remote clients can attach client-local files (such as iOS photo-picker paths).
+	// A file on another computer is left to the file preview, which reads it
+	// off the UI thread and can be retried.
+	if sid := normalizeServerID(serverID); m.Path != "" && !a.isClientLocalAttachmentPath(m.Path) &&
+		a.winLifecycle.runtimeReady && !a.gwMgr().CanOpenInLocalHostShell(sid) {
+		return nil
+	}
 	data, ext, err := a.readImageEditorSourceBytes(serverID, m)
 	if err != nil || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
 		return nil

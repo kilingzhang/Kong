@@ -30,6 +30,7 @@
 - `turnStallMonitor` tracks every active turn on every engine. Token-usage or other metadata updates do not count as progress.
 - `SessionActivity` adds process evidence: a single-core spin (top process `85-115%` CPU, tree total at most `125%`, tree and memory unchanged) or an idle hang (under `1%` total CPU). For Antigravity it also checks task log growth and child step progress (`MaxStepIdx`).
 - Thresholds (warn, then auto-stop): process evidence (`single_core_spin`, `idle_process`) 5 min, then 45 min; channel silence with no open tools (`channel_silent`) 10 min, then 45 min; silent execution with open tools (`silent_output`) 10 min, then 60 min; detached background commands 10 min, then 45 min.
+- A planned sleep is not a stall: while an agent's `sleep` item runs (Codex Persistent's `clock.sleep`), the clock pauses until its stated end plus one minute, capped at 12 h. The clock also pauses while the turn waits on the user.
 - **Keep waiting** (`agent.turn.extend_stall`, `Service.ExtendTurnStall`) snoozes the warning and moves the deadline, 30 min by default (1 min to 4 h), for active turns and detached background tasks alike.
 
 ## 4. Hard Invariants & Non-Goals

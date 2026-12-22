@@ -110,28 +110,7 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		if sess.PendingSelection != nil {
 			effProfile = sess.PendingSelection.Clone()
 		}
-		prevEngine := agentproto.EngineForProfile(effProfile)
-		if strings.TrimSpace(opts.Engine) != "" {
-			nextEngine := agentproto.NormalizeEngine(opts.Engine)
-			drv, inst := agentproto.DriverAndInstanceForEngine(nextEngine)
-			if nextEngine != prevEngine {
-				effProfile.Driver = drv
-				effProfile.ProviderInstanceID = inst
-				// Cross-engine switch: never carry the previous engine's model, effort,
-				// or service tier slug into the target engine unless explicitly provided.
-				effProfile.Model = ""
-				effProfile.Effort = ""
-				effProfile.ServiceTier = ""
-				effProfile.ContextWindow = ""
-				effProfile.AlwaysThinking = nil
-				effProfile.Ultracode = false
-			} else {
-				effProfile.Driver = drv
-				if strings.TrimSpace(effProfile.ProviderInstanceID) == "" {
-					effProfile.ProviderInstanceID = inst
-				}
-			}
-		}
+		selectProfileEngine(&effProfile, opts.Engine)
 		if opts.ForceModel || strings.TrimSpace(opts.Model) != "" {
 			effProfile.Model = strings.TrimSpace(opts.Model)
 		}
@@ -852,4 +831,29 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 		}
 	}
 	return LiveSessionSnapshot{Active: false}
+}
+
+// selectProfileEngine moves profile to engine. Another engine's model, effort,
+// service tier and Claude settings never carry over. Empty engine keeps profile.
+func selectProfileEngine(profile *agentproto.ExecutionProfile, engine string) {
+	if strings.TrimSpace(engine) == "" {
+		return
+	}
+	next := agentproto.NormalizeEngine(engine)
+	drv, inst := agentproto.DriverAndInstanceForEngine(next)
+	if next == agentproto.EngineForProfile(*profile) {
+		profile.Driver = drv
+		if strings.TrimSpace(profile.ProviderInstanceID) == "" {
+			profile.ProviderInstanceID = inst
+		}
+		return
+	}
+	profile.Driver = drv
+	profile.ProviderInstanceID = inst
+	profile.Model = ""
+	profile.Effort = ""
+	profile.ServiceTier = ""
+	profile.ContextWindow = ""
+	profile.AlwaysThinking = nil
+	profile.Ultracode = false
 }

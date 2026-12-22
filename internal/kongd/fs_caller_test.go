@@ -383,3 +383,71 @@ func TestFileAPIOpensABotsNotesToYourDevices(t *testing.T) {
 		}
 	}
 }
+
+// TestFileAPIReadsAnAgentsArtifactsOnYourDevices: the screenshots a chat
+// embeds live in the agent's folder inside the state directory. Your devices
+// read them; they change nothing there, and the login beside it stays private.
+func TestFileAPIReadsAnAgentsArtifactsOnYourDevices(t *testing.T) {
+	srv := managementServer(t)
+	stateDir := srv.cfg.StateDir
+	home := filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp")
+	pngBytes := smallTestPNG(t)
+	shot := writeTestFile(t, filepath.Join(home, "brain", "conv-1", "scratch", "shot.png"), string(pngBytes))
+	login := writeTestFile(t, filepath.Join(home, "antigravity-oauth-token"), "provider login")
+	device := deviceTestPrincipal(testDeviceKey(0x4c))
+	anonymous := kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tcp"}
+
+	for _, call := range []struct {
+		method string
+		input  any
+	}{
+		{"fs.stat", kongrpc.FSStatInput{Path: shot}},
+		{"fs.read", kongrpc.FSReadInput{Path: shot}},
+	} {
+		if _, apiErr := fsRPC(t, srv, device, call.method, call.input); apiErr != nil {
+			t.Fatalf("%s of an artifact: %v", call.method, apiErr)
+		}
+		if _, apiErr := fsRPC(t, srv, anonymous, call.method, call.input); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("an anonymous client: %s = %v, want 403", call.method, apiErr)
+		}
+	}
+	serve := func(handler http.HandlerFunc, path string) int {
+		req := httptest.NewRequest(http.MethodGet, "/?path="+url.QueryEscape(path), nil)
+		req = req.WithContext(context.WithValue(req.Context(), ctxKeyPrincipal{}, device))
+		w := httptest.NewRecorder()
+		handler(w, req)
+		return w.Code
+	}
+	for name, handler := range map[string]http.HandlerFunc{
+		"download": srv.handleFSDownloadBinary,
+		"image":    srv.handleFSImagePreview,
+	} {
+		if code := serve(handler, shot); code != http.StatusOK {
+			t.Fatalf("%s of an artifact = %d, want 200", name, code)
+		}
+		if code := serve(handler, login); code != http.StatusForbidden {
+			t.Fatalf("%s of the provider login = %d, want 403", name, code)
+		}
+	}
+
+	link := filepath.Join(home, "brain", "conv-1", "token.png")
+	if err := os.Symlink(login, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{login, link, filepath.Join(home, "brain")} {
+		if _, apiErr := fsRPC(t, srv, device, "fs.read", kongrpc.FSReadInput{Path: path}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("read %s: %v, want 403", path, apiErr)
+		}
+	}
+	for _, call := range []struct {
+		method string
+		input  any
+	}{
+		{"fs.write", kongrpc.FSWriteInput{Path: shot, Content: "replaced"}},
+		{"fs.delete", kongrpc.FSDeleteInput{Path: shot}},
+	} {
+		if _, apiErr := fsRPC(t, srv, device, call.method, call.input); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("%s of an artifact = %v, want 403", call.method, apiErr)
+		}
+	}
+}
