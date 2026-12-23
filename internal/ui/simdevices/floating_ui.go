@@ -144,7 +144,7 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 					}
 					ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
 					ui.Text(c, firstNonEmpty(f.target.Name, tx.RpSurfaceDevice())).
-						FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 
 				miniBtn := func(key, tip string, icon kit.IconRef, disabled bool, onClick func()) {
@@ -207,12 +207,12 @@ func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p k
 				} else {
 					ui.Column(c).Fill().Center().Padding(16).Gap(6).Background(p.Canvas).Children(func() {
 						kit.RpDeviceIcon.StandardView(c, p.Accent)
-						ui.Text(c, f.target.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+						ui.Text(c, f.target.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 						plat := "iOS"
 						if f.target.Platform == kongproto.PlatformAndroid {
 							plat = "Android"
 						}
-						ui.Text(c, plat).FontSize(11).TextColor(tones.Tertiary)
+						ui.Text(c, plat).FontSize(kit.FontCaption).TextColor(tones.Tertiary)
 					})
 				}
 			})

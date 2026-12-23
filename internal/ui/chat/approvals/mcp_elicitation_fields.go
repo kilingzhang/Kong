@@ -28,7 +28,7 @@ func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
 		Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).AlignItems(ui.Center).MinWidth(0)
 	urlRow.Children(func() {
 		kit.GlobeIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, rawURL).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).TextColor(p.Text).
+		ui.Text(c, rawURL).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 		openBtn := ui.ButtonBase(c.Key("mcp-open-url")).Height(24).Padding(0, 8).Radius(6).
 			Gap(4).Center().Shrink(0).Label(tx.AgentReqOpenURL())
@@ -43,7 +43,7 @@ func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
 			openBtn.Scale(0.96, 0.96)
 		}
 		openBtn.Children(func() {
-			ui.Text(c, tx.AgentReqOpenURL()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.AgentReqOpenURL()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		})
 		openBtn.OnClick(func() {
@@ -90,15 +90,15 @@ func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, fieldIdx 
 				}); ok {
 					md.Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					ui.Text(c, fieldLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 				if field.Required {
 					kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
 				}
 				if hint := formatMcpRangeFloatHint(tx, field.MinValue, field.MaxValue); hint != "" {
-					ui.Text(c, hint).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				} else if hint := formatMcpRangeIntHint(tx, field.MinItems, field.MaxItems); hint != "" {
-					ui.Text(c, hint).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 			})
 			if titleRail != "" {
@@ -185,7 +185,7 @@ func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, me
 				}); ok {
 					md.Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					ui.Text(c, fieldLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 				if field.Required {
 					kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
@@ -214,7 +214,7 @@ func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, me
 			}
 		})
 		ui.Row(c.Key("mcp-bool-right-" + req.ID + "-" + field.Name)).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Text(c, stateText).FontSize(11.5).FontWeight(500).TextColor(stateColor).SingleLine()
+			ui.Text(c, stateText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(stateColor).SingleLine()
 			ui.Row(c.Key("mcp-bool-track-"+req.ID+"-"+field.Name)).Size(36, 18).Radius(9).Padding(2).
 				Background(trackBg).AlignItems(ui.Center).Justify(knobJustify).Shrink(0).Children(func() {
 				ui.Box(c).Size(14, 14).Radius(7).Background(ui.Hex("#ffffff"))
@@ -246,9 +246,9 @@ func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, fie
 			optBtn := ui.ButtonBase(c.Key("mcp-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
 				MinHeight(30).Padding(5, 12).Radius(8).Gap(6).AlignItems(ui.Center).
 				Label(choiceLabel).AccessSelected(selected).Disabled(submitting)
-			weight := 500
+			weight := kit.WeightMedium
 			if selected {
-				weight = 600
+				weight = kit.WeightStrong
 				optBtn.Background(p.Accent.Alpha(0.11)).Border(1, p.Accent.Alpha(0.56))
 			} else if optBtn.Pressed() {
 				optBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
@@ -271,10 +271,10 @@ func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, fie
 					}); ok {
 						md.Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, choiceLabel).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
+						ui.Text(c, choiceLabel).FontSize(kit.FontBody).FontWeight(weight).TextColor(p.Text).SingleLine()
 					}
 					if optRail != "" {
-						ui.Text(c, cleanAgentLabel(optRail)).FontSize(11).TextColor(tones.Secondary).SingleLine()
+						ui.Text(c, cleanAgentLabel(optRail)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 					}
 				})
 			})
@@ -307,9 +307,9 @@ func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fiel
 			optBtn := ui.ButtonBase(c.Key("mcp-arr-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
 				MinHeight(30).Padding(5, 12).Radius(8).Gap(6).AlignItems(ui.Center).
 				Label(choiceLabel).AccessSelected(selected).Disabled(submitting)
-			weight := 500
+			weight := kit.WeightMedium
 			if selected {
-				weight = 600
+				weight = kit.WeightStrong
 				optBtn.Background(p.Accent.Alpha(0.11)).Border(1, p.Accent.Alpha(0.56))
 			} else if optBtn.Pressed() {
 				optBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
@@ -338,10 +338,10 @@ func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fiel
 					}); ok {
 						md.Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, choiceLabel).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
+						ui.Text(c, choiceLabel).FontSize(kit.FontBody).FontWeight(weight).TextColor(p.Text).SingleLine()
 					}
 					if optRail != "" {
-						ui.Text(c, cleanAgentLabel(optRail)).FontSize(11).TextColor(tones.Secondary).SingleLine()
+						ui.Text(c, cleanAgentLabel(optRail)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 					}
 				})
 			})
@@ -393,7 +393,7 @@ func (ctrl *Controller) renderMcpTextField(c *ui.Context, rc reqRenderCtx, opts 
 	inputBox.Children(func() {
 		in := ui.TextInputBase(c.Key("mcp-in-"+req.ID+"-"+field.Name), &val).
 			FillWidth().MinWidth(0).
-			FontSize(13).TextColor(p.Text).
+			FontSize(kit.FontBody).TextColor(p.Text).
 			Placeholder(ph).PlaceholderColor(tones.Tertiary).
 			Label(fieldLabel)
 		if field.IsSecret {
@@ -436,6 +436,6 @@ func (ctrl *Controller) renderMcpTextField(c *ui.Context, rc reqRenderCtx, opts 
 		})
 	})
 	if !valid && errMsg != "" {
-		ui.Text(c, errMsg).FontSize(11).TextColor(p.Danger).FillWidth().MinWidth(0).Selectable()
+		ui.Text(c, errMsg).FontSize(kit.FontCaption).TextColor(p.Danger).FillWidth().MinWidth(0).Selectable()
 	}
 }

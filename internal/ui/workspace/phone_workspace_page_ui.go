@@ -354,7 +354,7 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 	}
 
 	ui.Column(c.Key(keyPrefix+"sec-"+blk.ID)).FillWidth().Padding(8, 0, 0, 0).Gap(gap).Children(func() {
-		ui.Text(c, tx.TdItemSideChats()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
+		ui.Text(c, tx.TdItemSideChats()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).
 			Padding(0, 6, 2, 6).SingleLine()
 		for _, item := range sideChats {
 			sc := item
@@ -364,7 +364,7 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 			}
 			titleSize := float32(13)
 			if touch {
-				titleSize = 14
+				titleSize = kit.FontReading
 			}
 			row := ui.ButtonBase(c.Key(keyPrefix + blk.ID + "-" + sc.ID)).
 				FillWidth().Height(rowH).Radius(rowRadius).AlignItems(ui.Stretch).
@@ -393,19 +393,19 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 					}
 					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
 						BlockID: anchorID, Source: title, Title: true,
-						FontSize: titleSize, FontWeight: 500, MaxLines: 1,
+						FontSize: titleSize, FontWeight: kit.WeightMedium, MaxLines: 1,
 						Tone: p.Text, ToneOverride: true,
 					}); ok {
 						md.Grow(1).MinWidth(0)
 					} else {
-						ui.Text(c, cleanAgentLabel(title)).FontSize(titleSize).FontWeight(500).TextColor(p.Text).
+						ui.Text(c, cleanAgentLabel(title)).FontSize(titleSize).FontWeight(kit.WeightMedium).TextColor(p.Text).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 					if sc.HasActiveWork() {
 						ui.Row(c).Height(20).Padding(0, 7).Radius(10).Gap(4).AlignItems(ui.Center).
 							Background(p.AccentContainer).Shrink(0).Children(func() {
 							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
-							ui.Text(c, tx.MobileFilterRunning()).FontSize(10.5).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+							ui.Text(c, tx.MobileFilterRunning()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 						})
 					}
 				})
@@ -434,7 +434,7 @@ func (w *Controller) renderRightPanelOptionTrailing(c *ui.Context, rc *rightPane
 		}
 		ui.Row(c).Height(20).Padding(0, 7).Radius(10).Center().Shrink(0).
 			Background(bg).Children(func() {
-			ui.Text(c, item.badge).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+			ui.Text(c, item.badge).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(fg).SingleLine()
 		})
 	}
 	if sheet && item.alreadyOpen {
@@ -478,10 +478,10 @@ func (w *Controller) renderRightPanelReopenClosedButton(c *ui.Context, rc *right
 						Background(p.Text.Alpha(0.07)).Children(func() {
 						kit.ImgEditUndoIcon.StandardView(c, p.Text)
 					})
-					ui.Text(c, tx.RpTabReopenClosed()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, tx.RpTabReopenClosed()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				} else {
 					kit.ImgEditUndoIcon.StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, tx.RpTabReopenClosed()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, tx.RpTabReopenClosed()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}
 			})
 		})

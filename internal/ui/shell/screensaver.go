@@ -435,10 +435,10 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 	bottomPad := max(float32(20), vp.HWBottom+20)
 	glassMaterial := *ctrl.host.MaterialPtr() == 0
 
-	statusLabel, dotColor, textColor, weight := tx.ScreensaverIdleStatus(), tones.Secondary.Alpha(0.50), tones.Secondary, 500
+	statusLabel, dotColor, textColor, weight := tx.ScreensaverIdleStatus(), tones.Secondary.Alpha(0.50), tones.Secondary, kit.WeightMedium
 	switch {
 	case pendingTotal > 0:
-		statusLabel, dotColor, textColor, weight = tx.ScreensaverPendingApprovals(pendingTotal), p.Warning, p.Warning, 600
+		statusLabel, dotColor, textColor, weight = tx.ScreensaverPendingApprovals(pendingTotal), p.Warning, p.Warning, kit.WeightStrong
 	case running > 0:
 		statusLabel, dotColor = tx.ScreensaverRunningSessions(running), p.Accent
 	case !ctrl.Screensaver.completedAt.IsZero():
@@ -446,7 +446,7 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 	}
 
 	renderCardContent := func() {
-		ui.Text(c, ctrl.screensaverClockText(now)).FontSize(28).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+		ui.Text(c, ctrl.screensaverClockText(now)).FontSize(kit.FontFigure).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 		ui.Row(c.Key("screensaver-hud-status")).Gap(7).AlignItems(ui.Center).Children(func() {
 			if pendingTotal > 0 {
 				ui.Box(c).Size(13, 13).Radius(6.5).Background(p.Warning.Alpha(0.20)).Center().Shrink(0).Children(func() {
@@ -455,7 +455,7 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 			} else {
 				ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
 			}
-			ui.Text(c, statusLabel).FontSize(12).FontWeight(weight).TextColor(textColor).SingleLine()
+			ui.Text(c, statusLabel).FontSize(kit.FontLabel).FontWeight(weight).TextColor(textColor).SingleLine()
 		})
 	}
 
@@ -494,7 +494,7 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 		exitBtn.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.CloseIcon.StandardView(c, p.Text)
-				ui.Text(c, tx.ScreensaverExitButton()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ScreensaverExitButton()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 		})
 		exitBtn.OnClick(func() {
@@ -513,7 +513,7 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 			Height(26).Padding(0, 11).Radius(13).AlignItems(ui.Center).IgnoreInput(true)
 		kit.ApplyPillSurface(hintPill, c, p, 13, false, glassMaterial)
 		hintPill.Children(func() {
-			ui.Text(c, hintText).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, hintText).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 		})
 	} else if touchExit {
 		hintPill := ui.Row(c.Key("screensaver-hint-pill")).
@@ -521,7 +521,7 @@ func (ctrl *Controller) renderScreensaverHUD(c *ui.Context, args screensaverHUDA
 			Height(24).Padding(0, 10).Radius(12).AlignItems(ui.Center).IgnoreInput(true)
 		kit.ApplyPillSurface(hintPill, c, p, 12, false, glassMaterial)
 		hintPill.Children(func() {
-			ui.Text(c, tx.ScreensaverTouchDismissHint()).FontSize(11).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.ScreensaverTouchDismissHint()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 		})
 	}
 }

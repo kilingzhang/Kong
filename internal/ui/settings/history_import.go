@@ -192,7 +192,7 @@ func (s *Controller) historyImportSection(c *ui.Context, p kit.Palette, card ui.
 	switch {
 	case st.ErrText != "":
 		ui.Text(c, tx.HistoryImportFailed(pathfmt.ShortenHomeInText(st.ErrText))).
-			FontSize(11.5).TextColor(p.Danger).Margin(8, 0, 0, 0).Selectable()
+			FontSize(kit.FontLabel).TextColor(p.Danger).Margin(8, 0, 0, 0).Selectable()
 	case st.Pending:
 		kit.SettingsFootnote(c, p, tx.HistoryImportFootnote())
 	case st.Completed:
@@ -237,9 +237,9 @@ func (s *Controller) historyImportActionsBar(c *ui.Context, args historyImportAc
 				}
 			}
 			ui.Text(c, tx.HistoryImportSelectionSummary(len(selectedIDs), len(filtered))).
-				FontSize(11.5).TextColor(p.Muted).SingleLine()
+				FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 		case st.Loading:
-			ui.Text(c, tx.HistoryImportLoading()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.HistoryImportLoading()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 		}
 		ui.Box(c).Grow(1)
 		if len(selectedIDs) > 0 && !st.Pending {
@@ -284,7 +284,7 @@ func (s *Controller) historyImportCandidateList(
 		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-loading")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.HistoryImportLoading()).FontSize(13).TextColor(p.Muted)
+				ui.Text(c, tx.HistoryImportLoading()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 		})
 		return
@@ -293,7 +293,7 @@ func (s *Controller) historyImportCandidateList(
 			ui.Row(c.Key("history-import-load-error")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.LoadErr))).
-					FontSize(12.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
+					FontSize(kit.FontBody).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 				kit.SettingsButton(c, "history-import-retry", p, tx.HistoryImportRetry()).
 					OnClick(func() { s.historyImportLoadFor(s.EffectiveSettingsTarget()) })
 			})
@@ -304,9 +304,9 @@ func (s *Controller) historyImportCandidateList(
 			ui.Row(c.Key("history-import-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.HistoryImportEmptyTitle()).FontSize(13).TextColor(p.Text)
+					ui.Text(c, tx.HistoryImportEmptyTitle()).FontSize(kit.FontBody).TextColor(p.Text)
 					ui.Text(c, tx.HistoryImportEmptyHint(historyImportAgentLabel(tx, st.Agent))).
-						FontSize(11.5).TextColor(p.Muted)
+						FontSize(kit.FontLabel).TextColor(p.Muted)
 				})
 			})
 		})
@@ -316,8 +316,8 @@ func (s *Controller) historyImportCandidateList(
 			ui.Row(c.Key("history-import-no-matches")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.HistoryImportNoMatchesTitle()).FontSize(13).TextColor(p.Text)
-					ui.Text(c, tx.HistoryImportNoMatchesHint()).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tx.HistoryImportNoMatchesTitle()).FontSize(kit.FontBody).TextColor(p.Text)
+					ui.Text(c, tx.HistoryImportNoMatchesHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				})
 			})
 		})
@@ -419,19 +419,19 @@ func (s *Controller) historyImportCandidateRow(
 			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 				if agentTitle {
 					if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
-						Source: title, Title: true, FontSize: 13, FontWeight: 400,
+						Source: title, Title: true, FontSize: kit.FontBody, FontWeight: kit.WeightRegular,
 						MaxLines: 1, Tone: p.Text, ToneOverride: true,
 					}); ok {
 						md.MinWidth(0)
 					} else {
-						ui.Text(c, titleLabel).FontSize(13).TextColor(p.Text).SingleLine().
+						ui.Text(c, titleLabel).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().
 							Ellipsis("…").FillWidth().MinWidth(0)
 					}
 				} else {
-					ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+					ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 				}
 				if meta != "" {
-					ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+					ui.Text(c, meta).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 				}
 			})
 		})
@@ -439,7 +439,7 @@ func (s *Controller) historyImportCandidateRow(
 		if cand.AlreadyImported {
 			ui.Row(c.Key("history-import-badge-"+cand.ThreadID)).Shrink(0).
 				Padding(2, 7).Radius(6).Background(t.Text.Alpha(.06)).Children(func() {
-				ui.Text(c, tx.HistoryImportAlreadyInKong()).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.HistoryImportAlreadyInKong()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			})
 		}
 	})

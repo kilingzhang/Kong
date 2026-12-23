@@ -66,7 +66,7 @@ func (ctl *Controller) renderTrayRemoteDesktops(c *ui.Context, fc *trayPanelFram
 	p, tx := fc.p, fc.tx
 	ui.Column(c.Key("tray-rd-section")).FillWidth().Padding(1, 0, 1, 0).Gap(0).Shrink(0).Children(func() {
 		ui.Row(c).FillWidth().Height(trayRDHeaderHeight).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.RemoteDesktopResidentSection()).FontSize(10.5).FontWeight(600).
+			ui.Text(c, tx.RemoteDesktopResidentSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				TextColor(p.Muted).SingleLine()
 		})
 		for _, item := range items {
@@ -86,8 +86,8 @@ func (ctl *Controller) renderTrayRemoteDesktops(c *ui.Context, fc *trayPanelFram
 				focusBtn.Children(func() {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotCol).Shrink(0)
-						ui.Text(c, label).Grow(1).MinWidth(0).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-						ui.Text(c, statusLbl).FontSize(10.5).TextColor(p.Muted).SingleLine().Shrink(0)
+						ui.Text(c, label).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+						ui.Text(c, statusLbl).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Shrink(0)
 					})
 				})
 				focusBtn.OnClick(func() { ctl.host.FocusRemoteDesktopSession(it.Key) })

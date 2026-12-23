@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -66,7 +67,7 @@ func (ctl *Controller) renderTrayTriageSection(c *ui.Context, fc *trayPanelFrame
 	ui.Column(c.Key("tray-triage-section")).FillWidth().Gap(0).Shrink(0).Children(func() {
 		ui.Row(c.Key("tray-triage-hdr")).FillWidth().Height(trayTriageHeaderHeight).
 			Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.TrayTriageSection(total)).FontSize(11).FontWeight(600).
+			ui.Text(c, tx.TrayTriageSection(total)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				TextColor(p.Warning).SingleLine().Grow(1).MinWidth(0)
 			deckBtn := ui.ButtonBase(c.Key("tray-triage-open-deck")).Height(18).Padding(0, 7).
 				Radius(4.5).Center().Shrink(0).Background(p.Hover).
@@ -77,7 +78,7 @@ func (ctl *Controller) renderTrayTriageSection(c *ui.Context, fc *trayPanelFrame
 				deckBtn.Background(p.AccentContainer)
 			}
 			deckBtn.Children(func() {
-				ui.Text(c, tx.TrayTriageOpenDeck()).FontSize(10.5).FontWeight(500).
+				ui.Text(c, tx.TrayTriageOpenDeck()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 					TextColor(p.Accent).SingleLine()
 			})
 			deckBtn.OnClick(func() {
@@ -130,7 +131,7 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 			}
 		}
 		btn.Children(func() {
-			ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 		})
 		btn.OnClick(run)
 	}
@@ -148,25 +149,25 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 						ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
 						if agentTitle {
 							if md, ok := ctl.renderAgentMarkdown(c, AgentMarkdownOpts{
-								Source: title, Title: true, FontSize: 11.5, FontWeight: 600,
+								Source: title, Title: true, FontSize: kit.FontLabel, FontWeight: kit.WeightStrong,
 								MaxLines: 1, Tone: p.Text, ToneOverride: true,
 							}); ok {
 								md.Grow(1).MinWidth(0)
 							} else {
-								ui.Text(c, titleLabel).FontSize(11.5).FontWeight(600).TextColor(p.Text).
+								ui.Text(c, titleLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).
 									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
 						} else {
-							ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).
+							ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 					})
 					titleBtn.OnClick(openItem)
 					if it.DiffSummary != "" {
-						ui.Text(c, it.DiffSummary).FontSize(10).FontFeatures("tnum").
+						ui.Text(c, it.DiffSummary).FontSize(kit.FontMicro).FontFeatures("tnum").
 							TextColor(p.Muted).SingleLine().Shrink(0)
 					} else if it.StatusLabel != "" {
-						ui.Text(c, it.StatusLabel).FontSize(10).TextColor(dotCol).SingleLine().Shrink(0)
+						ui.Text(c, it.StatusLabel).FontSize(kit.FontMicro).TextColor(dotCol).SingleLine().Shrink(0)
 					}
 				})
 				ui.Row(c).FillWidth().Height(18).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -180,11 +181,11 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 						}); ok {
 							md.Grow(1).MinWidth(0)
 						} else {
-							ui.Text(c, snippet).FontSize(10.5).TextColor(p.Muted).
+							ui.Text(c, snippet).FontSize(kit.FontCaption).TextColor(p.Muted).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 					} else {
-						ui.Text(c, snippet).FontSize(10.5).TextColor(p.Muted).
+						ui.Text(c, snippet).FontSize(kit.FontCaption).TextColor(p.Muted).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 					switch {

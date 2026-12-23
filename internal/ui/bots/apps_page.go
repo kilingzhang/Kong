@@ -34,10 +34,10 @@ func (ctl *Controller) appAbout(c *ui.Context, p kit.Palette, tx locales.Message
 	}
 	ui.Column(c.Key("bots-app-about")).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
 		if what != "" {
-			ui.Text(c, what).FontSize(13).LineHeight(1.5).TextColor(p.Text).Selectable()
+			ui.Text(c, what).FontSize(kit.FontBody).LineHeight(1.5).TextColor(p.Text).Selectable()
 		}
 		if publisher != "" {
-			ui.Text(c, tx.BotsAppsPublisher(publisher)).FontSize(12).LineHeight(1.4).TextColor(p.Muted)
+			ui.Text(c, tx.BotsAppsPublisher(publisher)).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted)
 		}
 		if strings.HasPrefix(website, "https://") {
 			linkButton(c, p, "bots-app-website", tx.BotsAppsWebsite(), func() { c.Services().OpenURL(website) })
@@ -51,7 +51,7 @@ func linkButton(c *ui.Context, p kit.Palette, key, label string, run func()) {
 	if kit.TouchHover(c, b) || b.Pressed() {
 		tone = p.Text
 	}
-	b.Children(func() { ui.Text(c, label).FontSize(12.5).TextColor(tone).SingleLine() })
+	b.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).TextColor(tone).SingleLine() })
 	b.OnClick(run)
 }
 
@@ -61,7 +61,7 @@ func (ctl *Controller) renderKeyFields(c *ui.Context, p kit.Palette, tx locales.
 	f := &ctl.apps.form
 	canToken := auth == agentproto.BotAppAuthToken
 	why := func(text string) {
-		ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(p.Muted)
+		ui.Text(c, text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
 		if setupURL != "" {
 			linkButton(c, p, "bots-app-setup", tx.BotsAppsSetup(), func() { c.Services().OpenURL(setupURL) })
 		}
@@ -103,7 +103,7 @@ func (ctl *Controller) renderApp(c *ui.Context, p kit.Palette, tx locales.Messag
 		if a.Type == agentproto.BotAppCommand {
 			address = strings.Join(append([]string{a.Command}, a.Args...), " ")
 		}
-		ui.Text(c, address).FontSize(12).Font(ctl.host.MonoFontFamily()).LineHeight(1.4).TextColor(p.Muted).MaxLines(3).Ellipsis("…").Selectable()
+		ui.Text(c, address).FontSize(kit.FontLabel).Font(ctl.host.MonoFontFamily()).LineHeight(1.4).TextColor(p.Muted).MaxLines(3).Ellipsis("…").Selectable()
 	}
 	if account := ctl.keysFor(a); account != "" {
 		ctl.renderAppKeys(c, p, tx, a, account)
@@ -222,11 +222,11 @@ func (ctl *Controller) renderAccount(c *ui.Context, p kit.Palette, tx locales.Me
 	ui.Row(c.Key("bots-app-account-" + acc.ID)).FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 34)).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).AlignItems(ui.Start).Children(func() {
 			if len(a.Accounts) > 1 || acc.Label != "" {
-				ui.Text(c, accountName(tx, a, i)).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, accountName(tx, a, i)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
 			renderAppState(c, state, tone)
 			if acc.Error != "" && !busy {
-				ui.Text(c, acc.Error).FontSize(12).LineHeight(1.4).TextColor(p.Danger).MaxLines(4).Ellipsis("…").Selectable()
+				ui.Text(c, acc.Error).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Danger).MaxLines(4).Ellipsis("…").Selectable()
 			}
 		})
 		connect := func() {
@@ -299,20 +299,20 @@ func (ctl *Controller) renderAppTools(c *ui.Context, p kit.Palette, tx locales.M
 	appsSection(c, p, "tools", tx.BotsAppsTools(), func() {
 		switch {
 		case st.toolsFor != key:
-			ui.Text(c, tx.BotsAppsConnecting()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.BotsAppsConnecting()).FontSize(kit.FontBody).TextColor(p.Muted)
 		case len(st.tools) == 0 && st.err == "":
-			ui.Text(c, tx.BotsAppsToolsNone()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.BotsAppsToolsNone()).FontSize(kit.FontBody).TextColor(p.Muted)
 		}
 		for _, tool := range st.tools {
 			ui.Column(c.Key("bots-app-tool-"+tool.Name)).FillWidth().MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, kit.FirstNonEmptyString(tool.Title, tool.Name)).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					ui.Text(c, kit.FirstNonEmptyString(tool.Title, tool.Name)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					if tool.ReadOnly {
-						ui.Text(c, tx.BotsAppsToolReads()).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(0)
+						ui.Text(c, tx.BotsAppsToolReads()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(0)
 					}
 				})
 				if what := strings.TrimSpace(tool.Description); what != "" {
-					ui.Text(c, strings.Join(strings.Fields(what), " ")).FontSize(12).LineHeight(1.4).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
+					ui.Text(c, strings.Join(strings.Fields(what), " ")).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 				}
 			})
 		}

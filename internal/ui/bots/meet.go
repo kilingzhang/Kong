@@ -168,7 +168,7 @@ func (ctl *Controller) say(c *ui.Context, key, text string, after, before bool) 
 	}
 	font := float32(14)
 	if kit.IsPhoneWorkspace(c) {
-		font = 16
+		font = kit.FontHeading
 	}
 	b.Children(func() { ui.Text(c, text).FontSize(font).LineHeight(1.43).TextColor(tone).Selectable() })
 }
@@ -186,12 +186,12 @@ func (ctl *Controller) renderMeetCard(c *ui.Context, p kit.Palette, tx locales.M
 			// The user decides which computer it lives on, since one that
 			// stays on makes the better home.
 			ui.Row(c.Key("bots-meet-home")).Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.BotsFieldHome()).FontSize(12.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.BotsFieldHome()).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine()
 				ctl.hostPicker(c, tx, "bots-meet-host", &m.serverID, ids).MinWidth(150).Disabled(m.saving)
 			})
 		}
 		if len(ids) == 0 {
-			ui.Text(c, tx.BotsIntroNoComputer()).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center)
+			ui.Text(c, tx.BotsIntroNoComputer()).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center)
 		}
 		dialogError(c, p, "bots-meet-err", m.err)
 		label := tx.BotsMeetDone()

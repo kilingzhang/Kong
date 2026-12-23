@@ -203,7 +203,7 @@ func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimel
 	} else if it.Status == "failed" {
 		textColor = tc.P.Danger
 	}
-	ui.Row(c.Key("compaction-inline-" + key)).FillWidth().MinWidth(0).
+	ui.Row(c.Key("compaction-inline-"+key)).FillWidth().MinWidth(0).
 		MinHeight(kit.TraceRowSize(c, 22)).Padding(2, 0, 2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 		drawCompactIcon := func(iconSize float32) {
 			switch {
@@ -269,13 +269,13 @@ func (a *Controller) renderAgentCompactionNotice(
 		ruleAlpha = 0.11
 	}
 	ruleCol := p.Text.Alpha(ruleAlpha)
-	ui.Row(c.Key("compaction-notice-" + key)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("compaction-notice-"+key)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(12).Height(0.75).Shrink(1).Background(ruleCol)
 		ui.Row(c.Key("compaction-center-" + key)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if running {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
 			}
-			ui.Text(c, label).FontSize(11).TextColor(textColor).FontFeatures("tnum").SingleLine()
+			ui.Text(c, label).FontSize(kit.FontCaption).TextColor(textColor).FontFeatures("tnum").SingleLine()
 		})
 		ui.Box(c).Grow(1).MinWidth(12).Height(0.75).Shrink(1).Background(ruleCol)
 	})

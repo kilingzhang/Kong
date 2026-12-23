@@ -120,8 +120,8 @@ func (s *Controller) generalDefaultOpenerSubpage(c *ui.Context, p kit.Palette, c
 	kit.SettingsCard(c, card, func() {
 		ui.Row(c).FillWidth().Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.DefaultOpenerIntroTitle()).FontSize(13).FontWeight(500).TextColor(p.Text)
-				ui.Text(c, tx.DefaultOpenerIntroDesc()).FontSize(11.5).TextColor(p.Muted).MaxLines(4)
+				ui.Text(c, tx.DefaultOpenerIntroTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
+				ui.Text(c, tx.DefaultOpenerIntroDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).MaxLines(4)
 			})
 			kit.SettingsButton(c, "default-opener-refresh", p, tx.DefaultOpenerRefresh()).
 				OnClick(func() { s.refreshDefaultOpenerPresets() })
@@ -135,7 +135,7 @@ func (s *Controller) generalDefaultOpenerSubpage(c *ui.Context, p kit.Palette, c
 				in := ui.TextInputBase(c.Key("default-opener-ext-input"), &s.DefaultOpener.ExtInput).
 					Grow(1).MinWidth(0).Height(30).Padding(0, 10, 0, 10).Radius(6).
 					Background(p.Pane).Border(1, p.Border).
-					Font(s.host.MonoFontFamily()).FontSize(12.5).TextColor(p.Text).
+					Font(s.host.MonoFontFamily()).FontSize(kit.FontBody).TextColor(p.Text).
 					Placeholder(tx.DefaultOpenerExtPlaceholder()).PlaceholderColor(p.Tertiary).
 					Label(tx.DefaultOpenerExtLabel()).SingleLine()
 				in.OnTextKey(func(k ui.TextKey) bool {
@@ -159,7 +159,7 @@ func (s *Controller) generalDefaultOpenerSubpage(c *ui.Context, p kit.Palette, c
 				s.renderDefaultOpenerStatusLine(c, p, tx, s.DefaultOpener.Current)
 			}
 			if s.DefaultOpener.Err != "" {
-				ui.Text(c, s.DefaultOpener.Err).FontSize(11.5).TextColor(p.Danger).MaxLines(3)
+				ui.Text(c, s.DefaultOpener.Err).FontSize(kit.FontLabel).TextColor(p.Danger).MaxLines(3)
 			}
 		})
 	})
@@ -182,19 +182,19 @@ func (s *Controller) generalDefaultOpenerSubpage(c *ui.Context, p kit.Palette, c
 func (s *Controller) renderDefaultOpenerStatusLine(c *ui.Context, p kit.Palette, tx locales.Messages, info FileAssociationStatus) {
 	statusText := defaultOpenerStatusText(tx, info)
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "."+info.Extension).Font(s.host.MonoFontFamily()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, "."+info.Extension).Font(s.host.MonoFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 		if info.UTI != "" {
-			ui.Text(c, "("+info.UTI+")").Font(s.host.MonoFontFamily()).FontSize(11).TextColor(p.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, "("+info.UTI+")").Font(s.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine().Ellipsis("…")
 		}
 		ui.Box(c).Grow(1)
 		col := p.Muted
 		if info.IsKongDefault {
 			col = p.Accent
 		}
-		ui.Text(c, statusText).FontSize(11.5).TextColor(col).SingleLine().Ellipsis("…")
+		ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(col).SingleLine().Ellipsis("…")
 	})
 	if !info.CanSetDefault {
-		ui.Text(c, tx.DefaultOpenerBundleRequired()).FontSize(11).TextColor(p.Muted).MaxLines(2)
+		ui.Text(c, tx.DefaultOpenerBundleRequired()).FontSize(kit.FontCaption).TextColor(p.Muted).MaxLines(2)
 	}
 }
 
@@ -203,7 +203,7 @@ func (s *Controller) renderDefaultOpenerPresetRow(c *ui.Context, p kit.Palette, 
 	detail := defaultOpenerStatusText(tx, info)
 	kit.SettingsRow(c, p, "."+ext, detail, func() {
 		if info.IsKongDefault {
-			ui.Text(c, tx.DefaultOpenerAlreadyDefault()).FontSize(11.5).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.DefaultOpenerAlreadyDefault()).FontSize(kit.FontLabel).TextColor(p.Accent).SingleLine()
 			return
 		}
 		kit.SettingsButton(c, "default-opener-preset-"+ext, p, tx.DefaultOpenerSetDefault()).

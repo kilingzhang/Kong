@@ -226,7 +226,7 @@ func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palett
 	b.Children(func() {
 		agentSandboxIcon(eff).StandardView(c, iconColor).Shrink(0)
 		if !compactSand {
-			ui.Text(c, shownLabel).FontSize(12).TextColor(labelColor).SingleLine()
+			ui.Text(c, shownLabel).FontSize(kit.FontLabel).TextColor(labelColor).SingleLine()
 		}
 	})
 
@@ -272,9 +272,9 @@ func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palett
 			item.Children(func() {
 				agentSandboxIcon(opt.Value).StandardView(c, itemIconColor).Shrink(0)
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, opt.Label).FontSize(12).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Text(c, opt.Label).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").MinWidth(0)
 					if isDisabled && reason != "" {
-						ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(10.5).TextColor(tones.Tertiary).
+						ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 							SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
 					}
 				})
@@ -311,7 +311,7 @@ func (a *Controller) renderAgentSandboxPhoneButton(
 	b.Children(func() {
 		agentSandboxIcon(eff).StandardView(c, iconColor).Shrink(0)
 		if !compactSand {
-			ui.Text(c, shownLabel).FontSize(12).TextColor(labelColor).SingleLine()
+			ui.Text(c, shownLabel).FontSize(kit.FontLabel).TextColor(labelColor).SingleLine()
 		}
 	})
 	b.OnClick(func() {
@@ -352,9 +352,9 @@ func (a *Controller) renderAgentSandboxPhoneButton(
 				row.Children(func() {
 					agentSandboxIcon(itemOpt.Value).StandardView(c, rowIconCol).Shrink(0)
 					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, itemOpt.Label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+						ui.Text(c, itemOpt.Label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 						if isDisabled && reason != "" {
-							ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(11.5).TextColor(tones.Tertiary).
+							ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
 								SingleLine().Ellipsis("…").MinWidth(0)
 						}
 					})

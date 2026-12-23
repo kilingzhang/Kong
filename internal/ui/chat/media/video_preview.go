@@ -228,7 +228,7 @@ func (ctr *Controller) renderVideoHeader(c *ui.Context, tx locales.Messages) {
 		Background(ui.RGBA(14, 16, 22, 0.92)).BorderWidth(0, 0, 0.5, 0).BorderColor(ui.RGBA(255, 255, 255, 0.08)).
 		Children(func() {
 			kit.FileVideoIcon.StandardView(c, whiteMuted).Shrink(0)
-			ui.Text(c, st.Title).FontSize(12.5).FontWeight(500).TextColor(white).
+			ui.Text(c, st.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(white).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			var metaParts []string
 			if vw > 0 && vh > 0 {
@@ -239,7 +239,7 @@ func (ctr *Controller) renderVideoHeader(c *ui.Context, tx locales.Messages) {
 			}
 			if len(metaParts) > 0 {
 				ui.Text(c, strings.Join(metaParts, " · ")).Font(ctr.host.MonoFontFamily()).
-					FontSize(11).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+					FontSize(kit.FontCaption).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 			if st.Path != "" && st.blockID != "" && st.BorrowedReturn == nil {
 				imagePreviewControl(c, "kong-video-preview-split", tx.FilePreviewOpenSplit(), btnSize, btnSize, true, func() {
@@ -283,9 +283,9 @@ func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales
 			}
 			ui.Column(c).Fill().Center().Gap(10).Padding(20).Selectable().Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.Danger)
-				ui.Text(c, tx.FilePreviewVideoError()).FontSize(13).FontWeight(500).TextColor(white)
+				ui.Text(c, tx.FilePreviewVideoError()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(white)
 				if errText != "" {
-					ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(whiteMuted).MaxWidth(420)
+					ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(kit.FontLabel).TextColor(whiteMuted).MaxWidth(420)
 				}
 				if st.Path != "" && ctr.host.IsRuntimeReady() {
 					openExt := ui.ButtonBase(c.Key("kong-video-preview-ext")).Height(28).Padding(0, 12).Radius(7).Center().
@@ -295,7 +295,7 @@ func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales
 						openExt.Background(ui.RGBA(255, 255, 255, 0.18))
 					}
 					openExt.Children(func() {
-						ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(11.5).TextColor(white).SingleLine()
+						ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(kit.FontLabel).TextColor(white).SingleLine()
 					})
 					openExt.OnClick(func() {
 						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(st.Path)
@@ -379,7 +379,7 @@ func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx loca
 			})
 			playBtn.OnClick(togglePlay)
 
-			ui.Text(c, kit.FormatMediaClock(pos)).Font(ctr.host.MonoFontFamily()).FontSize(11).
+			ui.Text(c, kit.FormatMediaClock(pos)).Font(ctr.host.MonoFontFamily()).FontSize(kit.FontCaption).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			scrub := ui.ButtonBase(c.Key("kong-video-preview-scrub")).
@@ -405,7 +405,7 @@ func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx loca
 				}
 			})
 
-			ui.Text(c, kit.FormatMediaClock(dur)).Font(ctr.host.MonoFontFamily()).FontSize(11).
+			ui.Text(c, kit.FormatMediaClock(dur)).Font(ctr.host.MonoFontFamily()).FontSize(kit.FontCaption).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			muteLabel, muteIco := tx.FilePreviewVideoMute(), kit.SpeakerLoudIcon

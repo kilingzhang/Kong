@@ -66,7 +66,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 	nameFontSize := float32(12)
 	if touch {
 		rowH = explorerTouchRowHeight
-		nameFontSize = 13.5
+		nameFontSize = kit.FontReading
 	}
 
 	rowEl := ui.Row(row.Context.Key("explorer-row-"+r.Key)).FillWidth().Height(rowH).
@@ -74,7 +74,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 	selectedRow := row.Selected()
 	iconTone := p.Muted
 	countTone := p.Tertiary
-	nameWeight := 400
+	nameWeight := kit.WeightRegular
 	if selectedRow {
 		rowEl.Background(p.AccentContainer)
 		if touch {
@@ -83,7 +83,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 		tone = p.AccentOnContainer
 		iconTone = p.Accent
 		countTone = p.AccentOnContainer.Alpha(0.75)
-		nameWeight = 500
+		nameWeight = kit.WeightMedium
 	} else if interactiveRow && !touch && row.Hovered() {
 		rowEl.Background(p.Hover)
 	}
@@ -131,7 +131,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 			ui.Text(row.Context, r.Name).Font(ex.host.UIFontFamily()).FontSize(nameFontSize).
 				FontWeight(nameWeight).TextColor(tone).SingleLine().Ellipsis("…")
 			if r.Kind == rowError && r.Message != "" {
-				ui.Text(row.Context, r.Message).FontSize(10).TextColor(p.Danger).SingleLine().Ellipsis("…")
+				ui.Text(row.Context, r.Message).FontSize(kit.FontMicro).TextColor(p.Danger).SingleLine().Ellipsis("…")
 			}
 		})
 
@@ -142,8 +142,8 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 		if r.DirDirty {
 			ui.Box(row.Context).Size(6, 6).Radius(3).Shrink(0).Background(p.Warning)
 		} else if r.GitStatus != "" {
-			ui.Text(row.Context, r.GitStatus).Font(ex.host.MonoFontFamily()).FontSize(10.5).
-				FontWeight(700).TextColor(explorerGitStatusColor(p, r.GitStatus)).SingleLine().Shrink(0)
+			ui.Text(row.Context, r.GitStatus).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
+				FontWeight(kit.WeightStrong).TextColor(explorerGitStatusColor(p, r.GitStatus)).SingleLine().Shrink(0)
 		}
 
 		if showHoverActions {
@@ -156,17 +156,17 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 		if r.IsDir {
 			if r.ChildCount > 0 {
 				ui.Text(row.Context, strconv.Itoa(r.ChildCount)).Font(ex.host.MonoFontFamily()).
-					FontSize(10.5).TextColor(countTone).FontFeatures("tnum").SingleLine().Shrink(0)
+					FontSize(kit.FontCaption).TextColor(countTone).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 			return
 		}
 		if wideMeta && !r.ModTime.IsZero() {
 			if mt := explorerFormatCompactTime(tx, r.ModTime); mt != "" {
-				ui.Text(row.Context, mt).FontSize(10).TextColor(p.Tertiary).SingleLine().Shrink(0)
+				ui.Text(row.Context, mt).FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine().Shrink(0)
 			}
 		}
 		ui.Text(row.Context, kit.FormatByteSize(r.Size)).Font(ex.host.MonoFontFamily()).
-			FontSize(10.5).TextColor(countTone).FontFeatures("tnum").SingleLine().Shrink(0)
+			FontSize(kit.FontCaption).TextColor(countTone).FontFeatures("tnum").SingleLine().Shrink(0)
 	})
 
 	if !interactiveRow {
@@ -303,7 +303,7 @@ func (ex *Controller) renderExplorerSearchResults(c *ui.Context, rc *explorerRen
 	if ep.search.searching && len(ep.search.entries) == 0 {
 		ui.Column(c.Key("exp-search-loading-" + blk.ID)).Grow(1).Center().Gap(8).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 16, rc.t.Dark, p, ex.host.MotionDisabled(c))
-			ui.Text(c, tx.ExplorerLoading()).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		return
 	}
@@ -351,26 +351,26 @@ func (ex *Controller) renderExplorerSearchResults(c *ui.Context, rc *explorerRen
 			}
 			specIcon.StandardView(row.Context, specCol)
 			ui.Column(row.Context).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(row.Context, entry.Name).Font(ex.host.UIFontFamily()).FontSize(12).FontWeight(500).
+				ui.Text(row.Context, entry.Name).Font(ex.host.UIFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(tone).SingleLine().Ellipsis("…")
 				relDir := strings.ReplaceAll(kit.RemotePathDir(entry.RelPath), "\\", "/")
 				if relDir == "." || relDir == "/" {
 					relDir = ""
 				}
 				if relDir != "" {
-					ui.Text(row.Context, relDir).Font(ex.host.MonoFontFamily()).FontSize(10).
+					ui.Text(row.Context, relDir).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
 						TextColor(subTone).SingleLine().Ellipsis("…")
 				}
 			})
 			if dirDirty {
 				ui.Box(row.Context).Size(6, 6).Radius(3).Shrink(0).Background(p.Warning)
 			} else if gitSt != "" {
-				ui.Text(row.Context, gitSt).Font(ex.host.MonoFontFamily()).FontSize(10.5).
-					FontWeight(700).TextColor(explorerGitStatusColor(p, gitSt)).SingleLine().Shrink(0)
+				ui.Text(row.Context, gitSt).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
+					FontWeight(kit.WeightStrong).TextColor(explorerGitStatusColor(p, gitSt)).SingleLine().Shrink(0)
 			}
 			if !entry.IsDir {
 				ui.Text(row.Context, kit.FormatByteSize(entry.Size)).Font(ex.host.MonoFontFamily()).
-					FontSize(10.5).TextColor(subTone).FontFeatures("tnum").SingleLine().Shrink(0)
+					FontSize(kit.FontCaption).TextColor(subTone).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		})
 		rowEl.ContextMenu(ex.buildExplorerContextMenu(c, explorerContextMenuArgs{
@@ -446,9 +446,9 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 					kit.FolderOpenIcon.StandardView(c, p.Accent)
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, previewfs.RemotePathBase(root)).Font(ex.host.UIFontFamily()).FontSize(17).FontWeight(600).
+					ui.Text(c, previewfs.RemotePathBase(root)).Font(ex.host.UIFontFamily()).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
 						TextColor(p.Text).SingleLine().Ellipsis("…")
-					ui.Text(c, pathfmt.ShortenHome(root)).Font(ex.host.MonoFontFamily()).FontSize(11).
+					ui.Text(c, pathfmt.ShortenHome(root)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
 						TextColor(p.Muted).SingleLine().Ellipsis("…")
 				})
 			})
@@ -477,7 +477,7 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 						card.Children(func() {
 							ic, col := kit.FileTreeIconSpec(e.Path, false, false, rc.t.Dark, p)
 							ic.StandardView(c, col)
-							ui.Text(c, e.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+							ui.Text(c, e.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 						})
 						card.OnClick(func() {
 							ex.revealPathInExplorer(blk.ID, e.Path)
@@ -501,9 +501,9 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 						row.Children(func() {
 							ic, col := kit.FileTreeIconSpec(absPath, false, false, rc.t.Dark, p)
 							ic.StandardView(c, col)
-							ui.Text(c, rel).Font(ex.host.MonoFontFamily()).FontSize(11.5).TextColor(p.Text).
+							ui.Text(c, rel).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(p.Text).
 								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-							ui.Text(c, st).Font(ex.host.MonoFontFamily()).FontSize(11).FontWeight(700).
+							ui.Text(c, st).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								TextColor(explorerGitStatusColor(p, st)).SingleLine().Shrink(0)
 						})
 						row.OnClick(func() {
@@ -519,14 +519,14 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 
 			ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Radius(8).Background(p.SurfaceSubtle.Alpha(0.65)).
 				Border(0.5, p.Border.Alpha(0.5)).Gap(4).Children(func() {
-				ui.Text(c, tx.ExplorerOverviewEmptyHint()).FontSize(12).TextColor(p.Muted)
-				ui.Text(c, tx.ExplorerOverviewShortcuts()).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Tertiary)
+				ui.Text(c, tx.ExplorerOverviewEmptyHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
+				ui.Text(c, tx.ExplorerOverviewShortcuts()).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary)
 			})
 		})
 	})
 }
 
 func (ex *Controller) renderOverviewSectionTitle(c *ui.Context, p kit.Palette, title string) {
-	ui.Text(c, strings.ToUpper(title)).FontSize(10.5).FontWeight(600).
+	ui.Text(c, strings.ToUpper(title)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 		TextColor(p.Tertiary).LetterSpacing(0.6).SingleLine()
 }

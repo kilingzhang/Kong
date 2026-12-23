@@ -36,16 +36,16 @@ func (u *Controller) renderOverviewCard(c *ui.Context, vc creationWorkshopViewCt
 					curCollLabel = tx.CreationOverviewCurrentCollectionDirty(vc.activeItemsCount)
 				}
 				ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, curCollLabel).FontSize(13).FontWeight(600).TextColor(p.Text)
-					ui.Text(c, tx.CreationOverviewActiveBuild(creationSlotLabel(tx, st))).FontSize(12).FontWeight(500).TextColor(p.Muted)
+					ui.Text(c, curCollLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
+					ui.Text(c, tx.CreationOverviewActiveBuild(creationSlotLabel(tx, st))).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 					if st.PendingReady && st.LastReceipt != nil {
 						creationBadge(c, p, "info", tx.CreationBuildPendingReady(shortCreationBuildID(st.LastReceipt.BuildID)))
 					}
 				})
 				if st.RepoReady {
-					ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(kit.FontLabel).TextColor(p.Muted)
 				} else {
-					ui.Text(c, tx.CreationBannerDesc()).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tx.CreationBannerDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				}
 			})
 			ui.Row(c.Key("timeline-summary-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -143,8 +143,8 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 	if len(st.Features) == 0 {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("timeline-items-empty")).FillWidth().Padding(18, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.CreationEmptyFeaturesTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.CreationEmptyFeaturesDesc()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
+				ui.Text(c, tx.CreationEmptyFeaturesTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.CreationEmptyFeaturesDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 			})
 		})
 		return
@@ -169,25 +169,25 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 						ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 							if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
 								Source: featureTitle, Tone: p.Text, ToneOverride: true, MaxLines: 1,
-								Title: true, FontSize: 13, FontWeight: 600,
+								Title: true, FontSize: kit.FontBody, FontWeight: kit.WeightStrong,
 							}); ok {
 								md.Shrink(1).MinWidth(0)
 							} else {
-								ui.Text(c, cleanAgentLabel(featureTitle)).FontSize(13).FontWeight(600).TextColor(p.Text)
+								ui.Text(c, cleanAgentLabel(featureTitle)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 							}
 							creationFeatureBadge(c, p, tx, fp)
 						})
 						metaText := tx.CreationVersionFilesCount(fp.BaseVersion, len(fp.Files))
 						ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, metaText).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+							ui.Text(c, metaText).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 							if promptSummary != "" {
-								ui.Text(c, "·").FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(0)
+								ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(0)
 								if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
 									Source: promptSummary, Tone: p.Muted, ToneOverride: true, MaxLines: 1, Preview: true,
 								}); ok {
 									md.Grow(1).Shrink(1).MinWidth(0)
 								} else {
-									ui.Text(c, cleanAgentLabel(promptSummary)).FontSize(11.5).TextColor(p.Muted).
+									ui.Text(c, cleanAgentLabel(promptSummary)).FontSize(kit.FontLabel).TextColor(p.Muted).
 										SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 								}
 							}
@@ -270,7 +270,7 @@ func (u *Controller) renderSavedVersionCard(c *ui.Context, vc creationWorkshopVi
 
 			ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, v.Name).FontSize(13).FontWeight(600).TextColor(p.Text)
+					ui.Text(c, v.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 					if isActive {
 						creationBadge(c, p, "done", tx.CreationVersionRunningBadge())
 					}
@@ -291,7 +291,7 @@ func (u *Controller) renderSavedVersionCard(c *ui.Context, vc creationWorkshopVi
 				if v.BaseVersion != "" {
 					metaParts = append(metaParts, "v"+v.BaseVersion)
 				}
-				ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, strings.Join(metaParts, " · ")).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			})
 
 			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -353,13 +353,13 @@ func (u *Controller) renderSavedVersionCard(c *ui.Context, vc creationWorkshopVi
 					Background(t.Text.Alpha(0.035)).Border(0.5, p.Border.Alpha(0.5)).MinWidth(0).Children(func() {
 					for _, item := range v.Items {
 						ui.Row(c.Key("timeline-ver-item-" + v.ID + "-" + item.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "•").FontSize(11.5).TextColor(p.Text).SingleLine().Shrink(0)
+							ui.Text(c, "•").FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Shrink(0)
 							if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
 								Source: citation.PromptDisplayText(item.Title), Tone: p.Text, ToneOverride: true, MaxLines: 1, Preview: true,
 							}); ok {
 								md.Shrink(1).MinWidth(0)
 							} else {
-								ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(item.Title))).FontSize(11.5).TextColor(p.Text).
+								ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(item.Title))).FontSize(kit.FontLabel).TextColor(p.Text).
 									SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 							}
 						})
@@ -383,7 +383,7 @@ func (u *Controller) renderCollectionsSection(c *ui.Context, vc creationWorkshop
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
 					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.CreationVanillaCardTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+						ui.Text(c, tx.CreationVanillaCardTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 						if vanillaActive {
 							creationBadge(c, p, "done", tx.CreationVersionRunningBadge())
 						}
@@ -392,7 +392,7 @@ func (u *Controller) renderCollectionsSection(c *ui.Context, vc creationWorkshop
 					if st.BundleVersion != "" {
 						desc = "v" + st.BundleVersion + " · " + desc
 					}
-					ui.Text(c, desc).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, desc).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				})
 				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if !vanillaActive {
@@ -414,8 +414,8 @@ func (u *Controller) renderCollectionsSection(c *ui.Context, vc creationWorkshop
 	if len(st.Versions) == 0 {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("timeline-versions-empty")).FillWidth().Padding(18, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.CreationEmptyVersionsTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.CreationEmptyVersionsDesc()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
+				ui.Text(c, tx.CreationEmptyVersionsTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.CreationEmptyVersionsDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 			})
 		})
 		return

@@ -45,7 +45,7 @@ func (ctr *Controller) renderEditorDockedTextBar(c *ui.Context, ec *editorFrameC
 				Background(ui.RGBA(255, 255, 255, 0.10)).
 				Border(1.25, imageeditor.ColorAt(st.ColorIdx).Alpha(0.85)).Children(func() {
 				in := ui.TextInputBase(c.Key("img-editor-inline-text-in"), &st.TextEdit.textDraft).
-					Bind(&st.TextEdit.textInputHandle).Grow(1).MinWidth(0).FontSize(15).
+					Bind(&st.TextEdit.textInputHandle).Grow(1).MinWidth(0).FontSize(kit.FontHeading).
 					TextColor(ec.white).CaretColor(imageeditor.ColorAt(st.ColorIdx)).
 					Placeholder(placeholder).PlaceholderColor(ec.whiteMuted).Label(placeholder)
 				if st.TextEdit.textWantFocus {
@@ -138,7 +138,7 @@ func (ctr *Controller) renderEditorOptionsContent(c *ui.Context, ec *editorFrame
 				if active {
 					col = ec.white
 				}
-				ui.Text(c, pr.label).FontSize(12).FontWeight(500).TextColor(col).SingleLine()
+				ui.Text(c, pr.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
 			})
 		}
 		ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
@@ -160,7 +160,7 @@ func (ctr *Controller) renderEditorOptionsContent(c *ui.Context, ec *editorFrame
 			if canResetCrop {
 				col = ec.white
 			}
-			ui.Text(c, tx.AgentImageEditorCropReset()).FontSize(12).FontWeight(500).TextColor(col).SingleLine()
+			ui.Text(c, tx.AgentImageEditorCropReset()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
 		})
 	}
 }
@@ -225,7 +225,7 @@ func (ctr *Controller) renderEditorBottomToolbars(c *ui.Context, ec *editorFrame
 								col = ec.white
 							}
 							ic.StandardView(c, col)
-							ui.Text(c, shortLbl).FontSize(10).FontWeight(500).TextColor(col).SingleLine()
+							ui.Text(c, shortLbl).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
 						})
 					}
 					ui.Box(c).Size(1, 24).Background(ec.sepCol).Shrink(0)
@@ -250,7 +250,7 @@ func (ctr *Controller) renderEditorBottomToolbars(c *ui.Context, ec *editorFrame
 							col = ec.white
 						}
 						kit.ImgEditRotateIcon.StandardView(c, col)
-						ui.Text(c, tx.AgentImageEditorRotateShort()).FontSize(10).FontWeight(500).TextColor(col).SingleLine()
+						ui.Text(c, tx.AgentImageEditorRotateShort()).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
 					})
 				})
 			})
@@ -408,7 +408,7 @@ func (ctr *Controller) RenderEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, 
 						ui.Row(c.Key("img-editor-dim-pill")).Padding(2, 8).Radius(8).
 							Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
 							ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(cropPx.Dx()), strconv.Itoa(cropPx.Dy()))).
-								FontSize(10.5).FontWeight(500).TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine()
+								FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine()
 						})
 					}
 					ctr.renderEditorStage(c, ec)
@@ -419,7 +419,7 @@ func (ctr *Controller) RenderEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, 
 			if st.errKind == "save" {
 				ui.Row(c.Key("img-editor-err")).Padding(4, 10).Radius(8).Shrink(0).
 					Background(ui.RGBA(220, 50, 47, 0.22)).Border(0.5, ui.RGBA(255, 100, 95, 0.50)).Children(func() {
-					ui.Text(c, tx.AgentImageEditorSaveFailed()).FontSize(11.5).TextColor(ui.RGB(255, 160, 155)).SingleLine()
+					ui.Text(c, tx.AgentImageEditorSaveFailed()).FontSize(kit.FontLabel).TextColor(ui.RGB(255, 160, 155)).SingleLine()
 				})
 			}
 			if dockedTextInput {

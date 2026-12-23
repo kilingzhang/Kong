@@ -166,7 +166,7 @@ func (ctrl *Controller) renderSideOrbPopover(
 
 func (ctrl *Controller) renderOrbPopoverHeader(c *ui.Context, opts SideOrbOpts, active bool, modeLbl string) {
 	ui.Column(c.Key("trans-pop-hdr-" + opts.BlockID)).FillWidth().Gap(3).Children(func() {
-		ui.Text(c, opts.Tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(opts.P.Text).SingleLine().Ellipsis("…")
+		ui.Text(c, opts.Tx.ExtTransName()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(opts.P.Text).SingleLine().Ellipsis("…")
 		statusDotCol := opts.Tertiary.Alpha(0.55)
 		statusTextCol := opts.Tertiary
 		statusText := opts.Tx.ChatTransStatusSessionOff()
@@ -177,7 +177,7 @@ func (ctrl *Controller) renderOrbPopoverHeader(c *ui.Context, opts SideOrbOpts, 
 		}
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol).Shrink(0)
-			ui.Text(c, statusText).FontSize(11).FontWeight(mapBoolInt(active, 500, 400)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
+			ui.Text(c, statusText).FontSize(kit.FontCaption).FontWeight(mapBoolInt(active, kit.WeightMedium, kit.WeightRegular)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
 		})
 	})
 }
@@ -212,7 +212,7 @@ func (ctrl *Controller) renderOrbPopoverModeBar(c *ui.Context, opts SideOrbOpts,
 				fg = opts.P.Text
 			}
 			seg.Children(func() {
-				ui.Text(c, m.label).FontSize(11).FontWeight(mapBoolInt(selected, 600, 400)).TextColor(fg).SingleLine()
+				ui.Text(c, m.label).FontSize(kit.FontCaption).FontWeight(mapBoolInt(selected, kit.WeightStrong, kit.WeightRegular)).TextColor(fg).SingleLine()
 			})
 			seg.OnClick(func() {
 				ctrl.CommitPluginConfig(sessionServerID(opts.SessionID), func(tr *kongproto.NodeTranslationServiceConfig) {
@@ -239,7 +239,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 			sessLbl := opts.Tx.ChatTransSessionToggleLabel()
 			ui.Row(c.Key("trans-session-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
 				AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, sessLbl).FontSize(12).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				ui.Text(c, sessLbl).FontSize(kit.FontLabel).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				toggleSw := kit.SettingsSwitchKeyed(c.Key("trans-toggle-"+opts.BlockID), &activeVal).
 					Label(sessLbl).Shrink(0)
 				toggleSw.OnChange(func() {
@@ -255,7 +255,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 		agLbl := opts.Tx.ChatTransScopeAgentDefaultFmt(agentLabel)
 		ui.Row(c.Key("trans-scope-agent-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, agLbl).FontSize(12).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(c, agLbl).FontSize(kit.FontLabel).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			agSw := kit.SettingsSwitchKeyed(c.Key("trans-scope-agent-"+opts.BlockID), &agentOnVal).
 				Label(agLbl).Shrink(0)
 			agSw.OnChange(func() {
@@ -269,7 +269,7 @@ func (ctrl *Controller) renderOrbPopoverSwitches(
 		learnVal := tp.LearningEnabled
 		ui.Row(c.Key("trans-learn-row-" + opts.BlockID)).FillWidth().MinHeight(swMinH).Gap(10).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(ctxOr(c), opts.Tx.ExtTransLearningLabel()).FontSize(12).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(ctxOr(c), opts.Tx.ExtTransLearningLabel()).FontSize(kit.FontLabel).TextColor(opts.P.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			learnSw := kit.SettingsSwitchKeyed(c.Key("trans-learn-"+opts.BlockID), &learnVal).
 				Label(opts.Tx.ExtTransLearningLabel()).Shrink(0)
 			learnSw.OnChange(func() {

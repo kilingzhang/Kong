@@ -3,6 +3,7 @@ package chat
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"math"
 	"slices"
 	"strings"
@@ -160,7 +161,7 @@ func (a *Controller) renderAgentComposerCitations(
 				chromeWidth = iconSize + 2*editBtnW + 3*gap
 			}
 		}
-		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: 500})
+		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: kit.WeightMedium})
 		width := min(maxWidth, chromeWidth+float32(math.Ceil(float64(labelWidth))))
 		chip := agentComposerCitation{Start: start, End: end, Label: label, Text: text, chromeWidth: chromeWidth}
 		chips = append(chips, chip)

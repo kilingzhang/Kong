@@ -90,9 +90,9 @@ func (ctl *Controller) renderChoice(c *ui.Context, p kit.Palette, tx locales.Mes
 	row.Children(func() {
 		kit.RenderBotPicture(c, ctl.Face(c, e), 36)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, e.Name).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, e.Name).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if sub := nameDetail(tx, e); sub != "" {
-				ui.Text(c, sub).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			}
 		})
 	})

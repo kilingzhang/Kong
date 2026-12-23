@@ -90,7 +90,7 @@ func (ctrl *Controller) renderRailPopovers(c *ui.Context, args controlsRailArgs)
 					row.Background(surf.RowHover)
 				}
 				row.Children(func() {
-					ui.Text(c, o.lbl).FontSize(12).TextColor(p.Text).SingleLine()
+					ui.Text(c, o.lbl).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine()
 				})
 				row.OnClick(func() {
 					menus.DeviceRotateMenuOpen = false
@@ -127,7 +127,7 @@ func (ctrl *Controller) renderRailPopovers(c *ui.Context, args controlsRailArgs)
 					row.Background(surf.RowHover)
 				}
 				row.Children(func() {
-					ui.Text(c, sz.lbl).FontSize(12).TextColor(p.Text).Grow(1).SingleLine()
+					ui.Text(c, sz.lbl).FontSize(kit.FontLabel).TextColor(p.Text).Grow(1).SingleLine()
 					if sel {
 						kit.CheckIcon.ActionView(c, p.Accent)
 					}
@@ -160,7 +160,7 @@ func (ctrl *Controller) renderRailPopovers(c *ui.Context, args controlsRailArgs)
 				}
 				row.Children(func() {
 					icon.ActionView(c, icFg).Shrink(0)
-					ui.Text(c, lbl).FontSize(12).TextColor(fg).SingleLine()
+					ui.Text(c, lbl).FontSize(kit.FontLabel).TextColor(fg).SingleLine()
 				})
 				row.OnClick(onClick)
 			}
@@ -358,7 +358,7 @@ func (ctrl *Controller) renderToolsDrawer(c *ui.Context, args panelArgs) {
 
 	ui.Column(c.Key("dev-tools-" + surfID)).Width(272).FillHeight().Shrink(0).Background(p.Canvas).Children(func() {
 		ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.DevToolsTitle()).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
+			ui.Text(c, tx.DevToolsTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).SingleLine()
 			if dc.busy || st.detailLoading[devKey] {
 				kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, ctrl.host.MotionDisabled(c))
 			}
@@ -391,18 +391,18 @@ func (ctrl *Controller) renderToolsDrawer(c *ui.Context, args panelArgs) {
 			ui.Column(c).FillWidth().Padding(10).Gap(10).Children(func() {
 				if errMsg := st.actionErr[devKey]; errMsg != "" {
 					ui.Box(c).FillWidth().Padding(7, 9).Radius(7).Background(p.DangerContainer).Children(func() {
-						ui.Text(c, errMsg).FontSize(11).TextColor(p.DangerOnContainer).Selectable()
+						ui.Text(c, errMsg).FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).Selectable()
 					})
 				} else if detail == nil {
 					ui.Row(c).FillWidth().Padding(4, 2).Gap(7).AlignItems(ui.Center).Children(func() {
 						kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, ctrl.host.MotionDisabled(c))
-						ui.Text(c, tx.DevReadingSettings()).FontSize(11.5).TextColor(tones.Tertiary)
+						ui.Text(c, tx.DevReadingSettings()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 					})
 				}
 				if hostDiag := strings.TrimSpace(st.state.HostStatuses[target.HostID].Detail); hostDiag != "" {
 					dc.sectionTitle(c, tx.DevSectionHostDiagnostics())
 					ui.Box(c).FillWidth().Padding(9).Radius(9).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-						ui.Text(c, hostDiag).FontSize(11.5).TextColor(tones.Secondary).Selectable()
+						ui.Text(c, hostDiag).FontSize(kit.FontLabel).TextColor(tones.Secondary).Selectable()
 					})
 				}
 				ctrl.renderToolsAppSection(c, dc)

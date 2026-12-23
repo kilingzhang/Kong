@@ -610,14 +610,14 @@ func (r *Controller) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette,
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
 			kit.RDLockIcon.StandardView(c, ch.amber).Shrink(0)
 			if st.unlockUI.autoUnlocking {
-				ui.Text(c, rhText("AutoUnlockingBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, rhText("AutoUnlockingBanner")).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 			} else {
-				ui.Text(c, rhText("ScreenLockedBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, rhText("ScreenLockedBanner")).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 				if st.status.RemoteDesktopControl && !strings.EqualFold(st.status.Platform, "windows") {
 					btn := ui.ButtonBase(c.Key("rd-banner-unlock-btn")).Height(26).Padding(0, 12).Radius(13).Center().Shrink(0).
 						Background(ch.accent).Label(rhText("UnlockNow"))
 					btn.Children(func() {
-						ui.Text(c, rhText("UnlockNow")).FontSize(12).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+						ui.Text(c, rhText("UnlockNow")).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 					})
 					btn.OnClick(func() {
 						kit.PlayTouchHapticSelection(c)
@@ -691,12 +691,12 @@ func (r *Controller) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChro
 			c.OnShortcut(0, ui.KeyEscape, closeModal)
 
 			ui.Column(c).FillWidth().Gap(4).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, desc).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, desc).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 
 			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, rhText("UnlockPassword")).FontSize(12).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, rhText("UnlockPassword")).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 				kit.SettingsTextField(c, "rd-unlock-password-input", &st.unlockUI.unlockPassDraft, rhText("UnlockPassword"), rhText("UnlockPasswordPlaceholder"), 0).
 					FillWidth().Password().AutoFocus().
 					OnSubmit(r.remoteDesktopSubmitUnlockModal)
@@ -705,7 +705,7 @@ func (r *Controller) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChro
 			if !isConfig {
 				remember := st.unlockUI.unlockModalSave
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, rhText("UnlockRemember")).Grow(1).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, rhText("UnlockRemember")).Grow(1).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					kit.SettingsSwitchKeyed(c.Key("rd-unlock-remember"), &remember).
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
@@ -716,7 +716,7 @@ func (r *Controller) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChro
 			}
 
 			if st.unlockUI.unlockErr != "" {
-				ui.Text(c, st.unlockUI.unlockErr).FontSize(11.5).TextColor(ch.danger).Selectable()
+				ui.Text(c, st.unlockUI.unlockErr).FontSize(kit.FontLabel).TextColor(ch.danger).Selectable()
 			}
 
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {

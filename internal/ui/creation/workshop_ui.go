@@ -18,7 +18,7 @@ func (u *Controller) renderPopoverCollectionsSection(c *ui.Context, pc *creation
 		pc.t, pc.p, pc.secondaryTone, pc.tertiaryTone, pc.surf, pc.tx, pc.st, pc.disableMotion
 	ui.Column(c.Key("creation-pop-versions")).FillWidth().Gap(6).MinWidth(0).Children(func() {
 		ui.Row(c.Key("creation-pop-versions-hdr")).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.CreationSavedVersionsTitle()).FontSize(11.5).FontWeight(600).TextColor(secondaryTone)
+			ui.Text(c, tx.CreationSavedVersionsTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(secondaryTone)
 			creationHeaderActionButton(c, creationHeaderBtnOpts{
 				t: t, p: p, surf: surf, key: "creation-pop-all-versions",
 				label: tx.CreationManageVersionsBtn(len(st.Versions)), disableMotion: disableMotion,
@@ -64,7 +64,7 @@ func (u *Controller) renderPopoverCollectionsSection(c *ui.Context, pc *creation
 
 							ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).Children(func() {
 								ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-									ui.Text(c, v.Name).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+									ui.Text(c, v.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 									if isActive {
 										creationBadge(c, p, "done", tx.CreationVersionRunningBadge())
 									}
@@ -76,7 +76,7 @@ func (u *Controller) renderPopoverCollectionsSection(c *ui.Context, pc *creation
 									}
 								})
 								if buildTag := shortCreationBuildID(v.BuildID); buildTag != "" {
-									ui.Text(c, buildTag).Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(10)).TextColor(tertiaryTone)
+									ui.Text(c, buildTag).Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(kit.FontMicro)).TextColor(tertiaryTone)
 								}
 							})
 
@@ -269,12 +269,12 @@ func (u *Controller) RenderWorkshopSubpage(c *ui.Context, p kit.Palette, card ui
 
 func (u *Controller) renderDiffViewer(c *ui.Context, p kit.Palette, key string, files []kongproto.FileDelta) {
 	monoFont := u.host.MonoFontFamily()
-	pathFont := u.host.ScaledCardMonoFont(11)
-	diffFont := u.host.ScaledCardMonoFont(10.5)
+	pathFont := u.host.ScaledCardMonoFont(kit.FontCaption)
+	diffFont := u.host.ScaledCardMonoFont(kit.FontCaption)
 	ui.Column(c.Key(key)).FillWidth().Padding(8, 10).Gap(6).Radius(8).
 		Background(p.Canvas).Border(1, p.Border).Selectable().MinWidth(0).Children(func() {
 		for _, fd := range files {
-			ui.Text(c, pathfmt.ShortenHome(fd.Path)).Font(monoFont).FontSize(pathFont).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, pathfmt.ShortenHome(fd.Path)).Font(monoFont).FontSize(pathFont).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			if fd.Diff != "" {
 				for _, line := range splitDiffPreviewLines(fd.Diff, 60) {
 					col := p.Muted
@@ -325,7 +325,7 @@ func creationBadge(c *ui.Context, p kit.Palette, status, text string) {
 	}
 	ui.Row(c).Height(20).Padding(0, 7).Radius(999).AlignItems(ui.Center).
 		Background(bg).Children(func() {
-		ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, text).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 }
 

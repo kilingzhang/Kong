@@ -46,9 +46,9 @@ func (ctrl *Controller) buildAnsweredCardStyle(c *ui.Context, p kit.Palette, ton
 		blockID:     blockID,
 		dark:        dark,
 		monoFont:    ctrl.host.MonoFontFamily(),
-		qFontSize:   ctrl.host.ScaledDocFont(13),
-		ansFontSize: ctrl.host.ScaledDocFont(13),
-		monoSize:    ctrl.host.ScaledCardMonoFont(11.5),
+		qFontSize:   ctrl.host.ScaledDocFont(kit.FontBody),
+		ansFontSize: ctrl.host.ScaledDocFont(kit.FontBody),
+		monoSize:    ctrl.host.ScaledCardMonoFont(kit.FontLabel),
 		sepCol:      tones.CardBorder.Alpha(0.75),
 	}
 	if dark {
@@ -90,7 +90,7 @@ func (ctrl *Controller) renderAnsweredInputHeader(c *ui.Context, st answeredCard
 		} else {
 			kit.InfoIcon.StandardView(c, st.tones.Tertiary).Shrink(0)
 		}
-		ui.Text(c, st.tx.AgentAskedQuestions(count)).FontSize(12).FontWeight(500).
+		ui.Text(c, st.tx.AgentAskedQuestions(count)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 			TextColor(st.tones.Secondary).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 		ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
 			Palette: st.p,
@@ -107,7 +107,7 @@ func (ctrl *Controller) renderAnsweredInputHeader(c *ui.Context, st answeredCard
 		if count > 0 && hasAnswer {
 			ui.Box(c).Padding(1.5, 7).Radius(99).Shrink(0).
 				Background(st.badgeBg).Border(0.5, st.badgeBorder).Children(func() {
-				ui.Text(c, st.tx.AgentReqOutcomeAnswered()).FontSize(10.5).FontWeight(500).
+				ui.Text(c, st.tx.AgentReqOutcomeAnswered()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 					TextColor(st.p.Accent).SingleLine()
 			})
 		}
@@ -147,12 +147,12 @@ func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCar
 						}); ok {
 							md.FillWidth().MinWidth(0)
 						} else {
-							ui.Text(c, ansPrimary).FontSize(st.ansFontSize).FontWeight(500).LineHeight(1.4).
+							ui.Text(c, ansPrimary).FontSize(st.ansFontSize).FontWeight(kit.WeightMedium).LineHeight(1.4).
 								TextColor(st.p.Text).Shrink(1).MinWidth(0).MaxLines(4).Ellipsis("…")
 						}
 						if ansSub != "" {
 							if subIsEN {
-								ui.Text(c, ansSub).FontSize(11.5).LineHeight(1.42).TextColor(st.tones.Tertiary).
+								ui.Text(c, ansSub).FontSize(kit.FontLabel).LineHeight(1.42).TextColor(st.tones.Tertiary).
 									FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
 							} else {
 								ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
@@ -233,7 +233,7 @@ func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardS
 			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(18, 18).Margin(1, 0, 0, 0).Radius(5).Center().Shrink(0).
 					Background(st.mutedChipBg).Border(0.5, st.tones.CardBorder).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).Font(st.monoFont).FontSize(10.5).FontWeight(600).
+					ui.Text(c, strconv.Itoa(idx+1)).Font(st.monoFont).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 						TextColor(st.tones.Secondary).SingleLine()
 				})
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(renderQText)

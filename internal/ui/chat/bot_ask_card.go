@@ -145,7 +145,7 @@ func (a *Controller) botAnswerButton(c *ui.Context, rc *chatPaneRenderCtx, key a
 			if picked {
 				tone = p.AccentOnContainer
 			}
-			ui.Text(c, o.Label).FontSize(size).FontWeight(500).LineHeight(1.35).TextColor(tone)
+			ui.Text(c, o.Label).FontSize(size).FontWeight(kit.WeightMedium).LineHeight(1.35).TextColor(tone)
 			if d := strings.TrimSpace(o.Description); d != "" {
 				ui.Text(c, d).FontSize(size - 1).LineHeight(1.4).TextColor(rc.Tones.Secondary)
 			}

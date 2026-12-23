@@ -511,12 +511,12 @@ func (a *Controller) renderStepInlineMetaSummary(
 		switch cmdKind {
 		case "search":
 			if n := tcCtrl.SearchMatchCount(tcItem.ItemKey, item.Output); n > 0 {
-				ui.Text(c, tx.AgentToolMatchCount(n)).FontSize(10.5).TextColor(tones.Tertiary).
+				ui.Text(c, tx.AgentToolMatchCount(n)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "list_files":
 			if n := tcCtrl.ListEntriesCount(tcItem.ItemKey, item.Output); n > 0 {
-				ui.Text(c, tx.AgentToolItemCount(n)).FontSize(10.5).TextColor(tones.Tertiary).
+				ui.Text(c, tx.AgentToolItemCount(n)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "read":

@@ -324,7 +324,7 @@ func (a *Controller) renderAnswerUIBlock(c *ui.Context, args answerUIArgs, cb *m
 			// Nothing to show: the block reads as the code it is.
 			markdown.DefaultCodeBlock(c, cb)
 		}
-		ui.Text(c, answerUIErrorText(args.Tx, snap)).FontSize(11.5).TextColor(tones.Secondary).MaxLines(3)
+		ui.Text(c, answerUIErrorText(args.Tx, snap)).FontSize(kit.FontLabel).TextColor(tones.Secondary).MaxLines(3)
 	})
 }
 

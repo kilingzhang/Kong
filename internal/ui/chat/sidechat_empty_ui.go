@@ -53,8 +53,8 @@ func (a *Controller) renderSideChatEmptyState(
 			Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
 			kit.AgentSideChatIcon.StandardView(c, tones.Secondary)
 		})
-		ui.Text(c, tx.AgentSideChatEmpty()).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center)
-		ui.Text(c, tx.AgentSideChatRunsBeside()).FontSize(11.5).TextColor(tones.Tertiary).
+		ui.Text(c, tx.AgentSideChatEmpty()).FontSize(kit.FontReading).TextColor(tones.Secondary).TextAlign(ui.Center)
+		ui.Text(c, tx.AgentSideChatRunsBeside()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
 			TextAlign(ui.Center).MaxWidth(280)
 		if showSuggestions {
 			ui.Column(c.Key("sidechat-suggestions-"+blk.ID)).FillWidth().MaxWidth(296).Gap(6).
@@ -87,7 +87,7 @@ func (a *Controller) renderSideChatSuggestion(
 	kit.ApplyTouchPressScale(c, button, 0.98, disableMotion)
 	button.Children(func() {
 		kit.AgentSparkIcon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, suggestion.prompt).FontSize(12).FontWeight(500).TextColor(tones.Secondary).
+		ui.Text(c, suggestion.prompt).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
 	button.OnClick(func() {

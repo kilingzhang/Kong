@@ -73,8 +73,8 @@ func (a *Controller) AgentStopConfirmOverlay(c *ui.Context, t *ui.Theme, p kit.P
 		btnH := a.Host.TouchControlSize(c, 28)
 		panel.Children(func() {
 			ui.Column(c).Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, tx.AgentStopConfirmTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.AgentStopConfirmBody()).FontSize(12.5).TextColor(tones.Secondary)
+				ui.Text(c, tx.AgentStopConfirmTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.AgentStopConfirmBody()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			})
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "agent-stop-confirm-cancel", p, tx.AgentStopConfirmCancel()).

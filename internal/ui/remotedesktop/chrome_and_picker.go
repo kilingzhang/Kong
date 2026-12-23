@@ -370,7 +370,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 			c.OnShortcut(0, ui.KeyEscape, closePicker)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.WSRemoteDesktopIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.RemoteDesktopPickHostTitle()).Grow(1).MinWidth(0).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.RemoteDesktopPickHostTitle()).Grow(1).MinWidth(0).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 				kit.SettingsButton(c, "rd-picker-close", p, tx.RemoteDesktopClose()).OnClick(closePicker)
 			})
 			rowH := r.host.TouchControlSize(c, 42)
@@ -411,9 +411,9 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 								}
 								ui.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
 								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-									ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+									ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 									if sub != "" {
-										ui.Text(c, sub).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
+										ui.Text(c, sub).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…")
 									}
 								})
 								kit.WSChevronRightIcon.StandardView(c, p.Muted).Shrink(0)

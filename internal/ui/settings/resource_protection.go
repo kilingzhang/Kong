@@ -138,7 +138,7 @@ func (s *Controller) renderResourceProtectionSettings(c *ui.Context, p kit.Palet
 	}
 	kit.SettingsCard(c, card, func() {
 		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ResourceProtectionSettingsSummary()).FontSize(11.5).TextColor(p.Muted).Grow(1).MinWidth(0)
+			ui.Text(c, tx.ResourceProtectionSettingsSummary()).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
 			kit.SettingsIconButton(c, "resource-protection-refresh", p, tx.ResourceProtectionSettingsRefresh(), kit.RefreshIcon).
 				Disabled(state.busy).OnClick(func() { s.requestResourceProtectionSettings(host, state, nil) })
 		})
@@ -215,7 +215,7 @@ func (s *Controller) renderResourceProtectionBudget(c *ui.Context, p kit.Palette
 		status = tx.ResourceProtectionSettingsSaved()
 	}
 	ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, status).FontSize(11.5).TextColor(p.Muted).Grow(1).MinWidth(0)
+		ui.Text(c, status).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
 		if overridden {
 			kit.SettingsButton(c, "resource-protection-inherit", p, tx.ResourceProtectionSettingsRestore()).
 				Disabled(state.busy).OnClick(func() {

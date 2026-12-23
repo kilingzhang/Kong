@@ -170,7 +170,7 @@ func (h *diffHighlights) decorate(rows []kit.DiffRow, row int) []ui.Span {
 		code = nil
 	}
 	spans := make([]ui.Span, 1+len(code))
-	spans[0] = ui.Span{Text: r.Raw[:1], Color: prefix, Weight: 600}
+	spans[0] = ui.Span{Text: r.Raw[:1], Color: prefix, Weight: kit.WeightStrong}
 	copy(spans[1:], code)
 	return spans
 }
@@ -191,7 +191,7 @@ func (h *diffHighlights) wrappedSpans(rows []kit.DiffRow, row int, visible bool)
 	}
 	layout := &h.wrapSpans[row]
 	if layout[0].Text == "" {
-		layout[0] = ui.Span{Text: r.Raw[:1], Weight: 600}
+		layout[0] = ui.Span{Text: r.Raw[:1], Weight: kit.WeightStrong}
 		layout[1] = ui.Span{Text: r.Raw[1:]}
 		if h.lang != nil && h.lang.Name == "Markdown" {
 			h.keepWrapStyles(rows, row)

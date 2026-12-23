@@ -115,7 +115,7 @@ func ChatButton(c *ui.Context, key any, label string, primary bool) ui.Element {
 	p := Colors(t.Dark)
 	h, font := float32(32), float32(13)
 	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
-		h, font = 38, 14.5
+		h, font = 38, FontHeading
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, 14).Radius(10).Center().Shrink(0)
 	fill, tone := p.Text.Alpha(.07), p.Text
@@ -135,7 +135,7 @@ func ChatButton(c *ui.Context, key any, label string, primary bool) ui.Element {
 	b.Background(fill)
 	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, .97, MotionContextDisabled(c))
-	b.Children(func() { ui.Text(c, label).FontSize(font).FontWeight(600).TextColor(tone).SingleLine() })
+	b.Children(func() { ui.Text(c, label).FontSize(font).FontWeight(WeightStrong).TextColor(tone).SingleLine() })
 	return b
 }
 
@@ -156,7 +156,7 @@ func ChatPill(c *ui.Context, key any, label string) ui.Element {
 	p := Colors(c.Theme().Dark)
 	font := float32(13)
 	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
-		font = 14.5
+		font = FontHeading
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(font*1.4+14).Padding(6, 13).Radius(17).Center().MinWidth(0).Background(p.SurfaceRaised)
 	tone := p.Text

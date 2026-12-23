@@ -65,9 +65,9 @@ func dialogFoot(c *ui.Context) float32 {
 
 func dialogTitle(c *ui.Context, p kit.Palette, title, desc string) {
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
+		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		if desc != "" {
-			ui.Text(c, desc).FontSize(12.5).LineHeight(1.4).TextColor(p.Muted)
+			ui.Text(c, desc).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
 		}
 	})
 }
@@ -78,7 +78,7 @@ func dialogError(c *ui.Context, p kit.Palette, key, text string) {
 	}
 	ui.Box(c.Key(key)).FillWidth().Padding(8, 10).Radius(8).
 		Background(p.Danger.Alpha(.10)).Border(1, p.Danger.Alpha(.30)).Children(func() {
-		ui.Text(c, text).FontSize(12).TextColor(p.Danger).Selectable()
+		ui.Text(c, text).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 	})
 }
 
@@ -91,7 +91,7 @@ func (ctl *Controller) dialogButtons(c *ui.Context, cancel, ok ui.Element) {
 
 func formField(c *ui.Context, p kit.Palette, label string, content func()) {
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 		content()
 	})
 }

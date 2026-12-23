@@ -81,13 +81,13 @@ func (u *Controller) openUsageLimitSourcesDialog(hostID string) {
 }
 
 type usageSourceCardOpts struct {
-	p         kit.Palette
-	popBg     ui.Color
-	tx        locales.Messages
-	hostID    string
-	id        string
-	src       kongproto.LimitSourceConfig
-	btnH      float32
+	p      kit.Palette
+	popBg  ui.Color
+	tx     locales.Messages
+	hostID string
+	id     string
+	src    kongproto.LimitSourceConfig
+	btnH   float32
 }
 
 func (u *Controller) renderUsageLimitSourcesHostPills(c *ui.Context, p kit.Palette, allHosts []string, hostID string) {
@@ -109,7 +109,7 @@ func (u *Controller) renderUsageLimitSourcesHostPills(c *ui.Context, p kit.Palet
 				fg = p.AccentOnSolid
 			}
 			pill.Children(func() {
-				ui.Text(c, u.host.ServerLabel(sid)).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, u.host.ServerLabel(sid)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 			sidCopy := sid
 			pill.OnClick(func() {
@@ -140,23 +140,23 @@ func (u *Controller) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceC
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, dispCopy).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, dispCopy).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if srcCopy.HasKey || srcCopy.ManagementKey != "" {
 						ui.Box(c).Padding(2, 7).Radius(999).
 							Background(p.AccentContainer).Children(func() {
-							ui.Text(c, tx.UsageHubsSavedKey()).FontSize(10.5).FontWeight(500).
+							ui.Text(c, tx.UsageHubsSavedKey()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 								TextColor(p.AccentOnContainer).SingleLine()
 						})
 					}
 					if !srcCopy.Enabled {
 						ui.Box(c).Padding(2, 7).Radius(999).
 							Background(popBg).Border(1, p.Border).Children(func() {
-							ui.Text(c, tx.UsageHubsDisabledTag()).FontSize(10.5).FontWeight(500).
+							ui.Text(c, tx.UsageHubsDisabledTag()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 								TextColor(p.Muted).SingleLine()
 						})
 					}
 				})
-				ui.Text(c, srcCopy.URL).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, srcCopy.URL).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			})
 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -189,9 +189,9 @@ func (u *Controller) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceC
 			ui.Column(c).FillWidth().Padding(10, 12).Radius(8).
 				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Gap(8).Children(func() {
 				ui.Text(c, tx.UsageHubsRemoveConfirm(dispCopy)).
-					FontSize(12.5).FontWeight(600).TextColor(p.DangerOnContainer)
+					FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.DangerOnContainer)
 				ui.Text(c, tx.UsageHubsRemoveDesc()).
-					FontSize(11.5).TextColor(p.DangerOnContainer)
+					FontSize(kit.FontLabel).TextColor(p.DangerOnContainer)
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 					kit.SettingsButton(c, "usage-hub-rm-cancel-"+idCopy, p, tx.UsagePriceCancel()).
 						MinHeight(btnH).Disabled(u.Dialogs.HubsSaving).OnClick(func() {
@@ -212,17 +212,17 @@ func (u *Controller) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceC
 func (u *Controller) renderUsageLimitSourceAddForm(c *ui.Context, p kit.Palette, tx locales.Messages, hostID string, limitSources map[string]kongproto.LimitSourceConfig, btnH float32) {
 	ui.Column(c).FillWidth().Padding(13, 14).Radius(10).
 		Background(p.SurfaceRaised).Border(1, p.Border).Gap(10).Children(func() {
-		ui.Text(c, tx.UsageHubsAddTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+		ui.Text(c, tx.UsageHubsAddTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, tx.UsageHubsAddURL()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
+			ui.Text(c, tx.UsageHubsAddURL()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 			kit.SettingsTextField(c, "usage-hub-url", &u.Dialogs.HubsAddURL, tx.UsageHubsAddURL(), "https://hub.example.com", 0).FillWidth()
 		})
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, tx.UsageHubsAddKey()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
+			ui.Text(c, tx.UsageHubsAddKey()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 			kit.SettingsTextField(c, "usage-hub-key", &u.Dialogs.HubsAddKey, tx.UsageHubsAddKey(), "••••••••", 0).FillWidth().Password()
 		})
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, tx.UsageHubsAddLabel()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
+			ui.Text(c, tx.UsageHubsAddLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 			kit.SettingsTextField(c, "usage-hub-label", &u.Dialogs.HubsAddLabel, tx.UsageHubsAddLabel(), tx.UsageHubsAddLabelHint(), 0).FillWidth()
 		})
 		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
@@ -294,8 +294,8 @@ func (u *Controller) renderUsageLimitSourcesDialog(
 				// Header
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.UsageHubsTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.UsageHubsSubtitle()).FontSize(12).TextColor(p.Muted)
+						ui.Text(c, tx.UsageHubsTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+						ui.Text(c, tx.UsageHubsSubtitle()).FontSize(kit.FontLabel).TextColor(p.Muted)
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-hubs-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Disabled(u.Dialogs.HubsSaving)
@@ -331,7 +331,7 @@ func (u *Controller) renderUsageLimitSourcesDialog(
 						if len(sourceIDs) == 0 {
 							ui.Box(c).FillWidth().Padding(14, 16).Radius(10).
 								Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
-								ui.Text(c, tx.UsageHubsEmpty()).FontSize(12.5).TextColor(p.Muted)
+								ui.Text(c, tx.UsageHubsEmpty()).FontSize(kit.FontBody).TextColor(p.Muted)
 							})
 						} else {
 							for _, id := range sourceIDs {
@@ -344,7 +344,7 @@ func (u *Controller) renderUsageLimitSourcesDialog(
 						if u.Dialogs.HubsErr != "" {
 							ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 								Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-								ui.Text(c, u.Dialogs.HubsErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
+								ui.Text(c, u.Dialogs.HubsErr).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Selectable()
 							})
 						}
 
@@ -482,7 +482,7 @@ func (u *Controller) renderUsageRedeemDialog(
 			})
 			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.UsageLimitsRedeemTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+					ui.Text(c, tx.UsageLimitsRedeemTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
 					closeBtn := ui.ButtonBase(c.Key("usage-redeem-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Disabled(u.HostData.RedeemBusy)
 					if kit.TouchHover(c, closeBtn) {
@@ -496,7 +496,7 @@ func (u *Controller) renderUsageRedeemDialog(
 				if desc == "" {
 					desc = tx.UsageLimitsRedeemGenericDesc()
 				}
-				ui.Text(c, desc).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, desc).FontSize(kit.FontBody).TextColor(p.Muted)
 
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 					kit.SettingsButton(c, "usage-redeem-cancel", p, tx.UsagePriceCancel()).

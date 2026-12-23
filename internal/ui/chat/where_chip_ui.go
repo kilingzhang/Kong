@@ -66,7 +66,7 @@ func (a *Controller) renderWhereChip(c *ui.Context, args whereChipArgs) ui.Eleme
 	kit.ApplyTouchPressScale(c, b, 0.96, disableMotion)
 	b.Children(func() {
 		kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, full).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
+		ui.Text(c, full).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
 		if draft {
 			kit.WSChevronDownIcon.DrawView(c, 9, tones.Tertiary, 0, true).Shrink(0)
 		}
@@ -143,7 +143,7 @@ func (a *Controller) renderWhereChipFolder(c *ui.Context, tones kit.AgentTones, 
 		Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Label(dirName).Tooltip(tip)
 	b.Children(func() {
 		kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, dirName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
+		ui.Text(c, dirName).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
 	})
 	return b
 }
@@ -375,20 +375,20 @@ func (a *Controller) renderWhereHoverCard(c *ui.Context, chip ui.Element, args w
 func renderWhereDevice(c *ui.Context, p kit.Palette, tones kit.AgentTones, d kit.DeviceSummary, role string) {
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
 		if role != "" {
-			ui.Text(c, role).FontSize(11).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, role).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 		}
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 			kit.SidebarMachineIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, d.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, d.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		if d.Status != "" {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(d.Dot).Shrink(0)
-				ui.Text(c, d.Status).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, d.Status).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 		}
 		if d.Hardware != "" {
-			ui.Text(c, d.Hardware).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, d.Hardware).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		}
 	})
 }

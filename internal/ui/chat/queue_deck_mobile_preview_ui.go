@@ -37,7 +37,7 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 						ui.Box(c).Height(18).Padding(0, 5).Radius(5).Center().Shrink(0).
 							Background(surf.SegmentTrackBg).Children(func() {
 							ui.Text(c, fmt.Sprintf("#%d", rowIdx+1)).
-								Font(a.Host.MonoFontFamily()).FontSize(10.5).FontWeight(600).
+								Font(a.Host.MonoFontFamily()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								TextColor(tones.Tertiary).SingleLine()
 						})
 					}
@@ -64,7 +64,7 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 								Grow(1).MinWidth(0).MaxHeight(a.Host.ContentFontSize()*a.Host.ProseLineHeight() + 2).Clip()
 						}
 					} else {
-						ui.Text(c, preview).FontSize(12.5).TextColor(p.Text).
+						ui.Text(c, preview).FontSize(kit.FontBody).TextColor(p.Text).
 							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					}
 				})
@@ -86,7 +86,7 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 					ui.Box(c).Height(18).Padding(0, 5).Radius(5).Center().Shrink(0).
 						Background(surf.SegmentTrackBg).Children(func() {
 						ui.Text(c, fmt.Sprintf("#%d", rowIdx+1)).
-							Font(a.Host.MonoFontFamily()).FontSize(10.5).FontWeight(600).
+							Font(a.Host.MonoFontFamily()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 							TextColor(tones.Tertiary).SingleLine()
 					})
 				}
@@ -105,7 +105,7 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 							}
 							if item.FreshContext {
 								ui.Box(c).Padding(1, 6).Radius(99).Background(p.Text.Alpha(0.08)).Children(func() {
-									ui.Text(c, tx.SchedTaskFreshContextBadge()).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+									ui.Text(c, tx.SchedTaskFreshContextBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 								})
 							}
 						})

@@ -358,7 +358,7 @@ func RenderPillActionControl(c *ui.Context, key, label string, tone ui.Color, di
 		Center().Shrink(0).Label(label)
 	StylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(tone).SingleLine()
+		ui.Text(c, label).FontSize(FontBody).FontWeight(WeightMedium).TextColor(tone).SingleLine()
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)
@@ -546,7 +546,7 @@ func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 		}
 	}
 
-	digitW, _ := c.MeasureText(0, ui.Span{Text: "8", Size: 13, Weight: 600})
+	digitW, _ := c.MeasureText(0, ui.Span{Text: "8", Size: FontBody, Weight: WeightStrong})
 	if digitW < 7.5 {
 		digitW = 8.2
 	}
@@ -577,7 +577,7 @@ func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 			colEl.Children(func() {
 				if !settling {
 					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, strconv.Itoa(col.digit)).FontSize(13).FontWeight(600).
+						ui.Text(c, strconv.Itoa(col.digit)).FontSize(FontBody).FontWeight(WeightStrong).
 							TextColor(color).FontFeatures("tnum").SingleLine()
 					})
 					return
@@ -590,7 +590,7 @@ func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 						oldBox.Blur(min(float32(2), float32(math.Abs(float64(prevDist)))*1.5))
 					}
 					oldBox.Children(func() {
-						ui.Text(c, strconv.Itoa(col.prevDigit)).FontSize(13).FontWeight(600).
+						ui.Text(c, strconv.Itoa(col.prevDigit)).FontSize(FontBody).FontWeight(WeightStrong).
 							TextColor(color).FontFeatures("tnum").SingleLine()
 					})
 				}
@@ -601,12 +601,12 @@ func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 					curBox.Blur(min(float32(2), float32(math.Abs(float64(curDist)))*1.5))
 				}
 				curBox.Children(func() {
-					ui.Text(c, strconv.Itoa(col.digit)).FontSize(13).FontWeight(600).
+					ui.Text(c, strconv.Itoa(col.digit)).FontSize(FontBody).FontWeight(WeightStrong).
 						TextColor(color).FontFeatures("tnum").SingleLine()
 				})
 			})
 		}
-		ui.Text(c, "%").FontSize(13).FontWeight(600).TextColor(color).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "%").FontSize(FontBody).FontWeight(WeightStrong).TextColor(color).FontFeatures("tnum").SingleLine()
 	})
 	return row
 }
@@ -621,10 +621,10 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 	renderInline := func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if o.Title != "" {
-				ui.Text(c, o.Title).FontSize(13).FontWeight(600).TextColor(o.TitleColor).SingleLine().Shrink(0)
+				ui.Text(c, o.Title).FontSize(FontBody).FontWeight(WeightStrong).TextColor(o.TitleColor).SingleLine().Shrink(0)
 			}
 			if o.Body != "" {
-				ui.Text(c, o.Body).FontSize(13).FontWeight(500).TextColor(o.BodyColor).SingleLine().Shrink(0)
+				ui.Text(c, o.Body).FontSize(FontBody).FontWeight(WeightMedium).TextColor(o.BodyColor).SingleLine().Shrink(0)
 			}
 		})
 	}
@@ -635,11 +635,11 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 
 	var totalW, titleW float32
 	if o.Title != "" {
-		titleW, _ = c.MeasureText(0, ui.Span{Text: o.Title, Size: 13, Weight: 600})
+		titleW, _ = c.MeasureText(0, ui.Span{Text: o.Title, Size: FontBody, Weight: WeightStrong})
 		totalW += titleW
 	}
 	if o.Body != "" {
-		w, _ := c.MeasureText(0, ui.Span{Text: o.Body, Size: 13, Weight: 500})
+		w, _ := c.MeasureText(0, ui.Span{Text: o.Body, Size: FontBody, Weight: WeightMedium})
 		if o.Title != "" {
 			totalW += 6
 		}
@@ -654,7 +654,7 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 		titleOverflows := o.MaxTextW > 0 && titleW > o.MaxTextW
 		ui.Row(c).FillWidth().MinWidth(0).Height(20).Clip().Gap(6).AlignItems(ui.Center).Children(func() {
 			if o.Title != "" {
-				t := ui.Text(c, o.Title).FontSize(13).FontWeight(600).TextColor(o.TitleColor).SingleLine().Ellipsis("…")
+				t := ui.Text(c, o.Title).FontSize(FontBody).FontWeight(WeightStrong).TextColor(o.TitleColor).SingleLine().Ellipsis("…")
 				if o.Body == "" || titleOverflows {
 					t.Shrink(1).MinWidth(0)
 				} else {
@@ -662,7 +662,7 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 				}
 			}
 			if o.Body != "" && !titleOverflows {
-				ui.Text(c, o.Body).FontSize(13).FontWeight(500).TextColor(o.BodyColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Text(c, o.Body).FontSize(FontBody).FontWeight(WeightMedium).TextColor(o.BodyColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			}
 		})
 		return

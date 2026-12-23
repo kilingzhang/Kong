@@ -418,7 +418,7 @@ func (a *Controller) renderAgentMcpAppClosed(c *ui.Context, args agentMcpAppCard
 		Background(args.Tones.CardBg).Border(0.5, args.Tones.CardBorder).
 		Radius(agentVisualCardRadius)
 	row.Children(func() {
-		ui.Text(c, args.Tx.AgentMcpAppClosedFmt(st.server)).FontSize(12).
+		ui.Text(c, args.Tx.AgentMcpAppClosedFmt(st.server)).FontSize(kit.FontLabel).
 			TextColor(args.Tones.Secondary).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		btn := ui.ButtonBase(c.Key(args.Key+"-show")).Height(26).Padding(0, 12).
 			Radius(7).Center().Shrink(0).Border(0.5, args.Tones.CardBorder).
@@ -432,7 +432,7 @@ func (a *Controller) renderAgentMcpAppClosed(c *ui.Context, args agentMcpAppCard
 			btn.Background(args.Tones.CardBg)
 		}
 		btn.Children(func() {
-			ui.Text(c, args.Tx.AgentMcpAppShow()).FontSize(12).FontWeight(500).
+			ui.Text(c, args.Tx.AgentMcpAppShow()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 				TextColor(args.P.Accent).SingleLine()
 		})
 		btn.OnClick(func() {

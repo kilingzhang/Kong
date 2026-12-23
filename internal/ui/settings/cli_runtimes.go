@@ -134,12 +134,12 @@ func (s *Controller) kongCLISettingsRow(c *ui.Context, p kit.Palette) bool {
 		}
 		infoCol.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.KongCliTitle()).FontSize(13).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.KongCliTitle()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
 				if installed && st.OnPath {
 					kit.SettingsTagBadge(c, p, "PATH")
 				}
 			})
-			ui.Text(c, desc).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			ui.Text(c, desc).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if installed && !st.OnPath && st.ShadowedBy == "" && st.PathSetup != nil && !st.PathSetup.Added {
@@ -160,7 +160,7 @@ func (s *Controller) kongCLISettingsRow(c *ui.Context, p kit.Palette) bool {
 	})
 	if errText := kit.KongCLIErrorMessage(tx, st, snap.ErrFallback); errText != "" {
 		ui.Column(c.Key("kong-cli-feedback-"+previewSID)).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-			ui.Text(c, errText).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, errText).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		})
 	}
 	return true
@@ -392,7 +392,7 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 		}
 		infoCol.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, spec.title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, spec.title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				if st.Installed {
 					if srcLabel := kit.CodexBinSourceLabel(tx, st.Source); srcLabel != "" {
 						kit.SettingsTagBadge(c, p, srcLabel)
@@ -485,13 +485,13 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 				kit.RenderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(frac), Dark: t.Dark, DisableMotion: disableMotion})
 			}
 			if active && st.ProgressLine != "" {
-				ui.Text(c, pathfmt.ShortenHomeInText(st.ProgressLine)).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, pathfmt.ShortenHomeInText(st.ProgressLine)).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			} else if errText != "" && !active {
 				col := p.Danger
 				if st.ErrorKind == "cancelled" {
 					col = p.Muted
 				}
-				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(col).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(kit.FontLabel).TextColor(col).Selectable()
 			}
 		})
 	}
@@ -668,12 +668,12 @@ func (s *Controller) renderRuntimeUninstallDialog(c *ui.Context, p kit.Palette, 
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, detail).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, title).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, detail).FontSize(kit.FontBody).TextColor(p.Muted)
 				if strings.TrimSpace(command) != "" {
 					ui.Column(c).FillWidth().Padding(10, 8).Radius(8).Gap(4).
 						Background(trackColor).Border(1, t.Text.Alpha(.08)).Children(func() {
-						ui.Text(c, command).Font(s.host.MonoFontFamily()).FontSize(11.5).TextColor(p.Text).FillWidth()
+						ui.Text(c, command).Font(s.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(p.Text).FillWidth()
 					})
 				}
 			})

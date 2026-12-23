@@ -63,8 +63,8 @@ func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 
 	ui.Row(ctx.Key("tools-translation-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(ctx, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
-			ui.Text(ctx, tx.ExtTransSummary()).FontSize(11.5).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
+			ui.Text(ctx, tx.ExtTransName()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransSummary()).FontSize(kit.FontLabel).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 		})
 		ui.Row(ctx).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			enabledVal := tp.Enabled
@@ -143,8 +143,8 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, tx locales.Messages, tp prefs.TranslationPluginPreferences, st settingsCardState) {
 	ui.Row(ctx.Key("translation-main-header")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(ctx, tx.ExtTransName()).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine()
-			ui.Text(ctx, tx.ExtTransSummary()).FontSize(12).TextColor(p.Muted)
+			ui.Text(ctx, tx.ExtTransName()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransSummary()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		enabledVal := tp.Enabled
 		sw := kit.SettingsSwitchKeyed(ctx.Key("translation-main-enable"), &enabledVal).Label(tx.ExtTransName())
@@ -164,7 +164,7 @@ func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx
 	nodeTrans := st.nodeTrans
 	resolved := st.resolved
 	ui.Row(ctx.Key("ext-trans-node-hdr")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(ctx, tx.ExtTransNodeBackendHeadingFmt(c.host.SettingsTargetLabel(tx, st.target))).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+		ui.Text(ctx, tx.ExtTransNodeBackendHeadingFmt(c.host.SettingsTargetLabel(tx, st.target))).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
 		ready := strings.TrimSpace(resolved.BaseURL) != "" && !resolved.MissingProvider
 		if resolved.UsingProvider {
 			ready = ready && resolved.Enabled && (testOK || resolved.HasAPIKey)
@@ -173,7 +173,7 @@ func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx
 		}
 		if ready {
 			ui.Box(ctx).Padding(1, 6).Radius(5).Background(p.Success.Alpha(.14)).Shrink(0).Children(func() {
-				ui.Text(ctx, tx.ExtTransNodeReadyBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Success).SingleLine()
+				ui.Text(ctx, tx.ExtTransNodeReadyBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Success).SingleLine()
 			})
 		}
 	})
@@ -185,8 +185,8 @@ func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx
 	} else {
 		ui.Row(ctx.Key("ext-trans-baseurl-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Text(ctx, tx.ExtTransBaseURLLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(ctx, tx.ExtTransBaseURLDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransBaseURLLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransBaseURLDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			urlField := kit.SettingsTextField(ctx, "ext-trans-baseurl-in", &c.BaseURLDraft, tx.ExtTransBaseURLLabel(), translate.DefaultBaseURL, 260)
 			urlField.OnChange(func() {
@@ -217,8 +217,8 @@ func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx
 
 	ui.Row(ctx.Key("ext-trans-allow-borrow-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(ctx, tx.ExtTransAllowMeshBorrowLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-			ui.Text(ctx, tx.ExtTransAllowMeshBorrowDesc()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(ctx, tx.ExtTransAllowMeshBorrowLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransAllowMeshBorrowDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		borrowVal := nodeTrans.AllowMeshBorrow
 		sw := kit.SettingsSwitchKeyed(ctx.Key("ext-trans-allow-borrow-sw"), &borrowVal).Label(tx.ExtTransAllowMeshBorrowLabel())
@@ -254,8 +254,8 @@ func (c *Controller) renderTranslationProviderSelectorRow(ctx *ui.Context, p kit
 
 	ui.Row(ctx.Key("ext-trans-provider-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
-			ui.Text(ctx, tx.ExtTransBackendSourceLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-			ui.Text(ctx, tx.ExtTransBackendSourceDesc()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(ctx, tx.ExtTransBackendSourceLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransBackendSourceDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			selVal := curProv
@@ -292,16 +292,16 @@ func (c *Controller) renderBoundProviderSummaryRows(ctx *ui.Context, p kit.Palet
 	ui.Column(ctx.Key("ext-trans-bound-summary")).FillWidth().Gap(4).Children(func() {
 		if resolved.BaseURL != "" {
 			ui.Row(ctx).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(ctx, resolved.BaseURL).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(ctx, resolved.BaseURL).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				if resolved.HasAPIKey {
 					kit.SettingsTagBadge(ctx, p, tx.ExtTransAPIKeySaved())
 				}
 			})
 		}
 		if resolved.MissingProvider {
-			ui.Text(ctx, tx.ExtTransBackendMissingWarn()).FontSize(11.5).TextColor(p.Danger)
+			ui.Text(ctx, tx.ExtTransBackendMissingWarn()).FontSize(kit.FontLabel).TextColor(p.Danger)
 		} else if !resolved.Enabled {
-			ui.Text(ctx, tx.ExtTransBackendDisabledWarn()).FontSize(11.5).TextColor(p.Warning)
+			ui.Text(ctx, tx.ExtTransBackendDisabledWarn()).FontSize(kit.FontLabel).TextColor(p.Warning)
 		}
 	})
 }
@@ -318,9 +318,9 @@ func (c *Controller) renderMainCardTestRow(ctx *ui.Context, p kit.Palette, tx lo
 		})
 		if testMsg != "" && !testBusy {
 			if testOK {
-				ui.Text(ctx, tx.ExtTransTestOKFmt(testMsg)).FontSize(11.5).TextColor(p.Accent).SingleLine()
+				ui.Text(ctx, tx.ExtTransTestOKFmt(testMsg)).FontSize(kit.FontLabel).TextColor(p.Accent).SingleLine()
 			} else {
-				ui.Text(ctx, testMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
+				ui.Text(ctx, testMsg).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 			}
 		}
 	})
@@ -330,8 +330,8 @@ func (c *Controller) renderSettingsModelRow(ctx *ui.Context, p kit.Palette, tx l
 	ui.Column(ctx.Key("ext-trans-model-sec")).FillWidth().Gap(6).Children(func() {
 		ui.Row(ctx).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Text(ctx, tx.ExtTransModelLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(ctx, tx.ExtTransModelDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransModelLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransModelDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				autoLabel := tx.ExtTransModelAutoOption()
@@ -377,7 +377,7 @@ func (c *Controller) renderSettingsModelRow(ctx *ui.Context, p kit.Palette, tx l
 			})
 		})
 		if st.modelsErr != "" {
-			ui.Text(ctx, st.modelsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(ctx, st.modelsErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	})
 }
@@ -387,14 +387,14 @@ func (c *Controller) renderSettingsAPIKeyRow(ctx *ui.Context, p kit.Palette, tx 
 		ui.Row(ctx).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(160).Gap(2).Children(func() {
 				ui.Row(ctx).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(ctx, tx.ExtTransAPIKeyLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(ctx, tx.ExtTransAPIKeyLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 					if st.hasKey {
 						ui.Box(ctx).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-							ui.Text(ctx, tx.ExtTransAPIKeySaved()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+							ui.Text(ctx, tx.ExtTransAPIKeySaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 						})
 					}
 				})
-				ui.Text(ctx, tx.ExtTransAPIKeyDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransAPIKeyDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			ui.Row(ctx).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				placeholder := "sk-..."
@@ -415,7 +415,7 @@ func (c *Controller) renderSettingsAPIKeyRow(ctx *ui.Context, p kit.Palette, tx 
 			})
 		})
 		if st.keyErr != "" {
-			ui.Text(ctx, st.keyErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(ctx, st.keyErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	})
 }
@@ -437,20 +437,20 @@ func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, 
 	}
 
 	ui.Column(ctx.Key("ext-adv-card-translation")).FillWidth().Padding(10, 0).Gap(10).Children(func() {
-		ui.Text(ctx, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+		ui.Text(ctx, tx.ExtTransName()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 
 		ui.Row(ctx.Key("ext-trans-agents-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Text(ctx, tx.ExtTransAgentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(ctx, tx.ExtTransAgentsDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransAgentsLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransAgentsDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			c.RenderAgentsMultiSelect(ctx, t, p, tx, tp, target)
 		})
 
 		ui.Row(ctx.Key("ext-trans-mode-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(ctx, tx.ExtTransReadingModeLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(ctx, tx.ExtTransReadingModeDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransReadingModeLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransReadingModeDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			modeSel := tp.ReadingMode
 			sel := kit.SettingsSelect(ctx.Key("ext-trans-mode-sel"), &modeSel, []kit.SelectOption{
@@ -468,8 +468,8 @@ func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, 
 
 		ui.Row(ctx.Key("ext-trans-learn-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(ctx, tx.ExtTransLearningLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(ctx, tx.ExtTransLearningDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransLearningLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransLearningDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			learnVal := tp.LearningEnabled
 			sw := kit.SettingsSwitchKeyed(ctx.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
@@ -489,8 +489,8 @@ func (c *Controller) renderCacheSection(ctx *ui.Context, p kit.Palette, tx local
 	ui.Column(ctx.Key("ext-trans-cache-sec")).FillWidth().Gap(6).Children(func() {
 		ui.Row(ctx.Key("ext-trans-cache-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
-				ui.Text(ctx, tx.ExtTransCacheLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(ctx, tx.ExtTransCacheDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(ctx, tx.ExtTransCacheLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransCacheDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Children(func() {
 				if cacheState.Loaded {
@@ -498,7 +498,7 @@ func (c *Controller) renderCacheSection(ctx *ui.Context, p kit.Palette, tx local
 					if cacheState.Entries > 0 {
 						statusLbl = tx.ExtTransCacheCountFmt(strconv.FormatInt(cacheState.Entries, 10))
 					}
-					ui.Text(ctx, statusLbl).FontSize(11.5).TextColor(p.Muted).SingleLine()
+					ui.Text(ctx, statusLbl).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 				}
 				clearLbl := tx.ExtTransCacheClear()
 				if cacheState.Clearing {
@@ -512,7 +512,7 @@ func (c *Controller) renderCacheSection(ctx *ui.Context, p kit.Palette, tx local
 			})
 		})
 		if cacheState.Err != "" {
-			ui.Text(ctx, cacheState.Err).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(ctx, cacheState.Err).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	})
 }
@@ -548,7 +548,7 @@ func (c *Controller) RenderAgentsMultiSelect(ctx *ui.Context, t *ui.Theme, p kit
 	if kit.UsesTouchControls(ctx) {
 		ctrlH = max(ctrlH, 40)
 		radius = 9
-		fontSize = 13.5
+		fontSize = kit.FontReading
 	}
 
 	trigger := ui.ButtonBase(ctx.Key("ext-trans-agents-sel")).
@@ -631,7 +631,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 	t, p, tx, tp, serverID, selectedColor, enabledCount, touch := o.t, o.p, o.tx, o.tp, o.serverID, o.selectedColor, o.enabledCount, o.touch
 	rowH, rowPadV, rowPadH, itemFont := kit.WorkspaceControlSize(ctx, 26), float32(0), float32(8), float32(12.5)
 	if touch {
-		rowH, rowPadV, rowPadH, itemFont = 44, 6, 12, 14
+		rowH, rowPadV, rowPadH, itemFont = 44, 6, 12, kit.FontReading
 	}
 	for _, eng := range AgentEngines {
 		engineID := eng
@@ -656,7 +656,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 			}
 			txt := ui.Text(ctx, label).FontSize(itemFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(t.Text)
 			if active {
-				txt.FontWeight(500)
+				txt.FontWeight(kit.WeightMedium)
 			}
 		})
 		row.OnClick(func() {
@@ -682,7 +682,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 			if allDisabled {
 				col = p.Muted.Alpha(.55)
 			}
-			ui.Text(ctx, tx.ExtTransAgentsSelectAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+			ui.Text(ctx, tx.ExtTransAgentsSelectAll()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
 		})
 		selAll.OnClick(func() { c.SetAllAgentOverrides(serverID, true) })
 
@@ -702,7 +702,7 @@ func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMulti
 			if noneDisabled {
 				col = p.Muted.Alpha(.45)
 			}
-			ui.Text(ctx, tx.ExtTransAgentsClearAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+			ui.Text(ctx, tx.ExtTransAgentsClearAll()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(col).SingleLine()
 		})
 		clrAll.OnClick(func() { c.SetAllAgentOverrides(serverID, false) })
 	})
@@ -791,14 +791,14 @@ func (c *Controller) RenderComposerErrorBar(ctx *ui.Context, opts ComposerErrorB
 	banner.Children(func() {
 		if !stacked {
 			kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
-			ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 			renderActions()
 			renderClose()
 			return
 		}
 		ui.Row(ctx).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 			kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
-			ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 			renderClose()
 		})
 		ui.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)

@@ -33,7 +33,7 @@ func (ctrl *Controller) RenderBotCard(c *ui.Context, args BotCardArgs) {
 	p, tx, tones := args.Palette, args.Tx, args.Tones
 	size := args.FontSize
 	if size <= 0 {
-		size = 13
+		size = kit.FontBody
 	}
 	card := kit.RenderBotCard(c, "bot-room-"+args.RoomKey).Padding(13, 15, 14, 15).Gap(10)
 	kit.FadeIn(c, card, !args.Fade || kit.MotionDisabled(ctrl.host.Motion(), c))

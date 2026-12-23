@@ -108,7 +108,7 @@ func (ctrl *Controller) RenderMainSection(c *ui.Context, p kit.Palette, card ui.
 			kit.SettingsRule(c, p)
 			errMsg := firstNonEmpty(st.updateErr, st.opErr)
 			ui.Box(c).FillWidth().Padding(8, 0).Children(func() {
-				ui.Text(c, errMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
+				ui.Text(c, errMsg).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 			})
 		}
 	})
@@ -201,7 +201,7 @@ func (ctrl *Controller) renderToolVersionSubrow(c *ui.Context, o toolVerSubrowOp
 	updating := st.pendingOp == "update-"+toolKey
 
 	ui.Row(c.Key("dev-ver-"+toolKey+"-"+serverID)).FillWidth().Padding(0, 0, 8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, summary).Font(ctrl.host.MonoFontFamily()).FontSize(11).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Text(c, summary).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		if st.state.SupportsToolUpdate && needsUpdate {
 			lbl := tx.DevUpdateTool()
 			if updating {

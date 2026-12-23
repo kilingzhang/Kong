@@ -198,7 +198,7 @@ func (ctrl *Controller) renderUserInputCardHeader(c *ui.Context, qc *userInputQu
 		Padding(4, 8, 4, 8).Gap(6).AlignItems(ui.Center).MinWidth(0)
 	hdr.Children(func() {
 		kit.InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, tx.AgentAskingQuestions(len(req.Questions))).FontSize(14).TextColor(p.Text).
+		ui.Text(c, tx.AgentAskingQuestions(len(req.Questions))).FontSize(kit.FontReading).TextColor(p.Text).
 			Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 		ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
 			Palette: p,
@@ -255,7 +255,7 @@ func (ctrl *Controller) renderUserInputCardHeader(c *ui.Context, qc *userInputQu
 				if multi {
 					color = p.Accent
 				}
-				ui.Text(c, tx.AgentMultiSelect()).FontSize(11.5).FontWeight(500).TextColor(color).SingleLine()
+				ui.Text(c, tx.AgentMultiSelect()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(color).SingleLine()
 			})
 			pill.OnClick(func() {
 				ctrl.host.TouchHapticSelection(c)
@@ -292,7 +292,7 @@ func (ctrl *Controller) renderUserInputCardHeader(c *ui.Context, qc *userInputQu
 					draft.setQuestionIdx(draft.questionIdx() - 1)
 				}
 			})
-			kit.ApplyNumericRollTransition(c, ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(12).
+			kit.ApplyNumericRollTransition(c, ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(kit.FontLabel).
 				TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0), false)
 			next := ui.ButtonBase(c.Key("inline-q-next-"+req.ID)).Size(navSz, navSz).Radius(7).Center().
 				Label(tx.AgentReqNext()).Disabled(submitting || lastQuestion)
@@ -330,7 +330,7 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 			qWrap.Opacity(qProg).Translate(qSlideX, 0)
 		}
 		qWrap.Children(func() {
-			qRow := ui.Row(c.Key("inline-q-question-row-"+req.ID+"-"+q.ID)).FillWidth().
+			qRow := ui.Row(c.Key("inline-q-question-row-" + req.ID + "-" + q.ID)).FillWidth().
 				Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0)
 			qRow.Children(func() {
 				if qPrimary != "" {
@@ -339,7 +339,7 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 					}); ok {
 						md.Grow(1).Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, qPrimary).FontSize(14).TextColor(p.Text).Shrink(1).MinWidth(0)
+						ui.Text(c, qPrimary).FontSize(kit.FontReading).TextColor(p.Text).Shrink(1).MinWidth(0)
 					}
 				}
 				if q.Optional {
@@ -402,7 +402,7 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 			} else {
 				badge := ui.Box(c).Size(18, 18).Radius(4).Background(tones.CardBorder).Center().Shrink(0)
 				badge.Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).Font(monoFont).FontSize(11.5).
+					ui.Text(c, strconv.Itoa(idx+1)).Font(monoFont).FontSize(kit.FontLabel).
 						TextColor(tones.Secondary).SingleLine()
 				})
 			}
@@ -445,7 +445,7 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 				if prev := strings.TrimSpace(choice.Preview); prev != "" {
 					ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
 						Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
-						ui.Text(c, prev).Font(monoFont).FontSize(11).TextColor(tones.Secondary).
+						ui.Text(c, prev).Font(monoFont).FontSize(kit.FontCaption).TextColor(tones.Secondary).
 							FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
 					})
 				}
@@ -520,7 +520,7 @@ func (ctrl *Controller) renderUserInputCardOtherField(c *ui.Context, qc *userInp
 				placeholder = tx.AgentReqSecretPlaceholder()
 			}
 			in := ui.TextInputBase(c.Key("inline-q-other-"+req.ID+"-"+q.ID), &val).
-				Bind(&st.otherInputHandle).Grow(1).MinWidth(0).FontSize(14).TextColor(p.Text).
+				Bind(&st.otherInputHandle).Grow(1).MinWidth(0).FontSize(kit.FontReading).TextColor(p.Text).
 				Placeholder(placeholder).PlaceholderColor(tones.Tertiary).
 				Label(placeholder)
 			if q.IsSecret {
@@ -579,7 +579,7 @@ func (ctrl *Controller) renderUserInputCardFooter(c *ui.Context, qc *userInputQu
 		}
 		kit.ApplyTouchPressScale(c, skip, 0.95, disableMotion)
 		skip.Children(func() {
-			ui.Text(c, tx.AgentSkip()).FontSize(14).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentSkip()).FontSize(kit.FontReading).TextColor(tones.Secondary).SingleLine()
 		})
 		skip.OnClick(func() {
 			ctrl.host.TouchHapticLight(c)
@@ -608,7 +608,7 @@ func (ctrl *Controller) renderUserInputCardFooter(c *ui.Context, qc *userInputQu
 			}
 		})
 		primary.Children(func() {
-			ui.Text(c, primaryLabel).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			ui.Text(c, primaryLabel).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 			kit.AgentRenderKeycap(c, t.Dark, p, tones, "↩", true)
 		})
 		primary.OnClick(func() {
@@ -789,14 +789,14 @@ func (ctrl *Controller) renderUserInputTranslationErrorBanner(c *ui.Context, qc 
 		Radius(8).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).
 		Background(p.Danger.Alpha(0.10)).Border(0.5, p.Danger.Alpha(0.32))
 	banner.Children(func() {
-		ui.Text(c, tx.ChatTransInputFailedFmt(errMsg)).FontSize(12).TextColor(p.Danger).
+		ui.Text(c, tx.ChatTransInputFailedFmt(errMsg)).FontSize(kit.FontLabel).TextColor(p.Danger).
 			Grow(1).Shrink(1).MinWidth(140).MaxLines(2).Ellipsis("…")
 		ui.Row(c.Key("inline-q-trans-err-actions-" + req.ID)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			retryBtn := ui.ButtonBase(c.Key("inline-q-trans-retry-send-"+req.ID)).Height(24).Padding(0, 9).
 				Radius(6).Center().Label(tx.ChatTransRetry()).Disabled(submitting).
 				Background(p.Accent).TextColor(p.AccentOnSolid)
 			retryBtn.Children(func() {
-				ui.Text(c, tx.ChatTransRetry()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				ui.Text(c, tx.ChatTransRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			retryBtn.OnClick(func() {
 				ctrl.retryOrSkipRequestDecision(c, qc.sessionID, req, draft, st, false)
@@ -809,7 +809,7 @@ func (ctrl *Controller) renderUserInputTranslationErrorBanner(c *ui.Context, qc 
 				skipBtn.Background(p.Hover)
 			}
 			skipBtn.Children(func() {
-				ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			skipBtn.OnClick(func() {
 				ctrl.retryOrSkipRequestDecision(c, qc.sessionID, req, draft, st, true)
@@ -821,7 +821,7 @@ func (ctrl *Controller) renderUserInputTranslationErrorBanner(c *ui.Context, qc 
 				dismissBtn.Background(p.Hover)
 			}
 			dismissBtn.Children(func() {
-				ui.Text(c, tx.AgentDismissNotice()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.AgentDismissNotice()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 			})
 			dismissBtn.OnClick(func() {
 				draft.clearTranslationError(req.ID)

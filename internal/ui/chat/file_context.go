@@ -322,7 +322,7 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 		})
 		chip.Children(func() {
 			fileCitationIcon(cit).View(c, 14, p.AccentOnContainer).Shrink(0)
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnContainer).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		})
 		return chip

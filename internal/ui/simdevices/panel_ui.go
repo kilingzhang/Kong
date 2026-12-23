@@ -53,7 +53,7 @@ func (ctrl *Controller) RenderPanelSurface(c *ui.Context, dc PanelSurfaceCtx) {
 	if !st.loaded && st.loading {
 		ui.Column(c.Key("dev-loading-" + dc.SurfaceID)).Fill().Center().Gap(10).Padding(24).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ctrl.host.MotionDisabled(c))
-			ui.Text(c, tx.DevFindingDevices()).FontSize(12.5).TextColor(tones.Secondary)
+			ui.Text(c, tx.DevFindingDevices()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 		})
 		return
 	}
@@ -61,7 +61,7 @@ func (ctrl *Controller) RenderPanelSurface(c *ui.Context, dc PanelSurfaceCtx) {
 	if !st.loaded && st.loadErr != "" {
 		ui.Column(c.Key("dev-loaderr-" + dc.SurfaceID)).Fill().Center().Gap(10).Padding(24).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger)
-			ui.Text(c, st.loadErr).FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
+			ui.Text(c, st.loadErr).FontSize(kit.FontLabel).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 			retryBtn := kit.SettingsPrimaryButton(c, "dev-load-retry-"+dc.SurfaceID, p, tx.DevRetry())
 			retryBtn.OnClick(func() {
 				ctrl.EnsureStateLoaded(sid, true)
@@ -73,7 +73,7 @@ func (ctrl *Controller) RenderPanelSurface(c *ui.Context, dc PanelSurfaceCtx) {
 	if !st.loaded && !ctrl.host.HasControlBackendFor(sid) {
 		ui.Column(c.Key("dev-noserver-" + dc.SurfaceID)).Fill().Center().Gap(10).Padding(24).Children(func() {
 			kit.RpDeviceIcon.StandardView(c, tones.Tertiary)
-			ui.Text(c, tx.DevServerUnavailable()).FontSize(12.5).TextColor(tones.Secondary).TextAlign(ui.Center)
+			ui.Text(c, tx.DevServerUnavailable()).FontSize(kit.FontBody).TextColor(tones.Secondary).TextAlign(ui.Center)
 		})
 		return
 	}
@@ -103,16 +103,16 @@ func (ctrl *Controller) RenderPanelSurface(c *ui.Context, dc PanelSurfaceCtx) {
 
 func (ctrl *Controller) renderWizardStep0(c *ui.Context, args panelArgs) {
 	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
-	ui.Text(c, tx.DevSetupHubTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-	ui.Text(c, tx.DevSetupHubDesc()).FontSize(12).TextColor(tones.Secondary)
+	ui.Text(c, tx.DevSetupHubTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+	ui.Text(c, tx.DevSetupHubDesc()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 
 	ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
 
 	swVal := args.hubEnabled
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, tx.DevHubEnableLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
-			ui.Text(c, tx.DevHubEnableDesc()).FontSize(11.5).TextColor(tones.Tertiary)
+			ui.Text(c, tx.DevHubEnableLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
+			ui.Text(c, tx.DevHubEnableDesc()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 		})
 		sw := kit.SettingsSwitchKeyed(c.Key("dev-wiz-hub-sw-"+surfID), &swVal).
 			Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
@@ -142,7 +142,7 @@ func (ctrl *Controller) renderWizardStep0(c *ui.Context, args panelArgs) {
 	}
 	if args.hubEnabled && localPlatformsUnavailable {
 		ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
-		ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+		ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformIOS)
 		andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformAndroid)
 		ctrl.renderPlatformCard(c, panelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "step0-ios", label: tx.DevGroupIOS(), available: iosAvail, reason: iosReason})
@@ -162,8 +162,8 @@ func (ctrl *Controller) renderWizardStep0(c *ui.Context, args panelArgs) {
 
 func (ctrl *Controller) renderWizardStep1(c *ui.Context, args panelArgs) {
 	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
-	ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-	ui.Text(c, tx.DevSetupSimulatorsDesc()).FontSize(12).TextColor(tones.Secondary)
+	ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+	ui.Text(c, tx.DevSetupSimulatorsDesc()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 
 	iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformIOS)
 	andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformAndroid)
@@ -172,7 +172,7 @@ func (ctrl *Controller) renderWizardStep1(c *ui.Context, args panelArgs) {
 	ctrl.renderPlatformCard(c, panelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "android", label: tx.DevGroupAndroid(), available: andAvail, reason: andReason})
 
 	if !iosAvail && !andAvail {
-		ui.Text(c, tx.DevNoLocalPlatformHint()).FontSize(11.5).TextColor(tones.Tertiary)
+		ui.Text(c, tx.DevNoLocalPlatformHint()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 	}
 
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -189,16 +189,16 @@ func (ctrl *Controller) renderWizardStep1(c *ui.Context, args panelArgs) {
 
 func (ctrl *Controller) renderWizardStep2(c *ui.Context, args panelArgs) {
 	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
-	ui.Text(c, tx.DevSetupAgentTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-	ui.Text(c, tx.DevSetupAgentDesc()).FontSize(12).TextColor(tones.Secondary)
+	ui.Text(c, tx.DevSetupAgentTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+	ui.Text(c, tx.DevSetupAgentDesc()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 
 	ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
 
 	agVal := st.state.AgentAccessEnabled
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, tx.DevAgentAccessLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
-			ui.Text(c, tx.DevAgentAccessDesc()).FontSize(11.5).TextColor(tones.Tertiary)
+			ui.Text(c, tx.DevAgentAccessLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
+			ui.Text(c, tx.DevAgentAccessDesc()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 		})
 		sw := kit.SettingsSwitchKeyed(c.Key("dev-wiz-agent-sw-"+surfID), &agVal).
 			Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !args.hubEnabled)
@@ -211,12 +211,12 @@ func (ctrl *Controller) renderWizardStep2(c *ui.Context, args panelArgs) {
 	if st.pendingOp == "agent" {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, ctrl.host.MotionDisabled(c))
-			ui.Text(c, tx.DevAgentInstalling()).FontSize(12).TextColor(tones.Secondary)
+			ui.Text(c, tx.DevAgentInstalling()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 		})
 	} else if st.state.AgentAccessEnabled {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.StatusDoneIcon.StandardView(c, p.Success)
-			ui.Text(c, tx.DevAgentReady()).FontSize(12).TextColor(p.Success)
+			ui.Text(c, tx.DevAgentReady()).FontSize(kit.FontLabel).TextColor(p.Success)
 		})
 	}
 }
@@ -236,7 +236,7 @@ func (ctrl *Controller) renderSetupWizard(c *ui.Context, args panelArgs) {
 			ui.Column(c).FillWidth().MaxWidth(460).Gap(14).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					kit.RpDeviceIcon.StandardView(c, p.Accent).Shrink(0)
-					ui.Text(c, tx.DevSetupTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1)
+					ui.Text(c, tx.DevSetupTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1)
 				})
 
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
@@ -258,7 +258,7 @@ func (ctrl *Controller) renderSetupWizard(c *ui.Context, args panelArgs) {
 							Height(24).Padding(0, 9).Radius(12).Gap(5).AlignItems(ui.Center).
 							Label(lbl).Background(bg).Disabled(!canClick)
 						pill.Children(func() {
-							ui.Text(c, fmt.Sprintf("%d. %s", idx+1, lbl)).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+							ui.Text(c, fmt.Sprintf("%d. %s", idx+1, lbl)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 						})
 						pill.OnClick(func() {
 							st.WizardStep = idx
@@ -282,7 +282,7 @@ func (ctrl *Controller) renderSetupWizard(c *ui.Context, args panelArgs) {
 
 					if st.opErr != "" {
 						ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(p.DangerContainer).Children(func() {
-							ui.Text(c, st.opErr).FontSize(11.5).TextColor(p.DangerOnContainer).Selectable()
+							ui.Text(c, st.opErr).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Selectable()
 						})
 					}
 				})
@@ -340,14 +340,14 @@ func (ctrl *Controller) renderWizardHubStatus(c *ui.Context, args panelArgs) {
 		}
 		ui.Row(c).FillWidth().Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).Background(surf.SegmentTrackBg).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, ctrl.host.MotionDisabled(c))
-			ui.Text(c, detail).FontSize(12).TextColor(tones.Secondary).Grow(1)
+			ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(tones.Secondary).Grow(1)
 		})
 		return
 	}
 	if args.hubReady {
 		ui.Row(c).FillWidth().Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).Background(p.SuccessContainer.Alpha(0.55)).Children(func() {
 			kit.StatusDoneIcon.StandardView(c, p.SuccessOnContainer).Shrink(0)
-			ui.Text(c, tx.DevStatusReady()).FontSize(12).FontWeight(500).TextColor(p.SuccessOnContainer)
+			ui.Text(c, tx.DevStatusReady()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.SuccessOnContainer)
 		})
 		return
 	}
@@ -355,10 +355,10 @@ func (ctrl *Controller) renderWizardHubStatus(c *ui.Context, args panelArgs) {
 		ui.Column(c).FillWidth().Padding(10).Radius(8).Gap(8).Background(p.DangerContainer).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer).Shrink(0)
-				ui.Text(c, tx.DevStatusFailed()).FontSize(12).FontWeight(600).TextColor(p.DangerOnContainer)
+				ui.Text(c, tx.DevStatusFailed()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.DangerOnContainer)
 			})
 			if strings.TrimSpace(st.state.HostStatusDetail) != "" {
-				ui.Text(c, st.state.HostStatusDetail).FontSize(11.5).TextColor(p.DangerOnContainer).Selectable()
+				ui.Text(c, st.state.HostStatusDetail).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Selectable()
 			}
 			retryBtn := kit.SettingsButton(c, "dev-wiz-hub-retry-"+surfID, p, tx.DevRetry())
 			retryBtn.OnClick(func() {
@@ -416,10 +416,10 @@ func (ctrl *Controller) renderHostUpdatesBanner(c *ui.Context, args panelArgs) {
 				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, ctrl.host.MotionDisabled(c))
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, hostLbl).FontSize(12).FontWeight(600).TextColor(titleFg)
-				ui.Text(c, detail).FontSize(11.5).TextColor(bodyFg).Selectable()
+				ui.Text(c, hostLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(titleFg)
+				ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(bodyFg).Selectable()
 				if failed {
-					ui.Text(c, tx.DevHostRetryHint()).FontSize(11).TextColor(bodyFg.Alpha(0.85))
+					ui.Text(c, tx.DevHostRetryHint()).FontSize(kit.FontCaption).TextColor(bodyFg.Alpha(0.85))
 				}
 			})
 			if failed && st.state.SupportsHostRetry {
@@ -449,7 +449,7 @@ func (ctrl *Controller) renderPlatformCard(c *ui.Context, args panelArgs) {
 				}
 				return tones.Tertiary
 			}()).Shrink(0)
-			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1)
+			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1)
 			if available {
 				kit.AgentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.DevPlatformReady(), false)
 			} else {
@@ -457,7 +457,7 @@ func (ctrl *Controller) renderPlatformCard(c *ui.Context, args panelArgs) {
 			}
 		})
 		if !available && strings.TrimSpace(reason) != "" {
-			ui.Text(c, reason).FontSize(11.5).TextColor(tones.Secondary).Selectable()
+			ui.Text(c, reason).FontSize(kit.FontLabel).TextColor(tones.Secondary).Selectable()
 		}
 	})
 }
@@ -516,7 +516,7 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
 				ui.Text(c, tx.DevDiscoveryIncompleteFmt(hostLbl, strings.Join(names, ", "))).
-					FontSize(12).FontWeight(500).TextColor(warnStyle.Text).Grow(1).MinWidth(0)
+					FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(warnStyle.Text).Grow(1).MinWidth(0)
 				kit.NoticeCloseButton(c, p, tx.DevDismiss(), tones.Secondary, func() {
 					st.dismissedWarn[hostID] = detail
 					ctrl.host.InvalidateAllWindows()
@@ -554,7 +554,7 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 				})
 			})
 			if st.warnPopoverID == hostID && detail != "" {
-				ui.Text(c, detail).FontSize(11).TextColor(warnStyle.Text.Alpha(0.9)).Selectable()
+				ui.Text(c, detail).FontSize(kit.FontCaption).TextColor(warnStyle.Text.Alpha(0.9)).Selectable()
 			}
 		})
 	}
@@ -571,7 +571,7 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 		})
 		bootRow.Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, ctrl.host.MotionDisabled(c))
-			ui.Text(c, tx.DevBootingFmt(bd.Name)).FontSize(12).FontWeight(500).TextColor(bootStyle.Text).Grow(1).MinWidth(0)
+			ui.Text(c, tx.DevBootingFmt(bd.Name)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(bootStyle.Text).Grow(1).MinWidth(0)
 		})
 	}
 
@@ -587,7 +587,7 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 		})
 		errRow.Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer).Shrink(0)
-			ui.Text(c, st.opErr).FontSize(11.5).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, st.opErr).FontSize(kit.FontLabel).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
 			kit.NoticeCloseButton(c, p, tx.DevDismiss(), tones.Secondary, func() {
 				st.opErr = ""
 				ctrl.host.InvalidateAllWindows()
@@ -638,8 +638,8 @@ func (ctrl *Controller) renderPickerGroup(
 					return tones.Secondary
 				}()).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, dev.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-					ui.Text(c, meta).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+					ui.Text(c, dev.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, meta).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 				})
 
 				actLabel, btnBg, btnFg := tx.DevStart(), surf.SegmentTrackBg, p.Text
@@ -667,7 +667,7 @@ func (ctrl *Controller) renderPicker(c *ui.Context, args panelArgs) {
 	t, p, tones, surf, tx, surfID, menus, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.menus, args.sid, args.st
 	ui.Row(c.Key("dev-picker-bar-"+surfID)).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 		kit.RpDeviceIcon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, tx.RpSurfaceDevice()).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
+		ui.Text(c, tx.RpSurfaceDevice()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).SingleLine()
 
 		setBtn := ui.ButtonBase(c.Key("dev-picker-settings-"+surfID)).Size(24, 24).Radius(5).Center().
 			Label(tx.DevOpenSettings()).Tooltip(tx.DevOpenSettings())
@@ -739,15 +739,15 @@ func (ctrl *Controller) renderPicker(c *ui.Context, args panelArgs) {
 			andAvail, _ := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformAndroid)
 			if andAvail && len(andDevs) == 0 && len(iosDevs) > 0 {
 				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(surf.SegmentTrackBg.Alpha(0.45)).Children(func() {
-					ui.Text(c, tx.DevNoAndroidAVDHint()).FontSize(11.5).TextColor(tones.Secondary)
+					ui.Text(c, tx.DevNoAndroidAVDHint()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 				})
 			}
 
 			if len(iosDevs) == 0 && len(andDevs) == 0 && len(st.state.BootingDevices) == 0 {
 				ui.Column(c).FillWidth().Center().Padding(32, 16).Gap(10).Children(func() {
 					kit.RpDeviceIcon.StandardView(c, tones.Tertiary)
-					ui.Text(c, tx.DevNoDevicesFound()).FontSize(13).FontWeight(500).TextColor(tones.Secondary).TextAlign(ui.Center)
-					ui.Text(c, tx.DevNoDevicesDesc()).FontSize(11.5).TextColor(tones.Tertiary).TextAlign(ui.Center)
+					ui.Text(c, tx.DevNoDevicesFound()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).TextAlign(ui.Center)
+					ui.Text(c, tx.DevNoDevicesDesc()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).TextAlign(ui.Center)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ref := kit.SettingsPrimaryButton(c, "dev-empty-refresh-"+surfID, p, tx.DevRefreshDevices()).
 							Disabled(st.pendingOp == "list")
@@ -804,7 +804,7 @@ func (ctrl *Controller) renderWorkspace(c *ui.Context, args panelArgs) {
 					ui.Column(c.Key("dev-stage-fallback-" + surfID)).Fill().Center().Padding(24).Gap(8).
 						Background(p.SurfaceSubtle).Children(func() {
 						kit.RpDeviceIcon.StandardView(c, p.Accent)
-						ui.Text(c, target.Name).FontSize(14).FontWeight(600).TextColor(p.Text)
+						ui.Text(c, target.Name).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 						platLbl := "iOS"
 						if target.Platform == kongproto.PlatformAndroid {
 							platLbl = "Android"
@@ -813,9 +813,9 @@ func (ctrl *Controller) renderWorkspace(c *ui.Context, args panelArgs) {
 						if view.DevicePresentation == "flat" {
 							modeLbl = tx.DevViewFlat()
 						}
-						ui.Text(c, fmt.Sprintf("%s · %s", platLbl, modeLbl)).FontSize(11.5).TextColor(tones.Secondary)
+						ui.Text(c, fmt.Sprintf("%s · %s", platLbl, modeLbl)).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 						if live.Detail != "" {
-							ui.Text(c, live.Detail).FontSize(11).TextColor(tones.Tertiary)
+							ui.Text(c, live.Detail).FontSize(kit.FontCaption).TextColor(tones.Tertiary)
 						}
 					})
 				}
@@ -835,7 +835,7 @@ func (ctrl *Controller) renderWorkspace(c *ui.Context, args panelArgs) {
 					if live.Status != "error" {
 						kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, ctrl.host.MotionDisabled(c))
 					}
-					ui.Text(c, msg).FontSize(11).TextColor(fg).SingleLine()
+					ui.Text(c, msg).FontSize(kit.FontCaption).TextColor(fg).SingleLine()
 				})
 			}
 

@@ -212,8 +212,8 @@ func (ctl *Controller) renderColorTokenTooltipBody(c *ui.Context, tip ui.Element
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
 			for _, row := range rows {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, row[0]).Font(mono).FontSize(10).FontWeight(600).TextColor(tones.Tertiary).Width(42).Shrink(0)
-					ui.Text(c, row[1]).Font(mono).FontSize(11).TextColor(p.Text).FontFeatures("tnum").SingleLine()
+					ui.Text(c, row[0]).Font(mono).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Width(42).Shrink(0)
+					ui.Text(c, row[1]).Font(mono).FontSize(kit.FontCaption).TextColor(p.Text).FontFeatures("tnum").SingleLine()
 				})
 			}
 		})
@@ -221,10 +221,10 @@ func (ctl *Controller) renderColorTokenTooltipBody(c *ui.Context, tip ui.Element
 		ui.Box(c).FillWidth().Height(0.5).Background(p.Border)
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, tx.MdTokenContrastLabel()).FontSize(10.5).TextColor(tones.Secondary)
-			ui.Text(c, fmt.Sprintf("%s %.2f:1", grade, cr)).Font(mono).FontSize(10.5).FontWeight(600).TextColor(gradeColor).FontFeatures("tnum")
+			ui.Text(c, tx.MdTokenContrastLabel()).FontSize(kit.FontCaption).TextColor(tones.Secondary)
+			ui.Text(c, fmt.Sprintf("%s %.2f:1", grade, cr)).Font(mono).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(gradeColor).FontFeatures("tnum")
 			ui.Spacer(c)
-			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(10).TextColor(tones.Tertiary)
+			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(kit.FontMicro).TextColor(tones.Tertiary)
 		})
 	})
 }
@@ -281,14 +281,14 @@ func (ctl *Controller) renderGradientTokenTooltipBody(c *ui.Context, tip ui.Elem
 				cCopy := col
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Box(c).Size(10, 10).Radius(2.5).Background(cCopy).Border(0.75, p.Text.Alpha(0.22)).Shrink(0)
-					ui.Text(c, md.FormatColorHex(cCopy)).Font(mono).FontSize(11).TextColor(p.Text).FontFeatures("tnum")
+					ui.Text(c, md.FormatColorHex(cCopy)).Font(mono).FontSize(kit.FontCaption).TextColor(p.Text).FontFeatures("tnum")
 				})
 			}
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
-			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(10).TextColor(tones.Tertiary)
+			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(kit.FontMicro).TextColor(tones.Tertiary)
 		})
 	})
 }
@@ -350,8 +350,8 @@ func (ctl *Controller) renderTimestampTokenTooltipBody(c *ui.Context, tip ui.Ele
 			}
 			for i, row := range rows {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, row[0]).FontSize(10.5).TextColor(tones.Tertiary).Width(54).Shrink(0)
-					el := ui.Text(c, row[1]).FontSize(11).TextColor(p.Text).FontFeatures("tnum").SingleLine()
+					ui.Text(c, row[0]).FontSize(kit.FontCaption).TextColor(tones.Tertiary).Width(54).Shrink(0)
+					el := ui.Text(c, row[1]).FontSize(kit.FontCaption).TextColor(p.Text).FontFeatures("tnum").SingleLine()
 					if i != 2 {
 						el.Font(mono)
 					}
@@ -360,7 +360,7 @@ func (ctl *Controller) renderTimestampTokenTooltipBody(c *ui.Context, tip ui.Ele
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
-			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(10).TextColor(tones.Tertiary)
+			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(kit.FontMicro).TextColor(tones.Tertiary)
 		})
 	})
 }
@@ -376,19 +376,19 @@ func (ctl *Controller) renderCronTokenTooltipBody(c *ui.Context, tip ui.Element,
 	mono := ctl.host.MonoFontFamily()
 
 	tip.Children(func() {
-		ui.Text(c, desc).FontSize(12).FontWeight(600).TextColor(p.Text)
+		ui.Text(c, desc).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		if len(runs) > 0 {
 			ui.Box(c).FillWidth().Height(0.5).Background(p.Border)
-			ui.Text(c, tx.MdTokenCronNextRuns()).FontSize(10).FontWeight(600).TextColor(tones.Tertiary)
+			ui.Text(c, tx.MdTokenCronNextRuns()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
 			ui.Column(c).FillWidth().Gap(2.5).Children(func() {
 				for _, run := range runs {
-					ui.Text(c, run.Format("2006-01-02 15:04 (Mon)")).Font(mono).FontSize(11).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine()
+					ui.Text(c, run.Format("2006-01-02 15:04 (Mon)")).Font(mono).FontSize(kit.FontCaption).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine()
 				}
 			})
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
-			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(10).TextColor(tones.Tertiary)
+			ui.Text(c, tx.MdTokenClickToCopy()).FontSize(kit.FontMicro).TextColor(tones.Tertiary)
 		})
 	})
 }

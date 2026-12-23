@@ -194,7 +194,7 @@ func (ctrl *Controller) renderToolFileMedia(c *ui.Context, args toolMediaArgs) {
 				if media.kind == mediaAudio {
 					kit.AudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
 				}
-				ui.Text(c, label).FontSize(11).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, label).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			})
 		})
 	})

@@ -347,7 +347,7 @@ func (w *Controller) renderMinimizedFloatDock(
 				PressScaleTarget: 0.96,
 			})
 			restoreBtn.Children(func() {
-				ui.Text(c, restoreLbl).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, restoreLbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			restoreBtn.OnClick(func() {
 				fl.Minimized = false

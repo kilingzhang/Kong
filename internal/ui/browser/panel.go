@@ -237,7 +237,7 @@ func (c *Controller) renderPanelToolbar(uc *ui.Context, page *PageSurface, opts 
 				kit.ApplyTouchPressScale(uc, goBtn, 0.95, bar.disableMotion)
 			}
 			goBtn.Children(func() {
-				ui.Text(uc, tx.RpBrowserGo()).FontSize(12).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+				ui.Text(uc, tx.RpBrowserGo()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 			})
 			goBtn.OnClick(bar.submitAddress)
 		}
@@ -307,7 +307,7 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 	ui.Column(uc.Key("rp-browser-empty-" + opts.SurfaceID)).Grow(1).FillWidth().MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
 		if page.routePending && page.route != nil {
 			kit.RenderPixelOrbitSpinner(uc, 18, uc.Theme().Dark, p, kit.MotionContextDisabled(uc))
-			ui.Text(uc, tx.RpBrowserRouteConnecting(page.route.Label())).FontSize(12.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
+			ui.Text(uc, tx.RpBrowserRouteConnecting(page.route.Label())).FontSize(kit.FontBody).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
 			return
 		}
 		if page.computer.label != "" {
@@ -316,16 +316,16 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 			kit.RpBrowserIcon.StandardView(uc, opts.TertiaryTone)
 		}
 		if page.BrowserURL != "" {
-			ui.Text(uc, page.BrowserURL).Font(opts.MonoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+			ui.Text(uc, page.BrowserURL).Font(opts.MonoFont).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		} else {
 			if host := page.computer.label; host != "" {
-				ui.Text(uc, tx.RpBrowserRemoteTitle(host)).FontSize(13).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center)
-				ui.Text(uc, tx.RpBrowserRemoteHint(host)).FontSize(11.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center).MaxWidth(340)
+				ui.Text(uc, tx.RpBrowserRemoteTitle(host)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
+				ui.Text(uc, tx.RpBrowserRemoteHint(host)).FontSize(kit.FontLabel).TextColor(opts.SecondaryTone).TextAlign(ui.Center).MaxWidth(340)
 			} else {
-				ui.Text(uc, tx.RpBrowserEmptyTitle()).FontSize(12.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
+				ui.Text(uc, tx.RpBrowserEmptyTitle()).FontSize(kit.FontBody).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
 			}
 			if !c.host.UseTouchUI(uc) {
-				ui.Text(uc, tx.RpBrowserShortcutHint()).FontSize(11).TextColor(opts.TertiaryTone).TextAlign(ui.Center)
+				ui.Text(uc, tx.RpBrowserShortcutHint()).FontSize(kit.FontCaption).TextColor(opts.TertiaryTone).TextAlign(ui.Center)
 			}
 		}
 		if msg := page.errorText(tx); msg != "" {
@@ -333,7 +333,7 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 			if detail := page.errorDetail(); detail != "" {
 				tip = msg + "\n" + detail
 			}
-			ui.Text(uc, msg).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).MaxWidth(360).Selectable().Tooltip(tip)
+			ui.Text(uc, msg).FontSize(kit.FontLabel).TextColor(p.Danger).TextAlign(ui.Center).MaxWidth(360).Selectable().Tooltip(tip)
 			if page.BrowserURL != "" {
 				c.renderRetry(uc, "rp-browser-retry-"+opts.SurfaceID, p, tx, page)
 			}
@@ -342,7 +342,7 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 			touch := kit.UsesTouchControls(uc)
 			pillH, pillPadX, pillRad, pillFont := float32(24), float32(9), float32(12), float32(11)
 			if touch {
-				pillH, pillPadX, pillRad, pillFont = 34, 13, 17, 12
+				pillH, pillPadX, pillRad, pillFont = 34, 13, 17, kit.FontLabel
 			}
 			remoteHost := ""
 			if c.host != nil && page.BrowserNodeID != "" && page.BrowserNodeID != kit.LocalServerID {
@@ -391,7 +391,7 @@ func (c *Controller) renderRetry(uc *ui.Context, key string, p kit.Palette, tx l
 	} else if kit.TouchHover(uc, b) {
 		b.Background(p.Hover)
 	}
-	b.Children(func() { ui.Text(uc, retry).FontSize(12).TextColor(p.Text) })
+	b.Children(func() { ui.Text(uc, retry).FontSize(kit.FontLabel).TextColor(p.Text) })
 }
 
 // renderRouteChip names, in the address bar, the computer a page's traffic
@@ -413,7 +413,7 @@ func renderRouteChip(uc *ui.Context, o routeChipOpts) {
 	key, host, p, tone, tx, touch, compact := o.key, o.host, o.palette, o.tone, o.tx, o.touch, o.compact
 	h, font := float32(22), float32(11)
 	if touch {
-		h, font = 28, 12
+		h, font = 28, kit.FontLabel
 	}
 	tip := tx.RpBrowserRouteTooltip(host)
 	padX, gap := float32(7), float32(4)
@@ -430,7 +430,7 @@ func renderRouteChip(uc *ui.Context, o routeChipOpts) {
 	chip.Children(func() {
 		kit.WSRemoteDesktopIcon.View(uc, 12, tone)
 		if !compact {
-			ui.Text(uc, host).FontSize(font).FontWeight(500).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(uc, host).FontSize(font).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
 		}
 	})
 }
@@ -440,7 +440,7 @@ func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx l
 	switch {
 	case s.errorText(tx) != "":
 		ui.Column(uc.Key("browser-page-error")).Grow(1).FillWidth().Center().Padding(7, 12).Gap(6).Children(func() {
-			ui.Text(uc, s.errorText(tx)).FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
+			ui.Text(uc, s.errorText(tx)).FontSize(kit.FontLabel).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 			c.renderRetry(uc, "browser-page-retry", p, tx, s)
 		})
 	case s.BrowserView != nil && !s.BrowserView.IsDestroyed():

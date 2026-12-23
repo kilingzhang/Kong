@@ -14,7 +14,7 @@ func (r *Controller) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePal
 	controlling := st.leaseID != "" && st.target.Kind == "display"
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-clip-sheet", Open: &st.menusA.clipMenuOpen, Title: tx.RemoteDesktopClipboard(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
-			ui.Text(c, tx.RemoteDesktopClipboard()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+			ui.Text(c, tx.RemoteDesktopClipboard()).Padding(0, 4).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 
 			// Auto-sync clipboard toggle row.
 			autoOn := !st.cursorClip.clipboardSyncDisabled
@@ -25,7 +25,7 @@ func (r *Controller) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePal
 			}
 			syncRow.Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteDesktopClipboardAutoSync()).Grow(1).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+					ui.Text(c, tx.RemoteDesktopClipboardAutoSync()).Grow(1).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 					trackCol := ch.pillBg
 					knobAlign := ui.Start
 					if autoOn {
@@ -75,7 +75,7 @@ func (r *Controller) rdPopActionBtn(c *ui.Context, key string, ch rdChromePalett
 		btn.Background(ch.pillHover)
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
 	})
 	btn.OnClick(onClick)
 }
@@ -135,13 +135,13 @@ func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rd
 				if title == "" {
 					title = tx.RemoteDesktopTitle()
 				}
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(ch.fgPrimary).SingleLine()
-				ui.Text(c, stageMsg).FontSize(12.5).TextColor(ch.fgMuted).TextAlign(ui.Center)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, stageMsg).FontSize(kit.FontBody).TextColor(ch.fgMuted).TextAlign(ui.Center)
 			})
 			ui.ButtonBase(c.Key("rd-connecting-cancel")).Height(32).Padding(0, 16).Radius(8).Center().
 				Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.ServerCancel()).
 				OnClick(closePanel).Children(func() {
-				ui.Text(c, tx.ServerCancel()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, tx.ServerCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 			})
 		})
 	})
@@ -152,10 +152,10 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 		card.Padding(22, 24).Gap(12).AlignItems(ui.Start).Selectable().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
-				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(ch.fgPrimary)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary)
 			})
 			if detail != "" {
-				ui.Text(c, detail).FontSize(12.5).LineHeight(1.5).TextColor(ch.fgMuted)
+				ui.Text(c, detail).FontSize(kit.FontBody).LineHeight(1.5).TextColor(ch.fgMuted)
 			}
 			ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Margin(4, 0, 0, 0).Children(func() {
 				r.renderRDNoticeModeSwitchButton(c, ch, tx, r.remoteDesktopState())
@@ -163,7 +163,7 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 					btn := ui.ButtonBase(c.Key("rd-notice-close")).Height(32).Padding(0, 14).Radius(8).Center().
 						Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopClose())
 					btn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopClose()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+						ui.Text(c, tx.RemoteDesktopClose()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 					})
 					btn.OnClick(closePanel)
 				}
@@ -171,7 +171,7 @@ func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx l
 					btn := ui.ButtonBase(c.Key("remote-desktop-retry")).Height(32).Padding(0, 16).Radius(8).Center().
 						Background(ch.accent).Label(tx.RemoteDesktopRetry())
 					btn.Children(func() {
-						ui.Text(c, tx.RemoteDesktopRetry()).FontSize(12).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+						ui.Text(c, tx.RemoteDesktopRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 					})
 					btn.OnClick(retry)
 				}
@@ -192,7 +192,7 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
-					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
+					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
 				})
 			})
 		}
@@ -209,7 +209,7 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
-					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
+					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
 				})
 			})
 		}
@@ -221,14 +221,14 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 				btn := ui.ButtonBase(c.Key("remote-desktop-resume")).Height(38).Padding(0, 18).Radius(19).Center().
 					Background(ch.accent).Label(tx.RemoteDesktopRetry())
 				btn.Children(func() {
-					ui.Text(c, tx.RemoteDesktopRetry()).FontSize(13).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+					ui.Text(c, tx.RemoteDesktopRetry()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 				})
 				btn.OnClick(func() { r.startRemoteDesktopTarget(st.target, false) })
 				return
 			}
 			ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
-				ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
+				ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
 			})
 		})
 	}
@@ -241,7 +241,7 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 			ui.Row(c).Padding(10, 16).Gap(10).Radius(14).AlignItems(ui.Center).
 				Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.pillBorder).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 16, true, kit.Colors(true), r.host.MotionDisabled(c))
-				ui.Text(c, tx.RemoteDesktopSwitching()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, tx.RemoteDesktopSwitching()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 			})
 		})
 	} else if st.residency.reconnecting {
@@ -373,7 +373,7 @@ func renderRDPortraitTrackpadZone(c *ui.Context, tx locales.Messages, st *remote
 		Center().Padding(12).Children(func() {
 		ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.RDCursorIcon.StandardView(c, ui.RGBA(243, 245, 250, 0.24))
-			ui.Text(c, tx.RemoteDesktopTrackpadGuide()).FontSize(11).TextColor(ui.RGBA(243, 245, 250, 0.34)).TextAlign(ui.Center)
+			ui.Text(c, tx.RemoteDesktopTrackpadGuide()).FontSize(kit.FontCaption).TextColor(ui.RGBA(243, 245, 250, 0.34)).TextAlign(ui.Center)
 		})
 	})
 }
@@ -388,7 +388,7 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 					Background(ui.RGBA(17, 19, 27, 0.92)).Border(1, ch.accent.Alpha(0.65)).
 					Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.6)).Children(func() {
 					kit.RDDropFileIcon.StandardView(c, ch.accent).Shrink(0)
-					ui.Text(c, tx.RemoteDesktopDropOverlay()).FontSize(13.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine()
+					ui.Text(c, tx.RemoteDesktopDropOverlay()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine()
 				})
 			})
 		})
@@ -420,7 +420,7 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 				if r.remoteDesktopHostPlatform(st) == "windows" {
 					hint = tx.RemoteDesktopPointerLockHintCtrlAlt()
 				}
-				ui.Text(c, hint).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, hint).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 			})
 		})
 	}
@@ -454,7 +454,7 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 			Padding(8, 10, 8, 12).Gap(8).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, r.remoteDesktopDetailText(tx)).Shrink(1).MinWidth(0).FontSize(12).TextColor(ch.fgPrimary).MaxLines(3)
+			ui.Text(c, r.remoteDesktopDetailText(tx)).Shrink(1).MinWidth(0).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).MaxLines(3)
 			dis := ui.ButtonBase(c.Key("rd-detail-dismiss")).Size(20, 20).Radius(10).Center().Shrink(0).
 				Label(tx.RemoteDesktopClose())
 			if dis.Hovered() {
@@ -492,7 +492,7 @@ func (r *Controller) renderRDHUDToast(c *ui.Context, ch rdChromePalette, st *rem
 		ui.Box(c).Padding(7, 14).Radius(16).
 			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, st.softKB.toastText).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			ui.Text(c, st.softKB.toastText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 		})
 	})
 }

@@ -274,7 +274,7 @@ func (ctl *Controller) appHeader(c *ui.Context, p kit.Palette, tx locales.Messag
 		if ctl.apps.view != appsCustom {
 			kit.RenderAppTile(c, catalogID, name, 28)
 		}
-		ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if trailing != nil {
 			trailing()
 		}
@@ -361,13 +361,13 @@ func (ctl *Controller) renderAppsList(c *ui.Context, p kit.Palette, tx locales.M
 	if query != "" {
 		switch {
 		case st.searched != query:
-			ui.Text(c, tx.BotsAppsSearching()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.BotsAppsSearching()).FontSize(kit.FontBody).TextColor(p.Muted)
 		case len(more) > 0:
 			appsSection(c, p, "more", tx.BotsAppsRegistry(), func() { ctl.renderEntries(c, p, more) })
 		case st.found.RegistryFailed:
-			ui.Text(c, tx.BotsAppsRegistryFailed()).FontSize(12.5).LineHeight(1.4).TextColor(p.Muted)
+			ui.Text(c, tx.BotsAppsRegistryFailed()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
 		case len(shown)+len(own) == 0 && !device:
-			ui.Text(c, tx.BotsAppsNone()).FontSize(12.5).LineHeight(1.4).TextColor(p.Muted)
+			ui.Text(c, tx.BotsAppsNone()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
 		}
 	}
 	add := ui.ButtonBase(c.Key("bots-apps-custom")).AlignSelf(ui.Start).MinHeight(ctl.host.TouchControlSize(c, 30)).Margin(0, 0, 0, -8).Padding(0, 8).Radius(7).Gap(7).
@@ -377,7 +377,7 @@ func (ctl *Controller) renderAppsList(c *ui.Context, p kit.Palette, tx locales.M
 	}
 	add.Children(func() {
 		kit.AddIcon.DrawView(c, 12, p.Accent, 0, true)
-		ui.Text(c, tx.BotsAppsCustom()).FontSize(13).FontWeight(500).TextColor(p.Accent).SingleLine()
+		ui.Text(c, tx.BotsAppsCustom()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 	})
 	add.OnClick(func() {
 		ctl.host.TouchHapticSelection(c)
@@ -415,9 +415,9 @@ func (ctl *Controller) renderInstalledRow(c *ui.Context, p kit.Palette, tx local
 	row.Children(func() {
 		kit.RenderAppTile(c, a.CatalogID, a.Name, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, a.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if about := tx.AppAbout(a.CatalogID, a.Description); about != "" {
-				ui.Text(c, about).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, about).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			}
 		})
 		renderAppState(c, state, tone)
@@ -432,7 +432,7 @@ func (ctl *Controller) renderInstalledRow(c *ui.Context, p kit.Palette, tx local
 func renderAppState(c *ui.Context, state string, tone ui.Color) {
 	ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(tone)
-		ui.Text(c, state).FontSize(12).TextColor(c.Theme().Text.Alpha(.68)).SingleLine()
+		ui.Text(c, state).FontSize(kit.FontLabel).TextColor(c.Theme().Text.Alpha(.68)).SingleLine()
 	})
 }
 
@@ -476,12 +476,12 @@ func (ctl *Controller) renderEntry(c *ui.Context, p kit.Palette, e agentproto.Bo
 	row.Children(func() {
 		kit.RenderAppTile(c, e.ID, e.Name, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, e.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, e.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			sub := about
 			if e.Publisher != "" {
 				sub = e.Publisher + " · " + sub
 			}
-			ui.Text(c, sub).FontSize(12).LineHeight(1.35).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
+			ui.Text(c, sub).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 		})
 	})
 	row.OnClick(func() {

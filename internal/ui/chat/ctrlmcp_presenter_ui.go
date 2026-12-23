@@ -649,7 +649,7 @@ func RenderControlMCPStepActions(c *ui.Context, opts ControlMCPStepActionsOpts) 
 		btn := ui.ButtonBase(c.Key("ctrlmcp-open-"+itemKey)).Padding(2, 7).Radius(6).
 			Margin(0, 0, 0, 4).Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
 		btn.Children(func() {
-			ui.Text(c, tx.SysNotifOpenSession()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.SysNotifOpenSession()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 		})
 		sid := openSID
 		onOpen := opts.OnOpenSession
@@ -662,7 +662,7 @@ func RenderControlMCPStepActions(c *ui.Context, opts ControlMCPStepActionsOpts) 
 		btn := ui.ButtonBase(c.Key("ctrlmcp-copy-"+itemKey)).Padding(2, 7).Radius(6).
 			Margin(0, 0, 0, 4).Background(p.Hover).Label(tx.CtrlMcpCopyTranscript()).Shrink(0)
 		btn.Children(func() {
-			ui.Text(c, tx.CtrlMcpCopyTranscript()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.CtrlMcpCopyTranscript()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 		txt := copyText
 		onCopy := opts.OnCopyText

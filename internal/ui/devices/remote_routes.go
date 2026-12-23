@@ -16,13 +16,13 @@ func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palet
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, tx.RemoteFieldEndpoints()).FontSize(12).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, tx.RemoteFieldEndpoints()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 				supportsTargetSSH := d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget())
 				hint := tx.RemoteFieldEndpointsHint()
 				if !supportsTargetSSH {
 					hint = tx.RemoteMobileEndpointsHint()
 				}
-				ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
+				ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(p.Muted)
 			})
 			kit.SettingsButton(c, "remote-editor-add-ep", p, tx.RemoteAddEndpoint()).
 				MinHeight(d.host.TouchControlSize(c, 24)).Disabled(len(st.DraftEndpoints) >= 8).
@@ -36,7 +36,7 @@ func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palet
 		for idx := range st.DraftEndpoints {
 			epIdx := idx
 			ui.Row(c.Key(fmt.Sprintf("remote-ep-row-%d", epIdx))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(11.5).TextColor(p.Muted).Shrink(0)
+				ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(kit.FontLabel).TextColor(p.Muted).Shrink(0)
 				kit.SettingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.DraftEndpoints[epIdx],
 					tx.RemoteFieldEndpoints(), endpointExample, 0).
 					Grow(1).MinWidth(0).Font(d.host.MonoFontFamily())
@@ -47,7 +47,7 @@ func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palet
 					if upBtn.Hovered() {
 						upBtn.Background(p.Hover)
 					}
-					upBtn.Children(func() { ui.Text(c, "↑").FontSize(12).TextColor(p.Muted) })
+					upBtn.Children(func() { ui.Text(c, "↑").FontSize(kit.FontLabel).TextColor(p.Muted) })
 					upBtn.OnClick(func() {
 						st.DraftEndpoints[epIdx-1], st.DraftEndpoints[epIdx] = st.DraftEndpoints[epIdx], st.DraftEndpoints[epIdx-1]
 					})
@@ -72,7 +72,7 @@ func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palet
 func (d *Controller) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteHostsUIState) {
 	if d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget()) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(12).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 			opts := []kit.SelectOption{
 				{Value: "", Label: tx.RemoteSSHAgentDefault()},
 			}
@@ -102,7 +102,7 @@ func (d *Controller) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, t
 func (d *Controller) renderRemoteHostAppleShareSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteHostsUIState) {
 	mode := string(kongproto.NormalizeRemoteDesktopMode(st.AppleShare.Mode))
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteDesktopConnModeLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, tx.RemoteDesktopConnModeLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 		kit.SettingsSelect(c.Key("remote-editor-rd-mode"), &mode, []kit.SelectOption{
 			{Value: string(kongproto.RemoteDesktopModeAuto), Label: tx.RemoteDesktopConnModeAuto()},
 			{Value: string(kongproto.RemoteDesktopModeKong), Label: tx.RemoteDesktopConnModeKong()},
@@ -113,12 +113,12 @@ func (d *Controller) renderRemoteHostAppleShareSection(c *ui.Context, p kit.Pale
 		})
 	})
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteFieldAppleShareAddr()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, tx.RemoteFieldAppleShareAddr()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 		kit.SettingsTextField(c, "remote-editor-as-addr", &st.AppleShare.Addr, tx.RemoteFieldAppleShareAddr(), tx.RemoteFieldAppleShareAddrPlaceholder(), 0).
 			FillWidth()
 	})
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteFieldAppleShareUser()).FontSize(12).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, tx.RemoteFieldAppleShareUser()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 		kit.SettingsTextField(c, "remote-editor-as-user", &st.AppleShare.User, tx.RemoteFieldAppleShareUser(), tx.RemoteFieldAppleShareUserPlaceholder(), 0).
 			FillWidth()
 	})
@@ -163,7 +163,7 @@ func (d *Controller) RenderRemoteHostEditorDialog(c *ui.Context, p kit.Palette) 
 			if st.EditingID != "" {
 				title = tx.RemoteEditHostTitle()
 			}
-			ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text).Shrink(0)
+			ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Shrink(0)
 			if !d.host.IsDesktopPlatform() && st.EditingID == "" {
 				services := c.Services()
 				ui.Row(c).FillWidth().Gap(8).Shrink(0).Children(func() {
@@ -186,7 +186,7 @@ func (d *Controller) RenderRemoteHostEditorDialog(c *ui.Context, p kit.Palette) 
 			ui.Scroll(c.Key("remote-editor-form-scroll")).FillWidth().Grow(1).MinHeight(0).MaxHeight(formMaxH).Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.RemoteFieldLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
+						ui.Text(c, tx.RemoteFieldLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 						kit.SettingsTextField(c, "remote-editor-label", &st.DraftLabel, tx.RemoteFieldLabel(), "gpu-box", 0).
 							FillWidth().AutoFocus()
 					})
@@ -265,8 +265,8 @@ func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, closeImport)
 
 			ui.Column(c).Gap(4).Shrink(0).Children(func() {
-				ui.Text(c, tx.RemoteSSHImportTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.RemoteSSHImportDetail()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.RemoteSSHImportTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.RemoteSSHImportDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 
 			ui.Row(c).FillWidth().Height(d.host.TouchControlSize(c, 28)).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(7).Shrink(0).
@@ -274,14 +274,14 @@ func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 				kit.SearchIcon.StandardView(c, p.Muted)
 				ui.TextInput(c.Key("remote-ssh-import-filter"), &st.SSHImport.ImportFilter).
 					Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).
-					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(12.5)
+					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(kit.FontBody)
 			})
 
 			filterLower := strings.ToLower(strings.TrimSpace(st.SSHImport.ImportFilter))
 			ui.Box(c).FillWidth().Height(listH).Shrink(1).Radius(8).Background(cardColor).Border(1, t.Text.Alpha(.09)).Clip().Children(func() {
 				if st.SSHImport.ImportLoading {
 					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, tx.RemotePickerLoading()).FontSize(12.5).TextColor(p.Muted)
+						ui.Text(c, tx.RemotePickerLoading()).FontSize(kit.FontBody).TextColor(p.Muted)
 					})
 					return
 				}
@@ -296,7 +296,7 @@ func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 				}
 				if len(visible) == 0 {
 					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, tx.RemoteSSHImportEmpty()).FontSize(12.5).TextColor(p.Muted)
+						ui.Text(c, tx.RemoteSSHImportEmpty()).FontSize(kit.FontBody).TextColor(p.Muted)
 					})
 					return
 				}
@@ -321,7 +321,7 @@ func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 									box.Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 								}
 								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-									ui.Text(c, h.Alias).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+									ui.Text(c, h.Alias).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 									target := h.HostName
 									if h.User != "" && target != "" {
 										target = h.User + "@" + target
@@ -333,12 +333,12 @@ func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 										target += " · via " + h.ProxyJump
 									}
 									if target != "" {
-										ui.Text(c, target).FontSize(11).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+										ui.Text(c, target).FontSize(kit.FontCaption).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
 									}
 								})
 								if alreadyAdded {
 									ui.Box(c).Height(20).Padding(0, 7).Radius(5).Background(trackColor).Center().Children(func() {
-										ui.Text(c, tx.RemoteAlreadyAdded()).FontSize(10.5).TextColor(p.Muted)
+										ui.Text(c, tx.RemoteAlreadyAdded()).FontSize(kit.FontCaption).TextColor(p.Muted)
 									})
 								}
 							})

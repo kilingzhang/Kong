@@ -114,12 +114,12 @@ func (s *Controller) RenderDecisionDeckOverlay(c *ui.Context, t *ui.Theme, p kit
 func (s *Controller) renderDecisionDeckHeader(c *ui.Context, dc decisionDeckRenderCtx) {
 	tx, p, tones, surf := dc.tx, dc.p, dc.tones, dc.surf
 	ui.Row(c.Key("decision-deck-hdr")).FillWidth().Height(46).Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.DecisionDeckTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, tx.DecisionDeckTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
 		if len(dc.queue) > 0 {
 			ui.Box(c).Padding(2, 7).Radius(99).
 				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
 				ui.Text(c, tx.DecisionDeckCounter(dc.curIdx+1, len(dc.queue))).
-					FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+					FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 			})
 		}
 		ui.Spacer(c)
@@ -157,7 +157,7 @@ func (s *Controller) renderDecisionDeckHeader(c *ui.Context, dc decisionDeckRend
 				openBtn.Background(p.Hover)
 			}
 			openBtn.Children(func() {
-				ui.Text(c, tx.DecisionDeckOpenSession()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.DecisionDeckOpenSession()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			openBtn.OnClick(func() {
 				s.h.SetCompactSidebarOpen(false)
@@ -186,8 +186,8 @@ func (s *Controller) renderDecisionDeckAllClear(c *ui.Context, dc decisionDeckRe
 		ui.Box(c).Size(36, 36).Radius(18).Center().Background(dc.statusColors.Completed.Alpha(0.14)).Children(func() {
 			kit.AgentSettleCheckIcon.DrawView(c, 18, dc.statusColors.Completed, 0, true)
 		})
-		ui.Text(c, tx.DecisionDeckAllClear()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
-		ui.Text(c, tx.DecisionDeckAllClearHint()).FontSize(12.5).TextColor(tones.Secondary)
+		ui.Text(c, tx.DecisionDeckAllClear()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
+		ui.Text(c, tx.DecisionDeckAllClearHint()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 		decisionDeckActionBtn(c, p, deckActionBtnSpec{
 			key: "decision-deck-done", label: tx.DecisionDeckDone(),
 			fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
@@ -219,12 +219,12 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 		ui.Column(c).Gap(5).MinWidth(0).Children(func() {
 			s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
 				Theme: dc.t, Session: sess, Source: title,
-				FontSize: 15, FontWeight: 600, MaxLines: 2, TextColor: dc.p.Text,
+				FontSize: kit.FontHeading, FontWeight: kit.WeightStrong, MaxLines: 2, TextColor: dc.p.Text,
 			}).
 				MinWidth(0)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 				if dc.hasProj {
-					ui.Text(c, projectName).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, projectName).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				}
 				if checkout.Label != "" || checkout.IsWorktree {
 					kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
@@ -271,7 +271,7 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 		pendingColor = statusColors.AwaitingInput
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, pendingTitle).FontSize(12.5).FontWeight(600).TextColor(pendingColor).SingleLine()
+		ui.Text(c, pendingTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(pendingColor).SingleLine()
 		if prev.RiskLevel != "" {
 			renderApprovalRiskPill(c, t, p, tx, prev.RiskLevel, prev.RiskReason)
 		}
@@ -280,7 +280,7 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 	if prev.Snippet != "" {
 		ui.Box(c.Key("deck-pending-cmd-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			s.renderSessionPreviewSnippet(c, t, sess, prev, previewSnippetOpts{maxLines: 5, fontSize: 12.5, lineHeight: 1.45}, p.Text)
+			s.renderSessionPreviewSnippet(c, t, sess, prev, previewSnippetOpts{maxLines: 5, fontSize: kit.FontBody, lineHeight: 1.45}, p.Text)
 		})
 	}
 
@@ -289,7 +289,7 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
 			in := ui.TextInputBase(c.Key("deck-steer-input-"+sess.ID), &dd.SteerDraft).
 				Bind(&dd.SteerHandle).
-				Grow(1).MinWidth(0).FontSize(12.5).TextColor(p.Text).
+				Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(p.Text).
 				PlaceholderColor(tones.Tertiary).
 				Placeholder(tx.DecisionDeckSteerPlaceholder()).
 				Label(tx.DecisionDeckSteerPlaceholder())
@@ -366,7 +366,7 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 		})
 	} else {
 		ui.Column(c).Gap(8).MinWidth(0).Children(func() {
-			ui.Text(c, tx.DecisionDeckWaitingInputHint()).FontSize(12.5).LineHeight(1.4).TextColor(tones.Secondary).MinWidth(0)
+			ui.Text(c, tx.DecisionDeckWaitingInputHint()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(tones.Secondary).MinWidth(0)
 			decisionDeckActionBtn(c, p, deckActionBtnSpec{
 				key: "deck-open-answer-" + sess.ID, label: tx.DecisionDeckOpenSession(),
 				fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
@@ -398,7 +398,7 @@ func (s *Controller) renderDecisionDeckProjectRulesStrip(c *ui.Context, dc decis
 		}
 		toggle.Children(func() {
 			kit.RenderAgentTraceChevron(c, deg, tones.Secondary)
-			ui.Text(c, tx.DecisionDeckRulesCount(len(rules))).FontSize(11.5).FontWeight(500).
+			ui.Text(c, tx.DecisionDeckRulesCount(len(rules))).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 				TextColor(tones.Secondary).SingleLine().Grow(1).MinWidth(0)
 		})
 		toggle.OnClick(func() { dd.RulesExpanded = !dd.RulesExpanded })
@@ -408,7 +408,7 @@ func (s *Controller) renderDecisionDeckProjectRulesStrip(c *ui.Context, dc decis
 				rule := rules[i]
 				ui.Row(c.Key("deck-rule-"+rule.ID)).FillWidth().Padding(4, 6).Radius(6).
 					Gap(8).AlignItems(ui.Center).Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-					ui.Text(c, rule.Pattern).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, rule.Pattern).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					rev := ui.ButtonBase(c.Key("deck-rule-revoke-"+rule.ID)).Height(20).Padding(0, 7).Radius(5).Center().
 						Label(tx.DecisionDeckRuleRevoke()).Tooltip(tx.DecisionDeckRuleRevoke())
 					if rev.Pressed() {
@@ -417,7 +417,7 @@ func (s *Controller) renderDecisionDeckProjectRulesStrip(c *ui.Context, dc decis
 						rev.Background(p.Hover)
 					}
 					rev.Children(func() {
-						ui.Text(c, tx.DecisionDeckRuleRevoke()).FontSize(10.5).FontWeight(500).
+						ui.Text(c, tx.DecisionDeckRuleRevoke()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 							TextColor(dc.statusColors.Failed).SingleLine()
 					})
 					rev.OnClick(func() {
@@ -438,9 +438,9 @@ func (s *Controller) renderDecisionDeckErrorSection(c *ui.Context, dc decisionDe
 	ui.Column(c.Key("deck-diagnosis-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
 		Background(tone.Alpha(0.10)).Border(0.5, tone.Alpha(0.30)).Gap(5).Children(func() {
 		ui.Text(c, kit.FirstNonEmptyString(prev.StatusTitle, tx.SidebarPreviewFailed())).
-			FontSize(12.5).FontWeight(600).TextColor(tone).SingleLine()
+			FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(tone).SingleLine()
 		if prev.Snippet != "" {
-			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: 12.5, lineHeight: 1.45}, p.Text)
+			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: kit.FontBody, lineHeight: 1.45}, p.Text)
 		}
 	})
 
@@ -492,7 +492,7 @@ func (s *Controller) renderDecisionDeckErrorSection(c *ui.Context, dc decisionDe
 				}
 				row.Children(func() {
 					kit.EngineBrandIcon(alt.Engine).StandardView(c, dc.tones.Secondary).Shrink(0)
-					ui.Text(c, alt.Label).FontSize(12).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, alt.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						Padding(0, 0, 0, 6).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				row.OnClick(func() {
@@ -533,7 +533,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(statusColor).Shrink(0)
 		ui.Text(c, statusTitle).
-			FontSize(12.5).FontWeight(600).TextColor(statusColor).SingleLine()
+			FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(statusColor).SingleLine()
 	})
 
 	if prev.ChangedFiles > 0 || prev.AddedLines > 0 || prev.DeletedLines > 0 || prev.TestStatus != "" {
@@ -542,7 +542,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 	if prev.Snippet != "" {
 		ui.Box(c.Key("deck-review-summary-"+sess.ID)).FillWidth().Padding(10, 12).Radius(8).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: 12.5, lineHeight: 1.48}, p.Text)
+			s.renderSessionPreviewSnippet(c, dc.t, sess, prev, previewSnippetOpts{maxLines: 4, fontSize: kit.FontBody, lineHeight: 1.48}, p.Text)
 		})
 	}
 
@@ -551,7 +551,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
 			in := ui.TextInputBase(c.Key("deck-reply-input-"+sess.ID), &dd.ReplyDraft).
 				Bind(&dd.ReplyHandle).
-				Grow(1).MinWidth(0).FontSize(12.5).TextColor(p.Text).
+				Grow(1).MinWidth(0).FontSize(kit.FontBody).TextColor(p.Text).
 				PlaceholderColor(tones.Tertiary).
 				Placeholder(tx.DecisionDeckReplyPlaceholder()).
 				Label(tx.DecisionDeckReplyPlaceholder())
@@ -634,7 +634,7 @@ func (s *Controller) renderDecisionDeckShortcutFooter(c *ui.Context, dc decision
 		for _, hint := range hints {
 			ui.Box(c).Padding(2, 6).Radius(5).
 				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-				ui.Text(c, hint).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 			})
 		}
 	})
@@ -718,7 +718,7 @@ func decisionDeckActionBtn(c *ui.Context, p kit.Palette, spec deckActionBtnSpec)
 		}
 	}
 	btn.Children(func() {
-		ui.Text(c, spec.label).FontSize(12).FontWeight(500).TextColor(spec.fg).SingleLine()
+		ui.Text(c, spec.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(spec.fg).SingleLine()
 	})
 	btn.OnClick(spec.run)
 }

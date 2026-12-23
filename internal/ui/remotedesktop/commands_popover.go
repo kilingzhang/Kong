@@ -38,7 +38,7 @@ func (r *Controller) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rd
 			}
 			btn.Children(func() {
 				ui.Column(c).AlignItems(ui.Center).Gap(1).Children(func() {
-					ui.Text(c, mod.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+					ui.Text(c, mod.label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 					if locked {
 						ui.Box(c).Size(12, 1.5).Radius(1).Background(ui.Hex("#FFFFFF"))
 					}
@@ -60,7 +60,7 @@ func (r *Controller) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rd
 				btn.Background(ch.pillHover)
 			}
 			btn.Children(func() {
-				ui.Text(c, entry.label).FontSize(11).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, entry.label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 			})
 			btn.OnClick(func() {
 				st.menusA.cmdMenuOpen = false
@@ -70,7 +70,7 @@ func (r *Controller) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rd
 	})
 
 	// Compact F1–F12 function keys grid.
-	ui.Text(c, tx.RemoteDesktopFunctionKeys()).Padding(2, 4, 0, 4).FontSize(10).FontWeight(600).TextColor(ch.fgFaint)
+	ui.Text(c, tx.RemoteDesktopFunctionKeys()).Padding(2, 4, 0, 4).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 	ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
 		for i := 1; i <= 12; i++ {
 			fnIdx := i
@@ -82,7 +82,7 @@ func (r *Controller) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rd
 				btn.Background(ch.pillHover)
 			}
 			btn.Children(func() {
-				ui.Text(c, lbl).FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, lbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
 			})
 			btn.OnClick(func() {
 				st.menusA.cmdMenuOpen = false
@@ -94,10 +94,10 @@ func (r *Controller) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rd
 
 func (r *Controller) renderDesktopCommandQuickInputs(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, controlling bool) {
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteDesktopQuickInput()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+		ui.Text(c, tx.RemoteDesktopQuickInput()).Padding(0, 4).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 		quickInputs := r.host.QuickInputs()
 		if len(quickInputs) == 0 {
-			ui.Text(c, tx.RemoteDesktopQuickInputEmpty()).Padding(0, 4).FontSize(10.5).TextColor(ch.fgFaint)
+			ui.Text(c, tx.RemoteDesktopQuickInputEmpty()).Padding(0, 4).FontSize(kit.FontCaption).TextColor(ch.fgFaint)
 		} else {
 			for _, qi := range quickInputs {
 				item := qi
@@ -112,7 +112,7 @@ func (r *Controller) renderDesktopCommandQuickInputs(c *ui.Context, ch rdChromeP
 						sendBtn.Background(ch.pillHover)
 					}
 					sendBtn.Children(func() {
-						ui.Text(c, lbl).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+						ui.Text(c, lbl).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 					})
 					sendBtn.OnClick(func() {
 						st.menusA.cmdMenuOpen = false
@@ -134,7 +134,7 @@ func (r *Controller) renderDesktopCommandQuickInputs(c *ui.Context, ch rdChromeP
 			ui.TextInputBase(c.Key("rd-qi-text"), &st.softKB.quickInputText).
 				Grow(1).Height(26).Padding(0, 8).Radius(6).
 				Background(ch.pillBg).Border(0.5, ch.pillBorder).
-				FontSize(11).TextColor(ch.fgPrimary).PlaceholderColor(ch.fgFaint).
+				FontSize(kit.FontCaption).TextColor(ch.fgPrimary).PlaceholderColor(ch.fgFaint).
 				Placeholder(tx.RemoteDesktopQuickInputTextPlaceholder()).
 				OnSubmit(func() {
 					if strings.TrimSpace(st.softKB.quickInputText) != "" {
@@ -148,7 +148,7 @@ func (r *Controller) renderDesktopCommandQuickInputs(c *ui.Context, ch rdChromeP
 				Background(ch.accent).Label(tx.RemoteDesktopQuickInputAdd()).
 				Disabled(strings.TrimSpace(st.softKB.quickInputText) == "")
 			addBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopQuickInputAdd()).FontSize(11).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+				ui.Text(c, tx.RemoteDesktopQuickInputAdd()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 			})
 			addBtn.OnClick(func() {
 				if strings.TrimSpace(st.softKB.quickInputText) != "" {
@@ -167,10 +167,10 @@ func (r *Controller) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChrome
 		return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 	}
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, rhText("SecuritySection")).FontSize(10.5).FontWeight(600).TextColor(ch.fgMuted)
+		ui.Text(c, rhText("SecuritySection")).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 		// 1. Auto-Unlock button (Enable -> password modal; when ON -> Password / Disable).
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, rhText("AutoUnlock")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			ui.Text(c, rhText("AutoUnlock")).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 			if !st.status.AutoUnlockEnabled {
 				r.rdPopActionBtn(c, "rd-sec-autounlock-enable", ch, rhText("AutoUnlockEnable"), st.unlockUI.unlockBusy, func() {
 					st.menusA.cmdMenuOpen = false
@@ -190,7 +190,7 @@ func (r *Controller) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChrome
 		// 2. Auto-Lock after disconnect toggle.
 		autoLock := st.status.AutoLockOnDisconnect
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 			kit.SettingsSwitchKeyed(c.Key("rd-sec-autolock"), &autoLock).
 				Disabled(st.unlockUI.unlockBusy).
 				OnChange(func() {
@@ -201,7 +201,7 @@ func (r *Controller) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChrome
 		// 3. Keep Mac awake toggle.
 		keepAwake := st.status.KeepAwake
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(kit.FontLabel).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 			kit.SettingsSwitchKeyed(c.Key("rd-sec-keepawake"), &keepAwake).
 				Disabled(st.unlockUI.unlockBusy).
 				OnChange(func() {
@@ -218,7 +218,7 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-cmd-sheet", Open: &st.menusA.cmdMenuOpen, Title: tx.RemoteDesktopCommands(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
 			isWindowsHost := r.remoteDesktopHostPlatform(st) == "windows"
-			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 			type cmdEntry struct {
 				id, label, badge, key string
 				mods                  []string
@@ -251,9 +251,9 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 						if !controlling {
 							fg = ch.fgFaint
 						}
-						ui.Text(c, item.label).Grow(1).FontSize(12).TextColor(fg).SingleLine()
+						ui.Text(c, item.label).Grow(1).FontSize(kit.FontLabel).TextColor(fg).SingleLine()
 						ui.Box(c).Padding(2, 6).Radius(5).Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
-							ui.Text(c, item.badge).FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
+							ui.Text(c, item.badge).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
 						})
 					})
 				})
@@ -286,7 +286,7 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 				imeRow.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						kit.RDIMEIcon.StandardView(c, ch.fgMuted).Shrink(0)
-						ui.Text(c, tx.RemoteDesktopLocalIME()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+						ui.Text(c, tx.RemoteDesktopLocalIME()).Grow(1).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 						trackCol := ch.pillBg
 						knobAlign := ui.Start
 						if st.cursorClip.localIME {

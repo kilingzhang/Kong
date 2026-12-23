@@ -171,8 +171,8 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 	docFont12 := float32(12)
 	docFont11 := float32(11)
 	if ctrl.host != nil {
-		docFont12 = ctrl.host.ScaledDocFont(12)
-		docFont11 = ctrl.host.ScaledDocFont(11)
+		docFont12 = ctrl.host.ScaledDocFont(kit.FontLabel)
+		docFont11 = ctrl.host.ScaledDocFont(kit.FontCaption)
 	}
 	expanded := hasBody && ctrl.notifExpanded != nil && ctrl.notifExpanded[key]
 
@@ -226,7 +226,7 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 				openBtn := ui.ButtonBase(c.Key("notif-open-"+key)).Padding(2, 7).Radius(6).
 					Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
 				openBtn.Children(func() {
-					ui.Text(c, tx.SysNotifOpenSession()).FontSize(docFont11).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.SysNotifOpenSession()).FontSize(docFont11).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 				target := linkedSessionID
 				onOpen := args.OnOpenSession
@@ -367,14 +367,14 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 				if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, cleanAgentLabel(title)).FontSize(ctrl.host.ScaledDocFont(kit.FontBody)).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 				if envLabel != "" {
 					ui.Box(c).Padding(1, 5).Radius(99).
 						Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).
 						Children(func() {
-							ui.Text(c, envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+							ui.Text(c, envLabel).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 						})
 				}
 			})
@@ -391,7 +391,7 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 				BlockID: args.BlockID, Source: previewSource, Tone: detailColor,
 				ToneOverride: true, Preview: true, MaxLines: 1,
 			}); !ok {
-				ui.Text(c, detailLine).FontSize(ctrl.host.ScaledDocFont(11.5)).TextColor(detailColor).
+				ui.Text(c, detailLine).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).TextColor(detailColor).
 					SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 			}
 		})
@@ -402,10 +402,10 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 				if status == agentproto.SubagentStatusFailed {
 					statusCol = p.Danger
 				}
-				ui.Text(c, statusLabel).FontSize(ctrl.host.ScaledDocFont(11.5)).TextColor(statusCol).SingleLine().Shrink(0)
+				ui.Text(c, statusLabel).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).TextColor(statusCol).SingleLine().Shrink(0)
 			}
 			if timeLabel != "" {
-				ui.Text(c, timeLabel).FontSize(ctrl.host.ScaledDocFont(11.5)).FontFeatures("tnum").
+				ui.Text(c, timeLabel).FontSize(ctrl.host.ScaledDocFont(kit.FontLabel)).FontFeatures("tnum").
 					TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 			if canOpen {

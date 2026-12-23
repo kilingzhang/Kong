@@ -47,14 +47,14 @@ type appliedStructuralOpts struct{}
 
 // PaneTerminal implements a headless VT100 emulator and scrollback view on mobile.
 type PaneTerminal struct {
-	conn *kongrpc.StreamConn
-	mu   sync.Mutex
-	vt   *vt.Emulator
+	conn  *kongrpc.StreamConn
+	mu    sync.Mutex
+	vt    *vt.Emulator
 	vtGen uint64
-	done chan struct{}
-	once sync.Once
-	work chan func()
-	out  chan []byte
+	done  chan struct{}
+	once  sync.Once
+	work  chan func()
+	out   chan []byte
 
 	ptyInvPending atomic.Bool
 	hasPTYBytes   atomic.Bool
@@ -422,9 +422,9 @@ func (t *PaneTerminal) rowLocked(y int, theme *Theme) []ui.Span {
 		if cursorVisible && cursor.X == x && cursor.Y+history == y {
 			fg, bg = theme.CursorText, theme.Cursor
 		}
-		weight := 400
+		weight := kit.WeightRegular
 		if cell.Style.Attrs&uv.AttrBold != 0 {
-			weight = 700
+			weight = kit.WeightStrong
 		}
 		italic := cell.Style.Attrs&uv.AttrItalic != 0
 		underline := cell.Style.Underline != 0
@@ -622,7 +622,7 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 			if term.conn != nil && !term.hasPTYBytes.Load() && v.ErrMsg == "" {
 				ui.Row(c.Key("term-connecting-overlay")).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 16, darkMode, p, ctrl.host.MotionDisabled(c))
-					ui.Text(c, tx.ExplorerLoading()).FontSize(13).TextColor(th.Foreground.Alpha(0.65)).SingleLine()
+					ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontBody).TextColor(th.Foreground.Alpha(0.65)).SingleLine()
 				})
 			}
 		})

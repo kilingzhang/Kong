@@ -182,7 +182,7 @@ func (ex *Controller) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 	if res == nil || res.SVG == nil {
 		col := ui.Column(c.Key("fp-mermaid-unsupported-" + strconv.Itoa(b.Index))).FillWidth().Gap(4)
 		col.Children(func() {
-			ui.Text(c, tx.FilePreviewMermaidUnsupported()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, tx.FilePreviewMermaidUnsupported()).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 			markdown.DefaultCodeBlock(c, b)
 		})
 		return
@@ -232,9 +232,9 @@ func (ex *Controller) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 			Background(p.SurfaceSubtle)
 		header.Children(func() {
 			kit.DiagramIcon.StandardView(c, p.Accent)
-			ui.Text(c, "Mermaid").FontSize(11).FontWeight(600).TextColor(p.Text.Alpha(0.84)).SingleLine().Unselectable()
+			ui.Text(c, "Mermaid").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Text.Alpha(0.84)).SingleLine().Unselectable()
 			if typeLabel != "" {
-				ui.Text(c, "· "+typeLabel).FontSize(10.5).TextColor(p.Tertiary).SingleLine().Unselectable()
+				ui.Text(c, "· "+typeLabel).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine().Unselectable()
 			}
 			ui.Spacer(c)
 
@@ -248,7 +248,7 @@ func (ex *Controller) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 				}
 			})
 			toggleBtn.Children(func() {
-				ui.Text(c, toggleLabel).FontSize(10.5).FontWeight(500).SingleLine().Unselectable()
+				ui.Text(c, toggleLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).SingleLine().Unselectable()
 			})
 
 			if !showSource {

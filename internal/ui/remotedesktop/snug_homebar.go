@@ -22,7 +22,7 @@ func (r *Controller) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePal
 			msg = tx.RemoteDesktopAppLoading()
 		}
 		ui.Box(c).Grow(1).FillWidth().Center().Children(func() {
-			ui.Text(c, msg).FontSize(13.5).TextColor(sp.secondary)
+			ui.Text(c, msg).FontSize(kit.FontReading).TextColor(sp.secondary)
 		})
 		return
 	}
@@ -53,7 +53,7 @@ func (r *Controller) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePal
 						b.Background(sp.fieldBg).Border(0.5, sp.sep)
 					}
 					b.Children(func() {
-						ui.Text(c, lbl).FontSize(11).FontWeight(600).TextColor(fg).SingleLine()
+						ui.Text(c, lbl).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 					})
 					b.OnClick(onClick)
 				}
@@ -96,7 +96,7 @@ func (r *Controller) renderSnugAllAppsAZList(c *ui.Context, sp rdAppModePalette,
 	letterGroups := rdGroupAppsByLetter(filtered)
 	renderLetterGroup := func(lgIdx int) {
 		lg := letterGroups[lgIdx]
-		ui.Text(c, lg.Letter).Padding(2, 4, 0, 4).FontSize(11.5).FontWeight(700).TextColor(sp.secondary)
+		ui.Text(c, lg.Letter).Padding(2, 4, 0, 4).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.secondary)
 		ui.Column(c.Key("rd-az-card-"+lg.Letter)).FillWidth().Radius(13).Clip().
 			Background(sp.cardBg).Border(0.5, sp.sep).Children(func() {
 			for idx, item := range lg.Apps {
@@ -122,8 +122,8 @@ func (r *Controller) renderSnugAllAppsAZList(c *ui.Context, sp rdAppModePalette,
 					ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 						renderSnugAppIcon(c, sp, ap.Name, bmp, 30)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							ui.Text(c, ap.Name).FontSize(14).FontWeight(500).TextColor(sp.label).SingleLine().Ellipsis("…")
-							ui.Text(c, sub).FontSize(11.5).TextColor(sp.secondary).SingleLine()
+							ui.Text(c, ap.Name).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(sp.label).SingleLine().Ellipsis("…")
+							ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(sp.secondary).SingleLine()
 						})
 						if ap.Running {
 							ui.Box(c).Size(6, 6).Radius(3).Background(sp.green).Shrink(0)
@@ -213,7 +213,7 @@ func (r *Controller) renderSnugAllAppsGrid(c *ui.Context, sp rdAppModePalette, s
 				btn.Children(func() {
 					ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						renderSnugAppIcon(c, sp, appEntry.Name, bmp, iconSize)
-						ui.Text(c, appEntry.Name).FontSize(11.5).FontWeight(500).TextColor(sp.label).
+						ui.Text(c, appEntry.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(sp.label).
 							SingleLine().MaxWidth(tileW - 4).Ellipsis("…")
 						if appEntry.Running {
 							ui.Box(c).Size(5, 5).Radius(2.5).Background(sp.green)
@@ -282,7 +282,7 @@ func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdC
 				ui.Box(c).Size(36, 3.5).Radius(2).Background(sp.homeGrabber)
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					kit.RDChevronUpIcon.StandardView(c, sp.secondary).Shrink(0)
-					ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(sp.label).SingleLine().MaxWidth(170).Ellipsis("…")
+					ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine().MaxWidth(170).Ellipsis("…")
 				})
 			})
 		})
@@ -458,9 +458,9 @@ func (r *Controller) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts)
 		btn.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 					if spotLabel != "" {
-						ui.Text(c, spotLabel).FontSize(10.5).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+						ui.Text(c, spotLabel).FontSize(kit.FontCaption).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
 					}
 				})
 				if selected {
@@ -487,7 +487,7 @@ func (r *Controller) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts)
 				if brought {
 					col = ch.fgPrimary
 				}
-				ui.Text(c, actLbl).FontSize(11).FontWeight(600).TextColor(col).SingleLine()
+				ui.Text(c, actLbl).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(col).SingleLine()
 			})
 			act.OnClick(onBringOrPutBack)
 		}

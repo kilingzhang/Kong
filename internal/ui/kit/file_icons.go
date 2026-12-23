@@ -129,7 +129,7 @@ func MarkdownFileLinkIcon(dest, projectRoot string, size float32, dark bool, p P
 			if len(spec.tag) == 1 {
 				fontSz = max(float32(9.0), size*0.68)
 			}
-			sp := ui.Span{Text: spec.tag, Size: fontSz, Weight: 700, Color: spec.color}
+			sp := ui.Span{Text: spec.tag, Size: fontSz, Weight: WeightStrong, Color: spec.color}
 			tw, th := pt.MeasureText(0, sp)
 			tx := r.X + max(float32(0), (iconW-tw)*0.5)
 			ty := r.Y + (r.H-th)*0.5 + 1.8

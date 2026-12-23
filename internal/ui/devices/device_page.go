@@ -340,7 +340,7 @@ func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locale
 	minH := float32(44)
 	nameSize := float32(13)
 	if touch {
-		minH, nameSize = 54, 14.5
+		minH, nameSize = 54, kit.FontHeading
 	}
 	row := ui.ButtonBase(c.Key("device-row-"+item.id)).Label(item.name).AlignSelf(ui.Stretch).
 		MinHeight(minH-6).Margin(3, -10).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
@@ -354,7 +354,7 @@ func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locale
 	row.Children(func() {
 		kit.PlatformDeviceIcon(item.kind).DrawView(c, 18, p.Muted, 0, true)
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, item.name).FontSize(nameSize).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, item.name).FontSize(nameSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if item.self {
 				deviceBadge(c, p, d.thisDeviceBadge(c, tx))
 			}
@@ -367,10 +367,10 @@ func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locale
 			if st.problem == "refused" || st.problem == "stopped" {
 				statusCol = p.Danger
 			}
-			ui.Text(c, st.word).FontSize(12).FontFeatures("tnum").TextColor(statusCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, st.word).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(statusCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		if running > 0 && !kit.IsPhoneWorkspace(c) {
-			ui.Text(c, tx.DevicesChatsRunning(running)).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0).Width(104).TextAlign(ui.End)
+			ui.Text(c, tx.DevicesChatsRunning(running)).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(0).Width(104).TextAlign(ui.End)
 		}
 		kit.ForwardIcon.StandardView(c, p.Muted)
 	})
@@ -382,7 +382,7 @@ func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locale
 
 func deviceBadge(c *ui.Context, p kit.Palette, label string) {
 	ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(p.Accent.Alpha(.14)).Center().Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 	})
 }
 
@@ -431,7 +431,7 @@ func (d *Controller) renderDevicePageHeader(c *ui.Context, p kit.Palette, card u
 					if st.known {
 						kit.RenderPixelStateDot(c, 8, st.dot, st.dot.Mix(ui.Hex("#ffffff"), 0.28), st.pulsing, d.host.MotionDisabled(c))
 					}
-					ui.Text(c, st.word).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, st.word).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
 				})
 			})
 		})

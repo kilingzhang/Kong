@@ -73,7 +73,7 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
 			if !fit.nameless {
-				ui.Text(c, hostTitle).FontSize(12.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
+				ui.Text(c, hostTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
 			}
 			if !fit.compact && st.phase == remoteDesktopStreaming {
 				fps := st.decoder.measuredFPS
@@ -93,10 +93,10 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 					shortMeta = fmt.Sprintf("%dfps", fps)
 				}
 				if shortMeta != "" {
-					ui.Text(c, "· "+shortMeta).FontSize(11).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
+					ui.Text(c, "· "+shortMeta).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
 				}
 			} else if !fit.compact && st.phase == remoteDesktopConnecting {
-				ui.Text(c, "· "+tx.RemoteDesktopConnecting()).FontSize(11).TextColor(ch.amber).SingleLine().MaxWidth(150).Ellipsis("…")
+				ui.Text(c, "· "+tx.RemoteDesktopConnecting()).FontSize(kit.FontCaption).TextColor(ch.amber).SingleLine().MaxWidth(150).Ellipsis("…")
 			}
 			kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
 		})
@@ -130,7 +130,7 @@ func (r *Controller) renderRDDesktopInfoAndTarget(
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				kit.RDTargetIcon.StandardView(c, ch.fgMuted).Shrink(0)
 				if !fit.tight {
-					ui.Text(c, targetLbl).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, targetLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 				}
 				kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
 			})
@@ -158,7 +158,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				kit.RDEyeIcon.StandardView(c, ch.fgMuted)
-				ui.Text(c, tx.RemoteDesktopViewOnly()).FontSize(11.5).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
+				ui.Text(c, tx.RemoteDesktopViewOnly()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
 			})
 		})
 	} else if controlling {
@@ -178,7 +178,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 			}
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(fg).Shrink(0)
-				ui.Text(c, lbl).FontSize(11.5).FontWeight(600).TextColor(fg).SingleLine()
+				ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 			})
 		})
 		relBtn.OnClick(func() { r.remoteDesktopReleaseControl() })
@@ -187,7 +187,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(ch.amber).Shrink(0)
-				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(11.5).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
+				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
 			})
 		})
 	} else {
@@ -196,7 +196,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 			Background(ch.accent).Label(tx.RemoteDesktopAcquire()).Tooltip(tx.RemoteDesktopAcquire()).
 			Disabled(st.busy || st.sessionID == "")
 		acqBtn.Children(func() {
-			ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(11.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+			ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 		})
 		acqBtn.OnClick(func() { r.remoteDesktopAcquireControl() })
 	}
@@ -223,7 +223,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 				zReset.Children(func() {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						kit.RDScaleFitIcon.StandardView(c, ch.fgMuted)
-						ui.Text(c, pct+"%").FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+						ui.Text(c, pct+"%").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
 					})
 				})
 				zReset.OnClick(func() { r.remoteDesktopToggleScale() })
@@ -380,7 +380,7 @@ func (r *Controller) renderRDDockPill(c *ui.Context, ch rdChromePalette, tx loca
 	btn.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.WSChangesPanelIcon.StandardView(c, ch.fgMuted)
-			ui.Text(c, tx.RemoteDesktopDockInSidebar()).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			ui.Text(c, tx.RemoteDesktopDockInSidebar()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 		})
 	})
 	btn.OnClick(dock)
@@ -472,7 +472,7 @@ func (r *Controller) renderDesktopPrivacyPopover(
 		BorderCol: ch.popBorder,
 	}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
-			ui.Text(c, title).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+			ui.Text(c, title).Padding(0, 4).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 			modes := supported
 			if len(modes) == 0 {
 				modes = []kongproto.RemoteHostPrivacyMode{
@@ -500,7 +500,7 @@ func (r *Controller) renderDesktopPrivacyPopover(
 					fg = ui.Hex("#FFFFFF")
 				}
 				btn.Children(func() {
-					ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+					ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				})
 				btn.OnClick(func() {
 					ps.menuOpen = false
@@ -533,7 +533,7 @@ func (r *Controller) renderDesktopPrivacyPopover(
 						icon = kit.RDAudioOffIcon
 					}
 					icon.StandardView(c, muteFg)
-					ui.Text(c, muteLbl).FontSize(11.5).FontWeight(500).TextColor(muteFg).SingleLine().Ellipsis("…")
+					ui.Text(c, muteLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(muteFg).SingleLine().Ellipsis("…")
 				})
 			})
 			muteBtn.OnClick(func() {

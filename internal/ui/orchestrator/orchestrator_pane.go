@@ -62,17 +62,17 @@ func (ctrl *Controller) RenderTopStrip(c *ui.Context, args TopStripArgs) {
 		ui.Row(c.Key("orc-strip-phase-"+blkID)).Padding(2, 8).Radius(10).Gap(5).Shrink(0).
 			Background(badgeBg).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(pTone).Shrink(0)
-			ui.Text(c, phaseLabel).FontSize(11).FontWeight(600).TextColor(pTone).SingleLine()
+			ui.Text(c, phaseLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(pTone).SingleLine()
 		})
 
-		ui.Text(c, roleSummary).FontSize(11.5).FontWeight(500).TextColor(style.Text).
+		ui.Text(c, roleSummary).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 		if running && phase == "execute" {
 			stepsLabel := tx.SchedOrcStepsFmt(orc.InvocationsSinceHandoff)
 			ui.Box(c.Key("orc-strip-steps-"+blkID)).Padding(2, 7).Radius(10).Shrink(0).
 				Background(p.Hover).Children(func() {
-				ui.Text(c, stepsLabel).FontSize(10.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, stepsLabel).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			})
 		}
 
@@ -100,9 +100,9 @@ func (ctrl *Controller) renderDisabledCard(c *ui.Context, p kit.Palette, blkID, 
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Start).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ctrl.host.PlanRunIcon().StandardView(c, p.Muted)
-				ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			})
-			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			enableBtn := ui.ButtonBase(c.Key("orc-pane-enable-"+blkID)).
 				Height(28).Padding(0, 12).Radius(6).Center().Label(tx.SchedOrcEnableAction())
 			if enableBtn.Pressed() {
@@ -113,7 +113,7 @@ func (ctrl *Controller) renderDisabledCard(c *ui.Context, p kit.Palette, blkID, 
 				enableBtn.Background(p.Accent)
 			}
 			enableBtn.Children(func() {
-				ui.Text(c, tx.SchedOrcEnableAction()).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				ui.Text(c, tx.SchedOrcEnableAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 			enableBtn.OnClick(func() {
 				ctrl.host.TriggerOrchestratorEnable(sessID, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
@@ -145,10 +145,10 @@ func (ctrl *Controller) renderPaneHeader(c *ui.Context, args PaneBlockArgs) {
 				Background(statusBadgeBg).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(pTone).Shrink(0)
 				ui.Text(c, SessionStatusLabel(tx, args.ViewStatus, args.SessStatus, args.HasItemsOrEvents, args.MessageCount, orc)).
-					FontSize(11).FontWeight(600).TextColor(pTone).SingleLine()
+					FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(pTone).SingleLine()
 			})
 			ui.Text(c, SessionStatusSummary(tx, args.ViewStatus, args.SessStatus, args.HasItemsOrEvents, args.MessageCount, orc)).
-				FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
+				FontSize(kit.FontLabel).TextColor(p.Text).Grow(1).MinWidth(0)
 		})
 
 		stages := []struct {
@@ -170,14 +170,14 @@ func (ctrl *Controller) renderPaneHeader(c *ui.Context, args PaneBlockArgs) {
 				badgeBg := p.Hover
 				badgeFg := p.Muted
 				titleFg := p.Muted
-				weight := 500
+				weight := kit.WeightMedium
 				if isActive {
 					chipBg = pTone.Alpha(0.10)
 					chipBorder = pTone.Alpha(0.48)
 					badgeBg = pTone
 					badgeFg = ui.RGB(255, 255, 255)
 					titleFg = p.Text
-					weight = 600
+					weight = kit.WeightStrong
 				} else if isDone {
 					chipBg = p.Success.Alpha(0.06)
 					chipBorder = p.Success.Alpha(0.28)
@@ -190,11 +190,11 @@ func (ctrl *Controller) renderPaneHeader(c *ui.Context, args PaneBlockArgs) {
 					Background(chipBg).Border(0.5, chipBorder).Children(func() {
 					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(15, 15).Radius(7.5).Background(badgeBg).Center().Shrink(0).Children(func() {
-							ui.Text(c, stg.num).FontSize(9.5).FontWeight(600).TextColor(badgeFg).SingleLine()
+							ui.Text(c, stg.num).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(badgeFg).SingleLine()
 						})
-						ui.Text(c, stg.stage).FontSize(11.5).FontWeight(weight).TextColor(titleFg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(c, stg.stage).FontSize(kit.FontLabel).FontWeight(weight).TextColor(titleFg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
-					ui.Text(c, stg.role+" · "+stg.model).FontSize(10).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, stg.role+" · "+stg.model).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				})
 			}
 		})
@@ -202,7 +202,7 @@ func (ctrl *Controller) renderPaneHeader(c *ui.Context, args PaneBlockArgs) {
 		if running && orc.ConsecutiveCmdFailures > 0 {
 			ui.Box(c).Padding(3, 8).Radius(5).Background(p.Warning.Alpha(0.14)).Children(func() {
 				ui.Text(c, tx.SchedOrcFailuresFmt(orc.ConsecutiveCmdFailures)).
-					FontSize(11).FontWeight(500).TextColor(p.Warning).SingleLine()
+					FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Warning).SingleLine()
 			})
 		}
 		if running {
@@ -210,7 +210,7 @@ func (ctrl *Controller) renderPaneHeader(c *ui.Context, args PaneBlockArgs) {
 				ui.Row(c.Key("orc-pane-softgate-"+blkID)).FillWidth().Padding(6, 8).Radius(6).Gap(6).
 					Background(p.Warning.Alpha(0.10)).Border(0.5, p.Warning.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
-					ui.Text(c, notice).FontSize(11).TextColor(p.Text).Grow(1).MinWidth(0)
+					ui.Text(c, notice).FontSize(kit.FontCaption).TextColor(p.Text).Grow(1).MinWidth(0)
 				})
 			}
 		}
@@ -228,17 +228,17 @@ func (ctrl *Controller) renderPaneHeader(c *ui.Context, args PaneBlockArgs) {
 				btn := ui.ButtonBase(c.Key(fmt.Sprintf("orc-tab-%s-%d", blkID, tabIdx))).
 					Grow(1).MinWidth(0).Height(25).Radius(5).Center().Label(tabLabel)
 				fg := p.Muted
-				weight := 500
+				weight := kit.WeightMedium
 				if selected {
 					btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
 					fg = p.Text
-					weight = 600
+					weight = kit.WeightStrong
 				} else if btn.Hovered() {
 					btn.Background(p.Hover)
 					fg = p.Text
 				}
 				btn.Children(func() {
-					ui.Text(c, tabLabel).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine().Ellipsis("…")
+					ui.Text(c, tabLabel).FontSize(kit.FontLabel).FontWeight(weight).TextColor(fg).SingleLine().Ellipsis("…")
 				})
 				btn.OnClick(func() {
 					st.ActiveTab = tabIdx
@@ -255,7 +255,7 @@ func (ctrl *Controller) renderHandoffLog(c *ui.Context, p kit.Palette, blkID str
 	if len(events) == 0 {
 		ui.Box(c.Key("orc-pane-events-empty-"+blkID)).FillWidth().Padding(16).Radius(8).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-			ui.Text(c, tx.SchedOrcEventsEmpty()).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.SchedOrcEventsEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		return
 	}
@@ -285,26 +285,26 @@ func (ctrl *Controller) renderHandoffLog(c *ui.Context, p kit.Palette, blkID str
 				if ctrl.host != nil {
 					ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
 						BlockID: blkID, Source: evTitle, Tone: p.Text, ToneOverride: true,
-						MaxLines: 1, Title: true, FontSize: 11.5, FontWeight: 500,
+						MaxLines: 1, Title: true, FontSize: kit.FontLabel, FontWeight: kit.WeightMedium,
 					}).Grow(1).MinWidth(0)
 				} else {
 					ui.Text(c, agentproto.CleanSubagentResultPreview(evTitle, 0)).
-						FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}
 				if transition != "" {
 					ui.Box(c).Padding(1, 6).Radius(4).Background(evTone.Alpha(0.12)).Shrink(0).Children(func() {
-						ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(evTone).SingleLine()
+						ui.Text(c, transition).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(evTone).SingleLine()
 					})
 				}
 				if ts != "" {
-					ui.Text(c, ts).FontSize(10.5).TextColor(p.Muted).SingleLine().Shrink(0)
+					ui.Text(c, ts).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Shrink(0)
 				}
 			})
 			if evDetail != "" {
 				ui.Column(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 12).Children(func() {
 					if ctrl.host == nil {
 						ui.Text(c, agentproto.CleanSubagentResultPreview(evDetail, 0)).
-							FontSize(11.5).TextColor(p.Muted)
+							FontSize(kit.FontLabel).TextColor(p.Muted)
 					} else {
 						ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
 							BlockID: blkID, Source: evDetail, Tone: p.Muted,
@@ -328,7 +328,7 @@ func (ctrl *Controller) RenderPaneBlock(c *ui.Context, args PaneBlockArgs) {
 	}
 	if sessID == "" {
 		ui.Column(c.Key("orc-pane-empty-" + args.BlockID)).Fill().Center().Padding(20).Children(func() {
-			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(12.5).TextColor(args.Palette.Muted)
+			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(kit.FontBody).TextColor(args.Palette.Muted)
 		})
 		return
 	}
@@ -354,7 +354,7 @@ func (ctrl *Controller) RenderPaneBlock(c *ui.Context, args PaneBlockArgs) {
 					if planText == "" {
 						ui.Column(c.Key("orc-pane-plan-empty-"+args.BlockID)).FillWidth().Padding(16).Radius(8).
 							Background(args.Palette.SurfaceSubtle).Border(0.5, args.Palette.Border).Children(func() {
-							ui.Text(c, tx.SchedOrcPlanEmpty()).FontSize(12).TextColor(args.Palette.Muted)
+							ui.Text(c, tx.SchedOrcPlanEmpty()).FontSize(kit.FontLabel).TextColor(args.Palette.Muted)
 						})
 					} else if args.RenderPlan != nil {
 						ui.Column(c.Key("orc-pane-plan-md-" + args.BlockID)).FillWidth().MinWidth(0).Children(func() {

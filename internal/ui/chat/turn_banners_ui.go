@@ -22,7 +22,7 @@ import (
 func renderAgentSystemNotice(c *ui.Context, key, text string, tones kit.AgentTones) {
 	ui.Row(c.Key(key)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(12).Shrink(1).Height(1).Background(tones.CardBorder)
-		ui.Text(c, text).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
+		ui.Text(c, text).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Selectable()
 		ui.Box(c).Grow(1).MinWidth(12).Shrink(1).Height(1).Background(tones.CardBorder)
 	})
 }
@@ -48,7 +48,7 @@ func (a *Controller) renderAgentHistoryEarlierControl(c *ui.Context, sessionID s
 			if btn.Hovered() && !loading {
 				color = p.Text
 			}
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(color).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(color).SingleLine()
 		})
 		btn.OnClick(func() {
 			if loading {
@@ -76,7 +76,7 @@ func (a *Controller) RenderAgentItemPullStatus(c *ui.Context, args AgentItemPull
 			ui.Box(c).Size(11, 11).Center().Shrink(0).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 			})
-			ui.Text(c, tx.AgentItemLoadingFull()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentItemLoadingFull()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 		return
 	}
@@ -96,7 +96,7 @@ func (a *Controller) RenderAgentItemPullStatus(c *ui.Context, args AgentItemPull
 		if btn.Hovered() || btn.Pressed() {
 			color = p.Text
 		}
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(color).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(color).SingleLine()
 	})
 	btn.OnClick(func() {
 		if sessionID == "" || item.ID == "" {
@@ -177,7 +177,7 @@ func (a *Controller) renderAgentPillNotice(c *ui.Context, p kit.Palette, notice 
 		banner.FillWidth().MinHeight(rowH).Padding(4, padEnd, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
 		banner.Children(func() {
 			kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
-			ui.Text(c, msgText).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, msgText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 			if renderActions != nil {
 				renderActions()
 			}
@@ -189,7 +189,7 @@ func (a *Controller) renderAgentPillNotice(c *ui.Context, p kit.Palette, notice 
 	banner.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 			kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
-			ui.Text(c, msgText).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, msgText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 		})
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
@@ -273,7 +273,7 @@ func (a *Controller) renderAgentConnectionBanner(c *ui.Context, p kit.Palette, k
 	}
 	banner.Children(func() {
 		kit.RenderPillStatusGlyph(c, "banner-glyph", toned.GlyphKind, toned.IndicatorColor, t.Dark, p, disableMotion)
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).
 			TextColor(style.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
 	})
 }
@@ -378,7 +378,7 @@ func (a *Controller) renderAgentSessionLoading(c *ui.Context, p kit.Palette, ton
 		ui.Box(c).Size(20, 20).Center().Children(func() {
 			kit.RenderSessionLoadingSprite(c, sessID, 20, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
 		})
-		ui.Text(c, label).FontSize(12.5).TextColor(tones.Secondary).TextAlign(ui.Center)
+		ui.Text(c, label).FontSize(kit.FontBody).TextColor(tones.Secondary).TextAlign(ui.Center)
 	})
 }
 
@@ -434,10 +434,10 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 	renderMessageCol := func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			if summary != "" {
-				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(style.Text).MinWidth(0)
-				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
+				ui.Text(c, summary).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(style.Text).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(kit.FontLabel).TextColor(tones.Secondary).MinWidth(0)
 			} else {
-				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(12.5).FontWeight(500).TextColor(style.Text).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(style.Text).MinWidth(0)
 			}
 			if rawReset := strings.TrimSpace(sv.TurnErrorResetAt); rawReset != "" {
 				if resetAt, pErr := time.Parse(time.RFC3339, rawReset); pErr == nil {
@@ -448,7 +448,7 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 							}
 						}
 						ui.Text(c, tx.ClaudeRateLimitResetsInFmt(FormatAgentWorkDuration(rem.Milliseconds()))).
-							FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(p.WarningOnContainer).SingleLine()
+							FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.WarningOnContainer).SingleLine()
 					}
 				}
 			}
@@ -661,7 +661,7 @@ func (a *Controller) RenderAgentClaudePoolCooldownBanner(c *ui.Context, tones ki
 	banner.Children(func() {
 		kit.RenderPillStatusGlyph(c, "claude-pool-glyph-"+kit.FirstNonEmptyString(blk.SessionID, blk.ID), tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
 		ui.Text(c, tx.ClaudePoolCooldownFmt(FormatAgentWorkDuration(rem.Milliseconds()))).
-			FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(style.Text).Grow(1).MinWidth(0)
+			FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(style.Text).Grow(1).MinWidth(0)
 		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 	})
 }

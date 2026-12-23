@@ -265,8 +265,8 @@ func (r *Controller) renderDesktopInfoTelemetryCard(c *ui.Context, ch rdChromePa
 				return
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).Grow(1).FontSize(11).TextColor(ch.fgMuted).SingleLine()
-				ui.Text(c, val).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, label).Grow(1).FontSize(kit.FontCaption).TextColor(ch.fgMuted).SingleLine()
+				ui.Text(c, val).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
 			})
 		}
 		renderMetricRow(tx.RemoteDesktopMetricRoute(), r.remoteDesktopRouteSummary(tx))
@@ -302,7 +302,7 @@ func (r *Controller) renderDesktopInfoTelemetryCard(c *ui.Context, ch rdChromePa
 func (r *Controller) renderDesktopInfoQualityAndFPS(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
 	// Quality tier segmented selector.
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
+		ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted)
 		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
 			for _, q := range []struct{ id, label string }{
 				{rdQualityHigh, tx.RemoteDesktopQualityHigh()},
@@ -321,7 +321,7 @@ func (r *Controller) renderDesktopInfoQualityAndFPS(c *ui.Context, ch rdChromePa
 					fg = ch.fgPrimary
 				}
 				btn.Children(func() {
-					ui.Text(c, opt.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+					ui.Text(c, opt.label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				})
 				btn.OnClick(func() {
 					st.menusA.infoMenuOpen = false
@@ -333,7 +333,7 @@ func (r *Controller) renderDesktopInfoQualityAndFPS(c *ui.Context, ch rdChromePa
 
 	// Frame rate cap segmented selector (60 / 120 / 144 fps).
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
+		ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted)
 		curFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
 		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
 			for _, opt := range []struct {
@@ -356,7 +356,7 @@ func (r *Controller) renderDesktopInfoQualityAndFPS(c *ui.Context, ch rdChromePa
 					fg = ch.fgPrimary
 				}
 				btn.Children(func() {
-					ui.Text(c, f.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+					ui.Text(c, f.label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				})
 				btn.OnClick(func() {
 					st.menusA.infoMenuOpen = false
@@ -376,7 +376,7 @@ func (r *Controller) renderDesktopInfoToolbarCustomize(c *ui.Context, ch rdChrom
 	custBtn.Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.RDSlidersIcon.StandardView(c, ch.fgMuted).Shrink(0)
-			ui.Text(c, tx.RemoteDesktopCustomizeToolbar()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			ui.Text(c, tx.RemoteDesktopCustomizeToolbar()).Grow(1).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 			if st.appShot.toolbarCustomOpen {
 				kit.RDChevronUpIcon.StandardView(c, ch.fgMuted)
 			} else {
@@ -418,8 +418,8 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, st.label).FontSize(13).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-					ui.Text(c, r.remoteDesktopRouteSummary(tx)).FontSize(11).TextColor(ch.fgMuted).SingleLine()
+					ui.Text(c, st.label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, r.remoteDesktopRouteSummary(tx)).FontSize(kit.FontCaption).TextColor(ch.fgMuted).SingleLine()
 				})
 				statusLbl := tx.RemoteDesktopWatching()
 				statusCol := ch.info
@@ -430,7 +430,7 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 					statusLbl = tx.RemoteDesktopConnecting()
 					statusCol = ch.amber
 				}
-				ui.Text(c, statusLbl).FontSize(11).FontWeight(600).TextColor(statusCol).SingleLine()
+				ui.Text(c, statusLbl).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(statusCol).SingleLine()
 			})
 
 			// Structured 2-column telemetry card.
@@ -455,7 +455,7 @@ func (r *Controller) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette,
 				}
 				row.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, label).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+						ui.Text(c, label).Grow(1).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 						trackCol := ch.pillBg
 						knobAlign := ui.Start
 						if on {
@@ -548,7 +548,7 @@ func (r *Controller) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalett
 			sc.Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					if len(st.displays) > 0 {
-						ui.Text(c, tx.RemoteDesktopDisplays()).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+						ui.Text(c, tx.RemoteDesktopDisplays()).Padding(2, 6).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 						if st.status.RemoteDesktopControl && st.status.AccessibilityReady && !strings.EqualFold(st.status.Platform, "windows") {
 							vdLabel := tx.RemoteDesktopVirtualDisplay()
 							vdSub := ""
@@ -583,13 +583,13 @@ func (r *Controller) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalett
 					if st.target.Kind == "display" && len(st.displayModes) > 0 && st.leaseID != "" {
 						ui.Box(c).FillWidth().Height(0.5).Margin(4, 4).Background(ch.pillBorder)
 						ui.Row(c).FillWidth().Padding(2, 6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.RemoteDesktopResolution()).Grow(1).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+							ui.Text(c, tx.RemoteDesktopResolution()).Grow(1).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 							rst := ui.ButtonBase(c.Key("rd-res-reset")).Padding(2, 6).Radius(5).Label(tx.RemoteDesktopResolutionReset())
 							if rst.Hovered() {
 								rst.Background(ch.pillHover)
 							}
 							rst.Children(func() {
-								ui.Text(c, tx.RemoteDesktopResolutionReset()).FontSize(10).TextColor(ch.accent).SingleLine()
+								ui.Text(c, tx.RemoteDesktopResolutionReset()).FontSize(kit.FontMicro).TextColor(ch.accent).SingleLine()
 							})
 							rst.OnClick(func() {
 								st.menusA.targetMenuOpen = false
@@ -624,7 +624,7 @@ func (r *Controller) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalett
 						if canBring {
 							winHeader = tx.RemoteDesktopWindows()
 						}
-						ui.Text(c, winHeader).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+						ui.Text(c, winHeader).Padding(2, 6).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 						for _, w := range st.windows {
 							win := w
 							if rdIsSystemDaemonWindow(win) || win.Width < 80 || win.Height < 60 {
@@ -655,7 +655,7 @@ func (r *Controller) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalett
 						}
 					}
 					if len(st.displays) == 0 && len(st.windows) == 0 {
-						ui.Text(c, tx.RemoteDesktopNoTargets()).Padding(8).FontSize(12).TextColor(ch.fgMuted)
+						ui.Text(c, tx.RemoteDesktopNoTargets()).Padding(8).FontSize(kit.FontLabel).TextColor(ch.fgMuted)
 					}
 				})
 			})
@@ -693,9 +693,9 @@ func (r *Controller) rdTargetRow(c *ui.Context, o rdTargetRowOpts) {
 	btn.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 				if subtitle != "" {
-					ui.Text(c, subtitle).FontSize(10.5).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
+					ui.Text(c, subtitle).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
 				}
 			})
 			if selected {

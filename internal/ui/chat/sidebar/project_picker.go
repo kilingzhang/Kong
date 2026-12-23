@@ -378,7 +378,7 @@ func (s *Controller) measureProjectPickerWidths(c *ui.Context, fc *projectPicker
 		if lbl == "" {
 			return
 		}
-		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: 12, Weight: 600})
+		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: kit.FontLabel, Weight: kit.WeightStrong})
 		if need := w + 76; need > railW {
 			railW = need
 		}
@@ -511,7 +511,7 @@ func (s *Controller) renderProjectPickerMobileSheet(c *ui.Context, fc *projectPi
 		})
 	case hostLbl != "":
 		ui.Row(c).FillWidth().Padding(8, 12).Shrink(0).Children(func() {
-			ui.Text(c, fc.tx.RemoteHostNotConnected(hostLbl)).FontSize(12.5).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, fc.tx.RemoteHostNotConnected(hostLbl)).FontSize(kit.FontBody).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 	}
 	if fc.props.OnRunElsewhere != nil {
@@ -533,7 +533,7 @@ func (s *Controller) renderProjectPickerSheetAction(c *ui.Context, fc *projectPi
 	kit.ApplyTouchPressScale(c, btn, 0.98, fc.disableMotion)
 	btn.Children(func() {
 		icon.StandardView(c, fc.p.Accent).Shrink(0)
-		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(fc.p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(fc.p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
 	btn.OnClick(onClick)
 }
@@ -579,7 +579,7 @@ func (s *Controller) renderProjectPickerMachineRail(c *ui.Context, fc *projectPi
 
 		ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder).Shrink(0)
 		ui.Row(c).FillWidth().Padding(3, 8, 1, 8).Shrink(0).Children(func() {
-			ui.Text(c, tx.SidebarDevices()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, tx.SidebarDevices()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 		})
 
 		railScrollMaxH := max(float32(72), panelMaxH-78)
@@ -607,14 +607,14 @@ func (s *Controller) renderProjectPickerMachineRail(c *ui.Context, fc *projectPi
 					}
 					hostBtn.Children(func() {
 						kit.SidebarMachineIcon.StandardView(c, iconCol).Shrink(0)
-						lbl := ui.Text(c, host.label).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(txtCol)
+						lbl := ui.Text(c, host.label).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(txtCol)
 						if selected {
-							lbl.FontWeight(600)
+							lbl.FontWeight(kit.WeightStrong)
 						}
 						if host.id == fc.activeSID {
 							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
 						}
-						ui.Text(c, strconv.Itoa(len(host.projects))).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, strconv.Itoa(len(host.projects))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					})
 					hostBtn.OnClick(func() {
 						s.h.TouchHapticSelection(c)
@@ -641,7 +641,7 @@ func (s *Controller) renderProjectPickerMachinePills(c *ui.Context, fc *projectP
 	pillR := float32(13)
 	fontSz := float32(11.5)
 	if touch {
-		pillH, pillR, fontSz = 34, 17, 12.5
+		pillH, pillR, fontSz = 34, 17, kit.FontBody
 	}
 	sc.Children(func() {
 		ui.Row(c).Gap(6).Padding(1, 2).AlignItems(ui.Center).Children(func() {
@@ -670,7 +670,7 @@ func (s *Controller) renderProjectPickerMachinePills(c *ui.Context, fc *projectP
 					}
 					lbl := ui.Text(c, label).FontSize(fontSz).SingleLine().TextColor(txtCol)
 					if active {
-						lbl.FontWeight(600)
+						lbl.FontWeight(kit.WeightStrong)
 					}
 					ui.Text(c, strconv.Itoa(count)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
 				})
@@ -697,7 +697,7 @@ func (s *Controller) renderProjectPickerSearchBar(c *ui.Context, fc *projectPick
 	rowH := float32(28)
 	fontSize := float32(12.5)
 	if touch {
-		wrapPadTop, wrapPadBot, wrapPadX, rowH, fontSize = 0, 0, 0, 38, 14
+		wrapPadTop, wrapPadBot, wrapPadX, rowH, fontSize = 0, 0, 0, 38, kit.FontReading
 	}
 	ui.Box(c).Padding(wrapPadTop, wrapPadX, wrapPadBot, wrapPadX).FillWidth().Shrink(0).Children(func() {
 		searchRow := ui.Row(c.Key("proj-picker-search-box-"+keyID)).FillWidth().Height(rowH).

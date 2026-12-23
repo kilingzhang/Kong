@@ -174,8 +174,8 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 			case v.ErrMsg != "":
 				ui.Column(c.Key("term-err-" + meta.BlockID)).Fill().Center().Padding(24).Gap(10).Selectable().Children(func() {
 					kit.TerminalIcon.StandardView(c, p.Muted)
-					ui.Text(c, tx.TerminalErrorTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-					ui.Text(c, pathfmt.ShortenHomeInText(v.ErrMsg)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
+					ui.Text(c, tx.TerminalErrorTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+					ui.Text(c, pathfmt.ShortenHomeInText(v.ErrMsg)).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 					kit.SettingsButton(c, "term-retry-"+meta.BlockID, p, tx.TerminalRestartButton()).
 						OnClick(func() {
 							v.ErrMsg = ""
@@ -185,7 +185,7 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 			default:
 				ui.Column(c.Key("term-loading-" + meta.BlockID)).Fill().Center().Gap(8).Children(func() {
 					kit.TerminalIcon.StandardView(c, p.Muted)
-					ui.Text(c, tx.TerminalConnecting()).FontSize(13).TextColor(p.Muted)
+					ui.Text(c, tx.TerminalConnecting()).FontSize(kit.FontBody).TextColor(p.Muted)
 				})
 			}
 		})
@@ -216,7 +216,7 @@ func (ctrl *Controller) renderFindOverlay(c *ui.Context, p kit.Palette, _ kit.UI
 		kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
 		in := ui.TextInputBase(c.Key("term-find-input-"+blockID), &v.Staging.FindQuery).
 			Bind(&v.Staging.findHandle).
-			Width(170).FontSize(12.5).
+			Width(170).FontSize(kit.FontBody).
 			TextColor(p.Text).PlaceholderColor(p.Muted).
 			Placeholder(tx.TerminalFindPlaceholder()).
 			Label(tx.TerminalFindPlaceholder())
@@ -256,7 +256,7 @@ func (ctrl *Controller) renderFindOverlay(c *ui.Context, p kit.Palette, _ kit.UI
 			}
 		}
 		if countText != "" {
-			ui.Text(c, countText).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+			ui.Text(c, countText).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 		}
 
 		navBtn := func(key string, glyph kit.IconRef, tip string, disabled bool, fn func()) {
@@ -312,7 +312,7 @@ func (ctrl *Controller) renderExitedStrip(c *ui.Context, p kit.Palette, tx local
 
 	bar.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Muted).Shrink(0)
-		ui.Text(c, statusText).FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		kit.SettingsButton(c, "term-restart-"+blockID, p, tx.TerminalRestartButton()).
 			OnClick(func() { ctrl.RestartBlock(blockID) })
 		if ctrl.host.CanCloseAnyBlock() {

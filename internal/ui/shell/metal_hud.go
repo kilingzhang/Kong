@@ -240,8 +240,8 @@ func renderCompactMetalHUD(c *ui.Context, tx locales.Messages, topOff float32, b
 			shortLabel = tx.MetalHudSoftwareBackend()
 		}
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, shortLabel).Grow(1).FontSize(11).FontWeight(500).TextColor(backendCol).SingleLine()
-			ui.Text(c, fpsText).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(fpsCol).SingleLine()
+			ui.Text(c, shortLabel).Grow(1).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(backendCol).SingleLine()
+			ui.Text(c, fpsText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(fpsCol).SingleLine()
 		})
 	})
 }
@@ -281,8 +281,8 @@ func renderFullMetalHUD(c *ui.Context, tx locales.Messages, topOff float32, pm u
 		Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
 		pair := func(left string, leftCol ui.Color, right string, rightCol ui.Color) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, left).Grow(1).FontSize(11).FontFeatures("tnum").TextColor(leftCol).SingleLine().Ellipsis("…")
-				ui.Text(c, right).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(rightCol).SingleLine()
+				ui.Text(c, left).Grow(1).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(leftCol).SingleLine().Ellipsis("…")
+				ui.Text(c, right).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(rightCol).SingleLine()
 			})
 		}
 		pair(backendLabel, backendCol, hzText, fgPrimary)

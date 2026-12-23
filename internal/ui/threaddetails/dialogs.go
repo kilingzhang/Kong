@@ -135,7 +135,7 @@ func (ctrl *Controller) saveScript(args ctrlArgs, isEdit bool) {
 func renderScriptIconPicker(c *ui.Context, args ctrlArgs) {
 	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.TdScriptIconLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
+		ui.Text(c, tx.TdScriptIconLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
 		iconChoices := []struct {
 			id    string
 			label string
@@ -179,12 +179,12 @@ func renderScriptIconPicker(c *ui.Context, args ctrlArgs) {
 func (ctrl *Controller) renderScriptFields(c *ui.Context, args ctrlArgs, saveScript func()) {
 	t, p, tones, surf, tx, blk, st := args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.st
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.WorkspaceScriptNameLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
+		ui.Text(c, tx.WorkspaceScriptNameLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
 		nameBox := ui.Row(c.Key("ws-script-name-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
 		kit.AgentTrayFieldSurface(nameBox, t.Dark, p, tones, false, false)
 		nameBox.Children(func() {
 			in := ui.TextInputBase(c.Key("ws-script-name-in-"+blk.ID), &st.Branch.ScriptName).FillWidth().MinWidth(0).
-				FontSize(13).TextColor(p.Text).Placeholder(tx.WorkspaceScriptNamePlaceholder()).
+				FontSize(kit.FontBody).TextColor(p.Text).Placeholder(tx.WorkspaceScriptNamePlaceholder()).
 				PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceScriptNameLabel())
 			if in.Focused() {
 				nameBox.Border(1, surf.ComposerFocusEdge)
@@ -194,12 +194,12 @@ func (ctrl *Controller) renderScriptFields(c *ui.Context, args ctrlArgs, saveScr
 	})
 
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.WorkspaceScriptCommandLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
+		ui.Text(c, tx.WorkspaceScriptCommandLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
 		cmdBox := ui.Row(c.Key("ws-script-cmd-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
 		kit.AgentTrayFieldSurface(cmdBox, t.Dark, p, tones, false, false)
 		cmdBox.Children(func() {
 			in := ui.TextInputBase(c.Key("ws-script-cmd-in-"+blk.ID), &st.Branch.ScriptCmd).FillWidth().MinWidth(0).
-				Font(ctrl.host.MonoFontFamily()).FontSize(12.5).TextColor(p.Text).
+				Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).TextColor(p.Text).
 				Placeholder(tx.WorkspaceScriptCommandPlaceholder()).PlaceholderColor(tones.Tertiary).
 				Label(tx.WorkspaceScriptCommandLabel())
 			if in.Focused() {
@@ -217,7 +217,7 @@ func (ctrl *Controller) renderScriptFields(c *ui.Context, args ctrlArgs, saveScr
 				row.Background(surf.RowHover)
 			}
 			row.Children(func() {
-				ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine()
+				ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).SingleLine()
 				trackCol := surf.SegmentTrackBg
 				if checked {
 					trackCol = p.Accent
@@ -248,7 +248,7 @@ func (ctrl *Controller) renderScriptFields(c *ui.Context, args ctrlArgs, saveScr
 		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(st.Branch.ScriptErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(st.Branch.ScriptErr)).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 }
@@ -300,7 +300,7 @@ func (ctrl *Controller) renderScriptFooter(c *ui.Context, args ctrlArgs, isEdit,
 			delBtn.Children(func() {
 				kit.WSTrashIcon.StandardView(c, p.Danger)
 				if st.MenusB.ScriptDeleteConfirm {
-					ui.Text(c, delLbl).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine().MaxWidth(150).Ellipsis("…")
+					ui.Text(c, delLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine().MaxWidth(150).Ellipsis("…")
 				}
 			})
 		}
@@ -316,7 +316,7 @@ func (ctrl *Controller) renderScriptFooter(c *ui.Context, args ctrlArgs, isEdit,
 			},
 		})
 		cancelBtn.Children(func() {
-			ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 		canSave := strings.TrimSpace(st.Branch.ScriptName) != "" && strings.TrimSpace(st.Branch.ScriptCmd) != "" && !st.Branch.ScriptBusy
 		saveLbl := tx.ServerRelaySave()
@@ -379,7 +379,7 @@ func (ctrl *Controller) renderScriptModal(c *ui.Context, args ctrlArgs) {
 				card := ui.Column(c.Key("td-script-modal-card-" + blk.ID)).FillWidth().Gap(12)
 				card.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
+						ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).SingleLine()
 						closeBtn := ui.ButtonBase(c.Key("td-script-modal-x-"+blk.ID)).Size(24, 24).Radius(6).Center().
 							Label(tx.AgentReqCancel())
 						if closeBtn.Hovered() {
@@ -454,7 +454,7 @@ func (ctrl *Controller) renderCommitModal(c *ui.Context, args commitModalArgs) {
 				card.Children(func() {
 					ui.Column(c).FillWidth().Gap(3).Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							ui.Text(c, dialogTitle).FontSize(15.5).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
+							ui.Text(c, dialogTitle).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).SingleLine()
 							closeBtn := ui.ButtonBase(c.Key("td-commit-x-"+blk.ID)).Size(24, 24).Radius(6).Center().
 								Label(tx.AgentReqCancel())
 							if closeBtn.Hovered() {
@@ -463,14 +463,14 @@ func (ctrl *Controller) renderCommitModal(c *ui.Context, args commitModalArgs) {
 							closeBtn.Children(func() { kit.CloseIcon.ActionView(c, tones.Secondary) })
 							closeBtn.OnClick(dismissCommit)
 						})
-						ui.Text(c, tx.TdCommitDialogSubtitle()).FontSize(12).TextColor(tones.Secondary)
+						ui.Text(c, tx.TdCommitDialogSubtitle()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 					})
 
 					ui.Row(c.Key("td-commit-branch-"+blk.ID)).FillWidth().Height(36).Padding(0, 10).Radius(9).Gap(8).
 						AlignItems(ui.Center).Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.65)).Children(func() {
 						kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 						brName := kit.FirstNonEmptyString(sum.Branch, "HEAD")
-						ui.Text(c, brName).Font(ctrl.host.MonoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(c, brName).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if onDefaultBranch {
 							kit.AgentReqPillBadge(c, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.TdCommitDefaultBranchBadge(), false)
 						}

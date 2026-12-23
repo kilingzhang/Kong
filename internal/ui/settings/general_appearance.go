@@ -127,9 +127,9 @@ func (s *Controller) generalSettings(c *ui.Context, p kit.Palette, card ui.Color
 				s.NavigateSubpage("updates")
 			}, func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, verTitle).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, verTitle).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if verDetail != "" {
-						ui.Text(c, verDetail).FontSize(11.5).TextColor(p.Muted).MaxLines(3).Ellipsis("…")
+						ui.Text(c, verDetail).FontSize(kit.FontLabel).TextColor(p.Muted).MaxLines(3).Ellipsis("…")
 					}
 				})
 				kit.SettingsButton(c, "updates-quick-check", p, tx.UpdatesActionCheck()).
@@ -241,7 +241,7 @@ func (s *Controller) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Co
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.InterfaceTextSize(), "", func() {
 			ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1).Width(sliderW).Label(tx.InterfaceTextSize()).OnChange(onChange)
-			ui.Text(c, fmt.Sprintf("%.0f", s.host.ContentFontSizeFloat())).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
+			ui.Text(c, fmt.Sprintf("%.0f", s.host.ContentFontSizeFloat())).Width(48).TextAlign(ui.End).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted)
 		})
 	})
 
@@ -258,7 +258,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 
 	kit.SettingsCard(c, card, func() {
 		ui.Column(c).Padding(12, 0, 10, 0).Gap(10).FillWidth().Children(func() {
-			ui.Text(c, tx.InterfaceStyle()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+			ui.Text(c, tx.InterfaceStyle()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 			ui.Row(c).Gap(12).FillWidth().Children(func() {
 				styles := []struct{ key, label string }{
 					{"style-classic", tx.MaterialClassic()},
@@ -288,7 +288,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 		kit.SettingsRule(c, p)
 		if kit.IsPhoneWorkspace(c) {
 			ui.Column(c).FillWidth().Padding(10, 0).Gap(8).Children(func() {
-				ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(13).TextColor(p.Text)
+				ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(kit.FontBody).TextColor(p.Text)
 				ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 					opts := []struct {
 						seg   int
@@ -315,13 +315,13 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 						}
 						kit.ApplyTouchPressScale(c, btn, 0.96, s.host.MotionDisabled(c))
 						txtCol := p.Text
-						weight := 500
+						weight := kit.WeightMedium
 						if active {
 							txtCol = p.AccentOnContainer
-							weight = 600
+							weight = kit.WeightStrong
 						}
 						btn.Children(func() {
-							ui.Text(c, opt.label).FontSize(12.5).FontWeight(weight).TextColor(txtCol).SingleLine()
+							ui.Text(c, opt.label).FontSize(kit.FontBody).FontWeight(weight).TextColor(txtCol).SingleLine()
 						})
 						btn.OnClick(func() {
 							*mMotionSeg = seg
@@ -354,7 +354,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.InterfaceScale(), "", func() {
 			ui.StepSlider(c.Key("interface-ui-scale"), &f.UIScale, 80, 150, 5).Width(160).Label(tx.InterfaceScale()).OnChange(onChange)
-			ui.Text(c, fmt.Sprintf("%.0f%%", s.host.ResolvedUIZoom()*100)).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
+			ui.Text(c, fmt.Sprintf("%.0f%%", s.host.ResolvedUIZoom()*100)).Width(48).TextAlign(ui.End).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted)
 		})
 		kit.SettingsRule(c, p)
 		if f.ContentMaxWidth <= 0 {
@@ -363,7 +363,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 		kit.SettingsRow(c, p, tx.InterfaceContentWidth(), "", func() {
 			ui.StepSlider(c.Key("interface-content-width"), &f.ContentMaxWidth, minW, maxW, stepW).
 				Width(160).Label(tx.InterfaceContentWidth()).OnChange(onChange)
-			ui.Text(c, s.host.ContentWidthDisplay(tx)).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
+			ui.Text(c, s.host.ContentWidthDisplay(tx)).Width(48).TextAlign(ui.End).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted)
 		})
 		kit.SettingsRule(c, p)
 		s.renderTypographyAdvancedRows(c, p)
@@ -574,9 +574,9 @@ func (s *Controller) AppearanceChoice(c *ui.Context, p kit.Palette, o Appearance
 			})
 		}
 		box.Children(body)
-		lbl := ui.Text(c, label).FontSize(11.5).SingleLine().TextColor(p.Text).AlignSelf(ui.Center)
+		lbl := ui.Text(c, label).FontSize(kit.FontLabel).SingleLine().TextColor(p.Text).AlignSelf(ui.Center)
 		if selected {
-			lbl.FontWeight(600)
+			lbl.FontWeight(kit.WeightStrong)
 		}
 	})
 	b.OnClick(action)

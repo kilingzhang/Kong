@@ -340,11 +340,11 @@ func (ctl *Controller) renderPrereleaseChannelNotice(c *ui.Context, p kit.Palett
 	}
 	banner.Children(func() {
 		if !stacked {
-			ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(11.5).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0)
 			switchBeta()
 			return
 		}
-		ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(11.5).FontWeight(500).TextColor(style.Text).FillWidth().MinWidth(0)
+		ui.Text(c, tx.UpdatesPrereleaseOnStable()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).FillWidth().MinWidth(0)
 		ui.Row(c).FillWidth().MinWidth(0).Justify(ui.End).Children(switchBeta)
 	})
 }
@@ -387,7 +387,7 @@ func (ctl *Controller) updaterMarkdownOptions(c *ui.Context, p kit.Palette) *mar
 	opts.Theme = &markdown.Theme{
 		Font:                ctl.host.UIFontFamily(),
 		CodeFont:            ctl.host.MonoFontFamily(),
-		FontSize:            12,
+		FontSize:            kit.FontLabel,
 		LineHeight:          1.45,
 		CodeLineHeight:      1.4,
 		CodeSize:            0.9,
@@ -465,7 +465,7 @@ func (ctl *Controller) RenderUpdatesSettingsCard(c *ui.Context, p kit.Palette, c
 			_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
 			kit.SettingsRule(c, p)
 			kit.ApplyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
-				ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(12).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
 					ui.Scroll(c.Key("updates-release-notes-scroll")).FillWidth().MaxHeight(144).Children(func() {
 						workbench.RenderMarkdown(c, strings.TrimSpace(ctl.Updater.ReleaseNotes), ctl.updaterMarkdownOptions(c, p), false)

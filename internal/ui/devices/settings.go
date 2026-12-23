@@ -214,7 +214,7 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 	}
 	if !d.host.IsDesktopPlatform() {
 		ui.Row(c).FillWidth().Padding(10, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Tailscale").FontSize(13.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+			ui.Text(c, "Tailscale").FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0)
 			renderTSModeSeg(132)
 		})
 	} else {
@@ -233,15 +233,15 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 				kit.TailnetIcon.StandardView(c, p.Muted)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, m.tsView.tsStatusTitle).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, m.tsView.tsStatusTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 				if m.tsView.tsStatusDetail != "" {
-					ui.Text(c, m.tsView.tsStatusDetail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, m.tsView.tsStatusDetail).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				}
 			})
 			switch {
 			case n.ActiveTailscaleMode == "tailscaled" && n.SignedIn:
 				if len(n.TailscaleAddresses) > 0 {
-					ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(140)
+					ui.Text(c, n.TailscaleAddresses[0]).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(140)
 				}
 			case m.tsView.tsSigningOut:
 				renderMobileCompactGhostAction(c, mobileCompactActionOpts{key: "server-signout-" + m.serverID, p: p, label: text("SignOut"), disabled: true})
@@ -276,7 +276,7 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 		switch {
 		case n.ActiveTailscaleMode == "tailscaled" && n.SignedIn:
 			if len(n.TailscaleAddresses) > 0 {
-				ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(220)
+				ui.Text(c, n.TailscaleAddresses[0]).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(220)
 			}
 		case m.tsView.tsSigningOut:
 			kit.SettingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(true)

@@ -848,7 +848,7 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 			selBottom = r.Y + r.H
 		}
 	}
-	const inset, gap, fontSize = 8, 5, 11.5
+	const inset, gap, fontSize = 8, 5, kit.FontLabel
 	touchUI := a.Host.UseTouchUI(c) || !a.Host.IsDesktopPlatform()
 	vertGap := float32(gap)
 	height := float32(24)
@@ -863,14 +863,14 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 		height = mobileFloatingPillH
 		padX = 12
 		radius = height / 2
-		textSize = 13
+		textSize = kit.FontBody
 	}
 	width := float32(0)
 	for i, act := range actions {
 		if i > 0 {
 			width += 1
 		}
-		labelWidth, _ := c.MeasureText(0, ui.Span{Text: act.Label, Size: textSize, Weight: 500})
+		labelWidth, _ := c.MeasureText(0, ui.Span{Text: act.Label, Size: textSize, Weight: kit.WeightMedium})
 		btnW := labelWidth + 2*padX
 		if act.Icon != nil {
 			btnW += kit.UIIconSize + gap

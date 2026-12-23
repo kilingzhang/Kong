@@ -509,10 +509,10 @@ func (a *Controller) agentTokenTooltipCard(c *ui.Context, title, subtitle string
 			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
 		tip.Column().Gap(6).MinWidth(160)
 		tip.Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(titleCol).
+			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(titleCol).
 				SingleLine().Ellipsis("…")
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12.5).TextColor(tones.Secondary).LineHeight(1.4)
+				ui.Text(c, subtitle).FontSize(kit.FontBody).TextColor(tones.Secondary).LineHeight(1.4)
 			}
 		})
 	}

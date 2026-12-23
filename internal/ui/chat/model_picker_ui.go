@@ -16,15 +16,15 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 	keyID, popSID, scope, q := fc.KeyID, fc.popSID, fc.Scope, fc.q
 	if scopeLoading {
 		ui.Row(c.Key("model-loading-"+keyID)).FillWidth().Padding(14, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ExplorerLoading()).FontSize(12).TextColor(tones.Tertiary)
+			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 		})
 		return
 	}
 	if scope == ComposerScopeFavorites && q == "" {
 		ui.Column(c.Key("model-fav-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
 			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).TextAlign(ui.Center)
-			ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(11.5).TextColor(tones.Tertiary).TextAlign(ui.Center)
+			ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).TextAlign(ui.Center)
+			ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).TextAlign(ui.Center)
 			browseLbl := tx.ComposerPickerBrowseCurrentFmt(fc.activeAgentLabel)
 			browseBtn := ui.ButtonBase(c.Key("model-fav-browse-agent-"+keyID)).
 				Height(a.Host.TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Gap(5).
@@ -39,7 +39,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 			kit.ApplyTouchPressScale(c, browseBtn, 0.96, fc.DisableMotion)
 			browseBtn.Children(func() {
 				kit.EngineBrandIcon(fc.effEngine).DrawView(c, 12, p.Accent, 0, false).Shrink(0)
-				ui.Text(c, browseLbl).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, browseLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				kit.AgentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			browseBtn.OnClick(func() {
@@ -57,7 +57,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 			if !clSt.Installed {
 				msg = tx.ClaudeStatusMissingBinary()
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary).TextAlign(ui.Center)
+			ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(tones.Secondary).TextAlign(ui.Center)
 			emptyBtnH := a.Host.TouchControlSize(c, 26)
 			ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if !clSt.Installed && popSID == kit.LocalServerID {
@@ -66,7 +66,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 						Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
 					kit.ApplyTouchPressScale(c, instBtn, 0.96, fc.DisableMotion)
 					instBtn.Children(func() {
-						ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+						ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					instBtn.OnClick(func() {
 						a.Host.TouchHapticSelection(c)
@@ -78,7 +78,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 						Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
 					kit.ApplyTouchPressScale(c, signBtn, 0.96, fc.DisableMotion)
 					signBtn.Children(func() {
-						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					signBtn.OnClick(func() {
 						a.Host.TouchHapticSelection(c)
@@ -91,7 +91,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 					Label(tx.AgyBannerSettingsAction())
 				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.DisableMotion)
 				setBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 				setBtn.OnClick(func() {
 					a.Host.TouchHapticSelection(c)
@@ -111,7 +111,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 			if !agySt.Installed {
 				msg = tx.AgyStatusMissingBinary()
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary).TextAlign(ui.Center)
+			ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(tones.Secondary).TextAlign(ui.Center)
 			emptyBtnH := a.Host.TouchControlSize(c, 26)
 			ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if agySt.Installed && !agySt.Account.SignedIn {
@@ -120,7 +120,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 						Background(p.Accent).Label(tx.AgyBannerSignInAction())
 					kit.ApplyTouchPressScale(c, signBtn, 0.96, fc.DisableMotion)
 					signBtn.Children(func() {
-						ui.Text(c, tx.AgyBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+						ui.Text(c, tx.AgyBannerSignInAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					signBtn.OnClick(func() {
 						a.Host.TouchHapticSelection(c)
@@ -133,7 +133,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 					Label(tx.AgyBannerSettingsAction())
 				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.DisableMotion)
 				setBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 				setBtn.OnClick(func() {
 					a.Host.TouchHapticSelection(c)
@@ -149,14 +149,14 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 		if inst, known := a.Host.EngineInstalledStatusForServer(popSID, agentproto.EngineCodex); known && !inst {
 			ui.Column(c.Key("model-codex-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 				AlignItems(ui.Start).Children(func() {
-				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(12).TextColor(tones.Secondary)
+				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 				setBtn := ui.ButtonBase(c.Key("model-codex-settings-"+keyID)).
 					Height(a.Host.TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Center().
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 					Label(tx.AgyBannerSettingsAction())
 				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.DisableMotion)
 				setBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 				setBtn.OnClick(func() {
 					a.Host.TouchHapticSelection(c)
@@ -170,7 +170,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 	}
 	ui.Row(c.Key("model-no-matches-" + keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, tx.AgentModelNoMatches()).FontSize(12).TextColor(tones.Tertiary)
+		ui.Text(c, tx.AgentModelNoMatches()).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 	})
 }
 
@@ -179,7 +179,7 @@ func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortF
 	keyID, scope := fc.KeyID, fc.Scope
 	if scopeLoading && len(fc.visibleRows) == 1 && fc.visibleRows[0].Value == "" {
 		ui.Row(c.Key("model-loading-footer-"+keyID+"-"+scope)).FillWidth().Padding(6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ExplorerLoading()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
 		})
 	}
 	if fc.canCollapse {
@@ -196,7 +196,7 @@ func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortF
 			moreBtn.Background(surf.RowHover)
 		}
 		kit.ApplyTouchPressScale(c, moreBtn, 0.97, fc.DisableMotion)
-		moreBtn.Children(func() { ui.Text(c, moreLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine() })
+		moreBtn.Children(func() { ui.Text(c, moreLbl).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine() })
 		moreBtn.OnClick(func() {
 			a.Host.TouchHapticSelection(c)
 			*st.Expanded = !*st.Expanded
@@ -276,7 +276,7 @@ func (a *Controller) renderModelPickerRefreshAction(c *ui.Context, fc *modelEffo
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.97, fc.DisableMotion)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
 	})
 	btn.OnClick(func() {
 		a.Host.TouchHapticSelection(c)
@@ -310,7 +310,7 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 			}
 			backBtn.Children(func() {
 				kit.RenderDisclosureChevron(c, 11, 0.85, 180, tones.Tertiary)
-				ui.Text(c, backLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Text(c, backLbl).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 			backBtn.OnClick(func() {
 				*st.ListOpen = false
@@ -343,13 +343,13 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 			renderModelPickerIconSlot(c, func() {
 				favIcon.StandardView(c, favIconCol)
 			})
-			lbl := ui.Text(c, tx.AgentModelFavorites()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(favTxtCol)
+			lbl := ui.Text(c, tx.AgentModelFavorites()).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(favTxtCol)
 			if favActive {
-				lbl.FontWeight(600)
+				lbl.FontWeight(kit.WeightStrong)
 			}
 			ui.Box(c).Grow(1)
 			if len(fc.favRows) > 0 {
-				ui.Text(c, strconv.Itoa(len(fc.favRows))).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, strconv.Itoa(len(fc.favRows))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 		})
 		favBtn.OnClick(func() {
@@ -377,9 +377,9 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 				renderModelPickerIconSlot(c, func() {
 					kit.AgentPlanRunIcon.StandardView(c, orchIconCol)
 				})
-				lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
+				lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
 				if orchActiveTab {
-					lbl.FontWeight(600)
+					lbl.FontWeight(kit.WeightStrong)
 				}
 				ui.Box(c).Grow(1)
 				if orchBound {
@@ -393,7 +393,7 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 		}
 
 		ui.Row(c).FillWidth().Padding(5, 8, 1, 8).Children(func() {
-			ui.Text(c, tx.ComposerPickerAgentsSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, tx.ComposerPickerAgentsSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 		})
 		railMaxH := max(float32(84), panelMaxH-106)
 		if fc.hasOrchestrations {
@@ -425,9 +425,9 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 						renderModelPickerIconSlot(c, func() {
 							agSpec.Icon.DrawView(c, 13, iconCol, 0, false)
 						})
-						lbl := ui.Text(c, agSpec.Label).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(txtCol)
+						lbl := ui.Text(c, agSpec.Label).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(txtCol)
 						if agSelected {
-							lbl.FontWeight(600)
+							lbl.FontWeight(kit.WeightStrong)
 						}
 						ui.Box(c).Grow(1)
 						if agBound {
@@ -484,7 +484,7 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 			if lbl == "" {
 				return
 			}
-			w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: 12, Weight: 600})
+			w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: kit.FontLabel, Weight: kit.WeightStrong})
 			if need := w + 70; need > railW {
 				railW = need
 			}
@@ -502,10 +502,10 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 
 		rawPanelW := max(float32(512), railW+374)
 		for _, row := range fc.visibleRows {
-			lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: 12.5, Weight: 600})
+			lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: kit.FontBody, Weight: kit.WeightStrong})
 			textW := lblW
 			if row.Subtitle != "" {
-				if subW, _ := c.MeasureText(0, ui.Span{Text: row.Subtitle, Size: 11}); subW > textW {
+				if subW, _ := c.MeasureText(0, ui.Span{Text: row.Subtitle, Size: kit.FontCaption}); subW > textW {
 					textW = subW
 				}
 			}
@@ -514,7 +514,7 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 				rowNeed += 28
 			}
 			if row.ShowAgent && row.AgentLabel != "" {
-				agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: 10.5})
+				agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: kit.FontCaption})
 				rowNeed += agW + 6
 			}
 			if agentSliceHasModality(row.Modalities, "image") {

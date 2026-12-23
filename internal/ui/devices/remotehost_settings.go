@@ -221,7 +221,7 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 							fallbackLabel = d.host.LocalDeviceName()
 						}
 						devLabel := kit.FirstNonEmptyString(d.host.IngressGatewayDisplayLabel(), fallbackLabel)
-						ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
+						ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(kit.FontLabel).TextColor(p.Muted)
 					}
 					return
 				}
@@ -385,12 +385,12 @@ func (d *Controller) remoteHostUnlockPasswordModal(c *ui.Context, p kit.Palette)
 			c.OnShortcut(0, ui.KeyEscape, closeModal)
 
 			ui.Column(c).FillWidth().Gap(4).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, text("AutoUnlockDialogDesc")).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, text("AutoUnlockDialogDesc")).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 
 			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, text("UnlockPassword")).FontSize(12).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, text("UnlockPassword")).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 				kit.SettingsTextField(c, "remotehost-unlock-password", &st.UnlockPassDraft, text("UnlockPassword"), text("UnlockPasswordPlaceholder"), 0).
 					FillWidth().Password().AutoFocus().
 					OnSubmit(submit)

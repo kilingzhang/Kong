@@ -107,7 +107,7 @@ func (r *Controller) renderRDMobileKBInput(c *ui.Context, ch rdChromePalette, tx
 	} else {
 		kbIn.FillWidth().Height(2).Padding(0).Opacity(0)
 	}
-	kbIn.FontSize(14).TextColor(ch.fgPrimary).
+	kbIn.FontSize(kit.FontReading).TextColor(ch.fgPrimary).
 		Label(tx.RemoteDesktopKeyboardInput()).
 		ReturnKey(ui.ReturnSend).
 		OnPaste(func(text string) bool {
@@ -164,7 +164,7 @@ func (r *Controller) renderRDMobileFloatingThumbControls(c *ui.Context, st *remo
 				Background(ch.accent).Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).
 				Label(tx.RemoteDesktopAcquire()).Disabled(st.busy || st.sessionID == "")
 			acq.Children(func() {
-				ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(14).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+				ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 			})
 			acq.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
@@ -189,7 +189,7 @@ func (r *Controller) renderRDMobileFloatingThumbControls(c *ui.Context, st *remo
 
 			zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(34).Padding(0, 6).Center().Label(tx.RemoteDesktopResetZoom(pct))
 			zReset.Children(func() {
-				ui.Text(c, pct+"%").FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, pct+"%").FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
 			})
 			zReset.OnClick(func() { r.remoteDesktopToggleScale() })
 
@@ -212,7 +212,7 @@ func (r *Controller) renderRDMobileFloatingThumbControls(c *ui.Context, st *remo
 			rcBtn.Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 					kit.RDRightClickIcon.StandardView(c, ch.fgPrimary)
-					ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+					ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 				})
 			})
 			rcBtn.OnClick(func() {
@@ -526,9 +526,9 @@ func (r *Controller) renderMobileSmartToolbar(c *ui.Context, args rdMobileToolba
 			AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(dotColor).Shrink(0)
-				ui.Text(c, hostLabel).FontSize(12).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(170).Ellipsis("…")
+				ui.Text(c, hostLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().MaxWidth(170).Ellipsis("…")
 				if meta := r.remoteDesktopTelemetrySummary(tx); meta != "" && st.phase == remoteDesktopStreaming {
-					ui.Text(c, "· "+meta).FontSize(11).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
+					ui.Text(c, "· "+meta).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
 				}
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

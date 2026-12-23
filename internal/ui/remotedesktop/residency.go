@@ -611,12 +611,12 @@ func (r *Controller) renderRDReconnectingPill(c *ui.Context, ch rdChromePalette,
 			Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.amber.Alpha(0.5)).
 			Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.amber).Shrink(0)
-			ui.Text(c, msg).FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 
 			retryBtn := ui.ButtonBase(c.Key("rd-reconnect-now-btn")).Height(22).Padding(0, 8).Radius(11).Center().
 				Background(ch.accent).Label(tx.RemoteDesktopRetryNow())
 			retryBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopRetryNow()).FontSize(11).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+				ui.Text(c, tx.RemoteDesktopRetryNow()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 			})
 			retryBtn.OnClick(func() {
 				r.TriggerImmediateReconnect(st.connMeta.sessionKey)
@@ -635,7 +635,7 @@ func (r *Controller) renderRDReconnectingPill(c *ui.Context, ch rdChromePalette,
 				if discBtn.Hovered() {
 					fg = ch.danger
 				}
-				ui.Text(c, tx.RemoteDesktopDisconnect()).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, tx.RemoteDesktopDisconnect()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 			discBtn.OnClick(func() {
 				r.DisconnectSession(st.connMeta.sessionKey, true)

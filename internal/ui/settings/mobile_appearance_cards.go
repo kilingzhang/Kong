@@ -161,7 +161,7 @@ func (s *Controller) renderMobilePresetThemeCard(c *ui.Context, p kit.Palette, t
 	thDark := th.Appearance == "dark"
 	tp := themeSwatchPalette(c, th)
 
-	btn := ui.ButtonBase(c.Key("mobile-preset-theme-"+th.ID)).
+	btn := ui.ButtonBase(c.Key("mobile-preset-theme-" + th.ID)).
 		Grow(1).Basis(0).MinWidth(0).Column().AlignItems(ui.Stretch).
 		Label(tx.ThemesSelectLabel(th.Name)).AccessSelected(selected)
 	var ringProg float32
@@ -222,12 +222,12 @@ func (s *Controller) renderMobilePresetThemeCard(c *ui.Context, p kit.Palette, t
 			ui.Row(c).FillWidth().Padding(6, 8, 7, 8).Gap(6).AlignItems(ui.Center).
 				Background(tp.SurfaceSubtle).BorderWidth(0.5, 0, 0, 0).BorderColor(tp.Border).
 				Children(func() {
-					lbl := ui.Text(c, th.Name).FontSize(11.5).SingleLine().Ellipsis("…").
+					lbl := ui.Text(c, th.Name).FontSize(kit.FontLabel).SingleLine().Ellipsis("…").
 						Grow(1).MinWidth(0).TextColor(tp.Text)
 					if selected {
-						lbl.FontWeight(600)
+						lbl.FontWeight(kit.WeightStrong)
 					} else {
-						lbl.FontWeight(500)
+						lbl.FontWeight(kit.WeightMedium)
 					}
 					badge := ui.Box(c).Size(17, 17).Radius(8.5).Center().Shrink(0)
 					if selected {
@@ -290,9 +290,9 @@ func (s *Controller) renderMobileMoreThemesSection(c *ui.Context, p kit.Palette,
 			chevDeg = row.AnimateTo("mobile-more-themes-chev", chevDeg, kit.MotionMicroAnim(kit.MotionContextMode(c)))
 		}
 		row.Children(func() {
-			ui.Text(c, tx.MobileAppearanceMoreThemes()).FontSize(13).TextColor(p.Text).
+			ui.Text(c, tx.MobileAppearanceMoreThemes()).FontSize(kit.FontBody).TextColor(p.Text).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			ui.Text(c, activeName).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
+			ui.Text(c, activeName).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(0)
 			kit.RenderDisclosureChevron(c, 16, 1, chevDeg, p.Muted)
 		})
 		row.OnClick(func() {

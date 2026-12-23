@@ -23,7 +23,7 @@ func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessa
 	if len(mentions) == 0 && len(skills) == 0 {
 		return
 	}
-	ui.Row(c.Key("user-metadata-chips-"+itemKey)).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("user-metadata-chips-" + itemKey)).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
 		for idx, m := range mentions {
 			m := m
 			label := agentMentionChipLabel(m, location.ProjectRoot)
@@ -57,7 +57,7 @@ func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessa
 				c.Services().Invalidate()
 			})
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(11).TextColor(tones.Secondary).
+				ui.Text(c, label).FontSize(kit.FontCaption).TextColor(tones.Secondary).
 					MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
 			})
 		}
@@ -84,7 +84,7 @@ func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessa
 				c.Services().Invalidate()
 			})
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Accent).
+				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).
 					MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
 			})
 		}

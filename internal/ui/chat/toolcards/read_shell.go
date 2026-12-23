@@ -136,8 +136,8 @@ func (ctrl *Controller) prepareReadCard(c *ui.Context, args cardPrepArgs) CardPr
 
 	renderBody := func(fullView bool) {
 		monoFont := ctrl.host.MonoFontFamily()
-		codeFont := ctrl.host.ScaledCardMonoFont(11)
-		numFont := ctrl.host.ScaledCardMonoFont(10)
+		codeFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
+		numFont := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
 		rPad := float32(10)
 		if fullView {
 			rPad = 12
@@ -146,7 +146,7 @@ func (ctrl *Controller) prepareReadCard(c *ui.Context, args cardPrepArgs) CardPr
 			if cmd != "" {
 				ui.Box(c).Padding(7, rPad, 7, 9).FillWidth().MinWidth(0).Children(func() {
 					rt := ui.RichText(c,
-						ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: 600},
+						ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: kit.WeightStrong},
 						ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
 					).Font(monoFont).FontSize(codeFont).MinWidth(0)
 					if !fullView && CommandClamped(cmd) {
@@ -166,7 +166,7 @@ func (ctrl *Controller) prepareReadCard(c *ui.Context, args cardPrepArgs) CardPr
 				}
 				fBtn.Children(func() {
 					kit.ToolFileIcon(kit.FirstNonEmptyString(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, rel).Font(monoFont).FontSize(codeFont).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, rel).Font(monoFont).FontSize(codeFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
@@ -283,7 +283,7 @@ func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) C
 
 	renderBody := func(fullView bool) {
 		monoFont := ctrl.host.MonoFontFamily()
-		codeFont := ctrl.host.ScaledCardMonoFont(11)
+		codeFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
 		rPad := float32(10)
 		if fullView {
 			rPad = 12
@@ -291,7 +291,7 @@ func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) C
 		if len(entries) == 0 {
 			ui.Box(c).Padding(7, rPad, 7, 9).FillWidth().MinWidth(0).Children(func() {
 				rt := ui.RichText(c,
-					ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: 600},
+					ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: kit.WeightStrong},
 					ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
 				).Font(monoFont).FontSize(codeFont).MinWidth(0)
 				if !fullView && CommandClamped(cmd) {
@@ -351,14 +351,14 @@ func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) C
 				var active bool
 				first, last, topH, botH, active = kit.VirtualRowRange(scrollY, ScrollMaxHeight, 5, 22, 0, w.HeadEnd, 240)
 				if active && topH > 0 {
-					ui.Box(c.Key("ls-top-"+itemKey)).FillWidth().Height(topH).Shrink(0)
+					ui.Box(c.Key("ls-top-" + itemKey)).FillWidth().Height(topH).Shrink(0)
 				}
 			}
 			for i := first; i < last; i++ {
 				renderEntry(i, entries[i])
 			}
 			if botH > 0 {
-				ui.Box(c.Key("ls-bot-"+itemKey)).FillWidth().Height(botH).Shrink(0)
+				ui.Box(c.Key("ls-bot-" + itemKey)).FillWidth().Height(botH).Shrink(0)
 			}
 			if w.TailStart > w.HeadEnd {
 				ctrl.renderToolCardEllipsisRow(c, tones)
@@ -453,7 +453,7 @@ func (ctrl *Controller) prepareShellCard(c *ui.Context, args cardPrepArgs) CardP
 	}
 
 	monoFont := ctrl.host.MonoFontFamily()
-	codeFont := ctrl.host.ScaledCardMonoFont(12)
+	codeFont := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
 	shellSep := p.Text.Alpha(0.085)
 
 	var renderHeader func()

@@ -99,7 +99,7 @@ func DevicePlacementRunner(tx locales.Messages, state *DevicePlacementState, car
 // the chat asked for.
 func RenderDevicePlacementNoMatch(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState) {
 	if state.NoMatch {
-		ui.Text(c.Key(key+"-no-match"), tx.DevicePlacementNoMatch()).FillWidth().FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
+		ui.Text(c.Key(key+"-no-match"), tx.DevicePlacementNoMatch()).FillWidth().FontSize(FontLabel).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 	}
 }
 
@@ -137,7 +137,7 @@ func RenderDevicePlacementField(c *ui.Context, key string, p Palette, tx locales
 	b.Background(fill)
 	ApplyHoverColorTransition(c, b)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
+		ui.Text(c, label).FontSize(FontBody).FontWeight(WeightMedium).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
 		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
 			ChevronUpDown.StandardView(c, t.TextMuted)
 		})
@@ -170,7 +170,7 @@ func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales
 				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.18)).
 				AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).AttachEdgeMargin(6)
 		}
-		ui.Text(c, tx.RunElsewhereTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Margin(0, 0, 8, 2).Role(ui.RoleHeading)
+		ui.Text(c, tx.RunElsewhereTitle()).FontSize(FontReading).FontWeight(WeightStrong).TextColor(p.Text).Margin(0, 0, 8, 2).Role(ui.RoleHeading)
 		var cards []kongproto.NodeCard
 		if options.Cards != nil {
 			cards = options.Cards()
@@ -182,7 +182,7 @@ func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales
 					renderDevicePlacementChoice(c, key, p, tx, choices[index], state, options)
 				}
 				if len(choices) < 2 {
-					ui.Text(c, tx.RunElsewhereNoOthers()).FontSize(11.5).TextColor(p.Muted).Margin(2, 8, 4, 8)
+					ui.Text(c, tx.RunElsewhereNoOthers()).FontSize(FontLabel).TextColor(p.Muted).Margin(2, 8, 4, 8)
 				}
 				pick := devicePlacementChoice{pick: true, label: tx.RunElsewhereLetKongPick(), detail: tx.RunElsewhereLetKongPickHint(), selected: state.Requirements != nil}
 				renderDevicePlacementChoice(c, key, p, tx, pick, state, options)
@@ -378,7 +378,7 @@ func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, tx locale
 				icon.DrawView(c, 15, iconColor, 0, true).Shrink(0)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, choice.label).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, choice.label).FontSize(FontBody).FontWeight(WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 				detail, detailColor := choice.detail, p.Muted
 				switch {
 				case choice.needsAccess:
@@ -387,7 +387,7 @@ func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, tx locale
 					detailColor = p.Warning
 				}
 				if detail != "" {
-					ui.Text(c, detail).FontSize(11.5).TextColor(detailColor).SingleLine().Ellipsis("…")
+					ui.Text(c, detail).FontSize(FontLabel).TextColor(detailColor).SingleLine().Ellipsis("…")
 				}
 			})
 		})
@@ -462,7 +462,7 @@ func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx local
 	}
 	ui.Column(c.Key(key+"-warning")).FillWidth().Padding(8, 9).Radius(9).Gap(7).Margin(8, 0, 0, 0).
 		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.22)).Children(func() {
-		ui.Text(c, detail).FontSize(11.5).TextColor(p.Warning)
+		ui.Text(c, detail).FontSize(FontLabel).TextColor(p.Warning)
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 			devName := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname)
 			if refresh && options.OnRefreshDevices != nil {
@@ -474,10 +474,10 @@ func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx local
 				if waitingFor == "" {
 					waitingFor = tx.DevicesUnnamed()
 				}
-				ui.Text(c.Key(key+"-setup-waiting"), tx.DevicePlacementSetupWaitingFmt(waitingFor)).FontSize(11.5).TextColor(p.Warning)
+				ui.Text(c.Key(key+"-setup-waiting"), tx.DevicePlacementSetupWaitingFmt(waitingFor)).FontSize(FontLabel).TextColor(p.Warning)
 			}
 			if setupErr != "" {
-				ui.Text(c.Key(key+"-setup-err"), setupErr).FontSize(11.5).TextColor(p.Danger)
+				ui.Text(c.Key(key+"-setup-err"), setupErr).FontSize(FontLabel).TextColor(p.Danger)
 			}
 		})
 	})
@@ -546,11 +546,11 @@ func devicePlacementCardLabel(cards []kongproto.NodeCard, hostID, rawLabel strin
 }
 
 func renderDeviceRequirements(c *ui.Context, key string, p Palette, tx locales.Messages, req *kongproto.DeviceRequirements, cards []kongproto.NodeCard, disabled bool) {
-	ui.Text(c, tx.DevicePlacementHint()).FontSize(12).TextColor(p.Muted)
-	ui.Text(c, tx.DeviceLabelsTitle()).FontSize(13).TextColor(p.Text)
+	ui.Text(c, tx.DevicePlacementHint()).FontSize(FontLabel).TextColor(p.Muted)
+	ui.Text(c, tx.DeviceLabelsTitle()).FontSize(FontBody).TextColor(p.Text)
 	labels := DevicePlacementLabels(cards, req.Labels)
 	if len(labels) == 0 {
-		ui.Text(c, tx.DevicePlacementNoLabels()).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, tx.DevicePlacementNoLabels()).FontSize(FontLabel).TextColor(p.Muted)
 	}
 	for _, label := range labels {
 		selected := slices.Contains(req.Labels, label)
@@ -569,7 +569,7 @@ func renderDeviceRequirements(c *ui.Context, key string, p Palette, tx locales.M
 }
 
 func renderDeviceMemoryMinimum(c *ui.Context, key string, p Palette, title, anyLabel string, value *uint64, disabled bool) {
-	ui.Text(c, title).FontSize(12).TextColor(p.Text)
+	ui.Text(c, title).FontSize(FontLabel).TextColor(p.Text)
 	options := []SelectOption{{Value: "0", Label: anyLabel}}
 	for _, gib := range []uint64{4, 8, 16, 32, 64, 128} {
 		options = append(options, SelectOption{Value: strconv.FormatUint(gib<<30, 10), Label: strconv.FormatUint(gib, 10) + " GiB"})

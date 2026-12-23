@@ -401,7 +401,7 @@ func (ctr *Controller) renderPreviewToolbar(c *ui.Context, args imagePreviewTool
 				kit.ApplyTouchPressScale(c, editBtn, 0.94, args.disableMotion)
 				editBtn.Children(func() {
 					kit.WSEditIcon.StandardView(c, args.white)
-					ui.Text(c, tx.AgentImageEditAction()).FontSize(11.5).FontWeight(500).TextColor(args.white).SingleLine()
+					ui.Text(c, tx.AgentImageEditAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(args.white).SingleLine()
 				})
 				ui.Box(c).Size(1, max(12, args.btnSize-10)).Background(ui.RGBA(255, 255, 255, 0.14)).Shrink(0)
 			}
@@ -410,7 +410,7 @@ func (ctr *Controller) renderPreviewToolbar(c *ui.Context, args imagePreviewTool
 			imagePreviewControl(c, "codex-image-preview-fit", tx.AgentImagePreviewFit(), args.fitBtnW, args.btnSize, args.zoom != 1,
 				func() { setZoom(1) }).Children(func() {
 				kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(args.fit*args.zoom*100)))))+"%").
-					FontSize(11).TextColor(args.white).FontFeatures("tnum").SingleLine(), false)
+					FontSize(kit.FontCaption).TextColor(args.white).FontFeatures("tnum").SingleLine(), false)
 			})
 			imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), args.btnSize, args.btnSize, args.zoom < args.maxZoom,
 				func() { setZoom(args.zoom * args.step) }).Children(func() { kit.NewTabIcon.StandardView(c, args.white) })
@@ -481,11 +481,11 @@ func (ctr *Controller) renderPreviewViewportAndCaption(c *ui.Context, args image
 			MaxWidth(max(float32(120), args.panelW-170)).SingleLine().Ellipsis("…")
 		if st.Width > 0 && st.Height > 0 {
 			ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(st.Width), strconv.Itoa(st.Height))).
-				FontSize(11).TextColor(args.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+				FontSize(kit.FontCaption).TextColor(args.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		if st.Size > 0 {
-			ui.Text(c, "·").FontSize(11).TextColor(args.whiteMuted).Shrink(0)
-			ui.Text(c, kit.FormatByteSize(st.Size)).FontSize(11).TextColor(args.whiteMuted).
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(args.whiteMuted).Shrink(0)
+			ui.Text(c, kit.FormatByteSize(st.Size)).FontSize(kit.FontCaption).TextColor(args.whiteMuted).
 				FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 	})

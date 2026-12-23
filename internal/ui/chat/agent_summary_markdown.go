@@ -58,7 +58,7 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 	}
 	if t == nil {
 		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
-			FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
+			FontSize(kit.FontLabel).TextColor(args.Tone).FillWidth().MinWidth(0)
 	}
 	projectRoot := args.ProjectRoot
 	if projectRoot == "" && args.BlockID != "" {
@@ -108,11 +108,11 @@ func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownR
 	}
 	fontSize := args.FontSize
 	if fontSize <= 0 {
-		fontSize = 13
+		fontSize = kit.FontBody
 	}
 	fontWeight := args.FontWeight
 	if fontWeight <= 0 {
-		fontWeight = 600
+		fontWeight = kit.WeightStrong
 	}
 	maxLines := args.MaxLines
 	if maxLines <= 0 {

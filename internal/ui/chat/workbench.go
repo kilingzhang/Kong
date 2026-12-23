@@ -98,7 +98,7 @@ func (a *Controller) RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Ele
 			}
 			draftRow.Children(func() {
 				kit.NewTabIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.WorkbenchNewDraftChat()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Grow(1)
+				ui.Text(c, tx.WorkbenchNewDraftChat()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Grow(1)
 			})
 			draftRow.OnClick(func() {
 				*args.Open = false
@@ -107,11 +107,11 @@ func (a *Controller) RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Ele
 				a.Host.InvalidateAllWindows()
 			})
 
-			ui.Text(c, tx.WorkbenchRecentSessionsHeading()).FontSize(10.5).FontWeight(600).
+			ui.Text(c, tx.WorkbenchRecentSessionsHeading()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				TextColor(tones.Tertiary).Padding(4, 8, 2, 8).SingleLine()
 
 			if len(recent) == 0 {
-				ui.Text(c, tx.WorkbenchNoMatchingSessions()).FontSize(11.5).
+				ui.Text(c, tx.WorkbenchNoMatchingSessions()).FontSize(kit.FontLabel).
 					TextColor(tones.Secondary).Padding(6, 8).SingleLine().Ellipsis("…")
 				return
 			}
@@ -138,7 +138,7 @@ func (a *Controller) RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Ele
 							if sess.HasActiveWork() {
 								ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
 							}
-							ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+							ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
 						row.OnClick(func() {

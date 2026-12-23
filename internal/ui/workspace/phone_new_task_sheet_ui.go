@@ -192,7 +192,7 @@ func (w *Controller) renderNewTaskSheetHeader(
 ) {
 	ui.Row(c.Key("phone-new-task-header")).FillWidth().Padding(2, 2, 4, 2).
 		AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, tx.MobileNewTaskTitle()).FontSize(17).FontWeight(700).
+		ui.Text(c, tx.MobileNewTaskTitle()).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
 			TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 
 		closeBtn := ui.ButtonBase(c.Key("phone-new-task-close")).Size(36, 36).Radius(18).
@@ -235,7 +235,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 		cardBg = p.Canvas
 	}
 	ui.Column(c.Key("new-task-proj-group")).FillWidth().MinWidth(0).Gap(6).Children(func() {
-		ui.Text(c, tx.MobileNewTaskProject()).FontSize(12.5).FontWeight(600).
+		ui.Text(c, tx.MobileNewTaskProject()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 			TextColor(p.Muted).Padding(0, 4)
 
 		card := ui.Column(c.Key("new-task-proj-card")).FillWidth().MinWidth(0).Radius(13).
@@ -246,7 +246,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 					Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).Label(tx.AgentAddProject())
 				addBtn.Children(func() {
 					kit.AgentFolderPlusIcon.StandardView(c, p.Accent)
-					ui.Text(c, tx.AgentAddProject()).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.AgentAddProject()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 				addBtn.OnClick(func() {
 					w.TouchHapticSelection(c)
@@ -263,7 +263,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 				ui.Row(c).Height(22).Padding(0, 7).Radius(7).Gap(4).AlignItems(ui.Center).
 					Shrink(0).Background(p.Text.Alpha(0.06)).Children(func() {
 					kit.SidebarMachineIcon.DrawView(c, 11.5, p.Muted, 0, true)
-					ui.Text(c, hostLbl).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+					ui.Text(c, hostLbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
 				})
 			}
 
@@ -292,7 +292,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 						kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
 							Dark: t.Dark, P: p, Name: curName, Size: 24, Radius: 6, FontSize: 10.5,
 						})
-						kit.ApplyContentMorphTransition(c, ui.Text(c, curName).FontSize(14).FontWeight(600).TextColor(p.Text).
+						kit.ApplyContentMorphTransition(c, ui.Text(c, curName).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 							Grow(1).MinWidth(0).SingleLine().Ellipsis("…"))
 						renderProjHostBadge(curHost)
 						kit.ChevronUpDown.StandardView(c, p.Muted).Shrink(0)
@@ -352,7 +352,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 										Radius:   6,
 										FontSize: 10.5,
 									})
-									ui.Text(c, projName).FontSize(14).FontWeight(500).TextColor(p.Text).
+									ui.Text(c, projName).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 									renderProjHostBadge(hostLbl)
 									if selected {
@@ -408,8 +408,8 @@ func (w *Controller) renderNewTaskWorktreeGroup(c *ui.Context, args newTaskWorkt
 		ui.Row(c.Key("new-task-wt-row")).FillWidth().MinHeight(52).Padding(10, 12).
 			Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.MobileNewTaskWorktree()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
-				ui.Text(c, tx.MobileNewTaskWorktreeDesc()).FontSize(11.5).TextColor(p.Muted).MaxLines(2)
+				ui.Text(c, tx.MobileNewTaskWorktree()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.MobileNewTaskWorktreeDesc()).FontSize(kit.FontLabel).TextColor(p.Muted).MaxLines(2)
 			})
 			c.Key("new-task-worktree-switch")
 			kit.SettingsSwitchKeyed(c, &draft.UseWorktree).Label(tx.MobileNewTaskWorktree())
@@ -428,11 +428,11 @@ func (w *Controller) renderNewTaskWorktreeGroup(c *ui.Context, args newTaskWorkt
 				ui.Row(c.Key("new-task-cur-branch-row")).FillWidth().MinHeight(42).
 					Padding(6, 12).Gap(8).AlignItems(ui.Center).Background(fieldBg).Children(func() {
 					kit.GitIcon.StandardView(c, p.Muted).Shrink(0)
-					ui.Text(c, tx.MobileNewTaskCurrentBranch()).FontSize(13).TextColor(p.Muted).Shrink(0).SingleLine()
+					ui.Text(c, tx.MobileNewTaskCurrentBranch()).FontSize(kit.FontBody).TextColor(p.Muted).Shrink(0).SingleLine()
 					ui.Box(c).Grow(1).MinWidth(8)
 					ui.Row(c.Key("new-task-cur-branch-pill")).Padding(3, 8).Radius(7).
 						Background(p.Text.Alpha(0.06)).MaxWidth(210).AlignItems(ui.Center).Children(func() {
-						kit.ApplyContentMorphTransition(c, ui.Text(c, currentBranch).FontSize(12.5).FontWeight(500).
+						kit.ApplyContentMorphTransition(c, ui.Text(c, currentBranch).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).
 							TextColor(p.Text).SingleLine().Ellipsis("…"))
 					})
 				})
@@ -454,7 +454,7 @@ func (w *Controller) renderNewTaskWorktreeGroup(c *ui.Context, args newTaskWorkt
 			branchRow.Children(func() {
 				kit.GitIcon.StandardView(c, p.Muted).Shrink(0)
 				in := ui.TextInputBase(c.Key("new-task-branch-in"), &draft.Branch).
-					Grow(1).FillHeight().MinWidth(0).FontSize(13.5).TextColor(p.Text).
+					Grow(1).FillHeight().MinWidth(0).FontSize(kit.FontReading).TextColor(p.Text).
 					Placeholder(placeholder).PlaceholderColor(p.Muted).
 					Label(placeholder)
 				focused := in.Focused()
@@ -623,19 +623,19 @@ func (w *Controller) renderNewTaskBranchDropdown(c *ui.Context, args newTaskWork
 		if st.Loading && len(st.Branches) == 0 {
 			ui.Row(c).FillWidth().Padding(12).Center().Gap(8).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
-				ui.Text(c, tx.MobileNewTaskBranchesLoading()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.MobileNewTaskBranchesLoading()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			return
 		}
 
 		if st.Err != "" && len(st.Branches) == 0 && currentBranch == "" {
 			ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(12.5).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(kit.FontBody).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
 				if hasCurProj {
 					retryBtn := ui.ButtonBase(c.Key("new-task-branch-retry")).Padding(5, 10).Radius(7).
 						Background(p.AccentContainer).Label(tx.MobileNewTaskBranchesRetry())
 					retryBtn.Children(func() {
-						ui.Text(c, tx.MobileNewTaskBranchesRetry()).FontSize(12).FontWeight(600).TextColor(p.Accent).SingleLine()
+						ui.Text(c, tx.MobileNewTaskBranchesRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 					})
 					retryBtn.OnClick(func() {
 						w.TouchHapticSelection(c)
@@ -654,7 +654,7 @@ func (w *Controller) renderNewTaskBranchDropdown(c *ui.Context, args newTaskWork
 		selectedBranch := strings.TrimSpace(draft.Branch)
 
 		if len(options) == 0 && query == "" {
-			ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(12.5).TextColor(p.Muted).Padding(12)
+			ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(kit.FontBody).TextColor(p.Muted).Padding(12)
 			return
 		}
 
@@ -692,7 +692,7 @@ func (w *Controller) renderNewTaskBranchDropdown(c *ui.Context, args newTaskWork
 						kit.ApplyTouchPressScaleTarget(c, customBtn, vis, 0.985, disableMotion)
 						vis.Children(func() {
 							kit.GitIcon.StandardView(c, p.Accent).Shrink(0)
-							ui.Text(c, customLbl).FontSize(13.5).FontWeight(500).TextColor(p.Accent).
+							ui.Text(c, customLbl).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Accent).
 								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 						})
 					})
@@ -728,11 +728,11 @@ func (w *Controller) renderNewTaskBranchDropdown(c *ui.Context, args newTaskWork
 								iconCol = p.Accent
 							}
 							kit.GitIcon.StandardView(c, iconCol).Shrink(0)
-							fw := 500
+							fw := kit.WeightMedium
 							if selected {
-								fw = 600
+								fw = kit.WeightStrong
 							}
-							ui.Text(c, item.Name).FontSize(13.5).FontWeight(fw).TextColor(p.Text).
+							ui.Text(c, item.Name).FontSize(kit.FontReading).FontWeight(fw).TextColor(p.Text).
 								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 							if item.IsCurrent {
 								curBadgeBg := badgeBg
@@ -740,12 +740,12 @@ func (w *Controller) renderNewTaskBranchDropdown(c *ui.Context, args newTaskWork
 									curBadgeBg = p.Accent.Alpha(0.15)
 								}
 								ui.Row(c).Padding(2, 6).Radius(5).Background(curBadgeBg).Shrink(0).Children(func() {
-									ui.Text(c, tx.FilePreviewAgentContextCurrent()).FontSize(10.5).FontWeight(600).
+									ui.Text(c, tx.FilePreviewAgentContextCurrent()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 										TextColor(p.Accent).SingleLine()
 								})
 							} else if item.Remote {
 								ui.Row(c).Padding(2, 6).Radius(5).Background(p.Text.Alpha(0.06)).Shrink(0).Children(func() {
-									ui.Text(c, tx.MobileNewTaskBranchRemoteTag()).FontSize(10.5).FontWeight(500).
+									ui.Text(c, tx.MobileNewTaskBranchRemoteTag()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 										TextColor(p.Muted).SingleLine()
 								})
 							}
@@ -790,7 +790,7 @@ func (w *Controller) renderNewTaskContinueFooter(
 		}
 		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.96, disableMotion)
 		vis.Children(func() {
-			ui.Text(c, tx.AgentNewSession()).FontSize(15).FontWeight(600).TextColor(fg).SingleLine()
+			ui.Text(c, tx.AgentNewSession()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 		})
 	})
 	kit.BindTouchClick(c, btn, func() {

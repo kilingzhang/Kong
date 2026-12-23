@@ -359,7 +359,7 @@ func (a *Controller) renderRunningTurnTrace(
 ) {
 	sv, traceKey, t, p, tx, pv, blockID := tc.Sv, tc.TraceKey, tc.T, tc.P, tc.Tx, tc.Pv, tc.BlockID
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	if len(groups) == 0 {
 		if sv.Disclosures.TraceWasRunning == nil {
 			sv.Disclosures.TraceWasRunning = make(map[string]bool)
@@ -522,7 +522,7 @@ func (a *Controller) renderWorkedForDisclosure(
 ) {
 	t, p, tx, pv, sv, projectRoot, traceKey := tc.T, tc.P, tc.Tx, tc.Pv, tc.Sv, tc.ProjectRoot, tc.TraceKey
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	workedGroups := groups
 	var standaloneRichGroups []AgentTimelineGroup
@@ -692,7 +692,7 @@ func (a *Controller) renderSettledNoReplyHint(c *ui.Context, tc AgentTimelineTra
 		return
 	}
 	ui.Text(c, hint).
-		FontSize(a.Host.ScaledDocFont(12.5)).
+		FontSize(a.Host.ScaledDocFont(kit.FontBody)).
 		TextColor(kit.AgentTraceMetaColor(tc.T.Dark, tc.P, false))
 }
 

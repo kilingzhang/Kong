@@ -99,7 +99,7 @@ func renderSearchCmdBar(c *ui.Context, rc searchRenderCtx, fullCmd bool, rPad fl
 		Background(rc.ct.SubHeaderBg).MinWidth(0)
 	cmdRow.Children(func() {
 		rt := ui.RichText(c,
-			ui.Span{Text: "$ ", Color: rc.tones.Tertiary, Weight: 600},
+			ui.Span{Text: "$ ", Color: rc.tones.Tertiary, Weight: kit.WeightStrong},
 			ui.Span{Text: rc.cmd, Color: rc.tones.Secondary},
 		).Font(rc.monoFont).FontSize(rc.smallFont).MinWidth(0)
 		if !fullCmd && rc.cmdClamped {
@@ -265,7 +265,7 @@ func (ctrl *Controller) renderSearchSlice(c *ui.Context, rc searchRenderCtx, sta
 					}
 					fBtn.Children(func() {
 						kit.ToolFileIcon(row.file).StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, rel).Font(rc.monoFont).FontSize(rc.smallFont).FontWeight(500).TextColor(p.Text).
+						ui.Text(c, rel).Font(rc.monoFont).FontSize(rc.smallFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 						if fBtn.Hovered() {
 							kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
@@ -278,7 +278,7 @@ func (ctrl *Controller) renderSearchSlice(c *ui.Context, rc searchRenderCtx, sta
 				} else {
 					ui.Row(c).Height(21).Padding(0, 6).Radius(5).Gap(5).AlignItems(ui.Center).Background(ct.BadgeBg).MinWidth(0).Children(func() {
 						kit.ToolFileIcon(row.file).StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, rel).Font(rc.monoFont).FontSize(rc.smallFont).FontWeight(500).TextColor(p.Text).
+						ui.Text(c, rel).Font(rc.monoFont).FontSize(rc.smallFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
 				}

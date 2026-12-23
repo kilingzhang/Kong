@@ -135,7 +135,7 @@ func (a *Controller) renderAgentContextCompactAction(c *ui.Context, args agentCo
 		if compacting {
 			fg = tones.Tertiary
 		}
-		ui.Text(c, compactLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, compactLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 	compactBtn.OnClick(func() {
 		pv.ReqDeck.ContextPopoverOpen = false
@@ -179,10 +179,10 @@ func (a *Controller) renderAgentContextModelFilterRow(c *ui.Context, args agentC
 						Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
 						Label(chip.Label).Tooltip(chip.Tooltip).AccessSelected(active)
 					fg := tones.Secondary
-					weight := 500
+					weight := kit.WeightMedium
 					if active {
 						fg = p.Text
-						weight = 600
+						weight = kit.WeightStrong
 						if t.Dark {
 							btn.Background(ui.RGBA(255, 255, 255, 0.13)).Border(0.5, ui.RGBA(255, 255, 255, 0.22))
 						} else {
@@ -200,7 +200,7 @@ func (a *Controller) renderAgentContextModelFilterRow(c *ui.Context, args agentC
 						fg = p.Text
 					}
 					btn.Children(func() {
-						ui.Text(c, chip.Label).FontSize(10.5).FontWeight(weight).TextColor(fg).SingleLine()
+						ui.Text(c, chip.Label).FontSize(kit.FontCaption).FontWeight(weight).TextColor(fg).SingleLine()
 					})
 					btn.OnClick(func() {
 						if chip.Id != "" && loc.selectedModel == chip.Id {
@@ -226,19 +226,19 @@ func (a *Controller) renderAgentContextBreakdownSummary(c *ui.Context, args agen
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Text(c, scopeTitle).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine().Shrink(0)
+				ui.Text(c, scopeTitle).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Shrink(0)
 				if scope.calls > 0 {
-					ui.Text(c, "·").FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-					ui.Text(c, tx.AgentContextCallsFmt(strconv.Itoa(scope.calls))).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, tx.AgentContextCallsFmt(strconv.Itoa(scope.calls))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 			})
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, formatAgentTokenCount(scope.total)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Text(c, "·").FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, formatAgentTokenCount(scope.total)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+				ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				if priced {
-					ui.Text(c, costStr).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+					ui.Text(c, costStr).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 				} else {
-					ui.Text(c, tx.AgentContextCostUnpriced()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, tx.AgentContextCostUnpriced()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 			})
 		})
@@ -253,24 +253,24 @@ func (a *Controller) renderAgentContextBreakdownSummary(c *ui.Context, args agen
 		}
 		ui.Row(c).FillWidth().Radius(8).Background(statCardBg).Border(0.5, statCardBorder).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Padding(7, 10).Gap(2).Children(func() {
-				ui.Text(c, tx.AgentContextInput()).FontSize(10.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
-				ui.Text(c, formatAgentTokenCount(scope.input)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.AgentContextInput()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, formatAgentTokenCount(scope.input)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 			})
 			ui.Box(c).Width(0.5).Height(26).Background(statDivider).Shrink(0)
 			ui.Column(c).Grow(1.35).MinWidth(0).Padding(7, 10).Gap(2).Children(func() {
-				ui.Text(c, tx.AgentContextCached()).FontSize(10.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, tx.AgentContextCached()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Tertiary).SingleLine()
 				ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, formatAgentTokenCount(scope.cached)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+					ui.Text(c, formatAgentTokenCount(scope.cached)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 					if scope.hasCache {
 						cacheCol := wireinspector.CacheColor(scope.cacheRate, p)
-						ui.Text(c, formatAgentContextCachePct(scope.cacheRate)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(cacheCol).SingleLine().Shrink(0)
+						ui.Text(c, formatAgentContextCachePct(scope.cacheRate)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(cacheCol).SingleLine().Shrink(0)
 					}
 				})
 			})
 			ui.Box(c).Width(0.5).Height(26).Background(statDivider).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Padding(7, 10).Gap(2).Children(func() {
-				ui.Text(c, tx.AgentContextOutput()).FontSize(10.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
-				ui.Text(c, formatAgentTokenCount(scope.output)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.AgentContextOutput()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, formatAgentTokenCount(scope.output)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 			})
 		})
 	})
@@ -304,21 +304,21 @@ func (a *Controller) renderAgentContextFooter(c *ui.Context, args agentContextFo
 		footerRow.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				if compacting {
-					ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.AgentCompactingAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				} else if tu.TotalTokens > 0 {
 					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.AgentContextSessionTotal()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-						ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(tu.TotalTokens))).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.AgentContextSessionTotal()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
+						ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(tu.TotalTokens))).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 					})
 					if tu.InputTokens > 0 || tu.CachedInputTokens > 0 || tu.OutputTokens > 0 {
 						ui.Text(c, tx.AgentContextSessionBreakdown(
 							formatAgentTokenCount(tu.InputTokens),
 							formatAgentTokenCount(tu.CachedInputTokens),
 							formatAgentTokenCount(tu.OutputTokens),
-						)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
+						)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
 					}
 				} else {
-					ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				}
 			})
 			a.renderAgentContextCompactAction(c, args, false)
@@ -336,11 +336,11 @@ func (a *Controller) renderAgentContextFooter(c *ui.Context, args agentContextFo
 			a.renderAgentContextModelFilterRow(c, args, modelStats)
 		}
 		if compacting {
-			ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentCompactingAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		} else if scope.total > 0 {
 			a.renderAgentContextBreakdownSummary(c, args, scope, activeModel)
 		} else {
-			ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		}
 		a.renderAgentContextCompactAction(c, args, true)
 	})

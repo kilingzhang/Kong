@@ -83,9 +83,9 @@ func (a *Controller) renderAgentVisualNotice(c *ui.Context, args agentVisualNoti
 			kit.RenderPixelOrbitSpinner(c, 16, dark, args.P, a.Host.AgentMotionDisabled(c))
 		})
 		ui.Column(c.Key(args.Key + "-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(args.P.Text).
+			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(args.P.Text).
 				SingleLine().Ellipsis("…")
-			ui.Text(c, args.Note).FontSize(11.5).TextColor(args.Tones.Secondary).
+			ui.Text(c, args.Note).FontSize(kit.FontLabel).TextColor(args.Tones.Secondary).
 				SingleLine().Ellipsis("…")
 		})
 		if args.OnRetry == nil {
@@ -101,7 +101,7 @@ func (a *Controller) renderAgentVisualNotice(c *ui.Context, args agentVisualNoti
 			btn.Background(args.P.Text.Alpha(0.06))
 		}
 		btn.Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(args.P.Text).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(args.P.Text).SingleLine()
 		})
 		btn.OnClick(args.OnRetry)
 	})
@@ -113,6 +113,6 @@ func (a *Controller) renderAgentVisualFullscreenPlaceholder(c *ui.Context, key s
 	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Height(max(height, 48)).Center().Gap(6).
 		Background(p.Text.Alpha(0.025)).Children(func() {
 		kit.RDFullScreenIcon.StandardView(c, tones.Tertiary)
-		ui.Text(c, tx.AgentCardShowingFullScreen()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+		ui.Text(c, tx.AgentCardShowingFullScreen()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 	})
 }

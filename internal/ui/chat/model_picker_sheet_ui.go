@@ -142,7 +142,7 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 					ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
 						lbl := ui.Text(c, row.Label).FontSize(rm.labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 						if isActive {
-							lbl.FontWeight(600)
+							lbl.FontWeight(kit.WeightStrong)
 							kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
@@ -151,13 +151,13 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 			} else {
 				lbl := ui.Text(c, row.Label).FontSize(rm.labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 				if isActive {
-					lbl.FontWeight(600)
+					lbl.FontWeight(kit.WeightStrong)
 					kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 				}
 				ui.Box(c).Grow(1).MinWidth(4)
 			}
 			if row.ShowAgent {
-				ui.Text(c, row.AgentLabel).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, row.AgentLabel).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 			if agentSliceHasModality(row.Modalities, "image") {
 				ui.Box(c.Key("model-mod-vis-" + keyID + "-" + keySuffix)).Shrink(0).
@@ -168,7 +168,7 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 					Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() { kit.AudioWaveIcon.StandardView(c, tones.Tertiary) })
 			}
 			if showShortcut != "" {
-				ui.Text(c, showShortcut).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, showShortcut).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 		})
 		item.OnClick(func() {
@@ -225,11 +225,11 @@ func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCt
 		return
 	}
 	rm := modelPickerRowMetrics{
-		rowH: 30, starSize: 26, rowPadEnd: 12, itemRadius: 6, itemPadX: 8, itemGap: 6, labelFontSize: 12.5, subFontSize: 11,
+		rowH: 30, starSize: 26, rowPadEnd: 12, itemRadius: 6, itemPadX: 8, itemGap: 6, labelFontSize: kit.FontBody, subFontSize: kit.FontCaption,
 	}
 	if fc.sheet {
 		rm = modelPickerRowMetrics{
-			rowH: 46, starSize: 44, rowPadEnd: 8, itemRadius: 10, itemPadX: 10, itemGap: 8, labelFontSize: 14, subFontSize: 12,
+			rowH: 46, starSize: 44, rowPadEnd: 8, itemRadius: 10, itemPadX: 10, itemGap: 8, labelFontSize: kit.FontReading, subFontSize: kit.FontLabel,
 		}
 	}
 	maxHotkeys := 4
@@ -316,12 +316,12 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 							} else {
 								icon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
 							}
-							lbl := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(txtCol)
+							lbl := ui.Text(c, label).FontSize(kit.FontBody).SingleLine().TextColor(txtCol)
 							if active {
-								lbl.FontWeight(600)
+								lbl.FontWeight(kit.WeightStrong)
 							}
 							if badge > 0 {
-								ui.Text(c, strconv.Itoa(badge)).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
+								ui.Text(c, strconv.Itoa(badge)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
 							}
 						})
 						pill.OnClick(func() {

@@ -178,17 +178,17 @@ func (w *Controller) renderPhoneNodesSummary(
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
 			kit.ApplyNumericRollTransition(c,
-				ui.Text(c, tx.MobileNodesOnlineFmt(online, total)).FontSize(12.5).FontWeight(500).
+				ui.Text(c, tx.MobileNodesOnlineFmt(online, total)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).
 					FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0), false)
 			if running > 0 {
-				ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.5)).Shrink(0)
+				ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(p.Muted.Alpha(0.5)).Shrink(0)
 				kit.ApplyNumericRollTransition(c,
-					ui.Text(c, tx.MobileNodesRunningCountFmt(running)).FontSize(12.5).FontWeight(600).
+					ui.Text(c, tx.MobileNodesRunningCountFmt(running)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 						FontFeatures("tnum").TextColor(p.Accent).SingleLine().Shrink(0), false)
 			}
 		})
 		w.renderPhoneNodesPairButton(c, phoneNodesPairButtonOpts{
-			p: p, tx: tx, key: "phone-nodes-pair-btn", height: 32, fontSize: 12.5, disableMotion: disableMotion,
+			p: p, tx: tx, key: "phone-nodes-pair-btn", height: 32, fontSize: kit.FontBody, disableMotion: disableMotion,
 		})
 	})
 }
@@ -234,7 +234,7 @@ func (w *Controller) renderPhoneNodesPairButton(c *ui.Context, o phoneNodesPairB
 		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.94, disableMotion)
 		vis.Children(func() {
 			kit.AddIcon.DrawView(c, fontSize+0.5, fg, 0, true)
-			ui.Text(c, label).FontSize(fontSize).FontWeight(600).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(fontSize).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 		})
 	})
 	kit.BindTouchClick(c, btn, func() {
@@ -267,12 +267,12 @@ func (w *Controller) renderPhoneNodesHostCard(
 			w.renderPhoneNodesDeviceTile(c, t, p, card)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Justify(ui.Center).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, hostLabel).FontSize(15.5).FontWeight(600).TextColor(p.Text).
+					ui.Text(c, hostLabel).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					if card.IsLocal {
 						ui.Box(c).Height(18).Padding(0, 6).Radius(9).Center().
 							Background(p.Text.Alpha(0.06)).Shrink(0).Children(func() {
-							ui.Text(c, thisComputerBadge(tx)).FontSize(10.5).FontWeight(600).
+							ui.Text(c, thisComputerBadge(tx)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								TextColor(p.Muted).SingleLine()
 						})
 					}
@@ -351,7 +351,7 @@ func (w *Controller) renderPhoneNodesRunningBadge(c *ui.Context, p kit.Palette, 
 	badge.Children(func() {
 		ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
 		kit.ApplyNumericRollTransition(c,
-			ui.Text(c, tx.MobileNodesRunningCountFmt(count)).FontSize(11).FontWeight(600).
+			ui.Text(c, tx.MobileNodesRunningCountFmt(count)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				FontFeatures("tnum").TextColor(p.Accent).SingleLine(), false)
 	})
 }
@@ -372,14 +372,14 @@ func (w *Controller) renderPhoneNodesMetaLine(c *ui.Context, p kit.Palette, tx l
 
 	ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, statusText).FontSize(12).FontWeight(500).TextColor(statusCol).Shrink(0)
+			ui.Text(c, statusText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(statusCol).Shrink(0)
 			if transport != "" {
-				ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.5)).Shrink(0)
-				ui.Text(c, transport).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(p.Muted.Alpha(0.5)).Shrink(0)
+				ui.Text(c, transport).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(1).MinWidth(0)
 			}
 		})
 		if specLine != "" {
-			ui.Text(c, specLine).FontSize(12).TextColor(p.Muted).
+			ui.Text(c, specLine).FontSize(kit.FontLabel).TextColor(p.Muted).
 				SingleLine().Ellipsis("…")
 		}
 	})
@@ -457,13 +457,13 @@ func thisComputerBadge(tx locales.Messages) string {
 
 func (w *Controller) renderPhoneNodesSectionTitle(c *ui.Context, p kit.Palette, key, title string, count int, accentCount bool) {
 	ui.Row(c.Key(key)).FillWidth().Padding(2, 4, 0, 4).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Muted).SingleLine()
+		ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
 		if count > 0 {
 			countCol := p.Muted.Alpha(0.72)
 			if accentCount {
 				countCol = p.Accent
 			}
-			kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(count)).FontSize(12.5).FontWeight(600).
+			kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(count)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 				FontFeatures("tnum").TextColor(countCol).SingleLine(), false)
 		}
 	})
@@ -509,9 +509,9 @@ func (w *Controller) renderPhoneNodesResidentCard(
 				ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(9, 9).Radius(4.5).
 					Background(statusCol).Border(1.5, kit.PhoneCardOpaqueSurface(t.Dark, p)).AccessHidden(true)
 			})
-			ui.Text(c, label).FontSize(15.5).FontWeight(600).TextColor(p.Text).
+			ui.Text(c, label).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			kit.ApplyContentMorphTransition(c, ui.Text(c, badgeText).FontSize(12).FontWeight(500).TextColor(statusCol).SingleLine().Shrink(0))
+			kit.ApplyContentMorphTransition(c, ui.Text(c, badgeText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(statusCol).SingleLine().Shrink(0))
 		})
 
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -528,7 +528,7 @@ func (w *Controller) renderPhoneNodesResidentCard(
 				kit.ApplyTouchPressScaleTarget(c, expBtn, vis, 0.95, disableMotion)
 				vis.Children(func() {
 					kit.RDFullScreenIcon.DrawView(c, 13.5, expFg, 0, true)
-					ui.Text(c, tx.MobileRDPiPExpand()).FontSize(13).FontWeight(600).TextColor(expFg).SingleLine()
+					ui.Text(c, tx.MobileRDPiPExpand()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(expFg).SingleLine()
 				})
 			})
 			expBtn.OnClick(func() {
@@ -593,12 +593,12 @@ func (w *Controller) renderPhoneNodesEmpty(
 		tile.Children(func() {
 			kit.MobileNodesIcon.DrawView(c, 28, p.Accent, 0, true)
 		})
-		ui.Text(c, tx.MobileNodesEmptyTitle()).FontSize(17).FontWeight(600).
+		ui.Text(c, tx.MobileNodesEmptyTitle()).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
 			TextColor(p.Text).TextAlign(ui.Center)
-		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(13).TextColor(p.Muted).
+		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(kit.FontBody).TextColor(p.Muted).
 			TextAlign(ui.Center).MaxWidth(286)
 		w.renderPhoneNodesPairButton(c, phoneNodesPairButtonOpts{
-			p: p, tx: tx, key: "phone-nodes-empty-pair", filled: true, height: 38, fontSize: 13.5, disableMotion: disableMotion,
+			p: p, tx: tx, key: "phone-nodes-empty-pair", filled: true, height: 38, fontSize: kit.FontReading, disableMotion: disableMotion,
 		})
 	})
 }
@@ -615,7 +615,7 @@ func (w *Controller) renderPhoneNodesPairHint(c *ui.Context, t *ui.Theme, p kit.
 		tile.Children(func() {
 			kit.MobileNodesIcon.DrawView(c, 16, p.Accent, 0, true)
 		})
-		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(12.5).TextColor(p.Muted).
+		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(kit.FontBody).TextColor(p.Muted).
 			MaxLines(2).Grow(1).MinWidth(0)
 	})
 }

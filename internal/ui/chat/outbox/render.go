@@ -100,7 +100,7 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 				Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).
 				Background(chipBg).Border(0.5, p.Border.Alpha(0.55)).Children(func() {
 				icon.StandardView(c, opts.SecondaryColor).Shrink(0)
-				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 			})
 		}
 		for idx, att := range item.Attachments {
@@ -119,7 +119,7 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 				Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).
 				Background(chipBg).Border(0.5, p.Border.Alpha(0.55)).Children(func() {
 				ctrl.host.FileIcon(att).StandardView(c, opts.SecondaryColor).Shrink(0)
-				ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 			})
 		}
 	})
@@ -132,12 +132,12 @@ func (ctrl *Controller) renderMeta(c *ui.Context, t *ui.Theme, opts RenderOpts, 
 		switch item.State {
 		case StateSending:
 			kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
-			ui.Text(c, tx.MobileOutboxSending()).FontSize(11.5).TextColor(opts.SecondaryColor).SingleLine()
+			ui.Text(c, tx.MobileOutboxSending()).FontSize(kit.FontLabel).TextColor(opts.SecondaryColor).SingleLine()
 		case StateFailed:
 			ctrl.renderFailedMeta(c, opts, item, disableMotion)
 		default:
 			ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
-			ui.Text(c, tx.MobileOutboxWaiting()).FontSize(11.5).TextColor(opts.SecondaryColor).SingleLine()
+			ui.Text(c, tx.MobileOutboxWaiting()).FontSize(kit.FontLabel).TextColor(opts.SecondaryColor).SingleLine()
 		}
 
 		if item.State != StateSending {
@@ -145,7 +145,7 @@ func (ctrl *Controller) renderMeta(c *ui.Context, t *ui.Theme, opts RenderOpts, 
 				Padding(0, 8).Radius(6).Center().Label(tx.MobileOutboxEdit())
 			kit.ApplyTouchPressScale(c, editBtn, 0.94, disableMotion)
 			editBtn.Children(func() {
-				ui.Text(c, tx.MobileOutboxEdit()).FontSize(11.5).FontWeight(500).TextColor(opts.SecondaryColor).SingleLine()
+				ui.Text(c, tx.MobileOutboxEdit()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(opts.SecondaryColor).SingleLine()
 			})
 			editBtn.OnClick(func() {
 				ctrl.host.TouchHapticSelection(c)
@@ -156,7 +156,7 @@ func (ctrl *Controller) renderMeta(c *ui.Context, t *ui.Theme, opts RenderOpts, 
 				Padding(0, 8).Radius(6).Center().Label(tx.MobileOutboxCancel())
 			kit.ApplyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.MobileOutboxCancel()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
+				ui.Text(c, tx.MobileOutboxCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
 				ctrl.host.TouchHapticLight(c)
@@ -174,12 +174,12 @@ func (ctrl *Controller) renderFailedMeta(c *ui.Context, opts RenderOpts, item En
 	if item.LastError != "" {
 		errLbl = item.LastError
 	}
-	ui.Text(c, errLbl).FontSize(11.5).TextColor(p.Danger).MaxWidth(180).SingleLine().Ellipsis("…").Selectable()
+	ui.Text(c, errLbl).FontSize(kit.FontLabel).TextColor(p.Danger).MaxWidth(180).SingleLine().Ellipsis("…").Selectable()
 	retryBtn := ui.ButtonBase(c.Key("outbox-retry-"+item.ID)).MinHeight(ctrl.host.TouchControlSize(c, 24)).
 		Padding(0, 8).Radius(6).Center().Label(tx.RemoteRetry())
 	kit.ApplyTouchPressScale(c, retryBtn, 0.94, disableMotion)
 	retryBtn.Children(func() {
-		ui.Text(c, tx.RemoteRetry()).FontSize(11.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+		ui.Text(c, tx.RemoteRetry()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 	})
 	retryBtn.OnClick(func() {
 		ctrl.host.TouchHapticLight(c)
@@ -190,7 +190,7 @@ func (ctrl *Controller) renderFailedMeta(c *ui.Context, opts RenderOpts, item En
 			Padding(0, 8).Radius(6).Center().Label(tx.ChatTransSkipAndSend())
 		kit.ApplyTouchPressScale(c, skipBtn, 0.94, disableMotion)
 		skipBtn.Children(func() {
-			ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(11.5).FontWeight(500).TextColor(opts.SecondaryColor).SingleLine()
+			ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(opts.SecondaryColor).SingleLine()
 		})
 		skipBtn.OnClick(func() {
 			ctrl.host.TouchHapticLight(c)

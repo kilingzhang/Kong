@@ -141,7 +141,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 		camH := max(float32(180), min(float32(320), bodyMaxH))
 		panel.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				ui.Text(c, tx.RemoteScanQR()).FontSize(16).FontWeight(600).TextColor(p.Text).Grow(1)
+				ui.Text(c, tx.RemoteScanQR()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1)
 				kit.SettingsHeaderActionButton(c, "qr-scan-cancel", p, tx.ServerCancel()).OnClick(a.closeMobileQRScanner)
 			})
 			ui.Box(c.Key("qr-camera-frame")).Grow(1).FillWidth().MinHeight(camH).Radius(12).Clip().
@@ -150,7 +150,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 					ui.WebView(c, a.subsystems.qrScanner.cam).Fill()
 				}
 			})
-			ui.Text(c, tx.RemoteScanQRHint()).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.RemoteScanQRHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			services := c.Services()
 			kit.SettingsButton(c, "qr-scan-paste", p, tx.DevicesJoinPasteLink()).FillWidth().MinHeight(44).OnClick(func() {
 				clip := services.ReadClipboard()

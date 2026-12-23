@@ -133,7 +133,7 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	meBtn.Children(func() {
 		if orchActive {
 			kit.AgentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
+			ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
 			return
 		}
 		iconCol := tones.Secondary
@@ -145,15 +145,15 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 		} else {
 			kit.EngineBrandIcon(effEngine).DrawView(c, 13, iconCol, 0, false).Shrink(0)
 		}
-		ui.Text(c, modelLabel).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
+		ui.Text(c, modelLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
 		if effortLabel != "" && !compactSideChat {
 			effCol := tones.Secondary
 			if ultraActive {
 				effCol = p.Accent
 			}
 			renderEffort := func() {
-				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				kit.RenderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: 12, Weight: 400, Color: effCol, DisableMotion: disableMotion})
+				ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				kit.RenderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: kit.FontLabel, Weight: kit.WeightRegular, Color: effCol, DisableMotion: disableMotion})
 			}
 			if desktopRow {
 				ui.Row(c.Key("composer-effort-group-" + blk.ID)).Gap(meGap).AlignItems(ui.Center).Shrink(0).Children(renderEffort)
@@ -247,7 +247,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 				}
 				if showBranch {
 					if showFolderSelect && !compactDocked {
-						ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					}
 					canSwitchBranch := !isSideChat && !proj.IsCreation()
 					if canSwitchBranch {
@@ -279,7 +279,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 						branchEl.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
 							kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 							if !iconOnlyBranch {
-								ui.Text(c, branch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
+								ui.Text(c, branch).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
 							}
 						})
 					}

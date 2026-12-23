@@ -393,7 +393,7 @@ func (a *Controller) renderBubbleRow(c *ui.Context, rc *chatPaneRenderCtx, it *A
 		}
 		el.Children(func() {
 			clock := func() {
-				ui.Text(c, a.bubbleTime(c, rc, it)).FontSize(11).FontFeatures("tnum").TextColor(rc.Tones.Tertiary).SingleLine()
+				ui.Text(c, a.bubbleTime(c, rc, it)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(rc.Tones.Tertiary).SingleLine()
 			}
 			if mine {
 				clock()
@@ -439,7 +439,7 @@ func (a *Controller) renderBotAct(c *ui.Context, rc *chatPaneRenderCtx, key stri
 	open := rc.Sv.Disclosures.WorkedFor[stateKey]
 	font := float32(12)
 	if kit.IsPhoneWorkspace(c) {
-		font = 13
+		font = kit.FontBody
 	}
 	ui.Column(c.Key("bot-act-" + key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
 		line := ui.ButtonBase(c.Key("bot-act-line")).MinHeight(font*1.4+6).Padding(2, 9).Radius(9).Gap(7).AlignItems(ui.Center).MinWidth(0).MaxWidthPercent(92).Label(act.text)

@@ -20,7 +20,7 @@ import (
 
 func renderAgentHighlightedFilePath(c *ui.Context, p kit.Palette, tones kit.AgentTones, path string, indices []int) {
 	if len(indices) == 0 {
-		ui.Text(c, path).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, path).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		return
 	}
 	runes := []rune(path)
@@ -44,9 +44,9 @@ func renderAgentHighlightedFilePath(c *ui.Context, p kit.Palette, tones kit.Agen
 		}
 		seg := string(runes[curStart:i])
 		if curHit {
-			spans = append(spans, ui.Span{Text: seg, Size: 12.5, Weight: 600, Color: p.Accent})
+			spans = append(spans, ui.Span{Text: seg, Size: kit.FontBody, Weight: kit.WeightStrong, Color: p.Accent})
 		} else {
-			spans = append(spans, ui.Span{Text: seg, Size: 12.5, Weight: 400, Color: tones.Secondary})
+			spans = append(spans, ui.Span{Text: seg, Size: kit.FontBody, Weight: kit.WeightRegular, Color: tones.Secondary})
 		}
 		curStart = i
 		if i < len(runes) {
@@ -285,7 +285,7 @@ func renderAgentComposerDropOverlay(c *ui.Context, p kit.Palette, surf kit.Agent
 		} else {
 			kit.AgentPaperclipIcon.StandardView(c, p.Accent).Shrink(0)
 		}
-		ui.Text(c, hint).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+		ui.Text(c, hint).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 	})
 }
 
@@ -323,7 +323,7 @@ func (a *Controller) renderAgentComposerImageChip(c *ui.Context, args AgentCompo
 					kit.AgentVisionIcon.StandardView(c, tones.Secondary)
 				})
 			}
-			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+			ui.Text(c, displayName).FontSize(kit.FontLabel).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 		})
 		if imageOpen {
 			editBtn := ui.ButtonBase(c.Key("chip-edit-"+blk.ID+"-"+strconv.Itoa(i))).
@@ -391,14 +391,14 @@ func (a *Controller) renderAgentComposerAudioChip(c *ui.Context, args AgentCompo
 			lblBtn.OnClick(func() { a.Host.PreviewMedia(blk.ID, projectRoot, m, displayName) })
 		}
 		lblBtn.Children(func() {
-			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
+			ui.Text(c, displayName).FontSize(kit.FontLabel).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 		})
 		if dur > 0 || active {
 			shownClock := kit.FormatAudioClock(dur)
 			if active && dur > 0 {
 				shownClock = kit.FormatAudioClock(pos) + "/" + kit.FormatAudioClock(dur)
 			}
-			ui.Text(c, shownClock).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+			ui.Text(c, shownClock).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		}
 		renderRemove()
 	})
@@ -425,7 +425,7 @@ func (a *Controller) renderAgentComposerFileChip(c *ui.Context, args AgentCompos
 		}
 		openBtn.Children(func() {
 			kit.AgentPaperclipIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(160).SingleLine().Ellipsis("…")
+			ui.Text(c, displayName).FontSize(kit.FontLabel).TextColor(p.Text).MaxWidth(160).SingleLine().Ellipsis("…")
 		})
 		renderRemove()
 	})
@@ -539,14 +539,14 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 		banner.Children(func() {
 			if !compactStack {
 				kit.MicIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-				ui.Text(c, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 				renderSettings()
 				renderDismiss()
 				return
 			}
 			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				kit.MicIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-				ui.Text(c, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 				renderDismiss()
 			})
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderSettings)
@@ -605,7 +605,7 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 			banner.FillWidth().Padding(5, 6, 5, 10).Gap(8).AlignItems(ui.Center)
 			banner.Children(func() {
 				warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-				ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 				if hasBest {
 					renderSwitch()
 				}
@@ -617,7 +617,7 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 		banner.Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-				ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 			})
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderSwitch)
@@ -642,7 +642,7 @@ func (a *Controller) renderAgentVoiceRecordingBar(c *ui.Context, args AgentCompo
 		kit.RenderPixelStateDot(c, 8, p.Danger, p.Danger.Mix(ui.Hex("#ffffff"), 0.35), true, disableMotion)
 	})
 
-	ui.Text(c, kit.FormatAudioClock(elapsed)).FontSize(12).FontWeight(500).
+	ui.Text(c, kit.FormatAudioClock(elapsed)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 		FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 
 	waveTip := tx.AgentVoiceRecording()
@@ -720,7 +720,7 @@ func (a *Controller) renderAgentVoiceRecordingBar(c *ui.Context, args AgentCompo
 	}
 	kit.ApplyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
 	cancelBtn.Children(func() {
-		ui.Text(c, tx.AgentVoiceCancel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+		ui.Text(c, tx.AgentVoiceCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 	})
 	kit.BindTouchClick(c, cancelBtn, func() {
 		a.Host.TouchHapticLight(c)
@@ -737,7 +737,7 @@ func (a *Controller) renderAgentVoiceRecordingBar(c *ui.Context, args AgentCompo
 	}
 	kit.ApplyTouchPressScale(c, doneBtn, 0.95, disableMotion)
 	doneBtn.Children(func() {
-		ui.Text(c, tx.AgentVoiceDone()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+		ui.Text(c, tx.AgentVoiceDone()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 	})
 	kit.BindTouchClick(c, doneBtn, func() {
 		a.Host.TouchHapticMedium(c)

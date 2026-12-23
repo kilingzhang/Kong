@@ -309,7 +309,7 @@ func (a *Controller) agentMarkdownLookKey(dark bool, p kit.Palette, tones kit.Ag
 		cardBorder:  tones.CardBorder,
 	}
 	if compact {
-		key.fontSize = a.Host.ScaledDocFont(11)
+		key.fontSize = a.Host.ScaledDocFont(kit.FontCaption)
 		key.lineHeight = max(1.25, a.Host.ProseLineHeight()-0.18)
 	}
 	return key
@@ -351,12 +351,12 @@ func agentMarkdownTheme(key AgentMdOptsKey, p kit.Palette, tones kit.AgentTones,
 		QuoteBar:            p.Accent.Alpha(0.55),
 		QuoteText:           tones.Secondary,
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.30, Weight: 600, Color: p.Text, Top: 1.25, Bottom: 0.42},
-			{Size: 1.18, Weight: 600, Color: p.Text, Top: 1.15, Bottom: 0.38},
-			{Size: 1.08, Weight: 600, Color: p.Text, Top: 1.00, Bottom: 0.32},
-			{Size: 1.02, Weight: 600, Color: p.Text, Top: 0.80, Bottom: 0.24},
-			{Size: 0.98, Weight: 500, Color: p.Text, Top: 0.64, Bottom: 0.20},
-			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
+			{Size: 1.30, Weight: kit.WeightStrong, Color: p.Text, Top: 1.25, Bottom: 0.42},
+			{Size: 1.18, Weight: kit.WeightStrong, Color: p.Text, Top: 1.15, Bottom: 0.38},
+			{Size: 1.08, Weight: kit.WeightStrong, Color: p.Text, Top: 1.00, Bottom: 0.32},
+			{Size: 1.02, Weight: kit.WeightStrong, Color: p.Text, Top: 0.80, Bottom: 0.24},
+			{Size: 0.98, Weight: kit.WeightMedium, Color: p.Text, Top: 0.64, Bottom: 0.20},
+			{Size: 0.94, Weight: kit.WeightMedium, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
 		},
 	}
 	kit.ApplyMarkdownTableTheme(th, key.Dark, p.Text, tones.CardBorder, compactViewport, compact)
@@ -478,7 +478,7 @@ func (a *Controller) AgentCardMarkdownOptions(c *ui.Context, args AgentMarkdownO
 	serverID := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
 	remoteFS := a.gwMgr.UsesGatewayFS(serverID)
 	compactViewport := a.Host.Viewport().IsCompact()
-	fontSize := a.Host.ScaledDocFont(11.5)
+	fontSize := a.Host.ScaledDocFont(kit.FontLabel)
 	lineHeight := max(1.25, a.Host.ProseLineHeight()-0.08)
 	key := AgentMdOptsKey{
 		inited:          true,
@@ -553,12 +553,12 @@ func (a *Controller) AgentCardMarkdownOptions(c *ui.Context, args AgentMarkdownO
 		TableStripe:         ct.FooterBg,
 		TableCellPadding:    [2]float32{0.62, 0.42},
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.16, Weight: 600, Color: p.Text, Top: 0.48, Bottom: 0.20},
-			{Size: 1.10, Weight: 600, Color: p.Text, Top: 0.44, Bottom: 0.18},
-			{Size: 1.05, Weight: 600, Color: p.Text, Top: 0.38, Bottom: 0.14},
-			{Size: 1.00, Weight: 600, Color: p.Text, Top: 0.32, Bottom: 0.12},
-			{Size: 0.97, Weight: 500, Color: p.Text, Top: 0.28, Bottom: 0.10},
-			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.28, Bottom: 0.10},
+			{Size: 1.16, Weight: kit.WeightStrong, Color: p.Text, Top: 0.48, Bottom: 0.20},
+			{Size: 1.10, Weight: kit.WeightStrong, Color: p.Text, Top: 0.44, Bottom: 0.18},
+			{Size: 1.05, Weight: kit.WeightStrong, Color: p.Text, Top: 0.38, Bottom: 0.14},
+			{Size: 1.00, Weight: kit.WeightStrong, Color: p.Text, Top: 0.32, Bottom: 0.12},
+			{Size: 0.97, Weight: kit.WeightMedium, Color: p.Text, Top: 0.28, Bottom: 0.10},
+			{Size: 0.94, Weight: kit.WeightMedium, Color: tones.Secondary, Top: 0.28, Bottom: 0.10},
 		},
 	}
 	if compactViewport {

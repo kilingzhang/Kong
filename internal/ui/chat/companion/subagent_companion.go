@@ -129,7 +129,7 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 					if md, ok := ctrl.renderAgentLine(c, blk.ID, label, textCol); ok {
 						md.Grow(1).Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, cleanAgentLabel(label)).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						ui.Text(c, cleanAgentLabel(label)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					}
 				})
 				btn.OnClick(func() {
@@ -203,7 +203,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 		badge := ui.Box(c.Key("subagent-badge-"+blockID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		badge.Children(func() {
-			ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+			ui.Text(c, badgeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 		})
 
 		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
@@ -211,7 +211,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 		if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
 		} else {
-			ui.Text(c, cleanAgentLabel(title)).FontSize(12).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
 		}
 
@@ -220,7 +220,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 			if leafW > 0 {
 				modelMaxW = min(float32(130), max(float32(60), leafW*0.26))
 			}
-			ui.Text(c, modelText).FontSize(10.5).TextColor(tones.Tertiary).
+			ui.Text(c, modelText).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).MaxWidth(modelMaxW).Tooltip(modelText)
 		}
 	})
@@ -235,7 +235,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 			stopBtn.Children(func() {
 				kit.AgentStopIcon.StandardView(c, p.Danger).Shrink(0)
 				if !narrow {
-					ui.Text(c, tx.AgentSubagentStopAction()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
+					ui.Text(c, tx.AgentSubagentStopAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
 				}
 			})
 			stopBtn.OnClick(func() {
@@ -297,7 +297,7 @@ func (ctrl *Controller) RenderSubagentContextBanner(
 		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
 		SubagentProviderIcon(sess.EffectiveUserSelection().Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
-		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
 			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blockID)).
 				Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
@@ -309,7 +309,7 @@ func (ctrl *Controller) RenderSubagentContextBanner(
 				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					ui.Text(c, parentTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 				}
 			})
 			parentBtn.OnClick(func() {
@@ -320,7 +320,7 @@ func (ctrl *Controller) RenderSubagentContextBanner(
 			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Tertiary); ok {
 				md.Grow(1).Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, parentTitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 			}
 		}
 	})
@@ -366,7 +366,7 @@ func (ctrl *Controller) RenderProviderSubagentBar(
 				Palette: p, Tones: tones, Model: sess.EffectiveUserSelection().Model,
 				Engine: sess.EffectiveEngine(), Status: subStatus, Size: 20, ShowDot: true,
 			})
-			txt := ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(12).TextColor(tones.Secondary).
+			txt := ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(kit.FontLabel).TextColor(tones.Secondary).
 				Grow(1).Shrink(1).MinWidth(0)
 			if singleLine {
 				txt.SingleLine().Ellipsis("…")

@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 // Each computer's screen app has a Dock icon of its own: a display carrying the
@@ -48,7 +49,7 @@ func ScreenAppIcon(key, label string) ([]byte, error) {
 				if len([]rune(initials)) < 2 {
 					size = 124
 				}
-				ui.Text(c, initials).FontSize(size).FontWeight(700).TextColor(white).SingleLine()
+				ui.Text(c, initials).FontSize(size).FontWeight(kit.WeightStrong).TextColor(white).SingleLine()
 			})
 			ui.Box(c).Size(44, 34).Background(white)
 			ui.Box(c).Size(148, 18).Radius(9).Background(white)

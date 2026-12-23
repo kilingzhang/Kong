@@ -54,9 +54,9 @@ func (d *Controller) renderDeviceAttributes(c *ui.Context, p kit.Palette, cardCo
 		open := ui.Local(c.Root(), "device-attributes-open-"+view.serverID, func() bool { return false })
 		kit.SettingsExpandCustomRow(c, "device-attributes-toggle-"+view.serverID, p, tx.DeviceAttributesTitle(), *open, func() { *open = !*open }, func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.DeviceAttributesTitle()).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.DeviceAttributesTitle()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 				if summary := kit.DeviceHardwareSummary(card); summary != "" {
-					ui.Text(c, summary).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					ui.Text(c, summary).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				}
 			})
 		})
@@ -109,8 +109,8 @@ func (d *Controller) renderDeviceAttributeGrid(c *ui.Context, p kit.Palette, tx 
 						value = tx.DeviceAttributesUnknown()
 					}
 					ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, row[0]).Width(labelWidth).Shrink(0).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.Muted)
-						ui.Text(c, value).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).FontWeight(500).TextColor(p.Text).Selectable()
+						ui.Text(c, row[0]).Width(labelWidth).Shrink(0).SingleLine().Ellipsis("…").FontSize(kit.FontLabel).TextColor(p.Muted)
+						ui.Text(c, value).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Selectable()
 					})
 				}
 			})
@@ -128,8 +128,8 @@ func (d *Controller) renderDeviceLabels(c *ui.Context, p kit.Palette, tx locales
 	if kit.IsPhoneWorkspace(c) {
 		ui.Column(c).FillWidth().Padding(10, 0).Gap(8).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				ui.Text(c, tx.DeviceLabelsTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Text)
-				ui.Text(c, tx.DeviceLabelsHint()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, tx.DeviceLabelsTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text)
+				ui.Text(c, tx.DeviceLabelsHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.SettingsTextField(c, "device-label-input", &draft.Input, tx.DeviceLabelsNew(), tx.DeviceLabelsNew(), 0).
@@ -195,10 +195,10 @@ func (d *Controller) renderDeviceLabels(c *ui.Context, p kit.Palette, tx locales
 		d.renderDeviceLabelChips(c, p, trackColor, tx, view, draft)
 	}
 	if draft.Saving {
-		ui.Text(c, tx.DeviceLabelsSaving()).FontSize(11.5).TextColor(p.Muted).Padding(0, 0, 8, 0)
+		ui.Text(c, tx.DeviceLabelsSaving()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(0, 0, 8, 0)
 	}
 	if draft.Err != "" {
-		ui.Text(c, draft.Err).FontSize(11.5).TextColor(p.Danger).Selectable().Padding(0, 0, 8, 0)
+		ui.Text(c, draft.Err).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable().Padding(0, 0, 8, 0)
 	}
 }
 
@@ -218,7 +218,7 @@ func (d *Controller) renderDeviceLabelChips(c *ui.Context, p kit.Palette, trackC
 			label := label
 			ui.Row(c.Key("device-label-chip-"+label)).Height(24).Radius(6).Padding(0, 4, 0, 8).Gap(4).
 				Background(trackColor).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(12).TextColor(p.Text).SingleLine()
+				ui.Text(c, label).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine()
 				if draft.Saving || !view.connected {
 					return
 				}

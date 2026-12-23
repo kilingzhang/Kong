@@ -232,9 +232,9 @@ func (s *Controller) renderProjectFilterScrollList(c *ui.Context, fc projectFilt
 				lbl := ui.Text(c, tx.SidebarAllProjects()).FontSize(max(12, m.FontSize-0.5)).
 					Grow(1).MinWidth(0).SingleLine().TextColor(p.Text)
 				if allSelected {
-					lbl.FontWeight(500)
+					lbl.FontWeight(kit.WeightMedium)
 				} else {
-					lbl.FontWeight(400)
+					lbl.FontWeight(kit.WeightRegular)
 				}
 				ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 					if allSelected {
@@ -439,7 +439,7 @@ func (s *Controller) renderProjectFilterSingleProjectRow(
 			lbl := ui.Text(c, projLabel).FontSize(max(12, m.FontSize-0.5)).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 			if inScope {
-				lbl.FontWeight(500)
+				lbl.FontWeight(kit.WeightMedium)
 			}
 			if showPin {
 				ui.Box(c).Width(pinSize + 2).Height(1).Shrink(0)

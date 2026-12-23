@@ -27,20 +27,20 @@ func renderUsageNoticesCard(c *ui.Context, p kit.Palette, tx locales.Messages, m
 	ui.Column(c.Key("usage-notices")).FillWidth().Padding(10, 12).Radius(10).
 		Background(p.SurfaceSubtle).Border(1, p.Border).Gap(4).Selectable().Children(func() {
 		for _, he := range hostErrors {
-			ui.Text(c, he).FontSize(11.5).TextColor(p.Warning)
+			ui.Text(c, he).FontSize(kit.FontLabel).TextColor(p.Warning)
 		}
 		if len(merged.DuplicateSources) > 0 {
-			ui.Text(c, tx.UsageDuplicateNotice(strings.Join(merged.DuplicateSources, ", "))).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.UsageDuplicateNotice(strings.Join(merged.DuplicateSources, ", "))).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 		if len(merged.ContractMismatches) > 0 {
 			var names []string
 			for _, mm := range merged.ContractMismatches {
 				names = append(names, mm.ServerLabel)
 			}
-			ui.Text(c, tx.UsageMismatchNotice(strings.Join(names, ", "))).FontSize(11.5).TextColor(p.Warning)
+			ui.Text(c, tx.UsageMismatchNotice(strings.Join(names, ", "))).FontSize(kit.FontLabel).TextColor(p.Warning)
 		}
 		for _, w := range merged.Warnings {
-			ui.Text(c, w).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, w).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 	})
 }
@@ -63,10 +63,10 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 				if isCost {
 					headline = kongproto.FormatUSD(merged.CostUSD)
 				}
-				kit.ApplyNumericRollTransition(c, ui.Text(c, headline).FontSize(34).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+				kit.ApplyNumericRollTransition(c, ui.Text(c, headline).FontSize(kit.FontFigure).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.UsageSessionsEstimate(merged.Sessions)).FontSize(12).TextColor(p.Muted).SingleLine()
+					ui.Text(c, tx.UsageSessionsEstimate(merged.Sessions)).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 					if isCost && merged.UnpricedShare > 0 {
 						infoBtn := ui.ButtonBase(c.Key("usage-unpriced-info")).Size(18, 18).Radius(9).Center().
 							Label(tx.UsageUnpriced()).Tooltip(tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare)))
@@ -79,9 +79,9 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 						kit.PhonePopoverOrSheet(c, infoBtn, kit.PhonePopoverSheetOpts{Key: "usage-unpriced-info-sheet", Open: &u.HostData.UnpricedInfoOpen, Title: tx.UsageUnpriced(), SheetBg: popBg, BorderCol: popBorder}, func(panel ui.Element, sheet bool) {
 							if sheet {
 								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
-									ui.Text(c, tx.UsageUnpriced()).FontSize(14).FontWeight(600).TextColor(p.Text)
+									ui.Text(c, tx.UsageUnpriced()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 									ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
-										FontSize(13).TextColor(p.Muted).LineHeight(1.45)
+										FontSize(kit.FontBody).TextColor(p.Muted).LineHeight(1.45)
 								})
 								return
 							}
@@ -89,7 +89,7 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 								Background(popBg).Border(1, popBorder).
 								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
 								ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
-									FontSize(11.5).TextColor(p.Text)
+									FontSize(kit.FontLabel).TextColor(p.Text)
 							})
 						})
 					}
@@ -148,12 +148,12 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 							usageProviderIcon(pt.Provider).StandardView(c, col)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, usageProviderDisplayName(pt.Provider)).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-									ui.Text(c, primary).FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+									ui.Text(c, usageProviderDisplayName(pt.Provider)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+									ui.Text(c, primary).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 								})
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-									ui.Text(c, secondary).FontSize(11).TextColor(p.Muted).SingleLine().Shrink(1).MinWidth(0)
-									ui.Text(c, tx.UsageSessionsCount(pt.Sessions)).FontSize(10.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
+									ui.Text(c, secondary).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Shrink(1).MinWidth(0)
+									ui.Text(c, tx.UsageSessionsCount(pt.Sessions)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine().Shrink(0)
 								})
 							})
 						})
@@ -176,7 +176,7 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Gap(10).Radius(kit.PhoneCardRadius).
 			Background(cardBg).Border(cardBorderW, cardBorder).Children(func() {
-			ui.Text(c, chartTitle).FontSize(13).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, chartTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			u.renderUsageProviderChart(c, uv, usageChartSpec{key: "usage-main-chart", metric: metric})
 		})
 	}
@@ -200,7 +200,7 @@ func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading
 	targetIDs := u.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
 		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
+			ui.Text(c, tx.UsageEmptyHosts()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return
 	}
@@ -258,8 +258,8 @@ func renderUsageStatCard(c *ui.Context, t *ui.Theme, p kit.Palette, compact bool
 	}
 	ui.Column(c).Grow(1).MinWidth(130).Padding(10, 12).Gap(3).Radius(radius).
 		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(p.Muted).SingleLine()
-		kit.ApplyNumericRollTransition(c, ui.Text(c, value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+		ui.Text(c, label).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
+		kit.ApplyNumericRollTransition(c, ui.Text(c, value).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 	})
 }
 
@@ -331,9 +331,9 @@ func renderUsageShareBar(c *ui.Context, args usageShareBarArgs) {
 	ui.Column(c.Key("share-"+key)).FillWidth().Padding(12, 14).Gap(8).Radius(radius).
 		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			if aside != "" {
-				ui.Text(c, aside).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted)
+				ui.Text(c, aside).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted)
 			}
 		})
 
@@ -349,8 +349,8 @@ func renderUsageShareBar(c *ui.Context, args usageShareBarArgs) {
 			for _, s := range nonZero {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(7, 7).Radius(2).Background(s.color)
-					ui.Text(c, s.label).FontSize(11).TextColor(p.Muted)
-					ui.Text(c, s.valueLabel).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(p.Text)
+					ui.Text(c, s.label).FontSize(kit.FontCaption).TextColor(p.Muted)
+					ui.Text(c, s.valueLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text)
 				})
 			}
 		})
@@ -362,7 +362,7 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 	models := kongproto.SortModelsByMetric(merged.Models, u.host.UsagePrefs().Metric)
 	if len(models) == 0 {
 		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.UsageEmptyActivity()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return
 	}
@@ -381,29 +381,29 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 	}
 	// Size the number columns to their widest value so a narrow phone leaves
 	// the model name readable room instead of fixed desktop widths.
-	costW, tokW := usageTextW(c, tx.UsageColCost(), 11, 600), usageTextW(c, tx.UsageColTokens(), 11, 600)
+	costW, tokW := usageTextW(c, tx.UsageColCost(), kit.FontCaption, kit.WeightStrong), usageTextW(c, tx.UsageColTokens(), kit.FontCaption, kit.WeightStrong)
 	for _, m := range models {
 		costTxt := kongproto.FormatUSD(m.CostUSD)
 		if m.IsCostUnknown() {
 			costTxt = tx.UsageUnpriced()
 		}
-		costW = max(costW, usageNumW(c, costTxt, 12))
-		tokW = max(tokW, usageNumW(c, kongproto.FormatTokens(m.Totals.Total()), 12))
+		costW = max(costW, usageNumW(c, costTxt, kit.FontLabel))
+		tokW = max(tokW, usageNumW(c, kongproto.FormatTokens(m.Totals.Total()), kit.FontLabel))
 	}
 	costW, tokW = max(costW+4, 48), max(tokW+4, 44)
 	rankW := float32(24)
 	if compact {
 		rankW = 16
 	}
-	rankW = max(rankW, usageNumW(c, strconv.Itoa(len(models)), 11.5)+1)
+	rankW = max(rankW, usageNumW(c, strconv.Itoa(len(models)), kit.FontLabel)+1)
 	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-		ui.Text(c, tx.UsageColRank()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(rankW)
-		ui.Text(c, tx.UsageColModel()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
-		ui.Text(c, tx.UsageColCost()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(costW).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColRank()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(rankW)
+		ui.Text(c, tx.UsageColModel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(1).MinWidth(0)
+		ui.Text(c, tx.UsageColCost()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(costW).TextAlign(ui.End)
 		if !compact {
-			ui.Text(c, tx.UsageColShare()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(64).TextAlign(ui.End)
+			ui.Text(c, tx.UsageColShare()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(64).TextAlign(ui.End)
 		}
-		ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(tokW).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColTokens()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(tokW).TextAlign(ui.End)
 	})
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for idx, m := range models {
@@ -438,11 +438,11 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 			}
 			btn.Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(rankW).NoWrap()
+					ui.Text(c, strconv.Itoa(idx+1)).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(rankW).NoWrap()
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 							usageProviderIcon(m.Provider).StandardView(c, col).Shrink(0)
-							name := ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+							name := ui.Text(c, m.Model).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Shrink(1).MinWidth(0)
 							if compact {
 								name.MaxLines(2).Ellipsis("…")
 							} else {
@@ -455,11 +455,11 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 							})
 						}
 					})
-					ui.Text(c, costTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(costW).TextAlign(ui.End).SingleLine()
+					ui.Text(c, costTxt).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Text).Width(costW).TextAlign(ui.End).SingleLine()
 					if !compact {
-						ui.Text(c, shareTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
+						ui.Text(c, shareTxt).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
 					}
-					ui.Text(c, kongproto.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(tokW).TextAlign(ui.End).SingleLine()
+					ui.Text(c, kongproto.FormatTokens(m.Totals.Total())).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Text).Width(tokW).TextAlign(ui.End).SingleLine()
 				})
 			})
 			provCopy, modelCopy := m.Provider, m.Model
@@ -491,19 +491,19 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 	}
 	if len(keys) == 0 {
 		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.UsageEmptyActivity()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return
 	}
 	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-		ui.Text(c, timeLabel).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(80)
+		ui.Text(c, timeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(1).MinWidth(80)
 		if !compact {
 			for _, prov := range merged.ActiveProviders {
-				ui.Text(c, usageProviderDisplayName(prov)).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+				ui.Text(c, usageProviderDisplayName(prov)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
 			}
 		}
-		ui.Text(c, tx.UsageColTotal()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(80).TextAlign(ui.End)
-		ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(76).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColTotal()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(80).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColTokens()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(76).TextAlign(ui.End)
 	})
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for i := len(keys) - 1; i >= 0; i-- {
@@ -519,7 +519,7 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 				tokStr = kongproto.FormatTokens(per.Totals.Total())
 			}
 			ui.Row(c.Key("time-row-"+k)).FillWidth().Padding(6, 8).Radius(6).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, lbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(80).SingleLine()
+				ui.Text(c, lbl).FontSize(kit.FontLabel).TextColor(p.Text).Grow(1).MinWidth(80).SingleLine()
 				if !compact {
 					for _, prov := range merged.ActiveProviders {
 						pp := per.ByProvider[prov]
@@ -527,11 +527,11 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 						if pp.Totals.Total() > 0 || math.Abs(pp.CostUSD) > 0 {
 							pStr = kongproto.FormatUSD(pp.CostUSD)
 						}
-						ui.Text(c, pStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+						ui.Text(c, pStr).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
 					}
 				}
-				ui.Text(c, totalStr).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(p.Text).Width(80).TextAlign(ui.End).SingleLine()
-				ui.Text(c, tokStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
+				ui.Text(c, totalStr).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).Width(80).TextAlign(ui.End).SingleLine()
+				ui.Text(c, tokStr).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
 			})
 		}
 	})

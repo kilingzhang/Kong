@@ -56,7 +56,7 @@ func measurePillToastGeometry(c *ui.Context, m PillToastModel, tone PillToneSpec
 		padEnd = PillPadEnd
 	}
 	if hasAction {
-		aw, _ := c.MeasureText(0, ui.Span{Text: m.ActionLabel, Size: 13, Weight: 500})
+		aw, _ := c.MeasureText(0, ui.Span{Text: m.ActionLabel, Size: FontBody, Weight: WeightMedium})
 		aw = float32(math.Ceil(float64(aw))) + 2
 		trailingW += PillGap + max(float32(36), aw+20)
 	}
@@ -75,11 +75,11 @@ func measurePillToastGeometry(c *ui.Context, m PillToastModel, tone PillToneSpec
 
 	var titleW, bodyW float32
 	if m.Title != "" {
-		titleW, _ = c.MeasureText(0, ui.Span{Text: m.Title, Size: 13, Weight: 600})
+		titleW, _ = c.MeasureText(0, ui.Span{Text: m.Title, Size: FontBody, Weight: WeightStrong})
 		titleW = float32(math.Ceil(float64(titleW))) + 2
 	}
 	if m.Body != "" {
-		bodyW, _ = c.MeasureText(0, ui.Span{Text: m.Body, Size: 13, Weight: 500})
+		bodyW, _ = c.MeasureText(0, ui.Span{Text: m.Body, Size: FontBody, Weight: WeightMedium})
 		bodyW = float32(math.Ceil(float64(bodyW))) + 2
 	}
 
@@ -109,7 +109,7 @@ func measurePillToastGeometry(c *ui.Context, m PillToastModel, tone PillToneSpec
 			expW = targetW
 		}
 		targetW = expW
-		_, bodyH := c.MeasureText(max(float32(80), targetW-24), ui.Span{Text: m.Body, Size: 13, Weight: 400})
+		_, bodyH := c.MeasureText(max(float32(80), targetW-24), ui.Span{Text: m.Body, Size: FontBody, Weight: WeightRegular})
 		targetH = PillMinHeight + 1 + 12 + max(float32(18), bodyH) + 11
 		targetR = PillExpandedRadius
 		return targetW, targetH, targetR, padEnd
@@ -233,7 +233,7 @@ func RenderPillToastCard(c *ui.Context, args PillToastCardArgs) {
 	var trailingReserved float32
 	if hasAction || hasClose {
 		if hasAction {
-			aw, _ := c.MeasureText(0, ui.Span{Text: m.ActionLabel, Size: 13, Weight: 500})
+			aw, _ := c.MeasureText(0, ui.Span{Text: m.ActionLabel, Size: FontBody, Weight: WeightMedium})
 			aw = float32(math.Ceil(float64(aw))) + 2
 			trailingReserved += PillGap + max(float32(36), aw+20)
 		}
@@ -307,7 +307,7 @@ func renderPillToastCardBody(c *ui.Context, args PillToastCardArgs, spec pillToa
 				trigger.Children(func() {
 					RenderPillSwap(c, "title-swap", swapIdentity, disableMotion, func(ctx *ui.Context) {
 						if spec.isExpanded {
-							ui.Text(ctx, m.Title).FontSize(13).FontWeight(600).TextColor(tone.TitleColor).SingleLine().Ellipsis("…")
+							ui.Text(ctx, m.Title).FontSize(FontBody).FontWeight(WeightStrong).TextColor(tone.TitleColor).SingleLine().Ellipsis("…")
 						} else {
 							RenderPillInlineTextOrMarquee(ctx, PillMarqueeOpts{
 								Key: "marquee", Title: m.Title, Body: m.Body,
@@ -369,7 +369,7 @@ func renderPillToastCardBody(c *ui.Context, args PillToastCardArgs, spec pillToa
 		}
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Opacity(detailOp).Background(sep)
 		ui.Box(c).FillWidth().Padding(12, 12, 11, 12).Opacity(detailOp).Children(func() {
-			ui.Text(c, m.Body).FontSize(13).TextColor(p.Muted).Selectable()
+			ui.Text(c, m.Body).FontSize(FontBody).TextColor(p.Muted).Selectable()
 		})
 	}
 }

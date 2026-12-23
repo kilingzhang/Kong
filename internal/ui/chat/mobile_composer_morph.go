@@ -398,14 +398,14 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 			if pv.Creating.pendingChipError && !hasAuxStatus {
 				tone := kit.ResolvePillTone("error", p)
 				kit.RenderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, a.Host.AgentMotionDisabled(c))
-				ui.Text(c, pv.Creating.pendingChipLabel).FontSize(12).FontWeight(500).TextColor(tone.TitleColor).
+				ui.Text(c, pv.Creating.pendingChipLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone.TitleColor).
 					MaxWidth(statusTextMaxW).SingleLine().Ellipsis("…")
 				return
 			}
 			hasPrev := false
 			if chipLabel != "" || (!hasAuxStatus && pv.Creating.pendingChipLabel != "") {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
-				ui.Text(c, pv.Creating.pendingChipLabel).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, pv.Creating.pendingChipLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 				hasPrev = true
 			}
 			if subagentCount > 0 {
@@ -414,7 +414,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 				}
 				ui.Row(c.Key("mobile-float-subagents-" + blk.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
-					ui.Text(c, strconv.Itoa(subagentCount)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+					ui.Text(c, strconv.Itoa(subagentCount)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 				})
 			}
 		})
@@ -450,7 +450,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 			vis.Children(func() {
 				if liveStreamPill {
 					kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
-					ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgentStreamingLivePill()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 				}
 				ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
 					kit.AgentChevronRight.StandardView(c, p.Text)

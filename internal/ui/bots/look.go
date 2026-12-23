@@ -53,9 +53,9 @@ func (ctl *Controller) renderLook(c *ui.Context, p kit.Palette, tx locales.Messa
 	ui.Column(c.Key(ed.key)).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
 		kit.RenderBotPicture(c, kit.BotFace{BotAvatar: l.avatar, Picture: l.picture, ID: ed.key, Still: still}, 92)
 		ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ctl.renderLookField(c, p, ed, lookField{key: "name", label: tx.BotsFieldName(), value: &l.name, limit: agentproto.MaxBotNameRunes, weight: 600})
+			ctl.renderLookField(c, p, ed, lookField{key: "name", label: tx.BotsFieldName(), value: &l.name, limit: agentproto.MaxBotNameRunes, weight: kit.WeightStrong})
 			if ed.withLabel {
-				ctl.renderLookField(c, p, ed, lookField{key: "label", label: tx.BotsFieldJob(), value: &l.label, limit: agentproto.MaxBotLabelRunes, weight: 400})
+				ctl.renderLookField(c, p, ed, lookField{key: "label", label: tx.BotsFieldJob(), value: &l.label, limit: agentproto.MaxBotLabelRunes, weight: kit.WeightRegular})
 			}
 		})
 		const gap = float32(5)
@@ -88,7 +88,7 @@ type lookField struct {
 func (ctl *Controller) renderLookField(c *ui.Context, p kit.Palette, ed lookEditor, f lookField) {
 	h, font := float32(36), float32(14)
 	if kit.IsPhoneWorkspace(c) {
-		h, font = 44, 16
+		h, font = 44, kit.FontHeading
 	}
 	in := ui.TextInputBase(c.Key(ed.key+"-"+f.key), f.value).Width(min(220, ed.width)).Height(h).Padding(0, 12).Radius(10).
 		FontSize(font).FontWeight(f.weight).TextAlign(ui.Center).TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(f.label).Label(f.label).
@@ -167,7 +167,7 @@ func (ctl *Controller) renderOwnPicture(c *ui.Context, p kit.Palette, tx locales
 		btn.Background(p.Hover)
 		tone = p.Text
 	}
-	btn.Children(func() { ui.Text(c, label).FontSize(12.5).TextColor(tone).SingleLine() })
+	btn.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).TextColor(tone).SingleLine() })
 	btn.OnClick(func() {
 		ctl.host.PickPicture(func(data []byte) {
 			pic, err := squarepic.Make(data, avatarSide)

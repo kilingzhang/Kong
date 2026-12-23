@@ -79,7 +79,7 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 						chevDeg = toggleList.AnimateTo("changes-chev-deg", targetDeg, c.host.DisclosureAnim())
 					}
 					kit.RenderDisclosureChevron(ctx, 12, 0.72, chevDeg, tones.Secondary)
-					ui.Text(ctx, selFile.Path).Font(c.host.MonoFontFamily()).FontSize(12).FontWeight(500).
+					ui.Text(ctx, selFile.Path).Font(c.host.MonoFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 						TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				toggleList.OnClick(func() {
@@ -87,7 +87,7 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 					gp.SplitDrag.FilesCollapsed = !gp.SplitDrag.FilesCollapsed
 				})
 			} else {
-				ui.Text(ctx, selFile.Path).Font(c.host.MonoFontFamily()).FontSize(11.5).FontWeight(500).
+				ui.Text(ctx, selFile.Path).Font(c.host.MonoFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}
 			if scopeCommentCount > 0 {
@@ -120,7 +120,7 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 		if entry == nil || entry.loading {
 			ui.Column(ctx.Key("changes-diff-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
 				kit.RenderPixelOrbitSpinner(ctx, 15, t.Dark, p, disableMotion)
-				ui.Text(ctx, tx.GitChangesLoadingDiff()).FontSize(12).TextColor(tones.Secondary)
+				ui.Text(ctx, tx.GitChangesLoadingDiff()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 			})
 			return
 		}
@@ -333,7 +333,7 @@ func (c *Controller) renderDiffViewport(
 				if touchDiff {
 					minRowH = 30
 				}
-				rowH = max(minRowH, c.host.ScaledCardMonoFont(12)*1.45+4)
+				rowH = max(minRowH, c.host.ScaledCardMonoFont(kit.FontLabel)*1.45+4)
 			}
 			hasFileComments := c.HasFileReviewComments(reviewScope, selFile.Path)
 			diffCol.Children(func() {
@@ -346,7 +346,7 @@ func (c *Controller) renderDiffViewport(
 				vr := diffViewportRowRenderCtx{
 					rc: rc, ct: ct, selFile: selFile, f: f,
 					reviewScope: reviewScope, maxDiffLine: maxDiffLine, numNeed: kit.DiffLineNumberWidth(ctx, monoFont, maxDiffLine),
-					monoFont: monoFont, monoSz: c.host.ScaledCardMonoFont(12),
+					monoFont: monoFont, monoSz: c.host.ScaledCardMonoFont(kit.FontLabel),
 					touchDiff: touchDiff, hasFileComments: hasFileComments, renderedComments: renderedComments,
 					effDiffViewW: effDiffViewW, diffScrollX: gp.SplitDrag.DiffScroll.X, measured: &measured,
 				}
@@ -445,7 +445,7 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 				if n > 0 {
 					s = strconv.Itoa(n)
 				}
-				ui.Text(ctx, s).Width(numW).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
+				ui.Text(ctx, s).Width(numW).Font(monoFont).FontSize(kit.FontCaption).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
 			}
 		})
 		gutterBtn.OnClick(func() {
@@ -466,7 +466,7 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 			if n > 0 {
 				s = strconv.Itoa(n)
 			}
-			ui.Text(ctx, s).Width(max(35, ga.numNeed)).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
+			ui.Text(ctx, s).Width(max(35, ga.numNeed)).Font(monoFont).FontSize(kit.FontCaption).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
 		}
 	}
 }

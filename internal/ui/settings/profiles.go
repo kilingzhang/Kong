@@ -311,7 +311,7 @@ func (s *Controller) executionProfilesSettingsSection(c *ui.Context, p kit.Palet
 	kit.SettingsFootnote(c, p, tx.SchedProfilesPermissionNote())
 
 	if errText := s.profileStatusErrorFor(previewSID); errText != "" {
-		ui.Text(c, errText).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4).Selectable()
+		ui.Text(c, errText).FontSize(kit.FontLabel).TextColor(p.Danger).Padding(6, 4, 0, 4).Selectable()
 	}
 }
 
@@ -495,16 +495,16 @@ func (s *Controller) renderExecutionProfileRow(c *ui.Context, p kit.Palette, tx 
 
 	ui.Row(c.Key("profile-row-"+prof.ID)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if desc != "" {
-				ui.Text(c, desc).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, desc).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			}
 		})
 
 		if isInherit {
 			ui.Box(c.Key("profile-inherit-pill")).Padding(4, 10).Radius(6).Shrink(0).
 				Background(p.Text.Alpha(0.045)).Children(func() {
-				ui.Text(c, tx.SchedProfilesInheritFollows()).FontSize(12).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.SchedProfilesInheritFollows()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			})
 			return
 		}

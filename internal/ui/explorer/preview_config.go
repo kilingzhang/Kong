@@ -70,7 +70,7 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 	ui.Column(c.Key("fp-config-" + blockID)).Fill().MinHeight(0).MinWidth(0).Padding(12).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			configPreviewBadge(c, p, data.Format)
-			ui.Text(c, tx.FilePreviewStatusKeys(data.KeyCount)).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(11).TextColor(p.Muted)
+			ui.Text(c, tx.FilePreviewStatusKeys(data.KeyCount)).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(kit.FontCaption).TextColor(p.Muted)
 			ui.Box(c).Grow(1)
 			if data.HasSensitive {
 				label := tx.FilePreviewConfigReveal()
@@ -94,9 +94,9 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 						chev = "⌄"
 					}
 				}
-				ui.Text(c, chev).Width(12).TextColor(p.Muted).FontSize(12)
-				ui.Text(c, n.Key).Font(ex.host.MonoFontFamily()).FontSize(12).TextColor(p.Accent).SingleLine().Ellipsis("…").MinWidth(0)
-				ui.Text(c, ":").FontSize(12).TextColor(p.Tertiary)
+				ui.Text(c, chev).Width(12).TextColor(p.Muted).FontSize(kit.FontLabel)
+				ui.Text(c, n.Key).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(p.Accent).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, ":").FontSize(kit.FontLabel).TextColor(p.Tertiary)
 				value := previewfmt.ConfigDisplayValue(n.Value)
 				if n.Kind == "object" {
 					value = "{…}"
@@ -107,7 +107,7 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 				if n.Sensitive && !state.Reveal {
 					value = "••••••"
 				}
-				ui.Text(c, value).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, value).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			})
 			if n.Kind == "object" || n.Kind == "array" {
 				if b.RowClicked() || b.RowDoubleClicked() {
@@ -151,7 +151,7 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 	ui.Column(c.Key("fp-env-"+blockID)).Fill().MinHeight(0).Padding(12).Gap(8).Radius(13).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			configPreviewBadge(c, p, "ENV")
-			ui.Text(c, tx.FilePreviewStatusKeys(data.KeyCount)).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(11).
+			ui.Text(c, tx.FilePreviewStatusKeys(data.KeyCount)).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(kit.FontCaption).
 				TextColor(p.Muted).SingleLine().Shrink(0)
 			ui.Box(c).Grow(1)
 			label := tx.FilePreviewConfigReveal()
@@ -170,7 +170,7 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 				icon = kit.StatusErrorIcon
 			}
 			icon.StandardView(c, tone)
-			ui.Text(c, label).FontSize(10.5).TextColor(tone).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontCaption).TextColor(tone).SingleLine()
 		})
 		sc := ui.Scroll(c.Key("fp-env-scroll-" + blockID)).TrackScroll(&ec.scroll).Grow(1).MinHeight(0)
 		scViewH := sc.LayoutBounds().H
@@ -199,23 +199,23 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 					rowEl := ui.Row(c.Key("fp-env-row-" + blockID + "-" + strconv.Itoa(i))).FillWidth().MinHeight(25).Gap(8).AlignItems(ui.Center)
 					rowEl.Children(func() {
 						if e.IsComment {
-							ui.Text(c, e.Comment).Font(ex.host.MonoFontFamily()).FontSize(11).Italic().TextColor(p.Muted).SingleLine().Ellipsis("…")
+							ui.Text(c, e.Comment).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).Italic().TextColor(p.Muted).SingleLine().Ellipsis("…")
 							return
 						}
-						ui.Text(c, e.Key).Width(keyWidth).Font(ex.host.MonoFontFamily()).FontSize(12).TextColor(p.Accent).SingleLine().Ellipsis("…")
+						ui.Text(c, e.Key).Width(keyWidth).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(p.Accent).SingleLine().Ellipsis("…")
 						ui.Text(c, "=").TextColor(p.Tertiary)
 						revealed := state.RevealAll || state.Reveal[i]
 						value := previewfmt.ConfigDisplayValue(e.Value)
 						if e.Sensitive && !revealed {
 							value = "••••••"
 						}
-						ui.Text(c, value).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+						ui.Text(c, value).Font(ex.host.MonoFontFamily()).FontFeatures("tnum").FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 						if e.Comment != "" {
 							comment := e.Comment
 							if e.Sensitive && !revealed {
 								comment = "••••••"
 							}
-							ui.Text(c, comment).FontSize(11).Italic().TextColor(p.Muted).SingleLine().Ellipsis("…")
+							ui.Text(c, comment).FontSize(kit.FontCaption).Italic().TextColor(p.Muted).SingleLine().Ellipsis("…")
 						}
 
 					})
@@ -239,7 +239,7 @@ func configPreviewToggle(c *ui.Context, p kit.Palette, key, label string, fn fun
 	if b.Hovered() {
 		b.Background(p.Hover)
 	}
-	b.Children(func() { ui.Text(c, label).FontSize(11).TextColor(p.Muted).SingleLine() })
+	b.Children(func() { ui.Text(c, label).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine() })
 	b.OnClick(fn)
 }
 func configPreviewBadge(c *ui.Context, p kit.Palette, label string) {

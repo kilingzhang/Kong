@@ -383,7 +383,7 @@ func (a *Controller) renderModelEffortDrillControl(c *ui.Context, fc *modelEffor
 	if !allowDrill {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 			kit.EngineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
-			ui.Text(c, fc.shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, fc.shownModelName).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		return
 	}
@@ -405,7 +405,7 @@ func (a *Controller) renderModelEffortDrillControl(c *ui.Context, fc *modelEffor
 	}
 	modelDrillBtn.Children(func() {
 		kit.EngineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
-		ui.Text(c, fc.shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, fc.shownModelName).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		kit.AgentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	modelDrillBtn.OnClick(func() {
@@ -531,7 +531,7 @@ func (a *Controller) renderModelEffortSection(c *ui.Context, fc *modelEffortFram
 				}
 				kit.ApplyTouchPressScale(c, doneBtn, 0.95, fc.DisableMotion)
 				doneBtn.Children(func() {
-					ui.Text(c, tx.AgentImageEditorDone()).FontSize(13).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+					ui.Text(c, tx.AgentImageEditorDone()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 				})
 				doneBtn.OnClick(func() {
 					a.Host.TouchHapticLight(c)
@@ -570,13 +570,13 @@ func (a *Controller) renderModelEffortSection(c *ui.Context, fc *modelEffortFram
 				ui.Row(c.Key("effort-ultra-lock-"+keyID)).FillWidth().Padding(4, 8).Radius(6).
 					Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28)).
 					Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.ClaudeEffortLockedByUltrathink()).FontSize(10.5).FontWeight(500).
+					ui.Text(c, tx.ClaudeEffortLockedByUltrathink()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 						TextColor(p.AccentOnContainer).TextAlign(ui.Center).FillWidth().MinWidth(0)
 				})
 			}
 		} else {
 			ui.Row(c).FillWidth().Justify(ui.Center).Padding(2, 4, 0, 4).Children(func() {
-				ui.Text(c, tx.ComposerPickerEffortAuto()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.ComposerPickerEffortAuto()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 			})
 		}
 	}
@@ -619,7 +619,7 @@ func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFr
 				in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.Query).
 					FocusBind(fc.searchFocused, true).
 					Grow(1).MinWidth(0).Height(34).
-					FontSize(14).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
+					FontSize(kit.FontReading).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 					Label(tx.AgentModelSearchPlaceholder())
 				in.Placeholder(fitPlaceholder(in.LayoutBounds().W, 14))
 				if in.Focused() {
@@ -661,7 +661,7 @@ func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFr
 				}
 				kit.ApplyTouchPressScale(c, cancelBtn, 0.96, fc.DisableMotion)
 				cancelBtn.Children(func() {
-					ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.AgentRenameCancel()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 				cancelBtn.OnClick(func() {
 					a.Host.TouchHapticLight(c)
@@ -681,7 +681,7 @@ func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFr
 		kit.AgentSearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.Query).
 			Grow(1).MinWidth(0).Height(searchH - 4).
-			FontSize(12.5).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
+			FontSize(kit.FontBody).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 			Label(tx.AgentModelSearchPlaceholder())
 		in.Placeholder(fitPlaceholder(in.LayoutBounds().W, 12.5))
 		if autoFocus := ui.Local(in, "model-search-autofocus", func() bool { return false }); !*autoFocus {

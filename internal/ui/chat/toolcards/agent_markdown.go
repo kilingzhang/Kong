@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 )
 
@@ -40,7 +41,7 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 	opts := args.Opts
 	if opts == nil || opts.Theme == nil {
 		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
-			FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
+			FontSize(kit.FontLabel).TextColor(args.Tone).FillWidth().MinWidth(0)
 	}
 	previewCut := false
 	if args.MaxLines == 1 {
@@ -157,7 +158,7 @@ func renderParsedSingleLine(c *ui.Context, src string, opts *markdown.Options, s
 	baseSize, baseWeight, baseColor := singleLineBase(th, level)
 	strongWeight := th.StrongWeight
 	if strongWeight <= 0 {
-		strongWeight = max(baseWeight, 600)
+		strongWeight = max(baseWeight, kit.WeightStrong)
 	}
 	codeScale := th.InlineCodeSize
 	if codeScale <= 0 {

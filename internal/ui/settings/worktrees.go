@@ -138,15 +138,15 @@ func (s *Controller) renderWorktreeRetentionControl(
 				if decDisabled {
 					decFg = p.Muted.Alpha(.45)
 				}
-				dec.Children(func() { ui.Text(c, "−").FontSize(13).TextColor(decFg) })
+				dec.Children(func() { ui.Text(c, "−").FontSize(kit.FontBody).TextColor(decFg) })
 				dec.OnClick(func() {
 					nextVal := max(minDays, days-1)
 					onChange(&nextVal)
 				})
 
 				ui.Row(c).Padding(0, 6).Gap(3).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strconv.Itoa(days)).Font(s.host.MonoFontFamily()).FontSize(12.5).TextColor(p.Text).SingleLine()
-					ui.Text(c, tx.WtSetDaysUnit()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+					ui.Text(c, strconv.Itoa(days)).Font(s.host.MonoFontFamily()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.WtSetDaysUnit()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 				})
 
 				inc := ui.ButtonBase(c.Key(keyPrefix+"-inc")).Size(24, 24).Center().
@@ -154,14 +154,14 @@ func (s *Controller) renderWorktreeRetentionControl(
 				if inc.Hovered() {
 					inc.Background(t.Text.Alpha(.06))
 				}
-				inc.Children(func() { ui.Text(c, "+").FontSize(13).TextColor(p.Text) })
+				inc.Children(func() { ui.Text(c, "+").FontSize(kit.FontBody).TextColor(p.Text) })
 				inc.OnClick(func() {
 					nextVal := min(3650, days+1)
 					onChange(&nextVal)
 				})
 			})
 		} else {
-			ui.Text(c, tx.WtSetOff()).FontSize(12).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.WtSetOff()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 		}
 		swVal := enabled
 		sw := kit.SettingsSwitchKeyed(c.Key(keyPrefix+"-sw"), &swVal).Label(label)
@@ -271,8 +271,8 @@ func (s *Controller) renderWorktreeBranchAndDirSection(c *ui.Context, st worktre
 		kit.SettingsRule(c, p)
 		ui.Column(c).FillWidth().Padding(9, 0).Gap(8).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				ui.Text(c, tx.WtSetBranchInstrLabel()).FontSize(13).TextColor(p.Text)
-				ui.Text(c, tx.WtSetBranchInstrDesc()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, tx.WtSetBranchInstrLabel()).FontSize(kit.FontBody).TextColor(p.Text)
+				ui.Text(c, tx.WtSetBranchInstrDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			in := kit.SettingsTextField(c, "wt-set-instr-in", &draft.InstrDraft,
 				tx.WtSetBranchInstrLabel(), "", 0).FillWidth()
@@ -424,7 +424,7 @@ func (s *Controller) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card
 	if s.Worktrees.FetchErr != "" {
 		ui.Row(c.Key("wt-settings-fetch-err")).FillWidth().Padding(8, 12).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.Danger.Alpha(0.10)).Border(1, p.Danger.Alpha(0.30)).Children(func() {
-			ui.Text(c, s.Worktrees.FetchErr).FontSize(12).TextColor(p.Danger).Grow(1).MinWidth(0)
+			ui.Text(c, s.Worktrees.FetchErr).FontSize(kit.FontLabel).TextColor(p.Danger).Grow(1).MinWidth(0)
 			kit.SettingsButton(c, "wt-settings-fetch-retry", p, tx.RemoteRetry()).OnClick(func() {
 				s.Worktrees.FetchErr = ""
 				s.host.FetchWorktreeSettingsForServer(target)
@@ -475,7 +475,7 @@ func (s *Controller) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card
 			if s.Worktrees.LastCleanupReport != nil {
 				rep := s.Worktrees.LastCleanupReport
 				ui.Text(c, tx.WtSetCleanReportFmt(strconv.Itoa(len(rep.Removed)), strconv.Itoa(len(rep.Kept)))).
-					FontSize(11.5).TextColor(p.Muted).SingleLine()
+					FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			}
 			kit.SettingsButton(c, "wt-set-clean-now", p, tx.WtSetCleanNow()).
 				Disabled(s.Worktrees.CleanupBusy).OnClick(func() {
@@ -486,7 +486,7 @@ func (s *Controller) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card
 		if len(scopeOpts) > 0 {
 			selectedScope := scopePID
 			ui.Row(c.Key("wt-set-scope-bar")).FillWidth().Gap(8).AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
-				ui.Text(c, tx.WtSetScopeApplying()).FontSize(12.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.WtSetScopeApplying()).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine()
 				sel := kit.SettingsSelect(c.Key("wt-set-scope"), &selectedScope, scopeOpts).
 					MinWidth(160).Label(tx.WtSetScopeLabel())
 				if sel.Changed() {

@@ -68,7 +68,7 @@ func (d *Controller) renderNetworkStatus(c *ui.Context, p kit.Palette, card ui.C
 	kit.SettingsCard(c, card, func() {
 		ui.Row(c.Key("network-status")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			kit.RenderPixelStateDot(c, 8, dot, dot.Mix(ui.Hex("#ffffff"), 0.28), false, d.host.MotionDisabled(c)).Shrink(0)
-			ui.Text(c, networkStatusLine(tx, s)).FontSize(13).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+			ui.Text(c, networkStatusLine(tx, s)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0)
 			if !phone {
 				buttons()
 			}
@@ -125,14 +125,14 @@ func (d *Controller) renderNetworkCheckLine(c *ui.Context, p kit.Palette, tx loc
 			kit.RenderPixelStateDot(c, 7, dot, dot.Mix(ui.Hex("#ffffff"), 0.28), probing, d.host.MotionDisabled(c))
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, l.title).FontSize(13).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, l.title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
 			if probing {
-				ui.Text(c, tx.NetworkChecking()).FontSize(12).TextColor(textCol)
+				ui.Text(c, tx.NetworkChecking()).FontSize(kit.FontLabel).TextColor(textCol)
 				return
 			}
-			ui.Text(c, l.text).FontSize(12).TextColor(textCol).Selectable()
+			ui.Text(c, l.text).FontSize(kit.FontLabel).TextColor(textCol).Selectable()
 			if l.fix != "" {
-				ui.Text(c, l.fix).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, l.fix).FontSize(kit.FontLabel).TextColor(p.Muted)
 			}
 			if l.copyRules {
 				label := tx.NetworkCopyRules()
@@ -199,7 +199,7 @@ func (d *Controller) renderNetworkAccounts(c *ui.Context, p kit.Palette, card ui
 			smallMTUText := tx.ServerSmallMTUWarning(strings.Join(mtuParts, ", "), strconv.Itoa(n.SmallMTURequired), strconv.Itoa(n.SmallMTURecommended))
 			ui.Row(c.Key("server-mtu-warning-"+m.serverID)).FillWidth().Padding(8, 0, 4, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.Warning)
-				ui.Text(c, smallMTUText).FontSize(11.5).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, smallMTUText).FontSize(kit.FontLabel).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
 			})
 		}
 		if tsErr {
@@ -294,7 +294,7 @@ func (d *Controller) renderTailscaleExtraRows(c *ui.Context, p kit.Palette, tx l
 		controlTooltip = controlDisplay
 	}
 	kit.SettingsRow(c, p, text("ControlServer"), controlDetail, func() {
-		ui.Text(c, controlDisplay).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(260).Tooltip(controlTooltip)
+		ui.Text(c, controlDisplay).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(260).Tooltip(controlTooltip)
 	})
 }
 

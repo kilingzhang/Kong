@@ -57,7 +57,7 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 			reposBtn.Background(surf.SegmentTrackBg)
 		}
 		reposBtn.Children(func() {
-			ui.Text(c, chipLabel).FontSize(12).TextColor(p.Text).SingleLine()
+			ui.Text(c, chipLabel).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine()
 		})
 		reposBtn.OnClick(func() {
 			ps.ReposMenuOpen = !ps.ReposMenuOpen
@@ -73,7 +73,7 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 				Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
 			baseBox.Children(func() {
 				ui.TextInputBase(c.Key("composer-wt-container-base-in-"+blockID), &ps.BaseBranch).
-					FillWidth().FontSize(12).TextColor(p.Text).
+					FillWidth().FontSize(kit.FontLabel).TextColor(p.Text).
 					Placeholder(tx.WtReposBaseInputPlaceholder()).PlaceholderColor(tones.Tertiary).
 					Label(tx.WtReposBaseInputPlaceholder())
 			})
@@ -82,12 +82,12 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 
 	if ps.ReposMenuOpen || kit.PhoneSheetShown(c, "composer-wt-repos-menu-"+blockID) {
 		kit.AnchoredPopover(c, "composer-wt-repos-menu-"+blockID, reposBtn, &ps.ReposMenuOpen, 280, surf, func() {
-			ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
+			ui.Text(c, tx.WtReposMenuTitle()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(2, 6)
 			if len(proj.TrackedRepos) > 8 {
 				sBox := ui.Row(c).FillWidth().Padding(4, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
 				sBox.Children(func() {
 					ui.TextInputBase(c.Key("wt-repos-search-"+blockID), &ps.ReposQuery).
-						FillWidth().FontSize(12).TextColor(p.Text).
+						FillWidth().FontSize(kit.FontLabel).TextColor(p.Text).
 						Placeholder(tx.WtReposSearchPlaceholder()).PlaceholderColor(tones.Tertiary).
 						Label(tx.WtReposSearchPlaceholder())
 				})
@@ -113,7 +113,7 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 					} else {
 						chk.Border(1, surf.PopoverBorder)
 					}
-					ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+					ui.Text(c, name).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
 				})
 				row.OnClick(func() {
 					next := make([]string, 0, len(proj.TrackedRepos))
@@ -148,7 +148,7 @@ func (ctrl *Controller) RenderRepoSwitcher(c *ui.Context, vc PopoverCtrlArgs) {
 		ps.ActiveRepoPath = repoPaths[0]
 	}
 	ui.Row(c.Key("wt-repo-switcher-" + blockID)).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, tx.WtRepoSwitcherLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(0, 4, 0, 0)
+		ui.Text(c, tx.WtRepoSwitcherLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(0, 4, 0, 0)
 		for _, rp := range repoPaths {
 			target := rp
 			name := kit.RemotePathBase(target)
@@ -168,7 +168,7 @@ func (ctrl *Controller) RenderRepoSwitcher(c *ui.Context, vc PopoverCtrlArgs) {
 				fg = p.Accent
 			}
 			btn.Children(func() {
-				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 			btn.OnClick(func() {
 				ps.ActiveRepoPath = target
@@ -213,7 +213,7 @@ func (ctrl *Controller) RenderSetupCard(c *ui.Context, args SetupCardArgs) {
 			fg = p.Text
 		}
 		btn.Children(func() {
-			ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontLabel).TextColor(fg).SingleLine()
 		})
 		btn.OnClick(onClick)
 	}
@@ -236,8 +236,8 @@ func (ctrl *Controller) RenderSetupCard(c *ui.Context, args SetupCardArgs) {
 					return
 				}
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, k).FontSize(11.5).TextColor(tones.Secondary).Width(48).SingleLine()
-					ui.Text(c, v).Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).Grow(1).SingleLine().Ellipsis("…")
+					ui.Text(c, k).FontSize(kit.FontLabel).TextColor(tones.Secondary).Width(48).SingleLine()
+					ui.Text(c, v).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).Grow(1).SingleLine().Ellipsis("…")
 				})
 			}
 			addKV(tx.WtSetupDetailBranch(), br)
@@ -308,7 +308,7 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 		summary := tx.WtSetupDoneSummaryFmt(br, elapsed)
 		ui.Row(c.Key("wt-setup-done-bar-" + sess.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.CheckIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, summary).FontSize(13).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
+			ui.Text(c, summary).FontSize(kit.FontBody).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
 		})
 		return
 	}
@@ -322,8 +322,8 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 		headerColor = tones.Tertiary
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, headerTitle).FontSize(13).FontWeight(500).TextColor(headerColor).Grow(1).SingleLine()
-		ui.Text(c, elapsed).Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+		ui.Text(c, headerTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(headerColor).Grow(1).SingleLine()
+		ui.Text(c, elapsed).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
 	})
 
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
@@ -359,12 +359,12 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 						ui.Box(c).Size(5, 5).Radius(3).Border(1, tones.Tertiary.Alpha(0.35))
 					}
 				})
-				ui.Text(c, stageLabel).FontSize(12.5).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")
+				ui.Text(c, stageLabel).FontSize(kit.FontBody).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")
 				if stage.ID == agentproto.WorktreeSetupStageCheckout && stage.Status == agentproto.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
 					ui.Text(c, tx.WtSetupPercentFmt(strconv.Itoa(*stage.Percent))).
-						Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+						Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
 				} else if stage.Detail != "" {
-					ui.Text(c, stage.Detail).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+					ui.Text(c, stage.Detail).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 				}
 				if !isPending && !isSkipped && stage.StartedAtMs > 0 {
 					endMs := stage.EndedAtMs
@@ -372,7 +372,7 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 						endMs = snap.EndedAtMs
 					}
 					ui.Text(c, FormatElapsed(stage.StartedAtMs, endMs, c.Now())).
-						Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+						Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
 
@@ -389,7 +389,7 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 					Children(func() {
 						for i, line := range stage.Tail {
 							ui.Text(c.Key(fmt.Sprintf("wt-tail-%s-%d", sess.ID, i)), line).
-								Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tailText).SingleLine().Ellipsis("…")
+								Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tailText).SingleLine().Ellipsis("…")
 						}
 					})
 			}
@@ -397,7 +397,7 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 	})
 
 	if snap.Error != "" {
-		ui.Text(c, pathfmt.ShortenHomeInText(snap.Error)).FontSize(12).TextColor(p.Danger).Padding(2, 0, 0, 22).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(snap.Error)).FontSize(kit.FontLabel).TextColor(p.Danger).Padding(2, 0, 0, 22).Selectable()
 	}
 }
 

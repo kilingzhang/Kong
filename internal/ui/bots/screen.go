@@ -259,11 +259,11 @@ func (v *computerView) renderBar(c *ui.Context, list []agentproto.BotScreen) {
 		ui.Column(c).Grow(1).MinWidth(0).Justify(ui.Center).Label(lead + ". " + rest).Children(func() {
 			if v.phone {
 				// The request is the reason to be here, so it gets two lines.
-				ui.Text(c, lead).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, rest).FontSize(12.5).LineHeight(1.25).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
+				ui.Text(c, lead).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, rest).FontSize(kit.FontBody).LineHeight(1.25).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 				return
 			}
-			ui.RichText(c, ui.Span{Text: lead + "  ", Weight: 600, Color: p.Text}, ui.Span{Text: rest, Color: p.Muted}).FontSize(13.5).MaxLines(2).Ellipsis("…").MinWidth(0)
+			ui.RichText(c, ui.Span{Text: lead + "  ", Weight: kit.WeightStrong, Color: p.Text}, ui.Span{Text: rest, Color: p.Muted}).FontSize(kit.FontReading).MaxLines(2).Ellipsis("…").MinWidth(0)
 		})
 		if len(list) > 1 {
 			btn := v.ctl.quietButton(c, p, "bot-screen-which", v.tx.BotsComputerWhich(), kit.RDMoreIcon)
@@ -310,7 +310,7 @@ func (v *computerView) navButtons(c *ui.Context) {
 
 func (v *computerView) renderAddress(c *ui.Context) {
 	sg := v.sg
-	in := kit.SettingsTextField(c, "bot-screen-address", &sg.address, v.tx.BotsComputerAddress(), v.tx.BotsComputerAddress(), 0).Grow(1).MinWidth(0).FontSize(12.5)
+	in := kit.SettingsTextField(c, "bot-screen-address", &sg.address, v.tx.BotsComputerAddress(), v.tx.BotsComputerAddress(), 0).Grow(1).MinWidth(0).FontSize(kit.FontBody)
 	if !in.Focused() {
 		sg.address = v.scr.URL
 	}
@@ -340,7 +340,7 @@ func (v *computerView) renderTabs(c *ui.Context) {
 					btn.Background(p.Hover)
 				}
 				btn.Children(func() {
-					ui.Text(c, name).FontSize(12).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Text(c, name).FontSize(kit.FontLabel).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
 				})
 				btn.OnClick(func() {
 					if !tab.Active {

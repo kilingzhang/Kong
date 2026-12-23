@@ -423,7 +423,7 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 	}
 	fontSize := opts.FontSize
 	if fontSize <= 0 {
-		fontSize = 11.5
+		fontSize = FontLabel
 	}
 	iconSize := opts.IconSize
 	if iconSize <= 0 {
@@ -471,7 +471,7 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 				ui.Text(c, "wt").FontSize(badgeSize).FontWeight(700).TextColor(opts.Palette.Accent).SingleLine()
 			})
 			if disp.Label != "" {
-				txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(500).TextColor(labelColor).
+				txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(WeightMedium).TextColor(labelColor).
 					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if opts.TextTranslateY != 0 {
 					txt.Translate(0, opts.TextTranslateY)
@@ -485,7 +485,7 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 		} else if opts.TextTranslateY != 0 {
 			ic.Translate(0, opts.TextTranslateY*0.25)
 		}
-		txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(400).TextColor(labelColor).
+		txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(WeightRegular).TextColor(labelColor).
 			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if opts.TextTranslateY != 0 {
 			txt.Translate(0, opts.TextTranslateY)

@@ -129,19 +129,19 @@ func (ctrl *Controller) RenderLayoutGuides(c *ui.Context, p kit.Palette) {
 				Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.16)).
 				IgnoreInput(true).AlignItems(ui.Center)
 			hud.Children(func() {
-				ui.Text(c, tx.LayoutGuidesTitle()).FontSize(10.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Text(c, ctrl.host.ShortcutDisplayFor(layoutGuidesShortcutID)).FontSize(10).TextColor(p.Muted).SingleLine().Shrink(0)
+				ui.Text(c, tx.LayoutGuidesTitle()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
+				ui.Text(c, ctrl.host.ShortcutDisplayFor(layoutGuidesShortcutID)).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Shrink(0)
 				layoutGuideDivider(c, p)
 				ui.Text(c, tx.LayoutGuidesWindowFmt(layoutGuideSize(width, height))).
-					FontSize(10).TextColor(p.Muted).SingleLine().Shrink(0)
+					FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Shrink(0)
 				layoutGuideDivider(c, p)
 				if hover >= 0 {
 					b := st.targets[hover].handle.Bounds(c)
-					ui.Text(c, st.targets[hover].label).FontSize(10).TextColor(p.Text).SingleLine()
+					ui.Text(c, st.targets[hover].label).FontSize(kit.FontMicro).TextColor(p.Text).SingleLine()
 					ui.Text(c, tx.LayoutGuidesRectFmt(layoutGuideNumber(b.W), layoutGuideNumber(b.H), layoutGuideNumber(b.X), layoutGuideNumber(b.Y))).
-						FontSize(10).TextColor(p.Muted).SingleLine().Shrink(0)
+						FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine().Shrink(0)
 				} else {
-					ui.Text(c, tx.LayoutGuidesIdle()).FontSize(10).TextColor(p.Muted).SingleLine()
+					ui.Text(c, tx.LayoutGuidesIdle()).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine()
 				}
 				layoutGuideDivider(c, p)
 				layoutGuideLegend(c, tx.LayoutGuidesContent(), ui.RGB(59, 130, 246), p)
@@ -159,6 +159,6 @@ func layoutGuideDivider(c *ui.Context, p kit.Palette) {
 func layoutGuideLegend(c *ui.Context, label string, color ui.Color, p kit.Palette) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(1.5).Background(color).Shrink(0)
-		ui.Text(c, label).FontSize(9.5).TextColor(p.Muted).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontMicro).TextColor(p.Muted).SingleLine()
 	})
 }

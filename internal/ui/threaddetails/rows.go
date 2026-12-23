@@ -39,10 +39,10 @@ func (ctrl *Controller) renderRunContextRow(c *ui.Context, args ctrlArgs) {
 		kit.WSDeviceIcon.StandardView(c, tones.Secondary).Shrink(0)
 		if devices.Sent() {
 			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
-				Devices: devices, Dark: args.t.Dark, FontSize: 12.5, Color: p.Text, NameMaxWidth: 110,
+				Devices: devices, Dark: args.t.Dark, FontSize: kit.FontBody, Color: p.Text, NameMaxWidth: 110,
 			}).Grow(1)
 		} else {
-			ui.Text(c, envLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, envLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 		ctrl.host.FolderIcon().StandardView(c, tones.Tertiary).Shrink(0)
 		kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
@@ -76,7 +76,7 @@ func (ctrl *Controller) renderRunContextPopover(
 	t, p, tones, surf, tx, blk, st := args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.st
 	kit.AnchoredPopover(c, "td-env-pop-"+blk.ID, envBtn, &st.MenusA.EnvMenuOpen, 284, surf, func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
-			ui.Text(c, tx.TdRunOnLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(4, 8, 2, 8)
+			ui.Text(c, tx.TdRunOnLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(4, 8, 2, 8)
 			userProjs := ctrl.host.UserProjects()
 			if len(userProjs) > 6 {
 				inBox := ui.Row(c.Key("ws-env-search-box-"+blk.ID)).FillWidth().Padding(5, 8).Radius(8).
@@ -84,7 +84,7 @@ func (ctrl *Controller) renderRunContextPopover(
 				kit.AgentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 				inBox.Children(func() {
 					ui.TextInputBase(c.Key("ws-env-search-"+blk.ID), &st.Branch.EnvQuery).FillWidth().MinWidth(0).
-						FontSize(12).TextColor(p.Text).Placeholder(tx.SidebarSearchPlaceholder()).PlaceholderColor(tones.Tertiary)
+						FontSize(kit.FontLabel).TextColor(p.Text).Placeholder(tx.SidebarSearchPlaceholder()).PlaceholderColor(tones.Tertiary)
 				})
 			}
 			multiHost := ctrl.host.HasRemoteHosts()
@@ -111,7 +111,7 @@ func (ctrl *Controller) renderRunContextPopover(
 						}
 						row.Children(func() {
 							ctrl.host.RenderProjectMonogram(c, t.Dark, p, pItem.Name)
-							ui.Text(c, itemLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, itemLabel).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							if isActive {
 								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 							}
@@ -133,7 +133,7 @@ func (ctrl *Controller) renderRunContextPopover(
 			}
 			addBtn.Children(func() {
 				kit.NewTabIcon.StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, tx.AgentAddProject()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
+				ui.Text(c, tx.AgentAddProject()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1)
 			})
 			addBtn.OnClick(func() {
 				st.CloseAllMenus()
@@ -142,12 +142,12 @@ func (ctrl *Controller) renderRunContextPopover(
 
 			if root != "" {
 				ui.Box(c).FillWidth().Height(0.5).Margin(4, 0).Background(surf.PopoverBorder)
-				ui.Text(c, tx.TdWorkspaceLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8)
+				ui.Text(c, tx.TdWorkspaceLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(2, 8)
 				envItemH := ctrl.host.TouchControlSize(c, 28)
 				ui.Row(c).FillWidth().Height(envItemH).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
 					Background(surf.RowSelected).Children(func() {
 					ctrl.host.FolderIcon().StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, tx.TdCurrentCheckout()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
+					ui.Text(c, tx.TdCurrentCheckout()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1)
 					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 				})
 
@@ -160,7 +160,7 @@ func (ctrl *Controller) renderRunContextPopover(
 				}
 				copyBtn.Children(func() {
 					kit.CopyIcon.StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, tx.TdCopyFullPath()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
+					ui.Text(c, tx.TdCopyFullPath()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1)
 				})
 				copyBtn.OnClick(func() {
 					services.WriteClipboard(root)
@@ -191,7 +191,7 @@ func (ctrl *Controller) renderOpenInRow(c *ui.Context, args ctrlArgs) {
 		}
 		openBtn.Children(func() {
 			defApp.Icon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, openLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, openLbl).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		openBtn.OnClick(func() {
 			if err := ctrl.host.LaunchOpenInApp(defApp.ID, root); err != nil {
@@ -236,7 +236,7 @@ func (ctrl *Controller) renderOpenInRow(c *ui.Context, args ctrlArgs) {
 					}
 					row.Children(func() {
 						opt.Icon.StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, opt.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+						ui.Text(c, opt.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 						if isSel {
 							kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
@@ -258,7 +258,7 @@ func (ctrl *Controller) renderOpenInRow(c *ui.Context, args ctrlArgs) {
 				}
 				filesRow.Children(func() {
 					kit.RpFilesIcon.StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, tx.WorkspaceOpenInExplorer()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
+					ui.Text(c, tx.WorkspaceOpenInExplorer()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Grow(1)
 				})
 				filesRow.OnClick(func() {
 					st.DismissTransient()
@@ -313,7 +313,7 @@ func (ctrl *Controller) renderScriptsRow(c *ui.Context, args ctrlArgs) {
 		ctrl.styleRow(c, addBtn, p, surf, false, false)
 		addBtn.Children(func() {
 			kit.NewTabIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+			ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 		})
 		addBtn.OnClick(func() {
 			ctrl.openScriptModal(st, nil)
@@ -347,7 +347,7 @@ func (ctrl *Controller) renderScriptsRow(c *ui.Context, args ctrlArgs) {
 		}
 		runBtn.Children(func() {
 			ProjectScriptIconRef(primary.Icon).StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, primary.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, primary.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		runBtn.OnClick(func() {
 			st.DismissTransient()
@@ -397,7 +397,7 @@ func (ctrl *Controller) renderScriptsPopover(c *ui.Context, args ctrlArgs, split
 						if len(proj.Scripts) > 0 {
 							ui.Box(c).FillWidth().Height(0.5).Margin(3, 0).Background(surf.PopoverBorder)
 						}
-						ui.Text(c, tx.TdScriptFromSource(sc.Source)).FontSize(10.5).FontWeight(600).
+						ui.Text(c, tx.TdScriptFromSource(sc.Source)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 							TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
 					}
 				}
@@ -410,7 +410,7 @@ func (ctrl *Controller) renderScriptsPopover(c *ui.Context, args ctrlArgs, split
 					}
 					playRow.Children(func() {
 						ProjectScriptIconRef(sc.Icon).StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, sc.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(c, sc.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 					playRow.OnClick(func() {
 						st.CloseAllMenus()
@@ -450,7 +450,7 @@ func (ctrl *Controller) renderScriptsPopover(c *ui.Context, args ctrlArgs, split
 			}
 			addRow.Children(func() {
 				kit.NewTabIcon.StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
+				ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Grow(1)
 			})
 			addRow.OnClick(func() {
 				ctrl.openScriptModal(st, nil)
@@ -466,13 +466,13 @@ func (ctrl *Controller) renderBranchRow(c *ui.Context, args ctrlArgs) {
 		if sumLoading {
 			ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, ctrl.host.MotionDisabled(c))
-				ui.Text(c, tx.GitChangesLoading()).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.GitChangesLoading()).FontSize(kit.FontBody).TextColor(tones.Secondary).SingleLine()
 			})
 			return
 		}
 		ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Children(func() {
 			kit.AgentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, tx.WorkspaceNotGitRepo()).FontSize(12.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, tx.WorkspaceNotGitRepo()).FontSize(kit.FontBody).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 		return
 	}
@@ -496,12 +496,12 @@ func (ctrl *Controller) renderBranchRow(c *ui.Context, args ctrlArgs) {
 	ctrl.styleRow(c, branchBtn, p, surf, menuOpen, false)
 	branchBtn.Children(func() {
 		kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, branchText).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, branchText).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if sum.Ahead > 0 {
-			ui.Text(c, "↑"+strconv.Itoa(sum.Ahead)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+			ui.Text(c, "↑"+strconv.Itoa(sum.Ahead)).FontSize(kit.FontLabel).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		if sum.Behind > 0 {
-			ui.Text(c, "↓"+strconv.Itoa(sum.Behind)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+			ui.Text(c, "↓"+strconv.Itoa(sum.Behind)).FontSize(kit.FontLabel).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})

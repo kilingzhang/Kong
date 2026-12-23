@@ -32,15 +32,15 @@ type mdLook struct {
 func textVariant(v View, variant string) textLook {
 	switch variant {
 	case "title":
-		return textLook{size: v.fs(17), weight: 650, color: v.P.Text, lineHeight: 1.3}
+		return textLook{size: v.fs(kit.FontTitle), weight: kit.WeightStrong, color: v.P.Text, lineHeight: 1.3}
 	case "heading":
-		return textLook{size: v.fs(14.5), weight: 600, color: v.P.Text, lineHeight: 1.35}
+		return textLook{size: v.fs(kit.FontHeading), weight: kit.WeightStrong, color: v.P.Text, lineHeight: 1.35}
 	case "label":
-		return textLook{size: v.fs(12), weight: 500, color: v.Tones.Secondary, lineHeight: 1.35}
+		return textLook{size: v.fs(kit.FontLabel), weight: kit.WeightMedium, color: v.Tones.Secondary, lineHeight: 1.35}
 	case "caption":
-		return textLook{size: v.fs(11.5), color: v.Tones.Secondary, lineHeight: 1.4}
+		return textLook{size: v.fs(kit.FontLabel), color: v.Tones.Secondary, lineHeight: 1.4}
 	default:
-		return textLook{size: v.fs(13), color: v.P.Text, lineHeight: 1.5}
+		return textLook{size: v.fs(kit.FontBody), color: v.P.Text, lineHeight: 1.5}
 	}
 }
 
@@ -181,7 +181,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 	}
 	weight := look.weight
 	if weight == 0 {
-		weight = 400
+		weight = kit.WeightRegular
 	}
 	var spans []ui.Span
 	var bold, italic, strike bool
@@ -303,7 +303,7 @@ func drawBadge(c *ui.Context, v View, keys blockKeys, text, tone string) {
 		bg = fg.Alpha(0.12)
 	}
 	v.inline(ui.Box(c.Key(keys.el("-badge")))).Padding(1, 7).Radius(5).Background(bg).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(v.fs(11.5)).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, text).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 }
 
@@ -407,7 +407,7 @@ func drawImage(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 			if failed {
 				col = v.Tones.Secondary
 			}
-			ui.Text(c, alt).FontSize(v.fs(11.5)).TextColor(col).TextAlign(ui.Center).Padding(8).MaxLines(3)
+			ui.Text(c, alt).FontSize(v.fs(kit.FontLabel)).TextColor(col).TextAlign(ui.Center).Padding(8).MaxLines(3)
 		}
 	})
 }
@@ -424,7 +424,7 @@ func drawLink(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	}
 	btn := v.inline(ui.ButtonBase(c.Key(keys.el("-link")))).Row().Label(label).Tooltip(href).Shrink(1).MinWidth(0).Role(ui.RoleLink)
 	btn.Children(func() {
-		t := ui.Text(c, label).FontSize(v.fs(13)).TextColor(v.P.Accent)
+		t := ui.Text(c, label).FontSize(v.fs(kit.FontBody)).TextColor(v.P.Accent)
 		if btn.Hovered() {
 			t.Underline()
 		}

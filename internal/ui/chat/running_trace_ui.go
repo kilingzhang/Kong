@@ -628,7 +628,7 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 	t, p, tx, pv, blockID, sv, projectRoot :=
 		args.T, args.P, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	totalStepCount := d.workStats.toolCount + d.totalSubagents
 
 	focusLabel := tx.AgentWorkingLive()
@@ -905,7 +905,7 @@ func (a *Controller) renderAgentFocusedUpdatesGroup(
 	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey :=
 		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.TraceKey
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	updatesKey := traceKey + ":updates"
 	updatesGs := sv.TimelineGroupState(updatesKey)
 	for _, fg := range foldedTextGroups {

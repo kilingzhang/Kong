@@ -214,7 +214,7 @@ func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCa
 					FontSize(max(11.5, a.Host.ContentFontSize()-1.5)).LineHeight(1.35).
 					MaxLines(2).Ellipsis("…").MinWidth(0)
 				ui.Text(c, tx.ChatTransEnglishPrefix()+" · "+cleanTransQuote).
-					FontSize(11).LineHeight(1.35).MaxLines(2).Ellipsis("…").
+					FontSize(kit.FontCaption).LineHeight(1.35).MaxLines(2).Ellipsis("…").
 					TextColor(tones.Tertiary).MinWidth(0)
 			})
 		})
@@ -224,7 +224,7 @@ func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCa
 				TextColor(p.Text).MinWidth(0)
 			if !sidebarPreview && strings.TrimSpace(translatedComment) != "" && strings.TrimSpace(translatedComment) != strings.TrimSpace(comment) {
 				ui.Text(c, tx.ChatTransEnglishPrefix()+" · "+strings.TrimSpace(translatedComment)).
-					FontSize(11.5).LineHeight(1.45).TextColor(tones.Tertiary).MinWidth(0)
+					FontSize(kit.FontLabel).LineHeight(1.45).TextColor(tones.Tertiary).MinWidth(0)
 			}
 		}
 	})
@@ -286,7 +286,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 			a.configureAgentSessionReferenceLink(link, match.Session, label)
 			link.Children(func() {
 				kit.EngineBrandIcon(match.Session.AgentType).DrawView(c, 14, p.AccentOnContainer, 0, false).Shrink(0)
-				ui.Text(c, "· "+match.Session.displayTitle(tx)).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
+				ui.Text(c, "· "+match.Session.displayTitle(tx)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnContainer).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			return

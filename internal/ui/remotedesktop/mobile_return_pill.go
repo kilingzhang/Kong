@@ -118,7 +118,7 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 						pt.Fill(ui.Rect{X: cx - ringR, Y: cy - ringR, W: ringR * 2, H: ringR * 2}, args.ch.emerald.Alpha(ringAlpha), ringR)
 						pt.Fill(ui.Rect{X: cx - 3.5, Y: cy - 3.5, W: 7, H: 7}, args.ch.emerald, 3.5)
 					})
-					ui.Text(c, pillText).FontSize(12).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).
+					ui.Text(c, pillText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).
 						SingleLine().MaxWidth(260).Ellipsis("…")
 					kit.ChevronRightIcon.StandardView(c, args.ch.emerald)
 				})
@@ -137,7 +137,7 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 		btn.Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				kit.RDPiPIcon.StandardView(c, args.ch.fgMuted)
-				ui.Text(c, pillText).FontSize(11).FontWeight(500).TextColor(args.ch.fgPrimary).SingleLine()
+				ui.Text(c, pillText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(args.ch.fgPrimary).SingleLine()
 			})
 		})
 		btn.OnClick(func() {

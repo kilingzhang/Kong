@@ -233,7 +233,7 @@ func renderEditorFindBar(c *ui.Context, p kit.Palette, tx locales.Messages, bar 
 			in := ui.TextInputBase(c.Key("fp-find-query"), f.Query()).
 				Width(156).Height(24).Padding(0, 8).
 				Background(p.SurfaceSubtle).Border(1, p.Border).Radius(6).
-				FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
+				FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
 				Placeholder(tx.FilePreviewFind()).Label(tx.FilePreviewFind())
 			f.QueryInput(in)
 
@@ -253,7 +253,7 @@ func renderEditorFindBar(c *ui.Context, p kit.Palette, tx locales.Messages, bar 
 			toggle("fp-find-re", f.Regexp(), ".*", tx.FilePreviewFindRegex())
 
 			if status := f.Status(); status != "" {
-				ui.Text(c, status).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").MinWidth(44).SingleLine().Role(ui.RoleStatus)
+				ui.Text(c, status).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").MinWidth(44).SingleLine().Role(ui.RoleStatus)
 			}
 
 			stepBtn := func(key, glyph, tip string, onClick func()) {
@@ -263,7 +263,7 @@ func renderEditorFindBar(c *ui.Context, p kit.Palette, tx locales.Messages, bar 
 				} else if b.Hovered() {
 					b.Background(p.Hover)
 				}
-				b.Children(func() { ui.Text(c, glyph).FontSize(13).TextColor(p.Text).SingleLine() })
+				b.Children(func() { ui.Text(c, glyph).FontSize(kit.FontBody).TextColor(p.Text).SingleLine() })
 				b.OnClick(onClick)
 			}
 			stepBtn("fp-find-prev", "↑", tx.FilePreviewFindPrev(), f.Previous)
@@ -288,11 +288,11 @@ func renderEditorGoToLine(c *ui.Context, p kit.Palette, tx locales.Messages, bar
 		in := ui.TextInputBase(c.Key("fp-goto-in"), g.Text()).
 			Width(180).Height(24).Padding(0, 8).
 			Background(p.SurfaceSubtle).Border(1, p.Border).Radius(6).
-			FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
+			FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
 			Placeholder("1–" + total).Label(tx.FilePreviewGoToLine())
 		g.Input(in)
 		cur := g.Cursor()
 		ui.Text(c, tx.FilePreviewStatusCursor(strconv.Itoa(cur.Line+1), strconv.Itoa(cur.Col+1))).
-			FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 	})
 }

@@ -33,9 +33,9 @@ type botCard struct {
 // cardText is the size of a card's lines.
 func (a *Controller) cardText(c *ui.Context) float32 {
 	if kit.IsPhoneWorkspace(c) {
-		return a.Host.ScaledDocFont(14)
+		return a.Host.ScaledDocFont(kit.FontReading)
 	}
-	return a.Host.ScaledDocFont(13)
+	return a.Host.ScaledDocFont(kit.FontBody)
 }
 
 func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card botCard) {

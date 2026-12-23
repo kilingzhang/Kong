@@ -504,7 +504,7 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 			}
 			kit.SettingsRow(c, p, title, detail, func() {
 				if state != kongproto.RemoteHostPermissionGranted {
-					ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(kit.FontLabel).TextColor(p.Muted)
 				}
 			})
 		}

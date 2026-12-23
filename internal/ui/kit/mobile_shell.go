@@ -344,7 +344,7 @@ func PhoneHomeTopBarTitle(c *ui.Context, opts PhoneHomeTopBarTitleOpts) ui.Eleme
 	dark := opts.Theme != nil && opts.Theme.Dark
 	renderInner := func() {
 		RenderPixelKongMark(c, 18, dark, opts.Palette, opts.Running, opts.DisableMotion)
-		ui.Text(c, opts.Title).FontSize(20).FontWeight(700).TextColor(opts.Palette.Text).SingleLine()
+		ui.Text(c, opts.Title).FontSize(FontDisplay).FontWeight(WeightStrong).TextColor(opts.Palette.Text).SingleLine()
 	}
 	if opts.OnClick != nil {
 		h := opts.Height

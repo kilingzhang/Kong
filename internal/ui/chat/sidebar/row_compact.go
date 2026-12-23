@@ -91,7 +91,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 						})
 					}
 					if age != "" {
-						sepEl = ui.Text(c, "·").FontSize(metaFontSize).FontWeight(400).
+						sepEl = ui.Text(c, "·").FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 							TextColor(sideTones.Meta.Alpha(0.55)).SingleLine().Shrink(0)
 						hasSep = true
 					}
@@ -100,7 +100,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 					AlignItems(ui.Center).Justify(ui.End)
 				ageSlot.Children(func() {
 					if age != "" {
-						ui.Text(c, age).FontSize(metaFontSize).FontWeight(400).FontFeatures("tnum").
+						ui.Text(c, age).FontSize(metaFontSize).FontWeight(kit.WeightRegular).FontFeatures("tnum").
 							TextColor(sideTones.Meta).SingleLine().Shrink(0)
 					}
 				})

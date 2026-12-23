@@ -251,7 +251,7 @@ func (a *Controller) renderAgentHookCardReviewAction(
 		kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
 		btn.Children(func() {
 			kit.AgentShieldFullIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, tx.AgentHooksReviewAction()).FontSize(11.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.AgentHooksReviewAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 		})
 		bid := blockID
 		btn.OnClick(func() {
@@ -336,13 +336,13 @@ func (a *Controller) renderAgentHooksPopover(
 		if st.Loading && len(hooks) == 0 {
 			ui.Row(c.Key("hooks-pop-loading-"+blk.ID)).FillWidth().Padding(10, 4).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
-				ui.Text(c, tx.AgentHooksLoading()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.AgentHooksLoading()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 			})
 			return
 		}
 		if st.Loaded && len(hooks) == 0 && st.Err == "" {
 			ui.Row(c.Key("hooks-pop-empty-"+blk.ID)).FillWidth().Padding(10, 4).Children(func() {
-				ui.Text(c, tx.AgentHooksEmpty()).FontSize(12).TextColor(tones.Secondary)
+				ui.Text(c, tx.AgentHooksEmpty()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 			})
 			return
 		}
@@ -367,9 +367,9 @@ type hooksPopoverRenderCtx struct {
 func (a *Controller) renderAgentHooksPopoverHeader(c *ui.Context, hctx hooksPopoverRenderCtx) {
 	t, p, tones, tx, blk := hctx.args.T, hctx.args.P, hctx.args.Tones, hctx.args.Tx, hctx.args.Blk
 	surf, st, baseReq, pendingTargets, busy, disableMotion := hctx.surf, hctx.st, hctx.baseReq, hctx.pendingTargets, hctx.busy, hctx.disableMotion
-	ui.Row(c.Key("hooks-pop-hdr-"+blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("hooks-pop-hdr-" + blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		kit.AgentShieldFullIcon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, tx.AgentHooksTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, tx.AgentHooksTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 
 		refBtn := ui.ButtonBase(c.Key("hooks-pop-refresh-"+blk.ID)).Size(26, 26).Radius(7).Center().Shrink(0).
 			Label(tx.AgentHooksRefresh()).Tooltip(tx.AgentHooksRefresh()).Disabled(busy)
@@ -422,7 +422,7 @@ func (a *Controller) renderAgentHooksPopoverHeader(c *ui.Context, hctx hooksPopo
 				if st.Mutating {
 					kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 				}
-				ui.Text(c, trustLbl).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
+				ui.Text(c, trustLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 			})
 		}
 	})
@@ -443,19 +443,19 @@ func (a *Controller) renderAgentHooksPopoverNotices(c *ui.Context, hctx hooksPop
 		})
 		errRow.Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(11.5).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(kit.FontLabel).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 	for idx, msg := range loadErrs {
 		ui.Row(c.Key("hooks-load-err-"+strconv.Itoa(idx))).FillWidth().Padding(5, 8).Radius(8).
 			Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.24)).Gap(6).Children(func() {
-			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(11).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(kit.FontCaption).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 	for idx, warn := range warnings {
 		ui.Row(c.Key("hooks-load-warn-"+strconv.Itoa(idx))).FillWidth().Padding(5, 8).Radius(8).
 			Background(p.Warning.Alpha(0.09)).Border(0.5, p.Warning.Alpha(0.28)).Gap(6).Children(func() {
-			ui.Text(c, pathfmt.ShortenHomeInText(warn)).FontSize(11).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(warn)).FontSize(kit.FontCaption).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 }
@@ -486,14 +486,14 @@ func (a *Controller) renderAgentHooksPopoverList(c *ui.Context, hctx hooksPopove
 				row.Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-							ui.Text(c, h.EventName).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+							ui.Text(c, h.EventName).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 							kit.AgentReqPillBadge(c, badgeBg, badgeBorder, badgeFg, badgeLbl, false)
 							if !h.Enabled {
 								kit.AgentReqPillBadge(c, p.SurfaceSubtle, p.Border, p.Muted, tx.AgentHooksDisabledBadge(), false)
 							}
 						})
 						if detail := kit.HookDetailLine(tx, hctx.args.ProjectRoot, h); detail != "" {
-							ui.Text(c, detail).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+							ui.Text(c, detail).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 						}
 					})
 
@@ -519,7 +519,7 @@ func (a *Controller) renderAgentHooksPopoverList(c *ui.Context, hctx hooksPopove
 								if busy {
 									fg = tones.Secondary
 								}
-								ui.Text(c, tx.AgentHooksTrustAction()).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
+								ui.Text(c, tx.AgentHooksTrustAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 							})
 						}
 						if !h.IsManaged {

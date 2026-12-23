@@ -36,7 +36,7 @@ func (ctl *Controller) renderCustomApp(c *ui.Context, p kit.Palette, tx locales.
 	st := &ctl.apps
 	f := &st.form
 	mono := ctl.host.MonoFontFamily()
-	ui.Text(c, tx.BotsAppsCustomDesc(ctl.host.ServerLabel(st.serverID))).FontSize(12.5).LineHeight(1.45).TextColor(p.Muted)
+	ui.Text(c, tx.BotsAppsCustomDesc(ctl.host.ServerLabel(st.serverID))).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
 	formField(c, p, tx.BotsAppsName(), func() {
 		kit.SettingsTextField(c, "bots-custom-name", &f.name, tx.BotsAppsName(), "", 0).FillWidth().MaxLength(agentproto.MaxBotNameRunes).AutoFocus()
 	})

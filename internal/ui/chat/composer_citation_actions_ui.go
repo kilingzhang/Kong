@@ -53,7 +53,7 @@ func (a *Controller) renderAgentComposerCitationButtons(
 				default:
 					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
 				}
-				text := ui.Text(c, chip.Text).FontSize(fontSize).FontWeight(500).TextColor(ink).
+				text := ui.Text(c, chip.Text).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(ink).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				if link.Hovered() || link.FocusVisible() {
 					text.Underline().UnderlineOffset(2)

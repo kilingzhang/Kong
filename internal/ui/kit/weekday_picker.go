@@ -32,7 +32,7 @@ func WeekdayPicker(c *ui.Context, key string, p Palette, tx locales.Messages, da
 				btn.Border(1, rim)
 			}
 			ApplyTouchPressScale(c, btn, .93, MotionContextDisabled(c))
-			btn.Children(func() { ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(tone) })
+			btn.Children(func() { ui.Text(c, label).FontSize(FontLabel).FontWeight(WeightMedium).TextColor(tone) })
 			btn.OnClick(func() {
 				switch {
 				case !on:

@@ -44,7 +44,7 @@ func (s *Controller) renderBotKeys(c *ui.Context, p kit.Palette, card ui.Color, 
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, x.Name).FontSize(12.5).Font(kit.DefaultMonoFont).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if x.Description != "" {
-						ui.Text(c, x.Description).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						ui.Text(c, x.Description).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					}
 				})
 				kit.SettingsButton(c, "bots-key-replace-"+x.Name, p, tx.BotsKeyReplace()).OnClick(func() {
@@ -67,7 +67,7 @@ func (s *Controller) renderBotKeys(c *ui.Context, p kit.Palette, card ui.Color, 
 			}
 			s.renderBotKeyForm(c, p, tx, target)
 		} else if len(list) == 0 {
-			ui.Text(c, tx.BotsKeysEmpty()).FontSize(12.5).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
+			ui.Text(c, tx.BotsKeysEmpty()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
 		}
 	})
 	kit.SettingsFootnote(c, p, tx.BotsKeysNote())
@@ -97,7 +97,7 @@ func (s *Controller) renderBotKeyForm(c *ui.Context, p kit.Palette, tx locales.M
 	}
 	field := func(label string, content func()) {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 			content()
 		})
 	}
@@ -119,7 +119,7 @@ func (s *Controller) renderBotKeyForm(c *ui.Context, p kit.Palette, tx locales.M
 			}
 		})
 		if f.err != "" {
-			ui.Text(c, f.err).FontSize(12).LineHeight(1.4).TextColor(p.Danger)
+			ui.Text(c, f.err).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Danger)
 		}
 		label := tx.BotsKeySave()
 		switch {

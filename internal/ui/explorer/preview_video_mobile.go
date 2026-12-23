@@ -212,7 +212,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 			})
 			playBtn.OnClick(togglePlay)
 
-			ui.Text(c, kit.FormatMediaClock(pos)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(11)).
+			ui.Text(c, kit.FormatMediaClock(pos)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).
 				TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			scrub := ui.ButtonBase(c.Key("fp-video-scrub-" + blockID)).
@@ -237,7 +237,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				pt.Fill(ui.Rect{X: kx, Y: ky, W: 12, H: 12}, p.Accent, 6)
 			})
 
-			ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(11)).
+			ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).
 				TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			muteLabel := tx.FilePreviewVideoMute()

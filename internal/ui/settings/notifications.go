@@ -164,7 +164,7 @@ func notificationSoundPreviewButton(c *ui.Context, p kit.Palette, key, label, ac
 	}
 	b.Children(func() {
 		kit.PlayIcon.StandardView(c, foreground)
-		ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(foreground)
+		ui.Text(c, label).FontSize(kit.FontBody).SingleLine().TextColor(foreground)
 	})
 	return b
 }
@@ -224,7 +224,7 @@ func (s *Controller) generalNotificationsMainSection(c *ui.Context, p kit.Palett
 		})
 	})
 	if problem != "" {
-		ui.Text(c, pathfmt.ShortenHomeInText(problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(problem)).FontSize(kit.FontLabel).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
 	}
 }
 
@@ -426,8 +426,8 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 			}
 			ui.Column(c).Padding(9, 0).Gap(8).Children(func() {
 				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, tx.NotifSoundLibrary()).FontSize(13).TextColor(p.Text)
-					ui.Text(c, libraryDetail).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tx.NotifSoundLibrary()).FontSize(kit.FontBody).TextColor(p.Text)
+					ui.Text(c, libraryDetail).FontSize(kit.FontLabel).TextColor(p.Muted)
 				})
 				options := notificationSoundOptions(tx)
 				for start := 0; start < len(options); start += 4 {
@@ -450,7 +450,7 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 
 	s.generalNotificationsAdvancedSectionWithFirst(c, p, card, false)
 	if problem != "" {
-		ui.Text(c, pathfmt.ShortenHomeInText(problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(problem)).FontSize(kit.FontLabel).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
 	}
 }
 
@@ -473,9 +473,9 @@ func (s *Controller) generalNotificationsAdvancedSectionWithFirst(c *ui.Context,
 			}, func() {
 				s.host.RenderNotificationStatusGlyph(c, p, statusName)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, title).FontSize(13).TextColor(p.Text)
+					ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text)
 					if len(summary) > 0 {
-						ui.Text(c, strings.Join(summary, ", ")).FontSize(11.5).TextColor(p.Muted)
+						ui.Text(c, strings.Join(summary, ", ")).FontSize(kit.FontLabel).TextColor(p.Muted)
 					}
 				})
 			})

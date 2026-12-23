@@ -129,7 +129,7 @@ func gridColumns(width, minW, gap float32, n int) int {
 // drawBlockTitle shows the title some blocks carry above them.
 func drawBlockTitle(c *ui.Context, ctx View, title string) {
 	if title = strings.TrimSpace(title); title != "" {
-		ui.Text(c, title).FontSize(ctx.fs(12.5)).FontWeight(600).TextColor(ctx.P.Text)
+		ui.Text(c, title).FontSize(ctx.fs(kit.FontBody)).FontWeight(kit.WeightStrong).TextColor(ctx.P.Text)
 	}
 }
 
@@ -150,7 +150,7 @@ func drawShowAll(c *ui.Context, ctx View, key, label string) {
 		btn.Background(ctx.P.Text.Alpha(0.03))
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(ctx.fs(12)).FontWeight(500).TextColor(ctx.P.Accent).SingleLine()
+		ui.Text(c, label).FontSize(ctx.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(ctx.P.Accent).SingleLine()
 		kit.RDFullScreenIcon.StandardView(c, ctx.P.Accent)
 	})
 	btn.OnClick(ctx.OnShowAll)
@@ -178,7 +178,7 @@ func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 	minTile := ctx.fs(96)
 	for _, item := range blk.Items {
 		// Tabular figures run a little wider than the measured text.
-		minTile = max(minTile, measure(c, item.Value, valueSize, 600)*1.05+26)
+		minTile = max(minTile, measure(c, item.Value, valueSize, kit.WeightStrong)*1.05+26)
 	}
 	minTile = min(minTile, ctx.fs(220))
 	const gap = 8
@@ -194,11 +194,11 @@ func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 				Padding(10, 12).Radius(10).Background(tileBg).Border(0.5, ctx.Tones.CardBorder).Gap(3)
 			tile.Children(func() {
 				if item.Label != "" {
-					ui.Text(c, item.Label).FontSize(ctx.fs(11.5)).TextColor(ctx.Tones.Secondary).MaxLines(2)
+					ui.Text(c, item.Label).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary).MaxLines(2)
 				}
-				value := ui.Text(c, item.Value).FontSize(valueSize).FontWeight(600).FontFeatures("tnum").
+				value := ui.Text(c, item.Value).FontSize(valueSize).FontWeight(kit.WeightStrong).FontFeatures("tnum").
 					TextColor(ctx.P.Text).SingleLine().Ellipsis("…")
-				ctx.noteCut(c, value, "The Metric value", item.Value, valueSize, 600)
+				ctx.noteCut(c, value, "The Metric value", item.Value, valueSize, kit.WeightStrong)
 				if item.Delta != "" {
 					deltaColor := toneColor(ctx.T, ctx.P, item.Tone)
 					if item.Tone == "" || item.Tone == "neutral" {
@@ -206,7 +206,7 @@ func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 					}
 					ui.Row(c.Key(fmt.Sprintf("%s-d-%d", keys.Elem, idx))).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Padding(1, 6).Radius(5).Background(deltaColor.Alpha(0.12)).Children(func() {
-							ui.Text(c, item.Delta).FontSize(ctx.fs(11)).FontWeight(500).FontFeatures("tnum").
+							ui.Text(c, item.Delta).FontSize(ctx.fs(kit.FontCaption)).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 								TextColor(deltaColor).SingleLine()
 						})
 					})
@@ -227,7 +227,7 @@ type labelValue struct {
 // value wraps at the end instead of pushing the label out of the card.
 func drawLabelValue(c *ui.Context, ctx View, lv labelValue) {
 	label, sub, value, tone, fontSize := lv.Label, lv.Sub, lv.Value, lv.Tone, lv.FontSize
-	labelMin := min(longestWordWidth(c, label, fontSize, 400)+1, ctx.fs(120))
+	labelMin := min(longestWordWidth(c, label, fontSize, kit.WeightRegular)+1, ctx.fs(120))
 	ui.Row(c.Key(lv.Key)).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(labelMin).Gap(1).Children(func() {
 			ui.Text(c, label).FontSize(fontSize).TextColor(ctx.Tones.Secondary)
@@ -246,7 +246,7 @@ func drawLabelValue(c *ui.Context, ctx View, lv labelValue) {
 			})
 			return
 		}
-		ui.Text(c, value).FontSize(fontSize).FontWeight(500).FontFeatures("tnum").
+		ui.Text(c, value).FontSize(fontSize).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 			TextColor(ctx.P.Text).TextAlign(ui.End).Shrink(1).MinWidth(0).MaxWidthPercent(62)
 	})
 }
@@ -273,7 +273,7 @@ func drawListBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 				ui.Box(c.Key(fmt.Sprintf("%s-kvp-%d", keys.Elem, idx))).FillWidth().MinWidth(0).Padding(8, 2).Children(func() {
 					drawLabelValue(c, ctx, labelValue{
 						Key: fmt.Sprintf("%s-kv-%d", keys.Elem, idx), Label: title,
-						Sub: item.Subtitle, Value: item.Value, Tone: item.Tone, FontSize: ctx.fs(12.5),
+						Sub: item.Subtitle, Value: item.Value, Tone: item.Tone, FontSize: ctx.fs(kit.FontBody),
 					})
 				})
 			}
@@ -300,19 +300,19 @@ func drawTimelineItem(c *ui.Context, ctx View, keys blockKeys, idx int, last boo
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Padding(0, 0, 12, 0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, title).FontSize(ctx.fs(13)).FontWeight(500).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0)
+				ui.Text(c, title).FontSize(ctx.fs(kit.FontBody)).FontWeight(kit.WeightMedium).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0)
 				badge := item.Status
 				if badge == "" {
 					badge = item.Badge
 				}
 				if badge != "" {
 					ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(dotColor.Alpha(0.12)).Children(func() {
-						ui.Text(c, badge).FontSize(ctx.fs(11)).FontWeight(500).TextColor(dotColor).SingleLine()
+						ui.Text(c, badge).FontSize(ctx.fs(kit.FontCaption)).FontWeight(kit.WeightMedium).TextColor(dotColor).SingleLine()
 					})
 				}
 			})
 			if item.Subtitle != "" {
-				ui.Text(c, item.Subtitle).FontSize(ctx.fs(12)).TextColor(ctx.Tones.Secondary)
+				ui.Text(c, item.Subtitle).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary)
 			}
 		})
 	})
@@ -343,22 +343,22 @@ func drawChecklistItem(c *ui.Context, ctx View, keys blockKeys, idx int, title s
 			}
 			checkBox.Children(func() {
 				if checked {
-					ui.Text(c, "✓").FontSize(11).FontWeight(700).TextColor(ui.RGB(255, 255, 255))
+					ui.Text(c, "✓").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255))
 				}
 			})
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-				txt := ui.Text(c, title).FontSize(ctx.fs(13))
+				txt := ui.Text(c, title).FontSize(ctx.fs(kit.FontBody))
 				if checked {
 					txt.TextColor(ctx.Tones.Secondary).Strikethrough()
 				} else {
 					txt.TextColor(ctx.P.Text)
 				}
 				if item.Subtitle != "" {
-					ui.Text(c, item.Subtitle).FontSize(ctx.fs(11.5)).TextColor(ctx.Tones.Secondary)
+					ui.Text(c, item.Subtitle).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary)
 				}
 			})
 			if item.Badge != "" {
-				ui.Text(c, item.Badge).FontSize(ctx.fs(11.5)).TextColor(ctx.Tones.Secondary).SingleLine().Shrink(0)
+				ui.Text(c, item.Badge).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.Tones.Secondary).SingleLine().Shrink(0)
 			}
 		})
 	})
@@ -390,14 +390,14 @@ func drawComparisonBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBl
 			}
 			card.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, cmp.Title).FontSize(ctx.fs(13.5)).FontWeight(600).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0)
+					ui.Text(c, cmp.Title).FontSize(ctx.fs(kit.FontReading)).FontWeight(kit.WeightStrong).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0)
 					if cmp.Badge != "" {
 						badgeBg, badgeFg := ctx.P.Text.Alpha(0.08), ctx.Tones.Secondary
 						if cmp.Recommended {
 							badgeBg, badgeFg = ctx.P.Accent.Alpha(0.14), ctx.P.Accent
 						}
 						ui.Box(c).Padding(1, 6).Radius(5).Background(badgeBg).Shrink(0).Children(func() {
-							ui.Text(c, cmp.Badge).FontSize(ctx.fs(11)).FontWeight(500).TextColor(badgeFg).SingleLine()
+							ui.Text(c, cmp.Badge).FontSize(ctx.fs(kit.FontCaption)).FontWeight(kit.WeightMedium).TextColor(badgeFg).SingleLine()
 						})
 					}
 				})
@@ -405,7 +405,7 @@ func drawComparisonBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBl
 					ui.Box(c).FillWidth().Height(0.5).Background(ctx.Tones.CardBorder)
 					drawLabelValue(c, ctx, labelValue{
 						Key:   fmt.Sprintf("%s-cr-%d-%d", keys.Elem, idx, rIdx),
-						Label: kv.Label, Value: kv.Value, FontSize: ctx.fs(12),
+						Label: kv.Label, Value: kv.Value, FontSize: ctx.fs(kit.FontLabel),
 					})
 				}
 			})
@@ -426,14 +426,14 @@ func drawCalloutBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 		ui.Box(c).Width(3).Shrink(0).Background(tone)
 		ui.Column(c).Grow(1).MinWidth(0).Padding(10, 12).Gap(3).Children(func() {
 			if strings.TrimSpace(blk.Title) != "" {
-				ui.Text(c, blk.Title).FontSize(ctx.fs(13)).FontWeight(600).TextColor(ctx.P.Text)
+				ui.Text(c, blk.Title).FontSize(ctx.fs(kit.FontBody)).FontWeight(kit.WeightStrong).TextColor(ctx.P.Text)
 			}
 			body := strings.TrimSpace(blk.Body)
 			if body == "" {
 				body = strings.TrimSpace(blk.Text)
 			}
 			if body != "" {
-				drawInline(c, ctx, keys.el("-body"), body, textLook{size: ctx.fs(12.5), color: ctx.P.Text.Alpha(0.88), lineHeight: 1.45})
+				drawInline(c, ctx, keys.el("-body"), body, textLook{size: ctx.fs(kit.FontBody), color: ctx.P.Text.Alpha(0.88), lineHeight: 1.45})
 			}
 		})
 	})
@@ -442,7 +442,7 @@ func drawCalloutBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 func drawActionsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
 	now := time.Now()
 	btnH := ctx.Host.ControlSize(c, 30)
-	fontSize := ctx.fs(12.5)
+	fontSize := ctx.fs(kit.FontBody)
 	if ctx.Scale > 1 {
 		btnH = max(btnH, 30*ctx.Scale)
 	}
@@ -463,7 +463,7 @@ func drawActionsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 			case ctx.compact():
 				// The others fill the rows they wrap onto, alone or
 				// side by side, rather than leaving ragged gaps.
-				btn.Basis(measure(c, label, fontSize, 500) + 30).Grow(1)
+				btn.Basis(measure(c, label, fontSize, kit.WeightMedium) + 30).Grow(1)
 			default:
 				btn.Shrink(0)
 			}
@@ -487,8 +487,8 @@ func drawActionsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock
 				}
 			}
 			btn.Children(func() {
-				txt := ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
-				ctx.noteCut(c, txt, "The action", label, fontSize, 500)
+				txt := ui.Text(c, label).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
+				ctx.noteCut(c, txt, "The action", label, fontSize, kit.WeightMedium)
 			})
 			prompt, copyText := strings.TrimSpace(item.Prompt), item.CopyText
 			btn.OnClick(func() {
@@ -542,7 +542,7 @@ func drawCallout(c *ui.Context, ctx View, n *answerui.Node, keys blockKeys, blk 
 		ui.Box(c).Width(3).Shrink(0).Background(tone)
 		ui.Column(c).Grow(1).MinWidth(0).Padding(10, 12).Gap(6).Children(func() {
 			if strings.TrimSpace(blk.Title) != "" {
-				ui.Text(c, blk.Title).FontSize(ctx.fs(13)).FontWeight(600).TextColor(ctx.P.Text)
+				ui.Text(c, blk.Title).FontSize(ctx.fs(kit.FontBody)).FontWeight(kit.WeightStrong).TextColor(ctx.P.Text)
 			}
 			drawChildren(c, ctx.within(ctx.Width-27), n.Children, keys.State, depth+1)
 		})

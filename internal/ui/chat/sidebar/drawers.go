@@ -148,28 +148,28 @@ func (s *Controller) renderDrawerAlertBadges(c *ui.Context, sec sidebarSectionAr
 	if attn > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Pending).Shrink(0)
-			ui.Text(c, strconv.Itoa(attn)).FontSize(fontSize).FontWeight(500).
+			ui.Text(c, strconv.Itoa(attn)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Pending).SingleLine()
 		})
 	}
 	if alerts.Failed > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Failed).Shrink(0)
-			ui.Text(c, strconv.Itoa(alerts.Failed)).FontSize(fontSize).FontWeight(500).
+			ui.Text(c, strconv.Itoa(alerts.Failed)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Failed).SingleLine()
 		})
 	}
 	if showRunning && alerts.Running > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Running).Shrink(0)
-			ui.Text(c, strconv.Itoa(alerts.Running)).FontSize(fontSize).FontWeight(500).
+			ui.Text(c, strconv.Itoa(alerts.Running)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Running).SingleLine()
 		})
 	}
 	if alerts.Unread > 0 && attn == 0 && alerts.Failed == 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Completed).Shrink(0)
-			ui.Text(c, strconv.Itoa(alerts.Unread)).FontSize(fontSize).FontWeight(500).
+			ui.Text(c, strconv.Itoa(alerts.Unread)).FontSize(fontSize).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(statusColors.Completed).SingleLine()
 		})
 	}
@@ -365,7 +365,7 @@ func (s *Controller) renderAgentDrawerHeader(
 func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSidebarTones, m kit.UIMetrics, key, label string) {
 	if s.h.UsesPhoneSessionRoot() {
 		ui.Row(c.Key(key)).Height(28).Padding(4, 2, 2, 2).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
 		})
 		return
 	}

@@ -223,13 +223,13 @@ func (c *Controller) renderDictationCenterTrack(ctx *ui.Context, args ToolbarArg
 	switch phase {
 	case PhasePreparing:
 		ui.Row(ctx.Key("voice-dictate-prep-" + blockID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
-			ui.Text(ctx, tx.AgentVoicePreparing()).FontSize(13).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(ctx, tx.AgentVoicePreparing()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 	case PhaseTranscribing:
 		ui.Row(ctx.Key("voice-dictate-transcribing-" + blockID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
-			ui.Text(ctx, tx.AgentVoiceTranscribing()).FontSize(13).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(ctx, tx.AgentVoiceTranscribing()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 			if c.Dictation.DictationElapsed > 0 {
-				ui.Text(ctx, kit.FormatAudioClock(c.Dictation.DictationElapsed)).FontSize(12).FontWeight(500).
+				ui.Text(ctx, kit.FormatAudioClock(c.Dictation.DictationElapsed)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 		})
@@ -251,7 +251,7 @@ func (c *Controller) renderDictationCenterTrack(ctx *ui.Context, args ToolbarArg
 			} else if clockUrgency == 1 {
 				clockCol = p.Warning
 			}
-			ui.Text(ctx, clockText).FontSize(13).FontWeight(600).
+			ui.Text(ctx, clockText).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 				FontFeatures("tnum").TextColor(clockCol).SingleLine().Shrink(0)
 		})
 	}
@@ -284,10 +284,10 @@ func (c *Controller) renderMobileVoicePillCollapsed(ctx *ui.Context, spec floati
 		switch {
 		case isError:
 			ui.Box(ctx).Size(8, 8).Radius(4).Background(p.Danger).Shrink(0)
-			ui.Text(ctx, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.Danger).SingleLine().Shrink(0)
+			ui.Text(ctx, tx.AgentRetryAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Danger).SingleLine().Shrink(0)
 		case isBusy:
 			RenderBusySpinner(ctx, 13, p.Accent, spec.disableMotion)
-			ui.Text(ctx, tx.AgentVoiceTranscribing()).FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+			ui.Text(ctx, tx.AgentVoiceTranscribing()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
 		default:
 			dotAlpha := float32(1)
 			if !spec.disableMotion && !ctx.Instant() {
@@ -296,7 +296,7 @@ func (c *Controller) renderMobileVoicePillCollapsed(ctx *ui.Context, spec floati
 			}
 			ui.Box(ctx.Key("mobile-global-voice-dot")).Size(8, 8).Radius(4).
 				Background(p.Danger.Alpha(dotAlpha)).Shrink(0)
-			ui.Text(ctx, spec.clockText).FontSize(12.5).FontWeight(600).
+			ui.Text(ctx, spec.clockText).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 				FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
 		}
 	})
@@ -310,7 +310,7 @@ func (c *Controller) renderMobileVoicePillCollapsed(ctx *ui.Context, spec floati
 func (c *Controller) renderMobileVoicePillErrorRow(ctx *ui.Context, spec floatingPillRenderSpec) {
 	p, tx, voiceBlockID, disableMotion := spec.p, spec.tx, spec.voiceBlockID, spec.disableMotion
 	msg := c.ErrorMessage(tx, c.Dictation.ErrorCode)
-	ui.Text(ctx, msg).FontSize(12).FontWeight(500).TextColor(p.Danger).
+	ui.Text(ctx, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).
 		Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
 
 	if c.Dictation.ErrorAction == ErrActionRetry {
@@ -319,7 +319,7 @@ func (c *Controller) renderMobileVoicePillErrorRow(ctx *ui.Context, spec floatin
 			Background(p.Accent).Label(tx.AgentRetryAction()).Tooltip(tx.AgentRetryAction())
 		kit.ApplyTouchPressScale(ctx, retryBtn, 0.92, disableMotion)
 		retryBtn.Children(func() {
-			ui.Text(ctx, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			ui.Text(ctx, tx.AgentRetryAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		kit.BindTouchClick(ctx, retryBtn, func() {
 			c.host.TouchHapticSelection(ctx)
@@ -332,7 +332,7 @@ func (c *Controller) renderMobileVoicePillErrorRow(ctx *ui.Context, spec floatin
 			Background(p.Accent).Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
 		kit.ApplyTouchPressScale(ctx, setBtn, 0.92, disableMotion)
 		setBtn.Children(func() {
-			ui.Text(ctx, tx.AgentVoiceOpenSettings()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			ui.Text(ctx, tx.AgentVoiceOpenSettings()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		kit.BindTouchClick(ctx, setBtn, func() {
 			c.host.TouchHapticSelection(ctx)
@@ -394,7 +394,7 @@ func (c *Controller) renderMobileVoicePillExpanded(ctx *ui.Context, spec floatin
 		kit.ApplyTouchPressScale(ctx, returnBtn, 0.96, disableMotion)
 		returnBtn.Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(ctx, threadTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(ctx, threadTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 				statusText := tx.AgentVoiceDictating()
 				if audioRecording {
 					statusText = tx.AgentVoiceRecording()
@@ -403,7 +403,7 @@ func (c *Controller) renderMobileVoicePillExpanded(ctx *ui.Context, spec floatin
 				} else if phase == PhaseTranscribing {
 					statusText = tx.AgentVoiceTranscribing()
 				}
-				ui.Text(ctx, statusText).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(ctx, statusText).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 			if isRecording {
 				levels := c.VoiceLevelsAt(voiceBlockID, ctx.Now())
@@ -413,7 +413,7 @@ func (c *Controller) renderMobileVoicePillExpanded(ctx *ui.Context, spec floatin
 				wave.Draw(func(pt *ui.Painter, r ui.Rect) {
 					DrawSmoothWaveform(pt, r, levels, activeCol, idleCol, 8, disableMotion)
 				})
-				ui.Text(ctx, spec.clockText).FontSize(12).FontWeight(600).
+				ui.Text(ctx, spec.clockText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).
 					FontFeatures("tnum").TextColor(spec.clockCol).SingleLine().Shrink(0)
 			}
 		})

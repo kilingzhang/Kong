@@ -449,18 +449,18 @@ func (ctrl *Controller) renderSubagentCardContent(c *ui.Context, o subagentCardC
 		if md, ok := ctrl.renderAgentLine(c, args.blockID, args.title, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			ui.Text(c, cleanAgentLabel(args.title)).FontSize(12).FontWeight(600).TextColor(p.Text).
+			ui.Text(c, cleanAgentLabel(args.title)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).
 				Grow(1).Shrink(1).MinWidth(0)
 		}
 		if args.elapsedLabel != "" {
-			ui.Text(c, args.elapsedLabel).FontSize(11).TextColor(tones.Tertiary).
+			ui.Text(c, args.elapsedLabel).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 				FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 	})
-	ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11).TextColor(tones.Secondary).
+	ui.Text(c, strings.Join(metaParts, " · ")).FontSize(kit.FontCaption).TextColor(tones.Secondary).
 		SingleLine().Ellipsis("…").MinWidth(0)
 	if len(loc) > 0 {
-		ui.Text(c, strings.Join(loc, " · ")).FontSize(10.5).TextColor(tones.Tertiary).
+		ui.Text(c, strings.Join(loc, " · ")).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 			SingleLine().Ellipsis("…").MinWidth(0)
 	}
 	if expanded {
@@ -482,7 +482,7 @@ func (ctrl *Controller) renderSubagentCardContent(c *ui.Context, o subagentCardC
 				Padding(2, 7).Radius(6).Background(p.Accent.Alpha(0.08)).
 				Label(toggleLabel).Shrink(0)
 			toggle.Children(func() {
-				ui.Text(c, toggleLabel).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+				ui.Text(c, toggleLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 			})
 			toggle.OnClick(func() {
 				s, found := ctrl.subagentCards[cardKey]
@@ -643,7 +643,7 @@ func (ctrl *Controller) renderSubagentCardPreview(c *ui.Context, opts subagentCa
 				Preview: true, MaxLines: maxLines,
 			}); !ok {
 				txt := ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0)).
-					FontSize(11).TextColor(opts.tone)
+					FontSize(kit.FontCaption).TextColor(opts.tone)
 				if maxLines > 0 {
 					txt = txt.MaxLines(maxLines).Ellipsis("…")
 				}
@@ -653,7 +653,7 @@ func (ctrl *Controller) renderSubagentCardPreview(c *ui.Context, opts subagentCa
 		if maxLines <= 0 || !ctrl.subagentCardPreviewTruncated(c, source, maxLines) {
 			return
 		}
-		lineH := ctrl.host.ScaledDocFont(11) * 1.5
+		lineH := ctrl.host.ScaledDocFont(kit.FontCaption) * 1.5
 		fadeLeft := float32(0)
 		if opts.accent.A != 0 {
 			fadeLeft = 10
@@ -675,7 +675,7 @@ func (ctrl *Controller) subagentCardPreviewTruncated(c *ui.Context, source strin
 	if strings.Count(source, "\n\n") >= maxLines {
 		return true
 	}
-	fontSize := ctrl.host.ScaledDocFont(11)
+	fontSize := ctrl.host.ScaledDocFont(kit.FontCaption)
 	lineH := fontSize * 1.5
 	width := subagentCardCompactW - 24 - 10
 	_, h := c.MeasureText(width, ui.Span{Text: clean, Size: fontSize})
@@ -889,7 +889,7 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	t, p, tones, tx, blockID := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID
 	v := ctrl.resolveSubagentRowView(c, args)
 	minHeight := kit.WorkspaceControlSize(c, 26)
-	rowFont := ctrl.host.ScaledDocFont(13.5)
+	rowFont := ctrl.host.ScaledDocFont(kit.FontReading)
 	if args.TwoColumn {
 		rowFont = max(12.0, ctrl.host.ScaledDocFont(12.5))
 		if args.GutterMode != 1 {

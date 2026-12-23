@@ -103,9 +103,9 @@ func (s *Controller) renderAgentRuntimeRestartRow(c *ui.Context, p kit.Palette, 
 			OnClick(func() { s.runProviderRuntimeRestart(driver, false) })
 	})
 	if st.Err != "" {
-		ui.Text(c, st.Err).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").FillWidth().Padding(0, 0, 8, 0)
+		ui.Text(c, st.Err).FontSize(kit.FontLabel).TextColor(p.Danger).SingleLine().Ellipsis("…").FillWidth().Padding(0, 0, 8, 0)
 	} else if st.Message != "" {
-		ui.Text(c, st.Message).FontSize(11.5).TextColor(p.Success).SingleLine().Ellipsis("…").FillWidth().Padding(0, 0, 8, 0)
+		ui.Text(c, st.Message).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine().Ellipsis("…").FillWidth().Padding(0, 0, 8, 0)
 	}
 
 	if st.ConfirmOpen {

@@ -59,7 +59,7 @@ func (ctrl *Controller) renderBranchPickerHeader(
 	inBox.Children(func() {
 		kit.SearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		in := ui.TextInputBase(c.Key("ws-branch-search-in-"+blk.ID), &st.Branch.BranchQuery).FillWidth().MinWidth(0).
-			FontSize(12.5).TextColor(p.Text).Placeholder(tx.TdBranchSearchRefs()).
+			FontSize(kit.FontBody).TextColor(p.Text).Placeholder(tx.TdBranchSearchRefs()).
 			PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceBranchesTitle())
 		if autoFocus := ui.Local(in, "branch-search-autofocus", func() bool { return false }); !*autoFocus {
 			*autoFocus = true
@@ -101,7 +101,7 @@ func (ctrl *Controller) renderBranchPickerHeader(
 		ui.Row(c).FillWidth().Padding(5, 8).Radius(7).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(st.Branch.BranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(st.Branch.BranchesErr)).FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 	if lists.qTrim != "" {
@@ -115,7 +115,7 @@ func (ctrl *Controller) renderBranchPickerHeader(
 			}
 			prBtn.Children(func() {
 				kit.AgentBranchIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, prLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
+				ui.Text(c, prLbl).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
 			})
 			prBtn.OnClick(func() {
 				st.CloseAllMenus()
@@ -133,7 +133,7 @@ func (ctrl *Controller) renderBranchPickerHeader(
 		}
 		createBtn.Children(func() {
 			kit.NewTabIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, createLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
+			ui.Text(c, createLbl).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
 		})
 		createBtn.OnClick(func() {
 			startPt := ""
@@ -155,7 +155,7 @@ func (ctrl *Controller) renderBranchLocalSection(
 	if len(lists.localList) == 0 {
 		return yOff
 	}
-	ui.Text(c, tx.TdBranchLocalSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
+	ui.Text(c, tx.TdBranchLocalSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
 	yOff += branchHdrH + branchGap
 	first, last, topPad, botPad, _ := kit.VirtualRowRange(sv.scrollY, sv.viewH, yOff, branchRowH, branchGap, len(lists.localList), 120)
 	if topPad > 0 {
@@ -176,20 +176,20 @@ func (ctrl *Controller) renderBranchLocalSection(
 		}
 		row.Children(func() {
 			kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, item.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, item.Name).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if isCur {
 				ui.Box(c).Padding(1, 5).Radius(4).Background(p.Accent.Alpha(0.14)).Children(func() {
-					ui.Text(c, tx.WtBadgeCurrent()).FontSize(10).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.WtBadgeCurrent()).FontSize(kit.FontMicro).TextColor(p.Accent).SingleLine()
 				})
 			}
 			if hasOtherWT {
 				ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
-					ui.Text(c, tx.WtBadgeWorktree()).FontSize(10).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.WtBadgeWorktree()).FontSize(kit.FontMicro).TextColor(tones.Secondary).SingleLine()
 				})
 			}
 			if item.IsDefault {
 				ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
-					ui.Text(c, tx.WtBadgeDefault()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, tx.WtBadgeDefault()).FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine()
 				})
 			}
 			if isCur {
@@ -230,7 +230,7 @@ func renderBranchRemoteSection(
 	if len(lists.remoteList) == 0 {
 		return
 	}
-	ui.Text(c, tx.TdBranchRemoteSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(5, 8, 1, 8)
+	ui.Text(c, tx.TdBranchRemoteSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(5, 8, 1, 8)
 	yOff := sv.yOff + branchHdrH + 2 + branchGap
 	first, last, topPad, botPad, _ := kit.VirtualRowRange(sv.scrollY, sv.viewH, yOff, branchRowH, branchGap, len(lists.remoteList), 120)
 	if topPad > 0 {
@@ -246,9 +246,9 @@ func renderBranchRemoteSection(
 		}
 		row.Children(func() {
 			kit.AgentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, item.Name).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, item.Name).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
-				ui.Text(c, tx.WtBadgeRemote()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, tx.WtBadgeRemote()).FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine()
 			})
 		})
 		row.OnClick(func() {
@@ -395,7 +395,7 @@ func (ctrl *Controller) renderGitActionsPopover(
 				}
 				row.Children(func() {
 					icon.StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+					ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 					if isDefault {
 						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 					}
@@ -538,7 +538,7 @@ func (ctrl *Controller) renderGitActionsRow(c *ui.Context, args ctrlArgs) {
 			} else {
 				actIcon.StandardView(c, tones.Secondary).Shrink(0)
 			}
-			ui.Text(c, actLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, actLbl).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		mainBtn.OnClick(func() {
 			if !primaryEnabled || st.Commit.GitBusy {
@@ -595,15 +595,15 @@ func (ctrl *Controller) renderDiffRow(c *ui.Context, args ctrlArgs) {
 	changesBtn.Children(func() {
 		kit.RpDiffIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.GitChangesPaneTitle()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
-			ui.Text(c, tx.GitChangesBasePrefix(baseShort)).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, tx.GitChangesPaneTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
+			ui.Text(c, tx.GitChangesBasePrefix(baseShort)).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		if sum.ChangedFiles == 0 && sum.TotalAdditions == 0 && sum.TotalDeletions == 0 {
-			ui.Text(c, tx.GitChangesCleanShort()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+			ui.Text(c, tx.GitChangesCleanShort()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		} else {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, "+"+kit.FormatGitStatCount(sum.TotalAdditions)).FontSize(12).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine()
-				ui.Text(c, "-"+kit.FormatGitStatCount(sum.TotalDeletions)).FontSize(12).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+				ui.Text(c, "+"+kit.FormatGitStatCount(sum.TotalAdditions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Success).FontFeatures("tnum").SingleLine()
+				ui.Text(c, "-"+kit.FormatGitStatCount(sum.TotalDeletions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 			})
 		}
 	})

@@ -131,7 +131,7 @@ func (v *computerView) renderStage(c *ui.Context) {
 		case bm == nil:
 			ui.Column(c).Fill().Center().Gap(10).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 18, c.Theme().Dark, p, kit.MotionDisabled(v.ctl.host.Motion(), c))
-				ui.Text(c, v.tx.BotsComputerLoadingPicture()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, v.tx.BotsComputerLoadingPicture()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			return
 		case scale == 0:
@@ -146,7 +146,7 @@ func (v *computerView) renderStage(c *ui.Context) {
 		}
 		if sg.composing != "" {
 			ui.Text(c.Key("bot-screen-composing"), sg.composing).Absolute().IgnoreInput(true).Left(max(4, sg.caretX)).Top(sg.caretY+20).Padding(3, 7).Radius(6).
-				FontSize(13).TextColor(p.Text).Background(c.Theme().Background).Border(1, c.Theme().Text.Alpha(.15)).Underline()
+				FontSize(kit.FontBody).TextColor(p.Text).Background(c.Theme().Background).Border(1, c.Theme().Text.Alpha(.15)).Underline()
 		}
 		if v.scr.Question != "" {
 			v.renderQuestion(c)
@@ -190,8 +190,8 @@ func (v *computerView) renderQuestion(c *ui.Context) {
 	p, sg := v.p, v.sg
 	ui.Column(c.Key("bot-screen-question")).Absolute().Fill().Center().Padding(20).Background(ui.RGBA(0, 0, 0, .28)).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(380).Padding(16).Gap(12).Radius(12).Background(c.Theme().Background).Border(1, c.Theme().Text.Alpha(.12)).Children(func() {
-			ui.Text(c, v.tx.BotsComputerAsks()).FontSize(12).FontWeight(600).TextColor(p.Muted)
-			ui.Text(c, v.scr.Question).FontSize(13.5).LineHeight(1.45).TextColor(p.Text).Selectable()
+			ui.Text(c, v.tx.BotsComputerAsks()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted)
+			ui.Text(c, v.scr.Question).FontSize(kit.FontReading).LineHeight(1.45).TextColor(p.Text).Selectable()
 			if !v.mine {
 				return
 			}
@@ -434,7 +434,7 @@ func (v *computerView) renderPhoneKeyboard(c *ui.Context) {
 		return
 	}
 	in := ui.TextInputBase(c.Key("bot-screen-keys"), &sg.keys.text).FocusBind(&sg.keys.focus, true).Absolute().Bottom(0).Left(0).Size(2, 2).Padding(0).Opacity(0).
-		FontSize(14).Label(v.tx.BotsComputerKeyboard()).
+		FontSize(kit.FontReading).Label(v.tx.BotsComputerKeyboard()).
 		OnPaste(func(text string) bool {
 			if text != "" {
 				v.send(agentproto.BotScreenEvent{Do: "text", Text: text})

@@ -136,8 +136,8 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 				if d.EditingID != "" {
 					title = tx.SchedTaskEditorEditTitle()
 				}
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskEditorDesc()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskEditorDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			kit.SettingsRule(c, p)
 
@@ -146,7 +146,7 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 					if st.EditorUI.EditorErr != "" {
 						ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 							Background(p.Danger.Alpha(.10)).Border(1, p.Danger.Alpha(.30)).Children(func() {
-							ui.Text(c, st.EditorUI.EditorErr).FontSize(12).TextColor(p.Danger).Selectable()
+							ui.Text(c, st.EditorUI.EditorErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 						})
 					}
 					projs := s.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
@@ -156,8 +156,8 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 					kit.SettingsRule(c, p)
 					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tx.SchedTaskFieldEnabled()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
-							ui.Text(c, tx.SchedTaskFieldEnabledDesc()).FontSize(11.5).TextColor(p.Muted)
+							ui.Text(c, tx.SchedTaskFieldEnabled()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
+							ui.Text(c, tx.SchedTaskFieldEnabledDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 						})
 						kit.SettingsSwitchKeyed(c.Key("sched-ed-enabled"), &d.Enabled).
 							Label(tx.SchedTaskFieldEnabled()).Disabled(st.EditorUI.EditorSaving)
@@ -187,7 +187,7 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 
 func (s *Controller) schedEditorField(c *ui.Context, p kit.Palette, label string, content func()) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 		content()
 	})
 }
@@ -201,7 +201,7 @@ func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx 
 				addr = d.WebhookPath
 			}
 			if addr == "" {
-				ui.Text(c, tx.SchedTaskWebhookURLAfterSave()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskWebhookURLAfterSave()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				return
 			}
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -234,7 +234,7 @@ func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx 
 			})
 		})
 
-		ui.Text(c, tx.SchedTaskWebhookPlaceholderHint()).FontSize(11.5).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskWebhookPlaceholderHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 
 		s.schedEditorField(c, p, tx.SchedTaskWebhookMaxAge(), func() {
 			kit.SettingsTextField(c, "sched-ed-wh-max-age", &d.MaxAgeMinutes, tx.SchedTaskWebhookMaxAge(), tx.SchedTaskWebhookMaxAgePlaceholder(), 0).
@@ -244,8 +244,8 @@ func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.SchedTaskWebhookFilters()).FontSize(12).FontWeight(500).TextColor(p.Text)
-					ui.Text(c, tx.SchedTaskWebhookFiltersHint()).FontSize(11).TextColor(p.Muted)
+					ui.Text(c, tx.SchedTaskWebhookFilters()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
+					ui.Text(c, tx.SchedTaskWebhookFiltersHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 				})
 				kit.SettingsButton(c, "sched-ed-wh-add-filter", p, tx.SchedTaskWebhookAddFilter()).
 					Disabled(disabled || len(d.Filters) >= agentproto.MaxWebhookFilters).OnClick(func() {
@@ -285,7 +285,7 @@ func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx 
 		s.schedEditorField(c, p, tx.SchedTaskWebhookReplayKey(), func() {
 			kit.SettingsTextField(c, "sched-ed-wh-replay", &d.ReplayKey, tx.SchedTaskWebhookReplayKey(), "{{headers.x-delivery-id}}", 0).
 				FillWidth().Disabled(disabled)
-			ui.Text(c, tx.SchedTaskWebhookReplayKeyHint()).FontSize(11).TextColor(p.Muted)
+			ui.Text(c, tx.SchedTaskWebhookReplayKeyHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 		})
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -301,12 +301,12 @@ func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx 
 				})
 			})
 		})
-		ui.Text(c, tx.SchedTaskWebhookCoalesceHint()).FontSize(11).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskWebhookCoalesceHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.SchedTaskWebhookRequireSig()).FontSize(12).FontWeight(500).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskWebhookRequireSigDesc()).FontSize(11).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskWebhookRequireSig()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskWebhookRequireSigDesc()).FontSize(kit.FontCaption).TextColor(p.Muted)
 			})
 			kit.SettingsSwitchKeyed(c.Key("sched-ed-wh-sig"), &d.SigEnabled).
 				Label(tx.SchedTaskWebhookRequireSig()).Disabled(disabled)

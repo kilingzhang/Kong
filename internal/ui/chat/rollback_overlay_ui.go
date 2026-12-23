@@ -133,15 +133,15 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 	userMetaRow.Children(func() {
 		if sentAt != "" {
 			full := time.UnixMilli(sentAtMs).Local().Format("2006-01-02 15:04:05")
-			ui.Text(c, sentAt).FontSize(11).FontFeatures("tnum").TextColor(tones.Secondary).
+			ui.Text(c, sentAt).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Secondary).
 				SingleLine().Tooltip(tx.AgentTurnSentAt(full))
 		}
 		if showWork {
 			if label := FormatAgentWorkDuration(workMs); label != "" {
 				if sentAt != "" {
-					ui.Text(c, "·").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				}
-				ui.Text(c, tx.AgentTurnWorkedFor(label)).FontSize(11).FontFeatures("tnum").
+				ui.Text(c, tx.AgentTurnWorkedFor(label)).FontSize(kit.FontCaption).FontFeatures("tnum").
 					TextColor(tones.Secondary).SingleLine()
 			}
 		}
@@ -414,7 +414,7 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 				ui.Row(c.Key("codex-rollback-error")).FillWidth().Padding(7, 10).Radius(8).Gap(8).AlignItems(ui.Center).
 					Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
 					kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-					ui.Text(c, pathfmt.ShortenHomeInText(st.Err)).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+					ui.Text(c, pathfmt.ShortenHomeInText(st.Err)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				})
 			}
 
@@ -423,7 +423,7 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 				if rewindPending {
 					ui.Row(c.Key("codex-rollback-busy")).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
 						kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
-						ui.Text(c, tx.AgentRollingBackAction()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+						ui.Text(c, tx.AgentRollingBackAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 					})
 					return
 				}
@@ -442,18 +442,18 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 	tx := a.Host.Tx(c)
 	ct := a.Host.AgentCardColors(t, p, tones)
 	monoFont := a.Host.MonoFontFamily()
-	headerFont := a.Host.ScaledCardMonoFont(12)
+	headerFont := a.Host.ScaledCardMonoFont(kit.FontLabel)
 
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Text(c, tx.AgentRollbackFilesTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
 		ui.Text(c, tx.AgentRollbackFileCount(st.FileCount)).FontSize(11.5).
 			FontFeatures("tnum").TextColor(tones.Tertiary)
 		if st.TotalAdditions > 0 {
-			ui.Text(c, "+"+fmt.Sprint(st.TotalAdditions)).FontSize(11.5).
+			ui.Text(c, "+"+fmt.Sprint(st.TotalAdditions)).FontSize(kit.FontLabel).
 				TextColor(p.Success).FontFeatures("tnum").SingleLine()
 		}
 		if st.TotalDeletions > 0 {
-			ui.Text(c, "-"+fmt.Sprint(st.TotalDeletions)).FontSize(11.5).
+			ui.Text(c, "-"+fmt.Sprint(st.TotalDeletions)).FontSize(kit.FontLabel).
 				TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 		}
 		ui.Box(c).Grow(1)
@@ -462,7 +462,7 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 
 	if st.FileCount > 8 {
 		ui.TextInputBase(c.Key("codex-rollback-file-filter"), &st.fileFilter).
-			Bind(&st.fileFilterH).FillWidth().Height(a.Host.TouchControlSize(c, 26)).Radius(7).Padding(0, 8).FontSize(11.5).
+			Bind(&st.fileFilterH).FillWidth().Height(a.Host.TouchControlSize(c, 26)).Radius(7).Padding(0, 8).FontSize(kit.FontLabel).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 			TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 			Placeholder(tx.AgentRollbackFileFilter()).Label(tx.AgentRollbackFileFilter()).Shrink(0)
@@ -509,7 +509,7 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 					case "move":
 						kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 					}
-					ui.Text(c, f.Rel).Font(monoFont).FontSize(headerFont).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, f.Rel).Font(monoFont).FontSize(headerFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					ui.Box(c).Grow(1)
 					if f.Additions > 0 {
@@ -545,20 +545,20 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 				a.renderAgentRollbackFileRows(c, args, f.Rows)
 				if f.Truncated > 0 {
 					ui.Row(c).Padding(2, 8).MinWidth(0).Children(func() {
-						ui.Text(c, tx.AgentRollbackMoreLines(f.Truncated)).Font(monoFont).FontSize(10).
+						ui.Text(c, tx.AgentRollbackMoreLines(f.Truncated)).Font(monoFont).FontSize(kit.FontMicro).
 							TextColor(tones.Tertiary).SingleLine()
 					})
 				}
 			}
 			if !shownAny {
 				ui.Row(c).Padding(8, 10).MinWidth(0).Children(func() {
-					ui.Text(c, tx.AgentRollbackNoMatches()).FontSize(11.5).
+					ui.Text(c, tx.AgentRollbackNoMatches()).FontSize(kit.FontLabel).
 						TextColor(tones.Secondary).SingleLine()
 				})
 			}
 			if hidden := st.FileCount - len(st.Files); hidden > 0 && filter == "" {
 				ui.Row(c).Padding(4, 8).MinWidth(0).Children(func() {
-					ui.Text(c, tx.AgentRollbackMoreFiles(hidden)).FontSize(10.5).
+					ui.Text(c, tx.AgentRollbackMoreFiles(hidden)).FontSize(kit.FontCaption).
 						TextColor(tones.Tertiary).SingleLine()
 				})
 			}
@@ -570,12 +570,12 @@ func (a *Controller) renderAgentRollbackFileRows(c *ui.Context, args agentRollba
 	t, p, tones := args.T, args.P, args.Tones
 	ct := a.Host.AgentCardColors(t, p, tones)
 	monoFont := a.Host.MonoFontFamily()
-	codeFont := a.Host.ScaledCardMonoFont(11.5)
+	codeFont := a.Host.ScaledCardMonoFont(kit.FontLabel)
 	for _, r := range rows {
 		switch r.Kind {
 		case "hunk":
 			ui.Row(c).Padding(2, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-				ui.Text(c, r.Raw).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).
+				ui.Text(c, r.Raw).Font(monoFont).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		default:

@@ -28,7 +28,7 @@ func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageB
 	if item != nil && item.Phase == "steer" && !mc.hideSteerBadge {
 		ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Padding(2, 7).Radius(99).Background(p.Accent.Alpha(0.12)).Children(func() {
-				ui.Text(c, tx.AgentSteeredBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+				ui.Text(c, tx.AgentSteeredBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 			})
 		})
 	}
@@ -88,7 +88,7 @@ func (a *Controller) renderUserMessageImageGallery(c *ui.Context, mc userMessage
 					} else {
 						ui.Column(c).Fill().Center().Padding(8).Gap(4).Children(func() {
 							kit.AgentVisionIcon.StandardView(c, tones.Secondary)
-							ui.Text(c, label).FontSize(10.5).TextColor(tones.Secondary).MaxWidth(tileW - 14).SingleLine().Ellipsis("…")
+							ui.Text(c, label).FontSize(kit.FontCaption).TextColor(tones.Secondary).MaxWidth(tileW - 14).SingleLine().Ellipsis("…")
 						})
 					}
 					if hasThumb && !sidebarPreview {
@@ -103,7 +103,7 @@ func (a *Controller) renderUserMessageImageGallery(c *ui.Context, mc userMessage
 						detailTxt := AgentImageDetailShortLabel(tx, m.Detail)
 						ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).
 							Background(p.SurfaceRaised.Alpha(0.90)).Border(0.5, p.Border).Children(func() {
-							ui.Text(c, detailTxt).FontSize(9.5).FontWeight(500).TextColor(p.Text).SingleLine()
+							ui.Text(c, detailTxt).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 						})
 					}
 				})
@@ -189,7 +189,7 @@ func (a *Controller) renderUserMessageAudioList(c *ui.Context, mc userMessageBod
 								})
 							}
 							nameBtn.Children(func() {
-								ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+								ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 							})
 
 							clockText := ""
@@ -201,7 +201,7 @@ func (a *Controller) renderUserMessageAudioList(c *ui.Context, mc userMessageBod
 								clockText = kit.FormatAudioClock(pos)
 							}
 							if clockText != "" {
-								ui.Text(c, clockText).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().Shrink(0)
+								ui.Text(c, clockText).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().Shrink(0)
 							}
 						})
 
@@ -284,7 +284,7 @@ func (a *Controller) renderUserMessageFileChips(c *ui.Context, mc userMessageBod
 				}
 				chipBtn.Children(func() {
 					AgentComposerFileIcon(src).StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, displayName).FontSize(11).TextColor(tones.Secondary).MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
+					ui.Text(c, displayName).FontSize(kit.FontCaption).TextColor(tones.Secondary).MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 			}
 		})

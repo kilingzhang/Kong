@@ -128,7 +128,7 @@ func (ex *Controller) renderImagePreviewControlsBar(c *ui.Context, p kit.Palette
 				fp.mediaView.imgZoom = imageZoomClamp(cur / 1.25)
 			},
 		})
-		ui.Text(c, fmt.Sprintf("%d%%", pct)).Font(ex.host.MonoFontFamily()).FontSize(11).FontWeight(500).
+		ui.Text(c, fmt.Sprintf("%d%%", pct)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 			TextColor(p.Text).FontFeatures("tnum").SingleLine().MinWidth(38).TextAlign(ui.Center)
 		explorerToolIconBtn(c, explorerToolBtnOpts{
 			p: p, key: "fp-img-zin-" + fp.blockID, icon: kit.ZoomInIcon, label: tx.FilePreviewImageZoomIn(),
@@ -160,7 +160,7 @@ func (ex *Controller) renderImagePreviewControlsBar(c *ui.Context, p kit.Palette
 			bgBtn.Background(p.Hover)
 		}
 		bgBtn.Children(func() {
-			ui.Text(c, tx.FilePreviewImageBackdrop()).FontSize(11).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.FilePreviewImageBackdrop()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 		})
 		bgBtn.OnClick(func() {
 			fp.mediaView.imgBackdrop = (fp.mediaView.imgBackdrop + 1) % 4

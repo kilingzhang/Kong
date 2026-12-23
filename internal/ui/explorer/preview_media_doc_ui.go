@@ -196,8 +196,8 @@ func (ex *Controller) renderFilePreviewCSVView(c *ui.Context, args filePreviewVi
 		return ""
 	}
 	monoFont := ex.host.MonoFontFamily()
-	cellFont := ex.host.ScaledCardMonoFont(11.5)
-	numFont := ex.host.ScaledCardMonoFont(10.5)
+	cellFont := ex.host.ScaledCardMonoFont(kit.FontLabel)
+	numFont := ex.host.ScaledCardMonoFont(kit.FontCaption)
 	headerOffset := fp.richView.csvData.headerOffset()
 
 	type csvResizeFreeze struct {
@@ -332,7 +332,7 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 			}
 		})
 
-		ui.Text(c, kit.FormatMediaClock(pos)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(10.5)).
+		ui.Text(c, kit.FormatMediaClock(pos)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 		scrub := ui.ButtonBase(c.Key("fp-video-scrub-" + blockID)).
@@ -359,7 +359,7 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 			}
 		})
 
-		ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(10.5)).
+		ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 		muteLabel := tx.FilePreviewVideoMute()
@@ -423,7 +423,7 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 			c.After(filePreviewVideoPollDelay)
 			ui.Column(c.Key("fp-video-pending-" + blockID)).Fill().Center().Gap(8).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
-				ui.Text(c, tx.FilePreviewVideoLoading()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.FilePreviewVideoLoading()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			})
 			return
 		}
@@ -479,7 +479,7 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 			if inLightbox {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {
 					kit.RDFullScreenIcon.StandardView(c, ui.RGBA(255, 255, 255, .72))
-					ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
+					ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
 				})
 			} else if !ready || buffering {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {

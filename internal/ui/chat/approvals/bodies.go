@@ -48,7 +48,7 @@ func (ctrl *Controller) renderAgentPillContent(c *ui.Context, blockID, source st
 		md.Shrink(1).MinWidth(0)
 		return
 	}
-	txt := ui.Text(c, cleanAgentLabel(source)).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+	txt := ui.Text(c, cleanAgentLabel(source)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	if tnum {
 		txt.FontFeatures("tnum")
 	}
@@ -207,7 +207,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 		hdr.Children(func() {
 			ui.Row(c.Key("req-card-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
 				kit.RenderPixelPendingBeacon(c, 14, t.Dark, p)
-				ui.Text(c, hdrTitle).FontSize(12.5).FontWeight(600).TextColor(p.Text.Alpha(0.90)).
+				ui.Text(c, hdrTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text.Alpha(0.90)).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
@@ -284,9 +284,9 @@ func (ctrl *Controller) renderPendingRequestCard(
 func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx) {
 	dark, p, tones, tx, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Req
 	monoFont := ctrl.host.MonoFontFamily()
-	monoReg := ctrl.host.ScaledCardMonoFont(11)
+	monoReg := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
 	ui.Column(c.Key("req-cmd-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
-		ctrl.renderApprovalReason(c, rc, "req-cmd-reason-"+req.ID, ctrl.host.ScaledDocFont(12))
+		ctrl.renderApprovalReason(c, rc, "req-cmd-reason-"+req.ID, ctrl.host.ScaledDocFont(kit.FontLabel))
 
 		ctrl.renderCommandDetails(c, rc)
 
@@ -335,9 +335,9 @@ func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx
 func (ctrl *Controller) renderCommandDetails(c *ui.Context, rc reqRenderCtx) {
 	dark, p, tones, tx, st, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Deck, rc.Req
 	monoFont := ctrl.host.MonoFontFamily()
-	monoSmall := ctrl.host.ScaledCardMonoFont(10.5)
-	monoReg := ctrl.host.ScaledCardMonoFont(11)
-	monoCode := ctrl.host.ScaledCardMonoFont(12)
+	monoSmall := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
+	monoReg := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
+	monoCode := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
 	if strings.TrimSpace(req.Cwd) != "" || req.NetworkHost != "" || req.NetworkProtocol != "" {
 		ui.Row(c.Key("req-cmd-meta")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			if strings.TrimSpace(req.Cwd) != "" {
@@ -360,7 +360,7 @@ func (ctrl *Controller) renderCommandDetails(c *ui.Context, rc reqRenderCtx) {
 				ui.Row(c.Key("req-cmd-net")).Padding(3, 7).Radius(5).Gap(4).AlignItems(ui.Center).
 					Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).Children(func() {
 					kit.GlobeIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
-					ui.Text(c, netLabel).Font(monoFont).FontSize(monoSmall).FontWeight(500).
+					ui.Text(c, netLabel).Font(monoFont).FontSize(monoSmall).FontWeight(kit.WeightMedium).
 						TextColor(p.AccentOnContainer).SingleLine()
 				})
 			}
@@ -375,7 +375,7 @@ func (ctrl *Controller) renderCommandDetails(c *ui.Context, rc reqRenderCtx) {
 		kit.AgentPixelBracketSurface(sc, dark, p, tones, false)
 		sc.Children(func() {
 			ui.Row(c).FillWidth().Padding(8, 10).Gap(7).AlignItems(ui.Start).MinWidth(0).Children(func() {
-				ui.Text(c, "$").Font(monoFont).FontSize(monoCode).FontWeight(700).
+				ui.Text(c, "$").Font(monoFont).FontSize(monoCode).FontWeight(kit.WeightStrong).
 					TextColor(p.Accent).SingleLine().Shrink(0)
 				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 					Key: "req-cmd-text-" + req.ID, Text: cmdText, Font: monoFont, FontSize: monoCode, TextColor: p.Text,
@@ -389,7 +389,7 @@ func renderSessionScopeWarningRow(c *ui.Context, p kit.Palette, key, warning str
 	ui.Row(c.Key(key)).FillWidth().Padding(6, 9).Radius(7).Gap(7).AlignItems(ui.Start).MinWidth(0).
 		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 		kit.InfoIcon.StandardView(c, p.WarningOnContainer).Margin(1, 0, 0, 0).Shrink(0)
-		ui.Text(c, warning).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, warning).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 	})
 }
 
@@ -416,7 +416,7 @@ func (ctrl *Controller) renderApproveDeclineFooter(c *ui.Context, rc reqRenderCt
 			if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
 				fg = p.DangerOnContainer
 			}
-			ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 		})
 
@@ -437,7 +437,7 @@ func (ctrl *Controller) renderApproveDeclineFooter(c *ui.Context, rc reqRenderCt
 					},
 				})
 				ruleBtn.Children(func() {
-					ui.Text(c, tx.AgentReqAllowAlwaysRule()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgentReqAllowAlwaysRule()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 			}
 
@@ -458,7 +458,7 @@ func (ctrl *Controller) renderApproveDeclineFooter(c *ui.Context, rc reqRenderCt
 					sessBtn.Tooltip(w)
 				}
 				sessBtn.Children(func() {
-					ui.Text(c, tx.AgentReqAllowSession()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgentReqAllowSession()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 			}
 
@@ -498,7 +498,7 @@ func (ctrl *Controller) renderPermissionDetails(c *ui.Context, rc reqRenderCtx) 
 		}
 		box.Children(func() {
 			ic.StandardView(c, icCol).Shrink(0)
-			txt := ui.Text(c, text).FontSize(ctrl.host.ScaledCardMonoFont(11)).FontWeight(500).TextColor(fg).
+			txt := ui.Text(c, text).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).FontWeight(kit.WeightMedium).TextColor(fg).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			if mono {
 				txt.Font(ctrl.host.MonoFontFamily())
@@ -530,7 +530,7 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	ui.Column(c.Key("req-perm-body")).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		ctrl.renderApprovalReason(c, rc, "req-perm-reason-"+req.ID, 12)
+		ctrl.renderApprovalReason(c, rc, "req-perm-reason-"+req.ID, kit.FontLabel)
 
 		ctrl.renderPermissionDetails(c, rc)
 
@@ -551,7 +551,7 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
 					fg = p.DangerOnContainer
 				}
-				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 
@@ -604,7 +604,7 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 								if item.selected {
 									fg = surf.SegmentActiveFg
 								}
-								ui.Text(c, item.label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+								ui.Text(c, item.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 							})
 							btn.OnClick(func() {
 								ctrl.host.TouchHapticSelection(c)
@@ -658,7 +658,7 @@ func (ctrl *Controller) renderToolArguments(c *ui.Context, rc reqRenderCtx) {
 		kit.AgentPixelBracketSurface(argsBox, dark, p, tones, false)
 		argsBox.Children(func() {
 			kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-				Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: 11.5, TextColor: tones.Secondary,
+				Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: kit.FontLabel, TextColor: tones.Secondary,
 			}).FillWidth()
 		})
 	}
@@ -673,10 +673,10 @@ func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx
 		if strings.TrimSpace(req.ToolName) != "" {
 			ui.Row(c.Key("req-dyntool-meta-" + req.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.ExtensionIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, req.ToolName).Font(monoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				ui.Text(c, req.ToolName).Font(monoFont).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		}
-		ctrl.renderApprovalReason(c, rc, "req-dyntool-reason-"+req.ID, 12)
+		ctrl.renderApprovalReason(c, rc, "req-dyntool-reason-"+req.ID, kit.FontLabel)
 		ctrl.renderToolArguments(c, rc)
 
 		if isToolPermission {
@@ -701,7 +701,7 @@ func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx
 		kit.AgentTrayFieldSurface(inputBox, dark, p, tones, false, false)
 		inputBox.Children(func() {
 			in := ui.TextInputBase(c.Key("req-dyntool-out-"+req.ID), &val).FillWidth().MinWidth(0).
-				FontSize(12.5).TextColor(p.Text).
+				FontSize(kit.FontBody).TextColor(p.Text).
 				Placeholder(tx.AgentReqDynamicToolOutputPlaceholder()).PlaceholderColor(tones.Tertiary).
 				Label(tx.AgentReqDynamicToolTitle())
 			if in.Focused() {
@@ -756,7 +756,7 @@ func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx
 				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
 					fg = p.DangerOnContainer
 				}
-				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 

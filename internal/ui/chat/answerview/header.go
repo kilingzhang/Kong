@@ -58,7 +58,7 @@ func DrawCardHeader(c *ui.Context, h CardHeader) {
 		// A long title takes a second line on a phone rather than losing
 		// its end.
 		ui.Column(c.Key(h.Key+"-titles")).Grow(1).MinWidth(0).Gap(1).Padding(3, 0).Children(func() {
-			ui.Text(c, title).FontSize(13 * scale).FontWeight(600).TextColor(h.P.Text).
+			ui.Text(c, title).FontSize(13 * scale).FontWeight(kit.WeightStrong).TextColor(h.P.Text).
 				MaxLines(2).Ellipsis("…")
 			if sub != "" {
 				ui.Text(c, sub).FontSize(11.5 * scale).TextColor(h.Tones.Secondary).MaxLines(2).Ellipsis("…")

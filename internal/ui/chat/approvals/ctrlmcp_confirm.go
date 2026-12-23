@@ -131,7 +131,7 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 	}
 	args := parseControlMCPConfirmArgs(req.ToolArguments)
 	monoFont := ctrl.host.MonoFontFamily()
-	monoSmall := ctrl.host.ScaledCardMonoFont(11)
+	monoSmall := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
 
 	confirmLabel := tx.AgentReqAllowOnce()
 	isDangerAction := false
@@ -147,25 +147,25 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 	}
 
 	ui.Column(c.Key("req-ctrlmcp-body-"+req.ID)).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		ctrl.renderApprovalReason(c, rc, "req-ctrlmcp-reason-"+req.ID, 12)
+		ctrl.renderApprovalReason(c, rc, "req-ctrlmcp-reason-"+req.ID, kit.FontLabel)
 
 		switch toolName {
 		case "session_delete":
 			ids := confirmArgStringSlice(args, "session_ids")
 			if len(ids) > 0 {
-				ui.Row(c.Key("ctrlmcp-del-ids-"+req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				ui.Row(c.Key("ctrlmcp-del-ids-" + req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					limit := min(len(ids), 6)
 					for i := 0; i < limit; i++ {
 						ui.Box(c.Key("ctrlmcp-del-id-"+strconv.Itoa(i))).Padding(3, 8).Radius(6).
 							Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.28)).Shrink(0).Children(func() {
-							ui.Text(c, ids[i]).Font(monoFont).FontSize(monoSmall).FontWeight(500).
+							ui.Text(c, ids[i]).Font(monoFont).FontSize(monoSmall).FontWeight(kit.WeightMedium).
 								TextColor(p.DangerOnContainer).SingleLine()
 						})
 					}
 					if len(ids) > limit {
 						ui.Box(c.Key("ctrlmcp-del-more")).Padding(3, 8).Radius(6).
 							Background(surf.SegmentTrackBg).Border(0.5, tones.CardBorder).Shrink(0).Children(func() {
-							ui.Text(c, "+"+strconv.Itoa(len(ids)-limit)).FontSize(11).TextColor(tones.Secondary).SingleLine()
+							ui.Text(c, "+"+strconv.Itoa(len(ids)-limit)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 						})
 					}
 				})
@@ -174,17 +174,17 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 				ui.Row(c.Key("ctrlmcp-del-wt-warn-"+req.ID)).Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 					Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 					kit.InfoIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
-					ui.Text(c, tx.CtrlConfirmDeleteWorktreeWarn()).FontSize(11.5).FontWeight(500).
+					ui.Text(c, tx.CtrlConfirmDeleteWorktreeWarn()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 						TextColor(p.WarningOnContainer).FillWidth().MinWidth(0)
 				})
 			}
 
 		case "schedule_delete":
 			if taskID, _ := args["scheduled_task_id"].(string); strings.TrimSpace(taskID) != "" {
-				ui.Row(c.Key("ctrlmcp-sched-id-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
+				ui.Row(c.Key("ctrlmcp-sched-id-" + req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
 					ui.Box(c).Padding(3, 8).Radius(6).
 						Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.28)).Shrink(0).Children(func() {
-						ui.Text(c, strings.TrimSpace(taskID)).Font(monoFont).FontSize(monoSmall).FontWeight(500).
+						ui.Text(c, strings.TrimSpace(taskID)).Font(monoFont).FontSize(monoSmall).FontWeight(kit.WeightMedium).
 							TextColor(p.DangerOnContainer).SingleLine()
 					})
 				})
@@ -192,11 +192,11 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 
 		case "session_update":
 			if mode, _ := args["runtime_mode"].(string); strings.TrimSpace(mode) != "" {
-				ui.Row(c.Key("ctrlmcp-mode-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
+				ui.Row(c.Key("ctrlmcp-mode-" + req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
 					ui.Box(c).Padding(3, 8).Radius(6).
 						Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
 						ui.Text(c, tx.CtrlConfirmTargetModeFmt(strings.TrimSpace(mode))).
-							FontSize(11.5).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
+							FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.WarningOnContainer).SingleLine()
 					})
 				})
 			}
@@ -215,7 +215,7 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 				},
 			}).Margin(0, 0, 0, -7)
 			decBtn.Children(func() {
-				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 

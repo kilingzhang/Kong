@@ -137,7 +137,7 @@ func (s *Controller) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccou
 	ui.Row(c).Padding(8, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 		nameIn := ui.TextInputBase(c.Key("claude-settings-instance-new-name"), &form.NewInstanceName).
 			Width(180).Height(28).Padding(0, 8).Radius(7).
-			FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
+			FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).
 			Placeholder(tx.ClaudeAccountProfileNamePlaceholder()).
 			Label(tx.ClaudeAccountProfileNamePlaceholder())
@@ -145,7 +145,7 @@ func (s *Controller) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccou
 
 		dirIn := ui.TextInputBase(c.Key("claude-settings-instance-new-dir"), &form.NewInstanceDir).
 			Grow(1).MinWidth(160).Height(28).Padding(0, 8).Radius(7).
-			FontSize(12).TextColor(p.Text).PlaceholderColor(p.Muted).
+			FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).
 			Placeholder(tx.ClaudeAccountProfileDirPlaceholder()).
 			Label(tx.ClaudeAccountProfileDirPlaceholder())
@@ -157,7 +157,7 @@ func (s *Controller) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccou
 			Disabled(props.busy || !props.hasControlBackend || (strings.TrimSpace(form.NewInstanceName) == "" && strings.TrimSpace(form.NewInstanceDir) == "")).
 			Label(tx.ClaudeAccountProfileCreateAction())
 		createBtn.Children(func() {
-			ui.Text(c, tx.ClaudeAccountProfileCreateAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			ui.Text(c, tx.ClaudeAccountProfileCreateAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		createBtn.OnClick(createInstance)
 
@@ -166,7 +166,7 @@ func (s *Controller) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccou
 			Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
 			Label(tx.ClaudeAccountProfileCancelAction())
 		cancelBtn.Children(func() {
-			ui.Text(c, tx.ClaudeAccountProfileCancelAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.ClaudeAccountProfileCancelAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 		})
 		cancelBtn.OnClick(func() {
 			form.AddingInstance = false
@@ -187,7 +187,7 @@ func (s *Controller) renderClaudeAccountStatusRow(c *ui.Context, props claudeAcc
 					Background(p.Accent).Disabled(props.busy || !props.hasControlBackend).
 					Label(tx.ClaudeBannerSignInAction())
 				signBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 				})
 				signBtn.OnClick(func() {
 					s.RunClaudeRPCForServer(props.previewSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
@@ -201,7 +201,7 @@ func (s *Controller) renderClaudeAccountStatusRow(c *ui.Context, props claudeAcc
 					Disabled(props.busy || !props.hasControlBackend).
 					Label(tx.ClaudeAccountRefreshAction())
 				refBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountRefreshAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.ClaudeAccountRefreshAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 				refBtn.OnClick(func() {
 					if retryInitial {
@@ -218,7 +218,7 @@ func (s *Controller) renderClaudeAccountStatusRow(c *ui.Context, props claudeAcc
 					Disabled(props.busy || !props.hasControlBackend).
 					Label(tx.ClaudeAccountSignOutAction())
 				outBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
+					ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
 				})
 				outBtn.OnClick(func() {
 					s.RunClaudeRPCForServer(props.previewSID, "provider.auth.logout", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
@@ -262,7 +262,7 @@ func (s *Controller) claudeAccountMainSection(c *ui.Context, p kit.Palette, card
 					Disabled(busy || !hasControlBackend).
 					Label(tx.ClaudeAccountProfileAddAction())
 				addBtn.Children(func() {
-					ui.Text(c, tx.ClaudeAccountProfileAddAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.ClaudeAccountProfileAddAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 				addBtn.OnClick(func() {
 					form.AddingInstance = !form.AddingInstance
@@ -275,7 +275,7 @@ func (s *Controller) claudeAccountMainSection(c *ui.Context, p kit.Palette, card
 						Disabled(busy || !hasControlBackend).
 						Label(tx.ClaudeAccountProfileRemoveAction())
 					remBtn.Children(func() {
-						ui.Text(c, tx.ClaudeAccountProfileRemoveAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
+						ui.Text(c, tx.ClaudeAccountProfileRemoveAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
 					})
 					remBtn.OnClick(func() {
 						s.RunClaudeRPCForServer(previewSID, "provider.instances.remove", map[string]any{
@@ -298,7 +298,7 @@ func (s *Controller) claudeAccountMainSection(c *ui.Context, p kit.Palette, card
 			kit.SettingsRule(c, p)
 			ui.Row(c.Key("claude-settings-upgrade-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
 				Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
+				ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 			})
 		} else if len(st.UpdateRequiredModels) > 0 {
 			names := make([]string, 0, len(st.UpdateRequiredModels))
@@ -313,7 +313,7 @@ func (s *Controller) claudeAccountMainSection(c *ui.Context, p kit.Palette, card
 				kit.SettingsRule(c, p)
 				ui.Row(c.Key("claude-settings-update-models-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
 					Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-					ui.Text(c, tx.ClaudeAccountUpdateRequiredFmt(strings.Join(names, ", "))).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
+					ui.Text(c, tx.ClaudeAccountUpdateRequiredFmt(strings.Join(names, ", "))).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 				})
 			}
 		}
@@ -325,7 +325,7 @@ func (s *Controller) claudeAccountMainSection(c *ui.Context, p kit.Palette, card
 		if feedback != "" {
 			kit.SettingsRule(c, p)
 			ui.Row(c).Padding(8, 0).Children(func() {
-				ui.Text(c, pathfmt.ShortenHomeInText(feedback)).FontSize(12).TextColor(p.Danger).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(feedback)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 			})
 		}
 	})
@@ -416,9 +416,9 @@ func (s *Controller) claudeAccountAdvancedSection(c *ui.Context, p kit.Palette, 
 		kit.SettingsRule(c, p)
 		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if form.FeedbackErr != "" {
-				ui.Text(c, form.FeedbackErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, form.FeedbackErr).FontSize(kit.FontLabel).TextColor(p.Danger).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			} else if form.FeedbackMsg != "" {
-				ui.Text(c, form.FeedbackMsg).FontSize(11.5).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, form.FeedbackMsg).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}
 			kit.SettingsPrimaryButton(c, "claude-settings-advanced-save", p, tx.ClaudeAccountSaveAction()).
 				Disabled(busy || !hasControlBackend).

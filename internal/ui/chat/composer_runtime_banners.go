@@ -475,7 +475,7 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 			}
 			cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
 				Grow(1).MinWidth(120).Height(cbH).Padding(0, 10).Radius(cbH/2).
-				FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
+				FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(p.Muted).
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
 				Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
 				Label(tx.ClaudeBannerMCPAuthFinish())
@@ -506,14 +506,14 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 		banner.Children(func() {
 			if !stacked {
 				kit.AgentMcpIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+				ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0)
 				renderAuthActions()
 				renderDismiss()
 				return
 			}
 			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				kit.AgentMcpIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+				ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0)
 				renderDismiss()
 			})
 			row2 := ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Wrap()
@@ -591,7 +591,7 @@ func (a *Controller) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Pale
 		style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{Palette: p, CardBorder: tones.CardBorder, BaseBg: surf.PopoverBg, Tone: kit.NoticeToneNeutral, Radius: rowH / 2})
 		banner.Children(func() {
 			kit.RenderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
-			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0)
 			renderActions()
 		})
 		return
@@ -601,7 +601,7 @@ func (a *Controller) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Pale
 	banner.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 			kit.RenderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, disableMotion)
-			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0)
 		})
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderActions)
 	})
@@ -907,7 +907,7 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
-			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(style.Text).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(style.Text).Grow(1).MinWidth(0)
 			if !stacked {
 				renderActions()
 			}
@@ -921,7 +921,7 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 			ui.Row(c.Key("agy-wait-cb-row-" + blkKey)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				in := ui.TextInputBase(c.Key("agy-wait-cb-in-"+blkKey), &a.State.ProviderStat.AntigravityCallbackIn).
 					Grow(1).MinWidth(0).Height(26).Padding(0, 8).Radius(7).
-					FontSize(12).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
+					FontSize(kit.FontLabel).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 					Background(p.SurfaceSubtle).Border(0.5, p.Border).
 					Placeholder(tx.AgyBannerCallbackPlaceholder()).Label(tx.AgyBannerCallbackPlaceholder())
 				submitCallback := func() {
@@ -937,13 +937,13 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 					Background(p.Accent).Label(tx.AgyBannerSubmitCallbackAction()).
 					Disabled(strings.TrimSpace(a.State.ProviderStat.AntigravityCallbackIn) == "" || a.State.ProviderStat.AgySettings.Busy)
 				subBtn.Children(func() {
-					ui.Text(c, tx.AgyBannerSubmitCallbackAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.AgyBannerSubmitCallbackAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.AccentOnSolid).SingleLine()
 				})
 				subBtn.OnClick(submitCallback)
 			})
 		}
 		if a.State.ProviderStat.AgySettings.FeedbackErr != "" {
-			ui.Text(c, pathfmt.ShortenHomeInText(a.State.ProviderStat.AgySettings.FeedbackErr)).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(a.State.ProviderStat.AgySettings.FeedbackErr)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	})
 }

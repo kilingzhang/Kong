@@ -32,7 +32,7 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 					v.avatar(c, m, 34, false)
 					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, m.Name).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
+							ui.Text(c, m.Name).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 							if m.ID == e.Lead {
 								v.leadTag(c)
 							}
@@ -41,11 +41,11 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 						if m.ComputerName != "" {
 							sub = append(sub, m.ComputerName)
 						}
-						ui.Text(c, strings.Join(sub, " · ")).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						ui.Text(c, strings.Join(sub, " · ")).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					})
 				})
 				if m.Left {
-					ui.Text(c, tx.RoomMemberLeft()).FontSize(12.5).TextColor(p.Muted)
+					ui.Text(c, tx.RoomMemberLeft()).FontSize(kit.FontBody).TextColor(p.Muted)
 				} else {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						v.activityText(c, v.activityOf(m), true)
@@ -102,8 +102,8 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 									if r.conclusion {
 										when += " · " + tx.RoomConclusion()
 									}
-									ui.Text(c, when).FontSize(11).TextColor(p.Tertiary)
-									v.markdown(c, r.text, p.Text, 12.5, 4)
+									ui.Text(c, when).FontSize(kit.FontCaption).TextColor(p.Tertiary)
+									v.markdown(c, r.text, p.Text, kit.FontBody, 4)
 								})
 							}
 						})

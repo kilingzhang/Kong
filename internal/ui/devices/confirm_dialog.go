@@ -49,8 +49,8 @@ func (d *Controller) RenderConfirmation(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			c.OnShortcut(0, ui.KeyEnter, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, cm.ConfirmTitle).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, cm.ConfirmDetail).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, cm.ConfirmTitle).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, cm.ConfirmDetail).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				kit.SettingsButton(c, "server-confirm-cancel", p, locales.Catalog.Format(d.host.EffectiveLocale(c), "serverCancel", nil)).

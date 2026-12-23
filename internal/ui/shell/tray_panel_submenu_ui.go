@@ -529,18 +529,18 @@ func trayEndpointRow(c *ui.Context, b ui.Element, o trayEndpointRowOpts) {
 	label, value, notAvail, copiedText, copied, fg, muted, badgeFg, badgeBg :=
 		o.label, o.value, o.notAvail, o.copiedText, o.copied, o.fg, o.muted, o.badgeFg, o.badgeBg
 	b.Padding(0, 9).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(13).SingleLine().Shrink(0).TextColor(fg)
+		ui.Text(c, label).FontSize(kit.FontBody).SingleLine().Shrink(0).TextColor(fg)
 		ui.Row(c).Grow(1).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Gap(4).Children(func() {
 			switch {
 			case value == "":
-				ui.Text(c, notAvail).FontSize(11).SingleLine().TextColor(muted)
+				ui.Text(c, notAvail).FontSize(kit.FontCaption).SingleLine().TextColor(muted)
 			case copied:
 				ui.Row(c).Shrink(0).Height(19).Padding(0, 7).Radius(9.5).Gap(3).AlignItems(ui.Center).Background(badgeBg).Children(func() {
 					kit.CopiedIcon.StandardView(c, badgeFg)
-					ui.Text(c, copiedText).FontSize(11).FontWeight(500).SingleLine().TextColor(badgeFg)
+					ui.Text(c, copiedText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).SingleLine().TextColor(badgeFg)
 				})
 			default:
-				ui.Text(c, value).FontSize(11).SingleLine().TruncateMiddle().MinWidth(0).Shrink(1).TextColor(muted)
+				ui.Text(c, value).FontSize(kit.FontCaption).SingleLine().TruncateMiddle().MinWidth(0).Shrink(1).TextColor(muted)
 				kit.CopyIcon.StandardView(c, muted)
 			}
 		})
@@ -600,17 +600,17 @@ func trayPanelServerStatusText(snap TrayServerSnapshot, tx locales.Messages, now
 
 func trayActionContent(c *ui.Context, b ui.Element, label, shortcut string, fg, muted ui.Color) {
 	b.Padding(0, 9).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(13).SingleLine().Grow(1).MinWidth(0).TextColor(fg)
+		ui.Text(c, label).FontSize(kit.FontBody).SingleLine().Grow(1).MinWidth(0).TextColor(fg)
 		if shortcut != "" {
-			ui.Text(c, shortcut).FontSize(12).SingleLine().Shrink(0).TextColor(muted)
+			ui.Text(c, shortcut).FontSize(kit.FontLabel).SingleLine().Shrink(0).TextColor(muted)
 		}
 	})
 }
 
 func trayPanelVersionRow(c *ui.Context, fg, muted ui.Color, label, value string) {
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).Width(70).Shrink(0).SingleLine().FontSize(11).TextColor(muted)
-		ui.Text(c, value).FontSize(11).SingleLine().Grow(1).MinWidth(0).TextColor(fg)
+		ui.Text(c, label).Width(70).Shrink(0).SingleLine().FontSize(kit.FontCaption).TextColor(muted)
+		ui.Text(c, value).FontSize(kit.FontCaption).SingleLine().Grow(1).MinWidth(0).TextColor(fg)
 	})
 }
 

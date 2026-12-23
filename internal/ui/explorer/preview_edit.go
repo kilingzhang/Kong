@@ -191,12 +191,12 @@ func (ex *Controller) renderFilePreviewEditConflictBanner(c *ui.Context, p kit.P
 	ui.Row(c.Key("fp-edit-banner-"+blockID)).MinHeight(30).Shrink(0).Padding(4, 12).Gap(8).
 		AlignItems(ui.Center).Background(bg).Children(func() {
 		kit.StatusErrorIcon.StandardView(c, fg)
-		ui.Text(c, msg).FontSize(11.5).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		if fp.edit.externalModified {
 			reloadBtn := ui.ButtonBase(c.Key("fp-edit-reload-"+blockID)).Height(22).Padding(0, 8).Radius(6).
 				Center().Background(p.SurfaceRaised).Border(0.5, p.Border).Label(tx.FilePreviewReload())
 			reloadBtn.Children(func() {
-				ui.Text(c, tx.FilePreviewReload()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.FilePreviewReload()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			reloadBtn.OnClick(func() {
 				fp.edit.editing = false
@@ -207,7 +207,7 @@ func (ex *Controller) renderFilePreviewEditConflictBanner(c *ui.Context, p kit.P
 			keepBtn := ui.ButtonBase(c.Key("fp-edit-keep-"+blockID)).Height(22).Padding(0, 8).Radius(6).
 				Center().Background(p.SurfaceRaised).Border(0.5, p.Border).Label(tx.FilePreviewKeepMine())
 			keepBtn.Children(func() {
-				ui.Text(c, tx.FilePreviewKeepMine()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.FilePreviewKeepMine()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			keepBtn.OnClick(func() {
 				fp.edit.externalModified = false

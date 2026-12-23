@@ -325,8 +325,8 @@ func (s *Controller) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette)
 			})
 
 			ui.Column(c).FillWidth().Padding(14, 20, 10, 20).Gap(3).Shrink(0).Children(func() {
-				ui.Text(c, tx.SchedTaskDeliveriesTitleFmt(st.DelivUI.DeliveriesTaskTitle)).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskDeliveriesDesc()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskDeliveriesTitleFmt(st.DelivUI.DeliveriesTaskTitle)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskDeliveriesDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			kit.SettingsRule(c, p)
 
@@ -342,7 +342,7 @@ func (s *Controller) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette)
 				ui.Box(c.Key("sched-deliv-action-err")).FillWidth().Padding(8, 20).Shrink(0).
 					Background(p.DangerContainer).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, st.DelivUI.DeliveriesActionErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable().Grow(1).MinWidth(0)
+						ui.Text(c, st.DelivUI.DeliveriesActionErr).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Selectable().Grow(1).MinWidth(0)
 						dismiss := ui.ButtonBase(c.Key("sched-deliv-err-dismiss")).Size(20, 20).Radius(10).Center().
 							Label(tx.SchedTaskCancelAction()).OnClick(func() {
 							st.DelivUI.DeliveriesActionErr = ""
@@ -412,7 +412,7 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 	fontSize := float32(12)
 	if kit.UsesTouchControls(c) {
 		ctrlH = max(ctrlH, 38)
-		fontSize = 13
+		fontSize = kit.FontBody
 	}
 
 	ui.Column(c.Key("sched-deliv-filter-bar")).FillWidth().Padding(10, 20, 10, 20).Gap(8).Shrink(0).Children(func() {
@@ -439,7 +439,7 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 				}
 				if st.DeliveriesFilterActive() && len(st.DelivUI.Deliveries) > 0 {
 					ui.Text(c, tx.SchedTaskDeliveriesMatchCountFmt(filteredCount, len(st.DelivUI.Deliveries))).
-						FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+						FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 				}
 				if st.DelivUI.DeliveriesQuery != "" {
 					clr := ui.ButtonBase(c.Key("sched-deliv-search-clear")).Size(18, 18).Radius(9).Center().
@@ -497,7 +497,7 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 		chipFont := float32(11)
 		if kit.UsesTouchControls(c) {
 			chipH = 32
-			chipFont = 12
+			chipFont = kit.FontLabel
 		}
 		ui.Row(c.Key("sched-deliv-outcome-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 			for _, k := range chipKeys {
@@ -516,11 +516,11 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 					Label(label).AccessSelected(active)
 				fg := p.Muted
 				cntFg := p.Muted.Alpha(.75)
-				weight := 500
+				weight := kit.WeightMedium
 				if active {
 					fg = p.Text
 					cntFg = p.Accent
-					weight = 600
+					weight = kit.WeightStrong
 					btn.Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.45))
 				} else if btn.Pressed() {
 					btn.Background(p.Pressed).Border(1, t.Text.Alpha(.14))
@@ -558,22 +558,22 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 func (s *Controller) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, now time.Time) {
 	st := &s.SchedTasks
 	if st.DelivUI.SelectedDeliveryErr != "" {
-		ui.Text(c, st.DelivUI.SelectedDeliveryErr).FontSize(12).TextColor(p.Danger).Selectable()
+		ui.Text(c, st.DelivUI.SelectedDeliveryErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		return
 	}
 	if st.DelivUI.SelectedDeliveryLoad || st.DelivUI.SelectedDelivery == nil {
-		ui.Text(c, tx.SchedTaskDeliveryLoading()).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskDeliveryLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		return
 	}
 	deliv := st.DelivUI.SelectedDelivery
 	fg, bg := webhookDeliveryOutcomeColors(p, deliv.ScheduledTaskWebhookDeliverySummary)
 	ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
-			ui.Text(c, webhookDeliveryOutcomeLabel(tx, deliv.ScheduledTaskWebhookDeliverySummary)).FontSize(11).FontWeight(500).TextColor(fg)
+			ui.Text(c, webhookDeliveryOutcomeLabel(tx, deliv.ScheduledTaskWebhookDeliverySummary)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg)
 		})
-		ui.Text(c, deliv.Method+" · "+kit.FormatScheduledRelativeTime(tx, deliv.ReceivedAt, now)).FontSize(12).TextColor(p.Text)
+		ui.Text(c, deliv.Method+" · "+kit.FormatScheduledRelativeTime(tx, deliv.ReceivedAt, now)).FontSize(kit.FontLabel).TextColor(p.Text)
 		if deliv.SignatureVerified {
-			ui.Text(c, tx.SchedTaskDeliverySigVerified()).FontSize(11.5).TextColor(p.Success)
+			ui.Text(c, tx.SchedTaskDeliverySigVerified()).FontSize(kit.FontLabel).TextColor(p.Success)
 		}
 	})
 	if deliv.Error != "" {
@@ -581,7 +581,7 @@ func (s *Controller) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx l
 		if deliv.Outcome == agentproto.WebhookOutcomeFiltered {
 			col = p.Muted
 		}
-		ui.Text(c, deliv.Error).FontSize(12).TextColor(col).Selectable()
+		ui.Text(c, deliv.Error).FontSize(kit.FontLabel).TextColor(col).Selectable()
 	}
 	promptTitle := tx.SchedTaskDeliveryPromptTitle()
 	promptBody := deliv.RenderedPrompt
@@ -595,7 +595,7 @@ func (s *Controller) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx l
 	}
 	s.renderDeliveryMonoBlock(c, p, cardColor, promptTitle, promptBody)
 	if len(deliv.MissingFields) > 0 {
-		ui.Text(c, tx.SchedTaskDeliveryMissingFieldsFmt(strings.Join(deliv.MissingFields, ", "))).FontSize(11.5).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskDeliveryMissingFieldsFmt(strings.Join(deliv.MissingFields, ", "))).FontSize(kit.FontLabel).TextColor(p.Muted)
 	}
 	if len(deliv.Headers) > 0 {
 		keys := make([]string, 0, len(deliv.Headers))
@@ -632,20 +632,20 @@ func (s *Controller) renderDeliveriesListView(
 ) {
 	st := &s.SchedTasks
 	if st.DelivUI.DeliveriesErr != "" {
-		ui.Text(c, st.DelivUI.DeliveriesErr).FontSize(12).TextColor(p.Danger).Selectable()
+		ui.Text(c, st.DelivUI.DeliveriesErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		return
 	}
 	if st.DelivUI.DeliveriesLoading {
-		ui.Text(c, tx.SchedTaskDeliveriesLoading()).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskDeliveriesLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		return
 	}
 	if len(st.DelivUI.Deliveries) == 0 {
-		ui.Text(c, tx.SchedTaskDeliveriesEmpty()).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskDeliveriesEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		return
 	}
 	if len(filtered) == 0 {
 		ui.Column(c.Key("sched-deliv-filtered-empty")).FillWidth().Padding(16, 8).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.SchedTaskDeliveriesFilteredEmpty()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.SchedTaskDeliveriesFilteredEmpty()).FontSize(kit.FontBody).TextColor(p.Muted)
 			kit.SettingsButton(c, "sched-deliv-reset-filters", p, tx.SchedTaskDeliveriesResetFilters()).OnClick(func() {
 				st.resetDeliveriesFilters()
 			})
@@ -675,12 +675,12 @@ func (s *Controller) renderDeliveriesListView(
 				}
 				row.Children(func() {
 					ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Shrink(0).Children(func() {
-						ui.Text(c, webhookDeliveryOutcomeLabel(tx, d)).FontSize(11).FontWeight(500).TextColor(fg)
+						ui.Text(c, webhookDeliveryOutcomeLabel(tx, d)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg)
 					})
-					ui.Text(c, d.Method).FontSize(12).FontWeight(500).TextColor(p.Text).Shrink(0)
-					ui.Text(c, kit.FormatScheduledRelativeTime(tx, d.ReceivedAt, now)).FontSize(11.5).TextColor(p.Muted).Shrink(0)
+					ui.Text(c, d.Method).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).Shrink(0)
+					ui.Text(c, kit.FormatScheduledRelativeTime(tx, d.ReceivedAt, now)).FontSize(kit.FontLabel).TextColor(p.Muted).Shrink(0)
 					if d.Error != "" {
-						ui.Text(c, d.Error).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(c, d.Error).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 				})
 				row.OnClick(func() {
@@ -745,7 +745,7 @@ func (s *Controller) renderDeliveriesListView(
 			if st.DelivUI.DeliveriesConfirmDeleteID == d.ID {
 				ui.Column(c.Key("sched-deliv-pending-confirm-"+d.ID)).FillWidth().Padding(10, 12).Radius(8).
 					Background(p.DangerContainer).Border(1, p.Danger.Alpha(.35)).Gap(8).Children(func() {
-					ui.Text(c, tx.SchedTaskDeliveryPendingDeleteConfirm()).FontSize(12).TextColor(p.DangerOnContainer)
+					ui.Text(c, tx.SchedTaskDeliveryPendingDeleteConfirm()).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer)
 					ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 						kit.SettingsButton(c, "sched-deliv-pend-cancel-"+d.ID, p, tx.SchedTaskCancelAction()).
 							Disabled(st.DelivUI.DeliveriesDeleting).OnClick(func() {

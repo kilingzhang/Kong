@@ -77,10 +77,10 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 					opts.RenderMarkdown(c, title, p.Text, 1).Grow(1).MinWidth(0)
 				} else {
 					ui.Text(c.Key(keyBase+"-title"), agentproto.CleanSubagentResultPreview(title, 0)).
-						FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+						FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
 				}
 				ui.Box(c.Key(keyBase+"-badge")).Padding(2, 7).Radius(999).Background(badgeBg).Shrink(0).Children(func() {
-					ui.Text(c.Key(keyBase+"-badge-txt"), badgeText).FontSize(11).FontWeight(500).TextColor(badgeColor).SingleLine()
+					ui.Text(c.Key(keyBase+"-badge-txt"), badgeText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(badgeColor).SingleLine()
 				})
 			})
 
@@ -91,7 +91,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 					})
 				} else {
 					ui.Text(c.Key(keyBase+"-tldr"), agentproto.CleanSubagentResultPreview(tldr, 0)).
-						FontSize(12).TextColor(tones.Secondary)
+						FontSize(kit.FontLabel).TextColor(tones.Secondary)
 				}
 			}
 			if status == agentproto.SessionProposalDismissed {
@@ -100,7 +100,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 						opts.RenderMarkdown(c, reason, tones.Secondary, 2)
 					} else {
 						ui.Text(c.Key(keyBase+"-dismiss-reason"), agentproto.CleanSubagentResultPreview(reason, 0)).
-							FontSize(11).TextColor(tones.Secondary)
+							FontSize(kit.FontCaption).TextColor(tones.Secondary)
 					}
 				}
 			}
@@ -134,7 +134,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 						idx := strconv.Itoa(i)
 						ui.Box(c.Key(keyBase+"-chip-"+idx)).Padding(2, 6).Radius(6).
 							Background(p.Hover).Shrink(0).Children(func() {
-							ui.Text(c.Key(keyBase+"-chip-txt-"+idx), chip).FontSize(11).TextColor(tones.Secondary).SingleLine()
+							ui.Text(c.Key(keyBase+"-chip-txt-"+idx), chip).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 						})
 					}
 				})
@@ -162,7 +162,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 						Background(startBg).Label(startLabel)
 					startBtn.Children(func() {
 						ui.Text(c.Key(keyBase+"-start-txt"), startLabel).
-							FontSize(12).FontWeight(500).TextColor(startFg).SingleLine()
+							FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(startFg).SingleLine()
 					})
 					if !busy && opts.OnStart != nil {
 						pid := prop.ProposalID
@@ -176,7 +176,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 						Background(dismissBg).Label(tx.SessionProposalDismiss())
 					dismissBtn.Children(func() {
 						ui.Text(c.Key(keyBase+"-dismiss-txt"), tx.SessionProposalDismiss()).
-							FontSize(12).TextColor(tones.Secondary).SingleLine()
+							FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 					})
 					if !busy && opts.OnDismiss != nil {
 						pid := prop.ProposalID
@@ -193,7 +193,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 							Background(p.Hover).Label(tx.SessionProposalOpen())
 						openBtn.Children(func() {
 							ui.Text(c.Key(keyBase+"-open-txt"), tx.SessionProposalOpen()).
-								FontSize(12).FontWeight(500).TextColor(p.Accent).SingleLine()
+								FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 						})
 						if opts.OnOpenSession != nil {
 							sid := createdID

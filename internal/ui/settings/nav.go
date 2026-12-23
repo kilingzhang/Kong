@@ -142,9 +142,9 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 		categoryIcon(c, category, iconSz)
 		label := ui.Text(c, title).FontSize(m.FontSize).TextColor(p.Text).SingleLine().Grow(1)
 		if isSelected {
-			label.FontWeight(600)
+			label.FontWeight(kit.WeightStrong)
 		} else if stacked {
-			label.FontWeight(500)
+			label.FontWeight(kit.WeightMedium)
 		}
 		if category.ID == "devices" {
 			// Devices always opens on this device's list.
@@ -223,7 +223,7 @@ func (s *Controller) renderCategorySidebar(c *ui.Context, sc *navRenderCtx, keyS
 					}
 				}
 				if len(matched) == 0 {
-					ui.Text(c, tx.SettingsNoMatches()).FontSize(12).TextColor(p.Muted).Padding(12, 4)
+					ui.Text(c, tx.SettingsNoMatches()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(12, 4)
 					return
 				}
 				if stacked {
@@ -293,7 +293,7 @@ func (s *Controller) renderCategorySearchBox(c *ui.Context, sc *navRenderCtx, in
 		searchPadX = 11
 		searchRadius = 10
 		if s.host.UsesTouchUI(c) {
-			searchFontSize = 14
+			searchFontSize = kit.FontReading
 		}
 	}
 	searchFocused := interactive && s.Nav.SearchHandle.Focused(c)
@@ -529,10 +529,10 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 					s.renderHeaderCrumb(c, p, cr)
 					kit.ForwardIcon.StandardView(c, p.Muted.Alpha(.55))
 				}
-				ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+				ui.Text(c, s.pageTitle(tx)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
 			})
 		} else {
-			ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
+			ui.Text(c, s.pageTitle(tx)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		}
 		ui.Box(c).Grow(1)
 		if Categories[s.Nav.Selected].ID == "general" && s.Nav.Subpage == "shortcuts" {
@@ -593,7 +593,7 @@ func (s *Controller) renderHeaderCrumb(c *ui.Context, p kit.Palette, cr headerCr
 		if cr.dot != nil {
 			ui.Box(c).Size(6, 6).Radius(3).Background(*cr.dot).Shrink(0)
 		}
-		t := ui.Text(c, cr.title).FontSize(14).TextColor(p.Muted).SingleLine()
+		t := ui.Text(c, cr.title).FontSize(kit.FontReading).TextColor(p.Muted).SingleLine()
 		if cr.dot != nil {
 			t.MaxWidth(180).Ellipsis("…").Shrink(1).MinWidth(0)
 		} else {
@@ -634,7 +634,7 @@ func (s *Controller) renderFloatingErrorBanner(c *ui.Context, sc *navRenderCtx, 
 			})
 		}
 		bar.Children(func() {
-			ui.Text(c, errText).FontSize(12).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, errText).FontSize(kit.FontLabel).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 			dismissSz := s.host.TouchControlSize(c, 20)
 			dismiss := ui.ButtonBase(c.Key("settings-error-dismiss")).Size(dismissSz, dismissSz).Radius(7).Center().Shrink(0).
 				Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
@@ -771,7 +771,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 				kit.ApplyInteractivePressScaleTarget(c, backBtn, pill, kit.DesktopPressScaleFromTouch(0.94), 0.94, s.host.MotionDisabled(c))
 				pill.Children(func() {
 					kit.NavBackIcon.StandardView(c, p.Accent)
-					ui.Text(c, backLabel).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
+					ui.Text(c, backLabel).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
 				})
 			})
 			kit.BindTouchClick(c, backBtn, func() {
@@ -798,10 +798,10 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			kit.ApplyTouchPressScale(c, titleBtn, 0.97, s.host.MotionDisabled(c))
 			titleBtn.Children(func() {
 				ui.Column(c).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, titleText).FontSize(17).FontWeight(600).
+					ui.Text(c, titleText).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
 						TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
 					if deviceLine != "" {
-						ui.Text(c, deviceLine).FontSize(11.5).TextColor(p.Muted).
+						ui.Text(c, deviceLine).FontSize(kit.FontLabel).TextColor(p.Muted).
 							SingleLine().Ellipsis("…").TextAlign(ui.Center)
 					}
 				})
@@ -823,7 +823,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 				}
 			})
 		} else {
-			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
+			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
 				TextColor(p.Text).SingleLine().Ellipsis("…")
 		}
 		kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {

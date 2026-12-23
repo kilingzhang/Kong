@@ -244,7 +244,7 @@ func (r *Controller) renderRDCompactHUD(c *ui.Context, ch rdChromePalette, tx lo
 		Label(tx.RemoteDesktopHUDExpandTip()).Tooltip(tx.RemoteDesktopHUDExpandTip())
 	btn.Children(func() {
 		for _, ln := range lines {
-			ui.Text(c, ln.text).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(ln.col).SingleLine()
+			ui.Text(c, ln.text).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ln.col).SingleLine()
 		}
 	})
 	btn.OnClick(func() {
@@ -296,8 +296,8 @@ func (r *Controller) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx loca
 	hud.Children(func() {
 		pair := func(left string, leftCol ui.Color, right string, rightCol ui.Color) {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, left).Grow(1).FontSize(11).FontFeatures("tnum").TextColor(leftCol).SingleLine().Ellipsis("…")
-				ui.Text(c, right).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(rightCol).SingleLine()
+				ui.Text(c, left).Grow(1).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(leftCol).SingleLine().Ellipsis("…")
+				ui.Text(c, right).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(rightCol).SingleLine()
 			})
 		}
 		pair(m.duration, ch.fgMuted, tx.RemoteDesktopHUDCompact()+" ▴", ch.info)
@@ -393,7 +393,7 @@ func (r *Controller) renderRDTouchGesturePill(c *ui.Context, ch rdChromePalette,
 		Background(ui.RGBA(17, 24, 34, 0.84)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
 		Label(lbl).Tooltip(tip).AccessSelected(active)
 	btn.Children(func() {
-		ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+		ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 	})
 	btn.OnClick(func() {
 		r.remoteDesktopToggleTouchDragMode()

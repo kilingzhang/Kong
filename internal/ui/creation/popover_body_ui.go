@@ -49,13 +49,13 @@ func (u *Controller) renderPopoverHeaderSection(c *ui.Context, pc *creationPopov
 		ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.CreationIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.CreationBannerTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.CreationBannerTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				creationBadge(c, p, "info", creationSlotLabel(tx, st))
 				if st.ToolchainReady {
 					creationBadge(c, p, "done", tx.CreationToolchainReadyBadge())
 				}
 			})
-			ui.Text(c, tx.CreationBannerDesc()).FontSize(11.5).TextColor(secondaryTone)
+			ui.Text(c, tx.CreationBannerDesc()).FontSize(kit.FontLabel).TextColor(secondaryTone)
 		})
 		ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if st.ActiveVersionID != "" {
@@ -129,7 +129,7 @@ func (u *Controller) renderPopoverHeaderSection(c *ui.Context, pc *creationPopov
 		canResetToFactory := st.WorkingVersionID != "" || st.WorktreeDirty
 		ui.Row(c.Key("creation-pop-working-base")).FillWidth().Padding(6, 9).Gap(8).Radius(8).
 			Background(t.Text.Alpha(0.04)).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).Children(func() {
-			ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(11.5).TextColor(secondaryTone).
+			ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(kit.FontLabel).TextColor(secondaryTone).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if canResetToFactory {
 				creationHeaderActionButton(c, creationHeaderBtnOpts{
@@ -159,7 +159,7 @@ func (u *Controller) renderPopoverHeaderSection(c *ui.Context, pc *creationPopov
 			if st.NeedsAdaptationCount > 0 {
 				msg = tx.CreationUpgradeBannerTitle(st.NeedsAdaptationCount)
 			}
-			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0)
 			if firstID := firstNeedsAdaptFeatureID(st.Features); firstID != "" {
 				u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
 					Palette: p, Key: "creation-adapt-first-btn",
@@ -182,18 +182,18 @@ func (u *Controller) renderPopoverProgressSection(c *ui.Context, pc *creationPop
 	sourceOnly, disableMotion := pc.sourceOnly, pc.disableMotion
 	if st.SourceInstalling {
 		ui.Column(c.Key("creation-src-progress")).FillWidth().Gap(5).Children(func() {
-			ui.Text(c, tx.CreationDownloadingSource(st.SourceStage, srcPct)).FontSize(11.5).TextColor(p.Text)
+			ui.Text(c, tx.CreationDownloadingSource(st.SourceStage, srcPct)).FontSize(kit.FontLabel).TextColor(p.Text)
 			creationProgressBar(c, p, st.SourceProgress, disableMotion)
 		})
 	} else if st.ToolchainInstalling {
 		ui.Column(c.Key("creation-tc-progress")).FillWidth().Gap(5).Children(func() {
-			ui.Text(c, tx.CreationToolchainInstalling(st.ToolchainStage, tcPct)).FontSize(11.5).TextColor(p.Text)
+			ui.Text(c, tx.CreationToolchainInstalling(st.ToolchainStage, tcPct)).FontSize(kit.FontLabel).TextColor(p.Text)
 			creationProgressBar(c, p, st.ToolchainProgress, disableMotion)
 		})
 	} else if setupPrompt != "" {
 		ui.Row(c.Key("creation-tc-setup")).FillWidth().Wrap().Gap(8).
 			Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			ui.Text(c, setupPrompt).FontSize(12).TextColor(secondaryTone).Grow(1).MinWidth(0)
+			ui.Text(c, setupPrompt).FontSize(kit.FontLabel).TextColor(secondaryTone).Grow(1).MinWidth(0)
 			if !hdrLayout.ShowInlineSecondary {
 				u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
 					Palette: p, Key: "creation-setup-tc-btn",
@@ -222,17 +222,17 @@ func (u *Controller) renderPopoverProgressSection(c *ui.Context, pc *creationPop
 		}
 		ui.Column(c.Key("creation-build-progress")).FillWidth().Gap(5).MinWidth(0).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Text(c, stageLine).FontSize(12).FontWeight(500).TextColor(p.Accent).
+				ui.Text(c, stageLine).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Accent).
 					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				if st.BuildRunning && buildPct > 0 {
 					ui.Text(c, strconv.Itoa(buildPct)+"%").
-						FontSize(11.5).FontWeight(600).TextColor(p.Accent).Shrink(0)
+						FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).Shrink(0)
 				}
 			})
 			creationProgressBar(c, p, prog, disableMotion)
 			if st.BuildRunning && strings.TrimSpace(st.BuildDetail) != "" {
 				ui.Text(c, strings.TrimSpace(st.BuildDetail)).
-					Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(10.5)).
+					Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(kit.FontCaption)).
 					TextColor(secondaryTone).SingleLine().Ellipsis("…")
 			}
 		})
@@ -276,7 +276,7 @@ func (u *Controller) renderPopoverActionsAndLogs(c *ui.Context, pc *creationPopo
 		popActionsRow.Children(func() {
 			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
 				if statusText != "" {
-					ui.Text(c, statusText).FontSize(12).FontWeight(500).TextColor(statusColor)
+					ui.Text(c, statusText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(statusColor)
 				}
 			})
 			ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -350,7 +350,7 @@ func (u *Controller) renderPopoverActionsAndLogs(c *ui.Context, pc *creationPopo
 			ui.Scroll(c.Key("creation-build-log-scroll")).FillWidth().MaxHeight(220).Padding(8, 10).Children(func() {
 				ui.Column(c.Key("creation-build-log-content")).FillWidth().Selectable().Children(func() {
 					ui.Text(c, pathfmt.ShortenHomeInText(strings.TrimSpace(st.BuildLog))).
-						Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(11)).TextColor(secondaryTone)
+						Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(secondaryTone)
 				})
 			})
 		})

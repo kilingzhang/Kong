@@ -283,7 +283,7 @@ func (s *Controller) archiveSettingsActions(c *ui.Context, p kit.Palette, tx loc
 			}
 		}
 		ui.Text(c, tx.ArchiveSelectionSummary(len(selected), len(visible))).
-			FontSize(11.5).TextColor(p.Muted).SingleLine()
+			FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 		ui.Box(c).Grow(1)
 		if len(selected) == 0 {
 			return
@@ -323,7 +323,7 @@ func (s *Controller) archiveSettingsGroupVirtual(c *ui.Context, args archiveSett
 		s.host.RenderProjectMonogram(c, ProjectMonogramOpts{Dark: t.Dark, Palette: p, Name: group.Name, Size: 20, Radius: 5, FontSize: 9})
 		ui.Text(c, group.Name).FontSize(13).FontWeight(600).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, tx.ArchiveThreadCount(len(group.Sessions))).FontSize(11).TextColor(p.Muted).Shrink(0)
+		ui.Text(c, tx.ArchiveThreadCount(len(group.Sessions))).FontSize(kit.FontCaption).TextColor(p.Muted).Shrink(0)
 	})
 	rowsTopY := sectionY + 38
 	const rowH = float32(52)
@@ -407,18 +407,18 @@ func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			if agentTitle {
 				if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
-					Source: title, Title: true, FontSize: 13, FontWeight: 400,
+					Source: title, Title: true, FontSize: kit.FontBody, FontWeight: kit.WeightRegular,
 					MaxLines: 1, Tone: p.Text, ToneOverride: true,
 				}); ok {
 					md.Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, titleLabel).FontSize(13).TextColor(p.Text).SingleLine().
+					ui.Text(c, titleLabel).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().
 						Ellipsis("…").Grow(1).MinWidth(0)
 				}
 			} else {
-				ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}
-			ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, meta).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			kit.SettingsIconButton(c, "archive-settings-open-"+sess.ID, p, tx.ArchiveOpenThread(titleLabel), kit.ForwardIcon).
@@ -451,8 +451,8 @@ func archiveSettingsEmptyCard(c *ui.Context, p kit.Palette, card ui.Color, title
 			Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			kit.AgentArchiveIcon.StandardView(c, p.Muted).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(13).TextColor(p.Text)
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text)
+				ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 		})
 	})
@@ -567,8 +567,8 @@ func (s *Controller) archiveRestoreConfirmation(c *ui.Context, p kit.Palette) {
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.ArchiveRestoreFamilyTitleNamed(title, childCount)).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.ArchiveRestoreFamilyDetail(childCount)).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.ArchiveRestoreFamilyTitleNamed(title, childCount)).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.ArchiveRestoreFamilyDetail(childCount)).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				kit.SettingsButton(c, "archive-restore-cancel", p, tx.ArchiveDeleteCancelAction()).
@@ -665,8 +665,8 @@ func (s *Controller) archiveDeleteConfirmation(c *ui.Context, p kit.Palette) {
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, confirmTitle).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.ArchiveDeleteConfirmDetail(count)).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, confirmTitle).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.ArchiveDeleteConfirmDetail(count)).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				kit.SettingsButton(c, "archive-delete-cancel", p, tx.ArchiveDeleteCancelAction()).

@@ -332,7 +332,7 @@ func RenderApprovalText(
 		ui.Row(c.Key(key+"-omit")).FillWidth().Padding(3, 8).Radius(5).Gap(6).AlignItems(ui.Center).
 			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
 			InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, tx.AgentApprovalMiddleOmitted(res.OmittedRunes)).FontSize(11).FontWeight(500).
+			ui.Text(c, tx.AgentApprovalMiddleOmitted(res.OmittedRunes)).FontSize(FontCaption).FontWeight(WeightMedium).
 				TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		if len(res.Tail) > 0 {

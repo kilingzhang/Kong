@@ -401,7 +401,7 @@ func (v *view) linkButton(c *ui.Context, key, label string, run func()) {
 	if kit.TouchHover(c, btn) {
 		tone = p.Accent.Alpha(.8)
 	}
-	btn.Children(func() { ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tone) })
+	btn.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tone) })
 	btn.OnClick(run)
 }
 

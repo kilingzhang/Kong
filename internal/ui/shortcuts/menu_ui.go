@@ -123,7 +123,7 @@ func (s *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color)
 			Background(searchBg).Border(1, t.Text.Alpha(.11)).Children(func() {
 			kit.SearchIcon.StandardView(c, p.Muted)
 			ui.TextInput(c.Key("shortcut-filter"), &s.Query).Label(tx.ShortcutsFilterLabel()).
-				Placeholder(tx.ShortcutsFilterPlaceholder()).FontSize(12.5).Grow(1).MinWidth(0).
+				Placeholder(tx.ShortcutsFilterPlaceholder()).FontSize(kit.FontBody).Grow(1).MinWidth(0).
 				Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).OnChange(s.CancelRecording)
 			if s.Query != "" {
 				clr := ui.ButtonBase(c.Key("shortcut-filter-clear")).Size(18, 18).Radius(9).Center().Label(tx.SettingsClearSearch())
@@ -150,7 +150,7 @@ func (s *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color)
 			kit.SettingsCardGap(c)
 			kit.SettingsCard(c, card, func() {
 				ui.Row(c).Padding(24, 0).Center().Children(func() {
-					ui.Text(c, tx.ShortcutsNoMatches()).FontSize(13).TextColor(p.Muted)
+					ui.Text(c, tx.ShortcutsNoMatches()).FontSize(kit.FontBody).TextColor(p.Muted)
 				})
 			})
 		}
@@ -188,7 +188,7 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 	key := Key(*sp, action.ID)
 	ui.Column(c.Key(action.ID)).Children(func() {
 		ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(6, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, actionTitle).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(0)
+			ui.Text(c, actionTitle).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(0)
 			if s.Recording == action.ID {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Button(c.Key("capture-"+action.ID), tx.ShortcutsTypeShortcut()).Bind(&s.recorder).OnUnmount(func() {
@@ -196,14 +196,14 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 							s.CancelRecording()
 							services.Invalidate()
 						}
-					}).AutoFocus().Label(tx.ShortcutsRecordKeysLabel()).FontSize(12).MinWidth(132).Height(26).Radius(7).Padding(0, 10).
+					}).AutoFocus().Label(tx.ShortcutsRecordKeysLabel()).FontSize(kit.FontLabel).MinWidth(132).Height(26).Radius(7).Padding(0, 10).
 						Background(p.Accent.Alpha(.14)).TextColor(p.Accent).Border(1, p.Accent)
 					ui.Button(c.Key("cancel-"+action.ID), "↶").Label(tx.ShortcutsCancelRecording()).
-						FontSize(13).Padding(0).Size(26, 26).Radius(7).
+						FontSize(kit.FontBody).Padding(0).Size(26, 26).Radius(7).
 						Background(trackColor).TextColor(p.Text).Border(1, t.Text.Alpha(.12)).
 						OnClick(func() { s.SetRecording("") })
 					ui.Button(c.Key("remove-"+action.ID), "×").Label(tx.ShortcutsRemoveLabel(actionTitle)).
-						FontSize(13).Padding(0).Size(26, 26).Radius(7).
+						FontSize(kit.FontBody).Padding(0).Size(26, 26).Radius(7).
 						Background(trackColor).TextColor(p.Text).Border(1, t.Text.Alpha(.12)).
 						Disabled(key == "").OnClick(func() {
 						actID := action.ID
@@ -227,7 +227,7 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 					btnFg = p.Muted
 				}
 				ui.Button(c.Key("record-"+action.ID), text).Label(label).
-					FontSize(12).MinWidth(118).Height(26).Radius(7).Padding(0, 10).
+					FontSize(kit.FontLabel).MinWidth(118).Height(26).Radius(7).Padding(0, 10).
 					Background(btnBg).TextColor(btnFg).Border(1, btnBorder).
 					OnClick(func() { s.SetRecording(action.ID) })
 			}
@@ -237,7 +237,7 @@ func (s *Controller) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Col
 			if wa, ok := ActionByID(winnerID); ok {
 				winnerTitle = ActionTitle(locale, wa)
 			}
-			ui.Text(c, tx.ShortcutsConflict(winnerTitle)).FontSize(11.5).TextColor(p.Warning).Padding(0, 0, 8, 0)
+			ui.Text(c, tx.ShortcutsConflict(winnerTitle)).FontSize(kit.FontLabel).TextColor(p.Warning).Padding(0, 0, 8, 0)
 		}
 	})
 }

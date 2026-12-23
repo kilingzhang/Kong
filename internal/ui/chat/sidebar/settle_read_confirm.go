@@ -48,8 +48,8 @@ func (s *Controller) RenderSettleReadConfirmOverlay(c *ui.Context, t *ui.Theme, 
 		btnH := s.h.TouchControlSize(c, 30)
 		panel.Children(func() {
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.SidebarSettleReadConfirmTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Shrink(0)
-				ui.Text(c, tx.SidebarSettleReadConfirmDetail(count)).FontSize(12.5).TextColor(tones.Secondary).Shrink(0)
+				ui.Text(c, tx.SidebarSettleReadConfirmTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Shrink(0)
+				ui.Text(c, tx.SidebarSettleReadConfirmDetail(count)).FontSize(kit.FontBody).TextColor(tones.Secondary).Shrink(0)
 			})
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "sidebar-settle-read-cancel", p, tx.ServerCancel()).

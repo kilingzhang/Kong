@@ -108,7 +108,7 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 					lbl := ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					if selected {
-						lbl.FontWeight(500)
+						lbl.FontWeight(kit.WeightMedium)
 					}
 					if status != "" {
 						ui.Text(c, status).FontSize(max(11, m.FontSize-2)).TextColor(tones.Tertiary).SingleLine().Shrink(0)

@@ -107,14 +107,14 @@ func (d *Controller) renderGoesThroughRow(c *ui.Context, p kit.Palette, tx local
 	ui.Column(c.Key("goes-through-row")).FillWidth().Padding(10, 0).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.NetworkGoesThrough()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.NetworkGoesThrough()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelStateDot(c, 7, st.dot, st.dot.Mix(ui.Hex("#ffffff"), 0.28), st.pulsing, d.host.MotionDisabled(c)).Shrink(0)
 					line := st.detail
 					if st.name != "" {
 						line = st.name + " · " + st.detail
 					}
-					ui.Text(c, line).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Text(c, line).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 				})
 			})
 			choice := selected

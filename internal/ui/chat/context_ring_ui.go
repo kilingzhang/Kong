@@ -178,7 +178,7 @@ func (a *Controller) renderAgentContextRingControl(c *ui.Context, args agentCont
 			if pct >= 75 {
 				pctCol = ringCol
 			}
-			ui.Text(c, strconv.Itoa(pct)+"%").FontSize(11.5).FontFeatures("tnum").TextColor(pctCol).SingleLine()
+			ui.Text(c, strconv.Itoa(pct)+"%").FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(pctCol).SingleLine()
 		}
 	})
 	ctxBtn.OnClick(func() {
@@ -557,23 +557,23 @@ func (a *Controller) renderAgentContextPopoverMainBody(
 				heroCenter = strconv.Itoa(centerPct) + "%"
 			}
 			ui.Column(c).AlignItems(ui.Center).Gap(1).Children(func() {
-				ui.Text(c, heroCenter).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine()
-				ui.Text(c, tx.AgentContextUsedShort()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, heroCenter).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.AgentContextUsedShort()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 			})
 		})
 
 		// Right column: title, rolling hero usage, live inspector, and 4 interactive category rows.
 		ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, tx.AgentContextTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, tx.AgentContextTitle()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 
 			dispUsed := int64(math.Round(loc.animUsed))
 			ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, formatAgentTokenCount(dispUsed)).FontSize(21).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				ui.Text(c, formatAgentTokenCount(dispUsed)).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 				limitText := tx.AgentContextTokensUnit()
 				if limit > 0 {
 					limitText = tx.AgentContextOfLimit(formatAgentTokenCount(limit))
 				}
-				ui.Text(c, limitText).FontSize(11.5).FontFeatures("tnum").TextColor(tones.Secondary).MinWidth(0).SingleLine()
+				ui.Text(c, limitText).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(tones.Secondary).MinWidth(0).SingleLine()
 			})
 
 			if limit > 0 {
@@ -585,15 +585,15 @@ func (a *Controller) renderAgentContextPopoverMainBody(
 			ui.Row(c).FillWidth().Height(16).AlignItems(ui.Center).Gap(6).Children(func() {
 				if detectedHover >= 0 && detectedHover < len(cats) {
 					hCat := cats[detectedHover]
-					ui.Text(c, hCat.Label).FontSize(11).FontWeight(600).TextColor(hCat.Color).SingleLine()
+					ui.Text(c, hCat.Label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(hCat.Color).SingleLine()
 					detail := formatAgentTokenCount(hCat.Val)
 					if limit > 0 {
 						detail = tx.AgentContextSliceShare(formatAgentTokenCount(hCat.Val), kit.AgentFormatWindowShare(hCat.Val, limit))
 					}
-					ui.Text(c, detail).FontSize(11).FontFeatures("tnum").TextColor(tones.Secondary).MinWidth(0).SingleLine()
+					ui.Text(c, detail).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Secondary).MinWidth(0).SingleLine()
 				} else if limit > 0 {
 					free := max(limit-used, 0)
-					ui.Text(c, tx.AgentContextFreeTokens(formatAgentTokenCount(free))).FontSize(11).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.AgentContextFreeTokens(formatAgentTokenCount(free))).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 				}
 			})
 
@@ -649,13 +649,13 @@ func (a *Controller) renderAgentContextPopoverMainBody(
 									kit.DrawAgentContextCategoryGlyph(pt, r, cat.Glyph, glyphCol)
 								})
 							})
-						ui.Text(c, cat.Label).FontSize(11.5).FontWeight(500).TextColor(labelCol).Grow(1).MinWidth(0).SingleLine()
+						ui.Text(c, cat.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(labelCol).Grow(1).MinWidth(0).SingleLine()
 						valText := formatAgentTokenCount(cat.Val)
 						if used > 0 && !hasBreakdown {
 							valText = "—"
 							valCol = tones.Tertiary
 						}
-						ui.Text(c, valText).FontSize(11.5).FontFeatures("tnum").TextColor(valCol).SingleLine()
+						ui.Text(c, valText).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(valCol).SingleLine()
 					})
 				}
 			})
@@ -697,8 +697,8 @@ func renderAgentContextTelemetryStrip(c *ui.Context, args agentContextRingArgs, 
 					valCol = tones.Secondary
 				}
 				ui.Box(c).Size(6, 6).Radius(2).Background(dotCol).Shrink(0)
-				ui.Text(c, tx.AgentContextCacheHitRate()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, cacheText).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(valCol).Shrink(0).SingleLine()
+				ui.Text(c, tx.AgentContextCacheHitRate()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, cacheText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(valCol).Shrink(0).SingleLine()
 			})
 
 		ui.Row(c).Grow(1).MinWidth(0).Height(28).Padding(0, 10).Radius(8).Gap(6).
@@ -711,8 +711,8 @@ func renderAgentContextTelemetryStrip(c *ui.Context, args agentContextRingArgs, 
 					valCol = tones.Tertiary
 				}
 				ui.Box(c).Size(6, 6).Radius(2).Background(dotCol).Shrink(0)
-				ui.Text(c, tx.AgentContextSpeedLabel()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, tpsText).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(valCol).Shrink(0).SingleLine()
+				ui.Text(c, tx.AgentContextSpeedLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, tpsText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(valCol).Shrink(0).SingleLine()
 			})
 	})
 

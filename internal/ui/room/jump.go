@@ -195,7 +195,7 @@ func (v *view) jumpPill(c *ui.Context) {
 	kit.ApplyTouchPressScale(c, btn, .94, v.still(c))
 	btn.Children(func() {
 		if n > 0 {
-			ui.Text(c, tx.RoomNewMessagesFmt(n)).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.RoomNewMessagesFmt(n)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		}
 		ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
 			kit.AgentChevronRight.StandardView(c, p.Text)

@@ -271,12 +271,12 @@ func (s *Controller) renderTerminalSettingsPreview(c *ui.Context, _ kit.Palette,
 	col.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			kit.TerminalIcon.StandardView(c, th.Foreground.Alpha(0.7)).Shrink(0)
-			ui.Text(c, tx.TerminalPreviewTitle()).FontSize(11.5).FontWeight(500).TextColor(th.Foreground.Alpha(0.7)).Grow(1).SingleLine()
+			ui.Text(c, tx.TerminalPreviewTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(th.Foreground.Alpha(0.7)).Grow(1).SingleLine()
 			themeMode := tx.SchemeLight()
 			if th.ShellDark {
 				themeMode = tx.SchemeDark()
 			}
-			ui.Text(c, themeMode).FontSize(11).TextColor(th.Foreground.Alpha(0.55)).SingleLine().Shrink(0)
+			ui.Text(c, themeMode).FontSize(kit.FontCaption).TextColor(th.Foreground.Alpha(0.55)).SingleLine().Shrink(0)
 		})
 
 		ui.Column(c).FillWidth().Gap(3).Children(func() {

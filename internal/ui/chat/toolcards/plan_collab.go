@@ -45,7 +45,7 @@ func (ctrl *Controller) prepareImageViewCard(c *ui.Context, args cardPrepArgs) C
 				}
 				btn.Children(func() {
 					kit.AgentVisionIcon.StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, rel).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, rel).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
@@ -76,7 +76,7 @@ func (ctrl *Controller) prepareImageViewCard(c *ui.Context, args cardPrepArgs) C
 				if thumb.Size > 0 {
 					meta += " · " + kit.FormatByteSize(thumb.Size)
 				}
-				ui.Text(c, meta).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(10)).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
+				ui.Text(c, meta).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontMicro)).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
 			}
 		})
 	}
@@ -400,7 +400,7 @@ func (ctrl *Controller) preparePlanCard(
 				})
 			}
 			if w.HiddenCount > 0 {
-				ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 			}
 		})
 	}
@@ -459,14 +459,14 @@ func (ctrl *Controller) prepareCollabCard(
 					})
 				} else {
 					for i := 0; i < w.HeadEnd; i++ {
-						txt := ui.Text(c, lines[i]).FontSize(11.5).TextColor(col).FillWidth().MinWidth(0)
+						txt := ui.Text(c, lines[i]).FontSize(kit.FontLabel).TextColor(col).FillWidth().MinWidth(0)
 						if !fullView {
 							txt.SingleLine().Ellipsis("…")
 						}
 					}
 				}
 				if w.HiddenCount > 0 {
-					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
 		}
@@ -492,13 +492,13 @@ func (ctrl *Controller) prepareCollabCard(
 						}
 						ui.Column(c.Key("collab-sa-" + itemKey + "-" + strconv.Itoa(i))).Gap(2).FillWidth().MinWidth(0).Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
-								ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+								ui.Text(c, name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 								if sa.Model != "" {
 									meta := sa.Model
 									if sa.ReasoningEffort != "" {
 										meta += " · " + sa.ReasoningEffort
 									}
-									ui.Text(c, meta).Font(ctrl.host.MonoFontFamily()).FontSize(10).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+									ui.Text(c, meta).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 								}
 								ui.Box(c).Grow(1).MinWidth(2)
 								kit.RenderToolCardBadge(c, badgeBg, badgeBorder, badgeFg, status, false)
@@ -519,7 +519,7 @@ func (ctrl *Controller) prepareCollabCard(
 						})
 					}
 					if sw.HiddenCount > 0 {
-						ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+						ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 					}
 				})
 				if len(promptLines) > 0 || len(outLines) > 0 {
@@ -593,14 +593,14 @@ func (ctrl *Controller) prepareGenericCard(
 				})
 			} else {
 				for i := 0; i < w.HeadEnd; i++ {
-					txt := ui.Text(c, lines[i]).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					txt := ui.Text(c, lines[i]).FontSize(kit.FontLabel).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 					if !fullView {
 						txt.SingleLine().Ellipsis("…")
 					}
 				}
 			}
 			if w.HiddenCount > 0 {
-				ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 			}
 		})
 	}

@@ -594,14 +594,14 @@ func (c *Controller) RenderComposerDictationError(ctx *ui.Context, args Dictatio
 	banner.Children(func() {
 		if !stacked {
 			kit.MicIcon.StandardView(ctx, p.DangerOnContainer).Shrink(0)
-			ui.Text(ctx, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(ctx, msg).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 			renderAction()
 			renderDismiss()
 			return
 		}
 		ui.Row(ctx).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 			kit.MicIcon.StandardView(ctx, p.DangerOnContainer).Shrink(0)
-			ui.Text(ctx, msg).FontSize(12).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(ctx, msg).FontSize(kit.FontLabel).TextColor(style.Text).Grow(1).MinWidth(0).Selectable()
 			renderDismiss()
 		})
 		ui.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(renderAction)

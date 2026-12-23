@@ -21,7 +21,7 @@ type fileChangeDiffPreview struct {
 func (ctrl *Controller) renderFileChangeApprovalBody(c *ui.Context, rc reqRenderCtx) {
 	p, req := rc.Palette, rc.Req
 	ui.Column(c.Key("req-fc-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
-		ctrl.renderApprovalReason(c, rc, "req-fc-reason-"+req.ID, ctrl.host.ScaledDocFont(12))
+		ctrl.renderApprovalReason(c, rc, "req-fc-reason-"+req.ID, ctrl.host.ScaledDocFont(kit.FontLabel))
 
 		ctrl.renderFileChangeDetails(c, rc)
 
@@ -49,7 +49,7 @@ func (ctrl *Controller) renderFileChangeDetails(c *ui.Context, rc reqRenderCtx) 
 	}
 
 	monoFont := ctrl.host.MonoFontFamily()
-	monoMedium := ctrl.host.ScaledCardMonoFont(11.5)
+	monoMedium := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
 	if len(req.Changes) > 0 {
 		diffPrev, hasDiffPreview := ctrl.renderFileChangeList(c, rc, previewRoot)
 		if hasDiffPreview && len(req.Changes) <= 3 {
@@ -71,8 +71,8 @@ func (ctrl *Controller) renderFileChangeList(c *ui.Context, rc reqRenderCtx, pre
 	p, tones, surf, tx, st, req, disableMotion :=
 		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Deck, rc.Req, rc.DisableMotion
 	monoFont := ctrl.host.MonoFontFamily()
-	monoSmall := ctrl.host.ScaledCardMonoFont(10.5)
-	monoMedium := ctrl.host.ScaledCardMonoFont(11.5)
+	monoSmall := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
+	monoMedium := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
 	var diffPrev fileChangeDiffPreview
 	hasDiffPreview := false
 	sc := ui.Scroll(c.Key("fc-scroll-"+req.ID)).FillWidth().MaxHeight(132).
@@ -145,7 +145,7 @@ func (ctrl *Controller) renderFileChangeList(c *ui.Context, rc reqRenderCtx, pre
 							}
 						}
 						ctrl.host.ToolFileIcon(rawPath).StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, rel).Font(monoFont).FontSize(monoMedium).FontWeight(500).TextColor(p.Text).
+						ui.Text(c, rel).Font(monoFont).FontSize(monoMedium).FontWeight(kit.WeightMedium).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 						if effAdd > 0 {
 							ui.Text(c, "+"+strconv.Itoa(effAdd)).Font(monoFont).FontSize(monoSmall).
@@ -167,7 +167,7 @@ func (ctrl *Controller) renderFileChangeList(c *ui.Context, rc reqRenderCtx, pre
 						}
 						kit.ApplyTouchPressScale(c, diffBtn, 0.95, disableMotion)
 						diffBtn.Children(func() {
-							ui.Text(c, tx.AgentReqViewDiff()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+							ui.Text(c, tx.AgentReqViewDiff()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 							kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						})
 						diffBtn.OnClick(func() {
@@ -185,9 +185,9 @@ func (ctrl *Controller) renderFileChangeList(c *ui.Context, rc reqRenderCtx, pre
 func (ctrl *Controller) renderFileChangeMicroPreview(c *ui.Context, rc reqRenderCtx, prev fileChangeDiffPreview) {
 	dark, p, tones, tx, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Req
 	monoFont := ctrl.host.MonoFontFamily()
-	monoTiny := ctrl.host.ScaledCardMonoFont(10)
-	monoSmall := ctrl.host.ScaledCardMonoFont(10.5)
-	monoMedium := ctrl.host.ScaledCardMonoFont(11.5)
+	monoTiny := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
+	monoSmall := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
+	monoMedium := ctrl.host.ScaledCardMonoFont(kit.FontLabel)
 	rows, _, _, _ := kit.ParseFileChangeDiffRows(agentproto.FileChangeMeta{
 		Path:     prev.ch.Path,
 		Kind:     prev.ch.Kind,
@@ -271,7 +271,7 @@ func (ctrl *Controller) renderFileChangeMicroPreview(c *ui.Context, rc reqRender
 							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
 					})
 					ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-						ui.Text(c, sign).Font(monoFont).FontSize(monoMedium).FontWeight(600).
+						ui.Text(c, sign).Font(monoFont).FontSize(monoMedium).FontWeight(kit.WeightStrong).
 							TextColor(signCol).SingleLine()
 					})
 					ui.Text(c, code).Font(monoFont).FontSize(monoMedium).

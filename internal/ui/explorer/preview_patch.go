@@ -33,10 +33,10 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 	ct := ex.host.CardColors(t, p, tones)
 	ui.Column(c.Key("patch-" + blockID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.FilePreviewPatchLabel()).TextColor(p.Text).FontSize(12)
-			ui.Text(c, tx.FilePreviewPatchFiles(len(data.Files))).TextColor(p.Muted).FontSize(11)
-			ui.Text(c, "+"+strconv.Itoa(data.Additions)).TextColor(p.Success).FontSize(11)
-			ui.Text(c, "-"+strconv.Itoa(data.Deletions)).TextColor(p.Danger).FontSize(11)
+			ui.Text(c, tx.FilePreviewPatchLabel()).TextColor(p.Text).FontSize(kit.FontLabel)
+			ui.Text(c, tx.FilePreviewPatchFiles(len(data.Files))).TextColor(p.Muted).FontSize(kit.FontCaption)
+			ui.Text(c, "+"+strconv.Itoa(data.Additions)).TextColor(p.Success).FontSize(kit.FontCaption)
+			ui.Text(c, "-"+strconv.Itoa(data.Deletions)).TextColor(p.Danger).FontSize(kit.FontCaption)
 			ui.Box(c).Grow(1)
 			b := ui.ButtonBase(c.Key("patch-wrap-"+blockID)).Size(24, 24).Radius(6).Center().Label(tx.FilePreviewToggleWrap())
 			tone := p.Muted
@@ -57,13 +57,13 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 						uiChip.Background(p.SurfaceSubtle)
 					}
 					uiChip.Children(func() {
-						ui.Text(c, pathfmt.ShortenHome(f.DisplayPath)).FontSize(11).TextColor(p.Text).SingleLine()
+						ui.Text(c, pathfmt.ShortenHome(f.DisplayPath)).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
 						ui.Row(c).Gap(2).Children(func() {
 							if f.Additions > 0 {
-								ui.Text(c, "+"+strconv.Itoa(f.Additions)).FontSize(10).TextColor(p.Success).SingleLine()
+								ui.Text(c, "+"+strconv.Itoa(f.Additions)).FontSize(kit.FontMicro).TextColor(p.Success).SingleLine()
 							}
 							if f.Deletions > 0 {
-								ui.Text(c, "-"+strconv.Itoa(f.Deletions)).FontSize(10).TextColor(p.Danger).SingleLine()
+								ui.Text(c, "-"+strconv.Itoa(f.Deletions)).FontSize(kit.FontMicro).TextColor(p.Danger).SingleLine()
 							}
 						})
 					})
@@ -73,7 +73,7 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 		}
 		f := data.Files[state.Selected]
 		ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, pathfmt.ShortenHome(f.DisplayPath)).Font(ex.host.MonoFontFamily()).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+			ui.Text(c, pathfmt.ShortenHome(f.DisplayPath)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 			switch f.Status {
 			case "add":
 				kit.AgentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
@@ -100,12 +100,12 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 			scViewH := sc.LayoutBounds().H
 			rowH := state.RowH
 			if rowH < 16 {
-				rowH = max(float32(20), ex.host.ScaledCardMonoFont(12)*1.45+4)
+				rowH = max(float32(20), ex.host.ScaledCardMonoFont(kit.FontLabel)*1.45+4)
 			}
 			colW := col.LayoutBounds().W
 			col.Children(func() {
 				monoFont := ex.host.MonoFontFamily()
-				monoSz := ex.host.ScaledCardMonoFont(12)
+				monoSz := ex.host.ScaledCardMonoFont(kit.FontLabel)
 				numW := max(35, kit.DiffLineNumberWidth(c, monoFont, kit.PatchMaxLine(f)))
 				measured := false
 				renderPatchRow := func(idx int) {
@@ -138,7 +138,7 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 								if n > 0 {
 									s = strconv.Itoa(n)
 								}
-								ui.Text(c, s).Width(numW).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
+								ui.Text(c, s).Width(numW).Font(monoFont).FontSize(kit.FontCaption).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
 							}
 						}
 						text := ui.Text(c, row.Raw).Font(monoFont).FontSize(monoSz).TextColor(fg)

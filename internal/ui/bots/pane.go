@@ -126,7 +126,7 @@ func (ctl *Controller) renderNamePill(c *ui.Context, p kit.Palette, chatSessionI
 	}
 	h, font, face := float32(36), float32(14), kit.BotFace{}
 	if kit.IsPhoneWorkspace(c) {
-		h, font = 38, 15.5
+		h, font = 38, kit.FontHeading
 	}
 	name := e.Name
 	if known {
@@ -157,7 +157,7 @@ func (ctl *Controller) renderNamePill(c *ui.Context, p kit.Palette, chatSessionI
 	}
 	pill.Children(func() {
 		kit.RenderBotFace(c, face, 18)
-		ui.Text(c, name).FontSize(font).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+		ui.Text(c, name).FontSize(font).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 	})
 	kit.BindTouchClick(c, pill, func() {
 		if known {

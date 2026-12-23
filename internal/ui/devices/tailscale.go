@@ -133,7 +133,7 @@ func (d *Controller) renderTailscaleTagChips(c *ui.Context, o tailscaleTagContro
 			tagVal := tag
 			ui.Row(c.Key(o.keyPrefix+"-chip-"+tagVal)).Height(24).Radius(6).Padding(0, 4, 0, 8).Gap(4).
 				Background(o.trackColor).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tagVal).Font(d.host.MonoFontFamily()).FontSize(11.5).TextColor(o.p.Text).SingleLine()
+				ui.Text(c, tagVal).Font(d.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(o.p.Text).SingleLine()
 				if !o.disabled && o.onRemove != nil {
 					rm := ui.ButtonBase(c.Key(o.keyPrefix+"-rm-"+tagVal)).Size(16, 16).Radius(4).Center().
 						Label(o.tx.ServerTagRemoveTooltipFmt(tagVal)).Tooltip(o.tx.ServerTagRemoveTooltipFmt(tagVal))
@@ -286,8 +286,8 @@ func (d *Controller) tailscaleNodeTagsSection(c *ui.Context, p kit.Palette, tx l
 	ui.Column(c.Key("server-tags-section-"+m.serverID)).FillWidth().Padding(9, 0).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.ServerTags()).FontSize(13).TextColor(p.Text)
-				ui.Text(c, tagsDetail).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, tx.ServerTags()).FontSize(kit.FontBody).TextColor(p.Text)
+				ui.Text(c, tagsDetail).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			d.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
 				p: p, tx: tx, keyPrefix: "server-tags-" + m.serverID, input: tagsInput,
@@ -310,7 +310,7 @@ func (d *Controller) tailscaleNodeTagsSection(c *ui.Context, p kit.Palette, tx l
 			d.Tailscale.RemoteTagsInput[m.serverID] = *tagsInput
 		}
 		if len(displayTags) == 0 {
-			ui.Text(c, tx.ServerNone()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.ServerNone()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		} else {
 			d.renderTailscaleTagChips(c, tailscaleTagControlOpts{
 				p: p, trackColor: trackColor, tx: tx, keyPrefix: "server-tags-" + m.serverID,
@@ -319,10 +319,10 @@ func (d *Controller) tailscaleNodeTagsSection(c *ui.Context, p kit.Palette, tx l
 			})
 		}
 		if tagsErr != "" {
-			ui.Text(c, tagsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, tagsErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 		if n.SignedIn && len(n.Tags) > 0 && !tailscaleTagsMatch(n.Tags, displayTags) {
-			ui.Text(c, tx.ServerTagsPendingSyncFmt(strings.Join(n.Tags, ", "))).FontSize(11.5).TextColor(p.Warning).Selectable()
+			ui.Text(c, tx.ServerTagsPendingSyncFmt(strings.Join(n.Tags, ", "))).FontSize(kit.FontLabel).TextColor(p.Warning).Selectable()
 		}
 	})
 }
@@ -719,14 +719,14 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, closeSheet)
 
 			ui.Column(c).FillWidth().Gap(4).Shrink(0).Children(func() {
-				ui.Text(c, tx.ServerTailscaleSignInTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.ServerSignInSheetDesc()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.ServerTailscaleSignInTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.ServerSignInSheetDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 
 			ui.Scroll(c.Key("tailnet-signin-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
 				ui.Column(c).FillWidth().Gap(14).Children(func() {
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.ServerSignInHostnameLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
+						ui.Text(c, tx.ServerSignInHostnameLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 						kit.SettingsTextField(c, "tailnet-signin-hostname", &ts.SignInHostname, tx.ServerSignInHostnameLabel(), "kong-mac", 0).
 							FillWidth().AutoFocus().
 							OnChange(func() {
@@ -735,11 +735,11 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 								}
 							}).
 							OnSubmit(d.SubmitTailnetSignIn)
-						ui.Text(c, tx.ServerSignInHostnameHint()).FontSize(11).TextColor(p.Muted)
+						ui.Text(c, tx.ServerSignInHostnameHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 					})
 
 					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, tx.ServerTags()).FontSize(12).FontWeight(500).TextColor(p.Text)
+						ui.Text(c, tx.ServerTags()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 						signInTagList := parseDisplayTags(ts.SignInTags)
 						if len(signInTagList) > 0 {
 							d.renderTailscaleTagChips(c, tailscaleTagControlOpts{
@@ -759,11 +759,11 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 							onAutoCommit: func() { d.CommitSignInTags(true) },
 							onSubmit:     func() { d.CommitSignInTags(false) },
 						})
-						ui.Text(c, tx.ServerSignInTagsHint()).FontSize(11).TextColor(p.Muted)
+						ui.Text(c, tx.ServerSignInTagsHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 					})
 
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, tx.ServerSignInControlLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
+						ui.Text(c, tx.ServerSignInControlLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 						kit.SettingsTextField(c, "tailnet-signin-control", &ts.SignInControlURL, tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
 							FillWidth().Font(d.host.MonoFontFamily()).
 							OnChange(func() {
@@ -772,7 +772,7 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 								}
 							}).
 							OnSubmit(d.SubmitTailnetSignIn)
-						ui.Text(c, tx.ServerSignInControlHint()).FontSize(11).TextColor(p.Muted)
+						ui.Text(c, tx.ServerSignInControlHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 					})
 
 					if !ts.SignInAuthKeyOpen {
@@ -784,7 +784,7 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 								toggle.Background(p.Hover)
 							}
 							toggle.Children(func() {
-								ui.Text(c, tx.ServerSignInUseAuthKey()).FontSize(11.5).TextColor(p.Muted)
+								ui.Text(c, tx.ServerSignInUseAuthKey()).FontSize(kit.FontLabel).TextColor(p.Muted)
 							})
 							toggle.OnClick(func() {
 								ts.SignInAuthKeyOpen = true
@@ -793,11 +793,11 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 						})
 					} else {
 						ui.Column(c).FillWidth().Gap(5).Children(func() {
-							ui.Text(c, tx.ServerAuthKey()).FontSize(12).FontWeight(500).TextColor(p.Text)
+							ui.Text(c, tx.ServerAuthKey()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 							kit.SettingsTextField(c, "tailnet-signin-authkey", &ts.SignInAuthKey, tx.ServerAuthKey(), "tskey-auth-…", 0).
 								FillWidth().Password().
 								OnSubmit(d.SubmitTailnetSignIn)
-							ui.Text(c, tx.ServerAuthKeyDetail()).FontSize(11).TextColor(p.Muted)
+							ui.Text(c, tx.ServerAuthKeyDetail()).FontSize(kit.FontCaption).TextColor(p.Muted)
 						})
 					}
 

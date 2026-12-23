@@ -356,7 +356,7 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 				padLeft = 14 + args.safeLeft
 				padBot = 8
 				titleRowMinH = args.rowH
-				titleFontSize = 20
+				titleFontSize = kit.FontDisplay
 			}
 			ui.Column(c).FillWidth().Padding(padTop, padRight, padBot, padLeft).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().MinHeight(titleRowMinH).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -379,7 +379,7 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 							},
 						})
 					} else {
-						ui.Text(c, tx.UsageTitle()).FontSize(titleFontSize).FontWeight(600).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.UsageTitle()).FontSize(titleFontSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 					}
 					actionGap := float32(2)
 					actionRightBleed := float32(-6)
@@ -416,7 +416,7 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 				if win.Resolution == kongproto.ResolutionHour {
 					rangeText = tx.UsageDateRange(usageFormatDateTimeShort(win.SinceTime.Format(time.RFC3339), tx), usageFormatDateTimeShort(win.UntilTime.Format(time.RFC3339), tx))
 				}
-				ui.Text(c, rangeText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)
+				ui.Text(c, rangeText).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(1)
 			}
 
 			ui.Box(c).Grow(1)

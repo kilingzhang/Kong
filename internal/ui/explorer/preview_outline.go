@@ -97,7 +97,7 @@ func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme,
 	surf := ex.host.AgentSurfaces(t, p)
 	kit.AnchoredPopover(c, "fp-outline-pop-"+blockID, btn, &fp.outline.open, 276, surf, func() {
 		if len(items) == 0 {
-			ui.Text(c, tx.FilePreviewOutlineEmpty()).FontSize(12).TextColor(p.Muted).Padding(8, 10)
+			ui.Text(c, tx.FilePreviewOutlineEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(8, 10)
 			return
 		}
 		ui.Scroll(c.Key("fp-outline-scroll-" + blockID)).FillWidth().MaxHeight(340).Children(func() {
@@ -117,15 +117,15 @@ func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme,
 						fontSize := float32(12)
 						col := p.Text
 						if item.level == 1 {
-							weight = 600
-							fontSize = 12.5
+							weight = kit.WeightStrong
+							fontSize = kit.FontBody
 						} else if item.level >= 3 {
 							col = p.Muted
-							fontSize = 11.5
+							fontSize = kit.FontLabel
 						}
 						ui.Text(c, item.title).FontSize(fontSize).FontWeight(weight).TextColor(col).
 							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						ui.Text(c, "L"+strconv.Itoa(item.line)).Font(ex.host.MonoFontFamily()).FontSize(10).
+						ui.Text(c, "L"+strconv.Itoa(item.line)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
 							TextColor(p.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 					})
 					row.OnClick(func() {
@@ -210,16 +210,16 @@ func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Them
 	fp.ensureSiblings(ex)
 	surf := ex.host.AgentSurfaces(t, p)
 	kit.AnchoredPopover(c, "fp-siblings-pop-"+blockID, anchor, &fp.siblings.open, 256, surf, func() {
-		ui.Text(c, tx.FilePreviewSiblings()).FontSize(10.5).FontWeight(600).TextColor(p.Tertiary).Padding(2, 6)
+		ui.Text(c, tx.FilePreviewSiblings()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Tertiary).Padding(2, 6)
 		if fp.siblings.loading {
 			ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, ex.host.MotionDisabled(c))
-				ui.Text(c, tx.ExplorerLoading()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			return
 		}
 		if len(fp.siblings.items) == 0 {
-			ui.Text(c, tx.ExplorerNoFiles()).FontSize(12).TextColor(p.Muted).Padding(6, 10)
+			ui.Text(c, tx.ExplorerNoFiles()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(6, 10)
 			return
 		}
 		ui.Scroll(c.Key("fp-siblings-scroll-" + blockID)).FillWidth().MaxHeight(320).Children(func() {
@@ -248,7 +248,7 @@ func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Them
 						if active {
 							txtCol = p.Accent
 						}
-						ui.Text(c, item.name).FontSize(12).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						ui.Text(c, item.name).FontSize(kit.FontLabel).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 						if active {
 							kit.CheckIcon.StandardView(c, p.Accent)
 						}

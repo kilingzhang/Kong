@@ -37,7 +37,7 @@ func (a *Controller) renderAgentWellbeingNote(
 	if text == "" {
 		return
 	}
-	fontSize := a.Host.ScaledDocFont(11)
+	fontSize := a.Host.ScaledDocFont(kit.FontCaption)
 	ui.Box(c.Key("msg-wellbeing-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 10).
 		Radius(8).Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder).
 		Children(func() {

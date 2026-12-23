@@ -217,7 +217,7 @@ func (r *Controller) renderRDMobileEmbeddedHeader(
 		infoBtn.Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
-				ui.Text(c, hostTitle).FontSize(12).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
+				ui.Text(c, hostTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
 				kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
 			})
 		})
@@ -237,7 +237,7 @@ func (r *Controller) renderRDMobileEmbeddedHeader(
 			targetAnchor.Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					kit.RDTargetIcon.StandardView(c, ch.fgMuted).Shrink(0)
-					ui.Text(c, targetLbl).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, targetLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 				})
 			})
 			targetAnchor.OnClick(func() {
@@ -317,7 +317,7 @@ func (r *Controller) renderRDMobileEmbeddedControlPill(
 		relBtn.Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(ch.emerald).Shrink(0)
-				ui.Text(c, tx.RemoteDesktopControlling()).FontSize(11).FontWeight(600).TextColor(ch.emerald).SingleLine()
+				ui.Text(c, tx.RemoteDesktopControlling()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.emerald).SingleLine()
 			})
 		})
 		relBtn.OnClick(func() {
@@ -331,7 +331,7 @@ func (r *Controller) renderRDMobileEmbeddedControlPill(
 			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(ch.amber).Shrink(0)
-				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
+				ui.Text(c, tx.RemoteDesktopConnecting()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
 			})
 		})
 		return
@@ -341,7 +341,7 @@ func (r *Controller) renderRDMobileEmbeddedControlPill(
 		Background(ch.accent).Label(tx.RemoteDesktopAcquire()).
 		Disabled(st.busy || st.sessionID == "" || !st.hasVisualFrameReady())
 	acqBtn.Children(func() {
-		ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(11).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+		ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 	})
 	acqBtn.OnClick(func() {
 		kit.PlayTouchHapticSelection(c)

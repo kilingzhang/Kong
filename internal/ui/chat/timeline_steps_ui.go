@@ -81,7 +81,7 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 	if kit.UsesTouchControls(c) {
 		btnH = 32
 		btnR = btnH / 2
-		fontSize = 11.5
+		fontSize = kit.FontLabel
 		padX = max(padX, 10)
 	}
 	if a.agentStopTaskConfirming(c, confirmKey) {
@@ -98,7 +98,7 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 				}
 				kit.ApplyTouchPressScaleTarget(c, confirmBtn, vis, 0.92, disableMotion)
 				vis.Children(func() {
-					ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
+					ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(kit.WeightStrong).TextColor(p.DangerOnContainer).SingleLine()
 				})
 			})
 			confirmBtn.OnClick(func() {
@@ -122,7 +122,7 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 				}
 				kit.ApplyTouchPressScaleTarget(c, cancelBtn, vis, 0.92, disableMotion)
 				vis.Children(func() {
-					ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				})
 			})
 			cancelBtn.OnClick(func() {
@@ -146,7 +146,7 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 		}
 		kit.ApplyTouchPressScaleTarget(c, stopBtn, vis, 0.92, disableMotion)
 		vis.Children(func() {
-			ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
+			ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(p.DangerOnContainer).SingleLine()
 		})
 	})
 	stopBtn.OnClick(func() {
@@ -350,7 +350,7 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 			if botChat {
 				label, tip = FormatAgentSentTime(endMs, c.Now()), full
 			}
-			ui.Text(c, label).FontSize(11).
+			ui.Text(c, label).FontSize(kit.FontCaption).
 				FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().
 				Tooltip(tip)
 		}
@@ -367,7 +367,7 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 			intPill := ui.Box(c).Height(20).Padding(0, 8).Center()
 			kit.ApplyPillSurface(intPill, c, p, 10, false, a.Host.Material() == 0)
 			intPill.Children(func() {
-				ui.Text(c, tx.AgentTurnInterrupted()).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.AgentTurnInterrupted()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 			})
 		}
 	})
@@ -730,7 +730,7 @@ func renderAgentSessionStatusBanner[T comparable](
 // the message wider.
 func (a *Controller) renderAgentBannerMessage(c *ui.Context, args agentStatusBannerArgs, style kit.NoticeSurfaceStyle, pillH float32, singleLine bool) {
 	text := func() ui.Element {
-		el := ui.Text(c, args.Text).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(style.Text).MinWidth(0)
+		el := ui.Text(c, args.Text).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(style.Text).MinWidth(0)
 		if singleLine {
 			el.SingleLine().Ellipsis("…").Tooltip(args.Text)
 		}

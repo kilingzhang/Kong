@@ -402,16 +402,16 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 					}
 					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
 						BlockID: blockID, Source: meta.sessTitle, Title: true,
-						FontSize: 14.5, FontWeight: 600, MaxLines: 1,
+						FontSize: kit.FontHeading, FontWeight: kit.WeightStrong, MaxLines: 1,
 						Tone: p.Text, ToneOverride: true,
 					}); ok {
 						md.Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, titleLabel).FontSize(14.5).FontWeight(600).TextColor(p.Text).
+						ui.Text(c, titleLabel).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					}
 				} else {
-					ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
+					ui.Text(c, meta.sessTitle).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 				if canOpenDetails {
@@ -426,7 +426,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 				ui.Row(c).FillWidth().Height(subtitleH).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 					if meta.devices.Sent() {
 						kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
-							Devices: meta.devices, Dark: c.Theme().Dark, FontSize: 11, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
+							Devices: meta.devices, Dark: c.Theme().Dark, FontSize: kit.FontCaption, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
 						}).Shrink(0)
 					} else if meta.engine != "" {
 						ui.Box(c).Size(12, 16).Center().Shrink(0).Children(func() {
@@ -443,7 +443,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 						})
 					}
 					if meta.subtitle != "" {
-						ui.Text(c, meta.subtitle).FontSize(11).TextColor(p.Muted).
+						ui.Text(c, meta.subtitle).FontSize(kit.FontCaption).TextColor(p.Muted).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Translate(0, -0.5)
 					}
 				})
@@ -530,12 +530,12 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 			if iconOnly {
 				kit.WorkspaceIcon.DrawView(c, 15, p.AccentOnContainer, 0, true)
 				if meta.wsCount > 0 {
-					ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(12.5).FontWeight(600).
+					ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 						TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
 				}
 				return
 			}
-			ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
+			ui.Text(c, wsLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).
 				FontFeatures("tnum").SingleLine()
 		})
 	})
@@ -846,7 +846,7 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 		BorderCol:        surf.PopoverBorder,
 		DragHeaderHeight: 56,
 	}, func(_ ui.Element, _ bool) {
-		ui.Text(c, tx.AgentRenameSession()).FontSize(16).FontWeight(700).TextColor(p.Text).SingleLine()
+		ui.Text(c, tx.AgentRenameSession()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		commit := func() {
 			trimmed := strings.TrimSpace(rn.title)
 			sid := rn.sessionID
@@ -862,7 +862,7 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 			AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(0.5, p.Border)
 		box.Children(func() {
 			in := ui.TextInputBase(c.Key("phone-nav-rename-in"), &rn.title).Bind(&rn.handle).
-				Grow(1).FillHeight().MinWidth(0).FontSize(15).TextColor(p.Text).
+				Grow(1).FillHeight().MinWidth(0).FontSize(kit.FontHeading).TextColor(p.Text).
 				Placeholder(tx.AgentRenamePlaceholder()).PlaceholderColor(p.Muted).
 				Label(tx.AgentRenamePlaceholder())
 			if in.Focused() {
@@ -884,7 +884,7 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 				}
 				kit.ApplyTouchPressScaleTarget(c, cancelBtn, vis, 0.95, disableMotion)
 				vis.Children(func() {
-					ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgentRenameCancel()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 			})
 			cancelBtn.OnClick(func() {
@@ -899,7 +899,7 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 				vis := ui.Box(c).Fill().Radius(12).Center().Background(p.Accent)
 				kit.ApplyTouchPressScaleTarget(c, saveBtn, vis, 0.95, disableMotion)
 				vis.Children(func() {
-					ui.Text(c, tx.AgentRenameSave()).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.AgentRenameSave()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 				})
 			})
 			saveBtn.OnClick(func() {

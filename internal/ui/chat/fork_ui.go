@@ -30,9 +30,9 @@ func (a *Controller) renderAgentForkContextBanner(c *ui.Context, p kit.Palette, 
 		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
 		ui.Row(c.Key(key + "-center")).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
 			agentForkIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, tx.AgentForkedFrom()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+			ui.Text(c, tx.AgentForkedFrom()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			if !hasSource {
-				ui.Text(c, tx.AgentForkedFromMissing()).FontSize(11.5).TextColor(tones.Tertiary).
+				ui.Text(c, tx.AgentForkedFromMissing()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
 					SingleLine().Ellipsis("…").MinWidth(0)
 				return
 			}

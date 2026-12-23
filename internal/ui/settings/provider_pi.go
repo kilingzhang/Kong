@@ -119,14 +119,14 @@ func (s *Controller) piAccountSettingsSection(c *ui.Context, p kit.Palette, card
 
 		if state.Err != "" {
 			kit.SettingsRule(c, p)
-			ui.Text(c, state.Err).FontSize(11.5).TextColor(p.Danger).Selectable().FillWidth()
+			ui.Text(c, state.Err).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable().FillWidth()
 		}
 		if !state.Loaded {
 			return
 		}
 		if !st.Installed {
 			kit.SettingsRule(c, p)
-			ui.Text(c, tx.PiAccountInstallHint()).FontSize(11.5).TextColor(p.Muted).FillWidth()
+			ui.Text(c, tx.PiAccountInstallHint()).FontSize(kit.FontLabel).TextColor(p.Muted).FillWidth()
 		}
 		if len(st.AuthProviders) > 0 {
 			kit.SettingsRule(c, p)
@@ -144,7 +144,7 @@ func (s *Controller) piAccountSettingsSection(c *ui.Context, p kit.Palette, card
 		}
 		for _, warning := range st.Warnings {
 			kit.SettingsRule(c, p)
-			ui.Text(c, warning).FontSize(11.5).TextColor(p.Warning).Selectable().FillWidth()
+			ui.Text(c, warning).FontSize(kit.FontLabel).TextColor(p.Warning).Selectable().FillWidth()
 		}
 	})
 

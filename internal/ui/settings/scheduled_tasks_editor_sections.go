@@ -105,7 +105,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			s.schedEditorField(c, p, tx.SchedTaskFieldProject(), func() {
 				if len(projOpts) == 0 {
-					ui.Text(c, tx.SchedTaskErrNoProjects()).FontSize(12).TextColor(p.Danger).Selectable()
+					ui.Text(c, tx.SchedTaskErrNoProjects()).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 				} else {
 					sel := kit.SettingsSelect(c.Key("sched-ed-project"), &d.ProjectID, projOpts).
 						Label(tx.SchedTaskFieldProject()).FillWidth().Disabled(st.EditorUI.EditorSaving)
@@ -150,7 +150,7 @@ func (s *Controller) renderSchedEditorWorkspaceDetails(c *ui.Context, p kit.Pale
 				})
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Height(28).Shrink(0).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldStartFromOrigin()).FontSize(12).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskFieldStartFromOrigin()).FontSize(kit.FontLabel).TextColor(p.Text)
 				kit.SettingsSwitchKeyed(c.Key("sched-ed-start-origin"), &d.StartFromOrigin).
 					Label(tx.SchedTaskFieldStartFromOrigin()).Disabled(st.EditorUI.EditorSaving)
 			})
@@ -178,7 +178,7 @@ func (s *Controller) renderSchedEditorPromptField(c *ui.Context, t *ui.Theme, p 
 			Label(tx.SchedTaskFieldPrompt()).
 			Placeholder(tx.SchedTaskFieldPromptPlaceholder()).
 			FillWidth().MinHeight(86).MaxHeight(170).Padding(8, 10).Radius(8).
-			FontSize(12.5).TextColor(p.Text).Background(areaBg).Border(1, areaBorder).
+			FontSize(kit.FontBody).TextColor(p.Text).Background(areaBg).Border(1, areaBorder).
 			Disabled(st.EditorUI.EditorSaving)
 		if ta.Focused() {
 			ta.Border(1.25, t.Accent.Alpha(.65))
@@ -196,7 +196,7 @@ func (s *Controller) renderSchedEditorModelAndRuntimeRow(c *ui.Context, _ *ui.Th
 	}
 	s.renderScheduledTaskModelAndRuntimeRow(c, p, tx, st, projs, controlsDisabled)
 	if boundToExisting {
-		ui.Text(c, tx.SchedTaskBoundModelHint()).FontSize(11).TextColor(p.Muted)
+		ui.Text(c, tx.SchedTaskBoundModelHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 	}
 }
 
@@ -206,7 +206,7 @@ func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette
 	_, _, _, mMotion, _ := s.host.AppearanceMirrors()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.SchedTaskFieldSchedule()).FontSize(12).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, tx.SchedTaskFieldSchedule()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
 			prevMode := d.ScheduleModeIdx
 			seg := kit.SettingsSegmented(c, "sched-ed-mode-seg", kit.MotionMode(*mMotion), &d.ScheduleModeIdx,
 				tx.SchedTaskModeFixed(),
@@ -230,28 +230,28 @@ func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette
 		case 0:
 			tzLabel := kit.ScheduledTaskShortZone(s.host.ScheduledTasksSnapshot(d.ServerID).TimeZone)
 			ui.Row(c).FillWidth().Wrap().GapX(10).GapY(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldRunAt()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskFieldRunAt()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				kit.SettingsTextField(c, "sched-ed-time", &d.TimeOfDay, tx.SchedTaskFieldRunAt(), "09:00", 88).
 					Disabled(st.EditorUI.EditorSaving)
 				if tzLabel != "" {
-					ui.Text(c, tzLabel).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tzLabel).FontSize(kit.FontLabel).TextColor(p.Muted)
 				}
 				kit.WeekdayPicker(c, "sched-ed-days", p, tx, d.Weekdays, st.EditorUI.EditorSaving)
 			})
 
 		case 1:
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldRunOn()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskFieldRunOn()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				kit.SettingsTextField(c, "sched-ed-once-at", &d.OnceRunAtLocal, tx.SchedTaskFieldRunOn(), tx.SchedTaskFieldRunOnPlaceholder(), 200).
 					Disabled(st.EditorUI.EditorSaving)
 			})
 
 		case 2:
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldRunEvery()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskFieldRunEvery()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				kit.SettingsTextField(c, "sched-ed-interval", &d.IntervalMinutes, tx.SchedTaskFieldRunEvery(), "15", 84).
 					Disabled(st.EditorUI.EditorSaving)
-				ui.Text(c, tx.SchedTaskMinutesUnit()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskMinutesUnit()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 
 		case 3:

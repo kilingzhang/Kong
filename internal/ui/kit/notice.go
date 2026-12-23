@@ -201,7 +201,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 			pressed:   p.Text.Alpha(0.07),
 			border:    borderCol.Alpha(0.6),
 			fg:        p.Tertiary,
-			weight:    500,
+			weight:    WeightMedium,
 			hasBorder: true,
 		}
 	}
@@ -212,7 +212,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 			hover:   p.Accent.Alpha(0.92),
 			pressed: p.Accent.Alpha(0.84),
 			fg:      p.AccentOnSolid,
-			weight:  600,
+			weight:  WeightStrong,
 		}
 	case NoticeActionAccentTint:
 		return noticeActionTheme{
@@ -221,7 +221,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 			pressed:   p.Accent.Alpha(MapBoolFloat(dark, 0.33, 0.24)),
 			border:    p.Accent.Alpha(MapBoolFloat(dark, 0.36, 0.28)),
 			fg:        p.AccentOnContainer,
-			weight:    600,
+			weight:    WeightStrong,
 			hasBorder: true,
 		}
 	case NoticeActionWarningTint:
@@ -231,7 +231,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 			pressed:   p.Warning.Alpha(MapBoolFloat(dark, 0.36, 0.27)),
 			border:    p.Warning.Alpha(MapBoolFloat(dark, 0.42, 0.34)),
 			fg:        p.WarningOnContainer,
-			weight:    600,
+			weight:    WeightStrong,
 			hasBorder: true,
 		}
 	case NoticeActionDangerTint:
@@ -241,7 +241,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 			pressed:   p.Danger.Alpha(MapBoolFloat(dark, 0.34, 0.26)),
 			border:    p.Danger.Alpha(MapBoolFloat(dark, 0.40, 0.32)),
 			fg:        p.DangerOnContainer,
-			weight:    600,
+			weight:    WeightStrong,
 			hasBorder: true,
 		}
 	default:
@@ -251,7 +251,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 			pressed:   p.Pressed,
 			border:    borderCol,
 			fg:        p.Text,
-			weight:    500,
+			weight:    WeightMedium,
 			hasBorder: true,
 		}
 	}
@@ -265,7 +265,7 @@ func NoticeActionButton(c *ui.Context, o NoticeActionButtonOpts) ui.Element {
 	if UsesTouchControls(c) {
 		btnH = 28
 		padX = 11
-		fontSize = 12
+		fontSize = FontLabel
 	}
 	btn := ui.ButtonBase(c.Key(o.Key)).Height(btnH).Padding(0, padX).Radius(btnH / 2).
 		Center().Shrink(0).KeepFocus().Disabled(o.Disabled).Label(o.Label)

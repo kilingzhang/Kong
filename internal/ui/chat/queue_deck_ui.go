@@ -217,12 +217,12 @@ func (a *Controller) renderExpandedMobileQueueDeck(
 			hdrBtn.Children(func() {
 				kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 				ui.Text(c, tx.AgentQueueDeckTitle(len(items))).
-					FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Shrink(0)
+					FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Shrink(0)
 				kit.RenderDisclosureChevron(c, 11, 0.85, 90, tones.Tertiary)
 				ui.Box(c).Grow(1).MinWidth(4)
 				if running {
 					ui.Text(c, tx.AgentQueueDeckHintRunning()).
-						FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 			})
 			hdrBtn.OnClick(func() {
@@ -293,7 +293,7 @@ func (a *Controller) renderDesktopQueueDeck(
 					}
 					kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 					ui.Text(c, tx.AgentQueueDeckTitle(len(items))).
-						FontSize(11.5).FontWeight(500).TextColor(titleCol).SingleLine().Shrink(0)
+						FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(titleCol).SingleLine().Shrink(0)
 					kit.RenderDisclosureChevron(c, 11, 0.85, bodyProg*90, chevCol)
 					if !expanded {
 						a.renderCollapsedQueuedTurnPreview(c, args, items[0], "queued-collapsed-")
@@ -301,7 +301,7 @@ func (a *Controller) renderDesktopQueueDeck(
 						ui.Box(c).Grow(1).MinWidth(4)
 						if running {
 							ui.Text(c, tx.AgentQueueDeckHintRunning()).
-								FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+								FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						}
 					}
 				})
@@ -366,7 +366,7 @@ func (a *Controller) renderCollapsedQueuedTurnPreview(c *ui.Context, args agentQ
 	preview := a.agentQueuedTurnPreviewLine(item)
 	if preview == "" {
 		if label := a.agentQueuedTurnLabel(args.Tx, item); label != "" {
-			ui.Text(c, label).FontSize(12).TextColor(args.Tones.Secondary).
+			ui.Text(c, label).FontSize(kit.FontLabel).TextColor(args.Tones.Secondary).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			return
 		}
@@ -459,7 +459,7 @@ func (a *Controller) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueu
 			expandBtn.Children(func() {
 				kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 				ui.Text(c, tx.AgentQueueDeckTitle(len(items))).
-					FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+					FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
 				kit.RenderDisclosureChevron(c, 11, 0.85, 0, tones.Tertiary)
 				a.renderCollapsedQueuedTurnPreview(c, args, items[0], "queued-compact-")
 			})
@@ -503,7 +503,7 @@ func (a *Controller) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueu
 				kit.ApplyTouchPressScale(c, quickBtn, 0.95, disableMotion)
 			}
 			quickBtn.Children(func() {
-				ui.Text(c, quickLabel).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, quickLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 			quickBtn.OnClick(func() {
 				if quickDisabled {
@@ -553,7 +553,7 @@ func (a *Controller) renderCompactQueuedRowActions(c *ui.Context, args agentQueu
 	}
 	kit.ApplyTouchPressScale(c, actBtn, 0.95, disableMotion)
 	actBtn.Children(func() {
-		ui.Text(c, actionLabel).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, actionLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 	})
 	actBtn.OnClick(func() {
 		if closing {
@@ -689,7 +689,7 @@ func (a *Controller) renderDesktopQueuedTurnRow(
 						)),
 					}.StandardView(c, gripColor)
 					ui.Text(c, fmt.Sprintf("#%d", rowIdx+1)).
-						Font(a.Host.MonoFontFamily()).FontSize(10.5).FontWeight(500).
+						Font(a.Host.MonoFontFamily()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 						TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 				})
 			}
@@ -709,7 +709,7 @@ func (a *Controller) renderDesktopQueuedTurnRow(
 						}
 						if item.FreshContext {
 							ui.Box(c).Padding(1, 6).Radius(99).Background(p.Text.Alpha(0.08)).Children(func() {
-								ui.Text(c, tx.SchedTaskFreshContextBadge()).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+								ui.Text(c, tx.SchedTaskFreshContextBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 							})
 						}
 					})
@@ -783,7 +783,7 @@ func (a *Controller) renderDesktopQueuedPrimaryAction(
 	}
 	kit.ApplyHoverColorTransition(c, actBtn)
 	actBtn.Children(func() {
-		ui.Text(c, actionLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, actionLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 	actBtn.OnClick(func() {
 		if actionDisabled {

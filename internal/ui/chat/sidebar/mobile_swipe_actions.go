@@ -438,7 +438,7 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 				if b.displayLabel != "" {
 					shownLabel = b.displayLabel
 				}
-				lbl := ui.Text(c, shownLabel).FontSize(11).FontWeight(600).TextColor(iconCol).SingleLine()
+				lbl := ui.Text(c, shownLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(iconCol).SingleLine()
 				if labelAlpha < 0.99 {
 					lbl.Opacity(labelAlpha)
 				}

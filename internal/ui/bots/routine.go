@@ -58,7 +58,7 @@ func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales
 			ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1).Background(p.Border)
 		}
 		if st.drafts[st.routineID] != nil {
-			ui.Text(c, tx.BotsRoutineEditTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, tx.BotsRoutineEditTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			return
 		}
 		back := ui.ButtonBase(c.Key("bot-routine-back")).Row().Height(ctl.host.TouchControlSize(c, 28)).MinWidth(0).Margin(0, 0, 0, -7).Padding(0, 9, 0, 5).Gap(4).Radius(8).
@@ -71,7 +71,7 @@ func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales
 		kit.ApplyHoverColorTransition(c, back)
 		back.Children(func() {
 			kit.BackIcon.DrawView(c, 13, tone, 0, true).Shrink(0)
-			ui.Text(c, e.Name).FontSize(13).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, e.Name).FontSize(kit.FontBody).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		back.OnClick(func() {
 			ctl.host.TouchHapticSelection(c)
@@ -85,7 +85,7 @@ func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales
 func (ctl *Controller) renderRoutinePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	i := st.openRoutine(e)
 	if i < 0 {
-		ui.Text(c, tx.BotsRoutineGone()).FontSize(12.5).TextColor(p.Muted)
+		ui.Text(c, tx.BotsRoutineGone()).FontSize(kit.FontBody).TextColor(p.Muted)
 		return
 	}
 	r := e.Routines[i]
@@ -97,7 +97,7 @@ func (ctl *Controller) renderRoutinePage(c *ui.Context, p kit.Palette, tx locale
 			body()
 		})
 	}
-	ui.Text(c.Key("bot-routine-title"), r.Name).FontSize(18).FontWeight(600).LineHeight(1.3).TextColor(p.Text).MaxLines(3).Ellipsis("…").Padding(0, 2).Selectable()
+	ui.Text(c.Key("bot-routine-title"), r.Name).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).LineHeight(1.3).TextColor(p.Text).MaxLines(3).Ellipsis("…").Padding(0, 2).Selectable()
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ctl.renderRoutineTimes(c, p, tx, e, r)
 		ui.Row(c.Key("bot-routine-actions")).FillWidth().Gap(8).Children(func() {
@@ -118,7 +118,7 @@ func (ctl *Controller) renderRoutinePage(c *ui.Context, p kit.Palette, tx locale
 			return
 		}
 		if len(st.detail.Runs) == 0 {
-			ui.Text(c, tx.BotsRunsEmpty()).FontSize(12.5).TextColor(p.Muted).Padding(0, 2)
+			ui.Text(c, tx.BotsRunsEmpty()).FontSize(kit.FontBody).TextColor(p.Muted).Padding(0, 2)
 		}
 		for _, run := range st.detail.Runs {
 			renderRun(c, p, tx, run)
@@ -140,7 +140,7 @@ func (ctl *Controller) renderRoutineTimes(c *ui.Context, p kit.Palette, tx local
 				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
 					icon, _ := triggerKind(tx, trigger)
 					ui.Box(c).Size(14, 18).Center().Shrink(0).Children(func() { icon.DrawView(c, 14, p.Muted, 0, true) })
-					ui.Text(c, kit.BotTriggerWhen(tx, trigger, zone)).FontSize(13).FontWeight(500).LineHeight(1.4).FontFeatures("tnum").TextColor(tone).Grow(1).MinWidth(0)
+					ui.Text(c, kit.BotTriggerWhen(tx, trigger, zone)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).LineHeight(1.4).FontFeatures("tnum").TextColor(tone).Grow(1).MinWidth(0)
 				})
 			}
 			note, noteTone := "", p.Muted
@@ -153,7 +153,7 @@ func (ctl *Controller) renderRoutineTimes(c *ui.Context, p kit.Palette, tx local
 				note = tx.BotsRoutineNext(kit.ChatTime(tx, time.UnixMilli(r.NextRunAtMs), c.Now()))
 			}
 			if note != "" {
-				ui.Text(c, note).FontSize(12).LineHeight(1.4).FontFeatures("tnum").TextColor(noteTone).Padding(0, 0, 0, 22).Selectable()
+				ui.Text(c, note).FontSize(kit.FontLabel).LineHeight(1.4).FontFeatures("tnum").TextColor(noteTone).Padding(0, 0, 0, 22).Selectable()
 			}
 		})
 		on := r.Enabled
@@ -213,7 +213,7 @@ func (ctl *Controller) renderInstruction(c *ui.Context, p kit.Palette, tx locale
 		tone = p.Text
 	}
 	kit.ApplyHoverColorTransition(c, more)
-	more.Children(func() { ui.Text(c, label).FontSize(12.5).TextColor(tone).SingleLine() })
+	more.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).TextColor(tone).SingleLine() })
 	more.OnClick(func() { st.wholeText = !st.wholeText })
 }
 
@@ -234,7 +234,7 @@ func keepLines(text string) string {
 }
 
 func (ctl *Controller) renderWebhook(c *ui.Context, p kit.Palette, tx locales.Messages, hook agentproto.BotWebhook) {
-	ui.Text(c, tx.BotsWebhookDesc()).FontSize(12).LineHeight(1.4).TextColor(p.Muted).Padding(0, 2)
+	ui.Text(c, tx.BotsWebhookDesc()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).Padding(0, 2)
 	address := hook.URL
 	if address == "" {
 		address = hook.Path
@@ -247,7 +247,7 @@ func (ctl *Controller) renderWebhook(c *ui.Context, p kit.Palette, tx locales.Me
 		ctl.copyRow(c, p, tx, "bot-webhook-"+item.label, item.label, item.value)
 	}
 	if !publicAddress(hook.URL) {
-		ui.Text(c, tx.BotsWebhookUnreachable()).FontSize(12).LineHeight(1.4).TextColor(p.Muted).Padding(0, 2)
+		ui.Text(c, tx.BotsWebhookUnreachable()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).Padding(0, 2)
 	}
 }
 
@@ -257,8 +257,8 @@ func (ctl *Controller) copyRow(c *ui.Context, p kit.Palette, tx locales.Messages
 	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(8).Padding(6, 6, 6, 10).Radius(8).AlignItems(ui.Center).
 		Background(t.Text.Alpha(.035)).Border(1, t.Text.Alpha(.07)).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, name).FontSize(11).TextColor(p.Muted)
-			ui.Text(c, value).FontSize(12).Font(ctl.host.MonoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…").Selectable()
+			ui.Text(c, name).FontSize(kit.FontCaption).TextColor(p.Muted)
+			ui.Text(c, value).FontSize(kit.FontLabel).Font(ctl.host.MonoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…").Selectable()
 		})
 		label, icon := tx.BotsCopyItem(name), kit.CopyIcon
 		if ctl.copied == key {
@@ -302,12 +302,12 @@ func renderRun(c *ui.Context, p kit.Palette, tx locales.Messages, run agentproto
 		ui.Box(c).Size(7, 16).Center().Shrink(0).Children(func() { ui.Box(c).Size(6, 6).Radius(3).Background(tone) })
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Text(c, about).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				ui.Text(c, kit.ChatTime(tx, time.UnixMilli(run.StartedAtMs), c.Now())).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+				ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
+				ui.Text(c, about).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, kit.ChatTime(tx, time.UnixMilli(run.StartedAtMs), c.Now())).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 			})
 			if run.Error != "" {
-				ui.Text(c, runError(tx, run.Error)).FontSize(12).LineHeight(1.35).TextColor(p.Danger).Selectable()
+				ui.Text(c, runError(tx, run.Error)).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Danger).Selectable()
 			}
 		})
 	})

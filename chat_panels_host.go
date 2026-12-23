@@ -432,7 +432,7 @@ func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, s
 		},
 	})
 	actBtn.Padding(0, 8).Background(p.AccentContainer).Children(func() {
-		ui.Text(c, actLabel).FontSize(11).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+		ui.Text(c, actLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 	})
 }
 

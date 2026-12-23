@@ -259,7 +259,7 @@ func (d *Controller) renderRemotePickerDirectoryList(c *ui.Context, st *RemoteFo
 	list.Children(func() {
 		if st.Loading {
 			ui.Box(c).Fill().Center().Children(func() {
-				ui.Text(c, tx.RemotePickerLoading()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.RemotePickerLoading()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			return
 		}
@@ -275,7 +275,7 @@ func (d *Controller) renderRemotePickerDirectoryList(c *ui.Context, st *RemoteFo
 		}
 		if len(visible) == 0 {
 			ui.Box(c).Fill().Center().Children(func() {
-				ui.Text(c, tx.RemotePickerEmpty()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.RemotePickerEmpty()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			return
 		}
@@ -309,7 +309,7 @@ func (d *Controller) renderRemotePickerDirectoryList(c *ui.Context, st *RemoteFo
 							Gap(7).AlignItems(ui.Center).Justify(ui.Start).Label(ent.Name)
 						pickBtn.Children(func() {
 							kit.FolderIcon.StandardView(c, p.Accent)
-							ui.Text(c, ent.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+							ui.Text(c, ent.Name).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 						})
 						pickBtn.OnClick(func() {
 							now := time.Now()
@@ -402,10 +402,10 @@ func (d *Controller) RenderRemoteFolderPickerOverlay(c *ui.Context, p kit.Palett
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.FolderIcon.StandardView(c, p.Accent)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tx.RemotePickerTitle(d.host.ServerLabel(st.ServerID))).FontSize(14).FontWeight(600).
+					ui.Text(c, tx.RemotePickerTitle(d.host.ServerLabel(st.ServerID))).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).
 						TextColor(p.Text).SingleLine().Ellipsis("…")
 					if st.CurrentPath != "" {
-						ui.Text(c, st.CurrentPath).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						ui.Text(c, st.CurrentPath).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					}
 				})
 				closeSize := kit.WorkspaceControlSize(c, 24)
@@ -436,7 +436,7 @@ func (d *Controller) RenderRemoteFolderPickerOverlay(c *ui.Context, p kit.Palett
 				kit.SearchIcon.StandardView(c, p.Muted)
 				ui.TextInput(c.Key("remote-picker-filter"), &st.FilterQuery).
 					Label(tx.RemotePickerFilterPlaceholder()).Placeholder(tx.RemotePickerFilterPlaceholder()).
-					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(12.5)
+					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(kit.FontBody)
 				if st.FilterQuery != "" {
 					clearSize := kit.WorkspaceControlSize(c, 18)
 					clr := ui.ButtonBase(c.Key("remote-picker-filter-clear")).Size(clearSize, clearSize).Radius(9).Center().Label(tx.SettingsClearSearch())
@@ -462,7 +462,7 @@ func (d *Controller) RenderRemoteFolderPickerOverlay(c *ui.Context, p kit.Palett
 
 			chosen := st.EffectiveSelection()
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, chosen).Grow(1).MinWidth(0).FontSize(11.5).Font(d.host.MonoFontFamily()).
+				ui.Text(c, chosen).Grow(1).MinWidth(0).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).
 					TextColor(p.Muted).SingleLine().Ellipsis("…")
 				kit.SettingsButton(c, "remote-picker-cancel", p, tx.ServerCancel()).Height(kit.WorkspaceControlSize(c, 30)).OnClick(closeModal)
 				kit.SettingsPrimaryButton(c, "remote-picker-select", p, tx.RemotePickerSelect()).

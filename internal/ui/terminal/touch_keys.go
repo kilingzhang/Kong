@@ -49,7 +49,7 @@ type termMobileRowMetricCache struct {
 // that accommodate emoji and powerline symbols without clipping descenders.
 func mobileRowMetrics(c *ui.Context, family string, fontSize, lineHeight float32) (effLineHeight, rowH float32) {
 	if fontSize <= 0 {
-		fontSize = 13
+		fontSize = kit.FontBody
 	}
 	effLineHeight = max(lineHeight, 1.35)
 	if c != nil {
@@ -287,7 +287,7 @@ func (ctrl *Controller) renderTouchAccessoryButton(c *ui.Context, p kit.Palette,
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.93, disableMotion)
 	btn.Children(func() {
-		ui.Text(c, item.label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, item.label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 	btn.OnClick(func() {
 		if item.id == "term-key-dismiss-kb" {
@@ -330,7 +330,7 @@ func (ctrl *Controller) renderSimulatedMobileTouchBar(c *ui.Context, p kit.Palet
 		},
 		SendText: func(text string) { v.Term.Send([]byte(text)) },
 		Paste:    func(text string) { v.Term.Paste(text) },
-		Focus: func() { v.RequestKeyboardFocus(c) },
-		Dismiss: func() { ctrl.host.BlurFocusedInputs(c) },
+		Focus:    func() { v.RequestKeyboardFocus(c) },
+		Dismiss:  func() { ctrl.host.BlurFocusedInputs(c) },
 	})
 }

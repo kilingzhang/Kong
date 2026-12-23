@@ -78,7 +78,7 @@ func (ctrl *Controller) renderFileChangeHeader(c *ui.Context, rc fileChangeRende
 
 		drawPath := func() {
 			kit.ToolFileIcon(fc.rawPath).StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, fc.rel).Font(rc.monoFont).FontSize(rc.codeFont).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, fc.rel).Font(rc.monoFont).FontSize(rc.codeFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			if fc.ch.Additions > 0 {
 				ui.Text(c, "+"+strconv.Itoa(fc.ch.Additions)).Font(rc.monoFont).FontSize(rc.smallFont).
@@ -177,7 +177,7 @@ func renderFileChangeDiffRow(c *ui.Context, rc fileChangeRenderCtx, fc parsedFil
 				if len(codeSpans) == 1 && code == "" {
 					codeSpans = nil
 				}
-				allSpans := append([]ui.Span{{Text: prefix, Color: prefixCol, Weight: 600}}, codeSpans...)
+				allSpans := append([]ui.Span{{Text: prefix, Color: prefixCol, Weight: kit.WeightStrong}}, codeSpans...)
 				rt := ui.RichText(c, allSpans...).Font(rc.monoFont).FontSize(rc.codeFont).MinWidth(0).Grow(1)
 				if !fullView {
 					rt.SingleLine().Ellipsis("…")
@@ -348,8 +348,8 @@ func (ctrl *Controller) prepareFileChangeCard(c *ui.Context, args cardPrepArgs) 
 		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
 		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
 		parsed: parsed, navEntries: navEntries, joinedDiff: joinedDiff,
-		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(11),
-		smallFont: ctrl.host.ScaledCardMonoFont(10.5), numFont: ctrl.host.ScaledCardMonoFont(10),
+		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption),
+		smallFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption), numFont: ctrl.host.ScaledCardMonoFont(kit.FontMicro),
 	}
 	return CardPrep{
 		HasMore:     hasMore,
@@ -403,7 +403,7 @@ func (ctrl *Controller) prepareMcpCard(c *ui.Context, args cardPrepArgs) CardPre
 
 		renderJSONOrTextBlock := func(title string, allLines []string, w LineWindow, useJSON, isErr bool) {
 			monoFont := ctrl.host.MonoFontFamily()
-			codeFont := ctrl.host.ScaledCardMonoFont(11)
+			codeFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
 			ui.Column(c).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
 				renderToolCardSectionTitle(c, tones, title)
 				baseCol := tones.Secondary
@@ -463,7 +463,7 @@ func (ctrl *Controller) prepareMcpCard(c *ui.Context, args cardPrepArgs) CardPre
 							Opts:   cardMdOpts,
 						})
 						if ow.HiddenCount > 0 {
-							ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).TextColor(tones.Tertiary).SingleLine()
+							ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(tones.Tertiary).SingleLine()
 						}
 					})
 				} else {
@@ -541,7 +541,7 @@ func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
 				} else {
 					ui.Column(c).Fill().Center().Padding(6).Gap(3).Children(func() {
 						kit.AgentVisionIcon.StandardView(c, tones.Secondary)
-						ui.Text(c, label).FontSize(10).TextColor(tones.Secondary).MaxWidth(104).SingleLine().Ellipsis("…")
+						ui.Text(c, label).FontSize(kit.FontMicro).TextColor(tones.Secondary).MaxWidth(104).SingleLine().Ellipsis("…")
 					})
 				}
 			})

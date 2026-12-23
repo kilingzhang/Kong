@@ -79,9 +79,9 @@ func RenderFilePreviewEmptyCard(c *ui.Context, p Palette, icon IconRef, title, b
 				}).Children(func() {
 				icon.StandardView(c, p.Muted)
 			})
-			ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center)
+			ui.Text(c, title).FontSize(FontReading).FontWeight(WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
 			if body != "" {
-				ui.Text(c, body).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
+				ui.Text(c, body).FontSize(FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 			}
 			if actions != nil {
 				ui.Row(c).Padding(4, 0, 0, 0).Gap(8).Wrap().Justify(ui.Center).Children(actions)
@@ -102,7 +102,7 @@ func RenderPreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef
 	ApplyTouchPressScale(c, btn, 0.96, c.Preferences().ReduceMotion)
 	btn.Children(func() {
 		icon.StandardView(c, p.Text)
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+		ui.Text(c, label).FontSize(FontLabel).FontWeight(WeightMedium).TextColor(p.Text).SingleLine()
 	})
 	btn.OnClick(onClick)
 }
@@ -276,7 +276,7 @@ func RenderToolCardBadge(c *ui.Context, bg, border, fg ui.Color, label string, t
 		box.Border(0.5, border)
 	}
 	box.Children(func() {
-		txt := ui.Text(c, label).FontSize(10).FontWeight(500).TextColor(fg).SingleLine()
+		txt := ui.Text(c, label).FontSize(FontMicro).FontWeight(WeightMedium).TextColor(fg).SingleLine()
 		if tnum {
 			txt.FontFeatures("tnum")
 		}
@@ -289,7 +289,7 @@ func AgentReqPillBadge(c *ui.Context, bg, border, fg ui.Color, label string, tnu
 		box.Border(0.5, border)
 	}
 	box.Children(func() {
-		txt := ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+		txt := ui.Text(c, label).FontSize(FontCaption).FontWeight(WeightMedium).TextColor(fg).SingleLine()
 		if tnum {
 			txt.FontFeatures("tnum")
 		}

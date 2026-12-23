@@ -45,9 +45,9 @@ type segmentedMetrics struct {
 
 func segmentedMetricsFor(touch bool) segmentedMetrics {
 	if touch {
-		return segmentedMetrics{trackH: 34, trackPad: 3, trackRadius: 9, segH: 28, segRadius: 7, fontSize: 13}
+		return segmentedMetrics{trackH: 34, trackPad: 3, trackRadius: 9, segH: 28, segRadius: 7, fontSize: FontBody}
 	}
-	return segmentedMetrics{trackH: 28, trackPad: 2, trackRadius: 8, segH: 24, segRadius: 6, fontSize: 12.5}
+	return segmentedMetrics{trackH: 28, trackPad: 2, trackRadius: 8, segH: 24, segRadius: 6, fontSize: FontBody}
 }
 
 // SegmentedFitOpts place a SegmentedControlFit.
@@ -74,7 +74,7 @@ func SegmentedControlFit(c *ui.Context, o SegmentedFitOpts, value *int, labels .
 	widths := make([]float32, len(labels))
 	widest, sum := float32(0), float32(0)
 	for i, label := range labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.fontSize, Weight: 500})
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.fontSize, Weight: WeightMedium})
 		widths[i] = float32(math.Ceil(float64(w))) + 2*o.PadX + 1
 		widest = max(widest, widths[i])
 		sum += widths[i]
@@ -169,10 +169,10 @@ func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, v
 			}
 			ApplyHoverColorTransition(c, b)
 			labelColor := t.Text.Mix(t.TextMuted, .38)
-			weight := 400
+			weight := WeightRegular
 			if i == *value {
 				labelColor = t.Text
-				weight = 500
+				weight = WeightMedium
 			}
 			b.Children(func() {
 				txt := ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(labelColor)
@@ -382,9 +382,9 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 									CheckIcon.StandardView(c, t.Accent)
 								}
 							})
-							txt := ui.Text(c, opt.Label).FontSize(14).SingleLine().Ellipsis("…").TextColor(t.Text).Grow(1).MinWidth(0)
+							txt := ui.Text(c, opt.Label).FontSize(FontReading).SingleLine().Ellipsis("…").TextColor(t.Text).Grow(1).MinWidth(0)
 							if isCurrent {
-								txt.FontWeight(600).TextColor(t.Accent)
+								txt.FontWeight(WeightStrong).TextColor(t.Accent)
 							}
 						})
 					}
@@ -425,7 +425,7 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 							CheckIcon.StandardView(c, t.Accent)
 						}
 					})
-					ui.Text(c, opt.Label).FontSize(12.5).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).TextColor(t.Text)
+					ui.Text(c, opt.Label).FontSize(FontBody).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).TextColor(t.Text)
 				})
 			}
 		})
@@ -479,8 +479,8 @@ func SettingsButton(c *ui.Context, key string, p Palette, label string) ui.Eleme
 		h = 34
 		padX = 12
 		r = 9
-		fontSize = 13
-		weight = 500
+		fontSize = FontBody
+		weight = WeightMedium
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(h).Padding(0, padX).Radius(r).Center().Shrink(0)
 	if touch {
@@ -523,7 +523,7 @@ func SettingsHeaderActionButton(c *ui.Context, key string, p Palette, label stri
 			Background(fill)
 		ApplyInteractivePressScaleTarget(c, b, pill, DesktopPressScaleFromTouch(0.94), 0.94, c.Preferences().ReduceMotion)
 		pill.Children(func() {
-			ui.Text(c, label).FontSize(13.5).FontWeight(500).SingleLine().TextColor(p.Text)
+			ui.Text(c, label).FontSize(FontReading).FontWeight(WeightMedium).SingleLine().TextColor(p.Text)
 		})
 	})
 	return b
@@ -541,8 +541,8 @@ func SettingsPrimaryButton(c *ui.Context, key string, p Palette, label string) u
 		h = 34
 		padX = 14
 		r = 9
-		fontSize = 13
-		weight = 600
+		fontSize = FontBody
+		weight = WeightStrong
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(h).Padding(0, padX).Radius(r).Center().Shrink(0)
 	fill := p.Accent
@@ -581,7 +581,7 @@ func SettingsDangerButton(c *ui.Context, key string, p Palette, label string) ui
 		h = 34
 		padX = 14
 		r = 9
-		fontSize = 13
+		fontSize = FontBody
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(h).Padding(0, padX).Radius(r).Center().Shrink(0)
 	fill := p.Danger.Alpha(.11)
@@ -607,7 +607,7 @@ func SettingsDangerButton(c *ui.Context, key string, p Palette, label string) ui
 		PlayTouchHapticWarning(c)
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(fontSize).FontWeight(500).SingleLine().TextColor(fg)
+		ui.Text(c, label).FontSize(fontSize).FontWeight(WeightMedium).SingleLine().TextColor(fg)
 	})
 	return b
 }
@@ -665,7 +665,7 @@ func settingsField(c *ui.Context, field ui.Element) ui.Element {
 	fill, border, width := SettingsFieldColors(c)
 	radius, size := float32(7), float32(12.5)
 	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
-		radius, size = 9, 13.5
+		radius, size = 9, FontReading
 	}
 	return field.Background(fill).Border(width, border).Radius(radius).FontSize(size)
 }

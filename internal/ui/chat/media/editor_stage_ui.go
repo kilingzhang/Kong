@@ -34,7 +34,7 @@ func (ctr *Controller) renderEditorHeaderBar(c *ui.Context, ec *editorFrameCtx) 
 			}
 			kit.ApplyTouchPressScale(c, cancelBtn, 0.94, c.Preferences().ReduceMotion)
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(13).FontWeight(500).TextColor(ec.white).SingleLine()
+				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(ec.white).SingleLine()
 			})
 
 			histBtnSz := float32(34)
@@ -60,7 +60,7 @@ func (ctr *Controller) renderEditorHeaderBar(c *ui.Context, ec *editorFrameCtx) 
 			kit.ApplyTouchPressScale(c, doneBtn, 0.94, c.Preferences().ReduceMotion)
 			doneBtn.Children(func() {
 				kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
-				ui.Text(c, doneLbl).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				ui.Text(c, doneLbl).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 		})
 		return
@@ -69,12 +69,12 @@ func (ctr *Controller) renderEditorHeaderBar(c *ui.Context, ec *editorFrameCtx) 
 	ui.Row(c.Key("img-editor-head")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Shrink(1).Padding(5, 10).Radius(10).
 			Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
-			ui.Text(c, st.label).FontSize(12).FontWeight(500).TextColor(ec.white).
+			ui.Text(c, st.label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ec.white).
 				MaxWidth(max(float32(90), ec.panelW-280)).SingleLine().Ellipsis("…")
 			if ec.iw > 0 && ec.ih > 0 {
 				cropPx := st.Crop.PixelBounds(ec.iw, ec.ih)
 				ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(cropPx.Dx()), strconv.Itoa(cropPx.Dy()))).
-					FontSize(11).TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+					FontSize(kit.FontCaption).TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		})
 
@@ -92,7 +92,7 @@ func (ctr *Controller) renderEditorHeaderBar(c *ui.Context, ec *editorFrameCtx) 
 				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.10))
 			}
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(12).FontWeight(500).TextColor(ec.white).SingleLine()
+				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ec.white).SingleLine()
 			})
 
 			doneBtn := ui.ButtonBase(c.Key("img-editor-done")).
@@ -109,7 +109,7 @@ func (ctr *Controller) renderEditorHeaderBar(c *ui.Context, ec *editorFrameCtx) 
 			kit.ApplyTouchPressScale(c, doneBtn, 0.95, c.Preferences().ReduceMotion)
 			doneBtn.Children(func() {
 				kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
-				ui.Text(c, doneLbl).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+				ui.Text(c, doneLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 		})
 	})
@@ -396,7 +396,7 @@ func (ctr *Controller) renderInlineTextOverlay(c *ui.Context, ec *editorFrameCtx
 			}
 			in := ui.TextInputBase(c.Key("img-editor-inline-text-in"), &st.TextEdit.textDraft).
 				Bind(&st.TextEdit.textInputHandle).
-				Grow(1).MinWidth(0).FontSize(13).
+				Grow(1).MinWidth(0).FontSize(kit.FontBody).
 				TextColor(ec.white).CaretColor(imageeditor.ColorAt(st.ColorIdx)).
 				Placeholder(placeholder).PlaceholderColor(ec.whiteMuted).Label(placeholder)
 			if st.TextEdit.textWantFocus {
@@ -437,7 +437,7 @@ func (ctr *Controller) renderEditorStage(c *ui.Context, ec *editorFrameCtx) {
 			if st.errKind == "load" {
 				msg, col = tx.AgentImageEditorLoadFailed(), ui.RGB(255, 110, 100)
 			}
-			ui.Text(c, msg).FontSize(13).TextColor(col)
+			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(col)
 		})
 		return
 	}

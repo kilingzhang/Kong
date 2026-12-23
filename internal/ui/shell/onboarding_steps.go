@@ -14,7 +14,7 @@ func (ctrl *Controller) renderOnboardingWelcomeStep(c *ui.Context, frame Overlay
 	t, p := frame.Theme, frame.Palette
 	badgeSize, titleSize, subSize, gap := float32(55), float32(44), float32(15), float32(13)
 	if compact {
-		badgeSize, titleSize, subSize, gap = 42, 34, 13.5, 8
+		badgeSize, titleSize, subSize, gap = 42, kit.FontFigure, kit.FontReading, 8
 	}
 
 	ui.Column(c.Key("onboard-welcome-body")).FillWidth().MaxWidth(610).AlignItems(ui.Center).Gap(gap).Children(func() {
@@ -48,8 +48,8 @@ func (ctrl *Controller) renderOnboardingWelcomeStep(c *ui.Context, frame Overlay
 		heroLabel := tx.OnboardingHeroPrefix() + " " + tx.OnboardingHeroBrand()
 		ui.Row(c.Key("onboard-hero-title")).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(wordGap).
 			Role(ui.RoleHeading).Level(1).Label(heroLabel).Children(func() {
-			ui.Text(c, tx.OnboardingHeroPrefix()).FontSize(titleSize).FontWeight(700).TextColor(p.Text).SingleLine()
-			ui.Text(c, tx.OnboardingHeroBrand()).FontSize(titleSize).FontWeight(700).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.OnboardingHeroPrefix()).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.OnboardingHeroBrand()).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 		})
 
 		ui.Text(c, tx.OnboardingHeroSubtitle()).FontSize(subSize).TextColor(tones.Secondary).TextAlign(ui.Center)
@@ -75,7 +75,7 @@ func (ctrl *Controller) renderOnboardingPill(c *ui.Context, p kit.Palette, tones
 	kit.ApplyPillSurface(pill, c, p, 14, false, *ctrl.host.MaterialPtr() == 0)
 	pill.Children(func() {
 		icon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, label).FontSize(12).TextColor(tones.Secondary).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 	})
 }
 
@@ -106,7 +106,7 @@ func (ctrl *Controller) renderOnboardingMotionPicker(c *ui.Context, p kit.Palett
 	motionSegPtr := ctrl.host.MotionSegPtr()
 	if !narrowCard {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(13).TextColor(p.Text)
+			ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(kit.FontBody).TextColor(p.Text)
 			kit.MotionSegmented(c, tx, kit.MotionSegmentedOpts{
 				Key:          "onboard-motion",
 				Label:        tx.InterfaceAnimationStyle(),
@@ -119,7 +119,7 @@ func (ctrl *Controller) renderOnboardingMotionPicker(c *ui.Context, p kit.Palett
 		return
 	}
 	ui.Column(c).FillWidth().Gap(7).Children(func() {
-		ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(13).TextColor(p.Text)
+		ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(kit.FontBody).TextColor(p.Text)
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 			opts := []struct {
 				seg   int
@@ -145,12 +145,12 @@ func (ctrl *Controller) renderOnboardingMotionPicker(c *ui.Context, p kit.Palett
 					btn.Background(p.SurfaceSubtle).Border(1, p.Border)
 				}
 				kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
-				txtCol, weight := p.Text, 500
+				txtCol, weight := p.Text, kit.WeightMedium
 				if active {
-					txtCol, weight = p.AccentOnContainer, 600
+					txtCol, weight = p.AccentOnContainer, kit.WeightStrong
 				}
 				btn.Children(func() {
-					ui.Text(c, opt.label).FontSize(12.5).FontWeight(weight).TextColor(txtCol).SingleLine()
+					ui.Text(c, opt.label).FontSize(kit.FontBody).FontWeight(weight).TextColor(txtCol).SingleLine()
 				})
 				btn.OnClick(func() {
 					ctrl.host.TouchHapticSelection(c)
@@ -180,14 +180,14 @@ func (ctrl *Controller) renderOnboardingAppearanceStep(c *ui.Context, frame Over
 	ctrl.renderOnboardingCard(c, "onboard-card-appearance", t, p, compact, func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, tx.OnboardingAppearanceTitle()).Role(ui.RoleHeading).Level(1).
-				FontSize(22).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.OnboardingAppearanceSubtitle()).FontSize(12.5).TextColor(tones.Secondary)
+				FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(c, tx.OnboardingAppearanceSubtitle()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 		})
 
 		ui.Box(c).Height(1).FillWidth().Background(p.Border)
 
 		ui.Column(c).FillWidth().Gap(7).Children(func() {
-			ui.Text(c, tx.InterfaceColorScheme()).FontSize(12).FontWeight(600).TextColor(tones.Secondary)
+			ui.Text(c, tx.InterfaceColorScheme()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Secondary)
 			ui.Row(c).Gap(10).FillWidth().Children(func() {
 				schemes := []struct{ key, label string }{
 					{"onboard-scheme-0", tx.SchemeAuto()},
@@ -219,7 +219,7 @@ func (ctrl *Controller) renderOnboardingAppearanceStep(c *ui.Context, frame Over
 			}
 			matPtr := ctrl.host.MaterialPtr()
 			matRow.Children(func() {
-				ui.Text(c, tx.InterfaceStyle()).FontSize(13).TextColor(p.Text)
+				ui.Text(c, tx.InterfaceStyle()).FontSize(kit.FontBody).TextColor(p.Text)
 				matSeg := kit.SettingsSegmented(c, c.Key("onboard-material"), kit.MotionMode(*ctrl.host.MotionPtr()), &ctrl.Onboarding.materialSeg, tx.MaterialClassic(), tx.MaterialGlass()).
 					Label(tx.InterfaceStyle()).OnChange(func() {
 					*matPtr = 1 - ctrl.Onboarding.materialSeg
@@ -254,7 +254,7 @@ func (ctrl *Controller) renderOnboardingMobileReadyStep(c *ui.Context, frame Ove
 	ctrl.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, tx.DevicesConnectTitle()).Role(ui.RoleHeading).Level(1).
-				FontSize(22).FontWeight(600).TextColor(p.Text)
+				FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		})
 		// The Connect panel: nearby computers, Scan QR Code, Paste a Link.
 		ui.Column(c.Key("onboard-connect")).FillWidth().Gap(14).Children(func() {
@@ -280,7 +280,7 @@ func (ctrl *Controller) renderOnboardingDesktopEnvCard(c *ui.Context, p kit.Pale
 	env := ctrl.host.ReadyEnvStatus()
 	ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 		Padding(10, 12).Gap(7).Children(func() {
-		ui.Text(c, tx.OnboardingEnvHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+		ui.Text(c, tx.OnboardingEnvHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
 
 		agentLabel, agentColor := tx.OnboardingCodexChecking(), tones.Tertiary
 		if env.DaemonLoaded {
@@ -328,8 +328,8 @@ func (ctrl *Controller) renderOnboardingReadyStep(c *ui.Context, frame OverlayFr
 	ctrl.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, tx.OnboardingReadyTitle()).Role(ui.RoleHeading).Level(1).
-				FontSize(22).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.OnboardingReadySubtitle()).FontSize(12.5).TextColor(tones.Secondary)
+				FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(c, tx.OnboardingReadySubtitle()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 		})
 
 		ctrl.renderOnboardingDesktopEnvCard(c, p, tones, tx, disableMotion)
@@ -338,14 +338,14 @@ func (ctrl *Controller) renderOnboardingReadyStep(c *ui.Context, frame OverlayFr
 			Padding(10, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 			ctrl.host.FolderIcon().StandardView(c, p.Accent).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.OnboardingProjectHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+				ui.Text(c, tx.OnboardingProjectHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
 				if proj.Count > 0 {
-					ui.Text(c, proj.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, proj.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if proj.RootPath != "" {
-						ui.Text(c, pathfmt.ShortenHome(proj.RootPath)).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+						ui.Text(c, pathfmt.ShortenHome(proj.RootPath)).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 					}
 				} else {
-					ui.Text(c, tx.OnboardingProjectEmpty()).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.OnboardingProjectEmpty()).FontSize(kit.FontBody).TextColor(tones.Secondary).SingleLine()
 				}
 			})
 			btnLabel := tx.OnboardingProjectChoose()
@@ -361,12 +361,12 @@ func (ctrl *Controller) renderOnboardingReadyStep(c *ui.Context, frame OverlayFr
 		// reaches through its account.
 		ui.Column(c.Key("onboard-devices")).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 			Padding(12).Gap(12).Children(func() {
-			ui.Text(c, tx.DevicesConnectTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+			ui.Text(c, tx.DevicesConnectTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
 			ctrl.host.RenderDevicesConnect(c, p)
 		})
 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.OnboardingShortcutsHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+			ui.Text(c, tx.OnboardingShortcutsHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary)
 			newChatKey := kit.FirstNonEmptyString(ctrl.host.ShortcutDisplayFor("session.new"), kit.PlatformCmdKeyText("⇧⌘N", "Ctrl+Shift+N"))
 			paletteKey := kit.FirstNonEmptyString(ctrl.host.ShortcutDisplayFor("session.switch"), kit.PlatformCmdKeyText("⌘K", "Ctrl+K"))
 			sidebarKey := kit.FirstNonEmptyString(ctrl.host.ShortcutDisplayFor("client.sidebar.toggle"), kit.PlatformCmdKeyText("⌘/", "Ctrl+/"))
@@ -410,16 +410,16 @@ func (ctrl *Controller) chooseProjectAndEnterWorkspace() {
 func renderOnboardingStatusRow(c *ui.Context, p kit.Palette, dotColor ui.Color, label string, busy, disableMotion bool) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), busy, disableMotion)
-		ui.Text(c, label).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+		ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 	})
 }
 
 func renderOnboardingShortcutChip(c *ui.Context, p kit.Palette, tones kit.AgentTones, label, keys string) {
 	ui.Row(c).Grow(1).MinWidth(120).Radius(8).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 		Padding(6, 9).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		ui.Text(c, label).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 		ui.Box(c).Padding(2, 6).Radius(5).Background(p.Hover).Border(0.5, p.BorderStrong).Children(func() {
-			ui.Text(c, keys).FontSize(11).FontWeight(600).TextColor(p.Text).SingleLine()
+			ui.Text(c, keys).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		})
 	})
 }
@@ -436,7 +436,7 @@ func (ctrl *Controller) renderOnboardingSecondaryBtn(c *ui.Context, p kit.Palett
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.96, ctrl.host.MotionDisabled(c))
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(13).TextColor(p.Text).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
 	})
 	btn.OnClick(func() {
 		ctrl.host.TouchHapticSelection(c)
@@ -458,7 +458,7 @@ func (ctrl *Controller) renderOnboardingPrimaryCTA(c *ui.Context, p kit.Palette,
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 		ctrl.host.ForwardIcon().StandardView(c, p.AccentOnSolid).Shrink(0)
 	})
 	btn.OnClick(func() {

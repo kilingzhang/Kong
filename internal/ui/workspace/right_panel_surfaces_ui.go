@@ -62,7 +62,7 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				stLabel, stBg, stFg := prStateBadgeColors(p, tx, pr)
 				kit.AgentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
-				ui.Text(c, fmt.Sprintf("#%d", pr.Number)).Font(w.host.MonoFontFamily()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, fmt.Sprintf("#%d", pr.Number)).Font(w.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 				ui.Box(c).Grow(1)
 				if pr.URL != "" {
 					openBtn := ui.ButtonBase(c.Key("rp-pr-gh-"+s.ID)).Height(w.TouchControlSize(c, 26)).Padding(0, 10).Radius(8).Gap(5).
@@ -74,7 +74,7 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 					}
 					openBtn.Children(func() {
 						kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
-						ui.Text(c, tx.RpPROpenInGitHub()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.RpPROpenInGitHub()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 					})
 					openBtn.OnClick(func() {
 						anchorID := rc.blk.ID
@@ -85,12 +85,12 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 					})
 				}
 			})
-			ui.Text(c, pr.Title).FontSize(15).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, pr.Title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, pr.HeadRefName+" → "+pr.BaseRefName).Font(w.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, pr.HeadRefName+" → "+pr.BaseRefName).Font(w.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 				if pr.Additions > 0 || pr.Deletions > 0 {
-					ui.Text(c, "+"+kit.FormatGitStatCount(pr.Additions)).FontSize(11.5).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine()
-					ui.Text(c, "-"+kit.FormatGitStatCount(pr.Deletions)).FontSize(11.5).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+					ui.Text(c, "+"+kit.FormatGitStatCount(pr.Additions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Success).FontFeatures("tnum").SingleLine()
+					ui.Text(c, "-"+kit.FormatGitStatCount(pr.Deletions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 				}
 			})
 			if body := strings.TrimSpace(pr.Body); body != "" {
@@ -100,7 +100,7 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 				}); ok {
 					md.FillWidth().MinWidth(0)
 				} else {
-					ui.Text(c, body).FontSize(12.5).TextColor(p.Text)
+					ui.Text(c, body).FontSize(kit.FontBody).TextColor(p.Text)
 				}
 			}
 		})
@@ -143,9 +143,9 @@ func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPa
 				row.Children(func() {
 					kit.WSPullRequestIcon.StandardView(c, stFg).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, pr.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+						ui.Text(c, pr.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 						ui.Text(c, fmt.Sprintf("#%d · %s → %s", pr.Number, pr.HeadRefName, pr.BaseRefName)).
-							Font(w.host.MonoFontFamily()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+							Font(w.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 					})
 					kit.AgentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
 				})

@@ -313,19 +313,19 @@ func renderAgentTraceToolStepGutter(c *ui.Context, args AgentTraceToolStepArgs, 
 func renderAgentTraceToolStepStatusBadges(c *ui.Context, p kit.Palette, tx locales.Messages, item *AgentRenderItem) {
 	if item.Status == "interrupted" {
 		ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolInterrupted()).FontSize(10).TextColor(p.WarningOnContainer).SingleLine()
+			ui.Text(c, tx.AgentToolInterrupted()).FontSize(kit.FontMicro).TextColor(p.WarningOnContainer).SingleLine()
 		})
 	} else if item.ExitCode != nil && *item.ExitCode != 0 {
 		ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolExitCode(strconv.Itoa(int(*item.ExitCode)))).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
+			ui.Text(c, tx.AgentToolExitCode(strconv.Itoa(int(*item.ExitCode)))).FontSize(kit.FontMicro).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
 		})
 	} else if item.Status == "failed" {
 		ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolFailed()).FontSize(10).TextColor(p.DangerOnContainer).SingleLine()
+			ui.Text(c, tx.AgentToolFailed()).FontSize(kit.FontMicro).TextColor(p.DangerOnContainer).SingleLine()
 		})
 	} else if item.Status == "declined" {
 		ui.Box(c).Padding(1, 5).Radius(4).Background(p.WarningContainer).Shrink(0).Children(func() {
-			ui.Text(c, tx.AgentToolDeclined()).FontSize(10).TextColor(p.WarningOnContainer).SingleLine()
+			ui.Text(c, tx.AgentToolDeclined()).FontSize(kit.FontMicro).TextColor(p.WarningOnContainer).SingleLine()
 		})
 	}
 }
@@ -341,9 +341,9 @@ func renderAgentTraceApprovalBadges(c *ui.Context, p kit.Palette, tones kit.Agen
 		return
 	}
 	var (
-		label       string
-		bg, border  ui.Color
-		fg          ui.Color
+		label      string
+		bg, border ui.Color
+		fg         ui.Color
 	)
 	switch outcome {
 	case "accepted":
@@ -363,7 +363,7 @@ func renderAgentTraceApprovalBadges(c *ui.Context, p kit.Palette, tones kit.Agen
 	}
 	badge := func(text string, b, brd, f ui.Color) {
 		ui.Box(c).Padding(1, 5).Radius(4).Background(b).Border(0.5, brd).Shrink(0).Children(func() {
-			ui.Text(c, text).FontSize(10).TextColor(f).SingleLine()
+			ui.Text(c, text).FontSize(kit.FontMicro).TextColor(f).SingleLine()
 		})
 	}
 	if toolcards.RanByItself(outcome, item.HandlerAttribution) {
@@ -387,7 +387,7 @@ func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTra
 		step.hasDetail, step.Running, step.background, step.failed, step.stepExpanded
 	declined := item.Status == "declined" || item.Status == "interrupted"
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	stepFont := a.Host.ScaledDocFont(13.5)
+	stepFont := a.Host.ScaledDocFont(kit.FontReading)
 	minHeight := kit.TraceRowSize(c, 26)
 	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
 	if args.focusedGutter {
@@ -449,10 +449,10 @@ func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTra
 						TextColor(metaColor).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
 				}
 				if totalAdd > 0 {
-					ui.Text(c, "+"+strconv.Itoa(totalAdd)).FontSize(11.5).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+					ui.Text(c, "+"+strconv.Itoa(totalAdd)).FontSize(kit.FontLabel).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				if totalDel > 0 {
-					ui.Text(c, "-"+strconv.Itoa(totalDel)).FontSize(11.5).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+					ui.Text(c, "-"+strconv.Itoa(totalDel)).FontSize(kit.FontLabel).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				a.renderStepInlineMetaSummary(c, t, p, tones, tx, projectRoot, item)
 				renderAgentTraceToolStepStatusBadges(c, p, tx, item)

@@ -82,7 +82,7 @@ func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryC
 	if touch {
 		citH = 26
 		citPadX = 10
-		citFont = 11.5
+		citFont = kit.FontLabel
 	}
 	btn := ui.ButtonBase(c.Key("msg-cit-"+itemKey)).Height(citH).Padding(0, citPadX).Radius(citH / 2).
 		Gap(4).Center().Shrink(0).Label(tx.AgentCitationsCount(count))
@@ -103,7 +103,7 @@ func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryC
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 	btn.Children(func() {
-		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(citFont).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(citFont).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 		kit.RenderDisclosureChevron(c, 10, 0.68, 90, fg)
 	})
 	serverID := a.Host.BlockWorkspaceServerIDByID(blockID)
@@ -127,10 +127,10 @@ func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryC
 		if !sheet {
 			renderSessionActionPopoverFrame(c, t, surf, panel, 344, title, btn)
 			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).Padding(1, 4)
+			ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).Padding(1, 4)
 		} else {
 			ui.Row(c).FillWidth().Padding(2, 4, 6, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		_, windowHeight := c.Size()
@@ -171,11 +171,11 @@ func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryC
 				hdrPad := float32(3)
 				hdrColor := tones.Secondary
 				if sheet {
-					hdrFont = 12
+					hdrFont = kit.FontLabel
 					hdrPad = 6
 					hdrColor = tones.Tertiary
 				}
-				ui.Text(c, tx.AgentMemoryCitationSessions()).FontSize(hdrFont).FontWeight(600).TextColor(hdrColor).Margin(hdrPad, 4, 0, 4)
+				ui.Text(c, tx.AgentMemoryCitationSessions()).FontSize(hdrFont).FontWeight(kit.WeightStrong).TextColor(hdrColor).Margin(hdrPad, 4, 0, 4)
 				for i, threadID := range cit.ThreadIDs {
 					a.renderAgentMemorySession(c.Key("memory-session-"+strconv.Itoa(i)), agentMemoryCiteArgs{
 						P: p, Surf: surf, Tones: tones, Tx: tx,
@@ -211,9 +211,9 @@ func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileAr
 	nameSize := float32(11.5)
 	metaSize := float32(10)
 	if sheet {
-		excerptSize = a.Host.ScaledDocFont(12.5)
-		nameSize = 13.5
-		metaSize = 11.5
+		excerptSize = a.Host.ScaledDocFont(kit.FontBody)
+		nameSize = kit.FontReading
+		metaSize = kit.FontLabel
 	}
 	col := ui.Column(c).FillWidth().MinWidth(0)
 	if sheet {
@@ -228,7 +228,7 @@ func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileAr
 		}
 		content := func() {
 			kit.FileDocIcon.StandardView(c, tones.Secondary)
-			ui.Text(c, name).FontSize(nameSize).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+			ui.Text(c, name).FontSize(nameSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
 			if entry.LineStart > 0 {
 				lines := strconv.Itoa(entry.LineStart)
 				if entry.LineEnd > entry.LineStart {
@@ -314,8 +314,8 @@ func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCit
 	sessTitleSize := float32(11)
 	sessSubSize := float32(10)
 	if sheet {
-		sessTitleSize = 13
-		sessSubSize = 11.5
+		sessTitleSize = kit.FontBody
+		sessSubSize = kit.FontLabel
 	}
 	for _, session := range a.State.Index.Sessions {
 		sid, _ := kit.SplitServerEntityID(session.ID)
@@ -339,11 +339,11 @@ func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCit
 		kit.ApplyTouchPressScale(c, row, 0.98, a.Host.AgentMotionDisabled(c))
 		row.Children(func() {
 			if strings.TrimSpace(session.Title) == "" {
-				ui.Text(c, title).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+				ui.Text(c, title).FontSize(sessTitleSize).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
 			} else {
 				a.AgentSessionTitleMarkdown(c, AgentSessionTitleMarkdownOpts{
 					Session: session, Source: title,
-					FontSize: sessTitleSize, FontWeight: 500, MaxLines: 1, TextColor: p.Text,
+					FontSize: sessTitleSize, FontWeight: kit.WeightMedium, MaxLines: 1, TextColor: p.Text,
 				}).
 					Grow(1).Shrink(1).MinWidth(0)
 			}
@@ -364,7 +364,7 @@ func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCit
 	}
 	row.Children(func() {
 		ui.Column(c).MinWidth(0).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Text(c, threadID).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(threadID)
+			ui.Text(c, threadID).FontSize(sessTitleSize).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(threadID)
 			ui.Text(c, tx.AgentMemoryCitationSessionUnavailable()).FontSize(sessSubSize).TextColor(tones.Secondary).MaxLines(2)
 		})
 		copySize := float32(24)

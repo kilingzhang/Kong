@@ -94,9 +94,9 @@ func (r *roster) renderTile(c *ui.Context, e agentchat.BotEntry, group []agentch
 }
 
 func (r *roster) renderTileName(c *ui.Context, name string, strong bool) {
-	weight := 500
+	weight := kit.WeightMedium
 	if strong {
-		weight = 600
+		weight = kit.WeightStrong
 	}
 	ui.Text(c, name).FontSize(r.size.tileName).FontWeight(weight).TextColor(r.p.Text).SingleLine().Ellipsis("…").MaxWidth(r.size.tile - 6)
 }
@@ -106,7 +106,7 @@ func (r *roster) renderPill(c *ui.Context, text string) {
 	size := r.size.tileName - 1.5
 	ui.Row(c.Key("pill")).Absolute().IgnoreInput(true).Top(-6).Left(-10).Right(-10).Justify(ui.Center).Children(func() {
 		ui.Row(c).Height(size+7).Radius((size+7)/2).Padding(0, 7).AlignItems(ui.Center).Shrink(0).Background(r.p.Accent).Children(func() {
-			ui.Text(c, text).FontSize(size).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+			ui.Text(c, text).FontSize(size).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 		})
 	})
 }
@@ -146,7 +146,7 @@ type rowText struct {
 func (r *roster) renderRowText(c *ui.Context, t rowText) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(1).Justify(ui.Center).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, t.name).FontSize(r.size.name).FontWeight(600).TextColor(t.nameTone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, t.name).FontSize(r.size.name).FontWeight(kit.WeightStrong).TextColor(t.nameTone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if t.host != "" {
 				// The name of the Bot keeps its room as long as it can.
 				ui.Text(c, t.host).FontSize(r.size.time).TextColor(r.p.Tertiary).SingleLine().Ellipsis("…").Shrink(1000).MinWidth(0)
@@ -160,12 +160,12 @@ func (r *roster) renderRowText(c *ui.Context, t rowText) {
 			return
 		}
 		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			tone, weight := r.p.Muted, 400
+			tone, weight := r.p.Muted, kit.WeightRegular
 			switch {
 			case t.needs:
-				tone, weight = r.p.AccentOnContainer, 500
+				tone, weight = r.p.AccentOnContainer, kit.WeightMedium
 			case t.unread:
-				tone, weight = r.p.Text, 500
+				tone, weight = r.p.Text, kit.WeightMedium
 			}
 			ui.Text(c, t.line).FontSize(r.size.line).FontWeight(weight).TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if t.unread {

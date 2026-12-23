@@ -57,7 +57,7 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 			continue
 		}
 		titleCall = true
-		if !call.Title || call.FontSize != 13.5 || call.FontWeight != 600 ||
+		if !call.Title || call.FontSize != kit.FontReading || call.FontWeight != 600 ||
 			call.MaxLines != 1 || !call.ToneOverride {
 			t.Fatalf("task title must keep its title scale through Markdown: %+v", call)
 		}

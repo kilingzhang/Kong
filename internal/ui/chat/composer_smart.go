@@ -556,7 +556,7 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 
 		ui.Row(c.Key("composer-trigger-hdr-"+blk.ID)).FillWidth().Padding(3, 12, 4, 12).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, header).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, header).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 			if kit.UsesTouchControls(c) {
 				closeBtn := ui.ButtonBase(c.Key("composer-trigger-close-"+blk.ID)).
 					Size(38, 38).Radius(8).Center().Shrink(0).
@@ -580,20 +580,20 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 			if trig.Kind == "@" && pv.TriggerUI.fileSearchLoading {
 				ui.Row(c.Key("composer-trigger-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
-					ui.Text(c, tx.AgentMentionHeader()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.AgentMentionHeader()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 				})
 				return
 			}
 			if trig.Kind == "$" && proj.ID != "" && a.paneSkillsLoading(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv)) {
 				ui.Row(c.Key("composer-trigger-skill-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
-					ui.Text(c, tx.AgentSkillHeader()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, tx.AgentSkillHeader()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 				})
 				return
 			}
 			if emptyMsg != "" {
 				ui.Row(c.Key("composer-trigger-empty-"+blk.ID)).FillWidth().Padding(8, 12).Children(func() {
-					ui.Text(c, emptyMsg).FontSize(12).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, emptyMsg).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 				})
 			}
 			return
@@ -671,8 +671,8 @@ func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones,
 	case "@":
 		if it.app.ID != "" {
 			kit.RenderAppTile(c, it.app.CatalogID, it.app.Name, 20)
-			ui.Text(c, it.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
-			ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, it.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
+			ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			break
 		}
 		iconCol := tones.Secondary
@@ -684,23 +684,23 @@ func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones,
 	case "$":
 		ui.Box(c).Padding(1, 5).Radius(5).Shrink(0).
 			Background(p.Accent.Alpha(0.12)).Children(func() {
-			ui.Text(c, "$").FontSize(11).FontWeight(600).TextColor(p.Accent).SingleLine()
+			ui.Text(c, "$").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 		})
-		ui.Text(c, it.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, it.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
 		if it.nsBadge != "" && !strings.HasPrefix(strings.ToLower(it.Title), it.nsBadge+":") {
 			ui.Box(c).Padding(1, 5).Radius(4).Shrink(0).
 				Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Children(func() {
-				ui.Text(c, it.nsBadge).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+				ui.Text(c, it.nsBadge).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 			})
 		}
 		if it.subtitle != "" {
-			ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
+			ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 	case "/":
-		ui.Text(c, it.Title).FontSize(12.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+		ui.Text(c, it.Title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine().Shrink(0)
 		if it.subtitle != "" {
-			ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
+			ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 	}

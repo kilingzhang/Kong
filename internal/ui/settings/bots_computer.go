@@ -81,11 +81,11 @@ func (s *Controller) botComputerSettings(c *ui.Context, p kit.Palette, card ui.C
 	if !st.loaded || st.err != "" {
 		kit.SettingsCard(c, card, func() {
 			if st.err == "" {
-				ui.Text(c, tx.ExplorerLoading()).FontSize(12.5).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
+				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
 				return
 			}
 			ui.Row(c).FillWidth().MinWidth(0).Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, st.err).FontSize(12.5).LineHeight(1.45).TextColor(p.Danger).Grow(1).MinWidth(0)
+				ui.Text(c, st.err).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Danger).Grow(1).MinWidth(0)
 				kit.SettingsButton(c, "bots-computer-again", p, tx.BotsAppsTryAgain()).Disabled(st.loading).OnClick(func() { s.readBotComputer(target) })
 			})
 		})

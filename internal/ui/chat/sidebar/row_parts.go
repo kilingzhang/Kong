@@ -783,7 +783,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					return 7.5
 				}())
 				semanticTag()
-				ui.Text(c, subtitle).FontSize(metaFontSize).FontWeight(400).
+				ui.Text(c, subtitle).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).
 					Tooltip(subtitle).Translate(0, -0.75)
 			} else if rc.flags.meta == rowMetaBranch {
@@ -799,7 +799,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 				}())
 				semanticTag()
 				hasCheckout := checkout.Label != "" || checkout.IsWorktree
-				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(400).
+				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 					Translate(0, -0.75)
 				if hasCheckout {
@@ -888,7 +888,7 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 			goal = info.Goal
 		}
 		ui.Text(c, kit.FormatSidebarDuration(tx, elapsed)).
-			FontSize(metaFontSize).FontWeight(500).FontFeatures("tnum").
+			FontSize(metaFontSize).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 			TextColor(statusColors.Running).SingleLine().Shrink(0)
 		if goal != nil && agentproto.NormalizeThreadGoalStatus(goal.Status) == "active" {
 			kit.AgentGoalIcon.StandardView(c, statusColors.Running).
@@ -910,7 +910,7 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 		ui.Row(c.Key(keyPrefix + "bg-wait-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(waitTip).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(waitColor).Shrink(0)
 			ui.Text(c, tx.SidebarWaiting()).
-				FontSize(metaFontSize).FontWeight(500).
+				FontSize(metaFontSize).FontWeight(kit.WeightMedium).
 				TextColor(waitColor).SingleLine().Shrink(0)
 		})
 	} else if kit.SessionHasActiveTurnStall(sess) {
@@ -919,19 +919,19 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 		ui.Row(c.Key(keyPrefix + "turn-stall-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(stallTip).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(stallColor).Shrink(0)
 			ui.Text(c, tx.SidebarStalled()).
-				FontSize(metaFontSize).FontWeight(500).
+				FontSize(metaFontSize).FontWeight(kit.WeightMedium).
 				TextColor(stallColor).SingleLine().Shrink(0)
 		})
 	} else if statusLabel != "" {
 		age := kit.FormatRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
 		ui.Text(c, statusLabel).
-			FontSize(metaFontSize).FontWeight(500).TextColor(statusTone).
+			FontSize(metaFontSize).FontWeight(kit.WeightMedium).TextColor(statusTone).
 			SingleLine().Shrink(0).Tooltip(age)
 	} else {
 		tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 		if age := kit.FormatRelativeAge(tx, c.Now(), tsMs); age != "" {
 			ui.Text(c, age).
-				FontSize(metaFontSize).FontWeight(400).FontFeatures("tnum").
+				FontSize(metaFontSize).FontWeight(kit.WeightRegular).FontFeatures("tnum").
 				TextColor(sideTones.Meta).SingleLine().Shrink(0)
 		}
 	}

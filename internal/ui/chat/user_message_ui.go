@@ -194,7 +194,7 @@ func (a *Controller) renderAgentUserMessageToggle(c *ui.Context, tones kit.Agent
 		if kit.TouchHover(c, btn) || btn.Pressed() {
 			color = p.Text
 		}
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(color).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(color).SingleLine()
 		rot := float32(90)
 		if expanded {
 			rot = -90
@@ -386,7 +386,7 @@ func (a *Controller) renderAgentTouchRunningActions(
 				}
 				pill.Children(func() {
 					primaryIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
-					ui.Text(c, st.primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, st.primaryLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 				})
 			})
 			queueBtn.OnClick(func() {
@@ -455,7 +455,7 @@ type agentContextCategory = kit.AgentContextCategory
 func (a *Controller) renderAgentFreshSessionDivider(c *ui.Context, tones kit.AgentTones, tx locales.Messages, key string) {
 	ui.Row(c.Key(key)).FillWidth().Padding(8, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1).Height(0.75).Background(tones.CardBorder)
-		ui.Text(c, tx.SchedTaskThreadFreshDivider()).FontSize(11).FontWeight(500).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, tx.SchedTaskThreadFreshDivider()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		ui.Box(c).Grow(1).Height(0.75).Background(tones.CardBorder)
 	})
 }
@@ -510,7 +510,7 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 			a.renderAgentLabelMarkdown(c, blockID, projectRoot, tx, title, p.Text).
 				Grow(1).Shrink(1).MinWidth(0)
 			ui.Box(c).Padding(1, 6).Radius(99).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
-				ui.Text(c, tx.SchedTaskPromptBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+				ui.Text(c, tx.SchedTaskPromptBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 			})
 			targetDeg := float32(0)
 			if expanded {
@@ -537,7 +537,7 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 
 		if !expanded && firstLine != "" && firstLine != title {
 			ui.Box(c).FillWidth().Padding(0, 12, 8, 12).Children(func() {
-				ui.Text(c, firstLine).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, firstLine).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 		}
 

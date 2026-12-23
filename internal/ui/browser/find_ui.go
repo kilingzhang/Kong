@@ -18,7 +18,7 @@ func (c *Controller) renderFindBar(
 ) {
 	barH, btnSz, inputW, font := float32(34), float32(22), float32(132), float32(12)
 	if touch {
-		barH, btnSz, inputW, font = 38, 28, 116, 13
+		barH, btnSz, inputW, font = 38, 28, 116, kit.FontBody
 	}
 	if barW > 0 {
 		inputW = max(48, barW-btnSz*4-110)
@@ -73,7 +73,7 @@ func (c *Controller) renderFindBar(
 			}
 		}
 		if countText != "" {
-			ui.Text(uc, countText).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+			ui.Text(uc, countText).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 		}
 
 		aaBtn := ui.ButtonBase(uc.Key(key+"-case")).Size(btnSz, btnSz).Radius(5).Center().KeepFocus().
@@ -90,7 +90,7 @@ func (c *Controller) renderFindBar(
 			aaTone = p.Text
 		}
 		aaBtn.Children(func() {
-			ui.Text(uc, "Aa").FontSize(11).FontWeight(600).TextColor(aaTone).SingleLine()
+			ui.Text(uc, "Aa").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(aaTone).SingleLine()
 		})
 		aaBtn.OnClick(func() { c.toggleFindMatchCase(page) })
 

@@ -217,28 +217,28 @@ type usageChartSeriesCacheKey struct {
 }
 
 type usageChartSeriesCache struct {
-	gen             uint64
-	summaryGen      uint64
-	metric          string
-	resolution      kongproto.Resolution
-	sinceTime       time.Time
-	untilTime       time.Time
-	sinceDay        string
-	untilDay        string
-	periodsLen      int
-	activeProvLen   int
-	totalTokens     int64
-	costUSD         float64
-	points          []usageChartPoint
-	series          []kongproto.ProviderKind
-	maxVal          float64
-	ticks           []float64
-	plotRect        ui.Rect
-	plotSeriesGen   uint64
-	plotSingle      bool
-	xs              []float64
-	ysByProv        map[kongproto.ProviderKind][]float64
-	pathsByProv     map[kongproto.ProviderKind][2]*ui.Path
+	gen           uint64
+	summaryGen    uint64
+	metric        string
+	resolution    kongproto.Resolution
+	sinceTime     time.Time
+	untilTime     time.Time
+	sinceDay      string
+	untilDay      string
+	periodsLen    int
+	activeProvLen int
+	totalTokens   int64
+	costUSD       float64
+	points        []usageChartPoint
+	series        []kongproto.ProviderKind
+	maxVal        float64
+	ticks         []float64
+	plotRect      ui.Rect
+	plotSeriesGen uint64
+	plotSingle    bool
+	xs            []float64
+	ysByProv      map[kongproto.ProviderKind][]float64
+	pathsByProv   map[kongproto.ProviderKind][2]*ui.Path
 }
 
 type usageChartPlotArgs struct {
@@ -281,7 +281,7 @@ func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartToolt
 		})
 	}
 	tip.Children(func() {
-		ui.Text(c, ptItem.label).FontSize(11).FontWeight(600).TextColor(p.Text).SingleLine()
+		ui.Text(c, ptItem.label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		for _, prov := range series {
 			val := ptItem.byProvider[prov]
 			col := usageProviderSeriesColor(t, p, prov)
@@ -294,8 +294,8 @@ func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartToolt
 			}
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(col)
-				ui.Text(c, usageProviderDisplayName(prov)).FontSize(11).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, valStr).FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				ui.Text(c, usageProviderDisplayName(prov)).FontSize(kit.FontCaption).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, valStr).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 			})
 		}
 		if len(series) > 1 {
@@ -305,8 +305,8 @@ func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartToolt
 			}
 			ui.Row(c).FillWidth().Padding(4, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 				AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, tx.UsageChartTotal()).FontSize(11).FontWeight(600).TextColor(p.Muted)
-				ui.Text(c, totStr).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
+				ui.Text(c, tx.UsageChartTotal()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted)
+				ui.Text(c, totStr).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text)
 			})
 		}
 	})
@@ -457,7 +457,7 @@ func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, sp
 	points, series, maxVal, ticks := sc.points, sc.series, sc.maxVal, sc.ticks
 	if len(points) == 0 {
 		ui.Box(c).FillWidth().Height(180).Center().Children(func() {
-			ui.Text(c, tx.UsageChartNoData()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.UsageChartNoData()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return
 	}
@@ -472,7 +472,7 @@ func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, sp
 			ui.Column(c).Width(yAxisWidth).Height(plotHeight).Shrink(0).Padding(plotTop-6, 0, plotBottomPad-6, 0).Justify(ui.SpaceBetween).AlignItems(ui.End).Children(func() {
 				for i := len(ticks) - 1; i >= 0; i-- {
 					ui.Text(c, formatChartTick(ticks[i], isCost)).
-						FontSize(10.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+						FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 				}
 			})
 
@@ -524,12 +524,12 @@ func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, sp
 			if len(points) >= 2 {
 				endLbl = points[len(points)-1].label
 			}
-			ui.Text(c, startLbl).FontSize(10.5).TextColor(p.Muted).SingleLine()
+			ui.Text(c, startLbl).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			if midLbl != "" {
-				ui.Text(c, midLbl).FontSize(10.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, midLbl).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			}
 			if endLbl != "" {
-				ui.Text(c, endLbl).FontSize(10.5).TextColor(p.Muted).SingleLine()
+				ui.Text(c, endLbl).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			}
 		})
 	})

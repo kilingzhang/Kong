@@ -19,7 +19,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 	} else {
 		// 0b. View Mode Segmented Control (Desktop | Apps — PC/iPad default Desktop, Phone default Apps).
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 				isApp := r.remoteDesktopIsAppMode(st)
 				r.rdMobileSegment(c, "rd-viewmode-desktop", ch, tx.RemoteDesktopViewModeDesktop(), !isApp, func() {
@@ -40,7 +40,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 		if r.remoteDesktopIsAppMode(st) {
 			curDefZoom := rdEffectiveDefaultZoom(st)
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppDefaultTextSize()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+				ui.Text(c, tx.RemoteDesktopAppDefaultTextSize()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 				ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 					for _, step := range []int{0, 1, 2, 3, 4} {
 						s := step
@@ -66,7 +66,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 	// 1. Interaction Mode Segmented Control (Trackpad | Direct | View-only).
 	if st.target.Kind == "display" {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopControlMode()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopControlMode()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 				r.rdMobileSegment(c, "rd-mode-trackpad", ch, tx.RemoteDesktopTrackpad(), controlling && st.cursorClip.trackpadMode, func() {
 					st.cursorClip.trackpadMode = true
@@ -93,14 +93,14 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 			if st.cursorClip.trackpadMode {
 				hint = tx.RemoteDesktopTouchHintTrackpad()
 			}
-			ui.Text(c, hint).FontSize(11).TextColor(ch.fgFaint)
+			ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(ch.fgFaint)
 		})
 	}
 
 	// 2. Quality Segmented Control (Kong Server only).
 	if !st.isAppleShare() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 				r.rdMobileSegment(c, "rd-mq-high", ch, tx.RemoteDesktopQualityHigh(), st.quality == rdQualityHigh || st.quality == "", func() {
 					st.menusA.mobileSheetOpen = false
@@ -119,7 +119,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 
 		// 2a. Frame Rate Cap Segmented Control (60 / 120 / 144 fps).
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			curFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
 			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 				r.rdMobileSegment(c, "rd-mfps-60", ch, "60 fps", curFPS == rdFPS60, func() {
@@ -142,7 +142,7 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 	if st.target.Kind == "display" {
 		cScale := remoteDesktopEffectiveCursorScale(st.cursorClip.cursorScale)
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopCursorScale()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopCursorScale()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
 				r.rdMobileSegment(c, "rd-mc-1x", ch, "1×", cScale < 1.25, func() {
 					r.remoteDesktopSetCursorScale(1.0)
@@ -163,7 +163,7 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 	// 3. Screens & Windows list.
 	if !st.isAppleShare() && (len(st.displays) > 0 || len(st.windows) > 0) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopDisplays()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopDisplays()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			if st.status.RemoteDesktopControl && st.status.AccessibilityReady {
 				vdLabel := tx.RemoteDesktopVirtualDisplay()
 				vdSub := ""
@@ -200,7 +200,7 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 				if canBring {
 					winHeader = tx.RemoteDesktopWindows()
 				}
-				ui.Text(c, winHeader).Margin(6, 0, 0, 0).FontSize(11).FontWeight(600).TextColor(ch.fgFaint)
+				ui.Text(c, winHeader).Margin(6, 0, 0, 0).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(ch.fgFaint)
 				for _, w := range st.windows {
 					win := w
 					if rdIsSystemDaemonWindow(win) || win.Width < 80 || win.Height < 60 {
@@ -237,10 +237,10 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 	if st.target.Kind == "display" && len(st.displayModes) > 0 && controlling {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.RemoteDesktopResolution()).Grow(1).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+				ui.Text(c, tx.RemoteDesktopResolution()).Grow(1).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 				rst := ui.ButtonBase(c.Key("rd-m-res-reset")).Padding(4, 8).Radius(6).Label(tx.RemoteDesktopResolutionReset())
 				rst.Children(func() {
-					ui.Text(c, tx.RemoteDesktopResolutionReset()).FontSize(11).TextColor(ch.accent).SingleLine()
+					ui.Text(c, tx.RemoteDesktopResolutionReset()).FontSize(kit.FontCaption).TextColor(ch.accent).SingleLine()
 				})
 				rst.OnClick(func() {
 					st.menusA.mobileSheetOpen = false
@@ -266,7 +266,7 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 	quickInputs := r.host.QuickInputs()
 	if len(quickInputs) > 0 && controlling {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopQuickInput()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopQuickInput()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 				for _, qi := range quickInputs {
 					item := qi
@@ -277,7 +277,7 @@ func (r *Controller) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch r
 					chip := ui.ButtonBase(c.Key("rd-m-qi-"+item.ID)).Height(34).Padding(0, 12).Radius(17).
 						Background(ch.pillBg).Border(0.5, ch.pillBorder).Center().Label(lbl)
 					chip.Children(func() {
-						ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().MaxWidth(160).Ellipsis("…")
+						ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine().MaxWidth(160).Ellipsis("…")
 					})
 					chip.OnClick(func() {
 						kit.PlayTouchHapticLight(c)
@@ -298,23 +298,23 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 			return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 		}
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, rhText("SecuritySection")).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, rhText("SecuritySection")).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ch.fgMuted)
 			ui.Column(c).FillWidth().Padding(10, 12).Gap(10).Radius(12).Background(ch.pillBg).Children(func() {
 				// Auto-Unlock row (Button Enable -> password modal; when ON -> Password + Disable).
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, rhText("AutoUnlock")).FontSize(13).FontWeight(600).TextColor(ch.fgPrimary).SingleLine()
+						ui.Text(c, rhText("AutoUnlock")).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine()
 						sub := rhText("AutoUnlockDetail")
 						if st.status.AutoUnlockEnabled && st.status.AutoUnlockPasswordSet {
 							sub = rhText("AutoUnlockReady")
 						}
-						ui.Text(c, sub).FontSize(11).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+						ui.Text(c, sub).FontSize(kit.FontCaption).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
 					})
 					if !st.status.AutoUnlockEnabled {
 						btn := ui.ButtonBase(c.Key("rd-m-autounlock-enable")).Height(32).Padding(0, 14).Radius(8).Center().Shrink(0).
 							Background(ch.accent).Label(rhText("AutoUnlockEnable")).Disabled(st.unlockUI.unlockBusy)
 						btn.Children(func() {
-							ui.Text(c, rhText("AutoUnlockEnable")).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+							ui.Text(c, rhText("AutoUnlockEnable")).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 						})
 						btn.OnClick(func() {
 							kit.PlayTouchHapticSelection(c)
@@ -325,7 +325,7 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 						editBtn := ui.ButtonBase(c.Key("rd-m-autounlock-edit")).Height(32).Padding(0, 11).Radius(9).Center().Shrink(0).
 							Background(ch.pillHover).Label(rhText("UnlockPasswordEdit")).Disabled(st.unlockUI.unlockBusy)
 						editBtn.Children(func() {
-							ui.Text(c, rhText("UnlockPasswordEdit")).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+							ui.Text(c, rhText("UnlockPasswordEdit")).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgPrimary).SingleLine()
 						})
 						editBtn.OnClick(func() {
 							kit.PlayTouchHapticSelection(c)
@@ -335,7 +335,7 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 						offBtn := ui.ButtonBase(c.Key("rd-m-autounlock-off")).Height(32).Padding(0, 11).Radius(9).Center().Shrink(0).
 							Background(ch.pillHover).Label(rhText("AutoUnlockDisable")).Disabled(st.unlockUI.unlockBusy)
 						offBtn.Children(func() {
-							ui.Text(c, rhText("AutoUnlockDisable")).FontSize(12).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
+							ui.Text(c, rhText("AutoUnlockDisable")).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ch.fgMuted).SingleLine()
 						})
 						offBtn.OnClick(func() {
 							kit.PlayTouchHapticSelection(c)
@@ -348,7 +348,7 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 				// Auto-lock on disconnect toggle.
 				autoLock := st.status.AutoLockOnDisconnect
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(13).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(kit.FontBody).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 					kit.SettingsSwitchKeyed(c.Key("rd-m-autolock"), &autoLock).
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
@@ -360,7 +360,7 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 				// Keep Mac awake toggle.
 				keepAwake := st.status.KeepAwake
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(13).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(kit.FontBody).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 					kit.SettingsSwitchKeyed(c.Key("rd-m-keepawake"), &keepAwake).
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
@@ -532,12 +532,12 @@ func (r *Controller) renderMobileControlSheet(c *ui.Context, ch rdChromePalette,
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, st.label).FontSize(15).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					ui.Text(c, st.label).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 					sub := r.remoteDesktopRouteSummary(tx)
 					if meta := r.remoteDesktopTelemetrySummary(tx); meta != "" {
 						sub += " · " + meta
 					}
-					ui.Text(c, sub).FontSize(11.5).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+					ui.Text(c, sub).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
 				})
 				cls := ui.ButtonBase(c.Key("rd-mobile-sheet-close")).Size(34, 34).Radius(17).Center().
 					Background(ch.pillBg).Label(tx.RemoteDesktopClose())
@@ -569,7 +569,7 @@ func (r *Controller) rdMobileSegment(c *ui.Context, key string, ch rdChromePalet
 		fg = ui.Hex("#FFFFFF")
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 	})
 	btn.OnClick(onClick)
 }
@@ -587,7 +587,7 @@ func (r *Controller) rdMobileActionTile(c *ui.Context, key string, ch rdChromePa
 	btn.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			icon.StandardView(c, fg).Shrink(0)
-			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
+			ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
 		})
 	})
 	btn.OnClick(onClick)
@@ -608,7 +608,7 @@ func (r *Controller) renderRDMobileFnKeyRow(c *ui.Context, ch rdChromePalette, g
 						btn.Background(ch.pillHover)
 					}
 					btn.Children(func() {
-						ui.Text(c, lbl).FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
+						ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
 					})
 					btn.OnClick(func() {
 						kit.PlayTouchHapticLight(c)
@@ -646,7 +646,7 @@ func (r *Controller) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalett
 		}
 		btn.Children(func() {
 			ui.Column(c).AlignItems(ui.Center).Gap(1.5).Children(func() {
-				ui.Text(c, mod.symbol).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, mod.symbol).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				if locked {
 					// Crisp white underline indicator bar for double-tap locked modifier!
 					ui.Box(c).Size(12, 2).Radius(1).Background(ui.Hex("#FFFFFF"))
@@ -735,7 +735,7 @@ func (r *Controller) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePa
 					}
 					btn.Children(func() {
 						ui.Column(c).AlignItems(ui.Center).Gap(1.5).Children(func() {
-							ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+							ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 							if locked {
 								// Crisp white underline indicator bar for double-tap locked modifier!
 								ui.Box(c).Size(12, 2).Radius(1).Background(ui.Hex("#FFFFFF"))

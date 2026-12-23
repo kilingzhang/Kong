@@ -301,7 +301,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 					}
 					btn.Children(func() {
 						kit.AgentFolderPlusIcon.StandardView(c, p.Accent).Shrink(0)
-						ui.Text(c, btnLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+						ui.Text(c, btnLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 					})
 					btn.OnClick(func() {
 						a.AgentOpenProjectPicker(blk.ID)
@@ -364,7 +364,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 			})
 			emptyNewBtn.Children(func() {
 				kit.RenderPillPixelKongIcon(c, 14, 14, t.Dark, p, emptyWarpSt, disableEmptyPillMotion)
-				ui.Text(c, tx.AgentNewSession()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.AgentNewSession()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			emptyNewBtn.OnClick(func() {
 				a.AgentCreateSession(proj.ID, blk.ID)

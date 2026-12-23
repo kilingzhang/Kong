@@ -258,11 +258,11 @@ func (s *Controller) codexAccountSettingsSection(c *ui.Context, p kit.Palette, c
 
 		if errText := s.codexAuthErrorForServer(sid); errText != "" {
 			kit.SettingsRule(c, p)
-			ui.Text(c, kit.CodexAuthErrorMessage(tx, errText)).FontSize(11.5).TextColor(p.Danger)
+			ui.Text(c, kit.CodexAuthErrorMessage(tx, errText)).FontSize(kit.FontLabel).TextColor(p.Danger)
 		}
 		if loaded && !installed {
 			kit.SettingsRule(c, p)
-			ui.Text(c, tx.CodexAccountInstallHint()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.CodexAccountInstallHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 	})
 }
@@ -429,15 +429,15 @@ func (s *Controller) codexHooksSettingsSection(c *ui.Context, p kit.Palette, car
 
 		if errText := strings.TrimSpace(hooksState.Err); errText != "" {
 			kit.SettingsRule(c, p)
-			ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(p.Danger)
+			ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(kit.FontLabel).TextColor(p.Danger)
 		}
 		for _, msg := range loadErrs {
 			kit.SettingsRule(c, p)
-			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(11.5).TextColor(p.Danger)
+			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(kit.FontLabel).TextColor(p.Danger)
 		}
 		for _, warn := range warnings {
 			kit.SettingsRule(c, p)
-			ui.Text(c, pathfmt.ShortenHomeInText(warn)).FontSize(11.5).TextColor(p.Warning)
+			ui.Text(c, pathfmt.ShortenHomeInText(warn)).FontSize(kit.FontLabel).TextColor(p.Warning)
 		}
 		for idx, hook := range hooks {
 			h := hook
@@ -449,14 +449,14 @@ func (s *Controller) codexHooksSettingsSection(c *ui.Context, p kit.Palette, car
 				Padding(9, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Text(c, h.EventName).FontSize(13).TextColor(p.Text).SingleLine()
+						ui.Text(c, h.EventName).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
 						kit.AgentReqPillBadge(c, badgeBg, badgeBorder, badgeFg, badgeLbl, false)
 						if !h.Enabled {
 							kit.AgentReqPillBadge(c, p.SurfaceSubtle, p.Border, p.Muted, tx.AgentHooksDisabledBadge(), false)
 						}
 					})
 					if detail != "" {
-						ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+						ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 					}
 				})
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {

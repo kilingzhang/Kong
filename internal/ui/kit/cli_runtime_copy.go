@@ -122,7 +122,7 @@ func KongCLIErrorMessage(tx locales.Messages, st agentproto.KongCLICommandState,
 func CodexBinBadge(c *ui.Context, _ Palette, label string, bg, fg ui.Color) {
 	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
 		Background(bg).Children(func() {
-		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, label).FontSize(FontCaption).FontWeight(WeightMedium).TextColor(fg).SingleLine()
 	})
 }
 

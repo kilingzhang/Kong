@@ -390,7 +390,7 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 
 	ui.Row(c.Key("sched-tasks-toolbar")).FillWidth().Gap(10).AlignItems(ui.Center).
 		Margin(0, 0, 14, 0).Children(func() {
-		ui.Text(c, tx.SchedTaskPageSubtitle()).FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
+		ui.Text(c, tx.SchedTaskPageSubtitle()).FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
 		var projOptions []kit.SelectOption
 		projOptions = append(projOptions, kit.SelectOption{Value: "", Label: tx.SchedTaskAllProjects()})
 		for _, proj := range s.host.ProjectsOnServer(target) {
@@ -418,8 +418,8 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.TdAutomateIcon.StandardView(c, p.Muted)
-				ui.Text(c, tx.SchedTaskEmptyTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskEmptyHint()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(440)
+				ui.Text(c, tx.SchedTaskEmptyTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskEmptyHint()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(440)
 				ui.Box(c).Height(4)
 				kit.SettingsPrimaryButton(c, "sched-tasks-empty-new", p, tx.SchedTaskNewAction()).OnClick(func() {
 					s.OpenNewScheduledTaskEditor(target)
@@ -455,7 +455,7 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 			firstSection = false
 		}
 		if sState.Err != "" {
-			ui.Text(c, sState.Err).FontSize(12).TextColor(p.Danger).Margin(0, 0, 8, 0).Selectable()
+			ui.Text(c, sState.Err).FontSize(kit.FontLabel).TextColor(p.Danger).Margin(0, 0, 8, 0).Selectable()
 		}
 		if len(filtered) == 0 {
 			continue
@@ -473,8 +473,8 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 	if totalShown == 0 {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(20, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskNoMatchesTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskNoMatchesHint()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskNoMatchesTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskNoMatchesHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 		})
 	}
@@ -557,16 +557,16 @@ func (s *Controller) renderScheduledTaskRow(
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
 				Source: citation.PromptDisplayText(task.Title), Tone: p.Text, ToneOverride: true, MaxLines: 1,
-				Title: true, FontSize: 13.5, FontWeight: 600,
+				Title: true, FontSize: kit.FontReading, FontWeight: kit.WeightStrong,
 			}); ok {
 				md.Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(task.Title))).FontSize(13.5).FontWeight(600).TextColor(p.Text).
+				ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(task.Title))).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1)
 			}
 			if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
 				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
-					ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(10.5).TextColor(p.Muted).SingleLine()
+					ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 				})
 			}
 			if isPhone {
@@ -586,7 +586,7 @@ func (s *Controller) renderScheduledTaskRow(
 					deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
 				}
 			}
-			ui.Text(c, tx.RunElsewhereRunsOn()+": "+deviceLabel).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.RunElsewhereRunsOn()+": "+deviceLabel).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 
 		ui.Row(c).FillWidth().Wrap().GapX(8).GapY(4).AlignItems(ui.Center).Children(func() {
@@ -602,7 +602,7 @@ func (s *Controller) renderScheduledTaskRow(
 			default:
 				stateText = tx.SchedTaskStatusNotScheduled()
 			}
-			ui.Text(c, schedText+" · "+stateText).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, schedText+" · "+stateText).FontSize(kit.FontLabel).TextColor(p.Muted)
 
 			if task.LastRunStatus != "" && task.LastRunStatus != agentproto.ScheduledRunStatusNever {
 				s.renderScheduledRunStatusBadge(c, p, tx, task.LastRunStatus)
@@ -631,7 +631,7 @@ func (s *Controller) renderScheduledTaskRow(
 					linkBtn.Background(p.Accent.Alpha(.18))
 				}
 				linkBtn.Children(func() {
-					ui.Text(c, linkLabel).FontSize(11).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
+					ui.Text(c, linkLabel).FontSize(kit.FontCaption).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
 				})
 				linkBtn.OnClick(func() {
 					s.host.BindActivePaneToSession(linkSessID)
@@ -644,7 +644,7 @@ func (s *Controller) renderScheduledTaskRow(
 		})
 
 		if strings.TrimSpace(task.LastRunError) != "" {
-			ui.Text(c, task.LastRunError).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, task.LastRunError).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	}
 
@@ -677,7 +677,7 @@ func (s *Controller) renderScheduledTaskPromptPreview(c *ui.Context, p kit.Palet
 	}); ok {
 		md.FillWidth().MinWidth(0)
 	} else if promptPreview != "" {
-		ui.Text(c, promptPreview).FontSize(12).TextColor(p.Muted).MaxLines(2)
+		ui.Text(c, promptPreview).FontSize(kit.FontLabel).TextColor(p.Muted).MaxLines(2)
 	}
 }
 
@@ -704,7 +704,7 @@ func (s *Controller) renderScheduledRunStatusBadge(c *ui.Context, p kit.Palette,
 		if status == agentproto.ScheduledRunStatusRunning {
 			kit.RenderPixelOrbitSpinner(c, 10, c.Theme().Dark, p, s.host.MotionDisabled(c))
 		}
-		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 }
 

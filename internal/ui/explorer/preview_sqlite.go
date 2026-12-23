@@ -54,9 +54,9 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 	services := c.Services()
 	ui.Column(c.Key("sqlite-" + blockID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).Children(func() {
-			ui.Text(c, tx.FilePreviewSQLiteTables()).TextColor(p.Text).FontSize(12)
+			ui.Text(c, tx.FilePreviewSQLiteTables()).TextColor(p.Text).FontSize(kit.FontLabel)
 			ui.Box(c).Grow(1)
-			ui.Text(c, tx.FilePreviewSQLiteReadOnly()).TextColor(p.Muted).FontSize(11)
+			ui.Text(c, tx.FilePreviewSQLiteReadOnly()).TextColor(p.Muted).FontSize(kit.FontCaption)
 		})
 		ui.Row(c).FillWidth().Wrap().Padding(4, 12).Gap(4).Children(func() {
 			for i, table := range data.Tables {
@@ -66,16 +66,16 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 				} else {
 					b.Background(p.SurfaceSubtle)
 				}
-				b.Children(func() { ui.Text(c, table.Name).FontSize(11).TextColor(p.Text).SingleLine() })
+				b.Children(func() { ui.Text(c, table.Name).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine() })
 				b.OnClick(func() { state.Selected = i; state.Scroll = ui.ScrollState{}; services.Invalidate() })
 			}
 		})
 		table := data.Tables[state.Selected]
 		ui.Column(c).FillWidth().Padding(4, 12).Gap(5).Shrink(0).Children(func() {
-			ui.Text(c, tx.FilePreviewSQLiteSchema()).FontSize(11).TextColor(p.Muted)
-			ui.Text(c, table.Schema).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(11)).TextColor(p.Muted).
+			ui.Text(c, tx.FilePreviewSQLiteSchema()).FontSize(kit.FontCaption).TextColor(p.Muted)
+			ui.Text(c, table.Schema).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(p.Muted).
 				Background(p.SurfaceSubtle).Padding(8).FillWidth().MinWidth(0)
-			ui.Text(c, tx.FilePreviewSQLiteRows(table.RowCount)).FontSize(11).TextColor(p.Muted)
+			ui.Text(c, tx.FilePreviewSQLiteRows(table.RowCount)).FontSize(kit.FontCaption).TextColor(p.Muted)
 			if table.Err != "" {
 				ui.Text(c, pathfmt.ShortenHomeInText(table.Err)).TextColor(p.Danger).Background(p.Danger.Alpha(0.08)).Padding(8).Selectable()
 			}
@@ -142,9 +142,9 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 						ui.Box(c).Width(0.5).Shrink(0).Background(p.Border.Alpha(0.55))
 					}
 					cell := ui.Text(c, previewfmt.SQLiteDisplay(value)).Width(widths[i]).Shrink(0).Padding(5, 8).
-						Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(11.5)).SingleLine().Ellipsis("…")
+						Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontLabel)).SingleLine().Ellipsis("…")
 					if header {
-						cell.FontWeight(600).TextColor(p.Muted)
+						cell.FontWeight(kit.WeightStrong).TextColor(p.Muted)
 					} else {
 						cell.TextColor(p.Text)
 						if numeric[i] {
@@ -159,7 +159,7 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 		scViewH := sc.LayoutBounds().H
 		rowH := colCache.rowH
 		if rowH < 20 {
-			rowH = max(float32(25), ex.host.ScaledCardMonoFont(11.5)*1.4+10)
+			rowH = max(float32(25), ex.host.ScaledCardMonoFont(kit.FontLabel)*1.4+10)
 		}
 		sc.Children(func() {
 			kit.FillScrollViewWidth(ui.Column(c), sc).Padding(8, 12).Children(func() {

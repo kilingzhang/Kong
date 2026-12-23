@@ -93,26 +93,26 @@ func (ex *Controller) renderJSONLPreviewView(c *ui.Context, p kit.Palette, tx lo
 					ui.Column(rc).FillWidth().MinWidth(0).Gap(5).Children(func() {
 						ui.Row(rc).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 							if ev.Time != "" {
-								ui.Text(rc, ev.Time).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+								ui.Text(rc, ev.Time).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 							}
 							kit.RenderToolCardBadge(rc, tone.Alpha(0.10), tone.Alpha(0.22), tone, roleLabel, false)
 							if title != "" {
-								ui.Text(rc, title).Font(ex.host.UIFontFamily()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+								ui.Text(rc, title).Font(ex.host.UIFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 							}
 							ui.Box(rc).Grow(1)
 							if ev.Tokens > 0 {
-								ui.Text(rc, strconv.Itoa(ev.Tokens)).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+								ui.Text(rc, strconv.Itoa(ev.Tokens)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 							}
 							if ev.Detail != "" {
 								chev := "›"
 								if state.Expanded[ev.Index] {
 									chev = "⌄"
 								}
-								ui.Text(rc, chev).FontSize(12).TextColor(p.Tertiary).SingleLine()
+								ui.Text(rc, chev).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine()
 							}
 						})
 						if ev.Text != "" {
-							text := ui.Text(rc, ev.Text).Font(ex.host.UIFontFamily()).FontSize(12).LineHeight(1.45).TextColor(p.Muted).MinWidth(0)
+							text := ui.Text(rc, ev.Text).Font(ex.host.UIFontFamily()).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(p.Muted).MinWidth(0)
 							if !state.Expanded[ev.Index] {
 								text.MaxLines(2).Ellipsis("…")
 							}
@@ -121,10 +121,10 @@ func (ex *Controller) renderJSONLPreviewView(c *ui.Context, p kit.Palette, tx lo
 				})
 				if state.Expanded[ev.Index] && ev.Detail != "" {
 					ui.Column(rc).FillWidth().MinWidth(0).Gap(4).Children(func() {
-						ui.Text(rc, "JSON").Font(ex.host.MonoFontFamily()).FontSize(9.5).TextColor(p.Tertiary).SingleLine()
+						ui.Text(rc, "JSON").Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
 						ui.Scroll(rc.Key("fp-jsonl-detail-" + strconv.Itoa(ev.Index))).FillWidth().MaxHeight(300).Children(func() {
 							ui.Box(rc).FillWidth().MinWidth(0).Padding(12).Radius(8).Background(p.SurfaceRaised).Border(0.5, p.Border).Children(func() {
-								ui.Text(rc, ev.Detail).Font(ex.host.MonoFontFamily()).FontSize(11).LineHeight(1.5).TextColor(p.Text).MinWidth(0)
+								ui.Text(rc, ev.Detail).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).LineHeight(1.5).TextColor(p.Text).MinWidth(0)
 							})
 						})
 					})
@@ -134,7 +134,7 @@ func (ex *Controller) renderJSONLPreviewView(c *ui.Context, p kit.Palette, tx lo
 				state.Expanded[ev.Index] = !state.Expanded[ev.Index]
 			}
 		})
-		ui.Text(c, tx.FilePreviewJSONLEvents(len(events))).Font(ex.host.UIFontFamily()).FontSize(10.5).TextColor(p.Tertiary).Padding(5, 13)
+		ui.Text(c, tx.FilePreviewJSONLEvents(len(events))).Font(ex.host.UIFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).Padding(5, 13)
 	})
 }
 

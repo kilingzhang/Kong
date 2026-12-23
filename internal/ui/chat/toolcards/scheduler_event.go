@@ -256,14 +256,14 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 					if preview != "" && !expanded {
 						titleEl := ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
 						titleEl.Shrink(0).MaxWidthPercent(45)
-						ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 						ctrl.renderSchedulerEventMarkdown(c, args, preview, tones.Secondary, 1)
 					} else {
 						ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
 					}
 					if transition != "" {
 						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(2).MinWidth(0).Children(func() {
-							ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).
+							ui.Text(c, transition).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(accentColor).
 								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						})
 					}
@@ -292,14 +292,14 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 						Padding(8, 12, 9, 12).Gap(7).Children(func() {
 						if compSummary != "" {
 							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.SchedGoalEventSummaryLabel()).FontSize(10.5).FontWeight(600).
+								ui.Text(c, tx.SchedGoalEventSummaryLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 									TextColor(tones.Tertiary).SingleLine()
 								ctrl.renderSchedulerEventMarkdown(c, args, compSummary, p.Text, 0)
 							})
 						}
 						if compEvidence != "" {
 							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(10.5).FontWeight(600).
+								ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 									TextColor(tones.Tertiary).SingleLine()
 								ctrl.renderSchedulerEventMarkdown(c, args, compEvidence, tones.Secondary, 0)
 							})

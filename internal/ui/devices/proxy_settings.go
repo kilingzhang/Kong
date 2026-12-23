@@ -99,7 +99,7 @@ func (d *Controller) renderDeviceProxyRows(c *ui.Context, p kit.Palette, tx loca
 		if isPhone {
 			ui.Column(c.Key("device-proxy-row-"+m.serverID)).FillWidth().Padding(10, 0).Gap(5).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.ProxySettingsTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+					ui.Text(c, tx.ProxySettingsTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
 					statusDotCol := p.Muted.Alpha(0.45)
 					statusTxt := tx.ProxyStatusDisabled()
 					statusFg := p.Muted
@@ -110,21 +110,21 @@ func (d *Controller) renderDeviceProxyRows(c *ui.Context, p kit.Palette, tx loca
 					}
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 						ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol)
-						ui.Text(c, statusTxt).FontSize(12).FontWeight(500).TextColor(statusFg).SingleLine()
+						ui.Text(c, statusTxt).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(statusFg).SingleLine()
 					})
 					ui.Spacer(c)
 					renderModeSelect(104)
 				})
 				if detail != "" {
-					ui.Text(c, detail).FontSize(12).TextColor(detailCol).SingleLine().Ellipsis("…")
+					ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(detailCol).SingleLine().Ellipsis("…")
 				}
 			})
 		} else {
 			ui.Row(c.Key("device-proxy-row-"+m.serverID)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.ProxySettingsTitle()).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, tx.ProxySettingsTitle()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if detail != "" {
-						ui.Text(c, detail).FontSize(11.5).TextColor(detailCol).SingleLine().Ellipsis("…")
+						ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(detailCol).SingleLine().Ellipsis("…")
 					}
 				})
 
@@ -144,7 +144,7 @@ func (d *Controller) renderDeviceProxyRows(c *ui.Context, p kit.Palette, tx loca
 			}
 			if isPhone {
 				ui.Column(c).FillWidth().Padding(10, 0).Gap(6).Children(func() {
-					ui.Text(c, tx.ProxyManualURLLabel()).FontSize(13).TextColor(p.Text)
+					ui.Text(c, tx.ProxyManualURLLabel()).FontSize(kit.FontBody).TextColor(p.Text)
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 						kit.SettingsTextField(c, "device-proxy-url-"+m.serverID, &draft.URL, tx.ProxyManualURLLabel(), tx.ProxyManualURLPlaceholder(), 0).
 							Grow(1).MinWidth(0).Disabled(m.disabled).
@@ -158,8 +158,8 @@ func (d *Controller) renderDeviceProxyRows(c *ui.Context, p kit.Palette, tx loca
 				})
 				kit.SettingsRule(c, p)
 				ui.Column(c).FillWidth().Padding(10, 0).Gap(6).Children(func() {
-					ui.Text(c, tx.ProxyManualNoProxyLabel()).FontSize(13).TextColor(p.Text)
-					ui.Text(c, tx.ProxyManualNoProxyDesc()).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tx.ProxyManualNoProxyLabel()).FontSize(kit.FontBody).TextColor(p.Text)
+					ui.Text(c, tx.ProxyManualNoProxyDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 					kit.SettingsTextField(c, "device-proxy-noproxy-"+m.serverID, &draft.NoProxy, tx.ProxyManualNoProxyLabel(), "localhost, 127.0.0.1, *.local", 0).
 						FillWidth().Disabled(m.disabled).
 						OnChange(func() { draft.Err = "" }).
@@ -194,13 +194,13 @@ func renderDeviceProxyStatusBadge(c *ui.Context, p kit.Palette, tx locales.Messa
 		ui.Row(c).Padding(4, 10).Radius(8).Gap(5).AlignItems(ui.Center).Shrink(0).
 			Background(p.Accent.Alpha(.14)).Children(func() {
 			kit.CopiedIcon.View(c, 12, p.Accent)
-			ui.Text(c, tx.ProxyStatusEnabled()).FontSize(12).FontWeight(500).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.ProxyStatusEnabled()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 		})
 		return
 	}
 	ui.Row(c).Padding(4, 10).Radius(8).AlignItems(ui.Center).Shrink(0).
 		Background(p.SurfaceSubtle).Children(func() {
-		ui.Text(c, tx.ProxyStatusDisabled()).FontSize(12).TextColor(p.Muted).SingleLine()
+		ui.Text(c, tx.ProxyStatusDisabled()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 	})
 }
 

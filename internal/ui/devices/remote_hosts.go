@@ -64,7 +64,7 @@ func renderMobileCompactGhostAction(c *ui.Context, o mobileCompactActionOpts) ui
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.94, c.Preferences().ReduceMotion)
 	btn.Children(func() {
-		ui.Text(c, o.label).FontSize(12.5).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, o.label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 	})
 	if o.onClick != nil {
 		btn.OnClick(func() {

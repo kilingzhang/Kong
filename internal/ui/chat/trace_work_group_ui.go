@@ -75,7 +75,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 	_ = projectRoot
 	_ = glintProg
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	body := agentThoughtGroupBody(items)
 	truncItem := agentAnyItemDetailTruncated(items)
 	hasBody := body != "" || truncItem != nil
@@ -472,7 +472,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 	t, p, tx := tc.T, tc.P, tc.Tx
 	pv, blockID, sv, projectRoot, traceKey := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	st := inspectAgentWorkGroup(g.Items)
 	if st.toolCount == 1 && st.compactionCount == 0 && !g.Running {
 		a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, glintProg)
@@ -583,7 +583,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 						failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*st.failedExitCode)))
 					}
 					ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-						ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
+						ui.Text(c, failBadge).FontSize(kit.FontMicro).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
 					})
 				}
 				if !expanded && !showingLiveThought && st.activeTool != nil {

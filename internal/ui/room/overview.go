@@ -34,7 +34,7 @@ func (ctrl *Controller) RenderOverview(c *ui.Context, args OverviewArgs) {
 	v := &view{ctrl: ctrl, p: p, tx: tx, tones: args.Tones, e: e, now: ctrl.now(), names: names{e: e, tx: tx},
 		args: Args{Theme: args.Theme, Palette: p, Tx: tx, BlockID: "overview-" + e.Key, RoomKey: e.Key, PaneW: args.Width}}
 	ui.Column(c.Key("room-overview-"+e.Key)).Width(args.Width).Height(args.Height).Padding(10, 12).Gap(3).Clip().Children(func() {
-		v.glance(c, 12, 0)
+		v.glance(c, kit.FontLabel, 0)
 	})
 }
 

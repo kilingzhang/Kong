@@ -210,8 +210,8 @@ func (d *Controller) renderAddBody(c *ui.Context, p kit.Palette) {
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	btnH := d.host.TouchControlSize(c, 30)
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, tx.DevicesAddDeviceTitle()).Role(ui.RoleHeading).FontSize(15.5).FontWeight(600).TextColor(p.Text)
-		ui.Text(c, accountLine(tx)).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, tx.DevicesAddDeviceTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+		ui.Text(c, accountLine(tx)).FontSize(kit.FontLabel).TextColor(p.Muted)
 	})
 	d.renderNearbyAskList(c, p, tx.DevicesOnThisNetwork(), false)
 
@@ -252,12 +252,12 @@ func (d *Controller) renderAddBody(c *ui.Context, p kit.Palette) {
 						ui.Image(c, st.QR).Size(168, 168).Radius(6)
 					})
 				case st.Loading:
-					ui.Text(c, tx.DevicesAddDeviceLoading()).FontSize(12).TextColor(p.Muted)
+					ui.Text(c, tx.DevicesAddDeviceLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				}
-				ui.Text(c, tx.DevicesAddDeviceQRHint()).FontSize(11.5).TextColor(p.Muted).TextAlign(ui.Center)
+				ui.Text(c, tx.DevicesAddDeviceQRHint()).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 			})
 		} else if st.linkValid() || st.copyWhenReady != nil {
-			ui.Text(c, tx.DevicesAddDeviceQRHint()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.DevicesAddDeviceQRHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 	})
 }
@@ -284,11 +284,11 @@ func (d *Controller) renderConnectBody(c *ui.Context, p kit.Palette, o connectOp
 	}
 	if !o.inline {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, tx.DevicesConnectTitle()).Role(ui.RoleHeading).FontSize(15.5).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, accountLine(tx)).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.DevicesConnectTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(c, accountLine(tx)).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 	} else {
-		ui.Text(c, accountLine(tx)).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, accountLine(tx)).FontSize(kit.FontLabel).TextColor(p.Muted)
 	}
 	d.renderNearbyAskList(c, p, tx.DevicesNearbyHeading(), true)
 	services := c.Services()
@@ -317,15 +317,15 @@ func (d *Controller) renderConnected(c *ui.Context, p kit.Palette, o connectOpts
 			ui.Box(c).Size(28, 28).Radius(14).Background(p.Success.Alpha(.16)).Center().Shrink(0).Children(func() {
 				kit.CopiedIcon.StandardView(c, p.Success)
 			})
-			ui.Text(c, tx.DevicesConnectedTitle()).Role(ui.RoleHeading).FontSize(15.5).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, tx.DevicesConnectedTitle()).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		})
-		ui.Text(c, tx.DevicesConnectedBody()).FontSize(12.5).TextColor(p.Muted)
+		ui.Text(c, tx.DevicesConnectedBody()).FontSize(kit.FontBody).TextColor(p.Muted)
 		ui.Column(c).FillWidth().Gap(4).Padding(0, 0, 0, 38).Children(func() {
 			for _, e := range list.Devices {
 				if e.Removed || e.Key == list.Self {
 					continue
 				}
-				ui.Text(c, kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), e.Name)).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), e.Name)).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
 		})
 		done := o.onDone
@@ -342,7 +342,7 @@ func (d *Controller) renderConnected(c *ui.Context, p kit.Palette, o connectOpts
 }
 
 func renderSheetSectionLabel(c *ui.Context, p kit.Palette, label string) {
-	ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(p.Muted).SingleLine()
+	ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
 }
 
 // renderNearbyAskList lists the devices on this network with Add (or
@@ -360,7 +360,7 @@ func (d *Controller) renderNearbyAskList(c *ui.Context, p kit.Palette, heading s
 			renderSheetSectionLabel(c, p, heading)
 			if looking && len(nearby) > 0 {
 				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, d.host.MotionDisabled(c))
-				ui.Text(c, tx.DevicesNearbyLooking()).FontSize(11).TextColor(p.Muted)
+				ui.Text(c, tx.DevicesNearbyLooking()).FontSize(kit.FontCaption).TextColor(p.Muted)
 			}
 		})
 		if len(nearby) > 0 {
@@ -378,10 +378,10 @@ func (d *Controller) renderNearbyAskList(c *ui.Context, p kit.Palette, heading s
 			// The list keeps looking while it shows (keepLooking).
 			ui.Row(c.Key("nearby-ask-empty")).FillWidth().Radius(10).Background(trackColor).Padding(14, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, d.host.MotionDisabled(c))
-				ui.Text(c, tx.DevicesNearbyLooking()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.DevicesNearbyLooking()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 		}
-		ui.Text(c, tx.DevicesNearbyHint()).FontSize(11.5).TextColor(p.Muted)
+		ui.Text(c, tx.DevicesNearbyHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 	})
 }
 
@@ -420,12 +420,12 @@ func (d *Controller) renderNearbyAskRow(c *ui.Context, p kit.Palette, tx locales
 	btnH := d.host.TouchControlSize(c, 28)
 	ui.Column(c.Key("nearby-ask-"+key)).FillWidth().Padding(8, 0).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			switch {
 			case asked && o.State == kongproto.AskAdded:
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					kit.CopiedIcon.StandardView(c, p.Success)
-					ui.Text(c, tx.DevicesAskAdded()).FontSize(12).TextColor(p.Success).SingleLine()
+					ui.Text(c, tx.DevicesAskAdded()).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine()
 				})
 			case asked && o.State == kongproto.AskWaiting:
 				kit.SettingsButton(c, "nearby-ask-cancel-"+key, p, tx.ServerCancel()).MinHeight(btnH).
@@ -455,16 +455,16 @@ func (d *Controller) renderNearbyAskRow(c *ui.Context, p kit.Palette, tx locales
 				if o.Joining {
 					hint = tx.DevicesAskClickJoin(name)
 				}
-				ui.Text(c, hint).FontSize(12).TextColor(p.Muted)
-				ui.Text(c, kongproto.FormatAskNumber(o.Number)).FontSize(24).FontWeight(700).Font(d.host.MonoFontFamily()).TextColor(p.Text).Selectable()
+				ui.Text(c, hint).FontSize(kit.FontLabel).TextColor(p.Muted)
+				ui.Text(c, kongproto.FormatAskNumber(o.Number)).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).Font(d.host.MonoFontFamily()).TextColor(p.Text).Selectable()
 			})
 		case o.State == kongproto.AskWaiting:
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, d.host.MotionDisabled(c))
-				ui.Text(c, tx.DevicesAskAsking(name)).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.DevicesAskAsking(name)).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 		case o.Done() && o.State != kongproto.AskAdded && o.State != kongproto.AskCanceled:
-			ui.Text(c, askEndedText(tx, o, name)).FontSize(12).TextColor(p.Warning)
+			ui.Text(c, askEndedText(tx, o, name)).FontSize(kit.FontLabel).TextColor(p.Warning)
 		}
 	})
 }

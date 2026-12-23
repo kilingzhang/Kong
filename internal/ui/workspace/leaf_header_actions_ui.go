@@ -376,7 +376,7 @@ func (w *Controller) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHead
 			}
 			kit.ApplyTouchPressScale(c, pill, 0.94, kit.MotionDisabled(w.host.Motion(), c))
 			pill.Children(func() {
-				ui.Text(c, pillLabel).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, pillLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 			targetID := firstSecondary
 			pill.OnClick(func() {
@@ -413,7 +413,7 @@ func (w *Controller) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHead
 		}
 		kit.ApplyTouchPressScale(c, inspBtn, 0.94, kit.MotionDisabled(w.host.Motion(), c))
 		inspBtn.Children(func() {
-			ui.Text(c, inspLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, inspLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 		})
 		inspBtn.OnClick(func() {
 			w.TouchHapticSelection(c)

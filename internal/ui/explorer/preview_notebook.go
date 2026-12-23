@@ -65,7 +65,7 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 			nbCol.Children(func() {
 				sectionY := float32(13)
 				if data.Title != "" {
-					ui.Text(c, data.Title).Font(ex.host.UIFontFamily()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+					ui.Text(c, data.Title).Font(ex.host.UIFontFamily()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 					sectionY += 32
 				}
 				renderCell := func(cellIdx int) {
@@ -80,7 +80,7 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 							kind = tx.FilePreviewNotebookMarkdown()
 						}
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, strconv.Itoa(cell.Index)).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Tertiary)
+							ui.Text(c, strconv.Itoa(cell.Index)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary)
 							kit.RenderToolCardBadge(c, p.SurfaceSubtle, p.Border, p.Muted, kind, false)
 						})
 						ui.Box(c.Key(key+"-source")).FillWidth().MinWidth(0).Padding(13).Radius(8).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
@@ -98,9 +98,9 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 								bg = p.Danger.Alpha(0.06)
 							}
 							ui.Column(c.Key(key+"-output-"+strconv.Itoa(i))).FillWidth().MinWidth(0).Padding(13).Gap(8).Radius(8).Background(bg).Border(0.5, p.Border).Children(func() {
-								ui.Text(c, tx.FilePreviewNotebookOutput()).Font(ex.host.UIFontFamily()).FontSize(10.5).TextColor(tone)
+								ui.Text(c, tx.FilePreviewNotebookOutput()).Font(ex.host.UIFontFamily()).FontSize(kit.FontCaption).TextColor(tone)
 								if output.Text != "" {
-									ui.Text(c, output.Text).Font(ex.host.MonoFontFamily()).FontSize(11.5).LineHeight(1.5).TextColor(tone)
+									ui.Text(c, output.Text).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(tone)
 								}
 								if output.Image != nil {
 									w, h := ui.ImageSize(output.Image)
@@ -150,7 +150,7 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 				}
 			})
 		})
-		ui.Text(c, tx.FilePreviewStatusCells(len(data.Cells))).Font(ex.host.UIFontFamily()).FontSize(10.5).TextColor(p.Tertiary).Padding(5, 13)
+		ui.Text(c, tx.FilePreviewStatusCells(len(data.Cells))).Font(ex.host.UIFontFamily()).FontSize(kit.FontCaption).TextColor(p.Tertiary).Padding(5, 13)
 	})
 }
 
@@ -166,7 +166,7 @@ func (ex *Controller) renderNotebookCode(c *ui.Context, t *ui.Theme, p kit.Palet
 		for _, line := range strings.Split(source, "\n") {
 			spans, next := kit.TokenizeLine(lang, theme, lexState, line, p.Text)
 			lexState = next
-			ui.RichText(c, spans...).Font(ex.host.MonoFontFamily()).FontSize(11.5).LineHeight(1.5).MinWidth(0)
+			ui.RichText(c, spans...).Font(ex.host.MonoFontFamily()).FontSize(kit.FontLabel).LineHeight(1.5).MinWidth(0)
 		}
 	})
 }

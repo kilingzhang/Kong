@@ -133,7 +133,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 		in := ui.TextInputBase(c.Key("sidebar-search-in"), s.searchQuery).
 			Bind(&s.search.SearchHandle).
 			Grow(1).FillHeight().MinWidth(0).
-			FontSize(searchFont).FontWeight(500).
+			FontSize(searchFont).FontWeight(kit.WeightMedium).
 			TextColor(p.Text).PlaceholderColor(sideTones.Meta).
 			Placeholder(tx.SidebarSearchPlaceholder()).
 			Label(tx.SidebarSearchLabel())

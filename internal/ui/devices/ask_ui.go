@@ -517,16 +517,16 @@ func (d *Controller) renderQuestionDialog(c *ui.Context, p kit.Palette, q kongpr
 	notNow := func() { d.AnswerQuestion(q, false) }
 	d.askDialog(c, "devices-question-"+q.ID, &open, notNow, func(btnH float32) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, questionTitle(tx, q)).Role(ui.RoleHeading).FontSize(15.5).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, questionTitle(tx, q)).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			detail := tx.DevicesQuestionAddDetail()
 			if q.Joining {
 				detail = tx.DevicesQuestionJoinDetail(name)
 			}
-			ui.Text(c, detail).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, detail).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		ui.Column(c.Key("devices-question-number")).FillWidth().Padding(14, 12).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, kongproto.FormatAskNumber(q.Number)).FontSize(30).FontWeight(700).Font(d.host.MonoFontFamily()).TextColor(p.Text).Selectable()
-			ui.Text(c, tx.DevicesQuestionCheck(name)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
+			ui.Text(c, kongproto.FormatAskNumber(q.Number)).FontSize(kit.FontFigure).FontWeight(kit.WeightStrong).Font(d.host.MonoFontFamily()).TextColor(p.Text).Selectable()
+			ui.Text(c, tx.DevicesQuestionCheck(name)).FontSize(kit.FontLabel).TextColor(p.Muted).TextAlign(ui.Center)
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Grow(1)
@@ -549,8 +549,8 @@ func (d *Controller) renderLinkConfirmDialog(c *ui.Context, p kit.Palette) {
 	st := &d.Ask.Link
 	d.askDialog(c, "devices-link-confirm", &st.Open, d.closeLinkConfirm, func(btnH float32) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.DevicesLinkJoinTitle(st.Name)).Role(ui.RoleHeading).FontSize(15.5).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.DevicesLinkJoinDetail()).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, tx.DevicesLinkJoinTitle(st.Name)).Role(ui.RoleHeading).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(c, tx.DevicesLinkJoinDetail()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		if st.Err != "" {
 			kit.ServerErrorRow(c, "devices-link-err", p, tx, st.Err, func() {

@@ -245,7 +245,7 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 				chip := ui.Row(c).Height(20).Padding(0, 8).Radius(10).Gap(5).AlignItems(ui.Center).Shrink(0).Background(container)
 				chip.Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(foreground).Shrink(0)
-					ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(foreground).SingleLine()
+					ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(foreground).SingleLine()
 				})
 			})
 		}
@@ -257,7 +257,7 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 				ctrl.styleRow(c, chooseBtn, p, layout.surf, st.MenusA.VisibilityMenuOpen, false)
 				chooseBtn.Children(func() {
 					kit.TdSlidersIcon.StandardView(c, layout.tones.Secondary).Shrink(0)
-					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 					kit.WSChevronDownIcon.StandardView(c, layout.tones.Tertiary).Shrink(0)
 				})
 				chooseBtn.OnClick(func() {
@@ -338,7 +338,7 @@ func (ctrl *Controller) renderVisibilityPopover(c *ui.Context, args ctrlArgs, an
 	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
 	kit.AnchoredPopover(c, "td-vis-pop-"+blk.ID, anchor, &st.MenusA.VisibilityMenuOpen, 240, surf, func() {
 		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			ui.Text(c, tx.TdShowInThreadDetails()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(4, 8)
+			ui.Text(c, tx.TdShowInThreadDetails()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).Padding(4, 8)
 			visRowH := ctrl.host.TouchControlSize(c, 28)
 			for _, spec := range prefs.AllThreadDetailsItemSpecs {
 				itemID := spec.ID
@@ -357,7 +357,7 @@ func (ctrl *Controller) renderVisibilityPopover(c *ui.Context, args ctrlArgs, an
 					} else {
 						chk.Border(1, surf.PopoverBorder)
 					}
-					ui.Text(c, lbl).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+					ui.Text(c, lbl).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 				})
 				row.OnClick(func() {
 					ctrl.host.SetItemVisible(itemID, !vis)
@@ -371,7 +371,7 @@ func (ctrl *Controller) renderVisibilityPopover(c *ui.Context, args ctrlArgs, an
 				resetBtn.Background(surf.RowHover)
 			}
 			resetBtn.Children(func() {
-				ui.Text(c, tx.TdResetToDefault()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.TdResetToDefault()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 			})
 			resetBtn.OnClick(func() {
 				ctrl.host.ResetVisibility()

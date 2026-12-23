@@ -54,11 +54,11 @@ func (ctrl *Controller) renderStickySectionHeader(c *ui.Context, args stickySect
 			}
 
 			monoFont := ctrl.host.MonoFontFamily()
-			badgeFont := ctrl.host.ScaledCardMonoFont(10)
-			labelFont := ctrl.host.ScaledCardMonoFont(10.5)
+			badgeFont := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
+			labelFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
 			drawFile := func(hovered bool) {
 				kit.ToolFileIcon(ent.rawPath).StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, ent.rel).Font(monoFont).FontSize(labelFont).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, ent.rel).Font(monoFont).FontSize(labelFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				if ent.matches > 0 {
 					ui.Text(c, strconv.Itoa(ent.matches)).Font(monoFont).FontSize(badgeFont).
@@ -119,8 +119,8 @@ func (ctrl *Controller) renderSectionNavControl(c *ui.Context, args stickySectio
 	sv, itemID, secIdx, navEntries := args.sv, args.itemID, args.secIdx, args.navEntries
 	services := c.Services()
 	monoFont := ctrl.host.MonoFontFamily()
-	badgeFont := ctrl.host.ScaledCardMonoFont(10)
-	labelFont := ctrl.host.ScaledCardMonoFont(10.5)
+	badgeFont := ctrl.host.ScaledCardMonoFont(kit.FontMicro)
+	labelFont := ctrl.host.ScaledCardMonoFont(kit.FontCaption)
 
 	countLabel := strconv.Itoa(secIdx+1) + "/" + strconv.Itoa(len(navEntries))
 	navBtn := ui.ButtonBase(c.Key(args.secKeyPrefix+"-nav-"+strconv.Itoa(secIdx))).Height(20).Padding(0, 6).Radius(5).
@@ -154,7 +154,7 @@ func (ctrl *Controller) renderSectionNavControl(c *ui.Context, args stickySectio
 				Label(tx.AgentToolJumpToFile())
 		} else {
 			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, tx.AgentToolJumpToFile()).FontSize(14).FontWeight(600).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, tx.AgentToolJumpToFile()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		sc := ui.Scroll(c.Key(navKey + "-pop-sc")).FillWidth()
@@ -201,7 +201,7 @@ func (ctrl *Controller) renderSectionNavControl(c *ui.Context, args stickySectio
 						lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(lblSize).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 						if isCur {
-							lbl.FontWeight(600)
+							lbl.FontWeight(kit.WeightStrong)
 						}
 						if opt.matches > 0 {
 							ui.Text(c, strconv.Itoa(opt.matches)).Font(monoFont).FontSize(badgeFont).
@@ -638,8 +638,8 @@ func (ctrl *Controller) prepareSearchCard(c *ui.Context, args cardPrepArgs) Card
 		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
 		parsed: parsed, fullSections: fullSections, navEntries: navEntries,
 		cmd: cmd, headerTitle: headerTitle, copyPayload: copyPayload, copyTip: copyTip, win: win,
-		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(11),
-		smallFont: ctrl.host.ScaledCardMonoFont(10.5), numFont: ctrl.host.ScaledCardMonoFont(10), cmdClamped: cmdClamped,
+		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption),
+		smallFont: ctrl.host.ScaledCardMonoFont(kit.FontCaption), numFont: ctrl.host.ScaledCardMonoFont(kit.FontMicro), cmdClamped: cmdClamped,
 	}
 	return CardPrep{
 		HasMore:     hasMore,

@@ -280,7 +280,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				}
 				ui.Box(c.Key("term-cwd-"+blk.ID)).Height(18).Padding(0, 6).Radius(5).Center().Shrink(0).
 					Background(cwdBg).Children(func() {
-					ui.Text(c, shownCwd).FontSize(10.5).TextColor(p.Muted).SingleLine().MaxWidth(150).Ellipsis("…")
+					ui.Text(c, shownCwd).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().MaxWidth(150).Ellipsis("…")
 				})
 			}
 			if unreadBell {
@@ -319,7 +319,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 							badge.Border(0.5, p.Border)
 						}
 						badge.Children(func() {
-							ui.Text(c, kit.ProjectMonogram(proj.Name)).FontSize(10.5).FontWeight(700).TextColor(badgeFg).SingleLine()
+							ui.Text(c, kit.ProjectMonogram(proj.Name)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(badgeFg).SingleLine()
 						})
 					}
 					if showName {

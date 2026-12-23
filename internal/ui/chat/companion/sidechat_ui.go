@@ -38,7 +38,7 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 			badge.Transition(ui.ElementTransition{Width: true, Duration: 170 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		badge.Children(func() {
-			ui.Text(c, tx.AgentSideChatFleeting()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.AgentSideChatFleeting()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 		})
 
 		if !inRightPanel {
@@ -49,7 +49,7 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 			if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
 				md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
 			} else {
-				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
 			}
 		}
@@ -62,9 +62,9 @@ func (ctrl *Controller) renderSideChatParentContext(c *ui.Context, args HeaderAr
 	tones, tx, blockID := args.Tones, args.Tx, args.BlockID
 	ui.Row(c.Key("sidechat-parent-context-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 		kit.AgentSideChatIcon.StandardView(c, tones.Tertiary).Shrink(0)
-		ui.Text(c, tx.AgentSideChatFromLabel()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, tx.AgentSideChatFromLabel()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if !hasParent {
-			ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, parentTitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 			return
 		}
 		btnH := float32(22)
@@ -85,7 +85,7 @@ func (ctrl *Controller) renderSideChatParentContext(c *ui.Context, args HeaderAr
 			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
 				md.Grow(1).Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, parentTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
 			}
 		})
 		btn.OnClick(func() {
@@ -266,7 +266,7 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
 		kit.AgentSideChatIcon.StandardView(c, tones.Tertiary).Shrink(0)
-		ui.Text(c, tx.AgentSideChatContextFrom()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, tx.AgentSideChatContextFrom()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
 			btnH := float32(22)
 			if kit.UsesTouchControls(c) {
@@ -285,7 +285,7 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					ui.Text(c, parentTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 				}
 			})
 			parentBtn.OnClick(func() {
@@ -297,7 +297,7 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Tertiary); ok {
 				md.Grow(1).Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, parentTitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 			}
 		}
 	})
@@ -406,7 +406,7 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 				if md, ok := ctrl.renderAgentLine(c, blockID, title, tones.Secondary); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 				}
 			})
 			link.OnClick(func() {
@@ -435,7 +435,7 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 		bar.Children(func() {
 			renderDot()
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, titleText).FontSize(12).FontWeight(500).
+				ui.Text(c, titleText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(style.Text).SingleLine().Ellipsis("…")
 				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(renderLinks)
 			})
@@ -449,7 +449,7 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 	bar.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 			renderDot()
-			ui.Text(c, titleText).FontSize(12).FontWeight(500).
+			ui.Text(c, titleText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 				TextColor(style.Text).Grow(1).MinWidth(0)
 			kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
 		})
@@ -512,9 +512,9 @@ func (ctrl *Controller) RenderSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, 
 			}); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			}
-			ui.Text(c, tx.AgentSideChatDeleteConfirmBody()).FontSize(12.5).TextColor(tones.Secondary)
+			ui.Text(c, tx.AgentSideChatDeleteConfirmBody()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "sidechat-delete-cancel", p, tx.AgentRollbackCancelAction()).
 					MinHeight(btnH).OnClick(closeDialog)
@@ -535,7 +535,7 @@ func (ctrl *Controller) RenderMergeBackNotice(c *ui.Context, p kit.Palette, tone
 		Radius(8).Background(p.Accent.Alpha(0.08)).Border(0.5, p.Accent.Alpha(0.18))
 	row.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
-		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		sourceID := strings.TrimSpace(sess.SideChat.MergeBackSourceSessionID)
 		undo := ui.ButtonBase(c.Key("sidechat-mergeback-undo-"+blockID)).MinHeight(22).Padding(0, 8).Radius(6).Center().Shrink(0).
 			Label(tx.AgentSideChatBringBackUndo()).Tooltip(tx.AgentSideChatBringBackUndo()).
@@ -546,7 +546,7 @@ func (ctrl *Controller) RenderMergeBackNotice(c *ui.Context, p kit.Palette, tone
 			undo.Background(p.Hover)
 		}
 		undo.Children(func() {
-			ui.Text(c, tx.AgentSideChatBringBackUndo()).FontSize(11.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+			ui.Text(c, tx.AgentSideChatBringBackUndo()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 		})
 		undo.OnClick(func() {
 			if sourceID == "" {

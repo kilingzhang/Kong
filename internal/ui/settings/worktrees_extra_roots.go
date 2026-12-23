@@ -140,7 +140,7 @@ func (s *Controller) renderProjectExtraRootsCard(c *ui.Context, st worktreeSetti
 						kit.SettingsRule(c, p)
 						ui.Row(c.Key("wt-extra-ue-banner")).FillWidth().Padding(10, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, tx.ExtraRootsUnrealBannerFmt(ueDir)).FontSize(12.5).TextColor(p.Text)
+								ui.Text(c, tx.ExtraRootsUnrealBannerFmt(ueDir)).FontSize(kit.FontBody).TextColor(p.Text)
 							})
 							kit.SettingsButton(c, "wt-extra-ue-allow", p, tx.ExtraRootsUnrealAllowBtn()).OnClick(func() {
 								next := append([]kongproto.ExtraRoot(nil), proj.ExtraRoots...)
@@ -181,7 +181,7 @@ func (s *Controller) renderProjectExtraRootsCard(c *ui.Context, st worktreeSetti
 			if !hasNamed && !hasWildcard {
 				kit.SettingsRule(c, p)
 				ui.Row(c.Key("wt-extra-empty-row")).FillWidth().Padding(9, 0).Children(func() {
-					ui.Text(c, tx.ExtraRootsEmpty()).FontSize(12).TextColor(p.Muted)
+					ui.Text(c, tx.ExtraRootsEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				})
 			}
 

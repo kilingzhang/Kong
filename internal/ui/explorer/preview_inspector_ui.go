@@ -210,7 +210,7 @@ func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePre
 			ui.Row(c.Key("fp-trunc-"+previewKey)).Height(26).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				Background(p.WarningContainer).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.WarningOnContainer)
-				ui.Text(c, notice).FontSize(11).TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+				ui.Text(c, notice).FontSize(kit.FontCaption).TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 				if canOpenShell {
 					openBtn := ui.ButtonBase(c.Key("fp-trunc-open-"+previewKey)).Size(20, 20).Radius(5).
 						Center().Label(tx.FilePreviewOpenExternal()).Tooltip(tx.FilePreviewOpenExternal())
@@ -375,7 +375,7 @@ func (ex *Controller) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx
 					}
 					kit.ApplyTouchPressScale(c, row, 0.98, ex.host.MotionDisabled(c))
 					row.Children(func() {
-						ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+						ui.Text(c, item.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 					})
 					row.OnClick(func() {
 						ex.host.TouchHapticSelection(c)

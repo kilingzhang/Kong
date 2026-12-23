@@ -286,7 +286,7 @@ func (ctrl *Controller) renderToolMoreFooter(c *ui.Context, card ui.Element, o t
 			chev = kit.AgentMoreChevUp
 		}
 		kit.ApplyIconSwapTransition(c, chev.StandardView(c, tones.Secondary)).Shrink(0)
-		kit.ApplyContentMorphTransition(c, ui.Text(c, moreLabel).FontSize(11).FontWeight(500).TextColor(tones.Secondary).
+		kit.ApplyContentMorphTransition(c, ui.Text(c, moreLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).
 			FontFeatures("tnum").SingleLine().Ellipsis("…").MinWidth(0).Shrink(1))
 	})
 	moreBtn.OnClick(func() {
@@ -610,12 +610,12 @@ func renderToolOutcomeRow(
 
 func (ctrl *Controller) renderToolCardEllipsisRow(c *ui.Context, tones kit.AgentTones) {
 	ui.Row(c).Padding(2, 10).MinWidth(0).Children(func() {
-		ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).TextColor(tones.Tertiary).SingleLine()
+		ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).TextColor(tones.Tertiary).SingleLine()
 	})
 }
 
 func renderToolCardSectionTitle(c *ui.Context, tones kit.AgentTones, title string) {
-	ui.Text(c, title).FontSize(10).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+	ui.Text(c, title).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 }
 
 func (ctrl *Controller) resolveClickableFile(blockID, projectRoot, rawPath string, line int) (kit.FilePreviewTarget, bool) {

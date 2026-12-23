@@ -308,11 +308,11 @@ func (a *Controller) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, a
 						Children(func() {
 							kit.SkillIcon.StandardView(c, p.Accent)
 						})
-					ui.Text(c, "$"+st.name).FontSize(15).FontWeight(600).TextColor(p.Accent).
+					ui.Text(c, "$"+st.name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Accent).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				if st.desc != "" {
-					ui.Text(c, st.desc).FontSize(13.5).TextColor(p.Text).LineHeight(1.45)
+					ui.Text(c, st.desc).FontSize(kit.FontReading).TextColor(p.Text).LineHeight(1.45)
 				}
 				if st.path != "" {
 					view := ui.ButtonBase(c.Key("composer-skill-card-view-"+blk.ID)).
@@ -325,7 +325,7 @@ func (a *Controller) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, a
 					}
 					kit.ApplyTouchPressScale(c, view, 0.98, a.Host.AgentMotionDisabled(c))
 					view.Children(func() {
-						ui.Text(c, tx.AgentSkillPreviewViewInstructions()).FontSize(14).FontWeight(500).
+						ui.Text(c, tx.AgentSkillPreviewViewInstructions()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).
 							TextColor(p.Text).SingleLine()
 					})
 					view.OnClick(func() {
@@ -368,11 +368,11 @@ func (a *Controller) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, a
 					Children(func() {
 						kit.SkillIcon.StandardView(c, p.Accent)
 					})
-				ui.Text(c, "$"+st.name).FontSize(13).FontWeight(600).TextColor(p.Accent).
+				ui.Text(c, "$"+st.name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Accent).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 			if st.desc != "" {
-				ui.Text(c, st.desc).FontSize(12.5).TextColor(p.Text).LineHeight(1.42).
+				ui.Text(c, st.desc).FontSize(kit.FontBody).TextColor(p.Text).LineHeight(1.42).
 					MaxLines(9).Ellipsis("…")
 			}
 			if st.path == "" {
@@ -390,7 +390,7 @@ func (a *Controller) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, a
 					view.Background(surf.RowHover)
 				}
 				view.Children(func() {
-					ui.Text(c, tx.AgentSkillPreviewViewInstructions()).FontSize(12).FontWeight(500).
+					ui.Text(c, tx.AgentSkillPreviewViewInstructions()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 						TextColor(p.Text).SingleLine()
 				})
 				view.OnClick(func() {

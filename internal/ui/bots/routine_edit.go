@@ -347,7 +347,7 @@ func routineInput(c *ui.Context, p kit.Palette, key string, value *string, label
 func routineFieldLook(c *ui.Context, p kit.Palette, in ui.Element) ui.Element {
 	font := float32(13)
 	if kit.IsPhoneWorkspace(c) {
-		font = 16
+		font = kit.FontHeading
 	}
 	in.FillWidth().MinWidth(0).Radius(10).FontSize(font).TextColor(p.Text).PlaceholderColor(p.Tertiary).Background(p.SurfaceSubtle)
 	if in.Focused() {

@@ -245,7 +245,7 @@ func (r *Controller) renderRDMiniBar(c *ui.Context, ch rdChromePalette, tx local
 		if !controlling {
 			dot()
 		}
-		ui.Text(c, hostName).Margin(0, 4, 0, 2).FontSize(11).FontWeight(600).TextColor(white).SingleLine().
+		ui.Text(c, hostName).Margin(0, 4, 0, 2).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(white).SingleLine().
 			Shrink(1).MinWidth(0).MaxWidth(120).Ellipsis("…")
 
 		if st.target.Kind == "display" && st.phase == remoteDesktopStreaming {
@@ -256,7 +256,7 @@ func (r *Controller) renderRDMiniBar(c *ui.Context, ch rdChromePalette, tx local
 			btn := ui.ButtonBase(c.Key("rd-pip-temp-control-btn")).Height(20).Padding(0, 8).Radius(10).
 				Center().Shrink(0).Background(bg).Label(label).Tooltip(label)
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+				ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 			})
 			btn.OnClick(func() { r.toggleRDFloatingPiPTempControl(st) })
 		}
@@ -326,13 +326,13 @@ func (r *Controller) renderRDMiniStatus(c *ui.Context, ch rdChromePalette, tx lo
 		if busy {
 			kit.RenderPixelOrbitSpinner(c, 20, true, kit.Colors(true), r.host.MotionDisabled(c))
 		}
-		ui.Text(c, message).FontSize(12).LineHeight(1.45).TextColor(ch.fgPrimary).TextAlign(ui.Center).MaxLines(3)
+		ui.Text(c, message).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(ch.fgPrimary).TextAlign(ui.Center).MaxLines(3)
 		ui.Row(c).Gap(8).Children(func() {
 			button := func(key, label string, bg ui.Color, onClick func()) {
 				btn := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, 12).Radius(13).Center().
 					Background(bg).Label(label)
 				btn.Children(func() {
-					ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+					ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 				})
 				btn.OnClick(onClick)
 			}

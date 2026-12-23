@@ -238,6 +238,6 @@ func renderApprovalRiskPill(
 	}
 	ui.Row(c).Padding(2, 7).Radius(5).Shrink(0).
 		Background(fg.Alpha(0.14)).Border(0.5, fg.Alpha(0.28)).Children(func() {
-		ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, lbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 }

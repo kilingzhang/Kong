@@ -201,9 +201,9 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 					row.Children(func() {
 						ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 							Background(p.Accent.Alpha(0.12)).Children(func() {
-							ui.Text(c, item.badge).Font(a.Host.MonoFontFamily()).FontSize(13).FontWeight(700).TextColor(p.Accent).SingleLine()
+							ui.Text(c, item.badge).Font(a.Host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 						})
-						ui.Text(c, item.Label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(c, item.Label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
 					})
 					row.OnClick(func() {
 						a.Host.TouchHapticSelection(c)
@@ -257,7 +257,7 @@ func (a *Controller) renderComposerSuggestionAccept(c *ui.Context, fc *composerR
 	if touchSug {
 		pillPadX = 10
 		pillRadius = chipHeight / 2
-		pillFontSize = 12
+		pillFontSize = kit.FontLabel
 		pillBg = p.Accent.Alpha(0.11)
 		pillBorder = p.Accent.Alpha(0.24)
 		pillTextCol = p.Accent
@@ -283,7 +283,7 @@ func (a *Controller) renderComposerSuggestionAccept(c *ui.Context, fc *composerR
 			if touchSug {
 				pillLabel = tx.AgentPromptSuggestionTouchPill()
 			}
-			ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(500).TextColor(pillTextCol).SingleLine()
+			ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(kit.WeightMedium).TextColor(pillTextCol).SingleLine()
 		})
 	})
 	suggested := fc.offeredSuggestion

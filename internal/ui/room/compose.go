@@ -456,7 +456,7 @@ func (v *view) composer(c *ui.Context) {
 	p, tx, e, st := v.p, v.tx, v.e, v.st
 	if e.State == agentproto.RoomStateEnded {
 		ui.Row(c.Key("room-ended-note")).FillWidth().Justify(ui.Center).Padding(6, 0).Children(func() {
-			ui.Text(c, tx.RoomEndedNote()).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.RoomEndedNote()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		return
 	}

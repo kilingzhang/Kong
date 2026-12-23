@@ -392,7 +392,7 @@ func (s *Controller) aiProvidersSubpage(c *ui.Context, p kit.Palette, card ui.Co
 	kit.SettingsCard(c, card, func() {
 		if len(nc.AI.Providers) == 0 {
 			ui.Column(c.Key("ai-providers-empty")).FillWidth().Padding(10, 0).Gap(4).Children(func() {
-				ui.Text(c, tx.AiProvidersEmptyHint()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.AiProvidersEmptyHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			return
 		}
@@ -416,16 +416,16 @@ func (s *Controller) renderAIProviderListRow(c *ui.Context, p kit.Palette, tx lo
 	ui.Row(c.Key("ai-provider-row-"+prov.ID)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Column(c).Grow(1).MinWidth(180).Gap(3).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, prov.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, prov.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				kit.SettingsTagBadge(c, p, tx.AiProvidersProtocolOpenAI())
 				if isDefault {
 					ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.14)).Shrink(0).Children(func() {
-						ui.Text(c, tx.AiProvidersDefaultBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+						ui.Text(c, tx.AiProvidersDefaultBadge()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 					})
 				}
 				if !prov.Enabled {
 					ui.Box(c).Padding(1, 6).Radius(5).Background(p.SurfaceSubtle).Shrink(0).Children(func() {
-						ui.Text(c, tx.AiProvidersDisabledBadge()).FontSize(10.5).TextColor(p.Muted).SingleLine()
+						ui.Text(c, tx.AiProvidersDisabledBadge()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 					})
 				}
 				if prov.HasAPIKey {
@@ -436,7 +436,7 @@ func (s *Controller) renderAIProviderListRow(c *ui.Context, p kit.Palette, tx lo
 			if prov.DefaultModel != "" {
 				detail += " · " + prov.DefaultModel
 			}
-			ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			ui.Text(c, detail).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if !isDefault {
@@ -513,7 +513,7 @@ func (s *Controller) renderAIProviderEditorModelRow(c *ui.Context, p kit.Palette
 	st := &s.AIProviders
 	ui.Column(c.Key("ai-prov-edit-model-sec")).FillWidth().Padding(9, 0).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-			ui.Text(c, tx.AiProvidersModelLabel()).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(140)
+			ui.Text(c, tx.AiProvidersModelLabel()).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(140)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				kit.SettingsTextField(c, "ai-prov-edit-model", &st.Draft.DefaultModel, tx.AiProvidersModelLabel(), tx.AiProvidersModelPlaceholder(), 200)
 				if len(st.Probe.Models) > 0 {
@@ -539,7 +539,7 @@ func (s *Controller) renderAIProviderEditorModelRow(c *ui.Context, p kit.Palette
 			})
 		})
 		if st.Probe.ModelsErr != "" {
-			ui.Text(c, st.Probe.ModelsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, st.Probe.ModelsErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	})
 }
@@ -550,7 +550,7 @@ func (s *Controller) renderAIProviderEditorBackgroundModelRow(c *ui.Context, p k
 	st := &s.AIProviders
 	ui.Column(c.Key("ai-prov-edit-bg-model-sec")).FillWidth().Padding(9, 0).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
-			ui.Text(c, tx.AiProvidersBackgroundModelLabel()).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(140)
+			ui.Text(c, tx.AiProvidersBackgroundModelLabel()).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(140)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				kit.SettingsTextField(c, "ai-prov-edit-bg-model", &st.Draft.BackgroundModel, tx.AiProvidersBackgroundModelLabel(), tx.AiProvidersBackgroundModelPlaceholder(), 200)
 				if len(st.Probe.Models) > 0 {
@@ -572,7 +572,7 @@ func (s *Controller) renderAIProviderEditorBackgroundModelRow(c *ui.Context, p k
 				}
 			})
 		})
-		ui.Text(c, tx.AiProvidersBackgroundModelDesc()).FontSize(11.5).TextColor(p.Muted)
+		ui.Text(c, tx.AiProvidersBackgroundModelDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 	})
 }
 
@@ -580,10 +580,10 @@ func (s *Controller) renderAIProviderEditorKeyRow(c *ui.Context, p kit.Palette, 
 	st := &s.AIProviders
 	ui.Row(c.Key("ai-prov-edit-key-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Row(c).Grow(1).MinWidth(140).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.AiProvidersAPIKeyLabel()).FontSize(13).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.AiProvidersAPIKeyLabel()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
 			if st.Draft.HasAPIKey && !st.Draft.ClearAPIKey {
 				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-					ui.Text(c, tx.AiProvidersAPIKeySaved()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.AiProvidersAPIKeySaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 			}
 		})
@@ -632,11 +632,11 @@ func (s *Controller) renderAIProviderEditorActions(c *ui.Context, p kit.Palette,
 				if st.Probe.TestOK {
 					col = p.Accent
 				}
-				ui.Text(c, st.Probe.TestMsg).FontSize(11.5).TextColor(col).Selectable()
+				ui.Text(c, st.Probe.TestMsg).FontSize(kit.FontLabel).TextColor(col).Selectable()
 			}
 		})
 		if st.ValidationErr != "" {
-			ui.Text(c, st.ValidationErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, st.ValidationErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		}
 	})
 }

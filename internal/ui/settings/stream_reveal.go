@@ -54,8 +54,8 @@ func (s *Controller) renderStreamRevealSettings(
 	kit.SettingsRule(c, p)
 	ui.Column(c).FillWidth().Padding(10, 0).Gap(8).Children(func() {
 		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			ui.Text(c, tx.InterfaceStreamReveal()).FontSize(13).TextColor(p.Text)
-			ui.Text(c, tx.InterfaceStreamRevealDesc()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.InterfaceStreamReveal()).FontSize(kit.FontBody).TextColor(p.Text)
+			ui.Text(c, tx.InterfaceStreamRevealDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		s.renderStreamRevealEffectChips(c, p, tx, curEffect, disableMotion, func(next string) {
 			f.StreamRevealEffect = next
@@ -128,17 +128,17 @@ func (s *Controller) renderStreamRevealEffectChips(
 			bg := p.SurfaceSubtle
 			border := p.Border
 			fg := p.Text
-			weight := 400
+			weight := kit.WeightRegular
 			if selected {
 				bg = p.Accent.Alpha(0.12)
 				border = p.Accent.Alpha(0.55)
 				fg = p.Accent
-				weight = 600
+				weight = kit.WeightStrong
 			} else if btn.Hovered() {
 				bg = p.Hover
 			}
 			btn.Background(bg).Border(1, border).Children(func() {
-				ui.Text(c, opt.label).FontSize(12.5).FontWeight(weight).TextColor(fg).SingleLine()
+				ui.Text(c, opt.label).FontSize(kit.FontBody).FontWeight(weight).TextColor(fg).SingleLine()
 			})
 			kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
 			btn.OnClick(func() {
@@ -192,7 +192,7 @@ func (s *Controller) renderStreamRevealPreview(
 			ui.Box(c.Key(fmt.Sprintf("stream-reveal-preview-%s-%s-%d", curEffect, curUnit, previewSt.seq))).
 				Grow(1).MinWidth(0).Children(func() {
 				if disableMotion && curEffect != prefs.StreamRevealOff {
-					ui.Text(c, tx.StreamRevealDisabledByMotion()).FontSize(12).TextColor(p.Muted)
+					ui.Text(c, tx.StreamRevealDisabledByMotion()).FontSize(kit.FontLabel).TextColor(p.Muted)
 					return
 				}
 				uiFont := f.FontFamily
@@ -231,7 +231,7 @@ func (s *Controller) renderStreamRevealPreview(
 				if disableMotion || curEffect == prefs.StreamRevealOff {
 					col = p.Muted
 				}
-				ui.Text(c, tx.StreamRevealReplay()).FontSize(12).TextColor(col).SingleLine()
+				ui.Text(c, tx.StreamRevealReplay()).FontSize(kit.FontLabel).TextColor(col).SingleLine()
 			})
 			kit.ApplyTouchPressScale(c, replayBtn, 0.96, disableMotion)
 			replayBtn.OnClick(onReplay)

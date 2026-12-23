@@ -88,13 +88,13 @@ func (a *Controller) renderAgentSessionWarning(
 			kit.StatusErrorIcon.StandardView(c, p.Warning)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Padding(2, 0, 2, 0).Children(func() {
-			title := ui.Text(c, msg.title).FontSize(12.5).TextColor(p.Text).Selectable()
+			title := ui.Text(c, msg.title).FontSize(kit.FontBody).TextColor(p.Text).Selectable()
 			if msg.detail == "" {
-				title.FontWeight(500)
+				title.FontWeight(kit.WeightMedium)
 				return
 			}
-			title.FontWeight(600)
-			ui.Text(c, msg.detail).FontSize(12).TextColor(tones.Secondary).Selectable()
+			title.FontWeight(kit.WeightStrong)
+			ui.Text(c, msg.detail).FontSize(kit.FontLabel).TextColor(tones.Secondary).Selectable()
 			if stacked && msg.snippet != "" {
 				ui.Row(c).Padding(6, 0, 0, 0).Children(copyButton)
 			}

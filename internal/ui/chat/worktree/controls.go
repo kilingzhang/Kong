@@ -30,7 +30,7 @@ func (ctrl *Controller) renderLockedWorktreeChip(c *ui.Context, args ControlsArg
 	lockedBtn.Children(func() {
 		kit.AgentBranchIcon.StandardView(c, p.Accent).Shrink(0)
 		if !iconOnlyBranch {
-			ui.Text(c, pillLabel).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(170).MinWidth(0)
+			ui.Text(c, pillLabel).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(170).MinWidth(0)
 		}
 	})
 	lockedBtn.OnClick(func() {
@@ -69,7 +69,7 @@ func (ctrl *Controller) renderLockedBranchChip(c *ui.Context, args ControlsArgs)
 	btn.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
 		kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		if !args.IconOnlyBranch {
-			ui.Text(c, currentBranch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
+			ui.Text(c, currentBranch).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
 		}
 	})
 }

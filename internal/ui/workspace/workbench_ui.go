@@ -49,7 +49,7 @@ func (w *Controller) renderWorkbenchTopBarBadge(c *ui.Context, rc *rightPanelRen
 	}
 	btn.Children(func() {
 		badgeIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, lbl).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().MaxWidth(160).Ellipsis("…")
+		ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().MaxWidth(160).Ellipsis("…")
 		if isHost {
 			dotCol := tones.Tertiary
 			if w.host.HasControlBackendFor(kit.NormalizeServerID(rc.sid)) {
@@ -104,7 +104,7 @@ func (w *Controller) renderWorkbenchAIChatToggleButton(c *ui.Context, rc *rightP
 	}
 	btn.Children(func() {
 		kit.RpSideChatIcon.StandardView(c, fg).Shrink(0)
-		ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 		if !chatOpen && (running || unread) {
 			ui.Box(c).Key("rp-wb-ai-dot-"+blk.ID).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
 		}
@@ -133,7 +133,7 @@ func (w *Controller) renderDockedWorkbenchChatHeaderTitle(c *ui.Context, hc *lea
 		}
 		ui.Box(c.Key("wb-dock-temp-"+blk.ID)).Height(18).Padding(0, 6).Radius(5).Center().Shrink(0).
 			Background(p.SurfaceSubtle).Children(func() {
-			ui.Text(c, dirName).FontSize(10.5).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
+			ui.Text(c, dirName).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
 		})
 		ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)
 	}

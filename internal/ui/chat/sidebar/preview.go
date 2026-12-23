@@ -194,7 +194,7 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 		panel.Children(func() {
 			s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
 				Theme: t, Session: sess, Source: title,
-				FontSize: 12.5, FontWeight: 500, MaxLines: 2, TextColor: sideTones.TitleActive,
+				FontSize: kit.FontBody, FontWeight: kit.WeightMedium, MaxLines: 2, TextColor: sideTones.TitleActive,
 			}).
 				Shrink(1).MinWidth(0)
 			ui.Column(c).Gap(4).MinWidth(0).Children(func() {
@@ -228,12 +228,12 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 						} else {
 							kit.EngineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0).Label(engineLabel)
 						}
-						ui.Text(c, modelLabel).FontSize(11.5).TextColor(sideTones.Meta).
+						ui.Text(c, modelLabel).FontSize(kit.FontLabel).TextColor(sideTones.Meta).
 							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
 					if meta.devices.Files != "" {
 						kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
-							Devices: meta.devices, Dark: t.Dark, FontSize: 11.5, Color: sideTones.Meta, NameMaxWidth: 120,
+							Devices: meta.devices, Dark: t.Dark, FontSize: kit.FontLabel, Color: sideTones.Meta, NameMaxWidth: 120,
 						}).Shrink(0)
 					}
 				})
@@ -391,7 +391,7 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 				}
 			}
 			if prev.StatusTitle != "" {
-				ui.Text(c, prev.StatusTitle).FontSize(11).FontWeight(600).
+				ui.Text(c, prev.StatusTitle).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 					TextColor(statusColor).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			} else {
 				ui.Spacer(c)
@@ -408,7 +408,7 @@ func (s *Controller) renderHoverCardPreviewSection(c *ui.Context, spec hoverCard
 			if prev.StatusKind == "error" {
 				snippetTone = statusColor
 			}
-			s.renderSessionPreviewSnippet(c, t, spec.sess, prev, previewSnippetOpts{maxLines: 3, fontSize: 11.5, lineHeight: 1.42}, snippetTone)
+			s.renderSessionPreviewSnippet(c, t, spec.sess, prev, previewSnippetOpts{maxLines: 3, fontSize: kit.FontLabel, lineHeight: 1.42}, snippetTone)
 		}
 		actionHovered = s.renderHoverCardActions(c, spec)
 	})
@@ -446,7 +446,7 @@ func renderTriageDiffTestChips(
 			ui.Row(c).Padding(1, 5).Radius(4).Shrink(0).
 				Background(p.Text.Alpha(0.06)).Children(func() {
 				ui.Text(c, tx.DecisionDeckDiffStats(prev.AddedLines, prev.DeletedLines)).
-					FontSize(10.5).FontWeight(500).FontFeatures("tnum").
+					FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 					TextColor(sideTones.TitleRecede).SingleLine()
 			})
 		}
@@ -454,7 +454,7 @@ func renderTriageDiffTestChips(
 			ui.Row(c).Padding(1, 5).Radius(4).Shrink(0).
 				Background(p.Text.Alpha(0.06)).Children(func() {
 				ui.Text(c, tx.SidebarPreviewChangedFiles(prev.ChangedFiles)).
-					FontSize(10.5).FontWeight(500).FontFeatures("tnum").
+					FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 					TextColor(sideTones.TitleRecede).SingleLine()
 			})
 		}
@@ -467,7 +467,7 @@ func renderTriageDiffTestChips(
 			}
 			ui.Row(c).Padding(1, 5).Radius(4).Shrink(0).
 				Background(fg.Alpha(0.14)).Children(func() {
-				ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, lbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 		}
 	})
@@ -495,7 +495,7 @@ func (s *Controller) renderHoverCardActions(c *ui.Context, spec hoverCardPreview
 			}
 		}
 		btn.Children(func() {
-			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 		})
 		btn.OnClick(func() {
 			s.h.TouchHapticSelection(c)

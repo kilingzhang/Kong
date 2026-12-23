@@ -341,10 +341,10 @@ func (ex *Controller) renderSkillResources(c *ui.Context, p kit.Palette, tx loca
 	}
 	ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.FilePreviewSkillResources()).FontSize(11).FontWeight(600).TextColor(p.Muted).SingleLine()
+		ui.Text(c, tx.FilePreviewSkillResources()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
 		if fm.FolderTokens > 0 {
 			ui.Text(c, tx.FilePreviewSkillFolderTokens(formatTokenCount(fm.FolderTokens))).
-				FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+				FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 	})
 	maxRows := min(len(fm.Resources), 8)
@@ -357,29 +357,29 @@ func (ex *Controller) renderSkillResources(c *ui.Context, p kit.Palette, tx loca
 		}
 		row.Children(func() {
 			kit.FilePreviewIconForPath(res.AbsPath).StandardView(c, p.Muted)
-			ui.Text(c, res.RelPath).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Text).
+			ui.Text(c, res.RelPath).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Text).
 				SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 			if res.Referenced {
-				ui.Text(c, "•").FontSize(11).TextColor(p.Accent).SingleLine()
+				ui.Text(c, "•").FontSize(kit.FontCaption).TextColor(p.Accent).SingleLine()
 			}
 			if res.Tokens > 0 {
 				ui.Text(c, tx.FilePreviewStatusTokens(formatTokenCount(res.Tokens))).
-					FontSize(10).TextColor(p.Tertiary).SingleLine()
+					FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
 			}
-			ui.Text(c, kit.FormatByteSize(res.Size)).FontSize(10).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, kit.FormatByteSize(res.Size)).FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
 		})
 		row.OnClick(func() { ex.openPreviewFileFromCard(c, blockID, fp, res.AbsPath) })
 	}
 	if len(fm.Resources) > maxRows {
-		ui.Text(c, "+"+strconv.Itoa(len(fm.Resources)-maxRows)).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, "+"+strconv.Itoa(len(fm.Resources)-maxRows)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 	}
 	if len(fm.MissingRefs) > 0 {
 		ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
 			ui.Text(c, tx.FilePreviewSkillMissingRefs(len(fm.MissingRefs))).
-				FontSize(10.5).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
-			ui.Text(c, strings.Join(fm.MissingRefs, ", ")).Font(ex.host.MonoFontFamily()).FontSize(10).
+				FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
+			ui.Text(c, strings.Join(fm.MissingRefs, ", ")).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
 				TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MaxWidthPercent(55)
 		})
 	}
@@ -398,9 +398,9 @@ func (ex *Controller) renderAgentContextCard(c *ui.Context, p kit.Palette, tx lo
 				kit.ContextIcon.StandardView(c, p.InfoOnContainer)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.FilePreviewAgentContext()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.FilePreviewAgentContext()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 				ui.Text(c, tx.FilePreviewAgentContextSummary(len(ctx.Files), formatTokenCount(ctx.TotalTokens))).
-					FontSize(10.5).TextColor(p.Muted).SingleLine()
+					FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			})
 		})
 		for i, file := range ctx.Files {
@@ -415,13 +415,13 @@ func (ex *Controller) renderAgentContextCard(c *ui.Context, p kit.Palette, tx lo
 			}
 			row.Children(func() {
 				kit.FilePreviewIconForPath(file.Path).StandardView(c, p.Muted)
-				ui.Text(c, file.DisplayPath).Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Text).
+				ui.Text(c, file.DisplayPath).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 				if file.Root {
-					ui.Text(c, tx.FilePreviewAgentContextCurrent()).FontSize(9.5).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.FilePreviewAgentContextCurrent()).FontSize(kit.FontMicro).TextColor(p.Accent).SingleLine()
 				} else {
 					ui.Text(c, tx.FilePreviewStatusTokens(formatTokenCount(file.Tokens))).
-						FontSize(10).TextColor(p.Tertiary).SingleLine()
+						FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
 				}
 			})
 			if !file.Root {
@@ -429,15 +429,15 @@ func (ex *Controller) renderAgentContextCard(c *ui.Context, p kit.Palette, tx lo
 			}
 		}
 		if len(ctx.Files) > 8 {
-			ui.Text(c, "+"+strconv.Itoa(len(ctx.Files)-8)).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, "+"+strconv.Itoa(len(ctx.Files)-8)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 		if len(ctx.Missing) > 0 {
 			ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 				Background(p.DangerContainer).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
 				ui.Text(c, tx.FilePreviewAgentContextMissing(len(ctx.Missing))).
-					FontSize(10.5).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
-				ui.Text(c, strings.Join(ctx.Missing, ", ")).Font(ex.host.MonoFontFamily()).FontSize(10).
+					FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
+				ui.Text(c, strings.Join(ctx.Missing, ", ")).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
 					TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MaxWidthPercent(55)
 			})
 		}
@@ -447,8 +447,8 @@ func (ex *Controller) renderAgentContextCard(c *ui.Context, p kit.Palette, tx lo
 				Background(p.WarningContainer).Tooltip(tip).Children(func() {
 				kit.StatusBlockedIcon.StandardView(c, p.WarningOnContainer)
 				ui.Text(c, tx.FilePreviewAgentContextDuplicates(len(ctx.DuplicateSections))).
-					FontSize(10.5).TextColor(p.WarningOnContainer).SingleLine().MinWidth(0).Grow(1)
-				ui.Text(c, strings.Join(ctx.DuplicateSections, ", ")).Font(ex.host.MonoFontFamily()).FontSize(10).
+					FontSize(kit.FontCaption).TextColor(p.WarningOnContainer).SingleLine().MinWidth(0).Grow(1)
+				ui.Text(c, strings.Join(ctx.DuplicateSections, ", ")).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
 					TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MaxWidthPercent(55)
 			})
 		}

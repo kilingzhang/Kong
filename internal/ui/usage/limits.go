@@ -144,14 +144,14 @@ func (u *Controller) renderUsageLimitsEmptyState(c *ui.Context, args usageLimits
 		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).AlignItems(ui.Center)
 	card.Children(func() {
 		kit.UsageIcon.StandardView(c, p.Muted)
-		ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+		ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		body := tx.UsageLimitsEmptyBody()
 		if antigravityAuthUnavailable {
 			body = tx.UsageLimitsAntigravityAuthUnavailable()
 		} else if onlyAPIKey {
 			body = tx.UsageLimitsApiKeyNote()
 		}
-		ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
+		ui.Text(c, body).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			kit.SettingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
 				u.selectUsageMetric("cost")
@@ -165,7 +165,7 @@ func (u *Controller) renderUsageLimitsEmptyState(c *ui.Context, args usageLimits
 		ui.Column(c).FillWidth().Margin(12, 0, 0, 0).Padding(10, 12).Radius(10).
 			Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Selectable().Children(func() {
 			for _, msg := range hostErrors {
-				ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
+				ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer)
 			}
 		})
 	}
@@ -175,7 +175,7 @@ func (u *Controller) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette,
 	if u.HostData.RedeemErr != "" {
 		kit.ApplyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
 			Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-			ui.Text(c, u.HostData.RedeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, u.HostData.RedeemErr).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 			cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 			if kit.TouchHover(c, cls) {
 				cls.Background(p.Hover)
@@ -188,7 +188,7 @@ func (u *Controller) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette,
 	if u.HostData.RedeemStatus != "" {
 		kit.ApplyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
 			Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-			ui.Text(c, u.HostData.RedeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
+			ui.Text(c, u.HostData.RedeemStatus).FontSize(kit.FontLabel).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
 			cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 			if kit.TouchHover(c, cls) {
 				cls.Background(p.Hover)
@@ -215,7 +215,7 @@ func (u *Controller) renderUsageLimitsSection(
 	targetIDs := u.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
 		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
-			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
+			ui.Text(c, tx.UsageEmptyHosts()).FontSize(kit.FontBody).TextColor(p.Muted)
 		})
 		return
 	}
@@ -307,7 +307,7 @@ func (u *Controller) renderUsageLimitsSection(
 			ui.Column(c.Key("pool-" + string(prov))).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					usageProviderIcon(prov).StandardView(c, provColor)
-					ui.Text(c, usageProviderDisplayName(prov)).FontSize(14).FontWeight(600).TextColor(p.Text)
+					ui.Text(c, usageProviderDisplayName(prov)).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 					ui.Box(c).Grow(1)
 					if pool.HasCredits && (len(pool.Accounts) > 1 || len(pool.Windows) == 0) {
 						depleted := pool.TotalCreditsBalance == "0" && !pool.CreditsUnlimited
@@ -317,7 +317,7 @@ func (u *Controller) renderUsageLimitsSection(
 							badgeTxt = tx.UsageLimitsCreditsUnlimitedBadge()
 						}
 						ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
-							ui.Text(c, badgeTxt).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+							ui.Text(c, badgeTxt).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(fg).SingleLine()
 						})
 					}
 					if pool.HasChatGPTSharing {
@@ -328,7 +328,7 @@ func (u *Controller) renderUsageLimitsSection(
 							btn.Background(p.Hover)
 						}
 						btn.Children(func() {
-							ui.Text(c, tx.UsageManageChatGPT()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+							ui.Text(c, tx.UsageManageChatGPT()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 							kit.ExternalOpenIcon.StandardView(c, p.Muted)
 						})
 						hostID := ""
@@ -350,7 +350,7 @@ func (u *Controller) renderUsageLimitsSection(
 			ui.Column(c.Key("usage-limits-errors")).FillWidth().Padding(10, 12).Radius(10).
 				Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Children(func() {
 				for _, msg := range allErrors {
-					ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
+					ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(p.WarningOnContainer)
 				}
 			})
 		}
@@ -380,22 +380,22 @@ func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, 
 
 	renderSummary := func() {
 		ui.Column(c).MinWidth(168).Shrink(0).Gap(4).Children(func() {
-			ui.Text(c, winTitle).FontSize(12).FontWeight(500).TextColor(p.Muted).SingleLine()
+			ui.Text(c, winTitle).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
 			if winDesc != "" {
-				ui.Text(c, winDesc).FontSize(11).TextColor(p.Muted).MaxWidth(220)
+				ui.Text(c, winDesc).FontSize(kit.FontCaption).TextColor(p.Muted).MaxWidth(220)
 			}
 			if spendShown {
 				renderSpendHeadline(c, p, tx, win.Spend)
 			} else {
 				remStr := fmt.Sprintf("%d", win.RemainingPercent)
 				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					kit.ApplyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+					kit.ApplyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 				})
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if spendShown && !spendUnlimited {
 					ui.Text(c, tx.UsageLimitsRemaining(fmt.Sprintf("%d", win.RemainingPercent))).
-						FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+						FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 				}
 				if spendShown {
 					if reached, known := win.Spend.SpendCapReached(); known && reached && !spendUnlimited {
@@ -407,14 +407,14 @@ func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, 
 				}
 				if win.Pace.Valid {
 					paceTxt, paceCol := usagePaceTextAndColor(win.Pace, p, tx)
-					ui.Text(c, paceTxt).FontSize(11.5).TextColor(paceCol).SingleLine()
+					ui.Text(c, paceTxt).FontSize(kit.FontLabel).TextColor(paceCol).SingleLine()
 				}
 				if !spendUnlimited && len(win.Segments) > 1 && win.NextRefillAt != "" && win.NextRefillPct > 0 {
 					if rt, err := time.Parse(time.RFC3339, win.NextRefillAt); err == nil {
 						rem := rt.Sub(now)
 						if rem > 0 {
 							refillTxt := tx.UsageLimitsNextRefill(fmt.Sprintf("%d", win.NextRefillPct), kongproto.FormatCompactDuration(rem))
-							ui.Text(c, refillTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+							ui.Text(c, refillTxt).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 						}
 					}
 				}
@@ -456,7 +456,7 @@ const spendAmountSlot = "\x00"
 func usageTextBadge(c *ui.Context, p kit.Palette, text string, alerted bool) {
 	bg, fg := usageCreditsBadgeColors(p, alerted)
 	ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
-		ui.Text(c, text).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, text).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 	})
 }
 
@@ -476,11 +476,11 @@ func renderSpendHeadline(c *ui.Context, p kit.Palette, tx locales.Messages, spen
 	}
 	ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
 		if before != "" {
-			ui.Text(c, before).FontSize(13).TextColor(p.Muted).SingleLine()
+			ui.Text(c, before).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine()
 		}
-		kit.ApplyNumericRollTransition(c, ui.Text(c, used).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+		kit.ApplyNumericRollTransition(c, ui.Text(c, used).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 		if after != "" {
-			ui.Text(c, after).FontSize(13).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+			ui.Text(c, after).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 		}
 	})
 }
@@ -546,8 +546,8 @@ func (u *Controller) renderUnlimitedSpendAccountRow(c *ui.Context, pc usagePoolR
 	btn.Background(p.SurfaceSubtle).Border(1, borderCol)
 	btn.Children(func() {
 		ui.Row(c).Fill().Padding(0, 10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, u.segmentDisplayName(seg)).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+			ui.Text(c, u.segmentDisplayName(seg)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 		})
 	})
 	btn.OnClick(func() { u.toggleSegmentPopover(segKey) })
@@ -642,13 +642,13 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 			bg, fg := usageCreditsBadgeColors(p, kongproto.IsDepletedCredits(seg.Credits))
 			ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
 				ui.Text(c, creditsBadgeTxt).
-					FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+					FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(fg).SingleLine()
 			})
 		}
 		if seg.ResetCredits != nil && seg.ResetCredits.AvailableCount > 0 {
 			ui.Box(c).Padding(2, 5).Radius(4).Background(p.AccentContainer).Children(func() {
 				ui.Text(c, fmt.Sprintf("↻%d", seg.ResetCredits.AvailableCount)).
-					FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
+					FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
 			})
 		}
 		if seg.ResetsAt != "" {
@@ -659,7 +659,7 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 					durTxt = "0m"
 				}
 				ui.Box(c).Padding(2, 5).Radius(4).Background(trackBg.Alpha(0.88)).Children(func() {
-					ui.Text(c, "↻ "+durTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+					ui.Text(c, "↻ "+durTxt).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 				})
 			}
 		}
@@ -667,9 +667,9 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 	if stackedSeg {
 		ui.Column(c).Fill().Padding(6, 10).Gap(4).Justify(ui.Center).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, nameText).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Text(c, nameText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if multi {
-					ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+					ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 				}
 			})
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(renderBadges)
@@ -678,9 +678,9 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 	}
 	ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
-			ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(c, nameText).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
 			if multi {
-				ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+				ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderBadges)
@@ -699,18 +699,18 @@ func (u *Controller) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc 
 		}
 		ui.Column(c).FillWidth().Gap(7).Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, usageWindowTitle(win, tx)).FontSize(12.5).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, usageWindowTitle(win, tx)).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				// The compatibility percentage of an uncapped account is not a figure to show.
 				headerValue := tx.UsageLimitsRemaining(fmt.Sprintf("%d", seg.RemainingPercent))
 				if seg.Spend != nil && !seg.Spend.HasCap() {
 					headerValue = segmentValueText(tx, seg)
 				}
-				ui.Text(c, headerValue).FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
+				ui.Text(c, headerValue).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).FontFeatures("tnum").TextColor(p.Text)
 			})
 			detailRow := func(label, value string) {
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, label).FontSize(11.5).TextColor(p.Muted)
-					ui.Text(c, value).FontSize(11.5).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+					ui.Text(c, label).FontSize(kit.FontLabel).TextColor(p.Muted)
+					ui.Text(c, value).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Text).SingleLine()
 				})
 			}
 			if seg.Email != "" {
@@ -725,8 +725,8 @@ func (u *Controller) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc 
 				}
 				emailBtn.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, tx.UsageLimitsAccountLabel()).FontSize(11.5).TextColor(p.Muted)
-						ui.Text(c, shownEmail).FontSize(11.5).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.UsageLimitsAccountLabel()).FontSize(kit.FontLabel).TextColor(p.Muted)
+						ui.Text(c, shownEmail).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine()
 					})
 				})
 				emailBtn.OnClick(func() {
@@ -829,7 +829,7 @@ func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg
 	if seg.ZeroSpendCap {
 		ui.Box(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).
 			Border(1, p.BorderStrong).Center().Children(func() {
-			ui.Text(c, tx.UsageLimitsZeroCap()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.UsageLimitsZeroCap()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 		})
 		return
 	}

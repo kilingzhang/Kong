@@ -181,21 +181,21 @@ func (ctrl *Controller) resolveAnsweredChipDisplay(v reqTranslationView, tx loca
 }
 
 type translatedMarkdownBlockOpts struct {
-	Theme        *ui.Theme
-	Palette      kit.Palette
-	Tones        kit.AgentTones
-	BlockID      string
-	Key          string
-	Primary      string
-	RailZh       string
-	Style        AgentMarkdownStyle
-	RailStyle    AgentMarkdownStyle
-	PrimaryTone  ui.Color
-	PrimarySize  float32
-	PrimaryWt    int
-	MaxLines     int
-	PrimaryGrow  bool
-	Streaming    bool
+	Theme       *ui.Theme
+	Palette     kit.Palette
+	Tones       kit.AgentTones
+	BlockID     string
+	Key         string
+	Primary     string
+	RailZh      string
+	Style       AgentMarkdownStyle
+	RailStyle   AgentMarkdownStyle
+	PrimaryTone ui.Color
+	PrimarySize float32
+	PrimaryWt   int
+	MaxLines    int
+	PrimaryGrow bool
+	Streaming   bool
 }
 
 func (ctrl *Controller) renderTranslatedTextBlock(c *ui.Context, opts translatedMarkdownBlockOpts) {
@@ -219,7 +219,7 @@ func (ctrl *Controller) renderTranslatedTextBlock(c *ui.Context, opts translated
 			} else {
 				sz := opts.PrimarySize
 				if sz <= 0 {
-					sz = 13.5
+					sz = kit.FontReading
 				}
 				txt := ui.Text(c, cleanAgentLabel(opts.Primary)).FontSize(sz).FillWidth().MinWidth(0)
 				if opts.PrimaryTone.A > 0 {
@@ -274,7 +274,7 @@ func (ctrl *Controller) renderBilingualSubtextRail(c *ui.Context, opts translate
 			}); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				txt := ui.Text(c, cleanAgentLabel(opts.RailZh)).FontSize(12).TextColor(opts.Tones.Secondary).FillWidth().MinWidth(0)
+				txt := ui.Text(c, cleanAgentLabel(opts.RailZh)).FontSize(kit.FontLabel).TextColor(opts.Tones.Secondary).FillWidth().MinWidth(0)
 				if opts.MaxLines > 0 {
 					txt.MaxLines(opts.MaxLines).Ellipsis("…")
 				}
@@ -284,12 +284,12 @@ func (ctrl *Controller) renderBilingualSubtextRail(c *ui.Context, opts translate
 }
 
 type requestTranslationStatusPillOpts struct {
-	Palette   kit.Palette
-	Tones     kit.AgentTones
-	Tx        locales.Messages
-	Key       string
-	View      reqTranslationView
-	OnRetry   func()
+	Palette kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	Key     string
+	View    reqTranslationView
+	OnRetry func()
 }
 
 func (ctrl *Controller) renderRequestTranslationStatusPill(c *ui.Context, opts requestTranslationStatusPillOpts) {
@@ -308,7 +308,7 @@ func (ctrl *Controller) renderRequestTranslationStatusPill(c *ui.Context, opts r
 			btn.Background(opts.Palette.Danger.Alpha(0.18))
 		}
 		btn.Children(func() {
-			ui.Text(c, opts.Tx.ChatTransRetry()).FontSize(10.5).FontWeight(500).TextColor(opts.Palette.Danger).SingleLine()
+			ui.Text(c, opts.Tx.ChatTransRetry()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(opts.Palette.Danger).SingleLine()
 		})
 		btn.OnClick(func() {
 			if opts.OnRetry != nil {

@@ -246,7 +246,7 @@ func (a *Controller) renderDraftFiles(c *ui.Context, args botTimelineRowArgs, d 
 		for i, name := range d.Files {
 			ui.Row(c.Key(i)).MinWidth(0).MaxWidth(240).Height(24).Padding(0, 8).Gap(5).Radius(6).AlignItems(ui.Center).Background(args.T.Text.Alpha(.05)).Children(func() {
 				kit.AgentPaperclipIcon.DrawView(c, 11, args.Tones.Secondary, 0, true).Shrink(0)
-				ui.Text(c, name).FontSize(a.Host.ScaledDocFont(12)).TextColor(args.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+				ui.Text(c, name).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).TextColor(args.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
 			})
 		}
 	})
@@ -294,7 +294,7 @@ func (a *Controller) renderDraftChoice(c *ui.Context, args botTimelineRowArgs, e
 		btn.Background(args.P.Hover)
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(a.Host.ScaledDocFont(12)).TextColor(tones.Secondary).SingleLine()
+		ui.Text(c, label).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).TextColor(tones.Secondary).SingleLine()
 		kit.WSChevronDownIcon.DrawView(c, 9, tones.Tertiary, 0, true)
 	})
 	choose := func(off bool) func() {

@@ -48,7 +48,7 @@ func (ctl *Controller) renderTriggers(c *ui.Context, p kit.Palette, tx locales.M
 			kit.ApplyHoverColorTransition(c, add)
 			add.Children(func() {
 				kit.AddIcon.DrawView(c, 12, tone, 0, true)
-				ui.Text(c, tx.BotsTriggerAdd()).FontSize(13).TextColor(tone).SingleLine()
+				ui.Text(c, tx.BotsTriggerAdd()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
 			})
 			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, add, "bot-trigger-kinds", tx.BotsTriggerAdd(), func() []kit.ActionSheetItem { return addTriggerItems(tx, ed) })
 		}
@@ -91,7 +91,7 @@ func (ctl *Controller) renderTrigger(c *ui.Context, p kit.Palette, tx locales.Me
 		icon, title := triggerKind(tx, te.was)
 		ui.Row(c.Key("head")).FillWidth().MinWidth(0).MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
 			icon.DrawView(c, 14, p.Muted, 0, true).Shrink(0)
-			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0).MaxLines(2)
+			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0).MaxLines(2)
 			if len(ed.triggers) > 1 {
 				ctl.quietButton(c, p, key+"-remove", tx.BotsTriggerRemove(title), kit.CloseIcon).Margin(-4, -6, -4, 0).Disabled(off).OnClick(func() {
 					ed.triggers = slices.DeleteFunc(ed.triggers, func(other *triggerEdit) bool { return other == te })
@@ -114,7 +114,7 @@ func (ctl *Controller) renderTrigger(c *ui.Context, p kit.Palette, tx locales.Me
 			ctl.renderPace(c, p, tx, te, off)
 		}
 		ui.Column(c.Key("filter")).FillWidth().Gap(5).Children(func() {
-			ui.Text(c, tx.BotsTriggerFilter()).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, tx.BotsTriggerFilter()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			routineInput(c, p, key+"-filter", &te.filter, tx.BotsTriggerFilter()).Placeholder(tx.BotsTriggerFilterNone()).
 				MaxLength(agentproto.MaxBotTriggerTextRunes).Disabled(off)
 		})
@@ -131,7 +131,7 @@ func (ctl *Controller) renderSchedule(c *ui.Context, p kit.Palette, tx locales.M
 		ui.Row(c.Key("at")).FillWidth().Wrap().GapX(10).GapY(10).AlignItems(ui.Center).Children(func() {
 			timeLook(c, p, ui.TimeInput(c.Key(key+"-clock"), &te.clock)).Label(tx.SchedTaskFieldRunAt()).Disabled(off)
 			if note := kit.ScheduledTaskShortZone(ctl.zone(c.Now())); note != "" {
-				ui.Text(c, note).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, note).FontSize(kit.FontLabel).TextColor(p.Muted)
 			}
 			kit.WeekdayPicker(c, key+"-days", p, tx, te.days, off)
 		})
@@ -149,7 +149,7 @@ func (ctl *Controller) renderSchedule(c *ui.Context, p kit.Palette, tx locales.M
 func (ctl *Controller) renderPace(c *ui.Context, p kit.Palette, tx locales.Messages, te *triggerEdit, off bool) {
 	key := "bot-trigger-" + te.key
 	ui.Row(c.Key("pace")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.BotsTriggerEvery()).FontSize(13).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, tx.BotsTriggerEvery()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Shrink(0)
 		routineInput(c, p, key+"-pace", &te.pace, tx.BotsTriggerEvery()).Width(64).Shrink(0).Keyboard(ui.KeyboardNumber).MaxLength(4).Disabled(off)
 		kit.SettingsSegmented(c, key+"-unit", kit.MotionContextMode(c), &te.unit, tx.BotsUnitMinutes(), tx.BotsUnitHours()).
 			Label(tx.BotsTriggerEvery()).Width(160).Disabled(off)
@@ -174,7 +174,7 @@ func (ctl *Controller) renderEvents(c *ui.Context, p kit.Palette, tx locales.Mes
 				} else {
 					mark.Border(1, p.BorderStrong)
 				}
-				ui.Text(c, label).FontSize(13).TextColor(p.Text).MinWidth(0)
+				ui.Text(c, label).FontSize(kit.FontBody).TextColor(p.Text).MinWidth(0)
 			})
 			row.OnClick(func() {
 				ctl.host.TouchHapticSelection(c)
@@ -195,7 +195,7 @@ func (ctl *Controller) renderEvents(c *ui.Context, p kit.Palette, tx locales.Mes
 			}
 		}
 		if len(only) > 0 {
-			ui.Text(c, strings.Join(only, " · ")).FontSize(12).TextColor(p.Muted).Margin(4, 0, 0, 0)
+			ui.Text(c, strings.Join(only, " · ")).FontSize(kit.FontLabel).TextColor(p.Muted).Margin(4, 0, 0, 0)
 		}
 	})
 }
@@ -204,7 +204,7 @@ func (ctl *Controller) renderEvents(c *ui.Context, p kit.Palette, tx locales.Mes
 func timeLook(c *ui.Context, p kit.Palette, in ui.Element) ui.Element {
 	h, font := float32(30), float32(13)
 	if kit.IsPhoneWorkspace(c) {
-		h, font = 40, 16
+		h, font = 40, kit.FontHeading
 	}
 	return in.Height(h).Radius(9).FontSize(font).Background(p.SurfaceSubtle).Border(1, p.Border).Shrink(0)
 }

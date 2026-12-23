@@ -17,7 +17,7 @@ func ServerErrorRow(c *ui.Context, key string, p Palette, tx locales.Messages, m
 		return
 	}
 	ui.Row(c.Key(key)).FillWidth().Padding(8, 0, 2, 0).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, message).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, message).FontSize(FontLabel).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 		if onDismiss == nil {
 			return
 		}
@@ -131,9 +131,9 @@ func SettingsRow(c *ui.Context, p Palette, title, detail string, control func())
 	}
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(labelMinW).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).TextColor(p.Text)
+			ui.Text(c, title).FontSize(FontBody).TextColor(p.Text)
 			if detail != "" {
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, detail).FontSize(FontLabel).TextColor(p.Muted)
 			}
 		})
 		if control != nil {
@@ -156,7 +156,7 @@ func SettingsHeading(c *ui.Context, p Palette, title string, first ...bool) {
 	if len(first) > 0 && first[0] {
 		top = 0
 	}
-	ui.Text(c, title).FontSize(13).TextColor(p.Text).FontWeight(600).Margin(top, 0, m.SettingsHeadingGap, 0)
+	ui.Text(c, title).FontSize(FontBody).TextColor(p.Text).FontWeight(WeightStrong).Margin(top, 0, m.SettingsHeadingGap, 0)
 }
 
 func SettingsHeadingRow(c *ui.Context, p Palette, title string, trailing func(), first ...bool) {
@@ -166,7 +166,7 @@ func SettingsHeadingRow(c *ui.Context, p Palette, title string, trailing func(),
 		top = 0
 	}
 	ui.Row(c).FillWidth().Margin(top, 0, m.SettingsHeadingGap, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(13).TextColor(p.Text).FontWeight(600)
+		ui.Text(c, title).FontSize(FontBody).TextColor(p.Text).FontWeight(WeightStrong)
 		if trailing != nil {
 			trailing()
 		}
@@ -174,14 +174,14 @@ func SettingsHeadingRow(c *ui.Context, p Palette, title string, trailing func(),
 }
 
 func SettingsFootnote(c *ui.Context, p Palette, text string) {
-	ui.Text(c, text).FontSize(11.5).TextColor(p.Muted).Margin(8, 0, 0, 0)
+	ui.Text(c, text).FontSize(FontLabel).TextColor(p.Muted).Margin(8, 0, 0, 0)
 }
 
 func SettingsTagBadge(c *ui.Context, p Palette, label string, monoFont ...string) {
 	t := c.Theme()
 	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
 		Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.10)).Children(func() {
-		txt := ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+		txt := ui.Text(c, label).FontSize(FontCaption).FontWeight(WeightMedium).TextColor(p.Muted).SingleLine()
 		if len(monoFont) > 0 && monoFont[0] != "" {
 			txt.Font(monoFont[0])
 		}
@@ -257,13 +257,13 @@ func SettingsExpandCustomRow(c *ui.Context, key string, p Palette, label string,
 func SettingsDrillRow(c *ui.Context, key string, p Palette, title, detail, summary string, onClick func()) {
 	SettingsDisclosureCustomRow(c, key, p, title, onClick, func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, title).FontSize(FontBody).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if detail != "" {
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, detail).FontSize(FontLabel).TextColor(p.Muted)
 			}
 		})
 		if summary != "" {
-			ui.Text(c, summary).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
+			ui.Text(c, summary).FontSize(FontLabel).TextColor(p.Muted).SingleLine().Shrink(0)
 		}
 	})
 }
@@ -279,7 +279,7 @@ func SettingsUnavailable(c *ui.Context, label string) {
 		h = max(h, 38)
 		padX = 14
 		r = 9
-		fontSize = 13.5
+		fontSize = FontReading
 	}
 	b := ui.ButtonBase(c).Label(label).Height(h).MinWidth(104).Padding(0, padX).Radius(r).Center().Shrink(0).
 		Background(trackColor).Border(1, t.Text.Alpha(.09)).Disabled(true)
@@ -391,16 +391,16 @@ func RenderSettingsModelEffortPill(
 	pill.Background(fill).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Grow(1).Children(func() {
 			EngineBrandIcon(opts.Engine).StandardView(c, p.Text).Shrink(0)
-			ui.Text(c, opts.ModelName).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, opts.ModelName).FontSize(FontBody).FontWeight(WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if opts.EffortLabel != "" {
-				ui.Text(c, "·").FontSize(12).TextColor(tertiary).Shrink(0)
-				ui.Text(c, opts.EffortLabel).FontSize(12).TextColor(secondary).SingleLine().Shrink(0)
+				ui.Text(c, "·").FontSize(FontLabel).TextColor(tertiary).Shrink(0)
+				ui.Text(c, opts.EffortLabel).FontSize(FontLabel).TextColor(secondary).SingleLine().Shrink(0)
 			}
 			if opts.Is1M {
-				ui.Text(c, "1M").FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+				ui.Text(c, "1M").FontSize(FontCaption).FontWeight(WeightStrong).TextColor(p.Accent).SingleLine().Shrink(0)
 			}
 			if opts.IsUltra {
-				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(FontCaption).FontWeight(WeightStrong).TextColor(p.Accent).SingleLine().Shrink(0)
 			}
 			if opts.IsFast {
 				AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)

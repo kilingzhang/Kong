@@ -30,7 +30,7 @@ func renderFilePreviewModeSeg(c *ui.Context, p kit.Palette, segKey string, items
 	padX, fontSz := float32(8), float32(11)
 	if touch {
 		outerH, btnH, outerR, btnR = 30, 25, 8, 6
-		padX, fontSz = 10, 12
+		padX, fontSz = 10, kit.FontLabel
 	}
 	seg := ui.Row(c.Key(segKey)).Height(outerH).Shrink(0).Padding(2).Radius(outerR).Gap(2).
 		AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(0.5, p.Border)
@@ -48,7 +48,7 @@ func renderFilePreviewModeSeg(c *ui.Context, p kit.Palette, segKey string, items
 			sb.Children(func() {
 				txt := ui.Text(c, it.label).FontSize(fontSz).TextColor(fg).SingleLine()
 				if it.active {
-					txt.FontWeight(500)
+					txt.FontWeight(kit.WeightMedium)
 				}
 			})
 			sb.OnClick(it.onClick)
@@ -190,13 +190,13 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 						expand.Background(p.Hover)
 					}
 					expand.Children(func() {
-						ui.Text(c, "…").FontSize(11.5).TextColor(p.Muted).SingleLine()
+						ui.Text(c, "…").FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 					})
 					expand.OnClick(func() {
 						fp.crumbExpanded = true
 						c.Services().Invalidate()
 					})
-					ui.Text(c, "›").FontSize(11.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, "›").FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Shrink(0)
 				}
 				for i := start; i < len(labels); i++ {
 					label, dir := labels[i], dirs[i]
@@ -206,12 +206,12 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 						seg.Background(p.Hover)
 					}
 					seg.Children(func() {
-						ui.Text(c, label).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
+						ui.Text(c, label).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 					})
 					seg.OnClick(func() {
 						ex.host.RevealFileInExplorer(hostID, fp.projectRoot, dir, fp.serverID)
 					})
-					ui.Text(c, "›").FontSize(11.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, "›").FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Shrink(0)
 				}
 			}
 		})
@@ -227,7 +227,7 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 				sibBtn.Background(p.Hover)
 			}
 			sibBtn.Children(func() {
-				ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
+				ui.Text(c, basePart).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().
 					Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			sibBtn.OnClick(func() {
@@ -237,7 +237,7 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 				ex.renderFilePreviewSiblingsPopover(c, t, p, tx, blockID, fp, sibBtn)
 			}
 		} else {
-			ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
+			ui.Text(c, basePart).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().
 				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
 		}
 	} else {
@@ -246,13 +246,13 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 			subContext = fp.langName
 		}
 		if subContext != "" {
-			ui.Text(c, subContext).Font(ex.host.MonoFontFamily()).FontSize(11).TextColor(p.Muted).SingleLine().
+			ui.Text(c, subContext).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().
 				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
 		}
 	}
 	if hasDiff {
 		monoFont := ex.host.MonoFontFamily()
-		badgeFont := ex.host.ScaledCardMonoFont(10.5)
+		badgeFont := ex.host.ScaledCardMonoFont(kit.FontCaption)
 		if fp.diffView.diffAdditions > 0 {
 			ui.Text(c, "+"+strconv.Itoa(fp.diffView.diffAdditions)).Font(monoFont).FontSize(badgeFont).
 				TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -392,7 +392,7 @@ func (ex *Controller) renderFilePreviewGitPill(c *ui.Context, p kit.Palette, tx 
 	kit.ApplyTouchPressScale(c, gitBtn, 0.94, ex.host.MotionDisabled(c))
 	gitBtn.Children(func() {
 		kit.GitIcon.StandardView(c, gitTone)
-		ui.Text(c, gitLetter).FontSize(10.5).FontWeight(600).TextColor(gitTone).SingleLine()
+		ui.Text(c, gitLetter).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(gitTone).SingleLine()
 	})
 	gitBtn.OnClick(func() {
 		ex.host.TouchHapticSelection(c)
@@ -421,7 +421,7 @@ func (ex *Controller) renderFilePreviewEditControls(c *ui.Context, p kit.Palette
 		Gap(4).Center().Shrink(0).Background(saveBg).Border(0.5, p.Border.Alpha(0.75)).Label(tx.FilePreviewSave())
 	saveBtn.Children(func() {
 		kit.SaveIcon.View(c, 13, saveFg)
-		ui.Text(c, tx.FilePreviewSave()).FontSize(11).FontWeight(600).TextColor(saveFg).SingleLine()
+		ui.Text(c, tx.FilePreviewSave()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(saveFg).SingleLine()
 		if dirty {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(saveFg)
 		}
@@ -611,7 +611,7 @@ func (ex *Controller) renderFilePreviewInspectorBar(c *ui.Context, args filePrev
 			kit.StylePillControl(c, pill, p.Accent, false, ex.host.PillMotionDisabled(c), false)
 			pill.Children(func() {
 				kit.TargetLineIcon.StandardView(c, p.AccentOnContainer)
-				ui.Text(c, chipText).FontSize(11).FontWeight(600).TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
+				ui.Text(c, chipText).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
 			})
 			pill.OnClick(func() {
 				fp.diffView.diffViewMode = false

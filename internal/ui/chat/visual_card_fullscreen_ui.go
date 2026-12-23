@@ -188,7 +188,7 @@ func (a *Controller) renderAgentCardFullscreenBar(c *ui.Context, rc *chatPaneRen
 	}
 	titleSize, subSize := float32(14), float32(12)
 	if touch {
-		titleSize, subSize = 16, 12.5
+		titleSize, subSize = kit.FontHeading, kit.FontBody
 	}
 	row := ui.Row(c.Key("agent-card-fullscreen-bar")).FillWidth().MinWidth(0).
 		Padding(padT+2, padR, 2, padL).MinHeight(padT+minH).Gap(10).AlignItems(ui.Center).
@@ -198,7 +198,7 @@ func (a *Controller) renderAgentCardFullscreenBar(c *ui.Context, rc *chatPaneRen
 	}
 	row.Children(func() {
 		ui.Column(c.Key("agent-card-fullscreen-titles")).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, title).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if sub := strings.TrimSpace(fs.subtitle); sub != "" {
 				ui.Text(c, sub).FontSize(subSize).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			}

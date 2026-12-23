@@ -197,16 +197,16 @@ func (ctl *Controller) renderIdentity(c *ui.Context, p kit.Palette, tx locales.M
 		kit.ApplyTouchPressScale(c, face, .96, kit.MotionDisabled(ctl.host.Motion(), c))
 		face.Children(func() { kit.RenderBotPicture(c, ctl.Face(c, e), 92) })
 		face.OnClick(func() { ctl.editLook(e) })
-		ui.Text(c, e.Name).FontSize(16).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(12, 0, 0, 0).Selectable()
+		ui.Text(c, e.Name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(12, 0, 0, 0).Selectable()
 		role := e.Label
 		if role == "" && e.Primary {
 			role = tx.BotsMainRole()
 		}
 		if role != "" {
-			ui.Text(c, role).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(1, 0, 0, 0)
+			ui.Text(c, role).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(1, 0, 0, 0)
 		}
 		if note := ctl.hostNote(tx, e); note != "" {
-			ui.Text(c, note).FontSize(12.5).TextColor(p.Tertiary).TextAlign(ui.Center).MaxLines(2).Margin(1, 0, 0, 0)
+			ui.Text(c, note).FontSize(kit.FontBody).TextColor(p.Tertiary).TextAlign(ui.Center).MaxLines(2).Margin(1, 0, 0, 0)
 		}
 	})
 }
@@ -294,10 +294,10 @@ func (ctl *Controller) saveLook(tx locales.Messages, e agentchat.BotEntry, st *p
 // sectionTitle heads a part of the profile, with a word at its end.
 func sectionTitle(c *ui.Context, p kit.Palette, title, note string) {
 	ui.Row(c).FillWidth().MinWidth(0).Gap(10).Padding(0, 2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.Muted).SingleLine().Shrink(0)
+		ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine().Shrink(0)
 		ui.Spacer(c)
 		if note != "" {
-			ui.Text(c, note).FontSize(12).TextColor(p.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, note).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 		}
 	})
 }
@@ -335,7 +335,7 @@ func (ctl *Controller) renderPreview(c *ui.Context, p kit.Palette, tx locales.Me
 					face := ctl.Face(c, e)
 					face.Mood = pixelart.BotAsleep
 					kit.RenderBotFace(c, face, 36)
-					ui.Text(c, tx.BotsScreenNone()).FontSize(12.5).TextColor(p.Tertiary)
+					ui.Text(c, tx.BotsScreenNone()).FontSize(kit.FontBody).TextColor(p.Tertiary)
 				})
 			})
 			return
@@ -365,7 +365,7 @@ func (ctl *Controller) renderRoutines(c *ui.Context, p kit.Palette, tx locales.M
 	ui.Column(c.Key("bot-routines")).FillWidth().Padding(20, 0, 0, 0).Gap(3).Children(func() {
 		sectionTitle(c, p, tx.BotsRoutines(), "")
 		if len(e.Routines) == 0 {
-			ui.Text(c, tx.BotsRoutinesEmpty(e.Name)).FontSize(12.5).LineHeight(1.4).TextColor(p.Tertiary).Margin(4, 2, 0, 2)
+			ui.Text(c, tx.BotsRoutinesEmpty(e.Name)).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Tertiary).Margin(4, 2, 0, 2)
 		}
 		for _, r := range e.Routines {
 			ctl.renderRoutineRow(c, p, tx, e, st, r, zone)
@@ -396,8 +396,8 @@ func (ctl *Controller) renderRoutineRow(c *ui.Context, p kit.Palette, tx locales
 				sub = p.Danger
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, r.Name).FontSize(13).TextColor(name).SingleLine().Ellipsis("…")
-				ui.Text(c, state).FontSize(12).FontFeatures("tnum").TextColor(sub).SingleLine().Ellipsis("…")
+				ui.Text(c, r.Name).FontSize(kit.FontBody).TextColor(name).SingleLine().Ellipsis("…")
+				ui.Text(c, state).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(sub).SingleLine().Ellipsis("…")
 			})
 			ui.Box(c).Size(ctl.host.TouchControlSize(c, 30), 1).Shrink(0) // room for the button
 		})
@@ -520,8 +520,8 @@ func (ctl *Controller) fileRow(c *ui.Context, p kit.Palette, key, title, name st
 	kit.ApplyHoverColorTransition(c, row)
 	row.Children(func() {
 		kit.FileDocIcon.DrawView(c, 15, p.Tertiary, 0, true).Shrink(0)
-		ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, name).FontSize(11.5).Font(ctl.host.MonoFontFamily()).TextColor(p.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, name).FontSize(kit.FontLabel).Font(ctl.host.MonoFontFamily()).TextColor(p.Tertiary).SingleLine().Shrink(0)
 	})
 	return row
 }
@@ -552,7 +552,7 @@ func (ctl *Controller) renderNotifications(c *ui.Context, p kit.Palette, tx loca
 	refused := ctl.host.AlertsRefused() && !e.NotificationsOff
 	ui.Column(c.Key("bot-notifications")).FillWidth().Padding(22, 2, 0, 2).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).MinHeight(32).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.BotsNotifications()).FontSize(13).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, tx.BotsNotifications()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
 			if refused {
 				kit.SettingsButton(c, "bot-notifications-settings", p, tx.BotsNotificationsOpenSettings()).OnClick(ctl.host.OpenAlertSettings)
 				return
@@ -564,7 +564,7 @@ func (ctl *Controller) renderNotifications(c *ui.Context, p kit.Palette, tx loca
 			})
 		})
 		if refused {
-			ui.Text(c, tx.BotsNotificationsOffNote()).FontSize(12).LineHeight(1.4).TextColor(p.Tertiary)
+			ui.Text(c, tx.BotsNotificationsOffNote()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Tertiary)
 		}
 	})
 }

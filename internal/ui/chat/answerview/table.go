@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/genui"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -248,7 +249,7 @@ func drawTableBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) 
 					head = cell(ui.Column(c.Key(key)), j, headerBg, shown == 0)
 				}
 				head.Children(func() {
-					ui.Text(c, label).FontSize(ctx.fs(tableHeaderSize)).FontWeight(600).TextColor(ctx.Tones.Secondary).
+					ui.Text(c, label).FontSize(ctx.fs(tableHeaderSize)).FontWeight(kit.WeightStrong).TextColor(ctx.Tones.Secondary).
 						FillWidth().TextAlign(align(j)).MaxLines(2).Ellipsis("…")
 				})
 			}
@@ -267,7 +268,7 @@ func drawTableBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) 
 							FillWidth().TextAlign(align(j))
 						if lay.numeric[j] {
 							txt.SingleLine().Ellipsis("…")
-							ctx.noteCut(c, txt, "The table value", val, ctx.fs(tableCellSize), 400)
+							ctx.noteCut(c, txt, "The table value", val, ctx.fs(tableCellSize), kit.WeightRegular)
 						} else {
 							txt.MaxLines(tableCellLines).Ellipsis("…")
 						}

@@ -50,7 +50,7 @@ func (ctrl *Controller) renderCardDetails(c *ui.Context, rc reqRenderCtx) {
 				if server := strings.TrimSpace(req.ServerName); server != "" && !isConfirmCtrlMCPNamespace(server) && server != name {
 					name = strings.TrimSuffix(server+" · "+name, " · ")
 				}
-				ui.Text(c, name).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				ui.Text(c, name).FontSize(ctrl.host.ScaledDocFont(kit.FontBody)).FontWeight(kit.WeightMedium).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		}
 		ctrl.renderCardScroll(c, rc, func() { ctrl.renderCardInputs(c, rc) })
@@ -151,7 +151,7 @@ func (ctrl *Controller) renderInputRows(c *ui.Context, rc reqRenderCtx, inputs [
 	for i := range inputs {
 		inputs[i].name = agentproto.PlainName(inputs[i].name)
 	}
-	ctrl.renderCardRows(c, rc, inputs, "", ctrl.host.ScaledDocFont(12))
+	ctrl.renderCardRows(c, rc, inputs, "", ctrl.host.ScaledDocFont(kit.FontLabel))
 }
 
 // renderCardRows shows names and values. Each name has its own column, so a

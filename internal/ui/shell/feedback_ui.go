@@ -138,8 +138,8 @@ func (ctl *Controller) RenderMobileCapturePromptOverlay(c *ui.Context, p kit.Pal
 			})
 
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FeedbackCapturePromptDesc()).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.FeedbackCapturePromptDesc()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			})
 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -153,7 +153,7 @@ func (ctl *Controller) RenderMobileCapturePromptOverlay(c *ui.Context, p kit.Pal
 				}
 				kit.ApplyTouchPressScale(c, reportBtn, 0.95, disableMotion)
 				reportBtn.Children(func() {
-					ui.Text(c, tx.FeedbackCaptureReportAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.FeedbackCaptureReportAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 				})
 				reportBtn.OnClick(func() {
 					ctl.host.TouchHapticMedium(c)
@@ -200,8 +200,8 @@ func (ctl *Controller) RenderPendingCrashBanner(c *ui.Context, p kit.Palette) {
 	ui.Column(c.Key("feedback-crash-banner")).FillWidth().Padding(10, 14).Gap(8).Radius(11).
 		Background(warnBg).Border(1, warnBorder).Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, tx.FeedbackCrashDetectedTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.FeedbackCrashDetectedDetail()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.FeedbackCrashDetectedTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(c, tx.FeedbackCrashDetectedDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.SettingsPrimaryButton(c, "feedback-crash-banner-report", p, tx.FeedbackCrashBannerReport()).
@@ -273,7 +273,7 @@ func (ctl *Controller) RenderFeedbackOverlay(c *ui.Context, p kit.Palette, inSet
 				c.OnShortcut(0, ui.KeyEscape, dismiss)
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(15.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
 				kit.SettingsHeaderActionButton(c, "feedback-close", p, tx.ServerCancel()).
 					Disabled(f.Sending).OnClick(dismiss)
 			})
@@ -283,7 +283,7 @@ func (ctl *Controller) RenderFeedbackOverlay(c *ui.Context, p kit.Palette, inSet
 			if errText := ctl.feedbackErrorText(tx); errText != "" {
 				ui.Box(c.Key("feedback-err-banner")).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
 					Background(p.Danger.Alpha(.12)).Border(1, p.Danger.Alpha(.34)).Children(func() {
-					ui.Text(c, errText).FontSize(12).TextColor(p.Danger).Selectable()
+					ui.Text(c, errText).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 				})
 			}
 
@@ -347,13 +347,13 @@ func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette
 				placeholder = tx.FeedbackCrashPlaceholder()
 			}
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.FeedbackMessageLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+				ui.Text(c, tx.FeedbackMessageLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 				msgBox := ui.Box(c.Key("feedback-msg-box")).FillWidth().Padding(8, 10).Radius(9).
 					Background(fieldBg).Border(1, fieldBorder)
 				msgBox.Children(func() {
 					in := ui.TextAreaBase(c.Key("feedback-msg-in"), &f.Message).
 						FillWidth().MinWidth(0).Lines(3, 6).
-						FontSize(13).TextColor(p.Text).
+						FontSize(kit.FontBody).TextColor(p.Text).
 						Placeholder(placeholder).PlaceholderColor(p.Muted).
 						Label(tx.FeedbackMessageLabel())
 					if in.Focused() {
@@ -385,7 +385,7 @@ func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette
 			ctl.renderFeedbackAttachmentsSection(c, p, cardColor, fieldBg)
 
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.FeedbackContactLabel()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+				ui.Text(c, tx.FeedbackContactLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 				kit.SettingsTextField(c, "feedback-contact-in", &f.Contact,
 					tx.FeedbackContactLabel(), tx.FeedbackContactPlaceholder(), 0).FillWidth()
 			})
@@ -394,8 +394,8 @@ func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette
 				Background(cardColor).Border(1, t.Text.Alpha(.08)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.FeedbackIncludeDiagnostics()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
-						ui.Text(c, tx.FeedbackIncludeDiagnosticsDesc()).FontSize(11).TextColor(p.Muted)
+						ui.Text(c, tx.FeedbackIncludeDiagnostics()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
+						ui.Text(c, tx.FeedbackIncludeDiagnosticsDesc()).FontSize(kit.FontCaption).TextColor(p.Muted)
 					})
 					kit.SettingsSwitchKeyed(c.Key("feedback-include-diag"), &f.IncludeDiagnostics).
 						Label(tx.FeedbackIncludeDiagnostics())
@@ -404,11 +404,11 @@ func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette
 					kit.SettingsRule(c, p)
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
+							ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
 							ui.Text(c, tx.FeedbackIncludeCrashTraceFmt(
 								f.Capture.PendingCrash.Source,
 								formatDiagnosticSize(f.Capture.PendingCrash.SizeBytes),
-							)).FontSize(11).TextColor(p.Muted)
+							)).FontSize(kit.FontCaption).TextColor(p.Muted)
 						})
 						kit.SettingsSwitchKeyed(c.Key("feedback-include-crash"), &f.IncludeCrashTrace).
 							Label(tx.FeedbackIncludeCrashTrace())
@@ -416,7 +416,7 @@ func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette
 				}
 			})
 
-			ui.Text(c, tx.FeedbackPrivacyNote()).FontSize(11).TextColor(p.Muted)
+			ui.Text(c, tx.FeedbackPrivacyNote()).FontSize(kit.FontCaption).TextColor(p.Muted)
 		})
 	})
 }
@@ -444,11 +444,11 @@ func (ctl *Controller) renderFeedbackAttachmentsSection(c *ui.Context, p kit.Pal
 		Background(cardColor).Border(1, t.Text.Alpha(.08)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, tx.FeedbackAttachmentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, tx.FeedbackAttachmentsLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
 				if len(f.Attachments) > 0 {
 					ui.Box(c).Padding(2, 6).Radius(999).Background(p.Accent.Alpha(.14)).Children(func() {
 						ui.Text(c, strconv.Itoa(len(f.Attachments))).
-							FontSize(10.5).FontWeight(600).TextColor(p.Accent)
+							FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent)
 					})
 				}
 			})
@@ -477,7 +477,7 @@ func (ctl *Controller) renderFeedbackAttachmentsSection(c *ui.Context, p kit.Pal
 					txtCol = p.Muted
 				}
 				ctl.host.PaperclipIcon().StandardView(c, icCol)
-				ui.Text(c, tx.FeedbackAddAttachmentsAction()).FontSize(12).FontWeight(500).TextColor(txtCol)
+				ui.Text(c, tx.FeedbackAddAttachmentsAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(txtCol)
 			})
 			if !f.Sending {
 				ctl.host.BindFeedbackAttachmentPicker(c, p, addBtn)
@@ -485,12 +485,12 @@ func (ctl *Controller) renderFeedbackAttachmentsSection(c *ui.Context, p kit.Pal
 		})
 
 		if f.Capture.CapturingMedia {
-			ui.Text(c, tx.FeedbackCaptureAttachingHint()).FontSize(11).TextColor(p.Accent)
+			ui.Text(c, tx.FeedbackCaptureAttachingHint()).FontSize(kit.FontCaption).TextColor(p.Accent)
 		}
 
 		if len(f.Attachments) == 0 {
 			if !f.Capture.CapturingMedia {
-				ui.Text(c, tx.FeedbackAttachmentsHint()).FontSize(11).TextColor(p.Muted)
+				ui.Text(c, tx.FeedbackAttachmentsHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
 			}
 			return
 		}
@@ -536,9 +536,9 @@ func (ctl *Controller) renderFeedbackFileChips(c *ui.Context, p kit.Palette, chi
 				Height(chipH).Padding(0, 5, 0, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 				Background(chipBg).Border(1, t.Text.Alpha(.12)).Children(func() {
 				ic.StandardView(c, p.Muted)
-				ui.Text(c, att.Name).FontSize(11.5).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, att.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
 					MaxWidth(156).SingleLine().Ellipsis("…")
-				ui.Text(c, formatDiagnosticSize(att.SizeBytes)).FontSize(10.5).TextColor(p.Muted).Shrink(0)
+				ui.Text(c, formatDiagnosticSize(att.SizeBytes)).FontSize(kit.FontCaption).TextColor(p.Muted).Shrink(0)
 				rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+att.ID)).
 					Size(rmSize, rmSize).Radius(rmSize / 2).Center().Shrink(0).
 					Label(tx.FeedbackRemoveAttachmentLabelFmt(att.Name)).

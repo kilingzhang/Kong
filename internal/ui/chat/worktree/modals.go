@@ -220,7 +220,7 @@ func renderActionButton(c *ui.Context, o kit.AgentReqButtonOpts) ui.Element {
 		fg = o.Tones.Tertiary
 	}
 	btn.Children(func() {
-		ui.Text(c, o.Label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, o.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 	return btn
 }
@@ -256,9 +256,9 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 			BottomPad:     18,
 		})
 		panel.Children(func() {
-			ui.Text(c, tx.WtOrphanDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, tx.WtOrphanDeleteTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			ui.Text(c, tx.WtOrphanDeleteBodyFmt(pathfmt.ShortenHomeInText(st.WorktreePath))).
-				FontSize(12.5).TextColor(tones.Secondary)
+				FontSize(kit.FontBody).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				renderActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-cancel",
@@ -338,10 +338,10 @@ func (ctrl *Controller) renderArchiveFamilyConfirmModal(
 			BottomPad:     18,
 		})
 		panel.Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, body).FontSize(12.5).TextColor(tones.Secondary)
+			ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+			ui.Text(c, body).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			if wtNote != "" {
-				ui.Text(c, wtNote).FontSize(12).TextColor(tones.Tertiary)
+				ui.Text(c, wtNote).FontSize(kit.FontLabel).TextColor(tones.Tertiary)
 			}
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				renderActionButton(c, kit.AgentReqButtonOpts{

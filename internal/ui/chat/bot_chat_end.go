@@ -115,7 +115,7 @@ func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 		}
 		font := float32(13)
 		if kit.IsPhoneWorkspace(c) {
-			font = 14
+			font = kit.FontReading
 		}
 		ui.Text(c, text).FontSize(font).TextColor(rc.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
 	})

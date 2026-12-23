@@ -100,7 +100,7 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 		if isLoading {
 			kit.RenderPixelOrbitSpinner(mc, 14, args.t.Dark, p, ctl.host.MotionDisabled(mc))
 		}
-		ui.Text(mc, label).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+		ui.Text(mc, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 	})
 }
 
@@ -133,13 +133,13 @@ func (ctl *Controller) renderFailedImageCard(mc *ui.Context, args inlineMediaCar
 			kit.AgentVisionIcon.StandardView(mc, tones.Secondary)
 		})
 		ui.Column(mc).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(mc, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Text(mc, reason).FontSize(11).TextColor(tones.Secondary)
+			ui.Text(mc, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(mc, reason).FontSize(kit.FontCaption).TextColor(tones.Secondary)
 		})
 		ui.Row(mc).Height(buttonH).Padding(0, 11).Radius(6).Gap(6).Center().Shrink(0).
 			Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).Children(func() {
 			kit.RefreshIcon.StandardView(mc, p.Text)
-			ui.Text(mc, tx.AgentRetryAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(mc, tx.AgentRetryAction()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 		})
 	})
 }
@@ -159,8 +159,8 @@ func (ctl *Controller) renderMissingOrRemoteVideoCard(c *ui.Context, m inlineVid
 				kit.FileVideoIcon.StandardView(c, tones.Secondary)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 		})
 		return true
@@ -184,8 +184,8 @@ func (ctl *Controller) renderMissingOrRemoteVideoCard(c *ui.Context, m inlineVid
 				kit.FileVideoIcon.StandardView(c, p.Accent)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, fileName).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, fileName).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		})
@@ -204,8 +204,8 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 		ui.Row(c).FillWidth().Padding(12, 14).Gap(10).AlignItems(ui.Center).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FilePreviewVideoError()).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.FilePreviewVideoError()).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 			openBtn := ui.ButtonBase(c.Key("md-video-err-split-"+cardKey)).Height(26).Padding(0, 9).Radius(6).Center().
 				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Label(tx.FilePreviewOpenSplit())
@@ -214,7 +214,7 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 			}
 			openBtn.OnClick(openInSplit)
 			openBtn.Children(func() {
-				ui.Text(c, tx.FilePreviewOpenSplit()).FontSize(11).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.FilePreviewOpenSplit()).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
 			})
 		})
 		return
@@ -260,7 +260,7 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 		if inLightbox {
 			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
 				kit.RDFullScreenIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.72))
-				ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
+				ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
 			})
 		} else if !ready || buffering {
 			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
@@ -294,7 +294,7 @@ func (ctl *Controller) renderActiveVideoControls(c *ui.Context, m inlineVideoCar
 	muted := player.Muted()
 	loop := player.Loop()
 	mono := ctl.host.MonoFontFamily()
-	monoSize := ctl.host.ScaledCardMonoFont(10.5)
+	monoSize := ctl.host.ScaledCardMonoFont(kit.FontCaption)
 
 	controls := ui.Row(c.Key("md-video-controls-"+cardKey)).
 		FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center)
@@ -455,7 +455,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 			Background(ui.RGBA(255, 255, 255, 0.10)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
 			IgnoreInput(true).Children(func() {
 			kit.FileVideoIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.84))
-			ui.Text(c, extBadge).Font(mono).FontSize(10).FontWeight(600).
+			ui.Text(c, extBadge).Font(mono).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).
 				TextColor(ui.RGBA(255, 255, 255, 0.88)).SingleLine()
 		})
 
@@ -482,7 +482,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 		FillWidth().Padding(9, 12).Gap(8).AlignItems(ui.Center)
 	footer.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			meta := fileName
 			if item.size > 0 {
 				if title != fileName {
@@ -495,7 +495,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 				meta = tx.FilePreviewVideoError()
 			}
 			if meta != "" {
-				ui.Text(c, meta).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, meta).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			}
 		})
 
@@ -508,7 +508,7 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 				extBtn.Background(p.Hover)
 			}
 			extBtn.Children(func() {
-				ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(11).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(kit.FontCaption).TextColor(p.Text).SingleLine()
 			})
 			extBtn.OnClick(func() {
 				go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(item.resolved)
@@ -625,8 +625,8 @@ func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCard
 			Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
 			kit.SpeakerLoudIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 		})
 		return
@@ -678,7 +678,7 @@ func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCard
 
 		ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).
 					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				clockText := ""
 				if active && dur > 0 {
@@ -689,7 +689,7 @@ func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCard
 					clockText = kit.FormatAudioClock(pos)
 				}
 				if clockText != "" {
-					ui.Text(c, clockText).Font(mono).FontSize(10.5).FontFeatures("tnum").
+					ui.Text(c, clockText).Font(mono).FontSize(kit.FontCaption).FontFeatures("tnum").
 						TextColor(tones.Secondary).SingleLine().Shrink(0)
 				}
 			})

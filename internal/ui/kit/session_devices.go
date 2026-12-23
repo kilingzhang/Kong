@@ -95,7 +95,7 @@ func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevice
 			}
 			part().Children(func() {
 				AgentFolderIcon.DrawView(c, opts.FontSize+1, opts.Color, 0, true).Shrink(0)
-				name(d.Files, 400)
+				name(d.Files, WeightRegular)
 			})
 		})
 	})

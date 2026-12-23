@@ -45,7 +45,7 @@ func (s *Controller) renderProjectPickerListBody(c *ui.Context, fc *projectPicke
 			}
 		}
 		ui.Row(c.Key("proj-picker-empty-"+fc.props.KeyID)).FillWidth().Padding(14, 8).Children(func() {
-			ui.Text(c, msg).FontSize(12).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 		return
 	}
@@ -227,7 +227,7 @@ func (s *Controller) renderProjectPickerFooter(c *ui.Context, fc *projectPickerR
 		case hostLbl != "":
 			ui.Row(c.Key("proj-picker-footer-offline-"+fc.props.KeyID)).FillWidth().Height(rowH).Padding(0, 8).
 				AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.RemoteHostNotConnected(hostLbl)).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.RemoteHostNotConnected(hostLbl)).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 			})
 		}
 		if runElsewhere != nil {
@@ -264,7 +264,7 @@ func (s *Controller) renderProjectPickerFooterRow(c *ui.Context, fc *projectPick
 	kit.ApplyTouchPressScale(c, btn, 0.985, fc.disableMotion)
 	btn.Children(func() {
 		icon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(txtCol).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(txtCol).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
 	btn.OnClick(onClick)
 }

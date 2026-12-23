@@ -67,7 +67,7 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 								}); ok {
 									md.Grow(1).Shrink(1).MinWidth(0)
 								} else {
-									ui.Text(c, cleanAgentLabel(qPrimary)).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+									ui.Text(c, cleanAgentLabel(qPrimary)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Shrink(1).MinWidth(0)
 								}
 							}
 							if q.Optional {
@@ -106,7 +106,7 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 						in := ui.TextInputBase(c.Key("q-other-in"), &val).
 							Bind(&st.otherInputHandle).
 							FillWidth().MinWidth(0).
-							FontSize(13).TextColor(p.Text).
+							FontSize(kit.FontBody).TextColor(p.Text).
 							Placeholder(ph).PlaceholderColor(tones.Tertiary).
 							Label(ph)
 						if q.IsSecret {
@@ -184,12 +184,12 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 					numBox := ui.Box(c).Size(19, 19).Radius(5).Center().Shrink(0)
 					if selected {
 						numBox.Background(p.Accent).Children(func() {
-							ui.Text(c, strconv.Itoa(num)).FontSize(10.5).FontWeight(600).
+							ui.Text(c, strconv.Itoa(num)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								FontFeatures("tnum").TextColor(p.AccentOnSolid).SingleLine()
 						})
 					} else {
 						numBox.Background(p.Canvas).Border(0.5, tones.CardBorder).Children(func() {
-							ui.Text(c, strconv.Itoa(num)).FontSize(10.5).FontWeight(600).
+							ui.Text(c, strconv.Itoa(num)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 						})
 					}
@@ -224,7 +224,7 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 							})
 						}
 						if prev := strings.TrimSpace(preview); prev != "" {
-							ui.Text(c, prev).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).
+							ui.Text(c, prev).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(kit.FontCaption)).
 								TextColor(tones.Secondary).FillWidth().MinWidth(0)
 						}
 					})
@@ -278,7 +278,7 @@ func (ctrl *Controller) renderUserInputFooter(c *ui.Context, rc reqRenderCtx) {
 			},
 		}).Margin(0, 0, 0, -7)
 		cancelBtn.Children(func() {
-			ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 			kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 		})
 
@@ -301,7 +301,7 @@ func (ctrl *Controller) renderUserInputFooter(c *ui.Context, rc reqRenderCtx) {
 						fg = tones.Secondary.Alpha(0.62)
 					}
 					kit.BackIcon.StandardView(c, fg).Shrink(0)
-					ui.Text(c, tx.AgentReqPrev()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+					ui.Text(c, tx.AgentReqPrev()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				})
 			}
 
@@ -317,7 +317,7 @@ func (ctrl *Controller) renderUserInputFooter(c *ui.Context, rc reqRenderCtx) {
 					},
 				})
 				nextBtn.Children(func() {
-					ui.Text(c, tx.AgentReqNext()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.AgentReqNext()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 					kit.ForwardIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
 				})
 			} else {
@@ -666,7 +666,7 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 		ui.Row(c.Key("req-mcp-hdr-" + req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 			ui.Row(c.Key("req-mcp-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
 				kit.ExtensionIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).
+				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
 					Palette: p,
@@ -708,7 +708,7 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 					}
 					if serverName != "" {
 						ui.Box(c).Padding(2, 8).Radius(6).Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Shrink(0).Children(func() {
-							ui.Text(c, serverName).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+							ui.Text(c, serverName).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 						})
 					}
 					if req.ForwardedToDispatcher {
@@ -721,7 +721,7 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 			}
 		})
 		if reason != "" {
-			ctrl.renderApprovalReason(c, rc, "req-mcp-reason-"+req.ID, 12.5)
+			ctrl.renderApprovalReason(c, rc, "req-mcp-reason-"+req.ID, kit.FontBody)
 		}
 		if len(req.PushHooks) > 0 {
 			renderSessionScopeWarningRow(c, p, "req-mcp-push-hooks-"+req.ID, tx.AgentReqPushHooksWarningFmt(strings.Join(req.PushHooks, ", ")))
@@ -753,7 +753,7 @@ func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCt
 				kit.ApplyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
 			}
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentReqCancel()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 			cancelBtn.OnClick(func() {
@@ -782,7 +782,7 @@ func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCt
 				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
 					fg = p.DangerOnContainer
 				}
-				ui.Text(c, tx.AgentReqDecline()).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, tx.AgentReqDecline()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 			decBtn.OnClick(func() {
@@ -812,7 +812,7 @@ func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCt
 				}
 				sessBtn.Background(bg).Border(0.5, tones.CardBorder)
 				sessBtn.Children(func() {
-					ui.Text(c, tx.AgentReqAllowSession()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.AgentReqAllowSession()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				})
 				sessBtn.OnClick(func() {
 					if submitting {
@@ -857,7 +857,7 @@ func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCt
 				}
 			})
 			allowBtn.Children(func() {
-				ui.Text(c, primaryLabel).FontSize(12.5).FontWeight(600).TextColor(labelColor).SingleLine()
+				ui.Text(c, primaryLabel).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(labelColor).SingleLine()
 				kit.AgentRenderReturnKeycap(c, dark, p, tones, enabled)
 			})
 			allowBtn.OnClick(func() {

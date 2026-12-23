@@ -155,12 +155,12 @@ func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
 		fill, border, width := kit.SettingsFieldColors(c)
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
-			ui.Text(c, tx.BotsImportMemoryTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, tx.BotsImportMemoryTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, tx.BotsImportMemoryStepCopy()).FontSize(12.5).TextColor(p.Text)
+				ui.Text(c, tx.BotsImportMemoryStepCopy()).FontSize(kit.FontBody).TextColor(p.Text)
 				ui.Column(c.Key("bots-import-memory-prompt")).FillWidth().Gap(8).Padding(10, 12).Radius(8).
 					Background(fill).Border(width, border).Children(func() {
-					ui.Text(c, tx.BotsImportMemoryPrompt()).FontSize(12).LineHeight(1.45).TextColor(p.Text).Selectable()
+					ui.Text(c, tx.BotsImportMemoryPrompt()).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(p.Text).Selectable()
 					ui.Row(c).FillWidth().Children(func() {
 						ui.Box(c).Grow(1)
 						label := tx.BotsImportMemoryCopy()
@@ -176,11 +176,11 @@ func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
 				})
 			})
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, tx.BotsImportMemoryStepPaste()).FontSize(12.5).TextColor(p.Text)
+				ui.Text(c, tx.BotsImportMemoryStepPaste()).FontSize(kit.FontBody).TextColor(p.Text)
 				kit.SettingsTextArea(c, "bots-import-memory-answer", &st.ImportAnswer, tx.BotsImportMemoryStepPaste(), 120, 220).
 					Placeholder(tx.BotsImportMemoryPlaceholder())
 				if hasPrimary {
-					ui.Text(c, tx.BotsImportMemoryFootnote(primary.Name)).FontSize(11.5).TextColor(p.Muted)
+					ui.Text(c, tx.BotsImportMemoryFootnote(primary.Name)).FontSize(kit.FontLabel).TextColor(p.Muted)
 				}
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {

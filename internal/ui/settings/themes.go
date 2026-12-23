@@ -189,9 +189,9 @@ func (s *Controller) themeTile(c *ui.Context, th prefs.AppTheme, p kit.Palette) 
 		b.Children(func() {
 			ui.Column(c).Fill().Justify(ui.SpaceBetween).Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "Aa").FontSize(20).TextColor(ui.Hex(th.Source.Foreground))
+					ui.Text(c, "Aa").FontSize(kit.FontDisplay).TextColor(ui.Hex(th.Source.Foreground))
 					ui.Box(c).Grow(1)
-					ui.Text(c, "~/").FontSize(13).Padding(3).Radius(3).Background(ui.Hex(th.Source.Foreground).Alpha(.2)).TextColor(ui.Hex(th.Source.Foreground))
+					ui.Text(c, "~/").FontSize(kit.FontBody).Padding(3).Radius(3).Background(ui.Hex(th.Source.Foreground).Alpha(.2)).TextColor(ui.Hex(th.Source.Foreground))
 					ui.Box(c).Size(10, 22).Radius(3).Background(ui.Hex(th.Source.Cursor))
 				})
 				ui.Row(c).Gap(-3).Children(func() {
@@ -235,9 +235,9 @@ func (s *Controller) themeTile(c *ui.Context, th prefs.AppTheme, p kit.Palette) 
 			}
 			return themeItems
 		})
-		nameTxt := ui.Text(c, th.Name).FontSize(11.5).SingleLine().MaxWidth(120).TextColor(p.Muted)
+		nameTxt := ui.Text(c, th.Name).FontSize(kit.FontLabel).SingleLine().MaxWidth(120).TextColor(p.Muted)
 		if selected {
-			nameTxt.FontWeight(600).TextColor(p.Text)
+			nameTxt.FontWeight(kit.WeightStrong).TextColor(p.Text)
 		}
 	})
 }
@@ -381,15 +381,15 @@ func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Pal
 			hdr.DragWindow()
 		}
 		hdr.Children(func() {
-			ui.Text(c, tx.ThemeEditorNameLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
-			kit.SettingsTextField(c, "theme-name", &te.Draft.Name, tx.ThemeEditorNameAcc(), "", 220).MinHeight(btnMinH).FontSize(13).OnChange(func() { te.DefaultName = false })
+			ui.Text(c, tx.ThemeEditorNameLabel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
+			kit.SettingsTextField(c, "theme-name", &te.Draft.Name, tx.ThemeEditorNameAcc(), "", 220).MinHeight(btnMinH).FontSize(kit.FontBody).OnChange(func() { te.DefaultName = false })
 			ui.Box(c).Grow(1)
 			label := tx.ThemeEditorLight()
 			if te.Draft.Appearance == "dark" {
 				label = tx.ThemeEditorDark()
 			}
 			ui.Box(c).Height(22).Radius(6).Padding(0, 9).Background(trackColor).Border(1, t.Text.Alpha(.10)).Center().Children(func() {
-				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+				ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
 			})
 		})
 		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
@@ -397,7 +397,7 @@ func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Pal
 			ui.Column(c).Padding(18, 24, 24, 24).Gap(0).Children(func() {
 				kit.SettingsHeadingRow(c, p, tx.ThemeEditorColors(), func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.ThemeEditorPreview()).FontSize(12.5).TextColor(p.Text)
+						ui.Text(c, tx.ThemeEditorPreview()).FontSize(kit.FontBody).TextColor(p.Text)
 						kit.SettingsSwitch(c.Key("theme-preview"), &te.Preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
 							s.host.RefreshMain()
 							s.host.InvalidateSettingsWindow()
@@ -407,7 +407,7 @@ func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Pal
 				kit.SettingsCard(c, card, func() {
 					ui.Column(c).Padding(14, 0).Gap(14).Children(func() {
 						ui.Column(c).Gap(8).Children(func() {
-							ui.Text(c, tx.ThemeEditorTerminal()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+							ui.Text(c, tx.ThemeEditorTerminal()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 							ui.Row(c).Wrap().Gap(6).Children(func() {
 								for i, name := range []string{tx.ThemeEditorBackground(), tx.ThemeEditorText(), tx.ThemeEditorCursor(), tx.ThemeEditorCursorText(), tx.ThemeEditorSelection(), tx.ThemeEditorSelectedText()} {
 									s.themeColorField(c, tx, i, name, p, fieldBg)
@@ -419,7 +419,7 @@ func (s *Controller) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Pal
 						})
 						for row, title := range []string{tx.ThemeEditorAnsiStandard(), tx.ThemeEditorAnsiBright()} {
 							ui.Column(c).Gap(8).Children(func() {
-								ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Muted)
+								ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 								ui.Row(c).Wrap().Gap(6).Children(func() {
 									for i, name := range []string{tx.ThemeEditorAnsiBlack(), tx.ThemeEditorAnsiRed(), tx.ThemeEditorAnsiGreen(), tx.ThemeEditorAnsiYellow(), tx.ThemeEditorAnsiBlue(), tx.ThemeEditorAnsiMagenta(), tx.ThemeEditorAnsiCyan(), tx.ThemeEditorAnsiWhite()} {
 										s.themeColorField(c, tx, 6+row*8+i, name, p, fieldBg)
@@ -494,14 +494,14 @@ func (s *Controller) themeColorField(c *ui.Context, tx locales.Messages, index i
 	t := c.Theme()
 	te := &s.ThemeEditor
 	ui.Column(c.Key(fmt.Sprint("color-", index))).Grow(1).Basis(68).MinWidth(68).Gap(5).Children(func() {
-		ui.Text(c, name).FontSize(11).SingleLine().TextColor(p.Muted)
+		ui.Text(c, name).FontSize(kit.FontCaption).SingleLine().TextColor(p.Muted)
 		ui.ColorWell(c, &te.ColorValues[index]).Padding(0).FillWidth().Height(26).Radius(6).Clip().
 			Background(te.ColorValues[index]).Border(1, t.Text.Alpha(.20)).Label(name).OnChange(func() {
 			v := te.ColorValues[index]
 			te.ColorText[index] = fmt.Sprintf("#%02x%02x%02x", v.R, v.G, v.B)
 			s.ThemeColorChanged(index)
 		})
-		ui.TextInput(c, &te.ColorText[index]).Label(tx.ThemeEditorHexAcc(name, index)).Height(24).FontSize(10.5).
+		ui.TextInput(c, &te.ColorText[index]).Label(tx.ThemeEditorHexAcc(name, index)).Height(24).FontSize(kit.FontCaption).
 			Padding(0, 6).Radius(5).Background(fieldBg).Border(1, t.Text.Alpha(.18)).FillWidth().OnChange(func() {
 			if hex, err := NormalizeThemeHex(te.ColorText[index]); err == nil {
 				te.ColorValues[index] = ui.Hex(hex)

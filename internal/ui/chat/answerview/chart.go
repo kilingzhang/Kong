@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/genui"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -68,8 +69,8 @@ func drawProgressChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBloc
 			frac := float32(max(0, min(1, v/maxVal)))
 			ui.Column(c.Key(fmt.Sprintf("%s-p-%d", keys.Elem, i))).FillWidth().MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, lbl).FontSize(ctx.fs(12)).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0).MaxLines(2).Ellipsis("…")
-					ui.Text(c, formatChartNumber(v, blk.Unit)).FontSize(ctx.fs(12)).FontWeight(500).
+					ui.Text(c, lbl).FontSize(ctx.fs(kit.FontLabel)).TextColor(ctx.P.Text).Grow(1).Basis(0).MinWidth(0).MaxLines(2).Ellipsis("…")
+					ui.Text(c, formatChartNumber(v, blk.Unit)).FontSize(ctx.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).
 						FontFeatures("tnum").TextColor(ctx.Tones.Secondary).SingleLine().Shrink(0)
 				})
 				ui.Box(c).FillWidth().Height(8).Radius(4).Background(ctx.P.Text.Alpha(0.08)).Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -291,7 +292,7 @@ func drawCartesianChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlo
 	gutter := float32(14)
 	for _, label := range tickLabels {
 		// Tabular figures run a little wider than the measured text.
-		gutter = max(gutter, measure(c, label, labelSize, 400)*1.06+6)
+		gutter = max(gutter, measure(c, label, labelSize, kit.WeightRegular)*1.06+6)
 	}
 	gutter = min(gutter, ctx.fs(72))
 	const gap = 6
@@ -375,7 +376,7 @@ func drawCartesianChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlo
 func drawChartLegend(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock, active int) {
 	ui.Row(c.Key(keys.el("-legend"))).FillWidth().MinWidth(0).Wrap().GapX(12).GapY(4).AlignItems(ui.Center).MinHeight(16).Children(func() {
 		if active >= 0 && active < len(blk.Labels) && strings.TrimSpace(blk.Labels[active]) != "" {
-			ui.Text(c, blk.Labels[active]).FontSize(ctx.fs(11.5)).FontWeight(600).TextColor(ctx.P.Text).SingleLine()
+			ui.Text(c, blk.Labels[active]).FontSize(ctx.fs(kit.FontLabel)).FontWeight(kit.WeightStrong).TextColor(ctx.P.Text).SingleLine()
 		}
 		for sIdx, s := range blk.Series {
 			label := strings.TrimSpace(s.Name)
@@ -393,7 +394,7 @@ func drawChartLegend(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock,
 			colr := chartSeriesColor(ctx.T, ctx.P, s.Tone, sIdx)
 			ui.Row(c.Key(fmt.Sprintf("%s-lg-%d", keys.Elem, sIdx))).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(2).Background(colr).Shrink(0)
-				ui.Text(c, label).FontSize(ctx.fs(11.5)).FontFeatures("tnum").TextColor(ctx.Tones.Secondary).SingleLine().Ellipsis("…")
+				ui.Text(c, label).FontSize(ctx.fs(kit.FontLabel)).FontFeatures("tnum").TextColor(ctx.Tones.Secondary).SingleLine().Ellipsis("…")
 			})
 		}
 	})
@@ -419,7 +420,7 @@ func drawChartXLabels(c *ui.Context, ctx View, keys blockKeys, labels []string, 
 	labelSize := ctx.fs(chartLabelSize)
 	widths := make([]float32, n)
 	for i, l := range labels[:n] {
-		widths[i] = min(measure(c, l, labelSize, 400)+4, ctx.fs(96))
+		widths[i] = min(measure(c, l, labelSize, kit.WeightRegular)+4, ctx.fs(96))
 	}
 	picked := chartXLabels(bar, widths, n, plotW)
 	ui.Box(c.Key(keys.el("-xlabels"))).FillWidth().Height(labelSize * 1.35).Children(func() {

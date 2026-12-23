@@ -66,7 +66,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		if gp.SummaryLoading && !gp.HasLoaded {
 			ui.Column(ctx.Key("changes-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
 				kit.RenderPixelOrbitSpinner(ctx, 16, t.Dark, p, disableMotion)
-				ui.Text(ctx, tx.GitChangesLoading()).FontSize(12.5).TextColor(tones.Secondary)
+				ui.Text(ctx, tx.GitChangesLoading()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			})
 			return
 		}
@@ -92,7 +92,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 				AlignItems(ui.Center).Background(errBg).
 				BorderWidth(0, 0, 0.5, 0).BorderColor(p.Danger.Alpha(kit.MapBoolFloat(t.Dark, 0.36, 0.30))).Shrink(0).Children(func() {
 				kit.StatusErrorIcon.StandardView(ctx, p.Danger).Shrink(0)
-				ui.Text(ctx, pathfmt.ShortenHomeInText(gp.SummaryErr)).FontSize(12).TextColor(p.DangerOnContainer).
+				ui.Text(ctx, pathfmt.ShortenHomeInText(gp.SummaryErr)).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				kit.NoticeActionButton(ctx, kit.NoticeActionButtonOpts{
 					Palette:       p,
@@ -118,8 +118,8 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		if len(gp.Summary.Files) == 0 {
 			ui.Column(ctx.Key("changes-clean-" + blockID)).Fill().Center().Padding(24).Gap(8).Children(func() {
 				kit.StatusDoneIcon.StandardView(ctx, p.Success)
-				ui.Text(ctx, tx.GitChangesCleanTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(ctx, tx.GitChangesCleanDesc()).FontSize(12).TextColor(tones.Secondary).TextAlign(ui.Center)
+				ui.Text(ctx, tx.GitChangesCleanTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(ctx, tx.GitChangesCleanDesc()).FontSize(kit.FontLabel).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
 			return
 		}
@@ -228,9 +228,9 @@ func (c *Controller) renderSummaryBar(ctx *ui.Context, rc *renderCtx) {
 		}
 		c.renderBaseSelector(ctx, rc, effBase, baseDisplay)
 
-		ui.Text(ctx, tx.FilePreviewPatchFiles(gp.Summary.ChangedFiles)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
-		ui.Text(ctx, "+"+kit.FormatGitStatCount(gp.Summary.TotalAdditions)).FontSize(11.5).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-		ui.Text(ctx, "-"+kit.FormatGitStatCount(gp.Summary.TotalDeletions)).FontSize(11.5).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+		ui.Text(ctx, tx.FilePreviewPatchFiles(gp.Summary.ChangedFiles)).FontSize(kit.FontLabel).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+		ui.Text(ctx, "+"+kit.FormatGitStatCount(gp.Summary.TotalAdditions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+		ui.Text(ctx, "-"+kit.FormatGitStatCount(gp.Summary.TotalDeletions)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 		ui.Box(ctx).Grow(1).MinWidth(0)
 
 		if gp.SummaryLoading {
@@ -306,7 +306,7 @@ func (c *Controller) renderBaseSelector(ctx *ui.Context, rc *renderCtx, effBase,
 		kit.ApplyTouchPressScale(ctx, baseBtn, 0.96, disableMotion)
 		baseBtn.Children(func() {
 			kit.AgentBranchIcon.StandardView(ctx, tones.Secondary).Shrink(0)
-			ui.Text(ctx, tx.GitChangesBasePrefix(baseDisplay)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(ctx, tx.GitChangesBasePrefix(baseDisplay)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			kit.WSChevronDownIcon.StandardView(ctx, tones.Tertiary).Shrink(0)
 		})
 		baseBtn.OnClick(func() {
@@ -335,7 +335,7 @@ func (c *Controller) renderBaseSelector(ctx *ui.Context, rc *renderCtx, effBase,
 						kit.ApplyTouchPressScale(ctx, it, 0.98, disableMotion)
 						it.Children(func() {
 							kit.AgentBranchIcon.StandardView(ctx, tones.Secondary).Shrink(0)
-							ui.Text(ctx, label).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(ctx, label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							if active {
 								kit.CheckIcon.StandardView(ctx, p.Accent).Shrink(0)
 							}
@@ -373,7 +373,7 @@ func (c *Controller) renderBaseSelector(ctx *ui.Context, rc *renderCtx, effBase,
 		}
 		baseBtn.Children(func() {
 			kit.AgentBranchIcon.StandardView(ctx, tones.Secondary).Shrink(0)
-			ui.Text(ctx, tx.GitChangesBasePrefix(baseDisplay)).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(ctx, tx.GitChangesBasePrefix(baseDisplay)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			kit.WSChevronDownIcon.StandardView(ctx, tones.Tertiary).Shrink(0)
 		})
 		baseSel.Popup(func(panel ui.Element) {
@@ -392,7 +392,7 @@ func (c *Controller) renderBaseSelector(ctx *ui.Context, rc *renderCtx, effBase,
 						it.Background(surf.RowSelected)
 					}
 					it.Children(func() {
-						ui.Text(ctx, label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(ctx, label).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if val == effBase {
 							kit.CheckIcon.StandardView(ctx, p.Accent).Shrink(0)
 						}
@@ -456,7 +456,7 @@ func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *r
 				fileNameFont := float32(12)
 				if touchUI {
 					fileRowH = 44
-					fileNameFont = 13.5
+					fileNameFont = kit.FontReading
 				}
 				firstFile, lastFile, topPadH, botPadH, virtual := kit.VirtualRowRange(gp.SplitDrag.fileListScroll.Y, scViewH, 6, fileRowH, 2, len(gp.Summary.Files), max(200, scViewH*0.6))
 				if virtual && firstFile == lastFile {
@@ -490,22 +490,22 @@ func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *r
 					stBg, stFg := statusColors(p, fileItem.Status)
 					row.Children(func() {
 						ui.Box(ctx).Size(17, 17).Radius(4).Center().Shrink(0).Background(stBg).Children(func() {
-							ui.Text(ctx, fileItem.Status).FontSize(10).FontWeight(700).TextColor(stFg).SingleLine()
+							ui.Text(ctx, fileItem.Status).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(stFg).SingleLine()
 						})
 						ui.Row(ctx).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Text(ctx, baseName).FontSize(fileNameFont).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+							ui.Text(ctx, baseName).FontSize(fileNameFont).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 							if dirPart != "" {
-								ui.Text(ctx, dirPart).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+								ui.Text(ctx, dirPart).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
 							}
 						})
 						if fileItem.Binary {
-							ui.Text(ctx, tx.GitChangesBinaryBadge()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+							ui.Text(ctx, tx.GitChangesBinaryBadge()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 						} else {
 							if fileItem.Additions > 0 {
-								ui.Text(ctx, "+"+kit.FormatGitStatCount(fileItem.Additions)).FontSize(11).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+								ui.Text(ctx, "+"+kit.FormatGitStatCount(fileItem.Additions)).FontSize(kit.FontCaption).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
 							}
 							if fileItem.Deletions > 0 {
-								ui.Text(ctx, "-"+kit.FormatGitStatCount(fileItem.Deletions)).FontSize(11).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+								ui.Text(ctx, "-"+kit.FormatGitStatCount(fileItem.Deletions)).FontSize(kit.FontCaption).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 							}
 						}
 					})

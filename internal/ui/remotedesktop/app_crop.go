@@ -711,8 +711,8 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 						ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.Cover)
 					})
 					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, tx.RemoteDesktopAppSnapshotCopied()).FontSize(13).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine().Ellipsis("…")
-						ui.Text(c, tx.RemoteDesktopAppSnapshotTapToCrop()).FontSize(11.5).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().Ellipsis("…")
+						ui.Text(c, tx.RemoteDesktopAppSnapshotCopied()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine().Ellipsis("…")
+						ui.Text(c, tx.RemoteDesktopAppSnapshotTapToCrop()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().Ellipsis("…")
 					})
 				})
 			})
@@ -728,7 +728,7 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 			sendBtn := ui.ButtonBase(c.Key("rd-snug-shot-send-agent")).Height(34).Padding(0, 12).Radius(10).
 				Center().Shrink(0).Background(p.Accent).Label(tx.MobileRDSnapshotSendToAgent())
 			sendBtn.Children(func() {
-				ui.Text(c, tx.MobileRDSnapshotSendToAgent()).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				ui.Text(c, tx.MobileRDSnapshotSendToAgent()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			sendBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
@@ -747,7 +747,7 @@ func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOv
 				Background(ui.RGBA(18, 20, 26, 0.88)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
 				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(4).Background(dotCol).Shrink(0)
-				ui.Text(c, st.appShot.appShotNotice).FontSize(13).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+				ui.Text(c, st.appShot.appShotNotice).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 			})
 		})
 	}
@@ -865,7 +865,7 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 			cancelBtn := ui.ButtonBase(c.Key("rd-crop-cancel")).Height(36).Padding(0, 12).Radius(10).Center().
 				Label(tx.RemoteDesktopAppConfirmCancel())
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppConfirmCancel()).FontSize(15).FontWeight(500).TextColor(white).SingleLine()
+				ui.Text(c, tx.RemoteDesktopAppConfirmCancel()).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(white).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
@@ -881,7 +881,7 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 				Background(ui.RGBA(255, 255, 255, 0.18)).Border(0.5, ui.RGBA(255, 255, 255, 0.24)).
 				Label(tx.RemoteDesktopAppSnapshotCropDone())
 			doneBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopAppSnapshotCropDone()).FontSize(14).FontWeight(600).TextColor(white).SingleLine()
+				ui.Text(c, tx.RemoteDesktopAppSnapshotCropDone()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(white).SingleLine()
 			})
 			doneBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
@@ -891,7 +891,7 @@ func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs)
 			sendBtn := ui.ButtonBase(c.Key("rd-crop-send-agent")).Height(36).Padding(0, 14).Radius(10).Center().
 				Background(p.Accent).Label(tx.MobileRDSnapshotSendToAgent())
 			sendBtn.Children(func() {
-				ui.Text(c, tx.MobileRDSnapshotSendToAgent()).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				ui.Text(c, tx.MobileRDSnapshotSendToAgent()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			sendBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)

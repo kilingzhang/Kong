@@ -337,14 +337,14 @@ func (ex *Controller) renderMarkdownFrontMatterCard(c *ui.Context, p kit.Palette
 					kit.SkillIcon.StandardView(c, p.AccentOnContainer)
 				})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, fm.Title).FontSize(16).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, fm.Title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Padding(2, 7).Radius(5).Background(p.AccentContainer).
 						Border(0.5, p.Accent.Alpha(0.22)).Children(func() {
-						ui.Text(c, badge).FontSize(10).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+						ui.Text(c, badge).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
 					})
 					if fm.Name != "" && !strings.EqualFold(fm.Name, fm.Title) {
-						ui.Text(c, fm.Name).Font(ex.host.MonoFontFamily()).FontSize(10.5).
+						ui.Text(c, fm.Name).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
 							TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 					}
 				})
@@ -352,16 +352,16 @@ func (ex *Controller) renderMarkdownFrontMatterCard(c *ui.Context, p kit.Palette
 		})
 
 		if fm.Description != "" {
-			ui.Text(c, fm.Description).FontSize(12.5).LineHeight(1.55).TextColor(p.Text)
+			ui.Text(c, fm.Description).FontSize(kit.FontBody).LineHeight(1.55).TextColor(p.Text)
 		}
 
 		if fm.WhenToUse != "" {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
 				ui.Box(c).Width(2.5).Shrink(0).Radius(1.5).Background(p.Accent.Alpha(0.55))
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, tx.FilePreviewSkillWhenToUse()).FontSize(10.5).FontWeight(600).
+					ui.Text(c, tx.FilePreviewSkillWhenToUse()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 						TextColor(p.Muted).SingleLine()
-					ui.Text(c, fm.WhenToUse).FontSize(12).LineHeight(1.5).TextColor(p.Muted)
+					ui.Text(c, fm.WhenToUse).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(p.Muted)
 				})
 			})
 		}
@@ -373,10 +373,10 @@ func (ex *Controller) renderMarkdownFrontMatterCard(c *ui.Context, p kit.Palette
 					ui.Row(c).Padding(2, 7).Radius(5).Gap(4).AlignItems(ui.Center).
 						Background(p.SurfaceRaised).Border(0.5, p.Border).Children(func() {
 						if chip.Key != "" {
-							ui.Text(c, chip.Key).FontSize(10).TextColor(p.Tertiary).SingleLine()
+							ui.Text(c, chip.Key).FontSize(kit.FontMicro).TextColor(p.Tertiary).SingleLine()
 						}
-						ui.Text(c, chip.Value).Font(ex.host.MonoFontFamily()).FontSize(10.5).
-							FontWeight(500).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						ui.Text(c, chip.Value).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
+							FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					})
 				}
 			})

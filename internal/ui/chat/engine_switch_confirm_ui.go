@@ -245,8 +245,8 @@ func (a *Controller) AgentSwitchConfirmOverlay(c *ui.Context, t *ui.Theme, p kit
 		btnH := a.Host.TouchControlSize(c, 28)
 		panel.Children(func() {
 			ui.Column(c).Gap(5).Shrink(0).Children(func() {
-				ui.Text(c, tx.AgentSwitchConfirmTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.AgentSwitchConfirmBody()).FontSize(12.5).TextColor(tones.Secondary)
+				ui.Text(c, tx.AgentSwitchConfirmTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.AgentSwitchConfirmBody()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			})
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "agent-switch-confirm-cancel", p, tx.AgentSwitchConfirmCancel()).

@@ -113,7 +113,7 @@ func (ctrl *Controller) renderSubagentGroupHeader(c *ui.Context, o subagentGroup
 	args, st, groupKey, blkSessionID, prog, disableMotion, flip :=
 		o.args, o.st, o.groupKey, o.blkSessionID, o.prog, o.disableMotion, o.flip
 	t, p, tones := args.Theme, args.Palette, args.Tones
-	rowFont := ctrl.host.ScaledDocFont(13.5)
+	rowFont := ctrl.host.ScaledDocFont(kit.FontReading)
 	minHeight := kit.WorkspaceControlSize(c, 26)
 	if args.RunningSummaryOnly {
 		rowFont = max(12.0, ctrl.host.ScaledDocFont(12.5))

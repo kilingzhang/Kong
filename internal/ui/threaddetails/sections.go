@@ -45,7 +45,7 @@ func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, s
 	tc.trackDynamic(sec)
 	sec.Children(func() {
 		ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.TdItemServers()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+			ui.Text(c, tx.TdItemServers()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
 		})
 		for _, srv := range servers {
 			entry := srv
@@ -60,7 +60,7 @@ func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, s
 				ctrl.styleRow(c, openBtn, p, surf, false, false)
 				openBtn.Children(func() {
 					ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Success).Shrink(0)
-					ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				openBtn.OnClick(func() {
@@ -103,11 +103,11 @@ func (ctrl *Controller) renderServicesSection(c *ui.Context, tc *cardRenderCtx, 
 	tc.trackDynamic(sec)
 	sec.Children(func() {
 		ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, tx.TdItemServices()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+			ui.Text(c, tx.TdItemServices()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
 			if live > 0 {
 				chip := ui.Row(c).Height(16).Padding(0, 6).Radius(8).Center().Shrink(0).Background(p.SuccessContainer)
 				chip.Children(func() {
-					ui.Text(c, strconv.Itoa(live)).FontSize(10).FontWeight(600).TextColor(p.SuccessOnContainer).SingleLine()
+					ui.Text(c, strconv.Itoa(live)).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.SuccessOnContainer).SingleLine()
 				})
 			}
 		})
@@ -115,8 +115,8 @@ func (ctrl *Controller) renderServicesSection(c *ui.Context, tc *cardRenderCtx, 
 			ui.Row(c.Key("td-svc-pinned-"+blk.ID)).FillWidth().Padding(4, 8, 6, 8).Gap(7).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tx.TdServicePinnedTitle()).FontSize(11.5).FontWeight(600).TextColor(p.Warning)
-					ui.Text(c, tx.TdServicePinnedBody()).FontSize(10.5).TextColor(tones.Secondary)
+					ui.Text(c, tx.TdServicePinnedTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Warning)
+					ui.Text(c, tx.TdServicePinnedBody()).FontSize(kit.FontCaption).TextColor(tones.Secondary)
 				})
 			})
 		}
@@ -138,9 +138,9 @@ func (ctrl *Controller) renderSessionServiceRow(c *ui.Context, tc *cardRenderCtx
 	ui.Column(c.Key(rowKey)).FillWidth().Padding(2, 8, 4, 8).Gap(2).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(stateTone).Shrink(0)
-			ui.Text(c, sessionServiceDisplayName(service)).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, sessionServiceDisplayName(service)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			ui.Text(c, stateLabel).FontSize(10.5).TextColor(stateTone).SingleLine().Shrink(0)
+			ui.Text(c, stateLabel).FontSize(kit.FontCaption).TextColor(stateTone).SingleLine().Shrink(0)
 
 			stopSz := ctrl.host.TouchControlSize(c, 26)
 			stopBtn := ui.ButtonBase(c.Key("td-svc-stop-"+blk.ID+"-"+service.ID)).
@@ -175,7 +175,7 @@ func (ctrl *Controller) renderSessionServiceRow(c *ui.Context, tc *cardRenderCtx
 				}
 			}
 			if label != "" {
-				text := ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(10.5).
+				text := ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontCaption).
 					TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if command != "" {
 					text.Tooltip(command)
@@ -193,7 +193,7 @@ func (ctrl *Controller) renderSessionServiceRow(c *ui.Context, tc *cardRenderCtx
 				logBtn.Background(surf.RowHover)
 			}
 			logBtn.Children(func() {
-				ui.Text(c, logLabel).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, logLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 			})
 			logBtn.OnClick(func() {
 				ctrl.ToggleSessionServiceLogs(tc.sid, sess.ID, service)
@@ -205,26 +205,26 @@ func (ctrl *Controller) renderSessionServiceRow(c *ui.Context, tc *cardRenderCtx
 		}
 		switch {
 		case uiState.LogsLoading[uiKey]:
-			ui.Text(c, tx.TdServiceLogsLoading()).FontSize(10.5).TextColor(tones.Tertiary)
+			ui.Text(c, tx.TdServiceLogsLoading()).FontSize(kit.FontCaption).TextColor(tones.Tertiary)
 		case uiState.LogsErr[uiKey] != "":
-			ui.Text(c, tx.TdServiceLogsFailed()).FontSize(10.5).TextColor(p.Danger).Tooltip(uiState.LogsErr[uiKey])
+			ui.Text(c, tx.TdServiceLogsFailed()).FontSize(kit.FontCaption).TextColor(p.Danger).Tooltip(uiState.LogsErr[uiKey])
 		default:
 			out := uiState.Logs[uiKey]
 			logText := strings.TrimSpace(out.Log)
 			if logText == "" {
-				ui.Text(c, tx.TdServiceLogsEmpty()).FontSize(10.5).TextColor(tones.Tertiary)
+				ui.Text(c, tx.TdServiceLogsEmpty()).FontSize(kit.FontCaption).TextColor(tones.Tertiary)
 				return
 			}
 			ui.Box(c.Key("td-svc-log-box-"+blk.ID+"-"+service.ID)).FillWidth().Radius(6).
 				Background(p.Canvas).Border(1, surf.PopoverBorder).Clip().Children(func() {
 				ui.Scroll(c.Key("td-svc-log-scroll-"+blk.ID+"-"+service.ID)).FillWidth().MaxHeight(140).Padding(6, 8).Children(func() {
 					ui.Column(c).FillWidth().Selectable().Children(func() {
-						ui.Text(c, logText).Font(ctrl.host.MonoFontFamily()).FontSize(10.5).TextColor(tones.Secondary)
+						ui.Text(c, logText).Font(ctrl.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(tones.Secondary)
 					})
 				})
 			})
 			if out.Truncated {
-				ui.Text(c, tx.TdServiceLogsTruncated()).FontSize(10).TextColor(tones.Tertiary).Padding(2, 0)
+				ui.Text(c, tx.TdServiceLogsTruncated()).FontSize(kit.FontMicro).TextColor(tones.Tertiary).Padding(2, 0)
 			}
 		}
 	})
@@ -301,7 +301,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 	tc.trackDynamic(sec)
 	sec.Children(func() {
 		ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, tx.TdItemAutomations()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+			ui.Text(c, tx.TdItemAutomations()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
 			if len(boundSchedTasks) > 0 {
 				mgrBtn := ui.ButtonBase(c.Key("td-auto-manage-"+blk.ID)).
 					Size(22, 22).Radius(5).Center().Shrink(0).
@@ -326,7 +326,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 				kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
 				statusLbl := ctrl.host.OrchestratorStatusLabel(tx, sv.Status, sess.Status, sv.HasItems, sess.MessageCount, orcState)
 				ui.Text(c, tx.SchedOrcPaneTitle()+" · "+statusLbl).
-					FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			orcRow.OnClick(func() {
@@ -342,13 +342,13 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 			}
 			goalRow.Children(func() {
 				kit.TdAutomateIcon.StandardView(c, p.Success).Shrink(0)
-				ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
+				ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).
 					SingleLine().Shrink(0)
 				if objective != "" {
-					if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, objective, p.Text, 12.5, 500, 1); ok {
+					if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, objective, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
 						md.Grow(1).Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, objective).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+						ui.Text(c, objective).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 				}
@@ -399,12 +399,12 @@ func (ctrl *Controller) renderClaudeCronRow(c *ui.Context, tc *cardRenderCtx, jo
 	row.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Accent).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, title, p.Text, 12, 500, 1); ok {
+			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, title, p.Text, kit.FontLabel, kit.WeightMedium, 1); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(title)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
-			ui.Text(c, strings.Join(subParts, " · ")).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, strings.Join(subParts, " · ")).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 	})
 }
@@ -506,12 +506,12 @@ func (ctrl *Controller) renderScheduledTaskRow(
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			taskTitle := citation.PromptDisplayText(task.Title)
-			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, taskTitle, p.Text, 12, 500, 1); ok {
+			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, taskTitle, p.Text, kit.FontLabel, kit.WeightMedium, 1); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(taskTitle)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, cleanAgentLabel(taskTitle)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
-			ui.Text(c, subLine).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+			ui.Text(c, subLine).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 		editBtn := ui.ButtonBase(c.Key("td-auto-sched-edit-"+blk.ID+"-"+task.ID)).
 			Size(24, 24).Radius(6).Center().Shrink(0).
@@ -616,7 +616,7 @@ func (ctrl *Controller) renderLineageSection(
 		ctrl.styleRow(c, moreBtn, p, surf, false, false)
 		moreBtn.Children(func() {
 			kit.NewTabIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		moreBtn.OnClick(func() {
 			onMore()
@@ -634,7 +634,7 @@ func (ctrl *Controller) renderLineageSection(
 				headingText = tx.TdLineageRunning(runningCount)
 			}
 			ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, headingText).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, headingText).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 			})
 		}
 		if hasParentSess {
@@ -646,10 +646,10 @@ func (ctrl *Controller) renderLineageSection(
 			ctrl.styleRow(c, pBtn, p, surf, false, false)
 			pBtn.Children(func() {
 				kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-				if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, pTitle, p.Text, 12.5, 500, 1); ok {
+				if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, pTitle, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, pTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}
 			})
 			targetSessID := parentSess.ID
@@ -678,18 +678,18 @@ func (ctrl *Controller) renderLineageSection(
 			ctrl.styleRow(c, prevHdr, p, surf, false, false)
 			prevHdr.Children(func() {
 				ctrl.host.CollabIcon().StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, tx.TdLineagePreviousAgents()).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, tx.TdLineagePreviousAgents()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if prevFailedCount > 0 {
 					badge := ui.Box(c).Padding(1, 5).Radius(99).
 						Background(p.Danger.Alpha(0.12)).Shrink(0)
 					badge.Children(func() {
-						ui.Text(c, tx.TdLineageFailedCount(prevFailedCount)).FontSize(10.5).FontWeight(500).
+						ui.Text(c, tx.TdLineageFailedCount(prevFailedCount)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 							TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 					})
 				}
 				if !st.MenusB.PrevAgentsExpanded {
-					ui.Text(c, strconv.Itoa(len(prevSubagents))).FontSize(11.5).TextColor(tones.Tertiary).
+					ui.Text(c, strconv.Itoa(len(prevSubagents))).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
 						FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				chevAngle := float32(0)
@@ -751,10 +751,10 @@ func (ctrl *Controller) renderSubagentListRow(c *ui.Context, tc *cardRenderCtx, 
 	ctrl.styleRow(c, subBtn, p, surf, false, false)
 	subBtn.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(ctrl.host.SubagentStatusTone(p, tones, subStatus)).Shrink(0)
-		if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, subTitle, p.Text, 12.5, 500, 1); ok {
+		if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, subTitle, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, subTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 		kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})
@@ -784,7 +784,7 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 		}
 		addBtnSz := ctrl.host.TouchControlSize(c, 22)
 		ui.Row(c).FillWidth().Padding(2, 6, 2, 8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, scHeading).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+			ui.Text(c, scHeading).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine().Grow(1)
 			if canCreateSideChat {
 				addSC := ui.ButtonBase(c.Key("td-sc-add-"+blk.ID)).Size(addBtnSz, addBtnSz).Radius(6).Center().
 					Label(tx.TdOpenSideChat()).Tooltip(tx.TdOpenSideChat())
@@ -811,10 +811,10 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 					ctrl.styleRow(c, scBtn, p, surf, false, false)
 					scBtn.Children(func() {
 						kit.RpSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
-						if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, scTitle, p.Text, 12.5, 500, 1); ok {
+						if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, scTitle, p.Text, kit.FontBody, kit.WeightMedium, 1); ok {
 							md.Grow(1).Shrink(1).MinWidth(0)
 						} else {
-							ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, scTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 						switch ctrl.host.SideChatAttentionKind(scSess.ID) {
 						case "approval":
@@ -847,7 +847,7 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 				ctrl.styleRow(c, moreBtn, p, surf, false, false)
 				moreBtn.Children(func() {
 					kit.NewTabIcon.StandardView(c, tones.Tertiary).Shrink(0)
-					ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					ui.Text(c, lbl).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				moreBtn.OnClick(func() {
 					if st.Layout.SideChatsVisibleCount <= 0 {
@@ -868,7 +868,7 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 		sec := tc.beginSection("td-sec-usage-" + blk.ID)
 		sec.Children(func() {
 			ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.TdItemUsageLimits()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, tx.TdItemUsageLimits()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 			})
 			snap := ctrl.host.UsageLimitsSnapshot(sid)
 			shownAny := false
@@ -899,13 +899,13 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 					}
 					ui.Column(c).FillWidth().Padding(3, 8).Gap(rowGap).Children(func() {
 						if asMoney {
-							ui.Text(c, wLabel).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-							ui.Text(c, valueText).FontSize(13).FontWeight(600).
+							ui.Text(c, wLabel).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+							ui.Text(c, valueText).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 								TextColor(p.Text).FontFeatures("tnum").SingleLine()
 						} else {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, wLabel).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-								ui.Text(c, valueText).FontSize(11.5).FontWeight(600).
+								ui.Text(c, wLabel).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								ui.Text(c, valueText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).
 									TextColor(p.Text).FontFeatures("tnum").SingleLine()
 							})
 						}
@@ -927,7 +927,7 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 				}
 			}
 			if !shownAny {
-				ui.Text(c, tx.TdUsageNoLimits()).FontSize(12).TextColor(tones.Tertiary).Padding(4, 8)
+				ui.Text(c, tx.TdUsageNoLimits()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).Padding(4, 8)
 			}
 		})
 	}
@@ -936,7 +936,7 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 		sec := tc.beginSection("td-sec-context-" + blk.ID)
 		sec.Children(func() {
 			ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.TdItemContextWindow()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, tx.TdItemContextWindow()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 			})
 			var usedTok int64
 			limitTok := int64(200_000)
@@ -956,9 +956,9 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 			ui.Column(c).FillWidth().Padding(3, 8).Gap(5).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.TdContextTokensFormat(kit.FormatCompactTokenCount(usedTok), kit.FormatCompactTokenCount(limitTok))).
-						FontSize(12).FontWeight(500).TextColor(p.Text).FontFeatures("tnum").SingleLine().Grow(1)
+						FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).FontFeatures("tnum").SingleLine().Grow(1)
 					ui.Text(c, fmt.Sprintf("%.0f%%", math.Round(float64(pct)))).
-						FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine()
+						FontSize(kit.FontLabel).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine()
 				})
 				ui.Box(c).FillWidth().Height(4).Radius(2).Background(surf.SegmentTrackBg).Clip().Children(func() {
 					ui.Box(c).WidthPercent(pct).FillHeight().Radius(2).Background(p.Accent)

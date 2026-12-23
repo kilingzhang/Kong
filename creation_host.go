@@ -274,7 +274,7 @@ func (h *creationHost) RenderPopoverActionButton(c *ui.Context, o creationui.Pop
 		fg = tones.Tertiary
 	}
 	btn.Children(func() {
-		ui.Text(c, o.Label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, o.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 	})
 }
 

@@ -243,11 +243,11 @@ func (s *Controller) systemOneSubpage(c *ui.Context, p kit.Palette, card ui.Colo
 					if st.TestOK {
 						col = p.Accent
 					}
-					ui.Text(c, st.TestMsg).FontSize(11.5).TextColor(col).Selectable()
+					ui.Text(c, st.TestMsg).FontSize(kit.FontLabel).TextColor(col).Selectable()
 				}
 			})
 			if st.ErrText != "" {
-				ui.Text(c, st.ErrText).FontSize(11.5).TextColor(p.Danger).Selectable()
+				ui.Text(c, st.ErrText).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 			}
 		})
 	})
@@ -258,10 +258,10 @@ func (s *Controller) renderSystemOneTokenRow(c *ui.Context, p kit.Palette, tx lo
 	st := &s.AIProviders.SystemOne
 	ui.Row(c.Key("systemone-token-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Row(c).Grow(1).MinWidth(140).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.SystemOneTokenLabel()).FontSize(13).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.SystemOneTokenLabel()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
 			if hasToken {
 				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-					ui.Text(c, tx.AiProvidersAPIKeySaved()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.AiProvidersAPIKeySaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 			}
 		})

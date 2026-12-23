@@ -363,8 +363,8 @@ func (ctl *Controller) RenderServerUpdateOverlay(c *ui.Context, p kit.Palette) {
 		btnH := ctl.host.TouchControlSize(c, 30)
 		panel.Children(func() {
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.ServerUpdateTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, detail).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.ServerUpdateTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, detail).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "server-update-later", p, tx.ServerUpdateLater()).

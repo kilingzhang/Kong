@@ -179,10 +179,10 @@ func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStrip
 				Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, opts.DisableMotion)
 				ui.Text(c, title).
-					FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Shrink(0)
+					FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).SingleLine().Shrink(0)
 				ui.Box(c).Grow(1).MinWidth(4)
 				ui.Text(c, hint).
-					FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if opts.CanCollapseMobile {
 					colBtn := ui.ButtonBase(c.Key("composer-sys-events-collapse-"+keyBase)).
 						Size(34, 30).Radius(8).Center().Shrink(0).
@@ -245,14 +245,14 @@ func renderCollapsedMobileSystemEventsBar(
 		btn.Children(func() {
 			kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, opts.DisableMotion)
 			ui.Text(c, title).
-				FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+				FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
 			if preview != "" {
-				ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				if opts.RenderLabelMarkdown != nil {
 					opts.RenderLabelMarkdown(c, preview, tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
 				} else {
 					ui.Text(c, cleanAgentLabel(preview)).
-						FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}
 			} else {
 				ui.Box(c).Grow(1)
@@ -308,12 +308,12 @@ func renderPendingSystemEventRow(
 			if opts.RenderLabelMarkdown != nil {
 				opts.RenderLabelMarkdown(c, label, tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(label)).FontSize(12).TextColor(tones.Secondary).
+				ui.Text(c, cleanAgentLabel(label)).FontSize(kit.FontLabel).TextColor(tones.Secondary).
 					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 			}
 			if badge != "" {
 				ui.Box(c).Padding(1, 6).Radius(99).Background(p.Hover).Shrink(0).Children(func() {
-					ui.Text(c, badge).FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, badge).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				})
 			}
 			if canOpen {
@@ -321,7 +321,7 @@ func renderPendingSystemEventRow(
 					Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
 				openBtn.KeepFocus()
 				openBtn.Children(func() {
-					ui.Text(c, tx.SysNotifOpenSession()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.SysNotifOpenSession()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 				target := linkedSessionID
 				onOpen := opts.OnOpenSession
@@ -339,7 +339,7 @@ func renderPendingSystemEventRow(
 					Background(p.Hover).Label(toggleLabel).Shrink(0)
 				detBtn.KeepFocus()
 				detBtn.Children(func() {
-					ui.Text(c, toggleLabel).FontSize(11).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, toggleLabel).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 				})
 				id := ev.ID
 				detBtn.OnClick(func() {
@@ -358,7 +358,7 @@ func renderPendingSystemEventRow(
 					if opts.RenderMarkdown != nil {
 						opts.RenderMarkdown(c, bodyText, tones.Secondary)
 					} else {
-						ui.Text(c, bodyText).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+						ui.Text(c, bodyText).FontSize(kit.FontCaption).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 					}
 				})
 			})

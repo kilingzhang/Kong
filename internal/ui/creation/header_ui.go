@@ -165,7 +165,7 @@ func creationHeaderActionButton(c *ui.Context, o creationHeaderBtnOpts) {
 		creationHeaderCapsuleSurface(c, p, surf, btn, false, disabled, disableMotion)
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(textCol).SingleLine()
 	})
 	btn.OnClick(onClick)
 }
@@ -207,7 +207,7 @@ func creationHeaderApplyButton(c *ui.Context, key string, p kit.Palette, label s
 		textCol = ui.Hex("#ffffff")
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(textCol).SingleLine()
 	})
 	btn.OnClick(onClick)
 }
@@ -547,7 +547,7 @@ func renderCreationVersionNameInputRow(c *ui.Context, opts creationVersionNameRo
 			in := ui.TextInputBase(c.Key(key+"-in"), draft).
 				Bind(handle).
 				FillWidth().MinWidth(0).
-				FontSize(11.5).TextColor(p.Text).
+				FontSize(kit.FontLabel).TextColor(p.Text).
 				Placeholder(placeholder).PlaceholderColor(tertiaryTone).
 				Label(placeholder)
 			if in.Focused() {
@@ -589,7 +589,7 @@ func (u *Controller) renderPendingSaveRow(c *ui.Context, pc *creationPopoverRend
 			in := ui.TextInputBase(c.Key("creation-pending-name-in"), &u.Modals.PendingVersionName).
 				Bind(&u.Modals.PendingNameHandle).
 				FillWidth().MinWidth(0).
-				FontSize(11.5).TextColor(p.Text).
+				FontSize(kit.FontLabel).TextColor(p.Text).
 				Placeholder(tx.CreationVersionNamePlaceholder()).PlaceholderColor(tertiaryTone).
 				Label(tx.CreationVersionNamePlaceholder())
 			if in.Focused() {

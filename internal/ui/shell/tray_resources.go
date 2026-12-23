@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/resourcediag"
+	"kong/internal/ui/kit"
 )
 
 const trayResourceInterval = time.Second
@@ -128,10 +129,10 @@ func (ctl *Controller) renderTrayResources(c *ui.Context, fc *trayPanelFrameCtx)
 	ui.Column(c.Key("tray-resources")).FillWidth().Height(trayResourceBlockHeight).Shrink(0).
 		Padding(3, 9).Gap(3).Justify(ui.Center).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.TrayResourceTitle()).Grow(1).MinWidth(0).FontSize(11).FontWeight(500).SingleLine().TextColor(p.Muted)
-			ui.Text(c, tx.TrayResourceCPU()).Width(56).Shrink(0).TextAlign(ui.End).FontSize(11).TextColor(p.Muted).
+			ui.Text(c, tx.TrayResourceTitle()).Grow(1).MinWidth(0).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).SingleLine().TextColor(p.Muted)
+			ui.Text(c, tx.TrayResourceCPU()).Width(56).Shrink(0).TextAlign(ui.End).FontSize(kit.FontCaption).TextColor(p.Muted).
 				Tooltip(tx.TrayResourceCPUDetail())
-			ui.Text(c, tx.TrayResourceMemory()).Width(78).Shrink(0).TextAlign(ui.End).FontSize(11).TextColor(p.Muted).
+			ui.Text(c, tx.TrayResourceMemory()).Width(78).Shrink(0).TextAlign(ui.End).FontSize(kit.FontCaption).TextColor(p.Muted).
 				Tooltip(tx.TrayResourceMemoryDetail())
 		})
 		for _, row := range []struct {
@@ -142,7 +143,7 @@ func (ctl *Controller) renderTrayResources(c *ui.Context, fc *trayPanelFrameCtx)
 			{name: tx.ServerTitle(), reading: readout.server},
 		} {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, row.name).Grow(1).MinWidth(0).FontSize(12).SingleLine().TextColor(p.Text)
+				ui.Text(c, row.name).Grow(1).MinWidth(0).FontSize(kit.FontLabel).SingleLine().TextColor(p.Text)
 				trayResourceValue(c, row.reading.cpu, 56, fc)
 				trayResourceValue(c, row.reading.memory, 78, fc)
 			})
@@ -157,5 +158,5 @@ func trayResourceValue(c *ui.Context, value string, width float32, fc *trayPanel
 		color = fc.p.Muted
 	}
 	ui.Text(c, value).Width(width).Shrink(0).TextAlign(ui.End).
-		FontSize(12).FontFeatures("tnum").SingleLine().TextColor(color)
+		FontSize(kit.FontLabel).FontFeatures("tnum").SingleLine().TextColor(color)
 }

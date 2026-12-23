@@ -92,7 +92,7 @@ func renderSnugAppIcon(c *ui.Context, sp rdAppModePalette, name string, bmp *ui.
 	bg := rdMonogramColor(sp, name)
 	ui.Box(c).Size(size, size).Radius(radius).Shrink(0).Center().
 		Background(bg).Border(0.5, sp.sep).Children(func() {
-		ui.Text(c, snugFirstGlyph(name)).FontSize(size * 0.45).FontWeight(700).TextColor(sp.tintOnSolid).SingleLine()
+		ui.Text(c, snugFirstGlyph(name)).FontSize(size * 0.45).FontWeight(kit.WeightStrong).TextColor(sp.tintOnSolid).SingleLine()
 	})
 }
 
@@ -669,14 +669,14 @@ func (r *Controller) renderRDAppBusyOverlay(c *ui.Context, p kit.Palette, tx loc
 			Background(sp.cardBg).Border(0.5, sp.sep).Shadow(0, 8, 24, 0, sp.shadow).Children(func() {
 			renderSnugAppIcon(c, sp, st.appStage.appBusyLabel, busyBmp, 56)
 			ui.Column(c).Gap(3).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, st.appStage.appBusyLabel).FontSize(16).FontWeight(600).TextColor(sp.label).SingleLine().MaxWidth(220).Ellipsis("…")
+				ui.Text(c, st.appStage.appBusyLabel).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine().MaxWidth(220).Ellipsis("…")
 				if st.appStage.appBusySubtitle != "" {
-					ui.Text(c, st.appStage.appBusySubtitle).FontSize(12.5).TextColor(sp.secondary).SingleLine().MaxWidth(220).Ellipsis("…")
+					ui.Text(c, st.appStage.appBusySubtitle).FontSize(kit.FontBody).TextColor(sp.secondary).SingleLine().MaxWidth(220).Ellipsis("…")
 				}
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 16, c.Theme().Dark, p, r.host.MotionDisabled(c))
-				ui.Text(c, statusText).FontSize(12.5).TextColor(sp.secondary).SingleLine()
+				ui.Text(c, statusText).FontSize(kit.FontBody).TextColor(sp.secondary).SingleLine()
 			})
 		})
 	})
@@ -687,7 +687,7 @@ func (r *Controller) renderSnugSearchField(c *ui.Context, sp rdAppModePalette, t
 		Background(sp.fieldBg).Border(0.5, sp.sep).AlignItems(ui.Center).Children(func() {
 		kit.SearchIcon.StandardView(c, sp.secondary).Shrink(0)
 		ui.TextInputBase(c.Key("rd-app-search"), &st.appLib.appSearch).
-			Grow(1).FillHeight().FontSize(13.5).TextColor(sp.label).
+			Grow(1).FillHeight().FontSize(kit.FontReading).TextColor(sp.label).
 			Placeholder(tx.RemoteDesktopAppSearchPlaceholder()).
 			OnChange(func() {
 				st.appLib.appConfirmKind = ""
@@ -725,7 +725,7 @@ func (r *Controller) renderSnugTabPicker(c *ui.Context, sp rdAppModePalette, tx 
 				fg = sp.label
 			}
 			tb.Children(func() {
-				ui.Text(c, lbl).FontSize(12.5).FontWeight(600).TextColor(fg).SingleLine()
+				ui.Text(c, lbl).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 			})
 			tb.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
@@ -753,7 +753,7 @@ func (r *Controller) renderSnugBackCapsule(c *ui.Context, sp rdAppModePalette, s
 	backBtn.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			kit.BackIcon.StandardView(c, sp.tintOnBg).Shrink(0)
-			ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(sp.tintOnBg).SingleLine().MaxWidth(140).Ellipsis("…")
+			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(sp.tintOnBg).SingleLine().MaxWidth(140).Ellipsis("…")
 		})
 	})
 	backBtn.OnClick(func() {
@@ -772,9 +772,9 @@ func (r *Controller) renderSnugNoticeBanner(c *ui.Context, sp rdAppModePalette, 
 		Background(sp.cardBg).Border(0.5, sp.borderStrong).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, st.appStage.appNoticeTitle).FontSize(13).FontWeight(600).TextColor(sp.label)
+				ui.Text(c, st.appStage.appNoticeTitle).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(sp.label)
 				if st.appStage.appNoticeDetail != "" {
-					ui.Text(c, st.appStage.appNoticeDetail).FontSize(12).LineHeight(1.35).TextColor(sp.secondary)
+					ui.Text(c, st.appStage.appNoticeDetail).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(sp.secondary)
 				}
 			})
 			if st.appStage.appNoticeKind != "quit_stalled" {
@@ -793,7 +793,7 @@ func (r *Controller) renderSnugNoticeBanner(c *ui.Context, sp rdAppModePalette, 
 				laterBtn := ui.ButtonBase(c.Key("rd-snug-notice-later")).Height(28).Padding(0, 12).Radius(14).Center().
 					Background(sp.pillBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopAppLater())
 				laterBtn.Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppLater()).FontSize(12).FontWeight(600).TextColor(sp.label).SingleLine()
+					ui.Text(c, tx.RemoteDesktopAppLater()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine()
 				})
 				laterBtn.OnClick(func() {
 					remoteDesktopClearAppNotice(st)
@@ -803,7 +803,7 @@ func (r *Controller) renderSnugNoticeBanner(c *ui.Context, sp rdAppModePalette, 
 				fqBtn := ui.ButtonBase(c.Key("rd-snug-notice-force-quit")).Height(28).Padding(0, 12).Radius(14).Center().
 					Background(sp.danger).Label(tx.RemoteDesktopAppForceQuit())
 				fqBtn.Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppForceQuit()).FontSize(12).FontWeight(600).TextColor(sp.tintOnSolid).SingleLine()
+					ui.Text(c, tx.RemoteDesktopAppForceQuit()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.tintOnSolid).SingleLine()
 				})
 				fqBtn.OnClick(func() {
 					kit.PlayTouchHapticLight(c)
@@ -825,9 +825,9 @@ func (r *Controller) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibrary
 				ui.Box(c).Grow(1)
 			} else {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tx.RemoteDesktopAppLibraryTitle()).FontSize(20).FontWeight(700).TextColor(sp.label).SingleLine()
+					ui.Text(c, tx.RemoteDesktopAppLibraryTitle()).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine()
 					if st.label != "" {
-						ui.Text(c, st.label).FontSize(11.5).TextColor(sp.secondary).SingleLine().Ellipsis("…")
+						ui.Text(c, st.label).FontSize(kit.FontLabel).TextColor(sp.secondary).SingleLine().Ellipsis("…")
 					}
 				})
 			}
@@ -835,7 +835,7 @@ func (r *Controller) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibrary
 			deskBtn := ui.ButtonBase(c.Key("rd-app-to-desktop")).Height(30).Padding(0, 11).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopViewModeDesktop()).Shrink(0)
 			deskBtn.Children(func() {
-				ui.Text(c, tx.RemoteDesktopViewModeDesktop()).FontSize(12).FontWeight(600).TextColor(sp.label).SingleLine()
+				ui.Text(c, tx.RemoteDesktopViewModeDesktop()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(sp.label).SingleLine()
 			})
 			deskBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)

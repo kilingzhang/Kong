@@ -295,7 +295,7 @@ func (s *Controller) renderFamilyToggleBar(
 				kit.AgentFolderIcon.StandardView(c, folderTone)
 			})
 			ui.Text(c, countLabel).
-				FontSize(metaFontSize).FontWeight(500).FontFeatures("tnum").
+				FontSize(metaFontSize).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(labelTone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 
@@ -334,7 +334,7 @@ func (s *Controller) renderFamilySummaryBadges(
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
 			kit.RenderPixelPendingBeacon(c, 8, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Pending))
 			ui.Text(c, tx.SidebarFamilyPendingCount(summary.Pending)).
-				FontSize(badgeFont).FontWeight(500).FontFeatures("tnum").
+				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Pending).SingleLine().Shrink(0)
 		})
 	}
@@ -342,7 +342,7 @@ func (s *Controller) renderFamilySummaryBadges(
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 10, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Running), disableMotion)
 			ui.Text(c, tx.SidebarFamilyRunningCount(summary.Running)).
-				FontSize(badgeFont).FontWeight(500).FontFeatures("tnum").
+				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Running).SingleLine().Shrink(0)
 		})
 	}
@@ -350,7 +350,7 @@ func (s *Controller) renderFamilySummaryBadges(
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Failed).Shrink(0)
 			ui.Text(c, tx.SidebarFamilyFailedCount(summary.Failed)).
-				FontSize(badgeFont).FontWeight(500).FontFeatures("tnum").
+				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Failed).SingleLine().Shrink(0)
 		})
 	}
@@ -358,7 +358,7 @@ func (s *Controller) renderFamilySummaryBadges(
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Box(c).Size(5, 5).Radius(2.5).Background(statusColors.Completed).Shrink(0)
 			ui.Text(c, tx.SidebarFamilyDoneCount(summary.Unread)).
-				FontSize(badgeFont).FontWeight(500).FontFeatures("tnum").
+				FontSize(badgeFont).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 				TextColor(statusColors.Completed).SingleLine().Shrink(0)
 		})
 	}

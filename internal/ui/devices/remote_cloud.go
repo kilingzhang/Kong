@@ -38,7 +38,7 @@ func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card u
 	kit.SettingsHeadingRow(c, p, tx.DevicesNearbyHeading(), func() {
 		ui.Box(c).Grow(1)
 		if st.Disc.DiscoverLoading {
-			ui.Text(c, tx.DevicesNearbyLooking()).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.DevicesNearbyLooking()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 	}, false)
 
@@ -239,10 +239,10 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 	ui.Column(c.Key("bootstrap-host-row-"+gw.ID)).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+				ui.Text(c, hostDisplay).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 				if srcLabel := hostSourceBadgeText(tx, kongproto.HostRecord{Source: gw.Source}); srcLabel != "" {
 					ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
-						ui.Text(c, srcLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+						ui.Text(c, srcLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
 					})
 				}
 			})
@@ -252,7 +252,7 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 					pulsing: pulsing, disableMotion: d.host.MotionDisabled(c),
 				})
 				ui.Text(c, strings.Join(metaParts, " · ")).
-					FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
+					FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
 			})
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {

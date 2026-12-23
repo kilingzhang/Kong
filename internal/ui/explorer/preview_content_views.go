@@ -243,8 +243,8 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 		ex.bindFilePreviewDiffContextMenu(c, sc, tx, services, blockID, fp, onDisk)
 		sc.Children(func() {
 			monoFont := ex.host.MonoFontFamily()
-			diffTextFont := ex.host.ScaledCardMonoFont(12)
-			diffMetaFont := ex.host.ScaledCardMonoFont(11)
+			diffTextFont := ex.host.ScaledCardMonoFont(kit.FontLabel)
+			diffMetaFont := ex.host.ScaledCardMonoFont(kit.FontCaption)
 			fp.diffView.highlights.prepare(fp.path, fp.diffView.diffRows, t, p, tones)
 
 			type fpDiffResizeFreeze struct {
@@ -474,9 +474,9 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 						kit.AudioWaveIcon.StandardView(c, p.AccentOnContainer)
 					})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, kit.RemotePathBase(fp.path)).FontSize(14).FontWeight(600).
+					ui.Text(c, kit.RemotePathBase(fp.path)).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).
 						TextColor(p.Text).SingleLine().Ellipsis("…")
-					ui.Text(c, tx.AgentAudioPreviewSubtitle()).FontSize(11.5).
+					ui.Text(c, tx.AgentAudioPreviewSubtitle()).FontSize(kit.FontLabel).
 						TextColor(p.Muted).SingleLine().Ellipsis("…")
 				})
 			})
@@ -485,7 +485,7 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 				ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 					renderBadge := func(label string) {
 						ui.Box(c).Padding(2, 7).Radius(5).Background(p.SurfaceRaised).Border(0.5, p.Border).Children(func() {
-							ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+							ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 						})
 					}
 					if meta.Format != "" {
@@ -572,8 +572,8 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 						shownPos = pos
 					}
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, kit.FormatAudioClock(shownPos)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
-						ui.Text(c, kit.FormatAudioClock(dur)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+						ui.Text(c, kit.FormatAudioClock(shownPos)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+						ui.Text(c, kit.FormatAudioClock(dur)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 					})
 				})
 			})
@@ -582,7 +582,7 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 					Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.28)).
 					Children(func() {
-						ui.Text(c, errMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
+						ui.Text(c, errMsg).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 					})
 			}
 		})
@@ -608,9 +608,9 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 	if fp.kind == fileKindPDF {
 		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 		row.Children(func() {
-			ui.Text(c, "PDF").FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "PDF").FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			ui.Box(c).Grow(1)
 		})
 		return
@@ -622,13 +622,13 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 	if fp.kind == fileKindAsset && (fp.richView.asset.previewMode || fp.textContent == "") {
 		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 		row.Children(func() {
-			ui.Text(c, assetKindLabel(tx, fp.richView.asset.kind, fp.path)).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, assetKindLabel(tx, fp.richView.asset.kind, fp.path)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			if !fp.modTime.IsZero() {
 				if mt := explorerFormatCompactTime(tx, fp.modTime); mt != "" {
-					ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-					ui.Text(c, tx.FilePreviewModifiedAt(mt)).FontSize(11).TextColor(p.Muted).SingleLine()
+					ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+					ui.Text(c, tx.FilePreviewModifiedAt(mt)).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 				}
 			}
 		})
@@ -656,12 +656,12 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 		if fp.richView.htmlPreviewMode {
 			row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(footerMinH).Shrink(0).Wrap().Padding(footerPadY, 14).Gap(8).AlignItems(ui.Center)
 			row.Children(func() {
-				ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+				ui.Text(c, langText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+				ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 				if fp.tokenEstimate > 0 {
-					ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-					ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+					ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+					ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 				}
 				ui.Box(c).Grow(1)
 			})
@@ -678,23 +678,23 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 	}
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(footerMinH).Shrink(0).Wrap().Padding(footerPadY, 14).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, langText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		if fp.kind == fileKindImage && fp.mediaView.imgW > 0 && fp.mediaView.imgH > 0 {
-			ui.Text(c, fmt.Sprintf("%d × %d px", fp.mediaView.imgW, fp.mediaView.imgH)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, fmt.Sprintf("%d × %d px", fp.mediaView.imgW, fp.mediaView.imgH)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		} else {
-			ui.Text(c, tx.FilePreviewStatusLines(strconv.Itoa(fp.lineCount))).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, tx.FilePreviewStatusLines(strconv.Itoa(fp.lineCount))).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		if fp.tokenEstimate > 0 {
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
 		if !fp.modTime.IsZero() {
 			if mt := explorerFormatCompactTime(tx, fp.modTime); mt != "" {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, tx.FilePreviewModifiedAt(mt)).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, tx.FilePreviewModifiedAt(mt)).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			}
 		}
 
@@ -702,12 +702,12 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 
 		if fp.edit.editing {
 			if fp.isDirty() {
-				ui.Text(c, tx.FilePreviewUnsaved()).FontSize(11).FontWeight(600).TextColor(p.Warning).SingleLine()
+				ui.Text(c, tx.FilePreviewUnsaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Warning).SingleLine()
 			} else if !fp.edit.savedAt.IsZero() && time.Since(fp.edit.savedAt) < 3*time.Second {
-				ui.Text(c, tx.FilePreviewSaved()).FontSize(11).FontWeight(500).TextColor(p.Success).SingleLine()
+				ui.Text(c, tx.FilePreviewSaved()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Success).SingleLine()
 			}
 		} else if fp.showingSourceText() && fp.edState.Buffer != nil {
-			ui.Text(c, tx.FilePreviewReadOnly()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, tx.FilePreviewReadOnly()).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 
 		if fp.showingSourceText() && fp.edState.Buffer != nil {
@@ -721,7 +721,7 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 				btn.Background(p.Hover)
 			}
 			btn.Children(func() {
-				ui.Text(c, posLabel).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+				ui.Text(c, posLabel).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			})
 			btn.OnClick(func() { fp.edState.Run(editor.GoToLine) })
 		}
@@ -740,11 +740,11 @@ func (ex *Controller) renderFilePreviewDiffFooter(c *ui.Context, p kit.Palette, 
 	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, langText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		if fp.diffView.diffAdditions > 0 || fp.diffView.diffDeletions > 0 {
 			monoFont := ex.host.MonoFontFamily()
-			badgeFont := ex.host.ScaledCardMonoFont(11)
+			badgeFont := ex.host.ScaledCardMonoFont(kit.FontCaption)
 			if fp.diffView.diffAdditions > 0 {
 				ui.Text(c, "+"+strconv.Itoa(fp.diffView.diffAdditions)).Font(monoFont).FontSize(badgeFont).
 					TextColor(p.Success).FontFeatures("tnum").SingleLine()
@@ -754,17 +754,17 @@ func (ex *Controller) renderFilePreviewDiffFooter(c *ui.Context, p kit.Palette, 
 					TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 			}
 		} else {
-			ui.Text(c, tx.FilePreviewStatusLines("0")).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, tx.FilePreviewStatusLines("0")).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
 		if fp.turnDiffSessionID == "" {
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 			switch {
 			case onDisk:
-				ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+				ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			case fp.diffView.diffKind == "delete":
-				ui.Text(c, tx.AgentToolDiffDeleted()).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.AgentToolDiffDeleted()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			default:
-				ui.Text(c, tx.FilePreviewNotOnDiskYet()).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, tx.FilePreviewNotOnDiskYet()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			}
 		}
 		ui.Box(c).Grow(1)
@@ -782,22 +782,22 @@ func (ex *Controller) renderFilePreviewAudioFooter(c *ui.Context, p kit.Palette,
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
 		if langText != "" {
-			ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, langText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 		if meta.SampleRate > 0 {
-			ui.Text(c, fmt.Sprintf("%d Hz", meta.SampleRate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, fmt.Sprintf("%d Hz", meta.SampleRate)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 		if meta.Channels > 0 {
-			ui.Text(c, strconv.Itoa(meta.Channels)+"ch").FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, strconv.Itoa(meta.Channels)+"ch").FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 		if meta.Duration > 0 {
-			ui.Text(c, kit.FormatAudioClock(meta.Duration)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, kit.FormatAudioClock(meta.Duration)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
-		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		ui.Box(c).Grow(1)
 	})
 }
@@ -809,22 +809,22 @@ func (ex *Controller) renderFilePreviewVideoFooter(c *ui.Context, p kit.Palette,
 	}
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Text(c, ext).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+		ui.Text(c, ext).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
 		vw, vh, vd := fp.platformVideoFooterMetrics()
 		if fp.mediaView.videoPlayer != nil {
 			vw, vh = fp.mediaView.videoPlayer.Size()
 			vd = fp.mediaView.videoPlayer.Duration()
 		}
 		if vw > 0 && vh > 0 {
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, fmt.Sprintf("%d × %d px", vw, vh)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, fmt.Sprintf("%d × %d px", vw, vh)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
 		if vd > 0 {
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, kit.FormatMediaClock(vd)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, kit.FormatMediaClock(vd)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		ui.Box(c).Grow(1)
 	})
 }
@@ -836,18 +836,18 @@ func (ex *Controller) renderFilePreviewCSVFooter(c *ui.Context, p kit.Palette, t
 	}
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		ui.Text(c, tx.FilePreviewStatusRows(fp.richView.csvData.dataRowCount())).
-			FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+			FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		ui.Text(c, tx.FilePreviewStatusColumns(len(fp.richView.csvData.Columns))).
-			FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		if fp.tokenEstimate > 0 {
-			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-			ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
 		ui.Box(c).Grow(1)
 	})

@@ -174,10 +174,10 @@ func (w *Controller) renderPhoneHomeDock(
 		tabW := (pillW - 8 - gaps) / n
 		labelSize, labelNeed := float32(10.5), float32(0)
 		if compact {
-			labelSize = 12
+			labelSize = kit.FontLabel
 		}
 		for _, spec := range tabs {
-			lw, _ := c.MeasureText(0, ui.Span{Text: spec.label, Size: labelSize, Weight: 600})
+			lw, _ := c.MeasureText(0, ui.Span{Text: spec.label, Size: labelSize, Weight: kit.WeightStrong})
 			if compact {
 				lw += 22 + 5 + 6 // icon beside the label
 			}
@@ -307,7 +307,7 @@ func (w *Controller) renderPhoneHomeDockTab(
 						MinWidth(16).Height(15).Padding(0, 4).Radius(7.5).Center().
 						Background(badgeBg).IgnoreInput(true))
 					badgeBox.Children(func() {
-						kit.ApplyNumericRollTransition(c, ui.Text(c, spec.badge).FontSize(9.5).FontWeight(700).FontFeatures("tnum").
+						kit.ApplyNumericRollTransition(c, ui.Text(c, spec.badge).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).FontFeatures("tnum").
 							TextColor(ui.Hex("#ffffff")).SingleLine(), false)
 					})
 				}
@@ -317,9 +317,9 @@ func (w *Controller) renderPhoneHomeDockTab(
 			}
 			labelSize := float32(10.5)
 			if compact {
-				labelSize = 12
+				labelSize = kit.FontLabel
 			}
-			ui.Text(c, spec.label).FontSize(labelSize).FontWeight(600).TextColor(fg).SingleLine()
+			ui.Text(c, spec.label).FontSize(labelSize).FontWeight(kit.WeightStrong).TextColor(fg).SingleLine()
 		})
 	})
 

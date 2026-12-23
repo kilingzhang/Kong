@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	toolcards "kong/internal/ui/chat/toolcards"
+	"kong/internal/ui/kit"
 )
 
 // AgentPreviewMarkdown renders the Markdown source of a session's latest reply
@@ -30,7 +31,7 @@ func (a *Controller) AgentPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agent
 		return ui.Element{}
 	}
 	theme := *opts.Theme
-	theme.FontSize = a.Host.ScaledDocFont(11.5)
+	theme.FontSize = a.Host.ScaledDocFont(kit.FontLabel)
 	theme.Text = textColor
 	theme.Strong = textColor
 	// Blocks read as continuous lines, as the plain snippet did, so the line

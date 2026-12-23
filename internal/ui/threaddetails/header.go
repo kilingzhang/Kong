@@ -643,7 +643,7 @@ func (ctrl *Controller) renderNarrowSheetContent(c *ui.Context, args ctrlArgs, s
 	tones := ctrl.host.AgentChatTones(t, p)
 	btnSz := ctrl.host.TouchControlSize(c, 28)
 	ui.Row(c).FillWidth().Padding(0, 2, 6, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, tx.TdTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).
+		ui.Text(c, tx.TdTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 			Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
@@ -717,7 +717,7 @@ func (ctrl *Controller) renderNarrowDesktopPopover(c *ui.Context, args ctrlArgs,
 			tones := ctrl.host.AgentChatTones(t, p)
 			btnSz := ctrl.host.TouchControlSize(c, 28)
 			ui.Row(c).FillWidth().Padding(6, 8, 2, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, tx.TdTitle()).FontSize(13).FontWeight(600).TextColor(tones.Secondary).
+				ui.Text(c, tx.TdTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				visBtn := ui.ButtonBase(c.Key("ws-pop-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
 					Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())

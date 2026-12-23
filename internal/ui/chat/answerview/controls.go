@@ -24,9 +24,9 @@ func drawButton(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	}
 	variant := n.String("variant")
 	base := float32(30)
-	fontSize := v.fs(12.5)
+	fontSize := v.fs(kit.FontBody)
 	if n.String("size") == "sm" || n.String("size") == "small" {
-		base, fontSize = 26, v.fs(12)
+		base, fontSize = 26, v.fs(kit.FontLabel)
 	}
 	h := v.Host.ControlSize(c, base)
 	if v.Scale > 1 {
@@ -80,8 +80,8 @@ func drawButton(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 		if hasIcon {
 			icon.StandardView(c, fg)
 		}
-		txt := ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…")
-		v.noteCut(c, txt, "The button", label, fontSize, 500)
+		txt := ui.Text(c, label).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
+		v.noteCut(c, txt, "The button", label, fontSize, kit.WeightMedium)
 	})
 	btn.OnClick(func() {
 		if dispatch(v, n, "onPress", nil) {
@@ -93,7 +93,7 @@ func drawButton(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 // drawFieldLabel shows a control's label above it.
 func drawFieldLabel(c *ui.Context, v View, label string) {
 	if label = strings.TrimSpace(label); label != "" {
-		ui.Text(c, label).FontSize(v.fs(12)).FontWeight(500).TextColor(v.Tones.Secondary)
+		ui.Text(c, label).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(v.Tones.Secondary)
 	}
 }
 
@@ -109,7 +109,7 @@ func drawInput(c *ui.Context, v View, n *answerui.Node, keys blockKeys, multilin
 			if r, ok := n.Number("rows"); ok && r >= 1 {
 				rows = float32(min(r, 20))
 			}
-			line := v.fs(13) * 1.5
+			line := v.fs(kit.FontBody) * 1.5
 			in = kit.SettingsTextArea(c, keys.el("-input"), &ctl.text, label, rows*line+16, max(rows, 8)*line+16)
 		} else {
 			in = kit.SettingsTextField(c, keys.el("-input"), &ctl.text, label, n.String("placeholder"), 0).FillWidth()
@@ -218,7 +218,7 @@ func drawToggle(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 			drawCheckBox(c, v, on)
 		}
 		if label != "" {
-			ui.Text(c, label).FontSize(v.fs(13)).TextColor(v.P.Text).Grow(1).Basis(0).MinWidth(0)
+			ui.Text(c, label).FontSize(v.fs(kit.FontBody)).TextColor(v.P.Text).Grow(1).Basis(0).MinWidth(0)
 		} else {
 			ui.Box(c).Grow(1)
 		}
@@ -293,8 +293,8 @@ func drawSlider(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	label := n.String("label")
 	ui.Column(c.Key(keys.el("-field"))).FillWidth().MinWidth(0).Gap(4).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, label).FontSize(v.fs(12)).FontWeight(500).TextColor(v.Tones.Secondary).Grow(1).Basis(0).MinWidth(0)
-			ui.Text(c, formatSliderValue(ctl.num, step)+n.String("unit")).FontSize(v.fs(12)).FontWeight(500).
+			ui.Text(c, label).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).TextColor(v.Tones.Secondary).Grow(1).Basis(0).MinWidth(0)
+			ui.Text(c, formatSliderValue(ctl.num, step)+n.String("unit")).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(v.P.Text).SingleLine()
 		})
 		sl := ui.Slider(c.Key(keys.el("-slider")), &ctl.num, lo, hi).Step(step).FillWidth().Label(label)

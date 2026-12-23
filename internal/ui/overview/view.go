@@ -146,20 +146,20 @@ func renderHeader(c *ui.Context, args RenderArgs, shown []SessionCard, filter St
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, tx.OverviewTitle()).
-							FontSize(17.5).FontWeight(650).TextColor(p.Text).SingleLine()
+							FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 						if count > 0 {
 							ui.Box(c).Height(20).Padding(1, 7).Radius(99).Center().
 								Background(p.Text.Alpha(0.05)).
 								Children(func() {
 									ui.Text(c, tx.OverviewSessionsCountFmt(count)).
-										FontSize(10.2).FontWeight(520).
+										FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).
 										FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 								})
 						}
 					})
 					if count > 0 {
 						ui.Text(c, tx.OverviewJumpHint()).
-							FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
+							FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 					}
 				})
 				ui.Row(c.Key("session-overview-close-row")).
@@ -171,11 +171,11 @@ func renderHeader(c *ui.Context, args RenderArgs, shown []SessionCard, filter St
 								Border(0.5, p.Border).
 								Children(func() {
 									ui.Text(c, "Esc").
-										FontSize(9.5).FontWeight(560).
+										FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).
 										FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 								})
 							ui.Text(c, tx.OverviewClose()).
-								FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
+								FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 						})
 					}
 					closeBtn := ui.ButtonBase(c.Key("session-overview-close")).
@@ -339,10 +339,10 @@ func renderFilterBar(c *ui.Context, args RenderArgs, active StatusFilter, left, 
 							dot.Opacity(0.72)
 						}
 					}
-					ui.Text(c, label).FontSize(10.2).FontWeight(540).
+					ui.Text(c, label).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).
 						TextColor(fg).SingleLine()
 					ui.Text(c, fmt.Sprintf("%d", count)).
-						FontSize(9.6).FontWeight(620).FontFeatures("tnum").
+						FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).FontFeatures("tnum").
 						TextColor(countColor).SingleLine()
 				})
 				btn.OnClick(func() {
@@ -426,9 +426,9 @@ func renderEmpty(c *ui.Context, args RenderArgs, total int, filter StatusFilter)
 			body = tx.OverviewFilterEmptyBody()
 		}
 		ui.Text(c, title).
-			FontSize(18).FontWeight(620).TextColor(p.Text).SingleLine()
+			FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		ui.Text(c, body).
-			FontSize(12.5).TextColor(tones.Secondary).MaxLines(2)
+			FontSize(kit.FontBody).TextColor(tones.Secondary).MaxLines(2)
 		if total > 0 && filter != FilterAll && args.OnFilterChange != nil {
 			btn := ui.ButtonBase(c.Key("session-overview-filter-empty-reset")).
 				Height(28).Padding(0, 12).Radius(7).Center().
@@ -440,7 +440,7 @@ func renderEmpty(c *ui.Context, args RenderArgs, total int, filter StatusFilter)
 				btn.Background(p.Hover)
 			}
 			btn.Children(func() {
-				ui.Text(c, tx.OverviewShowAll()).FontSize(11.5).FontWeight(540).
+				ui.Text(c, tx.OverviewShowAll()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(p.Text).SingleLine()
 			})
 			btn.OnClick(func() {
@@ -453,11 +453,11 @@ func renderEmpty(c *ui.Context, args RenderArgs, total int, filter StatusFilter)
 			ui.Box(c).Height(20).Padding(1, 6).Radius(5).Center().
 				Background(p.SurfaceSubtle).Border(0.5, p.Border).
 				Children(func() {
-					ui.Text(c, "Esc").FontSize(9.5).FontWeight(560).
+					ui.Text(c, "Esc").FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).
 						FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 				})
 			ui.Text(c, tx.OverviewClose()).
-				FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
+				FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 		})
 	})
 }
@@ -475,7 +475,7 @@ func renderQuietTranscript(c *ui.Context, tones kit.AgentTones, label string) {
 				})
 			})
 		ui.Text(c, label).
-			FontSize(10.2).TextColor(tones.Tertiary).SingleLine()
+			FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine()
 	})
 }
 
@@ -505,9 +505,9 @@ func renderShowAllTile(c *ui.Context, args RenderArgs, cardW, cardH float32) {
 				renderOverviewMark(c, p, 34, 10, 3.4)
 			})
 			ui.Text(c, args.Messages.OverviewShowAll()).
-				FontSize(11.4).FontWeight(540).TextColor(tones.Secondary).SingleLine()
+				FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 			ui.Text(c, args.Messages.OverviewSessionsCountFmt(len(args.Sessions))).
-				FontSize(9.8).TextColor(tones.Tertiary).SingleLine()
+				FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine()
 		})
 	})
 }
@@ -633,34 +633,34 @@ func renderCardHeader(c *ui.Context, args RenderArgs, card SessionCard, statusCo
 				}
 				ui.Text(c, card.Title).
 					Grow(1).Shrink(1).MinWidth(0).
-					FontSize(12.8).FontWeight(640).TextColor(p.Text).
+					FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).
 					SingleLine().TruncateMiddle()
 				statusTag(c, statusColor, card.StatusLabel)
 			})
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				if card.Devices.Sent() {
 					ui.Text(c, strings.Join(meta, " · ")).Shrink(1).MinWidth(0).
-						FontSize(9.6).TextColor(tones.Tertiary).SingleLine().TruncateMiddle()
+						FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine().TruncateMiddle()
 					kit.RenderSessionDevices(c, args.Messages, kit.SessionDevicesOpts{
-						Devices: card.Devices, Dark: args.Theme.Dark, FontSize: 9.6, Color: tones.Tertiary, NameMaxWidth: 80,
+						Devices: card.Devices, Dark: args.Theme.Dark, FontSize: kit.FontMicro, Color: tones.Tertiary, NameMaxWidth: 80,
 					}).Shrink(0)
 					ui.Spacer(c)
 				} else if len(meta) > 0 {
 					ui.Text(c, strings.Join(meta, " · ")).
 						Grow(1).Shrink(1).MinWidth(0).
-						FontSize(9.6).TextColor(tones.Tertiary).
+						FontSize(kit.FontMicro).TextColor(tones.Tertiary).
 						SingleLine().TruncateMiddle()
 				} else {
 					ui.Spacer(c)
 				}
 				if extra != "" && cardW >= 300 {
 					ui.Text(c, extra).
-						Shrink(0).FontSize(9.4).FontWeight(540).
+						Shrink(0).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).
 						TextColor(tones.Secondary).SingleLine()
 				}
 				if card.Elapsed != "" {
 					ui.Text(c, card.Elapsed).
-						Shrink(0).FontSize(9.6).FontWeight(520).
+						Shrink(0).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).
 						FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 				}
 			})
@@ -674,7 +674,7 @@ func statusTag(c *ui.Context, color ui.Color, label string) {
 	}
 	ui.Row(c).Height(16).Gap(5).Shrink(0).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(color)
-		ui.Text(c, label).FontSize(9.8).FontWeight(560).TextColor(color).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(color).SingleLine()
 	})
 }
 

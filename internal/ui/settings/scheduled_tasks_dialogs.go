@@ -20,7 +20,7 @@ func (s *Controller) renderDeliveriesActionConfirmBar(
 		ui.Column(c).Grow(1).MinWidth(160).Gap(2).Children(func() {
 			if detailPending {
 				ui.Text(c, tx.SchedTaskDeliveryPendingDeleteConfirm()).
-					FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer)
+					FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.DangerOnContainer)
 				return
 			}
 			filterActive := st.DeliveriesFilterActive()
@@ -28,7 +28,7 @@ func (s *Controller) renderDeliveriesActionConfirmBar(
 			if filterActive {
 				msg = tx.SchedTaskDeliveriesClearFilteredConfirmFmt(len(filtered))
 			}
-			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer)
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.DangerOnContainer)
 			hasPending := false
 			targetList := st.DelivUI.Deliveries
 			if filterActive {
@@ -41,7 +41,7 @@ func (s *Controller) renderDeliveriesActionConfirmBar(
 				}
 			}
 			if hasPending {
-				ui.Text(c, tx.SchedTaskDeliveriesClearPendingNote()).FontSize(11).TextColor(p.DangerOnContainer)
+				ui.Text(c, tx.SchedTaskDeliveriesClearPendingNote()).FontSize(kit.FontCaption).TextColor(p.DangerOnContainer)
 			}
 		})
 		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
@@ -153,10 +153,10 @@ func (s *Controller) renderDeliveriesDialogFooter(
 
 func (s *Controller) renderDeliveryMonoBlock(c *ui.Context, p kit.Palette, cardColor ui.Color, title, text string) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Muted)
+		ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted)
 		ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 			Background(cardColor.Mix(p.Text, .035)).Border(1, p.Text.Alpha(.08)).Children(func() {
-			ui.Text(c, text).FontSize(11.5).Font(s.host.MonoFontFamily()).TextColor(p.Text)
+			ui.Text(c, text).FontSize(kit.FontLabel).Font(s.host.MonoFontFamily()).TextColor(p.Text)
 		})
 	})
 }
@@ -189,8 +189,8 @@ func (s *Controller) scheduledTaskDeleteConfirmDialog(c *ui.Context, p kit.Palet
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.SchedTaskDeleteConfirmTitleFmt(st.DeleteTitle)).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskDeleteConfirmDesc()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskDeleteConfirmTitleFmt(st.DeleteTitle)).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskDeleteConfirmDesc()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				kit.SettingsButton(c, "sched-task-del-cancel", p, tx.SchedTaskCancelAction()).Grow(1).MinHeight(btnH).OnClick(cancel)
@@ -236,8 +236,8 @@ func (s *Controller) scheduledTaskRotateConfirmDialog(c *ui.Context, p kit.Palet
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.SchedTaskRotateConfirmTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskRotateConfirmDesc()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskRotateConfirmTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskRotateConfirmDesc()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				kit.SettingsButton(c, "sched-task-rot-cancel", p, tx.SchedTaskCancelAction()).Grow(1).MinHeight(btnH).OnClick(cancel)

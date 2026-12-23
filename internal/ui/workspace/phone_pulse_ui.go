@@ -309,7 +309,7 @@ func (w *Controller) renderPhonePulseTopBar(c *ui.Context, args phonePulseTopBar
 			chip := kit.ApplySubtleFadeEnterExit(c, ui.Row(c.Key("phone-pulse-pending-chip")).Height(22).Padding(0, 8).Radius(11).
 				Center().Background(badgeBg), 0)
 			chip.Children(func() {
-				kit.ApplyNumericRollTransition(c, ui.Text(c, kit.MobileBadgeCountText(pendingTotal)).FontSize(12).FontWeight(700).
+				kit.ApplyNumericRollTransition(c, ui.Text(c, kit.MobileBadgeCountText(pendingTotal)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).
 					FontFeatures("tnum").TextColor(badgeCol).SingleLine(), false)
 			})
 		}
@@ -358,9 +358,9 @@ func (w *Controller) renderPhonePulseEmpty(c *ui.Context, t *ui.Theme, p kit.Pal
 	ui.Column(c.Key("phone-pulse-empty")).FillWidth().MinHeight(max(float32(240), minH)).Center().
 		Padding(20, 20).Gap(10).Children(func() {
 		kit.RenderPixelPlanetBadge(c, 36, t.Dark, p)
-		ui.Text(c, tx.MobilePulseEmptyTitle()).FontSize(16).FontWeight(600).
+		ui.Text(c, tx.MobilePulseEmptyTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).
 			TextColor(p.Text).TextAlign(ui.Center)
-		ui.Text(c, tx.MobilePulseEmptyDesc()).FontSize(13).TextColor(p.Muted).
+		ui.Text(c, tx.MobilePulseEmptyDesc()).FontSize(kit.FontBody).TextColor(p.Muted).
 			TextAlign(ui.Center).MaxWidth(280)
 	})
 }
@@ -388,10 +388,10 @@ func (w *Controller) renderPhonePulseSectionHeaderTone(
 ) ui.Element {
 	row := ui.Row(c.Key(key)).FillWidth().Padding(2, 2, 0, 2).Gap(6).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Muted).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine().Grow(1).MinWidth(0)
 		ui.Box(c).Height(20).Padding(0, 7).Radius(10).Center().
 			Background(tone.Alpha(0.12)).Children(func() {
-			kit.ApplyNumericRollTransition(c, ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11).FontWeight(600).
+			kit.ApplyNumericRollTransition(c, ui.Text(c, fmt.Sprintf("%d", count)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				FontFeatures("tnum").TextColor(tone).SingleLine(), false)
 		})
 	})
@@ -429,18 +429,18 @@ func (w *Controller) renderPhonePulseApprovalCard(
 				titleCol = p.Danger
 			}
 			if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
-				Source: item.Title, Title: true, FontSize: 14.5, FontWeight: 600,
+				Source: item.Title, Title: true, FontSize: kit.FontHeading, FontWeight: kit.WeightStrong,
 				MaxLines: 1, Tone: titleCol, ToneOverride: true,
 			}); ok {
 				md.Grow(1).Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(item.Title)).FontSize(14.5).FontWeight(600).TextColor(titleCol).
+				ui.Text(c, cleanAgentLabel(item.Title)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(titleCol).
 					Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 			}
 			if item.QueueLen > 1 {
 				ui.Box(c).Height(18).Padding(0, 6).Radius(9).Center().
 					Background(p.Warning.Alpha(0.16)).Children(func() {
-					kit.ApplyNumericRollTransition(c, ui.Text(c, fmt.Sprintf("+%d", item.QueueLen-1)).FontSize(10.5).FontWeight(600).
+					kit.ApplyNumericRollTransition(c, ui.Text(c, fmt.Sprintf("+%d", item.QueueLen-1)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 						FontFeatures("tnum").TextColor(p.Warning).SingleLine(), false)
 				})
 			}
@@ -448,14 +448,14 @@ func (w *Controller) renderPhonePulseApprovalCard(
 
 		if summary := strings.TrimSpace(item.Summary); summary != "" {
 			if item.Kind == string(agentproto.PendingRequestDynamicToolCall) {
-				ui.Text(c, summary).FontSize(12.5).TextColor(p.Muted).
+				ui.Text(c, summary).FontSize(kit.FontBody).TextColor(p.Muted).
 					MaxLines(3).Ellipsis("…")
 			} else if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
 				Source: summary, Tone: p.Muted, ToneOverride: true, MaxLines: 3,
 			}); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, summary).FontSize(12.5).TextColor(p.Muted).
+				ui.Text(c, summary).FontSize(kit.FontBody).TextColor(p.Muted).
 					MaxLines(3).Ellipsis("…")
 			}
 		}
@@ -492,7 +492,7 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 			ui.Row(c).Height(20).MaxWidth(132).MinWidth(0).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
 				Background(p.Text.Alpha(0.06)).Children(func() {
 				kit.SidebarMachineIcon.DrawView(c, 11.5, p.Muted, 0, true).Shrink(0)
-				ui.Text(c, kit.DisplayHostLabel(host)).FontSize(11).FontWeight(500).TextColor(p.Muted).
+				ui.Text(c, kit.DisplayHostLabel(host)).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).
 					SingleLine().Ellipsis("…").MinWidth(0)
 			})
 		}
@@ -503,9 +503,9 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 			}
 			ui.Row(c).Height(20).MaxWidth(164).MinWidth(0).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
 				Background(pillBg).Children(func() {
-				ui.Text(c, "wt").FontSize(10.5).FontWeight(700).TextColor(p.Accent).SingleLine().Shrink(0)
+				ui.Text(c, "wt").FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine().Shrink(0)
 				if branch := strings.TrimSpace(item.Branch); branch != "" {
-					ui.Text(c, branch).FontSize(11).FontWeight(500).TextColor(p.Accent).
+					ui.Text(c, branch).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).
 						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 			})
@@ -513,7 +513,7 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 			ui.Row(c).Height(20).MaxWidth(164).MinWidth(0).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
 				Background(p.Text.Alpha(0.06)).Children(func() {
 				kit.GitIcon.DrawView(c, 11.5, p.Muted, 0, true).Shrink(0)
-				ui.Text(c, branch).FontSize(11).FontWeight(500).TextColor(p.Muted).
+				ui.Text(c, branch).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).
 					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 		}
@@ -526,12 +526,12 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 		if title := strings.TrimSpace(item.SessionTitle); title != "" {
 			ui.Row(c).MinHeight(20).MinWidth(0).Shrink(1).AlignItems(ui.Center).Children(func() {
 				if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
-					Source: title, Title: true, FontSize: 11.5, FontWeight: 400,
+					Source: title, Title: true, FontSize: kit.FontLabel, FontWeight: kit.WeightRegular,
 					MaxLines: 1, Tone: p.Muted, ToneOverride: true,
 				}); ok {
 					md.Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(11.5).TextColor(p.Muted).
+					ui.Text(c, cleanAgentLabel(title)).FontSize(kit.FontLabel).TextColor(p.Muted).
 						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 			})
@@ -566,7 +566,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			vis := ui.Box(c).FillWidth().MinHeight(38).Padding(0, 10).Radius(10).Center().Background(fill)
 			kit.ApplyTouchPressScaleTarget(c, approveBtn, vis, 0.94, disableMotion)
 			vis.Children(func() {
-				ui.Text(c, tx.MobilePulseApprove()).FontSize(13).FontWeight(600).TextColor(appFg).SingleLine()
+				ui.Text(c, tx.MobilePulseApprove()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(appFg).SingleLine()
 			})
 		})
 		approveBtn.OnClick(func() {
@@ -595,7 +595,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			vis := ui.Box(c).MinHeight(38).Padding(0, 12).Radius(10).Center().Background(bg)
 			kit.ApplyTouchPressScaleTarget(c, rejectBtn, vis, 0.94, disableMotion)
 			vis.Children(func() {
-				ui.Text(c, tx.MobilePulseReject()).FontSize(13).FontWeight(600).TextColor(p.Danger).SingleLine()
+				ui.Text(c, tx.MobilePulseReject()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Danger).SingleLine()
 			})
 		})
 		rejectBtn.OnClick(func() {
@@ -622,7 +622,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			vis := ui.Box(c).MinHeight(38).Padding(0, 12).Radius(10).Center().Background(openBg)
 			kit.ApplyTouchPressScaleTarget(c, openBtn, vis, 0.94, disableMotion)
 			vis.Children(func() {
-				ui.Text(c, tx.MobilePulseOpenThread()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.MobilePulseOpenThread()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 		})
 		openBtn.OnClick(func() {
@@ -728,15 +728,15 @@ func (w *Controller) renderPhonePulseSessionRow(c *ui.Context, args phonePulseSe
 				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
 						Source: title, Title: true, FontSize: titleSize,
-						FontWeight: 600, MaxLines: 1, Tone: p.Text, ToneOverride: true,
+						FontWeight: kit.WeightStrong, MaxLines: 1, Tone: p.Text, ToneOverride: true,
 					}); ok {
 						md.Grow(1).Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, cleanAgentLabel(title)).FontSize(titleSize).FontWeight(600).
+						ui.Text(c, cleanAgentLabel(title)).FontSize(titleSize).FontWeight(kit.WeightStrong).
 							TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 					}
 					ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, args.trailing).FontSize(12).FontWeight(500).
+						ui.Text(c, args.trailing).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 							FontFeatures("tnum").TextColor(args.statusColor).SingleLine()
 						kit.RenderDisclosureChevron(c, 12, 0.72, 0, p.Muted.Alpha(0.7))
 					})
@@ -817,7 +817,7 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 		}
 		if checkout.IsWorktree {
 			addSep()
-			wtTxt := ui.Text(c, "wt").FontSize(pulseMetaFontSize).FontWeight(500).TextColor(p.Accent).
+			wtTxt := ui.Text(c, "wt").FontSize(pulseMetaFontSize).FontWeight(kit.WeightMedium).TextColor(p.Accent).
 				SingleLine().Shrink(0).Translate(0, -0.75)
 			if tip := kit.SessionCheckoutTooltip(tx, checkout); tip != "" {
 				wtTxt.Tooltip(tip)

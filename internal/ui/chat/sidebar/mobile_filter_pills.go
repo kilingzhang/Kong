@@ -44,7 +44,7 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 	var natural [len(items)]float32
 	total := pillGap*float32(len(items)-1) + 6
 	for i, item := range items {
-		w, _ := c.MeasureText(0, ui.Span{Text: item.label, Size: 12.5, Weight: 600})
+		w, _ := c.MeasureText(0, ui.Span{Text: item.label, Size: kit.FontBody, Weight: kit.WeightStrong})
 		natural[i] = w + 2*pillPadX
 		total += natural[i]
 	}
@@ -167,13 +167,13 @@ func (s *Controller) renderMobileStatusFilterTrack(c *ui.Context, a mobileFilter
 				st.rects[i] = b
 			}
 			fg := sideTones.Section
-			weight := 500
+			weight := kit.WeightMedium
 			if active {
 				fg = p.Text
 				if !t.Dark {
 					fg = p.Accent
 				}
-				weight = 600
+				weight = kit.WeightStrong
 			} else if btn.Pressed() || kit.TouchHover(c, btn) {
 				fg = p.Text
 			}
@@ -181,7 +181,7 @@ func (s *Controller) renderMobileStatusFilterTrack(c *ui.Context, a mobileFilter
 				vis := ui.Box(c).Center()
 				kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.92, disableMotion)
 				vis.Children(func() {
-					ui.Text(c, spec.label).FontSize(12.5).FontWeight(weight).
+					ui.Text(c, spec.label).FontSize(kit.FontBody).FontWeight(weight).
 						TextColor(fg).SingleLine()
 				})
 			})
@@ -209,7 +209,7 @@ func (s *Controller) renderMobileStatusFilterScrollPills(c *ui.Context, a mobile
 				Radius(18).Center().Role(ui.RoleTab).
 				AccessSelected(active).Label(spec.label)
 			fg := sideTones.Section
-			weight := 500
+			weight := kit.WeightMedium
 			cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
 			pillBg := p.Text.Alpha(0.055)
 			pillBorder := ui.Transparent
@@ -220,7 +220,7 @@ func (s *Controller) renderMobileStatusFilterScrollPills(c *ui.Context, a mobile
 				if t.Dark {
 					fg = p.Text
 				}
-				weight = 600
+				weight = kit.WeightStrong
 			} else if btn.Pressed() {
 				pillBg = p.Pressed
 				fg = p.Text
@@ -245,7 +245,7 @@ func (s *Controller) renderMobileStatusFilterScrollPills(c *ui.Context, a mobile
 						kit.ApplyPhoneCardElevation(glide, t.Dark)
 						kit.ApplySharedSelectionMatch(c, glide, mobileScrollFilterMatchKey{})
 					}
-					ui.Text(c, spec.label).FontSize(12.5).FontWeight(weight).
+					ui.Text(c, spec.label).FontSize(kit.FontBody).FontWeight(weight).
 						TextColor(fg).SingleLine()
 				})
 			})
@@ -501,7 +501,7 @@ func (s *Controller) renderPhoneSessionEmptyState(c *ui.Context, sec sidebarSect
 			Background(p.SurfaceSubtle).Border(0.5, p.Border.Alpha(0.7)).Children(func() {
 			icon.DrawView(c, 22, p.Muted, 0, true)
 		})
-		ui.Text(c, title).FontSize(15.5).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center)
-		ui.Text(c, desc).FontSize(13).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(280)
+		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center)
+		ui.Text(c, desc).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(280)
 	})
 }

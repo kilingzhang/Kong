@@ -179,8 +179,8 @@ func (d *Controller) renderRemovedBanner(c *ui.Context, p kit.Palette, card ui.C
 		ui.Row(c.Key("devices-removed-banner")).FillWidth().Padding(12, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Warning)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.DevicesRemovedTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.DevicesRemovedDetail()).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, tx.DevicesRemovedTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.DevicesRemovedDetail()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			kit.SettingsPrimaryButton(c, "devices-removed-connect", p, tx.DevicesConnect()).
 				OnClick(func() { d.OpenAddDevice("") })

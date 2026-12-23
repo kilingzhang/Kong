@@ -45,7 +45,7 @@ func RenderAppTile(c *ui.Context, catalogID, name string, size float32) {
 		if r == utf8.RuneError {
 			r = '?'
 		}
-		ui.Text(c, string(r)).FontSize(size * .44).FontWeight(600).TextColor(t.Text.Alpha(.62)).SingleLine()
+		ui.Text(c, string(r)).FontSize(size * .44).FontWeight(WeightStrong).TextColor(t.Text.Alpha(.62)).SingleLine()
 	})
 }
 

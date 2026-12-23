@@ -28,12 +28,12 @@ func (u *Controller) renderUsageTopbarBreadcrumb(c *ui.Context, uc usageTopbarCt
 		if !phone {
 			// The filter chips carry 10pt of hover padding; match it after the
 			// title so both slashes sit centered between their neighbours.
-			ui.Text(c, tx.UsageTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine().Margin(0, 10, 0, 0)
-			ui.Text(c, "/").FontSize(12.5).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, tx.UsageTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Margin(0, 10, 0, 0)
+			ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine()
 		}
 		u.renderUsageHostFilterControl(c, uc)
 		if !phone {
-			ui.Text(c, "/").FontSize(12.5).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine()
 		}
 		u.renderUsageProviderFilterControl(c, uc)
 	})
@@ -77,7 +77,7 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 				chip.Background(p.Text.Alpha(0.05)).Border(0.5, p.Border.Alpha(0.65))
 			}
 			chip.Children(func() {
-				ui.Text(c, hostLabel).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1)
+				ui.Text(c, hostLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1)
 				kit.ChevronUpDown.StandardView(c, iconFg)
 			})
 		})
@@ -89,7 +89,7 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 			hostBtn.Background(p.Hover)
 		}
 		hostBtn.Children(func() {
-			ui.Text(c, hostLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(c, hostLabel).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
 			kit.ChevronUpDown.StandardView(c, p.Muted)
 		})
 	}
@@ -172,7 +172,7 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 							kit.CheckIcon.StandardView(c, p.Accent)
 						}
 					})
-					ui.Text(c, tx.UsageAllHosts()).FontSize(14).FontWeight(500).TextColor(p.Text).Grow(1)
+					ui.Text(c, tx.UsageAllHosts()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1)
 				})
 				allRow.OnClick(func() {
 					u.host.TouchHapticSelection(c)
@@ -211,7 +211,7 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 								kit.CheckIcon.StandardView(c, p.Accent)
 							}
 						})
-						ui.Text(c, itemLabel).FontSize(13.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(c, itemLabel).FontSize(kit.FontReading).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 					hRow.OnClick(func() {
 						u.host.TouchHapticSelection(c)
@@ -241,7 +241,7 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 					}
 					kit.ApplyTouchPressScale(c, aRow, 0.985, u.host.MotionDisabled(c))
 					aRow.Children(func() {
-						ui.Text(c, act.lbl).FontSize(13.5).TextColor(p.Text).SingleLine()
+						ui.Text(c, act.lbl).FontSize(kit.FontReading).TextColor(p.Text).SingleLine()
 						kit.ForwardIcon.StandardView(c, p.Muted)
 					})
 					aRow.OnClick(func() {
@@ -304,7 +304,7 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 				chip.Background(p.Text.Alpha(0.05)).Border(0.5, p.Border.Alpha(0.65))
 			}
 			chip.Children(func() {
-				ui.Text(c, provLabel).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1)
+				ui.Text(c, provLabel).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1)
 				kit.ChevronUpDown.StandardView(c, iconFg)
 			})
 		})
@@ -316,7 +316,7 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 			provBtn.Background(p.Hover)
 		}
 		provBtn.Children(func() {
-			ui.Text(c, provLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+			ui.Text(c, provLabel).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
 			kit.ChevronUpDown.StandardView(c, p.Muted)
 		})
 	}
@@ -345,7 +345,7 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 								kit.CheckIcon.StandardView(c, p.Accent)
 							}
 						})
-						ui.Text(c, tx.UsageAllProviders()).FontSize(14).FontWeight(500).TextColor(p.Text).Grow(1)
+						ui.Text(c, tx.UsageAllProviders()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1)
 					})
 					allRow.OnClick(func() {
 						u.host.TouchHapticSelection(c)
@@ -372,7 +372,7 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 									kit.CheckIcon.StandardView(c, p.Accent)
 								}
 							})
-							ui.Text(c, lbl).FontSize(14).TextColor(p.Text).SingleLine().Grow(1)
+							ui.Text(c, lbl).FontSize(kit.FontReading).TextColor(p.Text).SingleLine().Grow(1)
 						})
 						pRow.OnClick(func() {
 							u.host.TouchHapticSelection(c)
@@ -421,7 +421,7 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 						chip.Background(p.Text.Alpha(0.05)).Border(0.5, p.Border.Alpha(0.65))
 					}
 					chip.Children(func() {
-						ui.Text(c, dayLabels[curIdx]).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+						ui.Text(c, dayLabels[curIdx]).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 						kit.ChevronUpDown.StandardView(c, p.Muted)
 					})
 				})
@@ -433,7 +433,7 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 					pBtn.Background(p.Hover)
 				}
 				pBtn.Children(func() {
-					ui.Text(c, dayLabels[curIdx]).FontSize(12.5).TextColor(p.Text).SingleLine()
+					ui.Text(c, dayLabels[curIdx]).FontSize(kit.FontBody).TextColor(p.Text).SingleLine()
 					kit.ChevronUpDown.StandardView(c, p.Muted)
 				})
 			}
@@ -463,9 +463,9 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 										kit.CheckIcon.StandardView(c, p.Accent)
 									}
 								})
-								txt := ui.Text(c, lbl).FontSize(14).TextColor(p.Text).Grow(1)
+								txt := ui.Text(c, lbl).FontSize(kit.FontReading).TextColor(p.Text).Grow(1)
 								if sel {
-									txt.FontWeight(600).TextColor(p.Accent)
+									txt.FontWeight(kit.WeightStrong).TextColor(p.Accent)
 								}
 							})
 							dRow.OnClick(func() {

@@ -170,10 +170,10 @@ func (ctl *Controller) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrame
 				b.Padding(0, 9).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Image(c, ctl.CurrentAppIconBadge()).Size(32, 32)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.ServerTitle()).FontSize(13).FontWeight(600).SingleLine().TextColor(fg)
+						ui.Text(c, tx.ServerTitle()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).SingleLine().TextColor(fg)
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 							ctl.trayStatusDot(c, dot, dotHalo, busy)
-							ui.Text(c, statusText).FontSize(11).SingleLine().TextColor(muted)
+							ui.Text(c, statusText).FontSize(kit.FontCaption).SingleLine().TextColor(muted)
 						})
 					})
 					ui.Box(c).Translate(chevronShift, 0).Center().Children(func() {
@@ -428,7 +428,7 @@ func (ctl *Controller) renderTrayVersionCopyButton(c *ui.Context, copyBtn ui.Ele
 	if versionsCopied {
 		copyBtn.Height(22).Padding(0, 8).Radius(11).Gap(4).Background(p.Success.Alpha(0.12)).Children(func() {
 			kit.ApplyIconSwapTransition(c, kit.CopiedIcon.StandardView(c, p.Success))
-			ui.Text(c, tx.ServerCopied()).FontSize(11).FontWeight(500).SingleLine().TextColor(p.Success)
+			ui.Text(c, tx.ServerCopied()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).SingleLine().TextColor(p.Success)
 		})
 	} else {
 		bg := ui.Transparent

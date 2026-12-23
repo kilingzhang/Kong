@@ -60,7 +60,7 @@ func (a *Controller) renderAgentReviewPopover(
 		}
 		ui.Row(c.Key("review-pop-hdr")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			AgentReviewIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, tx.AgentReviewTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, tx.AgentReviewTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 		})
 		a.renderAgentReviewTargetChips(c, surf, args, sheet)
 		a.renderAgentReviewBody(c, surf, args)
@@ -112,7 +112,7 @@ func (a *Controller) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentS
 						Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38)).IgnoreInput(true)
 					kit.ApplySharedSelectionMatch(c, glide, reviewTargetMatchKey{})
 				}
-				ui.Text(c, opt.Label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, opt.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
 			})
 			kind := opt.Kind
 			btn.OnClick(func() {
@@ -230,7 +230,7 @@ func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceS
 		})
 		errRow.Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(pv.ReqDeck.ReviewError)).FontSize(11.5).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(pv.ReqDeck.ReviewError)).FontSize(kit.FontLabel).TextColor(errStyle.Text).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 
@@ -244,7 +244,7 @@ func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceS
 			},
 		})
 		cancelBtn.Children(func() {
-			ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, tx.AgentReqCancel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 		startLabel := tx.AgentReviewStartAction()
 		if reviewPending {
@@ -259,10 +259,10 @@ func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceS
 		startBtn.Children(func() {
 			if reviewPending {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
-				ui.Text(c, startLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, startLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 				return
 			}
-			ui.Text(c, startLabel).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+			ui.Text(c, startLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 		})
 	})
 }
@@ -301,7 +301,7 @@ func (a *Controller) renderAgentSessionNoticesBar(
 			})
 			bar.Children(func() {
 				kit.InfoIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(12).FontWeight(500).
+				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(style.Text).Grow(1).MinWidth(0)
 				kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, func() {
 					sv.ModelReroute = ""
@@ -520,7 +520,7 @@ func (a *Controller) PrepareAgentTraceStepCard(
 					}
 					btn.Children(func() {
 						kit.AgentVisionIcon.StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, rel).Font(a.Host.MonoFontFamily()).FontSize(a.Host.ScaledCardMonoFont(11)).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+						ui.Text(c, rel).Font(a.Host.MonoFontFamily()).FontSize(a.Host.ScaledCardMonoFont(kit.FontCaption)).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
 					btn.OnClick(func() {
 						a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
@@ -577,13 +577,13 @@ func (a *Controller) PrepareAgentTraceStepCard(
 			}
 			ui.Column(c.Key("unknown-raw-"+itemKey)).Padding(7, rPad, 7, 9).Gap(2).FillWidth().MinWidth(0).Children(func() {
 				for i := 0; i < w.HeadEnd; i++ {
-					txt := ui.Text(c, lines[i]).Font(monoFont).FontSize(a.Host.ScaledCardMonoFont(11)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					txt := ui.Text(c, lines[i]).Font(monoFont).FontSize(a.Host.ScaledCardMonoFont(kit.FontCaption)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 					if !fullView {
 						txt.SingleLine().Ellipsis("…")
 					}
 				}
 				if w.HiddenCount > 0 {
-					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
 		}
@@ -629,7 +629,7 @@ func (a *Controller) prepareAgentHookCard(
 		}
 		ui.Column(c.Key("hook-body-"+itemKey)).Padding(7, rPad, 7, 9).Gap(5).FillWidth().MinWidth(0).Children(func() {
 			if statusText != "" && statusText != outText {
-				txt := ui.Text(c, statusText).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				txt := ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 				if !fullView {
 					txt.SingleLine().Ellipsis("…")
 				}
@@ -640,13 +640,13 @@ func (a *Controller) prepareAgentHookCard(
 					outCol = p.Danger
 				}
 				for i := 0; i < w.HeadEnd; i++ {
-					txt := ui.Text(c, lines[i]).FontSize(11.5).TextColor(outCol).FillWidth().MinWidth(0)
+					txt := ui.Text(c, lines[i]).FontSize(kit.FontLabel).TextColor(outCol).FillWidth().MinWidth(0)
 					if !fullView {
 						txt.SingleLine().Ellipsis("…")
 					}
 				}
 				if w.HiddenCount > 0 {
-					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				}
 			}
 			if canTrustAction {

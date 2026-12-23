@@ -43,8 +43,8 @@ type rosterSize struct {
 }
 
 var (
-	macRoster   = rosterSize{tile: 80, tilePicture: 60, tileName: 12, row: 58, rowPicture: 42, rowPad: 9, rowGap: 11, name: 13.5, line: 12.5, time: 11.5}
-	phoneRoster = rosterSize{tile: 104, tilePicture: 74, tileName: 13.5, row: 72, rowPicture: 50, rowPad: 10, rowGap: 13, name: 16, line: 14, time: 13}
+	macRoster   = rosterSize{tile: 80, tilePicture: 60, tileName: kit.FontLabel, row: 58, rowPicture: 42, rowPad: 9, rowGap: 11, name: kit.FontReading, line: kit.FontBody, time: kit.FontLabel}
+	phoneRoster = rosterSize{tile: 104, tilePicture: 74, tileName: kit.FontReading, row: 72, rowPicture: 50, rowPad: 10, rowGap: 13, name: kit.FontHeading, line: kit.FontReading, time: kit.FontBody}
 )
 
 func (ctl *Controller) newRoster(c *ui.Context, p kit.Palette) *roster {
@@ -174,7 +174,7 @@ func (r *roster) renderHead(c *ui.Context) {
 func (r *roster) renderSearch(c *ui.Context) {
 	st, h, font := &r.ctl.roster, r.ctl.host.TouchControlSize(c, 30), float32(13)
 	if r.phone {
-		h, font = 42, 15
+		h, font = 42, kit.FontHeading
 	}
 	focused := st.search.Focused(c)
 	box := ui.Row(c.Key("bots-search")).Grow(1).MinWidth(0).Height(h).Radius(min(h/2, 9)).Padding(0, 9).Gap(7).AlignItems(ui.Center)
@@ -287,7 +287,7 @@ func (r *roster) renderSection(c *ui.Context, name string) {
 		tone = r.p.Text
 	}
 	row.Children(func() {
-		ui.Text(c, name).FontSize(r.size.time).FontWeight(600).TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, name).FontSize(r.size.time).FontWeight(kit.WeightStrong).TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 	})
 	r.ctl.host.AttachAdaptiveContextMenuLazy(c, r.p, row, "bots-section-menu-"+name, name, func() []kit.ActionSheetItem {
 		return r.ctl.sectionMenuItems(r.tx, name)
@@ -315,7 +315,7 @@ func (r *roster) renderHidden(c *ui.Context, hidden []agentchat.BotEntry) {
 	}
 	waits := slices.ContainsFunc(hidden, func(e agentchat.BotEntry) bool { return !e.Offline && e.NeedsUser() })
 	row.Children(func() {
-		ui.Text(c, r.tx.BotsHidden()).FontSize(r.size.time).FontWeight(600).TextColor(tone).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, r.tx.BotsHidden()).FontSize(r.size.time).FontWeight(kit.WeightStrong).TextColor(tone).SingleLine().Grow(1).MinWidth(0)
 		if waits && !st.showHidden {
 			r.renderDot(c, r.tx.BotsStateNeedsYou())
 		}
@@ -369,7 +369,7 @@ func (ctl *Controller) RenderAppsButton(c *ui.Context, p kit.Palette, height, si
 	btn.Children(func() {
 		kit.AppsIcon.DrawView(c, 14, tone, 0, true).Shrink(0)
 		if named {
-			ui.Text(c, tx.BotsAppsShort()).FontSize(13).TextColor(tone).SingleLine()
+			ui.Text(c, tx.BotsAppsShort()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
 		}
 	})
 	btn.OnClick(func() {

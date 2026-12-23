@@ -14,7 +14,7 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	if !s.host.PlatformDesktop() && previewSID == kit.LocalServerID && !s.host.HasControlBackendFor(kit.LocalServerID) {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(13).TextColor(p.Muted)
+				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(kit.FontBody).TextColor(p.Muted)
 				kit.SettingsPrimaryButton(c, "agents-goto-devices", p, tx.CatDevices()).
 					OnClick(func() {
 						s.Navigate(CategoryIndex("devices"))

@@ -127,8 +127,8 @@ func (ctrl *Controller) renderMissing(c *ui.Context, args Args) {
 	p, tx := args.Palette, args.Tx
 	ui.Column(c.Key("room-missing-" + args.BlockID)).Fill().AlignItems(ui.Center).Justify(ui.Center).Gap(6).Padding(24).Children(func() {
 		kit.AgentCollabIcon.View(c, 22, p.Tertiary)
-		ui.Text(c, tx.RoomMissingTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-		ui.Text(c, tx.RoomMissingDesc()).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(360)
+		ui.Text(c, tx.RoomMissingTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+		ui.Text(c, tx.RoomMissingDesc()).FontSize(kit.FontBody).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(360)
 	})
 }
 
@@ -248,7 +248,7 @@ func (v *view) statePill(c *ui.Context) {
 	ui.Row(c.Key("room-state-"+v.args.BlockID)).Height(22).Padding(0, 9, 0, 7).Radius(11).Gap(6).AlignItems(ui.Center).Shrink(0).
 		Background(tone.Alpha(.12)).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(4).Background(tone)
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(tone).SingleLine()
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
 	})
 }
 
@@ -426,7 +426,7 @@ func (v *view) earlier(c *ui.Context) {
 		btn.Background(p.Text.Alpha(.04))
 	}
 	btn.Children(func() {
-		ui.Text(c, tx.RoomEarlierInChat()).FontSize(12).TextColor(p.Muted).SingleLine()
+		ui.Text(c, tx.RoomEarlierInChat()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 		kit.WSChevronDownIcon.View(c, 10, p.Muted)
 	})
 	btn.OnClick(func() { v.ctrl.host.OpenSession(e.Home) })
@@ -506,7 +506,7 @@ func (v *view) fileChips(c *ui.Context, files []agentproto.RoomFile) {
 			ui.Row(c.Key(i)).Height(24).Padding(0, 8, 0, 6).Radius(7).Gap(5).AlignItems(ui.Center).MinWidth(0).
 				Background(p.SurfaceSubtle).Border(1, p.Border).Tooltip(f.Path).Children(func() {
 				kit.FileDocIcon.View(c, 12, p.Muted).Shrink(0)
-				ui.Text(c, kit.FirstNonEmptyString(f.Name, f.Path)).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(220)
+				ui.Text(c, kit.FirstNonEmptyString(f.Name, f.Path)).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(220)
 			})
 		}
 	})

@@ -3,6 +3,7 @@ package companion
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
 func (ctrl *Controller) renderSubagentRowFields(
@@ -13,7 +14,7 @@ func (ctrl *Controller) renderSubagentRowFields(
 		badge := ui.Box(c).Padding(1, 5).Radius(99).
 			Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0)
 		badge.Children(func() {
-			ui.Text(c, v.envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+			ui.Text(c, v.envLabel).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 		})
 	}
 	if args.TwoColumn {
@@ -40,7 +41,7 @@ func (ctrl *Controller) renderSubagentRowFields(
 					pillFg = p.Text.Alpha(0.54)
 				}
 				ui.Box(c).Padding(1.5, 6).Radius(99).Background(pillBg).Border(0.5, pillBorder).Shrink(0).Children(func() {
-					ui.Text(c, v.roleTag).FontSize(10.5).FontWeight(500).TextColor(pillFg).SingleLine()
+					ui.Text(c, v.roleTag).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(pillFg).SingleLine()
 				})
 			}
 			if v.envLabel != "" {

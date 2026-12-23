@@ -379,27 +379,27 @@ func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o 
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 				if isActive {
 					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerP2PDiagConnectedTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
+						ui.Text(c, tx.ServerP2PDiagConnectedTag()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 					})
 				}
 				if strings.TrimSpace(r.Token) != "" {
 					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Success.Alpha(.14)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerIrohRelayTokenTag()).FontSize(10).FontWeight(600).TextColor(p.Success).SingleLine()
+						ui.Text(c, tx.ServerIrohRelayTokenTag()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Success).SingleLine()
 					})
 				}
 				if !r.Enabled {
 					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(t.Text.Alpha(.08)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerIrohRelayDisabledTag()).FontSize(10).FontWeight(600).TextColor(p.Muted).SingleLine()
+						ui.Text(c, tx.ServerIrohRelayDisabledTag()).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
 					})
 				}
 			})
-			ui.Text(c, r.URL).FontSize(10.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			ui.Text(c, r.URL).FontSize(kit.FontCaption).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		})
 		if rttText != "" {
-			ui.Text(c, rttText).FontSize(11.5).FontWeight(600).Font(d.host.MonoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
+			ui.Text(c, rttText).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).Font(d.host.MonoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
 		}
 		kit.SettingsButton(c, keyPrefix+"-relay-edit-"+r.ID, p, tx.ServerIrohRelayEdit()).
 			Height(24).
@@ -422,14 +422,14 @@ func (d *Controller) renderPersonalIrohRelayEditor(c *ui.Context, p kit.Palette,
 	ui.Column(c.Key(keyPrefix+"-relay-editor")).FillWidth().Padding(10, 12).Radius(10).
 		Background(trackColor).Border(1, p.Accent.Alpha(.30)).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ServerIrohRelayNameLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.ServerIrohRelayNameLabel()).Width(64).Shrink(0).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			kit.SettingsTextField(c, keyPrefix+"-relay-draft-name", &d.P2PDiag.P2PRelayDraftName, tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
 				Grow(1).MinWidth(0).
 				Disabled(disabled).
 				OnSubmit(d.SavePersonalIrohRelayDraft)
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ServerIrohRelayURLLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.ServerIrohRelayURLLabel()).Width(64).Shrink(0).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			kit.SettingsTextField(c, keyPrefix+"-relay-draft-url", &d.P2PDiag.P2PRelayDraftURL, tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
 				Grow(1).MinWidth(0).
 				Disabled(disabled).
@@ -440,7 +440,7 @@ func (d *Controller) renderPersonalIrohRelayEditor(c *ui.Context, p kit.Palette,
 				OnSubmit(d.SavePersonalIrohRelayDraft)
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ServerIrohRelayTokenLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
+			ui.Text(c, tx.ServerIrohRelayTokenLabel()).Width(64).Shrink(0).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			kit.SettingsTextField(c, keyPrefix+"-relay-draft-token", &d.P2PDiag.P2PRelayDraftToken, tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
 				Grow(1).MinWidth(0).
 				Disabled(disabled).
@@ -450,16 +450,16 @@ func (d *Controller) renderPersonalIrohRelayEditor(c *ui.Context, p kit.Palette,
 				OnSubmit(d.SavePersonalIrohRelayDraft)
 		})
 		if d.P2PDiag.P2PRelayDraftErr != "" {
-			ui.Text(c, d.P2PDiag.P2PRelayDraftErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+			ui.Text(c, d.P2PDiag.P2PRelayDraftErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 		} else if res := d.P2PDiag.P2PRelayTestResult; res != nil {
 			if res.Reachable {
-				ui.Text(c, tx.ServerIrohRelayTestOKFmt(strconv.FormatInt(res.RTTMs, 10))).FontSize(11.5).TextColor(p.Success)
+				ui.Text(c, tx.ServerIrohRelayTestOKFmt(strconv.FormatInt(res.RTTMs, 10))).FontSize(kit.FontLabel).TextColor(p.Success)
 			} else {
 				reason := res.Error
 				if reason == "" {
 					reason = tx.ServerP2PProbeRelayUnreachable()
 				}
-				ui.Text(c, tx.ServerIrohRelayTestFailFmt(reason)).FontSize(11.5).TextColor(p.Danger).Selectable()
+				ui.Text(c, tx.ServerIrohRelayTestFailFmt(reason)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 			}
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {

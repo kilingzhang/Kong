@@ -345,7 +345,7 @@ func (st *EditorState) hitTestCalloutBubble(c *ui.Context, x, y float32, imgRect
 			continue
 		}
 		fontSize := imageeditor.TextFontSize(ann.SizeIdx, refDim)
-		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: 600})
+		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: kit.WeightStrong})
 		padX := max(float32(8), fontSize*0.46)
 		padY := max(float32(5), fontSize*0.26)
 		boxW := max(fontSize*1.8, tw+padX*2)
@@ -389,7 +389,7 @@ func (st *EditorState) hitTestTextAnnotation(c *ui.Context, x, y float32, imgRec
 			continue
 		}
 		fontSize := imageeditor.TextFontSize(ann.SizeIdx, refDim)
-		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: 600})
+		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: kit.WeightStrong})
 		padX := max(float32(6), fontSize*0.36)
 		padY := max(float32(3), fontSize*0.18)
 		boxW := tw + padX*2
@@ -580,7 +580,7 @@ func (ctr *Controller) renderStyleControls(c *ui.Context, ec *editorFrameCtx, ct
 		nextNum := strconv.Itoa(st.nextStepNumber())
 		ui.Row(c.Key("img-editor-step-next")).Height(ctrlSize).Padding(0, 8).Radius(7).AlignItems(ui.Center).Shrink(0).
 			Background(ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-			ui.Text(c, tx.AgentImageEditorStepNext(nextNum)).FontSize(11).FontWeight(600).
+			ui.Text(c, tx.AgentImageEditorStepNext(nextNum)).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine()
 		})
 	}

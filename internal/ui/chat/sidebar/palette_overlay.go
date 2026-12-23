@@ -100,7 +100,7 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 		kit.AgentSearchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		in := ui.TextInputBase(c.Key("quick-palette-input"), &s.palette.PaletteQuery).
 			Bind(&s.palette.PaletteInputHandle).
-			Grow(1).MinWidth(0).FontSize(14).TextColor(p.Text).
+			Grow(1).MinWidth(0).FontSize(kit.FontReading).TextColor(p.Text).
 			PlaceholderColor(tones.Tertiary).
 			Placeholder(tx.PaletteSearchPlaceholder()).
 			Label(tx.PaletteSearchPlaceholder())
@@ -282,7 +282,7 @@ func (s *Controller) renderQuickPaletteSearchFilters(c *ui.Context, qc quickPale
 			scopeBtn.Background(surf.SegmentTrackBg)
 		}
 		scopeBtn.Children(func() {
-			ui.Text(c, scopeLabel).FontSize(11.5).FontWeight(500).
+			ui.Text(c, scopeLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 				TextColor(tones.Secondary).SingleLine()
 		})
 		scopeBtn.OnClick(func() {
@@ -313,8 +313,8 @@ func (s *Controller) renderQuickPaletteSearchFilters(c *ui.Context, qc quickPale
 		}
 		semanticBtn.Children(func() {
 			kit.AgentSparkIcon.StandardView(c, semanticTone).Shrink(0)
-			ui.Text(c, tx.SidebarSearchSemanticTag()).FontSize(11.5).
-				FontWeight(500).TextColor(semanticTone).SingleLine()
+			ui.Text(c, tx.SidebarSearchSemanticTag()).FontSize(kit.FontLabel).
+				FontWeight(kit.WeightMedium).TextColor(semanticTone).SingleLine()
 		})
 		semanticBtn.OnClick(func() {
 			s.h.ToggleSessionSearchSemantic(s.palette.PaletteQuery)
@@ -369,7 +369,7 @@ func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPalett
 			if total == 0 {
 				ui.Row(c.Key("quick-palette-empty")).Padding(16, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					kit.RenderPixelPlanetBadge(c, 16, t.Dark, p)
-					ui.Text(c, tx.PaletteNoMatches()).FontSize(12.5).TextColor(tones.Tertiary)
+					ui.Text(c, tx.PaletteNoMatches()).FontSize(kit.FontBody).TextColor(tones.Tertiary)
 				})
 				return
 			}
@@ -476,7 +476,7 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 	highlighted := idx == s.palette.PaletteHighlight
 	titleSize := float32(13)
 	if touch {
-		titleSize = 13.5
+		titleSize = kit.FontReading
 	}
 	titleLabel := entry.Title
 	if entry.Kind == PaletteEntrySession {
@@ -531,9 +531,9 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			kit.AgentSquarePenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		}
 
-		titleWeight := 400
+		titleWeight := kit.WeightRegular
 		if highlighted || entry.active {
-			titleWeight = 600
+			titleWeight = kit.WeightStrong
 		}
 		var titleTxt ui.Element
 		if entry.Kind == PaletteEntrySession && entry.sess != nil {
@@ -551,17 +551,17 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			titleTxt.Grow(1)
 		} else {
 			titleTxt.Shrink(1)
-			ui.Text(c, entry.subtitle).FontSize(11.5).TextColor(tones.Tertiary).
+			ui.Text(c, entry.subtitle).FontSize(kit.FontLabel).TextColor(tones.Tertiary).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 
 		if entry.tag != "" {
 			ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
-				ui.Text(c, entry.tag).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, entry.tag).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 			})
 		} else if entry.Kind == PaletteEntrySession && entry.projectName != "" {
 			ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
-				ui.Text(c, entry.projectName).FontSize(10.5).TextColor(tones.Tertiary).MaxWidth(110).SingleLine().Ellipsis("…")
+				ui.Text(c, entry.projectName).FontSize(kit.FontCaption).TextColor(tones.Tertiary).MaxWidth(110).SingleLine().Ellipsis("…")
 			})
 		}
 
@@ -570,13 +570,13 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			if entry.running {
 				badgeCol = p.Accent
 			}
-			ui.Text(c, entry.badge).FontSize(11).FontFeatures("tnum").TextColor(badgeCol).SingleLine().Shrink(0)
+			ui.Text(c, entry.badge).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(badgeCol).SingleLine().Shrink(0)
 		}
 
 		if !touch && unfiltered && idx < 6 {
 			ui.Box(c).Padding(1, 5).Radius(4).
 				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-				ui.Text(c, kit.PlatformCmdKeyText("⌘", "Ctrl+")+strconv.Itoa(idx+1)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, kit.PlatformCmdKeyText("⌘", "Ctrl+")+strconv.Itoa(idx+1)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 			})
 		}
 	})
@@ -703,7 +703,7 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 					for _, hint := range []string{tx.PaletteHintNavigate(), tx.PaletteHintConfirm(), tx.PaletteHintClose()} {
 						ui.Box(c).Padding(2, 6).Radius(5).
 							Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-							ui.Text(c, hint).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+							ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Secondary).SingleLine()
 						})
 					}
 				})

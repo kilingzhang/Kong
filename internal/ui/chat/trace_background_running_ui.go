@@ -30,7 +30,7 @@ func (a *Controller) renderAgentBackgroundRunningSection(
 	}
 
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	traceFont := a.Host.ScaledDocFont(13.5)
+	traceFont := a.Host.ScaledDocFont(kit.FontReading)
 	minHeight := kit.TraceRowSize(c, 26)
 	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
 	if focusedGutter {

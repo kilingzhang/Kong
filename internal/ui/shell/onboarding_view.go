@@ -103,7 +103,7 @@ func (ctrl *Controller) renderOnboardingTopBar(c *ui.Context, frame OverlayFrame
 			}
 			if opts.winW == 0 || opts.winW >= 680 {
 				ui.Text(c, tx.OnboardingStepProgress(opts.step+1, OnboardStepCount)).
-					FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+					FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 			}
 		})
 
@@ -132,7 +132,7 @@ func (ctrl *Controller) renderOnboardingTopBar(c *ui.Context, frame OverlayFrame
 						pill.Background(p.SurfaceSubtle.Alpha(0.72)).Border(0.75, t.Text.Alpha(.12))
 					}
 					pill.Children(func() {
-						ui.Text(c, skipLabel).FontSize(14).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+						ui.Text(c, skipLabel).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 					})
 				})
 			} else {
@@ -143,7 +143,7 @@ func (ctrl *Controller) renderOnboardingTopBar(c *ui.Context, frame OverlayFrame
 					skipBtn.Background(p.Hover)
 				}
 				skipBtn.Children(func() {
-					ui.Text(c, skipLabel).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+					ui.Text(c, skipLabel).FontSize(kit.FontBody).TextColor(tones.Secondary).SingleLine()
 				})
 			}
 			skipBtn.OnClick(func() {

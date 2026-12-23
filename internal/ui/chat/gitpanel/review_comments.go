@@ -357,7 +357,7 @@ func (c *Controller) renderDiffRowInlineComments(ctx *ui.Context, args DiffRowCo
 						Padding(0, 7).Radius(6).Center().Label(tx.MobileOutboxEdit())
 					kit.ApplyTouchPressScale(ctx, editBtn, 0.94, disableMotion)
 					editBtn.Children(func() {
-						ui.Text(ctx, tx.MobileOutboxEdit()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+						ui.Text(ctx, tx.MobileOutboxEdit()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 					})
 					editBtn.OnClick(func() {
 						c.host.TouchHapticSelection(ctx)
@@ -372,14 +372,14 @@ func (c *Controller) renderDiffRowInlineComments(ctx *ui.Context, args DiffRowCo
 						Padding(0, 7).Radius(6).Center().Label(tx.MobileOutboxCancel())
 					kit.ApplyTouchPressScale(ctx, delBtn, 0.94, disableMotion)
 					delBtn.Children(func() {
-						ui.Text(ctx, tx.MobileOutboxCancel()).FontSize(11).FontWeight(500).TextColor(p.Danger).SingleLine()
+						ui.Text(ctx, tx.MobileOutboxCancel()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Danger).SingleLine()
 					})
 					delBtn.OnClick(func() {
 						c.host.TouchHapticLight(ctx)
 						c.deleteReviewComment(item.ID)
 					})
 				})
-				ui.Text(ctx, item.Body).FontSize(12.5).LineHeight(1.38).TextColor(p.Text).MinWidth(0)
+				ui.Text(ctx, item.Body).FontSize(kit.FontBody).LineHeight(1.38).TextColor(p.Text).MinWidth(0)
 			})
 		})
 	}
@@ -407,7 +407,7 @@ func (c *Controller) renderReviewBottomBar(ctx *ui.Context, args ReviewBottomBar
 		}
 		kit.ApplyTouchPressScale(ctx, clearBtn, 0.94, disableMotion)
 		clearBtn.Children(func() {
-			ui.Text(ctx, tx.GitReviewClearComments()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(ctx, tx.GitReviewClearComments()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 		clearBtn.OnClick(func() {
 			c.host.TouchHapticLight(ctx)
@@ -418,7 +418,7 @@ func (c *Controller) renderReviewBottomBar(ctx *ui.Context, args ReviewBottomBar
 			Padding(0, 14).Radius(9).Center().Background(p.Accent).Label(tx.GitReviewSendToAgent())
 		kit.ApplyTouchPressScale(ctx, sendBtn, 0.95, disableMotion)
 		sendBtn.Children(func() {
-			ui.Text(ctx, tx.GitReviewSendToAgent()).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+			ui.Text(ctx, tx.GitReviewSendToAgent()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 		})
 		sendBtn.OnClick(func() {
 			c.sendReviewCommentsToAgent(ctx, blockID, scopeKey)
@@ -486,14 +486,14 @@ func (c *Controller) renderReviewEditorModal(ctx *ui.Context, args ReviewEditorM
 func (c *Controller) renderReviewEditorBody(ctx *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, disableMotion bool) {
 	st := &c.Review
 	ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(ctx, tx.GitReviewAddCommentTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+		ui.Text(ctx, tx.GitReviewAddCommentTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0)
 		kit.AgentReqPillBadge(ctx, p.AccentContainer, ui.Color{}, p.AccentOnContainer, reviewLineRangeLabel(st.editorStart, st.editorEnd), false)
 	})
 	monoFont := c.host.MonoFontFamily()
-	ui.Text(ctx, st.editorFile).Font(monoFont).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+	ui.Text(ctx, st.editorFile).Font(monoFont).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 	if st.editorSnippet != "" {
 		ui.Box(ctx).FillWidth().Padding(6, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
-			ui.Text(ctx, st.editorSnippet).Font(monoFont).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(ctx, st.editorSnippet).Font(monoFont).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().Ellipsis("…")
 		})
 	}
 	if st.editorMaxLine > st.editorStart {
@@ -503,7 +503,7 @@ func (c *Controller) renderReviewEditorBody(ctx *ui.Context, p kit.Palette, tone
 	input := ui.TextAreaBase(ctx.Key("diff-rc-draft-input"), &st.EditorDraft).
 		FillWidth().Lines(3, 6).Padding(10, 12).Radius(10).
 		Background(p.SurfaceSubtle).Border(0.75, p.Border).
-		FontSize(14).LineHeight(1.4).TextColor(p.Text).
+		FontSize(kit.FontReading).LineHeight(1.4).TextColor(p.Text).
 		Placeholder(tx.GitReviewCommentPlaceholder()).Label(tx.GitReviewCommentPlaceholder()).
 		AutoFocus()
 	input.Changed()
@@ -518,21 +518,21 @@ func (c *Controller) renderReviewEditorRangeStepper(ctx *ui.Context, tones kit.A
 		stepW, stepH = 38, 34
 	}
 	ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(ctx, tx.GitReviewRangeEndLabel()).FontSize(12).TextColor(tones.Secondary).Grow(1)
+		ui.Text(ctx, tx.GitReviewRangeEndLabel()).FontSize(kit.FontLabel).TextColor(tones.Secondary).Grow(1)
 		minusBtn := ui.ButtonBase(ctx.Key("diff-rc-end-minus")).Size(stepW, stepH).Radius(8).Center().
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Label("-")
-		minusBtn.Children(func() { ui.Text(ctx, "−").FontSize(15).FontWeight(600).TextColor(p.Text) })
+		minusBtn.Children(func() { ui.Text(ctx, "−").FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text) })
 		minusBtn.OnClick(func() {
 			if st.editorEnd > st.editorStart {
 				st.editorEnd--
 				c.host.TouchHapticSelection(ctx)
 			}
 		})
-		ui.Text(ctx, strconv.Itoa(st.editorEnd)).Font(monoFont).FontSize(12.5).FontWeight(600).
+		ui.Text(ctx, strconv.Itoa(st.editorEnd)).Font(monoFont).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 			TextColor(p.Text).FontFeatures("tnum").MinWidth(32).TextAlign(ui.Center)
 		plusBtn := ui.ButtonBase(ctx.Key("diff-rc-end-plus")).Size(stepW, stepH).Radius(8).Center().
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Label("+")
-		plusBtn.Children(func() { ui.Text(ctx, "+").FontSize(15).FontWeight(600).TextColor(p.Text) })
+		plusBtn.Children(func() { ui.Text(ctx, "+").FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text) })
 		plusBtn.OnClick(func() {
 			if st.editorEnd < st.editorMaxLine {
 				st.editorEnd++
@@ -550,7 +550,7 @@ func (c *Controller) renderReviewEditorActions(ctx *ui.Context, p kit.Palette, t
 				Padding(0, 12).Radius(9).Center().Label(tx.MobileOutboxCancel())
 			kit.ApplyTouchPressScale(ctx, delBtn, 0.94, disableMotion)
 			delBtn.Children(func() {
-				ui.Text(ctx, tx.MobileOutboxCancel()).FontSize(13).FontWeight(500).TextColor(p.Danger)
+				ui.Text(ctx, tx.MobileOutboxCancel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Danger)
 			})
 			delBtn.OnClick(func() {
 				c.host.TouchHapticLight(ctx)
@@ -562,7 +562,7 @@ func (c *Controller) renderReviewEditorActions(ctx *ui.Context, p kit.Palette, t
 			Padding(0, 12).Radius(9).Center().Background(p.SurfaceSubtle).Label(tx.AgentReqCancel())
 		kit.ApplyTouchPressScale(ctx, cancelBtn, 0.94, disableMotion)
 		cancelBtn.Children(func() {
-			ui.Text(ctx, tx.AgentReqCancel()).FontSize(13).FontWeight(500).TextColor(tones.Secondary)
+			ui.Text(ctx, tx.AgentReqCancel()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
 		})
 		cancelBtn.OnClick(func() {
 			st.EditorOpen = false
@@ -582,7 +582,7 @@ func (c *Controller) renderReviewEditorActions(ctx *ui.Context, p kit.Palette, t
 		}
 		kit.ApplyTouchPressScale(ctx, saveBtn, 0.94, disableMotion)
 		saveBtn.Children(func() {
-			ui.Text(ctx, tx.GitReviewSaveComment()).FontSize(13).FontWeight(600).TextColor(saveFg)
+			ui.Text(ctx, tx.GitReviewSaveComment()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(saveFg)
 		})
 		saveBtn.OnClick(func() {
 			if c.saveReviewCommentEditor() {

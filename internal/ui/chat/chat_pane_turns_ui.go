@@ -568,11 +568,11 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 						kit.RenderPixelPlanetBadge(c, 20, t.Dark, p)
 					}
 				})
-				ui.Text(c, emptyLabel).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center)
+				ui.Text(c, emptyLabel).FontSize(kit.FontReading).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
 		}
 	} else if len(sv.Items) == 0 && !sess.IsBotChat() && !sv.HasVisibleTurnError() && sv.Hydration.RetryNotice == "" && !hasMobileOutbox {
-		ui.Text(c, tx.AgentEmptySessionReady()).FontSize(13).TextColor(tones.Secondary)
+		ui.Text(c, tx.AgentEmptySessionReady()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 	}
 
 	if pv.MdLayout.seenAnswered == nil {

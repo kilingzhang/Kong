@@ -124,7 +124,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			kit.ApplyTouchPressScale(c, brand, 0.96, kit.MotionDisabled(w.host.Motion(), c))
 			brand.Children(func() {
 				kit.RenderPixelKongMark(c, 14, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
-				ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, "Kong").FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			brand.OnClick(func() {
 				if w.host.SidebarListScrollY() > 1 {

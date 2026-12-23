@@ -154,7 +154,7 @@ func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
 		v.avatar(c, m, 26, false)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, m.Name).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				ui.Text(c, m.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if m.ID == e.Lead {
 					v.leadTag(c)
 				}
@@ -168,7 +168,7 @@ func (v *view) memberLine(c *ui.Context, m agentproto.RoomMember) {
 			} else {
 				sub = append(sub, v.activityOf(m).text)
 			}
-			ui.Text(c, strings.Join(sub, " · ")).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			ui.Text(c, strings.Join(sub, " · ")).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		})
 	})
 	v.ctrl.host.AttachMenu(c, p, row, "room-member-menu-"+m.ID, m.Name, func() []kit.ActionSheetItem {
@@ -260,14 +260,14 @@ func (v *view) changesSection(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				for i, f := range files {
 					if i == 12 {
-						ui.Text(c, tx.RoomMoreFilesFmt(len(files)-12)).FontSize(11.5).TextColor(p.Muted)
+						ui.Text(c, tx.RoomMoreFilesFmt(len(files)-12)).FontSize(kit.FontLabel).TextColor(p.Muted)
 						break
 					}
-					ui.Text(c.Key(f), f).FontSize(11.5).TextColor(p.Text).SingleLine().TruncateMiddle()
+					ui.Text(c.Key(f), f).FontSize(kit.FontLabel).TextColor(p.Text).SingleLine().TruncateMiddle()
 				}
 			})
 		}
-		ui.Text(c, tx.RoomBranchFmt(e.Branch)).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+		ui.Text(c, tx.RoomBranchFmt(e.Branch)).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		v.changeActions(c, "details")
 	})
 }

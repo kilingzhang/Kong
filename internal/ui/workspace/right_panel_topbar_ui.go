@@ -247,7 +247,7 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 			w.renderPhonePaneBack(c, p, win, backPrimaryID, blk.ID)
 		}
 		if fullPhone && len(rc.rp.Surfaces) == 0 {
-			ui.Text(c, rc.tx.MobileWorkspacePill()).FontSize(16).FontWeight(600).TextColor(p.Text).
+			ui.Text(c, rc.tx.MobileWorkspacePill()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 				Padding(0, 4).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		} else {
 			ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -363,9 +363,9 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 	if tabAgentTitle {
 		tabTitleLabel = cleanAgentLabel(tabTitle)
 	}
-	tabWeight := 500
+	tabWeight := kit.WeightMedium
 	if isActive {
-		tabWeight = 600
+		tabWeight = kit.WeightStrong
 	}
 	padRight := float32(6)
 	if !showTabClose {
@@ -465,7 +465,7 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 			}
 			if tabAgentTitle {
 				if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
-					Source: tabTitle, Title: true, FontSize: 12.5,
+					Source: tabTitle, Title: true, FontSize: kit.FontBody,
 					FontWeight: tabWeight, MaxLines: 1,
 					Tone: tabFg, ToneOverride: true,
 				}); ok {
@@ -474,12 +474,12 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 						md.Shrink(1).MinWidth(0)
 					}
 				} else {
-					ui.Text(c, tabTitleLabel).FontSize(12.5).FontWeight(tabWeight).
+					ui.Text(c, tabTitleLabel).FontSize(kit.FontBody).FontWeight(tabWeight).
 						TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…").
 						Shrink(1).MinWidth(0)
 				}
 			} else {
-				ui.Text(c, tabTitle).FontSize(12.5).FontWeight(tabWeight).
+				ui.Text(c, tabTitle).FontSize(kit.FontBody).FontWeight(tabWeight).
 					TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…").
 					Shrink(1).MinWidth(0)
 			}
@@ -738,7 +738,7 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 			renderMenuRows := func() {
 				if sheet {
 					ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
-						ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.RpOpenASurface()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 					})
 				}
 				rowH, rowRadius, rowPadX := float32(30), float32(8), float32(10)
@@ -807,14 +807,14 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 								Background(p.Accent.Alpha(0.11)).Children(func() {
 								item.icon.StandardView(c, p.Accent)
 							})
-							ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, item.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						} else {
 							// A fixed icon box keeps every label on one edge,
 							// whatever each glyph's own width.
 							ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 								item.icon.StandardView(c, icTone)
 							})
-							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							ui.Text(c, item.label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 						if sheet {
 							w.renderRightPanelOptionTrailing(c, rc, item, true)

@@ -279,11 +279,11 @@ func (ctrl *Controller) RenderAssistantOverlay(c *ui.Context, opts AssistantOver
 	if ov.Status == "error" {
 		ui.Row(c.Key("tr-err-"+item.Key)).FillWidth().Margin(6, 0, 4, 0).Padding(8, 10).Radius(10).
 			Background(opts.P.Danger.Alpha(0.08)).Border(0.5, opts.P.Danger.Alpha(0.25)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, opts.Tx.ChatTransInputFailedFmt(ov.Error)).FontSize(11.5).TextColor(opts.P.Danger).Grow(1).MinWidth(120).Selectable()
+			ui.Text(c, opts.Tx.ChatTransInputFailedFmt(ov.Error)).FontSize(kit.FontLabel).TextColor(opts.P.Danger).Grow(1).MinWidth(120).Selectable()
 			retryBtn := ui.ButtonBase(c.Key("tr-retry-"+item.Key)).Height(24).Padding(0, 9).Radius(6).Center().
 				Background(opts.P.SurfaceRaised).Border(0.5, opts.CardBorder).Label(opts.Tx.ChatTransRetry())
 			retryBtn.Children(func() {
-				ui.Text(c, opts.Tx.ChatTransRetry()).FontSize(11).TextColor(opts.P.Text).SingleLine()
+				ui.Text(c, opts.Tx.ChatTransRetry()).FontSize(kit.FontCaption).TextColor(opts.P.Text).SingleLine()
 			})
 			retryBtn.OnClick(func() {
 				ctrl.RequestItemTranslation(opts.SessionID, opts.EffEngine, item.ID, item.Text, true)
@@ -336,7 +336,7 @@ func (ctrl *Controller) renderExpressionsCard(c *ui.Context, opts ExpressionsCar
 				rot = 90
 			}
 			toggleBtn.Children(func() {
-				ui.Text(c, hdr).FontSize(12).FontWeight(500).TextColor(hdrCol).SingleLine()
+				ui.Text(c, hdr).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(hdrCol).SingleLine()
 				kit.RenderDisclosureChevron(c, 10, 0.78, rot, hdrCol)
 			})
 			toggleBtn.OnClick(func() {
@@ -354,9 +354,9 @@ func (ctrl *Controller) renderExpressionsCard(c *ui.Context, opts ExpressionsCar
 			ui.Row(c.Key("tr-expr-summary-" + opts.ItemKey)).FillWidth().MinWidth(0).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
 				for idx, ph := range opts.Phrases {
 					if idx > 0 {
-						ui.Text(c, "·").FontSize(12).TextColor(opts.Tertiary).SingleLine()
+						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(opts.Tertiary).SingleLine()
 					}
-					ui.Text(c, ph.Expression).FontSize(12).FontWeight(500).LineHeight(1.45).TextColor(opts.P.Accent)
+					ui.Text(c, ph.Expression).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).LineHeight(1.45).TextColor(opts.P.Accent)
 				}
 			})
 		} else {
@@ -368,11 +368,11 @@ func (ctrl *Controller) renderExpressionsCard(c *ui.Context, opts ExpressionsCar
 					}
 					ui.Column(c.Key("tr-expr-row-" + opts.ItemKey + "-" + strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(3).Children(func() {
 						ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, ph.Expression).FontSize(12.5).FontWeight(600).LineHeight(1.4).TextColor(opts.P.Accent)
-							ui.Text(c, "·").FontSize(12).TextColor(opts.Tertiary).SingleLine()
-							ui.Text(c, ph.Meaning).FontSize(12).LineHeight(1.45).TextColor(opts.Secondary)
+							ui.Text(c, ph.Expression).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).LineHeight(1.4).TextColor(opts.P.Accent)
+							ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(opts.Tertiary).SingleLine()
+							ui.Text(c, ph.Meaning).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(opts.Secondary)
 						})
-						ui.Text(c, ph.Example).FontSize(12).LineHeight(1.48).TextColor(opts.Tertiary).Selectable()
+						ui.Text(c, ph.Example).FontSize(kit.FontLabel).LineHeight(1.48).TextColor(opts.Tertiary).Selectable()
 					})
 				}
 			})
@@ -397,7 +397,7 @@ func (ctrl *Controller) RenderSelectionPopupWith(c *ui.Context, host ui.Element,
 		ui.Row(c.Key("sel-tr-src-"+opts.KeyID)).FillWidth().Padding(6, 8).Radius(7).
 			Background(opts.P.SurfaceSubtle).Border(0.5, opts.CardBorder.Alpha(0.75)).Gap(7).AlignItems(ui.Stretch).Children(func() {
 			ui.Box(c).Width(2).Radius(1).Background(opts.P.Accent.Alpha(0.45)).Shrink(0)
-			ui.Text(c, pop.SourceText).FontSize(12).LineHeight(1.4).TextColor(opts.Secondary).
+			ui.Text(c, pop.SourceText).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(opts.Secondary).
 				MaxLines(3).Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		ctrl.renderSelectionPopupBody(c, opts)
@@ -451,9 +451,9 @@ func (ctrl *Controller) renderSelectionPopupHeader(c *ui.Context, opts Selection
 	p, tx, keyID, pop := opts.P, opts.Tx, opts.KeyID, opts.Pop
 	ui.Row(c.Key("sel-tr-hdr-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		kit.GlobeIcon.StandardView(c, p.Accent)
-		ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+		ui.Text(c, tx.ExtTransName()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
-			ui.Text(c, dirBadge).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+			ui.Text(c, dirBadge).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 		})
 		ui.Box(c).Grow(1)
 		speakText := pop.SourceText
@@ -509,7 +509,7 @@ func (ctrl *Controller) renderSelectionPopupHeader(c *ui.Context, opts Selection
 				} else {
 					kit.CopyIcon.StandardView(c, opts.Secondary)
 				}
-				ui.Text(c, copyLbl).FontSize(11).TextColor(opts.Secondary).SingleLine()
+				ui.Text(c, copyLbl).FontSize(kit.FontCaption).TextColor(opts.Secondary).SingleLine()
 			})
 			copyBtn.OnClick(func() {
 				c.Services().WriteClipboard(pop.Translation)
@@ -534,12 +534,12 @@ func (ctrl *Controller) renderSelectionPopupBody(c *ui.Context, opts SelectionPo
 	pop, p, tx, keyID := opts.Pop, opts.P, opts.Tx, opts.KeyID
 	if pop.ErrText != "" && !pop.Loading {
 		ui.Row(c.Key("sel-tr-err-" + keyID)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, pop.ErrText).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(120).Selectable()
+			ui.Text(c, pop.ErrText).FontSize(kit.FontLabel).TextColor(p.Danger).Grow(1).MinWidth(120).Selectable()
 			retryBtn := ui.ButtonBase(c.Key("sel-tr-retry-"+keyID)).
 				Height(24).Padding(0, 9).Radius(6).Center().Shrink(0).
 				Background(p.SurfaceSubtle).Border(0.5, opts.CardBorder).Label(tx.ChatTransRetry())
 			retryBtn.Children(func() {
-				ui.Text(c, tx.ChatTransRetry()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ChatTransRetry()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 			})
 			retryBtn.OnClick(opts.Retry)
 		})
@@ -556,21 +556,21 @@ func (ctrl *Controller) renderSelectionPopupBody(c *ui.Context, opts SelectionPo
 					ui.Column(c.Key("sel-tr-phrases-"+keyID)).FillWidth().MinWidth(0).Margin(4, 0, 0, 0).Padding(9, 11).Radius(9).
 						Background(cardBg).Border(0.5, opts.CardBorder.Alpha(0.75)).Gap(7).Children(func() {
 						ui.Text(c, tx.ChatTransExpressionsFmt(strconv.Itoa(len(pop.Phrases)))).
-							FontSize(11.5).FontWeight(500).TextColor(opts.Secondary)
+							FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(opts.Secondary)
 						for idx, ph := range pop.Phrases {
 							if idx > 0 {
 								ui.Box(c).FillWidth().Height(0.5).Background(opts.CardBorder.Alpha(0.55))
 							}
 							ui.Column(c.Key("sel-tr-ph-" + keyID + "-" + strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(2).Children(func() {
 								ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, ph.Expression).FontSize(12).FontWeight(600).LineHeight(1.4).TextColor(p.Accent)
+									ui.Text(c, ph.Expression).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).LineHeight(1.4).TextColor(p.Accent)
 									if strings.TrimSpace(ph.Meaning) != "" {
-										ui.Text(c, "·").FontSize(11.5).TextColor(opts.Tertiary).SingleLine()
-										ui.Text(c, ph.Meaning).FontSize(11.5).LineHeight(1.45).TextColor(opts.Secondary)
+										ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(opts.Tertiary).SingleLine()
+										ui.Text(c, ph.Meaning).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(opts.Secondary)
 									}
 								})
 								if strings.TrimSpace(ph.Example) != "" {
-									ui.Text(c, ph.Example).FontSize(11.5).LineHeight(1.45).TextColor(opts.Tertiary).Selectable()
+									ui.Text(c, ph.Example).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(opts.Tertiary).Selectable()
 								}
 							})
 						}
@@ -582,7 +582,7 @@ func (ctrl *Controller) renderSelectionPopupBody(c *ui.Context, opts SelectionPo
 	if pop.Loading {
 		ui.Row(c.Key("sel-tr-loading-"+keyID)).FillWidth().Padding(2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 13, opts.T.Dark, p, opts.DisableMotion)
-			ui.Text(c, tx.ChatTransTranslating()).FontSize(12).TextColor(opts.Secondary).SingleLine()
+			ui.Text(c, tx.ChatTransTranslating()).FontSize(kit.FontLabel).TextColor(opts.Secondary).SingleLine()
 		})
 	}
 }

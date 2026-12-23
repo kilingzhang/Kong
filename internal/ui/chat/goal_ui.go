@@ -258,8 +258,8 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 					ui.Text(c, presentation.Title).FontSize(11.5).FontWeight(600).
 						TextColor(vis.tone).SingleLine().Shrink(0)
 					if presentation.usage != "" {
-						ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary.Alpha(0.65)).SingleLine().Shrink(0)
-						ui.Text(c, presentation.usage).FontSize(11.5).FontFeatures("tnum").
+						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary.Alpha(0.65)).SingleLine().Shrink(0)
+						ui.Text(c, presentation.usage).FontSize(kit.FontLabel).FontFeatures("tnum").
 							TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
 					}
 				})
@@ -345,7 +345,7 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 
 			// Calm secondary notice when paused by provider limit.
 			if presentation.pausedForBudget {
-				ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(11.5).
+				ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(kit.FontLabel).
 					TextColor(p.Warning).FillWidth().MinWidth(0)
 			}
 		})
@@ -383,11 +383,11 @@ type agentGoalCompletionInfo struct {
 func (a *Controller) renderAgentGoalActionButton(c *ui.Context, o agentGoalActionBtnOpts) {
 	btn := ui.ButtonBase(c.Key(o.Key)).Height(o.height).Padding(0, 8).Radius(6).Center().Shrink(0).Label(o.Label)
 	var fg ui.Color
-	weight := 500
+	weight := kit.WeightMedium
 	switch o.variant {
 	case "primary":
 		btn.Padding(0, 9)
-		weight = 600
+		weight = kit.WeightStrong
 		fg = o.P.Accent
 		bg := o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.16, 0.11))
 		if btn.Pressed() {
@@ -416,7 +416,7 @@ func (a *Controller) renderAgentGoalActionButton(c *ui.Context, o agentGoalActio
 		}
 	}
 	btn.Children(func() {
-		ui.Text(c, o.Label).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine()
+		ui.Text(c, o.Label).FontSize(kit.FontLabel).FontWeight(weight).TextColor(fg).SingleLine()
 	}).OnClick(o.onClick)
 }
 
@@ -443,7 +443,7 @@ func (a *Controller) renderAgentSessionGoalCompletionFooter(
 		}
 		toggleRow.Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, toggleLabel).FontSize(11).FontWeight(600).
+				ui.Text(c, toggleLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 					TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				if !comp.Expanded && previewText != "" {
 					a.renderAgentSummaryPreviewMarkdown(c, t, args.BlockID, args.ProjectRoot, tx, previewText, tones.Secondary)
@@ -479,7 +479,7 @@ func (a *Controller) renderAgentSessionGoalCompletionFooter(
 					}
 					if comp.evidence != "" {
 						ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
-							ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(11).FontWeight(600).
+							ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								TextColor(tones.Tertiary).SingleLine()
 							a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.evidence)
 						})

@@ -68,9 +68,9 @@ func (ctrl *Controller) memberLineRow(c *ui.Context, args MemberLineArgs, key, h
 	ui.Row(c).FillWidth().MinWidth(0).Padding(6, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 		kit.AgentCollabIcon.View(c, 14, p.Muted).Shrink(0)
 		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, head).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(0).MaxWidth(240)
+			ui.Text(c, head).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(0).MaxWidth(240)
 			if what != "" {
-				ui.Text(c, "· "+what).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+				ui.Text(c, "· "+what).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
 			}
 		})
 		open := ui.ButtonBase(c.Key("room-member-open-"+args.BlockID)).Padding(3, 9).Radius(7).Shrink(0).Label(label)
@@ -84,7 +84,7 @@ func (ctrl *Controller) memberLineRow(c *ui.Context, args MemberLineArgs, key, h
 			open.Background(p.Accent.Alpha(.1))
 		}
 		open.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(tone).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
 		})
 		open.OnClick(func() { ctrl.host.OpenRoom(key) })
 	})

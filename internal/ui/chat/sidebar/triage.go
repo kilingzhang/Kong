@@ -561,10 +561,10 @@ func (s *Controller) renderDesktopTriageBar(
 					AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 					Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
 				fg := sideTones.Section
-				weight := 400
+				weight := kit.WeightRegular
 				activeBg := surf.RowSelected
 				if active {
-					weight = 500
+					weight = kit.WeightMedium
 					if spec.tintBg.A > 0 {
 						activeBg = spec.tintBg
 						fg = spec.tint

@@ -65,13 +65,13 @@ func (ctrl *Controller) RenderWakeRow(c *ui.Context, a WakeRowArgs) {
 		}
 		row.Children(func() {
 			ui.Box(c).Shrink(0).MarginTop(1).Children(func() { ctrl.senderAvatar(c, a, from, who, 18) })
-			ui.Text(c, who).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0).MaxWidth(160)
-			body := ui.Text(c, text).FontSize(12.5).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
+			ui.Text(c, who).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0).MaxWidth(160)
+			body := ui.Text(c, text).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).Shrink(1).MinWidth(0)
 			if !open {
 				body.SingleLine().Ellipsis("…")
 			}
 			if a.Time != "" {
-				ui.Text(c, a.Time).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				ui.Text(c, a.Time).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 		})
 		key := a.Key
@@ -98,7 +98,7 @@ func (ctrl *Controller) wakeRoomLink(c *ui.Context, a WakeRowArgs) {
 	if kit.TouchHover(c, link) {
 		tone = a.Palette.Accent.Alpha(.8)
 	}
-	link.Children(func() { ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tone) })
+	link.Children(func() { ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone) })
 	link.OnClick(func() {
 		// A detail Kong cannot read still finds the moment, by its time.
 		note, _ := agentproto.ParseRoomWakeDetail(a.Detail)
@@ -120,7 +120,7 @@ func (ctrl *Controller) senderAvatar(c *ui.Context, a WakeRowArgs, from, who str
 		return
 	case agentproto.RoomAuthorPerson:
 		ui.Box(c).Size(size, size).Radius(size / 2).Center().Background(p.Muted.Alpha(.22)).Children(func() {
-			ui.Text(c, firstRune(who)).FontSize(size * .5).FontWeight(600).TextColor(p.Text).SingleLine()
+			ui.Text(c, firstRune(who)).FontSize(size * .5).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 		})
 		return
 	}
@@ -136,7 +136,7 @@ func (ctrl *Controller) senderAvatar(c *ui.Context, a WakeRowArgs, from, who str
 		}
 	}
 	ui.Box(c).Size(size, size).Radius(size / 2).Center().Background(p.SurfaceSubtle).Children(func() {
-		ui.Text(c, firstRune(who)).FontSize(size * .5).FontWeight(600).TextColor(p.Muted).SingleLine()
+		ui.Text(c, firstRune(who)).FontSize(size * .5).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
 	})
 }
 

@@ -114,7 +114,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 	touch := kit.UsesTouchControls(c) || isSheet
 	iconSz, titleSize := float32(13), float32(12.5)
 	if isDialog || touch {
-		iconSz, titleSize = 14, 15
+		iconSz, titleSize = 14, kit.FontHeading
 	}
 	ui.Row(c.Key("citation-comment-hdr-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 		if state.Citation.IsFile() {
@@ -122,14 +122,14 @@ func (a *Controller) renderAgentCitationCommentBody(
 		} else {
 			ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
 		}
-		ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, title).FontSize(titleSize).FontWeight(kit.WeightStrong).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 		a.renderAgentCitationQuickAnswers(c, args, touch, onSend)
 	})
 	if isDialog && quotePreview != "" {
 		ui.Row(c.Key("citation-comment-quote-"+blk.ID)).FillWidth().Padding(8, 10).Radius(9).
 			Background(tones.CardBg).Border(0.5, tones.CardBorder.Alpha(0.8)).Gap(8).AlignItems(ui.Stretch).Children(func() {
 			ui.Box(c).Width(2.5).Radius(1.25).Background(p.Accent.Alpha(0.55)).Shrink(0)
-			ui.Text(c, quotePreview).FontSize(12.5).LineHeight(1.4).TextColor(tones.Secondary).
+			ui.Text(c, quotePreview).FontSize(kit.FontBody).LineHeight(1.4).TextColor(tones.Secondary).
 				MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0)
 		})
 	}
@@ -137,7 +137,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 	inputFontSize := a.Host.ContentFontSize()
 	if touch {
 		fieldPadY, fieldPadX, fieldRadius = 10, 12, 10
-		inputFontSize = max(14, inputFontSize)
+		inputFontSize = max(kit.FontReading, inputFontSize)
 	}
 	tooLong := citpkg.RuneLen(state.Draft) > citpkg.MaxCommentLength
 	input := ui.TextAreaBase(c.Key("citation-comment-in-"+blk.ID), &state.Draft).
@@ -177,12 +177,12 @@ func (a *Controller) renderAgentCitationCommentBody(
 		return true
 	})
 	if tooLong {
-		ui.Text(c, tx.AgentCitationCommentTooLong()).FontSize(11.5).TextColor(p.Danger)
+		ui.Text(c, tx.AgentCitationCommentTooLong()).FontSize(kit.FontLabel).TextColor(p.Danger)
 	}
 	btnH, btnRadius, btnFontSize := float32(26), float32(7), float32(12)
 	cancelPadX, savePadX, btnGap, minBtnW := float32(12), float32(14), float32(6), float32(0)
 	if touch {
-		btnH, btnRadius, btnFontSize, cancelPadX, savePadX, btnGap, minBtnW = 40, 10, 14, 18, 20, 8, 72
+		btnH, btnRadius, btnFontSize, cancelPadX, savePadX, btnGap, minBtnW = 40, 10, kit.FontReading, 18, 20, 8, 72
 	}
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(btnGap).Children(func() {
 		cancel := ui.ButtonBase(c.Key("citation-comment-cancel-"+blk.ID)).
@@ -191,7 +191,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 		kit.AgentTrayFieldSurface(cancel, t.Dark, p, tones, kit.TouchHover(c, cancel), cancel.Pressed())
 		kit.ApplyTouchPressScale(c, cancel, 0.95, disableMotion)
 		cancel.Children(func() {
-			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 		})
 		cancel.OnClick(func() {
 			a.Host.TouchHapticLight(c)
@@ -214,7 +214,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 			kit.ApplyTouchPressScale(c, save, 0.95, disableMotion)
 		}
 		save.Children(func() {
-			ui.Text(c, tx.AgentCitationSave()).FontSize(btnFontSize).FontWeight(600).
+			ui.Text(c, tx.AgentCitationSave()).FontSize(btnFontSize).FontWeight(kit.WeightStrong).
 				TextColor(p.AccentOnSolid).SingleLine()
 		})
 		save.OnClick(func() {
@@ -237,12 +237,12 @@ func (a *Controller) renderAgentCitationQuickAnswers(c *ui.Context, args AgentCo
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	h, padX, radius, fontSize, minW, gap := float32(22), float32(9), float32(6), float32(11.5), float32(0), float32(4)
 	if touch {
-		h, padX, radius, fontSize, minW, gap = 32, 14, 9, 14, 52, 6
+		h, padX, radius, fontSize, minW, gap = 32, 14, 9, kit.FontReading, 52, 6
 	}
 	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
 		for i, answer := range answers {
 			selected := strings.EqualFold(draft, answer)
-			btn := ui.ButtonBase(c.Key("citation-comment-quick-" + blk.ID + "-" + strconv.Itoa(i))).
+			btn := ui.ButtonBase(c.Key("citation-comment-quick-"+blk.ID+"-"+strconv.Itoa(i))).
 				Height(h).MinWidth(minW).Padding(0, padX).Radius(radius).Center().Shrink(0).
 				Label(answer)
 			ink := p.Text
@@ -254,7 +254,7 @@ func (a *Controller) renderAgentCitationQuickAnswers(c *ui.Context, args AgentCo
 			}
 			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 			btn.Children(func() {
-				ui.Text(c, answer).FontSize(fontSize).FontWeight(500).TextColor(ink).SingleLine()
+				ui.Text(c, answer).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(ink).SingleLine()
 			})
 			btn.OnClick(func() {
 				a.Host.TouchHapticSuccess(c)

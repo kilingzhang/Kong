@@ -98,8 +98,8 @@ func (s *Controller) resetConfirmation(c *ui.Context, p kit.Palette) {
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, tx.AdvancedResetConfirmTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.AdvancedResetConfirmDetail()).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, tx.AdvancedResetConfirmTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+				ui.Text(c, tx.AdvancedResetConfirmDetail()).FontSize(kit.FontBody).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				kit.SettingsButton(c, "settings-reset-cancel", p, tx.AdvancedResetCancel()).

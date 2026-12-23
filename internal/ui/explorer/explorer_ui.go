@@ -219,7 +219,7 @@ func (ex *Controller) renderExplorerBreadcrumbs(c *ui.Context, rc *explorerRende
 			if label == "" {
 				label = pathfmt.ShortenHome(root)
 			}
-			ui.Text(c, label).Font(ex.host.UIFontFamily()).FontSize(12.5).FontWeight(600).
+			ui.Text(c, label).Font(ex.host.UIFontFamily()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
 				TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		rootPill.OnClick(func() {
@@ -246,10 +246,10 @@ func (ex *Controller) renderExplorerBreadcrumbs(c *ui.Context, rc *explorerRende
 			}
 			branchPill.Children(func() {
 				kit.AgentBranchIcon.View(c, 11, pillText)
-				ui.Text(c, ep.git.branch).FontSize(10.5).FontWeight(500).TextColor(pillText).SingleLine().MaxWidth(96).Ellipsis("…")
+				ui.Text(c, ep.git.branch).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(pillText).SingleLine().MaxWidth(96).Ellipsis("…")
 				if changedCount > 0 {
-					ui.Text(c, strconv.Itoa(changedCount)).Font(ex.host.MonoFontFamily()).FontSize(10).
-						FontWeight(600).TextColor(p.Warning).FontFeatures("tnum").SingleLine()
+					ui.Text(c, strconv.Itoa(changedCount)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
+						FontWeight(kit.WeightStrong).TextColor(p.Warning).FontFeatures("tnum").SingleLine()
 				}
 			})
 			if changedCount > 0 {
@@ -451,7 +451,7 @@ func (ex *Controller) renderExplorerPopoverAction(c *ui.Context, rc *explorerRen
 			txtCol = p.Accent
 		}
 		icon.StandardView(c, col)
-		ui.Text(c, label).FontSize(12.5).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Text(c, label).FontSize(kit.FontBody).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 	})
 	btn.OnClick(onClick)
 }
@@ -476,7 +476,7 @@ func (ex *Controller) renderExplorerSortPopover(c *ui.Context, rc *explorerRende
 				if active {
 					txtCol = p.Accent
 				}
-				ui.Text(c, label).FontSize(12).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, label).FontSize(kit.FontLabel).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine()
 				if active {
 					kit.CheckIcon.StandardView(c, p.Accent)
 				}
@@ -496,7 +496,7 @@ func (ex *Controller) renderExplorerSearchBar(c *ui.Context, rc *explorerRenderC
 	fontSize := float32(12)
 	if rc.touch {
 		h = 34
-		fontSize = 13
+		fontSize = kit.FontBody
 	}
 	changedCount := len(ep.git.files)
 	ui.Row(c.Key("explorer-search-row-"+blk.ID)).FillWidth().Padding(6, 10, 6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -572,7 +572,7 @@ func (ex *Controller) renderExplorerSearchBar(c *ui.Context, rc *explorerRenderC
 				chip.Background(p.Hover)
 			}
 			chip.Children(func() {
-				ui.Text(c, chipLabel).FontSize(11).FontWeight(500).TextColor(chipText).SingleLine()
+				ui.Text(c, chipLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(chipText).SingleLine()
 			})
 			chip.OnClick(func() {
 				ep.git.onlyChanged = !ep.git.onlyChanged
@@ -602,9 +602,9 @@ func (ex *Controller) renderExplorerActionDrawer(c *ui.Context, rc *explorerRend
 			if ep.action.targetIsDir {
 				msg = tx.ExplorerDeleteConfirmDir(ep.action.targetName)
 			}
-			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer)
+			ui.Text(c, msg).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.DangerOnContainer)
 			if ep.action.errText != "" {
-				ui.Text(c, ep.action.errText).FontSize(11).TextColor(p.Danger)
+				ui.Text(c, ep.action.errText).FontSize(kit.FontCaption).TextColor(p.Danger)
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				delBtn := kit.SettingsDangerButton(c, "exp-act-del-"+blk.ID, p, tx.ExplorerDeleteAction())
@@ -630,7 +630,7 @@ func (ex *Controller) renderExplorerActionDrawer(c *ui.Context, rc *explorerRend
 		}
 		if ep.action.targetDir != "" {
 			if rel, ok := previewfs.RemoteRelativeSlashPath(root, ep.action.targetDir); ok && rel != "" {
-				ui.Text(c, rel+"/").Font(ex.host.MonoFontFamily()).FontSize(10.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				ui.Text(c, rel+"/").Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			}
 		}
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -638,7 +638,7 @@ func (ex *Controller) renderExplorerActionDrawer(c *ui.Context, rc *explorerRend
 				Bind(&ep.action.inputHandle).
 				Grow(1).MinWidth(0).Height(26).Padding(0, 8, 0, 8).Radius(6).
 				Background(p.Pane).Border(1, p.Accent.Alpha(0.6)).
-				Font(ex.host.UIFontFamily()).FontSize(12).TextColor(p.Text).
+				Font(ex.host.UIFontFamily()).FontSize(kit.FontLabel).TextColor(p.Text).
 				Placeholder(placeholder).PlaceholderColor(p.Tertiary).Label(placeholder).SingleLine()
 			if ep.action.focusPending {
 				ep.action.inputHandle.Focus(c)
@@ -665,7 +665,7 @@ func (ex *Controller) renderExplorerActionDrawer(c *ui.Context, rc *explorerRend
 			})
 		})
 		if ep.action.errText != "" {
-			ui.Text(c, ep.action.errText).FontSize(11).TextColor(p.Danger)
+			ui.Text(c, ep.action.errText).FontSize(kit.FontCaption).TextColor(p.Danger)
 		}
 	})
 }
@@ -856,26 +856,26 @@ func (ex *Controller) renderExplorerFooter(c *ui.Context, rc *explorerRenderCtx)
 			if ep.search.searching {
 				statusTxt = tx.ExplorerLoading()
 			}
-			ui.Text(c, statusTxt).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, statusTxt).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			if ep.search.truncated {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, tx.ExplorerSearchTruncated()).FontSize(10.5).TextColor(p.Warning).SingleLine()
+				ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, tx.ExplorerSearchTruncated()).FontSize(kit.FontCaption).TextColor(p.Warning).SingleLine()
 			}
 			ui.Box(c).Grow(1)
 			return
 		}
 		ui.Text(c, tx.ExplorerEntries(explorerVisibleEntryCount(rc.rootData, blk.ExplorerShowHidden))).
-			FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		if selected := blk.ExplorerSelectedPath; selected != "" {
 			if rel, ok := previewfs.RemoteRelativeSlashPath(root, selected); ok && rel != "" {
-				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-				ui.Text(c, rel).Font(ex.host.MonoFontFamily()).FontSize(10.5).
+				ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, rel).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).
 					TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 			}
 		}
 		ui.Box(c).Grow(1)
 		if !rc.touch {
-			ui.Text(c, explorerSortLabel(tx, ep.sortMode)).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+			ui.Text(c, explorerSortLabel(tx, ep.sortMode)).FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		}
 	})
 }

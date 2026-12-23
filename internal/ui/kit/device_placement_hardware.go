@@ -46,7 +46,7 @@ func renderDeviceHardwareFilters(c *ui.Context, key string, p Palette, tx locale
 				options = append(options, SelectOption{Value: value, Label: value})
 			}
 		}
-		ui.Text(c, field.title).FontSize(12).TextColor(p.Text)
+		ui.Text(c, field.title).FontSize(FontLabel).TextColor(p.Text)
 		SettingsSelect(c.Key(key+"-"+field.key), field.selected, options).FillWidth().Label(field.title).Disabled(disabled)
 	}
 
@@ -59,7 +59,7 @@ func renderDeviceHardwareFilters(c *ui.Context, key string, p Palette, tx locale
 		}
 	}
 	cores := strconv.Itoa(req.MinCPUCores)
-	ui.Text(c, tx.DevicePlacementMinCores()).FontSize(12).TextColor(p.Text)
+	ui.Text(c, tx.DevicePlacementMinCores()).FontSize(FontLabel).TextColor(p.Text)
 	SettingsSelect(c.Key(key+"-cores"), &cores, options).FillWidth().Label(tx.DevicePlacementMinCores()).Disabled(disabled).OnChange(func() {
 		req.MinCPUCores, _ = strconv.Atoi(cores)
 	})

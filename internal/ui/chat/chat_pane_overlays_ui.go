@@ -72,7 +72,7 @@ func (a *Controller) renderDesktopChatFloatingPills(
 		jp.Children(func() {
 			if liveStreamPill {
 				kit.RenderSessionLoadingSprite(c, sess.ID, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
-				ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.AgentStreamingLivePill()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 			}
 			ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
 				kit.AgentChevronRight.StandardView(c, p.Text)
@@ -137,12 +137,12 @@ func (a *Controller) renderDesktopChatFloatingPills(
 			if pv.Creating.pendingChipError {
 				tone := kit.ResolvePillTone("error", p)
 				kit.RenderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, a.Host.AgentMotionDisabled(c))
-				ui.Text(c, pv.Creating.pendingChipLabel).FontSize(11.5).FontWeight(500).TextColor(tone.TitleColor).
+				ui.Text(c, pv.Creating.pendingChipLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone.TitleColor).
 					MaxWidth(max(float32(80), colMaxW-52)).SingleLine().Ellipsis("…")
 				return
 			}
 			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
-			ui.Text(c, pv.Creating.pendingChipLabel).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			ui.Text(c, pv.Creating.pendingChipLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
 		})
 	} else if pv.Creating.pendingChipLabel != "" {
 		pv.Creating.pendingChipLabel = ""

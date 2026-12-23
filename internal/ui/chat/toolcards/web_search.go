@@ -516,7 +516,7 @@ func (ctrl *Controller) prepareWebSearchCard(
 					qBox.Background(ct.SubHeaderBg)
 				}
 				qBox.Children(func() {
-					ui.Text(c, query).FontSize(11.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
+					ui.Text(c, query).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).FillWidth().MinWidth(0)
 				})
 				if len(outLines) > 0 {
 					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
@@ -546,7 +546,7 @@ func (ctrl *Controller) prepareWebSearchCard(
 					})
 				}
 				if w.HiddenCount > 0 {
-					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, "…").FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
 		})

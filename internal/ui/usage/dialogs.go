@@ -206,12 +206,12 @@ func (u *Controller) renderUsageModelDialog(
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 					usageProviderIcon(model.Provider).StandardView(c, usageProviderSeriesColor(t, p, model.Provider))
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, model.Model).FontSize(14.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+						ui.Text(c, model.Model).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
 						sub := usageProviderDisplayName(model.Provider)
 						if shareText != "" {
 							sub += " · " + shareText
 						}
-						ui.Text(c, sub).FontSize(11.5).TextColor(p.Muted).SingleLine()
+						ui.Text(c, sub).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-model-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Tooltip(tx.UsageClose())
@@ -263,7 +263,7 @@ func (u *Controller) renderUsageModelDialog(
 					ui.Row(c).FillWidth().Padding(10, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 						AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Shrink(0).Children(func() {
 						ui.Text(c, tx.UsageModelUnpricedNote(kongproto.FormatTokens(model.UnpricedTokens))).
-							FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
+							FontSize(kit.FontLabel).TextColor(p.Muted).Grow(1).MinWidth(0)
 						kit.SettingsPrimaryButton(c, "usage-model-set-price", p, tx.UsageSetPrice()).MinHeight(btnH).OnClick(func() {
 							mID := model.Model
 							u.Dialogs.ModelDialogOpen = false
@@ -315,8 +315,8 @@ func (u *Controller) renderUsagePriceOverridesDialog(
 				// Header
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tx.UsagePriceTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
-						ui.Text(c, tx.UsagePriceSubtitle()).FontSize(12).TextColor(p.Muted)
+						ui.Text(c, tx.UsagePriceTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
+						ui.Text(c, tx.UsagePriceSubtitle()).FontSize(kit.FontLabel).TextColor(p.Muted)
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-price-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Disabled(u.Dialogs.PriceDialogSaving)
@@ -331,7 +331,7 @@ func (u *Controller) renderUsagePriceOverridesDialog(
 				allHosts := u.host.AllHostIDs()
 				if len(allHosts) > 1 {
 					ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, tx.UsagePriceApplyTo()).FontSize(12).FontWeight(500).TextColor(p.Muted)
+						ui.Text(c, tx.UsagePriceApplyTo()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Muted)
 						for _, sid := range allHosts {
 							conn, _, _ := u.host.HostReady(sid)
 							selected := u.Dialogs.PriceDialogTargets[sid]
@@ -349,7 +349,7 @@ func (u *Controller) renderUsagePriceOverridesDialog(
 								fg = p.Muted
 							}
 							chip.Children(func() {
-								ui.Text(c, u.host.ServerLabel(sid)).FontSize(11.5).TextColor(fg).SingleLine()
+								ui.Text(c, u.host.ServerLabel(sid)).FontSize(kit.FontLabel).TextColor(fg).SingleLine()
 							})
 							sidCopy := sid
 							chip.OnClick(func() {
@@ -363,19 +363,19 @@ func (u *Controller) renderUsagePriceOverridesDialog(
 				if u.Dialogs.PriceDialogErr != "" {
 					ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
 						Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-						ui.Text(c, u.Dialogs.PriceDialogErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
+						ui.Text(c, u.Dialogs.PriceDialogErr).FontSize(kit.FontLabel).TextColor(p.DangerOnContainer).Selectable()
 					})
 				}
 
 				// Column headers (desktop)
 				if !compact {
 					ui.Row(c).FillWidth().Padding(0, 4).Gap(6).Shrink(0).Children(func() {
-						ui.Text(c, tx.UsagePriceColModel()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(2).MinWidth(0)
-						ui.Text(c, tx.UsagePriceColAlias()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(2).MinWidth(0)
-						ui.Text(c, tx.UsagePriceColInput()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(74)
-						ui.Text(c, tx.UsagePriceColOutput()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(74)
-						ui.Text(c, tx.UsagePriceColCacheRead()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(74)
-						ui.Text(c, tx.UsagePriceColCacheWrite()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(74)
+						ui.Text(c, tx.UsagePriceColModel()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(2).MinWidth(0)
+						ui.Text(c, tx.UsagePriceColAlias()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Grow(2).MinWidth(0)
+						ui.Text(c, tx.UsagePriceColInput()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
+						ui.Text(c, tx.UsagePriceColOutput()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
+						ui.Text(c, tx.UsagePriceColCacheRead()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
+						ui.Text(c, tx.UsagePriceColCacheWrite()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted).Width(74)
 						ui.Box(c).Width(28)
 					})
 				}
@@ -459,7 +459,7 @@ func (u *Controller) renderPriceOverrideRow(
 				renderDelBtn()
 			})
 			if hasAlias {
-				ui.Text(c, tx.UsagePriceCountedAs(strings.TrimSpace(row.Alias))).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, tx.UsagePriceCountedAs(strings.TrimSpace(row.Alias))).FontSize(kit.FontLabel).TextColor(p.Muted)
 			} else {
 				ui.Row(c).FillWidth().Gap(6).Children(func() {
 					kit.SettingsTextField(c, "pm-in-"+row.Key, &row.Input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.Mixed, "input") })
@@ -483,7 +483,7 @@ func (u *Controller) renderPriceOverrideRow(
 			ui.Box(c).Width(74*4+18).Height(28).Padding(0, 10).Radius(7).
 				Background(p.SurfaceSubtle).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.UsagePriceCountedAs(strings.TrimSpace(row.Alias))).
-					FontSize(11.5).TextColor(p.Muted).SingleLine()
+					FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			})
 		} else {
 			kit.SettingsTextField(c, "pm-in-"+row.Key, &row.Input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 74).

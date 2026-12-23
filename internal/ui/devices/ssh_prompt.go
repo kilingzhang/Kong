@@ -281,16 +281,16 @@ func (d *Controller) RenderSSHPromptOverlay(c *ui.Context, p kit.Palette) {
 					switch entry.prompt.Kind {
 					case sshaskpass.KindHostKeyNew:
 						ui.Column(c).Gap(6).Children(func() {
-							ui.Text(c, tx.SshPromptHostKeyNewTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+							ui.Text(c, tx.SshPromptHostKeyNewTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 							target := kit.FirstNonEmptyString(entry.prompt.Host, hostHeader)
-							ui.Text(c, tx.SshPromptHostKeyNewDesc(target)).FontSize(12.5).TextColor(p.Muted)
+							ui.Text(c, tx.SshPromptHostKeyNewDesc(target)).FontSize(kit.FontBody).TextColor(p.Muted)
 						})
 						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.09)).Gap(4).Children(func() {
 							if entry.prompt.KeyType != "" {
-								ui.Text(c, entry.prompt.KeyType).FontSize(11).FontWeight(600).TextColor(p.Muted)
+								ui.Text(c, entry.prompt.KeyType).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Muted)
 							}
 							fp := kit.FirstNonEmptyString(entry.prompt.Fingerprint, entry.prompt.RawPrompt)
-							ui.Text(c, fp).FontSize(12).Font(d.host.MonoFontFamily()).TextColor(p.Text)
+							ui.Text(c, fp).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Text)
 						})
 						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
 							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
@@ -302,15 +302,15 @@ func (d *Controller) RenderSSHPromptOverlay(c *ui.Context, p kit.Palette) {
 					case sshaskpass.KindHostKeyChanged:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							kit.StatusErrorIcon.StandardView(c, p.Danger)
-							ui.Text(c, tx.SshPromptHostKeyChangedTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Danger)
+							ui.Text(c, tx.SshPromptHostKeyChangedTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Danger)
 						})
-						ui.Text(c, tx.SshPromptHostKeyChangedDesc(kit.FirstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(12.5).TextColor(p.Text)
+						ui.Text(c, tx.SshPromptHostKeyChangedDesc(kit.FirstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(kit.FontBody).TextColor(p.Text)
 						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Danger.Alpha(.08)).Border(1, p.Danger.Alpha(.25)).Gap(4).Selectable().Children(func() {
 							if entry.prompt.KnownHostsLine != "" {
-								ui.Text(c, tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(entry.prompt.KnownHostsLine))).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Text)
+								ui.Text(c, tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(entry.prompt.KnownHostsLine))).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Text)
 							}
 							if entry.prompt.Fingerprint != "" {
-								ui.Text(c, entry.prompt.Fingerprint).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted)
+								ui.Text(c, entry.prompt.Fingerprint).FontSize(kit.FontLabel).Font(d.host.MonoFontFamily()).TextColor(p.Muted)
 							}
 						})
 						if entry.ErrText != "" {
@@ -331,16 +331,16 @@ func (d *Controller) RenderSSHPromptOverlay(c *ui.Context, p kit.Palette) {
 							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 								kit.RenderPixelStateDot(c, 10, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), .3), true, d.host.MotionDisabled(c))
 								ui.Column(c).Grow(1).Gap(4).Children(func() {
-									ui.Text(c, tx.SshPromptTouchKeyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+									ui.Text(c, tx.SshPromptTouchKeyTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 									desc := tx.SshPromptTouchKeyDesc()
 									if hostHeader != "" {
 										desc = hostHeader + " · " + desc
 									}
-									ui.Text(c, desc).FontSize(12.5).TextColor(p.Muted)
+									ui.Text(c, desc).FontSize(kit.FontBody).TextColor(p.Muted)
 								})
 							})
 							if entry.prompt.RawPrompt != "" {
-								ui.Text(c, pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)).FontSize(11.5).TextColor(p.Muted)
+								ui.Text(c, pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)).FontSize(kit.FontLabel).TextColor(p.Muted)
 							}
 							ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
 								kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
@@ -410,9 +410,9 @@ func (d *Controller) renderSecretPromptBody(c *ui.Context, args secretPromptBody
 		args.p, args.entry, args.title, args.subtitle, args.confirmLabel, args.onSubmit, args.onCancel
 	tx := d.host.Tx(c)
 	ui.Column(c).Gap(5).Children(func() {
-		ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+		ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(12.5).TextColor(p.Muted)
+			ui.Text(c, subtitle).FontSize(kit.FontBody).TextColor(p.Muted)
 		}
 	})
 	in := kit.SettingsTextField(c, "ssh-prompt-secret-"+entry.id, &entry.InputValue, title, "", 0).

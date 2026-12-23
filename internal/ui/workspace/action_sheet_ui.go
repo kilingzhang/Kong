@@ -171,7 +171,7 @@ func (w *Controller) RenderPhoneActionSheet(
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, DragHeaderHeight: 56}, func(_ ui.Element, _ bool) {
 		if title != "" {
 			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(tones.Secondary).
+				ui.Text(c, title).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
@@ -245,19 +245,19 @@ func (w *Controller) RenderPhoneActionSheet(
 							}
 							if item.Subtitle != "" {
 								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-									txt := ui.Text(c, item.Label).FontSize(14.5).FontWeight(500).TextColor(labelCol).
+									txt := ui.Text(c, item.Label).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(labelCol).
 										SingleLine().Ellipsis("…")
 									if item.Checked || item.Destructive {
-										txt.FontWeight(600)
+										txt.FontWeight(kit.WeightStrong)
 									}
-									ui.Text(c, item.Subtitle).FontSize(12).TextColor(tones.Secondary).
+									ui.Text(c, item.Subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).
 										SingleLine().Ellipsis("…")
 								})
 							} else {
-								txt := ui.Text(c, item.Label).FontSize(14.5).FontWeight(500).TextColor(labelCol).
+								txt := ui.Text(c, item.Label).FontSize(kit.FontHeading).FontWeight(kit.WeightMedium).TextColor(labelCol).
 									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 								if item.Checked || item.Destructive {
-									txt.FontWeight(600)
+									txt.FontWeight(kit.WeightStrong)
 								}
 							}
 							if item.Checked {

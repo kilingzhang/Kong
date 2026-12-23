@@ -221,7 +221,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 func renderOfflineBannerText(c *ui.Context, p kit.Palette, text string, primaryCol ui.Color, refused, singleLine bool) {
 	head, tail, hasSplit := cutOfflineBannerParts(text)
 	if !hasSplit || refused {
-		el := ui.Text(c, text).FontSize(12.5).FontWeight(500).TextColor(primaryCol).Grow(1).MinWidth(0)
+		el := ui.Text(c, text).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(primaryCol).Grow(1).MinWidth(0)
 		if singleLine {
 			el.SingleLine().Ellipsis("…")
 		}
@@ -229,9 +229,9 @@ func renderOfflineBannerText(c *ui.Context, p kit.Palette, text string, primaryC
 	}
 	row := ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center)
 	row.Children(func() {
-		ui.Text(c, head).FontSize(12.5).FontWeight(600).TextColor(primaryCol.Alpha(0.90)).SingleLine().Shrink(0)
-		ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.75)).SingleLine().Shrink(0)
-		sub := ui.Text(c, tail).FontSize(12).FontWeight(400).TextColor(p.Muted).Grow(1).MinWidth(0)
+		ui.Text(c, head).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(primaryCol.Alpha(0.90)).SingleLine().Shrink(0)
+		ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(p.Muted.Alpha(0.75)).SingleLine().Shrink(0)
+		sub := ui.Text(c, tail).FontSize(kit.FontLabel).FontWeight(kit.WeightRegular).TextColor(p.Muted).Grow(1).MinWidth(0)
 		if singleLine {
 			sub.SingleLine().Ellipsis("…")
 		}
@@ -264,7 +264,7 @@ func renderCompactOfflineAction(c *ui.Context, p kit.Palette, o compactOfflineAc
 	bg := p.Text.Alpha(kit.MapBoolFloat(dark, 0.08, 0.045))
 	border := p.Border.Alpha(kit.MapBoolFloat(dark, 0.65, 0.55))
 	fg := p.Text.Alpha(0.84)
-	weight := 500
+	weight := kit.WeightMedium
 	if btn.Pressed() {
 		bg = p.Pressed
 	} else if kit.TouchHover(c, btn) {
@@ -273,7 +273,7 @@ func renderCompactOfflineAction(c *ui.Context, p kit.Palette, o compactOfflineAc
 	btn.Background(bg).Border(0.5, border)
 	kit.ApplyTouchPressScale(c, btn, 0.96, o.disableMotion)
 	btn.Children(func() {
-		ui.Text(c, o.label).FontSize(12).FontWeight(weight).TextColor(fg).SingleLine().Ellipsis("…")
+		ui.Text(c, o.label).FontSize(kit.FontLabel).FontWeight(weight).TextColor(fg).SingleLine().Ellipsis("…")
 	})
 	kit.BindTouchClick(c, btn, func() {
 		kit.PlayTouchHapticLight(c)

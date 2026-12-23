@@ -183,7 +183,7 @@ func (s *Controller) renderBotsUsage(c *ui.Context, p kit.Palette, card ui.Color
 				}
 				ui.Column(c.Key("bots-usage-empty")).FillWidth().Height(96).Center().Gap(10).Busy(st.loading != 0).Children(func() {
 					if st.loaded != 0 {
-						ui.Text(c, note).FontSize(12.5).TextColor(p.Muted)
+						ui.Text(c, note).FontSize(kit.FontBody).TextColor(p.Muted)
 					}
 					if st.failed {
 						kit.SettingsButton(c, "bots-usage-again", p, tx.BotsAppsTryAgain()).Disabled(st.loading != 0).OnClick(func() {
@@ -202,8 +202,8 @@ func (s *Controller) renderBotsUsage(c *ui.Context, p kit.Palette, card ui.Color
 						if sr.face != nil {
 							kit.RenderBotFace(c, *sr.face, 16)
 						}
-						ui.Text(c, sr.name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						ui.Text(c, tx.BotsUsageTokens(kit.FormatCompactTokenCount(sr.total))).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+						ui.Text(c, sr.name).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(c, tx.BotsUsageTokens(kit.FormatCompactTokenCount(sr.total))).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 					})
 				}
 			})
@@ -253,9 +253,9 @@ func renderBotsUsageChart(c *ui.Context, p kit.Palette, tx locales.Messages, day
 		})
 		if len(days) > 0 {
 			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, botsUsageDay(days[0])).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, botsUsageDay(days[0])).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 				ui.Spacer(c)
-				ui.Text(c, botsUsageDay(days[len(days)-1])).FontSize(11).TextColor(p.Muted).SingleLine()
+				ui.Text(c, botsUsageDay(days[len(days)-1])).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 			})
 		}
 	})

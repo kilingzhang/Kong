@@ -105,12 +105,12 @@ func (d *Controller) renderDeviceName(c *ui.Context, p kit.Palette, tx locales.M
 				})
 		})
 		if st.RenameErr != "" {
-			ui.Text(c, st.RenameErr).FontSize(11.5).TextColor(p.Danger)
+			ui.Text(c, st.RenameErr).FontSize(kit.FontLabel).TextColor(p.Danger)
 		}
 		return
 	}
 	ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		ui.Text(c, item.name).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, item.name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if item.self {
 			deviceBadge(c, p, d.thisDeviceBadge(c, tx))
 		}
@@ -193,9 +193,9 @@ func (d *Controller) renderDeviceChats(c *ui.Context, p kit.Palette, card ui.Col
 				if running {
 					kit.RenderPixelStateDot(c, 7, p.Success, p.Success.Mix(ui.Hex("#ffffff"), 0.28), true, d.host.MotionDisabled(c))
 				}
-				ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if when != "" {
-					ui.Text(c, when).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
+					ui.Text(c, when).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(0)
 				}
 			})
 		}
@@ -348,13 +348,13 @@ func (d *Controller) RenderStatusPopover(c *ui.Context, p kit.Palette, anchor ui
 				Border(1, t.Text.Alpha(.12)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
 				AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).AttachEdgeMargin(6).Margin(0, 0, 6, 0)
 		} else {
-			ui.Text(c, tx.DevicesYourDevicesHeading()).FontSize(15).FontWeight(600).TextColor(p.Text).Padding(2, 4, 6, 4).SingleLine()
+			ui.Text(c, tx.DevicesYourDevicesHeading()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Padding(2, 4, 6, 4).SingleLine()
 		}
 		items := d.yourDeviceItems(tx)
 		running := d.host.RunningChatsByDevice()
 		ui.Column(c).FillWidth().Gap(1).Children(func() {
 			if !sheet {
-				ui.Text(c, tx.DevicesYourDevicesHeading()).FontSize(12).FontWeight(600).TextColor(p.Muted).Padding(4, 8, 4, 8).SingleLine()
+				ui.Text(c, tx.DevicesYourDevicesHeading()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).Padding(4, 8, 4, 8).SingleLine()
 			}
 			for _, item := range items {
 				d.renderStatusPopoverRow(c, p, tx, item, running[item.server], open)
@@ -406,12 +406,12 @@ func (d *Controller) renderStatusPopoverRow(c *ui.Context, p kit.Palette, tx loc
 		} else {
 			ui.Box(c).Size(7, 7).Shrink(0)
 		}
-		ui.Text(c, item.name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, item.name).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if item.self {
 			deviceBadge(c, p, d.thisDeviceBadge(c, tx))
 		}
 		ui.Box(c).Grow(1)
-		ui.Text(c, word).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+		ui.Text(c, word).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 	})
 	row.OnClick(func() {
 		d.host.TouchHapticSelection(c)

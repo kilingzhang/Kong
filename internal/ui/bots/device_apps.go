@@ -37,7 +37,7 @@ func (ctl *Controller) renderDeviceApps(c *ui.Context, p kit.Palette, tx locales
 	}
 	device, note := thisDevice(c, tx)
 	appsSection(c, p, "device", device, func() {
-		ui.Text(c, note).FontSize(12.5).LineHeight(1.45).TextColor(p.Muted)
+		ui.Text(c, note).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
 		for _, app := range apps {
 			ctl.renderDeviceApp(c, p, tx, app, have.Access(app))
 		}
@@ -54,13 +54,13 @@ func (ctl *Controller) renderDeviceApp(c *ui.Context, p kit.Palette, tx locales.
 	ui.Row(c.Key("bots-device-app-"+app)).FillWidth().MinWidth(0).MinHeight(48).Padding(3, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		kit.RenderDeviceAppTile(c, app, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if narrow && access == agentproto.DeviceDenied {
 				// The button needs the room on a phone.
 				renderAppState(c, tx.DeviceDenied(), p.Warning)
 				return
 			}
-			ui.Text(c, tx.DeviceAppWhy(app)).FontSize(12).LineHeight(1.35).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
+			ui.Text(c, tx.DeviceAppWhy(app)).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 		})
 		allow := func() {
 			ctl.host.TouchHapticSelection(c)

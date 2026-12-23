@@ -287,14 +287,14 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 
 		ui.Row(c.Key("agy-account-status-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tx.AgyAccountStatusTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.AgyAccountStatusTitle()).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if waiting {
 						kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, disableMotion)
 					} else {
 						kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 					}
-					ui.Text(c, statusText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)
+					ui.Text(c, statusText).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(1)
 				})
 			})
 			renderAntigravityAccountStatusActions(c, p, tx, antigravityAccountActionProps{
@@ -329,7 +329,7 @@ func (s *Controller) antigravityAccountSettingsSection(c *ui.Context, p kit.Pale
 		errText := firstNonEmptyUIString(form.FeedbackErr, st.AuthState.Message, st.Error)
 		if errText != "" && (form.FeedbackErr != "" || st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed || st.Error != "") {
 			ui.Column(c.Key("agy-account-err")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(p.Danger).Selectable()
+				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
 			})
 		}
 	})
@@ -397,9 +397,9 @@ func (s *Controller) antigravityAccountAdvancedSection(c *ui.Context, p kit.Pale
 		kit.SettingsRule(c, p)
 		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if st.AutoCompactPending {
-				ui.Text(c, tx.AgyAccountAutoCompactPending()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, tx.AgyAccountAutoCompactPending()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			} else if st.AuthConfig.AutoCompactWindow > 0 {
-				ui.Text(c, tx.AgyAccountAutoCompactAppliedFmt(strconv.FormatInt(st.AuthConfig.AutoCompactWindow, 10))).FontSize(11.5).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, tx.AgyAccountAutoCompactAppliedFmt(strconv.FormatInt(st.AuthConfig.AutoCompactWindow, 10))).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}
 			kit.SettingsPrimaryButton(c, "agy-settings-advanced-save", p, tx.AgyAccountSaveAction()).
 				Disabled(busy || !hasControlBackend).

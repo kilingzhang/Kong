@@ -282,7 +282,7 @@ func (a *Controller) renderEffortAnimatedTitle(
 		MinHeight(20).Label(activeLabel)
 	if !animating {
 		wrap.Children(func() {
-			ui.Text(c, activeLabel).FontSize(15).FontWeight(700).TextColor(activeCol).SingleLine()
+			ui.Text(c, activeLabel).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(activeCol).SingleLine()
 		})
 		return
 	}
@@ -306,7 +306,7 @@ func (a *Controller) renderEffortAnimatedTitle(
 				}
 			}
 			oldBox.Children(func() {
-				ui.Text(c, s.prevLabel).FontSize(15).FontWeight(700).TextColor(p.Accent).SingleLine()
+				ui.Text(c, s.prevLabel).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Accent).SingleLine()
 			})
 		}
 
@@ -317,7 +317,7 @@ func (a *Controller) renderEffortAnimatedTitle(
 				if kIn < 0.01 {
 					kIn = 0.01
 				}
-				chEl := ui.Text(c, string(r)).FontSize(15).FontWeight(700).TextColor(activeCol).SingleLine().
+				chEl := ui.Text(c, string(r)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(activeCol).SingleLine().
 					Opacity(kIn).Translate(0, 3.0*(1-kIn))
 				if !noBlur {
 					if sig := 1.75 * (1 - kIn); sig > 0.05 {
@@ -340,8 +340,8 @@ func (a *Controller) renderAgentPixelEffortSlider(c *ui.Context, args agentEffor
 	// Faster / Smarter polar hints flanking the slider track.
 	ui.Row(c.Key("effort-hints-"+blk.ID)).FillWidth().Padding(0, 2).
 		Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.AgentEffortFaster()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
-		ui.Text(c, tx.AgentEffortSmarter()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
+		ui.Text(c, tx.AgentEffortFaster()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
+		ui.Text(c, tx.AgentEffortSmarter()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 	})
 
 	sliderH := effortSliderH
@@ -446,7 +446,7 @@ func (a *Controller) renderAgentPixelEffortSlider(c *ui.Context, args agentEffor
 		recX := EffortStopInset + usableW*recFrac
 		recLeft := max(0, min(trackInnerW-recW, recX-recW/2))
 		ui.Box(c).Absolute().Left(recLeft).Top(0).Width(recW).Row().Justify(ui.Center).Children(func() {
-			ui.Text(c, tx.AgentEffortRecommended()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, tx.AgentEffortRecommended()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 		})
 	})
 }

@@ -30,11 +30,11 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 		ui.Column(c).FillWidth().Padding(20, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(348).Gap(launchGap).Children(func() {
 				if rc.flags.fullScreenPhonePage {
-					ui.Text(c, tx.RpOpenASurface()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
+					ui.Text(c, tx.RpOpenASurface()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).
 						Padding(0, 6, 4, 6).SingleLine()
 				} else {
 					ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
-						ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.RpOpenASurface()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 					})
 				}
 
@@ -82,14 +82,14 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 									Background(p.Accent.Alpha(0.11)).Children(func() {
 									item.icon.StandardView(c, p.Accent)
 								})
-								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								ui.Text(c, item.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							} else {
 								// A fixed icon box keeps every label on one edge,
 								// whatever each glyph's own width.
 								ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 									item.icon.StandardView(c, icTone)
 								})
-								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								ui.Text(c, item.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
 							if touch || rc.flags.fullScreenPhonePage {
 								w.renderRightPanelOptionTrailing(c, rc, item, false)

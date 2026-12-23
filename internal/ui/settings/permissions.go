@@ -89,7 +89,7 @@ func (s *Controller) generalPermissionsSubpage(c *ui.Context, p kit.Palette, car
 	// Summary + refresh bar cleanly aligned to SettingsHeadingRow conventions.
 	summary := permissionsSummary(tx, snap)
 	ui.Row(c.Key("perm-subpage-header")).FillWidth().Margin(0, 0, 12, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(p.Muted).Grow(1).MinWidth(0)
+		ui.Text(c, summary).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).Grow(1).MinWidth(0)
 		kit.SettingsButton(c, "perm-refresh-all", p, tx.PermRefreshBtn()).
 			Disabled(snap.Loading).
 			OnClick(func() { s.host.RefreshSystemPermissionsAsync(target) })
@@ -181,16 +181,16 @@ func (s *Controller) renderSystemPermissionRow(
 	ui.Row(c.Key("perm-row-"+item.ID)).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(10, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
 				ui.Row(c).Padding(2, 7).Radius(999).Background(badgeBg).Children(func() {
-					ui.Text(c, badgeText).FontSize(11).FontWeight(500).TextColor(badgeFg)
+					ui.Text(c, badgeText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(badgeFg)
 				})
 			})
 			if desc != "" {
-				ui.Text(c, desc).FontSize(11.5).TextColor(p.Muted)
+				ui.Text(c, desc).FontSize(kit.FontLabel).TextColor(p.Muted)
 			}
 			if item.Err != "" {
-				ui.Text(c, item.Err).FontSize(11).TextColor(p.Danger)
+				ui.Text(c, item.Err).FontSize(kit.FontCaption).TextColor(p.Danger)
 			}
 		})
 		s.renderPermissionActionButton(c, p, tx, target, snap, item)
@@ -215,7 +215,7 @@ func (s *Controller) renderPermissionActionButton(
 	}
 	if item.Action == SystemPermActionOnDevice {
 		if dev := strings.TrimSpace(snap.TargetLabel); dev != "" {
-			ui.Text(c, tx.SettingsTargetLocalMacOnly(dev)).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.SettingsTargetLocalMacOnly(dev)).FontSize(kit.FontLabel).TextColor(p.Muted)
 		}
 		return
 	}
