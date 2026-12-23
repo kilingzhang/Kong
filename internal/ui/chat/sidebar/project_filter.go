@@ -95,7 +95,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 	matches := s.h.MatchingSessions(*s.searchQuery)
 	if len(matches) == 0 {
 		ui.Column(c.Key("sidebar-search-empty")).Padding(12, 10).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
-			ui.Text(c, tx.SidebarSearchEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
+			ui.Text(c, tx.SidebarSearchEmpty()).FontSize(kit.FontLabel).TextColor(sideTones.Section)
 			scope := s.h.SessionSearchScope()
 			if scope != agentproto.SessionSearchScopeAll {
 				label := tx.SidebarSearchIncludeUnarchived()
@@ -103,14 +103,14 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 					label = tx.SidebarSearchIncludeArchived()
 				}
 				widenScope := ui.Button(c.Key("sidebar-search-widen-scope"), label).
-					Height(24).Radius(6).Padding(0, 10).FontSize(max(12, m.FontSize-1))
+					Height(24).Radius(6).Padding(0, 10).FontSize(kit.FontLabel)
 				widenScope.OnClick(func() {
 					s.h.CycleSessionSearchScope(*s.searchQuery, false)
 				})
 			}
 			if !s.h.SessionSearchSemanticEnabled() && s.h.SessionSearchSemanticAvailable() {
 				enableSemantic := ui.Button(c.Key("sidebar-search-enable-semantic"), tx.SidebarSearchEnableSemantic()).
-					Height(24).Radius(6).Padding(0, 10).FontSize(max(12, m.FontSize-1))
+					Height(24).Radius(6).Padding(0, 10).FontSize(kit.FontLabel)
 				enableSemantic.OnClick(func() {
 					s.h.ToggleSessionSearchSemantic(*s.searchQuery)
 				})
@@ -121,7 +121,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 					label = tx.SidebarClearFilters()
 				}
 				widenBtn := ui.Button(c.Key("sidebar-search-widen"), label).
-					Height(24).Radius(6).Padding(0, 10).FontSize(max(12, m.FontSize-1))
+					Height(24).Radius(6).Padding(0, 10).FontSize(kit.FontLabel)
 				widenBtn.OnClick(s.h.ClearSidebarFilters)
 			}
 		})
@@ -253,7 +253,7 @@ func (s *Controller) renderAgentSidebarSearchControls(
 			scopeBtn.Background(p.Text.Alpha(0.06))
 		}
 		scopeBtn.Children(func() {
-			ui.Text(c, scopeLabel).FontSize(max(11, m.FontSize-2)).FontWeight(500).
+			ui.Text(c, scopeLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 				TextColor(sideTones.Section).SingleLine()
 		})
 		scopeBtn.OnClick(func() {
@@ -284,8 +284,8 @@ func (s *Controller) renderAgentSidebarSearchControls(
 		}
 		semanticBtn.Children(func() {
 			kit.AgentSparkIcon.StandardView(c, semanticTone).Shrink(0)
-			ui.Text(c, tx.SidebarSearchSemanticTag()).FontSize(max(11, m.FontSize-2)).
-				FontWeight(500).TextColor(semanticTone).SingleLine()
+			ui.Text(c, tx.SidebarSearchSemanticTag()).FontSize(kit.FontCaption).
+				FontWeight(kit.WeightMedium).TextColor(semanticTone).SingleLine()
 		})
 		semanticBtn.OnClick(func() {
 			s.h.ToggleSessionSearchSemantic(*s.searchQuery)

@@ -106,6 +106,10 @@ func pruneActiveStreams(tr *activeStreamTrackers, now time.Time) {
 }
 
 // RenderMarkdownWithConfig renders Markdown text with an explicit reveal Config.
+//
+// The view always has the same shape, whether its text is still coming or came
+// long ago: a reply that ends goes on in place, with what its blocks keep, as
+// the cards and tables they drew.
 func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options, streaming bool, cfg Config) ui.Element {
 	if opts == nil {
 		opts = &markdown.Options{}
@@ -196,6 +200,51 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 		}
 	})
 	return host
+}
+
+type comingInKey struct{}
+
+// noteComingIn sets what ComingIn reports until the returned func is called.
+func noteComingIn(c *ui.Context, on bool) func() {
+	at := ui.Local(c.Root(), comingInKey{}, func() bool { return false })
+	outer := *at
+	*at = on
+	return func() { *at = outer }
+}
+
+// ComingIn reports, from within a view's Block, whether the text RenderMarkdown
+// is drawing is still coming in.
+func ComingIn(c *ui.Context) bool {
+	return *ui.Local(c.Root(), comingInKey{}, func() bool { return false })
+}
+
+// withReveal has opts draw the paragraphs and headings that end after from,
+// a byte of the source, as tr reveals them.
+func withReveal(opts *markdown.Options, tr *Tracker, cfg Config, now time.Time, from int) {
+	block := opts.Block
+	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+		if block != nil && block(c, d, i) {
+			return true
+		}
+		b := d.Block(i)
+		if b.Kind != parser.Paragraph && b.Kind != parser.Heading || b.End <= from {
+			return false
+		}
+		if b.Kind == parser.Paragraph && blockImagesOrMathOnly(d.Inlines(i), opts.InlineMath != nil) {
+			return false
+		}
+		return renderRevealBlock(c, d, i, tr, cfg, now, opts)
+	}
+}
+
+// View renders finished Markdown as the view itself, without the element
+// around it that RenderMarkdown reveals text in, for a caller that binds to
+// the view's own selection.
+func View(c *ui.Context, src string, opts *markdown.Options) ui.Element {
+	if opts == nil {
+		opts = &markdown.Options{}
+	}
+	return markdown.View(c, src, cloneDirectOptions(c, opts))
 }
 
 type directOptsKey struct{}
@@ -314,8 +363,7 @@ type styledInlineRun struct {
 }
 
 type resolvedBlockStyle struct {
-	Font           string
-	CodeFont       string
+	Font, CodeFont string
 	BaseSize       float32
 	LineHeight     float32
 	InlineCodeSize float32

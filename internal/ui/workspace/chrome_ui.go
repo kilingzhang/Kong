@@ -567,7 +567,7 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 		}
 		dragBar.Children(func() {
 			kit.LayerFloating.ActionView(c, p.Muted)
-			ui.Text(c, tx.LayoutLayerFloating()).FontSize(m.CaptionFont).TextColor(p.Muted)
+			ui.Text(c, tx.LayoutLayerFloating()).FontSize(kit.FontCaption).TextColor(p.Muted)
 			ui.Box(c).Grow(1)
 			if floatActive || boxHovered || w.UseTouchUI(c) {
 				kit.LeafAction(c, p, p.Muted, "min-"+fl.ID, kit.MinimizeIcon, tx.LayoutMinimize(), func() {

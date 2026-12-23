@@ -290,7 +290,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 					kit.ApplyTouchPressScaleTarget(c, summaryBtn, vis, 0.985, disableMotion)
 					vis.Children(func() {
 						kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-							Dark: t.Dark, P: p, Name: curName, Size: 24, Radius: 6, FontSize: 10.5,
+							Dark: t.Dark, P: p, Name: curName, Size: 24, Radius: 6,
 						})
 						kit.ApplyContentMorphTransition(c, ui.Text(c, curName).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 							Grow(1).MinWidth(0).SingleLine().Ellipsis("…"))
@@ -345,12 +345,11 @@ func (w *Controller) renderNewTaskProjectGroup(
 								kit.ApplyTouchPressScaleTarget(c, row, vis, 0.985, disableMotion)
 								vis.Children(func() {
 									kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-										Dark:     t.Dark,
-										P:        p,
-										Name:     projName,
-										Size:     24,
-										Radius:   6,
-										FontSize: 10.5,
+										Dark:   t.Dark,
+										P:      p,
+										Name:   projName,
+										Size:   24,
+										Radius: 6,
 									})
 									ui.Text(c, projName).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).
 										Grow(1).MinWidth(0).SingleLine().Ellipsis("…")

@@ -28,6 +28,14 @@ type mdLook struct {
 	color ui.Color
 }
 
+// codeFont is the font of code in the conversation.
+func (v View) codeFont() string {
+	if v.MdOpts != nil && v.MdOpts.Theme != nil && v.MdOpts.Theme.CodeFont != "" {
+		return v.MdOpts.Theme.CodeFont
+	}
+	return kit.SystemCodeFont
+}
+
 // textVariant is the look of a Text by its variant.
 func textVariant(v View, variant string) textLook {
 	switch variant {

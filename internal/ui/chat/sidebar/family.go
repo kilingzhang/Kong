@@ -526,9 +526,9 @@ func (s *Controller) sidebarFamilyQuietBarHeight(c *ui.Context, m kit.UIMetrics,
 		return 28
 	}
 	if compact {
-		return kit.WorkspaceControlSize(c, max(20, m.FontSize+7))
+		return kit.WorkspaceControlSize(c, 20)
 	}
-	return max(22, m.FontSize+9)
+	return 22
 }
 
 func (s *Controller) sidebarFamilyBarHeight(c *ui.Context, m kit.UIMetrics, compact bool) float32 {
@@ -537,12 +537,12 @@ func (s *Controller) sidebarFamilyBarHeight(c *ui.Context, m kit.UIMetrics, comp
 		if phoneRoot {
 			return 28
 		}
-		return kit.WorkspaceControlSize(c, max(22, m.FontSize+9))
+		return kit.WorkspaceControlSize(c, 22)
 	}
 	if phoneRoot {
 		return 32
 	}
-	return max(24, m.FontSize+11)
+	return 24
 }
 
 func (s *Controller) familyCardMetricsForDensity(c *ui.Context, m kit.UIMetrics, density sidebarRowDensity) (cardPad, childTopPad, childGap, barH, rowH float32) {

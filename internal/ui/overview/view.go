@@ -622,7 +622,7 @@ func renderCardHeader(c *ui.Context, args RenderArgs, card SessionCard, statusCo
 		Background(p.SurfaceSubtle).Children(func() {
 		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
 			Dark: args.Theme.Dark, P: p, Name: card.Project,
-			Size: 22, Radius: 6, FontSize: 8.5,
+			Size: 22, Radius: 6,
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {

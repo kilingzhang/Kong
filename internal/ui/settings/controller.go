@@ -249,10 +249,12 @@ type Controller struct {
 	BinarySettingsScroll   ui.ScrollState
 	DefaultOpener          DefaultOpenerState
 	searchIndex            map[string]string
+	fonts                  fontsState
+	listFonts              func(done func([]ui.FontFamily))
 }
 
 func New(host Host) *Controller {
-	return &Controller{
+	s := &Controller{
 		host: host,
 		Nav: NavState{
 			Selected:        0,
@@ -271,6 +273,8 @@ func New(host Host) *Controller {
 			Err:  make(map[string]string),
 		},
 	}
+	s.listFonts = s.systemFonts
+	return s
 }
 
 func (s *Controller) ClearTransientDialogs() {
@@ -326,12 +330,12 @@ func (s *Controller) Navigate(index int) {
 }
 
 // navigateTo pushes a page onto the history. target is the device whose
-// settings it shows, empty for this device's.
+// settings it shows, as setSettingsTarget takes it.
 func (s *Controller) navigateTo(index int, subpage, target string) {
 	if index < 0 || index >= len(Categories) || !categoryAvailable(Categories[index]) {
 		return
 	}
-	target = settingsTargetKey(target)
+	target = strings.TrimSpace(target)
 	if index == s.Nav.Selected && subpage == s.Nav.Subpage && target == s.Scope.TargetServerID {
 		return
 	}
@@ -372,8 +376,8 @@ func (s *Controller) moveHistory(delta int) {
 
 func (s *Controller) navigateUp() {
 	if s.Nav.Subpage == "" {
-		if target, ok := s.otherDeviceTarget(); ok {
-			// Up from another device's category is that device's page.
+		if target, ok := s.pathDevice(); ok {
+			// Up from a device path's category is that device's page.
 			s.openDevicePage(target)
 			return
 		}

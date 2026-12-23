@@ -42,7 +42,7 @@ func (s *Controller) renderBotKeys(c *ui.Context, p kit.Palette, card ui.Color, 
 			}
 			ui.Row(c.Key("bots-key-"+x.Name)).FillWidth().MinWidth(0).Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, x.Name).FontSize(12.5).Font(kit.DefaultMonoFont).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, x.Name).FontSize(kit.FontBody).Font(s.host.MonoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if x.Description != "" {
 						ui.Text(c, x.Description).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					}
@@ -103,10 +103,10 @@ func (s *Controller) renderBotKeyForm(c *ui.Context, p kit.Palette, tx locales.M
 	}
 	ui.Column(c.Key("bots-key-form")).FillWidth().MinWidth(0).Padding(12, 0).Gap(12).Children(func() {
 		if f.had {
-			ui.Text(c, f.name).FontSize(12.5).Font(kit.DefaultMonoFont).TextColor(p.Text)
+			ui.Text(c, f.name).FontSize(kit.FontBody).Font(s.host.MonoFontFamily()).TextColor(p.Text)
 		} else {
 			field(tx.BotsKeyName(), func() {
-				kit.SettingsTextField(c, "bots-key-name", &f.name, tx.BotsKeyName(), "LINEAR_API_KEY", 0).FillWidth().Font(kit.DefaultMonoFont).AutoFocus().OnChange(func() { f.err = "" })
+				kit.SettingsTextField(c, "bots-key-name", &f.name, tx.BotsKeyName(), "LINEAR_API_KEY", 0).FillWidth().Font(s.host.MonoFontFamily()).AutoFocus().OnChange(func() { f.err = "" })
 			})
 		}
 		field(tx.BotsKeyDescription(), func() {

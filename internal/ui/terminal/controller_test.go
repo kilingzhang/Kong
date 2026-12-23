@@ -202,8 +202,8 @@ func TestMobileTerminalRowMetricsFitsEmoji(t *testing.T) {
 }
 
 func TestColorHelpersAndShellTheme(t *testing.T) {
-	f := FontFromConfig(prefs.TerminalPreferences{FontFamily: "  Menlo  ", FontSize: 0, LineHeight: 0})
-	if f.Family != "Menlo" || f.Size != 13 || f.LineHeight != 1.15 || f.CellWidth != 1.0 {
+	f := FontFromConfig(prefs.TerminalPreferences{FontFamily: "  Menlo  ", FontSize: 0, LineHeight: 0}, "Monaco")
+	if f.Family != "Menlo, monospace" || f.Size != 13 || f.LineHeight != 1.15 || f.CellWidth != 1.0 {
 		t.Fatalf("unexpected default font normalization: %+v", f)
 	}
 	fallback := ui.Hex("#112233")

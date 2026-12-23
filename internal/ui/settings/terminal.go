@@ -3,7 +3,6 @@ package settings
 import (
 	"runtime"
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
@@ -103,47 +102,10 @@ func (s *Controller) terminalAdvancedSection(c *ui.Context, p kit.Palette, card 
 	s.renderTerminalSettingsPreview(c, p, card, tx, tp, false)
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
-		fontChoice := terminalFontChoiceValueFor(tp.FontFamily)
-		fontOpts := []kit.SelectOption{
-			{Value: "", Label: tx.TerminalFontMonospace()},
-			{Value: "SF Mono", Label: "SF Mono"},
-			{Value: "Menlo", Label: "Menlo"},
-			{Value: "JetBrains Mono", Label: "JetBrains Mono"},
-			{Value: "__custom__", Label: tx.TerminalFontCustom()},
-		}
-		if runtime.GOOS == "windows" {
-			fontOpts = []kit.SelectOption{
-				{Value: "", Label: tx.TerminalFontMonospace()},
-				{Value: "Cascadia Mono", Label: "Cascadia Mono"},
-				{Value: "Consolas", Label: "Consolas"},
-				{Value: "JetBrains Mono", Label: "JetBrains Mono"},
-				{Value: "__custom__", Label: tx.TerminalFontCustom()},
-			}
-		}
-		kit.SettingsRow(c, p, tx.TerminalFontFamily(), tx.TerminalFontDesc(), func() {
-			kit.SettingsSelect(c.Key("term-font-family"), &fontChoice, fontOpts).
-				Label(tx.TerminalFontFamily()).Width(180).OnChange(func() {
-				if fontChoice == "__custom__" {
-					if strings.TrimSpace(tp.FontFamily) == "" || tp.FontFamily == "SF Mono" || tp.FontFamily == "Menlo" || tp.FontFamily == "JetBrains Mono" || tp.FontFamily == "Cascadia Mono" || tp.FontFamily == "Consolas" {
-						if runtime.GOOS == "windows" {
-							tp.FontFamily = "Consolas"
-						} else {
-							tp.FontFamily = "Monaco"
-						}
-					}
-				} else {
-					tp.FontFamily = fontChoice
-				}
-				onChange()
-			})
+		s.fontRowSetting(c, p, fontPicker{
+			key: "term-font-family", title: tx.TerminalFontFamily(), detail: tx.TerminalFontDesc(), choice: &tp.FontFamily, onChange: onChange, code: true,
+			lead: []kit.SelectOption{{Value: "", Label: tx.FontSameAsCode()}, {Value: kit.SystemCodeFont, Label: tx.FontSystem()}},
 		})
-		if fontChoice == "__custom__" {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.TerminalCustomFontFamily(), tx.TerminalCustomFontFamilyDesc(), func() {
-				kit.SettingsTextField(c, "term-custom-font", &tp.FontFamily, tx.TerminalCustomFontFamily(), "Fira Code, monospace", 200).
-					OnChange(onChange)
-			})
-		}
 		kit.SettingsRule(c, p)
 		kit.SettingsRow(c, p, tx.TerminalFontSize(), tx.TerminalFontSizeDesc(), func() {
 			ui.NumberInput(c.Key("term-font-size"), &tp.FontSize, 9, 32, 1).
@@ -206,47 +168,13 @@ func (s *Controller) terminalAdvancedSection(c *ui.Context, p kit.Palette, card 
 	})
 }
 
-func terminalFontChoiceValueFor(fontFamily string) string {
-	switch strings.TrimSpace(fontFamily) {
-	case "":
-		return ""
-	case "SF Mono":
-		if runtime.GOOS == "windows" {
-			return "__custom__"
-		}
-		return "SF Mono"
-	case "Menlo":
-		if runtime.GOOS == "windows" {
-			return "__custom__"
-		}
-		return "Menlo"
-	case "Cascadia Mono":
-		if runtime.GOOS == "windows" {
-			return "Cascadia Mono"
-		}
-		return "__custom__"
-	case "Consolas":
-		if runtime.GOOS == "windows" {
-			return "Consolas"
-		}
-		return "__custom__"
-	case "JetBrains Mono":
-		return "JetBrains Mono"
-	default:
-		return "__custom__"
-	}
-}
-
 func (s *Controller) renderTerminalSettingsPreview(c *ui.Context, _ kit.Palette, _ ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences, sticky bool) {
 	if tp == nil {
 		tp = &s.host.Prefs().Terminal
 	}
 	th := s.host.TerminalPreviewTheme(c, tp, s.TargetPreviewDark(c))
 	family := th.FontFamily
-	if family == "" {
-		family = "monospace"
-	}
-	weight := 400
+	weight := kit.WeightRegular
 	lineH := max(float32(16), th.FontSize*th.LineHeight)
 
 	bg := th.Background

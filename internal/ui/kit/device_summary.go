@@ -12,7 +12,12 @@ import (
 // page says it: its name, its plain status, and its hardware
 // (docs/specs/devices.md 3.1, 3.8).
 type DeviceSummary struct {
-	Name string
+	// ServerID is where requests to the device go.
+	ServerID string
+	Name     string
+	// Badge marks this device's own entry ("This Mac") in a list of
+	// devices, empty for the others.
+	Badge string
 	// Status is the plain status: "Online", "Offline · last seen 2 h ago".
 	Status string
 	Dot    ui.Color

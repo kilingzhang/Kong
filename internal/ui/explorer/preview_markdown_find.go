@@ -114,7 +114,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 		FontSize:   key.fontSize,
 		LineHeight: key.lineHeight,
 	}
-	kit.ApplyMarkdownTableTheme(mdTheme, t.Dark, pal.Text, tones.CardBorder, isCompact, false)
+	kit.ApplyMarkdownReadingTheme(mdTheme, kit.MarkdownDocument, t.Dark, isCompact, pal.Text, tones.CardBorder)
 	if isCompact {
 		mdTheme.CodeSize = 0.86
 		mdTheme.CodeBlockPadding = 0.70

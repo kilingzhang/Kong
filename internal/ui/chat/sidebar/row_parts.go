@@ -120,7 +120,7 @@ func (s *Controller) renderSidebarSessionRenameRow(
 	ui.Row(c.Key(keyPrefix+"rename-"+sess.ID)).Height(sessRowH).Shrink(0).
 		Padding(0, 4, 0, 8).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		in := ui.TextInput(c.Key("rename-in-"+sess.ID), &s.search.RenameDraft).
-			Grow(1).MinWidth(0).Height(sessRowH).FontSize(m.FontSize).FontWeight(500).
+			Grow(1).MinWidth(0).Height(sessRowH).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).
 			AutoFocus().
 			Placeholder(tx.AgentRenamePlaceholder()).
 			Label(tx.AgentRenamePlaceholder())
@@ -590,7 +590,7 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 }
 
 func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, checkout kit.SessionCheckoutDisplay, openSession func()) ui.Element {
-	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
+	t, p, tx := rc.t, rc.p, rc.tx
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
@@ -610,21 +610,21 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 		kit.ApplyTouchPressScale(c, b, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 		return b
 	}
-	monogram := func(size, radius, fontSize float32) {
-		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: size, Radius: radius, FontSize: fontSize})
+	monogram := func(size, radius float32) {
+		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: size, Radius: radius})
 	}
 	styleSidebarRowSurface := func(el ui.Element, pressed bool) {
 		s.styleSidebarRowSurface(c, el, rc, pressed)
 	}
 	rowPadV, rowPadH := float32(4), float32(8)
 	rowGap := float32(0)
-	titleFontSize := m.FontSize
-	metaFontSize := max(float32(11), m.FontSize-2)
+	titleFontSize := kit.FontBody
+	metaFontSize := kit.FontCaption
 	if phoneRoot {
 		rowPadV, rowPadH = 9, 12
 		rowGap = 3
-		titleFontSize = max(15, m.FontSize+1.5)
-		metaFontSize = max(12.5, m.FontSize-0.5)
+		titleFontSize = kit.FontHeading
+		metaFontSize = kit.FontBody
 		titleLineH = max(22, titleLineH+2)
 	}
 	btn = sessionButton().Height(sessRowH).Radius(sessRadius)
@@ -724,7 +724,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 	checkout kit.SessionCheckoutDisplay,
 	engineLabel string,
 	metaFontSize float32,
-	monogram func(size, radius, fontSize float32),
+	monogram func(size, radius float32),
 ) {
 	t, p, tx := rc.t, rc.p, rc.tx
 	sess := rc.sess
@@ -776,12 +776,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 	meta.Children(func() {
 		ui.Row(c).Grow(1).Shrink(20).MinWidth(0).Height(metaLineH).Clip().AlignItems(ui.Center).Gap(5).Children(func() {
 			if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
-				monogram(rc.monogramSize, rc.monogramRadius, func() float32 {
-					if phoneRoot {
-						return 8.5
-					}
-					return 7.5
-				}())
+				monogram(rc.monogramSize, rc.monogramRadius)
 				semanticTag()
 				ui.Text(c, subtitle).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).
@@ -791,12 +786,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					checkoutTag(1)
 				}
 			} else {
-				monogram(rc.monogramSize, rc.monogramRadius, func() float32 {
-					if phoneRoot {
-						return 8.5
-					}
-					return 7.5
-				}())
+				monogram(rc.monogramSize, rc.monogramRadius)
 				semanticTag()
 				hasCheckout := checkout.Label != "" || checkout.IsWorktree
 				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
@@ -838,7 +828,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 }
 
 func (s *Controller) renderSidebarPendingBadge(c *ui.Context, rc *sidebarRowRenderCtx, padH, gap, beaconSize float32) {
-	t, m, tx, sess := rc.t, rc.m, rc.tx, rc.sess
+	t, tx, sess := rc.t, rc.tx, rc.sess
 	statusColors := rc.statusColors
 	badge := tx.AgentSidebarPendingBadge(rc.pendingCount)
 	badgeBg := statusColors.PendingBackground
@@ -858,7 +848,7 @@ func (s *Controller) renderSidebarPendingBadge(c *ui.Context, rc *sidebarRowRend
 		Background(badgeBg).Border(0.5, badgeFg.Alpha(0.26)).
 		Tooltip(badge).Children(func() {
 		kit.RenderPixelPendingBeacon(c, beaconSize, t.Dark, kit.SidebarStatusSpritePalette(badgeFg))
-		ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
+		ui.Text(c, badge).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 			TextColor(badgeFg).SingleLine()
 	})
 }

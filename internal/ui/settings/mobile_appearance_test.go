@@ -434,4 +434,3 @@ func TestLocalSettingsTargetLabelForMobileIngressFallback(t *testing.T) {
 		t.Fatalf("LocalSettingsTargetLabelFor empty on desktop = %q, want %q", got, wantDesktop)
 	}
 }
-

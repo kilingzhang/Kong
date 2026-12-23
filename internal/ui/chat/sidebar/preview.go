@@ -201,8 +201,8 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 				if hasProj || checkout.Label != "" || checkout.IsWorktree {
 					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 						if hasProj {
-							kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projectBadge, Size: 13, Radius: 3.5, FontSize: 7})
-							ui.Text(c, projectName).FontSize(11.5).TextColor(sideTones.TitleRecede).
+							kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projectBadge, Size: 13, Radius: 3.5})
+							ui.Text(c, projectName).FontSize(kit.FontLabel).TextColor(sideTones.TitleRecede).
 								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						}
 						if checkout.Label != "" || checkout.IsWorktree {

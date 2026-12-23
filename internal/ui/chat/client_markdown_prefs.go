@@ -359,17 +359,20 @@ func agentMarkdownTheme(key AgentMdOptsKey, p kit.Palette, tones kit.AgentTones,
 			{Size: 0.94, Weight: kit.WeightMedium, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
 		},
 	}
-	kit.ApplyMarkdownTableTheme(th, key.Dark, p.Text, tones.CardBorder, compactViewport, compact)
-	if compact {
-		th.BlockSpacing = 0.3
-		th.ItemSpacing = 0.14
-		for i := range th.Headings {
-			th.Headings[i].Top *= 0.5
-			th.Headings[i].Bottom *= 0.7
+	if !compact {
+		kit.ApplyMarkdownReadingTheme(th, kit.MarkdownAnswer, key.Dark, compactViewport, p.Text, tones.CardBorder)
+		if compactViewport {
+			th.CodeSize = 0.86
 		}
-	} else if compactViewport {
-		th.CodeSize = 0.86
-		th.CodeBlockPadding = 0.70
+		return th
+	}
+	// An excerpt keeps its few lines close.
+	kit.ApplyMarkdownTableTheme(th, key.Dark, p.Text, tones.CardBorder, compactViewport, true)
+	th.BlockSpacing = 0.3
+	th.ItemSpacing = 0.14
+	for i := range th.Headings {
+		th.Headings[i].Top *= 0.5
+		th.Headings[i].Bottom *= 0.7
 	}
 	return th
 }
@@ -462,7 +465,7 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 			{Size: 1.0, Weight: 600, Color: bodyCol, Top: 0.5, Bottom: 0.2},
 		},
 	}
-	kit.ApplyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
+	kit.ApplyMarkdownReadingTheme(opts.Theme, kit.MarkdownNotes, t.Dark, compactViewport, p.Text, tones.CardBorder)
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx,
 	})

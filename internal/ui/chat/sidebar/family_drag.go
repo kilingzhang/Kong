@@ -352,7 +352,7 @@ func (s *Controller) renderSidebarStandaloneDropBadge(
 			kit.AgentFolderIcon.StandardView(c, p.Accent)
 		})
 		ui.Text(c, tx.SidebarFamilyDropGroupBadge()).
-			FontSize(max(10.5, m.FontSize-2.5)).FontWeight(500).
+			FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 			TextColor(p.Accent).SingleLine().Shrink(0)
 	})
 }
@@ -439,7 +439,7 @@ func (s *Controller) renderSidebarDetachDropZone(
 		Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.18))
 	zone.Children(func() {
 		kit.AgentFolderRemoveIcon.StandardView(c, tone).Shrink(0)
-		ui.Text(c, label).FontSize(max(11.5, m.FontSize-1.5)).FontWeight(500).
+		ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 			TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
 	})
 }

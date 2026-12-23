@@ -359,7 +359,7 @@ type HeaderStatusPillArgs struct {
 }
 
 func (u *Controller) RenderHeaderStatusPill(c *ui.Context, args HeaderStatusPillArgs) {
-	t, p, m, tx, blockID, popOpen, hdrLayout := args.Theme, args.Palette, args.Metrics, args.Tx, args.BlockID, args.PopoverOpen, args.Layout
+	t, p, tx, blockID, popOpen, hdrLayout := args.Theme, args.Palette, args.Tx, args.BlockID, args.PopoverOpen, args.Layout
 	if popOpen == nil || !hdrLayout.ShowStatusPill {
 		return
 	}
@@ -462,7 +462,7 @@ func (u *Controller) RenderHeaderStatusPill(c *ui.Context, args HeaderStatusPill
 		busy := u.Applying || st.SourceInstalling || st.ToolchainInstalling || st.BuildRunning
 		kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.30), busy, disableMotion)
 		if hdrLayout.ShowStatusText {
-			ui.Text(c, pillText).FontSize(max(10.5, m.CaptionFont)).FontWeight(500).
+			ui.Text(c, pillText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 				TextColor(textColor).MaxWidth(148).SingleLine().Ellipsis("…")
 		}
 		creationMoreChevDn.StandardView(c, chevColor).Shrink(0)

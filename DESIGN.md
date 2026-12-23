@@ -38,8 +38,24 @@ Related implementation: [tokens.go](internal/ui/kit/tokens.go), [general_appeara
 
 ### 2.2 Type Scale and Text Opacity Ladder
 
-- **Base type scale**: page titles `17pt`, body `13pt` (conversation body defaults to `14pt` with a default line height of `1.62`), supporting labels `12pt`, and group headers, captions, and footnotes `11pt`.
-- **Configurable fonts and scaling**: `Settings → Interface → Typography` adjusts the interface font (`fontFamily`; selecting a Latin-only family automatically adds a `PingFang SC` fallback so Chinese curly quotes and weights stay balanced), code and monospace fonts (`monoFontFamily`), body size (`fontSize`: `12–20pt`), body line height (`lineHeight`: `1.20–2.00`, default `1.62`), sidebar text size (`sidebarText`: `13–20pt`), and overall main-workspace scale (`uiScale`: `80%–150%`).
+- **Type scale**: text has nine sizes and three weights, named in `internal/ui/kit/type_scale.go`. A view uses the name that says what the text is, never a number, and `script/archlint` holds it to that. `kit.Smaller` and `kit.Larger` give the other half of a pair, such as the hint under a card's text.
+
+  | Name | pt | For |
+  | --- | --- | --- |
+  | `FontMicro` | 10 | counts in badges, keycaps, chart units, the words in the phone's tab bar |
+  | `FontCaption` | 11 | times, hints, section labels |
+  | `FontLabel` | 12 | descriptions, chips, small buttons, code |
+  | `FontBody` | 13 | rows, menus, buttons, fields |
+  | `FontReading` | 14 | messages and documents (default line height `1.62`), rows on a phone |
+  | `FontHeading` | 15 | titles of cards and dialogs, fields on a phone |
+  | `FontTitle` | 17 | page titles |
+  | `FontDisplay` | 22 | greetings, key figures, titles of empty screens |
+  | `FontFigure` | 30 | the one number a screen is about |
+
+  The weights are `WeightRegular` (400), `WeightMedium` (500) for what can be pressed or stands out in a line, and `WeightStrong` (600) for titles. Only letters that are part of a picture, such as an avatar's, take their size from the picture.
+- **Three font roles**: text, code, and the terminal. Each is resolved in one place (`kit.TextFont`, `kit.CodeFont`, `kit.TerminalFont`), and no view names a font itself. The default of all three is the system's own font (San Francisco and SF Mono on Apple devices, Segoe UI and Cascadia Mono on Windows). The terminal uses the code font unless it has its own. What a chosen font lacks comes from the system's font, and so does everything when a device does not have the chosen font, as after a sync: the setting then says so.
+- **Picking a font**: `Settings → Interface → Typography` picks the text and code fonts, the terminal's settings its own. The picker lists only fonts this device has, each drawn in itself, with a search; code and the terminal get fonts for code only, with the letters that are easily mixed up beside the name.
+- **Sizes and scaling**: the same settings adjust the body size (`fontSize`: `12–20pt`), body line height (`lineHeight`: `1.20–2.00`, default `1.62`), sidebar text size (`sidebarText`: `13–20pt`), and overall main-workspace scale (`uiScale`: `80%–150%`).
 - **Turn spacing and hover action bar**: the session timeline groups content by turn (`turn-grp-`) and keeps a three-level vertical rhythm: "thought eyebrow to body `5pt` (expanded `9pt`) < in-turn bubbles and replies `12pt` / paragraph gap `0.82em` < cross-turn visual gap `~41pt`". User bubbles cap at `min(74%, 620pt)`. Time, copy, and revert metadata sits on its own row below the bubble, aligned to the bubble's right edge. Together with the borderless ghost icon buttons below historical replies, it stays hidden at rest and fades in smoothly when the turn is hovered (space is reserved and no idle animation frames run).
 - **Opacity instead of gray steps**:
   - Unselected sidebar labels overlay transparency directly on the theme body color (`0.67` in light mode, `0.735` in dark mode) so the theme hue remains.

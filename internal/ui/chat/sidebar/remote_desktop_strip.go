@@ -42,7 +42,7 @@ func (s *Controller) renderSidebarRemoteDesktopStrip(
 	ui.Column(c.Key("sidebar-rd-strip")).FillWidth().Padding(4, 2, 2, 2).Gap(3).Shrink(0).Children(func() {
 		ui.Box(c).FillWidth().Height(0.5).Margin(0, 4, 2, 4).Background(p.Border.Alpha(0.55))
 		ui.Row(c).FillWidth().Padding(0, 6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.RemoteDesktopResidentSection()).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(600).
+			ui.Text(c, tx.RemoteDesktopResidentSection()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 				TextColor(sideTones.Section).SingleLine().Grow(1)
 		})
 		for _, item := range items {
@@ -97,9 +97,9 @@ func (s *Controller) renderSidebarResidentRDRow(
 		focusBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Background(statusCol).Shrink(0)
-				ui.Text(c, label).Grow(1).MinWidth(0).FontSize(max(11.5, m.FontSize-1.5)).FontWeight(500).
+				ui.Text(c, label).Grow(1).MinWidth(0).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).
 					TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, badgeText).FontSize(max(10, m.FontSize-3)).TextColor(sideTones.Meta).SingleLine().Shrink(0)
+				ui.Text(c, badgeText).FontSize(kit.FontMicro).TextColor(sideTones.Meta).SingleLine().Shrink(0)
 			})
 		})
 		focusBtn.OnClick(func() { s.h.FocusRemoteDesktopSession(it.Key) })

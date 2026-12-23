@@ -366,7 +366,7 @@ func ParsePatchPreview(text string) *PatchPreviewData {
 		sawOld = false
 	}
 	for i, line := range lines {
-	if strings.HasPrefix(line, "diff --git ") {
+		if strings.HasPrefix(line, "diff --git ") {
 			start()
 			pair := strings.TrimPrefix(line, "diff --git ")
 			if left, right, ok := splitPatchDiffGitPair(pair); ok {

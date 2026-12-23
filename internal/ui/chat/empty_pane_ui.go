@@ -194,7 +194,7 @@ type agentBottomSheetOpenKey struct {
 }
 
 func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs) {
-	t, tones, p, m, tx, blk, pv := args.T, args.Tones, args.P, args.M, args.Tx, args.Blk, args.Pv
+	t, tones, p, tx, blk, pv := args.T, args.Tones, args.P, args.Tx, args.Blk, args.Pv
 	if len(a.AgentUserProjects()) == 0 {
 		disableMotion := a.Host.AgentMotionDisabled(c)
 		surfaceHidden := a.Host.IsMainSurfaceHidden(c)
@@ -240,10 +240,10 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 			hero.Children(func() {
 				ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
 					kit.RenderPixelPlanetBadge(c, 20, darkTheme, p)
-					ui.Text(c, title).Role(ui.RoleHeading).Level(1).FontSize(m.PageTitleFont + 2).FontWeight(600).TextColor(p.Text)
+					ui.Text(c, title).Role(ui.RoleHeading).Level(1).FontSize(kit.FontDisplay).FontWeight(kit.WeightStrong).TextColor(p.Text)
 				})
 				if detail != "" {
-					ui.Text(c, detail).FontSize(m.SmallFont + 0.5).TextColor(tones.Secondary).TextAlign(ui.Center)
+					ui.Text(c, detail).FontSize(kit.FontBody).TextColor(tones.Secondary).TextAlign(ui.Center)
 				}
 				actionsRow := ui.Row(c).FillWidth().Wrap().Gap(8).Padding(6, 0, 0, 0).Justify(ui.Center)
 				actionsRow.Children(func() {
@@ -332,7 +332,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 	renderTitle := func(title string) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.RenderPixelPlanetBadge(c, 18, c.Theme().Dark, p)
-			ui.Text(c, title).FontSize(m.PageTitleFont).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, title).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).TextColor(p.Text)
 		})
 	}
 	// Keep the empty-state card compact at the top of the pane so Y >= 210 stays bare surface.
@@ -342,7 +342,7 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 			proj, _ = a.AgentDefaultProject()
 		}
 		renderTitle(tx.AgentEmptyNoSessionTitle())
-		ui.Text(c, tx.AgentEmptyNoSessionBody(kit.ProjectDisplayName(tx, proj))).FontSize(m.SmallFont).TextColor(tones.Secondary)
+		ui.Text(c, tx.AgentEmptyNoSessionBody(kit.ProjectDisplayName(tx, proj))).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 		ui.Row(c).Padding(4, 0, 0, 0).Gap(8).Wrap().Children(func() {
 			emptyNewBtn := ui.ButtonBase(c.Key("empty-new-session-"+blk.ID)).
 				Height(32).Padding(0, 14, 0, 12).Gap(7).

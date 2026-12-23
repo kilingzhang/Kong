@@ -52,7 +52,7 @@ func TestAnotherDevicesSettingsKeepThePath(t *testing.T) {
 
 	// The category's crumb keeps the device too. (The sidebar has a row
 	// with the same label, so open the crumb itself.)
-	crumbs := s.headerPath(tx, kit.Colors(false))
+	crumbs := s.headerPath(nil, tx, kit.Colors(false))
 	if len(crumbs) != 3 || crumbs[2].key != "parent-agents" {
 		t.Fatalf("crumbs = %+v", crumbs)
 	}
@@ -91,15 +91,61 @@ func TestAnotherDevicesSettingsKeepThePath(t *testing.T) {
 		t.Fatalf("forward kept the device: %q", s.Scope.TargetServerID)
 	}
 
-	// The device's crumb opens its page.
-	s.OpenDeviceSettingsForHost("studio", "tools")
-	tt.Frame()
-	if err := tt.Click(device); err != nil {
-		t.Fatal(err)
+	// The device's crumb offers the devices and the current one's page.
+	host.devices = []kit.DeviceSummary{
+		{ServerID: kit.LocalServerID, Name: "Desk", Badge: "This Mac", Online: true},
+		{ServerID: "studio", Name: "Studio", Status: "Online", Online: true},
+		{ServerID: "travel", Name: "Travel", Status: "Offline"},
 	}
-	tt.Frame()
+	choose := func(item string) {
+		t.Helper()
+		tt.Frame()
+		if err := tt.Click(device); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if item == "" {
+			return
+		}
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatalf("choose %q from %q: %v", item, tt.Menu(), err)
+		}
+		tt.Frame()
+	}
+	s.OpenDeviceSettingsForHost("studio", "agents")
+	s.NavigateSubpage("agent_codex")
+	choose("")
+	if want := []string{"Desk", "Studio", "Travel", "-", tx.ChatDevicePage()}; !slices.Equal(tt.Menu(), want) {
+		t.Fatalf("device menu = %q, want %q", tt.Menu(), want)
+	}
+	if err := tt.ChooseMenuItem("Travel"); err == nil {
+		t.Fatal("an offline device can be chosen")
+	}
+	tt.Key(0, ui.KeyEscape)
+
+	// Switching keeps the page. This device keeps the path too, so the
+	// step stays to switch back with, and Back returns to the last device.
+	device = "title of " + devicePagePrefix + "studio"
+	choose("Desk")
+	if s.Nav.Subpage != "agent_codex" || s.EffectiveSettingsTarget() != kit.LocalServerID {
+		t.Fatalf("switching to this device gave %+v for %q", s.Nav, s.EffectiveSettingsTarget())
+	}
+	device = "title of " + devicePagePrefix + kit.LocalServerID
+	hasCrumbs(tx.CatDevices(), device, tx.CatAgents(), tx.CodexBinTitle())
+	s.moveHistory(-1)
+	if s.EffectiveSettingsTarget() != "studio" {
+		t.Fatalf("back after switching went to %q", s.EffectiveSettingsTarget())
+	}
+	s.moveHistory(1)
+	choose("Studio")
+	if s.Nav.Subpage != "agent_codex" || s.EffectiveSettingsTarget() != "studio" {
+		t.Fatalf("switching back gave %+v for %q", s.Nav, s.EffectiveSettingsTarget())
+	}
+
+	device = "title of " + devicePagePrefix + "studio"
+	choose(tx.ChatDevicePage())
 	if s.Nav.Subpage != devicePagePrefix+"studio" || s.Scope.TargetServerID != "" {
-		t.Fatalf("device crumb opened %+v target %q", s.Nav, s.Scope.TargetServerID)
+		t.Fatalf("device menu opened %+v target %q", s.Nav, s.Scope.TargetServerID)
 	}
 
 	// Settings opened again are this device's: a device's page gives way

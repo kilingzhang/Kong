@@ -2432,11 +2432,11 @@ func (msgs Messages) FollowSystem() string {
 	return Catalog.Format(msgs.locale, "followSystem", nil)
 }
 
-// TerminalFontDesc says "Font family used in terminal panes."
+// TerminalFontDesc says "The terminal uses the code font unless you pick another one here."
 // in the language the app shows.
 func TerminalFontDesc() string { return In(i18n.Locale()).TerminalFontDesc() }
 
-// TerminalFontDesc says "Font family used in terminal panes."
+// TerminalFontDesc says "The terminal uses the code font unless you pick another one here."
 // in the language of msgs.
 func (msgs Messages) TerminalFontDesc() string {
 	return Catalog.Format(msgs.locale, "terminalFontDesc", nil)
@@ -2722,11 +2722,11 @@ func (msgs Messages) TypographyUIFont() string {
 	return Catalog.Format(msgs.locale, "typographyUIFont", nil)
 }
 
-// TypographyUIFontDesc says "Used for menus, sidebars, messages, and headings. Fonts beyond the first five must be installed on this device; other…"
+// TypographyUIFontDesc says "Used for menus, sidebars, messages, and headings."
 // in the language the app shows.
 func TypographyUIFontDesc() string { return In(i18n.Locale()).TypographyUIFontDesc() }
 
-// TypographyUIFontDesc says "Used for menus, sidebars, messages, and headings. Fonts beyond the first five must be installed on this device; other…"
+// TypographyUIFontDesc says "Used for menus, sidebars, messages, and headings."
 // in the language of msgs.
 func (msgs Messages) TypographyUIFontDesc() string {
 	return Catalog.Format(msgs.locale, "typographyUIFontDesc", nil)
@@ -2752,24 +2752,94 @@ func (msgs Messages) TypographyCustomUIFont() string {
 	return Catalog.Format(msgs.locale, "typographyCustomUIFont", nil)
 }
 
-// TypographyMonoFont says "Monospace font"
+// TypographyMonoFont says "Code font"
 // in the language the app shows.
 func TypographyMonoFont() string { return In(i18n.Locale()).TypographyMonoFont() }
 
-// TypographyMonoFont says "Monospace font"
+// TypographyMonoFont says "Code font"
 // in the language of msgs.
 func (msgs Messages) TypographyMonoFont() string {
 	return Catalog.Format(msgs.locale, "typographyMonoFont", nil)
 }
 
-// TypographyMonoFontDesc says "Used for code blocks, diffs, tool output, and file previews. Fonts other than SF Mono, Menlo, and Monaco must be inst…"
+// TypographyMonoFontDesc says "Used for code, diffs, tool output, and file previews, and for the terminal unless it has its own."
 // in the language the app shows.
 func TypographyMonoFontDesc() string { return In(i18n.Locale()).TypographyMonoFontDesc() }
 
-// TypographyMonoFontDesc says "Used for code blocks, diffs, tool output, and file previews. Fonts other than SF Mono, Menlo, and Monaco must be inst…"
+// TypographyMonoFontDesc says "Used for code, diffs, tool output, and file previews, and for the terminal unless it has its own."
 // in the language of msgs.
 func (msgs Messages) TypographyMonoFontDesc() string {
 	return Catalog.Format(msgs.locale, "typographyMonoFontDesc", nil)
+}
+
+// FontSystem says "System"
+// in the language the app shows.
+func FontSystem() string { return In(i18n.Locale()).FontSystem() }
+
+// FontSystem says "System"
+// in the language of msgs.
+func (msgs Messages) FontSystem() string {
+	return Catalog.Format(msgs.locale, "fontSystem", nil)
+}
+
+// FontSameAsCode says "Same as code"
+// in the language the app shows.
+func FontSameAsCode() string { return In(i18n.Locale()).FontSameAsCode() }
+
+// FontSameAsCode says "Same as code"
+// in the language of msgs.
+func (msgs Messages) FontSameAsCode() string {
+	return Catalog.Format(msgs.locale, "fontSameAsCode", nil)
+}
+
+// FontSearch says "Search fonts"
+// in the language the app shows.
+func FontSearch() string { return In(i18n.Locale()).FontSearch() }
+
+// FontSearch says "Search fonts"
+// in the language of msgs.
+func (msgs Messages) FontSearch() string {
+	return Catalog.Format(msgs.locale, "fontSearch", nil)
+}
+
+// FontSuggested says "Suggested"
+// in the language the app shows.
+func FontSuggested() string { return In(i18n.Locale()).FontSuggested() }
+
+// FontSuggested says "Suggested"
+// in the language of msgs.
+func (msgs Messages) FontSuggested() string {
+	return Catalog.Format(msgs.locale, "fontSuggested", nil)
+}
+
+// FontAll says "All fonts"
+// in the language the app shows.
+func FontAll() string { return In(i18n.Locale()).FontAll() }
+
+// FontAll says "All fonts"
+// in the language of msgs.
+func (msgs Messages) FontAll() string {
+	return Catalog.Format(msgs.locale, "fontAll", nil)
+}
+
+// FontNone says "No font with that name"
+// in the language the app shows.
+func FontNone() string { return In(i18n.Locale()).FontNone() }
+
+// FontNone says "No font with that name"
+// in the language of msgs.
+func (msgs Messages) FontNone() string {
+	return Catalog.Format(msgs.locale, "fontNone", nil)
+}
+
+// FontMissingFmt says "“{name}” is not installed on this device, so the system font is used here."
+// in the language the app shows.
+func FontMissingFmt(name string) string { return In(i18n.Locale()).FontMissingFmt(name) }
+
+// FontMissingFmt says "“{name}” is not installed on this device, so the system font is used here."
+// in the language of msgs.
+func (msgs Messages) FontMissingFmt(name string) string {
+	return Catalog.Format(msgs.locale, "fontMissingFmt", map[string]any{"name": name})
 }
 
 // TypographyCustomMonoFont says "Custom monospace font"
@@ -14916,11 +14986,11 @@ func (msgs Messages) TerminalExitCloseAlways() string {
 	return Catalog.Format(msgs.locale, "terminalExitCloseAlways", nil)
 }
 
-// TerminalFontFamily says "Font Family"
+// TerminalFontFamily says "Font"
 // in the language the app shows.
 func TerminalFontFamily() string { return In(i18n.Locale()).TerminalFontFamily() }
 
-// TerminalFontFamily says "Font Family"
+// TerminalFontFamily says "Font"
 // in the language of msgs.
 func (msgs Messages) TerminalFontFamily() string {
 	return Catalog.Format(msgs.locale, "terminalFontFamily", nil)

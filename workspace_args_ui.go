@@ -435,7 +435,7 @@ func (h *threadDetailsHost) RenderWorktreeRepoSwitcher(c *ui.Context, args threa
 	})
 }
 func (h *threadDetailsHost) RenderProjectMonogram(c *ui.Context, dark bool, p kit.Palette, name string) {
-	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: dark, P: p, Name: name, Size: 17, Radius: 4, FontSize: 9.5})
+	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: dark, P: p, Name: name, Size: 17, Radius: 4})
 }
 func (h *threadDetailsHost) AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []threaddetails.MenuActionItem) {
 	mapped := make([]kit.ActionSheetItem, len(items))

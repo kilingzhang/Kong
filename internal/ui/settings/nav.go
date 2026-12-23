@@ -115,7 +115,7 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 	sc, keySuffix, interactive := args.sc, args.keySuffix, args.interactive
 	index, category := args.index, args.category
 	rowMinH, rowPadX, rowRadius, iconSz := args.rowMinH, args.rowPadX, args.rowRadius, args.iconSz
-	p, m, tx, selected, stacked := sc.p, sc.m, sc.tx, sc.selected, sc.stacked
+	p, tx, selected, stacked := sc.p, sc.tx, sc.selected, sc.stacked
 	title := categoryTitle(tx, category.ID)
 	highlighted := s.highlightedCategory() == index
 	isSelected := highlighted && (!stacked || !s.Nav.ShowCategories)
@@ -140,7 +140,7 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 			kit.ApplySharedSelectionMatch(c, glide, settingsCategoryMatchKey{})
 		}
 		categoryIcon(c, category, iconSz)
-		label := ui.Text(c, title).FontSize(m.FontSize).TextColor(p.Text).SingleLine().Grow(1)
+		label := ui.Text(c, title).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1)
 		if isSelected {
 			label.FontWeight(kit.WeightStrong)
 		} else if stacked {
@@ -286,7 +286,7 @@ func (s *Controller) renderCategorySearchBox(c *ui.Context, sc *navRenderCtx, in
 		ui.Box(c).Height(topGap).Shrink(0).DragWindow()
 	}
 	searchMarginTop, searchMarginX, searchPadX, searchRadius := float32(2), float32(12), float32(9), float32(8)
-	searchFontSize := float32(12.5)
+	searchFontSize := kit.FontBody
 	if stacked {
 		searchMarginTop = 0
 		searchMarginX = 16
@@ -523,7 +523,7 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 				}, Palette: p, DisableMotion: disableMotion})
 			})
 		}
-		if crumbs := s.headerPath(tx, p); len(crumbs) > 0 {
+		if crumbs := s.headerPath(c, tx, p); len(crumbs) > 0 {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
 				for _, cr := range crumbs {
 					s.renderHeaderCrumb(c, p, cr)
@@ -553,18 +553,21 @@ type headerCrumb struct {
 	// dot is the device's status, on a device's crumb.
 	dot  *ui.Color
 	open func()
+	// menu, on a device's crumb, takes the place of open: pressing the
+	// crumb shows it.
+	menu func(m *ui.Menu)
 }
 
 // headerPath is the path before the page title: Devices › {device} first
-// when the page is another device's, then the category and the page above
+// when the page is on a device path, then the category and the page above
 // for a subpage.
-func (s *Controller) headerPath(tx locales.Messages, p kit.Palette) []headerCrumb {
+func (s *Controller) headerPath(c *ui.Context, tx locales.Messages, p kit.Palette) []headerCrumb {
 	var out []headerCrumb
-	if sid, ok := s.shownOtherDevice(); ok {
+	if sid, ok := s.shownDevice(); ok {
 		dot := s.deviceDotColor(p, sid)
 		out = append(out,
 			headerCrumb{key: "devices", title: categoryTitle(tx, "devices"), open: func() { s.Navigate(CategoryIndex("devices")) }},
-			headerCrumb{key: "device", title: s.deviceName(tx, sid), dot: &dot, open: func() { s.openDevicePage(sid) }},
+			headerCrumb{key: "device", title: s.deviceName(tx, sid), dot: &dot, menu: func(m *ui.Menu) { s.deviceCrumbMenu(c, m, tx, p, sid) }},
 		)
 	}
 	if s.Nav.Subpage == "" {
@@ -599,13 +602,61 @@ func (s *Controller) renderHeaderCrumb(c *ui.Context, p kit.Palette, cr headerCr
 		} else {
 			t.Shrink(0)
 		}
+		if cr.menu != nil {
+			kit.ChevronUpDown.StandardView(c, p.Muted.Alpha(.7)).Shrink(0)
+		}
 	})
+	if cr.menu != nil {
+		_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(c.Theme())
+		btn.PopoverMenuButton(cr.menu, ui.PopoverMenuButtonOptions{
+			At:   ui.AnchorBottomStart,
+			Self: ui.AnchorTopStart,
+			Panel: func(panel ui.Element) {
+				panel.Background(popupColor).Border(1, p.BorderStrong).Radius(10).
+					NoShadow().Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.28))
+			},
+		})
+		return
+	}
 	open := cr.open
 	btn.OnClick(func() {
 		open()
 		s.host.ShortcutSettingsDidNavigate()
 		s.RefreshActiveSettingsTargetData(false)
 	})
+}
+
+// deviceCrumbMenu fills the menu of the path's device step: the devices to
+// show this page for, and the current one's page.
+func (s *Controller) deviceCrumbMenu(c *ui.Context, m *ui.Menu, tx locales.Messages, p kit.Palette, current string) {
+	for _, dev := range s.host.ReachableDevices(c, tx, p) {
+		on := dev.ServerID == current
+		// Another device's settings are read from it, so it has to be
+		// online; this device's are always here.
+		offline := !on && !dev.Online && dev.ServerID != kit.LocalServerID
+		item := m.Item(dev.Name).ID(dev.ServerID).Checked(on).Disabled(offline).
+			Trailing(kit.FirstNonEmptyString(dev.Badge, dev.Status)).
+			Content(func(x ui.MenuItemContent) {
+				ui.Row(x.Context).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+					ui.Box(x.Context).Size(6, 6).Radius(3).Background(dev.Dot).Shrink(0)
+					ui.Text(x.Context, dev.Name).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				})
+			})
+		if offline {
+			item.Tooltip(tx.DevicesSettingsWhenOnline(dev.Name))
+		}
+		if item.Chosen() && !on {
+			s.host.TouchHapticSelection(c)
+			s.switchPathDevice(dev.ServerID)
+			s.host.ShortcutSettingsDidNavigate()
+			s.RefreshActiveSettingsTargetData(true)
+		}
+	}
+	m.Separator()
+	if m.Item(tx.ChatDevicePage()).ID("device-page").Chosen() {
+		s.openDevicePage(current)
+		s.host.ShortcutSettingsDidNavigate()
+	}
 }
 
 func (s *Controller) renderFloatingErrorBanner(c *ui.Context, sc *navRenderCtx, bodyPadX float32) {
@@ -756,7 +807,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 				backLabel = s.subpageTitle(tx, parentSub)
 			} else if s.Nav.Subpage != "" {
 				backLabel = categoryTitle(tx, Categories[s.Nav.Selected].ID)
-			} else if target, ok := s.otherDeviceTarget(); ok {
+			} else if target, ok := s.pathDevice(); ok {
 				backLabel = s.deviceName(tx, target)
 			}
 			backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
@@ -786,8 +837,8 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 		deviceLine := ""
 		if opts.stacked && !s.Nav.ShowCategories {
 			titleText = s.pageTitle(tx)
-			if target, ok := s.shownOtherDevice(); ok {
-				if _, fromPage := s.otherDeviceTarget(); !fromPage || s.Nav.Subpage != "" {
+			if target, ok := s.shownDevice(); ok {
+				if _, fromPage := s.pathDevice(); !fromPage || s.Nav.Subpage != "" {
 					deviceLine = s.deviceName(tx, target)
 				}
 			}

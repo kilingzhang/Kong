@@ -349,7 +349,7 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 			metricLabels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
 			padTop, padRight, padBot, padLeft := float32(6), float32(16), float32(10), float32(16)
 			titleRowMinH := float32(44)
-			titleFontSize := float32(17)
+			titleFontSize := kit.FontTitle
 			if embedded {
 				padTop = args.topInset
 				padRight = 14 + args.safeRight

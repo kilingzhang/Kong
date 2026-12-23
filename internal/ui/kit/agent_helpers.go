@@ -22,7 +22,6 @@ type ProjectMonogramOpts struct {
 	Name     string
 	Size     float32
 	Radius   float32
-	FontSize float32
 	ErrState bool
 }
 
@@ -127,24 +126,26 @@ func ProjectBadgeColors(dark bool, p Palette, name string) (bg, fg ui.Color) {
 
 // RenderProjectMonogram renders a project badge square with its deterministic monogram.
 func RenderProjectMonogram(c *ui.Context, opts ProjectMonogramOpts) {
-	dark, p, name, size, radius, fontSize, errState :=
-		opts.Dark, opts.P, opts.Name, opts.Size, opts.Radius, opts.FontSize, opts.ErrState
+	dark, p, name, size, radius, errState := opts.Dark, opts.P, opts.Name, opts.Size, opts.Radius, opts.ErrState
 	bg, fg := ProjectBadgeColors(dark, p, name)
 	if errState {
 		bg = p.DangerContainer
 		fg = p.Danger
 	}
 	ui.Box(c).Size(size, size).Radius(radius).Center().Shrink(0).Background(bg).Children(func() {
-		ui.Text(c, ProjectMonogram(name)).FontSize(fontSize).FontWeight(700).TextColor(fg).SingleLine()
+		ui.Text(c, ProjectMonogram(name)).FontSize(monogramLetters(size)).FontWeight(WeightStrong).TextColor(fg).SingleLine()
 	})
 }
 
+// monogramLetters is the size of a badge's one or two letters.
+func monogramLetters(badge float32) float32 { return 3.4 + badge*.3 }
+
 // RenderMutedProjectMonogram renders a subtle monochrome monogram badge for inactive compact rows.
-func RenderMutedProjectMonogram(c *ui.Context, p Palette, name string, size, radius, fontSize float32) {
+func RenderMutedProjectMonogram(c *ui.Context, p Palette, name string, size, radius float32) {
 	bg := p.Text.Alpha(0.06)
 	fg := p.Text.Alpha(0.42)
 	ui.Box(c).Size(size, size).Radius(radius).Center().Shrink(0).Background(bg).Children(func() {
-		ui.Text(c, ProjectMonogram(name)).FontSize(fontSize).FontWeight(600).TextColor(fg).SingleLine()
+		ui.Text(c, ProjectMonogram(name)).FontSize(monogramLetters(size)).FontWeight(WeightStrong).TextColor(fg).SingleLine()
 	})
 }
 

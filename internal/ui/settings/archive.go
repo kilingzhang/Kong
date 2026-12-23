@@ -320,8 +320,8 @@ func (s *Controller) archiveSettingsGroupVirtual(c *ui.Context, args archiveSett
 	t := c.Theme()
 	ui.Row(c.Key("archive-settings-project-"+group.Key)).FillWidth().MinHeight(30).Gap(8).
 		AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {
-		s.host.RenderProjectMonogram(c, ProjectMonogramOpts{Dark: t.Dark, Palette: p, Name: group.Name, Size: 20, Radius: 5, FontSize: 9})
-		ui.Text(c, group.Name).FontSize(13).FontWeight(600).TextColor(p.Text).
+		s.host.RenderProjectMonogram(c, ProjectMonogramOpts{Dark: t.Dark, Palette: p, Name: group.Name, Size: 20, Radius: 5})
+		ui.Text(c, group.Name).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		ui.Text(c, tx.ArchiveThreadCount(len(group.Sessions))).FontSize(kit.FontCaption).TextColor(p.Muted).Shrink(0)
 	})

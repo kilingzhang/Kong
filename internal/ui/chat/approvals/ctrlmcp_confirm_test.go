@@ -18,8 +18,10 @@ type ctrlMCPConfirmTestHost struct {
 	lastAction string
 }
 
-func (*ctrlMCPConfirmTestHost) MonoFontFamily() string            { return kit.DefaultMonoFont }
-func (*ctrlMCPConfirmTestHost) ScaledDocFont(base float32) float32 { return base }
+func (h *ctrlMCPConfirmTestHost) HasComposerDraftOrTrigger(string) bool { return false }
+
+func (*ctrlMCPConfirmTestHost) MonoFontFamily() string               { return kit.SystemCodeFont }
+func (*ctrlMCPConfirmTestHost) ScaledDocFont(base float32) float32   { return base }
 func (*ctrlMCPConfirmTestHost) ScaledCardMonoFont(b float32) float32 { return b }
 func (*ctrlMCPConfirmTestHost) Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(0, t, p)
@@ -62,12 +64,12 @@ func TestControlMCPSemanticConfirmationCards(t *testing.T) {
 		ui.Column(c.Key("confirm-harness")).Fill().Padding(16).Gap(14).Background(p.Canvas).Children(func() {
 			for _, req := range reqs {
 				ctrl.renderPendingRequestCard(c, reqRenderCtx{
-					Theme:     c.Theme(),
-					Palette:   p,
-					Tones:     tones,
-					Tx:        tx,
-					Req:       req,
-					SessionID: "sess-root",
+					Theme:         c.Theme(),
+					Palette:       p,
+					Tones:         tones,
+					Tx:            tx,
+					Req:           req,
+					SessionID:     "sess-root",
 					DisableMotion: true,
 				}, 1, false)
 			}

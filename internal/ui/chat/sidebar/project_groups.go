@@ -264,7 +264,7 @@ func (s *Controller) renderDesktopProjectGroupHeader(
 	grp projectSidebarGroup,
 	prog float32,
 ) {
-	t, p, sideTones, m := sec.t, sec.p, sec.sideTones, sec.m
+	t, p, sideTones := sec.t, sec.p, sec.sideTones
 	hdrH := s.h.TouchControlSize(c, RowHeight)
 	hdr := ui.ButtonBase(c.Key("sidebar-proj-hdr-"+grp.id)).
 		FillWidth().Height(hdrH).Radius(8).Padding(0, 8).Gap(6).
@@ -280,19 +280,19 @@ func (s *Controller) renderDesktopProjectGroupHeader(
 	kit.ApplyTouchPressScale(c, hdr, 0.98, kit.MotionDisabled(s.h.Motion(), c))
 	hdr.Children(func() {
 		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-			Dark: t.Dark, P: p, Name: grp.monoName, Size: 15, Radius: 4, FontSize: 7.5,
+			Dark: t.Dark, P: p, Name: grp.monoName, Size: 15, Radius: 4,
 		})
 		ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, grp.title).FontSize(max(11.5, m.FontSize-1)).FontWeight(600).
+			ui.Text(c, grp.title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).
 				TextColor(tone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if grp.hostLabel != "" {
-				ui.Text(c, grp.hostLabel).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(400).
+				ui.Text(c, grp.hostLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
 			}
 		})
 		s.renderDrawerAlertBadges(c, sec, grp.alerts, true)
 		ui.Text(c, strconv.Itoa(len(grp.families))).
-			FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").
+			FontSize(kit.FontLabel).FontWeight(kit.WeightRegular).FontFeatures("tnum").
 			TextColor(sideTones.Meta).SingleLine().Shrink(0)
 		kit.RenderDisclosureChevron(c, 16, 0.78, prog*90, sideTones.Meta)
 	})

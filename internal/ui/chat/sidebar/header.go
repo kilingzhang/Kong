@@ -126,9 +126,9 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 			iconTone = p.Text
 		}
 		kit.AgentSearchIcon.StandardView(c, iconTone).Shrink(0)
-		searchFont := m.FontSize + 1
+		searchFont := kit.FontReading
 		if spec.phoneRoot {
-			searchFont = max(15, m.FontSize+1.5)
+			searchFont = kit.FontHeading
 		}
 		in := ui.TextInputBase(c.Key("sidebar-search-in"), s.searchQuery).
 			Bind(&s.search.SearchHandle).
@@ -213,7 +213,7 @@ func (s *Controller) renderSidebarFilterButtonContent(c *ui.Context, args sideba
 	case syncPending:
 		kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, spec.disableMotion)
 	case len(scopedProjects) == 1:
-		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[0].Name, Size: 16, Radius: 4, FontSize: 8.5})
+		kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[0].Name, Size: 16, Radius: 4})
 	case len(scopedProjects) >= 2:
 		cutoutBg := p.SurfaceSubtle
 		if s.h.Material() == 0 {
@@ -226,11 +226,11 @@ func (s *Controller) renderSidebarFilterButtonContent(c *ui.Context, args sideba
 		}
 		ui.Box(c).Size(22, 16).Shrink(0).Children(func() {
 			ui.Box(c).Absolute().Left(0).Top(1).Size(14, 14).Children(func() {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[0].Name, Size: 14, Radius: 3.5, FontSize: 7.5})
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[0].Name, Size: 14, Radius: 3.5})
 			})
 			ui.Box(c).Absolute().Left(6).Top(0).Size(16, 16).Radius(4.5).
 				Background(cutoutBg).Center().Children(func() {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[1].Name, Size: 14, Radius: 3.5, FontSize: 7.5})
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: scopedProjects[1].Name, Size: 14, Radius: 3.5})
 			})
 		})
 	case machineFiltered:
@@ -467,7 +467,7 @@ func (s *Controller) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, 
 		chip.Background(p.Hover)
 	}
 	chip.Children(func() {
-		ui.Text(c, text).FontSize(max(11, m.FontSize-2)).FontWeight(500).
+		ui.Text(c, text).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 			TextColor(sideTones.Section).SingleLine().Ellipsis("…").MinWidth(0)
 		kit.CloseIcon.StandardView(c, sideTones.Section).Shrink(0)
 	})

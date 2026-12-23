@@ -388,7 +388,7 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 	t.Focus = p.Accent
 	t.Border = p.Border
 	t.Radius = 7
-	t.FontSize = m.FontSize
+	t.FontSize = kit.FontBody
 	t.Font = uiFont
 	t.Spacing = 4
 	t.SurfaceHover = p.Hover

@@ -268,6 +268,9 @@ func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card 
 func (h *settingsHost) DevicesPageTitle(tx locales.Messages, subpage string) string {
 	return h.a.subsystems.devices.DevicePageTitle(tx, subpage)
 }
+func (h *settingsHost) ReachableDevices(c *ui.Context, tx locales.Messages, p kit.Palette) []kit.DeviceSummary {
+	return h.a.subsystems.devices.Reachable(c, tx, p)
+}
 func (h *settingsHost) DiscoverRemoteHostsAsync() {
 	h.a.subsystems.devices.DiscoverRemoteHostsAsync()
 }
@@ -449,7 +452,7 @@ func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPre
 	if tp != nil {
 		cfg = *tp
 	}
-	f := terminalui.FontFromConfig(cfg)
+	f := terminalui.FontFromConfig(cfg, h.a.prefs.Interface.MonoFontFamily)
 	return settingsui.TerminalPreviewTheme{
 		Background:  th.Background,
 		Foreground:  th.Foreground,
@@ -744,7 +747,7 @@ func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, targe
 }
 func (h *settingsHost) RenderProjectMonogram(c *ui.Context, opts settingsui.ProjectMonogramOpts) {
 	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-		Dark: opts.Dark, P: opts.Palette, Name: opts.Name, Size: opts.Size, Radius: opts.Radius, FontSize: opts.FontSize,
+		Dark: opts.Dark, P: opts.Palette, Name: opts.Name, Size: opts.Size, Radius: opts.Radius,
 	})
 }
 func (h *settingsHost) ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string) {

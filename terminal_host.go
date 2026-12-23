@@ -39,6 +39,7 @@ func (h *terminalHost) Tx(c *ui.Context) locales.Messages        { return h.a.tx
 func (h *terminalHost) Msg() locales.Messages                    { return h.a.msg() }
 func (h *terminalHost) Material() int                            { return h.a.material }
 func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences { return h.a.prefs.Terminal }
+func (h *terminalHost) CodeFontChoice() string                   { return h.a.prefs.Interface.MonoFontFamily }
 func (h *terminalHost) NotificationPrefs() prefs.NotificationPreferences {
 	return h.a.prefs.Notifications
 }

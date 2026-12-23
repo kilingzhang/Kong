@@ -111,18 +111,11 @@ func executionProfileSlotDesc(tx locales.Messages, id string) string {
 	}
 }
 
-func profileEngineIconKey(driver, providerInstance string) string {
+func profileEngine(driver, providerInstance string) string {
 	return agentproto.EngineForProfile(agentproto.ExecutionProfile{
 		Driver:             driver,
 		ProviderInstanceID: providerInstance,
 	})
-}
-
-func profileScopeForDriver(driver, providerInstance string) string {
-	if strings.EqualFold(strings.TrimSpace(driver), agentproto.DriverRemote) {
-		return agentproto.DriverRemote
-	}
-	return profileEngineIconKey(driver, providerInstance)
 }
 
 var fallbackProfileModelLabels = map[string]string{
@@ -133,7 +126,7 @@ var fallbackProfileModelLabels = map[string]string{
 
 func (s *Controller) ProfileModelDisplayName(tx locales.Messages, driver, providerInstance, model string) string {
 	cur := strings.TrimSpace(model)
-	eng := profileEngineIconKey(driver, providerInstance)
+	eng := profileEngine(driver, providerInstance)
 	sid := s.SettingsPreviewServerID()
 	if cur != "" {
 		for _, opt := range s.ModelSelectOptionsForEngine(tx, sid, eng) {
@@ -150,7 +143,7 @@ func (s *Controller) ProfileModelDisplayName(tx locales.Messages, driver, provid
 }
 
 func (s *Controller) profileEffortOptions(tx locales.Messages, driver, providerInstance, model string) []kit.SelectOption {
-	eng := profileEngineIconKey(driver, providerInstance)
+	eng := profileEngine(driver, providerInstance)
 	sid := s.SettingsPreviewServerID()
 	if opts := s.EffortSelectOptionsForEngine(tx, sid, eng, model); len(opts) > 0 {
 		return opts
@@ -171,7 +164,7 @@ func (s *Controller) profileEffortOptions(tx locales.Messages, driver, providerI
 }
 
 func (s *Controller) profileRecommendedEffort(driver, providerInstance, model string) string {
-	eng := profileEngineIconKey(driver, providerInstance)
+	eng := profileEngine(driver, providerInstance)
 	sid := s.SettingsPreviewServerID()
 	if def := s.DefaultEffortForEngineModel(sid, eng, model); def != "" {
 		return def
@@ -184,7 +177,7 @@ func (s *Controller) profileRecommendedEffort(driver, providerInstance, model st
 
 func (s *Controller) profileSupportsFast(driver, model string) bool {
 	sid := s.SettingsPreviewServerID()
-	return s.ModelSupportsFastForEngine(sid, profileEngineIconKey(driver, ""), model)
+	return s.ModelSupportsFastForEngine(sid, profileEngine(driver, ""), model)
 }
 
 func (s *Controller) setProfileStatusError(serverID, msg string) {
@@ -330,7 +323,7 @@ func (s *Controller) renderProfileModelEffortPill(
 	}
 	effortLbl := kit.AgentEffortLabel(tx, shownEffort)
 	isFast := strings.EqualFold(prof.ServiceTier, "fast") && s.profileSupportsFast(prof.Driver, prof.Model)
-	eng := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)
+	eng := profileEngine(prof.Driver, prof.ProviderInstanceID)
 	supportsUltrathink := s.ProviderCapabilitiesForServer(s.SettingsPreviewServerID(), eng).SupportsPromptUltrathink
 	is1M := supportsUltrathink && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
 	isUltra := supportsUltrathink && prof.Ultracode
@@ -357,7 +350,7 @@ func (s *Controller) renderProfileModelEffortPill(
 			ps.PickerOpenedAt = c.Now()
 			ps.PickerListOpen = false
 			ps.PickerQuery = ""
-			ps.PickerScope = profileScopeForDriver(prof.Driver, prof.ProviderInstanceID)
+			ps.PickerScope = profileEngine(prof.Driver, prof.ProviderInstanceID)
 			s.host.EnsureScheduledTaskModelCatalogsAsync(s.SettingsPreviewServerID())
 		}
 	})
@@ -380,7 +373,7 @@ func (s *Controller) renderProfileModelEffortPopover(
 		return
 	}
 
-	effEngine := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)
+	effEngine := profileEngine(prof.Driver, prof.ProviderInstanceID)
 	shownEffort := strings.TrimSpace(prof.Effort)
 	recEffort := s.profileRecommendedEffort(prof.Driver, prof.ProviderInstanceID, prof.Model)
 	if shownEffort == "" {

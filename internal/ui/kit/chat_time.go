@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 	"kong/locales"
 )
 
@@ -59,4 +60,29 @@ func ChatListTime(tx locales.Messages, ms int64, now time.Time) string {
 func ChatTime(tx locales.Messages, at, now time.Time) string {
 	at, now = at.Local(), now.Local()
 	return chatDay(tx, at, now, i18n.Wide) + " " + at.Format("15:04")
+}
+
+// chatPause is the silence after which a chat tells the time again.
+const chatPause = 30 * time.Minute
+
+// ChatTimeShows reports whether a chat tells the time between two things said,
+// at prev and at at.
+func ChatTimeShows(prev, at int64) bool {
+	if prev <= 0 {
+		return true
+	}
+	a, b := time.UnixMilli(prev).Local(), time.UnixMilli(at).Local()
+	return b.Sub(a) >= chatPause || a.YearDay() != b.YearDay() || a.Year() != b.Year()
+}
+
+// RenderChatTime tells the time in the middle of a chat, above what was said
+// after a pause.
+func RenderChatTime(c *ui.Context, tx locales.Messages, ms int64, now time.Time, tone ui.Color) {
+	font := FontLabel
+	if IsPhoneWorkspace(c) {
+		font = FontBody
+	}
+	ui.Row(c).FillWidth().Justify(ui.Center).Padding(16, 0, 6, 0).Children(func() {
+		ui.Text(c, ChatTime(tx, time.UnixMilli(ms), now)).FontSize(font).FontFeatures("tnum").TextColor(tone).SingleLine()
+	})
 }

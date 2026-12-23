@@ -261,7 +261,7 @@ func resolveNoticeActionTheme(c *ui.Context, o NoticeActionButtonOpts) noticeAct
 func NoticeActionButton(c *ui.Context, o NoticeActionButtonOpts) ui.Element {
 	btnH := float32(24)
 	padX := float32(9)
-	fontSize := float32(11.5)
+	fontSize := FontLabel
 	if UsesTouchControls(c) {
 		btnH = 28
 		padX = 11

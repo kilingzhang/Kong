@@ -123,8 +123,8 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	turnRunning := activelyRunning || waitingBackground || stalledTurn
 	s.scheduleSidebarRowTimer(c, previews, sess, activelyRunning, waitingBackground)
 
-	titleLineH := max(float32(18), m.FontSize+5)
-	metaLineH := max(float32(15), m.FontSize+2)
+	titleLineH := float32(18)
+	metaLineH := float32(15)
 	pinH := min(kit.WorkspaceControlSize(c, 16), titleLineH)
 	actionLabel := tx.AgentSettleSession()
 	actionIcon := kit.AgentSettleCheckIcon

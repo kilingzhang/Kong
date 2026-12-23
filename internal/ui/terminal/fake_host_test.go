@@ -39,29 +39,30 @@ func newFakeHost() *fakeHost {
 	}
 }
 
-func (f *fakeHost) MainWindow() *mygo.Window                { return nil }
-func (f *fakeHost) DesktopPlatform() bool                   { return f.desktopPlatform }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool             { return !f.desktopPlatform }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool         { return true }
-func (f *fakeHost) TouchHapticLight(*ui.Context)            {}
-func (f *fakeHost) TouchHapticSelection(*ui.Context)        {}
-func (f *fakeHost) BlurFocusedInputs(*ui.Context)           {}
-func (f *fakeHost) Tx(*ui.Context) locales.Messages         { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                   { return locales.In("en") }
-func (f *fakeHost) Material() int                           { return f.material }
-func (f *fakeHost) TerminalPrefs() prefs.TerminalPreferences   { return f.termPrefs }
+func (f *fakeHost) MainWindow() *mygo.Window                 { return nil }
+func (f *fakeHost) DesktopPlatform() bool                    { return f.desktopPlatform }
+func (f *fakeHost) UseTouchUI(*ui.Context) bool              { return !f.desktopPlatform }
+func (f *fakeHost) MotionDisabled(*ui.Context) bool          { return true }
+func (f *fakeHost) TouchHapticLight(*ui.Context)             {}
+func (f *fakeHost) TouchHapticSelection(*ui.Context)         {}
+func (f *fakeHost) BlurFocusedInputs(*ui.Context)            {}
+func (f *fakeHost) Tx(*ui.Context) locales.Messages          { return locales.In("en") }
+func (f *fakeHost) Msg() locales.Messages                    { return locales.In("en") }
+func (f *fakeHost) Material() int                            { return f.material }
+func (f *fakeHost) TerminalPrefs() prefs.TerminalPreferences { return f.termPrefs }
+func (f *fakeHost) CodeFontChoice() string                   { return "" }
 func (f *fakeHost) NotificationPrefs() prefs.NotificationPreferences {
 	return f.notifPrefs
 }
-func (f *fakeHost) ApplyFontZoom(bool, int)                        {}
-func (f *fakeHost) ActiveAppTheme(bool) (prefs.AppTheme, bool)     { return prefs.AppTheme{}, false }
+func (f *fakeHost) ApplyFontZoom(bool, int)                    {}
+func (f *fakeHost) ActiveAppTheme(bool) (prefs.AppTheme, bool) { return prefs.AppTheme{}, false }
 func (f *fakeHost) ShortcutBinding(string) (ui.Modifiers, ui.Key, bool) {
 	return 0, ui.KeyUnknown, false
 }
-func (f *fakeHost) RunOnMain(fn func())               { fn() }
-func (f *fakeHost) InvalidateAllWindows()             { f.invalidations++ }
-func (f *fakeHost) RecordWorkspaceNav()               {}
-func (f *fakeHost) HandleActivity(ev ActivityEvent)   { f.activities = append(f.activities, ev) }
+func (f *fakeHost) RunOnMain(fn func())                 { fn() }
+func (f *fakeHost) InvalidateAllWindows()               { f.invalidations++ }
+func (f *fakeHost) RecordWorkspaceNav()                 {}
+func (f *fakeHost) HandleActivity(ev ActivityEvent)     { f.activities = append(f.activities, ev) }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool { return true }
 func (f *fakeHost) HasControlBackendFor(string) bool    { return false }
 func (f *fakeHost) ServerGenFor(string) uint64          { return 1 }
@@ -88,23 +89,23 @@ func (f *fakeHost) MatchingTerminalBlockIDs(terminalID string) []string {
 	}
 	return ids
 }
-func (f *fakeHost) HasOtherTerminalBlock(string, string) bool    { return false }
+func (f *fakeHost) HasOtherTerminalBlock(string, string) bool { return false }
 func (f *fakeHost) SetBlockTerminalID(id, tid string) {
 	m := f.blocks[id]
 	m.TerminalID = tid
 	f.blocks[id] = m
 }
-func (f *fakeHost) SetBlockServerID(string, string)                  {}
-func (f *fakeHost) SetBlockCwd(id, cwd string)                       { f.cwds[id] = cwd }
-func (f *fakeHost) SetBlockProjectID(string, string)                 {}
-func (f *fakeHost) SetBlockAgentSessionID(string, string)            {}
-func (f *fakeHost) InitBlockDefaultsIfEmpty(string)                  {}
-func (f *fakeHost) ResolveRestartCwd(string) string                  { return "" }
-func (f *fakeHost) IsBlockFocusedAndActive(string) bool              { return false }
-func (f *fakeHost) FocusTerminalBySessionID(tid string)              { f.focusedSession = tid }
-func (f *fakeHost) CloseBlock(string) bool                           { return false }
-func (f *fakeHost) CanCloseAnyBlock() bool                           { return false }
-func (f *fakeHost) RemoveStashedPane(string)                         {}
+func (f *fakeHost) SetBlockServerID(string, string)                         {}
+func (f *fakeHost) SetBlockCwd(id, cwd string)                              { f.cwds[id] = cwd }
+func (f *fakeHost) SetBlockProjectID(string, string)                        {}
+func (f *fakeHost) SetBlockAgentSessionID(string, string)                   {}
+func (f *fakeHost) InitBlockDefaultsIfEmpty(string)                         {}
+func (f *fakeHost) ResolveRestartCwd(string) string                         { return "" }
+func (f *fakeHost) IsBlockFocusedAndActive(string) bool                     { return false }
+func (f *fakeHost) FocusTerminalBySessionID(tid string)                     { f.focusedSession = tid }
+func (f *fakeHost) CloseBlock(string) bool                                  { return false }
+func (f *fakeHost) CanCloseAnyBlock() bool                                  { return false }
+func (f *fakeHost) RemoveStashedPane(string)                                {}
 func (f *fakeHost) ReconcileServerSessionTerminals([]kongproto.SessionInfo) {}
 func (f *fakeHost) OpenFilePreviewFromBlock(string, string, kit.FilePreviewTarget) {
 }

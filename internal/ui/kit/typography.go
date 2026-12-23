@@ -15,45 +15,42 @@ const (
 	StepContentMaxWidth    = 20
 )
 
-func fontIncludesCJKFallback(family string) bool {
-	lower := strings.ToLower(family)
-	for _, sub := range []string{"pingfang", "hiragino", "songti", "heiti", "kaiti", "yuanti", "cjk", "system-ui", "sans-serif"} {
-		if strings.Contains(lower, sub) {
-			return true
-		}
+// Kong's text has three roles, and the person can pick a font for each: the text
+// of the app, code, and the terminal, which has code's until it gets its own.
+// These functions are the one place that says what a choice means. "" is the
+// system's own font, and what a font lacks, or a font this device lacks, comes
+// from the system's too: a choice synced from another device never turns into a
+// lookalike.
+const (
+	// SystemCodeFont is the system's own font for code: SF Mono on Apple
+	// devices, which has it under no name, and Cascadia Mono on Windows.
+	SystemCodeFont = "monospace"
+	systemTextFont = "system-ui"
+)
+
+// TextFont is the font of the app's text for the person's choice.
+func TextFont(choice string) string {
+	if choice = strings.TrimSpace(choice); choice == "" {
+		return ""
 	}
-	for _, tok := range strings.FieldsFunc(lower, func(r rune) bool {
-		return r == ' ' || r == '-' || r == '_'
-	}) {
-		switch tok {
-		case "sc", "tc", "jp", "kr":
-			return true
-		}
-	}
-	return false
+	return choice + ", " + systemTextFont
 }
 
-// UIFontFamily resolves the UI font stack with PingFang SC cascade fallback when needed.
-func UIFontFamily(fontFamily string) string {
-	raw := strings.TrimSpace(fontFamily)
-	if raw == "" || strings.Contains(raw, ",") || fontIncludesCJKFallback(raw) {
-		return raw
+// CodeFont is the font of code for the person's choice.
+func CodeFont(choice string) string {
+	if choice = strings.TrimSpace(choice); choice == "" || choice == SystemCodeFont {
+		return SystemCodeFont
 	}
-	// Pair pure Latin single-family selections with PingFang SC so CoreText
-	// cascades Chinese glyphs cleanly across weights instead of mixing metrics.
-	return raw + ", PingFang SC"
+	return choice + ", " + SystemCodeFont
 }
 
-// MonoFontFamily resolves the monospace font stack falling back to fallbackStack.
-func MonoFontFamily(monoFontFamily, fallbackStack string) string {
-	m := strings.TrimSpace(monoFontFamily)
-	if m == "" {
-		return fallbackStack
+// TerminalFont is the terminal's font for the person's choices for it and for
+// code.
+func TerminalFont(choice, code string) string {
+	if strings.TrimSpace(choice) == "" {
+		choice = code
 	}
-	if strings.Contains(strings.ToLower(m), "monospace") {
-		return m
-	}
-	return m + ", " + fallbackStack
+	return CodeFont(choice)
 }
 
 // ContentFontSizeFloat clamps content font size to [12, 20], defaulting to 14.

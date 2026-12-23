@@ -20,7 +20,6 @@ import (
 	"kong/internal/nodebridge"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
-	toolcards "kong/internal/ui/chat/toolcards"
 	worktreeui "kong/internal/ui/chat/worktree"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
@@ -366,11 +365,11 @@ func (a *app) hd2dEnergyScale(c *ui.Context) float32 {
 }
 
 func (a *app) uiFontFamily() string {
-	return kit.UIFontFamily(a.prefs.Interface.FontFamily)
+	return kit.TextFont(a.prefs.Interface.FontFamily)
 }
 
 func (a *app) monoFontFamily() string {
-	return kit.MonoFontFamily(a.prefs.Interface.MonoFontFamily, toolcards.DefaultCardMonoFont)
+	return kit.CodeFont(a.prefs.Interface.MonoFontFamily)
 }
 
 func (a *app) contentFontSizeFloat() float64 {

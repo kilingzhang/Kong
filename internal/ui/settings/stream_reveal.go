@@ -195,15 +195,11 @@ func (s *Controller) renderStreamRevealPreview(
 					ui.Text(c, tx.StreamRevealDisabledByMotion()).FontSize(kit.FontLabel).TextColor(p.Muted)
 					return
 				}
-				uiFont := f.FontFamily
-				if uiFont == "" && c.Theme() != nil {
-					uiFont = c.Theme().Font
-				}
 				mdOpts := &markdown.Options{
 					Theme: &markdown.Theme{
-						Font:           uiFont,
-						CodeFont:       f.MonoFontFamily,
-						FontSize:       13,
+						Font:           kit.TextFont(f.FontFamily),
+						CodeFont:       s.host.MonoFontFamily(),
+						FontSize:       kit.FontBody,
 						LineHeight:     1.5,
 						Text:           p.Text,
 						Strong:         p.Text,

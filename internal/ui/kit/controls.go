@@ -107,25 +107,28 @@ func SegmentedControlFit(c *ui.Context, o SegmentedFitOpts, value *int, labels .
 		track = segmentedControl(c, o.Key, o.Anim, o.PadX, value, labels, natural)
 	})
 	if o.Edge.A > 0 {
-		// Labels hidden past the edge fade it out, so the strip reads as
-		// one that scrolls.
-		edge := o.Edge
-		scr.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if hidden := pos.MaxX - pos.X; hidden > 1 {
-				const w = 32
-				p.FillGradient(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
-					From: edge.Alpha(0), To: edge.Alpha(min(1, hidden/w)), Angle: 90,
-				}, 0)
-			}
-			if pos.X > 1 {
-				const w = 24
-				p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
-					From: edge.Alpha(min(1, pos.X/w)), To: edge.Alpha(0), Angle: 90,
-				}, 0)
-			}
-		})
+		FadeStripEdges(scr, pos, o.Edge)
 	}
 	return track
+}
+
+// FadeStripEdges fades what a sideways scrolling strip hides past its ends into
+// edge, the color behind it, so it reads as one that scrolls.
+func FadeStripEdges(strip ui.Element, pos *ui.ScrollState, edge ui.Color) {
+	strip.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if hidden := pos.MaxX - pos.X; hidden > 1 {
+			const w = 32
+			p.FillGradient(ui.Rect{X: r.X + r.W - w, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
+				From: edge.Alpha(0), To: edge.Alpha(min(1, hidden/w)), Angle: 90,
+			}, 0)
+		}
+		if pos.X > 1 {
+			const w = 24
+			p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, ui.LinearGradient{
+				From: edge.Alpha(min(1, pos.X/w)), To: edge.Alpha(0), Angle: 90,
+			}, 0)
+		}
+	})
 }
 
 // segmentedControl builds a segmented control sized as sizing says.
@@ -296,45 +299,12 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 		cfg = opts[0]
 	}
 	t := c.Theme()
-	_, _, _, _, selectedColor, _, segmentColor, popupColor := SettingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := SettingsSurfacesFor(t)
 	sel := ui.SelectBaseOpen(c, selected, cfg.Open)
 	b := sel.Trigger
 	if b.Changed() {
 		PlayTouchHapticSelection(c)
 	}
-	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
-	var fill ui.Color
-	if touch {
-		fill = mobileSoftNeutralFill(t, TouchHover(c, b), b.Pressed())
-	} else {
-		fill = segmentColor
-		if t.Dark {
-			fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
-		}
-		if b.Pressed() {
-			fill = fill.Mix(t.Text, .07)
-		} else if TouchHover(c, b) {
-			fill = fill.Mix(t.Text, .035)
-		}
-	}
-	ctrlH := WorkspaceControlSize(c, 26)
-	radius := float32(7)
-	fontSize := float32(12.5)
-	minW := float32(132)
-	if touch {
-		ctrlH = 34
-		radius = 9
-		fontSize = 13
-		minW = 104
-	}
-	b.MinHeight(ctrlH).Padding(0, 9, 0, 11).Gap(6).Radius(radius).
-		Background(fill).
-		TextColor(t.Text).Justify(ui.SpaceBetween).MinWidth(minW)
-	if !touch {
-		b.Height(ctrlH).Border(1, t.Text.Alpha(.12))
-	}
-	ApplyHoverColorTransition(c, b)
-	ApplyTouchPressScale(c, b, 0.97, c.Preferences().ReduceMotion)
 	shownLabel := *selected
 	if shownLabel == "" {
 		shownLabel = cfg.Placeholder
@@ -345,16 +315,7 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 			break
 		}
 	}
-	b.Children(func() {
-		ApplyContentMorphTransition(c, ui.Text(c, shownLabel).FontSize(fontSize).FontWeight(500).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1))
-		if touch {
-			ChevronUpDown.StandardView(c, t.TextMuted).Shrink(0)
-		} else {
-			ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
-				ChevronUpDown.StandardView(c, t.TextMuted)
-			})
-		}
-	})
+	SettingsSelectLook(c, b, shownLabel)
 
 	if IsPhoneWorkspace(c) {
 		st := ui.Local(b, "phone-select-sheet", func() phoneSelectSheetState { return phoneSelectSheetState{} })
@@ -373,7 +334,7 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 						case item.Pressed():
 							item.Background(t.Text.Alpha(.10))
 						case isCurrent:
-							item.Background(selectedColor)
+							item.Background(t.Text.Alpha(.08))
 						}
 						ApplyTouchPressScale(c, item, 0.985, c.Preferences().ReduceMotion)
 						item.Children(func() {
@@ -415,7 +376,7 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 				item := sel.Item(opt.Value).Height(WorkspaceControlSize(c, 26)).Padding(0, 12, 0, 8).Gap(6).Radius(6).Label(opt.Label)
 				switch {
 				case item.Highlighted(), opt.Value == *selected:
-					item.Background(selectedColor)
+					item.Background(t.Text.Alpha(.08))
 				}
 				ApplyHoverColorTransition(c, item)
 				isCurrent := opt.Value == *selected
@@ -431,6 +392,56 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 		})
 	})
 	return b
+}
+
+// SettingsSelectLook gives the button of a choice that opens a list its look:
+// what is chosen, and the chevrons.
+func SettingsSelectLook(c *ui.Context, b ui.Element, chosen string) {
+	t := c.Theme()
+	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
+	var fill ui.Color
+	if touch {
+		fill = mobileSoftNeutralFill(t, TouchHover(c, b), b.Pressed())
+	} else {
+		fill = segmentColor
+		if t.Dark {
+			fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
+		}
+		if b.Pressed() {
+			fill = fill.Mix(t.Text, .07)
+		} else if TouchHover(c, b) {
+			fill = fill.Mix(t.Text, .035)
+		}
+	}
+	ctrlH := WorkspaceControlSize(c, 26)
+	radius := float32(7)
+	fontSize := FontBody
+	minW := float32(132)
+	if touch {
+		ctrlH = 34
+		radius = 9
+		fontSize = FontBody
+		minW = 104
+	}
+	b.MinHeight(ctrlH).Padding(0, 9, 0, 11).Gap(6).Radius(radius).
+		Background(fill).
+		TextColor(t.Text).Justify(ui.SpaceBetween).MinWidth(minW)
+	if !touch {
+		b.Height(ctrlH).Border(1, t.Text.Alpha(.12))
+	}
+	ApplyHoverColorTransition(c, b)
+	ApplyTouchPressScale(c, b, 0.97, c.Preferences().ReduceMotion)
+	b.Children(func() {
+		ApplyContentMorphTransition(c, ui.Text(c, chosen).FontSize(fontSize).FontWeight(WeightMedium).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1))
+		if touch {
+			ChevronUpDown.StandardView(c, t.TextMuted).Shrink(0)
+		} else {
+			ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
+				ChevronUpDown.StandardView(c, t.TextMuted)
+			})
+		}
+	})
 }
 
 func SettingsButtonFill(t *ui.Theme, segmentColor ui.Color, hovered, pressed bool) ui.Color {
@@ -473,8 +484,8 @@ func SettingsButton(c *ui.Context, key string, p Palette, label string) ui.Eleme
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
-	fontSize := float32(12.5)
-	weight := 400
+	fontSize := FontBody
+	weight := WeightRegular
 	if touch {
 		h = 34
 		padX = 12
@@ -535,8 +546,8 @@ func SettingsPrimaryButton(c *ui.Context, key string, p Palette, label string) u
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
-	fontSize := float32(12.5)
-	weight := 500
+	fontSize := FontBody
+	weight := WeightMedium
 	if touch {
 		h = 34
 		padX = 14
@@ -576,7 +587,7 @@ func SettingsDangerButton(c *ui.Context, key string, p Palette, label string) ui
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
-	fontSize := float32(12.5)
+	fontSize := FontBody
 	if touch {
 		h = 34
 		padX = 14
@@ -663,7 +674,7 @@ func SettingsFieldColors(c *ui.Context) (fill, border ui.Color, width float32) {
 // several.
 func settingsField(c *ui.Context, field ui.Element) ui.Element {
 	fill, border, width := SettingsFieldColors(c)
-	radius, size := float32(7), float32(12.5)
+	radius, size := float32(7), FontBody
 	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
 		radius, size = 9, FontReading
 	}

@@ -26,7 +26,7 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 				kit.StylePillControl(c, diffBtn, p.Accent, false, kit.MotionDisabled(w.host.Motion(), c), false)
 				diffBtn.Children(func() {
 					kit.DiffIcon.StandardView(c, p.Accent).Shrink(0)
-					ui.Text(c, diffLbl).FontSize(max(10.5, m.CaptionFont)).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, diffLbl).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
 				})
 				diffBtn.OnClick(func() {
 					w.host.OpenTurnDiffPreview(blk.ID, blk.SessionID, tx)

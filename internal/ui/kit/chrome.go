@@ -5,13 +5,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 // TextSelectionSource describes a non-chat selection origin (e.g., file preview,
 // diff view, PR surface, wire inspector) so built-in actions can format citations.
 type TextSelectionSource struct {
-	Kind      string // "chat", "file", "diff", "pr", "wire"
+	Kind      string // "chat", "file", "diff", "pr", "wire", "hive"
 	FilePath  string
 	ServerID  string // machine holding FilePath; empty means the chat's machine
 	IsDir     bool
@@ -170,41 +169,6 @@ func TokenizeLine(lang *editor.Language, ct *editor.Theme, state uint64, line st
 		return []ui.Span{{Text: " ", Color: fallback}}, nextState
 	}
 	return spans, nextState
-}
-
-func ApplyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Color, compactViewport, compactExcerpt bool) {
-	if th == nil {
-		return
-	}
-	if border != (ui.Color{}) {
-		th.TableBorder = border
-	}
-	if dark {
-		th.TableBorder = text.Alpha(0.12)
-		th.TableHeader = text.Alpha(0.072)
-		th.TableStripe = text.Alpha(0.012)
-	} else {
-		th.TableBorder = text.Alpha(0.11)
-		th.TableHeader = text.Alpha(0.048)
-		th.TableStripe = text.Alpha(0.008)
-	}
-	th.TableRadius = 10
-	// Below 520pt MyGo shares the whole width between the columns and ignores
-	// TableMaxColumn, which still caps them when they cannot fit and scroll.
-	th.TableFillWidth = !compactExcerpt
-	switch {
-	case compactExcerpt:
-		th.TableRadius = 7
-		th.TableCellPadding = [2]float32{0.46, 0.34}
-		th.TableMaxColumn = 10.5
-	case compactViewport:
-		th.TableRadius = 8
-		th.TableCellPadding = [2]float32{0.44, 0.38}
-		th.TableMaxColumn = 8.4
-	default:
-		th.TableCellPadding = [2]float32{0.95, 0.72}
-		th.TableMaxColumn = 18
-	}
 }
 
 var (

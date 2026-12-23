@@ -173,7 +173,7 @@ type botChatHost struct {
 
 func (h *botChatHost) Bots() *agentchat.BotsController    { return h.bots }
 func (h *botChatHost) ScaledDocFont(size float32) float32 { return size }
-func (h *botChatHost) MonoFontFamily() string             { return kit.DefaultMonoFont }
+func (h *botChatHost) MonoFontFamily() string             { return kit.SystemCodeFont }
 func (h *botChatHost) QueueToast(kind, title, detail string) {
 	h.toasts = append(h.toasts, title+": "+detail)
 }

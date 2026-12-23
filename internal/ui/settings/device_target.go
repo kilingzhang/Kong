@@ -170,18 +170,10 @@ func (s *Controller) MirrorRemoteExternalCLIBinary(serverID string, bin agentpro
 	rt.ExtBin.ExtBinariesServerLoaded[sid] = true
 }
 
-// settingsTargetKey is how the scope keeps a target: empty for this
-// device's settings.
-func settingsTargetKey(target string) string {
-	target = strings.TrimSpace(target)
-	if strings.EqualFold(target, kit.LocalServerID) {
-		return ""
-	}
-	return target
-}
-
+// setSettingsTarget scopes the page to a device. The scope is empty for
+// this device's own settings, and kit.LocalServerID for this device picked
+// on a device path, which keeps the path.
 func (s *Controller) setSettingsTarget(target string) {
-	target = settingsTargetKey(target)
 	if s.Scope.TargetServerID == target {
 		return
 	}
@@ -190,21 +182,27 @@ func (s *Controller) setSettingsTarget(target string) {
 	s.host.CancelShortcutRecording()
 }
 
-// otherDeviceTarget is the device whose page opened the current page, when
-// it is not this device.
-func (s *Controller) otherDeviceTarget() (string, bool) {
+// pathDevice is the device the current page's path goes through: the one
+// whose page opened it, or the one picked on the path since.
+func (s *Controller) pathDevice() (string, bool) {
 	if s.Scope.TargetServerID == "" || s.Nav.Subpage == botsComputerPage {
 		return "", false
 	}
 	target := s.EffectiveSettingsTarget()
-	return target, target != kit.LocalServerID
+	// A device that is gone resolves to this device and leaves no path.
+	return target, target != kit.LocalServerID || s.Scope.TargetServerID == kit.LocalServerID
 }
 
-// shownOtherDevice is the device whose settings the page shows when it is
-// not this device: one whose page opened it, or on a phone the computer
-// the phone goes through, whose agents and tools these are.
-func (s *Controller) shownOtherDevice() (string, bool) {
-	if target, ok := s.otherDeviceTarget(); ok {
+// switchPathDevice shows the same page for another device of the path.
+func (s *Controller) switchPathDevice(serverID string) {
+	s.navigateTo(s.Nav.Selected, s.Nav.Subpage, kit.NormalizeServerID(serverID))
+}
+
+// shownDevice is the device the page names as the one whose settings it
+// shows: the path's, or on a phone the computer the phone goes through,
+// whose agents and tools these are.
+func (s *Controller) shownDevice() (string, bool) {
+	if target, ok := s.pathDevice(); ok {
 		return target, true
 	}
 	if s.host.PlatformDesktop() || s.Nav.Subpage == botsComputerPage ||
@@ -218,10 +216,10 @@ func (s *Controller) shownOtherDevice() (string, bool) {
 	return target, true
 }
 
-// highlightedCategory is the sidebar's selected row: Devices for another
-// device's page, since that is where the path starts.
+// highlightedCategory is the sidebar's selected row: Devices for a page on
+// a device path, since that is where the path starts.
 func (s *Controller) highlightedCategory() int {
-	if _, ok := s.otherDeviceTarget(); ok {
+	if _, ok := s.pathDevice(); ok {
 		return CategoryIndex("devices")
 	}
 	return s.Nav.Selected
@@ -271,6 +269,10 @@ func (s *Controller) OpenDeviceSettingsForHost(serverID, categoryID string) {
 // category.
 func (s *Controller) OpenDeviceSettingsSubpage(serverID, categoryID, subpage string) {
 	s.host.OpenSettings()
+	// A link to this device's own settings has no path.
+	if strings.EqualFold(strings.TrimSpace(serverID), kit.LocalServerID) {
+		serverID = ""
+	}
 	if categoryID != "" {
 		s.navigateTo(CategoryIndex(categoryID), subpage, serverID)
 		s.Nav.ShowCategories = false
@@ -279,11 +281,11 @@ func (s *Controller) OpenDeviceSettingsSubpage(serverID, categoryID, subpage str
 	s.host.InvalidateAllWindows()
 }
 
-// LeaveDevicePath is Settings being opened again: a page of another device
+// LeaveDevicePath is Settings being opened again: a page on a device path
 // gives way to that device's page, so Settings opened from the sidebar or
 // the menu are this device's.
 func (s *Controller) LeaveDevicePath() {
-	if target, ok := s.otherDeviceTarget(); ok {
+	if target, ok := s.pathDevice(); ok {
 		s.openDevicePage(target)
 	}
 }
@@ -625,18 +627,13 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 		}
 		if integrationsChanged && gw.HasControlBackendFor(kit.LocalServerID) {
 			s.ConfigureCodexBinaryConfig(agentproto.ProviderBinaryConfig{
-				Mode:               agentproto.BinaryModeAuto,
-				Channel:            agentproto.BinaryChannelStable,
-				UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
-				CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
+				Mode:    agentproto.BinaryModeAuto,
+				Channel: agentproto.BinaryChannelStable,
 			})
 			s.ConfigureAntigravityBinaryConfig(agentproto.ProviderBinaryConfig{
-				Mode:               agentproto.BinaryModeAuto,
-				Channel:            agentproto.BinaryChannelStable,
-				UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
-				CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
+				Mode:    agentproto.BinaryModeAuto,
+				Channel: agentproto.BinaryChannelStable,
 			})
-			gw.ConfigureExternalCLISharedPolicy(agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours)
 		}
 	}
 	s.host.SyncAgentExperimentalSettings()

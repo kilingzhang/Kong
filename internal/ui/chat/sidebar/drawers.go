@@ -98,7 +98,7 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 						btn.Children(func() {
 							kit.AgentSettleCheckIcon.DrawView(c, 11, tone, 0, true)
 							ui.Text(c, sec.tx.SidebarSettleRead()).
-								FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(500).
+								FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 								TextColor(tone).SingleLine().Shrink(0)
 						})
 						btn.OnClick(func() {
@@ -113,7 +113,7 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 		})
 	} else if sec.showEmptyHint {
 		ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
-			ui.Text(c, sec.tx.AgentNoSessionsHint()).FontSize(max(12, sec.m.FontSize-1)).TextColor(sec.sideTones.Meta)
+			ui.Text(c, sec.tx.AgentNoSessionsHint()).FontSize(kit.FontLabel).TextColor(sec.sideTones.Meta)
 		})
 	}
 }
@@ -129,13 +129,13 @@ func (s *Controller) renderDesktopShelfHeaderWithCount(
 	hdr := ui.Row(c.Key(key)).Height(20).Padding(0, 8).Gap(5).AlignItems(ui.Center)
 	hovered := hdr.Hovered()
 	hdr.Children(func() {
-		ui.Text(c, label).FontSize(max(11, sec.m.FontSize-2)).FontWeight(500).
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).
 			TextColor(sec.sideTones.Section).SingleLine().Grow(1).MinWidth(0)
 		if trailingAction != nil {
 			trailingAction(hovered)
 		}
 		if count > 0 {
-			kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(count)).FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(400).
+			kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(count)).FontSize(kit.FontCaption).FontWeight(kit.WeightRegular).
 				FontFeatures("tnum").TextColor(sec.sideTones.Meta).SingleLine().Shrink(0), false)
 		}
 	})
@@ -143,7 +143,7 @@ func (s *Controller) renderDesktopShelfHeaderWithCount(
 
 func (s *Controller) renderDrawerAlertBadges(c *ui.Context, sec sidebarSectionArgs, alerts DrawerAlertSummary, showRunning bool) {
 	statusColors := kit.SidebarSessionStatusColors(sec.t.Dark)
-	fontSize := max(float32(10.5), sec.m.FontSize-2.5)
+	fontSize := kit.FontCaption
 	attn := alerts.Pending + alerts.Stalled
 	if attn > 0 {
 		ui.Row(c).Gap(2.5).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -321,7 +321,7 @@ func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriorit
 func (s *Controller) renderAgentDrawerHeader(
 	c *ui.Context, sec sidebarSectionArgs, hdrSpec agentSidebarDrawerHeaderSpec,
 ) {
-	p, sideTones, m := sec.p, sec.sideTones, sec.m
+	p, sideTones := sec.p, sec.sideTones
 	key, label, count, prog, onToggle := hdrSpec.key, hdrSpec.label, hdrSpec.count, hdrSpec.prog, hdrSpec.onToggle
 	hdrH := s.h.TouchControlSize(c, RowHeight)
 	drawHeaderButton := func(fillWidth bool) {
@@ -347,9 +347,9 @@ func (s *Controller) renderAgentDrawerHeader(
 		}
 		kit.ApplyTouchPressScale(c, hdr, 0.98, kit.MotionDisabled(s.h.Motion(), c))
 		hdr.Children(func() {
-			ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
 			s.renderDrawerAlertBadges(c, sec, hdrSpec.alerts, key == "sidebar-scheduled-hdr")
-			ui.Text(c, strconv.Itoa(count)).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
+			ui.Text(c, strconv.Itoa(count)).FontSize(kit.FontLabel).FontWeight(kit.WeightRegular).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
 			kit.RenderDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
 		})
 		if onToggle != nil {
@@ -399,7 +399,7 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 				kit.HoldSelection(c, content, func() {
 					if len(settled) == 0 {
 						ui.Row(c.Key("sidebar-settled-empty")).Height(28).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.AgentSettledEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta).SingleLine()
+							ui.Text(c, tx.AgentSettledEmpty()).FontSize(kit.FontLabel).TextColor(sideTones.Meta).SingleLine()
 						})
 					} else {
 						s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: t, p: p, m: m, tx: tx, families: settled, activeSessionID: sec.activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})

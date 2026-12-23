@@ -475,10 +475,9 @@ func (w *Controller) renderPhonePulseApprovalCard(
 				codeBorder = p.Danger.Alpha(0.45)
 				codeFg = p.Danger
 			}
-			mono := kit.MonoFontFamily(w.host.MonoFontFamily(), "SF Mono, Menlo, monospace")
 			ui.Column(c.Key(cardKey+"-cmd")).FillWidth().MinWidth(0).Radius(10).
 				Padding(8, 10).Background(codeBg).Border(0.5, codeBorder).Children(func() {
-				ui.Text(c, cmd).Font(mono).FontSize(12).TextColor(codeFg).MaxLines(4).Ellipsis("…")
+				ui.Text(c, cmd).Font(w.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(codeFg).MaxLines(4).Ellipsis("…")
 			})
 		}
 
@@ -694,7 +693,7 @@ type phonePulseSessionRowArgs struct {
 }
 
 func (w *Controller) renderPhonePulseSessionRow(c *ui.Context, args phonePulseSessionRowArgs) {
-	t, p, m, tx, sess := args.t, args.p, args.m, args.tx, args.sess
+	t, p, tx, sess := args.t, args.p, args.tx, args.sess
 	title := citation.PromptDisplayText(sess.Title)
 	if title == "" {
 		title = tx.AgentNewSession()
@@ -710,7 +709,7 @@ func (w *Controller) renderPhonePulseSessionRow(c *ui.Context, args phonePulseSe
 	projName, devices := w.phonePulseSessionMeta(tx, sess)
 	checkout := w.phonePulseSessionCheckout(sess)
 	effEngine := sess.EffectiveEngine()
-	titleSize := max(14.5, m.FontSize+1)
+	titleSize := kit.FontHeading
 
 	btn.Children(func() {
 		vis := ui.Row(c).FillWidth().MinHeight(56).Radius(kit.PhoneCardRadius).

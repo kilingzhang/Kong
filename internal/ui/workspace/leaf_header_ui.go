@@ -265,7 +265,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				kit.TerminalIcon.StandardView(c, hdrIconColor)
 			})
 			termTitle := w.host.TerminalBlockTitle(tx, blk)
-			ui.Text(c, termTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, termTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			liveCwd := w.host.TerminalLiveCwd(blk)
 			if cwdShort := pathfmt.ShortenHome(liveCwd); cwdShort != "" && !pathfmt.TitleShowsCwd(termTitle, liveCwd) && (leafW <= 0 || leafW >= 240) {
 				shownCwd := cwdShort
@@ -299,7 +299,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				// project to a single letter.
 				crumbNameMinW := float32(0)
 				if showName && !isCreationPane {
-					nameW, _ := c.MeasureText(0, ui.Span{Text: proj.Name, Size: m.FontSize})
+					nameW, _ := c.MeasureText(0, ui.Span{Text: proj.Name, Size: kit.FontBody})
 					crumbNameMinW = min(nameW+1, 84)
 				}
 				crumbMinW := float32(8)
@@ -329,7 +329,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 							// whole and let the session title take the truncation.
 							name = tx.CreationSessionTitle()
 						}
-						ui.Text(c, name).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(crumbNameMinW)
+						ui.Text(c, name).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(crumbNameMinW)
 					}
 				}
 				if isCreationPane {
@@ -372,7 +372,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 					})
 				}
 				if showName {
-					ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)
+					ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine().Shrink(0)
 				}
 			}
 			sessTitle := tx.AgentUntitledSession()
@@ -397,15 +397,15 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				if agentTitle {
 					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
 						BlockID: blk.ID, Source: sessTitle, Title: true,
-						FontSize: m.FontSize, FontWeight: 500, MaxLines: 1,
+						FontSize: kit.FontBody, FontWeight: kit.WeightMedium, MaxLines: 1,
 						Tone: hdrTextColor, ToneOverride: true,
 					}); ok {
 						md.Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, cleanAgentLabel(sessTitle)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
+						ui.Text(c, cleanAgentLabel(sessTitle)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
 					}
 				} else {
-					ui.Text(c, sessTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
+					ui.Text(c, sessTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
 				}
 			})
 			sessBtn.OnClick(func() {
@@ -416,7 +416,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 		} else if blk.Kind == kit.BlockKindGitChanges || blk.SessionID != "" {
 			hdrIcon := w.BlockIcon(blk)
 			hdrIcon.StandardView(c, hdrIconColor).Shrink(0)
-			ui.Text(c, w.BlockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, w.BlockTitle(tx, blk)).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		}
 		if isCreationPane && hc.creationStatusPill {
 			if _, _, _, _, popOpen := w.host.ChatPaneUIState(blk.ID); popOpen != nil {

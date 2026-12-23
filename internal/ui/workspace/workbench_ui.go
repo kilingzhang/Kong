@@ -116,16 +116,16 @@ func (w *Controller) renderWorkbenchAIChatToggleButton(c *ui.Context, rc *rightP
 }
 
 func (w *Controller) renderDockedWorkbenchChatHeaderTitle(c *ui.Context, hc *leafHeaderCtx, proj agentproto.Project, hasProj bool) {
-	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
+	t, p, tx := hc.t, hc.p, hc.tx
 	blk, hdrTextColor := hc.blk, hc.hdrTextColor
 	kit.RpSideChatIcon.StandardView(c, p.Accent).Shrink(0)
 	if hasProj {
-		ui.Text(c, proj.Name).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
-		ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, proj.Name).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
+		ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine().Shrink(0)
 	} else if blk.WorkbenchMode == kit.WorkbenchModeHost {
 		hostName := kit.FirstDisplayHostLabelOr(kit.NormalizeServerID(blk.ServerID), w.host.MobileServerLabel(blk.ServerID))
-		ui.Text(c, hostName).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
-		ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, hostName).FontSize(kit.FontBody).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
+		ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine().Shrink(0)
 	} else if strings.TrimSpace(blk.ExplorerRoot) != "" {
 		dirName := kit.RemotePathBase(blk.ExplorerRoot)
 		if dirName == "" || dirName == "." || dirName == "/" {
@@ -135,7 +135,7 @@ func (w *Controller) renderDockedWorkbenchChatHeaderTitle(c *ui.Context, hc *lea
 			Background(p.SurfaceSubtle).Children(func() {
 			ui.Text(c, dirName).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
 		})
-		ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)
+		ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine().Shrink(0)
 	}
 	sessTitle := tx.WorkbenchNewDraftChat()
 	if blk.SessionID != "" {
@@ -153,7 +153,7 @@ func (w *Controller) renderDockedWorkbenchChatHeaderTitle(c *ui.Context, hc *lea
 		swBtn.Background(p.Hover)
 	}
 	swBtn.Children(func() {
-		ui.Text(c, sessTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
+		ui.Text(c, sessTitle).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
 		kit.WSChevronDownIcon.StandardView(c, p.Muted).Shrink(0)
 	})
 	swBtn.OnClick(func() {

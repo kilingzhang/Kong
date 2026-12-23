@@ -549,7 +549,7 @@ func (s *Controller) renderDesktopTriageBar(
 		},
 	}
 
-	pillFont := max(float32(11), m.FontSize-2)
+	pillFont := kit.FontCaption
 	ui.Row(c.Key("sidebar-desktop-triage-bar")).
 		FillWidth().Height(26).Shrink(0).Padding(1, 2).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(3).AlignItems(ui.Center).Children(func() {
@@ -754,7 +754,7 @@ func (s *Controller) renderDesktopFilterEmptyState(c *ui.Context, sec sidebarSec
 	}
 	showAll := tx.SidebarShowAllSessions()
 	ui.Column(c.Key("sidebar-desktop-filter-empty")).FillWidth().Padding(24, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, msg).FontSize(max(12, sec.m.FontSize-1)).TextColor(sideTones.Section).TextAlign(ui.Center)
+		ui.Text(c, msg).FontSize(kit.FontLabel).TextColor(sideTones.Section).TextAlign(ui.Center)
 		btn := ui.ButtonBase(c.Key("sidebar-desktop-filter-reset")).
 			Height(24).Radius(6).Padding(0, 10).Center().Shrink(0).
 			Border(0.5, p.Border).Label(showAll)
@@ -767,7 +767,7 @@ func (s *Controller) renderDesktopFilterEmptyState(c *ui.Context, sec sidebarSec
 			tone = p.Text
 		}
 		btn.Children(func() {
-			ui.Text(c, showAll).FontSize(max(11.5, sec.m.FontSize-1.5)).FontWeight(500).TextColor(tone).SingleLine()
+			ui.Text(c, showAll).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
 		})
 		btn.OnClick(func() {
 			s.h.TouchHapticSelection(c)

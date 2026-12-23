@@ -6,9 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// DefaultMonoFont is the fallback monospace font stack used by code/card controls.
-const DefaultMonoFont = "SF Mono, Menlo, monospace"
-
 // AgentReqScrollbarStyle returns the subtle slim scrollbar style used inside
 // request and timeline trays.
 func AgentReqScrollbarStyle(tones AgentTones) ui.ScrollbarStyle {
@@ -112,7 +109,7 @@ func AgentRenderKeycap(c *ui.Context, dark bool, p Palette, tones AgentTones, gl
 		bg = ui.RGB(255, 255, 255).Alpha(0.085)
 	}
 	capBox.Background(bg).Border(0.5, tones.CardBorder.Alpha(0.65)).Children(func() {
-		ui.Text(c, glyph).Font(DefaultMonoFont).FontSize(9.5).FontWeight(500).
+		ui.Text(c, glyph).Font(SystemCodeFont).FontSize(FontMicro).FontWeight(WeightMedium).
 			TextColor(tones.Secondary).SingleLine()
 	})
 }

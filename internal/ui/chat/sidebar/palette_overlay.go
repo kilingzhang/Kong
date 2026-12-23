@@ -340,7 +340,7 @@ func paletteSessionSearchQuery(raw string) string {
 }
 
 func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRenderCtx) {
-	t, p, tones, m, tx := qc.t, qc.p, qc.tones, qc.m, qc.tx
+	t, p, tones, tx := qc.t, qc.p, qc.tones, qc.tx
 	sections, entries := qc.sections, qc.entries
 	sheet, sheetMaxListH, touch := qc.sheet, qc.sheetMaxListH, qc.touch
 	total := len(entries)
@@ -456,7 +456,7 @@ func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPalett
 			for _, vr := range vrows[firstVis:lastVis] {
 				if vr.isHeader {
 					ui.Row(c.Key("palette-sec-"+vr.secKey)).Height(22).Padding(2, 10, 0, 10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, vr.secTitle).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(600).
+						ui.Text(c, vr.secTitle).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 							TextColor(tones.Tertiary).SingleLine()
 					})
 					continue
@@ -516,7 +516,7 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			if chipName == "" {
 				chipName = cleanAgentLabel(entry.Title)
 			}
-			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: chipName, Size: 20, Radius: 5, FontSize: 9.5, ErrState: entry.danger})
+			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: chipName, Size: 20, Radius: 5, ErrState: entry.danger})
 		case PaletteEntryTerminal:
 			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
 				kit.TerminalIcon.StandardView(c, tones.Secondary)
@@ -525,7 +525,7 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			if entry.Key == "proj-add" {
 				kit.AgentFolderPlusIcon.StandardView(c, tones.Secondary).Shrink(0)
 			} else {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: entry.Title, Size: 20, Radius: 5, FontSize: 9.5})
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: entry.Title, Size: 20, Radius: 5})
 			}
 		default:
 			kit.AgentSquarePenIcon.StandardView(c, tones.Secondary).Shrink(0)

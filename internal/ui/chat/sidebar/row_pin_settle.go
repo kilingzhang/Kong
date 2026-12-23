@@ -6,7 +6,7 @@ import (
 )
 
 func (s *Controller) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc *sidebarRowRenderCtx, rowPadV, rowPadH float32) {
-	p, m, tx, sess := rc.p, rc.m, rc.tx, rc.sess
+	p, tx, sess := rc.p, rc.tx, rc.sess
 	keyPrefix, actionLabel, actionIcon := rc.keyPrefix, rc.actionLabel, rc.actionIcon
 	titleLineH, pinW, pinH := rc.titleLineH, rc.pinW, rc.pinH
 	sideTones := rc.sideTones
@@ -61,7 +61,7 @@ func (s *Controller) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Elem
 		}
 		action.Children(func() {
 			actionIcon.StandardView(c, tone).Shrink(0)
-			ui.Text(c, actionLabel).FontSize(max(11, m.FontSize-2)).FontWeight(400).
+			ui.Text(c, actionLabel).FontSize(kit.FontCaption).FontWeight(kit.WeightRegular).
 				TextColor(tone).SingleLine().Shrink(0)
 		})
 		action.OnClick(func() { s.h.ToggleSessionSettled(sess.ID) })

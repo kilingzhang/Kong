@@ -75,7 +75,7 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 	case fp.loading:
 		ui.Column(c.Key("fp-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
-			ui.Text(c, tx.FilePreviewLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
+			ui.Text(c, tx.FilePreviewLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
 	case fp.kind == fileKindNotFound:
 		ex.renderEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), ex.retryLoadAction(c, p, tx, blockID, fp))

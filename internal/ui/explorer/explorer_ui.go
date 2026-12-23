@@ -78,7 +78,7 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		if ep.loading[root] {
 			ui.Column(c.Key("explorer-loading-" + blk.ID)).Fill().Center().Gap(8).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
-				ui.Text(c, tx.ExplorerLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
+				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			return
 		}

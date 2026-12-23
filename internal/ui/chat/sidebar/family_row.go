@@ -177,7 +177,7 @@ func (s *Controller) renderFamilyQuietFoldRow(
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(max(11, m.FontSize-2)).FontWeight(400).
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightRegular).
 			FontFeatures("tnum").TextColor(tone).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		kit.RenderDisclosureChevron(c, 10, 0.68, 0, tone)
 	})
@@ -217,11 +217,9 @@ func (s *Controller) renderFamilyToggleBar(
 	} else if phoneRoot {
 		barRadius = 8
 	}
-	metaFontSize := max(float32(11), m.FontSize-2)
-	badgeFontSize := max(float32(10.5), metaFontSize-0.5)
+	metaFontSize := kit.FontCaption
 	if phoneRoot {
-		metaFontSize = max(12, m.FontSize-1)
-		badgeFontSize = max(11.5, metaFontSize-0.5)
+		metaFontSize = kit.FontLabel
 	}
 
 	tip := tx.SidebarFamilyExpandTooltip()
@@ -302,10 +300,10 @@ func (s *Controller) renderFamilyToggleBar(
 		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 			if dropHover {
 				ui.Text(c, tx.SidebarFamilyDropHere()).
-					FontSize(badgeFontSize).FontWeight(500).
+					FontSize(metaFontSize).FontWeight(kit.WeightMedium).
 					TextColor(p.Accent).SingleLine().Shrink(0)
 			} else {
-				s.renderFamilySummaryBadges(c, spec, summary, badgeFontSize)
+				s.renderFamilySummaryBadges(c, spec, summary, metaFontSize)
 			}
 			kit.RenderDisclosureChevron(c, 12, 0.72, prog*90, sideTones.Meta)
 		})

@@ -124,7 +124,7 @@ func (a *Controller) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentS
 }
 
 func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceSpec, args AgentComposerDeckArgs) {
-	t, p, tones, m, tx, pv, sess := args.T, args.P, args.Tones, args.M, args.Tx, args.Pv, args.Sess
+	t, p, tones, tx, pv, sess := args.T, args.P, args.Tones, args.Tx, args.Pv, args.Sess
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	reviewKey := AgentPendingOpKey(AgentPendingReview, sess.ID)
 	reviewPending := a.AgentPendingOpActive(c, reviewKey)
@@ -193,7 +193,7 @@ func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceS
 		kit.AgentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 		inBox.Children(func() {
 			in := ui.TextInputBase(c.Key(keyID), fieldPtr).FillWidth().MinWidth(0).
-				FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
+				FontSize(kit.FontBody).TextColor(p.Text).
 				Placeholder(ph).PlaceholderColor(tones.Tertiary).Label(ph)
 			if autoFocus := ui.Local(in, "review-in-autofocus", func() bool { return false }); !*autoFocus {
 				*autoFocus = true

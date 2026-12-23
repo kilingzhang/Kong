@@ -274,7 +274,7 @@ func SettingsUnavailable(c *ui.Context, label string) {
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
-	fontSize := float32(12)
+	fontSize := FontLabel
 	if UsesTouchControls(c) {
 		h = max(h, 38)
 		padX = 14

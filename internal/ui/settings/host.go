@@ -49,12 +49,11 @@ type AdaptiveSheetGestureOpts struct {
 
 // ProjectMonogramOpts renders a project avatar monogram badge.
 type ProjectMonogramOpts struct {
-	Dark     bool
-	Palette  kit.Palette
-	Name     string
-	Size     float32
-	Radius   float32
-	FontSize float32
+	Dark    bool
+	Palette kit.Palette
+	Name    string
+	Size    float32
+	Radius  float32
 }
 
 // TerminalPreviewTheme carries resolved terminal colors and font metrics
@@ -250,6 +249,9 @@ type Host interface {
 	RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color)
 	// DevicesPageTitle names a device's page or one of its pages.
 	DevicesPageTitle(tx locales.Messages, subpage string) string
+	// ReachableDevices lists the devices whose settings can be opened, this
+	// device first.
+	ReachableDevices(c *ui.Context, tx locales.Messages, p kit.Palette) []kit.DeviceSummary
 	DiscoverRemoteHostsAsync()
 	EnsureRemoteHostStatus(force bool)
 	OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func())

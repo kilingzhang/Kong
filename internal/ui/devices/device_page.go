@@ -150,8 +150,7 @@ func (d *Controller) Summary(tx locales.Messages, p kit.Palette, serverID string
 		if item.server == "" || item.server != sid {
 			continue
 		}
-		st := d.deviceItemStatus(tx, p, item)
-		out := kit.DeviceSummary{Name: item.name, Status: st.word, Dot: st.dot, Online: st.online}
+		out := d.itemSummary(tx, p, item)
 		view := deviceNodeView{serverID: sid, isIngress: sid == localServerID}
 		if view.isIngress {
 			view.status = d.host.LocalServerSnapshot().Status
@@ -162,6 +161,28 @@ func (d *Controller) Summary(tx locales.Messages, p kit.Palette, serverID string
 		return out, true
 	}
 	return kit.DeviceSummary{}, false
+}
+
+// Reachable lists the user's devices that requests can go to, this device
+// first, as the Devices page orders and names them.
+func (d *Controller) Reachable(c *ui.Context, tx locales.Messages, p kit.Palette) []kit.DeviceSummary {
+	var out []kit.DeviceSummary
+	for _, item := range d.yourDeviceItems(tx) {
+		if item.server == "" {
+			continue
+		}
+		summary := d.itemSummary(tx, p, item)
+		if item.self {
+			summary.Badge = d.thisDeviceBadge(c, tx)
+		}
+		out = append(out, summary)
+	}
+	return out
+}
+
+func (d *Controller) itemSummary(tx locales.Messages, p kit.Palette, item deviceItem) kit.DeviceSummary {
+	st := d.deviceItemStatus(tx, p, item)
+	return kit.DeviceSummary{ServerID: item.server, Name: item.name, Status: st.word, Dot: st.dot, Online: st.online}
 }
 
 // thisDeviceBadge is the small badge after this device's own name. No
@@ -338,7 +359,7 @@ func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locale
 	st := d.deviceItemStatus(tx, p, item)
 	touch := kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c)
 	minH := float32(44)
-	nameSize := float32(13)
+	nameSize := kit.FontBody
 	if touch {
 		minH, nameSize = 54, kit.FontHeading
 	}

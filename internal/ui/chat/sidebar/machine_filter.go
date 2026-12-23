@@ -48,8 +48,8 @@ func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit
 	}
 	btn.Children(func() {
 		kit.SidebarMachineIcon.StandardView(c, tone).Shrink(0)
-		ui.Text(c, tx.SidebarShowChatsFrom()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
-		ui.Text(c, value).FontSize(max(12, m.FontSize-0.5)).TextColor(tone).
+		ui.Text(c, tx.SidebarShowChatsFrom()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, value).FontSize(kit.FontBody).TextColor(tone).
 			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
 		kit.RenderDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
 	})
@@ -74,9 +74,9 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 	}
 	back.Children(func() {
 		kit.NavBackIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, tx.SidebarDevices()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, tx.SidebarDevices()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
 		if filtered {
-			ui.Text(c, summary).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Accent).
+			ui.Text(c, summary).FontSize(kit.FontLabel).TextColor(p.Accent).
 				Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
 		}
 	})
@@ -105,13 +105,13 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 				}
 				btn.Children(func() {
 					kit.SidebarMachineIcon.StandardView(c, tones.Secondary).Shrink(0)
-					lbl := ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
+					lbl := ui.Text(c, name).FontSize(kit.FontBody).TextColor(p.Text).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					if selected {
 						lbl.FontWeight(kit.WeightMedium)
 					}
 					if status != "" {
-						ui.Text(c, status).FontSize(max(11, m.FontSize-2)).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, status).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					}
 					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 						if isAll {

@@ -26,7 +26,7 @@ func (s *Controller) compactRowButtonBase(
 }
 
 func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
-	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
+	t, p, tx := rc.t, rc.p, rc.tx
 	sess := rc.sess
 	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
@@ -40,7 +40,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	btn.FillWidth().Shrink(0).MinWidth(0).Padding(0, 8, 0, 8).
 		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(rc))
 	showReopen := rowHovered || btn.Focused() || s.h.UseTouchUI(c)
-	metaFontSize := max(float32(11), m.FontSize-2)
+	metaFontSize := kit.FontCaption
 	// With one machine picked as the filter, only a session sent elsewhere has
 	// something to add.
 	showDevices := rc.devices.Files != "" && (rc.devices.Sent() || len(s.search.MachineFilterIDs) != 1)
@@ -54,9 +54,9 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 	hasSep := false
 	btn.Children(func() {
 		if active || rowHovered {
-			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: monogramSize, Radius: monogramRadius, FontSize: 7.5})
+			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projLabel, Size: monogramSize, Radius: monogramRadius})
 		} else {
-			kit.RenderMutedProjectMonogram(c, p, projLabel, monogramSize, monogramRadius, 7.5)
+			kit.RenderMutedProjectMonogram(c, p, projLabel, monogramSize, monogramRadius)
 		}
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
 			if statusTip != "" {
@@ -66,7 +66,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 				s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
 					Theme: t, Session: sess, Source: title,
-					FontSize: max(12, m.FontSize-0.5), FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
+					FontSize: kit.FontBody, FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
 				}).
 					Shrink(1).MinWidth(0)
 			})
@@ -134,7 +134,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 }
 
 func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
-	t, p, m := rc.t, rc.p, rc.m
+	t, p := rc.t, rc.p
 	sess := rc.sess
 	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
@@ -153,7 +153,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 			padRight += pinW + 4
 		}
 	}
-	metaFontSize := max(float32(11), m.FontSize-2)
+	metaFontSize := kit.FontCaption
 
 	btn := s.compactRowButtonBase(c, row, rc, openSession)
 	btn.FillWidth().Shrink(0).MinWidth(0).Padding(rowPadV, padRight, rowPadV, rowPadH).
@@ -164,7 +164,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 		if rc.flags.meta == rowMetaProject {
 			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
 				Dark: t.Dark, P: p, Name: projLabel,
-				Size: monogramSize, Radius: monogramRadius, FontSize: 7.5,
+				Size: monogramSize, Radius: monogramRadius,
 			})
 		}
 		if statusTip != "" {
@@ -174,7 +174,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 			lbl := s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
 				Theme: t, Session: sess, Source: title,
-				FontSize: max(12, m.FontSize-0.5), FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
+				FontSize: kit.FontBody, FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
 			}).
 				Shrink(1).MinWidth(0)
 			if sess.TitlePending {

@@ -17,6 +17,7 @@ import (
 )
 
 type fakeHost struct {
+	devices                  []kit.DeviceSummary
 	confirmTitle             string // the last question asked before something is deleted
 	confirmYes               func()
 	botAlerts, alertsRefused bool
@@ -217,6 +218,9 @@ func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                    
 func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
 func (f *fakeHost) DevicesPageTitle(_ locales.Messages, subpage string) string {
 	return "title of " + subpage
+}
+func (f *fakeHost) ReachableDevices(_ *ui.Context, _ locales.Messages, _ kit.Palette) []kit.DeviceSummary {
+	return f.devices
 }
 func (f *fakeHost) DiscoverRemoteHostsAsync()     {}
 func (f *fakeHost) EnsureRemoteHostStatus(_ bool) {}

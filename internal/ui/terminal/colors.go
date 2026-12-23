@@ -113,8 +113,9 @@ func (c *Controller) appTheme(dark bool) *Theme {
 	return out
 }
 
-// FontFromConfig converts TerminalPreferences into a renderer Font specification.
-func FontFromConfig(tp prefs.TerminalPreferences) Font {
+// FontFromConfig converts TerminalPreferences into a renderer Font
+// specification. codeFont is the person's choice for code.
+func FontFromConfig(tp prefs.TerminalPreferences, codeFont string) Font {
 	size := float32(tp.FontSize)
 	if size <= 0 {
 		size = 13
@@ -124,7 +125,7 @@ func FontFromConfig(tp prefs.TerminalPreferences) Font {
 		lineHeight = 1.15
 	}
 	return Font{
-		Family:     strings.TrimSpace(tp.FontFamily),
+		Family:     kit.TerminalFont(tp.FontFamily, codeFont),
 		Size:       size,
 		LineHeight: lineHeight,
 		CellWidth:  1.0,
@@ -132,7 +133,7 @@ func FontFromConfig(tp prefs.TerminalPreferences) Font {
 }
 
 func (c *Controller) fontFromPrefs() Font {
-	return FontFromConfig(c.host.TerminalPrefs())
+	return FontFromConfig(c.host.TerminalPrefs(), c.host.CodeFontChoice())
 }
 
 // TransparentFromPrefs reports whether desktop terminal surfaces should use glass transparency.

@@ -65,6 +65,9 @@ type Host interface {
 	Msg() locales.Messages
 	Material() int
 	TerminalPrefs() prefs.TerminalPreferences
+	// CodeFontChoice is the font the person picked for code, "" for the
+	// system's.
+	CodeFontChoice() string
 	NotificationPrefs() prefs.NotificationPreferences
 	ApplyFontZoom(reset bool, steps int)
 	ActiveAppTheme(dark bool) (prefs.AppTheme, bool)

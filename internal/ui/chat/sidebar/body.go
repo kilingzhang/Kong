@@ -51,7 +51,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 
 		if !hasProjects {
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
-				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
+				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(kit.FontLabel).TextColor(sideTones.Section)
 			})
 			if !s.h.PhoneBottomDockActive() {
 				s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
@@ -295,12 +295,12 @@ func (s *Controller) sidebarSessionRowHeightForDensity(c *ui.Context, m kit.UIMe
 		return h
 	case rowDensityCompact:
 		if phoneRoot {
-			return max(58, m.FontSize*2+28)
+			return 58
 		}
-		return kit.WorkspaceControlSize(c, max(28, m.FontSize+15))
+		return kit.WorkspaceControlSize(c, 28)
 	default:
 		if phoneRoot {
-			return max(58, m.FontSize*2+28)
+			return 58
 		}
 		return SessionCardHeight()
 	}

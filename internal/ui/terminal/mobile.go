@@ -511,9 +511,6 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 	tx := ctrl.host.Tx(c)
 	th := ctrl.appTheme(c.Theme().Dark)
 	font := ctrl.fontFromPrefs()
-	if font.Family == "" {
-		font.Family = "monospace"
-	}
 	type termCellWCacheKey struct{}
 	type termCellWCache struct {
 		family string
