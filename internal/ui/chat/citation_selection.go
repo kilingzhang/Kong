@@ -50,6 +50,9 @@ type ChatSelectionContext struct {
 	OwnerChat *kit.UIBlock
 	Bounds    ui.Rect
 	Clear     func()
+	// Quote takes a quote of the text into the message box of the pane it is
+	// in, when that is not a chat's.
+	Quote func(text string)
 }
 
 // chatSelectionAction describes one action button rendered inside the floating
@@ -73,6 +76,7 @@ type ChatSelectionActionProvider func(a *Controller, tx locales.Messages, blk *k
 type ChatSelectionActionRegistry struct {
 	defaultsRegistered bool
 	Providers          []ChatSelectionActionProvider
+	copied             selectionCopied
 }
 
 func (a *Controller) RegisterChatSelectionAction(prov ChatSelectionActionProvider) {
@@ -90,8 +94,10 @@ func (a *Controller) EnsureDefaultChatSelectionActions() {
 	a.SelectionActions.defaultsRegistered = true
 	a.SelectionActions.Providers = append(a.SelectionActions.Providers,
 		builtInCiteSelectionAction,
+		builtInCopySelectionAction,
 		builtInTranslateSelectionAction,
 		builtInSpeakSelectionAction,
+		builtInSearchSelectionAction,
 	)
 }
 
@@ -136,6 +142,21 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 	}
 	if strings.TrimSpace(sel.Text) == "" {
 		return nil
+	}
+	if sel.Source.Kind == "hive" {
+		if sel.Quote == nil {
+			return nil
+		}
+		label := tx.AgentCiteSelection()
+		return &ChatSelectionAction{
+			ID: "cite", Label: label, Tooltip: label, Icon: &kit.QuoteIcon, Order: 10,
+			OnInvoke: func(_ *ui.Context, _ *kit.UIBlock, _ *PaneView, selCtx ChatSelectionContext) {
+				selCtx.Quote(FormatPanelSelectionQuote(selCtx.Text))
+				if selCtx.Clear != nil {
+					selCtx.Clear()
+				}
+			},
+		}
 	}
 	targetChat := a.resolveSelectionTargetChat(blk, sel.OwnerChat)
 	canSummon := targetChat == nil && blk != nil && a.Host.CanSummonWorkbenchChatForBlock(blk.ID)
@@ -792,6 +813,7 @@ func (a *Controller) RenderPanelSelectionOverlay(c *ui.Context, host ui.Element,
 		Text:      selText,
 		Source:    st.Source,
 		OwnerChat: ownerChat,
+		Quote:     args.Quote,
 		Bounds: ui.Rect{
 			X: selMinX,
 			Y: selTop,
@@ -827,6 +849,7 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 	if hostBounds.W <= 0 || hostBounds.H <= 0 {
 		return
 	}
+	a.SelectionActions.copied.expire(c)
 	actions := a.collectChatSelectionActions(tx, blk, pv, selCtx)
 	if len(actions) == 0 {
 		return
@@ -865,17 +888,25 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 		radius = height / 2
 		textSize = kit.FontBody
 	}
-	width := float32(0)
+	width, iconsWidth := float32(0), float32(0)
 	for i, act := range actions {
 		if i > 0 {
-			width += 1
+			width++
+			iconsWidth++
 		}
 		labelWidth, _ := c.MeasureText(0, ui.Span{Text: act.Label, Size: textSize, Weight: kit.WeightMedium})
 		btnW := labelWidth + 2*padX
 		if act.Icon != nil {
 			btnW += kit.UIIconSize + gap
+			iconsWidth += kit.UIIconSize + 2*padX
+		} else {
+			iconsWidth += btnW
 		}
 		width += btnW
+	}
+	iconsOnly := width > hostBounds.W-2*inset
+	if iconsOnly {
+		width = iconsWidth
 	}
 	x := max(inset, min(rect.X+rect.W-hostBounds.X, hostBounds.W-width-inset))
 	y := rect.Y + rect.H + vertGap - hostBounds.Y
@@ -907,7 +938,7 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 	}
 	bar := ui.Row(c.Key("selection-toolbar-"+barKeyID)).
 		Height(height).Radius(radius).AlignItems(ui.Center).
-		Absolute().Left(x).Top(y).ZIndex(30).Clip().
+		Absolute().Left(x).Top(y).ZIndex(30).Clip().KeepFocus().
 		Background(p.SurfaceRaised).
 		Border(1, p.Text.Alpha(.14)).
 		Shadow(0, 3, 8, 0, ui.RGBA(0, 0, 0, .18))
@@ -945,7 +976,9 @@ func (a *Controller) renderSelectionToolbarBar(c *ui.Context, host ui.Element, a
 				if act.Icon != nil {
 					act.Icon.StandardView(c, ink)
 				}
-				ui.Text(c, act.Label).FontSize(textSize).FontWeight(500).TextColor(ink).SingleLine()
+				if !iconsOnly || act.Icon == nil {
+					ui.Text(c, act.Label).FontSize(textSize).FontWeight(kit.WeightMedium).TextColor(ink).SingleLine()
+				}
 			})
 			if !act.Disabled && act.OnInvoke != nil {
 				btn.OnClick(func() {

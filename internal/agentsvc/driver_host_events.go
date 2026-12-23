@@ -436,7 +436,7 @@ func (s *Service) HandleUpstreamThreadReverted(threadID string) {
 		return
 	}
 	sess, _, ok := s.store.FindSessionByThreadID(threadID)
-	if !ok {
+	if !ok || s.isRollingBack(sess.ID) { // Kong's own rollback reports itself
 		return
 	}
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
@@ -617,7 +617,7 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 	turnStartedAt := s.resolveTurnStartedAt(sessionID, false, nowMs)
 	s.clearHeldTurnCompletion(sessionID)
 	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
-		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, nowMs)
+		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, threadID, nowMs)
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.TurnStartPending = true

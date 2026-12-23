@@ -207,16 +207,15 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 						}
 						if checkout.Label != "" || checkout.IsWorktree {
 							kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
-								Dark:          t.Dark,
-								Palette:       p,
-								Display:       checkout,
-								FontSize:      11.5,
-								IconSize:      10.5,
-								BadgeFontSize: 9.5,
-								PillHeight:    15,
-								LabelColor:    sideTones.Meta,
-								Shrink:        2,
-								Tooltip:       kit.SessionCheckoutTooltip(tx, checkout),
+								Dark:       t.Dark,
+								Palette:    p,
+								Display:    checkout,
+								FontSize:   kit.FontLabel,
+								IconSize:   10.5,
+								PillHeight: 15,
+								LabelColor: sideTones.Meta,
+								Shrink:     2,
+								Tooltip:    kit.SessionCheckoutTooltip(tx, checkout),
 							})
 						}
 					})
@@ -309,6 +308,9 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 		effEngine = s.effectiveSessionEngine(sess)
 	}
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
+	if devices.Engine == "" {
+		devices.Engine, devices.EngineLabel = effEngine, engineLabel
+	}
 	modelLabel := strings.TrimSpace(sel.ModelLabel)
 	if sel.Orchestrator {
 		engineLabel = tx.SchedOrcCapsuleLabel()

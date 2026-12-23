@@ -48,7 +48,7 @@ func TestWave1AttachmentPromptSuggestionSuppression(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, _, _, err = svc.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "thr-sugg", 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "thr-sugg", 1000)
 		return true
 	})
 	if err != nil {

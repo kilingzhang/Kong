@@ -295,8 +295,8 @@ func RenderApprovalText(
 				spans = append(spans, ui.Span{
 					Text:            seg.Text,
 					Font:            font,
-					Size:            max(9.5, fontSize-0.5),
-					Weight:          600,
+					Size:            fontSize,
+					Weight:          WeightStrong,
 					Color:           p.WarningOnContainer,
 					Background:      p.WarningContainer,
 					BorderWidth:     0.75,

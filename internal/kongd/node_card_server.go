@@ -18,7 +18,7 @@ import (
 // It reads nothing guarded by s.mu.
 func (s *Server) nodeCapabilities() *kongproto.NodeCapabilities {
 	hostname, _ := os.Hostname()
-	features := []string{"agent", "terminal", "fs", "p2p"}
+	features := []string{"agent", "terminal", "fs", "p2p", kongproto.FeatureChatHome}
 	var screenOK, axOK, remoteOK bool
 	if s.remoteHost != nil {
 		st := s.remoteHost.Status(remoteHostSubject{})

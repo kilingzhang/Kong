@@ -11,7 +11,6 @@ import (
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
 	"kong/internal/client/gateway"
-	"kong/internal/kongrpc"
 	markdownui "kong/internal/ui/chat/markdown"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
@@ -112,7 +111,7 @@ func (h *userBubbleTestHost) Voice() *voiceui.Controller               { return 
 func (h *userBubbleTestHost) Material() int                            { return 0 }
 func (h *userBubbleTestHost) AgentMotionDisabled(*ui.Context) bool     { return true }
 func (h *userBubbleTestHost) ServerConnected() bool                    { return false }
-func (h *userBubbleTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, string, bool) func(string) (ui.ImageSource, error) {
+func (h *userBubbleTestHost) NewMarkdownImageLoader([]string, string, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 func (h *userBubbleTestHost) EngineInstalledStatusForServer(string, string) (bool, bool) {

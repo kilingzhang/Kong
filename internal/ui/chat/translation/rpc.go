@@ -2,6 +2,7 @@ package translation
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 	"unicode"
@@ -11,6 +12,7 @@ import (
 	"kong/internal/citation"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/translate"
 )
 
 // CommitNodeConfig mutates and persists target node's translation backend
@@ -673,20 +675,12 @@ func (c *Controller) runSelectionTranslation(
 	}
 	go func() {
 		defer cancel()
-		var out kongrpc.MeshTranslateInvokeOutput
 		req := kongrpc.MeshTranslateInvokeInput{
 			Op:       op,
 			Text:     text,
 			Learning: learning,
 		}
-		err := c.host.CallNode(ctx, targetNodeID, "plugin.translation.translate", req, &out)
-		if err != nil && ctx.Err() == nil && c.host.TargetNodeID(targetNodeID) != "" {
-			var fallbackOut kongrpc.MeshTranslateInvokeOutput
-			if fbErr := c.host.CallNode(ctx, "", "plugin.translation.translate", req, &fallbackOut); fbErr == nil {
-				out = fallbackOut
-				err = nil
-			}
-		}
+		out, err := c.translateOn(ctx, targetNodeID, req)
 		c.PostUIUpdate(func() {
 			pop := getPopup()
 			if pop == nil || pop.ReqID != reqID {
@@ -705,6 +699,66 @@ func (c *Controller) runSelectionTranslation(
 				pop.Phrases = out.Phrases
 			}
 			c.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+// translateOn asks targetNodeID to translate, and this device when it cannot.
+func (c *Controller) translateOn(ctx context.Context, targetNodeID string, req kongrpc.MeshTranslateInvokeInput) (kongrpc.MeshTranslateInvokeOutput, error) {
+	var out kongrpc.MeshTranslateInvokeOutput
+	err := c.host.CallNode(ctx, targetNodeID, "plugin.translation.translate", req, &out)
+	if err != nil && ctx.Err() == nil && c.host.TargetNodeID(targetNodeID) != "" {
+		var own kongrpc.MeshTranslateInvokeOutput
+		if c.host.CallNode(ctx, "", "plugin.translation.translate", req, &own) == nil {
+			return own, nil
+		}
+	}
+	return out, err
+}
+
+// documentTimeout covers one request for pieces of a document, with the
+// server asking its model again for those it got wrong.
+const documentTimeout = 4 * time.Minute
+
+// DocumentRequest is consecutive pieces of a Markdown document to translate.
+type DocumentRequest struct {
+	TargetNodeID string
+	Pieces       []string
+	ToEnglish    bool
+	Outline      string
+	// Force asks the model again for what is already saved.
+	Force bool
+}
+
+// TranslateDocument translates the pieces of req and calls done on the UI
+// thread with one translation for each, "" for one that could not be
+// translated, unless ctx ended first.
+func (c *Controller) TranslateDocument(ctx context.Context, req DocumentRequest, done func(translated []string, errText string)) {
+	if c == nil || c.host == nil || len(req.Pieces) == 0 {
+		return
+	}
+	in := kongrpc.MeshTranslateInvokeInput{Op: "analyze_chinese", Document: true, ContextHint: req.Outline, Force: req.Force}
+	if req.ToEnglish {
+		in.Op = "to_english"
+	}
+	for _, piece := range req.Pieces {
+		in.Batch = append(in.Batch, translate.BatchSegment{Text: piece})
+	}
+	go func() {
+		callCtx, cancel := context.WithTimeout(ctx, documentTimeout)
+		defer cancel()
+		out, err := c.translateOn(callCtx, req.TargetNodeID, in)
+		if err == nil && len(out.BatchTranslated) != len(req.Pieces) {
+			err = errors.New("translation does not match the document")
+		}
+		c.PostUIUpdate(func() {
+			switch {
+			case ctx.Err() != nil:
+			case err != nil:
+				done(nil, c.host.FormatError(err))
+			default:
+				done(out.BatchTranslated, "")
+			}
 		})
 	}()
 }

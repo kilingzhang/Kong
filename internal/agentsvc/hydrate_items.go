@@ -299,7 +299,12 @@ func shrinkTurnTraceFields(items []agentproto.TurnItem, traceLimit, outputLimit,
 				it.DetailTruncated = true
 			}
 		}
-		if isPrimaryTurnProseKind(it.Kind) {
+		if isPrimaryTurnProseKind(it.Kind) || it.Status == "running" {
+			continue
+		}
+		// Cards such as a rendered chart are drawn from the tool's short
+		// result, so it stays whole.
+		if it.Kind == "mcp_tool" && len(it.Text)+len(it.Output) <= inlineResultBytes {
 			continue
 		}
 		if it.Kind == agentproto.TurnItemKindNotification {

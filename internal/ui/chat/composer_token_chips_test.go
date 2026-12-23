@@ -67,12 +67,12 @@ func TestAgentComposerTokenChipSelection(t *testing.T) {
 
 func TestAgentComposerDraftHasSkill(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		draft  string
-		skill  string
-		start  int
-		end    int
-		want   bool
+		name  string
+		draft string
+		skill string
+		start int
+		end   int
+		want  bool
 	}{
 		{name: "same skill elsewhere", draft: "plan $slides $app", skill: "slides", start: 13, end: 16, want: true},
 		{name: "only the trigger", draft: "plan $slides", skill: "slides", start: 5, end: 12, want: false},

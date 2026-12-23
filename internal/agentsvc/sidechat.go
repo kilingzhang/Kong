@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -50,8 +49,8 @@ func (s *Service) CreateSideChat(opts agentproto.CreateSideChatOptions) (agentpr
 	if parent.ArchivedAt != nil {
 		return reject("archived_parent", parent, errors.New("the parent session is archived"))
 	}
-	if _, err := os.Stat(proj.RootPath); err != nil {
-		return reject("project_stat", parent, fmt.Errorf("project directory unavailable: %w", err))
+	if err := checkProjectFolder(proj); err != nil {
+		return reject("project_stat", parent, err)
 	}
 	sess, snap, err := s.store.CreateSideChatSession(parent, opts.Title, sideChatSelection(parent, opts), opts.RuntimeMode)
 	if err != nil {

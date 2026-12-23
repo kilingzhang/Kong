@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -326,79 +325,6 @@ func TestAgentTurnEndMsFor(t *testing.T) {
 	sv.Disclosures.TurnDurationMs = map[string]int64{}
 	if got := chat.AgentTurnEndMsFor(sv, &chat.AgentRenderItem{TurnID: "t2"}); got != 1_500 {
 		t.Fatalf("start plus summed item duration = %d, want 1500", got)
-	}
-}
-
-func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
-	h := newAgentTestHarness(t, nil)
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(h.svc)
-	proj, _, err := h.svc.AddProject("rollback-100", h.repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sess, snap, err := h.svc.CreateSession(proj.ID, "Rollback 100", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.chatCtrl().ApplyAgentIndex(snap)
-	tt := newTester(t, a)
-	a.chatCtrl().BindActivePaneToSession(sess.ID)
-	tt.Frame()
-	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
-	user := &chat.AgentRenderItem{
-		ID: "u-100", TurnID: "turn-100", Kind: "user", Text: "change 100 files",
-		Status: "completed", Completed: true, SentAtMs: time.Now().UnixMilli(),
-	}
-	sv.Items = []*chat.AgentRenderItem{user}
-	for i := 0; i < 100; i++ {
-		sv.Items = append(sv.Items, &chat.AgentRenderItem{
-			ID: fmt.Sprintf("fc-%03d", i), TurnID: "turn-100", Kind: "file_change",
-			Status: "completed", Completed: true,
-			Changes: []agentproto.FileChangeMeta{{
-				Path: fmt.Sprintf("/tmp/rollback100/f%03d.go", i), Kind: "update",
-				Additions: 1, Deletions: 1, Diff: "@@ -1 +1 @@\n-old\n+new",
-			}},
-		})
-	}
-	sv.Status = "idle"
-	a.chatCtrl().AgentOpenRollbackConfirm(blkID, sv, user)
-	st := &a.chatCtrl().State.MediaModals.RollbackConfirm
-	if !st.Open || st.FileCount != 100 || len(st.Files) != 100 {
-		t.Fatalf("expected all 100 changed files listed, got open=%v count=%d files=%d", st.Open, st.FileCount, len(st.Files))
-	}
-	if st.TotalAdditions != 100 || st.TotalDeletions != 100 {
-		t.Fatalf("expected totals +100/-100, got +%d/-%d", st.TotalAdditions, st.TotalDeletions)
-	}
-	for idx, f := range st.Files {
-		if f.RowsLoaded || len(f.Rows) != 0 {
-			t.Fatalf("file %d parsed its diff before expansion", idx)
-		}
-	}
-	a.invalidateAllWindows()
-	tt.Frame()
-	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		f, err := os.Create(filepath.Join(dir, "rollback-04-many-files.png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := png.Encode(f, tt.Image()); err != nil {
-			f.Close()
-			t.Fatal(err)
-		}
-		f.Close()
-	}
-	// Expanding one file parses only that file's rows.
-	st.ExpandedFiles[0] = true
-	st.Files[0].RowsLoaded = true
-	st.Files[0].Rows = []kit.DiffRow{{Kind: "add", Raw: "+new"}}
-	if st.Files[1].RowsLoaded {
-		t.Fatalf("expanding one file must not load the others")
 	}
 }
 

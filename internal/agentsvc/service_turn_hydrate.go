@@ -23,6 +23,9 @@ func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt st
 	if !s.resourceTurnAllowed(sessionID, opts.ResourceDiagnosticID) {
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
+	if s.isRollingBack(sessionID) {
+		return agentproto.Session{}, "", errRollbackBusy
+	}
 	s.consumeRestartInterruption(sessionID)
 	if !opts.IsSchedulerTurn {
 		s.cancelUsageLimitRecovery(sessionID)
@@ -403,6 +406,7 @@ func (s *Service) loadSessionOnce(ctx context.Context, sessionID string, known [
 		if hp, ok := drv.(HistoryProvider); ok {
 			res, err := hp.HydrateSession(ctx, sess, proj, known)
 			if err == nil || !errors.Is(err, ErrUnsupportedCapability) {
+				res.Turns, res.TurnDiff = s.shownTurns(sessionID, res.Turns), shown(s, sessionID, res.TurnDiff)
 				return res, err
 			}
 		}

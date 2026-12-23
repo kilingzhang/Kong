@@ -16,7 +16,6 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
-	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
@@ -282,8 +281,36 @@ func (a *app) agentReplaceMediaImage(
 // cached image and, if thumb is a downscaled remote preview, progressively
 // upgrades to the full-resolution original in the background.
 func (a *app) openImagePreviewFromThumb(label string, thumb *chat.AgentThumbEntry, editTarget *mediaui.EditTarget) {
-	if thumb == nil || !thumb.OK || thumb.Src == nil {
+	if opts, state := a.imagePreviewOfThumb(label, thumb, editTarget); state == mediaui.PictureReady {
+		a.media().OpenImagePreview(opts)
+	}
+}
+
+// openImagePreviewSet opens picture index of count pictures shown together,
+// which the preview moves through.
+func (a *app) openImagePreviewSet(count, index int, open func(int) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState)) {
+	opts, state := open(index)
+	if state != mediaui.PictureReady {
 		return
+	}
+	opts.Gallery = &mediaui.ImageGallery{Index: index, Count: count, Open: open}
+	a.media().OpenImagePreview(opts)
+}
+
+// openThumbPreviewSet is openImagePreviewSet over cached thumbnails.
+func (a *app) openThumbPreviewSet(count, index int, picture func(int) (string, *chat.AgentThumbEntry)) {
+	a.openImagePreviewSet(count, index, func(i int) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
+		label, thumb := picture(i)
+		return a.imagePreviewOfThumb(label, thumb, nil)
+	})
+}
+
+func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, editTarget *mediaui.EditTarget) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
+	if thumb != nil && thumb.Loading && thumb.Src == nil {
+		return mediaui.ImagePreviewOpenOpts{}, mediaui.PictureLoading
+	}
+	if thumb == nil || !thumb.OK || thumb.Src == nil {
+		return mediaui.ImagePreviewOpenOpts{}, mediaui.PictureUnavailable
 	}
 	w, h := thumb.W, thumb.H
 	if thumb.OrigW > 0 && thumb.OrigH > 0 {
@@ -333,12 +360,16 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *chat.AgentThumbEntr
 			}
 		}
 	}
-	a.media().OpenImagePreview(opts)
+	return opts, mediaui.PictureReady
 }
 
 // agentPreviewMedia opens the preview that fits an attachment.
 func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string) {
-	a.agentPreviewMediaAt(a.chatCtrl().AgentMessageLocation(blockID, projectRoot), m, label)
+	location := a.chatCtrl().AgentMessageLocation(blockID, projectRoot)
+	if m.Path != "" {
+		location.ServerID = a.chatCtrl().FileServerID(blockID, m.Path)
+	}
+	a.agentPreviewMediaAt(location, m, label)
 }
 
 func (a *app) loadImagePreviewThumbSync(serverID string, m agentproto.MediaInput) *chat.AgentThumbEntry {
@@ -421,22 +452,72 @@ func (a *app) agentPreviewMediaAt(location chat.UserMessageLocation, m agentprot
 	a.chatCtrl().AgentOpenMediaSource(location, m)
 }
 
-func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string) {
+// agentAttachedPicture is how to preview an attached image, read now when no
+// thumbnail of it is on the way.
+func (a *app) agentAttachedPicture(serverID string, m agentproto.MediaInput, label string, editTarget *mediaui.EditTarget) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
+	thumb := a.toolCards().LoadImageThumbForServer(serverID, chat.AgentMediaItemSource(m))
+	if thumb == nil || !thumb.Loading {
+		thumb = a.loadImagePreviewThumbSync(serverID, m)
+	}
+	return a.imagePreviewOfThumb(label, thumb, editTarget)
+}
+
+// agentPreviewImagesAt previews one of a message's attached images, the others
+// a scroll away.
+func (a *app) agentPreviewImagesAt(location chat.UserMessageLocation, images []agentproto.MediaInput, labels []string, index int) {
+	open := func(i int) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
+		return a.agentAttachedPicture(location.ServerID, images[i], labels[i], nil)
+	}
+	if _, state := open(index); state != mediaui.PictureReady {
+		a.agentPreviewMediaAt(location, images[index], labels[index])
+		return
+	}
+	a.openImagePreviewSet(len(images), index, open)
+}
+
+// agentPreviewComposerMedia previews a draft's attachment; its images among
+// attached are previewed together.
+func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string, attached []agentproto.MediaInput) {
 	location := a.chatCtrl().AgentMessageLocation(blockID, projectRoot)
-	switch m.Kind {
-	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.loadImagePreviewThumbSync(location.ServerID, m); thumb != nil && thumb.OK && thumb.Src != nil {
-			target := &mediaui.EditTarget{
-				BlockID:  blockID,
-				MediaIdx: mediaIdx,
-				ServerID: location.ServerID,
-				Media:    m,
+	if isImageMedia(m) {
+		type picture struct {
+			index int
+			media agentproto.MediaInput
+			label string
+		}
+		pictures, at := []picture{{mediaIdx, m, label}}, 0
+		if mediaIdx >= 0 && mediaIdx < len(attached) {
+			pictures = pictures[:0]
+			tx := a.msg()
+			for i, other := range attached {
+				switch {
+				case i == mediaIdx:
+					at = len(pictures)
+					pictures = append(pictures, picture{i, m, label})
+				case isImageMedia(other):
+					pictures = append(pictures, picture{i, other, chat.AgentMediaDisplayName(tx, other)})
+				}
 			}
-			a.openImagePreviewFromThumb(label, thumb, target)
+		}
+		open := func(i int) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
+			p := pictures[i]
+			return a.agentAttachedPicture(location.ServerID, p.media, p.label, &mediaui.EditTarget{
+				BlockID:  blockID,
+				MediaIdx: p.index,
+				ServerID: location.ServerID,
+				Media:    p.media,
+			})
+		}
+		if _, state := open(at); state == mediaui.PictureReady {
+			a.openImagePreviewSet(len(pictures), at, open)
 			return
 		}
 	}
 	a.agentPreviewMediaAt(location, m, label)
+}
+
+func isImageMedia(m agentproto.MediaInput) bool {
+	return m.Kind == agentproto.MediaKindLocalImage || m.Kind == agentproto.MediaKindImage
 }
 
 func resolveMarkdownImageCandidatesForFS(rawURL, baseDir string, remoteFS bool) []string {
@@ -450,8 +531,9 @@ func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
 	return ui.DecodeBitmap(data)
 }
 
-func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
-	sid := normalizeServerID(serverID)
+// newMarkdownImageLoader loads the images of a text from the first of serverIDs
+// that has them.
+func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
 	return func(rawURL string) (ui.ImageSource, error) {
 		trimmed := strings.TrimSpace(rawURL)
 		if trimmed == "" {
@@ -469,13 +551,15 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 			return nil, os.ErrNotExist
 		}
 		if remoteFS {
-			if !a.gwMgr().HasControlBackendFor(sid) {
-				return nil, os.ErrNotExist
-			}
-			for _, pth := range candidates {
-				data, totalSize, truncated, _, err := a.toolCards().ReadNodeImageBytes(sid, pth, kit.FilePreviewMaxImageSize)
-				if err == nil && !truncated && totalSize <= kit.FilePreviewMaxImageSize && len(data) > 0 {
-					return decodeMarkdownImageBytes(kit.RemotePathExt(pth), data)
+			for _, sid := range serverIDs {
+				if !a.gwMgr().HasControlBackendFor(sid) {
+					continue
+				}
+				for _, pth := range candidates {
+					data, totalSize, truncated, _, err := a.toolCards().ReadNodeImageBytes(sid, pth, kit.FilePreviewMaxImageSize)
+					if err == nil && !truncated && totalSize <= kit.FilePreviewMaxImageSize && len(data) > 0 {
+						return decodeMarkdownImageBytes(kit.RemotePathExt(pth), data)
+					}
 				}
 			}
 			return nil, os.ErrNotExist

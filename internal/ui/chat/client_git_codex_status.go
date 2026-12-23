@@ -86,9 +86,9 @@ func (a *Controller) AgentMatchProjectByRoot(serverID, rootPath string) (agentpr
 
 // takesNewSessions reports whether a new session can start in proj: in Kong's
 // Creation workspace only where that mode is on, and never in the folder the
-// bots share.
+// bots share or in one whose computer this app does not know.
 func (a *Controller) takesNewSessions(proj agentproto.Project) bool {
-	return !proj.IsBotWorkspace() && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID))
+	return !proj.IsBotWorkspace() && !proj.IsElsewhere() && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID))
 }
 
 func (a *Controller) pinOtherUnboundPaneProjects(exceptBlockID string) {
@@ -103,6 +103,14 @@ func (a *Controller) pinOtherUnboundPaneProjects(exceptBlockID string) {
 				pv.TargetProjectID = cur.ID
 			}
 		}
+	}
+}
+
+// noteProjectUsed records a project the user worked in; a bot's own folder is
+// not one the user picks.
+func (a *Controller) noteProjectUsed(projectID string) {
+	if proj, ok := a.AgentFindProject(projectID); ok && !proj.IsBotWorkspace() {
+		a.Host.ProjectUsed(proj.ID)
 	}
 }
 
@@ -130,6 +138,12 @@ func (a *Controller) AgentSelectProjectForPane(blockID, projectID string) {
 	a.State.SidebarSearch.SelectedProjectID = projectID
 	a.State.SidebarSearch.SelectedProjectAuto = false
 	a.gwMgr.SetRememberedNewSessionProjectID(projectID)
+	// The project switched away from was in use until now, so the picker's
+	// Recent list puts it right behind the picked one.
+	if prevProjID != "" && prevProjID != projectID {
+		a.noteProjectUsed(prevProjID)
+	}
+	a.noteProjectUsed(projectID)
 	delete(a.State.CollapsedProjects, projectID)
 	if blockID != "" {
 		pv := a.State.EnsurePaneView(blockID)
@@ -694,6 +708,28 @@ func (a *Controller) OpenFullChat(sessionID string) {
 		}
 	}
 	a.Host.InvalidateAllWindows()
+}
+
+// OpenLinkedSession opens a session that a message or a step names. It names
+// the bare ID, which is one of ownerSID's sessions unless another computer has
+// it.
+func (a *Controller) OpenLinkedSession(ownerSID, sessionID, preferredBlockID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	id := kit.QualifyServerEntityID(ownerSID, sessionID)
+	if strings.HasPrefix(sessionID, "@") {
+		id = sessionID
+	}
+	if _, ok := a.AgentFindSessionAny(id); !ok {
+		_, bare := kit.SplitServerEntityID(id)
+		for _, list := range [][]agentproto.Session{a.State.Index.Sessions, a.State.Index.ArchivedSessions} {
+			for _, sess := range list {
+				if _, raw := kit.SplitServerEntityID(sess.ID); raw == bare {
+					id = sess.ID
+				}
+			}
+		}
+	}
+	a.BindWorkspaceSession(id, preferredBlockID)
 }
 
 // BindWorkspaceSession opens a session the user picked, at its newest turn,

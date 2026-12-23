@@ -339,6 +339,12 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 	})
 }
 
+// Selecting reports whether text is selected in blockID's pane.
+func (a *Controller) Selecting(blockID string) bool {
+	st := a.PanelSelections[a.selectionHostBlockID(blockID)]
+	return st != nil && st.Text != ""
+}
+
 // PanelSelection returns the text selected in blockID's pane and where it came
 // from, when that is a file.
 func (a *Controller) PanelSelection(blockID string) (kit.TextSelectionSource, string, bool) {

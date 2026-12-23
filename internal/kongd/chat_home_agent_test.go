@@ -1,0 +1,162 @@
+package kongd
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/fake"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/wsfsclient"
+	"kong/internal/wsfsmount"
+)
+
+// recordingDriver is the fake agent under the name of any agent, keeping what
+// it was started with and asked.
+type recordingDriver struct {
+	*fake.Driver
+	name  string
+	mu    sync.Mutex
+	cwds  []string
+	turns []agentsvc.ProviderTurnRequest
+	// project is what the agent that started last got from its project.
+	project *agentsvc.BorrowedProject
+	// hold makes turns run until endHeldTurn.
+	hold bool
+	emit func(agentproto.SessionEvent)
+	ask  func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
+
+	onCompact  func(agentproto.Session, agentproto.Project)
+	onStopTask func(sessionID, taskID string) error
+}
+
+func (d *recordingDriver) CompactSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project) error {
+	if d.onCompact != nil {
+		d.onCompact(sess, proj)
+	}
+	return d.Driver.CompactSession(ctx, sess, proj)
+}
+
+func (d *recordingDriver) StopTask(ctx context.Context, sessionID, taskID string) error {
+	if d.onStopTask != nil {
+		return d.onStopTask(sessionID, taskID)
+	}
+	return d.Driver.StopTask(ctx, sessionID, taskID)
+}
+
+const heldTurnID = "held-turn"
+
+func (d *recordingDriver) setHold(hold bool) {
+	d.mu.Lock()
+	d.hold = hold
+	d.mu.Unlock()
+}
+
+func (d *recordingDriver) endHeldTurn(status string) {
+	d.mu.Lock()
+	emit := d.emit
+	d.mu.Unlock()
+	emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: heldTurnID, Status: status})
+}
+
+func (d *recordingDriver) Name() string { return d.name }
+
+func (d *recordingDriver) lastProject() *agentsvc.BorrowedProject {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.project
+}
+
+type recordingSession struct {
+	agentsvc.ProviderSession
+	driver *recordingDriver
+}
+
+func (d *recordingDriver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	ps, err := d.Driver.OpenSession(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.cwds = append(d.cwds, cfg.Cwd)
+	d.project = cfg.Project
+	d.emit, d.ask = cfg.OnEvent, cfg.OnApproval
+	d.mu.Unlock()
+	return &recordingSession{ProviderSession: ps, driver: d}, nil
+}
+
+func (s *recordingSession) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	s.driver.mu.Lock()
+	s.driver.turns = append(s.driver.turns, req)
+	hold := s.driver.hold
+	s.driver.mu.Unlock()
+	if hold {
+		return heldTurnID, nil
+	}
+	return s.ProviderSession.StartTurn(ctx, req)
+}
+
+func (s *recordingSession) InterruptTurn(ctx context.Context, turnID string) error {
+	if turnID == heldTurnID {
+		s.driver.endHeldTurn("interrupted")
+		return nil
+	}
+	return s.ProviderSession.InterruptTurn(ctx, turnID)
+}
+
+// testInMemMounter mounts nothing: it makes an empty folder where the mount
+// would be.
+type testInMemMounter struct {
+	mountDir string
+}
+
+func (m *testInMemMounter) CheckAvailable() (bool, string) {
+	return true, kongproto.AttachedWorkspaceStatusReady
+}
+
+func (m *testInMemMounter) TargetPath(attachmentID, repoName string) string {
+	return filepath.Join(m.mountDir, attachmentID, repoName)
+}
+
+func (m *testInMemMounter) Mount(_ context.Context, client *wsfsclient.Client, repoName string) (*wsfsmount.MountHandle, error) {
+	att := client.Attachment()
+	mp := filepath.Join(m.mountDir, att.AttachmentID, repoName)
+	_ = os.MkdirAll(mp, 0o755)
+	return &wsfsmount.MountHandle{
+		AttachmentID: att.AttachmentID,
+		MountRoot:    mp,
+		Client:       client,
+	}, nil
+}
+
+func callInto(t *testing.T, ctx context.Context, cli *kongrpc.Client, method string, params, out any) {
+	t.Helper()
+	raw, err := cli.CallRaw(ctx, method, params)
+	if err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	if out == nil {
+		return
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		t.Fatalf("%s reply: %v", method, err)
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

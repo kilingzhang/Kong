@@ -425,15 +425,16 @@ func (c *Controller) CreateParamsForServer(serverID, cwd, projectID, agentSessio
 		}
 	}
 	_, rawProjID := kit.SplitServerEntityID(projectID)
-	_, rawSessID := kit.SplitServerEntityID(agentSessionID)
+	rawSessID, sessDevice := c.chatOfTerminal(serverID, agentSessionID)
 	return kongproto.CreateParams{
-		ProjectID:      rawProjID,
-		AgentSessionID: rawSessID,
-		Cwd:            cwd,
-		Command:        command,
-		Scrollback:     c.ScrollbackBytesFromPrefs(),
-		Cursor:         tp.CursorStyle,
-		NoBlink:        !tp.CursorBlink,
+		ProjectID:        rawProjID,
+		AgentSessionID:   rawSessID,
+		AgentSessionHost: sessDevice,
+		Cwd:              cwd,
+		Command:          command,
+		Scrollback:       c.ScrollbackBytesFromPrefs(),
+		Cursor:           tp.CursorStyle,
+		NoBlink:          !tp.CursorBlink,
 	}
 }
 
@@ -511,9 +512,9 @@ func (c *Controller) AttachClient(meta BlockMeta, v *BlockView) {
 		}
 
 		rawTermID := info.ID
-		qualifiedInfo := c.host.QualifySingleTerminalInfo(targetSID, info)
+		qualifiedInfo := c.host.QualifyTerminalInfo(targetSID, info)
 		onMeta := func(meta kongproto.SessionInfo) {
-			qMeta := c.host.QualifySingleTerminalInfo(targetSID, meta)
+			qMeta := c.host.QualifyTerminalInfo(targetSID, meta)
 			c.host.RunOnMain(func() {
 				c.applyMeta(blockID, qMeta)
 			})

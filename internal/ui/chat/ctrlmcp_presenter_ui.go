@@ -688,11 +688,7 @@ func (a *Controller) renderControlMCPStepActions(
 		ItemKey: itemKey,
 		Item:    item,
 		OnOpenSession: func(targetSessionID string) {
-			if strings.HasPrefix(strings.TrimSpace(targetSessionID), "@") {
-				a.BindWorkspaceSession(targetSessionID, blockID)
-				return
-			}
-			a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), blockID)
+			a.OpenLinkedSession(ownerSID, targetSessionID, blockID)
 		},
 		OnCopyText: func(text string) {
 			c.Services().WriteClipboard(text)

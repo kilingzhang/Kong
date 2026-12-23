@@ -6,17 +6,22 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 	translationui "kong/internal/ui/chat/translation"
 )
 
 type reconcileTestHost struct {
 	*fakeChatHost
-	trans  *translationui.Controller
-	hostID string
+	trans *translationui.Controller
 }
 
 func (h *reconcileTestHost) Translation() *translationui.Controller { return h.trans }
-func (h *reconcileTestHost) ServerHostID() string                   { return h.hostID }
+
+// onHost names the computer that ctrl is connected to.
+func onHost(ctrl *Controller, hostID string) {
+	ctrl.gw.Nodes["self"] = &gateway.MeshNodeState{Summary: kongrpc.MeshNodeSummary{HostID: hostID, IsIngress: true}}
+}
 
 func TestOptimisticUserItemReconcilesRemoteAttachmentRewrite(t *testing.T) {
 	const (
@@ -242,7 +247,8 @@ func TestNewOptimisticAgentUserItemCanonicalizesSessionReference(t *testing.T) {
 	const hostID = "hostid:test-host"
 	fakeHost := newFakeChatHost()
 	ctrl, _ := newTestChatController(fakeHost)
-	ctrl.Host = &reconcileTestHost{fakeChatHost: fakeHost, trans: &translationui.Controller{}, hostID: hostID}
+	ctrl.Host = &reconcileTestHost{fakeChatHost: fakeHost, trans: &translationui.Controller{}}
+	onHost(ctrl, hostID)
 
 	rawRef := AgentSessionReference{SessionID: "sess-ref", AgentType: "codex", ServerID: "local", Title: "Referenced"}
 	canonicalRef := rawRef
@@ -283,7 +289,8 @@ func TestOptimisticUserItemReconcilesCanonicalizedSessionReference(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			fakeHost := newFakeChatHost()
 			ctrl, _ := newTestChatController(fakeHost)
-			ctrl.Host = &reconcileTestHost{fakeChatHost: fakeHost, trans: &translationui.Controller{}, hostID: hostID}
+			ctrl.Host = &reconcileTestHost{fakeChatHost: fakeHost, trans: &translationui.Controller{}}
+			onHost(ctrl, hostID)
 			sv := ctrl.State.EnsureSessionView(sessionID)
 			opt := ctrl.NewOptimisticAgentUserItem(rawPrompt, strings.TrimSpace(rawPrompt), nil, nil, nil, nil)
 			sv.Items = append(sv.Items, opt)

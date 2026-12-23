@@ -19,6 +19,7 @@ type terminalPiTool struct {
 }
 
 func (s *Session) finishActiveTurn(status, errText string) {
+	s.recordTurnAnchor()
 	s.mu.Lock()
 	turnID := s.activeTurnID
 	nativeID := s.nativeThreadID

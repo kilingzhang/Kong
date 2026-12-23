@@ -124,7 +124,7 @@ func (ctl *Controller) renderNamePill(c *ui.Context, p kit.Palette, chatSessionI
 	if !known && m == nil {
 		return
 	}
-	h, font, face := float32(36), float32(14), kit.BotFace{}
+	h, font, face := float32(36), kit.FontReading, kit.BotFace{}
 	if kit.IsPhoneWorkspace(c) {
 		h, font = 38, kit.FontHeading
 	}

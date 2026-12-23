@@ -46,6 +46,7 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 		sv.OlderPull.OlderError = false
 		sv.OlderPull.OlderDeferredActiveTurnID = ""
 		sv.OlderPull.PendingOlder = nil
+		sv.OlderPull.EarlierSteps = nil
 	}
 	if !force && supplemental && !diskOverwrite && res.LastSeq < sv.LastSeq {
 		// Stream events can arrive while a refresh is in flight. Apply any
@@ -294,7 +295,8 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 		})
 		return
 	}
-	if ri.DetailMeta.DetailTruncated && !prev.DetailMeta.DetailTruncated {
+	// What a step held while still running is not all of it.
+	if ri.DetailMeta.DetailTruncated && !prev.DetailMeta.DetailTruncated && prev.Status != "running" {
 		ri.Text = prev.Text
 		ri.ThoughtSummary = prev.ThoughtSummary
 		ri.ThoughtText = prev.ThoughtText
@@ -580,6 +582,7 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		sv.OlderPull.PendingOlder = nil
 	}
 	ms.mergeHydratedTurns(res)
+	ms.keepEarlierSteps(res)
 	ms.appendUnmatchedOptimisticUsers(res.ActiveTurnID)
 	if !fromDiskCache && len(sv.Hydration.RepairTurns) > 0 {
 		for i := range res.Turns {

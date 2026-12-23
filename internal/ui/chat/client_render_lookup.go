@@ -223,29 +223,20 @@ func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
 		return dc
 	}
 
-	// Bot folders are hidden from project lists and pickers. Bots' sessions stay
-	// in the index, and no list of sessions shows them.
+	// Lists and pickers leave out the folders of bots, and projects that only
+	// their chats tell about because this app does not know their computer.
+	// Bots' sessions stay in the index, and no list of sessions shows them.
 	hiddenCreation := false
-	hiddenBotFolder := false
-	userProjects := projects
-	for i := range projects {
-		if projects[i].IsCreation() && !a.creationEnabledForProject(projects[i].ID) {
+	unlisted := func(proj agentproto.Project) bool {
+		if proj.IsCreation() && !a.creationEnabledForProject(proj.ID) {
 			hiddenCreation = true
+			return true
 		}
-		if projects[i].IsBotWorkspace() {
-			hiddenBotFolder = true
-		}
+		return proj.IsBotWorkspace() || proj.IsElsewhere()
 	}
-	if hiddenCreation || hiddenBotFolder {
-		userProjects = make([]agentproto.Project, 0, len(projects))
-		for _, proj := range projects {
-			if proj.IsBotWorkspace() {
-				continue
-			}
-			if !proj.IsCreation() || a.creationEnabledForProject(proj.ID) {
-				userProjects = append(userProjects, proj)
-			}
-		}
+	userProjects := projects
+	if slices.ContainsFunc(projects, unlisted) {
+		userProjects = slices.DeleteFunc(slices.Clone(projects), unlisted)
 	}
 	hides := func(sess agentproto.Session) bool {
 		return sess.BotID != "" || sess.IsCreation() && !a.creationEnabledForProject(sess.ProjectID)

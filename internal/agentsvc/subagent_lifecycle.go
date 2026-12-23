@@ -21,7 +21,7 @@ func (s *Service) handleChildTurnStarted(sess agentproto.Session, threadID, turn
 		go s.interruptChildThreadByID(threadID, turnID)
 		pSess := agentproto.Session{ID: sess.Lineage.ParentSessionID}
 		if sm.ParentThreadID != "" {
-			pSess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", sm.ParentThreadID, 0)
+			pSess.BindProviderThread(agentproto.DriverCodex, "codex:default", sm.ParentThreadID, 0)
 		}
 		s.syncSubagentAndEmit(subagentSyncParams{
 			parentSess:     pSess,
@@ -517,7 +517,7 @@ func (s *Service) runSubagentIdleParentWake(wakeKey string, reservedTS int64, pa
 		metaCopy := cloneWakeSubagentMeta(meta)
 		_, _, err := s.StartTurnWithOptions(wakeCtx, parentID, prompt, agentproto.TurnOptions{
 			IsSchedulerTurn: true,
-			SkipTranslation: true,
+			Translation:     agentproto.TranslationSkip,
 			SubagentWake:    &metaCopy,
 		})
 		cancel()
@@ -817,7 +817,7 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess agentproto.Session, turn
 					Effort:             firstNonEmptyString(f.effort, parentSelection.Effort),
 				},
 			}
-			childSess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", childTID, f.start)
+			childSess.BindProviderThread(agentproto.DriverCodex, "codex:default", childTID, f.start)
 		}
 		item := buildSubagentMetaAndItem(childSess, nil, f.prompt, "")
 		if item.StartedAtMs == 0 && f.start > 0 {

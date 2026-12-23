@@ -157,7 +157,8 @@ func (d *Driver) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdate
 func (d *Driver) handleAntigravityStreamChunk(ts *agyActiveTurnState, rawUpdate json.RawMessage, itemKind, idSuffix, deltaType, deltaStatus string) {
 	notif := agySessionNotification{Update: rawUpdate}
 	var chunk struct {
-		Content struct {
+		MessageID string `json:"messageId"`
+		Content   struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
@@ -167,6 +168,9 @@ func (d *Driver) handleAntigravityStreamChunk(ts *agyActiveTurnState, rawUpdate 
 	}
 	delta := chunk.Content.Text
 	ts.mu.Lock()
+	if chunk.MessageID != "" {
+		ts.lastMessageID = chunk.MessageID
+	}
 	var preClose *agentproto.SessionEvent
 	var started *agentproto.TurnItem
 	if ts.curStreamKind != itemKind {

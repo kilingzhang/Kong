@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -80,7 +81,7 @@ func (e *browserEnv) use(t *testing.T, tool, args string) (string, error) {
 			return page.Text, nil
 		}
 	case "hand_over":
-		out, err = e.svc.HandleHandOver(sid, raw)
+		out, err = e.svc.HandleHandOver(context.Background(), sid, raw)
 	}
 	return string(out), err
 }

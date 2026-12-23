@@ -331,7 +331,9 @@ func (a *Controller) renderModelEffortClaudeToggles(c *ui.Context, fc *modelEffo
 		} else {
 			btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 		}
-		btn.Children(func() { ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine() })
+		btn.Children(func() {
+			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+		})
 		btn.OnClick(onClick)
 	}
 	ui.Row(c.Key("claude-extra-toggles-"+keyID)).FillWidth().Wrap().Gap(5).Justify(ui.Center).Padding(2, 0, 0, 0).Children(func() {

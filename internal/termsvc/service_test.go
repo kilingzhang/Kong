@@ -135,11 +135,11 @@ func TestAgentSessionMetadataBindAndScopedCleanup(t *testing.T) {
 	if t2.AgentSessionID != "" {
 		t.Fatalf("expected unbound AgentSessionID on t2, got %q", t2.AgentSessionID)
 	}
-	bound, err := svc.BindAgentSession(t2.ID, "sess-b")
+	bound, err := svc.BindAgentSession(kongproto.BindSessionParams{TerminalID: t2.ID, AgentSessionID: "sess-b"})
 	if err != nil || bound.AgentSessionID != "sess-b" {
 		t.Fatalf("BindAgentSession t2: bound=%+v err=%v", bound, err)
 	}
-	if _, err := svc.BindAgentSession("missing-id", "sess-b"); !errors.Is(err, ErrSessionNotFound) {
+	if _, err := svc.BindAgentSession(kongproto.BindSessionParams{TerminalID: "missing-id", AgentSessionID: "sess-b"}); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("expected ErrSessionNotFound for missing BindAgentSession, got %v", err)
 	}
 

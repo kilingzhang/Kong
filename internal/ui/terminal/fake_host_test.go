@@ -72,9 +72,10 @@ func (f *fakeHost) ActiveKongdClient() *kongrpc.Client  { return nil }
 func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) error {
 	return context.Canceled
 }
-func (f *fakeHost) QualifySingleTerminalInfo(_ string, info kongproto.SessionInfo) kongproto.SessionInfo {
+func (f *fakeHost) QualifyTerminalInfo(_ string, info kongproto.SessionInfo) kongproto.SessionInfo {
 	return info
 }
+func (f *fakeHost) DeviceForServer(string) string               { return "" }
 func (f *fakeHost) HostNotConnectedError(serverID string) error { return context.Canceled }
 func (f *fakeHost) FindTerminalBlock(blockID string) (BlockMeta, bool, bool) {
 	m, ok := f.blocks[blockID]

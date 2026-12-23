@@ -374,10 +374,11 @@ type Host interface {
 	// RoomPhoneStatus, RoomPhoneActions and RoomShowDetails give the phone's
 	// header what a room's own bar holds elsewhere.
 	RoomPhoneStatus(tx locales.Messages, roomKey string) string
-	RoomPhoneActions(tx locales.Messages, blockID, roomKey string) []kit.ActionSheetItem
+	RoomPhoneActions(tx locales.Messages, blockID, roomKey string) (items, last []kit.ActionSheetItem)
 	RoomShowDetails(blockID, roomKey string)
 	PaneTargetProjectID(blockID string) string
-	BlockWorkspaceServerID(blk *kit.UIBlock) string
+	// BlockFilesServerID returns the computer with the folder a pane is about.
+	BlockFilesServerID(blk *kit.UIBlock) string
 	HasChatPane(blockID string) bool
 	ChatPaneDraftState(blockID string) (snap ClosedSideChatDraftSnapshot, creating bool)
 	RestoreChatPaneDraftState(blockID string, snap ClosedSideChatDraftSnapshot)
@@ -607,7 +608,6 @@ type SideChatHeaderOpts struct {
 type CreationHeaderStatusPillOpts struct {
 	Theme       *ui.Theme
 	Pal         kit.Palette
-	Met         kit.UIMetrics
 	Tx          locales.Messages
 	BlockID     string
 	PopoverOpen *bool

@@ -312,9 +312,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	}
 
 	args := []string{"--mode", "rpc"}
-	if cfg.Ephemeral {
-		args = append(args, "--no-session")
-	}
 	if resume := strings.TrimSpace(cfg.ResumeNativeThreadID); resume != "" {
 		args = append(args, "--session", resume)
 	}
@@ -323,6 +320,9 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		Args:           args,
 		Dir:            strings.TrimSpace(cfg.Cwd),
 		Env:            d.spawnEnv(ctx, cfg.ExtraEnv),
+	}
+	if err := d.addProject(&spec, cfg); err != nil {
+		return nil, err
 	}
 	instID := strings.TrimSpace(cfg.ProviderInstanceID)
 	if instID == "" {
@@ -333,7 +333,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		driver:                d,
 		sessionID:             cfg.SessionID,
 		providerInstanceID:    instID,
-		serverID:              strings.TrimSpace(cfg.ServerID),
 		cwd:                   strings.TrimSpace(cfg.Cwd),
 		runtimeMode:           agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
 		model:                 strings.TrimSpace(cfg.Profile.Model),
@@ -344,6 +343,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		onStep:                cfg.OnStep,
 		onApproval:            cfg.OnApproval,
 		alive:                 true,
+		saved:                 piSavedPosition{resumed: strings.TrimSpace(cfg.ResumeNativeThreadID) != ""},
 	}
 	s.idle = s.newIdleReaper()
 
@@ -520,7 +520,6 @@ type Session struct {
 	client                *rpcClient
 	sessionID             string
 	providerInstanceID    string
-	serverID              string
 	cwd                   string
 	runtimeMode           string
 	defaultDevInstr       string
@@ -555,13 +554,20 @@ type Session struct {
 	outlivingTools        map[string]inFlightPiTool
 	cumUsage              agentproto.TokenUsageSnapshot
 	turnStepUsageRecorded bool
+	saved                 piSavedPosition
+}
+
+// piSavedPosition is where the last finished turn stands in Pi's session file.
+type piSavedPosition struct {
+	resumed      bool   // the session file held entries before this process
+	leafID       string // the newest entry
+	anchorTurnID string
+	anchor       agentproto.NativeAnchor
 }
 
 func (s *Session) Driver() string { return agentproto.DriverPi }
 
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
-
-func (s *Session) ServerID() string { return s.serverID }
 
 func (s *Session) Cwd() string { return s.cwd }
 
@@ -840,6 +846,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	nativeID := s.nativeThreadID
 	doneCh := make(chan struct{})
 	s.stopIdleTimerLocked()
+	needLeaf := s.saved.resumed && s.saved.leafID == ""
 	s.activeTurnID = turnID
 	s.activeTurnDone = doneCh
 	s.activeAborted = false
@@ -865,6 +872,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		}
 	}
 
+	if needLeaf {
+		s.loadLeafEntry(ctx, client)
+	}
 	fields := map[string]any{
 		"message": s.composePromptMessage(req),
 	}

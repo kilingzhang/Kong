@@ -194,3 +194,68 @@ func TestBuildAgentComposerSlashHidesClaudeSkillDuplicatesAndNonUserInvocable(t 
 		t.Fatalf("expected /hooks in slash popup items, got %+v", hooksItems)
 	}
 }
+
+// Declaring a command in agentSlashCommands is all it takes: it chips as soon
+// as it can take an argument, has a tooltip, and no provider can take its name.
+func TestEveryBuiltinSlashCommandIsRecognized(t *testing.T) {
+	ctrl, _ := newTestChatController(newFakeChatHost())
+	tx := locales.In("en")
+	for _, cmd := range agentSlashCommands {
+		for _, name := range []string{string(cmd.id), cmd.alias} {
+			if name == "" {
+				continue
+			}
+			chips := ctrl.agentComposerCommandChips("/"+name+" now", gateway.LocalServerID, agentproto.EngineCodex)
+			if len(chips) != 1 || chips[0].Start != 0 || chips[0].End != len(name)+1 {
+				t.Errorf("/%s chips = %+v", name, chips)
+			}
+		}
+		if cmd.desc(tx) == "" {
+			t.Errorf("/%s has no description", cmd.id)
+		}
+		if !cmd.takesArgument && cmd.run == nil {
+			t.Errorf("/%s does nothing when chosen", cmd.id)
+		}
+	}
+}
+
+// /goal and /hive chip together in either order; no other command follows one.
+func TestPairedSlashCommands(t *testing.T) {
+	ctrl, _ := newTestChatController(newFakeChatHost())
+	for draft, want := range map[string]int{
+		"/goal /hive fix it": 2,
+		"/hive /goal fix it": 2,
+		"/goal /hive":        1,
+		"/goal /btw fix it":  1,
+		"/goal fix /hive it": 1,
+	} {
+		if got := ctrl.agentComposerCommandChips(draft, gateway.LocalServerID, agentproto.EngineCodex); len(got) != want {
+			t.Errorf("%q has %d command chips, want %d", draft, len(got), want)
+		}
+	}
+	if trig := detectAgentComposerTrigger("/goal /hi", 9, 9); trig.Kind != "/" || trig.After != AgentSlashHive || trig.Query != "hi" {
+		t.Errorf("trigger after /goal = %+v", trig)
+	}
+	if trig := detectAgentComposerTrigger("/goal fix /hi", 13, 13); trig.Kind != "" {
+		t.Errorf("trigger mid-sentence = %+v", trig)
+	}
+}
+
+// An @ right after Chinese text starts a mention, as it does in the message
+// once sent; one inside a Latin word, as in an email address, does not.
+func TestAnAtNeedsNoSpaceAfterChineseText(t *testing.T) {
+	for _, tc := range []struct {
+		draft string
+		caret int
+		want  AgentComposerTrigger
+	}{
+		{"看下@", 3, AgentComposerTrigger{Kind: "@", Start: 2, End: 3}},
+		{"看下@main还有", 7, AgentComposerTrigger{Kind: "@", Start: 2, End: 7, Query: "main"}},
+		{"对比，@src/@types", 14, AgentComposerTrigger{Kind: "@", Start: 3, End: 14, Query: "src/@types"}},
+		{"me@example", 10, AgentComposerTrigger{}},
+	} {
+		if got := detectAgentComposerTrigger(tc.draft, tc.caret, tc.caret); got != tc.want {
+			t.Errorf("%q: %+v, want %+v", tc.draft, got, tc.want)
+		}
+	}
+}

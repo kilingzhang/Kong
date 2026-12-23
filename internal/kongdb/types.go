@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 10
+const CurrentSchemaVersion = 11
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -215,4 +215,24 @@ type RoomRecordRow struct {
 	Author   string
 	Kind     string
 	BodyJSON string
+}
+
+// LentWorkspaceRow is one chat on another computer that works on a project of
+// this one.
+type LentWorkspaceRow struct {
+	SessionID   string
+	ChatHost    string
+	ProjectID   string
+	State       string
+	DataJSON    string
+	UpdatedAtMs int64
+}
+
+// PeerNoteRow is a note that waits until another computer confirms it.
+type PeerNoteRow struct {
+	Seq         int64
+	Device      string
+	Kind        string
+	BodyJSON    string
+	CreatedAtMs int64
 }

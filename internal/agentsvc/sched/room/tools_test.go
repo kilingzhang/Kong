@@ -28,7 +28,7 @@ type startCall struct {
 	title  string
 }
 
-func (st *starts) start(_ context.Context, caller agentproto.Session, w With, title string) (agentproto.Session, error) {
+func (st *starts) start(_ context.Context, caller Opener, w With, title string) (agentproto.Session, error) {
 	st.calls = append(st.calls, startCall{caller: caller.ID, with: w, title: title})
 	agent := w.Agent
 	if agent == "" {
@@ -140,6 +140,10 @@ func TestRoomToolsRefuseWhoMayNotUseThem(t *testing.T) {
 			t.Errorf("room_open took %s", args)
 		}
 	}
+	long, _ := json.Marshal(map[string]any{"action": "add", "tasks": []map[string]string{{"title": "Delete command, wait, four words at most, so let me count them again"}}})
+	if _, err := m.HandleTool(context.Background(), "a", ToolTask, long); err == nil || !strings.Contains(err.Error(), "four words") {
+		t.Errorf("a task title that is no title is taken: %v", err)
+	}
 	if _, err := m.HandleTool(context.Background(), "loner", ToolSay, json.RawMessage(`{"text":"hi"}`)); !errors.Is(err, ErrDenied) {
 		t.Fatalf("a session outside rooms is told %v", err)
 	}
@@ -227,6 +231,30 @@ func TestSayingIsLimitedPerMember(t *testing.T) {
 	call(t, m, "s2", ToolSay, `{"text":"the other member still may"}`)
 	now = now.Add(sayWindow)
 	call(t, m, "s1", ToolSay, `{"text":"later"}`)
+}
+
+// The person's device picks the id, so that the hive shows there at once under
+// the names it will have.
+func TestAHiveTakesTheIDAndTheNamesItIsAskedFor(t *testing.T) {
+	h := newFakeHost(t)
+	m, _ := withStarter(t, h)
+	ctx, id := context.Background(), agentproto.NewRoomID(1000, 7)
+	names := agentproto.RoomMemberNames(id)
+	ask := PersonOpen{ID: id, ProjectID: "p1", Goal: "Fix it", With: []With{{Agent: "codex", Name: names[0]}, {Agent: "claude", Name: names[2]}}}
+	room, err := m.OpenByPerson(ctx, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if room.ID != id || room.Members[0].Name != names[0] || room.Members[1].Name != names[2] {
+		t.Fatalf("room %s with %s and %s, want %s with %s and %s", room.ID, room.Members[0].Name, room.Members[1].Name, id, names[0], names[2])
+	}
+	if _, err := m.OpenByPerson(ctx, ask); err == nil {
+		t.Fatal("the same hive opened twice")
+	}
+	ask.ID = "../elsewhere"
+	if _, err := m.OpenByPerson(ctx, ask); err == nil {
+		t.Fatalf("%q opened as an id", ask.ID)
+	}
 }
 
 func TestThePersonRunsARoomFromTheApp(t *testing.T) {

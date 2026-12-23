@@ -61,7 +61,6 @@ func (s *Server) buildAgentServiceOptions(
 			if s.transports.aiProxy != nil {
 				s.transports.aiProxy.UnregisterSession(sessionID)
 			}
-			s.ReleaseWorkspaceAttachmentBySession(sessionID)
 		},
 		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if s.overlays != nil {
@@ -266,27 +265,10 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	s.transports.peerHub = newPeerHub(s)
 	s.translator = newTranslatePlugin(s)
 	if s.agent != nil {
-		s.agent.SetPeerSessions(s.transports.peerHub.peerSessionLists)
+		s.agent.SetSessionDirectory(s.sessionDirectory())
 		s.agent.SetBotDevices(s.transports.peerHub.botDevices)
 		s.agent.SetBotComputers(agentsvc.BotComputers{Find: s.findBotComputer, Access: s.botAccessElsewhere})
-		s.agent.SetPeerSessionSearch(s.transports.peerHub.searchSessionsOnPeers)
-		s.agent.SetWorktreeTurnDispatcher(func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
-			if s.translator != nil {
-				origPrompt := prompt
-				var transformed bool
-				var tErr error
-				prompt, transformed, tErr = s.translator.BeforeTurnSend(ctx, sessionID, opts.Engine, prompt, opts.SkipTranslation)
-				if tErr != nil {
-					return tErr
-				}
-				if transformed && strings.TrimSpace(opts.TitleSeed) == "" {
-					opts.TitleSeed = origPrompt
-				}
-			}
-			_, _, err := s.agent.StartTurnWithOptions(ctx, sessionID, prompt, opts)
-			return err
-		})
-		s.agent.SetQueuedTurnPromptTransform(func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (string, bool, error) {
+		s.agent.SetTurnPromptTransform(func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (string, bool, error) {
 			if s.translator == nil {
 				return prompt, false, nil
 			}
@@ -324,6 +306,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	if s.agent != nil {
 		s.agent.SetSessionExtraEnvProvider(s.resolveAIProxySessionExtraEnv)
 		s.agent.SetAttachedWorkspaceHooks(s.buildAttachedWorkspaceHooks())
+		s.agent.SetPeerNoteDeliverer(s.deliverPeerNotes)
 	}
 	_ = s.RegisterModule(newFuncServerModule("wsfs_runner_mounts", func(srv *Server) error {
 		wsfsmount.CleanOrphanMounts(srv.cfg.StateDir)

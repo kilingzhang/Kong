@@ -531,6 +531,16 @@ func (s *Service) deletePersistedSchedulerEvents(sessionID string) {
 	}
 }
 
+func (s *Service) replacePersistedSchedulerEvents(sessionID string, events []persistedSchedulerEvent) {
+	if len(events) == 0 {
+		s.deletePersistedSchedulerEvents(sessionID)
+		return
+	}
+	s.sched.schedEventsMu.Lock()
+	defer s.sched.schedEventsMu.Unlock()
+	_ = s.savePersistedSchedulerEventsLocked(sessionID, events)
+}
+
 // prunePersistedSchedulerEvents removes timeline scheduler/switch events that belong to dropped
 // turns or occurred at or after cutTsMs (used during multi-engine Revert/Rollback).
 func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs map[string]bool, cutTsMs int64) {
@@ -562,121 +572,6 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 		return
 	}
 	_ = s.savePersistedSchedulerEventsLocked(sessionID, kept)
-}
-
-func (s *Service) prunePersistedSchedulerEventsForTurns(sessionID string, droppedTurns []agentproto.HydrateTurn) {
-	if len(droppedTurns) == 0 {
-		return
-	}
-	droppedIDs := make(map[string]bool, len(droppedTurns))
-	var cutTsMs int64
-	for _, t := range droppedTurns {
-		if tid := strings.TrimSpace(t.TurnID); tid != "" {
-			droppedIDs[tid] = true
-		}
-		if ts := turnChronologicalTimestampMs(t, 0); ts > 0 && (cutTsMs == 0 || ts < cutTsMs) {
-			cutTsMs = ts
-		}
-	}
-	s.prunePersistedSchedulerEvents(sessionID, droppedIDs, cutTsMs)
-}
-
-func (s *Service) prunePersistedSchedulerEventsAgainstHydrate(sessionID string, res *agentproto.HydrateResult) {
-	if s == nil || res == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	s.sched.schedEventsMu.Lock()
-	cur := s.loadPersistedSchedulerEventsLocked(sessionID)
-	if len(cur) == 0 {
-		s.sched.schedEventsMu.Unlock()
-		return
-	}
-	persistedIDs := make(map[string]bool, len(cur))
-	for _, rec := range cur {
-		if id := strings.TrimSpace(rec.ID); id != "" {
-			persistedIDs[id] = true
-		}
-	}
-	realTurnIDs := make(map[string]bool, len(res.Turns))
-	var lastRealTurnTsMs int64
-	for _, t := range res.Turns {
-		isReal := false
-		for _, it := range t.Items {
-			if it.ID == "" || !persistedIDs[it.ID] {
-				isReal = true
-				break
-			}
-		}
-		if !isReal {
-			continue
-		}
-		if tid := strings.TrimSpace(t.TurnID); tid != "" {
-			realTurnIDs[tid] = true
-		}
-		if ts := turnChronologicalTimestampMs(t, 0); ts > lastRealTurnTsMs {
-			lastRealTurnTsMs = ts
-		}
-		if t.CompletedAtMs > lastRealTurnTsMs {
-			lastRealTurnTsMs = t.CompletedAtMs
-		}
-		for _, it := range t.Items {
-			if it.StartedAtMs > lastRealTurnTsMs {
-				lastRealTurnTsMs = it.StartedAtMs
-			}
-			if it.CompletedAtMs > lastRealTurnTsMs {
-				lastRealTurnTsMs = it.CompletedAtMs
-			}
-		}
-	}
-	hasEarlier := res.Truncated || (res.HasEarlierTurns != nil && *res.HasEarlierTurns)
-	kept := make([]persistedSchedulerEvent, 0, len(cur))
-	prunedIDs := make(map[string]bool)
-	for _, rec := range cur {
-		tid := strings.TrimSpace(firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID))
-		drop := (!hasEarlier && len(realTurnIDs) == 0) ||
-			(!hasEarlier && tid != "" && !realTurnIDs[tid]) ||
-			(hasEarlier && lastRealTurnTsMs > 0 && tid != "" && !realTurnIDs[tid] && rec.Meta.CreatedAtMs > lastRealTurnTsMs)
-		if drop {
-			if id := strings.TrimSpace(rec.ID); id != "" {
-				prunedIDs[id] = true
-			}
-			continue
-		}
-		kept = append(kept, rec)
-	}
-	if len(prunedIDs) == 0 && len(kept) == len(cur) {
-		s.sched.schedEventsMu.Unlock()
-		return
-	}
-	if len(kept) == 0 {
-		delete(s.sched.schedEventsBySess, sessionID)
-		if key := schedulerEventsSessionKey(sessionID); s.db != nil && key != "" {
-			_ = s.db.DeleteEngineSessionState("scheduler_events", key)
-		}
-	} else {
-		_ = s.savePersistedSchedulerEventsLocked(sessionID, kept)
-	}
-	s.sched.schedEventsMu.Unlock()
-
-	if len(prunedIDs) == 0 || len(res.Turns) == 0 {
-		return
-	}
-	filteredTurns := make([]agentproto.HydrateTurn, 0, len(res.Turns))
-	for _, t := range res.Turns {
-		filteredItems := make([]agentproto.TurnItem, 0, len(t.Items))
-		for _, it := range t.Items {
-			if it.ID != "" && prunedIDs[it.ID] {
-				continue
-			}
-			filteredItems = append(filteredItems, it)
-		}
-		if len(filteredItems) == 0 && len(t.Items) > 0 {
-			continue
-		}
-		t.Items = filteredItems
-		filteredTurns = append(filteredTurns, t)
-	}
-	res.Turns = filteredTurns
 }
 
 // overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards

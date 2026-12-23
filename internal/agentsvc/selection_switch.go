@@ -38,20 +38,15 @@ func (s *Service) liveProviderSelection(sess agentproto.Session) liveProviderSel
 		snap.hostManaged = usesHostManagedTurnLifecycle(managed.ps)
 		driverName := managed.driverName
 		providerInstID := managed.providerInstID
-		serverID := managed.serverID
 		if strings.TrimSpace(driverName) == "" {
 			driverName = sess.UserSelection.Driver
 		}
 		if strings.TrimSpace(providerInstID) == "" {
 			providerInstID = sess.UserSelection.ProviderInstanceID
 		}
-		if strings.TrimSpace(serverID) == "" {
-			serverID = sess.UserSelection.ServerID
-		}
 		snap.profile = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 			Driver:             driverName,
 			ProviderInstanceID: providerInstID,
-			ServerID:           serverID,
 			Model:              managed.model,
 			Effort:             managed.effort,
 			ServiceTier:        managed.serviceTier,
@@ -140,8 +135,7 @@ func (s *Service) resolveProviderTurnModel(
 	explicit bool,
 ) (string, bool, error) {
 	model := strings.TrimSpace(profile.Model)
-	if model != "" || isRemoteTargetServerID(profile.ServerID) {
-		// Another computer knows the default of its own agents.
+	if model != "" {
 		return model, explicit, nil
 	}
 	resolved, err := ResolveDefaultModelForProvider(ctx, drv, profile.ProviderInstanceID)
@@ -184,11 +178,6 @@ func selectionSwitchRequired(target, live agentproto.ExecutionProfile, modelAuth
 			return true
 		}
 	}
-	if serverID := strings.TrimSpace(target.ServerID); serverID != "" {
-		if liveServerID := strings.TrimSpace(live.ServerID); liveServerID != "" && serverID != liveServerID {
-			return true
-		}
-	}
 	targetModel := strings.TrimSpace(target.Model)
 	liveModel := strings.TrimSpace(live.Model)
 	if (modelAuthoritative || targetModel != "") && targetModel != liveModel {
@@ -227,11 +216,6 @@ func canSteerSelectionSwitch(target, live agentproto.ExecutionProfile, snap live
 	}
 	if inst := strings.TrimSpace(target.ProviderInstanceID); inst != "" {
 		if liveInst := strings.TrimSpace(live.ProviderInstanceID); liveInst != "" && inst != liveInst {
-			return false
-		}
-	}
-	if serverID := strings.TrimSpace(target.ServerID); serverID != "" {
-		if liveServerID := strings.TrimSpace(live.ServerID); liveServerID != "" && serverID != liveServerID {
 			return false
 		}
 	}
@@ -292,7 +276,6 @@ func sameExecutionSelection(a, b agentproto.ExecutionProfile) bool {
 	bn := agentproto.NormalizeExecutionProfile(b)
 	return strings.EqualFold(strings.TrimSpace(an.Driver), strings.TrimSpace(bn.Driver)) &&
 		strings.TrimSpace(an.ProviderInstanceID) == strings.TrimSpace(bn.ProviderInstanceID) &&
-		strings.TrimSpace(an.ServerID) == strings.TrimSpace(bn.ServerID) &&
 		strings.TrimSpace(an.Model) == strings.TrimSpace(bn.Model) &&
 		strings.TrimSpace(an.Effort) == strings.TrimSpace(bn.Effort) &&
 		normalizedSelectionTier(an.ServiceTier) == normalizedSelectionTier(bn.ServiceTier) &&
@@ -342,7 +325,6 @@ func (s *Service) updateManagedSteerSelection(sessionID string, ps ProviderSessi
 	if managed != nil && managed.ps == ps {
 		managed.driverName = target.Driver
 		managed.providerInstID = target.ProviderInstanceID
-		managed.serverID = target.ServerID
 		managed.model = target.Model
 		managed.effort = target.Effort
 		managed.serviceTier = target.ServiceTier

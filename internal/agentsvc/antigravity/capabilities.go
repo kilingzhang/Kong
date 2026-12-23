@@ -124,18 +124,6 @@ func (d *Driver) ForkSession(ctx context.Context, sess agentproto.Session, proj 
 	return d.forkAntigravitySession(ctx, sess, proj, opts)
 }
 
-func (d *Driver) RollbackSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error) {
-	return d.rollbackAntigravitySession(ctx, sess, numTurns)
-}
-
-func (d *Driver) RevertSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error) {
-	return d.revertAntigravitySession(ctx, sess, beforeTurnID)
-}
-
-func (d *Driver) RewindNativeThread(_ context.Context, _ agentproto.Session, _ agentproto.Project, _ string, _ uint32) bool {
-	return false
-}
-
 func (d *Driver) SampleHandoff(ctx context.Context, req agentsvc.ProviderHandoffRequest) (string, error) {
 	return d.sampleThreadHandoff(ctx, req.Session, req.Project, strings.TrimSpace(req.Binding.NativeThreadID), req.Prompt)
 }
@@ -148,7 +136,7 @@ func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, _ 
 	if d == nil || d.svc == nil || !d.antigravitySupportsManualCompact() {
 		return errors.New("Antigravity manages conversation context automatically")
 	}
-	_, _, err := d.svc.StartTurnWithOptions(ctx, sess.ID, "/compact", agentproto.TurnOptions{SkipTranslation: true})
+	_, _, err := d.svc.StartTurnWithOptions(ctx, sess.ID, "/compact", agentproto.TurnOptions{Translation: agentproto.TranslationSkip})
 	return err
 }
 

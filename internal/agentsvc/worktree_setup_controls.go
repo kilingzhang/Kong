@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -48,14 +49,7 @@ func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (ag
 	termID := st.setupTermID
 	st.setupTermID = ""
 	st.mu.Unlock()
-	if termID != "" {
-		s.wt.worktreeLaunchMu.Lock()
-		pty := s.wt.worktreeSetupPTY
-		s.wt.worktreeLaunchMu.Unlock()
-		if pty != nil {
-			pty.Close(termID)
-		}
-	}
+	st.workspace.StopSetup(termID)
 	s.cleanupSetupWorktree(st)
 	s.wt.worktreeSetupTracker.Finish(sid, agentproto.WorktreeSetupPhaseCancelled, "")
 
@@ -99,7 +93,6 @@ func (s *Service) SwitchSetupToLocal(ctx context.Context, sessionID string) erro
 	st.switchingLocal = true
 	cancelFn := st.cancelFn
 	doneCh := st.doneCh
-	projectRoot := st.projectRoot
 	prompt := st.initialPrompt
 	turnOpts := st.initialTurnOpts
 	st.mu.Unlock()
@@ -115,19 +108,12 @@ func (s *Service) SwitchSetupToLocal(ctx context.Context, sessionID string) erro
 	termID := st.setupTermID
 	st.setupTermID = ""
 	st.mu.Unlock()
-	if termID != "" {
-		s.wt.worktreeLaunchMu.Lock()
-		pty := s.wt.worktreeSetupPTY
-		s.wt.worktreeLaunchMu.Unlock()
-		if pty != nil {
-			pty.Close(termID)
-		}
-	}
+	st.workspace.StopSetup(termID)
 	s.cleanupSetupWorktree(st)
 	s.wt.worktreeSetupTracker.Remove(sid)
 
 	empty := ""
-	localBranch := currentGitBranchQuick(ctx, projectRoot)
+	localBranch, _ := st.workspace.Use(ctx, "")
 	if _, _, err := s.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
 		WorktreePath:    &empty,
 		WorktreeLeaseID: &empty,
@@ -159,20 +145,14 @@ func (s *Service) RetryWorktreeSetup(ctx context.Context, sessionID string) erro
 		return errors.New("no worktree setup state for session")
 	}
 	st.mu.Lock()
-	if st.turnDispatched || st.cancelled || st.switchingLocal || !st.failedSetup || st.createdPath == "" {
+	if st.turnDispatched || st.cancelled || st.switchingLocal || !st.failedSetup || st.created.Path == "" {
 		st.mu.Unlock()
 		return errors.New("worktree setup cannot be retried")
 	}
 	st.failedSetup = false
-	wtPath := st.createdPath
-	wtBranch := st.createdBranch
-	projID := st.projectID
+	wtPath, wtBranch := st.created.Path, st.created.Branch
 	st.mu.Unlock()
 
-	proj, found := s.store.FindProject(projID)
-	if !found {
-		return ErrProjectNotFound
-	}
 	retryCtx, cancel := context.WithCancel(context.Background())
 	st.mu.Lock()
 	st.cancelFn = cancel
@@ -192,7 +172,7 @@ func (s *Service) RetryWorktreeSetup(ctx context.Context, sessionID string) erro
 
 	go func() {
 		defer close(st.doneCh)
-		if !s.runWorktreeSetupScriptStage(retryCtx, st, proj, wtPath, wtBranch) {
+		if !s.runWorktreeSetupScriptStage(retryCtx, st, wtPath, wtBranch) {
 			return
 		}
 		s.wt.worktreeSetupTracker.MarkUncancellable(sid)
@@ -223,7 +203,7 @@ func (s *Service) ContinueAfterSetupFailure(ctx context.Context, sessionID strin
 		return errors.New("no worktree setup state for session")
 	}
 	st.mu.Lock()
-	if st.turnDispatched || !st.failedSetup || st.createdPath == "" {
+	if st.turnDispatched || !st.failedSetup || st.created.Path == "" {
 		st.mu.Unlock()
 		return errors.New("setup is not in a resumable failed state")
 	}
@@ -264,23 +244,20 @@ func gitBranchExistsLocal(repoRoot, branch string) bool {
 	return cmd.Run() == nil
 }
 
+// cleanupSetupWorktree removes the worktree this setup made, and its branch
+// when the setup made that too. A branch that was there before is never
+// deleted.
 func (s *Service) cleanupSetupWorktree(st *worktreeLaunchState) {
 	st.mu.Lock()
-	leaseID := st.createdLeaseID
-	branch := st.createdBranch
-	createdNewBranch := st.createdNewBranch
-	projectRoot := st.projectRoot
-	st.createdLeaseID = ""
-	st.createdPath = ""
-	st.createdNewBranch = false
+	made := st.created
+	st.created = agentproto.CreateWorktreeOutput{}
+	stopRecording := st.stopRecording
 	st.mu.Unlock()
-
-	if leaseID != "" && s.Worktrees() != nil {
-		_ = s.Worktrees().Release(context.Background(), leaseID, true)
+	if stopRecording != nil {
+		stopRecording() // Windows cannot delete a folder that Git still works in
 	}
-	// Only delete the branch if this setup actually created it; NEVER delete pre-existing user branches!
-	if createdNewBranch && branch != "" && projectRoot != "" {
-		s.deleteBranchBestEffort(projectRoot, branch)
+	if made.LeaseID != "" {
+		_ = st.workspace.RemoveWorktree(context.Background(), made)
 	}
 }
 
@@ -300,6 +277,9 @@ func (s *Service) SetWorktreeTurnDispatcher(fn func(ctx context.Context, session
 func (s *Service) dispatchWorktreeInitialTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
 	if s.wt.worktreeTurnDispatcher != nil {
 		return s.wt.worktreeTurnDispatcher(ctx, sessionID, prompt, opts)
+	}
+	if !opts.IsSchedulerTurn && opts.Translation == agentproto.TranslationUnset {
+		opts.Translation = agentproto.TranslationOnStart
 	}
 	_, _, err := s.StartTurnWithOptions(ctx, sessionID, prompt, opts)
 	return err
@@ -325,6 +305,11 @@ func (s *Service) resolveWorktreeBranchGenerator(cwd string) WorktreeBranchTextG
 	status, err := sp.Status(context.Background(), agentproto.ProviderStatusOptions{Cached: true})
 	if err != nil || !status.Installed || !status.Authenticated {
 		return nil
+	}
+	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+		// The folder of a project on another computer is mounted with the
+		// first turn. The name comes from the message, not from the folder.
+		cwd = os.TempDir()
 	}
 	return func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 		res, err := tg.GenerateText(ctx, agentproto.ProviderTextGenRequest{

@@ -351,14 +351,14 @@ func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) C
 				var active bool
 				first, last, topH, botH, active = kit.VirtualRowRange(scrollY, ScrollMaxHeight, 5, 22, 0, w.HeadEnd, 240)
 				if active && topH > 0 {
-					ui.Box(c.Key("ls-top-" + itemKey)).FillWidth().Height(topH).Shrink(0)
+					ui.Box(c.Key("ls-top-"+itemKey)).FillWidth().Height(topH).Shrink(0)
 				}
 			}
 			for i := first; i < last; i++ {
 				renderEntry(i, entries[i])
 			}
 			if botH > 0 {
-				ui.Box(c.Key("ls-bot-" + itemKey)).FillWidth().Height(botH).Shrink(0)
+				ui.Box(c.Key("ls-bot-"+itemKey)).FillWidth().Height(botH).Shrink(0)
 			}
 			if w.TailStart > w.HeadEnd {
 				ctrl.renderToolCardEllipsisRow(c, tones)

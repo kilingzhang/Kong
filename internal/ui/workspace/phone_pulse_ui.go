@@ -15,7 +15,7 @@ import (
 
 // RenderPhonePulseTab renders the cross-device Pulse feed showing pending
 // confirmations, unread results, running live sessions, and top controls.
-func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32, pendingTotal int) {
+func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, barHeight float32, pendingTotal int) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
@@ -100,19 +100,19 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 								ui.Box(c.Key("phone-pulse-unread-vpad-top")).FillWidth().Height(topH).Shrink(0)
 							}
 							for i := first; i < last; i++ {
-								w.renderPhonePulseUnreadRow(c, t, p, m, tx, unread[i], disableMotion)
+								w.renderPhonePulseUnreadRow(c, t, p, tx, unread[i], disableMotion)
 							}
 							if botH > 0 {
 								ui.Box(c.Key("phone-pulse-unread-vpad-bot")).FillWidth().Height(botH).Shrink(0)
 							}
 						} else {
 							for _, sess := range unread {
-								w.renderPhonePulseUnreadRow(c, t, p, m, tx, sess, disableMotion)
+								w.renderPhonePulseUnreadRow(c, t, p, tx, sess, disableMotion)
 							}
 						}
 					} else {
 						for _, sess := range unread {
-							w.renderPhonePulseUnreadRow(c, t, p, m, tx, sess, disableMotion)
+							w.renderPhonePulseUnreadRow(c, t, p, tx, sess, disableMotion)
 						}
 					}
 				}
@@ -133,7 +133,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 								ui.Box(c.Key("phone-pulse-run-vpad-top")).FillWidth().Height(topH).Shrink(0)
 							}
 							for i := first; i < last; i++ {
-								w.renderPhonePulseRunningRow(c, t, p, m, tx, running[i], disableMotion)
+								w.renderPhonePulseRunningRow(c, t, p, tx, running[i], disableMotion)
 							}
 							if botH > 0 {
 								ui.Box(c.Key("phone-pulse-run-vpad-bot")).FillWidth().Height(botH).Shrink(0)
@@ -142,7 +142,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 						}
 					}
 					for _, sess := range running {
-						w.renderPhonePulseRunningRow(c, t, p, m, tx, sess, disableMotion)
+						w.renderPhonePulseRunningRow(c, t, p, tx, sess, disableMotion)
 					}
 				}
 			})
@@ -636,7 +636,6 @@ func (w *Controller) renderPhonePulseRunningRow(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	sess agentproto.Session,
 	disableMotion bool,
@@ -662,7 +661,7 @@ func (w *Controller) renderPhonePulseRunningRow(
 		trailing = stalledLabel + " · " + trailing
 	}
 	w.renderPhonePulseSessionRow(c, phonePulseSessionRowArgs{
-		t: t, p: p, m: m, tx: tx, sess: sess,
+		t: t, p: p, tx: tx, sess: sess,
 		keyPrefix:     "pulse-running-",
 		statusColor:   statusColor,
 		statusLabel:   stalledLabel,
@@ -681,7 +680,6 @@ func (w *Controller) renderPhonePulseRunningRow(
 type phonePulseSessionRowArgs struct {
 	t             *ui.Theme
 	p             kit.Palette
-	m             kit.UIMetrics
 	tx            locales.Messages
 	sess          agentproto.Session
 	keyPrefix     string
@@ -768,7 +766,7 @@ type phonePulseMetaRowArgs struct {
 func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePulseMetaRowArgs) {
 	const (
 		pulseMetaLineH    float32 = 18
-		pulseMetaFontSize float32 = 12
+		pulseMetaFontSize         = kit.FontLabel
 	)
 	t, p, tx := args.t, args.p, args.tx
 	projName, checkout, devices, effEngine := args.projName, args.checkout, args.devices, args.effEngine
@@ -783,10 +781,10 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 			SingleLine().Shrink(0).Translate(0, -0.75)
 	}
 	ui.Row(c).FillWidth().Height(pulseMetaLineH).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-		if devices.Sent() {
+		if devices.Files != "" {
 			addSep()
 			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
-				Devices: devices, Dark: t.Dark, FontSize: pulseMetaFontSize - 0.5, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
+				Devices: devices, Dark: t.Dark, FontSize: pulseMetaFontSize, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
 			}).Shrink(0)
 		} else {
 			ui.Box(c).Size(13, pulseMetaLineH).Center().Shrink(0).Children(func() {
@@ -794,11 +792,7 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 					c, kit.EngineBrandOpticalSize(effEngine, 10.5), kit.EngineBrandColor(effEngine, t.Dark, p.Muted, false, false), 0, false,
 				).Translate(0, 0.75)
 			})
-			if devices.Files != "" {
-				addSep()
-				ui.Text(c, devices.Files).FontSize(pulseMetaFontSize).TextColor(p.Muted).
-					SingleLine().Ellipsis("…").MaxWidth(96).Shrink(0).MinWidth(0).Translate(0, -0.75)
-			}
+			needSep = true
 		}
 		if projName != "" {
 			addSep()
@@ -858,7 +852,6 @@ func (w *Controller) renderPhonePulseUnreadRow(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	sess agentproto.Session,
 	disableMotion bool,
@@ -887,7 +880,7 @@ func (w *Controller) renderPhonePulseUnreadRow(
 		trailing = statusLabel + " · " + trailing
 	}
 	w.renderPhonePulseSessionRow(c, phonePulseSessionRowArgs{
-		t: t, p: p, m: m, tx: tx, sess: sess,
+		t: t, p: p, tx: tx, sess: sess,
 		keyPrefix:     "pulse-unread-",
 		statusColor:   statusColor,
 		statusLabel:   statusLabel,

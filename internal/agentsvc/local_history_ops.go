@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,40 +22,13 @@ func (s *Service) LoadLocalHistory(namespace, sessionID string) PersistedSession
 }
 
 // SliceTurnsForFork slices persisted turns according to fork options and returns whether fork is at head.
-func SliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSessionOptions) ([]agentproto.HydrateTurn, bool) {
+func SliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSessionOptions) ([]agentproto.HydrateTurn, bool, error) {
 	return sliceTurnsForFork(allTurns, opts)
 }
 
 // FinalizeForkedLocalHistory stores forked history and portable context digest when no native fork thread exists.
 func (s *Service) FinalizeForkedLocalHistory(srcSessionID string, forked agentproto.Session, snap agentproto.IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []agentproto.HydrateTurn) (agentproto.Session, agentproto.IndexSnapshot) {
 	return s.finalizeForkedLocalHistory(srcSessionID, forked, snap, namespace, newNativeThreadID, forkedTurns)
-}
-
-// ApplyLocalHistoryRewind truncates persisted history to keep turns and commits session state.
-func (s *Service) ApplyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
-	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
-}
-
-// CommitRewoundSessionState updates session store metadata and emits thread_reverted after a rewind.
-func (s *Service) CommitRewoundSessionState(sess agentproto.Session, oldThreadID string, keptTurns []agentproto.HydrateTurn, messageCount int) agentproto.Session {
-	return s.commitRewoundSessionState(sess, oldThreadID, keptTurns, messageCount)
-}
-
-// ResetSessionRuntimeForRewind closes live session state before rewinding local/native history.
-func (s *Service) ResetSessionRuntimeForRewind(sessionID string) {
-	s.closeLiveProviderSession(sessionID)
-	s.cancelPendingRequestsForSession(sessionID, "cancelled")
-	s.clearActiveTurn(sessionID)
-	s.clearSessionRuntimeMeta(sessionID)
-	s.clearSessionTurnDiff(sessionID)
-	s.invalidatePromptSuggestion(sessionID)
-	s.clearLastTurnUserPrompt(sessionID)
-	s.resetSessionLiveStreamBuffers(sessionID)
-}
-
-// SyncSideChatAfterRewind prunes SideChat turn ownership and completed tip metadata after history truncation.
-func SyncSideChatAfterRewind(st *agentproto.Session, keptTurns []agentproto.HydrateTurn, hasEarlier bool) {
-	syncSideChatAfterRewind(st, keptTurns, hasEarlier)
 }
 
 func syncSideChatAfterRewind(st *agentproto.Session, keptTurns []agentproto.HydrateTurn, hasEarlier bool) {
@@ -120,12 +94,17 @@ func (s *Service) ForkLocalHistorySession(
 		allTurns = liveTurns
 	}
 
-	forkedTurns, isForkAtHead := sliceTurnsForFork(allTurns, opts)
+	forkedTurns, isForkAtHead, err := sliceTurnsForFork(allTurns, opts)
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
 	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now())
 	newNativeThreadID := ""
 	srcNativeID := sess.ActiveNativeThreadID()
 	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy && nativeForkFn != nil {
 		newNativeThreadID = strings.TrimSpace(nativeForkFn(ctx, srcNativeID, effModel, effEffort, effRuntime))
+	} else if !opts.ExcludeTurns && !isForkAtHead {
+		newNativeThreadID = s.BranchForFork(ctx, sess, forkedTurns, allTurns[len(forkedTurns):])
 	}
 
 	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
@@ -171,7 +150,6 @@ func (s *Service) NativeDriverForkFn(sess agentproto.Session, proj agentproto.Pr
 		ps, err := drv.OpenSession(ctx, ProviderSessionConfig{
 			SessionID:              sess.ID + "-fork-tmp",
 			ProviderInstanceID:     sess.UserSelection.ProviderInstanceID,
-			ServerID:               sess.UserSelection.ServerID,
 			Cwd:                    proj.RootPath,
 			RuntimeMode:            effRuntime,
 			Profile:                profile,
@@ -184,35 +162,6 @@ func (s *Service) NativeDriverForkFn(sess agentproto.Session, proj agentproto.Pr
 		_ = ps.Close()
 		return forkedID
 	}
-}
-
-// RollbackLocalHistorySession rolls back numTurns turns in a locally persisted session.
-func (s *Service) RollbackLocalHistorySession(ctx context.Context, sess agentproto.Session, namespace string, numTurns uint32) (agentproto.HydrateResult, error) {
-	if numTurns == 0 {
-		numTurns = 1
-	}
-	hist := s.loadLocalHistory(namespace, sess.ID)
-	if len(hist.Turns) == 0 {
-		return s.hydrateLocalSession(ctx, sess, namespace)
-	}
-	keep := max(0, len(hist.Turns)-int(numTurns))
-	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
-}
-
-// RevertLocalHistorySession reverts locally persisted session history strictly before beforeTurnID.
-func (s *Service) RevertLocalHistorySession(ctx context.Context, sess agentproto.Session, namespace, engineLabel, beforeTurnID string) (agentproto.HydrateResult, error) {
-	hist := s.loadLocalHistory(namespace, sess.ID)
-	keep := -1
-	for i, t := range hist.Turns {
-		if t.TurnID == beforeTurnID {
-			keep = i
-			break
-		}
-	}
-	if keep < 0 {
-		return agentproto.HydrateResult{}, errors.New("turn not found in " + engineLabel + " session history")
-	}
-	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
 }
 
 // AppendLocalCompactionItem persists and emits a compaction timeline card in namespace.
@@ -310,17 +259,16 @@ func (s *Service) enforceSessionInlineContextBudget(sess agentproto.Session, sid
 	return EnforceInlineContextBudget(trimmed, budgetIn)
 }
 
-func sliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSessionOptions) ([]agentproto.HydrateTurn, bool) {
+func sliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSessionOptions) ([]agentproto.HydrateTurn, bool, error) {
 	limit := len(allTurns)
 	var forkedTurns []agentproto.HydrateTurn
 	if !opts.ExcludeTurns {
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
-			for i, t := range allTurns {
-				if t.TurnID == lastTurn {
-					limit = i + 1
-					break
-				}
+			i := slices.IndexFunc(allTurns, func(t agentproto.HydrateTurn) bool { return t.TurnID == lastTurn })
+			if i < 0 {
+				return nil, false, errRollbackTurnNotFound
 			}
+			limit = i + 1
 		}
 		forkedTurns = make([]agentproto.HydrateTurn, limit)
 		for i := 0; i < limit; i++ {
@@ -330,11 +278,14 @@ func sliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSe
 		limit = 0
 	}
 	isForkAtHead := strings.TrimSpace(opts.LastTurnID) == "" || limit == len(allTurns)
-	return forkedTurns, isForkAtHead
+	return forkedTurns, isForkAtHead, nil
 }
 
 func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked agentproto.Session, snap agentproto.IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []agentproto.HydrateTurn) (agentproto.Session, agentproto.IndexSnapshot) {
 	if len(forkedTurns) > 0 {
+		if src, _, ok := s.store.FindSessionAny(srcSessionID); ok && newNativeThreadID != "" {
+			MoveTurnAnchors(forkedTurns, src.ActiveNativeThreadID(), newNativeThreadID)
+		}
 		s.saveLocalHistory(namespace, forked.ID, PersistedSessionHistory{
 			SessionID: forked.ID,
 			ThreadID:  newNativeThreadID,
@@ -364,65 +315,4 @@ func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked agentpr
 		}
 	}
 	return forked, snap
-}
-
-func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
-	s.ResetSessionRuntimeForRewind(sess.ID)
-	dropped := append([]agentproto.HydrateTurn(nil), hist.Turns[keep:]...)
-	s.prunePersistedSchedulerEventsForTurns(sess.ID, dropped)
-
-	oldThreadID := sess.ActiveNativeThreadID()
-	hist.Turns = hist.Turns[:keep]
-	hist.ThreadID = ""
-	hist.TurnDiff = ""
-	if keep == 0 {
-		hist.TokenUsage = nil
-	}
-	s.saveLocalHistory(namespace, sess.ID, hist)
-	sess = s.commitRewoundSessionState(sess, oldThreadID, hist.Turns, len(hist.Turns))
-	return s.hydrateLocalSession(ctx, sess, namespace)
-}
-
-func (s *Service) commitRewoundSessionState(sess agentproto.Session, oldThreadID string, keptTurns []agentproto.HydrateTurn, messageCount int) agentproto.Session {
-	handoffCtx := BuildPortableHistoryHandoff(
-		"rewind_history",
-		sess.ID,
-		keptTurns,
-		HandoffBudgetInput{
-			TokenCap:           ResolveHandoffTokenCap(),
-			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
-		},
-	)
-	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
-		st.ClearActiveProviderThread()
-		st.Status = "idle"
-		st.AwaitingInput = false
-		st.TurnStartedAt = nil
-		st.ClearErrorState()
-		st.UsageLimitRecovery = nil
-		st.PendingHandoff = nil
-		st.MessageCount = messageCount
-		syncSideChatAfterRewind(st, keptTurns, false)
-		sc := st.EnsureSideChatState()
-		if strings.TrimSpace(handoffCtx) != "" {
-			sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
-			sc.ContextDigest = handoffCtx
-			sc.ContextDelivered = false
-		} else {
-			sc.ContextFraming = ""
-			sc.ContextDigest = ""
-			sc.ContextDelivered = false
-		}
-		return true
-	})
-	if err == nil {
-		sess = updated
-		s.notifyIndexChanged(s.withPendingCounts(snap))
-	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      "thread_reverted",
-		SessionID: sess.ID,
-		ThreadID:  oldThreadID,
-	})
-	return sess
 }

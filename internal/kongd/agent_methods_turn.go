@@ -22,19 +22,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
 		turnOpts := in.turnOptions()
-		effectivePrompt := in.Prompt
-		if s.translator != nil {
-			var transformed bool
-			var tErr error
-			effectivePrompt, transformed, tErr = s.translator.BeforeTurnSend(ctx, in.SessionID, in.Engine, effectivePrompt, in.SkipTranslation)
-			if tErr != nil {
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, tErr.Error())
-			}
-			if transformed && strings.TrimSpace(turnOpts.TitleSeed) == "" {
-				turnOpts.TitleSeed = in.Prompt
-			}
-		}
-		res, err := s.agent.StartTurnWithClientMessageID(ctx, in.SessionID, effectivePrompt, turnOpts)
+		res, err := s.agent.StartTurnWithClientMessageID(ctx, in.SessionID, in.Prompt, turnOpts)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -152,7 +140,7 @@ func (in agentTurnStartPayload) turnOptions() agentproto.TurnOptions {
 		Media:                in.Media,
 		Skills:               in.Skills,
 		Mentions:             in.Mentions,
-		SkipTranslation:      in.SkipTranslation,
+		Translation:          agentproto.UserMessageTranslation(in.SkipTranslation),
 	}
 	if extra := strings.TrimSpace(in.ExtraContext); extra != "" {
 		opts.UserTurnContext = append(opts.UserTurnContext, extra)
@@ -220,17 +208,17 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 
 	case "agent.request.respond":
 		var in struct {
-			SessionID          string                      `json:"session_id"`
-			SessionIDCamel     string                      `json:"sessionId"`
-			RequestID          string                      `json:"request_id"`
-			RequestIDCamel     string                      `json:"requestId"`
-			Decision           *agentproto.RequestDecision `json:"decision"`
-			Action             string                      `json:"action"`
-			GrantScope         string                      `json:"grantScope"`
-			RememberForProject bool                        `json:"rememberForProject"`
-			RememberSnake      bool                        `json:"remember_for_project"`
-			RulePattern        string                      `json:"rulePattern"`
-			RulePatternSnake   string                      `json:"rule_pattern"`
+			SessionID            string                      `json:"session_id"`
+			SessionIDCamel       string                      `json:"sessionId"`
+			RequestID            string                      `json:"request_id"`
+			RequestIDCamel       string                      `json:"requestId"`
+			Decision             *agentproto.RequestDecision `json:"decision"`
+			Action               string                      `json:"action"`
+			GrantScope           string                      `json:"grantScope"`
+			RememberForProject   bool                        `json:"rememberForProject"`
+			RememberSnake        bool                        `json:"remember_for_project"`
+			RulePattern          string                      `json:"rulePattern"`
+			RulePatternSnake     string                      `json:"rule_pattern"`
 			Answers              map[string][]string         `json:"answers"`
 			HandlerAttribution   string                      `json:"handlerAttribution"`
 			SkipTranslation      bool                        `json:"skip_translation,omitempty"`
@@ -463,33 +451,33 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 			"deleted": deleted,
 		})
 
-	case "agent.session.rollback":
-		var in struct {
-			SessionID string `json:"session_id"`
-			NumTurns  uint32 `json:"num_turns"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		hyd, err := s.agent.RollbackSession(ctx, in.SessionID, in.NumTurns)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		if s.overlays != nil {
-			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
-		}
-		s.hydrateResultExtras(in.SessionID, &hyd)
-		return marshalResp(hyd)
-
-	case "agent.session.revert":
+	case "agent.session.rollback.preview", "agent.session.rollback.apply", "agent.session.rollback.undo":
+		// before_turn_id is the first message to remove; without it, the last one
+		// goes. files is the token of a preview whose files go back as well.
 		var in struct {
 			SessionID    string `json:"session_id"`
 			BeforeTurnID string `json:"before_turn_id"`
+			Files        string `json:"files,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
-		hyd, err := s.agent.RevertSession(ctx, in.SessionID, in.BeforeTurnID)
+		var hyd agentproto.HydrateResult
+		var err error
+		switch {
+		case strings.HasSuffix(method, ".preview"):
+			preview, err := s.agent.PreviewRollback(ctx, in.SessionID, in.BeforeTurnID)
+			if err != nil {
+				return nil, mapAgentError(err)
+			}
+			return marshalResp(preview)
+		case strings.HasSuffix(method, ".undo"):
+			hyd, err = s.agent.UndoRollback(ctx, in.SessionID)
+		case strings.TrimSpace(in.BeforeTurnID) == "":
+			hyd, err = s.agent.RollbackSession(ctx, in.SessionID, 1)
+		default:
+			hyd, err = s.agent.RevertSession(ctx, in.SessionID, in.BeforeTurnID, in.Files)
+		}
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

@@ -116,8 +116,10 @@ func (s *State) View() agentproto.Room {
 		Branch:     open.Branch,
 		Starters:   open.Starters,
 		Bot:        open.Bot,
+		BotHost:    open.BotHost,
 		Opener:     s.opener(),
 		Lead:       s.lead(),
+		StandIn:    s.standIn(),
 		Home:       s.home(),
 		State:      s.roomState(),
 		Reviewer:   s.reviewer,
@@ -135,7 +137,7 @@ func (s *State) View() agentproto.Room {
 		r.AskedBy = s.askedBy
 	}
 	if b := s.brought; b.seq != 0 {
-		r.Brought = &agentproto.RoomBrought{Commit: b.commit, Files: slices.Clone(b.files)}
+		r.Brought = &agentproto.RoomBrought{Commit: b.commit, Files: slices.Clone(b.files), First: b.first}
 		r.BroughtSeq = b.seq
 	}
 	if len(s.members) > 0 {
@@ -174,6 +176,21 @@ func (s *State) roomState() string {
 func (s *State) lead() string {
 	for _, m := range s.members {
 		if !m.Left {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// standIn is the member that hears the person's plain messages while the lead
+// is stuck: the next one that is not. It is "" while the lead hears them, and
+// when everybody is stuck, so the lead is tried again.
+func (s *State) standIn() string {
+	if lead, ok := s.member(s.lead()); !ok || lead.Stuck == "" {
+		return ""
+	}
+	for _, m := range s.members {
+		if !m.Left && m.Stuck == "" {
 			return m.ID
 		}
 	}
@@ -228,7 +245,10 @@ func (s *State) Apply(rec agentproto.RoomRecord) error {
 		return err
 	}
 	s.lastSeq, s.lastAuthor = rec.Seq, rec.Author
-	_, byMember := s.member(rec.Author)
+	author, byMember := s.member(rec.Author)
+	if byMember && rec.Kind != agentproto.RoomRecordTrouble {
+		author.Stuck = "" // it works again
+	}
 	switch rec.Kind {
 	case agentproto.RoomRecordSay:
 		s.askedBy = ""
@@ -344,6 +364,17 @@ func (s *State) isActor(author string) bool {
 	return author == agentproto.RoomAuthorPerson || author == agentproto.RoomAuthorKong || s.present(author)
 }
 
+// staying counts the members that have not left.
+func (s *State) staying() int {
+	n := 0
+	for _, m := range s.members {
+		if !m.Left {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *State) holds(member string) []string {
 	var out []string
 	for _, t := range s.tasks {
@@ -358,7 +389,7 @@ func (s *State) applyMember(author string, m agentproto.RoomMember) error {
 	if !s.isActor(author) {
 		return fmt.Errorf("%s cannot add members", author)
 	}
-	if m.Left || m.LeftWhy != "" || m.Trouble != "" || m.Done != 0 {
+	if m.Left || m.LeftWhy != "" || m.Trouble != "" || m.Stuck != "" || m.Done != 0 {
 		return errors.New("a member record carries only who the member is")
 	}
 	if strings.TrimSpace(m.ID) == "" || strings.TrimSpace(m.Name) == "" || strings.TrimSpace(m.SessionID) == "" || strings.TrimSpace(m.Agent) == "" {
@@ -396,7 +427,7 @@ func (s *State) applyMemberLeft(author string, l agentproto.RoomMemberLeft) erro
 	if s.phase == phaseReviewing && s.reviewer == l.Member {
 		return fmt.Errorf("%s is reviewing; hand the review on first", l.Member)
 	}
-	m.Left, m.LeftWhy, m.Trouble = true, l.Why, ""
+	m.Left, m.LeftWhy, m.Trouble, m.Stuck = true, l.Why, "", ""
 	return nil
 }
 
@@ -409,10 +440,10 @@ func (s *State) applyTrouble(author string, tr agentproto.RoomTrouble) error {
 		return fmt.Errorf("%s is not in the room", tr.Member)
 	}
 	if tr.Clear {
-		if m.Trouble == "" {
+		if m.Trouble == "" && m.Stuck == "" {
 			return fmt.Errorf("%s is not in trouble", tr.Member)
 		}
-		m.Trouble = ""
+		m.Trouble, m.Stuck = "", ""
 		return nil
 	}
 	if strings.TrimSpace(tr.Why) == "" {
@@ -427,7 +458,7 @@ func (s *State) applyTrouble(author string, tr agentproto.RoomTrouble) error {
 	if s.phase == phaseReviewing && s.reviewer == tr.Member {
 		return fmt.Errorf("%s is reviewing; hand the review on first", tr.Member)
 	}
-	m.Trouble = tr.Why
+	m.Trouble, m.Stuck = tr.Why, tr.Why
 	return nil
 }
 
@@ -460,6 +491,7 @@ func (s *State) applySay(author string, say agentproto.RoomSay) error {
 	s.said++
 	if author == agentproto.RoomAuthorPerson {
 		s.personSpoke()
+		s.turnTo(say)
 		// A word to every member is work for the whole room again; a word
 		// to the lead or to one member is a conversation with it.
 		if say.All && s.phase == phaseFinished {
@@ -481,6 +513,19 @@ func (s *State) personSpoke() {
 	}
 	for i := range s.tasks {
 		s.tasks[i].Waiting = false
+	}
+}
+
+// turnTo has the members the person's words go to tried again: whether they
+// are still stuck shows in the turn that answers.
+func (s *State) turnTo(say agentproto.RoomSay) {
+	named := agentproto.MentionedMembers(say.Text, s.members)
+	lead := s.lead()
+	for i := range s.members {
+		m := &s.members[i]
+		if say.All || m.ID == say.To || say.To == "" && m.ID == lead || slices.Contains(named, m.ID) {
+			m.Stuck = ""
+		}
 	}
 }
 

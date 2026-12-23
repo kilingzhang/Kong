@@ -25,6 +25,8 @@ func (s *Service) startProviderTurnBounded(ctx context.Context, sessionID string
 		err    error
 	}
 	done := make(chan startResult, 1)
+	req.SessionID = firstNonEmptyString(req.SessionID, sessionID)
+	req = s.givenTurn(req)
 	go func() {
 		// The provider turn continues after this request returns, so its
 		// lifetime must not be tied to the request context. Interrupting the

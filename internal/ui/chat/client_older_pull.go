@@ -21,17 +21,36 @@ func (a *Controller) agentLoadOlderSession(sessionID string) {
 }
 
 func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched bool) {
+	a.agentLoadOlder(sessionID, "", prefetched)
+}
+
+// agentLoadOlder fetches the page before what the view holds: the turns before
+// its oldest one, or with stepsTurnID the steps before the oldest one loaded
+// of that turn.
+func (a *Controller) agentLoadOlder(sessionID, stepsTurnID string, prefetched bool) {
 	if sessionID == "" {
 		return
 	}
 	sv := a.State.EnsureSessionView(sessionID)
-	if sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || !sv.Truncated || a.AgentOlderUnsupported(sessionID, sv) {
+	if sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || a.AgentOlderUnsupported(sessionID, sv) {
 		return
 	}
 	before := sv.OlderPull.OldestLoadedTurnID
+	params := map[string]any{"session_id": sessionID}
+	if stepsTurnID != "" {
+		state := sv.OlderPull.EarlierSteps[stepsTurnID]
+		if state == nil {
+			return
+		}
+		before = stepsTurnID
+		params["before_item_id"] = state.Before
+	} else if !sv.Truncated {
+		return
+	}
 	if before == "" {
 		return
 	}
+	params["before_turn_id"] = before
 	ownerSID, _ := kit.SplitServerEntityID(sessionID)
 	if !a.gwMgr.HasControlBackendFor(ownerSID) {
 		return
@@ -40,6 +59,7 @@ func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched 
 	pullSeq := sv.OlderPull.OlderPullSeq
 	sv.OlderPull.OlderBusy = true
 	sv.OlderPull.OlderError = false
+	sv.OlderPull.StepsTurnID = stepsTurnID
 	sv.ContentSeq++
 	a.Host.InvalidateAllWindows()
 	gen := a.gwMgr.ServerGenFor(ownerSID)
@@ -47,10 +67,7 @@ func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched 
 	run := func() {
 		ctx := context.Background()
 		var res agentproto.OlderTurnsResult
-		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
-			"session_id":     sessionID,
-			"before_turn_id": before,
-		}, &res)
+		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.older_turns", params, &res)
 		finish := func() {
 			view := a.State.EnsureSessionView(sessionID)
 			defer a.pruneHistoryAfterSessionWork(sessionID)
@@ -75,7 +92,12 @@ func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched 
 					a.Host.QueueToast("info", a.Host.Msg().AgentHistoryNeedsServerUpdate(), "")
 					return
 				}
-				view.OlderPull.OlderError = true
+				if state := view.OlderPull.EarlierSteps[stepsTurnID]; state != nil {
+					state.Failed = true
+					view.OlderPull.StepsTurnID = ""
+				} else {
+					view.OlderPull.OlderError = true
+				}
 				view.ContentSeq++
 				a.Host.InvalidateAllWindows()
 				a.Host.QueueErrorToast(err)
@@ -110,40 +132,19 @@ func (a *Controller) hasActiveScrollPaneForSession(sessionID string) bool {
 // applyCodexOlderTurns prepends a fetched page to the rendered timeline and
 // keeps the visible scroll position anchored on the previously visible turns.
 func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.OlderTurnsResult) {
+	if res.BeforeItemID != "" {
+		a.applyAgentEarlierSteps(sessionID, res)
+		return
+	}
 	sv := a.State.EnsureSessionView(sessionID)
 	sv.OlderPull.OlderBusy = false
 	sv.OlderPull.OlderError = false
 	sv.OlderPull.OlderDeferredActiveTurnID = ""
 	sv.OlderPull.PendingOlder = nil
 	sess, sessFound := a.AgentFindSession(sessionID)
-	seen := make(map[string]bool, len(sv.Items))
-	for _, existing := range sv.Items {
-		if existing != nil && existing.ID != "" {
-			seen[existing.ID] = true
-		}
-	}
-	added := make([]*AgentRenderItem, 0, len(res.Turns)*2)
+	added := sv.renderUnheldItems(res.Turns, sess)
 	for _, t := range res.Turns {
-		sv.recordHydrateTurnMeta(t)
-		for _, it := range t.Items {
-			if it.ID != "" && seen[it.ID] {
-				continue
-			}
-			text := it.Text
-			if it.Kind == "user" {
-				text = AgentUserMessageText(text, sess)
-			}
-			ri := AgentRenderItemFromHydrate(t, it, text)
-			if ri.UIKey == "" && ri.ID != "" {
-				ri.UIKey = ri.ID
-			}
-			_ = agentchat.ItemKey(ri)
-			agentchat.ApplyPendingItemApproval(sv.core(), ri)
-			added = append(added, ri)
-			if it.ID != "" {
-				seen[it.ID] = true
-			}
-		}
+		sv.setEarlierSteps(t.TurnID, t.EarlierStepsBefore)
 	}
 	if oldest := firstAgentTurnID(res.Turns); oldest != "" {
 		sv.OlderPull.OldestLoadedTurnID = oldest
@@ -176,6 +177,41 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	a.agentScheduleAutoItemPulls(sessionID, sv)
 	a.markAgentPanesPrependAnchor(sessionID)
 	a.Host.InvalidateAllWindows()
+}
+
+// renderUnheldItems makes rows of the steps of turns that the view does not
+// show yet.
+func (sv *SessionView) renderUnheldItems(turns []agentproto.HydrateTurn, sess agentproto.Session) []*AgentRenderItem {
+	seen := make(map[string]bool, len(sv.Items))
+	for _, existing := range sv.Items {
+		if existing != nil && existing.ID != "" {
+			seen[existing.ID] = true
+		}
+	}
+	added := make([]*AgentRenderItem, 0, len(turns)*2)
+	for _, t := range turns {
+		sv.recordHydrateTurnMeta(t)
+		for _, it := range t.Items {
+			if it.ID != "" && seen[it.ID] {
+				continue
+			}
+			text := it.Text
+			if it.Kind == "user" {
+				text = AgentUserMessageText(text, sess)
+			}
+			ri := AgentRenderItemFromHydrate(t, it, text)
+			if ri.UIKey == "" && ri.ID != "" {
+				ri.UIKey = ri.ID
+			}
+			_ = agentchat.ItemKey(ri)
+			agentchat.ApplyPendingItemApproval(sv.core(), ri)
+			added = append(added, ri)
+			if it.ID != "" {
+				seen[it.ID] = true
+			}
+		}
+	}
+	return added
 }
 
 func (sv *SessionView) OlderAutoDeferred() bool {
@@ -262,7 +298,7 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 			view.OlderPull.ActiveItemPulls = max(0, view.OlderPull.ActiveItemPulls-1)
 			stalePull := a.gwMgr.ServerGenFor(ownerSID) != gen || view.OlderPull.OlderPullSeq != pullSeq
 			cur := view.LookupRenderItem(effTurnID, itemID)
-			if !stalePull && cur != nil {
+			if cur != nil {
 				cur.DetailMeta.DetailLoading = false
 			}
 			if stalePull {

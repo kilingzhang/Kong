@@ -34,7 +34,6 @@ func (s *Controller) renderSidebarWorkbenchStrip(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 ) {
 	items := s.h.OpenWorkbenches()
@@ -54,7 +53,7 @@ func (s *Controller) renderSidebarWorkbenchStrip(
 				TextColor(sideTones.Section).SingleLine().Grow(1)
 		})
 		for _, item := range items {
-			s.renderSidebarWorkbenchRow(c, p, sideTones, m, tx, item, rowH)
+			s.renderSidebarWorkbenchRow(c, p, sideTones, tx, item, rowH)
 		}
 	})
 }
@@ -63,7 +62,6 @@ func (s *Controller) renderSidebarWorkbenchRow(
 	c *ui.Context,
 	p kit.Palette,
 	sideTones kit.AgentSidebarTones,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	it WorkbenchEntry,
 	rowH float32,
@@ -187,3 +185,4 @@ func (s *Controller) renderSidebarOpenFolderButton(
 		})
 	}
 }
+

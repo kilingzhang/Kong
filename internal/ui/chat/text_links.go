@@ -6,13 +6,15 @@ import (
 )
 
 // textLinkLookup returns where text written in a session's transcript leads,
-// in code or outside it, keeping settled answers with the pane.
-func (a *Controller) textLinkLookup(pv *PaneView, serverID, projectRoot string, remoteFS bool) func(string) (string, bool) {
+// in code or outside it, keeping settled answers with the pane. The folder is on
+// serverID, and what the agent keeps for itself on chatServerID.
+func (a *Controller) textLinkLookup(pv *PaneView, serverID, chatServerID, projectRoot string, remoteFS bool) func(string) (string, bool) {
 	resolver := kit.TextLinkResolver{
 		Roots:  []string{projectRoot},
 		Remote: remoteFS,
 		Probe: func(path string) (pathfmt.PathStat, bool) {
-			return a.gwMgr.AgentCachedPathForServer(serverID, path)
+			_, stat, pending := a.gwMgr.PathOnEither(serverID, chatServerID, path)
+			return stat, pending
 		},
 	}
 	return func(text string) (string, bool) {
@@ -38,7 +40,12 @@ func (a *Controller) textLinkLookup(pv *PaneView, serverID, projectRoot string, 
 // recheckTextLinks looks again for what a session's computer did not have,
 // once a turn that may have made it ends.
 func (a *Controller) recheckTextLinks(sessionID string) {
-	serverID, _ := kit.SplitServerEntityID(sessionID)
+	chatServerID, _ := kit.SplitServerEntityID(sessionID)
+	serverID := chatServerID
+	if sess, ok := a.AgentFindSession(sessionID); ok && sess.ProjectHost != "" {
+		serverID = kit.SessionFilesServerID(sess)
+		a.gwMgr.ForgetMissingPaths(chatServerID)
+	}
 	a.gwMgr.ForgetMissingPaths(serverID)
 	a.InvalidateCodeLinkCachesForServer(serverID)
 }

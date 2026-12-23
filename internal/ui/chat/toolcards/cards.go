@@ -623,7 +623,7 @@ func (ctrl *Controller) resolveClickableFile(blockID, projectRoot, rawPath strin
 	if !ok {
 		return kit.FilePreviewTarget{}, false
 	}
-	exists, _ := ctrl.host.CachedFileExistsForServer(ctrl.host.BlockWorkspaceServerID(blockID), tgt.Path)
+	exists, _ := ctrl.host.CachedFileExistsForServer(ctrl.host.FileServerID(blockID, tgt.Path), tgt.Path)
 	if !exists {
 		return kit.FilePreviewTarget{}, false
 	}

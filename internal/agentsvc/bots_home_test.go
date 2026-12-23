@@ -145,7 +145,7 @@ func TestBotWorkGetsOnlyItsRules(t *testing.T) {
 	writeBotFile(t, svc, env.bot.ID, agentproto.BotFileAgents, "# AGENTS.md\n\n- Never push to main.\n")
 	writeBotFile(t, svc, env.bot.ID, agentproto.BotFileUser, "- Lives in Shanghai.\n")
 	work := agentproto.Session{ID: "work", BotID: env.bot.ID}
-	blk, ok := svc.botWorkBlock(work)
+	blk, ok := svc.botWorkBlock(context.Background(), work)
 	if !ok {
 		t.Fatal("bot work is not told the rules")
 	}
@@ -156,10 +156,10 @@ func TestBotWorkGetsOnlyItsRules(t *testing.T) {
 	if _, ok := svc.botTurnBlock(work); ok {
 		t.Fatal("bot work is not the bot")
 	}
-	if _, ok := svc.botWorkBlock(env.chat(t)); ok {
+	if _, ok := svc.botWorkBlock(context.Background(), env.chat(t)); ok {
 		t.Fatal("the chat has its own block")
 	}
-	if _, ok := svc.botWorkBlock(env.work); ok {
+	if _, ok := svc.botWorkBlock(context.Background(), env.work); ok {
 		t.Fatal("a session no bot started got a bot's rules")
 	}
 }

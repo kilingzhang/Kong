@@ -117,6 +117,20 @@ type TurnItem struct {
 	ClientMessageID string `json:"client_message_id,omitempty"`
 }
 
+// NativeAnchor is a turn's own position in the agent's saved conversation. A
+// branch uses it as it is; a missing anchor is never replaced by a count or a
+// nearby position.
+type NativeAnchor struct {
+	// ThreadID is the native thread the positions belong to.
+	ThreadID string `json:"thread_id"`
+	// Start is the turn's prompt, for agents that branch before a message
+	// (Pi entry ID, Grok prompt index).
+	Start string `json:"start,omitempty"`
+	// End is the turn's last message, for agents that branch after one (Claude
+	// message ID, Antigravity message ID, Codex turn ID).
+	End string `json:"end,omitempty"`
+}
+
 // HydrateTurn contains one turn reconstructed from provider history.
 type HydrateTurn struct {
 	TurnID        string     `json:"turn_id"`
@@ -129,6 +143,12 @@ type HydrateTurn struct {
 	ErrorResetAt  string     `json:"error_reset_at,omitempty"`
 	PromptDropped bool       `json:"prompt_dropped,omitempty"`
 	Items         []TurnItem `json:"items"`
+	// EarlierStepsBefore is set on a turn too large for one page, which
+	// carries its prompt and newest steps: the ID of the oldest step carried,
+	// before which the rest load.
+	EarlierStepsBefore string `json:"earlier_steps_before,omitempty"`
+	// Anchor is nil when the agent did not report the turn's position.
+	Anchor *NativeAnchor `json:"anchor,omitempty"`
 }
 
 // PromptSuggestion holds a predicted next user message tied to a completed turn.
@@ -423,8 +443,7 @@ const (
 	BinarySourceSystem   = "system"
 	BinarySourceCustom   = "custom"
 
-	BinaryUpdatePolicyCheck  = "check"  // Auto-check and notify (default)
-	BinaryUpdatePolicyAuto   = "auto"   // Auto-check and update when idle
+	BinaryUpdatePolicyAuto   = "auto"   // Auto-check and update when idle (default)
 	BinaryUpdatePolicyManual = "manual" // Manual check only
 
 	DefaultBinaryCheckIntervalHours = 1

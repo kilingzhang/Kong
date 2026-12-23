@@ -190,6 +190,23 @@ func (w *winFspFS) initInterfaceCallbacks() {
 	w.ifacePtrs[18] = syscall.NewCallback(winReadDirectoryCB)
 }
 
+// baseDir holds the mount points.
+func (m *windowsWinFspMounter) baseDir() string {
+	if dir := strings.TrimSpace(m.stateDir); dir != "" {
+		return dir
+	}
+	if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localApp != "" {
+		return filepath.Join(localApp, "Kong")
+	}
+	return ""
+}
+
+// TargetPath implements Mounter.
+func (m *windowsWinFspMounter) TargetPath(attachmentID, repoName string) string {
+	_, target := mountTargetPath(m.baseDir(), attachmentID, repoName)
+	return target
+}
+
 func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Client, repoName string) (*MountHandle, error) {
 	if client == nil {
 		return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusWinFspMissing, "wsfs client is nil")
@@ -200,20 +217,14 @@ func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Clien
 	}
 
 	att := client.Attachment()
-	baseDir := strings.TrimSpace(m.stateDir)
-	if baseDir == "" {
-		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localApp != "" {
-			baseDir = filepath.Join(localApp, "Kong")
-		}
-	}
-	parentDir, targetPath := mountTargetPath(baseDir, att.AttachmentID, repoName)
+	parentDir, targetPath := mountTargetPath(m.baseDir(), att.AttachmentID, repoName)
 	if err := os.MkdirAll(parentDir, 0o700); err != nil {
 		return nil, err
 	}
 	// WinFsp makes the mount point itself. A directory that is already
 	// there is refused with a name collision, so a leftover of an earlier
 	// run is removed first.
-	if err := os.RemoveAll(targetPath); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(targetPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 
@@ -228,7 +239,7 @@ func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Clien
 		uintptr(unsafe.Pointer(&fsPtr)),
 	)
 	if r0 != statusSuccess || fsPtr == 0 {
-		_ = os.RemoveAll(parentDir)
+		removeMountPoint(parentDir, targetPath)
 		return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusWinFspMissing, fmt.Sprintf("FspFileSystemCreate failed: 0x%X", r0))
 	}
 	wfs.fsPtr = fsPtr
@@ -242,7 +253,7 @@ func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Clien
 		delete(winInstances, fsPtr)
 		winInstancesMu.Unlock()
 		_, _, _ = procFspDelete.Call(fsPtr)
-		_ = os.RemoveAll(parentDir)
+		removeMountPoint(parentDir, targetPath)
 		return nil, fmt.Errorf("FspFileSystemSetMountPoint(%s) failed: 0x%X", targetPath, r1)
 	}
 	if r2, _, _ := procFspStart.Call(fsPtr, 0); r2 != statusSuccess {
@@ -250,7 +261,7 @@ func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Clien
 		delete(winInstances, fsPtr)
 		winInstancesMu.Unlock()
 		_, _, _ = procFspDelete.Call(fsPtr)
-		_ = os.RemoveAll(parentDir)
+		removeMountPoint(parentDir, targetPath)
 		return nil, fmt.Errorf("FspFileSystemStartDispatcher failed: 0x%X", r2)
 	}
 
@@ -264,7 +275,7 @@ func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Clien
 			delete(winInstances, fsPtr)
 			winInstancesMu.Unlock()
 			_, _, _ = procFspDelete.Call(fsPtr)
-			_ = os.RemoveAll(parentDir)
+			removeMountPoint(parentDir, targetPath)
 			return nil
 		},
 	}, nil

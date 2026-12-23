@@ -86,8 +86,8 @@ func (h *fakeWorkspaceHost) SessionActivity(string) (bool, bool) { return false,
 func (h *fakeWorkspaceHost) RoomTitle(string) string { return "" }
 
 func (h *fakeWorkspaceHost) RoomPhoneStatus(locales.Messages, string) string { return "" }
-func (h *fakeWorkspaceHost) RoomPhoneActions(locales.Messages, string, string) []kit.ActionSheetItem {
-	return nil
+func (h *fakeWorkspaceHost) RoomPhoneActions(locales.Messages, string, string) (items, last []kit.ActionSheetItem) {
+	return nil, nil
 }
 func (h *fakeWorkspaceHost) RoomShowDetails(string, string) {}
 func (h *fakeWorkspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
@@ -96,7 +96,7 @@ func (h *fakeWorkspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, b
 	}
 	return agentproto.Project{}, false
 }
-func (h *fakeWorkspaceHost) BlockWorkspaceServerID(blk *kit.UIBlock) string { return kit.LocalServerID }
+func (h *fakeWorkspaceHost) BlockFilesServerID(blk *kit.UIBlock) string { return kit.LocalServerID }
 func (h *fakeWorkspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string       { return "" }
 func (h *fakeWorkspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock {
 	if win == nil || h.layout == nil {
@@ -144,7 +144,7 @@ func (h *fakeWorkspaceHost) SessionDevices(_ locales.Messages, sess agentproto.S
 	if serverID == kit.LocalServerID {
 		return kit.SessionDevices{}
 	}
-	return kit.SessionDevices{Files: h.MobileServerLabel(serverID)}
+	return kit.SessionDevices{Files: h.MobileServerLabel(serverID), Engine: sess.EffectiveEngine()}
 }
 func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine string) string {
 	return engine
@@ -453,11 +453,11 @@ func TestPhoneThreadNavTitleOpensThreadDetails(t *testing.T) {
 	if renderedMeta.engine != agentproto.EngineAntigravity {
 		t.Fatalf("expected meta.engine=%q, got %q", agentproto.EngineAntigravity, renderedMeta.engine)
 	}
-	if renderedMeta.subtitle != "mac-studio · wt" {
-		t.Fatalf("expected subtitle 'mac-studio · wt' without engine name text, got %q", renderedMeta.subtitle)
+	if renderedMeta.devices.Files != "mac-studio" || renderedMeta.subtitle != "wt" {
+		t.Fatalf("expected the computer in the capsule and the branch beside it, got %+v, %q", renderedMeta.devices, renderedMeta.subtitle)
 	}
-	if !tt.HasText("mac-studio · wt") || tt.HasText("Antigravity ·") {
-		t.Fatalf("expected compact subtitle with engine logo instead of engine name; texts=%v", tt.Texts())
+	if !tt.HasText("mac-studio") || !tt.HasText("wt") || tt.HasText("Antigravity ·") {
+		t.Fatalf("expected the engine logo instead of the engine name; texts=%v", tt.Texts())
 	}
 	saveWorkspaceTestSnapshot(t, tt, "phone-thread-nav-title-402")
 
@@ -852,7 +852,7 @@ func TestPhonePulseRunningCardAlignmentAndLongTitle(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(kit.PhonePageCanvas(false, p)).Children(func() {
-			ctrl.RenderPhonePulseTab(c, c.Theme(), p, kit.Metrics(true), kit.PhoneTopBarRowHeight, 0)
+			ctrl.RenderPhonePulseTab(c, c.Theme(), p, kit.PhoneTopBarRowHeight, 0)
 		})
 		titleBounds = host.titleHandle.Bounds(c)
 	}, 390, 844, ui.TesterOptions{

@@ -80,6 +80,17 @@ func TestRealWinFspMount(t *testing.T) {
 	runRealMountRoundTrip(t, mounter)
 }
 
+// TestRealWinFspMountsAgain needs what TestRealWinFspMount needs.
+func TestRealWinFspMountsAgain(t *testing.T) {
+	if os.Getenv("KONG_REAL_WINFSP_MOUNT") != "1" {
+		t.Skip("set KONG_REAL_WINFSP_MOUNT=1 on a Windows machine with WinFsp installed")
+	}
+	limitTestProcessMemory(t)
+	mounter := wsfsmount.NewMounter(t.TempDir())
+	requireRealMounter(t, mounter, "WinFsp")
+	runRealMountAgain(t, mounter)
+}
+
 // TestRealWinFspReportedChanges needs what TestRealWinFspMount needs. Run it
 // with KONG_REAL_WINFSP_MOUNT=1 and -run TestRealWinFspReportedChanges.
 func TestRealWinFspReportedChanges(t *testing.T) {

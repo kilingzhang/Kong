@@ -3,9 +3,9 @@ package room
 import (
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -14,62 +14,55 @@ import (
 )
 
 const (
-	// revealFor is how long a row the person was taken to stays marked.
+	// revealFor is how long what the person was taken to stays lit.
 	revealFor = 2 * time.Second
 	// awayFromEnd is how far above its end the conversation offers the way
 	// back.
 	awayFromEnd = float32(80)
 	// jumpNeeds is the height of conversation the way back needs to float in.
 	jumpNeeds = float32(64)
+	// freshFor is how long a message that came in takes to appear.
+	freshFor = 400 * time.Millisecond
+	// landStep is how long each line of a hive that just started waits for the
+	// one above it, and landsFor how long they all take at most.
+	landStep = 60 * time.Millisecond
+	landsFor = time.Second
+	// maxBackGlides is how many glides the way back takes at most before it
+	// goes to the end at once, and backSettles how long a glide's last bit
+	// takes.
+	maxBackGlides = 3
+	backSettles   = 40 * time.Millisecond
 )
 
-// revealPath finds the row that shows record seq, or the last one before it,
-// and the folds it stands under.
-func revealPath(rows []feedRow, seq int64) (at int64, folds []string) {
-	var walk func(list []feedRow, path []string)
-	walk = func(list []feedRow, path []string) {
-		for _, r := range list {
-			// A later visit wins a tie: a folded round's own question stands
-			// under the round's line.
-			if r.seq <= seq && r.seq >= at {
-				at, folds = r.seq, path
-			}
-			key := strconv.FormatInt(r.seq, 10)
-			under := func(fold string, rows []feedRow) {
-				if len(rows) > 0 {
-					walk(rows, append(slices.Clip(path), fold+key))
-				}
-			}
-			switch r.kind {
-			case rowRound:
-				under("round-", r.inner)
-			case rowFinished:
-				under("answers-", r.answers)
-				under("work-", r.work)
-			}
+// revealRow finds the row that shows record seq, or the last one before it.
+func revealRow(rows []feedRow, seq int64) int64 {
+	at := int64(0)
+	for _, r := range rows {
+		if r.seq <= seq && r.seq > at {
+			at = r.seq
 		}
 	}
-	walk(rows, nil)
-	return at, folds
+	return at
 }
 
-// show takes the conversation to record seq: it opens the folds the record's
-// row is under, scrolls to the row and marks it for a moment.
+// show takes the conversation to record seq: it scrolls to the record's row
+// and lights it for a moment.
 func (v *view) show(seq int64) {
-	at, folds := revealPath(v.rows(), seq)
-	if at == 0 {
+	rows := v.shown(v.rows())
+	at := revealRow(rows, seq)
+	i := slices.IndexFunc(rows, func(r feedRow) bool { return r.seq == at })
+	if i < 0 {
 		return
 	}
 	f := &v.st.feed
-	if f.open == nil {
-		f.open = map[string]bool{}
+	f.reveal, f.revealAt = at, v.now
+	align := ui.Center
+	if utf8.RuneCountInString(rows[i].text) > 400 {
+		// A long message reads from its start.
+		align = ui.Start
 	}
-	for _, key := range folds {
-		f.open[key] = true
-	}
-	v.holdPlace()
-	f.reveal, f.revealAt, f.revealScroll = at, v.now, true
-	// The open task list takes the room the row is to show in.
+	// The line that leads to what was said before stands over the rows.
+	f.list.ScrollTo(i+1, align)
 	v.st.shown.tasks = false
 	if !v.beside {
 		// The details lie over the conversation: out of the way.
@@ -77,23 +70,19 @@ func (v *view) show(seq int64) {
 	}
 }
 
-// markShown scrolls to the row the person asked for and marks it.
-func (v *view) markShown(c *ui.Context, box ui.Element, seq int64) {
+// lit reports whether r is the row the person was taken to, and still lit.
+func (v *view) lit(c *ui.Context, r feedRow) bool {
 	f := &v.st.feed
-	if f.reveal != seq {
-		return
-	}
-	if f.revealScroll {
-		f.revealScroll = false
-		box.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+	if f.reveal != r.seq {
+		return false
 	}
 	left := revealFor - v.now.Sub(f.revealAt)
 	if left <= 0 {
 		f.reveal = 0
-		return
+		return false
 	}
-	box.Background(v.p.Accent.Alpha(.10)).Radius(10)
 	c.After(left)
+	return true
 }
 
 // ShowRecord has the pane that shows roomKey go to the record find picks, once
@@ -183,7 +172,7 @@ func unseen(records []agentproto.RoomRecord, since int64) int {
 // much came in since, and goes back there.
 func (v *view) jumpPill(c *ui.Context) {
 	p, tx, f := v.p, v.tx, &v.st.feed
-	if f.pinned || f.following || f.scroll.MaxY-f.scroll.Y <= awayFromEnd {
+	if f.list.AtEnd() || f.scroll.MaxY-f.scroll.Y <= awayFromEnd {
 		return
 	}
 	size := kit.WorkspaceControlSize(c, 32)
@@ -202,12 +191,43 @@ func (v *view) jumpPill(c *ui.Context) {
 		})
 	})
 	btn.OnClick(func() {
-		f.pinned = true
 		if v.still(c) {
-			f.scroll.Y = math.MaxFloat32
+			f.list.ScrollToEnd()
 			return
 		}
-		f.scroll.ScrollTo(0, math.MaxFloat32, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
-		f.following = true
+		f.back = maxBackGlides
+		v.glideBack(c)
 	})
+}
+
+// glideBack glides toward the end of the conversation. The height of messages
+// not drawn yet is a guess, so the end may have moved when the glide lands:
+// backLands goes on from there.
+func (v *view) glideBack(c *ui.Context) {
+	f := &v.st.feed
+	anim := kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c))
+	f.back--
+	f.backAt = c.Now().Add(anim.Spring.Duration + backSettles)
+	f.scroll.ScrollTo(0, math.MaxFloat32, anim)
+}
+
+// backLands sees to it that the way back ends at the end.
+func (v *view) backLands(c *ui.Context) {
+	f := &v.st.feed
+	if f.backAt.IsZero() {
+		return
+	}
+	if left := f.backAt.Sub(c.Now()); left > 0 {
+		c.After(left)
+		return
+	}
+	f.backAt = time.Time{}
+	switch {
+	case f.list.AtEnd():
+	case f.back > 0:
+		v.glideBack(c)
+		c.After(f.backAt.Sub(c.Now()))
+	default:
+		f.list.ScrollToEnd()
+	}
 }

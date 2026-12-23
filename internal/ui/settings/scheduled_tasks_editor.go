@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -58,11 +57,7 @@ func scheduledTaskDeviceSelection(d *ScheduledTaskDraft) *agentproto.ExecutionPr
 	if target == "" {
 		return nil
 	}
-	mode := d.DevicePlacement.WorkspaceAttachMode
-	if mode == "" {
-		mode = kongproto.WorkspaceAttachModeAttach
-	}
-	return &agentproto.ExecutionProfile{ServerID: target, WorkspaceAttachMode: mode}
+	return &agentproto.ExecutionProfile{ServerID: target}
 }
 
 func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
@@ -72,7 +67,7 @@ func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
 ) {
 	d := &st.EditorUI.Draft
 	serverID, cwd := s.scheduledTaskAgentServerID(d), scheduledTaskResolvedCwd(st, projs)
-	if serverID != kit.NormalizeServerID(d.ServerID) {
+	if folder, _ := kit.SplitServerEntityID(s.scheduledTaskProjectID(d)); serverID != kit.NormalizeServerID(folder) {
 		// The folder is on the project's computer.
 		cwd = ""
 	}
@@ -546,6 +541,7 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 		Enabled:            d.Enabled,
 		Schedule:           sched,
 		ProjectID:          d.ProjectID,
+		ProjectHost:        scheduledTaskProjectHost(d),
 		SessionID:          d.SessionID,
 		UnbindSession:      d.SessionID == "" && d.SavedSessionID != "",
 		ThreadMode:         d.ThreadMode,

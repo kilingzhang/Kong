@@ -93,7 +93,6 @@ type VideoLightboxOpts struct {
 type RenderExplorerOpts struct {
 	Theme       *ui.Theme
 	Palette     kit.Palette
-	Metrics     kit.UIMetrics
 	BlockID     string
 	FadeContent bool
 	PaneW       float32
@@ -102,7 +101,6 @@ type RenderExplorerOpts struct {
 type RenderPreviewOpts struct {
 	Theme       *ui.Theme
 	Palette     kit.Palette
-	Metrics     kit.UIMetrics
 	BlockID     string
 	FadeContent bool
 	PaneW       float32
@@ -130,7 +128,8 @@ type FilesystemPort interface {
 type WorkspacePort interface {
 	Block(blockID string) (BlockRef, bool)
 	ExplorerBlocks() []BlockRef
-	BlockWorkspaceServerID(blockID string) string
+	// FileServerID returns the computer that has a file which a pane names.
+	FileServerID(blockID, path string) string
 	SelectedProjectID() string
 	FindProject(projectID string) (agentproto.Project, bool)
 	FindSession(sessionID string) (agentproto.Session, bool)
@@ -143,8 +142,8 @@ type WorkspacePort interface {
 	OpenWebRoute(serverID string) (kit.WebRoute, bool)
 	EnterPhoneThreadView()
 	// EnsureRightPanel opens the Right Panel that content requested by
-	// sourceBlockID lands in.
-	EnsureRightPanel(sourceBlockID string) (rpID, defaultServerID string, ok bool)
+	// sourceBlockID lands in, and names the pane that stands for the source.
+	EnsureRightPanel(sourceBlockID string) (rpID, sourceID string, ok bool)
 	// OpenRightPanelExplorer shows the Files tab, rooted at rootOverride or at
 	// the source's project, and returns the tab's block.
 	OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID string) (blockID string, ok bool)
@@ -180,7 +179,7 @@ type MediaAndMarkdownPort interface {
 	NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
 	ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette)
 	ConfigureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID string)
-	ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool)
+	ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool, whole func() string)
 	FilePreviewMarkdownMaxWidth(paneW float32) float32
 	AgentChatColumnMaxWidth(canvasW float32) float32
 	EstimatedCanvasWidth(c *ui.Context) float32
@@ -218,9 +217,32 @@ type ShellChromePort interface {
 	AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string)
 }
 
+// DocumentTranslation is consecutive pieces of a Markdown file to translate.
+type DocumentTranslation struct {
+	ServerID  string
+	Pieces    []string
+	ToEnglish bool
+	Outline   string
+	// Force asks for a new translation of what is already saved.
+	Force bool
+}
+
+// TranslationPort is the Phrase Translate plugin, for reading documents.
+type TranslationPort interface {
+	// DocumentTranslationMode reports whether the plugin is on for serverID,
+	// and whether replies there read in the translation alone.
+	DocumentTranslationMode(serverID string) (on, translationOnly bool)
+	// TranslateDocument calls done on the UI thread with a translation for
+	// each piece, "" for one that could not be translated, or with why none
+	// could; not at all once ctx ended.
+	TranslateDocument(ctx context.Context, req DocumentTranslation, done func(translated []string, errText string))
+	OpenTranslationSettings()
+}
+
 type Host interface {
 	FilesystemPort
 	WorkspacePort
 	MediaAndMarkdownPort
 	ShellChromePort
+	TranslationPort
 }

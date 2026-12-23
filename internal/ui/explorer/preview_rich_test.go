@@ -263,7 +263,6 @@ func TestFilePreviewCSVSortAndVideoControlsHeadless(t *testing.T) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(c.Theme().Dark),
-			Metrics: kit.Metrics(false),
 			BlockID: "fp-1",
 			PaneW:   900,
 		})

@@ -191,7 +191,7 @@ func (s *Server) registerTerminalIOMethods() {
 		if paused := s.resourceTerminalAdmission(in.AgentSessionID); paused != nil {
 			return nil, paused
 		}
-		info, err := s.terms.BindAgentSession(in.TerminalID, in.AgentSessionID)
+		info, err := s.terms.BindAgentSession(in.BindSessionParams)
 		if err != nil {
 			return nil, mapTerminalError(err)
 		}

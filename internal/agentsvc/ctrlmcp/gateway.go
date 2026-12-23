@@ -84,6 +84,8 @@ type Gateway struct {
 	worktreeEligible  func(sess *agentproto.Session) bool
 	deviceEligible    func(sess *agentproto.Session) bool
 	attachedForwarder func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)
+	ownerForwarder    func(ctx context.Context, sessionID, tool string, args json.RawMessage) (json.RawMessage, error)
+	paths             ToolPaths
 	botCheck          BotToolCheck
 
 	mu          sync.RWMutex
@@ -311,21 +313,6 @@ func (g *Gateway) SetDeviceEligible(fn func(sess *agentproto.Session) bool) {
 			g.NotifyToolsChanged(sid)
 		}
 	}
-}
-
-// SetAttachedCapabilityForwarder installs a hook that routes service_*, device_*
-// and room_* calls from remote attached workspace sessions back to Workspace Host A.
-func (g *Gateway) SetAttachedCapabilityForwarder(fn func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)) {
-	g.mu.Lock()
-	g.attachedForwarder = fn
-	g.mu.Unlock()
-}
-
-// AttachedHostTool reports whether a tool called by a remote attached
-// workspace session runs on the workspace host: its services, its devices, the
-// room it is a member of, and the chat that keeps its cards all live there.
-func AttachedHostTool(name string) bool {
-	return strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_") || strings.HasPrefix(name, "room_") || name == ToolRenderHTML
 }
 
 // BotToolCheck looks at a bot's call of a tool before it runs, and may wait
@@ -807,16 +794,10 @@ func (g *Gateway) executeToolCall(
 			botCheck = nil
 		}
 
-		// Only the runner's copy forwards: the workspace host's own session
-		// holds the same lease, and runs the forwarded call here.
-		if liveSess != nil && liveSess.RunsForWorkspaceHost() && AttachedHostTool(name) {
-			g.mu.RLock()
-			fwd := g.attachedForwarder
-			g.mu.RUnlock()
-			if fwd != nil {
-				handler = func(c context.Context, ci CallerIdentity, raw json.RawMessage) (json.RawMessage, error) {
-					return fwd(c, ci, name, raw)
-				}
+		if there, checkedThere := g.runsElsewhere(liveSess, decl, name); there != nil {
+			handler = there
+			if checkedThere {
+				botCheck = nil
 			}
 		}
 
@@ -831,7 +812,7 @@ func (g *Gateway) executeToolCall(
 	}
 
 	g.mu.RLock()
-	authLock := g.withAuthLock
+	authLock, paths := g.withAuthLock, g.paths
 	g.mu.RUnlock()
 
 	check := func() error {
@@ -847,8 +828,12 @@ func (g *Gateway) executeToolCall(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	shownArgs := args
+	if paths != nil {
+		shownArgs = paths.ShownToolCall(sid, args)
+	}
 	if botCheck != nil {
-		if err := botCheck(ctx, sid, name, risk, args); err != nil {
+		if err := botCheck(ctx, sid, name, risk, shownArgs); err != nil {
 			return nil, capabilityDenied(name, err.Error())
 		}
 		// The user may have taken a while, and the session may be gone.
@@ -856,7 +841,11 @@ func (g *Gateway) executeToolCall(
 			return nil, err
 		}
 	}
-	return handler(ctx, caller, args)
+	if paths == nil || worksInMount(name) {
+		return handler(ctx, caller, args)
+	}
+	result, err := handler(ctx, caller, shownArgs)
+	return paths.GivenToolResult(sid, result), err
 }
 
 func (g *Gateway) resolveLiveSession(sessionID string) (*agentproto.Session, bool) {

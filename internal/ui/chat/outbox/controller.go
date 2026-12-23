@@ -155,6 +155,7 @@ func (c *Controller) ensureLoaded() {
 	if !c.host.RuntimeReady() {
 		raw, err := os.ReadFile(path)
 		if err != nil {
+			c.loaded = !errors.Is(err, os.ErrPermission)
 			return
 		}
 		c.entries = parseOutboxDiskEntries(raw)
@@ -172,6 +173,12 @@ func (c *Controller) ensureLoaded() {
 		}
 		mygo.RunOnMain(func() {
 			c.loading = false
+			if errors.Is(err, os.ErrPermission) {
+				// The phone was not unlocked since it restarted: what is
+				// queued is still in the file, so it is read again later.
+				c.loaded = false
+				return
+			}
 			if len(clean) == 0 {
 				return
 			}
@@ -637,8 +644,14 @@ func (c *Controller) dispatchEntry(entry Entry) {
 				delete(c.inFlight, entry.ID)
 			}
 			if err == nil {
+				server := entry.ServerID
+				for _, e := range c.entries {
+					if e.ID == entry.ID {
+						server = e.ServerID // the chat may have moved
+					}
+				}
 				c.RemoveEntry(entry.ID)
-				c.DrainForServer(entry.ServerID)
+				c.DrainForServer(server)
 				return
 			}
 			for i := range c.entries {

@@ -352,7 +352,6 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		Drivers:                deps.AgentDrivers,
 		Worktrees:              deps.WorktreeManager,
 		DisableMCPHTTP:         resolved.DisableMCPHTTP,
-		RemoteDialer:           s.dialRemoteAgentHost,
 		ClaudeProbe:            deps.ClaudeProbe,
 		AntigravityConnFactory: deps.AntigravityConnFactory,
 		Rooms:                  RoomRuntimeOptions{DB: db, Computers: roomComputers{s: s}, OnChanged: s.noteRoomChanged},
@@ -375,6 +374,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		if err := s.sched.Room.Start(agentSvc.SchedulerContext()); err != nil {
 			logger.Printf("rooms: %v", err)
 		}
+		agentSvc.TellRoomsOfRestart()
 	}
 	return s, nil
 }

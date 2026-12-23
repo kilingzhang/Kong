@@ -177,7 +177,7 @@ func newBusyOutboxTestApp(t *testing.T, prompt, cmid string) (*app, *FakeGateway
 
 	first, err := svc.StartTurnWithClientMessageID(context.Background(), sess.ID, prompt, agentproto.TurnOptions{
 		ClientMessageID: cmid,
-		SkipTranslation: true,
+		Translation: agentproto.TranslationSkip,
 	})
 	if err != nil || first.TurnID == "" {
 		t.Fatalf("first send: res=%+v err=%v", first, err)

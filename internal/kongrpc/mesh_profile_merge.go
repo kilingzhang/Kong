@@ -201,6 +201,8 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 		c.Version = 2
 	}
 	integ := &c.Integrations
+	// Everything but "manual" is automatic: "check" was the default before
+	// that, never a choice anyone had to make.
 	switch strings.ToLower(strings.TrimSpace(integ.RuntimeUpdatePolicy)) {
 	case "manual", "off":
 		integ.RuntimeUpdatePolicy = "manual"

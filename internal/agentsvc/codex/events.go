@@ -266,8 +266,6 @@ func (d *Driver) onTurnStarted(n protocol.TurnStartedNotification) {
 	if d.svc.HasTrackedTurnStart(sessID, n.Turn.ID) {
 		d.turnTrack.markPromptPending(n.ThreadID, n.Turn.ID)
 	} else {
-		d.turnTrack.recordKnownTurns(n.ThreadID, []string{n.Turn.ID}, false)
-		d.turnTrack.clearRollbackAnchor(n.ThreadID)
 	}
 	if openSess := d.resolveSessionByIDOrThread(sessID, n.ThreadID); openSess != nil {
 		openSess.mu.Lock()

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,10 +31,12 @@ type sessionListEntry struct {
 	Branch             string `json:"branch,omitempty"`
 	Archived           bool   `json:"archived"`
 	UpdatedAtMs        int64  `json:"updated_at_ms"`
-	Computer           string `json:"computer,omitempty"` // another of the user's computers, for a bot's list
+	Computer           string `json:"computer,omitempty"` // another of the user's computers
 }
 
-// HandleSessionListMCP implements `session_list` / `kong session list`.
+// HandleSessionListMCP implements `session_list` / `kong session list`. It
+// lists the chats on all of the user's computers, as this one last heard of
+// them.
 func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
 		ProjectID       string `json:"project_id"`
@@ -47,19 +50,20 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 			return nil, fmt.Errorf("invalid session_list arguments: %w", err)
 		}
 	}
-	// A bot lists every project on every computer by default.
-	everyComputer := false
+	// Without a project it lists the caller's own, wherever its chats live. A
+	// bot has none, so it lists every project.
 	caller, _, hasCaller := s.store.FindSessionAny(strings.TrimSpace(callerSessionID))
-	if hasCaller {
-		everyComputer = caller.ActsAsBot()
-	}
-	projectFilter := strings.TrimSpace(in.ProjectID)
+	self := s.thisComputer()
+	projectFilter, projectHost := strings.TrimSpace(in.ProjectID), ""
 	if projectFilter == "*" {
 		projectFilter = ""
-	} else if projectFilter == "" && hasCaller && !everyComputer {
-		projectFilter = caller.ProjectID
+	} else if projectFilter == "" && hasCaller && !caller.ActsAsBot() {
+		projectFilter, projectHost = caller.ProjectID, firstNonEmptyString(caller.ProjectHost, self)
 	}
-	everyComputer = everyComputer && projectFilter == ""
+	inProject := func(sess agentproto.Session, device string) bool {
+		return (projectFilter == "" || sess.ProjectID == projectFilter) &&
+			(projectHost == "" || firstNonEmptyString(sess.ProjectHost, device) == projectHost)
+	}
 	lineage := strings.ToLower(strings.TrimSpace(in.Lineage))
 	if lineage == "" {
 		lineage = "all"
@@ -77,12 +81,17 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	}
 
 	snap := s.Index()
+	computers := s.otherComputers()
 	var linkedSet map[string]bool
 	if linkedAnchor != "" {
-		linkedSet = sessionsLinkedFamily(snap.Sessions, linkedAnchor)
+		all := slices.Clone(snap.Sessions)
+		for _, c := range computers {
+			all = append(all, c.Sessions...)
+		}
+		linkedSet = sessionsLinkedFamily(all, linkedAnchor)
 	}
 	listed := func(sess agentproto.Session) bool {
-		if sess.IsHiddenChild() || sess.IsRunnerCopy() {
+		if sess.IsHiddenChild() || linkedSet != nil && !linkedSet[sess.ID] {
 			return false
 		}
 		if (sess.ArchivedAt != nil || sess.Status == "archived") && !in.IncludeArchived {
@@ -93,19 +102,13 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	}
 	filtered := make([]computerSession, 0, len(snap.Sessions))
 	for _, sess := range snap.Sessions {
-		if linkedSet != nil && !linkedSet[sess.ID] {
-			continue
-		}
-		if projectFilter != "" && sess.ProjectID != projectFilter {
-			continue
-		}
-		if listed(sess) {
+		if inProject(sess, self) && listed(sess) {
 			filtered = append(filtered, computerSession{Session: sess})
 		}
 	}
-	if everyComputer && linkedSet == nil {
-		filtered = append(filtered, s.peerComputerSessions(filtered, listed)...)
-	}
+	filtered = append(filtered, sessionsElsewhere(computers, filtered, func(c SessionComputer, sess agentproto.Session) bool {
+		return inProject(sess, c.HostID) && listed(sess)
+	})...)
 	sort.Slice(filtered, func(i, j int) bool {
 		return filtered[i].UpdatedAt > filtered[j].UpdatedAt
 	})
@@ -137,8 +140,12 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 			Computer:           sess.computer,
 		})
 	}
-	return json.Marshal(map[string]any{
+	answer := map[string]any{
 		"sessions": out,
 		"total":    total,
-	})
+	}
+	if offline := offlineComputers(computers); len(offline) > 0 {
+		answer["offline_computers"] = offline // their sessions are as last seen
+	}
+	return json.Marshal(answer)
 }

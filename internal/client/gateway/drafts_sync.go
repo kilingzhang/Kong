@@ -49,7 +49,11 @@ func (g *Manager) applyServerDraftEntryLocked(st *agentchat.ComposerDraftsState,
 	if sid != LocalServerID && qSess != "" {
 		qSess = pathfmt.QualifyServerEntityID(sid, qSess)
 	}
-	qProj := strings.TrimSpace(d.ProjectID)
+	// The draft of a chat names only the chat: its project can live elsewhere.
+	qProj := ""
+	if qSess == "" {
+		qProj = strings.TrimSpace(d.ProjectID)
+	}
 	if sid != LocalServerID && qProj != "" {
 		qProj = pathfmt.QualifyServerEntityID(sid, qProj)
 	}

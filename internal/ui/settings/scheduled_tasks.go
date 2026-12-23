@@ -2,6 +2,7 @@ package settings
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ type ScheduledTaskDraft struct {
 	OnceRunAtLocal    string       // "YYYY-MM-DD HH:MM"
 	SavedOnceRunAtISO string
 	IntervalMinutes   string
-	ProjectID         string // raw project ID on serverID
+	ProjectID         string // raw project ID, of ServerID unless projectElsewhere has it
+	projectElsewhere  taskProjectElsewhere
 	ThreadMode        string // "new_thread" | "continue" | "fresh_session"
 	SessionID         string // raw session ID on serverID, or "" for auto/new
 	SavedSessionID    string
@@ -178,8 +180,7 @@ func scheduledTaskPlacement(task agentproto.ScheduledTask) kit.DevicePlacementSt
 	}
 	placement := kit.DevicePlacementState{Requirements: agentproto.CloneDeviceRequirements(requirements)}
 	if requirements == nil && task.UserSelection != nil {
-		placement.TargetServerID = agentproto.Session{UserSelection: *task.UserSelection}.TargetServerID()
-		placement.WorkspaceAttachMode = task.UserSelection.WorkspaceAttachMode
+		placement.TargetServerID = agentproto.NamedComputer(task.UserSelection.ServerID)
 	}
 	return placement
 }
@@ -255,6 +256,9 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 		SigPrefix:         "sha256=",
 		SigEncoding:       "hex",
 	}
+	if task.ProjectHost != "" {
+		d.projectElsewhere = taskProjectElsewhere{device: task.ProjectHost, projectID: task.ProjectID}
+	}
 	if task.Webhook != nil {
 		d.WebhookPath = task.Webhook.Path
 		d.WebhookURL = task.Webhook.URL
@@ -290,6 +294,36 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 		}
 	}
 	return d
+}
+
+// taskProjectElsewhere is the project a saved task has on another computer than
+// its own.
+type taskProjectElsewhere struct{ device, projectID string }
+
+// scheduledTaskProjectHost names the computer of the draft's project, empty for
+// the task's own.
+func scheduledTaskProjectHost(d *ScheduledTaskDraft) string {
+	if d.ProjectID == d.projectElsewhere.projectID {
+		return d.projectElsewhere.device
+	}
+	return ""
+}
+
+// scheduledTaskProjectID is the draft's project with the ID the app uses.
+func (s *Controller) scheduledTaskProjectID(d *ScheduledTaskDraft) string {
+	return s.host.ScheduledTaskEntityID(d.ServerID, scheduledTaskProjectHost(d), d.ProjectID)
+}
+
+// scheduledTaskProjects are the projects to pick from: those of the task's
+// computer, and the one that a saved task has on another.
+func (s *Controller) scheduledTaskProjects(d *ScheduledTaskDraft) []agentproto.Project {
+	projs := s.host.ProjectsOnServer(d.ServerID)
+	if at := d.projectElsewhere; at.device != "" {
+		if proj, ok := s.host.FindProject(s.host.ScheduledTaskEntityID(d.ServerID, at.device, at.projectID)); ok {
+			projs = append(slices.Clip(projs), proj)
+		}
+	}
+	return projs
 }
 
 func (s *Controller) OpenNewScheduledTaskEditor(serverID string) {
@@ -437,8 +471,7 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 		var filtered []agentproto.ScheduledTask
 		for _, task := range sState.Tasks {
 			if st.FilterProjectID != "" {
-				qualProj := kit.QualifyServerEntityID(sid, task.ProjectID)
-				if qualProj != st.FilterProjectID {
+				if s.host.ScheduledTaskEntityID(sid, task.ProjectHost, task.ProjectID) != st.FilterProjectID {
 					continue
 				}
 			}
@@ -564,7 +597,7 @@ func (s *Controller) renderScheduledTaskRow(
 				ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(task.Title))).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1)
 			}
-			if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
+			if proj, ok := s.host.FindProject(s.host.ScheduledTaskEntityID(serverID, task.ProjectHost, task.ProjectID)); ok {
 				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
 					ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine()
 				})
@@ -582,8 +615,8 @@ func (s *Controller) renderScheduledTaskRow(
 			if picked != "" {
 				deviceLabel = s.SettingsTargetLabel(tx, s.host.GWMgr().ServerIDForDevice(picked))
 			} else if task.SessionID != "" {
-				if session, ok := s.host.FindSessionAny(kit.QualifyServerEntityID(serverID, task.SessionID)); ok {
-					deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
+				if session, ok := s.host.FindSessionAny(s.host.ScheduledTaskEntityID(serverID, task.SessionHost, task.SessionID)); ok {
+					deviceLabel = s.SettingsTargetLabel(tx, kit.AgentSessionServerID(session))
 				}
 			}
 			ui.Text(c, tx.RunElsewhereRunsOn()+": "+deviceLabel).FontSize(kit.FontLabel).TextColor(p.Muted)
@@ -611,12 +644,12 @@ func (s *Controller) renderScheduledTaskRow(
 			linkSessID := ""
 			linkLabel := tx.SchedTaskOpenThread()
 			if task.SessionID != "" && agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentproto.ScheduledThreadModeNewThread {
-				linkSessID = kit.QualifyServerEntityID(serverID, task.SessionID)
+				linkSessID = s.host.ScheduledTaskEntityID(serverID, task.SessionHost, task.SessionID)
 				if sess, ok := s.host.FindSessionAny(linkSessID); ok && strings.TrimSpace(sess.Title) != "" {
 					linkLabel = cleanAgentLabel(sess.Title)
 				}
 			} else if lastSessID := strings.TrimSpace(task.LastRunSessionID); lastSessID != "" {
-				qualLastSessID := kit.QualifyServerEntityID(serverID, lastSessID)
+				qualLastSessID := s.host.ScheduledTaskEntityID(serverID, task.LastRunSessionHost, lastSessID)
 				if sess, ok := s.host.FindSessionAny(qualLastSessID); ok {
 					linkSessID = qualLastSessID
 					if strings.TrimSpace(sess.Title) != "" {

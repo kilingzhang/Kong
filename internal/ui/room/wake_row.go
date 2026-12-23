@@ -29,7 +29,7 @@ type WakeRowArgs struct {
 }
 
 // RenderWakeRow shows who woke a member and what they said, or for Kong
-// why, as one row with the sender's logo and name (docs/specs/hive.md 7.4).
+// why, as one row with the sender's character and name (docs/specs/hive.md 7.4).
 // The row opens to the whole line when it does not fit.
 func (ctrl *Controller) RenderWakeRow(c *ui.Context, a WakeRowArgs) {
 	p, tones := a.Palette, a.Tones
@@ -108,7 +108,7 @@ func (ctrl *Controller) wakeRoomLink(c *ui.Context, a WakeRowArgs) {
 	})
 }
 
-// senderAvatar is a member's agent logo, the person's initial, or Kong's
+// senderAvatar is a member's character, the person's initial, or Kong's
 // sign for Kong's own wakes.
 func (ctrl *Controller) senderAvatar(c *ui.Context, a WakeRowArgs, from, who string, size float32) {
 	p := a.Palette
@@ -127,10 +127,7 @@ func (ctrl *Controller) senderAvatar(c *ui.Context, a WakeRowArgs, from, who str
 	if e, _, ok := ctrl.host.Rooms().ForSession(a.SessionID); ok {
 		for _, m := range e.Members {
 			if m.Name == from {
-				tint := kit.EngineBrandColor(m.Agent, a.Dark, p.Accent, true, false)
-				ui.Box(c).Size(size, size).Radius(size / 2).Center().Background(p.Canvas.Mix(tint, .16)).Children(func() {
-					kit.EngineBrandIcon(m.Agent).View(c, kit.EngineBrandOpticalSize(m.Agent, size*.52), tint)
-				})
+				kit.RenderHiveFace(c, kit.BotFace{BotAvatar: lookOf(e, m.ID), Still: true}, size)
 				return
 			}
 		}

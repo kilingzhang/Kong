@@ -39,7 +39,6 @@ func BenchmarkDesktopFilePreviewDiffScrollGlass(b *testing.B) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(true),
-			Metrics: kit.Metrics(false),
 			BlockID: "fp-1",
 			PaneW:   900,
 		})
@@ -79,7 +78,6 @@ func BenchmarkDesktopExplorerScrollGlass(b *testing.B) {
 		ex.RenderExplorerBlock(c, RenderExplorerOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(true),
-			Metrics: kit.Metrics(false),
 			BlockID: "exp-1",
 		})
 	}, 360, 700)
@@ -112,7 +110,6 @@ func TestDesktopExplorerCachedRowsReused(t *testing.T) {
 		ex.RenderExplorerBlock(c, RenderExplorerOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(true),
-			Metrics: kit.Metrics(false),
 			BlockID: "exp-1",
 		})
 	}, 360, 700)
@@ -142,7 +139,6 @@ func BenchmarkMobileFilePreviewDiffScroll(b *testing.B) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(true),
-			Metrics: kit.Metrics(true),
 			BlockID: "fp-1",
 			PaneW:   390,
 		})
@@ -179,7 +175,6 @@ func TestMobileFilePreviewDiffTokenCacheReuse(t *testing.T) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(true),
-			Metrics: kit.Metrics(true),
 			BlockID: "fp-1",
 			PaneW:   390,
 		})
@@ -227,7 +222,6 @@ func TestFilePreviewDiffTrackScrollInternals(t *testing.T) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:   c.Theme(),
 			Palette: kit.Colors(true),
-			Metrics: kit.Metrics(false),
 			BlockID: "fp-1",
 			PaneW:   700,
 		})

@@ -24,33 +24,43 @@ import (
 	"kong/locales"
 )
 
+// fakeTranslation is a request the test answers.
+type fakeTranslation struct {
+	ctx  context.Context
+	req  DocumentTranslation
+	done func([]string, string)
+}
+
 type fakeHost struct {
-	blocks            map[string]BlockRef
-	projects          map[string]agentproto.Project
-	sessions          map[string]agentproto.Session
-	selectedProjectID string
-	invalidations     int
-	navRecords        int
-	ex                *Controller
-	openedInternalURL [][3]string
-	usesGateway       bool
-	hasBackend        bool
-	failSearch        bool
-	previewCaller     previewfs.CallFunc
-	gitInfo           kongrpc.FSGitInfoOutput
-	openedRightPanel  []kit.FilePreviewTarget
-	splitWidenedRP    []string
-	recentDocs        []string
-	motionEnabled     bool
-	uiFont            string
-	monoFont          string
-	contentSize       float32
-	contentDelta      float32
-	proseLH           float32
-	audioSource       string
-	audioActive       bool
-	audioStops        int
-	callServerFn      func(ctx context.Context, serverID, method string, in, out any) error
+	translationOn, translationOnly bool
+	translations                   []fakeTranslation
+	translationSettings            int
+	blocks                         map[string]BlockRef
+	projects                       map[string]agentproto.Project
+	sessions                       map[string]agentproto.Session
+	selectedProjectID              string
+	invalidations                  int
+	navRecords                     int
+	ex                             *Controller
+	openedInternalURL              [][3]string
+	usesGateway                    bool
+	hasBackend                     bool
+	failSearch                     bool
+	previewCaller                  previewfs.CallFunc
+	gitInfo                        kongrpc.FSGitInfoOutput
+	openedRightPanel               []kit.FilePreviewTarget
+	splitWidenedRP                 []string
+	recentDocs                     []string
+	motionEnabled                  bool
+	uiFont                         string
+	monoFont                       string
+	contentSize                    float32
+	contentDelta                   float32
+	proseLH                        float32
+	audioSource                    string
+	audioActive                    bool
+	audioStops                     int
+	callServerFn                   func(ctx context.Context, serverID, method string, in, out any) error
 }
 
 func newFakeHost() *fakeHost {
@@ -253,8 +263,8 @@ func (f *fakeHost) ExplorerBlocks() []BlockRef {
 	}
 	return out
 }
-func (f *fakeHost) BlockWorkspaceServerID(string) string { return kit.LocalServerID }
-func (f *fakeHost) SelectedProjectID() string            { return f.selectedProjectID }
+func (f *fakeHost) FileServerID(string, string) string { return kit.LocalServerID }
+func (f *fakeHost) SelectedProjectID() string          { return f.selectedProjectID }
 func (f *fakeHost) FindProject(id string) (agentproto.Project, bool) {
 	p, ok := f.projects[id]
 	return p, ok
@@ -280,7 +290,7 @@ func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string
 }
 func (f *fakeHost) EnterPhoneThreadView() {}
 func (f *fakeHost) EnsureRightPanel(string) (string, string, bool) {
-	return "rp-1", kit.LocalServerID, true
+	return "rp-1", "chat-1", true
 }
 func (f *fakeHost) OpenRightPanelExplorer(_ string, rootOverride, serverID string) (string, bool) {
 	id := "exp-1"
@@ -394,24 +404,25 @@ func (f *fakeHost) NewMarkdownImageLoader(string, string, bool) func(string) (ui
 }
 func (f *fakeHost) ConfigureMarkdownRichTokens(*markdown.Options, func() ui.Services, func() locales.Messages, bool, kit.Palette) {
 }
-func (f *fakeHost) ConfigureMarkdownCodeBlock(*markdown.Options, string)                        {}
-func (f *fakeHost) ConfigureMarkdownMediaBlock(*markdown.Options, string, string, string, bool) {}
-func (f *fakeHost) FilePreviewMarkdownMaxWidth(paneW float32) float32                           { return paneW }
-func (f *fakeHost) AgentChatColumnMaxWidth(canvasW float32) float32                             { return canvasW }
-func (f *fakeHost) EstimatedCanvasWidth(*ui.Context) float32                                    { return 800 }
-func (f *fakeHost) IsDesktopPlatform() bool                                                     { return true }
-func (f *fakeHost) IsCompactViewport() bool                                                     { return false }
-func (f *fakeHost) IsPhoneWorkspace() bool                                                      { return false }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool                                                 { return false }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, std float32) float32                         { return std }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)                                            {}
-func (f *fakeHost) MotionDisabled(*ui.Context) bool                                             { return !f.motionEnabled }
-func (f *fakeHost) PillMotionDisabled(*ui.Context) bool                                         { return !f.motionEnabled }
-func (f *fakeHost) Language() string                                                            { return "en" }
-func (f *fakeHost) Tx(*ui.Context) locales.Messages                                             { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                                                       { return locales.In("en") }
-func (f *fakeHost) ThemePalette(_ bool, p kit.Palette) kit.Palette                              { return p }
-func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones                           { return kit.PreviewTones{} }
+func (f *fakeHost) ConfigureMarkdownCodeBlock(*markdown.Options, string) {}
+func (f *fakeHost) ConfigureMarkdownMediaBlock(*markdown.Options, string, string, string, bool, func() string) {
+}
+func (f *fakeHost) FilePreviewMarkdownMaxWidth(paneW float32) float32   { return paneW }
+func (f *fakeHost) AgentChatColumnMaxWidth(canvasW float32) float32     { return canvasW }
+func (f *fakeHost) EstimatedCanvasWidth(*ui.Context) float32            { return 800 }
+func (f *fakeHost) IsDesktopPlatform() bool                             { return true }
+func (f *fakeHost) IsCompactViewport() bool                             { return false }
+func (f *fakeHost) IsPhoneWorkspace() bool                              { return false }
+func (f *fakeHost) UseTouchUI(*ui.Context) bool                         { return false }
+func (f *fakeHost) TouchControlSize(_ *ui.Context, std float32) float32 { return std }
+func (f *fakeHost) TouchHapticSelection(*ui.Context)                    {}
+func (f *fakeHost) MotionDisabled(*ui.Context) bool                     { return !f.motionEnabled }
+func (f *fakeHost) PillMotionDisabled(*ui.Context) bool                 { return !f.motionEnabled }
+func (f *fakeHost) Language() string                                    { return "en" }
+func (f *fakeHost) Tx(*ui.Context) locales.Messages                     { return locales.In("en") }
+func (f *fakeHost) Msg() locales.Messages                               { return locales.In("en") }
+func (f *fakeHost) ThemePalette(_ bool, p kit.Palette) kit.Palette      { return p }
+func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones   { return kit.PreviewTones{} }
 func (f *fakeHost) CardColors(*ui.Theme, kit.Palette, kit.PreviewTones) kit.PreviewCardColors {
 	return kit.PreviewCardColors{}
 }
@@ -448,3 +459,11 @@ func (f *fakeHost) PanelSelection(string) (kit.TextSelectionSource, string, bool
 	return kit.TextSelectionSource{}, "", false
 }
 func (f *fakeHost) AddToChat(*ui.Context, string, kit.TextSelectionSource, string) {}
+
+func (f *fakeHost) DocumentTranslationMode(string) (bool, bool) {
+	return f.translationOn, f.translationOnly
+}
+func (f *fakeHost) TranslateDocument(ctx context.Context, req DocumentTranslation, done func([]string, string)) {
+	f.translations = append(f.translations, fakeTranslation{ctx: ctx, req: req, done: done})
+}
+func (f *fakeHost) OpenTranslationSettings() { f.translationSettings++ }

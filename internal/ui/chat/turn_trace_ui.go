@@ -417,6 +417,7 @@ func (a *Controller) renderRunningTurnTrace(
 	}
 	col.Jump("worked-open-"+traceKey, 1)
 	col.Children(func() {
+		a.renderTraceEarlierSteps(c, tc, sessionID, seg)
 		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, true, 0)
 		if !slices.ContainsFunc(groups, func(g AgentTimelineGroup) bool { return g.Running }) {
 			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
@@ -663,6 +664,7 @@ func (a *Controller) renderWorkedForDisclosure(
 					inner.Children(func() {
 						tcBody := tc
 						tcBody.CompactSubagents = true
+						a.renderTraceEarlierSteps(c, tcBody, a.agentBlockSessionID(tcBody.BlockID), seg)
 						a.renderAgentTimelineGroups(c, tcBody, workedGroups, forceGroupsOpen, true, 0)
 					})
 				})
@@ -797,6 +799,7 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 			tc.AutoOpenThoughtKey = agentchat.ItemKey(groups[0].Items[0])
 		}
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
+			a.renderTraceEarlierSteps(c, tc, sessionID, seg)
 			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
 			if tc.SettledWithoutReply {
 				a.renderSettledNoReplyHint(c, tc)
@@ -824,12 +827,14 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 	}
 	if onlyText || hasSchedulerEvent || hasAnsweredInput {
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
+			a.renderTraceEarlierSteps(c, tc, sessionID, seg)
 			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
 		})
 		return
 	}
 	if (len(groups) == 1 && groups[0].Kind == AgentTimelineTools && len(groups[0].Items) == 1 && !workedExpanded) || onlySubagents {
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
+			a.renderTraceEarlierSteps(c, tc, sessionID, seg)
 			a.renderAgentTimelineGroups(c, tc, groups, false, false, glintProg)
 			if tc.SettledWithoutReply && len(agentCollapsedDeliverableItems(sv, seg)) == 0 {
 				a.renderSettledNoReplyHint(c, tc)

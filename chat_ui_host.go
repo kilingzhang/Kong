@@ -257,7 +257,7 @@ func (h *chatHost) PreviewSnapshot(blockID string) (chat.PreviewSnapshotRef, boo
 func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostOfflineStripOpts) bool {
 	return h.a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
 		Palette: opts.Palette, Tx: opts.Tx, CardBorder: opts.CardBorder, TextSecondary: opts.TextSecondary,
-		BlockID: opts.BlockID, ServerID: opts.ServerID, SidePad: opts.SidePad,
+		BlockID: opts.BlockID, ServerID: opts.ServerID, FilesServerID: opts.FilesServerID, SidePad: opts.SidePad,
 		InsetStart: opts.InsetStart, InsetEnd: opts.InsetEnd, ColMaxW: opts.ColMaxW,
 	})
 }

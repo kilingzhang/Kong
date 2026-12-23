@@ -36,6 +36,8 @@ type Controller struct {
 	mcpAppApprovedTools  map[string]map[string]bool
 	titleThemeMu         sync.Mutex
 	titleThemes          map[agentTitleThemeKey]*markdown.Theme
+
+	notices agentNoticeLog
 }
 
 // New constructs a chat Controller wired to its platform/shell host and runtime.

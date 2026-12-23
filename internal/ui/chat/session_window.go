@@ -110,6 +110,9 @@ func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerpri
 	}
 	out := make([]agentproto.KnownTurnFingerprint, 0, len(order))
 	for _, acc := range order {
+		if sv.OlderPull.EarlierSteps[acc.turnID] != nil {
+			continue // held in part, so there is nothing to compare
+		}
 		if sv.Hydration.RepairTurns[acc.turnID] {
 			// Hold back turns whose cached overlays were discarded as transient so
 			// the server re-sends them with authoritative overlay state.
@@ -384,13 +387,22 @@ func (a *Controller) SyncAgentAttachments() {
 				a.gwMgr.WakeIdleRemoteHostConnect(ownerSID)
 			}
 			if useAsyncCache {
+				if sv.Hydration.Hydrating {
+					continue
+				}
+				// Loading, not empty, until the copy on disk is read. One
+				// known to be missing is only looked for again quietly.
 				sessionID := sid
 				seq := sv.Hydration.AttachSeq
+				sv.Hydration.Hydrating = !sv.Hydration.CacheMissed
 				a.gwMgr.HydrateSessionFromClientCacheAsync(sessionID, func(hydrated bool) {
 					view := a.State.EnsureSessionView(sessionID)
-					if view.Hydration.AttachSeq == seq && hydrated {
-						a.Host.InvalidateAllWindows()
+					if view.Hydration.AttachSeq != seq {
+						return
 					}
+					view.Hydration.Hydrating = false
+					view.Hydration.CacheMissed = !hydrated
+					a.Host.InvalidateAllWindows()
 				})
 			}
 			continue

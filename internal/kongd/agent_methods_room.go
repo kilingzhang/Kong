@@ -186,21 +186,12 @@ func (s *Server) dispatchAgentRoomMethod(ctx context.Context, method string, pay
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown method "+method)
 }
 
-// deleteRoom deletes a room and archives the sessions Kong started for its
-// members. The chat that opened the room stays as it is.
+// deleteRoom deletes a room with the sessions Kong started for its members. The
+// chat that opened the room stays as it is.
 func (s *Server) deleteRoom(ctx context.Context, rooms *room.Module, roomID string) (json.RawMessage, *kongproto.APIError) {
 	r, err := rooms.Delete(ctx, roomID)
 	if err != nil {
 		return nil, mapAgentError(err)
-	}
-	for _, mem := range r.Members {
-		sess, _, ok := s.agent.FindSessionAndProject(mem.SessionID)
-		if !ok || sess.ArchivedAt != nil || sess.Lineage.Kind != agentproto.LineageKindRoomMember {
-			continue
-		}
-		if _, err := s.agent.ArchiveSession(ctx, mem.SessionID); err != nil {
-			s.logger.Printf("room %s: archive member session %s: %v", roomID, mem.SessionID, err)
-		}
 	}
 	s.mu.Lock()
 	s.broadcastAllLocked("agent_room_changed", agentproto.Room{ID: roomID, ProjectID: r.ProjectID, State: agentproto.RoomStateDeleted})

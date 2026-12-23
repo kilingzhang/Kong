@@ -5,7 +5,9 @@ package codex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,16 +19,26 @@ import (
 )
 
 const (
-	olderTurnsTargetTurns     = 24
-	olderTurnsMaxWalkPages    = 100
-	olderTurnsPageLimit       = uint32(50)
-	olderTurnsItemPageLimit   = uint32(100)
-	olderTurnsItemsPerTurnMax = 50
-	olderTurnsItemWaveMax     = 4
+	olderTurnsTargetTurns   = 24
+	olderTurnsMaxWalkPages  = 100
+	olderTurnsPageLimit     = uint32(50)
+	olderTurnsItemPageLimit = uint32(100)
+	turnItemWaveMax         = 4
 )
 
-type olderTurnPage struct {
-	turns []protocol.Turn
+// pageLoadBudget is how long a page keeps taking older turns. A request has
+// 20 s to start its reply, the trip to another computer included, so a slow
+// read ends the page early and the rest loads as the person scrolls up.
+const pageLoadBudget = 5 * time.Second
+
+// turnPageLimit ends a page of turns while it loads. The zero value takes
+// every turn asked for, however its items load: rewind counts the turns, and
+// a missing one would skew the count.
+type turnPageLimit struct {
+	bytes int                     // the size the page ends at; 0 for none
+	size  func(protocol.Turn) int // what a turn counts towards bytes
+	until time.Time               // when to stop taking older turns; zero for never
+	whole bool                    // a turn whose items do not all arrive fails the load
 }
 
 // LoadOlderTurns fetches the slice of persisted turns immediately preceding
@@ -75,7 +87,7 @@ func (d *Driver) LoadOlderTurns(
 			return agentproto.OlderTurnsResult{}, err
 		}
 		// A page ends at its size: the turns before it stay older.
-		turns = turns[agentsvc.PageStart(turns, len(turns)):]
+		turns = agentsvc.FitTurns(turns[agentsvc.PageStart(turns, len(turns)):])
 		hasMore := page.more || len(turns) < len(page.turns) || i > 0
 		turns = d.svc.OverlaySchedulerEventsOnPage(sess.ID, turns, agentsvc.SchedulerEventPage{
 			Complete: !hasMore,
@@ -87,10 +99,11 @@ func (d *Driver) LoadOlderTurns(
 }
 
 // olderPageBoundaryStartMs is when the turn the older page ends before
-// started: a turn of the thread, or the live turn past its last page.
-func olderPageBoundaryStartMs(pages []olderTurnPage, boundaryPage, boundaryIdx int, svc *agentsvc.Service, sessionID string) int64 {
-	if turns := pages[boundaryPage].turns; boundaryIdx < len(turns) {
-		if at := turns[boundaryIdx].StartedAt; at != nil && *at > 0 {
+// started: boundary, a turn of the thread, or with none the live turn past its
+// newest one.
+func olderPageBoundaryStartMs(boundary *protocol.Turn, svc *agentsvc.Service, sessionID string) int64 {
+	if boundary != nil {
+		if at := boundary.StartedAt; at != nil && *at > 0 {
 			return *at * 1000
 		}
 		return 0
@@ -104,61 +117,68 @@ func olderPageBoundaryStartMs(pages []olderTurnPage, boundaryPage, boundaryIdx i
 	return 0
 }
 
-func collectOlderCandidateTurns(sess agentproto.Session, pages []olderTurnPage, boundaryPage, boundaryIdx int) []protocol.Turn {
-	seen := make(map[string]bool)
-	candidates := make([]protocol.Turn, 0, olderTurnsTargetTurns)
-	forkedSide := sess.IsSideChat() && sess.SideChat != nil && sess.SideChat.ForkedFromParent
-	for i := 0; i <= boundaryPage; i++ {
-		limit := len(pages[i].turns)
-		if i == boundaryPage {
-			limit = boundaryIdx
-		}
-		for _, t := range pages[i].turns[:limit] {
-			if seen[t.ID] {
-				continue
-			}
-			if !forkedSide || agentsvc.SideChatOwnsTurn(sess, t.ID) {
-				seen[t.ID] = true
-				candidates = append(candidates, t)
-			}
-		}
-	}
-	return candidates
-}
-
-// loadOlderTurnItemsInWaves loads the items of the picked turns, newest
-// first, a few turns at a time.
-func (d *Driver) loadOlderTurnItemsInWaves(
+// loadPageItems loads the items of turns, which are oldest first, from the
+// newest backwards and returns where the loaded page starts. It reads only as
+// far as the page goes, so opening a session costs what is sent and not what
+// its recent turns hold. A turn whose items did not all arrive in time ends
+// the page rather than going out short, and fails it if it is the newest. One
+// Codex answers with something Kong cannot use goes out as far as it was read,
+// so that it never keeps a session from opening. A load with no limit is only
+// failed, and only when it asked to be whole.
+func loadPageItems(
 	ctx context.Context,
 	proc *appserver.Process,
 	threadID string,
-	picked []protocol.Turn,
-) ([]protocol.Turn, error) {
-	loadedStart := len(picked)
-	for end := len(picked); end > 0; {
-		if ctx.Err() != nil {
-			if loadedStart == len(picked) {
-				return nil, ctx.Err()
-			}
+	turns []protocol.Turn,
+	limit turnPageLimit,
+) (int, error) {
+	newest := len(turns) - 1
+	start, total := len(turns), 0
+	// The newest turn goes alone: a heavy one fills the page by itself.
+	for wave := 1; start > 0; wave = turnItemWaveMax {
+		if start <= newest && !limit.until.IsZero() && !time.Now().Before(limit.until) {
 			break
 		}
-		start := max(0, end-olderTurnsItemWaveMax)
+		from := max(0, start-wave)
+		errs := make([]error, start-from)
 		var wg sync.WaitGroup
-		for idx := start; idx < end; idx++ {
-			if picked[idx].ItemsView != protocol.TurnItemsViewFull &&
-				(picked[idx].ItemsView != "" || len(picked[idx].Items) == 0) {
-				wg.Add(1)
-				go func(i int) {
-					defer wg.Done()
-					picked[i].Items = loadThreadTurnItems(ctx, proc, threadID, picked[i].ID)
-				}(idx)
+		for i := from; i < start; i++ {
+			turn := &turns[i]
+			if turn.ItemsView == protocol.TurnItemsViewFull || (turn.ItemsView == "" && len(turn.Items) > 0) {
+				continue
 			}
+			wg.Go(func() {
+				turnCtx := ctx
+				if i < newest && !limit.until.IsZero() {
+					var cancel context.CancelFunc
+					turnCtx, cancel = context.WithDeadline(ctx, limit.until)
+					defer cancel()
+				}
+				items, err := loadThreadTurnItems(turnCtx, proc, threadID, turn.ID)
+				turn.Items = items
+				if err != nil && turnCtx.Err() != nil && (limit.bytes > 0 || limit.whole) {
+					errs[i-from] = err
+				}
+			})
 		}
 		wg.Wait()
-		loadedStart = start
-		end = start
+		for i := start - 1; i >= from; i-- {
+			if err := errs[i-from]; err != nil {
+				if i == newest || limit.whole {
+					return len(turns), fmt.Errorf("load turn %s items: %w", turns[i].ID, err)
+				}
+				return start, nil
+			}
+			if limit.bytes > 0 {
+				total += limit.size(turns[i])
+				if i < newest && total > limit.bytes {
+					return start, nil
+				}
+			}
+			start = i
+		}
 	}
-	return picked[loadedStart:], nil
+	return start, nil
 }
 
 // LoadSingleHydratedTurn hydrates one turn (or matching item) at higher
@@ -230,9 +250,18 @@ func (d *Driver) singleTurnInThread(
 		return agentproto.HydrateTurn{}, false, err
 	}
 
+	if cleanTurnID != "" && cleanItemID != "" && d.ProtocolProfile().UsePaginatedHydration {
+		if match, ok := d.commandStep(rpcCtx, proc, sess.ID, req); ok {
+			return match, true, nil
+		}
+	}
+
 	var rawTurns []protocol.Turn
 	if cleanTurnID != "" && d.ProtocolProfile().UsePaginatedHydration {
-		items := loadThreadTurnItems(rpcCtx, proc, threadID, cleanTurnID)
+		items, iErr := loadThreadTurnItems(rpcCtx, proc, threadID, cleanTurnID)
+		if iErr != nil && rpcCtx.Err() != nil {
+			return agentproto.HydrateTurn{}, false, iErr
+		}
 		if len(items) > 0 {
 			rawTurns = []protocol.Turn{{
 				ID:     cleanTurnID,
@@ -277,6 +306,45 @@ func (d *Driver) singleTurnInThread(
 	return agentproto.HydrateTurn{}, false, nil
 }
 
+// commandStep finds a command among a turn's steps, newest first, and returns
+// a turn holding only it. Commands stand alone, unlike steps that are folded
+// together or read against the rest of their turn, so their output is read
+// without the whole turn. ok is false for any other step.
+func (d *Driver) commandStep(ctx context.Context, proc *appserver.Process, sessionID string, req singleTurnRequest) (agentproto.HydrateTurn, bool) {
+	desc := protocol.SortDirectionDesc
+	var cursor *string
+	for {
+		resp, err := proc.Client.Thread.ItemsList(ctx, protocol.ThreadItemsListParams{
+			ThreadID:      req.threadID,
+			TurnID:        protocol.Ptr(req.turnID),
+			Cursor:        cursor,
+			Limit:         protocol.Ptr(olderTurnsItemPageLimit),
+			SortDirection: &desc,
+		})
+		if err != nil {
+			return agentproto.HydrateTurn{}, false
+		}
+		for _, entry := range resp.Data {
+			if threadItemID(entry.Item.Value) != req.itemID {
+				continue
+			}
+			if _, command := entry.Item.Value.(*protocol.CommandExecutionThreadItem); !command {
+				return agentproto.HydrateTurn{}, false
+			}
+			item, ok := convertThreadItemWithLimits(entry.Item.Value, req.textCap, req.outputCap)
+			if !ok {
+				return agentproto.HydrateTurn{}, false
+			}
+			d.enrichSessionThreadItem(sessionID, req.threadID, entry.Item.Value, &item)
+			return agentproto.HydrateTurn{TurnID: req.turnID, Items: []agentproto.TurnItem{item}}, true
+		}
+		if resp.NextCursor == nil || *resp.NextCursor == "" || (cursor != nil && *resp.NextCursor == *cursor) {
+			return agentproto.HydrateTurn{}, false
+		}
+		cursor = resp.NextCursor
+	}
+}
+
 func findHydratedTurnMatch(turns []agentproto.HydrateTurn, cleanTurnID, cleanItemID string) (agentproto.HydrateTurn, bool) {
 	for _, t := range turns {
 		if cleanTurnID != "" && t.TurnID != cleanTurnID {
@@ -294,44 +362,70 @@ func findHydratedTurnMatch(turns []agentproto.HydrateTurn, cleanTurnID, cleanIte
 	return agentproto.HydrateTurn{}, false
 }
 
-func walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, beforeTurnID string) ([]olderTurnPage, int, int, error) {
-	pages := make([]olderTurnPage, 0, 8)
-	cursor := ""
+// olderTurnsWalk asks for the turns of a thread before a boundary.
+type olderTurnsWalk struct {
+	threadID     string
+	beforeTurnID string                   // empty for the end of the thread
+	pastNewest   func() bool              // whether a boundary the newest turns lack comes after them
+	owns         func(turnID string) bool // the turns that belong in the page
+	limit        int
+}
+
+type olderTurns struct {
+	turns    []protocol.Turn // oldest first, items not loaded
+	more     bool            // older turns remain in the thread
+	found    bool            // the boundary is in this thread or right after it
+	boundary *protocol.Turn  // nil when the thread does not hold it
+}
+
+// walkOlderTurns lists a thread's turns from the newest backwards, past the
+// boundary and then far enough to fill the page, so a page costs how far back
+// it is and not how long the thread is.
+func walkOlderTurns(ctx context.Context, proc *appserver.Process, w olderTurnsWalk) (olderTurns, error) {
+	res := olderTurns{found: w.beforeTurnID == ""}
 	notLoaded := protocol.TurnItemsViewNotLoaded
-	asc := protocol.SortDirectionAsc
-	for page := 0; page < olderTurnsMaxWalkPages; page++ {
-		params := protocol.ThreadTurnsListParams{
-			ThreadID:      threadID,
+	desc := protocol.SortDirectionDesc
+	seen := make(map[string]bool)
+	var cursor *string
+	for page := 0; page < olderTurnsMaxWalkPages && len(res.turns) <= w.limit; page++ {
+		resp, err := proc.Client.Thread.TurnsList(ctx, protocol.ThreadTurnsListParams{
+			ThreadID:      w.threadID,
+			Cursor:        cursor,
 			ItemsView:     &notLoaded,
 			Limit:         protocol.Ptr(olderTurnsPageLimit),
-			SortDirection: &asc,
-		}
-		if cursor != "" {
-			params.Cursor = protocol.Ptr(cursor)
-		}
-		resp, err := proc.Client.Thread.TurnsList(ctx, params)
+			SortDirection: &desc,
+		})
 		if err != nil {
-			return nil, -1, -1, err
+			return olderTurns{}, err
 		}
-		hp := olderTurnPage{turns: make([]protocol.Turn, 0, len(resp.Data))}
-		boundaryIdx := -1
-		for _, t := range resp.Data {
-			hp.turns = append(hp.turns, t)
-			if t.ID == beforeTurnID {
-				boundaryIdx = len(hp.turns) - 1
-				break
+		older := resp.Data
+		if !res.found {
+			i := slices.IndexFunc(older, func(t protocol.Turn) bool { return t.ID == w.beforeTurnID })
+			switch {
+			case i >= 0:
+				res.found, res.boundary, older = true, &older[i], older[i+1:]
+			case page == 0 && w.pastNewest():
+				res.found = true
+			default:
+				older = nil
 			}
 		}
-		pages = append(pages, hp)
-		if boundaryIdx >= 0 {
-			return pages, len(pages) - 1, boundaryIdx, nil
+		for _, t := range older {
+			if !seen[t.ID] && w.owns(t.ID) {
+				seen[t.ID] = true
+				res.turns = append(res.turns, t)
+			}
 		}
 		if resp.NextCursor == nil || *resp.NextCursor == "" {
 			break
 		}
-		cursor = *resp.NextCursor
+		cursor = resp.NextCursor
 	}
-	return pages, -1, -1, nil
+	if len(res.turns) > w.limit {
+		res.turns, res.more = res.turns[:w.limit], true
+	}
+	slices.Reverse(res.turns)
+	return res, nil
 }
 
 // threadReadsFullHistory reports whether threadID can only be read whole: the
@@ -391,11 +485,13 @@ func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Proces
 	return derefStr(resp.Thread.Path), nil
 }
 
-func loadThreadTurnItems(ctx context.Context, proc *appserver.Process, threadID, turnID string) []protocol.ThreadItemWrapper {
+// loadThreadTurnItems reads every item of a turn. With an error it returns
+// what it read before it.
+func loadThreadTurnItems(ctx context.Context, proc *appserver.Process, threadID, turnID string) ([]protocol.ThreadItemWrapper, error) {
 	var items []protocol.ThreadItemWrapper
 	var cursor *string
 	asc := protocol.SortDirectionAsc
-	for page := 0; page < olderTurnsItemsPerTurnMax; page++ {
+	for {
 		resp, err := proc.Client.Thread.ItemsList(ctx, protocol.ThreadItemsListParams{
 			ThreadID:      threadID,
 			TurnID:        protocol.Ptr(turnID),
@@ -404,17 +500,17 @@ func loadThreadTurnItems(ctx context.Context, proc *appserver.Process, threadID,
 			SortDirection: &asc,
 		})
 		if err != nil {
-			return items
+			return items, err
 		}
 		for _, entry := range resp.Data {
 			if entry.TurnID == "" || entry.TurnID == turnID {
 				items = append(items, entry.Item)
 			}
 		}
-		if resp.NextCursor == nil || *resp.NextCursor == "" {
-			break
+		next := resp.NextCursor
+		if next == nil || *next == "" || (cursor != nil && *next == *cursor) {
+			return items, nil
 		}
-		cursor = resp.NextCursor
+		cursor = next
 	}
-	return items
 }

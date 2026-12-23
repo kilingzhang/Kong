@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
 // TestBotHearsOfItsRooms: news of a room a bot opened reaches its chat as
@@ -35,8 +37,8 @@ func TestBotHearsOfItsRooms(t *testing.T) {
 	waitForSessionIdle(t, e.svc, e.bot.ChatSessionID)
 
 	n := len(e.driver.allPrompts())
-	e.svc.TellBotAboutRoom(e.bot.ID, "room-1", "Ada asks the person about T1: Which server?", false)
-	e.svc.TellBotAboutRoom(e.bot.ID, "room-1", "Bo to the person: the proxy is fine", false)
+	e.svc.TellBotAboutRoom("", agentproto.RoomBotNews{BotID: e.bot.ID, RoomID: "room-1", Text: "Ada asks the person about T1: Which server?", End: false})
+	e.svc.TellBotAboutRoom("", agentproto.RoomBotNews{BotID: e.bot.ID, RoomID: "room-1", Text: "Bo to the person: the proxy is fine", End: false})
 	e.woken(t, "Ada asks the person", "Bo to the person")
 	if got := len(e.driver.allPrompts()) - n; got != 1 {
 		t.Fatalf("news that came together woke the bot %d times", got)
@@ -44,14 +46,14 @@ func TestBotHearsOfItsRooms(t *testing.T) {
 
 	n = len(e.driver.allPrompts())
 	for i := range maxRoomWakesPerHour + 3 {
-		e.svc.TellBotAboutRoom(e.bot.ID, "room-2", "Ada to the person: once more "+strings.Repeat("!", i), false)
+		e.svc.TellBotAboutRoom("", agentproto.RoomBotNews{BotID: e.bot.ID, RoomID: "room-2", Text: "Ada to the person: once more " + strings.Repeat("!", i), End: false})
 		time.Sleep(2 * roomNewsWait)
 		waitForSessionIdle(t, e.svc, e.bot.ChatSessionID)
 	}
 	if got := len(e.driver.allPrompts()) - n; got > maxRoomWakesPerHour {
 		t.Fatalf("one room woke the bot %d more times within the hour", got)
 	}
-	e.svc.TellBotAboutRoom(e.bot.ID, "room-2", "The room finished. Conclusion: fixed", true)
+	e.svc.TellBotAboutRoom("", agentproto.RoomBotNews{BotID: e.bot.ID, RoomID: "room-2", Text: "The room finished. Conclusion: fixed", End: true})
 	e.woken(t, "The room finished. Conclusion: fixed")
-	e.svc.TellBotAboutRoom("", "room-3", "nobody's", false)
+	e.svc.TellBotAboutRoom("", agentproto.RoomBotNews{BotID: "", RoomID: "room-3", Text: "nobody's", End: false})
 }

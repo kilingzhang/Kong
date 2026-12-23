@@ -26,7 +26,6 @@ func (s *Controller) renderSidebarRemoteDesktopStrip(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 ) {
 	items := s.h.ResidentRemoteDesktops()
@@ -47,7 +46,7 @@ func (s *Controller) renderSidebarRemoteDesktopStrip(
 		})
 		for _, item := range items {
 			it := item
-			s.renderSidebarResidentRDRow(c, p, sideTones, m, tx, it, rowH)
+			s.renderSidebarResidentRDRow(c, p, sideTones, tx, it, rowH)
 		}
 	})
 }
@@ -56,7 +55,6 @@ func (s *Controller) renderSidebarResidentRDRow(
 	c *ui.Context,
 	p kit.Palette,
 	sideTones kit.AgentSidebarTones,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	it ResidentRemoteDesktopItem,
 	rowH float32,

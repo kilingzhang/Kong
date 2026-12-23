@@ -23,7 +23,7 @@ var (
 )
 
 func (r styledInlineRun) toSpan(col, bg ui.Color, shadow ui.TextShadow) ui.Span {
-	return ui.Span{
+	sp := ui.Span{
 		Text:          r.Text,
 		Font:          r.Font,
 		Size:          r.Size,
@@ -31,12 +31,14 @@ func (r styledInlineRun) toSpan(col, bg ui.Color, shadow ui.TextShadow) ui.Span 
 		Italic:        r.Italic,
 		Color:         col,
 		Background:    bg,
-		PaddingX:      r.PaddingX,
 		Radius:        r.Radius,
-		Underline:     r.Underline,
 		Strikethrough: r.Strikethrough,
 		Shadow:        shadow,
 	}
+	if o := r.Object; o != nil {
+		sp.ObjectWidth, sp.ObjectHeight, sp.ObjectDescent = o.Width, max(o.Height, 0), max(o.Depth, 0)
+	}
+	return sp
 }
 
 type spanBuilder struct {
@@ -49,12 +51,12 @@ func (sb *spanBuilder) push(r styledInlineRun, text string, col, bg ui.Color, sh
 	if text == "" {
 		return
 	}
-	if sb.hasLast && sb.lastKey == key && len(sb.spans) > 0 {
+	if r.Object == nil && sb.hasLast && sb.lastKey == key && len(sb.spans) > 0 {
 		last := &sb.spans[len(sb.spans)-1]
 		if last.Font == r.Font && last.Size == r.Size && last.Weight == r.Weight &&
 			last.Italic == r.Italic && last.Color == col && last.Background == bg &&
-			last.PaddingX == r.PaddingX && last.Radius == r.Radius && last.Underline == r.Underline &&
-			last.Strikethrough == r.Strikethrough {
+			last.Radius == r.Radius && last.Strikethrough == r.Strikethrough &&
+			last.ObjectWidth == 0 {
 			last.Text += text
 			return
 		}
@@ -66,7 +68,7 @@ func (sb *spanBuilder) push(r styledInlineRun, text string, col, bg ui.Color, sh
 	sb.hasLast = true
 }
 
-func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn func(run styledInlineRun, runeText string, r rune, runeIdx int, grp revealGroup, revealAt time.Time, glyphStart float64)) {
+func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn func(run styledInlineRun, runeText string, r rune, runeIdx int, grp revealGroup, revealAt time.Time, glyphStart, reached float64)) {
 	runeIdx := 0
 	for _, r := range runs {
 		rc := utf8.RuneCountInString(r.Text)
@@ -74,32 +76,31 @@ func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn func(run styledInli
 			continue
 		}
 		byteSpan := max(1, r.EndByte-r.StartByte)
-		isCodePill := r.Background.A > 0 && r.PaddingX > 0
+		isCodePill := r.Whole
 		var codeGrp revealGroup
 		var codeReveal time.Time
-		var codeStart float64
+		var codeStart, codeReached float64
 		if isCodePill {
 			midByte := r.StartByte + byteSpan/2
-			codeGrp, codeReveal = tr.groupForByte(midByte)
+			codeGrp, codeReveal, codeReached = tr.groupForByte(midByte)
 			codeStart = codeGrp.RuneStart
 		}
 		gPos := 0
 		for _, ch := range r.Text {
 			var grp revealGroup
 			var revealAt time.Time
-			var glyphStart float64
+			var glyphStart, reached float64
 			if isCodePill {
-				grp, revealAt, glyphStart = codeGrp, codeReveal, codeStart
+				grp, revealAt, glyphStart, reached = codeGrp, codeReveal, codeStart, codeReached
 			} else {
 				byteOff := r.StartByte + (gPos*byteSpan)/rc
-				grp, revealAt = tr.groupForByte(byteOff)
+				grp, revealAt, reached = tr.groupForByte(byteOff)
 				glyphStart = grp.RuneStart
-				if tr.unit == UnitLetter && !grp.Space && grp.RuneEnd-grp.RuneStart > 1.1 && grp.ByteEnd > grp.ByteStart {
-					frac := clamp01(float64(byteOff-grp.ByteStart) / float64(grp.ByteEnd-grp.ByteStart))
-					glyphStart = grp.RuneStart + frac*(grp.RuneEnd-grp.RuneStart)
+				if tr.unit == UnitLetter {
+					glyphStart = grp.glyphStart(byteOff)
 				}
 			}
-			fn(r, string(ch), ch, runeIdx, grp, revealAt, glyphStart)
+			fn(r, string(ch), ch, runeIdx, grp, revealAt, glyphStart, reached)
 			runeIdx++
 			gPos++
 		}
@@ -126,12 +127,12 @@ func safeSpanColor(c ui.Color, alpha float32) ui.Color {
 
 func renderSoftEdgeBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config) ui.Element {
 	var sb spanBuilder
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, _ time.Time, glyphStart float64) {
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, _ time.Time, glyphStart, reached float64) {
 		if unicode.IsSpace(ch) {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
 			return
 		}
-		d := tr.front - glyphStart
+		d := reached - glyphStart
 		if d >= softEdgeRunes*softEdgeColorSpan {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
 			return
@@ -157,7 +158,7 @@ func renderSoftEdgeBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlin
 func renderBlurInBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
 	bDur, _, _ := tr.effectDurations(cfg)
 	var sb spanBuilder
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, revealAt time.Time, _ float64) {
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, revealAt time.Time, _, _ float64) {
 		if unicode.IsSpace(ch) || revealAt.IsZero() {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
 			return
@@ -210,12 +211,12 @@ type decodeSlot struct {
 func renderDecodeBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
 	var sb spanBuilder
 	var slots []decodeSlot
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart float64) {
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart, reached float64) {
 		if unicode.IsSpace(ch) {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
 			return
 		}
-		d := tr.front - glyphStart
+		d := reached - glyphStart
 		if d >= decodeTailRunes {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
 			return
@@ -243,10 +244,7 @@ func renderDecodeBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInline
 	spans := sb.spans
 	el := ui.RichText(c, spans...)
 	if len(slots) > 0 {
-		baseFont := ui.Font{Family: bs.Font, Size: bs.BaseSize}
-		if bs.Heading {
-			baseFont.Weight = bs.StrongWeight
-		}
+		baseFont := ui.Font{Family: bs.Font, Size: bs.BodySize}
 		el.DrawOver(func(pt *ui.Painter, box ui.Rect) {
 			layout := shapeBlockLayout(spans, baseFont, bs.LineHeight, box.W)
 			if layout == nil {
@@ -282,19 +280,18 @@ func renderDecodeBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInline
 
 func renderPixelTrailBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
 	_, _, pDur := tr.effectDurations(cfg)
-	tailLimit := 1.0 + pixelTailWidth + math.Ceil(pixelTailWidth/2.0)
 	var sb spanBuilder
 	var slots []pixelTrailSlot
 	var particles []pixelParticleSlot
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart float64) {
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart, reached float64) {
 		sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
 		if unicode.IsSpace(ch) {
 			return
 		}
-		d := tr.front - glyphStart
+		d := reached - glyphStart
 		if d < 1.0+pixelTailWidth {
 			slots = append(slots, pixelTrailSlot{RuneIdx: runeIdx, Tier: 2})
-		} else if d < tailLimit {
+		} else if d < pixelTailSpan {
 			slots = append(slots, pixelTrailSlot{RuneIdx: runeIdx, Tier: 1})
 		}
 		if !revealAt.IsZero() {
@@ -312,10 +309,7 @@ func renderPixelTrailBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledIn
 	spans := sb.spans
 	el := ui.RichText(c, spans...)
 	if len(slots) > 0 || len(particles) > 0 {
-		baseFont := ui.Font{Family: bs.Font, Size: bs.BaseSize}
-		if bs.Heading {
-			baseFont.Weight = bs.StrongWeight
-		}
+		baseFont := ui.Font{Family: bs.Font, Size: bs.BodySize}
 		el.Effect(&pixelTrailEffect{
 			spans:     spans,
 			baseFont:  baseFont,
@@ -343,7 +337,7 @@ func renderRiseBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineRun
 		shadow  ui.TextShadow
 	}
 	var pieces []piece
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, grp revealGroup, revealAt time.Time, _ float64) {
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, grp revealGroup, revealAt time.Time, _, _ float64) {
 		if unicode.IsSpace(ch) || revealAt.IsZero() {
 			pieces = append(pieces, piece{run: r, text: chStr, bucket: "settled", col: r.Color, bg: r.Background})
 			return

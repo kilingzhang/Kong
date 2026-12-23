@@ -9,18 +9,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/mountpath"
 	"kong/internal/wsfs"
+	"kong/internal/wsfsclient"
 )
 
 const (
@@ -67,21 +72,11 @@ func resolveRunnerPathToHost(lease *wsfs.Lease, rootAlias, rawPath, mountRoot st
 			p = strings.TrimPrefix(pSlash, mr+"/")
 		}
 	}
+	// A folder shared from outside the workspace shows inside the mount.
+	if rootAlias == "" && strings.HasPrefix(strings.ReplaceAll(p, `\`, "/"), wsfsclient.VirtualExtraDir+"/") {
+		rootAlias, p, _ = wsfsclient.ParseVirtualPath(p)
+	}
 	return lease.ResolveHostPath(rootAlias, p)
-}
-
-func rewriteHostOutputToMount(text, hostRoot, mountRoot string) string {
-	hr := strings.TrimRight(strings.TrimSpace(hostRoot), `/\`)
-	mr := strings.TrimRight(strings.TrimSpace(mountRoot), `/\`)
-	if text == "" || hr == "" || mr == "" {
-		return text
-	}
-	out := strings.ReplaceAll(text, hr, mr)
-	hrSlash := strings.TrimRight(filepath.ToSlash(hr), "/")
-	if hrSlash != "" && hrSlash != hr {
-		out = strings.ReplaceAll(out, hrSlash, filepath.ToSlash(mr))
-	}
-	return out
 }
 
 func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -89,7 +84,11 @@ func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal,
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	lease, apiErr := s.authorizeWorkspaceAction(ctx, p, in.WSFSAuth, in.MinWriteSeq, true)
+	// Under a loan that only reads, a command that only looks may run. The
+	// variables are the project's: the chat's computer takes none from the
+	// agent then.
+	looks := len(in.Argv) == 0 && agentsvc.SafeCommand(runtime.GOOS, in.Command)
+	lease, apiErr := s.authorizeWorkspaceAction(ctx, p, in.WSFSAuth, in.MinWriteSeq, !looks)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -98,27 +97,29 @@ func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal,
 	if err != nil {
 		return nil, mapWSFSError(err)
 	}
-	cmd := rewriteMountToHost(in.Command, in.MountRoot, lease.RootPath)
-	argv := make([]string, len(in.Argv))
-	for i, arg := range in.Argv {
-		argv[i] = rewriteMountToHost(arg, in.MountRoot, lease.RootPath)
-	}
+	extras := lease.SharedRoots()
+	toHost := mountpath.ToHost(in.MountRoot, lease.RootPath, extras)
+	toMount := mountpath.ToMount(in.MountRoot, lease.RootPath, extras)
+	cmd := toHost.Text(in.Command)
+	argv := mountpath.Value(toHost, in.Argv)
+	env := mountpath.Value(toHost, in.Env)
 
 	var rawExec kongproto.RemoteExecInput
 	if len(argv) > 0 {
 		rawExec = kongproto.RemoteExecInput{
 			Command:        argv,
 			Cwd:            hostCwd,
-			Env:            in.Env,
+			Env:            env,
 			TimeoutMs:      in.TimeoutMs,
 			MaxOutputBytes: in.MaxBytes,
 		}
 	} else {
+		cmd, env = withLinesBefore(cmd, env, in.Before)
 		rawExec = kongproto.RemoteExecInput{
 			Command:        []string{cmd},
 			Shell:          kongproto.RemoteExecDefaultShell,
 			Cwd:            hostCwd,
-			Env:            in.Env,
+			Env:            env,
 			TimeoutMs:      in.TimeoutMs,
 			MaxOutputBytes: in.MaxBytes,
 		}
@@ -148,9 +149,9 @@ func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal,
 	}
 	return kongproto.WorkspaceExecOutput{
 		ExitCode:     execOut.ExitCode,
-		Stdout:       rewriteHostOutputToMount(execOut.Stdout, lease.RootPath, in.MountRoot),
-		Stderr:       rewriteHostOutputToMount(execOut.Stderr, lease.RootPath, in.MountRoot),
-		Output:       rewriteHostOutputToMount(execOut.Stdout+execOut.Stderr, lease.RootPath, in.MountRoot),
+		Stdout:       toMount.Text(execOut.Stdout),
+		Stderr:       toMount.Text(execOut.Stderr),
+		Output:       toMount.Text(execOut.Stdout + execOut.Stderr),
 		TimedOut:     execOut.TimedOut,
 		Truncated:    execOut.Truncated,
 		DurationMs:   durationMs,
@@ -159,17 +160,33 @@ func (s *Server) handleWorkspaceExec(ctx context.Context, p kongproto.Principal,
 	}, nil
 }
 
-func rewriteMountToHost(text, mountRoot, hostRoot string) string {
-	mr := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(mountRoot), `\`, "/"), "/")
-	if text == "" || mr == "" || strings.TrimSpace(hostRoot) == "" {
-		return text
+var exportLine = regexp.MustCompile(`(?m)^\s*export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*?)\s*$`)
+
+// withLinesBefore runs the shell lines that hooks of the project left before a
+// command. They are written for a Unix shell, so on Windows only the variables
+// they set count.
+func withLinesBefore(command string, env map[string]string, lines string) (string, map[string]string) {
+	if lines == "" {
+		return command, env
 	}
-	out := strings.ReplaceAll(text, mr, filepath.ToSlash(hostRoot))
-	mrNative := strings.TrimRight(strings.TrimSpace(mountRoot), `/\`)
-	if mrNative != "" && mrNative != mr {
-		out = strings.ReplaceAll(out, mrNative, hostRoot)
+	if runtime.GOOS != "windows" {
+		return lines + "\n" + command, env
 	}
-	return out
+	out := make(map[string]string)
+	for _, line := range exportLine.FindAllStringSubmatch(lines, -1) {
+		value := strings.Trim(line[2], `"'`)
+		if !strings.HasPrefix(line[2], "'") {
+			value = os.Expand(value, func(name string) string {
+				if known, ok := out[name]; ok {
+					return known
+				}
+				return os.Getenv(name)
+			})
+		}
+		out[line[1]] = value
+	}
+	maps.Copy(out, env)
+	return command, out
 }
 
 func (s *Server) handleWorkspaceSearch(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -475,6 +492,14 @@ func (s *Server) handleWorkspaceGit(ctx context.Context, p kongproto.Principal, 
 		return nil, apiErr
 	}
 
+	// Git takes files of the workspace by their paths below it, and the rest as
+	// the runner wrote them.
+	in.File = workspaceRelative(in.File, in.MountRoot)
+	for i := range in.Paths {
+		in.Paths[i] = workspaceRelative(in.Paths[i], in.MountRoot)
+	}
+	in.Message = mountpath.ToHost(in.MountRoot, lease.RootPath, lease.SharedRoots()).Text(in.Message)
+
 	var result any
 	changed, gen, runErr := lease.CaptureChangesDuring(func() error {
 		switch action {
@@ -567,6 +592,23 @@ func (s *Server) handleWorkspaceGit(ctx context.Context, p kongproto.Principal, 
 	}, nil
 }
 
+// workspaceRelative is file relative to the workspace when the runner named it
+// inside its mount.
+func workspaceRelative(file, mountRoot string) string {
+	slashed := func(p string) string {
+		return strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/"), "/")
+	}
+	mount := slashed(mountRoot)
+	rest, ok := strings.CutPrefix(slashed(file), mount)
+	switch {
+	case mount == "" || !ok || rest != "" && rest[0] != '/':
+		return file
+	case rest == "":
+		return "."
+	}
+	return rest[1:]
+}
+
 func runGitCommand(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
@@ -596,16 +638,20 @@ func (s *Server) handleWorkspaceCapability(ctx context.Context, p kongproto.Prin
 		return nil, apiErr
 	}
 	name := strings.TrimSpace(in.Name)
-	if !ctrlmcp.AttachedHostTool(name) {
+	if !ctrlmcp.LentFolderTool(name) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, fmt.Sprintf("capability %q cannot be invoked via workspace.capability", name))
 	}
 	if s.sched == nil || s.sched.Gateway == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "control gateway unavailable")
 	}
-	resJSON, err := s.sched.Gateway.CallTool(ctx, lease.Attachment.SessionID, name, json.RawMessage(in.Args))
+	extras := lease.SharedRoots()
+	toMount := mountpath.ToMount(in.MountRoot, lease.RootPath, extras)
+	args := mountpath.Value(mountpath.ToHost(in.MountRoot, lease.RootPath, extras), json.RawMessage(in.Args))
+	resJSON, err := s.sched.Gateway.CallTool(ctx, lease.Attachment.SessionID, name, args)
 	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, toMount.Text(err.Error()))
 	}
+	resJSON = mountpath.Value(toMount, json.RawMessage(resJSON))
 	var parsed any
 	if json.Unmarshal(resJSON, &parsed) == nil {
 		return parsed, nil

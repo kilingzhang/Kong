@@ -79,7 +79,6 @@ type quickPaletteRenderCtx struct {
 	p             kit.Palette
 	tones         kit.AgentTones
 	surf          kit.AgentSurfaceSpec
-	m             kit.UIMetrics
 	tx            locales.Messages
 	sections      []PaletteSection
 	entries       []PaletteEntry
@@ -320,12 +319,13 @@ func (s *Controller) renderQuickPaletteSearchFilters(c *ui.Context, qc quickPale
 			s.h.ToggleSessionSearchSemantic(s.palette.PaletteQuery)
 		})
 
+		if notice := sessionSearchNoticeText(tx, s.h.SessionSearchNotice()); notice != "" {
+			ui.Text(c, notice).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
+		// After the notice, which stays put when the search starts.
 		if s.h.SessionSearchBusy() {
 			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, kit.MotionDisabled(s.h.Motion(), c))
-		}
-		if notice := sessionSearchNoticeText(tx, s.h.SessionSearchNotice()); notice != "" {
-			ui.Text(c, notice).FontSize(10.5).TextColor(tones.Tertiary).
-				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 	})
 	ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
@@ -474,7 +474,7 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 	t, p, tones, surf, tx := qc.t, qc.p, qc.tones, qc.surf, qc.tx
 	touch, unfiltered, runEntry := qc.touch, qc.unfiltered, qc.runEntry
 	highlighted := idx == s.palette.PaletteHighlight
-	titleSize := float32(13)
+	titleSize := kit.FontBody
 	if touch {
 		titleSize = kit.FontReading
 	}
@@ -602,7 +602,7 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 	}
 }
 
-func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
+func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	tx := s.h.Tx(c)
 	tones := kit.AgentChatTones(s.h.Material(), t, p)
 	surf := s.h.AgentSurfaces(t, p)
@@ -662,7 +662,7 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 			}
 		}
 		qc := quickPaletteRenderCtx{
-			t: t, p: p, tones: tones, surf: surf, m: m, tx: tx,
+			t: t, p: p, tones: tones, surf: surf, tx: tx,
 			sections: sections, entries: entries, runEntry: runEntry,
 			sheetMaxListH: sheetMaxListH, touch: touch, sheet: sheet,
 			unfiltered: strings.TrimSpace(s.palette.PaletteQuery) == "",

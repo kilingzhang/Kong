@@ -281,7 +281,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	}
 
 	queueEventSeq := sv.Sched.QueueEventSeq
-	reconcileAck := func(res agentproto.EnqueueTurnResult, err error) {
+	reconcileAck := func(sessionID string, res agentproto.EnqueueTurnResult, err error) {
 		var pendingAction string
 		var pendingBlockID string
 		if sv.Sched.OptQueueActions != nil {
@@ -327,36 +327,28 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 		a.Host.InvalidateAllWindows()
 	}
 
-	sid, _ := kit.SplitServerEntityID(sessionID)
 	a.SyncAgentAttachments()
-	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wirePrompt, wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, opts.Prompt, atts, cleanMedia)
-		stageCancel()
+		turn, err := a.stageTurn(sessionID, opts.Prompt, atts, cleanMedia)
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		var res agentproto.EnqueueTurnResult
-		err := stageErr
 		if err == nil {
 			wireOpts := opts
-			wireOpts.Prompt = wirePrompt
-			wireOpts.Attachments = wireAtts
-			wireOpts.Media = wireMedia
+			wireOpts.Prompt = turn.Prompt
+			wireOpts.Attachments = turn.Attachments
+			wireOpts.Media = turn.Media
 			var sentGen uint64
-			res, sentGen, err = a.chatPort().EnqueueOrSteerTurn(ctx, sid, wireOpts)
-			if sid != gateway.LocalServerID {
-				gen = sentGen
+			res, sentGen, err = a.chatPort().EnqueueOrSteerTurn(ctx, turn.ServerID, wireOpts)
+			if turn.ServerID != gateway.LocalServerID {
+				turn.Gen = sentGen
 			}
 		}
 		a.AgentRunMain(func() {
-			if !a.Host.CanApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
-				if err != nil && a.State.Sessions[sessionID] == sv {
-					reconcileAck(res, err)
-				}
-				return
+			if a.Host.CanApplyAgentRPCResult(turn.ServerID, sessionID, sv, turn.Gen, err) ||
+				err != nil && a.State.Sessions[sessionID] == sv {
+				reconcileAck(sessionID, res, err)
 			}
-			reconcileAck(res, err)
 		})
 	})
 }

@@ -112,7 +112,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 		quotePreview = fileCitationTooltip(state.Citation)
 	}
 	touch := kit.UsesTouchControls(c) || isSheet
-	iconSz, titleSize := float32(13), float32(12.5)
+	iconSz, titleSize := float32(13), kit.FontBody
 	if isDialog || touch {
 		iconSz, titleSize = 14, kit.FontHeading
 	}
@@ -179,7 +179,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 	if tooLong {
 		ui.Text(c, tx.AgentCitationCommentTooLong()).FontSize(kit.FontLabel).TextColor(p.Danger)
 	}
-	btnH, btnRadius, btnFontSize := float32(26), float32(7), float32(12)
+	btnH, btnRadius, btnFontSize := float32(26), float32(7), kit.FontLabel
 	cancelPadX, savePadX, btnGap, minBtnW := float32(12), float32(14), float32(6), float32(0)
 	if touch {
 		btnH, btnRadius, btnFontSize, cancelPadX, savePadX, btnGap, minBtnW = 40, 10, kit.FontReading, 18, 20, 8, 72
@@ -235,7 +235,7 @@ func (a *Controller) renderAgentCitationQuickAnswers(c *ui.Context, args AgentCo
 		return
 	}
 	disableMotion := a.Host.AgentMotionDisabled(c)
-	h, padX, radius, fontSize, minW, gap := float32(22), float32(9), float32(6), float32(11.5), float32(0), float32(4)
+	h, padX, radius, fontSize, minW, gap := float32(22), float32(9), float32(6), kit.FontLabel, float32(0), float32(4)
 	if touch {
 		h, padX, radius, fontSize, minW, gap = 32, 14, 9, kit.FontReading, 52, 6
 	}

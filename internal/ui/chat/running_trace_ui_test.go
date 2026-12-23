@@ -11,7 +11,6 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
-	"kong/internal/kongrpc"
 	markdownui "kong/internal/ui/chat/markdown"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -72,7 +71,7 @@ func (h *runningTraceTestHost) ContentFontSize() float32 {
 
 func (h *runningTraceTestHost) ServerConnected() bool { return false }
 
-func (h *runningTraceTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, string, bool) func(string) (ui.ImageSource, error) {
+func (h *runningTraceTestHost) NewMarkdownImageLoader([]string, string, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 

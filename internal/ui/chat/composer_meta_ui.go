@@ -214,7 +214,8 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 	// Phone thread navigation header already renders host + branch + engine for
 	// bound sessions and opens Thread Details on tap, leaving the bottom bar uncluttered.
 	showFolderSelect := !isSideChat && !boundPhoneSession && (hasProj || len(a.AgentUserProjects()) > 0 || a.gwMgr.HasRemoteHosts())
-	showBranch := !boundPhoneSession && ((isRepo && branch != "") || len(proj.TrackedRepos) >= 2)
+	newHive := args.hive && blk != nil && blk.SessionID == ""
+	showBranch := !boundPhoneSession && !newHive && ((isRepo && branch != "") || len(proj.TrackedRepos) >= 2)
 	// Reserve room for the model name before showing secondary labels in the side pane.
 	compactSideChat := sideChatRow && columnWidth < 390
 	iconOnlyBranch := sideChatRow && columnWidth < 280
@@ -304,7 +305,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 			effEngine := a.effectivePaneEngine(blk, pv)
 			metaSID := a.paneExecutionServerID(blk, pv)
 			projRoot := proj.RootPath
-			if a.paneTargetHostID(blk, pv) != "" {
+			if a.agentAwayServerID(blk, pv) != "" {
 				// The path means nothing on the computer that runs the agent.
 				projRoot = ""
 			}
@@ -316,7 +317,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 				MetaCtrlH: metaCtrlH, IsFast: isFast,
 				CompactDocked: compactDocked, CompactSideChat: compactSideChat,
 				WrapActionsRow: compactDocked && !showFolderSelect && !showBranch,
-				DisableMotion:  disableMotion,
+				DisableMotion:  disableMotion, NewHive: newHive,
 			})
 		})
 	}
@@ -357,19 +358,22 @@ type composerMetaRightArgs struct {
 	CompactSideChat bool
 	WrapActionsRow  bool
 	DisableMotion   bool
+	NewHive         bool
 }
 
 func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composerMetaRightArgs) {
 	t, p, tones, surf, tx := args.T, args.P, args.Tones, args.Surf, args.Tx
 	blk, pv, sv := args.Blk, args.Pv, args.Sv
-	a.renderComposerModelEffortControl(c, composerModelEffortControlArgs{
-		T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
-		Blk: blk, Pv: pv, Sv: sv, metaSID: args.MetaSID,
-		effEngine: args.EffEngine, EffModel: args.EffModel, ShownEffort: args.ShownEffort,
-		metaCtrlH: args.MetaCtrlH, isFast: args.IsFast,
-		compactDocked: args.CompactDocked, compactSide: args.CompactSideChat,
-		DisableMotion: args.DisableMotion,
-	})
+	if !args.NewHive {
+		a.renderComposerModelEffortControl(c, composerModelEffortControlArgs{
+			T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
+			Blk: blk, Pv: pv, Sv: sv, metaSID: args.MetaSID,
+			effEngine: args.EffEngine, EffModel: args.EffModel, ShownEffort: args.ShownEffort,
+			metaCtrlH: args.MetaCtrlH, isFast: args.IsFast,
+			compactDocked: args.CompactDocked, compactSide: args.CompactSideChat,
+			DisableMotion: args.DisableMotion,
+		})
+	}
 
 	rightCluster := func() {
 		sandbox := a.AgentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, AgentSandboxSelectProps{

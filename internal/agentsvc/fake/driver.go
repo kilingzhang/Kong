@@ -204,7 +204,6 @@ func (d *Driver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConf
 		driver:             d,
 		sessionID:          strings.TrimSpace(cfg.SessionID),
 		providerInstanceID: inst,
-		serverID:           strings.TrimSpace(cfg.ServerID),
 		onEvent:            cfg.OnEvent,
 		onStep:             cfg.OnStep,
 		onApproval:         cfg.OnApproval,

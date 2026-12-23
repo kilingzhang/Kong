@@ -15,9 +15,6 @@ import (
 // what the bot did in between. The list around the turns, with its scrolling,
 // loading, and selection, is the one every chat has.
 
-// botChatPause is the silence after which the chat tells the time again.
-const botChatPause = 30 * time.Minute
-
 type botLineKind uint8
 
 const (
@@ -59,8 +56,14 @@ func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []
 	if e, ok := a.Host.Bots().FindByChat(rc.Sess.ID); ok {
 		b.folder = e.Folder
 	}
-	if at := botTurnTime(rc.Sv, turn); at > 0 && botTimeShows(botTurnTime(rc.Sv, st.prev), at) {
-		b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) { renderBotTime(c, rc, at) }})
+	if at := botTurnTime(rc.Sv, turn); at > 0 && kit.ChatTimeShows(botTurnTime(rc.Sv, st.prev), at) {
+		b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) { kit.RenderChatTime(c, rc.Tx, at, c.Now(), rc.Tones.Tertiary) }})
+	}
+	if len(turn) > 0 && rc.Sv.OlderPull.EarlierSteps[turn[0].TurnID] != nil {
+		turnID := turn[0].TurnID
+		b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) {
+			a.renderAgentEarlierSteps(c, AgentTimelineTraceCtx{P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Pv: rc.Pv, Sv: rc.Sv}, rc.Sess.ID, turnID)
+		}})
 	}
 	for _, seg := range turn {
 		b.segment(seg)
@@ -228,8 +231,8 @@ func (b *botTurn) work(items []*AgentRenderItem, ended bool) {
 		case botOpenedRoom(it):
 			flush(true)
 			b.worked = true
-			roomID, title, _ := botRoomOpened(it)
-			b.room(roomID, title)
+			opened, _ := botRoomOpened(it)
+			b.room(opened)
 		case agentIsToolTraceItem(it):
 			b.worked = true
 			steps = append(steps, it)
@@ -352,11 +355,9 @@ func (a *Controller) renderBotUserBubble(c *ui.Context, rc *chatPaneRenderCtx, i
 
 // darkScope draws in the dark theme, which the user's bubbles have in both.
 func (a *Controller) darkScope(c *ui.Context, draw func(t *ui.Theme, p kit.Palette, tones kit.AgentTones)) {
-	p := a.Host.ThemePalette(true, kit.Colors(true))
-	t := kit.DarkThemeLike(c.Theme(), p)
-	_, p.Text = kit.BubbleColors(true, true)
-	t.Text = p.Text
-	ui.Themed(c, t).MinWidth(0).Background(ui.Transparent).Children(func() { draw(t, p, a.Host.AgentChatTones(t, p)) })
+	kit.InUserBubble(c, a.Host.ThemePalette(true, kit.Colors(true)), func(t *ui.Theme, p kit.Palette) {
+		draw(t, p, a.Host.AgentChatTones(t, p))
+	})
 }
 
 // renderBubbleRow puts a bubble on its side of the chat. Next to it a pointer
@@ -437,7 +438,7 @@ func (a *Controller) renderBotAct(c *ui.Context, rc *chatPaneRenderCtx, key stri
 	}
 	stateKey := "bot-act:" + key
 	open := rc.Sv.Disclosures.WorkedFor[stateKey]
-	font := float32(12)
+	font := kit.FontLabel
 	if kit.IsPhoneWorkspace(c) {
 		font = kit.FontBody
 	}
@@ -493,26 +494,6 @@ func (a *Controller) renderBotSteps(c *ui.Context, rc *chatPaneRenderCtx, steps 
 			clip.Height((box.LayoutBounds().H + 9) * at).ClipY().Opacity(at)
 		}
 	})
-}
-
-// renderBotTime tells the time above what was said after a pause.
-func renderBotTime(c *ui.Context, rc *chatPaneRenderCtx, ms int64) {
-	font := float32(11.5)
-	if kit.IsPhoneWorkspace(c) {
-		font = 12.5
-	}
-	ui.Row(c).FillWidth().Justify(ui.Center).Padding(16, 0, 6, 0).Children(func() {
-		ui.Text(c, kit.ChatTime(rc.Tx, time.UnixMilli(ms), c.Now())).FontSize(font).FontFeatures("tnum").TextColor(rc.Tones.Tertiary).SingleLine()
-	})
-}
-
-// botTimeShows reports whether the time stands between two turns.
-func botTimeShows(prev, at int64) bool {
-	if prev <= 0 {
-		return true
-	}
-	a, b := time.UnixMilli(prev).Local(), time.UnixMilli(at).Local()
-	return b.Sub(a) >= botChatPause || a.YearDay() != b.YearDay() || a.Year() != b.Year()
 }
 
 // botTurnTime is when a turn began, 0 when nothing in it tells.

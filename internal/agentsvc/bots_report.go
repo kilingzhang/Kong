@@ -76,7 +76,13 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if sess.BotID == "" {
 		return
 	}
-	s.tendAnswersAfterTurn(sess.ID, outcome.Status == "interrupted")
+	if outcome.Status != "interrupted" && !s.hasActiveOrStartingTurn(sess.ID) {
+		s.startAllowed(sess.ID)
+	}
+	if sess.BotHost != "" {
+		s.noteOwner(sess.BotHost, agentproto.PeerNoteTurnEnded, agentproto.TurnEnded{SessionID: sess.ID, BotID: sess.BotID, TurnID: outcome.TurnID, Status: outcome.Status, Tokens: outcome.TokensUsed})
+		return
+	}
 	b, ok := s.Bot(sess.BotID)
 	if !ok {
 		return

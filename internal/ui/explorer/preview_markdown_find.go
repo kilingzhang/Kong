@@ -117,7 +117,6 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 	kit.ApplyMarkdownReadingTheme(mdTheme, kit.MarkdownDocument, t.Dark, isCompact, pal.Text, tones.CardBorder)
 	if isCompact {
 		mdTheme.CodeSize = 0.86
-		mdTheme.CodeBlockPadding = 0.70
 	}
 	opts.Theme = mdTheme
 	opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
@@ -133,7 +132,13 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 	}
 	opts.LoadImage = ex.host.NewMarkdownImageLoader(fp.serverID, baseDir, remoteFS)
 	if withMedia {
-		ex.host.ConfigureMarkdownMediaBlock(opts, fp.serverID, blockID, rootForRel, remoteFS)
+		// A virtualized preview shows the document in parts.
+		ex.host.ConfigureMarkdownMediaBlock(opts, fp.serverID, blockID, rootForRel, remoteFS, func() string {
+			if !fp.mdView.mdVirtual.virtualize {
+				return ""
+			}
+			return fp.mdView.mdVirtual.normalized
+		})
 	} else {
 		opts.Block = nil
 	}
@@ -246,7 +251,9 @@ func renderEditorFindBar(c *ui.Context, p kit.Palette, tx locales.Messages, bar 
 				} else if b.Hovered() {
 					b.Background(p.Hover)
 				}
-				b.Children(func() { ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine() })
+				b.Children(func() {
+					ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+				})
 			}
 			toggle("fp-find-case", f.CaseSensitive(), "Aa", tx.FilePreviewFindCase())
 			toggle("fp-find-word", f.WholeWord(), "ab", tx.FilePreviewFindWord())

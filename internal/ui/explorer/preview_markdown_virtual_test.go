@@ -131,7 +131,6 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:       c.Theme(),
 			Palette:     kit.Colors(false),
-			Metrics:     kit.Metrics(false),
 			BlockID:     "fp-1",
 			FadeContent: true,
 			PaneW:       900,
@@ -218,7 +217,6 @@ func BenchmarkDesktopFilePreviewMarkdownScrollGlass(b *testing.B) {
 		ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
 			Theme:       c.Theme(),
 			Palette:     kit.Colors(false),
-			Metrics:     kit.Metrics(false),
 			BlockID:     "fp-1",
 			FadeContent: true,
 			PaneW:       900,
@@ -257,7 +255,7 @@ func TestReopeningTheShownFileKeepsTheReadingPlace(t *testing.T) {
 			}
 			tt := testpreview.NewTester(t, func(c *ui.Context) {
 				ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-					Theme: c.Theme(), Palette: kit.Colors(false), Metrics: kit.Metrics(false),
+					Theme: c.Theme(), Palette: kit.Colors(false),
 					BlockID: "fp-1", PaneW: 900,
 				})
 			}, 1100, 820)
@@ -314,5 +312,20 @@ func TestReopeningTheShownFileKeepsTheReadingPlace(t *testing.T) {
 				t.Fatalf("going to line 1 left the view at %.1f", place())
 			}
 		})
+	}
+}
+
+func TestMarkdownCommentsStayHidden(t *testing.T) {
+	src := "<!-- generated -->\n\n# Title\n\n<!-- one\n\ntwo --> <!-- three -->\n\nText with a [link](a.md).\n\n```html\n<!-- code -->\n```\n\n<div>kept</div>\n"
+	got := withoutMarkdownComments(src)
+	for _, hidden := range []string{"generated", "two", "three"} {
+		if strings.Contains(got, hidden) {
+			t.Errorf("%q still shows in %q", hidden, got)
+		}
+	}
+	for _, kept := range []string{"# Title", "[link](a.md)", "<!-- code -->", "<div>kept</div>"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q is gone from %q", kept, got)
+		}
 	}
 }

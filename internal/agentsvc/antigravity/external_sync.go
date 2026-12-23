@@ -13,53 +13,6 @@ import (
 	"strings"
 )
 
-func (d *Driver) revertAntigravitySession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
-	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	normalizeAntigravityHistoryTurns(hist.Turns)
-	keep := -1
-	for i, t := range hist.Turns {
-		if t.TurnID == beforeTurnID {
-			keep = i
-			break
-		}
-	}
-	if keep < 0 {
-		return agentproto.HydrateResult{}, errors.New("turn not found in Antigravity session history")
-	}
-	return d.applyAntigravityRewind(ctx, sess, hist, keep)
-}
-
-func (d *Driver) applyAntigravityRewind(ctx context.Context, sess agentproto.Session, hist agentsvc.PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
-	oldThreadID := sess.ActiveNativeThreadID()
-	_ = d.interruptAntigravityTurn(ctx, sess)
-	d.waitAntigravityTurnFinish(oldThreadID)
-
-	hist = d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	normalizeAntigravityHistoryTurns(hist.Turns)
-	if keep > len(hist.Turns) {
-		keep = len(hist.Turns)
-	}
-	dropped := append([]agentproto.HydrateTurn(nil), hist.Turns[keep:]...)
-	d.svc.ResetSessionRuntimeForRewind(sess.ID)
-	d.svc.PrunePersistedSchedulerEventsForTurns(sess.ID, dropped)
-
-	hist.Turns = hist.Turns[:keep]
-	hist.ThreadID = ""
-	hist.TurnDiff = ""
-	if keep == 0 {
-		hist.TokenUsage = nil
-	}
-	keptMessageCount := countAntigravityUserTurns(hist.Turns)
-	if keptMessageCount == 0 && keep > 0 {
-		keptMessageCount = keep
-	}
-	d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID, hist)
-	d.OnThreadRewound(oldThreadID)
-
-	sess = d.svc.CommitRewoundSessionState(sess, oldThreadID, hist.Turns, keptMessageCount)
-	return d.hydrateAntigravitySession(ctx, sess)
-}
-
 type matchedAntigravityParent struct {
 	project agentproto.Project
 	summary AntigravityConversationSummary
@@ -202,7 +155,7 @@ func (d *Driver) syncExternalThreadsSelected(ctx context.Context, projectID stri
 				d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, impSess.ID, hist)
 			}
 			if len(hist.Turns) > 0 && impSess.MessageCount == 0 {
-				msgCount := countAntigravityUserTurns(hist.Turns)
+				msgCount := agentsvc.CountUserTurns(hist.Turns)
 				if msgCount == 0 {
 					msgCount = len(hist.Turns)
 				}

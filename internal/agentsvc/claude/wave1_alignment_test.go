@@ -281,15 +281,15 @@ func TestWave1PreInitDropAndQueuePendingSelectionAndSkillSteer(t *testing.T) {
 }
 
 func TestWave1CompactionCursorStepBackAndNativeSideChatFork(t *testing.T) {
-	// 1. resolveClaudeResumeAtFromTurnsAndHeads steps past compaction turn without own cursor (#47208).
+	// 1. claudeTurnHead steps past compaction turn without own cursor (#47208).
 	turns := []agentproto.HydrateTurn{
 		{TurnID: "t-1", Items: []agentproto.TurnItem{{Kind: "user", Text: "step 1"}, {Kind: "assistant", Text: "ok"}}},
 		{TurnID: "t-2", Items: []agentproto.TurnItem{{Kind: "user", Text: "/compact"}, {Kind: "compaction"}}},
 		{TurnID: "t-3", Items: []agentproto.TurnItem{{Kind: "user", Text: "step 3"}, {Kind: "assistant", Text: "done"}}},
 	}
 	heads := []string{"uuid-turn-1", "", "uuid-turn-3"}
-	if got := resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, 2); got != "uuid-turn-1" {
-		t.Fatalf("resolveClaudeResumeAtFromTurnsAndHeads(keep=2) = %q, want uuid-turn-1", got)
+	if got := claudeTurnHead(turns, heads, 1); got != "uuid-turn-1" {
+		t.Fatalf("claudeTurnHead(1) = %q, want uuid-turn-1", got)
 	}
 
 	// 2. tryForkClaudeSideChat uses native Claude transcript fork when parent is idle.
@@ -317,7 +317,7 @@ func TestWave1CompactionCursorStepBackAndNativeSideChatFork(t *testing.T) {
 	}
 	nativeParent := "11111111-1111-4111-8111-111111111111"
 	parent, _, _, err = svc.Store().UpdateSessionAny(parent.ID, false, func(st *agentproto.Session) bool {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", nativeParent, 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", nativeParent, 1000)
 		return true
 	})
 	if err != nil {

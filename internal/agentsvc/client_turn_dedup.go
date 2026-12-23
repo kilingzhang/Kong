@@ -142,8 +142,8 @@ func (s *Service) findQueuedTurn(sessionID, queueID string) (agentproto.QueuedTu
 // session is already busy, the message joins the queue instead of surfacing a
 // provider "active turn" error.
 //
-// prompt must already be translated for opts.SkipTranslation; the queue
-// fallback therefore records SkipTranslation to avoid translating it twice.
+// The prompt goes out as written unless opts.Translation asks for a translation,
+// also when it has to wait in the queue first.
 func (s *Service) StartTurnWithClientMessageID(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -298,7 +298,7 @@ func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt 
 
 func (s *Service) enqueueClientTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {
 	qopts := opts.ToStartTurnOptions(sessionID, prompt)
-	qopts.SkipTranslation = true
+	qopts.SkipTranslation = opts.Translation != agentproto.TranslationOnStart
 	return s.EnqueueTurn(ctx, qopts)
 }
 

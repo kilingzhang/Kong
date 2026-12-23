@@ -164,6 +164,10 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		return denyWithToolUseID(payload.ToolUseID, "Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check by splitting the removal, putting it in a script, or using another tool or shell. If the warning below supplies a safe rewrite, use it and let the same check evaluate it. Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why. Warning: "+safetyReason)
 	}
 
+	if s.runsWithoutAsking(toolName, updatedInput, activePerm == "bypassPermissions") {
+		return protocol.BuildPermissionResponse(toolName, payload.ToolUseID, updatedInput, nil, protocol.PermissionDecision{Action: "accept"})
+	}
+
 	isAskUser := strings.EqualFold(toolName, "AskUserQuestion")
 	if s.onApproval == nil {
 		if isAskUser {
@@ -176,20 +180,25 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 	}
 
 	kind, commandStr := classifyApprovalTool(toolName, updatedInput)
+	call, onProject := s.project.Call(toolName, updatedInput)
+	if onProject {
+		kind, commandStr = agentproto.PendingRequestCommandExecution, call.Command()
+	}
 	reason := agentsvc.FirstNonEmptyString(safetyReason, strings.TrimSpace(payload.Title), strings.TrimSpace(payload.Description))
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
-		RequestID:               payload.ToolUseID,
-		TurnID:                  turnID,
-		ItemID:                  payload.ToolUseID,
-		Kind:                    kind,
-		ToolName:                toolName,
-		Command:                 commandStr,
-		Cwd:                     s.cwd,
-		Arguments:               payload.Input,
-		IsUserInput:             isAskUser,
-		BypassOverride:          activePerm == "bypassPermissions" || activePerm == "auto" || hasMatchedAsk,
-		DecisionReason:          reason,
-		SuppressAlwaysAllowRule: payload.AllowCoversSingleCall(),
+		RequestID:      payload.ToolUseID,
+		TurnID:         turnID,
+		ItemID:         payload.ToolUseID,
+		Kind:           kind,
+		ToolName:       toolName,
+		Command:        commandStr,
+		Cwd:            s.cwd,
+		Arguments:      payload.Input,
+		IsUserInput:    isAskUser,
+		BypassOverride: activePerm == "bypassPermissions" || activePerm == "auto" || hasMatchedAsk,
+		DecisionReason: reason,
+		// Claude would allow every command, as it knows them as one tool.
+		SuppressAlwaysAllowRule: payload.AllowCoversSingleCall() || onProject,
 		PushHooks:               agentsvc.DetectGitPushRepoHooks(s.cwd, commandStr),
 	})
 	if err != nil {
@@ -204,7 +213,7 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		GrantScope: dec.GrantScope,
 		Answers:    dec.Answers,
 	}
-	if payload.AutoModeUnchecked {
+	if payload.AutoModeUnchecked || onProject {
 		// Auto mode did not safety-check this call, so an allow covers this call only and
 		// must not carry a standing permission rule.
 		decision = decision.SingleCall()

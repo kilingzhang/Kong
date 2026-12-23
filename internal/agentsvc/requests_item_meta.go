@@ -463,6 +463,7 @@ func (s *Service) clearSessionRuntimeMeta(sessionID string) {
 		return
 	}
 	s.clearSubagentRuntimeForSession(sessionID)
+	s.elsewhere.mountPaths.forget(sessionID)
 	s.tokens.tokenMu.Lock()
 	delete(s.tokens.tokenUsageBySession, sessionID)
 	delete(s.tokens.preCompactTokensBySession, sessionID)

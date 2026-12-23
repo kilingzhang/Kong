@@ -602,9 +602,9 @@ func (ctrl *Controller) renderPickerGroup(
 	if len(list) == 0 {
 		return
 	}
-	t, p, tones, surf, tx, sid, threadID, st :=
-		args.t, args.p, args.tones, args.surf, args.tx, args.sid, args.threadID, args.st
-	ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).Padding(2, 2)
+	p, tones, surf, tx, sid, threadID, st :=
+		args.p, args.tones, args.surf, args.tx, args.sid, args.threadID, args.st
+	ui.Text(c, title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Secondary).Padding(2, 2)
 	ui.Column(c.Key("dev-grp-" + groupKey)).FillWidth().Gap(4).Children(func() {
 		for _, item := range list {
 			dev := item
@@ -650,10 +650,10 @@ func (ctrl *Controller) renderPickerGroup(
 					Height(26).Padding(0, 10).Radius(6).Center().Gap(5).Shrink(0).
 					Label(actLabel + " " + dev.Name).Background(btnBg).Disabled(st.pendingDeviceID != "")
 				actBtn.Children(func() {
+					label := ui.Text(c, actLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(btnFg).SingleLine()
 					if pending {
-						kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, ctrl.host.MotionDisabled(c))
+						kit.SpinnerOverLabel(c, label, 12, p, ctrl.host.MotionDisabled(c))
 					}
-					ui.Text(c, actLabel).FontSize(11.5).FontWeight(500).TextColor(btnFg).SingleLine()
 				})
 				actBtn.OnClick(func() {
 					ctrl.openForSurfaceAsync(args.title, args.view, sid, threadID, dev)

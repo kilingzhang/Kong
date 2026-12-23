@@ -43,7 +43,7 @@ func (h *browserHost) BlockInfo(blockID string) (exists bool, sessionID, workspa
 	if blk == nil {
 		return false, "", ""
 	}
-	return true, blk.SessionID, h.a.blockWorkspaceServerID(blk)
+	return true, blk.SessionID, h.a.chatCtrl().FilesServerID(blockID)
 }
 func (h *browserHost) RightPanelPages() []*browserui.PageSurface {
 	var pages []*browserui.PageSurface

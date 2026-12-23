@@ -6,6 +6,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,7 +41,7 @@ func (d *Driver) PrepareClaudeTurnOpen(sess agentproto.Session, cfg *agentsvc.Pr
 		d.repairDanglingClaudeFork(sess, cfg, hist)
 		return
 	}
-	d.applyPendingClaudeFork(sess, cfg, hist)
+	d.applyPendingClaudeFork(cfg, hist)
 	if strings.TrimSpace(cfg.ForkFromNativeThreadID) == "" {
 		d.tryForkClaudeSideChat(sess, cfg)
 	}
@@ -58,24 +59,7 @@ func (d *Driver) tryForkClaudeSideChat(sess agentproto.Session, cfg *agentsvc.Pr
 		agentproto.NormalizeExecutionProfile(parent.UserSelection).ProviderInstanceID != agentproto.NormalizeExecutionProfile(sess.UserSelection).ProviderInstanceID || parent.Status == "running" || d.svc.HasBackgroundWorkOrQueuedTurns(parent.ID) {
 		return
 	}
-	srcNativeID := parent.ActiveNativeThreadID()
-	var (
-		turns []agentproto.HydrateTurn
-		heads []string
-		keep  int
-	)
-	if srcNativeID != "" {
-		turns, heads = d.claudeTranscriptTurnsAndHeads(parent.UserSelection.ProviderInstanceID, srcNativeID)
-		keep = len(heads)
-	} else {
-		parentHist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, parent.ID)
-		if pnf := parentHist.PendingNativeFork; pnf != nil && strings.TrimSpace(pnf.ParentThreadID) != "" && pnf.InheritedTurns > 0 {
-			srcNativeID = strings.TrimSpace(pnf.ParentThreadID)
-			turns, heads = d.claudeTranscriptTurnsAndHeads(parent.UserSelection.ProviderInstanceID, srcNativeID)
-			keep = min(pnf.InheritedTurns, len(heads))
-		}
-	}
-	anchor := resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, keep)
+	srcNativeID, anchor := d.claudeBranchPoint(parent, d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, parent.ID), -1)
 	if srcNativeID == "" || anchor == "" {
 		return
 	}
@@ -90,50 +74,77 @@ func (d *Driver) tryForkClaudeSideChat(sess agentproto.Session, cfg *agentsvc.Pr
 	})
 }
 
-func (d *Driver) claudeTranscriptTurnsAndHeads(providerInstanceID, nativeThreadID string) ([]agentproto.HydrateTurn, []string) {
-	if strings.TrimSpace(nativeThreadID) == "" {
-		return nil, nil
+// claudeBranchPoint returns the native thread and message at which a branch holds exactly the first
+// keep turns of sess (all of them when keep is negative). The message is "" when Claude's saved
+// conversation cannot prove the point; the branch then needs a summary instead.
+func (d *Driver) claudeBranchPoint(sess agentproto.Session, hist agentsvc.PersistedSessionHistory, keep int) (threadID, resumeAt string) {
+	whole := keep < 0 || keep >= len(hist.Turns)
+	kept := hist.Turns
+	if !whole {
+		kept = hist.Turns[:keep]
 	}
-	return ReadClaudeTranscriptTurns(d.ResolveClaudeConfigDirForInstance(providerInstanceID), nativeThreadID)
-}
-
-// claudeTranscriptHeads returns the last chain-entry UUID of every turn in a native Claude
-// transcript, or nil when the transcript cannot be read.
-func (d *Driver) claudeTranscriptHeads(providerInstanceID, nativeThreadID string) []string {
-	_, heads := d.claudeTranscriptTurnsAndHeads(providerInstanceID, nativeThreadID)
-	return heads
-}
-
-// applyPendingClaudeFork turns the deferred fork recorded at fork time into the launch config of
-// the forked session's first turn. The chain anchor is resolved from the parent transcript for the
-// inherited turns still present in the local history, so rewinds before the first turn stay
-// aligned with what the native fork inherits.
-func (d *Driver) applyPendingClaudeFork(sess agentproto.Session, cfg *agentsvc.ProviderSessionConfig, hist agentsvc.PersistedSessionHistory) {
+	cfgDir := d.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+	if nativeID := sess.NativeThreadIDForEngine(agentproto.EngineClaude); nativeID != "" {
+		if at := strings.TrimSpace(hist.ResumeSessionAt); whole && at != "" {
+			return nativeID, at // rolled back and not continued yet
+		}
+		if whole && (len(kept) == 0 || kept[len(kept)-1].Anchor == nil) {
+			// Nothing is removed, so the end of the saved conversation is the point.
+			turns, heads := ReadClaudeTranscriptTurns(cfgDir, nativeID)
+			return nativeID, claudeTurnHead(turns, heads, len(heads)-1)
+		}
+		return nativeID, claudeResumeAt(cfgDir, nativeID, kept, len(hist.Turns))
+	}
 	pending := hist.PendingNativeFork
-	if cfg == nil || pending == nil {
-		return
+	if pending == nil {
+		return "", ""
 	}
-	keep := pending.InheritedTurns
-	if keep > len(hist.Turns) {
-		keep = len(hist.Turns)
+	if whole {
+		return pending.ParentThreadID, pending.ResumeAt
 	}
-	turns, heads := d.claudeTranscriptTurnsAndHeads(sess.UserSelection.ProviderInstanceID, pending.ParentThreadID)
-	anchor := resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, keep)
-	if keep <= 0 {
-		// Every inherited turn was rewound away: the session starts fresh.
-		hist.PendingNativeFork = nil
-		hist.ForkHeadUUID = ""
-		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, hist)
-		return
+	return pending.ParentThreadID, claudeResumeAt(cfgDir, pending.ParentThreadID, kept, pending.ParentTurns)
+}
+
+var _ agentsvc.SessionHistoryCutter = (*Driver)(nil)
+
+// CutHistory shortens a chat to its first keep turns. Claude continues its own thread from the last
+// kept message, so the removed ones stay in the saved conversation and undo only needs the old record.
+func (d *Driver) CutHistory(sess agentproto.Session, hist agentsvc.PersistedSessionHistory, keep int) (agentsvc.PersistedSessionHistory, bool) {
+	nativeID := sess.NativeThreadIDForEngine(agentproto.EngineClaude)
+	resumeAt := ""
+	if keep > 0 {
+		_, resumeAt = d.claudeBranchPoint(sess, hist, keep)
 	}
-	if anchor != "" && hist.ForkHeadUUID != anchor {
-		hist.ForkHeadUUID = anchor
-		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, hist)
+	cut := hist
+	cut.Turns = slices.Clone(hist.Turns[:min(keep, len(hist.Turns))])
+	cut.ResumeSessionAt, cut.TurnDiff, cut.PendingNativeFork = "", "", nil
+	if keep == 0 {
+		cut.TokenUsage = nil
 	}
-	// When the parent transcript is gone Claude rejects the fork and startProcess falls back to a
-	// fresh conversation that carries the local history as an inline summary.
-	cfg.ForkFromNativeThreadID = pending.ParentThreadID
-	cfg.ResumeAtTurnID = anchor
+	switch {
+	case resumeAt == "":
+		cut.ThreadID = ""
+		return cut, false
+	case nativeID != "":
+		cut.ResumeSessionAt = resumeAt
+		return cut, true
+	default: // a branch that no message has made yet
+		pending := *hist.PendingNativeFork
+		pending.ResumeAt = resumeAt
+		cut.PendingNativeFork = &pending
+		cut.ThreadID = ""
+		return cut, false
+	}
+}
+
+// applyPendingClaudeFork turns the recorded branch into the launch config of the turn that makes it.
+// When the parent transcript is gone Claude rejects the branch and startProcess falls back to a fresh
+// conversation that carries the local history as an inline summary.
+func (d *Driver) applyPendingClaudeFork(cfg *agentsvc.ProviderSessionConfig, hist agentsvc.PersistedSessionHistory) {
+	if pending := hist.PendingNativeFork; cfg != nil && pending != nil && pending.ResumeAt != "" {
+		cfg.ForkFromNativeThreadID = pending.ParentThreadID
+		cfg.ResumeAtTurnID = pending.ResumeAt
+	}
 }
 
 // repairDanglingClaudeFork converts a forked session whose native thread ID Claude never persisted
@@ -159,12 +170,15 @@ func (d *Driver) repairDanglingClaudeFork(sess agentproto.Session, cfg *agentsvc
 	}
 	parentHist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, parent.ID)
 	keep := inheritedClaudeForkTurnCount(hist.Turns, parentHist.Turns)
-	if keep != len(hist.Turns) || len(d.claudeTranscriptHeads(parent.UserSelection.ProviderInstanceID, parentNativeID)) == 0 {
+	if keep != len(hist.Turns) {
 		return
 	}
-	hist.PendingNativeFork = &agentsvc.PendingNativeFork{ParentThreadID: parentNativeID, InheritedTurns: keep}
+	parentNativeID, resumeAt := d.claudeBranchPoint(parent, parentHist, keep)
+	if resumeAt == "" {
+		return
+	}
+	hist.PendingNativeFork = &agentsvc.PendingNativeFork{ParentThreadID: parentNativeID, ResumeAt: resumeAt, ParentTurns: len(parentHist.Turns)}
 	hist.ThreadID = ""
-	hist.ForkHeadUUID = ""
 	hist.ResumeSessionAt = ""
 	d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, hist)
 	if _, _, err := d.svc.UpdateSessionWithIndex(sess.ID, func(st *agentproto.Session) {
@@ -174,7 +188,7 @@ func (d *Driver) repairDanglingClaudeFork(sess agentproto.Session, cfg *agentsvc
 	}
 	cfg.ResumeNativeThreadID = ""
 	cfg.ResumeAtTurnID = ""
-	d.applyPendingClaudeFork(sess, cfg, hist)
+	d.applyPendingClaudeFork(cfg, hist)
 }
 
 // inheritedClaudeForkTurnCount returns how many leading turns of a forked session's local history
@@ -226,17 +240,16 @@ func (d *Driver) buildClaudeFallbackPrefix(sessionID string) string {
 
 // completeClaudeFallback records that a session which could not resume or fork natively continues
 // as the fresh conversation nativeThreadID. Nothing was inherited natively, so a pending deferred
-// fork and its rewind anchor are dropped.
+// fork is dropped.
 func (d *Driver) completeClaudeFallback(sessionID, nativeThreadID string) {
 	if d == nil || d.svc == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sessionID)
-	if hist.PendingNativeFork == nil && strings.TrimSpace(hist.ForkHeadUUID) == "" {
+	if hist.PendingNativeFork == nil {
 		return
 	}
 	hist.PendingNativeFork = nil
-	hist.ForkHeadUUID = ""
 	if strings.TrimSpace(nativeThreadID) != "" {
 		hist.ThreadID = strings.TrimSpace(nativeThreadID)
 	}
@@ -280,22 +293,17 @@ func (d *Driver) forkClaudeSession(_ context.Context, sess agentproto.Session, _
 	// and recorded as PendingNativeFork instead.
 	var pendingFork *agentsvc.PendingNativeFork
 	var fallbackHandoff *agentproto.PendingHandoffState
-	srcNativeID := sess.ActiveNativeThreadID()
 	if keepCount > 0 {
-		switch {
-		case srcNativeID != "" && len(d.claudeTranscriptHeads(sess.UserSelection.ProviderInstanceID, srcNativeID)) > 0:
-			pendingFork = &agentsvc.PendingNativeFork{ParentThreadID: srcNativeID, InheritedTurns: keepCount}
-		case srcHist.PendingNativeFork != nil:
-			// The source itself is still an unmaterialized (or transcript-less) fork: branch from
-			// the same grandparent for the inherited prefix this fork keeps.
-			pendingFork = &agentsvc.PendingNativeFork{
-				ParentThreadID: srcHist.PendingNativeFork.ParentThreadID,
-				InheritedTurns: min(keepCount, srcHist.PendingNativeFork.InheritedTurns),
+		if threadID, resumeAt := d.claudeBranchPoint(sess, srcHist, keepCount); resumeAt != "" {
+			parentTurns := len(allTurns)
+			if srcHist.PendingNativeFork != nil && srcHist.PendingNativeFork.ParentThreadID == threadID {
+				parentTurns = srcHist.PendingNativeFork.ParentTurns
 			}
+			pendingFork = &agentsvc.PendingNativeFork{ParentThreadID: threadID, ResumeAt: resumeAt, ParentTurns: parentTurns}
 		}
 	}
 	if pendingFork == nil && len(forkedTurns) > 0 {
-		// No native context can be inherited (no native thread, or its transcript is gone):
+		// No native context can be inherited (no native thread, or no proven point in its transcript):
 		// preserve portable conversation context via PendingHandoffState (`full_thread_summary`)
 		// instead of silently starting empty.
 		fallbackHandoff = &agentproto.PendingHandoffState{

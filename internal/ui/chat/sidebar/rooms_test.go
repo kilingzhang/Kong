@@ -24,7 +24,7 @@ func TestGroupMembersStayInsideTheirChatAndQuiet(t *testing.T) {
 			{ID: "solo", Title: "Solo", Status: "idle", HasUnread: true, CreatedAt: ms, UpdatedAt: ms},
 		},
 		rooms: []RoomRow{{Key: "room-1", Home: "home", Title: "Ledger CLI", Busy: true, Status: "Lyra working",
-			Agents: []string{"codex", "codex", "codex", "codex"}, MemberSessions: []string{"home", "jade", "lyra", "orin"}}},
+			MemberSessions: []string{"home", "jade", "lyra", "orin"}}},
 	}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &ShelfState{}, &PaletteState{}, new(string))
 	working, pinned, recents, scheduled, _, _, _ := ctrl.FamilyBuckets(now)

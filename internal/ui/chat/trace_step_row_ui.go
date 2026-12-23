@@ -122,7 +122,7 @@ func (a *Controller) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx
 		return
 	}
 
-	canReveal := a.gwMgr.CanOpenInLocalHostShell(a.Host.BlockWorkspaceServerIDByID(blockID))
+	canReveal := a.gwMgr.CanOpenInLocalHostShell(a.FileServerID(blockID, tgt.Path))
 	el.ContextMenu(func(menu *ui.Menu) {
 		if hasTarget {
 			if menu.Item(tx.FilePreviewOpenSplit()).Chosen() {
@@ -253,7 +253,7 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 				inner.Children(func() {
 					a.Host.ToolCards().RenderToolCard(c, toolcards.CardArgs{
 						T: t, P: p, Tones: tones, Tx: tx, TraceMdOpts: traceMdOpts,
-						BlockID: blockID, Session: NewToolCardSession(a, sv, item),
+						BlockID: blockID, Session: NewToolCardSession(a, pv, sv, item),
 						ProjectRoot: projectRoot, Item: tcItem, Image: image,
 					})
 				})
@@ -391,11 +391,11 @@ func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTra
 	minHeight := kit.TraceRowSize(c, 26)
 	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
 	if args.focusedGutter {
-		stepFont = max(12.0, a.Host.ScaledDocFont(12.5))
+		stepFont = a.Host.ScaledDocFont(kit.FontBody)
 		minHeight = kit.TraceRowSize(c, 24)
 		padY, padL, padR, marginL, marginR = 2, 4, 6, -4, -6
 	} else if args.drawerCompact {
-		stepFont = max(12.0, a.Host.ScaledDocFont(12.5))
+		stepFont = a.Host.ScaledDocFont(kit.FontBody)
 		minHeight = kit.TraceRowSize(c, 23)
 		padY, padL, padR, marginL, marginR = 2, 6, 6, -6, -6
 	}

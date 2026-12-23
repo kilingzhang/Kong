@@ -119,38 +119,17 @@ func (s *Server) registerTranslationMethods() {
 		if in.Op != "to_english" && in.Op != "analyze_chinese" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "unsupported translation op")
 		}
-		if !in.Force {
-			if cached, ok := s.translator.lookupInvokeCache(in); ok {
-				return cached, nil
-			}
+		var out kongrpc.MeshTranslateInvokeOutput
+		var apiErr *kongproto.APIError
+		if in.Document {
+			out, apiErr = s.translator.translateDocument(ctx, in)
+		} else {
+			out, apiErr = s.translator.translateAnywhere(ctx, in)
 		}
-		backend := kongproto.ResolveTranslationBackend(s.RedactedNodeConfig())
-		var localErr *kongproto.APIError
-		if backend.Enabled {
-			out, apiErr := s.translator.executeLocal(ctx, in, false)
-			if apiErr == nil {
-				return out, nil
-			}
-			localErr = apiErr
+		if apiErr != nil {
+			return nil, apiErr
 		}
-		if s.transports.peerHub != nil {
-			peerRes, bErr := s.translator.invokeBorrow(ctx, in)
-			if bErr == nil {
-				s.translator.storeInvokeCache(in, peerRes)
-				return peerRes, nil
-			}
-			if localErr != nil {
-				return nil, localErr
-			}
-			if bErr.Error() == "no mesh peer available for translation" {
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "no translation backend available on this node or mesh")
-			}
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, bErr.Error())
-		}
-		if localErr != nil {
-			return nil, localErr
-		}
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "no translation backend available on this node or mesh")
+		return out, nil
 	})
 
 	s.RegisterMethod("mesh.translate.invoke", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -173,7 +152,83 @@ func (s *Server) registerTranslationMethods() {
 	})
 }
 
+// translateAnywhere answers from the cache, this node's backend, or a peer's.
+func (tp *translatePlugin) translateAnywhere(ctx context.Context, in kongrpc.MeshTranslateInvokeInput) (kongrpc.MeshTranslateInvokeOutput, *kongproto.APIError) {
+	if !in.Force {
+		if cached, ok := tp.lookupInvokeCache(in); ok {
+			return cached, nil
+		}
+	}
+	unavailable := kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "no translation backend available on this node or mesh")
+	var localErr *kongproto.APIError
+	if kongproto.ResolveTranslationBackend(tp.server.RedactedNodeConfig()).Enabled {
+		out, apiErr := tp.executeLocal(ctx, in, false)
+		if apiErr == nil {
+			return out, nil
+		}
+		localErr = apiErr
+	}
+	if tp.server.transports.peerHub != nil {
+		peerRes, err := tp.invokeBorrow(ctx, in)
+		if err == nil {
+			tp.storeInvokeCache(in, peerRes)
+			return peerRes, nil
+		}
+		if err.Error() != "no mesh peer available for translation" {
+			unavailable = kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
+		}
+	}
+	if localErr != nil {
+		return kongrpc.MeshTranslateInvokeOutput{}, localErr
+	}
+	return kongrpc.MeshTranslateInvokeOutput{}, unavailable
+}
+
+// translateDocument asks only for the pieces of in that are not cached, so an
+// edited document costs what changed in it.
+func (tp *translatePlugin) translateDocument(ctx context.Context, in kongrpc.MeshTranslateInvokeInput) (kongrpc.MeshTranslateInvokeOutput, *kongproto.APIError) {
+	pieces := make([]string, len(in.Batch))
+	asked := in
+	asked.Batch = nil
+	var at []int
+	for i, seg := range in.Batch {
+		if !in.Force {
+			if ent, ok := tp.lookupDocumentPiece(in.Op, seg.Text); ok {
+				pieces[i] = ent.Translated
+				continue
+			}
+		}
+		asked.Batch = append(asked.Batch, seg)
+		at = append(at, i)
+	}
+	if len(at) == 0 {
+		return kongrpc.MeshTranslateInvokeOutput{BatchTranslated: pieces, Cached: true}, nil
+	}
+	out, apiErr := tp.translateAnywhere(ctx, asked)
+	if apiErr != nil {
+		return kongrpc.MeshTranslateInvokeOutput{}, apiErr
+	}
+	if len(out.BatchTranslated) != len(at) {
+		return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, "translation does not match the document")
+	}
+	for i, translated := range out.BatchTranslated {
+		pieces[at[i]] = translated
+	}
+	out.Translated, out.BatchTranslated = "", pieces
+	return out, nil
+}
+
 func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTranslateInvokeInput, meshBorrow bool) (kongrpc.MeshTranslateInvokeOutput, *kongproto.APIError) {
+	if in.Document {
+		// Another window may have the pieces translated by the time it is this
+		// request's turn, so the cache is looked at after the wait.
+		select {
+		case tp.documentSem <- struct{}{}:
+			defer func() { <-tp.documentSem }()
+		case <-ctx.Done():
+			return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeCancelled, 499, "cancelled")
+		}
+	}
 	if !in.Force {
 		if cached, ok := tp.lookupInvokeCache(in); ok {
 			cached.ProviderNodeID = tp.server.hostID
@@ -191,6 +246,25 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 		provPrefix = "mesh:" + tp.server.hostID
 	}
 	provKey := translate.ProviderKey(provPrefix, resolvedModel, in.Learning)
+	if in.Document && len(in.Batch) > 0 {
+		pieces := make([]string, len(in.Batch))
+		for i, seg := range in.Batch {
+			pieces[i] = seg.Text
+		}
+		target := translate.DocumentToChinese
+		if in.Op == "to_english" {
+			target = translate.DocumentToEnglish
+		}
+		outs, err := cl.TranslateDocument(ctx, pieces, target, in.ContextHint)
+		if err != nil {
+			return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
+		}
+		out := kongrpc.MeshTranslateInvokeOutput{
+			BatchTranslated: outs, ProviderKey: provKey, Model: resolvedModel, ProviderNodeID: tp.server.hostID,
+		}
+		tp.storeInvokeCache(in, out)
+		return out, nil
+	}
 
 	switch in.Op {
 	case "to_english":

@@ -305,3 +305,15 @@ func TestAnswerUIStoreLetsGoOfOldBlocks(t *testing.T) {
 		b.close()
 	}
 }
+
+// A finished block is in place in the first frame that shows it: a chat does
+// not open with a gap that fills a frame later.
+func TestAnswerUIBlockShowsInItsFirstFrame(t *testing.T) {
+	h := newAnswerUIHarness(t, 760, 900)
+	h.text = answerUICounter
+	h.frame()
+	if !h.tt.HasText("Add one") {
+		t.Fatalf("the first frame has no card; texts=%v", h.tt.Texts())
+	}
+	t.Logf("first frame took %v", h.frameTime[0])
+}

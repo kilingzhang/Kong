@@ -262,6 +262,7 @@ func unwindTrailingClaudeAborts(stack []transcriptUUIDEntry) []transcriptUUIDEnt
 type claudeTranscriptParseState struct {
 	turns        []agentproto.HydrateTurn
 	turnHeadUUID []string
+	turnUUIDs    []map[string]bool // every message of the turn, for finding it by ID
 	curTurn      *agentproto.HydrateTurn
 	curUUIDStack []transcriptUUIDEntry
 	toolIndex    map[string]int
@@ -278,6 +279,12 @@ func (st *claudeTranscriptParseState) flushTurn() {
 	if st.curTurn.DurationMs <= 0 && st.curTurn.StartedAtMs > 0 && st.curTurn.CompletedAtMs > st.curTurn.StartedAtMs {
 		st.curTurn.DurationMs = st.curTurn.CompletedAtMs - st.curTurn.StartedAtMs
 	}
+	own := make(map[string]bool, len(st.curUUIDStack))
+	for _, e := range st.curUUIDStack {
+		if e.uuid != "" {
+			own[e.uuid] = true
+		}
+	}
 	unwound := unwindTrailingClaudeAborts(st.curUUIDStack)
 	for len(unwound) > 0 && unwound[len(unwound)-1].kind == "queued_command" {
 		unwound = unwound[:len(unwound)-1]
@@ -291,6 +298,7 @@ func (st *claudeTranscriptParseState) flushTurn() {
 	}
 	st.turns = append(st.turns, *st.curTurn)
 	st.turnHeadUUID = append(st.turnHeadUUID, head)
+	st.turnUUIDs = append(st.turnUUIDs, own)
 	st.curTurn = nil
 	st.curUUIDStack = nil
 	st.toolIndex = make(map[string]int)
@@ -815,10 +823,12 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 // content and media-only user turns, filtering hidden/sidechain/synthetic records, and unwinding
 // trailing user-aborted tool_result blocks.
 func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]agentproto.HydrateTurn, []string) {
+	st := parseClaudeTranscript(configDir, nativeSessionID)
+	return st.turns, st.turnHeadUUID
+}
+
+func parseClaudeTranscript(configDir, nativeSessionID string) *claudeTranscriptParseState {
 	records := readActiveClaudeTranscriptRecords(configDir, nativeSessionID)
-	if len(records) == 0 {
-		return nil, nil
-	}
 	st := &claudeTranscriptParseState{
 		toolIndex: make(map[string]int),
 	}
@@ -847,5 +857,5 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]agentproto.
 		}
 	}
 	st.flushTurn()
-	return st.turns, st.turnHeadUUID
+	return st
 }

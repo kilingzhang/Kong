@@ -48,11 +48,34 @@ func extractClaudeTranscriptContent(raw json.RawMessage) string {
 	return string(trimmed)
 }
 
-// ResolveClaudeResumeSessionAt returns the last non-interrupted message UUID preceding the
-// rolled-back turns (matching T3 Code's claudeResumeSessionAt).
-func ResolveClaudeResumeSessionAt(configDir, nativeSessionID string, keepTurns int) string {
-	turns, heads := ReadClaudeTranscriptTurns(configDir, nativeSessionID)
-	return resolveClaudeResumeAtFromTurnsAndHeads(turns, heads, keepTurns)
+// claudeResumeAt returns the message a Claude conversation must end at to hold
+// exactly the kept turns, or "" when the saved conversation cannot prove it.
+// total is how many turns the chat had before the cut.
+//
+// The last kept turn is found by its own message IDs. A turn without them (from
+// an older Kong, or inherited from another conversation) may be placed by its
+// number only when the saved conversation has as many turns as the chat: a
+// shorter one would put the cut on a removed answer.
+func claudeResumeAt(configDir, nativeSessionID string, kept []agentproto.HydrateTurn, total int) string {
+	if len(kept) == 0 || strings.TrimSpace(nativeSessionID) == "" {
+		return ""
+	}
+	st := parseClaudeTranscript(configDir, nativeSessionID)
+	anchor := kept[len(kept)-1].Anchor
+	if anchor != nil {
+		for i, own := range st.turnUUIDs {
+			if own[anchor.End] || own[anchor.Start] {
+				return claudeTurnHead(st.turns, st.turnHeadUUID, i)
+			}
+		}
+		if anchor.ThreadID == nativeSessionID {
+			return ""
+		}
+	}
+	if len(st.turns) != total {
+		return ""
+	}
+	return claudeTurnHead(st.turns, st.turnHeadUUID, len(kept)-1)
 }
 
 func isClaudeCompactionTurn(turn agentproto.HydrateTurn) bool {
@@ -74,29 +97,15 @@ func isClaudeCompactionTurn(turn agentproto.HydrateTurn) bool {
 	return hasCompaction
 }
 
-func resolveClaudeResumeAtFromTurnsAndHeads(turns []agentproto.HydrateTurn, heads []string, keepTurns int) string {
-	if keepTurns <= 0 || len(heads) == 0 {
-		return ""
-	}
-	if keepTurns > len(heads) {
-		keepTurns = len(heads)
-	}
-	boundaryIdx := keepTurns - 1
-	if id := strings.TrimSpace(heads[boundaryIdx]); id != "" {
-		return id
-	}
-	// Compaction turns without their own SDK message cursor step back to the prior turn's cursor
-	// so trailing history can still fork/rewind instead of losing the chain anchor (#47208).
-	if boundaryIdx < len(turns) && isClaudeCompactionTurn(turns[boundaryIdx]) {
-		for i := boundaryIdx - 1; i >= 0; i-- {
-			if id := strings.TrimSpace(heads[i]); id != "" {
-				return id
-			}
-		}
-	}
-	for i := boundaryIdx; i >= 0; i-- {
+// claudeTurnHead returns the message the turn at idx ends with. A compaction turn
+// has none of its own and ends where the turn before it did (#47208).
+func claudeTurnHead(turns []agentproto.HydrateTurn, heads []string, idx int) string {
+	for i := idx; i >= 0 && i < len(heads); i-- {
 		if id := strings.TrimSpace(heads[i]); id != "" {
 			return id
+		}
+		if !isClaudeCompactionTurn(turns[i]) {
+			return ""
 		}
 	}
 	return ""

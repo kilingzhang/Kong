@@ -437,9 +437,6 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess agentproto.
 		return sess, "", errors.New("the original resource-protected thread is unavailable")
 	}
 	profile := resourceDiagnosticSelection(sess, r.Engine)
-	if profile.ServerID != "" && profile.ServerID != "local" {
-		return sess, "", errors.New("diagnosis must run on the original execution host")
-	}
 	profile.AppendPrompt = ""
 	s.beginTurnTracking(sess.ID, prompt, profile, true, true, r.ID)
 	switch r.Engine {

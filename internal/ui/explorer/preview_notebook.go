@@ -52,7 +52,7 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 	options := markdown.Options{ShareSelection: false, Theme: &markdown.Theme{
 		Font: ex.host.UIFontFamily(), CodeFont: ex.host.MonoFontFamily(), FontSize: ex.host.ContentFontSize(), LineHeight: ex.host.ProseLineHeight(),
 	}, LoadImage: ex.host.NewMarkdownImageLoader(serverID, nbDir, remoteFS)}
-	ex.host.ConfigureMarkdownMediaBlock(&options, serverID, blockID, nbDir, remoteFS)
+	ex.host.ConfigureMarkdownMediaBlock(&options, serverID, blockID, nbDir, remoteFS, nil)
 	nbServices := c.Services()
 	ex.host.ConfigureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {

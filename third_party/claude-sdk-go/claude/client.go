@@ -75,10 +75,13 @@ type SpecSessionOptions struct {
 	RequestPrefix        string
 	PromptSuggestions    bool
 	SupportedDialogKinds []string
-	ControlTimeout       time.Duration
-	StartTimeout         time.Duration
-	Handlers             Handlers
-	ProcessFactory       transport.ProcessFactory
+	// Hooks are callback hooks by event, as the `initialize` request has them.
+	// The CLI calls them with a `hook_callback` request (OnControlRequest).
+	Hooks          map[string]any
+	ControlTimeout time.Duration
+	StartTimeout   time.Duration
+	Handlers       Handlers
+	ProcessFactory transport.ProcessFactory
 }
 
 // TurnResult summarizes the outcome of one prompt turn executed via Session.RunTurn or Client.Run.
@@ -290,6 +293,9 @@ func StartSessionWithSpec(ctx context.Context, opts SpecSessionOptions) (*Sessio
 	}
 	if opts.PromptSuggestions {
 		initReq["promptSuggestions"] = true
+	}
+	if len(opts.Hooks) > 0 {
+		initReq["hooks"] = opts.Hooks
 	}
 	initCtx, cancelInit := context.WithTimeout(ctx, startTimeout)
 	defer cancelInit()

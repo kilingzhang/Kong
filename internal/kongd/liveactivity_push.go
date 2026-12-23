@@ -38,16 +38,16 @@ var defaultLiveActivityRetryBackoffs = []time.Duration{
 }
 
 type liveActivityDeviceRecord struct {
-	DeviceID         string `json:"device_id"`
-	ActivityID       string `json:"activity_id,omitempty"`
-	PushToken        string `json:"push_token,omitempty"`
-	PushToStartToken string `json:"push_to_start_token,omitempty"`
-	AlertToken       string `json:"alert_token,omitempty"`
-	Environment      string `json:"environment,omitempty"`
-	Locale           string `json:"locale,omitempty"`
-	RelayURL         string `json:"relay_url,omitempty"`
-	RelayToken       string `json:"relay_token,omitempty"`
-	ServerID         string `json:"server_id,omitempty"`
+	DeviceID              string `json:"device_id"`
+	ActivityID            string `json:"activity_id,omitempty"`
+	PushToken             string `json:"push_token,omitempty"`
+	PushToStartToken      string `json:"push_to_start_token,omitempty"`
+	AlertToken            string `json:"alert_token,omitempty"`
+	Environment           string `json:"environment,omitempty"`
+	Locale                string `json:"locale,omitempty"`
+	RelayURL              string `json:"relay_url,omitempty"`
+	RelayToken            string `json:"relay_token,omitempty"`
+	ServerID              string `json:"server_id,omitempty"`
 	HostLabel             string `json:"host_label,omitempty"`
 	MultiHost             bool   `json:"multi_host,omitempty"`
 	UpdatedAtUnix         int64  `json:"updated_at_unix"`

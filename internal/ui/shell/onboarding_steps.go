@@ -12,7 +12,7 @@ import (
 
 func (ctrl *Controller) renderOnboardingWelcomeStep(c *ui.Context, frame OverlayFrame, tones kit.AgentTones, tx locales.Messages, disableMotion, compact bool) {
 	t, p := frame.Theme, frame.Palette
-	badgeSize, titleSize, subSize, gap := float32(55), float32(44), float32(15), float32(13)
+	badgeSize, titleSize, subSize, gap := float32(55), kit.FontFigure, kit.FontHeading, float32(13)
 	if compact {
 		badgeSize, titleSize, subSize, gap = 42, kit.FontFigure, kit.FontReading, 8
 	}

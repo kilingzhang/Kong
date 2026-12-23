@@ -167,6 +167,9 @@ func (s *LeaseStore) ReaddirPlus(in kongproto.WSFSReaddirPlusInput) (kongproto.W
 		if t.rel != "." {
 			entryRel = t.rel + "/" + name
 		}
+		if t.rootAlias == "" && lease.withholds(entryRel) {
+			continue
+		}
 		var info fs.FileInfo
 		var symTarget string
 		if t.isWildcard {

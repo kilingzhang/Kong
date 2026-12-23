@@ -257,6 +257,11 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 	if evidence == "" {
 		return nil, fmt.Errorf("%w: evidence must be non-empty", ErrInvalidToolArgs)
 	}
+	if m.hold != nil {
+		if why := m.hold(callerSessionID); why != "" {
+			return nil, fmt.Errorf("%w: %s", ErrCapabilityDenied, why)
+		}
+	}
 
 	now := m.now()
 	var (

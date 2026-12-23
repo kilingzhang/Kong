@@ -689,7 +689,7 @@ func (a *Controller) firstLocalUserProject(inScope func(string) bool) (agentprot
 
 func (a *Controller) AgentDefaultProject() (agentproto.Project, bool) {
 	if lastID := a.gwMgr.RememberedNewSessionProjectID(); lastID != "" {
-		if proj, ok := a.AgentFindProject(lastID); ok && !proj.IsSystem() {
+		if proj, ok := a.AgentFindProject(lastID); ok && !proj.IsSystem() && a.takesNewSessions(proj) {
 			return proj, true
 		}
 	}

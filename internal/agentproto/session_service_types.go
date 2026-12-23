@@ -47,9 +47,9 @@ type SessionServiceStartRequest struct {
 // SessionServiceStartResult reports the started service and optional probe
 // details. LogTail is populated when startup failed early.
 type SessionServiceStartResult struct {
-	Service SessionService `json:"service"`
-	PortOpen bool          `json:"port_open,omitempty"`
-	LogTail  string        `json:"log_tail,omitempty"`
+	Service  SessionService `json:"service"`
+	PortOpen bool           `json:"port_open,omitempty"`
+	LogTail  string         `json:"log_tail,omitempty"`
 }
 
 // SessionServiceListResult lists services owned by one session.

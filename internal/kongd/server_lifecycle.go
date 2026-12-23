@@ -163,6 +163,8 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc(kongproto.LinkDatagramsPath, s.handleLinkDatagrams)
 	mux.HandleFunc("/api/portfwd/tunnel", s.handlePortfwdTunnelHTTP)
 	mux.HandleFunc(appleShareRelayPath, s.handleAppleShareRelayHTTP)
+	mux.HandleFunc(kongproto.ProjectServerPath, s.handleProjectServerHTTP)
+	mux.HandleFunc(kongproto.SessionServerPath, s.handleSessionServerHTTP)
 	mux.HandleFunc(portfwd.BrowsePath, s.handleBrowseTunnelHTTP)
 	mux.HandleFunc("/api/status", s.handleHTTPStatus)
 	mux.HandleFunc("/api/help", s.handleHTTPHelp)
@@ -587,6 +589,9 @@ func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Si
 	if !stopping() && s.transports.peerHub != nil {
 		s.transports.peerHub.Start(ctx)
 		stopPeerHub = s.transports.peerHub.Stop
+	}
+	if !stopping() {
+		s.followCLIUpdatePolicy(ctx)
 	}
 	stopUsageLimits := func() {}
 	if !stopping() {

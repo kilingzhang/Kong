@@ -20,10 +20,7 @@ import (
 // Bot files live under <StateDir>/bots/. All bots share one working folder,
 // workspace/; a bot's own folder, named by its ID, holds its picture and the
 // files that are the bot (bots_home.go). Routines live in kong.db.
-const (
-	botWorkspaceDir = "workspace"
-	botAvatarFile   = "avatar.png"
-)
+const botAvatarFile = "avatar.png"
 
 // botFiles resolves and manages the bots folder.
 type botFiles struct {
@@ -53,7 +50,7 @@ func (f *botFiles) ensureWorkspace() (string, error) {
 	if f == nil || f.root == "" {
 		return "", errors.New("bots need a state folder")
 	}
-	d := filepath.Join(f.root, botWorkspaceDir)
+	d := filepath.Join(f.root, agentproto.BotWorkspaceDir)
 	return d, os.MkdirAll(d, 0o700)
 }
 

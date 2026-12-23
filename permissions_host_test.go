@@ -74,7 +74,7 @@ func TestRemotePermissionRowShowsWhyAnActionDidNothing(t *testing.T) {
 // them, which is Kong Server. The page once read and guided the grants of this
 // app, so it asked for two that did nothing while the server had both.
 func TestLocalPermissionRowsAreThoseOfKongServer(t *testing.T) {
-	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
+	gw := newFakeGateway("hostid:a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4")
 	status := kongproto.RemoteHostStatus{
 		Available: true, Platform: "darwin",
 		ScreenRecording: kongproto.RemoteHostPermissionGranted,
@@ -180,7 +180,7 @@ func TestPairedDeviceShowsTheGrantsItsSystemHas(t *testing.T) {
 // A client that works through another computer calls that computer "local".
 // Its grants must not show as the ones of this device.
 func TestGrantsOfAnotherComputerAreNotThisDevices(t *testing.T) {
-	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
+	gw := newFakeGateway("hostid:a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4")
 	gw.Handle("remotehost.status", func(context.Context, string, json.RawMessage) (any, error) {
 		t.Error("asked another computer for this device's permissions")
 		return kongproto.RemoteHostStatus{Available: true, Platform: "darwin"}, nil

@@ -85,7 +85,9 @@ type Host interface {
 	TargetNodeID(serverID string) string
 	ActiveKongdClient() *kongrpc.Client
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
-	QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo
+	QualifyTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo
+	// DeviceForServer returns the host ID of a server.
+	DeviceForServer(serverID string) string
 	HostNotConnectedError(serverID string) error
 
 	FindTerminalBlock(blockID string) (meta BlockMeta, parked bool, ok bool)

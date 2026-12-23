@@ -47,44 +47,56 @@ func remoteOfflineStatusLabel(tx locales.Messages, now time.Time, pres PresenceV
 	return base
 }
 
+// offlineHost is a device that a chat needs and that does not answer.
+type offlineHost struct {
+	serverID string
+	label    string
+	pres     PresenceView
+	refused  bool
+}
+
+// offlineHost returns the state of a server that is offline. One that is only
+// connecting is not.
+func (d *Controller) offlineHost(serverID string) (offlineHost, bool) {
+	host := offlineHost{serverID: kit.NormalizeServerID(serverID)}
+	connecting := false
+	if host.serverID == localServerID {
+		snap := d.host.LocalServerSnapshot()
+		if d.host.IsDesktopPlatform() || !d.host.HasIngressGatewayTarget() || snap.Ops.Connected {
+			return host, false
+		}
+		connecting, host.pres = snap.Ops.Connecting, d.host.IngressPresence()
+	} else {
+		conn, ok := d.host.RemoteConnSnapshot(host.serverID)
+		if !ok || conn.Connected || conn.Record.Disabled {
+			return host, false
+		}
+		connecting, host.refused, host.pres = conn.Connecting, conn.Refused, conn.Presence
+	}
+	host.label = kit.DisplayHostLabel(d.host.ServerLabel(host.serverID))
+	return host, !connecting || host.refused || host.pres.State == kongproto.NodePresenceRestarting
+}
+
 // RenderChatHostOfflineStrip says above the message box that the chat's
-// device is offline and that a message sends once it is back, with its
-// Device Page (docs/specs/devices.md 3.8). Connecting states render in the
-// composer connection banner instead so the same state never appears twice.
+// device is offline and that a message sends once it is back, or that the
+// device with its files is, with that device's Device Page
+// (docs/specs/devices.md 3.8). Connecting states render in the composer
+// connection banner instead so the same state never appears twice.
 func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStripOpts) bool {
 	if d == nil || opts.BlockID == "" {
 		return false
 	}
-	ownerSID := kit.NormalizeServerID(opts.ServerID)
-	var (
-		hostLabel  string
-		pres       PresenceView
-		connecting bool
-		refused    bool
-	)
-	if ownerSID == "" || ownerSID == localServerID {
-		snap := d.host.LocalServerSnapshot()
-		if d.host.IsDesktopPlatform() || !d.host.HasIngressGatewayTarget() || snap.Ops.Connected {
-			return false
-		}
-		hostLabel = kit.DisplayHostLabel(d.host.ServerLabel(localServerID))
-		connecting = snap.Ops.Connecting
-		pres = d.host.IngressPresence()
-	} else {
-		conn, ok := d.host.RemoteConnSnapshot(ownerSID)
-		if !ok || conn.Connected || conn.Record.Disabled {
-			return false
-		}
-		hostLabel = kit.DisplayHostLabel(d.host.ServerLabel(ownerSID))
-		connecting = conn.Connecting
-		refused = conn.Refused
-		pres = conn.Presence
+	host, offline := d.offlineHost(opts.ServerID)
+	filesOnly := !offline && opts.FilesServerID != "" && opts.FilesServerID != opts.ServerID
+	if filesOnly {
+		host, offline = d.offlineHost(opts.FilesServerID)
 	}
+	if !offline {
+		return false
+	}
+	hostLabel, pres, refused := host.label, host.pres, host.refused
 	if hostLabel == "" {
 		hostLabel = opts.Tx.DevicesUnnamed()
-	}
-	if connecting && !refused && pres.State != kongproto.NodePresenceRestarting {
-		return false
 	}
 
 	tx, p := opts.Tx, opts.Palette
@@ -98,6 +110,8 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		bannerText = tx.DevicesNotYoursFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceRestarting:
 		bannerText = tx.ChatHostRestartingBannerFmt(hostLabel)
+	case filesOnly:
+		bannerText = tx.ChatFilesOfflineFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceStopped:
 		bannerText = tx.ChatHostStoppedBannerFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceSleeping:
@@ -112,11 +126,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	if refused {
 		noticeTone = kit.NoticeToneDanger
 	}
-	pageID := ownerSID
-	if ownerSID == "" {
-		pageID = localServerID
-	}
-	onPage := func() { d.OpenDevicePage(pageID) }
+	onPage := func() { d.OpenDevicePage(host.serverID) }
 
 	compactStrip := !d.host.IsDesktopPlatform() || kit.NoticeCompactStack(c, opts.ColMaxW)
 	ui.Row(c.Key(key)).FillWidth().Justify(ui.Center).
@@ -211,7 +221,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	textCol := applySurface(box)
 	box.Children(func() {
 		kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
-		renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
+		renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, false)
 		renderCompactOfflineAction(c, p, compactOfflineActionOpts{
 			key: a.key + "-device-page", label: a.pageLabel, disableMotion: a.disableMotion, onClick: a.onPage,
 		})

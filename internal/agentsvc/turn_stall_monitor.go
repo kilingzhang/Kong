@@ -622,14 +622,6 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 		out.untrack = true
 		return out
 	}
-	if binding, bOK := sess.ActiveThread(); bOK && binding.Driver == agentproto.DriverRemote {
-		out.untrack = true
-		return out
-	}
-	if strings.TrimSpace(sess.UserSelection.Driver) == agentproto.DriverRemote {
-		out.untrack = true
-		return out
-	}
 	if s.WaitsOnUser(snap.sessionID) || now.Before(snap.sleepingUntil) {
 		out.pauseClock = true
 		return out
@@ -816,16 +808,22 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 		CreatedAtMs:  time.Now().UnixMilli(),
 	})
 
-	endedCh := s.stallMonitor.setTimeoutReason(act.sessionID, act.turnID, kind, reason, act.endedCh)
+	s.stopTurnBecause(act.sessionID, act.turnID, kind, reason, act.endedCh)
+}
+
+// stopTurnBecause ends a running turn as failed, with reason. What the turn
+// wrote so far stays.
+func (s *Service) stopTurnBecause(sessionID, turnID, kind, reason string, endedCh chan struct{}) {
+	endedCh = s.stallMonitor.setTimeoutReason(sessionID, turnID, kind, reason, endedCh)
 	if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
-		if ins, ok := drv.(TurnStallInspector); ok && ins.TimeoutActiveTurn(act.sessionID, act.turnID, kind, reason) {
+		if ins, ok := drv.(TurnStallInspector); ok && ins.TimeoutActiveTurn(sessionID, turnID, kind, reason) {
 			return
 		}
 	}
 
 	pauseGoal := kind != agentproto.StallKindChannelSilent
 	ctx, cancel := context.WithTimeout(s.serviceRunCtx(), 10*time.Second)
-	_ = s.interruptTurn(ctx, act.sessionID, pauseGoal)
+	_ = s.interruptTurn(ctx, sessionID, pauseGoal)
 	cancel()
 
 	grace := stallInterruptGrace
@@ -841,16 +839,16 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 		}
 	}
 
-	if s.stalledTurnStillRunning(act.sessionID, act.turnID) {
-		s.finishDriverTurn(act.sessionID, agentproto.SessionEvent{
+	if s.stalledTurnStillRunning(sessionID, turnID) {
+		s.finishDriverTurn(sessionID, agentproto.SessionEvent{
 			Type:      "turn_completed",
-			SessionID: act.sessionID,
-			TurnID:    act.turnID,
+			SessionID: sessionID,
+			TurnID:    turnID,
 			Status:    "failed",
 			Error:     reason,
 		})
-	} else if _, consumedReason, stillPending := s.stallMonitor.consumeTimeoutReason(act.sessionID, act.turnID); stillPending && consumedReason != "" {
-		if _, snap, changed, err := s.store.UpdateSessionAny(act.sessionID, true, func(st *agentproto.Session) bool {
+	} else if _, consumedReason, stillPending := s.stallMonitor.consumeTimeoutReason(sessionID, turnID); stillPending && consumedReason != "" {
+		if _, snap, changed, err := s.store.UpdateSessionAny(sessionID, true, func(st *agentproto.Session) bool {
 			if st.Status != "interrupted" && st.Status != "error" {
 				return false
 			}

@@ -172,10 +172,10 @@ type answeredCardTestHost struct {
 	Host
 }
 
-func (answeredCardTestHost) MonoFontFamily() string               { return kit.SystemCodeFont }
-func (answeredCardTestHost) ScaledDocFont(base float32) float32   { return base }
+func (answeredCardTestHost) MonoFontFamily() string            { return kit.SystemCodeFont }
+func (answeredCardTestHost) ScaledDocFont(base float32) float32 { return base }
 func (answeredCardTestHost) ScaledCardMonoFont(b float32) float32 { return b }
-func (answeredCardTestHost) ShieldReadIcon() kit.IconRef          { return kit.AgentShieldReadIcon }
+func (answeredCardTestHost) ShieldReadIcon() kit.IconRef       { return kit.AgentShieldReadIcon }
 
 func saveAnsweredCardPNG(t *testing.T, dir, name string, tester *ui.Tester) {
 	t.Helper()
@@ -431,37 +431,37 @@ type reqTransTestHost struct {
 func (h *reqTransTestHost) Messages(c *ui.Context) locales.Messages {
 	return locales.In("zh-Hans")
 }
-func (h *reqTransTestHost) MotionDisabled(*ui.Context) bool     { return true }
-func (h *reqTransTestHost) OverdriveMotion(*ui.Context) bool    { return false }
-func (h *reqTransTestHost) HD2DEnergyScale(*ui.Context) float32 { return 1 }
+func (h *reqTransTestHost) MotionDisabled(*ui.Context) bool                { return true }
+func (h *reqTransTestHost) OverdriveMotion(*ui.Context) bool               { return false }
+func (h *reqTransTestHost) HD2DEnergyScale(*ui.Context) float32            { return 1 }
 func (h *reqTransTestHost) Progress(ui.Element, string, bool, *ui.Context) float32 {
 	return 1
 }
-func (h *reqTransTestHost) Viewport() kit.ViewportProfile                     { return kit.ViewportProfile{} }
-func (h *reqTransTestHost) UseTouchUI(*ui.Context) bool                       { return false }
+func (h *reqTransTestHost) Viewport() kit.ViewportProfile               { return kit.ViewportProfile{} }
+func (h *reqTransTestHost) UseTouchUI(*ui.Context) bool                 { return false }
 func (h *reqTransTestHost) TouchControlSize(_ *ui.Context, m float32) float32 { return m }
-func (h *reqTransTestHost) TouchHapticSelection(*ui.Context)                  {}
-func (h *reqTransTestHost) TouchHapticLight(*ui.Context)                      {}
-func (h *reqTransTestHost) TouchHapticSuccess(*ui.Context)                    {}
-func (h *reqTransTestHost) FolderIcon() kit.IconRef                           { return kit.FolderIcon }
-func (h *reqTransTestHost) ShieldReadIcon() kit.IconRef                       { return kit.AgentShieldReadIcon }
-func (h *reqTransTestHost) SquarePenIcon() kit.IconRef                        { return kit.AgentSquarePenIcon }
-func (h *reqTransTestHost) ToolFileIcon(s string) kit.IconRef                 { return kit.ToolFileIcon(s) }
-func (h *reqTransTestHost) DeckState(_ string, _ bool) *DeckState             { return &DeckState{} }
-func (h *reqTransTestHost) IsBlockFocused(string) bool                        { return false }
-func (h *reqTransTestHost) RequestInFlight(string) bool                       { return false }
-func (h *reqTransTestHost) HasBlockingPopover(string) bool                    { return false }
-func (h *reqTransTestHost) HasComposerDraftOrTrigger(string) bool             { return false }
-func (h *reqTransTestHost) PaneProjectRoot(string) string                     { return "" }
+func (h *reqTransTestHost) TouchHapticSelection(*ui.Context)            {}
+func (h *reqTransTestHost) TouchHapticLight(*ui.Context)                {}
+func (h *reqTransTestHost) TouchHapticSuccess(*ui.Context)              {}
+func (h *reqTransTestHost) FolderIcon() kit.IconRef                     { return kit.FolderIcon }
+func (h *reqTransTestHost) ShieldReadIcon() kit.IconRef                 { return kit.AgentShieldReadIcon }
+func (h *reqTransTestHost) SquarePenIcon() kit.IconRef                  { return kit.AgentSquarePenIcon }
+func (h *reqTransTestHost) ToolFileIcon(s string) kit.IconRef            { return kit.ToolFileIcon(s) }
+func (h *reqTransTestHost) DeckState(_ string, _ bool) *DeckState       { return &DeckState{} }
+func (h *reqTransTestHost) IsBlockFocused(string) bool                  { return false }
+func (h *reqTransTestHost) RequestInFlight(string) bool                 { return false }
+func (h *reqTransTestHost) HasBlockingPopover(string) bool              { return false }
+func (h *reqTransTestHost) HasComposerDraftOrTrigger(string) bool       { return false }
+func (h *reqTransTestHost) PaneProjectRoot(string) string               { return "" }
 func (h *reqTransTestHost) ResolvePendingRequestFallback(_ string, r agentproto.PendingRequest) agentproto.PendingRequest {
 	return r
 }
 func (h *reqTransTestHost) OpenSubagentPane(string, string) {}
 func (h *reqTransTestHost) OpenFilePreviewFromBlock(string, string, kit.FilePreviewTarget) {
 }
-func (h *reqTransTestHost) ActionBlockedToast(string, string)             {}
+func (h *reqTransTestHost) ActionBlockedToast(string, string)         {}
 func (h *reqTransTestHost) OpenInternalBrowserURL(string, string, string) {}
-func (h *reqTransTestHost) FocusComposer(*ui.Context, string)             {}
+func (h *reqTransTestHost) FocusComposer(*ui.Context, string)           {}
 func (h *reqTransTestHost) RespondRequest(_, _ string, d agentproto.RequestDecision) {
 	h.responded = append(h.responded, d)
 }
@@ -779,7 +779,7 @@ func TestUserInputCardAllowsTypedAnswerUnlessChoicesOnly(t *testing.T) {
 		tester := ui.NewTesterWith(func(c *ui.Context) {
 			p := kit.Colors(c.Theme().Dark)
 			tones := kit.AgentChatTones(0, c.Theme(), p)
-			ui.Column(c.Key("typed-harness-" + q.ID)).Fill().Padding(16).Background(p.Canvas).Children(func() {
+			ui.Column(c.Key("typed-harness-"+q.ID)).Fill().Padding(16).Background(p.Canvas).Children(func() {
 				ctrl.renderUserInputCard(c, userInputCardArgs{
 					t: c.Theme(), p: p, tones: tones, tx: tx,
 					blockID: "blk-typed", sessionID: "sess-1", draft: draft, st: &DeckState{}, req: req, disableMotion: true,

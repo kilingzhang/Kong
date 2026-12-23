@@ -30,6 +30,11 @@ func TestRealFSKitMount(t *testing.T) {
 	runRealMountRoundTrip(t, mounter)
 }
 
+// TestRealFSKitMountsAgain needs what TestRealFSKitMount needs.
+func TestRealFSKitMountsAgain(t *testing.T) {
+	runRealMountAgain(t, realFSKitMounter(t))
+}
+
 // TestRealFSKitReportedChanges needs what TestRealFSKitMount needs. Run it
 // with KONG_REAL_FSKIT_MOUNT=1 and -run TestRealFSKitReportedChanges.
 func TestRealFSKitReportedChanges(t *testing.T) {

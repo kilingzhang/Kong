@@ -1,6 +1,11 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // The chat with a bot looks like a messenger: what the bot says on the left,
 // what the user says on the right, and in the middle what nobody said: short
@@ -20,6 +25,9 @@ const (
 	// line, and SpeakerGap keeps it off the bubble.
 	SpeakerSide = float32(36)
 	SpeakerGap  = float32(8)
+	// BubblePad is the space on either side of what a bubble says. A speaker's
+	// name stands over the words, as far in.
+	BubblePad = float32(14)
 
 	bubbleRadius = float32(19)
 	bubbleInner  = float32(7)
@@ -61,7 +69,7 @@ func RenderChatBubble(c *ui.Context, key any, b ChatBubble) ui.Element {
 	if b.Before {
 		below = bubbleInner
 	}
-	el := ui.Column(c.Key(key)).MinWidth(0).MaxWidth(BotBubbleWidth).Padding(8, 14).Background(bg)
+	el := ui.Column(c.Key(key)).MinWidth(0).MaxWidth(BotBubbleWidth).Padding(8, BubblePad).Background(bg)
 	if b.Mine {
 		return el.AlignSelf(ui.End).Radius(bubbleRadius, above, below, bubbleRadius)
 	}
@@ -102,7 +110,7 @@ func RenderSpeaker(c *ui.Context, mine bool, picture, body func()) {
 // PaintUserBubble gives el, which stands alone, the look of what the user said.
 func PaintUserBubble(c *ui.Context, el ui.Element) {
 	bg, _ := BubbleColors(c.Theme().Dark, true)
-	el.MaxWidth(BotBubbleWidth).Padding(8, 14).Radius(bubbleRadius).Background(bg).Border(0, ui.Transparent)
+	el.MaxWidth(BotBubbleWidth).Padding(8, BubblePad).Radius(bubbleRadius).Background(bg).Border(0, ui.Transparent)
 }
 
 // RenderBotCard is a raised card in the chat, for what needs more than words.
@@ -122,7 +130,7 @@ func RenderBotCard(c *ui.Context, key any) ui.Element {
 func ChatButton(c *ui.Context, key any, label string, primary bool) ui.Element {
 	t := c.Theme()
 	p := Colors(t.Dark)
-	h, font := float32(32), float32(13)
+	h, font := float32(32), FontBody
 	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
 		h, font = 38, FontHeading
 	}
@@ -149,7 +157,11 @@ func ChatButton(c *ui.Context, key any, label string, primary bool) ui.Element {
 }
 
 // FadeIn lets el appear softly the first time it is drawn.
-func FadeIn(c *ui.Context, el ui.Element, still bool) {
+func FadeIn(c *ui.Context, el ui.Element, still bool) { RiseIn(c, el, 0, 0, still) }
+
+// RiseIn lets el appear softly the first time it is drawn, after wait, from as
+// far below its place.
+func RiseIn(c *ui.Context, el ui.Element, below float32, wait time.Duration, still bool) {
 	if still || c.Instant() {
 		return
 	}
@@ -157,13 +169,19 @@ func FadeIn(c *ui.Context, el ui.Element, still bool) {
 		*shown = true
 		el.Jump("fade-in", 0)
 	}
-	el.Opacity(el.AnimateTo("fade-in", 1, MotionControlAnim(MotionContextMode(c))))
+	anim := MotionControlAnim(MotionContextMode(c))
+	anim.Delay = wait
+	at := el.AnimateTo("fade-in", 1, anim)
+	el.Opacity(max(0, min(at, 1)))
+	if below != 0 && at != 1 {
+		el.Translate(0, below*(1-at))
+	}
 }
 
 // ChatPill is something to say with one click, under a message.
 func ChatPill(c *ui.Context, key any, label string) ui.Element {
 	p := Colors(c.Theme().Dark)
-	font := float32(13)
+	font := FontBody
 	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
 		font = FontHeading
 	}
@@ -179,4 +197,38 @@ func ChatPill(c *ui.Context, key any, label string) ui.Element {
 	ApplyTouchPressScale(c, b, .97, MotionContextDisabled(c))
 	b.Children(func() { ui.Text(c, label).FontSize(font).LineHeight(1.35).TextColor(tone) })
 	return b
+}
+
+const (
+	typingCycle = 1200 * time.Millisecond
+	typingStep  = 150 * time.Millisecond
+	typingFrame = 40 * time.Millisecond
+)
+
+// RenderTypingDots are the three dots of somebody who is about to say
+// something.
+func RenderTypingDots(c *ui.Context, tone ui.Color, still bool) ui.Element {
+	still = still || c.Instant() || c.WindowHidden()
+	box := ui.Box(c).Size(24, 16).Shrink(0).AccessHidden(true)
+	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		now := time.Duration(pt.Now().UnixNano())
+		for i := range 3 {
+			lift := float32(.5)
+			if !still {
+				// Each dot rises and falls in the first half of its turn, a
+				// little after the one before it.
+				at := float64((now-time.Duration(i)*typingStep)%typingCycle) / float64(typingCycle)
+				lift = float32(max(0, math.Sin(at*2*math.Pi)))
+			}
+			up := lift * 3
+			if still {
+				up = 0
+			}
+			pt.Fill(ui.Rect{X: r.X + float32(i)*9, Y: r.Y + r.H/2 - 3 - up, W: 6, H: 6}, tone.Alpha(.4+.5*lift), 3)
+		}
+		if !still {
+			pt.After(typingFrame)
+		}
+	})
+	return box
 }

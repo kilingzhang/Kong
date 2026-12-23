@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
 )
 
@@ -79,23 +78,6 @@ func agentComposerDraftHasSkill(draft, name string, triggerStart, triggerEnd int
 	return false
 }
 
-// agentComposerBuiltinCommands is the set of slash commands Kong itself acts
-// on. It mirrors the ids used by the slash popup without depending on the
-// current session's menu, since a chip only marks a command that already ran
-// far enough to take an argument.
-var agentComposerBuiltinCommands = map[string]bool{
-	"compact":      true,
-	"new":          true,
-	"clear":        true,
-	"review":       true,
-	"fork":         true,
-	"btw":          true,
-	"rollback":     true,
-	"goal":         true,
-	"orchestrator": true,
-	"orc":          true,
-}
-
 type composerTokenChipKind uint8
 
 const (
@@ -105,14 +87,14 @@ const (
 )
 
 type agentComposerTokenChip struct {
-	Start  int
-	End    int
-	Text   string
-	TextW  float32
-	TextH  float32
-	CardW  float32
-	CardH  float32
-	Kind   composerTokenChipKind
+	Start int
+	End   int
+	Text  string
+	TextW float32
+	TextH float32
+	CardW float32
+	CardH float32
+	Kind  composerTokenChipKind
 }
 
 // selection snaps an interior endpoint outward so mouse selections and caret
@@ -411,10 +393,6 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 	runes := []rune(draft)
 	var chips []agentComposerTokenChip
 	engine := a.effectivePaneEngine(args.Blk, args.Pv)
-	serverID := a.Host.BlockWorkspaceServerID(args.Blk)
-	if serverID == gateway.LocalServerID && args.HasProj && args.Proj.ID != "" {
-		serverID, _ = kit.SplitServerEntityID(args.Proj.ID)
-	}
 	if strings.Contains(draft, "$") {
 		var skills []agentproto.SkillMeta
 		if args.HasProj && args.Proj.ID != "" {
@@ -446,7 +424,7 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 		var fileExists func(string) bool
 		if projectRoot != "" && a.gwMgr != nil {
 			fileExists = func(absPath string) bool {
-				exists, _ := a.gwMgr.AgentCachedFileExistsForServer(serverID, absPath)
+				exists, _ := a.gwMgr.AgentCachedFileExistsForServer(a.FileServerID(args.Blk.ID, absPath), absPath)
 				return exists
 			}
 		}
@@ -465,7 +443,7 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 			})
 		}
 	}
-	if chip, ok := a.agentComposerCommandChip(draft, a.paneExecutionServerID(args.Blk, args.Pv), engine); ok && chip.Start >= 0 && chip.End <= len(runes) && chip.Start < chip.End {
+	for _, chip := range a.agentComposerCommandChips(draft, a.paneExecutionServerID(args.Blk, args.Pv), engine) {
 		chip.Text = string(runes[chip.Start:chip.End])
 		chip.Kind = composerChipCommand
 		chips = append(chips, chip)
@@ -489,15 +467,23 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 	return chips
 }
 
-// agentComposerCommandChip recognizes a leading "/command" followed by
-// whitespace. A bare command word belongs to the completion popup; only the
-// form that can carry an argument reads as a settled token.
-func (a *Controller) agentComposerCommandChip(draft, serverID, engine string) (agentComposerTokenChip, bool) {
+// agentComposerCommandChips recognizes a leading "/command" followed by
+// whitespace, and the command paired with it when that comes next. A bare
+// command word belongs to the completion popup; only the form that can carry
+// an argument reads as a settled token.
+func (a *Controller) agentComposerCommandChips(draft, serverID, engine string) []agentComposerTokenChip {
 	start, end, name, ok := agentComposerCommandToken(draft)
 	if !ok || !a.agentComposerCommandKnown(name, serverID, engine) {
-		return agentComposerTokenChip{}, false
+		return nil
 	}
-	return agentComposerTokenChip{Start: start, End: end}, true
+	chips := []agentComposerTokenChip{{Start: start, End: end}}
+	if cmd, known := agentBuiltinSlashCommand(name); known && cmd.pairs != "" {
+		next, stop, second, ok := agentComposerCommandToken(string([]rune(draft)[end:]))
+		if ok && second == string(cmd.pairs) {
+			chips = append(chips, agentComposerTokenChip{Start: end + next, End: end + stop})
+		}
+	}
+	return chips
 }
 
 // agentComposerCommandToken finds a leading "/command" that is followed by
@@ -534,7 +520,7 @@ func (a *Controller) agentComposerCommandKnown(name, serverID, engine string) bo
 	if name == "" {
 		return false
 	}
-	if agentComposerBuiltinCommands[name] {
+	if _, ok := agentBuiltinSlashCommand(name); ok {
 		return true
 	}
 	for _, def := range a.State.ProviderStat.Catalog.SlashCommands(serverID, engine) {

@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	nearCapFileLines    = 850
-	nearCapFuncLines    = 150
-	nearCapStructFields = 38
-	nearCapStructBools  = 5
+	nearCapFileLines     = 850
+	nearCapFuncLines     = 150
+	nearCapStructFields  = 38
+	nearCapStructBools   = 5
 	nearCapTestFileLines = 1500
 )
 

@@ -48,7 +48,7 @@ func SaveFragment(stateDir, sessionID, fragment, title string) (SavedFragment, e
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		title = string([]rune(title)[:maxTitleRunes])
 	}
-	dir := filepath.Join(stateDir, "cards", fragmentSessionDir(sessionID))
+	dir := FragmentDir(stateDir, sessionID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return SavedFragment{}, err
 	}
@@ -58,6 +58,11 @@ func SaveFragment(stateDir, sessionID, fragment, title string) (SavedFragment, e
 	}
 	pruneFragments(dir)
 	return SavedFragment{Path: path, Title: title}, nil
+}
+
+// FragmentDir is where the drawings of a session are.
+func FragmentDir(stateDir, sessionID string) string {
+	return filepath.Join(stateDir, "cards", fragmentSessionDir(sessionID))
 }
 
 // fragmentSessionDir names the directory a session's fragments live in,

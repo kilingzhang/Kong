@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/filehistory"
 	"kong/internal/binmgr"
 	"kong/internal/kongproto"
 	"sync"
@@ -18,11 +19,24 @@ type serviceEndpoints struct {
 	endpoint   string
 }
 
+// elsewhereState is for chats whose agent and project are on two computers
+// (docs/specs/chat-home.md).
+type elsewhereState struct {
+	selectTaskDevice func(context.Context, kongproto.DeviceRequirements, string) (string, error)
+	directory        sessionDirectory
+	notes            peerNotes
+	borrowed         borrowedProjects
+	mountPaths       mountPathTable
+	files            lentFiles
+}
+
 type turnRuntimeState struct {
 	runtimeMu               sync.Mutex
 	activeTurnBySession     map[string]string
 	startingTurnBySession   map[string]*pendingTurnStart
 	turnStartGates          map[string]chan struct{}
+	rollingBack             sync.Map           // sessions whose messages are being rolled back
+	fileHistory             *filehistory.Store // nil without a state folder
 	startTimeout            time.Duration
 	turnStartedAt           map[turnKey]time.Time
 	thoughtStartedAt        map[itemKey]time.Time
@@ -90,6 +104,8 @@ type pendingRequestStore struct {
 	pendingReqs map[string]*pendingRequestEntry
 	// settling is what Kong looks at for a Bot right now, before any card exists.
 	settling map[*settlingRequest]struct{}
+	// questionSaveMu orders the writes of the open question cards.
+	questionSaveMu sync.Mutex
 }
 
 type schedCoordinatorState struct {
@@ -142,7 +158,7 @@ type turnQueueState struct {
 	queuedMetaByID    map[string]agentproto.TurnOptions
 	pendingSysEvents  map[string][]pendingSystemEventRecord
 	drainingBySession map[string]bool
-	beforeSend        QueuedTurnPromptTransform
+	beforeSend        TurnPromptTransform
 }
 
 type subagentRuntimeState struct {
@@ -160,6 +176,7 @@ type subagentRuntimeState struct {
 }
 
 type serviceProbeState struct {
+	brewLists                       homebrewLists
 	toolEnvMu                       sync.Mutex
 	toolConfigBySession             map[string]string
 	shellProbeMu                    sync.Mutex
@@ -191,6 +208,7 @@ type worktreeServiceState struct {
 	worktreeLaunches        map[string]*worktreeLaunchState
 	worktreeHandoffInFlight map[string]bool
 	worktreeSetupPTY        SetupScriptPTY
+	lentSetups              map[string]*lentSetup
 	onWorktreeSetupChanged  func(sessionID string, snap *agentproto.WorktreeSetupSnapshot)
 	worktreeTurnDispatcher  func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error
 	worktreeBranchGenerator WorktreeBranchTextGenFunc

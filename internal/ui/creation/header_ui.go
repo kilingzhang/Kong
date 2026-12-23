@@ -351,7 +351,6 @@ func creationBuildStageLabel(tx locales.Messages, stage string) string {
 type HeaderStatusPillArgs struct {
 	Theme       *ui.Theme
 	Palette     kit.Palette
-	Metrics     kit.UIMetrics
 	Tx          locales.Messages
 	BlockID     string
 	PopoverOpen *bool

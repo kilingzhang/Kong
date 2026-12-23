@@ -153,7 +153,7 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 		case "session_delete":
 			ids := confirmArgStringSlice(args, "session_ids")
 			if len(ids) > 0 {
-				ui.Row(c.Key("ctrlmcp-del-ids-" + req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				ui.Row(c.Key("ctrlmcp-del-ids-"+req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					limit := min(len(ids), 6)
 					for i := 0; i < limit; i++ {
 						ui.Box(c.Key("ctrlmcp-del-id-"+strconv.Itoa(i))).Padding(3, 8).Radius(6).
@@ -181,7 +181,7 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 
 		case "schedule_delete":
 			if taskID, _ := args["scheduled_task_id"].(string); strings.TrimSpace(taskID) != "" {
-				ui.Row(c.Key("ctrlmcp-sched-id-" + req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
+				ui.Row(c.Key("ctrlmcp-sched-id-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
 					ui.Box(c).Padding(3, 8).Radius(6).
 						Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.28)).Shrink(0).Children(func() {
 						ui.Text(c, strings.TrimSpace(taskID)).Font(monoFont).FontSize(monoSmall).FontWeight(kit.WeightMedium).
@@ -192,7 +192,7 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 
 		case "session_update":
 			if mode, _ := args["runtime_mode"].(string); strings.TrimSpace(mode) != "" {
-				ui.Row(c.Key("ctrlmcp-mode-" + req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
+				ui.Row(c.Key("ctrlmcp-mode-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
 					ui.Box(c).Padding(3, 8).Radius(6).
 						Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
 						ui.Text(c, tx.CtrlConfirmTargetModeFmt(strings.TrimSpace(mode))).
@@ -242,8 +242,8 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 				confirmFg = p.AccentOnSolid
 			}
 			confirmBtn.Children(func() {
-				ui.Text(c, confirmLabel).FontSize(12).FontWeight(600).TextColor(confirmFg).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
+				ui.Text(c, confirmLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(confirmFg).SingleLine()
+				ctrl.renderReturnKeycap(c, rc)
 			})
 		})
 	})

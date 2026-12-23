@@ -292,6 +292,14 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v10: %w", err)
 		}
 	}
+	if version < 11 {
+		if _, err := tx.Exec(schemaV11ChatHomeDDL); err != nil {
+			return fmt.Errorf("kongdb: apply schema v11: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 11, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v11: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("kongdb: commit schema: %w", err)
 	}

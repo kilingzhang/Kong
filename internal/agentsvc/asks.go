@@ -22,6 +22,10 @@ import (
 // wake the asker once. One message from the person leads to at most askLimit
 // asks: each ask lends its answerer half of what is left, and what the
 // answerer does not use comes back.
+//
+// An ask to a chat on another computer is kept on both. The answerer's
+// computer settles it like one of its own and sends the answer as a note
+// (docs/specs/chat-home.md 7).
 const (
 	askLimit       = 20
 	askAnswerRunes = 4000
@@ -56,6 +60,14 @@ type askRecord struct {
 	Delivered bool  `json:"delivered,omitempty"`
 	Check     bool  `json:"check,omitempty"` // Have another agent check
 	CreatedMs int64 `json:"created_ms"`
+	// AskerDevice is the computer of an asker elsewhere, which knows this ask
+	// as LentID.
+	AskerDevice string `json:"asker_device,omitempty"`
+	LentID      string `json:"lent_id,omitempty"`
+	// AnswererDevice is the computer of an answerer elsewhere. LoanOut is set
+	// until it says what is left of the loan.
+	AnswererDevice string `json:"answerer_device,omitempty"`
+	LoanOut        bool   `json:"loan_out,omitempty"`
 }
 
 // askBudget is what a session may still ask within one request of the
@@ -112,12 +124,17 @@ func (s *Service) saveAsksLocked() {
 	r := s.asksLocked()
 	doc := askDoc{Seq: r.seq, Budgets: r.budgets}
 	for _, a := range r.asks {
-		if a.State == askPending || !a.Delivered {
+		if a.open() {
 			doc.Asks = append(doc.Asks, a)
 		}
 	}
 	slices.SortFunc(doc.Asks, func(a, b *askRecord) int { return strings.Compare(a.ID, b.ID) })
 	_ = s.writeConfigJSON(asksConfigKey, doc)
+}
+
+// open reports whether an ask still has something to do.
+func (a *askRecord) open() bool {
+	return a.State == askPending || !a.Delivered || a.LoanOut
 }
 
 // mayAsk reports whether a session's wake_when_done is an ask: root sessions
@@ -159,6 +176,79 @@ func (s *Service) beginAsk(caller agentproto.Session, check bool) (*askRecord, e
 	r.asks[a.ID] = a
 	s.saveAsksLocked()
 	return cloneAsk(a), nil
+}
+
+// beginAskFor begins the ask of a caller, or takes over the one that comes
+// with a caller on another computer.
+func (s *Service) beginAskFor(ctx context.Context, caller agentproto.Session) (*askRecord, error) {
+	from := callFromElsewhere(ctx)
+	if from == nil {
+		return s.beginAsk(caller, false)
+	}
+	if from.Ask == nil || from.Ask.ID == "" {
+		return nil, errors.New("the ask did not come with the message")
+	}
+	s.sched.asks.mu.Lock()
+	defer s.sched.asks.mu.Unlock()
+	r := s.asksLocked()
+	a := &askRecord{
+		ID:          from.Ask.ID + "@" + from.Device,
+		Tree:        from.Ask.Tree + "@" + from.Device,
+		Asker:       caller.ID,
+		AskerDevice: from.Device,
+		LentID:      from.Ask.ID,
+		Lent:        from.Ask.Lent,
+		State:       askPending,
+		Check:       from.Ask.Check,
+		CreatedMs:   s.currentTime().UnixMilli(),
+	}
+	r.asks[a.ID] = a
+	s.saveAsksLocked()
+	return cloneAsk(a), nil
+}
+
+// askElsewhere names a chat on another computer as the answerer of an ask,
+// and returns the ask as it goes there.
+func (s *Service) askElsewhere(askID, device string) *agentproto.LentAsk {
+	s.sched.asks.mu.Lock()
+	defer s.sched.asks.mu.Unlock()
+	a := s.asksLocked().asks[askID]
+	if a == nil {
+		return nil
+	}
+	a.AnswererDevice, a.LoanOut = device, true
+	s.saveAsksLocked()
+	return &agentproto.LentAsk{ID: a.ID, Tree: a.Tree, Lent: a.Lent, Check: a.Check}
+}
+
+// applyAskAnswered brings an answer from another computer to its asker. An ask
+// that is gone, or was answered before, stays as it is.
+func (s *Service) applyAskAnswered(_ context.Context, from string, in agentproto.AskAnswered) error {
+	s.sched.asks.mu.Lock()
+	r := s.asksLocked()
+	a := r.asks[in.AskID]
+	if a == nil || a.AnswererDevice != from || !a.LoanOut {
+		s.sched.asks.mu.Unlock()
+		return nil
+	}
+	a.LoanOut = false
+	r.giveBack(a, in.Unused)
+	if a.State == askPending {
+		a.State, a.Result = in.State, strings.TrimSpace(in.Result)
+	}
+	asker := a.Asker
+	s.pruneAsksLocked()
+	s.saveAsksLocked()
+	s.sched.asks.mu.Unlock()
+	s.deliverAskAnswers(asker)
+	return nil
+}
+
+// giveBack returns to the asker what its answerer did not use of the loan.
+func (r *askRegistry) giveBack(a *askRecord, unused int) {
+	if b := r.budgets[a.Asker]; b != nil && b.Tree == a.Tree {
+		b.Left += unused
+	}
 }
 
 func cloneAsk(a *askRecord) *askRecord {
@@ -220,9 +310,7 @@ func (s *Service) cancelAsk(askID string) {
 		return
 	}
 	delete(r.asks, askID)
-	if b := r.budgets[a.Asker]; b != nil && b.Tree == a.Tree {
-		b.Left += 1 + a.Lent
-	}
+	r.giveBack(a, 1+a.Lent)
 	s.saveAsksLocked()
 }
 
@@ -353,23 +441,42 @@ func (s *Service) noteAskSetupEnded(sessionID string) {
 }
 
 // resolveAskLocked gives an ask its result and the asker back what the
-// answerer did not use of its loan.
+// answerer did not use of its loan. The answer to an asker elsewhere leaves
+// here.
 func (s *Service) resolveAskLocked(a *askRecord, state, result string) {
 	r := s.asksLocked()
 	a.State, a.Result = state, strings.TrimSpace(result)
+	unused := 0
 	if b := r.budgets[a.Answerer]; b != nil && b.Ask == a.ID {
-		if ab := r.budgets[a.Asker]; ab != nil && ab.Tree == a.Tree {
-			ab.Left += b.Left
-		}
+		unused = b.Left
 		// Spent: what wakes it later is still part of this request, until
 		// the person speaks to it.
 		r.budgets[a.Answerer] = &askBudget{Tree: a.Tree}
 	} else if !a.Started {
-		if ab := r.budgets[a.Asker]; ab != nil && ab.Tree == a.Tree {
-			ab.Left += a.Lent
-		}
+		unused = a.Lent
+	}
+	switch {
+	case a.AskerDevice != "":
+		s.sendAnswerLocked(a, unused)
+	case !a.LoanOut: // the answerer's computer says what is left
+		r.giveBack(a, unused)
 	}
 	s.saveAsksLocked()
+}
+
+// sendAnswerLocked sends the end of an ask to the asker's computer. One that
+// could not be noted down goes out after the next start.
+func (s *Service) sendAnswerLocked(a *askRecord, unused int) {
+	// One more than an answer shows, so the asker's computer sees it was cut.
+	result := a.Result
+	if runes := []rune(result); len(runes) > askAnswerRunes {
+		result = string(runes[:askAnswerRunes+1])
+	}
+	err := s.sendPeerNote(a.AskerDevice, agentproto.PeerNoteAskAnswered, agentproto.AskAnswered{AskID: a.LentID, State: a.State, Result: result, Unused: unused})
+	if err != nil {
+		s.diagEvent("agent", "ask.answer_not_sent", map[string]any{"session_id": a.Answerer, "error": err.Error()})
+	}
+	a.Delivered = err == nil
 }
 
 // withdrawAsks ends the asker's asks to answerer: the asker stopped it.
@@ -455,7 +562,7 @@ func (s *Service) hasPendingAsks(sessionID string) bool {
 func (s *Service) pruneAsksLocked() {
 	r := s.asksLocked()
 	for id, a := range r.asks {
-		if a.State != askPending && a.Delivered {
+		if !a.open() {
 			delete(r.asks, id)
 		}
 	}
@@ -470,7 +577,7 @@ func (s *Service) deliverAskAnswers(askerID string) {
 	r := s.asksLocked()
 	groups := map[string][]*askRecord{}
 	for _, a := range r.asks {
-		if a.Asker == askerID && !a.Delivered && (a.AskerTurn == "" || a.AskerTurn != active) {
+		if a.Asker == askerID && a.AskerDevice == "" && !a.Delivered && (a.AskerTurn == "" || a.AskerTurn != active) {
 			groups[a.AskerTurn] = append(groups[a.AskerTurn], a)
 		}
 	}
@@ -607,7 +714,7 @@ func (s *Service) deliverAskWake(askerID, prompt string) {
 			if asker, _, ok := s.store.FindSession(askerID); !ok || asker.ArchivedAt != nil {
 				return
 			}
-			_, _, _, _, err := s.deliverSystemEventTurn(ctx, askerID, prompt, agentproto.TurnOptions{SkipTranslation: true}, false, nil)
+			_, _, _, _, err := s.deliverSystemEventTurn(ctx, askerID, prompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip}, false, nil)
 			if err == nil || errors.Is(err, ErrSessionNotFound) {
 				return
 			}
@@ -630,10 +737,20 @@ func (s *Service) reconcileAsks() {
 	r := s.asksLocked()
 	var askers, idle, restarted []string
 	for _, a := range r.asks {
-		if a.State != askPending {
+		switch {
+		case a.State != askPending && a.AskerDevice != "" && !a.Delivered:
+			s.sendAnswerLocked(a, 0)
+			continue
+		case a.State != askPending:
 			if !a.Delivered {
 				askers = append(askers, a.Asker)
 			}
+			continue
+		case a.AnswererDevice != "" && a.Sent:
+			continue // that computer says how it ends
+		case a.AnswererDevice != "":
+			s.resolveAskLocked(a, askFailed, "Kong restarted before the message was sent")
+			askers = append(askers, a.Asker)
 			continue
 		}
 		ans, _, ok := s.store.FindSession(a.Answerer)
@@ -705,7 +822,8 @@ func (s *Service) failAskIfNotResumed(sessionID string) {
 }
 
 // CheckReply is Have another agent check: the session asks another agent to
-// check its last reply, and tells the person what came back. Without a
+// check its last reply, and tells the person what came back. The checker
+// works in the session's permission mode. Without a
 // choice, the checker is an agent of a different engine on this computer, or
 // the session's own agent when there is no other.
 func (s *Service) CheckReply(ctx context.Context, sessionID string, choice *agentproto.ExecutionProfile) (_ agentproto.Session, err error) {
@@ -734,8 +852,9 @@ func (s *Service) CheckReply(ctx context.Context, sessionID string, choice *agen
 	name := firstNonEmptyString(strings.TrimSpace(sess.Title), sess.ID)
 	checker, _, err := s.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
 		ProjectID:     sess.ProjectID,
+		ProjectHost:   sess.ProjectHost,
 		Title:         truncateRunes("Check: "+name, 60),
-		RuntimeMode:   agentproto.RuntimeModeReadOnly,
+		RuntimeMode:   sess.RuntimeModeFor(""),
 		UserSelection: &sel,
 		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: sess.ID},
 	})

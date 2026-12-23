@@ -315,13 +315,13 @@ func TestRenewRevivesLapsedLeaseUntilItIsReleased(t *testing.T) {
 	}
 
 	// Another token is refused, also for a lease that ran out.
-	if _, _, err := store.Renew(att.AttachmentID, "not-the-token"); !errors.Is(err, ErrUnauthorized) {
+	if _, _, err := store.Renew(att.AttachmentID, "not-the-token", false); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("Renew with another token = %v, want ErrUnauthorized", err)
 	}
-	if _, _, err := store.Renew("no-such-lease", att.CapabilityToken); !errors.Is(err, ErrLeaseNotFound) {
+	if _, _, err := store.Renew("no-such-lease", att.CapabilityToken, false); !errors.Is(err, ErrLeaseNotFound) {
 		t.Fatalf("Renew an unknown lease = %v, want ErrLeaseNotFound", err)
 	}
-	expMs, _, err := store.Renew(att.AttachmentID, att.CapabilityToken)
+	expMs, _, err := store.Renew(att.AttachmentID, att.CapabilityToken, false)
 	if err != nil {
 		t.Fatalf("Renew a lapsed lease: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestRenewRevivesLapsedLeaseUntilItIsReleased(t *testing.T) {
 	if !store.Release(att.AttachmentID) {
 		t.Fatal("Release")
 	}
-	if _, _, err := store.Renew(att.AttachmentID, att.CapabilityToken); !errors.Is(err, ErrLeaseNotFound) {
+	if _, _, err := store.Renew(att.AttachmentID, att.CapabilityToken, false); !errors.Is(err, ErrLeaseNotFound) {
 		t.Fatalf("Renew a released lease = %v, want ErrLeaseNotFound", err)
 	}
 }
@@ -407,6 +407,38 @@ func TestWSFSGitPathInAnotherCase(t *testing.T) {
 	}
 }
 
+func TestASessionSharesUnderTheSameIDEachTime(t *testing.T) {
+	root := t.TempDir()
+	// Each lease is from a host that has just started.
+	lease := func(host, session string) kongproto.WorkspaceAttachment {
+		t.Helper()
+		store := NewLeaseStore()
+		store.SetDisableSleepLock(true)
+		defer store.CloseAll()
+		l, err := store.CreateLease(CreateLeaseOptions{HostDeviceKey: host, SessionID: session, RootPath: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.Attachment
+	}
+
+	first, again := lease("host-a", "sess-1"), lease("host-a", "sess-1")
+	if first.AttachmentID != again.AttachmentID {
+		t.Fatalf("the ID of the session changed from %s to %s", first.AttachmentID, again.AttachmentID)
+	}
+	if first.CapabilityToken == again.CapabilityToken {
+		t.Fatal("two leases have the same token")
+	}
+	for _, other := range []kongproto.WorkspaceAttachment{lease("host-a", "sess-2"), lease("host-b", "sess-1")} {
+		if other.AttachmentID == first.AttachmentID {
+			t.Fatalf("session %s of %s shares under the ID of another", other.SessionID, other.HostDeviceKey)
+		}
+	}
+	if lease("host-a", "").AttachmentID == lease("host-a", "").AttachmentID {
+		t.Fatal("two shares without a session have the same ID")
+	}
+}
+
 func TestSessionLeaseStaysWhileItSharesTheSameDirectories(t *testing.T) {
 	store := NewLeaseStore()
 	store.SetDisableSleepLock(true)
@@ -414,7 +446,7 @@ func TestSessionLeaseStaysWhileItSharesTheSameDirectories(t *testing.T) {
 	root, sdk := t.TempDir(), t.TempDir()
 	lease := func(mode string, extra ...kongproto.ExtraRoot) *Lease {
 		t.Helper()
-		l, err := store.SessionLease(CreateLeaseOptions{SessionID: "s", RootPath: root, RuntimeMode: mode, ExtraRoots: extra})
+		l, err := store.LendLease(CreateLeaseOptions{SessionID: "s", RootPath: root, RuntimeMode: mode, ExtraRoots: extra})
 		if err != nil {
 			t.Fatal(err)
 		}

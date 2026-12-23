@@ -82,10 +82,14 @@ func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
 	out := make(map[string]string, 12)
 	if sid != "" {
 		out["KONG_SESSION_ID"] = sid
-		if session, proj, ok := s.store.FindSessionAny(sid); ok {
+		session, proj, ok := s.store.FindSessionAny(sid)
+		if !ok {
+			session, proj, ok = s.folderUser(sid)
+		}
+		if ok {
 			if strings.TrimSpace(proj.RootPath) != "" {
 				out["KONG_PROJECT_ID"] = proj.ID
-				out["KONG_PROJECT_ROOT"] = firstNonEmptyString(session.WorktreePath, proj.RootPath)
+				out["KONG_PROJECT_ROOT"] = s.resolveSessionCwd(session, proj)
 			}
 			for k, v := range s.resolveSessionExtraEnv(context.Background(), session, session.UserSelection) {
 				out[k] = v
@@ -122,5 +126,6 @@ func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string
 		b.WriteString(out[k])
 		b.WriteByte(0)
 	}
+	b.WriteString(s.borrowedProject(strings.TrimSpace(sessionID)).Signature())
 	return out, b.String()
 }

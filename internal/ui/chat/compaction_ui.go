@@ -227,11 +227,11 @@ func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimel
 			if !tc.CompactSubagents {
 				drawCompactIcon(12)
 			}
-			ui.Text(c, headline).FontSize(max(11.5, a.Host.ScaledDocFont(12.0))).
+			ui.Text(c, headline).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).
 				TextColor(textColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		if meta != "" {
-			ui.Text(c, meta).FontSize(max(11.0, a.Host.ScaledDocFont(11.5))).
+			ui.Text(c, meta).FontSize(a.Host.ScaledDocFont(kit.FontCaption)).
 				TextColor(tc.Tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 	})

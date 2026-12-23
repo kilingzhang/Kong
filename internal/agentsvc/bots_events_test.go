@@ -5,10 +5,9 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -164,12 +163,12 @@ func TestSessionEventsAcrossRestarts(t *testing.T) {
 	env2.bot, env2.work = env.view(t, env.bot.ID), env.work
 	env2.clock.Advance(time.Hour)
 	var mu sync.Mutex
-	var peers []PeerSessions
-	env2.svc.SetPeerSessions(func() []PeerSessions {
+	var peers []SessionComputer
+	env2.svc.SetSessionDirectory(SessionDirectory{Computers: func() []SessionComputer {
 		mu.Lock()
 		defer mu.Unlock()
 		return peers
-	})
+	}})
 	env2.tick()
 	env2.waitRuns(t, r.ID, 1)
 	mustContain(t, "the prompt after a restart", env2.driver.lastPrompt(), "finished: Rewrote it.")
@@ -179,7 +178,7 @@ func TestSessionEventsAcrossRestarts(t *testing.T) {
 	finishedTurn("turn-9", "Archived the build.")(&old)
 	set := func(sessions ...agentproto.Session) {
 		mu.Lock()
-		peers = []PeerSessions{{HostID: "host-studio", Name: "Studio", Sessions: sessions}}
+		peers = []SessionComputer{{HostID: "host-studio", Name: "Studio", Sessions: sessions}}
 		mu.Unlock()
 		env2.later(time.Minute)
 	}
@@ -273,25 +272,28 @@ func TestDeviceEventsWaitForTheConnectionToSettle(t *testing.T) {
 	mustContain(t, "the prompt", env.driver.lastPrompt(), `The computer "Studio" came online.`)
 }
 
-// TestBotSessionListCoversEveryComputer checks that a bot's chat lists every
-// project here and the sessions on the user's other computers by default,
-// while an ordinary session lists its own project here.
-func TestBotSessionListCoversEveryComputer(t *testing.T) {
+// TestSessionListCoversEveryComputer checks that a bot's chat lists every
+// project on every computer by default, an ordinary session its own project
+// wherever the chats live, and that a computer that is off is named.
+func TestSessionListCoversEveryComputer(t *testing.T) {
 	env := newBotEnv(t, nil)
-	env.svc.SetPeerSessions(func() []PeerSessions {
-		return []PeerSessions{{Name: "Studio", Sessions: []agentproto.Session{
-			{ID: "sess-studio", Title: "Ship the iPad build", Status: "idle"},
+	env.svc.SetSessionDirectory(SessionDirectory{Self: "here", Computers: func() []SessionComputer {
+		return []SessionComputer{{HostID: "studio", Name: "Studio", Sessions: []agentproto.Session{
+			{ID: "sess-studio", ProjectID: "proj-ipad", Title: "Ship the iPad build", Status: "idle"},
+			{ID: "sess-same", ProjectID: env.work.ProjectID, ProjectHost: "here", Title: "Same project, agent there", Status: "idle"},
+			{ID: "sess-namesake", ProjectID: env.work.ProjectID, Title: "Another project with that ID", Status: "idle"},
 			{ID: "sess-old", Title: "Old work", Status: "archived", ArchivedAt: ptr(int64(1))},
 		}}}
-	})
-	list := func(callerID string) map[string]string {
+	}})
+	list := func(callerID, args string) (map[string]string, []string) {
 		t.Helper()
-		raw, err := env.svc.HandleSessionListMCP(t.Context(), callerID, nil)
+		raw, err := env.svc.HandleSessionListMCP(t.Context(), callerID, json.RawMessage(args))
 		if err != nil {
 			t.Fatalf("session_list: %v", err)
 		}
 		var out struct {
 			Sessions []sessionListEntry `json:"sessions"`
+			Offline  []string           `json:"offline_computers"`
 		}
 		if err := json.Unmarshal(raw, &out); err != nil {
 			t.Fatalf("decode %s: %v", raw, err)
@@ -300,48 +302,56 @@ func TestBotSessionListCoversEveryComputer(t *testing.T) {
 		for _, e := range out.Sessions {
 			got[e.SessionID] = e.Computer
 		}
-		return got
+		return got, out.Offline
 	}
-	got := list(env.bot.ChatSessionID)
+	got, offline := list(env.bot.ChatSessionID, "")
 	if c, ok := got[env.work.ID]; !ok || c != "" {
 		t.Fatalf("bot's list = %v, want the session in another project here", got)
 	}
-	if got["sess-studio"] != "Studio" {
-		t.Fatalf("bot's list = %v, want the Studio session", got)
+	if got["sess-studio"] != "Studio" || got["sess-same"] != "Studio" {
+		t.Fatalf("bot's list = %v, want the Studio sessions", got)
 	}
 	if _, ok := got["sess-old"]; ok {
 		t.Fatalf("bot's list = %v, want no archived session", got)
 	}
-	got = list(env.work.ID)
-	if _, ok := got["sess-studio"]; ok || len(got) != 1 {
-		t.Fatalf("ordinary session's list = %v, want only its own project here", got)
+	if !slices.Equal(offline, []string{"Studio"}) {
+		t.Fatalf("offline computers = %v, want Studio", offline)
+	}
+	got, _ = list(env.work.ID, "")
+	if want := map[string]string{env.work.ID: "", "sess-same": "Studio"}; !maps.Equal(got, want) {
+		t.Fatalf("ordinary session's list = %v, want %v: its own project, wherever the chats live", got, want)
+	}
+	if got, _ = list(env.work.ID, `{"project_id":"*"}`); got["sess-studio"] != "Studio" {
+		t.Fatalf("ordinary session's list of every project = %v, want the Studio session", got)
 	}
 }
 
-// TestBotSessionSearchCoversEveryComputer checks that a bot's search runs on
-// the user's other computers too: their hits join this computer's, newest
-// first and naming the computer, a computer it could not search is listed,
-// and an ordinary session searches only here.
-func TestBotSessionSearchCoversEveryComputer(t *testing.T) {
+// TestSessionSearchCoversEveryComputer checks that a search runs on the user's
+// other computers too: their hits join this computer's, newest first and
+// naming the computer, a computer it could not search is listed, and a search
+// that comes from another computer stays here.
+func TestSessionSearchCoversEveryComputer(t *testing.T) {
 	env := newBotEnv(t, nil)
 	var asked []string
 	var mu sync.Mutex
 	newer := time.Now().Add(time.Hour).UnixMilli()
-	env.svc.SetPeerSessionSearch(func(_ context.Context, args json.RawMessage) []PeerSearch {
-		mu.Lock()
-		asked = append(asked, string(args))
-		mu.Unlock()
-		studio := fmt.Sprintf(`{"query":"release","hits":[
+	env.svc.SetSessionDirectory(SessionDirectory{
+		Self: "here",
+		Computers: func() []SessionComputer {
+			return []SessionComputer{{HostID: "studio", Name: "Studio", Online: true}, {HostID: "laptop", Name: "Laptop"}}
+		},
+		Call: func(_ context.Context, device string, in agentproto.SessionToolInput) (json.RawMessage, error) {
+			mu.Lock()
+			asked = append(asked, device+" "+in.Tool+" "+string(in.Args))
+			mu.Unlock()
+			return json.RawMessage(fmt.Sprintf(`{"query":"release","hits":[
 			{"session_id":"sess-studio","title":"Release the iPad build","updated_at_ms":%d,"snippets":["...release notes..."]},
-			{"session_id":%q,"title":"Fix release script","updated_at_ms":%d}]}`, newer, env.work.ID, newer)
-		return []PeerSearch{
-			{Name: "Studio", Result: json.RawMessage(studio)},
-			{Name: "Laptop", Err: errors.New("not connected right now")},
-		}
+			{"session_id":%q,"title":"Fix release script","updated_at_ms":%d}]}`, newer, env.work.ID, newer)), nil
+		},
 	})
-	search := func(callerID string) (hits []sessionSearchHit, unsearched []unsearchedComputer) {
+	search := func(ctx context.Context, callerID string) (hits []string, unsearched []unsearchedComputer) {
 		t.Helper()
-		raw, err := env.svc.HandleSessionSearchMCP(t.Context(), callerID, json.RawMessage(`{"query":"release"}`))
+		raw, err := env.svc.HandleSessionSearchMCP(ctx, callerID, json.RawMessage(`{"query":"release"}`))
 		if err != nil {
 			t.Fatalf("session_search: %v", err)
 		}
@@ -352,26 +362,27 @@ func TestBotSessionSearchCoversEveryComputer(t *testing.T) {
 		if err := json.Unmarshal(raw, &out); err != nil {
 			t.Fatalf("decode %s: %v", raw, err)
 		}
-		return out.Hits, out.Unsearched
+		for _, h := range out.Hits {
+			hits = append(hits, h.SessionID+"@"+h.Computer)
+		}
+		return hits, out.Unsearched
 	}
 
-	hits, unsearched := search(env.bot.ChatSessionID)
-	var got []string
-	for _, h := range hits {
-		got = append(got, h.SessionID+"@"+h.Computer)
-	}
-	if want := []string{"sess-studio@Studio", env.work.ID + "@"}; !slices.Equal(got, want) {
-		t.Fatalf("bot's hits = %v, want %v: newest first, a session found on both computers once, as this one's", got, want)
-	}
-	if len(unsearched) != 1 || unsearched[0].Computer != "Laptop" || unsearched[0].Reason != "not connected right now" {
-		t.Fatalf("unsearched computers = %+v, want Laptop, not connected", unsearched)
-	}
-	if len(asked) != 1 || !strings.Contains(asked[0], `"release"`) {
-		t.Fatalf("other computers were asked %q, want the bot's query once", asked)
+	for i, callerID := range []string{env.bot.ChatSessionID, env.work.ID} {
+		hits, unsearched := search(t.Context(), callerID)
+		if want := []string{"sess-studio@Studio", env.work.ID + "@"}; !slices.Equal(hits, want) {
+			t.Fatalf("hits = %v, want %v: newest first, a session found on both computers once, as this one's", hits, want)
+		}
+		if len(unsearched) != 1 || unsearched[0].Computer != "Laptop" || unsearched[0].Reason != ErrPeerOffline.Error() {
+			t.Fatalf("unsearched computers = %+v, want Laptop, not connected", unsearched)
+		}
+		if len(asked) != i+1 || asked[i] != `studio session_search {"query":"release"}` {
+			t.Fatalf("other computers were asked %q, want the query once each time", asked)
+		}
 	}
 
-	hits, unsearched = search(env.work.ID)
-	if len(hits) != 1 || hits[0].SessionID != env.work.ID || hits[0].Computer != "" || len(unsearched) != 0 || len(asked) != 1 {
-		t.Fatalf("ordinary session's search = %+v unsearched %+v (others asked %d times), want this computer's hit only", hits, unsearched, len(asked))
+	hits, unsearched := search(WithCallerElsewhere(t.Context(), agentproto.SessionCaller{Device: "studio"}), "")
+	if !slices.Equal(hits, []string{env.work.ID + "@"}) || len(unsearched) != 0 || len(asked) != 2 {
+		t.Fatalf("a search from another computer = %v, unsearched %v, asked %v; want this computer's hits only", hits, unsearched, asked)
 	}
 }

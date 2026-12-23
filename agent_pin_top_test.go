@@ -139,6 +139,20 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 	sv.Interrupted = false
 	sv.ContentSeq++
 
+	// A warning of the engine stands in view above the composer, and the message stays where it is.
+	const warning = "Model metadata not found. Defaulting to fallback metadata"
+	sv.Warnings = []string{warning}
+	tt.Frame()
+	tt.Frame()
+	tt.Frame()
+	warned, ok := tt.Find(warning)
+	if msg, _ := tt.Find(sentPrompt); !ok || warned.Y+warned.H > vp.Y+vp.H || msg.Y != msgRect.Y {
+		t.Fatalf("the warning is at %+v (found=%v) in %+v, the message at %.1f, was %.1f", warned, ok, vp, msg.Y, msgRect.Y)
+	}
+	sv.Warnings = nil
+	tt.Frame()
+	tt.Frame()
+
 	// Streaming > 1 viewport of output keeps the sent message pinned at the top instead of scrolling it off-screen.
 	liveAns.Completed = false
 	liveAns.Status = "running"

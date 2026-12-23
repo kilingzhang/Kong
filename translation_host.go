@@ -264,23 +264,10 @@ func (h *translationHost) PromptReferenceSpans(text string) []translationui.Text
 	}
 	return out
 }
-func (h *translationHost) RegisterBilingualCitationElement(c *ui.Context, p kit.Palette, blockID, itemID string, mdEl ui.Element) {
-	pv := h.a.chatCtrl().State.Panes[blockID]
-	if pv == nil || !mdEl.Valid() {
-		return
+func (h *translationHost) KeepFollowing(blockID string) {
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		pv.ScrollAnchor.StreamRevealFrames = 2
 	}
-	if pv.Citations.CitationMessageIDs == nil {
-		pv.Citations.CitationMessageIDs = make(map[uint64]string)
-	}
-	pv.Citations.CitationMessageIDs[mdEl.ID()] = itemID
-	if pv.Citations.CitationMessageElementIDs == nil {
-		pv.Citations.CitationMessageElementIDs = make(map[string][]uint64)
-	}
-	pv.Citations.CitationMessageElementIDs[itemID] = append(pv.Citations.CitationMessageElementIDs[itemID], mdEl.ID())
-	h.a.chatCtrl().RenderAgentCitationHighlight(c, p, pv, itemID, mdEl.ID(), mdEl)
-}
-func (h *translationHost) NoteStreamReveal(blockID string, el ui.Element) {
-	chat.NoteChatStreamReveal(h.a.chatCtrl().State.Panes[blockID], el)
 }
 func (h *translationHost) TurnFooterActionSize(c *ui.Context) (float32, float32) {
 	return chat.TurnFooterActionSize(c)

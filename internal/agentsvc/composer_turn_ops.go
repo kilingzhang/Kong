@@ -46,6 +46,9 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	if sess.ResourcePaused() {
 		return sess, "", false, agentproto.ErrResourcePaused
 	}
+	if err := s.declineRedirectedApprovals(ctx, sess.ID, opts.DeclineRequestIDs); err != nil {
+		return agentproto.Session{}, "", false, err
+	}
 	s.noteBotUserMessage(sess.ID, opts.Prompt, opts.ClientMessageID)
 	target := steerTargetSelection(sess, opts)
 	live := s.liveProviderSelection(sess)
@@ -65,10 +68,6 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 		if _, proj, okProj := s.store.FindSession(opts.SessionID); okProj {
 			cwd := s.resolveSessionCwd(sess, proj)
 			opts.Skills = s.ResolveInlinePromptSkills(cwd, opts.Prompt, opts.Skills)
-			var err error
-			if opts.Media, opts.Mentions, err = s.receiveAttachedInputs(sess, cwd, opts.Media, opts.Mentions); err != nil {
-				return agentproto.Session{}, "", false, err
-			}
 		}
 	}
 	steerOpts := opts
@@ -557,7 +556,9 @@ func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 	}
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if cd, ok := drv.(CompactableDriver); ok {
-			return cd.CompactSession(ctx, sess, proj)
+			return s.withProjectFolder(ctx, sess, proj, func(sess agentproto.Session, proj agentproto.Project) error {
+				return cd.CompactSession(ctx, sess, proj)
+			})
 		}
 		if CapabilitiesForDriver(drv).SupportsManualCompact {
 			return errors.New("Session is not active yet; send a message first")

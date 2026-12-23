@@ -245,7 +245,7 @@ func parseFilePreviewURL(s, projectRoot string, existsFn func(string) bool) (can
 }
 
 // normalizeMalformedWindowsFileURL repairs legacy or unescaped Windows file://
-// URLs such as "file://F:%5CGame%5Cg0/a.py" or "file://F:\Game\g0\a b.py"
+// URLs such as "file://F:%5CGame%5Cshop/a.py" or "file://F:\Game\shop\a b.py"
 // that url.Parse rejects because the drive colon sits in the authority slot.
 func normalizeMalformedWindowsFileURL(s string) (string, bool) {
 	if len(s) < 7 || !strings.EqualFold(s[:5], "file:") || !strings.HasPrefix(s[5:], "//") {
@@ -479,7 +479,7 @@ func resolvePreviewFSPath(candidate, projectRoot string) (string, bool) {
 		return "", false
 	}
 	if isAnyOSAbsPath(p) {
-		return CleanRemoteOrLocalPath(p), true
+		return JoinRemoteOrLocalPath(projectRoot, p), true
 	}
 	root := strings.TrimSpace(projectRoot)
 	if root == "" {

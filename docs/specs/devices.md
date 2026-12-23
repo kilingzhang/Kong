@@ -85,6 +85,7 @@ When a device joins anywhere, every one of your devices shows one notice: "{devi
 - The local user on the same computer is admitted as today. Joining (`devices.join`) and asking (`devices.ask.start`) start only from the person at that device; making a link (`devices.link`) and answering a question (`devices.ask.answer`) are for the person at that device and your devices. A Bot's `kong_api` offers none of them.
 - The peer hub dials only devices in the list. A refusal is not remembered: a device that was refused tries again on its normal schedule, so adding it anywhere takes effect without a restart.
 - The command line on a computer reaches another of your devices through this computer's own server and link (`-S <device>`), so its requests carry this computer's device key.
+- A device never connects without its own key, and never replaces a key it cannot read. iOS may start Kong in the background after a restart, before the phone's first unlock, when none of Kong's files can be read; Kong then connects nothing and saves nothing until the person opens it (`gateway.ClientDataLocked`). Until 2026-12-23 it went on with a made-up key, and every device refused the phone until Kong was closed and opened again.
 
 ### 2.6 Known limit
 
@@ -171,22 +172,26 @@ The arrows button keeps its dot: green when your devices are online, amber when 
 
 ### 3.8 Devices in chats
 
-- **One chip says where a chat works**: under the message box, `{device} › {project}`, the device's name left out when it is this device. A chat runs on the device that holds its project (scheduling-and-sessions.md, Device placement). The chip opens a picker: projects grouped by device (this device first, offline ones dimmed with "Offline · 2 h ago"), **Open a Folder…**, and **Run on Another Device…**.
+A chat lives on the device that runs its agent, and the device with the project lends its folder ([chat-home.md](chat-home.md)). Unless the user picks another one, both are the same device.
+
+- **One chip says where a chat works**: under the message box, `{device} › {project}`, the device's name left out when it is this device. A chat runs on the device that holds its project unless another is picked (scheduling-and-sessions.md, Device placement). The chip opens a picker with **Open a Folder…** and **Run on Another Device…** under its projects.
+- **The picker opens on Recent**: the current project, then the ones used last on any device, 8 in all, each with its device's name; pinned projects always stay in it. Every row pins or unpins its project, with the button at its end under the pointer, where a pinned one shows its pin, or from its menu; one unpinned there stays listed until the picker closes. Using a project is picking it, sending a message in it (both remembered per device, in the device preferences), or starting a chat in it; work an agent does on its own never moves it. The current project's row is highlighted and bold; no other row is until the pointer or the arrow keys reach it. Picking a device on the left lists all of its projects, and Open a Folder… then opens one there. A search always covers every device and puts what can be opened first. Projects on an offline device show dimmed and cannot be picked. With a single device there is no left side: the picker lists every project, recent ones first. A phone shows Recent and the devices as pills above the list, and its New Task sheet lists projects in the same order.
 - **Run on Another Device** is one level deeper: the project's device (default, "Where the files are. Fastest."), every other online device with its hardware and a **Set Up** button when it needs file access first, and **Let Kong Pick** by labels. The chip then reads `{device} › {project} · on {runner}`.
 - An existing chat shows the same chip without the arrow; hovering it shows the device's status and hardware and **Open Device Page**.
-- When the chat's device is offline, a banner above the message box says "{device} is offline. Your message sends when it's back." with **Device Page**.
+- When the chat's device is offline, a banner above the message box says "{device} is offline. Your message sends when it's back." with **Device Page**. When only the device with its files is offline, the banner says "This chat's files are on {device}, which is offline. Send your message when it's back.", since nothing sends it by itself.
 - The sidebar labels a chat with its device's name only when that is not this device, in the quiet metadata color. Its filter reads **Show chats from**: All devices, then each device. Chats of every device appear in Recents.
 - On a phone, an open chat names its device in the title bar instead, where its chip would be hidden; a new chat names it only in the chip.
-- Run on Another Device is offered when one more of your devices is known (two on a phone, whose projects live on the computer it goes through). A device that cannot open the files at all is listed but cannot be picked; one that needs file access shows **Set Up** beside it, and the warning under the list waits for its answer.
+- Run on Another Device is offered when one more of your devices is known (two on a phone, whose projects live on the computer it goes through). A device that cannot open the files at all is listed but cannot be picked, and one with an older Kong says "Update Kong on it first"; one that needs file access shows **Set Up** beside it, and the warning under the list waits for its answer.
 - A scheduled task picks the same way, from its **Runs on** field.
 - The banner says "sends when it's back" only for a chat that exists: its messages wait in the outbox. A new chat for an offline device shows the connection notice instead, since nothing would send it.
 - The hover card opens after the pointer rests on the chip for 350 ms and closes once it leaves both; a click keeps it open, and on touch a click opens it.
 
 ### 3.9 Another device's settings
 
-There is no device switcher in Settings. Settings opened from the sidebar are this device's; a device page opens a category for that device with the path `Devices / {device} / {category}`, and leaving that path returns to this device. The pages themselves are unchanged.
+Settings opened from the sidebar are this device's; a device page opens a category for that device with the path `Devices / {device} / {category}`, and leaving that path returns to this device. The pages themselves are unchanged. The path is the only place Settings switches devices.
 
-- The device's step of the path carries its status dot and opens its page; the sidebar marks Devices while the path is shown.
+- The device's step of the path carries its status dot and drops down the user's devices, as the Devices page orders and names them, and the current device's page; the sidebar marks Devices while the path is shown.
+- Choosing a device there shows the same page for it. This device can be chosen too and keeps the path, so the step stays to switch back with. A device that is offline is dimmed.
 - Back and forward remember whose page each step was. Up from the category, on the phone's back button too, is the device's page; a category picked in the sidebar is this device's.
 - Settings opened again, from the sidebar, the menu, or the shortcut, show the device's page instead of its category.
 - A device page's settings open only while the device is online, since they are read from it; offline, they are dimmed with "These open when {device} is online."

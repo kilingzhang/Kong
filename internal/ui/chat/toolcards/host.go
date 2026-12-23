@@ -15,7 +15,10 @@ import (
 // Host provides app shell, gateway, markdown, preview, and pane-scroll services to tool cards.
 type Host interface {
 	BlockSessionID(blockID string) string
-	BlockWorkspaceServerID(blockID string) string
+	// FilesServerID returns the computer with the folder that a pane's chat works
+	// in, and FileServerID the one that has a file the chat names.
+	FilesServerID(blockID string) string
+	FileServerID(blockID, path string) string
 	UsesGatewayFS(serverID string) bool
 	CanOpenInLocalHostShell(serverID string) bool
 	HasControlBackendFor(serverID string) bool
@@ -47,6 +50,8 @@ type Host interface {
 
 	OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget)
 	OpenImagePreviewFromThumb(label string, thumb *ThumbEntry)
+	// OpenImagePreviewSet previews images[index] of the images of one card.
+	OpenImagePreviewSet(images []PreviewImage, index int)
 	OpenVideoPreview(title, path, blockID, baseDir string)
 	PreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string)
 	MediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string

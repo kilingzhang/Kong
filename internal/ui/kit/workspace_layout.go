@@ -364,7 +364,8 @@ func (wl *WorkspaceLayout) AddFloatingLayerFrom(kind string, src *UIBlock) strin
 	return blk.ID
 }
 
-// ServerIDForBlock resolves the normalized server ID owning blk.
+// ServerIDForBlock resolves the normalized server ID owning blk: for a chat the
+// computer that keeps it, for everything else the one with the folder.
 func ServerIDForBlock(blk *UIBlock) string {
 	if blk == nil {
 		return LocalServerID
@@ -372,7 +373,14 @@ func ServerIDForBlock(blk *UIBlock) string {
 	if sid := NormalizeServerID(blk.ServerID); sid != LocalServerID {
 		return sid
 	}
-	for _, candidate := range []string{blk.SessionID, blk.AgentSessionID, blk.ProjectID, blk.TerminalID} {
+	candidates := []string{blk.SessionID, blk.AgentSessionID, blk.ProjectID, blk.TerminalID}
+	if blk.Kind != BlockKindAgentChat {
+		candidates = []string{blk.TerminalID, blk.ProjectID}
+		if blk.ProjectID == "" {
+			candidates = append(candidates, blk.SessionID, blk.AgentSessionID)
+		}
+	}
+	for _, candidate := range candidates {
 		if sid, _ := SplitServerEntityID(candidate); sid != LocalServerID {
 			return sid
 		}

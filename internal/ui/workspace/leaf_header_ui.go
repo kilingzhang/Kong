@@ -253,7 +253,7 @@ func (w *Controller) bindPhoneLeafHeaderSwipe(c *ui.Context, hdr ui.Element, hc 
 }
 
 func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj agentproto.Project, hasProj bool) {
-	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
+	t, p, tx := hc.t, hc.p, hc.tx
 	blk := hc.blk
 	leafW, creationW := hc.leafW, hc.creationW
 	hdrIconColor, hdrTextColor := hc.hdrIconColor, hc.hdrTextColor
@@ -421,7 +421,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 		if isCreationPane && hc.creationStatusPill {
 			if _, _, _, _, popOpen := w.host.ChatPaneUIState(blk.ID); popOpen != nil {
 				w.host.RenderCreationHeaderStatusPill(c, CreationHeaderStatusPillOpts{
-					Theme: t, Pal: p, Met: m, Tx: tx, BlockID: blk.ID, PopoverOpen: popOpen, Layout: hc.creationHdr,
+					Theme: t, Pal: p, Tx: tx, BlockID: blk.ID, PopoverOpen: popOpen, Layout: hc.creationHdr,
 				})
 			}
 		}

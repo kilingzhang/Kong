@@ -18,7 +18,6 @@ var (
 	_ agentsvc.ExternalSessionProvider     = (*Driver)(nil)
 	_ agentsvc.HistoryProvider             = (*Driver)(nil)
 	_ agentsvc.SessionForkDriver           = (*Driver)(nil)
-	_ agentsvc.SessionRollbackDriver       = (*Driver)(nil)
 	_ agentsvc.HandoffSampler              = (*Driver)(nil)
 	_ agentsvc.CompactableDriver           = (*Driver)(nil)
 	_ agentsvc.SessionInterruptDriver      = (*Driver)(nil)

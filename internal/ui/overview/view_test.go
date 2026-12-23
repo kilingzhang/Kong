@@ -115,7 +115,6 @@ func overviewTestArgs(cards []SessionCard, windowW, windowH float32) RenderArgs 
 		Theme:          theme,
 		Palette:        palette,
 		Tones:          kit.AgentChatTones(1, theme, palette),
-		Metrics:        kit.Metrics(false),
 		Messages:       locales.In("en"),
 		Sessions:       cards,
 		WindowW:        windowW,

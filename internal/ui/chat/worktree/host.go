@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -18,6 +19,14 @@ type AdaptivePanelOpts struct {
 	TopPad        float32
 	HorizPad      float32
 	BottomPad     float32
+}
+
+// BranchList is what a pane knows of its project's local branches, the most
+// recently committed first.
+type BranchList struct {
+	Branches []kongrpc.FSGitBranchItem
+	Loading  bool
+	Err      string
 }
 
 // Host supplies workspace, session, branch, terminal, RPC, and overlay primitives to worktree UI.
@@ -33,9 +42,9 @@ type Host interface {
 	AllSessions() (active []agentproto.Session, archived []agentproto.Session)
 	SidebarSessionGroups() map[string]string
 	FindProject(projectID string) (agentproto.Project, bool)
-	PaneLocalBranches(blockID string) []string
+	PaneBranches(blockID, rootPath string) BranchList
 	OpenBranchesPopover(c *ui.Context, blockID string)
-	LoadBranchesIfEmpty(blockID, rootPath string)
+	LoadBranches(blockID, rootPath string)
 	OnCheckoutPRResult(blockID, projectID, branch, wtPath string, err error)
 	OnRebindPane(blockID, wtPath, branch string)
 	RestoreSetupDraft(blockID, prompt string, atts []string)

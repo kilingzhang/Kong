@@ -539,13 +539,18 @@ func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *mar
 func (h *markdownHost) RetryMarkdownImage(serverID, baseDir, rawDest string) {
 	h.a.toolCards().RetryMarkdownImage(serverID, baseDir, rawDest)
 }
-func (h *markdownHost) OpenImagePreview(label string, thumb *markdownui.ImageThumb) {
-	if thumb == nil {
-		return
-	}
-	if raw, ok := thumb.Raw.(*chat.AgentThumbEntry); ok {
-		h.a.openImagePreviewFromThumb(label, raw, nil)
-	}
+func (h *markdownHost) OpenImagePreview(images []markdownui.PreviewImage, index int) {
+	h.a.openImagePreviewSet(len(images), index, func(i int) (mediaui.ImagePreviewOpenOpts, mediaui.PictureState) {
+		thumb := images[i].Load()
+		if thumb == nil {
+			return mediaui.ImagePreviewOpenOpts{}, mediaui.PictureUnavailable
+		}
+		if thumb.Loading {
+			return mediaui.ImagePreviewOpenOpts{}, mediaui.PictureLoading
+		}
+		raw, _ := thumb.Raw.(*chat.AgentThumbEntry)
+		return h.a.imagePreviewOfThumb(images[i].Label, raw, nil)
+	})
 }
 func (h *markdownHost) OpenVideoPreview(req markdownui.VideoPreviewRequest) {
 	h.a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
@@ -781,15 +786,18 @@ func (h *worktreeHost) SidebarSessionGroups() map[string]string {
 func (h *worktreeHost) FindProject(projectID string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(projectID)
 }
-func (h *worktreeHost) PaneLocalBranches(blockID string) []string {
+func (h *worktreeHost) PaneBranches(blockID, rootPath string) worktreeui.BranchList {
 	td := h.a.paneTD(blockID, false)
 	if td == nil {
-		return nil
+		return worktreeui.BranchList{}
 	}
-	out := make([]string, 0, len(td.wsGitA.Branches))
+	out := worktreeui.BranchList{Loading: td.wsGitA.BranchesLoading, Err: td.wsGitA.BranchesErr}
+	if td.wsGitA.BranchesRoot != rootPath {
+		return out // the branches of the project shown before
+	}
 	for _, b := range td.wsGitA.Branches {
 		if !b.Remote && strings.TrimSpace(b.Name) != "" {
-			out = append(out, b.Name)
+			out.Branches = append(out.Branches, b)
 		}
 	}
 	return out
@@ -797,12 +805,13 @@ func (h *worktreeHost) PaneLocalBranches(blockID string) []string {
 func (h *worktreeHost) OpenBranchesPopover(c *ui.Context, blockID string) {
 	h.a.threadDetails().OpenWorkspacePopover(c, blockID, "branches")
 }
-func (h *worktreeHost) LoadBranchesIfEmpty(blockID, rootPath string) {
-	td := h.a.paneTD(blockID, false)
+func (h *worktreeHost) LoadBranches(blockID, rootPath string) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
-	if td != nil && blk != nil && len(td.wsGitA.Branches) == 0 && rootPath != "" {
-		h.a.threadDetails().LoadWorkspacePopoverBranches(blockID, td.tdState(), h.a.blockWorkspaceServerID(blk), rootPath)
+	if blk == nil || rootPath == "" {
+		return
 	}
+	td := h.a.paneTD(blockID, true)
+	h.a.threadDetails().LoadWorkspacePopoverBranches(blockID, td.tdState(), h.a.chatCtrl().FilesServerID(blockID), rootPath)
 }
 func (h *worktreeHost) OnCheckoutPRResult(blockID, _ string, branch, _ string, err error) {
 	if cur := h.a.paneTD(blockID, false); cur != nil {

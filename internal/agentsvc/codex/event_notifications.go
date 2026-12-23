@@ -29,9 +29,6 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 		client.AddThreadRevertedListener(func(n protocol.ThreadRevertedNotification) {
 			d.clearTurnDiff(n.ThreadID)
 			if d.svc != nil {
-				if d.consumeLocalThreadRevert(n.ThreadID) {
-					return
-				}
 				d.svc.HandleUpstreamThreadReverted(n.ThreadID)
 				return
 			}
@@ -472,6 +469,10 @@ func (d *Driver) emitHookRunEvent(threadID string, turnIDPtr *string, run protoc
 	ti, ok := hookRunToTurnItem(run, completed)
 	if !ok {
 		return
+	}
+	if ti.Source == string(protocol.HookSourceSessionFlags) && d.svc.BorrowedProjectOf(sess.ID, agentproto.EngineCodex) != nil {
+		// Codex got the hook from Kong, which got it from the project.
+		ti.Source, ti.Query = string(protocol.HookSourceProject), ""
 	}
 	evType := "item_started"
 	if completed {

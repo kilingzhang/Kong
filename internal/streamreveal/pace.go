@@ -35,6 +35,8 @@ const (
 	riseDist          = float32(5.5)
 	riseBlurRadius    = float32(1.5)
 	settledFadeFactor = 0.65
+	// pixelTailSpan is how many runes the pixel trail covers behind the front.
+	pixelTailSpan = 1.0 + pixelTailWidth + 5.0
 )
 
 type revealToken struct {
@@ -44,6 +46,9 @@ type revealToken struct {
 	RuneEnd   float64
 	Text      string
 	Space     bool
+	// Inner is where the text of a link or of code starts in it, and
+	// InnerSize how many bytes that is, for one, which comes in whole.
+	Inner, InnerSize int
 }
 
 type revealGroup struct {
@@ -53,6 +58,29 @@ type revealGroup struct {
 	RuneEnd   float64
 	Text      string
 	Space     bool
+
+	Inner, InnerSize int
+}
+
+// appears is where the front is as the group comes on screen: past it, or at
+// the first letter of a link or code, whose other letters it comes to after.
+func (g revealGroup) appears() float64 {
+	if g.InnerSize > 0 {
+		return min(g.RuneStart+1, g.RuneEnd)
+	}
+	return g.RuneEnd
+}
+
+// glyphStart is where the front reaches the glyph at byteOff of the group.
+func (g revealGroup) glyphStart(byteOff int) float64 {
+	from, size := g.ByteStart, g.ByteEnd-g.ByteStart
+	if g.InnerSize > 0 {
+		from, size = from+g.Inner, g.InnerSize
+	}
+	if g.Space || size <= 0 || g.RuneEnd-g.RuneStart <= 1.1 {
+		return g.RuneStart
+	}
+	return g.RuneStart + clamp01(float64(byteOff-from)/float64(size))*(g.RuneEnd-g.RuneStart)
 }
 
 // Tracker paces streaming Markdown input across reveal groups and tracks each
@@ -61,10 +89,14 @@ type Tracker struct {
 	unit   string
 	effect string
 
-	src              string
-	tokens           []revealToken
-	groups           []revealGroup
-	revealAt         []time.Time
+	src      string
+	groups   []revealGroup
+	revealAt []time.Time
+	// reached is how far past the front each group has been, so that what
+	// has faded in stays when text coming after a pause pulls the front
+	// back; the first passed groups are done for good.
+	reached          []float64
+	passed           int
 	totalRunes       float64
 	cjkFrac          float64
 	startedStreaming bool
@@ -85,7 +117,6 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 		now = time.Now()
 	}
 	unit := EffectiveUnit(cfg.Effect, cfg.Unit)
-	resetRequired := tr.unit != unit || (tr.src != "" && !strings.HasPrefix(src, tr.src) && src != tr.src)
 	if !tr.startedStreaming && streaming {
 		tr.startedStreaming = true
 	}
@@ -95,9 +126,7 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 		return
 	}
 
-	if resetRequired || tr.src != src {
-		tr.rebuildTokens(src, unit, resetRequired, now)
-	}
+	tr.setSource(src, unit, now)
 	tr.effect = cfg.Effect
 	tr.streaming = streaming
 
@@ -159,7 +188,7 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 		tr.shown = tr.rec
 	}
 
-	vis := tr.countVisibleGroups(tr.shown)
+	vis := max(tr.visibleGroups, tr.countVisibleGroups(tr.shown))
 	for k := tr.visibleGroups; k < vis; k++ {
 		if k < len(tr.revealAt) && tr.revealAt[k].IsZero() {
 			tr.revealAt[k] = now
@@ -182,6 +211,32 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	if tr.settled {
 		tr.front = tr.totalRunes + 1e6
 	}
+	tr.noteReached(cfg.Effect)
+}
+
+// noteReached keeps the farthest the front came for each group.
+func (tr *Tracker) noteReached(effect string) {
+	span := frontSpan(effect)
+	for k := tr.passed; k < tr.visibleGroups && k < len(tr.reached); k++ {
+		tr.reached[k] = max(tr.reached[k], tr.front)
+		if k == tr.passed && tr.reached[k]-tr.groups[k].RuneEnd >= span {
+			tr.reached[k] = math.Inf(1)
+			tr.passed++
+		}
+	}
+}
+
+// frontSpan is how far the front goes past a glyph until its effect ends.
+func frontSpan(effect string) float64 {
+	switch effect {
+	case EffectSoftEdge:
+		return softEdgeRunes * softEdgeColorSpan
+	case EffectDecode:
+		return decodeTailRunes
+	case EffectPixelTrail:
+		return pixelTailSpan
+	}
+	return 0
 }
 
 // Show puts all of src in place at once, so that a later Advance reveals only
@@ -192,9 +247,7 @@ func (tr *Tracker) Show(src string, streaming bool, now time.Time, cfg Config) {
 }
 
 func (tr *Tracker) setInstant(src, unit, effect string, streaming bool, now time.Time) {
-	if tr.src != src || tr.unit != unit || len(tr.groups) == 0 && src != "" {
-		tr.rebuildTokens(src, unit, true, now)
-	}
+	tr.setSource(src, unit, now)
 	tr.effect = effect
 	tr.streaming = streaming
 	tr.rec = tr.totalRunes
@@ -205,58 +258,83 @@ func (tr *Tracker) setInstant(src, unit, effect string, streaming bool, now time
 		if tr.revealAt[i].IsZero() {
 			tr.revealAt[i] = now.Add(-2 * time.Second)
 		}
+		tr.reached[i] = math.Inf(1)
 	}
+	tr.passed = len(tr.groups)
 	tr.settled = true
 	tr.lastTick = now
 }
 
-func (tr *Tracker) rebuildTokens(src, unit string, reset bool, now time.Time) {
-	oldGroups := len(tr.groups)
-	oldReveal := tr.revealAt
-	oldVisible := tr.visibleGroups
-	if reset {
-		oldGroups = 0
-		oldReveal = nil
-		oldVisible = 0
-		tr.shown = 0
-		tr.front = 0
-		tr.rate = 0
-		tr.visibleGroups = 0
-		tr.settled = false
+// setSource groups src, keeping the groups on screen as they are: what comes
+// after them only adds groups, so nothing shown is taken back. Where src
+// changed under them, as a link whose address just ended or a correction, the
+// changed text takes the place of what showed there at once.
+func (tr *Tracker) setSource(src, unit string, now time.Time) {
+	if tr.src == src && tr.unit == unit {
+		return
 	}
-
-	tr.src = src
-	tr.unit = unit
-	tr.tokens = tokenizeMarkdownAware(src)
-	tr.groups = groupTokens(tr.tokens, unit)
-	if len(tr.groups) > 0 {
-		tr.totalRunes = tr.groups[len(tr.groups)-1].RuneEnd
-	} else {
-		tr.totalRunes = 0
+	shownEnd := tr.shownByteEnd()
+	same := commonPrefix(tr.src, src)
+	keep := tr.visibleGroups
+	if tr.unit != unit {
+		keep = 0
 	}
+	for keep > 0 && tr.groups[keep-1].ByteEnd > same {
+		keep--
+	}
+	from, runes := 0, 0.0
+	if keep > 0 {
+		from, runes = tr.groups[keep-1].ByteEnd, tr.groups[keep-1].RuneEnd
+	}
+	tr.src, tr.unit = src, unit
+	tr.groups, tr.revealAt, tr.reached = tr.groups[:keep], tr.revealAt[:keep], tr.reached[:keep]
+	for _, g := range groupTokens(tokenizeMarkdownAware(src[from:]), unit) {
+		g.ByteStart, g.ByteEnd = g.ByteStart+from, g.ByteEnd+from
+		g.RuneStart, g.RuneEnd = g.RuneStart+runes, g.RuneEnd+runes
+		tr.groups = append(tr.groups, g)
+		tr.revealAt = append(tr.revealAt, time.Time{})
+		tr.reached = append(tr.reached, math.Inf(-1))
+	}
+	tr.visibleGroups, tr.passed = keep, min(tr.passed, keep)
+	for tr.visibleGroups < len(tr.groups) && tr.groups[tr.visibleGroups].ByteEnd <= shownEnd {
+		tr.revealAt[tr.visibleGroups] = now.Add(-2 * time.Second)
+		tr.reached[tr.visibleGroups] = math.Inf(1)
+		tr.visibleGroups++
+	}
+	tr.totalRunes = 0
+	if n := len(tr.groups); n > 0 {
+		tr.totalRunes = tr.groups[n-1].RuneEnd
+	}
+	shown := 0.0
+	if tr.visibleGroups > 0 {
+		shown = tr.groups[tr.visibleGroups-1].appears()
+	}
+	if same < shownEnd || tr.shown > tr.totalRunes {
+		tr.shown = shown
+	}
+	tr.shown = max(tr.shown, shown)
 	tr.cjkFrac = cjkRatio(src)
+}
 
-	nextReveal := make([]time.Time, len(tr.groups))
-	copyLimit := min(oldGroups, len(tr.groups))
-	for i := 0; i < copyLimit; i++ {
-		if i < len(oldReveal) {
-			nextReveal[i] = oldReveal[i]
-		}
+// commonPrefix returns how many bytes a and b start with alike, up to a
+// whole rune.
+func commonPrefix(a, b string) int {
+	if strings.HasPrefix(b, a) {
+		return len(a)
 	}
-	if reset && tr.startedStreaming && tr.shown > 0 {
-		for i := range nextReveal {
-			nextReveal[i] = now
-		}
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
 	}
-	tr.revealAt = nextReveal
-	if oldVisible > len(tr.groups) {
-		tr.visibleGroups = len(tr.groups)
+	for n > 0 && n < len(b) && !utf8.RuneStart(b[n]) {
+		n--
 	}
+	return n
 }
 
 func (tr *Tracker) countVisibleGroups(shown float64) int {
 	n := 0
-	for n < len(tr.groups) && tr.groups[n].RuneEnd <= shown+1e-6 {
+	for n < len(tr.groups) && tr.groups[n].appears() <= shown+1e-6 {
 		n++
 	}
 	if n == 0 && len(tr.groups) > 0 && shown > 0 {
@@ -307,7 +385,7 @@ func (tr *Tracker) isEffectFinished(now time.Time, cfg Config) bool {
 	case EffectDecode:
 		return tr.front >= tr.totalRunes+decodeTailRunes
 	case EffectPixelTrail:
-		if tr.front < tr.totalRunes+1.0+pixelTailWidth+math.Ceil(pixelTailWidth/2.0) {
+		if tr.front < tr.totalRunes+pixelTailSpan {
 			return false
 		}
 		_, _, pDur := tr.effectDurations(cfg)
@@ -347,15 +425,10 @@ func (tr *Tracker) activeByteStart(now time.Time, cfg Config) int {
 	}
 	shownEnd := tr.shownByteEnd()
 	switch cfg.Effect {
-	case EffectSoftEdge:
-		cutoff := tr.front - softEdgeRunes*softEdgeColorSpan
-		return tr.byteCutoffByFront(cutoff, shownEnd)
-	case EffectDecode:
-		cutoff := tr.front - decodeTailRunes
-		return tr.byteCutoffByFront(cutoff, shownEnd)
+	case EffectSoftEdge, EffectDecode:
+		return tr.byteCutoffByFront(shownEnd)
 	case EffectPixelTrail:
-		tailSpan := 1.0 + pixelTailWidth + math.Ceil(pixelTailWidth/2.0)
-		byFront := tr.byteCutoffByFront(tr.front-tailSpan, shownEnd)
+		byFront := tr.byteCutoffByFront(shownEnd)
 		_, _, pDur := tr.effectDurations(cfg)
 		byAge := tr.byteCutoffByAge(now, pDur, shownEnd)
 		return min(byFront, byAge)
@@ -370,12 +443,9 @@ func (tr *Tracker) activeByteStart(now time.Time, cfg Config) int {
 	}
 }
 
-func (tr *Tracker) byteCutoffByFront(cutoff float64, maxByte int) int {
-	for i := 0; i < tr.visibleGroups; i++ {
-		g := tr.groups[i]
-		if g.RuneEnd > cutoff {
-			return min(g.ByteStart, maxByte)
-		}
+func (tr *Tracker) byteCutoffByFront(maxByte int) int {
+	if tr.passed < tr.visibleGroups {
+		return min(tr.groups[tr.passed].ByteStart, maxByte)
 	}
 	return maxByte
 }
@@ -475,12 +545,34 @@ func tokenizeMarkdownAware(src string) []revealToken {
 			i = j
 			continue
 		}
+		if text, size, end, ok := wholeAt(src, i); ok && size > 0 && end > 0 {
+			// A link or code comes in whole, with its icon, and its letters
+			// after: an address never shows, nor holds up what comes next.
+			runes := float64(utf8.RuneCountInString(src[text : text+size]))
+			tokens = append(tokens, revealToken{
+				ByteStart: i,
+				ByteEnd:   end,
+				RuneStart: runePos,
+				RuneEnd:   runePos + runes,
+				Text:      src[i:end],
+				Inner:     text - i,
+				InnerSize: size,
+			})
+			runePos += runes
+			i = end
+			continue
+		}
 		j := i + size
 		rc := 1.0
 		for j < len(src) {
 			nr, ns := utf8.DecodeRuneInString(src[j:])
 			if unicode.IsSpace(nr) || isCJK(nr) {
 				break
+			}
+			if nr == '[' || nr == '`' {
+				if _, size, end, ok := wholeAt(src, j); ok && size > 0 && end > 0 {
+					break
+				}
 			}
 			j += ns
 			rc += 1
@@ -505,7 +597,7 @@ func groupTokens(tokens []revealToken, unit string) []revealGroup {
 	if unit == UnitLetter {
 		out := make([]revealGroup, 0, len(tokens)*2)
 		for _, tk := range tokens {
-			if tk.Space || utf8.RuneCountInString(tk.Text) <= 1 {
+			if tk.Space || tk.InnerSize > 0 || utf8.RuneCountInString(tk.Text) <= 1 {
 				out = append(out, revealGroup(tk))
 				continue
 			}

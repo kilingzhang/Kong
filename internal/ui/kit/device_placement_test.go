@@ -11,21 +11,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/locales"
 )
-
-func TestDevicePlacementExecutionDeviceUsesResolvedSelection(t *testing.T) {
-	session := agentproto.Session{ID: QualifyServerEntityID("owner", "session"), UserSelection: agentproto.ExecutionProfile{ServerID: "worker"}}
-	if got := ExecutionDeviceServerID(session); got != "worker" {
-		t.Fatalf("execution device = %q, want worker", got)
-	}
-	session.UserSelection.ServerID = ""
-	if got := ExecutionDeviceServerID(session); got != "owner" {
-		t.Fatalf("implicit execution device = %q, want owner", got)
-	}
-}
 
 func TestDevicePlacementMemoryMinimum(t *testing.T) {
 	var memory uint64
@@ -223,7 +211,7 @@ func TestRunElsewhereListsOnlineDevicesAndChangesTheChip(t *testing.T) {
 	saveRunElsewhereRender(t, tester, "run-elsewhere-desktop.png")
 
 	clickRole(t, tester, ui.RoleButton, "Mac Studio")
-	if state.Target() != "host:studio" || state.WorkspaceAttachMode != kongproto.WorkspaceAttachModeAttach {
+	if state.Target() != "host:studio" {
 		t.Fatalf("picking a device did not record it: %+v", state)
 	}
 	if got := DevicePlacementRunner(tx, &state, cards); got != tx.ChatChipOn("Mac Studio") {
@@ -320,8 +308,9 @@ func TestRunElsewhereSetUpOnlyWhereItCanWork(t *testing.T) {
 	}
 }
 
-// This computer is never offered as another device, and a target saved as
-// its host ID falls back to it.
+// This computer is no other device for a project of its own, and a target
+// saved as its host ID falls back to it. It can run a chat in a project
+// elsewhere.
 func TestRunElsewhereOmitsThisMachine(t *testing.T) {
 	tx := locales.In("en")
 	cards := []kongproto.NodeCard{
@@ -336,6 +325,14 @@ func TestRunElsewhereOmitsThisMachine(t *testing.T) {
 	}
 	if tester.HasText("Local Duplicate") || !tester.HasText("Mac Studio") {
 		t.Fatalf("texts=%v", tester.Texts())
+	}
+
+	state = DevicePlacementState{Open: true}
+	state.SelectHost("hostid:studio")
+	tester = runElsewhereTester(tx, &state, DevicePlacementOptions{HostLabel: "Mac Studio", LocalHostID: "hostid:local-machine", Cards: func() []kongproto.NodeCard { return cards }})
+	clickRole(t, tester, ui.RoleButton, "Local Duplicate")
+	if state.Target() != "hostid:local-machine" {
+		t.Fatalf("this computer cannot run a chat in a project of Mac Studio: %+v", state)
 	}
 }
 

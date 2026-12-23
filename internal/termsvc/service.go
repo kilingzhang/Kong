@@ -150,24 +150,25 @@ func (s *Service) Create(p kongproto.CreateParams) (kongproto.SessionInfo, error
 
 	now := time.Now().UTC()
 	sess := &session{
-		svc:            s,
-		id:             id,
-		projectID:      strings.TrimSpace(p.ProjectID),
-		agentSessionID: strings.TrimSpace(p.AgentSessionID),
-		initialCwd:     cwd,
-		cwd:            cwd,
-		origCommand:    slices.Clone(p.Command),
-		origEnv:        slices.Clone(p.Env),
-		cols:           cols,
-		rows:           rows,
-		cellW:          8,
-		cellH:          16,
-		scrollback:     p.Scrollback,
-		cursor:         cursorStyle,
-		noBlink:        p.NoBlink,
-		createdAt:      now,
-		updatedAt:      now,
-		subs:           make(map[*mirrorSub]struct{}),
+		svc:              s,
+		id:               id,
+		projectID:        strings.TrimSpace(p.ProjectID),
+		agentSessionID:   strings.TrimSpace(p.AgentSessionID),
+		agentSessionHost: strings.TrimSpace(p.AgentSessionHost),
+		initialCwd:       cwd,
+		cwd:              cwd,
+		origCommand:      slices.Clone(p.Command),
+		origEnv:          slices.Clone(p.Env),
+		cols:             cols,
+		rows:             rows,
+		cellW:            8,
+		cellH:            16,
+		scrollback:       p.Scrollback,
+		cursor:           cursorStyle,
+		noBlink:          p.NoBlink,
+		createdAt:        now,
+		updatedAt:        now,
+		subs:             make(map[*mirrorSub]struct{}),
 	}
 
 	if err := sess.startProcess(cwd, p.Command, true); err != nil {
@@ -254,8 +255,8 @@ func (s *Service) Restart(p kongproto.RestartParams) (kongproto.SessionInfo, err
 }
 
 // BindAgentSession binds an active or exited terminal session to an owning Agent Session.
-func (s *Service) BindAgentSession(terminalID, agentSessionID string) (kongproto.SessionInfo, error) {
-	terminalID = strings.TrimSpace(terminalID)
+func (s *Service) BindAgentSession(p kongproto.BindSessionParams) (kongproto.SessionInfo, error) {
+	terminalID := strings.TrimSpace(p.TerminalID)
 	if terminalID == "" {
 		return kongproto.SessionInfo{}, fmt.Errorf("%w: terminal_id is required", ErrInvalidParams)
 	}
@@ -263,14 +264,14 @@ func (s *Service) BindAgentSession(terminalID, agentSessionID string) (kongproto
 	if sess == nil {
 		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
-	agentSessionID = strings.TrimSpace(agentSessionID)
+	agentSessionID, host := strings.TrimSpace(p.AgentSessionID), strings.TrimSpace(p.AgentSessionHost)
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()
 		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
-	changed := sess.agentSessionID != agentSessionID
-	if changed {
+	changed := sess.agentSessionID != agentSessionID || sess.agentSessionHost != host
+	if sess.agentSessionID != agentSessionID {
 		if err := sess.forgetResourceTerminalLocked(); err != nil {
 			sess.mu.Unlock()
 			return kongproto.SessionInfo{}, err
@@ -279,7 +280,9 @@ func (s *Service) BindAgentSession(terminalID, agentSessionID string) (kongproto
 			sess.resourceProcess.SessionID = agentSessionID
 			s.resourceEvent(sess.resourceProcess)
 		}
-		sess.agentSessionID = agentSessionID
+	}
+	if changed {
+		sess.agentSessionID, sess.agentSessionHost = agentSessionID, host
 		sess.updatedAt = time.Now().UTC()
 	}
 	info := sess.infoLocked()

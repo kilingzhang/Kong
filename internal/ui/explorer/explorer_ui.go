@@ -17,7 +17,6 @@ import (
 type explorerRenderCtx struct {
 	t                *ui.Theme
 	p                kit.Palette
-	m                kit.UIMetrics
 	tx               locales.Messages
 	surf             kit.AgentSurfaceSpec
 	blk              *BlockRef
@@ -33,7 +32,7 @@ type explorerRenderCtx struct {
 	rows             []explorerRow
 }
 
-func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *BlockRef, fadeContent bool, paneW float32) {
+func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *BlockRef, fadeContent bool, paneW float32) {
 	tx := ex.host.Tx(c)
 	if blk == nil {
 		return
@@ -76,7 +75,7 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	rootData := ep.dirs[root]
 	if rootData == nil {
 		if ep.loading[root] {
-			ui.Column(c.Key("explorer-loading-" + blk.ID)).Fill().Center().Gap(8).Children(func() {
+			kit.ShowLoadingLate(c, ui.Column(c.Key("explorer-loading-"+blk.ID)).Fill().Center().Gap(8)).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
 				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
@@ -130,7 +129,6 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	rc := &explorerRenderCtx{
 		t:                t,
 		p:                p,
-		m:                m,
 		tx:               tx,
 		surf:             ex.host.AgentSurfaces(t, p),
 		blk:              blk,
@@ -494,7 +492,7 @@ func (ex *Controller) renderExplorerSortPopover(c *ui.Context, rc *explorerRende
 func (ex *Controller) renderExplorerSearchBar(c *ui.Context, rc *explorerRenderCtx) {
 	p, tx, blk, ep, root := rc.p, rc.tx, rc.blk, rc.ep, rc.root
 	h := float32(28)
-	fontSize := float32(12)
+	fontSize := kit.FontLabel
 	if rc.touch {
 		h = 34
 		fontSize = kit.FontBody
@@ -770,7 +768,6 @@ func (ex *Controller) renderExplorerSplitPreview(c *ui.Context, rc *explorerRend
 	ex.renderFilePreviewBlockWithHost(c, filePreviewRenderOpts{
 		t:           rc.t,
 		p:           rc.p,
-		m:           rc.m,
 		blk:         blk,
 		previewKey:  pKey,
 		hostBlockID: blk.ID,

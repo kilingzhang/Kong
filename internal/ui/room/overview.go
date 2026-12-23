@@ -46,7 +46,7 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 	for _, line := range v.overviewWaiting() {
 		ui.Row(c).FillWidth().MinHeight(size + 10).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(p.Accent)
-			ui.Text(c, line).FontSize(size).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, line.text).FontSize(size).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 	}
 	for i, m := range v.activeMembers() {
@@ -55,8 +55,8 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 		}
 		a := v.activityOf(m)
 		ui.Row(c.Key("room-glance-member-" + v.args.BlockID + "-" + m.ID)).FillWidth().Height(size + 14).Gap(7).AlignItems(ui.Center).Children(func() {
-			v.avatar(c, m, size+6, false)
-			ui.Text(c, m.Name).FontSize(size).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
+			v.face(c, m, size+6)
+			ui.Text(c, m.Name).FontSize(size).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
 			v.activityText(c, a, true)
 		})
 	}
@@ -67,14 +67,13 @@ func (v *view) glance(c *ui.Context, size float32, maxMembers int) {
 			track.Children(func() {
 				ui.Box(c).WidthPercent(float32(done) * 100 / float32(total)).FillHeight().Radius(2).Background(p.Success)
 			})
-			ui.Text(c, tx.RoomTasksProgressFmt(strconv.Itoa(done), strconv.Itoa(total))).FontSize(size - 1).TextColor(p.Muted).SingleLine().Shrink(0)
+			ui.Text(c, tx.RoomTasksProgressFmt(strconv.Itoa(done), strconv.Itoa(total))).FontSize(kit.Smaller(size)).TextColor(p.Muted).SingleLine().Shrink(0)
 		})
 	}
 }
 
-// NeedsYou counts what in a room waits on the person, the things Waiting on
-// you shows above the room's composer, besides a pause of their own: what
-// the sidebar and the overview flag.
+// NeedsYou counts what in a room waits on the person, besides a pause of
+// their own: what the sidebar and the overview flag.
 func (ctrl *Controller) NeedsYou(e *agentchat.RoomEntry, tx locales.Messages) int {
 	v := &view{ctrl: ctrl, tx: tx, e: e, names: names{e: e, tx: tx}}
 	n := len(v.overviewWaiting())
@@ -84,44 +83,54 @@ func (ctrl *Controller) NeedsYou(e *agentchat.RoomEntry, tx locales.Messages) in
 	return n
 }
 
-func (v *view) overviewWaiting() []string {
+// waitLine is something that waits on the person, in words, and what takes the
+// person to it, nil for what has no place of its own.
+type waitLine struct {
+	text string
+	open func()
+}
+
+func (v *view) overviewWaiting() []waitLine {
 	e, tx := v.e, v.tx
-	var out []string
+	var out []waitLine
+	add := func(text string, open func()) { out = append(out, waitLine{text, open}) }
+	atTask := func(t agentproto.RoomTask) func() { return func() { v.show(v.taskRecord(t)) } }
 	if e.State == agentproto.RoomStatePaused {
 		if e.PausedBy == agentproto.RoomAuthorPerson {
-			out = append(out, tx.RoomPausedByYou())
+			add(tx.RoomPausedByYou(), nil)
 		} else {
-			out = append(out, tx.RoomPausedByFmt(v.names.of(e.PausedBy)))
+			add(tx.RoomPausedByFmt(v.names.of(e.PausedBy)), nil)
 		}
 	}
 	if !e.Live() {
 		return out
 	}
 	for _, t := range e.Tasks {
-		if t.State != agentproto.RoomTaskAsking || strings.TrimSpace(t.Question) == "" {
+		if !asks(t) {
 			continue
 		}
 		if m, ok := e.Member(t.Holder); ok {
-			out = append(out, tx.RoomMemberAsksFmt(m.Name, taskTitle(tx, e, t)))
+			add(tx.RoomMemberAsksFmt(m.Name, taskTitle(tx, e, t)), atTask(t))
 		} else {
-			out = append(out, tx.RoomAsksYouFmt(taskTitle(tx, e, t)))
+			add(tx.RoomAsksYouFmt(taskTitle(tx, e, t)), atTask(t))
 		}
 	}
 	if m, ok := v.asked(); ok {
-		out = append(out, tx.RoomMemberWaitsAnswerFmt(m.Name))
+		add(tx.RoomMemberWaitsAnswerFmt(m.Name), func() { v.show(v.askedAt(hearers{to: m.ID})) })
 	}
 	for _, m := range v.activeMembers() {
 		sess, ok := v.ctrl.host.FindSession(m.SessionID)
+		chat := func() { v.ctrl.host.OpenSession(m.SessionID) }
 		switch {
 		case m.Trouble != "":
-			out = append(out, tx.RoomMemberStoppedFmt(m.Name, m.Trouble))
+			add(tx.RoomMemberStoppedFmt(m.Name, v.names.why(m.Trouble)), chat)
 		case ok && sess.PendingApprovalCount > 0:
-			out = append(out, tx.RoomMemberApprovalFmt(m.Name))
+			add(tx.RoomMemberApprovalFmt(m.Name), chat)
 		}
 	}
 	for _, t := range e.Tasks {
-		if t.Waiting && t.State == agentproto.RoomTaskOpen {
-			out = append(out, tx.RoomWaitsFmt(taskTitle(tx, e, t)))
+		if waits(t) {
+			add(tx.RoomWaitsFmt(v.names.quoted(t.ID)), atTask(t))
 		}
 	}
 	return out
@@ -132,42 +141,63 @@ func (v *view) overviewWaiting() []string {
 // how the group ended.
 func (ctrl *Controller) SidebarStatus(e *agentchat.RoomEntry, tx locales.Messages) string {
 	v := &view{ctrl: ctrl, tx: tx, e: e, now: ctrl.now(), names: names{e: e, tx: tx}}
+	text, _ := v.status(true)
+	return text
+}
+
+// status says in a line how the hive goes, and whether it waits on the
+// person. full adds the progress and the conclusion, for a place that shows
+// neither.
+func (v *view) status(full bool) (text string, waiting bool) {
+	e, tx := v.e, v.tx
+	if e.Starting {
+		return tx.RoomStartCalling(), false
+	}
 	if e.State != agentproto.RoomStatePaused || e.PausedBy != agentproto.RoomAuthorPerson {
 		if w := v.overviewWaiting(); len(w) > 0 {
-			return w[0]
+			return w[0].text, true
 		}
 	}
 	switch e.State {
 	case agentproto.RoomStateEnded:
-		return tx.RoomStateEnded()
+		return tx.RoomStateEnded(), false
 	case agentproto.RoomStateFinished:
-		if c := firstLine(e.Conclusion); c != "" {
-			return tx.RoomSidebarDoneFmt(c)
+		if c := firstLine(e.Conclusion); c != "" && full {
+			return tx.RoomSidebarDoneFmt(c), false
 		}
-		return tx.RoomStateFinished()
+		return tx.RoomStateFinished(), false
 	case agentproto.RoomStatePaused:
-		return tx.RoomStatePaused()
+		return tx.RoomStatePaused(), false
 	}
 	active := v.activeMembers()
 	var busy []string
 	for _, m := range active {
+		// Whoever shows as typing in the conversation: one about to stop does not
+		// count.
 		if v.memberBusy(m) {
-			busy = append(busy, m.Name)
+			if on, _ := v.types(v.activityOf(m)); on {
+				busy = append(busy, m.Name)
+			}
 		}
 	}
+	work := tx.RoomSidebarWorkingFmt(joinNames(tx, busy))
+	if full && len(busy) > 2 {
+		// A narrow line has no room for all their names and the progress.
+		work = tx.RoomSidebarWorkingManyFmt(len(busy))
+	}
 	progress := ""
-	if total := len(e.Tasks); total > 0 {
+	if total := len(e.Tasks); total > 0 && full {
 		progress = tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(total))
 	}
 	switch {
 	case len(busy) > 0 && progress != "":
-		return tx.RoomSidebarWorkingFmt(joinNames(tx, busy)) + " · " + progress
+		return work + " · " + progress, false
 	case len(busy) > 0:
-		return tx.RoomSidebarWorkingFmt(joinNames(tx, busy))
+		return work, false
 	case progress != "":
-		return progress
+		return progress, false
 	}
-	return tx.RoomSidebarMetaFmt(len(active))
+	return tx.RoomSidebarMetaFmt(len(active)), false
 }
 
 // title names a hive: one that lives in a chat goes by that chat's title,

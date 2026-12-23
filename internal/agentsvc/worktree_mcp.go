@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -171,14 +170,13 @@ func (s *Service) IsSessionEligibleForWorktreeMCP(sess *agentproto.Session) bool
 	if sess.IsHiddenChild() || sess.IsCreation() {
 		return false
 	}
-	if strings.TrimSpace(sess.UserSelection.ServerID) != "" && !strings.EqualFold(strings.TrimSpace(sess.UserSelection.ServerID), "local") {
-		return false
+	_, proj, ok := s.store.FindSessionAny(sess.ID)
+	if !ok {
+		if proj, ok = s.store.FindProject(sess.ProjectID); !ok {
+			return false
+		}
 	}
-	proj, ok := s.store.FindProject(sess.ProjectID)
-	if !ok || strings.TrimSpace(proj.RootPath) == "" {
-		return false
-	}
-	return hasLocalGitDirFast(proj.RootPath)
+	return s.workspaceOf(*sess, proj).IsGit()
 }
 
 func hasLocalGitDirFast(dir string) bool {
@@ -209,39 +207,25 @@ func (s *Service) HandleWorktreeStatusMCP(ctx context.Context, sessionID string,
 			return nil, fmt.Errorf("invalid worktree_status arguments: %w", err)
 		}
 	}
-	_, targetID, err := s.resolveCallerAndTarget(sessionID, in.SessionID)
+	caller, targetID, err := s.resolveCallerAndTarget(ctx, sessionID, in.SessionID)
 	if err != nil {
 		return nil, err
+	}
+	if at, _, ok := s.chatElsewhere(ctx, targetID); ok {
+		return s.onChatComputer(ctx, at, caller, agentproto.CtrlMCPToolWorktreeStatus, rawArgs)
 	}
 	sess, proj, ok := s.FindSessionAny(targetID)
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
 	inWT := strings.TrimSpace(sess.WorktreePath) != ""
-	isGit := hasLocalGitDirFast(proj.RootPath)
-	cwd := proj.RootPath
-	if inWT {
-		cwd = sess.WorktreePath
-	}
+	workspace := s.workspaceOf(sess, proj)
+	isGit := workspace.IsGit()
 	branch := strings.TrimSpace(sess.Branch)
-	if branch == "" && isGit {
-		branch = currentGitBranchQuick(ctx, cwd)
-	}
 	var dirty []string
-	if isGit && cwd != "" {
-		cmd := exec.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=normal")
-		cmd.Dir = cwd
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-		if out, err := cmd.Output(); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-				if t := strings.TrimSpace(line); t != "" {
-					dirty = append(dirty, t)
-					if len(dirty) >= 50 {
-						break
-					}
-				}
-			}
-		}
+	if isGit {
+		head, changed, _ := workspace.Changed(ctx, sess.WorktreePath)
+		branch, dirty = firstNonEmptyString(branch, head), changed
 	}
 	canHandoff := !inWT && isGit && sess.ArchivedAt == nil && sess.Status != "archived" && !sess.IsHiddenChild()
 	reason := ""
@@ -254,7 +238,7 @@ func (s *Service) HandleWorktreeStatusMCP(ctx context.Context, sessionID string,
 		InWorktree:     inWT,
 		WorktreePath:   sess.WorktreePath,
 		TaskFolderRoot: sess.TaskFolderRoot,
-		ProjectRoot:    proj.RootPath,
+		ProjectRoot:    proj.OwnRoot(),
 		Branch:         branch,
 		IsGitRepo:      isGit,
 		DirtyFiles:     dirty,
@@ -307,15 +291,18 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	if strings.TrimSpace(sess.WorktreePath) != "" {
 		return nil, errors.New("session is already running in a worktree")
 	}
-	if !hasLocalGitDirFast(proj.RootPath) {
-		return nil, errors.New("project is not a local Git repository")
+	workspace := s.workspaceOf(sess, proj)
+	if !workspace.IsGit() {
+		return nil, errors.New("project is not a Git repository")
 	}
-	wtMgr := s.Worktrees()
-	if wtMgr == nil {
-		return nil, errors.New("worktree manager is unavailable")
+	if err := workspace.Ready(); err != nil {
+		return nil, err
 	}
 
-	resolved := s.ResolveWorktreeSettings(proj.ID)
+	resolved, err := workspace.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	branch := strings.TrimSpace(args.Branch)
 	if branch == "" {
 		if strings.TrimSpace(args.ContinuationPrompt) != "" {
@@ -330,25 +317,13 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 		}
 	}
 
-	branchExistedBefore := gitBranchExistsLocal(proj.RootPath, branch)
-	lease, err := wtMgr.Acquire(ctx, WorktreeAcquireOptions{
-		ProjectID:         proj.ID,
-		ProjectRoot:       proj.RootPath,
-		SessionID:         sid,
-		Origin:            agentproto.WorktreeOriginSession,
-		Branch:            branch,
-		BaseRef:           strings.TrimSpace(args.BaseRef),
-		StartFromOrigin:   args.StartFromOrigin,
-		UseBranchHashPath: true,
-	})
+	made, err := workspace.NewWorktree(ctx, agentproto.WorkspaceStrategy{Branch: branch, BaseRef: args.BaseRef, StartFromOrigin: args.StartFromOrigin})
 	if err != nil {
 		return nil, fmt.Errorf("acquire worktree: %w", err)
 	}
 
 	emptyExpected := ""
-	wtPath := lease.Path
-	wtLeaseID := lease.ID
-	wtBranch := lease.Branch
+	wtPath, wtLeaseID, wtBranch := made.Path, made.LeaseID, made.Branch
 	updated, _, err := s.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
 		WorktreePath:         &wtPath,
 		WorktreeLeaseID:      &wtLeaseID,
@@ -356,35 +331,17 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 		ExpectedWorktreePath: &emptyExpected,
 	})
 	if err != nil {
-		_ = wtMgr.Release(context.Background(), lease.ID, true)
-		if !branchExistedBefore {
-			s.deleteBranchBestEffort(proj.RootPath, lease.Branch)
-		}
+		_ = workspace.RemoveWorktree(context.Background(), made)
 		return nil, fmt.Errorf("rebind session workspace (rolled back): %w", err)
 	}
 
 	// Run optional RunOnWorktreeCreate setup script when requested (default true) and PTY is available.
 	shouldRunSetup := args.RunSetupScript == nil || *args.RunSetupScript
 	if shouldRunSetup {
-		if script, hasScript := FindWorktreeSetupScript(proj.Scripts); hasScript {
-			s.wt.worktreeLaunchMu.Lock()
-			pty := s.wt.worktreeSetupPTY
-			s.wt.worktreeLaunchMu.Unlock()
-			if pty != nil {
-				runner := NewWorktreeSetupScriptRunner(pty)
-				if run, runErr := runner.Start(ctx, WorktreeSetupScriptInput{
-					SessionID:    sid,
-					ProjectRoot:  proj.RootPath,
-					WorktreePath: wtPath,
-					Branch:       wtBranch,
-					BaseRef:      strings.TrimSpace(args.BaseRef),
-					Script:       script,
-				}); runErr == nil && !script.Async {
-					select {
-					case <-run.Done:
-					case <-ctx.Done():
-					}
-				}
+		if run, runErr := workspace.RunSetup(ctx, wtPath, wtBranch, args.BaseRef, nil); runErr == nil && run != nil && !run.Async {
+			select {
+			case <-run.Done:
+			case <-ctx.Done():
 			}
 		}
 	}
@@ -404,6 +361,9 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	}
 
 	msg := fmt.Sprintf("Session moved to isolated worktree %s on branch %s.", wtPath, wtBranch)
+	if updated.ProjectHost != "" {
+		msg += fmt.Sprintf(" It is on the project's computer. From the next turn on it is what you see in %s.", updated.MountRoot())
+	}
 	if contScheduled {
 		msg += " A continuation turn has been scheduled in the new worktree; stop this turn now so work resumes in the new workspace."
 	} else {
@@ -473,7 +433,7 @@ func (s *Service) scheduleWorktreeHandoffContinuation(targetSID, prompt, titleSe
 		}
 		turnOpts := agentproto.TurnOptions{
 			IsSchedulerTurn:   true,
-			SkipTranslation:   true,
+			Translation:       agentproto.TranslationSkip,
 			FallbackTitleSeed: titleSeed,
 		}
 		queueIfBusy := func() bool {

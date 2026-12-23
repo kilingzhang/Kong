@@ -86,7 +86,7 @@ type lookField struct {
 }
 
 func (ctl *Controller) renderLookField(c *ui.Context, p kit.Palette, ed lookEditor, f lookField) {
-	h, font := float32(36), float32(14)
+	h, font := float32(36), kit.FontReading
 	if kit.IsPhoneWorkspace(c) {
 		h, font = 44, kit.FontHeading
 	}

@@ -13,6 +13,7 @@ import (
 	"kong/internal/kongproto"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
+	roomui "kong/internal/ui/room"
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 )
@@ -262,7 +263,7 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 }
 
 func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
-	entries := h.a.rooms().Rooms()
+	entries := h.a.rooms().Shown()
 	if len(entries) == 0 {
 		return nil
 	}
@@ -276,14 +277,13 @@ func (h *sidebarHost) SidebarRooms() []sidebarui.RoomRow {
 		}
 		tx := h.a.msg()
 		r := sidebarui.RoomRow{Key: e.Key, Home: e.Home, Title: e.Title, ProjectID: e.ProjectID, State: e.State,
-			Done: e.DoneCount(), Total: len(e.Tasks), Busy: h.a.roomBusy(e),
+			Done: e.DoneCount(), Total: len(e.Tasks), ChangedMs: e.ChangedMs,
 			Waiting: h.a.roomUI().NeedsYou(e, tx), Status: h.a.roomUI().SidebarStatus(e, tx)}
+		r.Busy, r.BusySinceMs = h.a.roomBusy(e)
+		r.Looks = roomui.Looks(e)
 		for _, m := range e.Members {
 			if m.SessionID != "" {
 				r.MemberSessions = append(r.MemberSessions, m.SessionID)
-			}
-			if !m.Left {
-				r.Agents = append(r.Agents, m.Agent)
 			}
 		}
 		out = append(out, r)

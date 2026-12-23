@@ -824,6 +824,8 @@ func cloneProject(p agentproto.Project) agentproto.Project {
 	}
 	p.ApprovalRules = agentproto.CloneProjectApprovalRules(p.ApprovalRules)
 	p.TrackedRepos = slices.Clone(p.TrackedRepos)
+	p.ExtraRoots = slices.Clone(p.ExtraRoots)
+	p.Host = p.Host.Clone()
 	return p
 }
 
@@ -839,7 +841,7 @@ func (s *Store) FindSessionAny(sessionID string) (agentproto.Session, agentproto
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), cloneProject(s.projects[j]), true
+				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
 			}
 		}
 	}
@@ -861,7 +863,7 @@ func (s *Store) FindSessionByThreadIDAny(threadID string) (agentproto.Session, a
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), cloneProject(s.projects[j]), true
+				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
 			}
 		}
 	}
@@ -909,7 +911,7 @@ func (s *Store) CreateSideChatSession(parent agentproto.Session, title string, s
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
 	}
-	if err := s.appendSessionLocked(sideChat); err != nil {
+	if err := s.appendSessionLocked(&sideChat); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(sideChat), s.snapshotLocked(), nil

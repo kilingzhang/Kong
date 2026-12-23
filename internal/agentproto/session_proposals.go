@@ -38,6 +38,7 @@ type SessionProposalMeta struct {
 	Context            string                        `json:"context,omitempty"` // "fresh" | "fork"
 	SourceSessionID    string                        `json:"source_session_id,omitempty"`
 	Background         string                        `json:"background,omitempty"`
+	Agent              string                        `json:"agent,omitempty"`
 	Model              string                        `json:"model,omitempty"`
 	ReasoningEffort    string                        `json:"reasoning_effort,omitempty"`
 	RuntimeMode        string                        `json:"runtime_mode,omitempty"`

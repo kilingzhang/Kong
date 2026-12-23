@@ -219,6 +219,9 @@ rust_row "16 Two roads trading places: at most 3 moves in 5 minutes" \
   path_select::tests::roads_trading_places_settle
 row "17 Tailnet under a one-way ACL: on the tailnet road" \
   "./internal/transport/meshconn TestLinkTailnetPathThroughOneWayACL"
+row "18 4,700 requests on one link, however each ended" \
+  "./internal/transport/meshconn TestLinkStreamsAreFreeOnceClosed" \
+  "./internal/kongrpc TestBreakerIgnoresCallsThatGotNoStream"
 row "   Zero work at rest; no stranger dialed" \
   "./internal/transport/meshconn TestLinkAtRestOnlyKeepsAlive"
 

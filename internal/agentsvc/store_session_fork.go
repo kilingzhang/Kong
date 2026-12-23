@@ -72,12 +72,11 @@ func (s *Store) CreateForkedSession(src agentproto.Session, newThreadID, title, 
 			binding = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 				Driver:             active.Driver,
 				ProviderInstanceID: active.ProviderInstanceID,
-				ServerID:           active.ServerID,
 			})
 		}
-		forked.BindProviderThread(binding.Driver, binding.ProviderInstanceID, binding.ServerID, newThreadID, nowMs)
+		forked.BindProviderThread(binding.Driver, binding.ProviderInstanceID, newThreadID, nowMs)
 	}
-	if err := s.appendSessionLocked(forked); err != nil {
+	if err := s.appendSessionLocked(&forked); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(forked), s.snapshotLocked(), nil
@@ -105,11 +104,10 @@ func ForkSelectionProfiles(src agentproto.Session, model, effort string) (native
 }
 
 // sameForkProvider reports whether a native forked thread can back both
-// execution selections without crossing providers or remote hosts.
+// execution selections without crossing providers.
 func sameForkProvider(a, b agentproto.ExecutionProfile) bool {
 	an := agentproto.NormalizeExecutionProfile(a)
 	bn := agentproto.NormalizeExecutionProfile(b)
 	return strings.EqualFold(strings.TrimSpace(an.Driver), strings.TrimSpace(bn.Driver)) &&
-		strings.TrimSpace(an.ProviderInstanceID) == strings.TrimSpace(bn.ProviderInstanceID) &&
-		strings.TrimSpace(an.ServerID) == strings.TrimSpace(bn.ServerID)
+		strings.TrimSpace(an.ProviderInstanceID) == strings.TrimSpace(bn.ProviderInstanceID)
 }

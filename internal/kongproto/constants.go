@@ -23,6 +23,10 @@ const (
 	// FeatureMeshRouting advertises cross-node request routing (`node_id`),
 	// delegated principal checks, and aggregated mesh views over one gateway link.
 	FeatureMeshRouting = "mesh_routing_v1"
+
+	// FeatureChatHome is on the card of a computer that keeps the chats of its
+	// agents, also those in another computer's project (docs/specs/chat-home.md).
+	FeatureChatHome = "chat_home"
 )
 
 // Error codes aligned with the control API specification.
@@ -40,6 +44,9 @@ const (
 	ErrCodeTranslationFailed = "translation_failed"
 	ErrCodeNoMatchingDevice  = "no_matching_device"
 	ErrCodeMountUnavailable  = "mount_unavailable"
+	// ErrCodeFilesOffline answers a message to a chat whose project is on
+	// another computer, Device, while that one is offline.
+	ErrCodeFilesOffline = "files_offline"
 )
 
 // PrincipalTier classifies post-admission business permissions into strictly two tiers.

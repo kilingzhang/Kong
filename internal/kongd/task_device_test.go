@@ -5,12 +5,10 @@ package kongd
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
-	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -51,43 +49,59 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForMeshNodeOnline(t, ctx, localClient, peerID)
-	root := t.TempDir()
-	project, _, err := local.agent.AddProject("shared checkout", root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	create := func(req *kongproto.DeviceRequirements) (string, error) {
+	pick := func(req kongproto.DeviceRequirements) (string, error) {
 		var out struct {
-			Session agentproto.Session `json:"session"`
+			HostID string `json:"host_id"`
 		}
-		err := localClient.Call(ctx, "agent.session.create", map[string]any{
-			"project_id": project.ID, "device_requirements": req,
-		}, &out)
-		return pathfmt.NormalizeServerID(out.Session.UserSelection.ServerID), err
+		err := localClient.Call(ctx, "mesh.device.pick", map[string]any{"requirements": req}, &out)
+		return out.HostID, err
 	}
-	for _, test := range []struct {
-		name string
-		req  *kongproto.DeviceRequirements
+	labeled := kongproto.DeviceRequirements{Labels: []string{"IOS", "构建"}, MinFreeDiskBytes: 1}
+	none := func(name string, req kongproto.DeviceRequirements) {
+		t.Helper()
+		var apiErr *kongproto.APIError
+		if got, err := pick(req); !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeNoMatchingDevice {
+			t.Fatalf("%s: picked %q, %v", name, got, err)
+		}
+	}
+	setPeerMounts(local, kongproto.AttachedWorkspaceStatusReady)
+	for name, test := range map[string]struct {
+		req  kongproto.DeviceRequirements
 		want string
 	}{
-		{"default", nil, pathfmt.LocalServerID},
-		{"both devices idle", &kongproto.DeviceRequirements{}, pathfmt.LocalServerID},
-		{"worker labels and disk space", &kongproto.DeviceRequirements{Labels: []string{"IOS", "构建"}, MinFreeDiskBytes: 1}, workerCard.HostID},
+		"both devices idle":            {kongproto.DeviceRequirements{}, local.hostID},
+		"worker labels and disk space": {labeled, workerCard.HostID},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := create(test.req)
-			if err != nil || got != test.want {
-				t.Fatalf("execution device = %q, want %q; error %v", got, test.want, err)
-			}
-		})
+		if got, err := pick(test.req); err != nil || got != test.want {
+			t.Fatalf("%s: picked %q, want %q; error %v", name, got, test.want, err)
+		}
 	}
-	count := len(local.agent.Index().Sessions)
-	var apiErr *kongproto.APIError
-	if _, err := create(&kongproto.DeviceRequirements{Labels: []string{"missing"}}); !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeNoMatchingDevice || len(local.agent.Index().Sessions) != count {
-		t.Fatalf("an unmatched requirement must return the placement error before creating a session: %v", err)
+	none("a label nobody has", kongproto.DeviceRequirements{Labels: []string{"missing"}})
+
+	// Any other computer than the one with the project has to open its files.
+	setPeerMounts(local, kongproto.AttachedWorkspaceStatusFSKitDisabled)
+	none("a computer that cannot open files", labeled)
+	if got, err := local.selectTaskDevice(ctx, labeled, workerCard.HostID); err != nil || got != workerCard.HostID {
+		t.Fatalf("a project of the worker itself: picked %q, %v", got, err)
 	}
-	if _, err := local.selectTaskDevice(ctx, kongproto.DeviceRequirements{Labels: []string{"iOS"}}, filepath.Join(root, "missing")); err == nil {
-		t.Fatal("a labeled device without the checkout was selected")
+}
+
+// setPeerMounts sets whether the computers s knows can open the files of
+// another one. The mounts are made up in tests, whatever the machine running
+// them can mount.
+func setPeerMounts(s *Server, status string) {
+	h := s.transports.peerHub
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, peer := range h.peers {
+		peer.mu.Lock()
+		if peer.caps.card != nil {
+			card := *peer.caps.card
+			card.Capabilities.SupportsAttachedWorkspace = status == kongproto.AttachedWorkspaceStatusReady
+			card.Capabilities.AttachedWorkspaceStatus = status
+			peer.caps.card = &card
+		}
+		peer.mu.Unlock()
 	}
 }
 

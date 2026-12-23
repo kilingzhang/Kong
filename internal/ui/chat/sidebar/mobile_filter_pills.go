@@ -228,7 +228,7 @@ func (s *Controller) renderMobileStatusFilterScrollPills(c *ui.Context, a mobile
 				pillBg = p.Hover
 				fg = p.Text
 			}
-			btn.Children(func() {
+			kit.HoldSelection(c, btn, func() {
 				vis := ui.Box(c).Fill().Padding(0, pillPadX).Radius(18).Center()
 				if !active {
 					vis.Background(pillBg)
@@ -336,14 +336,14 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 		sec := base
 		sec.families, sec.sectionY = args.pinned, curY
 		s.renderAgentPinnedShelf(c, sec)
-		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, base.m, false, args.pinned, rowGap, activeSessionID) + args.listGap
+		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, false, args.pinned, rowGap, activeSessionID) + args.listGap
 		rendered = true
 	}
 	if len(args.recents) > 0 {
 		sec := base
 		sec.families, sec.sectionY = args.recents, curY
 		s.renderAgentRecentsShelf(c, sec)
-		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, base.m, false, args.recents, rowGap, activeSessionID) + args.listGap
+		curY += hdrH + rowGap + s.sectionFamiliesHeight(c, false, args.recents, rowGap, activeSessionID) + args.listGap
 		rendered = true
 	}
 
@@ -354,7 +354,7 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 		s.renderAgentWorkingDrawer(c, sec)
 		curY += 4 + drawerHdrH + args.listGap
 		if s.shelves.WorkingExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, base.m, false, args.working, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, false, args.working, 2, activeSessionID)
 		}
 		rendered = true
 	} else {
@@ -366,7 +366,7 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 		s.renderAgentScheduledDrawer(c, sec)
 		curY += 4 + drawerHdrH + args.listGap
 		if s.shelves.ScheduledExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, base.m, false, args.scheduled, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, false, args.scheduled, 2, activeSessionID)
 		}
 		rendered = true
 	} else {
@@ -378,7 +378,7 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 		s.renderAgentOlderDrawer(c, sec)
 		curY += 4 + drawerHdrH + args.listGap
 		if s.shelves.OlderExpanded {
-			curY += 1 + s.sectionFamiliesHeight(c, base.m, false, args.older, 2, activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, false, args.older, 2, activeSessionID)
 		}
 		rendered = true
 	} else {
@@ -443,12 +443,11 @@ func (s *Controller) renderPhoneFilteredShelf(c *ui.Context, sec sidebarSectionA
 	const rowGap float32 = 6
 	hdrH := s.sidebarShelfHeaderHeight()
 	rowsTopY := sec.sectionY + hdrH + rowGap
-	ui.Column(c.Key(spec.secKey)).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
-		s.renderAgentShelfHeader(c, sec.sideTones, sec.m, spec.hdrKey, spec.label)
+	kit.HoldSelection(c, ui.Column(c.Key(spec.secKey)).Gap(rowGap).MinWidth(0).Shrink(0), func() {
+		s.renderAgentShelfHeader(c, sec.sideTones, spec.hdrKey, spec.label)
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
 			p:               sec.p,
-			m:               sec.m,
 			tx:              sec.tx,
 			families:        sec.families,
 			activeSessionID: sec.activeSessionID,
@@ -463,7 +462,7 @@ func (s *Controller) renderPhoneFilteredShelf(c *ui.Context, sec sidebarSectionA
 			drag:            sec.drag,
 		})
 	})
-	return hdrH + rowGap + s.sectionFamiliesHeight(c, sec.m, spec.compact, sec.families, rowGap, sec.activeSessionID)
+	return hdrH + rowGap + s.sectionFamiliesHeight(c, spec.compact, sec.families, rowGap, sec.activeSessionID)
 }
 
 func (s *Controller) renderPhoneSessionEmptyState(c *ui.Context, sec sidebarSectionArgs, args sidebarSessionListsArgs, curY float32) {

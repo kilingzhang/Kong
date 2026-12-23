@@ -113,7 +113,8 @@ type OfflineStripOpts struct {
 	CardBorder    ui.Color
 	TextSecondary ui.Color
 	BlockID       string
-	ServerID      string
+	ServerID      string // the computer the chat lives on
+	FilesServerID string // the one with its files
 	SidePad       float32
 	InsetStart    float32
 	InsetEnd      float32

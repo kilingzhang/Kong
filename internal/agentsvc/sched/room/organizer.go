@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"kong/internal/agentproto"
@@ -28,11 +29,12 @@ var ErrNoRoom = errors.New("room: no such room")
 // effects are what the organizer does outside its lock: waking members and
 // marking sessions as members.
 type effects struct {
-	wakes   []wakeCall
-	bind    []bindCall
+	wakes   []newsCall
+	bind    []newsCall
 	refresh []refreshCall
 	merges  []mergeCall
 	fails   []failCall
+	back    []backCall
 }
 
 // failCall fails the asks waiting on a session that cannot answer them.
@@ -44,46 +46,24 @@ type refreshCall struct{ roomID, member, sessionID, branch string }
 // mergeCall brings a finished task's work into the room branch.
 type mergeCall struct{ roomID, task string }
 
-type wakeCall struct {
-	roomID, member, sessionID, prompt string
-}
-
-type bindCall struct {
-	sessionID string
-	binding   *agentproto.RoomBinding // nil clears it
-	title     string                  // a new title for the session, when set
-}
-
 func (fx *effects) add(o effects) {
 	fx.wakes = append(fx.wakes, o.wakes...)
 	fx.bind = append(fx.bind, o.bind...)
 	fx.refresh = append(fx.refresh, o.refresh...)
 	fx.merges = append(fx.merges, o.merges...)
 	fx.fails = append(fx.fails, o.fails...)
+	fx.back = append(fx.back, o.back...)
 }
 
 func (m *Module) apply(ctx context.Context, fx effects) {
 	if m.host == nil {
 		return
 	}
+	// The records say these happen, though the call that led to them may be
+	// cut off: its agent was stopped, or its computer went away.
+	ctx = context.WithoutCancel(ctx)
 	for _, b := range fx.bind {
-		binding, title := b.binding, b.title
-		if cur, _, ok := m.host.FindSession(b.sessionID); ok && sameBinding(cur.Schedulers.Room, binding) && (title == "" || cur.Title == title) {
-			// Already bound, as after a restart: touching the session would
-			// move it up the sidebar as if it had done something.
-			continue
-		}
-		if _, err := m.host.UpdateSession(b.sessionID, func(s *agentproto.Session) {
-			s.Schedulers.Room = binding.Clone()
-			if title != "" {
-				s.Title = title
-			}
-		}); err == nil {
-			// Joining or leaving a room changes the session's tools.
-			if gw := m.host.Gateway(); gw != nil {
-				gw.NotifyToolsChanged(b.sessionID)
-			}
-		}
+		_ = m.tell(ctx, b)
 	}
 	if af, ok := m.host.(AskFailer); ok {
 		for _, f := range fx.fails {
@@ -100,16 +80,19 @@ func (m *Module) apply(ctx context.Context, fx effects) {
 			m.mu.Unlock()
 		}
 	}
+	for _, b := range fx.back {
+		m.goBack(ctx, b)
+	}
 	for _, mc := range fx.merges {
 		if _, err := m.mergeTask(ctx, mc.roomID, mc.task, true); err == nil {
 			defer m.organize(ctx, mc.roomID, "")
 		}
 	}
 	for _, w := range fx.wakes {
-		if err := m.host.WakeSession(ctx, w.sessionID, w.prompt, nil, nil); err != nil {
+		if err := m.tell(ctx, w); err != nil {
 			m.mu.Lock()
-			if lr := m.rooms[w.roomID]; lr != nil {
-				lr.queued[w.member] = false
+			if lr := m.rooms[w.news.RoomID]; lr != nil {
+				lr.queued[w.news.MemberID] = false
 			}
 			m.mu.Unlock()
 		}
@@ -132,11 +115,7 @@ func (m *Module) commitLocked(lr *liveRoom, recs ...agentproto.RoomRecord) error
 	if m.onChanged != nil {
 		m.onChanged(next.id)
 	}
-	if bot := next.open.Bot; bot != "" && m.tellBot != nil {
-		if text, end := botNews(next, recs); text != "" {
-			m.tellBot(bot, next.id, text, end)
-		}
-	}
+	m.tellBotLocked(lr, recs)
 	return nil
 }
 
@@ -152,7 +131,7 @@ func (m *Module) wakeLocked(lr *liveRoom, member, why string, note agentproto.Ro
 	if lr.rounds >= maxRounds {
 		if !lr.state.paused && lr.state.phase != phaseFinished {
 			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{
-				On: true, By: agentproto.RoomAuthorKong, Why: fmt.Sprintf("%d rounds without you: say something to let the room go on", maxRounds),
+				On: true, By: agentproto.RoomAuthorKong, Why: agentproto.RoomWhyRounds.Text(strconv.Itoa(maxRounds)),
 			}})
 		}
 		return effects{}, false
@@ -167,7 +146,9 @@ func (m *Module) wakeLocked(lr *liveRoom, member, why string, note agentproto.Ro
 		Ref:    lr.state.id,
 		Body:   strings.ReplaceAll(why, "</kong_system_event>", ""),
 	})
-	return effects{wakes: []wakeCall{{roomID: lr.state.id, member: member, sessionID: mem.SessionID, prompt: prompt}}}, true
+	wake := newsTo(lr.state.id, *mem)
+	wake.news.Wake = prompt
+	return effects{wakes: []newsCall{wake}}, true
 }
 
 // memberStatus is what the organizer knows about a member's session.
@@ -178,10 +159,14 @@ func (m *Module) statuses(roomID, resting string) map[string]memberStatus {
 	m.mu.Lock()
 	lr := m.rooms[roomID]
 	var members []agentproto.RoomMember
+	known := map[string]memberStatus{}
+	unsure := map[string]bool{}
 	if lr != nil {
 		for _, mem := range lr.state.members {
 			if !mem.Left {
 				members = append(members, mem)
+				known[mem.ID] = memberStatus{busy: lr.inTurn[mem.ID], gone: lr.gone[mem.ID]}
+				unsure[mem.ID] = lr.unsure[mem.ID]
 			}
 		}
 	}
@@ -191,21 +176,27 @@ func (m *Module) statuses(roomID, resting string) map[string]memberStatus {
 		if m.host == nil {
 			continue
 		}
-		sess, _, ok := m.host.FindSession(mem.SessionID)
-		if !ok {
-			out[mem.ID] = memberStatus{gone: true}
-			continue
-		}
-		busy := sess.Status == "running"
-		if wh, ok := m.host.(agentsvc.SessionWorkHost); ok && wh.SessionHasActiveWork(mem.SessionID) {
-			busy = true
+		st := known[mem.ID]
+		if m.chatAt(mem.Computer, mem.SessionID) != "" {
+			// Its turns are asked for and reported here.
+			st.busy = st.busy || unsure[mem.ID] && m.mayWork(mem)
+		} else if sess, _, ok := m.host.FindSession(mem.SessionID); ok {
+			st = memberStatus{busy: m.working(sess)}
+		} else {
+			st = memberStatus{gone: true}
 		}
 		if mem.ID == resting {
-			busy = false
+			st.busy = false
 		}
-		out[mem.ID] = memberStatus{busy: busy}
+		out[mem.ID] = st
 	}
 	return out
+}
+
+// working says whether a chat here is in a turn, or has work that goes on.
+func (m *Module) working(sess agentproto.Session) bool {
+	wh, ok := m.host.(agentsvc.SessionWorkHost)
+	return sess.Status == "running" || ok && wh.SessionHasActiveWork(sess.ID)
 }
 
 // organize applies the organizer's rules to a room (docs/specs/hive.md 4.4).
@@ -235,13 +226,13 @@ func (m *Module) leaveLocked(lr *liveRoom, st map[string]memberStatus) effects {
 			continue
 		}
 		if s.phase == phaseReviewing && s.reviewer == mem.ID {
-			fx.add(m.startReviewLocked(lr, mem.ID, "its session is gone"))
+			fx.add(m.startReviewLocked(lr, mem.ID, agentproto.RoomWhySessionGone.Text()))
 			if lr.state.reviewer == mem.ID {
 				continue // nobody took the review over; the member stays until somebody does
 			}
 		}
-		recs := m.freeRecords(lr, mem.ID, mem.Name+"'s session is gone")
-		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMemberLeft, MemberLeft: &agentproto.RoomMemberLeft{Member: mem.ID, Why: "its session is gone"}})
+		recs := m.freeRecords(lr, mem.ID, agentproto.RoomWhySessionGoneOf.Text(mem.Name))
+		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMemberLeft, MemberLeft: &agentproto.RoomMemberLeft{Member: mem.ID, Why: agentproto.RoomWhySessionGone.Text()}})
 		if m.commitLocked(lr, recs...) == nil {
 			delete(m.bySession, mem.SessionID)
 		}
@@ -254,7 +245,7 @@ func (m *Module) leaveLocked(lr *liveRoom, st map[string]memberStatus) effects {
 		_ = m.commitLocked(lr, recs...)
 	}
 	for _, mem := range gone {
-		why := fmt.Sprintf("%s's computer is out of reach", mem.Name)
+		why := agentproto.RoomWhyComputerAway.Text(mem.Name)
 		fx.fails = append(fx.fails, failCall{sessionID: mem.SessionID, why: why})
 		if lr.state.phase == phaseReviewing && lr.state.reviewer == mem.ID {
 			fx.add(m.startReviewLocked(lr, mem.ID, why))
@@ -400,7 +391,7 @@ func (m *Module) organizeLocked(lr *liveRoom, st map[string]memberStatus) effect
 			continue
 		}
 		// Given out once and still nobody can do it: it waits for the person.
-		if m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: t.ID, Action: agentproto.RoomTaskWait, Reason: "nobody in the room could do it"}}) == nil {
+		if m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: t.ID, Action: agentproto.RoomTaskWait, Reason: agentproto.RoomWhyNobodyCould.Text()}}) == nil {
 			s = lr.state
 		}
 	}
@@ -441,30 +432,49 @@ func (m *Module) freeRecords(lr *liveRoom, member, why string) []agentproto.Room
 // reminder and is then freed, and a member that cannot go on gives its
 // tasks back (docs/specs/hive.md 4.4, 4.6).
 func (m *Module) OnSessionIdle(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) error {
-	root := ""
-	if s != nil && m.host != nil {
-		root = s.WorktreePath
-		if root == "" {
-			if _, proj, ok := m.host.FindSession(s.ID); ok {
-				root = proj.RootPath
-			}
-		}
-	}
-	m.mu.Lock()
-	lr, member, ok := m.memberForLocked(s)
-	if !ok {
-		m.mu.Unlock()
+	if s == nil {
 		return nil
 	}
-	fx := m.restLocked(lr, member, root, outcome)
+	root := s.WorktreePath
+	if root == "" && m.host != nil {
+		if _, proj, ok := m.host.FindSession(s.ID); ok {
+			root = proj.OwnRoot()
+		}
+	}
+	hive := roomElsewhere(s)
+	switch {
+	case hive == "":
+		m.turnEnded(ctx, s.ID, "", turnEnd(root, outcome))
+	case outcome.ProjectAway():
+		m.reportLost(hive, s)
+	default:
+		m.reportTurn(hive, s, turnEnd(root, outcome))
+	}
+	return nil
+}
+
+// turnEnded goes on with a room once the turn of a member has ended. from is
+// the computer the member's chat is on, "" for this one.
+func (m *Module) turnEnded(ctx context.Context, sessionID, from string, end agentproto.RoomTurnEnd) {
+	m.mu.Lock()
+	lr, member, ok := m.seatLocked(sessionID, from)
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	if !lr.inTurn[member] && end.Heard {
+		lr.heard[member] = true // this computer restarted since the turn began
+	}
+	delete(lr.unsure, member)
+	delete(lr.cutOff, member)
+	fx := m.restLocked(lr, member, end)
 	roomID := lr.state.id
 	m.mu.Unlock()
 	m.apply(ctx, fx)
 	m.organize(ctx, roomID, member)
-	return nil
 }
 
-func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.TurnOutcome) effects {
+func (m *Module) restLocked(lr *liveRoom, member string, end agentproto.RoomTurnEnd) effects {
 	var fx effects
 	mem, ok := lr.state.member(member)
 	if !ok || mem.Left || lr.state.phase == phaseEnded {
@@ -473,38 +483,39 @@ func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.
 	name := mem.Name
 	// A wake sent while the turn ran is still on its way, unless the person
 	// stopped the member, which drops it.
-	if !lr.inTurn[member] || outcome.Status == "interrupted" {
+	if !lr.inTurn[member] || end.Status == "interrupted" {
 		lr.queued[member] = false
 	}
 	lr.inTurn[member] = false
 	replied := lr.heard[member]
 	if lr.heard[member] {
 		lr.heard[member] = false
-		reply := strings.TrimSpace(firstNonEmpty(outcome.AssistantItemText, outcome.AssistantText))
-		if reply != "" && !strings.EqualFold(reply, passReply) && outcome.Status == "completed" {
-			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: member, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: reply, To: agentproto.RoomAuthorPerson}})
+		if end.Reply != "" && !strings.EqualFold(end.Reply, passReply) && end.Status == "completed" {
+			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: member, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: end.Reply, To: agentproto.RoomAuthorPerson}})
 		}
 	}
-	fx.add(m.evidenceLocked(lr, member, root, outcome))
-	switch outcome.Status {
+	fx.add(m.evidenceLocked(lr, member, end))
+	switch end.Status {
+	case "completed":
+		m.goesOnLocked(lr, member)
 	case "interrupted":
 		// Stopping any member pauses the whole room until the person speaks.
 		lr.joining[member] = false
 		if !lr.state.paused && lr.state.phase != phaseFinished {
-			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorPerson, Why: "you stopped " + name}})
+			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorPerson, Why: agentproto.RoomWhyYouStopped.Text(name)}})
 		}
 		return fx
 	case "failed":
 		lr.joining[member] = false
-		why := strings.TrimSpace(outcome.ErrorText)
+		why := end.Error
 		if why == "" {
-			why = "its turn failed"
+			why = agentproto.RoomWhyTurnFailed.Text()
 		}
 		why = agentproto.TruncateRunes(why, 200)
 		if lr.state.phase == phaseReviewing && lr.state.reviewer == member {
-			fx.add(m.startReviewLocked(lr, member, name+" cannot go on: "+why))
+			fx.add(m.startReviewLocked(lr, member, agentproto.RoomWhyCannotGoOn.Text(name, why)))
 		}
-		recs := m.freeRecords(lr, member, name+" cannot go on: "+why)
+		recs := m.freeRecords(lr, member, agentproto.RoomWhyCannotGoOn.Text(name, why))
 		if mem.Trouble == "" && !(lr.state.phase == phaseReviewing && lr.state.reviewer == member) {
 			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: member, Why: why}})
 		}
@@ -590,6 +601,19 @@ func (m *Module) restLocked(lr *liveRoom, member, root string, outcome agentsvc.
 	return fx
 }
 
+// goesOnLocked records that a member that was stuck has worked again, unless
+// it is kept from work for want of its own copy, which a turn does not mend.
+func (m *Module) goesOnLocked(lr *liveRoom, member string) {
+	mem, ok := lr.state.member(member)
+	if !ok || mem.Stuck == "" {
+		return
+	}
+	if why, _ := agentproto.ParseRoomWhy(mem.Trouble); why == agentproto.RoomWhyNoCopy {
+		return
+	}
+	_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: member, Clear: true}})
+}
+
 // standsStillLocked reports whether a room that splits its work has nothing
 // to move it on: no task on the list, nobody working or about to, and no
 // word from a member since the last thing Kong or the person did.
@@ -622,7 +646,7 @@ func (m *Module) nudgeLocked(lr *liveRoom, member, name string) effects {
 	}
 	lr.reminded[member] = false
 	_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{
-		On: true, By: agentproto.RoomAuthorKong, Why: name + " stopped twice without putting anything in the room: say what to do next",
+		On: true, By: agentproto.RoomAuthorKong, Why: agentproto.RoomWhyIdle.Text(name),
 	}})
 	return effects{}
 }

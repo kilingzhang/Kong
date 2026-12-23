@@ -458,7 +458,7 @@ func TestCodexHooksListParameterModesAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "01999999-0000-4000-8000-000000000001", 1)
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "01999999-0000-4000-8000-000000000001", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestCodexHooksListParameterModesAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Store().UpdateSession(claudeSess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 1)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-1", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +563,7 @@ func TestRealCodexBinaryHooksListWithLoadedAndUnloadedThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "01999999-0000-4000-8000-000000000099", 1)
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "01999999-0000-4000-8000-000000000099", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func TestRealCodexBinaryHooksListWithLoadedAndUnloadedThread(t *testing.T) {
 		t.Fatalf("ensureThreadForSession: %v", err)
 	}
 	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(s *agentproto.Session) bool {
-		s.BindProviderThread(agentproto.DriverCodex, "codex:default", "", thID, 2)
+		s.BindProviderThread(agentproto.DriverCodex, "codex:default", thID, 2)
 		return true
 	}); err != nil {
 		t.Fatal(err)

@@ -21,10 +21,10 @@ type rdMobilePiPDragState struct {
 }
 
 type rdMobilePiPBoundsArgs struct {
-	viewW, viewH             float32
+	viewW, viewH            float32
 	top, right, bottom, left float32
-	anchorRight              float32
-	anchorBottom             float32
+	anchorRight             float32
+	anchorBottom            float32
 }
 
 func rdMobilePiPDragBounds(a rdMobilePiPBoundsArgs) (ui.Rect, float32, float32, float32, float32) {

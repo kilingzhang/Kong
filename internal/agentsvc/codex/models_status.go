@@ -211,6 +211,7 @@ func (d *Driver) CachedDaemonStatus() agentproto.DaemonStatus {
 	binPath := d.procState.binPath
 	localModels := agentproto.CloneModelOptions(d.catalog.cachedModels)
 	localAccount := d.catalog.lastAccount
+	loginExpired := d.catalog.loginExpired
 	authState := d.authState
 	d.mu.RUnlock()
 
@@ -231,6 +232,7 @@ func (d *Driver) CachedDaemonStatus() agentproto.DaemonStatus {
 			ver = cachedVer
 		}
 	}
+	localAccount.LoginExpired = loginExpired && !localAccount.SignedIn
 	return agentproto.DaemonStatus{
 		Running:       running,
 		CodexPath:     binPath,
@@ -274,6 +276,8 @@ func (d *Driver) DaemonStatus(ctx context.Context) agentproto.DaemonStatus {
 			}
 		}
 		d.mu.Lock()
+		d.catalog.loginExpired = d.catalog.loginExpired && !st.Account.SignedIn
+		st.Account.LoginExpired = d.catalog.loginExpired
 		d.catalog.lastAccount = st.Account
 		d.mu.Unlock()
 	} else {

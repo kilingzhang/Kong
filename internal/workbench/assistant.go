@@ -64,11 +64,11 @@ func NormalizeMarkdownText(text string) string {
 
 // RenderNormalizedMarkdown renders Markdown text that has already passed
 // through NormalizeMarkdownText.
-func RenderNormalizedMarkdown(c *ui.Context, text string, opts *markdown.Options, streaming bool) ui.Element {
+func RenderNormalizedMarkdown(c *ui.Context, text string, opts *markdown.Options) ui.Element {
 	if opts == nil {
 		opts = &defaultMarkdownOptions
 	}
-	return streamreveal.RenderMarkdown(c, text, opts, streaming)
+	return streamreveal.View(c, text, opts)
 }
 
 // MarkdownRevealed reports whether a Markdown element finished streaming reveal.
@@ -79,5 +79,5 @@ func MarkdownRevealed(el ui.Element) bool {
 // RenderMarkdown renders Markdown with the streaming parser when streaming is true.
 func RenderMarkdown(c *ui.Context, text string, opts *markdown.Options, streaming bool) ui.Element {
 	text = NormalizeMarkdownText(text)
-	return RenderNormalizedMarkdown(c, text, opts, streaming)
+	return streamreveal.RenderMarkdown(c, text, opts, streaming)
 }

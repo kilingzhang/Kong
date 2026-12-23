@@ -17,6 +17,8 @@ type roomsTestHost struct {
 	rooms   map[string][]agentproto.Room
 	records map[string][]agentproto.RoomRecord // by raw room id
 	calls   []string
+	// opened answers a call that opens a room.
+	opened func(id string) (agentproto.Room, error)
 }
 
 func (h *roomsTestHost) NormalizeServerID(id string) string {
@@ -37,6 +39,14 @@ func (h *roomsTestHost) SplitServerEntityID(id string) (string, string) {
 	}
 	sid, raw, _ := strings.Cut(id[1:], "/")
 	return sid, raw
+}
+
+// ServerIDForDevice knows the computers that are connected: device "x" is "x-server".
+func (h *roomsTestHost) ServerIDForDevice(hostID string) string {
+	if sid := hostID + "-server"; slices.Contains(h.hosts, sid) {
+		return sid
+	}
+	return hostID
 }
 func (h *roomsTestHost) HasControlBackendFor(sid string) bool { return slices.Contains(h.hosts, sid) }
 func (h *roomsTestHost) ServerIDs() []string                  { return h.hosts }
@@ -66,6 +76,15 @@ func (h *roomsTestHost) CallServerNode(_ context.Context, sid, method string, pa
 				break
 			}
 		}
+	case "agent.room.open":
+		if h.opened == nil {
+			return nil
+		}
+		id, _ := in["id"].(string)
+		room, err := h.opened(id)
+		raw, _ := json.Marshal(map[string]any{"room": room})
+		_ = json.Unmarshal(raw, out)
+		return err
 	case "agent.room.say":
 		for _, r := range h.rooms[sid] {
 			if r.ID == in["room_id"] {
@@ -183,6 +202,51 @@ func TestRoomCallsSendTheComputersOwnIDs(t *testing.T) {
 	}
 }
 
+// A hive shows as soon as the person sends it, with its members on their way,
+// and its computer's word takes that one's place, or it goes.
+func TestAHiveShowsBeforeItsComputerHasOpenedIt(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID, "mini"}}
+	c := NewRoomsController(h)
+	ask := RoomOpenRequest{
+		ID: agentproto.NewRoomID(1000, 7), ProjectID: "@mini/p1", SessionID: "@mini/s1", Goal: "Fix it\nIt fails at night",
+		Opener: RoomWith{Agent: "codex", Name: "Jade"}, With: []RoomWith{{Agent: "claude", Name: "Opal"}},
+	}
+	e := c.Expect(ask, 1000)
+	if !e.Starting || !e.Live() || e.Title != "Fix it" || e.Home != "@mini/s1" || e.Lead != "m1" ||
+		len(e.Members) != 2 || e.Members[0].Name != "Jade" || e.Members[0].SessionID != "@mini/s1" || e.Members[1].Name != "Opal" {
+		t.Fatalf("the hive on its way = %+v", e.Room)
+	}
+	if len(e.Records) != 3 || e.Records[0].Open == nil || e.Records[0].Open.Goal != ask.Goal || e.ReadSeq != e.LastSeq {
+		t.Fatalf("its records = %+v, want what the person said and who joins", e.Records)
+	}
+	if got, ok := c.Room(e.Key); !ok || got != e {
+		t.Fatal("the hive on its way is not found by its key")
+	}
+
+	h.opened = func(id string) (agentproto.Room, error) {
+		return agentproto.Room{ID: id, ProjectID: "p1", Title: "Fix the build", State: agentproto.RoomStateWorking}, nil
+	}
+	var opened *RoomEntry
+	c.Open(ask, func(e *RoomEntry, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		opened = e
+	})
+	if opened == nil || opened.Starting || opened.Key != e.Key || opened.Title != "Fix the build" || len(c.Rooms()) != 1 {
+		t.Fatalf("the computer's hive = %+v, want it in the place of the one on its way", opened)
+	}
+
+	ask.ID = agentproto.NewRoomID(2000, 8)
+	gone := c.Expect(ask, 2000)
+	h.opened = func(string) (agentproto.Room, error) { return agentproto.Room{}, errSentinel }
+	var why error
+	c.Open(ask, func(_ *RoomEntry, err error) { why = err })
+	if _, ok := c.Room(gone.Key); ok || why == nil {
+		t.Fatalf("a hive that could not start stays, with %v", why)
+	}
+}
+
 type sentinelErr struct{}
 
 func (sentinelErr) Error() string { return "not called" }
@@ -213,5 +277,32 @@ func TestDeletedRoomsLeaveTheList(t *testing.T) {
 	}
 	if list := c.Rooms(); len(list) != 0 {
 		t.Fatalf("rooms = %+v, want none", list)
+	}
+}
+
+// A room is on its project's computer, and each member's chat with its agent.
+func TestRoomsNameChatsByTheirOwnComputer(t *testing.T) {
+	h := &roomsTestHost{hosts: []string{localServerID, "tower"}, rooms: map[string][]agentproto.Room{
+		"tower": {{ID: "room-1", ProjectID: "p", Home: "s-lead", Members: []agentproto.RoomMember{
+			{ID: "m1", SessionID: "s-lead", Computer: "laptop", ChatHost: "laptop"},
+			{ID: "m2", SessionID: "s-there"},
+			{ID: "m3", SessionID: "s-driven", Computer: "laptop"},
+		}}},
+	}}
+	c := NewRoomsController(h)
+	c.Rev()
+	e, ok := c.Room("@tower/room-1")
+	if !ok || e.Home != "@laptop/s-lead" || e.Members[1].SessionID != "@tower/s-there" || e.Members[2].SessionID != "@tower/s-driven" {
+		t.Fatalf("room %+v", e)
+	}
+	// The app gets to know the lead's computer only now.
+	h.hosts = append(h.hosts, "laptop-server")
+	c.Rev()
+	if got, ok := c.ForHome("@laptop-server/s-lead"); !ok || got != e || e.Members[0].SessionID != e.Home {
+		t.Fatalf("the chat a room lives in is not found: %+v", e)
+	}
+	c.Open(RoomOpenRequest{ID: "room-2", ProjectID: "@tower/p", SessionID: "@laptop-server/s-2", Goal: "x"}, nil)
+	if call := h.calls[len(h.calls)-1]; !strings.HasPrefix(call, "tower agent.room.open ") || !strings.Contains(call, `"session_id":"s-2"`) || !strings.Contains(call, `"project_id":"p"`) {
+		t.Fatalf("opened with %s", call)
 	}
 }

@@ -27,7 +27,7 @@ func (s *Service) StartSessionService(ctx context.Context, sessionID string, req
 	if sessionID == "" {
 		return agentproto.SessionServiceStartResult{}, errors.New("session_id is required")
 	}
-	sess, proj, ok := s.store.FindSessionAny(sessionID)
+	sess, proj, ok := s.folderUser(sessionID)
 	if !ok || sess.ArchivedAt != nil {
 		return agentproto.SessionServiceStartResult{}, ErrSessionNotFound
 	}
@@ -74,7 +74,7 @@ func (s *Service) StopSessionService(ctx context.Context, sessionID, serviceID s
 	if sessionID == "" {
 		return agentproto.SessionService{}, ErrSessionNotFound
 	}
-	if _, _, ok := s.store.FindSessionAny(sessionID); !ok {
+	if _, _, ok := s.folderUser(sessionID); !ok {
 		return agentproto.SessionService{}, ErrSessionNotFound
 	}
 	service, err := s.sessionServices.Stop(ctx, sessionID, strings.TrimSpace(serviceID))
@@ -95,6 +95,14 @@ func (s *Service) SessionServiceLogs(sessionID, serviceID string, tail int) (str
 		return "", false, ErrSessionServiceUnavailable
 	}
 	return s.sessionServices.Logs(strings.TrimSpace(sessionID), strings.TrimSpace(serviceID), tail)
+}
+
+// runningServices returns how many services of a session run here.
+func (s *Service) runningServices(sessionID string) int {
+	if s.sessionServices == nil {
+		return 0
+	}
+	return s.sessionServices.Count(sessionID)
 }
 
 // StopSessionServicesForSession terminates every detached service owned by a
@@ -127,6 +135,9 @@ func (s *Service) reconcileSessionServices() {
 		if _, _, ok := s.store.FindSessionAny(sessionID); ok {
 			continue
 		}
+		if s.loanServicesChanged(sessionID, s.sessionServices.Count(sessionID)) {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		s.sessionServices.DeleteSession(ctx, sessionID)
 		cancel()
@@ -136,6 +147,10 @@ func (s *Service) reconcileSessionServices() {
 	}
 	snap := s.store.Snapshot()
 	for _, sess := range snap.Sessions {
+		if sess.ProjectHost != "" {
+			// Its services run on the project's computer, which tells how many.
+			continue
+		}
 		want := s.sessionServices.Count(sess.ID)
 		if sess.ActiveServiceCount == want && !sess.PinnedByService {
 			continue

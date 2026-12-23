@@ -52,34 +52,33 @@ type chatHost struct {
 
 var _ chat.Host = (*chatHost)(nil)
 
-func (h *chatHost) Material() int                        { return h.a.material }
-func (h *chatHost) Motion() int                          { return h.a.motion }
-func (h *chatHost) Density() int                         { return h.a.density }
-func (h *chatHost) SidebarCollapsed() bool               { return h.a.collapsed }
-func (h *chatHost) Viewport() kit.ViewportProfile        { return h.a.viewport }
-func (h *chatHost) IsBackgrounded() bool                 { return h.a.backgrounded }
-func (h *chatHost) WindowMinimized() bool                { return h.a.winLifecycle.windowMinimized }
-func (h *chatHost) WindowUnfocused() bool                { return h.a.winLifecycle.windowUnfocused }
-func (h *chatHost) RuntimeReady() bool                   { return h.a.winLifecycle.runtimeReady }
-func (h *chatHost) MainWindow() *mygo.Window             { return h.a.win }
-func (h *chatHost) ServerConnected() bool                { return h.a.server.Connected }
-func (h *chatHost) ServerGen() uint64                    { return h.a.server.Gen }
-func (h *chatHost) ServerStateDir() string               { return h.a.server.Cfg.StateDir }
-func (h *chatHost) ServerHostID() string                 { return h.a.server.Status.HostID }
-func (h *chatHost) ServerStartedAt() time.Time           { return h.a.server.Status.StartedAt }
-func (h *chatHost) CurrentLocale() string                { return h.a.currentLocale() }
+func (h *chatHost) Material() int                   { return h.a.material }
+func (h *chatHost) Motion() int                     { return h.a.motion }
+func (h *chatHost) Density() int                    { return h.a.density }
+func (h *chatHost) SidebarCollapsed() bool          { return h.a.collapsed }
+func (h *chatHost) Viewport() kit.ViewportProfile   { return h.a.viewport }
+func (h *chatHost) IsBackgrounded() bool            { return h.a.backgrounded }
+func (h *chatHost) WindowMinimized() bool           { return h.a.winLifecycle.windowMinimized }
+func (h *chatHost) WindowUnfocused() bool           { return h.a.winLifecycle.windowUnfocused }
+func (h *chatHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
+func (h *chatHost) MainWindow() *mygo.Window        { return h.a.win }
+func (h *chatHost) ServerConnected() bool           { return h.a.server.Connected }
+func (h *chatHost) ServerGen() uint64               { return h.a.server.Gen }
+func (h *chatHost) ServerStateDir() string          { return h.a.server.Cfg.StateDir }
+func (h *chatHost) ServerStartedAt() time.Time      { return h.a.server.Status.StartedAt }
+func (h *chatHost) CurrentLocale() string           { return h.a.currentLocale() }
 func (h *chatHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
-func (h *chatHost) Msg() locales.Messages                { return h.a.msg() }
-func (h *chatHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
-func (h *chatHost) InvalidateAllWindows()                { h.a.invalidateAllWindows() }
-func (h *chatHost) PreferencesChanged()                  { h.a.preferencesChanged() }
+func (h *chatHost) Msg() locales.Messages           { return h.a.msg() }
+func (h *chatHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *chatHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
+func (h *chatHost) PreferencesChanged()             { h.a.preferencesChanged() }
 func (h *chatHost) ProjectUsed(projectID string) {
 	if h.a.prefs.Composer.NoteProjectUsed(projectID, time.Now()) {
 		h.a.persistDevicePreferences()
 	}
 }
-func (h *chatHost) AgentRunOnMain(fn func())  { h.a.agentRunOnMain(fn) }
-func (h *chatHost) PostHubUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
+func (h *chatHost) AgentRunOnMain(fn func())        { h.a.agentRunOnMain(fn) }
+func (h *chatHost) PostHubUIUpdate(fn func())       { h.a.postHubUIUpdate(fn) }
 func (h *chatHost) CanApplyAgentRPCResult(sid, sessionID string, sv *chat.SessionView, gen uint64, err error) bool {
 	return h.a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err)
 }
@@ -112,13 +111,13 @@ func (h *chatHost) AgentMotionDisabled(c *ui.Context) bool { return h.a.agentMot
 func (h *chatHost) AgentProgress(el ui.Element, key string, open bool, c *ui.Context) float32 {
 	return h.a.agentProgress(el, key, open, c)
 }
-func (h *chatHost) AgentScrollGlideAnim() ui.Animation    { return h.a.agentScrollGlideAnim() }
-func (h *chatHost) HD2DEnergyScale(c *ui.Context) float32 { return h.a.hd2dEnergyScale(c) }
-func (h *chatHost) IsOverdriveMotion(c *ui.Context) bool  { return h.a.isOverdriveMotion(c) }
-func (h *chatHost) UIFontFamily() string                  { return h.a.uiFontFamily() }
-func (h *chatHost) MonoFontFamily() string                { return h.a.monoFontFamily() }
-func (h *chatHost) ContentFontSize() float32              { return h.a.contentFontSize() }
-func (h *chatHost) ProseLineHeight() float32              { return h.a.proseLineHeight() }
+func (h *chatHost) AgentScrollGlideAnim() ui.Animation       { return h.a.agentScrollGlideAnim() }
+func (h *chatHost) HD2DEnergyScale(c *ui.Context) float32   { return h.a.hd2dEnergyScale(c) }
+func (h *chatHost) IsOverdriveMotion(c *ui.Context) bool    { return h.a.isOverdriveMotion(c) }
+func (h *chatHost) UIFontFamily() string                    { return h.a.uiFontFamily() }
+func (h *chatHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
+func (h *chatHost) ContentFontSize() float32                { return h.a.contentFontSize() }
+func (h *chatHost) ProseLineHeight() float32                { return h.a.proseLineHeight() }
 func (h *chatHost) AgentChatColumnMaxWidth(paneW float32) float32 {
 	return h.a.agentChatColumnMaxWidth(paneW)
 }
@@ -135,7 +134,7 @@ func (h *chatHost) PixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFlu
 }
 func (h *chatHost) IsMainSurfaceHidden(c *ui.Context) bool { return h.a.isMainSurfaceHidden(c) }
 
-func (h *chatHost) OpenMobileQRScanner()                        { h.a.openMobileQRScanner() }
+func (h *chatHost) OpenMobileQRScanner()                { h.a.openMobileQRScanner() }
 func (h *chatHost) AgentPickImages(blockID string, camera bool) { h.a.agentPickImages(blockID, camera) }
 func (h *chatHost) BindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
 	h.a.bindPlatformAttachmentPicker(c, p, btn, blockID)
@@ -147,33 +146,36 @@ func (h *chatHost) PreviewMedia(blockID, projectRoot string, m agentproto.MediaI
 func (h *chatHost) PreviewMediaAt(location chat.UserMessageLocation, m agentproto.MediaInput, label string) {
 	h.a.agentPreviewMediaAt(location, m, label)
 }
-func (h *chatHost) PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string) {
-	h.a.agentPreviewComposerMedia(blockID, projectRoot, mediaIdx, m, label)
+func (h *chatHost) PreviewImagesAt(location chat.UserMessageLocation, images []agentproto.MediaInput, labels []string, index int) {
+	h.a.agentPreviewImagesAt(location, images, labels, index)
 }
-func (h *chatHost) NewMarkdownImageLoader(serverID string, localClient *kongrpc.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
-	return h.a.newMarkdownImageLoader(serverID, localClient, baseDir, remoteFS)
+func (h *chatHost) PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string, attached []agentproto.MediaInput) {
+	h.a.agentPreviewComposerMedia(blockID, projectRoot, mediaIdx, m, label, attached)
+}
+func (h *chatHost) NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
+	return h.a.newMarkdownImageLoader(serverIDs, baseDir, remoteFS)
 }
 
 // SubsystemHost methods
-func (h *chatHost) Approvals() *approvalsui.Controller                  { return h.a.approvals() }
-func (h *chatHost) Companion() *companionui.Controller                  { return h.a.companion() }
-func (h *chatHost) GitPanel() *gitpanel.Controller                      { return h.a.gitPanel() }
-func (h *chatHost) Markdown() *markdownui.Controller                    { return h.a.markdown() }
-func (h *chatHost) Media() *mediaui.Controller                          { return h.a.media() }
-func (h *chatHost) Outbox() *outboxui.Controller                        { return h.a.outbox() }
-func (h *chatHost) SidebarUI() *sidebarui.Controller                    { return h.a.sidebarUI() }
-func (h *chatHost) ToolCards() *toolcards.Controller                    { return h.a.toolCards() }
-func (h *chatHost) Translation() *translationui.Controller              { return h.a.translation() }
-func (h *chatHost) Voice() *voiceui.Controller                          { return h.a.voice() }
-func (h *chatHost) WireInspector() *wireinspector.Controller            { return h.a.wireInspector() }
-func (h *chatHost) WorktreeUI() *worktreeui.Controller                  { return h.a.worktreeUI() }
-func (h *chatHost) MobileRuntime() *mobileclient.Controller             { return h.a.mobileRuntime() }
-func (h *chatHost) ProfileSync() *gateway.ProfileSync                   { return h.a.profileSync() }
+func (h *chatHost) Approvals() *approvalsui.Controller   { return h.a.approvals() }
+func (h *chatHost) Companion() *companionui.Controller   { return h.a.companion() }
+func (h *chatHost) GitPanel() *gitpanel.Controller       { return h.a.gitPanel() }
+func (h *chatHost) Markdown() *markdownui.Controller     { return h.a.markdown() }
+func (h *chatHost) Media() *mediaui.Controller           { return h.a.media() }
+func (h *chatHost) Outbox() *outboxui.Controller         { return h.a.outbox() }
+func (h *chatHost) SidebarUI() *sidebarui.Controller     { return h.a.sidebarUI() }
+func (h *chatHost) ToolCards() *toolcards.Controller     { return h.a.toolCards() }
+func (h *chatHost) Translation() *translationui.Controller { return h.a.translation() }
+func (h *chatHost) Voice() *voiceui.Controller           { return h.a.voice() }
+func (h *chatHost) WireInspector() *wireinspector.Controller { return h.a.wireInspector() }
+func (h *chatHost) WorktreeUI() *worktreeui.Controller   { return h.a.worktreeUI() }
+func (h *chatHost) MobileRuntime() *mobileclient.Controller { return h.a.mobileRuntime() }
+func (h *chatHost) ProfileSync() *gateway.ProfileSync    { return h.a.profileSync() }
 func (h *chatHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.a.scheduledTasks() }
-func (h *chatHost) Gateway() gateway.Client                             { return h.a.gateway() }
-func (h *chatHost) ActiveKongdClient() *kongrpc.Client                  { return h.a.activeKongdClient() }
+func (h *chatHost) Gateway() gateway.Client              { return h.a.gateway() }
+func (h *chatHost) ActiveKongdClient() *kongrpc.Client   { return h.a.activeKongdClient() }
 
-func (h *chatHost) Bots() *agentchat.BotsController   { return h.a.bots() }
+func (h *chatHost) Bots() *agentchat.BotsController { return h.a.bots() }
 func (h *chatHost) Rooms() *agentchat.RoomsController { return h.a.rooms() }
 func (h *chatHost) ConnectBotApp(serverID, appID, accountID string) {
 	h.a.botsUI().ConnectApp(h.a.msg(), serverID, appID, accountID)
@@ -236,10 +238,8 @@ func (h *chatHost) AgentBlockEffectiveServerAndRoot(blk *kit.UIBlock) (string, s
 func (h *chatHost) ChatBlockOwnerKey(blk *kit.UIBlock, overrideSessionID, overrideDraftProjID string) string {
 	return h.a.wsCtrl().ChatBlockOwnerKey(blk, overrideSessionID, overrideDraftProjID)
 }
-func (h *chatHost) IsCompanionBlock(blk *kit.UIBlock) bool { return h.a.wsCtrl().IsCompanionBlock(blk) }
-func (h *chatHost) IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool {
-	return h.a.wsCtrl().IsUntouchedDraftSideChat(subBlk)
-}
+func (h *chatHost) IsCompanionBlock(blk *kit.UIBlock) bool          { return h.a.wsCtrl().IsCompanionBlock(blk) }
+func (h *chatHost) IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool { return h.a.wsCtrl().IsUntouchedDraftSideChat(subBlk) }
 func (h *chatHost) OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UIBlock) *kit.UIBlock {
 	return h.a.wsCtrl().OwningChatBlockInWindow(win, blk)
 }
@@ -291,16 +291,12 @@ func (h *chatHost) StashSessionPanesForChatBlock(win *kit.WorkspaceWindow, chatB
 func (h *chatHost) RestoreSessionPanesForChatBlock(win *kit.WorkspaceWindow, chatBlk *kit.UIBlock, ownerKey string) {
 	h.a.wsCtrl().RestoreSessionPanesForChatBlock(win, chatBlk, ownerKey)
 }
-func (h *chatHost) SessionLayouts() map[string]*kit.SessionPaneLayout {
-	return h.a.wsCtrl().SessionLayouts
-}
+func (h *chatHost) SessionLayouts() map[string]*kit.SessionPaneLayout { return h.a.wsCtrl().SessionLayouts }
 func (h *chatHost) PruneParkedSideChatPanes(ownerKey string, stash *kit.SessionPaneLayout) {
 	h.a.wsCtrl().PruneParkedSideChatPanes(ownerKey, stash)
 }
-func (h *chatHost) PruneStaleRightPanelSideChats() { h.a.wsCtrl().PruneStaleRightPanelSideChats() }
-func (h *chatHost) ReconcilePaneProjectPicker(blk *kit.UIBlock) {
-	h.a.wsCtrl().ReconcilePaneProjectPicker(blk)
-}
+func (h *chatHost) PruneStaleRightPanelSideChats()              { h.a.wsCtrl().PruneStaleRightPanelSideChats() }
+func (h *chatHost) ReconcilePaneProjectPicker(blk *kit.UIBlock) { h.a.wsCtrl().ReconcilePaneProjectPicker(blk) }
 func (h *chatHost) ParkActiveWorkbenchForSessionSwitch(win *kit.WorkspaceWindow) bool {
 	return h.a.wsCtrl().ParkActiveWorkbenchForSessionSwitch(win)
 }

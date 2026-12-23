@@ -112,8 +112,8 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.activeTurnDone = turnDone
 	s.stream.Reset()
 	s.inFlightTools = make(map[string]inFlightACPTool)
-	s.turnHasUsageUpdate = false
-	s.turnUsageUpdateSnap = agentproto.TokenUsageSnapshot{}
+	s.turnUsage.reported = false
+	s.turnUsage.snap = agentproto.TokenUsageSnapshot{}
 	promptTrim := strings.ToLower(strings.TrimSpace(req.Prompt))
 	s.turnSawCompaction = promptTrim == "/compact" || strings.HasPrefix(promptTrim, "/compact ")
 	devInstr := strings.TrimSpace(req.DeveloperInstr)
@@ -166,6 +166,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			sentCh <- err
 		}
 
+		s.recordTurnAnchor(client, nativeID, turnID)
 		s.finalizeTurnResult(nativeID, turnID, res, err)
 	}()
 
@@ -209,19 +210,19 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 	if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0 || res.Usage.CachedReadTokens > 0 || res.Usage.TotalTokens > 0) {
 		s.recordPromptUsage(nativeID, turnID, res.Usage)
 		s.mu.Lock()
-		s.turnHasUsageUpdate = false
-		s.turnUsageUpdateSnap = agentproto.TokenUsageSnapshot{}
+		s.turnUsage.reported = false
+		s.turnUsage.snap = agentproto.TokenUsageSnapshot{}
 		s.mu.Unlock()
 	} else {
 		s.mu.Lock()
-		if s.turnHasUsageUpdate {
-			s.cumUsage.TotalTokens += s.turnUsageUpdateSnap.TotalTokens
-			s.cumUsage.InputTokens += s.turnUsageUpdateSnap.InputTokens
-			s.cumUsage.CachedInputTokens += s.turnUsageUpdateSnap.CachedInputTokens
-			s.cumUsage.OutputTokens += s.turnUsageUpdateSnap.OutputTokens
-			s.cumUsage.ReasoningOutputTokens += s.turnUsageUpdateSnap.ReasoningOutputTokens
-			s.turnHasUsageUpdate = false
-			s.turnUsageUpdateSnap = agentproto.TokenUsageSnapshot{}
+		if s.turnUsage.reported {
+			s.cumUsage.TotalTokens += s.turnUsage.snap.TotalTokens
+			s.cumUsage.InputTokens += s.turnUsage.snap.InputTokens
+			s.cumUsage.CachedInputTokens += s.turnUsage.snap.CachedInputTokens
+			s.cumUsage.OutputTokens += s.turnUsage.snap.OutputTokens
+			s.cumUsage.ReasoningOutputTokens += s.turnUsage.snap.ReasoningOutputTokens
+			s.turnUsage.reported = false
+			s.turnUsage.snap = agentproto.TokenUsageSnapshot{}
 		}
 		if s.turnSawCompaction {
 			s.lastUsedTokens = 0

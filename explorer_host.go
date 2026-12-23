@@ -14,7 +14,6 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
-	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	companionui "kong/internal/ui/chat/companion"
 	mediaui "kong/internal/ui/chat/media"
@@ -157,8 +156,8 @@ func (h *explorerHost) ExplorerBlocks() []explorer.BlockRef {
 	return out
 }
 
-func (h *explorerHost) BlockWorkspaceServerID(blockID string) string {
-	return h.a.blockWorkspaceServerIDByID(blockID)
+func (h *explorerHost) FileServerID(blockID, path string) string {
+	return h.a.chatCtrl().FileServerID(blockID, path)
 }
 
 func (h *explorerHost) SelectedProjectID() string {
@@ -206,7 +205,7 @@ func (h *explorerHost) EnterPhoneThreadView() {
 	h.a.wsCtrl().EnterPhoneThreadView()
 }
 
-func (h *explorerHost) EnsureRightPanel(sourceBlockID string) (rpID, defaultServerID string, ok bool) {
+func (h *explorerHost) EnsureRightPanel(sourceBlockID string) (rpID, sourceID string, ok bool) {
 	ws := h.a.wsCtrl()
 	wl := ws.EnsureLayout()
 	win := wl.ActiveWindow()
@@ -227,7 +226,7 @@ func (h *explorerHost) EnsureRightPanel(sourceBlockID string) (rpID, defaultServ
 	if src == nil {
 		return "", "", false
 	}
-	return rpID, h.a.blockWorkspaceServerID(src), true
+	return rpID, src.ID, true
 }
 
 func (h *explorerHost) OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID string) (string, bool) {
@@ -377,12 +376,12 @@ func (h *explorerHost) RevealFileInExplorer(sourceBlockID, projectRoot, targetPa
 	rootOverride := ""
 	ws := h.a.wsCtrl()
 	wl := ws.EnsureLayout()
-	rpID, defaultSID, ok := h.EnsureRightPanel(sourceBlockID)
+	rpID, sourceID, ok := h.EnsureRightPanel(sourceBlockID)
 	if !ok {
 		return
 	}
 	if serverID == "" {
-		serverID = defaultSID
+		serverID = h.FileServerID(sourceID, targetClean)
 	}
 	var existingRoot string
 	if rp := ws.EnsureRightPanelPane(rpID); rp != nil {
@@ -504,11 +503,7 @@ func (h *explorerHost) ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion
 }
 
 func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
-	var localClient *kongrpc.Client
-	if h.a.gwMgr().HasControlBackendFor(serverID) {
-		localClient = h.a.activeKongdClient()
-	}
-	return h.a.newMarkdownImageLoader(serverID, localClient, baseDir, remoteFS)
+	return h.a.newMarkdownImageLoader([]string{serverID}, baseDir, remoteFS)
 }
 
 func (h *explorerHost) ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette) {
@@ -519,8 +514,8 @@ func (h *explorerHost) ConfigureMarkdownCodeBlock(opts *markdown.Options, source
 	h.a.markdown().ConfigureCodeBlock(opts, sourceBlockID)
 }
 
-func (h *explorerHost) ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool) {
-	h.a.markdown().ConfigureMediaBlock(opts, serverID, sourceBlockID, baseDir, remoteFS)
+func (h *explorerHost) ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool, whole func() string) {
+	h.a.markdown().ConfigureMediaBlock(opts, serverID, nil, sourceBlockID, baseDir, remoteFS, whole)
 }
 
 func (h *explorerHost) FilePreviewMarkdownMaxWidth(paneW float32) float32 {

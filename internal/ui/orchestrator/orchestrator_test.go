@@ -90,6 +90,14 @@ func TestBotChatEventsReadInTheUsersLanguage(t *testing.T) {
 	}
 }
 
+func TestAGoalPausedByItsHiveSaysSoInTheUsersLanguage(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	_, detail := ResolveSchedulerEventCopy(tx, &agentproto.SchedulerEventMeta{EventKind: "goal_paused", Detail: agentproto.GoalPausedHiveEnded}, "", "")
+	if detail != tx.RoomEndedLine() {
+		t.Fatalf("detail = %q", detail)
+	}
+}
+
 func TestSessionStatusLabel(t *testing.T) {
 	tx := locales.In("en")
 	if got := SessionStatusLabel(tx, "", "idle", false, 0, nil); got != tx.SchedOrcPhaseInactive() {

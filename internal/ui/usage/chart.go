@@ -217,28 +217,28 @@ type usageChartSeriesCacheKey struct {
 }
 
 type usageChartSeriesCache struct {
-	gen           uint64
-	summaryGen    uint64
-	metric        string
-	resolution    kongproto.Resolution
-	sinceTime     time.Time
-	untilTime     time.Time
-	sinceDay      string
-	untilDay      string
-	periodsLen    int
-	activeProvLen int
-	totalTokens   int64
-	costUSD       float64
-	points        []usageChartPoint
-	series        []kongproto.ProviderKind
-	maxVal        float64
-	ticks         []float64
-	plotRect      ui.Rect
-	plotSeriesGen uint64
-	plotSingle    bool
-	xs            []float64
-	ysByProv      map[kongproto.ProviderKind][]float64
-	pathsByProv   map[kongproto.ProviderKind][2]*ui.Path
+	gen             uint64
+	summaryGen      uint64
+	metric          string
+	resolution      kongproto.Resolution
+	sinceTime       time.Time
+	untilTime       time.Time
+	sinceDay        string
+	untilDay        string
+	periodsLen      int
+	activeProvLen   int
+	totalTokens     int64
+	costUSD         float64
+	points          []usageChartPoint
+	series          []kongproto.ProviderKind
+	maxVal          float64
+	ticks           []float64
+	plotRect        ui.Rect
+	plotSeriesGen   uint64
+	plotSingle      bool
+	xs              []float64
+	ysByProv        map[kongproto.ProviderKind][]float64
+	pathsByProv     map[kongproto.ProviderKind][2]*ui.Path
 }
 
 type usageChartPlotArgs struct {

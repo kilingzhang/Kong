@@ -62,15 +62,15 @@ func (ctrl *Controller) renderSubagentRowFields(
 				if v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting {
 					statusColor = SubagentStatusTone(p, tones, v.status)
 				}
-				ui.Text(c, v.statusLabel).FontSize(max(11.0, rowFont-1)).TextColor(statusColor).SingleLine().Shrink(0)
+				ui.Text(c, v.statusLabel).FontSize(kit.Smaller(rowFont)).TextColor(statusColor).SingleLine().Shrink(0)
 			}
 			if hasStatus && v.elapsedLabel != "" {
-				ui.Text(c, "·").FontSize(max(11.0, rowFont-1)).TextColor(metaCol).SingleLine().Shrink(0)
+				ui.Text(c, "·").FontSize(kit.Smaller(rowFont)).TextColor(metaCol).SingleLine().Shrink(0)
 			}
 			if v.elapsedLabel != "" || v.canOpen {
 				ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if v.elapsedLabel != "" {
-						ui.Text(c, v.elapsedLabel).FontSize(max(11.0, rowFont-1)).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+						ui.Text(c, v.elapsedLabel).FontSize(kit.Smaller(rowFont)).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
 					if v.canOpen {
 						ctrl.host.RenderTraceExternalArrow(c, metaCol)

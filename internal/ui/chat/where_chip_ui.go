@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
@@ -75,8 +76,8 @@ func (a *Controller) renderWhereChip(c *ui.Context, args whereChipArgs) ui.Eleme
 	if !draft {
 		runnerSID := ""
 		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
-			if target := a.sessionTargetServerID(sess); target != "" && target != projSID {
-				runnerSID = target
+			if server := kit.AgentSessionServerID(sess); server != projSID {
+				runnerSID = server
 			}
 		}
 		b.OnClick(func() {
@@ -197,7 +198,7 @@ func (a *Controller) renderRunElsewherePanel(c *ui.Context, p kit.Palette, tx lo
 	}
 	localHostID := ""
 	if a.Host.IsDesktopPlatform() {
-		localHostID = strings.TrimSpace(a.Host.ServerHostID())
+		localHostID = a.gwMgr.DeviceForServer(gateway.LocalServerID)
 	}
 	kit.RenderDevicePlacementPanel(c, key, p, tx, &pv.DevicePlacement, chip, kit.DevicePlacementOptions{
 		HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
@@ -408,7 +409,7 @@ func chatOwnerServerID(blk *kit.UIBlock, sess agentproto.Session) string {
 // phone's cards include the computer it goes through, which holds the
 // projects, so it needs one more.
 func (a *Controller) hasOtherDevices() bool {
-	local := strings.TrimSpace(a.Host.ServerHostID())
+	local := a.gwMgr.DeviceForServer(gateway.LocalServerID)
 	need := 1
 	if !a.Host.IsDesktopPlatform() {
 		need, local = 2, ""

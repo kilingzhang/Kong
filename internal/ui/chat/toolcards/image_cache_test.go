@@ -238,3 +238,13 @@ func TestFailedRemoteImageSpacesOutRetries(t *testing.T) {
 		}
 	}
 }
+
+// A computer that answers about a path it cannot read was reached.
+func TestUnreadablePathIsNotAnUnreachableComputer(t *testing.T) {
+	ctrl := NewController(&imageCacheTestHost{cacheDir: t.TempDir(), read: func(context.Context) ([]byte, error) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path must be absolute or start with ~")
+	}})
+	if entry := ctrl.LoadMarkdownImage("device", "", "/remote/shot.png"); entry.Failure != kit.ImageFailureMissing {
+		t.Fatalf("failure = %v, want missing", entry.Failure)
+	}
+}

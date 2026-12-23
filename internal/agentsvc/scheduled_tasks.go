@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongdb"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -88,51 +89,86 @@ type webhookRateWindow struct {
 	rejectedLogged bool
 }
 
+// trackedScheduledTurn is a run whose end is still to come.
 type trackedScheduledTurn struct {
-	taskID       string
-	startedAtISO string
-	isOnce       bool
-	onceRunAt    time.Time
+	TaskID    string    `json:"task_id"`
+	SessionID string    `json:"session_id"`
+	TurnID    string    `json:"turn_id"`
+	StartedAt string    `json:"started_at"`
+	Once      bool      `json:"once,omitempty"`
+	OnceRunAt time.Time `json:"once_run_at,omitzero"`
+	// Elsewhere is a run on another computer. It goes on while this server
+	// restarts, so it is kept on disk.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 type scheduledTaskManager struct {
-	mu                  sync.Mutex
-	tasks               map[string]*persistedScheduledTaskRecord
-	deliveries          map[string][]agentproto.ScheduledTaskWebhookDelivery
-	replayKeys          []persistedWebhookReplayKey
-	pending             map[string]*persistedWebhookPending
-	turnAttributions    map[string]persistedScheduledTurnAttribution // key: sessionID + "\x00" + turnID
-	activeRuns          map[string]bool
-	trackedTurns        map[string]trackedScheduledTurn // key: sessionID + "\x00" + turnID
-	trackedSessionIndex map[string]map[string]struct{}  // sessionID -> set of tracked keys
-	webhookQueued       map[string]int                  // key: taskID + "\x00" + createdAt
-	webhookRates        map[string]*webhookRateWindow
-	webhookRejRates     map[string]*webhookRateWindow
-	webhookDedupeLogs   map[string][]int64
-	webhookFilterLogs   map[string][]int64
-	timer               *time.Timer
-	dueHintMs           int64
-	dueHintVersion      uint64
-	lastBroadcastJSON   string
-	closed              bool
-	wg                  sync.WaitGroup
+	mu                sync.Mutex
+	tasks             map[string]*persistedScheduledTaskRecord
+	deliveries        map[string][]agentproto.ScheduledTaskWebhookDelivery
+	replayKeys        []persistedWebhookReplayKey
+	pending           map[string]*persistedWebhookPending
+	turnAttributions  map[string]persistedScheduledTurnAttribution // key: sessionID + "\x00" + turnID
+	activeRuns        map[string]bool
+	endedEarly        map[string][]agentproto.TurnEnded // by task, while its run starts
+	tracked           []trackedScheduledTurn
+	elsewhere         map[string]taskElsewhere // tasks of other computers that ran here
+	webhookQueued     map[string]int           // key: taskID + "\x00" + createdAt
+	webhookRates      map[string]*webhookRateWindow
+	webhookRejRates   map[string]*webhookRateWindow
+	webhookDedupeLogs map[string][]int64
+	webhookFilterLogs map[string][]int64
+	timer             *time.Timer
+	dueHintMs         int64
+	dueHintVersion    uint64
+	lastBroadcastJSON string
+	closed            bool
+	wg                sync.WaitGroup
 }
 
 func newScheduledTaskManager() *scheduledTaskManager {
 	return &scheduledTaskManager{
-		tasks:               make(map[string]*persistedScheduledTaskRecord),
-		deliveries:          make(map[string][]agentproto.ScheduledTaskWebhookDelivery),
-		pending:             make(map[string]*persistedWebhookPending),
-		turnAttributions:    make(map[string]persistedScheduledTurnAttribution),
-		activeRuns:          make(map[string]bool),
-		trackedTurns:        make(map[string]trackedScheduledTurn),
-		trackedSessionIndex: make(map[string]map[string]struct{}),
-		webhookQueued:       make(map[string]int),
-		webhookRates:        make(map[string]*webhookRateWindow),
-		webhookRejRates:     make(map[string]*webhookRateWindow),
-		webhookDedupeLogs:   make(map[string][]int64),
-		webhookFilterLogs:   make(map[string][]int64),
+		tasks:             make(map[string]*persistedScheduledTaskRecord),
+		deliveries:        make(map[string][]agentproto.ScheduledTaskWebhookDelivery),
+		pending:           make(map[string]*persistedWebhookPending),
+		turnAttributions:  make(map[string]persistedScheduledTurnAttribution),
+		activeRuns:        make(map[string]bool),
+		endedEarly:        make(map[string][]agentproto.TurnEnded),
+		elsewhere:         make(map[string]taskElsewhere),
+		webhookQueued:     make(map[string]int),
+		webhookRates:      make(map[string]*webhookRateWindow),
+		webhookRejRates:   make(map[string]*webhookRateWindow),
+		webhookDedupeLogs: make(map[string][]int64),
+		webhookFilterLogs: make(map[string][]int64),
 	}
+}
+
+// trackLocked waits for the end of a run. Only the last run of a task counts.
+func (m *scheduledTaskManager) trackLocked(run trackedScheduledTurn) {
+	m.tracked = slices.DeleteFunc(m.tracked, func(t trackedScheduledTurn) bool { return t.TaskID == run.TaskID && t.Elsewhere })
+	m.tracked = append(m.tracked, run)
+}
+
+// takeTrackedLocked finds the run that a turn was, and stops waiting for it.
+func (m *scheduledTaskManager) takeTrackedLocked(sessionID, turnID string) (trackedScheduledTurn, bool) {
+	at, inChat := -1, 0
+	for i, t := range m.tracked {
+		if t.SessionID != sessionID {
+			continue
+		}
+		if t.TurnID == turnID {
+			at, inChat = i, 1
+			break
+		}
+		at = i
+		inChat++
+	}
+	if inChat != 1 { // without its turn, the chat's only run is meant
+		return trackedScheduledTurn{}, false
+	}
+	run := m.tracked[at]
+	m.tracked = slices.Delete(m.tracked, at, at+1)
+	return run, true
 }
 
 func (s *Service) webhookBaseURL() string {
@@ -177,6 +213,8 @@ type scheduledTasksMetaDoc struct {
 	ReplayKeys       []persistedWebhookReplayKey                          `json:"replay_keys,omitempty"`
 	Pending          []persistedWebhookPending                            `json:"pending,omitempty"`
 	TurnAttributions []persistedScheduledTurnAttribution                  `json:"turn_attributions,omitempty"`
+	Tracked          []trackedScheduledTurn                               `json:"tracked,omitempty"`
+	Elsewhere        map[string]taskElsewhere                             `json:"elsewhere,omitempty"`
 }
 
 func (s *Service) initScheduledTasks() {
@@ -237,6 +275,10 @@ func (s *Service) initScheduledTasks() {
 						}
 						cp := p
 						m.pending[cp.DeliveryID] = &cp
+					}
+					m.tracked = meta.Tracked
+					if meta.Elsewhere != nil {
+						m.elsewhere = meta.Elsewhere
 					}
 					for _, attr := range meta.TurnAttributions {
 						if strings.TrimSpace(attr.SessionID) == "" || strings.TrimSpace(attr.TurnID) == "" {
@@ -341,13 +383,21 @@ func (s *Service) saveScheduledTasksLocked() error {
 	if len(attrs) > maxPersistedTurnAttributions {
 		attrs = attrs[:maxPersistedTurnAttributions]
 	}
+	var tracked []trackedScheduledTurn
+	for _, t := range m.tracked {
+		if t.Elsewhere {
+			tracked = append(tracked, t)
+		}
+	}
 	metaJSON := ""
-	if len(m.deliveries) > 0 || len(m.replayKeys) > 0 || len(pending) > 0 || len(attrs) > 0 {
+	if len(m.deliveries) > 0 || len(m.replayKeys) > 0 || len(pending) > 0 || len(attrs) > 0 || len(tracked) > 0 || len(m.elsewhere) > 0 {
 		metaRaw, err := json.Marshal(scheduledTasksMetaDoc{
 			Deliveries:       m.deliveries,
 			ReplayKeys:       m.replayKeys,
 			Pending:          pending,
 			TurnAttributions: attrs,
+			Tracked:          tracked,
+			Elsewhere:        m.elsewhere,
 		})
 		if err != nil {
 			return err
@@ -467,8 +517,11 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 	if projectID == "" {
 		return agentproto.ScheduledTask{}, errors.New("project_id is required")
 	}
+	projectHost := ""
 	if _, ok := s.store.FindProject(projectID); !ok {
-		return agentproto.ScheduledTask{}, ErrProjectNotFound
+		if projectHost = firstNonEmptyString(strings.TrimSpace(input.ProjectHost), s.projectHome(nil, projectID)); projectHost == "" {
+			return agentproto.ScheduledTask{}, ErrProjectNotFound
+		}
 	}
 
 	now := s.currentTime()
@@ -485,8 +538,9 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 		taskID:    taskID,
 		title:     title,
 		prompt:    prompt,
-		projectID: projectID,
-		input:     input,
+		projectID: projectID, projectHost: projectHost,
+		input:  input,
+		bindTo: s.chatToBind(ctx, input.SessionID),
 	})
 	if err != nil {
 		return agentproto.ScheduledTask{}, err
@@ -497,18 +551,22 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 }
 
 type scheduledTaskBuildOpts struct {
-	taskID     string
-	title      string
-	prompt     string
-	projectID  string
-	threadMode string
-	sessionID  string
-	nowISO     string
-	nextRunISO string
-	schedule   agentproto.ScheduledTaskSchedule
-	ws         agentproto.ScheduledTaskWorkspaceStrategy
-	input      agentproto.ScheduledTaskUpsertInput
-	existing   *agentproto.ScheduledTask
+	taskID    string
+	title     string
+	prompt    string
+	projectID string
+	// projectHost holds the project when this computer does not.
+	projectHost string
+	bindTo      *boundChat
+	threadMode  string
+	sessionID   string
+	sessionHost string
+	nowISO      string
+	nextRunISO  string
+	schedule    agentproto.ScheduledTaskSchedule
+	ws          agentproto.ScheduledTaskWorkspaceStrategy
+	input       agentproto.ScheduledTaskUpsertInput
+	existing    *agentproto.ScheduledTask
 }
 
 func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTaskBuildOpts) (agentproto.ScheduledTask, error) {
@@ -526,7 +584,7 @@ func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTa
 		return agentproto.ScheduledTask{}, ErrScheduledTaskNotFound
 	}
 
-	threadMode, sessionID, err := s.resolveScheduledTaskUpsertBindingLocked(opts.projectID, opts.input, existing)
+	threadMode, sessionID, err := resolveScheduledTaskBinding(opts, existing)
 	if err != nil {
 		return agentproto.ScheduledTask{}, err
 	}
@@ -545,7 +603,7 @@ func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTa
 	}
 
 	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(opts.input.WorkspaceStrategy)
-	if ws.Type == agentproto.ScheduledWorkspaceWorktree && s.isNonGitOrSystemProject(opts.projectID) {
+	if ws.Type == agentproto.ScheduledWorkspaceWorktree && opts.projectHost == "" && s.isNonGitOrSystemProject(opts.projectID) {
 		ws = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot}
 	}
 	if ws.Type == agentproto.ScheduledWorkspaceExistingWorktree && strings.TrimSpace(ws.WorktreePath) == "" {
@@ -563,6 +621,13 @@ func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTa
 
 	opts.threadMode = threadMode
 	opts.sessionID = sessionID
+	switch {
+	case sessionID == "":
+	case opts.bindTo != nil && opts.bindTo.ID == sessionID:
+		opts.sessionHost = opts.bindTo.host
+	case existing != nil:
+		opts.sessionHost = existing.SessionHost
+	}
 	opts.nowISO = agentproto.FormatScheduledISO(now)
 	opts.nextRunISO = nextRunISO
 	opts.schedule = schedule
@@ -587,7 +652,29 @@ func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTa
 	return s.decorateTaskLocked(rec), nil
 }
 
-func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, input agentproto.ScheduledTaskUpsertInput, existing *agentproto.ScheduledTask) (string, string, error) {
+// boundChat is a chat that a task is to go on in, and the other computer that
+// has it, if so.
+type boundChat struct {
+	agentproto.Session
+	host string
+}
+
+func (s *Service) chatToBind(ctx context.Context, sessionID string) *boundChat {
+	sessionID = strings.TrimSpace(sessionID)
+	if from := callFromElsewhere(ctx); from != nil && from.Session != nil && from.Session.ID == sessionID {
+		return &boundChat{Session: *from.Session, host: from.Device}
+	}
+	if sess, _, ok := s.store.FindSession(sessionID); ok {
+		return &boundChat{Session: sess}
+	}
+	if at, sess, ok := s.chatElsewhere(ctx, sessionID); ok {
+		return &boundChat{Session: sess, host: at.HostID}
+	}
+	return nil
+}
+
+func resolveScheduledTaskBinding(opts scheduledTaskBuildOpts, existing *agentproto.ScheduledTask) (string, string, error) {
+	projectID, input := opts.projectID, opts.input
 	// Resolve thread mode and bound session.
 	threadMode := strings.TrimSpace(input.ThreadMode)
 	if threadMode == "" {
@@ -613,11 +700,10 @@ func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, inpu
 		sessionID = ""
 	}
 	if sessionID != "" && (existing == nil || sessionID != existing.SessionID) {
-		sess, _, ok := s.store.FindSession(sessionID)
-		if !ok {
+		if opts.bindTo == nil {
 			return "", "", errors.New("that thread no longer exists or is archived")
 		}
-		if sess.ProjectID != projectID {
+		if opts.bindTo.ProjectID != projectID {
 			return "", "", errors.New("that thread belongs to a different project")
 		}
 	}
@@ -649,7 +735,9 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		Enabled:            opts.input.Enabled,
 		Schedule:           opts.schedule,
 		ProjectID:          opts.projectID,
+		ProjectHost:        opts.projectHost,
 		SessionID:          opts.sessionID,
+		SessionHost:        opts.sessionHost,
 		ThreadMode:         opts.threadMode,
 		WorkspaceStrategy:  opts.ws,
 		Engine:             strings.TrimSpace(opts.input.Engine),
@@ -673,7 +761,7 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		}
 		task.CreatedAt = opts.existing.CreatedAt
 		task.LastRunAt = opts.existing.LastRunAt
-		task.LastRunSessionID = opts.existing.LastRunSessionID
+		task.LastRunSessionID, task.LastRunSessionHost = opts.existing.LastRunSessionID, opts.existing.LastRunSessionHost
 		task.LastRunStatus = opts.existing.LastRunStatus
 		task.LastRunError = opts.existing.LastRunError
 		task.RunCount = opts.existing.RunCount
@@ -684,7 +772,7 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 	task = task.Clone()
 	// A task runs on the project's computer, on one the user picked, or on one
 	// that meets its requirements. The newest choice replaces the earlier one.
-	fixed := opts.input.UserSelection != nil && isRemoteTargetServerID(opts.input.UserSelection.ServerID)
+	fixed := opts.input.UserSelection != nil && agentproto.NamedComputer(opts.input.UserSelection.ServerID) != ""
 	if opts.input.UseDefaultDevice || fixed && opts.input.DeviceRequirements == nil {
 		task.DeviceRequirements = nil
 		if task.UserSelection != nil {
@@ -692,7 +780,7 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		}
 	}
 	if task.UserSelection != nil && (opts.input.UseDefaultDevice || opts.input.DeviceRequirements != nil && !fixed) {
-		task.UserSelection.ServerID, task.UserSelection.WorkspaceAttachMode = "", ""
+		task.UserSelection.ServerID = ""
 	}
 	return task
 }

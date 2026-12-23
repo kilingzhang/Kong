@@ -544,7 +544,7 @@ func TestClaudeTranscriptHistoryAndResumeSessionAt(t *testing.T) {
 		t.Fatalf("expected 5000ms tool duration from tool_use -> tool_result, got %+v", trTurns[0].Items)
 	}
 
-	if at := ResolveClaudeResumeSessionAt(cfgDir, nativeID, 1); at != "a-1" {
+	if at := claudeResumeAt(cfgDir, nativeID, make([]agentproto.HydrateTurn, 1), 2); at != "a-1" {
 		t.Fatalf("expected resume_session_at=a-1, got %q", at)
 	}
 
@@ -734,7 +734,6 @@ type claudeForkTestSession struct {
 
 func (s *claudeForkTestSession) Driver() string             { return agentproto.DriverClaude }
 func (s *claudeForkTestSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *claudeForkTestSession) ServerID() string           { return s.cfg.ServerID }
 func (s *claudeForkTestSession) NativeThreadID() string     { return s.thread }
 func (s *claudeForkTestSession) Cwd() string                { return s.cfg.Cwd }
 func (s *claudeForkTestSession) CurrentModel() string       { return s.cfg.Profile.Model }
@@ -872,7 +871,7 @@ func TestClaudeRewindFallsBackToPortableDigestWhenTranscriptMissing(t *testing.T
 	}
 	now := time.Now().UnixMilli()
 	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-missing-transcript", now)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-missing-transcript", now)
 		st.AwaitingInput = true
 		st.TurnStartedAt = &now
 		st.PendingHandoff = &agentproto.PendingHandoffState{FromEngine: agentproto.EngineCodex, ToEngine: agentproto.EngineClaude}
@@ -913,7 +912,7 @@ func TestClaudeRewindFallsBackToPortableDigestWhenTranscriptMissing(t *testing.T
 		CreatedAtMs:  now - 900,
 	})
 
-	hyd, err := svc.RevertSession(context.Background(), sess.ID, "claude-turn-2")
+	hyd, err := svc.RevertSession(context.Background(), sess.ID, "claude-turn-2", "")
 	if err != nil {
 		t.Fatalf("RevertSession: %v", err)
 	}
@@ -1084,7 +1083,7 @@ func seedClaudeNativeSession(t *testing.T, rt claudeForkRuntime, nativeID string
 		})
 	}
 	sess, _, err = rt.svc.UpdateSessionWithIndex(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", nativeID, now)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", nativeID, now)
 		st.MessageCount = len(hist.Turns)
 	})
 	if err != nil {
@@ -1184,7 +1183,7 @@ func TestClaudeForkDefersNativeForkUntilFirstTurn(t *testing.T) {
 		t.Fatalf("fork must not bind a native thread before its first message, got %q", forked.ActiveNativeThreadID())
 	}
 	forkHist := claudeForkHist(t, rt, forked.ID)
-	if forkHist.PendingNativeFork == nil || forkHist.PendingNativeFork.ParentThreadID != "parent-native" || forkHist.PendingNativeFork.InheritedTurns != 2 || len(forkHist.Turns) != 2 {
+	if forkHist.PendingNativeFork == nil || forkHist.PendingNativeFork.ParentThreadID != "parent-native" || forkHist.PendingNativeFork.ResumeAt != "a2" || len(forkHist.Turns) != 2 {
 		t.Fatalf("unexpected deferred fork state: %+v", forkHist)
 	}
 
@@ -1194,7 +1193,7 @@ func TestClaudeForkDefersNativeForkUntilFirstTurn(t *testing.T) {
 		t.Fatalf("ForkSession(nested): %v", err)
 	}
 	nestedHist := claudeForkHist(t, rt, nested.ID)
-	if nestedHist.PendingNativeFork == nil || nestedHist.PendingNativeFork.ParentThreadID != "parent-native" || nestedHist.PendingNativeFork.InheritedTurns != 1 || len(nestedHist.Turns) != 1 {
+	if nestedHist.PendingNativeFork == nil || nestedHist.PendingNativeFork.ParentThreadID != "parent-native" || nestedHist.PendingNativeFork.ResumeAt != "a1" || len(nestedHist.Turns) != 1 {
 		t.Fatalf("unexpected nested deferred fork state: %+v", nestedHist)
 	}
 
@@ -1211,8 +1210,8 @@ func TestClaudeForkDefersNativeForkUntilFirstTurn(t *testing.T) {
 		t.Fatalf("expected the forked session bound to its own native thread, got %q", forkedNative)
 	}
 	forkHist = claudeForkHist(t, rt, forked.ID)
-	if forkHist.ForkHeadUUID != "a2" || len(forkHist.Turns) != 3 {
-		t.Fatalf("expected fork anchor a2 and 3 persisted turns after the first turn, got %+v", forkHist)
+	if len(forkHist.Turns) != 3 {
+		t.Fatalf("expected 3 persisted turns after the first turn, got %+v", forkHist)
 	}
 	if text := fakeLastUserText(fake); !strings.Contains(text, "Continue from the fork") || strings.Contains(text, "Context handoff") {
 		t.Fatalf("a native fork must carry context natively, without an inline summary: %q", text)
@@ -1254,7 +1253,7 @@ func TestClaudeRewindBeforeDeferredForkKeepsAnchorAligned(t *testing.T) {
 		t.Fatalf("rewinding an unmaterialized fork must not replace the native fork with a text digest: %+v", rewound.SideChat)
 	}
 	forkHist := claudeForkHist(t, rt, forked.ID)
-	if forkHist.PendingNativeFork == nil || forkHist.PendingNativeFork.InheritedTurns != 2 || len(forkHist.Turns) != 1 {
+	if forkHist.PendingNativeFork == nil || forkHist.PendingNativeFork.ResumeAt != "a1" || len(forkHist.Turns) != 1 {
 		t.Fatalf("expected the deferred fork to survive the rewind with 1 kept turn, got %+v", forkHist)
 	}
 
@@ -1265,9 +1264,6 @@ func TestClaudeRewindBeforeDeferredForkKeepsAnchorAligned(t *testing.T) {
 	}
 	if text := fakeLastUserText(fake); strings.Contains(text, "Context handoff") {
 		t.Fatalf("a deferred fork must not add an inline summary: %q", text)
-	}
-	if forkHist = claudeForkHist(t, rt, forked.ID); forkHist.ForkHeadUUID != "a1" {
-		t.Fatalf("expected fork anchor a1, got %q", forkHist.ForkHeadUUID)
 	}
 
 	// Rewinding every inherited turn retires the deferred fork: the session then starts fresh.
@@ -1392,7 +1388,7 @@ func TestClaudeMissingTranscriptFallsBackToFreshConversationWithSummary(t *testi
 	if !strings.HasPrefix(text, "Context handoff (full_thread_summary):") || !strings.Contains(text, "Question 1") || !strings.HasSuffix(text, agentproto.ConversationContextSeparator+"Continue the doomed fork") {
 		t.Fatalf("expected the inherited history summarized in front of the user message, got %q", text)
 	}
-	if forkHist := claudeForkHist(t, rt, forked.ID); forkHist.PendingNativeFork != nil || forkHist.ForkHeadUUID != "" {
+	if forkHist := claudeForkHist(t, rt, forked.ID); forkHist.PendingNativeFork != nil {
 		t.Fatalf("expected the deferred fork and its anchor retired by the fallback, got %+v", forkHist)
 	}
 }

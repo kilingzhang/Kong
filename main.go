@@ -625,7 +625,6 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderGlobalRemoteModals(c, p, false)
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
 	a.botsUI().RenderOverlays(c, p)
-	a.roomUI().RenderOverlays(c, p, a.tx(c))
 	a.shell().RenderFeedbackOverlay(c, p, false)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)
@@ -714,7 +713,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	overviewProg := a.overviewCtrl().VisibilityProgress(root, c, a.agentMotionDisabled(c))
 	if a.sessionOverviewOpen() && overviewProg >= 0.999 {
-		a.renderSessionOverview(c, t, p, m, vp.WindowW, vp.WindowH, bar)
+		a.renderSessionOverview(c, t, p, vp.WindowW, vp.WindowH, bar)
 		a.renderMainGlobalOverlays(c, t, p, m, h)
 		return
 	}
@@ -747,8 +746,8 @@ func (a *app) view(c *ui.Context) {
 		a.wsCtrl().RenderDesktopWorkspace(c, bar, shell, workspace.DesktopWorkspaceArgs{Theme: t, Pal: p, Met: m, WindowW: vp.WindowW, H: h})
 	}
 	a.usage.RenderOverlay(c, t, p, m)
-	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p, m)
-	a.sidebarUI().RenderDecisionDeckOverlay(c, t, p, m)
+	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p)
+	a.sidebarUI().RenderDecisionDeckOverlay(c, t, p)
 	a.sidebarUI().RenderSettleReadConfirmOverlay(c, t, p, m)
 	a.chatCtrl().AgentRollbackOverlay(c, t, p)
 	a.chatCtrl().AgentStopConfirmOverlay(c, t, p)
@@ -763,7 +762,7 @@ func (a *app) view(c *ui.Context) {
 		a.shell().ScreensaverTransitionLayer(c, a.shellOverlayFrame(t, p, m, h, bar), saverProg)
 	}
 	if overviewProg > 0.005 || a.sessionOverviewOpen() {
-		a.overviewCtrl().TransitionLayer(c, a.sessionOverviewArgs(c, t, p, m, vp.WindowW, vp.WindowH, bar), overviewProg)
+		a.overviewCtrl().TransitionLayer(c, a.sessionOverviewArgs(c, t, p, vp.WindowW, vp.WindowH, bar), overviewProg)
 	}
 	a.renderMainGlobalOverlays(c, t, p, m, h)
 	if a.overviewCtrl().TakeFocusRestore() && a.overviewCtrl().FocusHeld {

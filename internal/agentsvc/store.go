@@ -40,6 +40,10 @@ type Store struct {
 	dismissedWarnings    []string
 	backgroundSessionIDs []string
 	now                  func() time.Time
+	mountPath            mountPathFunc
+	// lent has the chats of other computers that work on a project here, by
+	// session.
+	lent map[string]agentproto.LentWorkspace
 }
 
 // ErrStoreClosed reports a write attempted after the owning service stopped.
@@ -195,6 +199,9 @@ func (s *Store) loadLocked() error {
 	}
 	s.dismissedWarnings = normalizeWarningKeys(state.Meta.DismissedWarnings)
 	s.backgroundSessionIDs = state.Meta.BackgroundSessionIDs
+	if err := s.loadLentLocked(); err != nil {
+		return err
+	}
 
 	changed := false
 	creationProjIDs := make(map[string]bool)
@@ -288,9 +295,6 @@ func (s *Store) saveSessionLocked(idx int) error {
 }
 
 func (s *Store) writeSessionLocked(idx int, insert bool) error {
-	if s.sessions[idx].IsEphemeral() {
-		return nil
-	}
 	if s.closed || s.fullSavePending {
 		return s.saveLocked()
 	}
@@ -306,9 +310,12 @@ func (s *Store) writeSessionLocked(idx int, insert bool) error {
 	return s.db.SaveAgentSession(row, s.agentStoreMetaLocked(), nowMs, insert)
 }
 
-func (s *Store) appendSessionLocked(sess agentproto.Session) error {
+func (s *Store) appendSessionLocked(sess *agentproto.Session) error {
+	if err := s.placeSessionLocked(sess); err != nil {
+		return err
+	}
 	idx := len(s.sessions)
-	s.sessions = append(s.sessions, sess)
+	s.sessions = append(s.sessions, agentproto.CloneSession(*sess))
 	s.revision++
 	if err := s.writeSessionLocked(idx, true); err != nil {
 		s.sessions = s.sessions[:idx]
@@ -351,9 +358,6 @@ func (s *Store) saveLocked() error {
 
 	projRows := make([]kongdb.ProjectRow, 0, len(s.projects))
 	for i, p := range s.projects {
-		if agentproto.IsEphemeralProjectID(p.ID) {
-			continue
-		}
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return fmt.Errorf("encode project %s: %w", p.ID, err)
@@ -376,9 +380,6 @@ func (s *Store) saveLocked() error {
 	sessRows := make([]kongdb.SessionRow, 0, len(s.sessions))
 	for i := range s.sessions {
 		sess := &s.sessions[i]
-		if sess.IsEphemeral() {
-			continue
-		}
 		row, err := sessionRow(sess, i, bgSet[sess.ID], nowMs)
 		if err != nil {
 			return err
@@ -460,12 +461,17 @@ func (s *Store) snapshotLocked() agentproto.IndexSnapshot {
 
 func (s *Store) buildSnapshotLocked(includeArchived bool) agentproto.IndexSnapshot {
 	projects := make([]agentproto.Project, 0, len(s.projects))
+	var references []agentproto.Project
 	activeProjects := make(map[string]struct{}, len(s.projects))
 	for _, p := range s.projects {
 		if p.ArchivedAt != nil {
 			continue
 		}
 		activeProjects[p.ID] = struct{}{}
+		if p.IsElsewhere() {
+			references = append(references, cloneProject(p))
+			continue
+		}
 		projects = append(projects, cloneProject(p))
 	}
 	sort.SliceStable(projects, func(i, j int) bool {
@@ -496,6 +502,7 @@ func (s *Store) buildSnapshotLocked(includeArchived bool) agentproto.IndexSnapsh
 
 	return agentproto.IndexSnapshot{
 		Projects:         projects,
+		ProjectRefs:      references,
 		Sessions:         sessions,
 		ArchivedSessions: archivedSessions,
 		Profiles:         profiles,
@@ -589,7 +596,7 @@ func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string
 
 	nowMs := s.now().UnixMilli()
 	for i := range s.projects {
-		if s.projects[i].ArchivedAt == nil && sameCleanPath(s.projects[i].RootPath, cleaned) {
+		if s.projects[i].ArchivedAt == nil && !s.projects[i].IsElsewhere() && sameCleanPath(s.projects[i].RootPath, cleaned) {
 			needSave := false
 			for k, v := range meta {
 				if s.projects[i].Meta == nil || s.projects[i].Meta[k] != v {
@@ -861,24 +868,24 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 
 	nowMs := s.now().UnixMilli()
 	sess := agentproto.Session{
-		ID:                newID("sess"),
-		ProjectID:         opts.ProjectID,
-		Title:             strings.TrimSpace(opts.Title),
-		TitleAuto:         opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
-		Lineage:           lineage,
-		UserSelection:     opts.Selection(),
-		RuntimeMode:       agentproto.NormalizeRuntimeMode(opts.RuntimeMode),
-		WorktreeLeaseID:   strings.TrimSpace(opts.WorktreeLeaseID),
-		WorktreePath:      strings.TrimSpace(opts.WorktreePath),
-		ScheduledTaskID:   strings.TrimSpace(opts.ScheduledTaskID),
-		BotID:             strings.TrimSpace(opts.BotID),
-		AttachedWorkspace: attachedStateFromCreateOpts(opts),
-		ProviderThreads:   []agentproto.ProviderThreadBinding{},
-		Status:            "idle",
-		CreatedAt:         nowMs,
-		UpdatedAt:         nowMs,
+		ID:              newID("sess"),
+		ProjectID:       opts.ProjectID,
+		Title:           strings.TrimSpace(opts.Title),
+		TitleAuto:       opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
+		Lineage:         lineage,
+		UserSelection:   opts.Selection(),
+		RuntimeMode:     agentproto.NormalizeRuntimeMode(opts.RuntimeMode),
+		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
+		WorktreePath:    strings.TrimSpace(opts.WorktreePath),
+		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
+		BotID:           strings.TrimSpace(opts.BotID),
+		BotHost:         strings.TrimSpace(opts.BotHost),
+		ProviderThreads: []agentproto.ProviderThreadBinding{},
+		Status:          "idle",
+		CreatedAt:       nowMs,
+		UpdatedAt:       nowMs,
 	}
-	if err := s.appendSessionLocked(sess); err != nil {
+	if err := s.appendSessionLocked(&sess); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	return agentproto.CloneSession(sess), s.snapshotLocked(), nil
@@ -918,13 +925,13 @@ func (s *Store) FindLatestSessionByRole(role string) (agentproto.Session, bool) 
 	return best, found
 }
 
-// FindProject looks up an active project by ID.
+// FindProject looks up an active project of this computer by ID.
 func (s *Store) FindProject(projectID string) (agentproto.Project, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	for i := range s.projects {
-		if s.projects[i].ID == projectID && s.projects[i].ArchivedAt == nil {
+		if s.projects[i].ID == projectID && s.projects[i].ArchivedAt == nil && !s.projects[i].IsElsewhere() {
 			return cloneProject(s.projects[i]), true
 		}
 	}
@@ -943,7 +950,7 @@ func (s *Store) FindSession(sessionID string) (agentproto.Session, agentproto.Pr
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), cloneProject(s.projects[j]), true
+				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
 			}
 		}
 	}
@@ -965,7 +972,7 @@ func (s *Store) FindSessionByThreadID(threadID string) (agentproto.Session, agen
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), cloneProject(s.projects[j]), true
+				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
 			}
 		}
 	}

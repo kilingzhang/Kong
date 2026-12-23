@@ -111,6 +111,8 @@ func (a *app) invalidateAllWindows() {
 	}
 }
 
+// blockWorkspaceServerID returns the computer of what a pane shows: of a chat
+// the one that keeps it, of everything beside a chat the one with its folder.
 func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
 	if blk == nil {
 		return localServerID
@@ -118,12 +120,11 @@ func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
 	if blk.Kind == blockKindExplorer {
 		return a.explorer().ExplorerServerID(blk.ID)
 	}
-	if blk.SessionID != "" {
-		sid, _ := splitServerEntityID(blk.SessionID)
-		return sid
-	}
-	if ownerSess := firstNonEmptyString(blk.OwnerSessionID, blk.AgentSessionID); ownerSess != "" {
-		sid, _ := splitServerEntityID(ownerSess)
+	if id := firstNonEmptyString(blk.SessionID, blk.OwnerSessionID, blk.AgentSessionID); id != "" {
+		if sess, ok := a.chatCtrl().AgentFindSessionAny(id); ok && sess.ProjectHost != "" && blk.Kind != blockKindAgentChat {
+			return kit.SessionFilesServerID(sess)
+		}
+		sid, _ := splitServerEntityID(id)
 		return sid
 	}
 	if blk.ProjectID != "" {

@@ -576,4 +576,3 @@ func (d *Driver) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason 
 		go d.svc.DrainNextQueuedTurn(sessionID)
 	}
 }
-

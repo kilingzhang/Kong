@@ -13,17 +13,22 @@ import (
 
 // PersonOpen is a room the person opens from the app (docs/specs/hive.md 7.1).
 type PersonOpen struct {
+	// ID is the id the app gave the room, which shows it while its members
+	// are on their way; empty has Kong make one.
+	ID        string `json:"id,omitempty"`
 	ProjectID string `json:"project_id"`
 	// SessionID is the chat the room opens from; it becomes the opener.
 	// Empty means Kong starts every member, the first one the opener.
-	SessionID   string   `json:"session_id,omitempty"`
-	Title       string   `json:"title"`
-	Goal        string   `json:"goal"`
-	Mode        string   `json:"mode,omitempty"`
-	Files       string   `json:"files,omitempty"`
-	With        []With   `json:"with"`
-	Starters    []string `json:"starters,omitempty"`
-	RuntimeMode string   `json:"runtime_mode,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	Title       string `json:"title"`
+	Goal        string `json:"goal"`
+	Mode        string `json:"mode,omitempty"`
+	Files       string `json:"files,omitempty"`
+	With        []With `json:"with"`
+	RuntimeMode string `json:"runtime_mode,omitempty"`
+	// KeepGoing also sets a Goal on the lead with this job, so it goes on
+	// until the job holds (docs/specs/hive.md 4.11).
+	KeepGoing bool `json:"keep_going,omitempty"`
 }
 
 // OpenByPerson opens a room for the person, starting the members it names.
@@ -34,10 +39,30 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 	if strings.TrimSpace(in.Goal) == "" {
 		return agentproto.Room{}, errors.New("room: say what the job is")
 	}
+	if in.ID != "" {
+		if !agentproto.ValidRoomID(in.ID) {
+			return agentproto.Room{}, fmt.Errorf("room: %q is no id for a room", in.ID)
+		}
+		if _, known := m.Room(in.ID); known {
+			return agentproto.Room{}, fmt.Errorf("room: %s is open already", in.ID)
+		}
+	}
+	// Read the goal before anything starts, so a refusal leaves no sessions.
+	keepGoing := ""
+	if in.KeepGoing {
+		if m.goals == nil {
+			return agentproto.Room{}, errors.New("room: goals are not available here")
+		}
+		objective, _, err := m.goals.Prepare(in.Goal)
+		if err != nil {
+			return agentproto.Room{}, err
+		}
+		keepGoing, in.Goal = in.Goal, objective
+	}
 	var specs []MemberSpec
-	caller := agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode}
+	caller := Opener{Session: agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode}}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" {
-		sess, _, ok := m.host.FindSession(sid)
+		sess, ok := m.chatOnProjectHere(sid)
 		if !ok {
 			return agentproto.Room{}, fmt.Errorf("room: no session %s", sid)
 		}
@@ -53,10 +78,10 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 			in.Title = strings.TrimSpace(sess.Title)
 		}
 		sel := sess.EffectiveUserSelection()
-		specs = append(specs, MemberSpec{SessionID: sess.ID, Agent: agentproto.EngineForProfile(sel), Model: sel.Model})
+		specs = append(specs, MemberSpec{SessionID: sess.ID, Agent: agentproto.EngineForProfile(sel), Model: sel.Model, Computer: sess.Computer, ComputerName: sess.ComputerName})
 	}
 	if strings.TrimSpace(in.Title) == "" {
-		in.Title = shortTitle(in.Goal)
+		in.Title = agentproto.RoomTitle(in.Goal)
 	}
 	if len(in.With) == 0 && len(specs) == 0 {
 		return agentproto.Room{}, errors.New("room: name at least one member")
@@ -70,15 +95,16 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 	}
 	specs = append(specs, started...)
 	return m.Open(ctx, OpenOptions{
+		ID:        in.ID,
 		ProjectID: caller.ProjectID,
 		Title:     in.Title,
 		Goal:      in.Goal,
 		Mode:      in.Mode,
 		Files:     in.Files,
 		Members:   specs,
-		Starters:  in.Starters,
 		By:        agentproto.RoomAuthorPerson,
 		From:      strings.TrimSpace(in.SessionID),
+		KeepGoing: keepGoing,
 	})
 }
 
@@ -140,10 +166,10 @@ func (m *Module) PersonInvite(ctx context.Context, roomID string, with []With) (
 	if len(with) == 0 {
 		return nil, errors.New("room: name at least one member")
 	}
-	caller := agentproto.Session{ProjectID: room.ProjectID}
+	caller := Opener{Session: agentproto.Session{ProjectID: room.ProjectID}}
 	for _, mem := range room.Members {
 		if mem.ID == room.Opener {
-			if sess, _, ok := m.host.FindSession(mem.SessionID); ok {
+			if sess, ok := m.chatOnProjectHere(mem.SessionID); ok {
 				caller = sess
 			}
 		}
@@ -165,7 +191,7 @@ func (m *Module) PersonRemove(ctx context.Context, roomID, member, why string) e
 		return fmt.Errorf("%w: the lead is the chat the room lives in; end the teamwork instead", ErrDenied)
 	}
 	if strings.TrimSpace(why) == "" {
-		why = "the person removed it"
+		why = agentproto.RoomWhyRemoved.Text()
 	}
 	return m.Remove(ctx, roomID, id, why)
 }

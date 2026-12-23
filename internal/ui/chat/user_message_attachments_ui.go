@@ -77,7 +77,11 @@ func (a *Controller) renderUserMessageImageGallery(c *ui.Context, mc userMessage
 						tile.Opacity(0.88)
 					}
 					tile.OnClick(func() {
-						a.Host.PreviewMediaAt(location, m, label)
+						labels := make([]string, len(imageItems))
+						for i, other := range imageItems {
+							labels[i] = AgentMediaDisplayName(tx, other)
+						}
+						a.Host.PreviewImagesAt(location, imageItems, labels, idx)
 					})
 				}
 				tile.Children(func() {
@@ -338,7 +342,7 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 		if !sv.Disclosures.UserMsgMeasured[itemKey] || sv.Disclosures.UserMsgOverflow[itemKey] != over {
 			sv.Disclosures.UserMsgMeasured[itemKey] = true
 			sv.Disclosures.UserMsgOverflow[itemKey] = over
-			c.AnimationFrame()
+			c.Invalidate() // from Draw: shows the message once it has its height
 		}
 	}
 	toggle := func(exp bool) {

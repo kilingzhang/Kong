@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestCardsNeverStopABot(t *testing.T) {
 	}{
 		{"an app to connect", func() (string, error) { return e.call("apps", `{"action":"add","app":"gmail"}`) }},
 		{"a secret", func() (string, error) {
-			out, err := e.svc.HandleSecretRequest(e.bot.ChatSessionID, json.RawMessage(`{"name":"LINEAR_API_KEY","description":"Your Linear key"}`))
+			out, err := e.svc.HandleSecretRequest(context.Background(), e.bot.ChatSessionID, json.RawMessage(`{"name":"LINEAR_API_KEY","description":"Your Linear key"}`))
 			return string(out), err
 		}},
 		{"the calendar", func() (string, error) { return device("calendar") }},

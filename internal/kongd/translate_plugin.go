@@ -18,7 +18,13 @@ import (
 	"kong/internal/translate"
 )
 
-const serverTranslationMaxWorkers = 2
+const (
+	serverTranslationMaxWorkers = 2
+	// serverDocumentRequests is how many requests for documents the model gets
+	// at a time from all windows and devices that read through this node. They
+	// have their own limit so that a long file never holds up replies.
+	serverDocumentRequests = 2
+)
 
 // translatePlugin runs Phrase Translate entirely inside kongd's session turn
 // pipeline. Each node prefers its own local NodeConfig.Translation backend
@@ -32,6 +38,7 @@ type translatePlugin struct {
 	mu                sync.Mutex
 	httpClient        *http.Client
 	sem               chan struct{}
+	documentSem       chan struct{}
 	inFlight          map[string]*translationFlight
 	autoResolvedBase  string
 	autoResolvedModel string
@@ -46,11 +53,12 @@ type translationFlight struct {
 
 func newTranslatePlugin(s *Server) *translatePlugin {
 	return &translatePlugin{
-		server:     s,
-		cache:      newTranslationCache(),
-		httpClient: &http.Client{},
-		sem:        make(chan struct{}, serverTranslationMaxWorkers),
-		inFlight:   make(map[string]*translationFlight),
+		server:      s,
+		cache:       newTranslationCache(),
+		httpClient:  &http.Client{},
+		sem:         make(chan struct{}, serverTranslationMaxWorkers),
+		documentSem: make(chan struct{}, serverDocumentRequests),
+		inFlight:    make(map[string]*translationFlight),
 	}
 }
 

@@ -447,12 +447,14 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 	xc := xStart + w/2
 	col := shimmer.colorAt(xc, color)
 	sh := shimmer.shadowAt(xc)
-	box := ui.Box(c).Width(w).Height(slotH).Shrink(0)
+	// Both words keep their whole width, past the slot, where it clips them:
+	// held to it they would end in an ellipsis while it moves.
+	box := ui.Box(c).Width(w).Height(slotH).Shrink(0).ClipX()
 	box.Children(func() {
 		alphaOut := clamp01(1 - p*1.45)
 		if alphaOut > 0.01 && oldText != "" {
 			oldEl := ui.RichText(c, ui.Span{Text: oldText, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"}).
-				SingleLine().Absolute().Left(0).Top(0).Opacity(alphaOut).IgnoreInput(true).AccessHidden(true)
+				SingleLine().Absolute().Left(0).Top(0).Width(oldW + 1).Opacity(alphaOut).IgnoreInput(true).AccessHidden(true)
 			if !st.Lightweight {
 				if sig := 1.15 * p; sig > 0.05 {
 					oldEl.Blur(sig)
@@ -464,7 +466,7 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 			alphaIn = 0.001
 		}
 		newEl := ui.RichText(c, ui.Span{Text: newText, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"}).
-			SingleLine().Absolute().Left(0).Top(0).Opacity(alphaIn)
+			SingleLine().Absolute().Left(0).Top(0).Width(newW + 1).Opacity(alphaIn)
 		if !st.Lightweight {
 			if sig := 1.15 * (1 - p); sig > 0.05 {
 				newEl.Blur(sig)

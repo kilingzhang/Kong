@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/filehistory"
 	"kong/internal/agentsvc/services"
 	"kong/internal/aiprovider"
 	_ "kong/internal/fdlimit"
@@ -139,7 +141,6 @@ type pendingTurnStart struct {
 // Service manages Codex projects, sessions, lazy shared app-server lifecycle,
 // and real-time streamed turn events for kongd.
 type Service struct {
-	selectTaskDevice    func(context.Context, kongproto.DeviceRequirements, string) (string, error)
 	creationModeEnabled func() bool
 
 	db                 *kongdb.DB
@@ -185,6 +186,7 @@ type Service struct {
 	bots               *botManager
 	wt                 worktreeServiceState
 	sessionSearch      sessionSearchState
+	elsewhere          elsewhereState
 }
 
 // New constructs a Service backed by persistent metadata in <opts.StateDir>/kong.db.
@@ -195,7 +197,7 @@ func New(opts Options) (*Service, error) {
 	}
 	configuredVer := strings.TrimSpace(opts.ServerVersion)
 	svc := &Service{
-		selectTaskDevice:    opts.SelectTaskDevice,
+		elsewhere:           elsewhereState{selectTaskDevice: opts.SelectTaskDevice},
 		creationModeEnabled: opts.CreationModeEnabled,
 
 		db:                 db,
@@ -245,9 +247,14 @@ func New(opts Options) (*Service, error) {
 			purePATHOnly:                    opts.PurePATHOnly || os.Getenv("KONG_CODEX_PURE_PATH") == "1",
 		},
 	}
-	svc.removeLeftAttachedMedia()
 	svc.initRuntimeState(opts)
+	if strings.TrimSpace(opts.StateDir) != "" {
+		svc.turnRT.fileHistory = filehistory.New(opts.StateDir)
+	}
 	svc.initSessionSearch()
+	svc.recoverRollbacks()
+	svc.recoverFileRollbacks()
+	svc.loadUnsettledFiles()
 	svc.startRuntime(opts, recoveredSessions)
 	if err := svc.startSessionServices(opts); err != nil {
 		return nil, err
@@ -367,6 +374,7 @@ func (svc *Service) startRuntime(opts Options, recoveredSessions []agentproto.Se
 	})
 	svc.sched.schedCtx, svc.sched.schedCancel = context.WithCancel(context.Background())
 	svc.restoreProtectedQueues()
+	svc.restoreMessageQuestions()
 	for name, drv := range opts.Drivers {
 		if drv == nil {
 			continue
@@ -422,6 +430,9 @@ func (svc *Service) startSessionServices(opts Options) error {
 				if item.State == agentproto.SessionServiceRunning || item.State == agentproto.SessionServiceStarting {
 					live++
 				}
+			}
+			if svc.loanServicesChanged(sessionID, live) {
+				return
 			}
 			_, _, _ = svc.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 				if st.ActiveServiceCount == live {
@@ -487,6 +498,7 @@ func (s *Service) RemoveProject(projectID string) (agentproto.IndexSnapshot, err
 			return agentproto.IndexSnapshot{}, err
 		}
 	}
+	s.removeProjectLoans(context.Background(), projectID)
 	snap, err := s.store.RemoveProject(projectID)
 	if err != nil {
 		return agentproto.IndexSnapshot{}, err
@@ -558,6 +570,13 @@ func (s *Service) SetSessionsSettled(sessionIDs []string, settled bool) ([]agent
 		}
 	}
 	s.notifyIndexChanged(snap)
+	if settled {
+		s.giveBackSettled(sessions)
+	} else {
+		for _, sess := range sessions {
+			s.tellProjectHost(sess, false)
+		}
+	}
 	return sessions, snap, nil
 }
 
@@ -607,20 +626,25 @@ func (s *Service) CreateSessionWithOptions(opts agentproto.CreateSessionOptions)
 }
 
 func (s *Service) CreateSessionWithContext(ctx context.Context, opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	if opts.AttachedWorkspace != nil {
-		return s.createEphemeralAttachedSession(ctx, opts)
-	}
 	proj, _ := s.store.FindProject(opts.ProjectID)
+	// A chat is made on the computer that runs its agent.
+	selection := opts.Selection()
+	if at := s.otherDevice(selection.ServerID); at != "" {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("%w: a chat for %s has to be made there", ErrTaskDeviceUnavailable, at)
+	}
+	selection.ServerID, selection.DeviceRequirements = "", nil
+	opts.UserSelection = &selection
+	if opts.ProjectHost != "" {
+		var err error
+		if proj, err = s.ensureProjectReference(ctx, opts.ProjectHost, opts.ProjectID); err != nil {
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+		}
+	}
 	lineage := agentproto.SessionLineage{Role: strings.TrimSpace(opts.Role)}
 	if opts.Lineage != nil && opts.Lineage.Role != "" {
 		lineage = *opts.Lineage
 	}
 	if err := s.CheckCreationPolicy(agentproto.Session{Lineage: lineage}, proj); err != nil {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
-	}
-	var err error
-	opts, err = s.selectSessionDevice(ctx, opts, proj)
-	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	sess, snap, err := s.store.CreateSessionWithOptions(opts)
@@ -640,7 +664,8 @@ func (s *Service) FindSession(sessionID string) (agentproto.Session, agentproto.
 func (s *Service) SessionHasActiveWork(sessionID string) bool {
 	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
 	if !ok {
-		return false
+		lent, _, _ := s.LentSession(sessionID)
+		return lent.HasActiveWork()
 	}
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 	return sess.HasActiveWork()
@@ -776,7 +801,9 @@ func (s *Service) archiveSession(ctx context.Context, sessionID string, notify b
 	s.stallMonitor.untrack(sessionID)
 	s.clearSessionStreamState(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
-	s.cleanupAttachedWorkspaceSession(sessionID)
+	s.letGoOfFolder(sessionID)
+	s.giveBackProjectFolder(sess)
+	s.tellProjectHost(sess, false)
 	s.envProbes.toolEnvMu.Lock()
 	delete(s.envProbes.toolConfigBySession, sessionID)
 	s.envProbes.toolEnvMu.Unlock()
@@ -888,7 +915,7 @@ func (s *Service) toolConfigCurrent(sessionID, threadID, sig string, shellEnv ma
 	got, ok := s.envProbes.toolConfigBySession[sid]
 	s.envProbes.toolEnvMu.Unlock()
 	if !ok {
-		return shellEnv["KONG_ZSH_RESOURCE_MARKER"] == ""
+		return shellEnv["KONG_ZSH_RESOURCE_MARKER"] == "" && s.borrowedProject(sid) == nil
 	}
 	return got == strings.TrimSpace(threadID)+"|"+sig
 }

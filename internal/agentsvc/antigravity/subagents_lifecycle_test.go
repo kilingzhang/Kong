@@ -157,7 +157,7 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 	threadID := "thr-archive-bg-1"
 	nowMs := time.Now().UnixMilli()
 	_, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", threadID, nowMs)
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)

@@ -544,7 +544,10 @@ func (d *Driver) forkAntigravitySession(ctx context.Context, sess agentproto.Ses
 	srcHist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
 	normalizeAntigravityHistoryTurns(srcHist.Turns)
 	srcNativeID := sess.ActiveNativeThreadID()
-	forkedTurns, isForkAtHead := agentsvc.SliceTurnsForFork(srcHist.Turns, opts)
+	forkedTurns, isForkAtHead, err := agentsvc.SliceTurnsForFork(srcHist.Turns, opts)
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
 
 	// Align with T3 Code AcpAdapterV2.forkThread + ProviderTurnStartService:
 	// try native ACP `session/fork` when forking from session head, the source is not busy,
@@ -557,6 +560,8 @@ func (d *Driver) forkAntigravitySession(ctx context.Context, sess agentproto.Ses
 	newNativeThreadID := ""
 	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy {
 		newNativeThreadID = d.tryNativeAntigravityFork(ctx, sess.ID, proj.RootPath, srcNativeID)
+	} else if !opts.ExcludeTurns && !isForkAtHead {
+		newNativeThreadID = d.svc.BranchForFork(ctx, sess, forkedTurns, srcHist.Turns[len(forkedTurns):])
 	}
 
 	forked, snap, err := d.svc.Store().CreateForkedSession(sess, newNativeThreadID, title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
@@ -598,54 +603,4 @@ func (d *Driver) tryNativeAntigravityFork(ctx context.Context, sessionID, projec
 		return ""
 	}
 	return strings.TrimSpace(res.SessionID)
-}
-
-func turnHasUserInitiatedItem(t agentproto.HydrateTurn) bool {
-	for _, it := range t.Items {
-		if it.Kind == "user" && it.Phase != "steer" {
-			return true
-		}
-	}
-	return false
-}
-
-func countAntigravityUserTurns(turns []agentproto.HydrateTurn) int {
-	n := 0
-	for _, t := range turns {
-		if turnHasUserInitiatedItem(t) {
-			n++
-		}
-	}
-	return n
-}
-
-func (d *Driver) rollbackAntigravitySession(ctx context.Context, sess agentproto.Session, numTurns uint32) (agentproto.HydrateResult, error) {
-	if numTurns == 0 {
-		numTurns = 1
-	}
-	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	normalizeAntigravityHistoryTurns(hist.Turns)
-	if len(hist.Turns) == 0 {
-		return d.hydrateAntigravitySession(ctx, sess)
-	}
-	keep := 0
-	seenUserTurns := uint32(0)
-	hasAnyUserTurn := false
-	for i := len(hist.Turns) - 1; i >= 0; i-- {
-		if turnHasUserInitiatedItem(hist.Turns[i]) {
-			hasAnyUserTurn = true
-			seenUserTurns++
-			if seenUserTurns == numTurns {
-				keep = i
-				break
-			}
-		}
-	}
-	if !hasAnyUserTurn {
-		keep = len(hist.Turns) - int(numTurns)
-		if keep < 0 {
-			keep = 0
-		}
-	}
-	return d.applyAntigravityRewind(ctx, sess, hist, keep)
 }

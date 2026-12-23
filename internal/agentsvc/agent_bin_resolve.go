@@ -506,6 +506,7 @@ func findCommandNearDirs(dirs []string, preferred, name, mergedPath string) stri
 }
 
 func (s *Service) queryHomebrewLatestVersion(ctx context.Context, brewBin, pkgName string, cask bool, env []string) (string, error) {
+	s.envProbes.brewLists.refresh(ctx, brewBin, env)
 	infoCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	args := []string{"info", "--json=v2", pkgName}

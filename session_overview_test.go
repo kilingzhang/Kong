@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -484,6 +485,58 @@ func TestSessionOverviewClickClosesAndBindsSession(t *testing.T) {
 	blk := wl.Blocks[win.FocusedBlockID]
 	if blk == nil || blk.SessionID != runningID {
 		t.Fatalf("clicked session was not bound: block=%+v want=%s", blk, runningID)
+	}
+}
+
+// While the overview fades in or out, the window draws a chat twice: in its card
+// and in its pane. Each has to scroll its boxes on its own, for one scroll
+// handle on two controls ends the app.
+func TestSessionOverviewFadeDrawsAnOpenChatTwice(t *testing.T) {
+	long := strings.Repeat("Checking the live subscription path.\n\n", 40)
+	cases := map[string]func(sv *chat.SessionView){
+		"live thought": func(sv *chat.SessionView) {
+			sv.Items[2].ThoughtSummary, sv.Items[2].ThoughtText = "", long
+		},
+		"open tool": func(sv *chat.SessionView) {
+			sv.Items = sv.Items[:2]
+			sv.Items[1].Output = strings.Repeat("PASS overview\n", 80)
+			sv.Disclosures.ExpandedTools = map[string]bool{"c1": true}
+			sv.Disclosures.ExpandedToolFull = map[string]bool{"c1": true}
+		},
+		"chart": func(sv *chat.SessionView) {
+			sv.Items = append(sv.Items[:1], &chat.AgentRenderItem{
+				ID: "a1", TurnID: "turn-running", Kind: "assistant", Phase: "final_answer", Status: "completed", Completed: true,
+				Text: "```kong-ui\n<Chart kind=\"bar\" labels={[\"Mon\", \"Tue\"]} series={[{name: \"Cookies\", values: [12, 18]}]} />\n```",
+			})
+		},
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			a, runningID, _ := overviewTestApp(t)
+			a.motion = int(kit.MotionNatural)
+			sv := a.chatCtrl().State.EnsureSessionView(runningID)
+			prepare(sv)
+			sv.RebuildItemIndexes()
+			sv.ContentSeq++
+			tt := testpreview.NewTester(t, a.view, 1440, 900)
+			tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+			fade := func() {
+				for _, step := range []time.Duration{16, 100, 300} {
+					tt.Advance(step * time.Millisecond)
+					tt.Frame()
+				}
+			}
+			a.chatCtrl().BindActivePaneToSession(runningID)
+			fade()
+			a.ToggleSessionOverview()
+			fade()
+			card := requireButtonByAccessOrText(t, tt, "Running Alpha")
+			tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
+			fade()
+			if a.sessionOverviewOpen() {
+				t.Fatal("clicking a card did not close the overview")
+			}
+		})
 	}
 }
 

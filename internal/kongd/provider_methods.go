@@ -167,10 +167,8 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 
 	case "provider.binary.configure":
 		var in struct {
-			Driver             string                          `json:"driver"`
-			Config             agentproto.ProviderBinaryConfig `json:"config"`
-			UpdatePolicy       string                          `json:"update_policy"`
-			CheckIntervalHours float64                         `json:"check_interval_hours"`
+			Driver string                          `json:"driver"`
+			Config agentproto.ProviderBinaryConfig `json:"config"`
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {

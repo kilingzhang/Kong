@@ -59,7 +59,7 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 			qCol.Children(func() {
 				_, _, qPrimary, qRail := ctrl.translatedQuestionDisplay(rc.TransView, qIdx, q)
 				if qPrimary != "" || q.Optional {
-					ui.Column(c.Key("req-q-title-wrap-" + req.ID + "-" + q.ID)).FillWidth().Gap(3).MinWidth(0).Children(func() {
+					ui.Column(c.Key("req-q-title-wrap-" + req.ID + "-" + q.ID)).FillWidth().MinWidth(0).Children(func() {
 						ui.Row(c.Key("req-q-title-row-" + req.ID + "-" + q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 							if qPrimary != "" {
 								if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
@@ -74,18 +74,17 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 								kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
 							}
 						})
-						if qRail != "" {
-							ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-								Theme:     rc.Theme,
-								Palette:   p,
-								Tones:     tones,
-								BlockID:   rc.BlockID,
-								Key:       "req-q-title-tr-" + req.ID + "-" + q.ID,
-								RailZh:    qRail,
-								Style:     AgentMarkdownChatStyle,
-								RailStyle: AgentMarkdownChatStyle,
-							})
-						}
+						ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+							Theme:     rc.Theme,
+							Palette:   p,
+							Tones:     tones,
+							BlockID:   rc.BlockID,
+							Key:       "req-q-title-tr-" + req.ID + "-" + q.ID,
+							RailZh:    qRail,
+							RailGap:   3,
+							Style:     AgentMarkdownChatStyle,
+							RailStyle: AgentMarkdownChatStyle,
+						})
 					})
 				}
 
@@ -341,8 +340,8 @@ func (ctrl *Controller) renderUserInputFooter(c *ui.Context, rc reqRenderCtx) {
 					}
 				})
 				subBtn.Children(func() {
-					ui.Text(c, tx.AgentReqSubmit()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
+					ui.Text(c, tx.AgentReqSubmit()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
+					ctrl.renderReturnKeycap(c, rc)
 				})
 			}
 		})

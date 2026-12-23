@@ -1,14 +1,14 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 )
@@ -141,9 +141,9 @@ func (a *Controller) sendComposerDraftRPCMutations(ctx context.Context, ops []co
 		}
 		var err error
 		if op.put {
-			_, err = a.gwMgr.CallNodeRaw(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft})
+			_, err = a.gwMgr.CallAgentRPC(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft}, nil)
 		} else {
-			_, err = a.gwMgr.CallNodeRaw(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.Key})
+			_, err = a.gwMgr.CallAgentRPC(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.Key}, nil)
 		}
 		a.finishComposerDraftRPCMutation(op.qualifiedKey, op.put, err != nil)
 	}

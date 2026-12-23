@@ -4,9 +4,11 @@ package agentsvc
 
 import (
 	"context"
+	"errors"
 	"kong/internal/agentproto"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -29,6 +31,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	defer func() {
 		m.mu.Lock()
 		delete(m.activeRuns, snapshot.ID)
+		delete(m.endedEarly, snapshot.ID)
 		m.mu.Unlock()
 	}()
 
@@ -52,19 +55,6 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 	m.mu.Unlock()
 
-	// Anti-pileup & held occurrence detection for bound recurring tasks.
-	if trigger == "scheduled" && active.Schedule.Type != agentproto.ScheduleTypeOnce && active.SessionID != "" {
-		occ := s.queuedOccurrenceStatus(active.ID, active.SessionID)
-		if occ != "" {
-			errMsg := ""
-			if occ == "held" {
-				errMsg = agentproto.HeldScheduledOccurrenceError
-			}
-			s.rescheduleMissedTask(active, startedAt, errMsg)
-			return active, "", nil
-		}
-	}
-
 	// Mark running.
 	m.mu.Lock()
 	rec, ok = m.tasks[active.ID]
@@ -74,7 +64,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 	rec.Task.UpdatedAt = startedAtISO
 	rec.Task.LastRunAt = startedAtISO
-	rec.Task.LastRunSessionID = ""
+	rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = "", ""
 	rec.Task.LastRunStatus = agentproto.ScheduledRunStatusRunning
 	rec.Task.LastRunError = ""
 	_ = s.saveScheduledTasksLocked()
@@ -85,9 +75,20 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	if promptOverride != "" {
 		prompt = promptOverride
 	}
-	threadMode := agentproto.EffectiveScheduledTaskThreadMode(active.ThreadMode, active.SessionID)
-
-	sessionID, turnID, dispatchErr := s.dispatchScheduledTaskRun(ctx, active, threadMode, prompt)
+	device, started, dispatchErr := s.dispatchScheduledTaskRun(ctx, agentproto.ScheduledRun{
+		Task: active, Prompt: prompt, Repeats: trigger == "scheduled" && active.Schedule.Type != agentproto.ScheduleTypeOnce,
+	})
+	if dispatchErr == nil && started.Error != "" {
+		dispatchErr = errors.New(started.Error)
+	}
+	if started.Waiting != "" {
+		s.skipScheduledRun(active, startedAt, started.Waiting)
+		return active, "", nil
+	}
+	sessionID, turnID := started.SessionID, started.TurnID
+	if sessionID != "" && active.SessionID == "" {
+		s.bindScheduledTaskSession(active, device, sessionID)
+	}
 
 	completedAt := s.currentTime()
 	completedAtISO := agentproto.FormatScheduledISO(completedAt)
@@ -99,6 +100,17 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 
 	m.mu.Lock()
+	if dispatchErr == nil && sessionID != "" && turnID != "" {
+		tracked := trackedScheduledTurn{
+			TaskID: active.ID, SessionID: sessionID, TurnID: turnID, StartedAt: startedAtISO,
+			Once: active.Schedule.Type == agentproto.ScheduleTypeOnce, Elsewhere: device != "",
+		}
+		if tracked.Once {
+			tracked.OnceRunAt, _ = agentproto.ParseScheduledISO(active.Schedule.RunAt)
+		}
+		m.trackLocked(tracked)
+	}
+	early := m.endedEarly[active.ID]
 	rec, exists := m.tasks[active.ID]
 	var out agentproto.ScheduledTask
 	if exists && rec.Task.LastRunStatus == agentproto.ScheduledRunStatusRunning && rec.Task.LastRunAt == startedAtISO {
@@ -106,7 +118,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		rec.Task.LastRunStatus = status
 		rec.Task.LastRunError = errText
 		if sessionID != "" {
-			rec.Task.LastRunSessionID = sessionID
+			rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = sessionID, device
 		}
 		rec.Task.RunCount++
 		if rec.Task.Enabled {
@@ -131,100 +143,52 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		out = active
 	}
 
-	if dispatchErr == nil && sessionID != "" && turnID != "" {
-		tracked := trackedScheduledTurn{
-			taskID:       active.ID,
-			startedAtISO: startedAtISO,
-			isOnce:       active.Schedule.Type == agentproto.ScheduleTypeOnce,
-		}
-		if tracked.isOnce {
-			if runAt, ok := agentproto.ParseScheduledISO(active.Schedule.RunAt); ok {
-				tracked.onceRunAt = runAt
-			}
-		}
-		key := sessionID + "\x00" + turnID
-		m.trackedTurns[key] = tracked
-		if m.trackedSessionIndex[sessionID] == nil {
-			m.trackedSessionIndex[sessionID] = make(map[string]struct{})
-		}
-		m.trackedSessionIndex[sessionID][key] = struct{}{}
-	}
 	m.mu.Unlock()
 
 	s.notifyScheduledTasksChanged()
+	for _, end := range early {
+		if end.SessionID == sessionID && end.TurnID == turnID {
+			s.handleScheduledTaskTurnCompleted(end)
+		}
+	}
 	return out, sessionID, nil
 }
 
-func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task agentproto.ScheduledTask, threadMode, prompt string) (sessionID, turnID string, err error) {
-	if ctx == nil {
-		ctx = context.Background()
+// skipScheduledRun takes back a run that did not start, as the last one still
+// waits in the chat.
+func (s *Service) skipScheduledRun(before agentproto.ScheduledTask, startedAt time.Time, waiting string) {
+	m := s.schedTasks
+	m.mu.Lock()
+	if rec, ok := m.tasks[before.ID]; ok && rec.Task.LastRunAt == agentproto.FormatScheduledISO(startedAt) {
+		rec.Task.LastRunAt = before.LastRunAt
+		rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = before.LastRunSessionID, before.LastRunSessionHost
+		rec.Task.LastRunStatus, rec.Task.LastRunError = before.LastRunStatus, before.LastRunError
 	}
-
-	// Bound session dispatch (continue or fresh_session with existing session_id).
-	if task.SessionID != "" && threadMode != agentproto.ScheduledThreadModeNewThread {
-		if snap, tagged, tagErr := s.store.SetSessionScheduledTaskID(task.SessionID, task.ID); tagErr == nil && tagged {
-			s.notifyIndexChanged(snap)
-		}
-		res, enqErr := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
-			SessionID:       task.SessionID,
-			Prompt:          prompt,
-			ScheduledTaskID: task.ID,
-			FreshContext:    threadMode == agentproto.ScheduledThreadModeFreshSession,
-			SkipTranslation: true,
-		})
-		if enqErr != nil {
-			return "", "", enqErr
-		}
-		return task.SessionID, res.TurnID, nil
+	m.mu.Unlock()
+	held := ""
+	if waiting == "held" {
+		held = agentproto.HeldScheduledOccurrenceError
 	}
-
-	// Launch a new session (either new_thread mode, or first run of an unbound continue/fresh_session task).
-	proj, ok := s.store.FindProject(task.ProjectID)
-	if !ok {
-		return "", "", ErrProjectNotFound
-	}
-
-	sess, createErr := s.createScheduledTaskSession(ctx, task, proj)
-	if createErr != nil {
-		return "", "", createErr
-	}
-
-	// Auto-bind first-run session for continue / fresh_session modes.
-	if threadMode != agentproto.ScheduledThreadModeNewThread {
-		s.bindScheduledTaskSession(task, sess.ID)
-	}
-
-	_, tid, turnErr := s.StartTurnWithOptions(ctx, sess.ID, prompt, agentproto.TurnOptions{
-		Engine:          task.Engine,
-		Model:           task.Model,
-		ReasoningEffort: task.ReasoningEffort,
-		ServiceTier:     task.ServiceTier,
-		RuntimeMode:     task.RuntimeMode,
-		TitleSeed:       task.Title,
-		ScheduledTaskID: task.ID,
-		SkipTranslation: true,
-	})
-	if turnErr != nil {
-		return sess.ID, "", turnErr
-	}
-	return sess.ID, tid, nil
+	s.rescheduleMissedTask(before, startedAt, held)
 }
 
-func (s *Service) bindScheduledTaskSession(task agentproto.ScheduledTask, sessionID string) {
+// bindScheduledTaskSession has a task that goes on in one chat keep the chat of
+// its first run.
+func (s *Service) bindScheduledTaskSession(task agentproto.ScheduledTask, device, sessionID string) {
 	m := s.schedTasks
 	m.mu.Lock()
 	rec, ok := m.tasks[task.ID]
 	changed := false
 	if ok && rec.Task.CreatedAt == task.CreatedAt && rec.Task.ProjectID == task.ProjectID &&
 		rec.Task.SessionID == "" && agentproto.EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, "") != agentproto.ScheduledThreadModeNewThread {
-		rec.Task.SessionID = sessionID
+		rec.Task.SessionID, rec.Task.SessionHost = sessionID, device
 		_ = s.saveScheduledTasksLocked()
 		changed = true
 	}
 	m.mu.Unlock()
 	if changed {
 		// Guard against a session deleted while binding landed.
-		if _, _, stillExists := s.store.FindSessionAny(sessionID); !stillExists {
+		if _, _, stillExists := s.store.FindSessionAny(sessionID); !stillExists && device == "" {
 			s.DeleteScheduledTasksForSession(sessionID)
 			return
 		}
@@ -234,53 +198,41 @@ func (s *Service) bindScheduledTaskSession(task agentproto.ScheduledTask, sessio
 
 // handleScheduledTaskTurnCompleted records asynchronous provider turn outcomes for dispatched scheduled runs
 // and auto-deletes spent one-time tasks after successful completion (leaving the conversation thread intact).
-func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus, errMsg string) {
-	if s == nil || s.schedTasks == nil || sessionID == "" {
+func (s *Service) handleScheduledTaskTurnCompleted(end agentproto.TurnEnded) {
+	if s == nil || s.schedTasks == nil || end.SessionID == "" {
 		return
 	}
 	m := s.schedTasks
+	turnStatus := strings.ToLower(strings.TrimSpace(end.Status))
 	m.mu.Lock()
-	key := sessionID + "\x00" + turnID
-	tracked, ok := m.trackedTurns[key]
+	tracked, ok := m.takeTrackedLocked(end.SessionID, end.TurnID)
 	if !ok {
-		// Fallback: if turnID was empty or mismatched, match any single tracked turn on this session.
-		if keys := m.trackedSessionIndex[sessionID]; len(keys) == 1 {
-			for k := range keys {
-				key = k
-				tracked = m.trackedTurns[k]
-				ok = true
-			}
+		early := m.activeRuns[end.TaskID]
+		if early { // it ended before its start was heard of
+			m.endedEarly[end.TaskID] = append(m.endedEarly[end.TaskID], end)
 		}
-	}
-	if !ok {
 		m.mu.Unlock()
-		s.writeBackManualScheduledContinuation(sessionID, turnStatus)
+		if !early {
+			s.writeBackManualScheduledContinuation(end)
+		}
 		return
 	}
-	delete(m.trackedTurns, key)
-	if set := m.trackedSessionIndex[sessionID]; set != nil {
-		delete(set, key)
-		if len(set) == 0 {
-			delete(m.trackedSessionIndex, sessionID)
-		}
-	}
 
-	changed := false
-	rec, exists := m.tasks[tracked.taskID]
-	if exists && rec.Task.LastRunAt == tracked.startedAtISO {
-		switch strings.ToLower(strings.TrimSpace(turnStatus)) {
+	changed, save := false, tracked.Elsewhere
+	rec, exists := m.tasks[tracked.TaskID]
+	if exists && rec.Task.LastRunAt == tracked.StartedAt {
+		switch turnStatus {
 		case "completed", "idle", "":
-			if tracked.isOnce && rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded && rec.Task.NextRunAt == "" {
-				if started, ok := agentproto.ParseScheduledISO(rec.Task.LastRunAt); ok && !started.Before(tracked.onceRunAt) {
-					m.forgetTaskLocked(tracked.taskID)
-					_ = s.saveScheduledTasksLocked()
+			if tracked.Once && rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded && rec.Task.NextRunAt == "" {
+				if started, ok := agentproto.ParseScheduledISO(rec.Task.LastRunAt); ok && !started.Before(tracked.OnceRunAt) {
+					m.forgetTaskLocked(tracked.TaskID)
 					changed = true
 				}
 			}
 		default:
-			reason := strings.TrimSpace(errMsg)
+			reason := strings.TrimSpace(end.Error)
 			if reason == "" {
-				switch strings.ToLower(strings.TrimSpace(turnStatus)) {
+				switch turnStatus {
 				case "interrupted":
 					reason = "The run was stopped."
 				case "cancelled":
@@ -293,10 +245,12 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 				(rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed && rec.Task.LastRunError == agentproto.HeldScheduledOccurrenceError) {
 				rec.Task.LastRunStatus = agentproto.ScheduledRunStatusFailed
 				rec.Task.LastRunError = reason
-				_ = s.saveScheduledTasksLocked()
 				changed = true
 			}
 		}
+	}
+	if save || changed {
+		_ = s.saveScheduledTasksLocked()
 	}
 	m.mu.Unlock()
 	if changed {
@@ -307,20 +261,13 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 
 // writeBackManualScheduledContinuation clears a failed run after the user resumes its
 // run session by hand and that turn completes successfully.
-func (s *Service) writeBackManualScheduledContinuation(sessionID, turnStatus string) {
-	if s == nil || s.schedTasks == nil || sessionID == "" {
-		return
-	}
-	switch strings.ToLower(strings.TrimSpace(turnStatus)) {
+func (s *Service) writeBackManualScheduledContinuation(end agentproto.TurnEnded) {
+	switch strings.ToLower(strings.TrimSpace(end.Status)) {
 	case "completed", "idle", "":
 	default:
 		return
 	}
-	sess, _, ok := s.store.FindSessionAny(sessionID)
-	if !ok {
-		return
-	}
-	taskID := strings.TrimSpace(sess.ScheduledTaskID)
+	sessionID, taskID := end.SessionID, end.TaskID
 	if taskID == "" {
 		return
 	}
@@ -360,6 +307,8 @@ func (s *Service) RecordScheduledTurnAttribution(sessionID, turnID, taskID strin
 	if taskID != "" {
 		if rec, ok := m.tasks[taskID]; ok {
 			title = rec.Task.Title
+		} else {
+			title = m.elsewhere[taskID].Title
 		}
 	}
 	if m.turnAttributions == nil {

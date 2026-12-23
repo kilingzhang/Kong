@@ -4,6 +4,7 @@ import (
 	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/citation"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 		t.Fatal("Cite button did not appear")
 	}
 	saveCitationSnapshot(t, tt, "selection-"+snapshot)
+	testSelectionCopyAndSearch(t, a, tt, snapshot)
 	click(t, tt, a.msg().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
@@ -134,6 +136,58 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "inline-"+snapshot)
 	tt.Advance(3 * time.Second)
+}
+
+// testSelectionCopyAndSearch drives Copy and Search beside a live selection,
+// which both must leave in place.
+func testSelectionCopyAndSearch(t *testing.T, a *app, tt *testpreview.Tester, snapshot string) {
+	t.Helper()
+	// Message footers have their own Copy; the toolbar's shares Cite's row.
+	press := func(label string) bool {
+		cite, _ := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection())
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == label && info.Bounds.Y == cite.Bounds.Y {
+				tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tt.Frame()
+				return true
+			}
+		}
+		return false
+	}
+	tt.Command("copy")
+	want := tt.Clipboard()
+	if want == "" {
+		t.Fatal("the copy command put nothing on the clipboard")
+	}
+	tt.SetClipboard("")
+	if !press(a.msg().ChatSelectionCopy()) {
+		t.Fatal("Copy did not appear in the selection toolbar")
+	}
+	if got := tt.Clipboard(); got != want {
+		t.Fatalf("Copy put %q on the clipboard, the shortcut puts %q", got, want)
+	}
+	saveCitationSnapshot(t, tt, "copied-"+snapshot)
+	// The bar leaves the focus with the text, so the highlight stays and the
+	// shortcut still copies it.
+	tt.SetClipboard("")
+	tt.Command("copy")
+	if got := tt.Clipboard(); got != want {
+		t.Fatalf("after pressing Copy the shortcut puts %q, want %q", got, want)
+	}
+	if !press(a.msg().ChatSelectionCopied()) {
+		t.Fatal("Copy did not confirm")
+	}
+	tt.Advance(2 * time.Second)
+	if !press(a.msg().ChatSelectionSearch()) {
+		t.Fatal("Search did not appear in the selection toolbar")
+	}
+	opened := tt.OpenedURLs()
+	if len(opened) != 1 || opened[0] != "https://www.google.com/search?q="+url.QueryEscape(strings.TrimSpace(want)) {
+		t.Fatalf("Search opened %q for %q", opened, want)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().ChatSelectionCopy()); !ok {
+		t.Fatal("the Copy confirmation did not expire")
+	}
 }
 
 func saveCitationSnapshot(t *testing.T, tt *testpreview.Tester, name string) {

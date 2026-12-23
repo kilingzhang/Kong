@@ -29,6 +29,16 @@ type ImagePreviewState struct {
 	cancelFullRes    context.CancelFunc
 	ownsFullRes      bool
 	EditTarget       *EditTarget
+
+	// gallery is the pictures shown with this one, and pager the scrolling
+	// through them. A step to a picture still loading waits in awaited.
+	gallery   ImageGallery
+	pager     galleryPager
+	awaiting  bool
+	awaited   int
+	direction int
+	viewport  ui.Rect
+	swipe     ui.Point
 }
 
 // OpenImagePreview opens the workspace image lightbox overlay with the configured image and metadata.
@@ -47,6 +57,9 @@ func (ctr *Controller) OpenImagePreview(opts ImagePreviewOpenOpts) {
 		Size:             opts.Size,
 		Zoom:             1,
 		EditTarget:       opts.EditTarget,
+	}
+	if g := opts.Gallery; g != nil && g.Count > 1 && g.Open != nil {
+		ctr.ImagePreview.gallery = *g
 	}
 	if len(opts.GIFData) != 0 {
 		ctr.loadImagePreviewGIF(opts.GIFData)
@@ -253,6 +266,10 @@ type imagePreviewBodyArgs struct {
 	maxZoom    float32
 	white      ui.Color
 	whiteMuted ui.Color
+	// stageH, in a gallery, is the height every picture is centered in, so
+	// that the toolbar and caption stay put from one to the next.
+	stageH        float32
+	disableMotion bool
 }
 
 func (ctr *Controller) applyPreviewPanelMotion(c *ui.Context, backdrop, panel ui.Element, dragSt *imagePreviewDragState, in imagePreviewMotionInput) bool {
@@ -376,7 +393,12 @@ func (ctr *Controller) applyPreviewPanelMotion(c *ui.Context, backdrop, panel ui
 func (ctr *Controller) renderPreviewToolbar(c *ui.Context, args imagePreviewToolbarArgs, setZoom func(float32)) {
 	st := &ctr.ImagePreview
 	tx := args.tx
-	ui.Row(c.Key("codex-image-preview-head")).Width(args.panelW).Justify(ui.End).Children(func() {
+	head := ui.Row(c.Key("codex-image-preview-head")).Width(args.panelW).Justify(ui.End)
+	if st.gallery.Open != nil {
+		// Centered, it stays put from one picture to the next.
+		head.Justify(ui.Center)
+	}
+	head.Children(func() {
 		ui.Row(c).Padding(3).Radius(10).Gap(2).AlignItems(ui.Center).
 			Background(ui.RGBA(18, 18, 22, 0.72)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
 			if st.EditTarget != nil {
@@ -424,24 +446,50 @@ func (ctr *Controller) renderPreviewViewportAndCaption(c *ui.Context, args image
 	st := &ctr.ImagePreview
 	g, tx := args.g, args.tx
 	picture := func() {
+		key := "codex-image-preview-picture-" + strconv.Itoa(st.gallery.Index)
 		var img ui.Element
 		if st.GIFPlayer != nil {
-			img = ui.Video(c, st.GIFPlayer)
+			img = ui.Video(c.Key(key), st.GIFPlayer)
 		} else {
-			img = ui.Image(c, st.Src)
+			img = ui.Image(c.Key(key), st.Src)
 		}
 		img.Size(g.width, g.height).Shrink(0).Fit(ui.Contain).Radius(10).Label(st.Label).
 			Border(0.5, ui.RGBA(255, 255, 255, 0.10)).Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, 0.50))
+		if st.direction != 0 && !args.disableMotion {
+			img.Transition(ui.ElementTransition{
+				Duration: 160 * time.Millisecond,
+				Ease:     kit.MotionEaseOut,
+				Enter:    &ui.Motion{Opacity: 0.2, Scale: 0.98},
+			})
+		}
+		if st.gallery.Open != nil && args.zoom <= 1.02 && ctr.host.UseTouchUI(c) {
+			ctr.swipeGalleryPicture(c, img)
+		}
 	}
 	var viewWrap ui.Element
-	if g.width > g.viewWidth || g.height > g.viewHeight {
-		viewWrap = ui.ScrollBoth(c.Key("codex-image-preview-scroll")).Size(g.viewWidth, g.viewHeight).
-			Radius(10).Clip().TrackScroll(&st.Scroll).Children(func() {
-			ui.Box(c).Size(max(g.width, g.viewWidth), max(g.height, g.viewHeight)).Center().Children(picture)
-		})
-	} else {
-		viewWrap = ui.Box(c.Key("codex-image-preview-frame")).Size(g.viewWidth, g.viewHeight).Center().Children(picture)
+	view := func() {
+		if g.width > g.viewWidth || g.height > g.viewHeight {
+			viewWrap = ui.ScrollBoth(c.Key("codex-image-preview-scroll")).Size(g.viewWidth, g.viewHeight).
+				Radius(10).Clip().TrackScroll(&st.Scroll).Children(func() {
+				ui.Box(c).Size(max(g.width, g.viewWidth), max(g.height, g.viewHeight)).Center().Children(picture)
+			})
+		} else {
+			viewWrap = ui.Box(c.Key("codex-image-preview-frame")).Size(g.viewWidth, g.viewHeight).Center().Children(picture)
+		}
 	}
+	if args.stageH > 0 {
+		stage := ui.Box(c.Key("codex-image-preview-stage")).Size(g.viewWidth, args.stageH).Center().Children(view)
+		// Above and below a short picture is still outside it.
+		if stage.Clicked() {
+			if _, y, ok := stage.PointerPosition(); ok && max(y-args.stageH/2, args.stageH/2-y) > g.viewHeight/2 {
+				ctr.CloseImagePreview()
+				return
+			}
+		}
+	} else {
+		view()
+	}
+	st.viewport = viewWrap.LayoutBounds()
 	viewWrap.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputZoom:
@@ -477,8 +525,15 @@ func (ctr *Controller) renderPreviewViewportAndCaption(c *ui.Context, args image
 		MaxWidth(args.panelW).Padding(4, 10).Radius(8).
 		Background(ui.RGBA(0, 0, 0, 0.46)).
 		Border(0.5, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-		ui.Text(c, st.Label).FontSize(11.5).FontWeight(500).TextColor(args.white).
-			MaxWidth(max(float32(120), args.panelW-170)).SingleLine().Ellipsis("…")
+		labelW := args.panelW - 170
+		if st.gallery.Open != nil {
+			ui.Text(c, strconv.Itoa(st.gallery.Index+1)+" / "+strconv.Itoa(st.gallery.Count)).
+				FontSize(kit.FontCaption).TextColor(args.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(args.whiteMuted).Shrink(0)
+			labelW -= 50
+		}
+		ui.Text(c, st.Label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(args.white).
+			MaxWidth(max(float32(120), labelW)).SingleLine().Ellipsis("…")
 		if st.Width > 0 && st.Height > 0 {
 			ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(st.Width), strconv.Itoa(st.Height))).
 				FontSize(kit.FontCaption).TextColor(args.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -497,6 +552,7 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 		return
 	}
 	st := &ctr.ImagePreview
+	ctr.resumeGalleryStep()
 	if !st.Open || st.Src == nil {
 		return
 	}
@@ -521,12 +577,33 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 	safeTop, safeRight, hwBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
 	maxW := max(float32(220), winW-safeLeft-safeRight-32)
 	maxH := max(float32(200), winH-safeTop-hwBottom-96)
+	inGallery := st.gallery.Open != nil
+	btnSize := ctr.host.TouchControlSize(c, 24)
+	stageH := float32(0)
+	const arrowSize, arrowGap = float32(40), float32(12)
+	// A finger swipes the picture instead of pressing buttons beside it.
+	arrows := inGallery && !ctr.host.UseTouchUI(c)
+	if inGallery {
+		// A wide window keeps the side buttons clear of the picture; on a
+		// narrow one they lie over its edges.
+		if arrows && winW >= 600 {
+			maxW = winW - safeLeft - safeRight - 2*(arrowSize+2*arrowGap)
+		}
+		// Leave room for the toolbar and caption around a picture as tall
+		// as the stage.
+		maxH = max(float32(200), winH-safeTop-hwBottom-btnSize-92)
+		stageH = maxH
+	}
 	fit := min(1, maxW/iw, maxH/ih)
 	const minZoom, step = 0.25, 1.25
 	maxZoom := max(4, 2/fit)
 	zoom := min(maxZoom, max(minZoom, st.Zoom))
 	g := sizeImagePreview(iw, ih, maxW, maxH, fit, zoom)
-	panelW := min(max(g.viewWidth, 240), max(240, winW-safeLeft-safeRight-24))
+	minPanelW := float32(240)
+	if inGallery {
+		minPanelW = 340
+	}
+	panelW := min(max(g.viewWidth, minPanelW), max(240, winW-safeLeft-safeRight-24))
 	setZoomAt := func(next, anchorX, anchorY float32, hasAnchor bool) {
 		next = min(maxZoom, max(minZoom, next))
 		if next == zoom {
@@ -558,7 +635,6 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 
 	white := ui.RGBA(255, 255, 255, 0.94)
 	whiteMuted := ui.RGBA(255, 255, 255, 0.62)
-	btnSize := ctr.host.TouchControlSize(c, 24)
 	fitBtnW := max(float32(48), btnSize)
 	dragSt := ui.Local(c.Root(), "codex-img-drag", func() imagePreviewDragState { return imagePreviewDragState{} })
 	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
@@ -568,6 +644,28 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 			Padding(max(16, safeTop+8), max(16, safeRight+8), max(16, hwBottom+8), max(16, safeLeft+8))
 		panel.Column().Width(panelW).MaxWidthPercent(96).Gap(10).AlignItems(ui.Center).
 			Label(tx.AgentImagePreviewTitle())
+		if inGallery && st.Open {
+			// Scrolling anywhere, the dimmed surroundings included, moves to
+			// the next picture, except over one zoomed past its view that way,
+			// which it pans.
+			backdrop.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind != ui.InputScroll || ev.Mods&ui.Ctrl != 0 {
+					return false
+				}
+				pans := g.height > g.viewHeight
+				if sidewaysScroll(ev) {
+					pans = g.width > g.viewWidth
+				}
+				if pans && st.viewport.Contains(ev.X, ev.Y) {
+					return false
+				}
+				if delta := st.pager.step(ev); delta != 0 {
+					ctr.StepImagePreview(delta)
+				}
+				return true
+			})
+			ctr.handleGalleryKeys(backdrop)
+		}
 		if ctr.applyPreviewPanelMotion(c, backdrop, panel, dragSt, imagePreviewMotionInput{zoom: zoom, winH: winH, disableMotion: disableMotion}) {
 			return
 		}
@@ -579,9 +677,19 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 			}, setZoom)
 			ctr.renderPreviewViewportAndCaption(c, imagePreviewBodyArgs{
 				tx: tx, g: g, panelW: panelW, zoom: zoom, maxZoom: maxZoom,
-				white: white, whiteMuted: whiteMuted,
+				white: white, whiteMuted: whiteMuted, stageH: stageH, disableMotion: disableMotion,
 			}, setZoomAt)
 		})
+		if arrows && st.Open {
+			// Beside the picture, and never off the window.
+			padLeft, padRight := max(16, safeLeft+8), max(16, safeRight+8)
+			center := padLeft + (winW-padLeft-padRight)/2
+			previousX := max(safeLeft+arrowGap, center-g.viewWidth/2-arrowGap-arrowSize)
+			nextX := min(winW-safeRight-arrowGap-arrowSize, center+g.viewWidth/2+arrowGap)
+			backdrop.Children(func() {
+				ctr.renderGalleryArrows(c, tx, arrowSize, previousX, nextX, winH)
+			})
+		}
 	})
 	if dialog.Dismissed() {
 		ctr.CloseImagePreview()

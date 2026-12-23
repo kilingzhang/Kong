@@ -81,7 +81,7 @@ func (a *Controller) renderBotQuestion(c *ui.Context, rc *chatPaneRenderCtx, req
 	card.body = func() {
 		for i, q := range req.Questions {
 			ui.Column(c.Key(i)).FillWidth().MinWidth(0).Gap(9).Children(func() {
-				ui.Text(c, strings.TrimSpace(kit.FirstNonEmptyString(q.Question, q.Header))).FontSize(size + 1).FontWeight(600).LineHeight(1.35).TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
+				ui.Text(c, strings.TrimSpace(kit.FirstNonEmptyString(q.Question, q.Header))).FontSize(kit.Larger(size)).FontWeight(kit.WeightStrong).LineHeight(1.35).TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
 				if len(q.Options) == 0 {
 					return
 				}
@@ -108,14 +108,16 @@ func (a *Controller) renderBotQuestion(c *ui.Context, rc *chatPaneRenderCtx, req
 		if options && !single {
 			kit.ChatButton(c, "bot-question-send", tx.AgentSubmit(), true).Disabled(busy || !ready).OnClick(func() { respond("accept") })
 		}
-		ui.Text(c, hint).FontSize(size - 1).LineHeight(1.35).TextColor(rc.Tones.Tertiary).Grow(1).Basis(0).MinWidth(0)
+		ui.Text(c, hint).FontSize(kit.Smaller(size)).LineHeight(1.35).TextColor(rc.Tones.Tertiary).Grow(1).Basis(0).MinWidth(0)
 		skip := ui.ButtonBase(c.Key("bot-question-skip")).Label(tx.AgentSkip()).Height(28).Padding(0, 8).Margin(0, -8, 0, 0).Radius(8).Center().Shrink(0).Disabled(busy)
 		tone := rc.Tones.Secondary
 		if kit.TouchHover(c, skip) || skip.Pressed() {
 			skip.Background(p.Text.Alpha(.06))
 			tone = p.Text
 		}
-		skip.Children(func() { ui.Text(c, tx.AgentSkip()).FontSize(size).FontWeight(500).TextColor(tone).SingleLine() })
+		skip.Children(func() {
+			ui.Text(c, tx.AgentSkip()).FontSize(size).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
+		})
 		skip.OnClick(func() { respond("decline") })
 	}
 	whole.Children(func() {
@@ -147,7 +149,7 @@ func (a *Controller) botAnswerButton(c *ui.Context, rc *chatPaneRenderCtx, key a
 			}
 			ui.Text(c, o.Label).FontSize(size).FontWeight(kit.WeightMedium).LineHeight(1.35).TextColor(tone)
 			if d := strings.TrimSpace(o.Description); d != "" {
-				ui.Text(c, d).FontSize(size - 1).LineHeight(1.4).TextColor(rc.Tones.Secondary)
+				ui.Text(c, d).FontSize(kit.Smaller(size)).LineHeight(1.4).TextColor(rc.Tones.Secondary)
 			}
 		})
 	})

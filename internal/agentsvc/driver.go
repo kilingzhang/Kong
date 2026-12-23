@@ -141,7 +141,6 @@ type ProviderForkOptions struct {
 type ProviderSessionConfig struct {
 	SessionID              string
 	ProviderInstanceID     string
-	ServerID               string
 	Cwd                    string
 	RuntimeMode            string // "full-access" | "workspace-write" | "read-only"
 	Profile                agentproto.ExecutionProfile
@@ -154,19 +153,20 @@ type ProviderSessionConfig struct {
 	DynamicTools           []agentproto.ToolDescriptor
 	ExtraEnv               map[string]string
 	AttachedWorkspace      *kongproto.WorkspaceAttachment
-	Ephemeral              bool
-	DelegatedTaskWillWake  func() bool // guards 30m idle exit when child tasks will wake parent
-	ResourceEvent          func(resourcediag.Event)
-	OnEvent                func(agentproto.SessionEvent)
-	OnStep                 func(StepEvent)
-	OnApproval             func(ctx context.Context, req ApprovalRequest) (agentproto.RequestDecision, error)
+	// Project is what the project sets up for the agent, when another computer
+	// holds the project.
+	Project               *BorrowedProject
+	DelegatedTaskWillWake func() bool // guards 30m idle exit when child tasks will wake parent
+	ResourceEvent         func(resourcediag.Event)
+	OnEvent               func(agentproto.SessionEvent)
+	OnStep                func(StepEvent)
+	OnApproval            func(ctx context.Context, req ApprovalRequest) (agentproto.RequestDecision, error)
 }
 
-// ProviderSession represents an open vendor session (Claude stream-json, Codex app-server thread, ACP stdio, or remote kongd).
+// ProviderSession represents an open vendor session (Claude stream-json, Codex app-server thread, or ACP stdio).
 type ProviderSession interface {
 	Driver() string
 	ProviderInstanceID() string
-	ServerID() string
 	NativeThreadID() string
 	Cwd() string
 	RuntimeMode() string

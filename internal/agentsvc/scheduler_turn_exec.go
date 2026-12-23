@@ -90,7 +90,7 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	// session it started carries its AGENTS.md.
 	if blk, ok := s.botTurnBlock(sess); ok {
 		plan.AppendContext = append(plan.AppendContext, blk)
-	} else if blk, ok := s.botWorkBlock(sess); ok {
+	} else if blk, ok := s.botWorkBlock(ctx, sess); ok {
 		plan.AppendContext = append(plan.AppendContext, blk)
 	}
 
@@ -135,11 +135,6 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 			effProfile.Ultracode = true
 		}
 		effProfile = agentproto.NormalizeExecutionProfile(effProfile)
-	}
-	effProfile = preserveTaskDevice(sess, effProfile)
-	if plan.ProfileOverride != nil && sess.UserSelection.DeviceRequirements != nil {
-		override := effProfile.Clone()
-		plan.ProfileOverride = &override
 	}
 	return turnSetupPlanResult{
 		sess:                sess,
@@ -204,7 +199,7 @@ func (s *Service) resolveTurnHandoffAndMCP(
 	targetNeedsThreadRead := sess.SessionAlwaysNeedsThreadReadTool()
 	if !targetNeedsThreadRead {
 		if strings.TrimSpace(decision.ResumeNativeThreadID) != "" {
-			if existingBinding, ok := sess.NativeThreadIDForInstance(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID); ok {
+			if existingBinding, ok := sess.NativeThreadIDForInstance(effProfile.Driver, effProfile.ProviderInstanceID); ok {
 				targetNeedsThreadRead = existingBinding.ThreadReadToolAttached
 			}
 		} else if !isScheduledOverride && decision.Kind == TransitionCreateWithHandoff && hasConversation {
@@ -248,8 +243,7 @@ func (s *Service) resolveTurnHandoffAndMCP(
 			} else {
 				hb, strat := s.buildSwitchHandoffWithStrategy(ctx, switchHandoffInput{
 					sess: sess, proj: proj, cwd: cwd, userPrompt: prompt, opts: opts, decision: decision,
-					// The sessions of this computer cannot be read from another one.
-					allowThreadReadHint: targetNeedsThreadRead && !isRemoteTargetServerID(effProfile.ServerID),
+					allowThreadReadHint: targetNeedsThreadRead,
 				})
 				handoff = &hb
 				switchNoticeStrategy = strat
@@ -273,46 +267,11 @@ func (s *Service) resolveTurnHandoffAndMCP(
 		handoff = nil
 	}
 
-	// Lazily attach MCPGateway whenever the session has at least one visible capability tool.
-	// On session reuse / in-session model switch, preserve the live Bearer token via TouchToken
-	// so long-lived ACP mcp-bridge / Claude HTTP clients never get HTTP 401 on Turn 2+.
-	var (
-		mcpEndpoint  string
-		mcpToken     string
-		visibleTools []agentproto.ToolDescriptor
-	)
 	mcpSess := sess
 	mcpSess.OpeningThreadReadTool = &wantTR
-	if gw := s.Gateway(); gw != nil {
-		visibleTools = gw.VisibleTools(&mcpSess)
-		if len(visibleTools) > 0 {
-			reused := false
-			if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); ok {
-				if tokenToucher, ok := gw.(mcpTokenToucher); ok {
-					if tokenToucher.TouchToken(sessionID, reuseTok, &mcpSess) {
-						mcpEndpoint = reuseEP
-						mcpToken = reuseTok
-						reused = true
-					}
-				} else if decision.Kind != TransitionCreateWithHandoff {
-					mcpEndpoint = reuseEP
-					mcpToken = reuseTok
-					if toucher, ok := gw.(mcpSessionToucher); ok {
-						toucher.TouchSession(sessionID)
-					}
-					reused = true
-				}
-			}
-			if !reused {
-				ep, tok, err := gw.AttachSession(&mcpSess)
-				if err != nil {
-					return turnHandoffAndMCPResult{sess: sess}, fmt.Errorf("attach control mcp gateway: %w", err)
-				}
-				mcpEndpoint = ep
-				mcpToken = tok
-				s.recordSessionMCPToken(sessionID, ep, tok)
-			}
-		}
+	mcpEndpoint, mcpToken, visibleTools, err := s.attachTools(&mcpSess, decision.Kind != TransitionCreateWithHandoff)
+	if err != nil {
+		return turnHandoffAndMCPResult{sess: sess}, err
 	}
 	return turnHandoffAndMCPResult{
 		sess:              sess,
@@ -344,6 +303,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
 		if !started {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
+			retErr = s.noteMemberTurnNotStarted(ctx, sessionID, retErr)
 			return
 		}
 		if opts.SubagentWake != nil {
@@ -395,6 +355,18 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		}
 	}
 
+	times := turnStartTimes{began: time.Now()}
+	translation := s.startPromptTranslation(ctx, sessionID, prompt, opts)
+	defer translation.stop()
+	s.recordFilesEarly(sessionID)
+
+	var err error
+	if sess.ProjectHost != "" {
+		if sess, proj, err = s.takeProjectFolder(ctx, sess, sess.RuntimeModeFor(opts.RuntimeMode)); err != nil {
+			s.diagOperationFailure("turn.start_failed", "project_folder", sess, err)
+			return agentproto.Session{}, "", err
+		}
+	}
 	cwd := s.resolveSessionCwd(sess, proj)
 	if _, err := os.Stat(cwd); err != nil {
 		s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
@@ -402,11 +374,6 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	}
 	if !opts.IsSchedulerTurn {
 		opts.Skills = s.ResolveInlinePromptSkills(cwd, prompt, opts.Skills)
-	}
-	var err error
-	if opts.Media, opts.Mentions, err = s.receiveAttachedInputs(sess, cwd, opts.Media, opts.Mentions); err != nil {
-		s.diagOperationFailure("turn.start_failed", "attached_inputs", sess, err)
-		return agentproto.Session{}, "", err
 	}
 
 	setup, err := s.prepareTurnPlanAndProfile(ctx, sess, proj, opts)
@@ -417,7 +384,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return setup.abortedSess, "", nil
 	}
 	sess, proj, cwd = setup.sess, setup.proj, setup.cwd
-	if sess, err = s.attachSessionWorkspace(ctx, sess, proj, cwd, setup.effProfile, setup.effRuntime); err != nil {
+	if sess, err = s.attachSessionWorkspace(ctx, sess, setup.effRuntime); err != nil {
+		if tErr := translation.apply(&prompt, &opts); tErr != nil {
+			return sess, "", tErr
+		}
 		s.releaseTurnSlot(sessionID)
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, setup.effProfile, opts.IsSchedulerTurn, setup.isScheduledOverride, err)
 	}
@@ -432,6 +402,14 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	if decision.Kind == TransitionCreateWithHandoff && !opts.ForceSelectionSwitch && s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		s.releaseTurnSlot(sessionID)
 		return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
+	}
+
+	if s.translateBeforeOpening(sess, decision) {
+		waiting := time.Now()
+		if err := translation.apply(&prompt, &opts); err != nil {
+			return sess, "", err
+		}
+		times.waited = time.Since(waiting)
 	}
 
 	defer s.store.SetOpeningThreadReadTool(sessionID, nil)
@@ -465,6 +443,8 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		mcpToken:            resolved.mcpToken,
 		visibleTools:        resolved.visibleTools,
 		isScheduledOverride: setup.isScheduledOverride,
+		translation:         translation,
+		times:               times,
 	})
 	if resErr == nil && resTurnID != "" && resolved.emitSwitchNotice {
 		s.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
@@ -720,6 +700,51 @@ type mcpTokenToucher interface {
 	TouchToken(sessionID, rawToken string, sess *agentproto.Session) bool
 }
 
+// attachTools gives the agent of sess Kong's tools, when it may use any: where
+// it finds them, and the key it shows there. An agent that has a key keeps it,
+// so that its open connections go on; a gateway that cannot check the key takes
+// the word of keep for it.
+func (s *Service) attachTools(sess *agentproto.Session, keep bool) (endpoint, token string, tools []agentproto.ToolDescriptor, err error) {
+	gw := s.Gateway()
+	if gw == nil {
+		return "", "", nil, nil
+	}
+	if tools = gw.VisibleTools(sess); len(tools) == 0 {
+		return "", "", tools, nil
+	}
+	if endpoint, token, ok := s.liveAttachedMCP(sess.ID); ok {
+		if toucher, checks := gw.(mcpTokenToucher); checks {
+			if toucher.TouchToken(sess.ID, token, sess) {
+				return endpoint, token, tools, nil
+			}
+		} else if keep {
+			if toucher, ok := gw.(mcpSessionToucher); ok {
+				toucher.TouchSession(sess.ID)
+			}
+			return endpoint, token, tools, nil
+		}
+	}
+	endpoint, token, err = gw.AttachSession(sess)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("attach control mcp gateway: %w", err)
+	}
+	s.recordSessionMCPToken(sess.ID, endpoint, token)
+	return endpoint, token, tools, nil
+}
+
+// SessionTools is attachTools for work an agent does outside a turn. A thread
+// that has the tools keeps them as they are.
+func (s *Service) SessionTools(sess agentproto.Session, threadID string) (endpoint, token, toolsSig string, err error) {
+	s.codex.mcp.mu.Lock()
+	att, ok := s.codex.mcp.sharedBySession[sharedMCPThreadKey{sessionID: sess.ID, threadID: threadID}]
+	s.codex.mcp.mu.Unlock()
+	if toucher, checks := s.Gateway().(mcpTokenToucher); ok && (!checks || toucher.TouchToken(sess.ID, att.token, &sess)) {
+		return att.endpoint, att.token, att.toolsSig, nil
+	}
+	endpoint, token, tools, err := s.attachTools(&sess, true)
+	return endpoint, token, VisibleToolsSignature(tools), err
+}
+
 func (s *Service) liveAttachedMCP(sessionID string) (endpoint, token string, ok bool) {
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sessionID]
@@ -771,7 +796,6 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 			Active:             true,
 			Driver:             firstNonEmptyString(driverName, ps.Driver()),
 			ProviderInstanceID: ps.ProviderInstanceID(),
-			ServerID:           ps.ServerID(),
 			NativeThreadID:     ps.NativeThreadID(),
 			Cwd:                ps.Cwd(),
 			RuntimeMode:        ps.RuntimeMode(),
@@ -797,7 +821,6 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 						Active:             true,
 						Driver:             activeBinding.Driver,
 						ProviderInstanceID: activeBinding.ProviderInstanceID,
-						ServerID:           activeBinding.ServerID,
 						NativeThreadID:     tid,
 						RuntimeMode:        agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
 						Model:              effective.Model,
@@ -821,7 +844,6 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 					Active:             true,
 					Driver:             activeBinding.Driver,
 					ProviderInstanceID: activeBinding.ProviderInstanceID,
-					ServerID:           activeBinding.ServerID,
 					NativeThreadID:     tid,
 					RuntimeMode:        agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
 					Model:              effective.Model,

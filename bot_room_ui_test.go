@@ -164,18 +164,10 @@ func TestBotRoomShowsOnlyAsACardInItsChat(t *testing.T) {
 	if !hasTextContaining(tt, "Large uploads no longer time out") {
 		t.Fatalf("the opened room has no conclusion; texts=%v", tt.Texts())
 	}
-	// The conclusion closes the round: the person's answer and the tasks
-	// fold under it until opened.
-	if tt.HasText("Staging only for now.") {
-		t.Fatal("the concluded round still shows the answer that led up to it")
-	}
-	clickNamed(t, tt, ui.RoleButton, tx.RoomWorkFmt(2, 1))
-	tt.Frame()
+	// Nothing of the way there folds away: the person's answer stands above.
 	if !tt.HasText("Staging only for now.") {
-		t.Fatalf("the round does not open to how it went; texts=%v", tt.Texts())
+		t.Fatalf("the finished room lost the answer that led up to it; texts=%v", tt.Texts())
 	}
-	clickNamed(t, tt, ui.RoleButton, tx.RoomWorkFmt(2, 1))
-	tt.Frame()
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-room-opened", tt)
 	clickNamed(t, tt, ui.RoleButton, tx.RoomBackToChat())
 	for range 3 {
@@ -233,7 +225,7 @@ func hasTextContaining(tt *ui.Tester, part string) bool {
 }
 
 // TestBroughtInRoomOffersNothingMore checks that once a room's branch came
-// into its base, Bring into main goes away until the room has more.
+// into its base, Merge into main goes away until the room has more.
 func TestBroughtInRoomOffersNothingMore(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	room := botRoom(agentproto.RoomStateFinished)
@@ -290,28 +282,37 @@ func TestBroughtInRoomOffersNothingMore(t *testing.T) {
 		tt.Advance(150 * time.Millisecond)
 		tt.Frame()
 	}
-	if !hasTextContaining(tt, "Brought in as 24d61b2") {
+	if !hasTextContaining(tt, "Merged into main · 2 files") {
 		t.Fatalf("what came in is not shown; texts=%v", tt.Texts())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RoomBringFmt("main")); ok {
-		t.Fatal("Bring into main still shows with nothing new to bring in")
+		t.Fatal("Merge into main still shows with nothing new to bring in")
 	}
-	// Anything after it may be new work: the button comes back.
-	later = append(later, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "One more thing"}})
-	room.LastSeq++
-	raw, _ = json.Marshal(room)
-	a.rooms().HandleServerEvent(localServerID, raw)
-	for range 3 {
-		tt.Advance(150 * time.Millisecond)
-		tt.Frame()
+	// A word after it brings nothing new; work merged after it does.
+	went := func(rec agentproto.RoomRecord) bool {
+		later = append(later, rec)
+		room.LastSeq++
+		raw, _ = json.Marshal(room)
+		a.rooms().HandleServerEvent(localServerID, raw)
+		for range 3 {
+			tt.Advance(150 * time.Millisecond)
+			tt.Frame()
+		}
+		_, ok := tt.AccessByRole(ui.RoleButton, tx.RoomBringFmt("main"))
+		return ok
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RoomBringFmt("main")); !ok {
-		t.Fatal("Bring into main stays away after the room went on")
+	if went(agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "One more thing"}}) {
+		t.Fatal("a word after the merge offers it again")
+	}
+	room.Tasks = slices.Clone(room.Tasks)
+	room.Tasks[0].Merged, room.Tasks[0].Commit, room.Tasks[0].ChangedSeq = true, "5c1d0aa", room.LastSeq+1
+	if !went(agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMerged, Merged: &agentproto.RoomMerged{Task: room.Tasks[0].ID, Commit: "5c1d0aa", Files: []string{"todo.py"}}}) {
+		t.Fatal("Merge into main stays away though a member's work came since")
 	}
 }
 
 // TestAHiveThatChangedNothingOffersNothingToBring: a finished hive whose
-// tasks changed no file shows its conclusion without View changes and Bring.
+// tasks changed no file shows its last message without View changes and Merge.
 func TestAHiveThatChangedNothingOffersNothingToBring(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
 	room := botRoom(agentproto.RoomStateFinished)
@@ -334,12 +335,91 @@ func TestAHiveThatChangedNothingOffersNothingToBring(t *testing.T) {
 		tt.Advance(150 * time.Millisecond)
 		tt.Frame()
 	}
-	if !hasTextContaining(tt, tx.RoomConclusion()) {
-		t.Fatalf("no conclusion; texts=%v", tt.Texts())
+	if !hasTextContaining(tt, "Large uploads no longer time out") {
+		t.Fatalf("no last message; texts=%v", tt.Texts())
 	}
 	for _, name := range []string{tx.RoomViewChanges(), tx.RoomBringFmt("main")} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, name); ok {
 			t.Fatalf("%s shows with nothing changed", name)
 		}
+	}
+}
+
+// TestAQuestionIsAnsweredInTheChat: a member's question is a message with its
+// answers in it; a tap answers it, and so does a plain message
+// (docs/specs/hive.md 7.2).
+func TestAQuestionIsAnsweredInTheChat(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	room := botRoom(agentproto.RoomStateWorking)
+	room.Bot = ""
+	room.Tasks = slices.Clone(room.Tasks)
+	room.Tasks[1].Options = []string{"Staging only", "Live too"}
+	recs := botRoomRecords(room)
+	recs[len(recs)-1].Task.Options = room.Tasks[1].Options
+	gw.Handle("agent.room.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return map[string]any{"rooms": []agentproto.Room{room}}, nil
+	})
+	gw.Handle("agent.room.delta", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			After int64 `json:"after_seq"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		return agentproto.RoomDelta{RoomID: botRoomTestID, AfterSeq: in.After, Records: recs[min(int(in.After), len(recs)):], Room: &room}, nil
+	})
+	var calls []string
+	gw.Handle("agent.room.task", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct{ Action, Task, Answer string }
+		_ = json.Unmarshal(raw, &in)
+		calls = append(calls, in.Action+" "+in.Task+" "+in.Answer)
+		return map[string]any{}, nil
+	})
+	settle := func() {
+		for range 4 {
+			tt.Advance(150 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	raw, _ := json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	a.openRoom(a.rooms().Rooms()[0].Key)
+	settle()
+
+	clickNamed(t, tt, ui.RoleButton, "Staging only")
+	settle()
+	if !slices.Equal(calls, []string{"answer t2 Staging only"}) {
+		t.Fatalf("a tap on an answer sent %q", calls)
+	}
+
+	// The question is still open here, so a plain message answers it too.
+	if box, _ := tt.Access(tx.RoomComposerLabel()); box.Placeholder != tx.RoomReplyingFmt("Mira") {
+		t.Fatal("the composer does not say that a message answers Mira")
+	}
+	if err := tt.Click(tx.RoomComposerLabel()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Type("@Mira staging, and tell me when")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	settle()
+	if len(calls) != 2 || calls[1] != "answer t2 staging, and tell me when" {
+		t.Fatalf("a message to who asked sent %q", calls)
+	}
+
+	// Answered, on whichever device: the buttons go, the answer stands there.
+	room.Tasks[1].State, room.Tasks[1].Question, room.Tasks[1].Options = agentproto.RoomTaskDoing, "", nil
+	recs = append(recs, agentproto.RoomRecord{
+		Seq: int64(len(recs) + 1), AtMs: time.Now().UnixMilli(), Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordTask,
+		Task: &agentproto.RoomTaskChange{Task: "t2", Action: agentproto.RoomTaskAnswer, Answer: "Staging only"},
+	})
+	room.LastSeq = int64(len(recs))
+	raw, _ = json.Marshal(room)
+	a.rooms().HandleServerEvent(localServerID, raw)
+	settle()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Live too"); ok {
+		t.Error("an answered question still offers its answers")
+	}
+	if box, _ := tt.Access(tx.RoomComposerLabel()); box.Placeholder != tx.RoomComposerPlaceholder() || !tt.HasText("Staging only") {
+		t.Errorf("the answer is not in the chat, or a message still answers Mira; texts=%v", tt.Texts())
 	}
 }

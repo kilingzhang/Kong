@@ -116,7 +116,7 @@ func (ctrl *Controller) renderSubagentGroupHeader(c *ui.Context, o subagentGroup
 	rowFont := ctrl.host.ScaledDocFont(kit.FontReading)
 	minHeight := kit.WorkspaceControlSize(c, 26)
 	if args.RunningSummaryOnly {
-		rowFont = max(12.0, ctrl.host.ScaledDocFont(12.5))
+		rowFont = ctrl.host.ScaledDocFont(kit.FontBody)
 	}
 	_, secondary, tertiary := kit.PixelAccents(t.Dark, p)
 	ui.Row(c.Key("subagent-grp-hdr-wrap-" + groupKey)).FillWidth().MinWidth(0).Children(func() {
@@ -183,7 +183,7 @@ func (ctrl *Controller) renderSubagentGroupHeader(c *ui.Context, o subagentGroup
 					FontFeatures("tnum").SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
 					if st.wallLabel != "" {
-						ui.Text(c, st.wallLabel).FontSize(max(11.0, rowFont-1)).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+						ui.Text(c, st.wallLabel).FontSize(kit.Smaller(rowFont)).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
 					kit.RenderAgentTraceCompactChevron(c, prog*90, metaCol)
 				})

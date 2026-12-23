@@ -174,6 +174,13 @@ func isKongdNotFoundErr(err error) bool {
 	return false
 }
 
+// isKongdBadRequestErr reports that the computer answered and cannot read the
+// path as written, such as a POSIX path on Windows.
+func isKongdBadRequestErr(err error) bool {
+	var apiErr *kongproto.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 400
+}
+
 // isKongdRefusedErr reports an answer that asking again will not change.
 func isKongdRefusedErr(err error) bool {
 	var apiErr *kongproto.APIError
@@ -261,7 +268,7 @@ func (ctrl *Controller) ReadNodeImagePreviewBytes(ctx context.Context, serverID,
 			Truncated: truncated,
 		}, nil
 	}
-	if isKongdNotFoundErr(rpcErr) || isKongdRefusedErr(rpcErr) {
+	if isKongdNotFoundErr(rpcErr) || isKongdRefusedErr(rpcErr) || isKongdBadRequestErr(rpcErr) {
 		return RemoteImageFetchResult{TransientErr: false}, rpcErr
 	}
 	return RemoteImageFetchResult{TransientErr: true}, rpcErr
@@ -495,12 +502,13 @@ func (ctrl *Controller) LoadImageThumb(absPath string) *ThumbEntry {
 	return ctrl.LoadImageThumbForServer(kit.LocalServerID, absPath)
 }
 
-// LoadImageThumbForBlock loads or retrieves a cached thumbnail for a block's workspace server.
+// LoadImageThumbForBlock loads or retrieves a cached thumbnail of a file which a
+// block's chat names.
 func (ctrl *Controller) LoadImageThumbForBlock(blockID, absPath string) *ThumbEntry {
 	if ctrl == nil || ctrl.host == nil {
 		return nil
 	}
-	return ctrl.LoadImageThumbForServer(ctrl.host.BlockWorkspaceServerID(blockID), absPath)
+	return ctrl.LoadImageThumbForServer(ctrl.host.FileServerID(blockID, absPath), absPath)
 }
 
 func (ctrl *Controller) markdownImageCacheSpec(serverID, baseDir, rawDest string) (sid, cacheKey string, isDataURI bool, candidates []string, ok bool) {
@@ -800,12 +808,15 @@ func (ctrl *Controller) LoadImageView(step ui.Element, blockID, projectRoot stri
 			break
 		}
 	}
-	serverID := ctrl.host.BlockWorkspaceServerID(blockID)
-	key := struct{ serverID, root, path string }{serverID, projectRoot, path}
+	key := struct{ files, root, path string }{ctrl.host.FilesServerID(blockID), projectRoot, path}
 	view := ui.Local(step, key, func() ImageView {
 		target, _ := kit.ParseFilePreviewTarget(path, projectRoot)
 		return ImageView{Target: target}
 	})
+	serverID := ctrl.host.FileServerID(blockID, view.Target.Path)
+	if serverID != view.serverID {
+		view.serverID, view.Thumb = serverID, nil
+	}
 	if load && view.Target.Path != "" {
 		if view.Thumb == nil {
 			view.Thumb = ctrl.LoadImageThumbForServer(serverID, view.Target.Path)

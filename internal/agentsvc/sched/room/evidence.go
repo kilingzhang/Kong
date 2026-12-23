@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -57,14 +57,14 @@ var (
 	wrapperRE = regexp.MustCompile(`^(?:(?:rtk|time|nice|command|exec|noglob)\s+|g?timeout\s+(?:-\S+\s+)*\S+\s+|env\s+(?:-\S+\s+)*)`)
 )
 
-// checkCommand reports whether a command a member ran is a check, and the
-// check as checks are compared and shown: its check commands, after the
+// checkCommand returns the check in a command a member ran, empty when it
+// ran none, as checks are compared and shown: its check commands, after the
 // folder it changed into, without the shell, settings, wrappers, and other
 // commands around them, so "gofmt -w . && rtk go test ./..." and
-// "go test ./..." are the same check. A command whose exit code may hide a
-// failing check is none: a check piped into another command without
+// "go test ./..." are the same check. clear is false when the command's exit
+// code may hide a failing check: a check piped into another command without
 // pipefail, or followed by ; or || and more commands.
-func checkCommand(raw string) (string, bool) {
+func checkCommand(raw string) (check string, clear bool) {
 	cmd := strings.TrimSpace(raw)
 	if m := shellWrapRE.FindStringSubmatch(cmd); m != nil {
 		cmd = strings.TrimSpace(m[1])
@@ -76,6 +76,7 @@ func checkCommand(raw string) (string, bool) {
 	segs := splitChain(cmd)
 	var checks []string
 	dir := ""
+	clear = true
 	for i, seg := range segs {
 		part := seg.text
 		for {
@@ -94,7 +95,7 @@ func checkCommand(raw string) (string, bool) {
 		}
 		last := i == len(segs)-1
 		if !last && (seg.op == ";" || seg.op == "||" || seg.op == "|" && !pipefail) {
-			return "", false
+			clear = false
 		}
 		if dir != "" {
 			part = dir + " && " + part
@@ -102,10 +103,7 @@ func checkCommand(raw string) (string, bool) {
 		}
 		checks = append(checks, part)
 	}
-	if len(checks) == 0 {
-		return "", false
-	}
-	return agentproto.TruncateRunes(strings.Join(checks, " && "), 300), true
+	return agentproto.TruncateRunes(strings.Join(checks, " && "), 300), clear
 }
 
 // chainSegment is one command of a command line and the operator after it.
@@ -230,9 +228,6 @@ func startTurnLocked(lr *liveRoom, member string) {
 	}
 }
 
-// evidenceLocked records what a member's settled turn did on its tasks: the
-// checks it ran, and in a shared folder the files it changed. Two failures
-// in a row of the same check bring in another member, once per task.
 // commandRun is a command a turn ran, with how it ended.
 type commandRun struct {
 	command, output string
@@ -279,39 +274,76 @@ func ranCommand(it agentproto.TurnItem) (commandRun, bool) {
 	return run, run.command != ""
 }
 
-func (m *Module) evidenceLocked(lr *liveRoom, member, root string, outcome agentsvc.TurnOutcome) effects {
-	var recs []agentproto.RoomRecord
-	touched := map[string]bool{}
+// turnEnd is what a room goes by of a settled turn. root is the folder the
+// member worked in, on the computer of the project.
+func turnEnd(root string, outcome agentsvc.TurnOutcome) agentproto.RoomTurnEnd {
+	end := agentproto.RoomTurnEnd{
+		Status: outcome.Status,
+		Reply:  strings.TrimSpace(firstNonEmpty(outcome.AssistantItemText, outcome.AssistantText)),
+		Error:  strings.TrimSpace(outcome.ErrorText),
+	}
+	if outcome.IsRateLimited {
+		end.Error = agentproto.RoomWhyNoQuota.Text(firstNonEmpty(end.Error, "its usage limit is reached"))
+	}
 	for _, it := range outcome.TurnItems {
-		run, ok := ranCommand(it)
-		if !ok {
-			continue
-		}
-		cmd, ok := checkCommand(run.command)
-		if !ok {
-			continue
-		}
 		at := it.CompletedAtMs
 		if at == 0 {
 			at = it.StartedAtMs
 		}
-		task := taskAt(lr, member, at)
+		if it.Kind == "file_change" {
+			var paths []string
+			for _, ch := range it.Changes {
+				paths = append(paths, ch.Path, ch.MovePath)
+			}
+			if files := relativeFiles(root, paths); len(files) > 0 {
+				end.Changes = append(end.Changes, agentproto.RoomChanges{Files: files, AtMs: at})
+			}
+			continue
+		}
+		run, ok := ranCommand(it)
+		if !ok {
+			continue
+		}
+		cmd, clear := checkCommand(run.command)
+		if cmd == "" {
+			continue
+		}
+		check := agentproto.RoomRun{Command: cmd, Passed: clear && run.exit == 0, Unclear: !clear, AtMs: at}
+		if clear && !check.Passed {
+			check.Output = tailRunes(strings.TrimSpace(run.output), maxCheckOutput)
+		}
+		end.Checks = append(end.Checks, check)
+	}
+	return end
+}
+
+// evidenceLocked records what a member's settled turn did on its tasks: the
+// checks it ran, and in a shared folder the files it changed. Two failures
+// in a row of the same check bring in another member, once per task.
+func (m *Module) evidenceLocked(lr *liveRoom, member string, end agentproto.RoomTurnEnd) effects {
+	var recs []agentproto.RoomRecord
+	touched := map[string]bool{}
+	for _, run := range end.Checks {
+		task := taskAt(lr, member, run.AtMs)
 		if task == "" {
 			continue
 		}
-		c := agentproto.RoomCheck{Task: task, Member: member, Command: cmd, Passed: run.exit == 0, AtMs: at}
-		if !c.Passed {
-			c.Output = tailRunes(strings.TrimSpace(run.output), maxCheckOutput)
-		}
+		c := agentproto.RoomCheck{Task: task, Member: member, Command: run.Command, Passed: run.Passed, Output: run.Output, AtMs: run.AtMs}
 		if task == holdReview {
 			c.Task = ""
 		} else {
 			touched[task] = true
 		}
-		recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordCheck, Check: &c})
+		runs := outdatedChecks(append(lr.state.checksOn(c.Task), checksIn(recs, c.Task)...), c, run.Unclear)
+		if !run.Unclear {
+			runs = append(runs, c)
+		}
+		for _, r := range runs {
+			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordCheck, Check: &r})
+		}
 	}
 	if lr.state.open.Files == agentproto.RoomFilesShared {
-		tasks, files := changedFiles(lr, member, root, outcome)
+		tasks, files := changedFiles(lr, member, end.Changes)
 		for _, task := range tasks {
 			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: task, Action: agentproto.RoomTaskChanged, Files: files[task]}})
 		}
@@ -335,61 +367,56 @@ func (m *Module) evidenceLocked(lr *liveRoom, member, root string, outcome agent
 // held when it made each edit, in the order the tasks first come up. The
 // outcome's TouchedFiles cover the whole session, so an earlier task's files
 // would come along.
-func changedFiles(lr *liveRoom, member, root string, outcome agentsvc.TurnOutcome) ([]string, map[string][]string) {
+func changedFiles(lr *liveRoom, member string, changes []agentproto.RoomChanges) ([]string, map[string][]string) {
 	var order []string
 	byTask := map[string][]string{}
-	for _, it := range outcome.TurnItems {
-		if it.Kind != "file_change" {
-			continue
-		}
-		at := it.CompletedAtMs
-		if at == 0 {
-			at = it.StartedAtMs
-		}
-		task := taskAt(lr, member, at)
+	for _, ch := range changes {
+		task := taskAt(lr, member, ch.AtMs)
 		if task == "" || task == holdReview {
-			continue
-		}
-		var paths []string
-		for _, ch := range it.Changes {
-			paths = append(paths, ch.Path, ch.MovePath)
-		}
-		files := relativeFiles(root, paths)
-		if len(files) == 0 {
 			continue
 		}
 		if _, seen := byTask[task]; !seen {
 			order = append(order, task)
 		}
-		byTask[task] = mergePaths(byTask[task], files)
+		byTask[task] = mergePaths(byTask[task], ch.Files)
 	}
 	return order, byTask
 }
 
+// driveRE is the start of a full path on Windows, where case does not count.
+var driveRE = regexp.MustCompile(`^(?:[A-Za-z]:|//)`)
+
 // relativeFiles are paths relative to the project folder; paths outside it
-// are left out.
+// are left out. The project can be on a computer with another system.
 func relativeFiles(root string, paths []string) []string {
+	root = strings.TrimSuffix(slashed(root), "/")
 	var out []string
 	for _, p := range paths {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		if p = slashed(p); p == "" {
 			continue
 		}
-		if filepath.IsAbs(p) {
-			if root == "" {
+		if drive := driveRE.MatchString(p); drive || path.IsAbs(p) {
+			if root == "" || len(p) <= len(root) || p[len(root)] != '/' {
 				continue
 			}
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
+			if at := p[:len(root)]; at != root && !(drive && strings.EqualFold(at, root)) {
 				continue
 			}
-			p = rel
+			p = p[len(root)+1:]
 		}
 		if clean, err := cleanPaths([]string{p}); err == nil {
 			out = append(out, clean...)
 		}
 	}
 	return mergePaths(nil, out)
+}
+
+func slashed(p string) string {
+	p = strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
+	if p == "" || strings.HasPrefix(p, "//") {
+		return p
+	}
+	return path.Clean(p)
 }
 
 // secondLookLocked asks another member, on another engine where there is
@@ -453,7 +480,7 @@ func failedTwice(checks []agentproto.RoomCheck) (string, string) {
 	}
 	for _, cmd := range order {
 		r := runs[cmd]
-		if n := len(r); n >= 2 && !r[n-1].Passed && !r[n-2].Passed {
+		if n := len(r); n >= 2 && failed(r[n-1]) && failed(r[n-2]) {
 			return cmd, r[n-1].Output
 		}
 	}
@@ -494,33 +521,43 @@ func parseChecklist(text string) []agentproto.RoomStep {
 // task, that task's steps (docs/specs/hive.md 4.2). Nothing else a step
 // shows changes the room; checks are read when the turn settles.
 func (m *Module) OnStepObserved(_ context.Context, s *agentproto.Session, step agentsvc.StepEvent) error {
-	if step.Kind != agentsvc.StepKindPlan {
+	if s == nil || step.Kind != agentsvc.StepKindPlan {
 		return nil
 	}
 	steps := parseChecklist(step.Output)
 	if len(steps) == 0 {
 		return nil
 	}
+	if hive := roomElsewhere(s); hive != "" {
+		m.reportSteps(hive, s, steps)
+		return nil
+	}
+	m.noteSteps(s.ID, "", steps)
+	return nil
+}
+
+// noteSteps has the task a member holds go by the member's own plan. from is
+// the computer the member's chat is on, "" for this one.
+func (m *Module) noteSteps(sessionID, from string, steps []agentproto.RoomStep) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	lr, member, ok := m.memberForLocked(s)
+	lr, member, ok := m.seatLocked(sessionID, from)
 	if !ok {
-		return nil
+		return
 	}
 	task := taskAt(lr, member, 0)
 	t, ok := lr.state.task(task)
 	if !ok || t.State != agentproto.RoomTaskDoing || slices.Equal(t.Steps, steps) {
-		return nil
+		return
 	}
-	step2 := ""
+	now := ""
 	for _, st := range steps {
 		if st.State == agentproto.RoomStepDoing {
-			step2 = st.Text
+			now = st.Text
 			break
 		}
 	}
 	_ = m.commitLocked(lr, agentproto.RoomRecord{Author: member, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{
-		Task: task, Action: agentproto.RoomTaskStep, Steps: steps, Step: step2,
+		Task: task, Action: agentproto.RoomTaskStep, Steps: steps, Step: now,
 	}})
-	return nil
 }

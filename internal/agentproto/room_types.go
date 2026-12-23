@@ -1,5 +1,10 @@
 package agentproto
 
+import (
+	"slices"
+	"strings"
+)
+
 // Rooms: agents doing one job together from a shared task list
 // (docs/specs/hive.md). A room is its records, in order; everything else is
 // worked out from them.
@@ -133,12 +138,17 @@ type RoomOpen struct {
 	Files     string `json:"files"`
 	// BaseBranch is where the room branch starts; Branch is the room branch.
 	// Both are empty when members share one folder.
-	BaseBranch string   `json:"base_branch,omitempty"`
-	Branch     string   `json:"branch,omitempty"`
-	Starters   []string `json:"starters,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	// From is the checkout the room branch started from, which the room's
+	// own chat works in again once the room is over.
+	From     string   `json:"from,omitempty"`
+	Starters []string `json:"starters,omitempty"`
 	// Bot is the bot that opened the room for the person. Such a room is
 	// the bot's work: it shows only through the bot's chat (hive.md 7.6).
 	Bot string `json:"bot,omitempty"`
+	// BotHost is the computer the bot lives on, empty for the room's own.
+	BotHost string `json:"bot_host,omitempty"`
 }
 
 // RoomMember is one agent session in a room. The record adds it; the room view
@@ -154,11 +164,19 @@ type RoomMember struct {
 	Computer     string `json:"computer,omitempty"`
 	ComputerName string `json:"computer_name,omitempty"`
 
+	// ChatHost is the computer that has the member's chat when the room's own
+	// has not. It is only in what a room is shown with, never in its records.
+	ChatHost string `json:"chat_host,omitempty"`
+
 	// Worked out from later records.
 	Left    bool   `json:"left,omitempty"`
 	LeftWhy string `json:"left_why,omitempty"`
 	Trouble string `json:"trouble,omitempty"`
-	Done    int    `json:"done,omitempty"`
+	// Stuck is why the member could not go on the last time it tried. Trouble
+	// ends as soon as the person says anything, so everybody is tried again;
+	// this stands until the member works again or the person turns to it.
+	Stuck string `json:"stuck,omitempty"`
+	Done  int    `json:"done,omitempty"`
 }
 
 // RoomMemberLeft records that a member left the room.
@@ -177,7 +195,7 @@ type RoomFile struct {
 
 // RoomSay is something said in the room. A member's word goes to one member
 // (To) or to the room, which wakes nobody. The person's word goes to one
-// member (To), to every member (All), or else to the lead
+// member (To), to every member (All), or else to the lead or its stand-in
 // (docs/specs/hive.md 4.3).
 type RoomSay struct {
 	Text  string     `json:"text"`
@@ -244,6 +262,10 @@ type RoomMerged struct {
 type RoomBrought struct {
 	Commit string   `json:"commit"`
 	Files  []string `json:"files,omitempty"`
+	// First is the merge that first brought the room's work in, which Kong
+	// fills in on a Room: what the room changed since it started is what its
+	// branch has that the checkout did not have before it.
+	First string `json:"first,omitempty"`
 }
 
 // RoomConflict records that a finished task did not merge; it goes back to its holder.
@@ -260,9 +282,31 @@ type RoomCheck struct {
 	Member  string `json:"member"`
 	Command string `json:"command"`
 	Passed  bool   `json:"passed"`
+	// Outdated says that this command's last failure no longer stands: the
+	// member ran the check again in another form, or in one that hides how
+	// it came out.
+	Outdated bool `json:"outdated,omitempty"`
 	// Output is the end of a failing check's output.
 	Output string `json:"output,omitempty"`
 	AtMs   int64  `json:"at_ms,omitempty"`
+}
+
+// LatestChecks keeps each command's latest run, in the order the commands
+// first ran, so a check run again after a fix shows once, as it ended.
+// Failures that no longer stand are left out.
+func LatestChecks(checks []RoomCheck) []RoomCheck {
+	at := map[string]int{}
+	var last []RoomCheck
+	for _, c := range checks {
+		k := strings.TrimSpace(c.Command)
+		if i, ok := at[k]; ok {
+			last[i] = c
+			continue
+		}
+		at[k] = len(last)
+		last = append(last, c)
+	}
+	return slices.DeleteFunc(last, func(c RoomCheck) bool { return c.Outdated })
 }
 
 // RoomPause pauses the room or lets it go on.
@@ -340,10 +384,15 @@ type Room struct {
 	Branch     string   `json:"branch,omitempty"`
 	Starters   []string `json:"starters,omitempty"`
 	Bot        string   `json:"bot,omitempty"`
+	BotHost    string   `json:"bot_host,omitempty"`
 	Opener     string   `json:"opener,omitempty"`
-	// Lead is the member the person's plain messages go to: the chat the room
-	// lives in, while it is in the room (docs/specs/hive.md 3).
+	// Lead is the member that leads the room and hears the person's plain
+	// messages: the chat the room lives in, while it is in the room
+	// (docs/specs/hive.md 3).
 	Lead string `json:"lead,omitempty"`
+	// StandIn is the member the person's plain messages go to instead while
+	// the lead is stuck.
+	StandIn string `json:"stand_in,omitempty"`
 	// Home is the session of the chat the room lives in: its first member's.
 	// A Bot's room has none; it shows only through the Bot's chat.
 	Home      string `json:"home,omitempty"`
@@ -355,7 +404,7 @@ type Room struct {
 	// answer.
 	AskedBy string `json:"asked_by,omitempty"`
 	// Brought is the room's work last brought into the person's checkout, at
-	// record BroughtSeq; a later record means there may be more to bring.
+	// record BroughtSeq; BroughtAll says whether there is more to bring.
 	Brought    *RoomBrought `json:"brought,omitempty"`
 	BroughtSeq int64        `json:"brought_seq,omitempty"`
 	Members    []RoomMember `json:"members,omitempty"`
@@ -368,6 +417,34 @@ type Room struct {
 	LastSeq    int64       `json:"last_seq"`
 	OpenedAtMs int64       `json:"opened_at_ms"`
 	ChangedMs  int64       `json:"changed_ms"`
+}
+
+// BroughtAll says the person's checkout has all the work the room finished: no
+// task was merged into the room's branch after it was last brought in.
+func (r *Room) BroughtAll() bool {
+	return r.Brought != nil && !slices.ContainsFunc(r.Tasks, r.stillToBring)
+}
+
+// stillToBring says that t's work is in the room's branch alone.
+func (r *Room) stillToBring(t RoomTask) bool {
+	return t.Commit != "" && (r.Brought == nil || t.ChangedSeq > r.BroughtSeq)
+}
+
+// FilesToBring are the files of the finished work that the person's checkout
+// does not have yet.
+func (r *Room) FilesToBring() []string {
+	var files []string
+	for _, t := range r.Tasks {
+		if !r.stillToBring(t) {
+			continue
+		}
+		for _, f := range t.Changed {
+			if !slices.Contains(files, f) {
+				files = append(files, f)
+			}
+		}
+	}
+	return files
 }
 
 // RoomDelta carries a room's records after a position, at most 32 KiB per frame.
@@ -391,3 +468,7 @@ type RoomDiff struct {
 	// Cut says the patch was cut at its size limit.
 	Cut bool `json:"cut,omitempty"`
 }
+
+// GoalPausedHiveEnded is why a Goal pauses when the person ends the hive its
+// session leads; the app says it in the person's language.
+const GoalPausedHiveEnded = "the hive ended"

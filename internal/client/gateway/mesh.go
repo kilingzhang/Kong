@@ -48,7 +48,6 @@ type ServerConnState struct {
 	Status               kongproto.ServerStatus
 	AgentIndex           agentproto.IndexSnapshot
 	Providers            MeshNodeProviderSnapshots
-	Terminals            []kongproto.SessionInfo
 	Presence             HostPresenceView
 	LastIdleProbeAt      time.Time
 	LastErr              string

@@ -52,7 +52,7 @@ func TestDeviceInventorySchemaAndDigest(t *testing.T) {
 	}
 	var fields map[string]any
 	resourceJSON, _ := json.Marshal(DeviceResources{})
-	if err := json.Unmarshal(resourceJSON, &fields); err != nil || len(fields) != 4 || fields["available_memory_bytes"] != float64(0) || fields["workspace_available"] != false {
+	if err := json.Unmarshal(resourceJSON, &fields); err != nil || len(fields) != 3 || fields["available_memory_bytes"] != float64(0) {
 		t.Fatalf("unknown resources must remain explicit zeros: %s", resourceJSON)
 	}
 	if !strings.Contains(string(raw), `"cpu_cores":12`) || !strings.Contains(string(raw), `"memory_bytes":34359738368`) {

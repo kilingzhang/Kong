@@ -490,7 +490,6 @@ func (s *Controller) renderDesktopTriageBar(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	counts desktopTriageCounts,
 ) {
@@ -596,7 +595,7 @@ func (s *Controller) renderDesktopTriageBar(
 							cntColor = sideTones.Meta
 						}
 						kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(spec.count)).
-							FontSize(max(10.5, pillFont-0.5)).FontWeight(500).
+							FontSize(pillFont).FontWeight(kit.WeightMedium).
 							FontFeatures("tnum").TextColor(cntColor).SingleLine(), false)
 					}
 				})
@@ -623,10 +622,9 @@ func (s *Controller) renderDesktopTriageBar(
 		grpBtn := ui.ButtonBase(c.Key("sidebar-group-mode-toggle")).
 			Size(24, 22).Radius(6).Center().Shrink(0).
 			AccessSelected(byProj).Label(grpLabel).Tooltip(grpLabel)
-		grpTone := kit.SidebarChromeIconTone(s.h.Material(), t, p, grpBtn.Hovered() || grpBtn.Pressed() || byProj)
+		grpTone := kit.SidebarChromeIconTone(s.h.Material(), t, p, grpBtn.Hovered() || grpBtn.Pressed())
 		if byProj {
-			grpBtn.Background(p.Accent.Alpha(0.14))
-			grpTone = p.Accent
+			grpTone = sidebarToggleOnTone(p, grpBtn)
 		} else if grpBtn.Pressed() {
 			grpBtn.Background(p.Pressed)
 		} else if grpBtn.Hovered() {
@@ -652,7 +650,6 @@ func (s *Controller) renderAgentAttentionShelf(c *ui.Context, sec sidebarSection
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
 			p:               sec.p,
-			m:               sec.m,
 			tx:              sec.tx,
 			families:        sec.families,
 			activeSessionID: sec.activeSessionID,
@@ -676,7 +673,6 @@ func (s *Controller) renderDesktopRunningShelf(c *ui.Context, sec sidebarSection
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
 			p:               sec.p,
-			m:               sec.m,
 			tx:              sec.tx,
 			families:        sec.families,
 			activeSessionID: sec.activeSessionID,
@@ -720,7 +716,6 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 					s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 						t:               sec.t,
 						p:               sec.p,
-						m:               sec.m,
 						tx:              sec.tx,
 						families:        pinned,
 						activeSessionID: sec.activeSessionID,
@@ -735,7 +730,7 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 				})
 			})
 			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, sec.m, false, pinned, rowGap, sec.activeSessionID))
+				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, false, pinned, rowGap, sec.activeSessionID))
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!expanded)
 			}
 		}

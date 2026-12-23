@@ -288,8 +288,7 @@ type uiContinuityPaneDraft struct {
 	TargetProjectID string `json:"target_project_id,omitempty"`
 	// DeviceID is the computer picked to run the agent, which the overrides
 	// were chosen for.
-	DeviceID            string `json:"device_id,omitempty"`
-	WorkspaceAttachMode string `json:"workspace_attach_mode,omitempty"`
+	DeviceID string `json:"device_id,omitempty"`
 }
 
 type uiContinuitySnapshot struct {
@@ -333,9 +332,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 			EffortOverride:  pv.PickerUI.EffortOverride,
 			SandboxOverride: pv.PickerUI.SandboxOverride,
 			TargetProjectID: pv.TargetProjectID,
-
-			DeviceID:            pv.DevicePlacement.Target(),
-			WorkspaceAttachMode: pv.DevicePlacement.WorkspaceAttachMode,
+			DeviceID:        pv.DevicePlacement.Target(),
 		}
 	}
 	snap := uiContinuitySnapshot{
@@ -426,7 +423,6 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		pv.TargetProjectID = d.TargetProjectID
 		if d.SessionID == "" {
 			pv.DevicePlacement.TargetServerID = d.DeviceID
-			pv.DevicePlacement.WorkspaceAttachMode = d.WorkspaceAttachMode
 			pv.ComposerSelDevice = d.DeviceID
 			pv.ComposerSelProject = d.TargetProjectID
 			if pv.ComposerSelProject == "" {
@@ -494,6 +490,9 @@ func (h *scheduledTasksHost) SplitServerEntityID(id string) (string, string) {
 }
 func (h *scheduledTasksHost) QualifyServerEntityID(sid, raw string) string {
 	return qualifyServerEntityID(sid, raw)
+}
+func (h *scheduledTasksHost) ServerIDForDevice(hostID string) string {
+	return normalizeServerID(h.a.gwMgr().ServerIDForDevice(hostID))
 }
 func (h *scheduledTasksHost) HasControlBackendFor(sid string) bool {
 	return h.a.gwMgr().HasControlBackendFor(sid)

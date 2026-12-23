@@ -56,6 +56,13 @@ type botAsk struct {
 	BotID string                    `json:"bot_id"`
 	// WorkID is the session that wants it: the chat, or a piece of work of the bot.
 	WorkID string `json:"work_id"`
+	// WorkHost is the computer that work is on, when it is not this one, and
+	// BotHost the one the bot lives on.
+	WorkHost string `json:"work_host,omitempty"`
+	BotHost  string `json:"bot_host,omitempty"`
+	// Twin is set on a card shown here that the work's computer keeps too. The
+	// work goes on there.
+	Twin bool `json:"twin,omitempty"`
 	// Key recognizes the request when it comes again.
 	Key string `json:"key"`
 	// Answer is what the user decided, nil while the card is open. A yes lets
@@ -136,7 +143,7 @@ func (s *Service) answerForBot(ctx context.Context, req agentproto.PendingReques
 		delete(s.reqs.settling, settling)
 		s.reqs.reqMu.Unlock()
 	}()
-	sess, _, ok := s.store.FindSession(req.SessionID)
+	sess, ok := s.botSession(ctx, req.SessionID)
 	if !ok {
 		return defaultResp, nil
 	}
@@ -190,6 +197,10 @@ func (s *Service) refuseBot(sess agentproto.Session, req agentproto.PendingReque
 // tellRunningTurn gives the turn under way a note that nobody else sees, and
 // waits a moment for it to arrive.
 func (s *Service) tellRunningTurn(sessionID, text string) {
+	if device := s.computerOf(context.Background(), sessionID); device != "" {
+		s.goOnElsewhere(device, agentproto.GoOn{SessionID: sessionID, Text: text, Aside: true})
+		return
+	}
 	sent, err := s.sendInternalSteer(sessionID, text)
 	if err != nil || sent == nil {
 		return
@@ -204,7 +215,7 @@ func (s *Service) tellRunningTurn(sessionID, text string) {
 // is there already.
 func (s *Service) openBotAsk(ctx context.Context, sess agentproto.Session, req agentproto.PendingRequest) {
 	m := s.bots
-	ask := botAsk{Req: clonePendingRequest(req), BotID: sess.BotID, WorkID: sess.ID, Key: botAskKey(req)}
+	ask := botAsk{Req: clonePendingRequest(req), BotID: sess.BotID, BotHost: sess.BotHost, WorkID: sess.ID, WorkHost: s.computerOf(ctx, sess.ID), Key: botAskKey(req)}
 	ask.Req.ID = newBotRandomID(agentproto.BotOKIDPrefix, 12)
 	ask.Req.CreatedAt = s.currentTime().UnixMilli()
 	ask.Req.Parked = true
@@ -226,11 +237,16 @@ func (s *Service) openBotAsk(ctx context.Context, sess agentproto.Session, req a
 		}
 		if a.Key == ask.Key {
 			// When a later piece of work wants the same, that one gets the answer.
-			if a.WorkID != ask.WorkID {
+			moved := a.WorkID != ask.WorkID
+			if moved {
 				m.meta.Asks[i].WorkID = ask.WorkID
 				s.saveBotsNoteLocked("ask")
 			}
+			a = m.meta.Asks[i]
 			m.mu.Unlock()
+			if moved && a.BotHost != "" {
+				s.passBotCard(a.BotHost, a, true)
+			}
 			return
 		}
 		if count++; oldest == "" {
@@ -243,6 +259,14 @@ func (s *Service) openBotAsk(ctx context.Context, sess agentproto.Session, req a
 	if count >= maxBotAsks {
 		_ = s.answerBotAsk(oldest, agentproto.RequestDecision{Action: "decline"}, agentproto.BotCardExpired, "")
 	}
+	s.showNewBotAsk(ask)
+	if ask.BotHost != "" {
+		s.passBotCard(ask.BotHost, ask, true)
+	}
+}
+
+// showNewBotAsk shows a card that has just been written down and tells the user.
+func (s *Service) showNewBotAsk(ask botAsk) {
 	s.showBotAsk(ask)
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 	s.noteBotSessionChange()
@@ -311,6 +335,9 @@ func (s *Service) tendBotAsks(now time.Time) {
 	old := now.Add(-botWaitKeep).UnixMilli()
 	gone := map[string]bool{}
 	for _, a := range asks {
+		if a.WorkHost != "" {
+			continue // that computer says when its work is gone
+		}
 		work, _, ok := s.store.FindSession(a.WorkID)
 		gone[a.WorkID] = !ok || work.ArchivedAt != nil
 	}

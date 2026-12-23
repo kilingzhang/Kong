@@ -377,8 +377,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if !tt.HasText(a.msg().AgentEmptySessionReady()) || tt.HasText("or switch or add project") {
 		t.Fatal("expected clean New Session hero title without legacy project switcher subtitle")
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText(a.msg().WtModeLocal()) || !tt.HasText("Full access") {
-		t.Fatal("expected Kong-Repo bottom project selector, Current checkout workspace selector, and Full access selector")
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText("feat/hero-ui") || !tt.HasText("Full access") {
+		t.Fatal("expected Kong-Repo bottom project selector, current branch, and Full access selector")
 	}
 
 	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing workspace or project name,
@@ -395,8 +395,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if len(splitLeafIDs) != 2 {
 		t.Fatalf("expected 2 leaf blocks after split, got %v", splitLeafIDs)
 	}
-	if brInfo, ok := tt.AccessByRole(ui.RoleButton, a.msg().WtModeLocal()); !ok || brInfo.Bounds.W < 60 {
-		t.Fatalf("expected wrapped split workspace button width >= 60 (no ellipsis), ok=%v bounds=%+v", ok, brInfo.Bounds)
+	if brInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "feat/hero-ui"); !ok || brInfo.Bounds.W < 60 {
+		t.Fatalf("expected wrapped split branch button width >= 60 (no ellipsis), ok=%v bounds=%+v", ok, brInfo.Bounds)
 	}
 	if projInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || projInfo.Bounds.W < 85 {
 		t.Fatalf("expected wrapped split Kong-Repo popup selector width >= 85, ok=%v bounds=%+v", ok, projInfo.Bounds)
@@ -458,7 +458,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	tt.ClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
 	tt.Frame()
 	chooseOption("Kong-Repo")
-	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.Draft != "keep my draft" || !tt.HasText(a.msg().WtModeLocal()) {
+	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.Draft != "keep my draft" || !tt.HasText("feat/hero-ui") {
 		t.Fatal("expected project switch to preserve draft and restore Kong-Repo selector & git metadata")
 	}
 

@@ -53,7 +53,6 @@ type fakeUnifiedSession struct {
 
 func (s *fakeUnifiedSession) Driver() string             { return s.driver.driverName }
 func (s *fakeUnifiedSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *fakeUnifiedSession) ServerID() string           { return s.cfg.ServerID }
 func (s *fakeUnifiedSession) NativeThreadID() string     { return s.thread }
 func (s *fakeUnifiedSession) Cwd() string                { return s.cfg.Cwd }
 func (s *fakeUnifiedSession) CurrentModel() string       { return s.cfg.Profile.Model }
@@ -467,7 +466,7 @@ func TestProviderTurnIDUniquenessPreservesPersistedHistoryAcrossRestarts(t *test
 	}
 	nativeID := "55555555-6666-4777-8888-999999999999"
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", nativeID, time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -653,7 +652,6 @@ type closeEventUnifiedSession struct {
 
 func (s *closeEventUnifiedSession) Driver() string             { return s.driver.driverName }
 func (s *closeEventUnifiedSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *closeEventUnifiedSession) ServerID() string           { return s.cfg.ServerID }
 func (s *closeEventUnifiedSession) NativeThreadID() string     { return s.thread }
 func (s *closeEventUnifiedSession) Cwd() string                { return s.cfg.Cwd }
 func (s *closeEventUnifiedSession) CurrentModel() string       { return s.cfg.Profile.Model }

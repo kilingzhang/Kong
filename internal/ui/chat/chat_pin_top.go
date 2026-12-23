@@ -245,11 +245,27 @@ func resolveLatestTurnPinStage(o latestTurnPinStageOpts) (pinStageFrom int, stag
 	return pinStageFrom, stageH
 }
 
+// measureAfterTurns notes the height of what stands below the turns. The room
+// under the held message gives way by as much, so that a notice is in view
+// above the composer and not below the fold.
+func measureAfterTurns(c *ui.Context, pv *PaneView, chatCol ui.Rect) {
+	turns := pv.ScrollAnchor.turnsHandle.Bounds(c)
+	if turns.H <= 0 || chatCol.H <= 0 {
+		return
+	}
+	after := max(float32(0), chatCol.Y+chatCol.H-turns.Y-turns.H)
+	if math.Abs(float64(after-pv.ScrollAnchor.afterTurnsH)) > 0.5 {
+		pv.ScrollAnchor.afterTurnsH = after
+		c.Invalidate()
+	}
+}
+
 func (a *Controller) applyChatPanePinTopAnchor(c *ui.Context, pv *PaneView, rc *chatPaneRenderCtx, r ui.Rect) {
 	if pv == nil || pv.ScrollAnchor.PinnedTopStageKey == "" {
 		return
 	}
 	chatColRect := pv.MdLayout.ChatColHandle.Bounds(c)
+	measureAfterTurns(c, pv, chatColRect)
 	pinMsgRect := pv.ScrollAnchor.PinnedTopMsgHandle.Bounds(c)
 	if chatColRect.H <= 0 || pinMsgRect.H <= 0 {
 		return

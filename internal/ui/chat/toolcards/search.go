@@ -196,7 +196,7 @@ func (ctrl *Controller) renderSectionNavControl(c *ui.Context, args stickySectio
 						kit.ToolFileIcon(opt.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 						lblSize := labelFont
 						if sheet {
-							lblSize = max(float32(13), labelFont)
+							lblSize = max(kit.FontBody, labelFont)
 						}
 						lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(lblSize).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Grow(1)

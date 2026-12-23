@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type gitCopies struct {
 	mu     sync.Mutex
 	dirs   map[string]string // each session's copy
 	noGive map[string]bool   // sessions whose copy cannot be made
+	backs  atomic.Int32      // how many chats were looked at to leave theirs
 }
 
 func newGitCopies(t *testing.T, h *fakeHost) *gitCopies {
@@ -92,19 +94,20 @@ func (c *gitCopies) Branch(_ context.Context, dir, branch string) (string, error
 	return strings.TrimSpace(base), err
 }
 
-func (c *gitCopies) Give(_ context.Context, sessionID, _, branch, roomBranch string) (string, error) {
+func (c *gitCopies) Give(_ context.Context, _ string, mem agentproto.RoomMember, branch, roomBranch string) error {
+	sessionID := mem.SessionID
 	if c.noGive[sessionID] {
-		return "", errors.New("the disk is full")
+		return errors.New("the disk is full")
 	}
 	dir := filepath.Join(c.root, sessionID)
 	if _, err := gitOut(c.repo, "worktree", "add", "-q", "-b", branch, dir, roomBranch); err != nil {
-		return "", err
+		return err
 	}
 	c.mu.Lock()
 	c.dirs[sessionID] = dir
 	c.mu.Unlock()
 	_, err := c.h.UpdateSession(sessionID, func(s *agentproto.Session) { s.WorktreePath = dir })
-	return dir, err
+	return err
 }
 
 func (c *gitCopies) dir(sessionID string) (string, error) {
@@ -187,6 +190,25 @@ func mergeWithoutCheckout(repo, target, source, message string) (Merge, error) {
 	}
 	files, err := gitOut(repo, "diff", "--name-only", tTip, commit)
 	return Merge{Commit: commit, Files: strings.Fields(files)}, err
+}
+
+func (c *gitCopies) Back(_ context.Context, sessionID, from, _, roomBranch string) error {
+	defer c.backs.Add(1)
+	dir, err := c.dir(sessionID)
+	if err != nil {
+		return err
+	}
+	if left, err := gitOut(dir, "status", "--porcelain"); err != nil || strings.TrimSpace(left) != "" {
+		return err
+	}
+	if _, err := gitOut(dir, "merge-base", "--is-ancestor", "HEAD", roomBranch); err != nil {
+		return nil
+	}
+	if from == c.repo {
+		from = ""
+	}
+	_, err = c.h.UpdateSession(sessionID, func(s *agentproto.Session) { s.WorktreePath = from })
+	return err
 }
 
 func (c *gitCopies) Diff(_ context.Context, _, base, branch string) (agentproto.RoomDiff, error) {
@@ -375,6 +397,10 @@ func TestOwnCopiesComeTogetherOnTheRoomBranch(t *testing.T) {
 	// Ended, it still takes its work being brought in, and keeps it over a restart.
 	if err := m.End(ctx, room.ID); err != nil {
 		t.Fatal(err)
+	}
+	// What it changed can still be read, though main has all of it now.
+	if after, err := m.Diff(ctx, room.ID); err != nil || !slices.Equal(after.Files, diff.Files) || after.Patch != diff.Patch {
+		t.Fatalf("the room's diff once its work is on main: %+v %v", after, err)
 	}
 	if _, err := m.BringIn(ctx, room.ID); err != nil {
 		t.Fatal(err)
@@ -617,11 +643,6 @@ func TestCheckCommandFindsChecks(t *testing.T) {
 		"go test ./...;":                         "go test ./...",
 		"go test ./... && echo ok":               "go test ./...",
 		"set -o pipefail; go test ./... | tail":  "go test ./...",
-		"go test ./... | tail -20":               "",
-		"go test ./... 2>&1 | tail -20":          "",
-		"go test ./... || true":                  "",
-		"go test ./...; echo done":               "",
-		"go test ./a\ngo test ./b":               "",
 		"rtk read go.mod":                        "",
 		"pwd && rtk rg --files -g '*.go'":        "",
 		"ls -la":                                 "",
@@ -631,9 +652,20 @@ func TestCheckCommandFindsChecks(t *testing.T) {
 		"npx eslint src":                         "npx eslint src",
 		"swift build -c release":                 "swift build -c release",
 	} {
-		got, ok := checkCommand(cmd)
-		if ok != (want != "") || got != want {
-			t.Errorf("checkCommand(%q) = %q, %v; want %q", cmd, got, ok, want)
+		if got, clear := checkCommand(cmd); got != want || !clear {
+			t.Errorf("checkCommand(%q) = %q, %v; want %q", cmd, got, clear, want)
+		}
+	}
+	// These may hide a failing check.
+	for cmd, want := range map[string]string{
+		"go test ./... | tail -20":      "go test ./...",
+		"go test ./... 2>&1 | tail -20": "go test ./... 2>&1",
+		"go test ./... || true":         "go test ./...",
+		"go test ./...; echo done":      "go test ./...",
+		"go test ./a\ngo test ./b":      "go test ./a && go test ./b",
+	} {
+		if got, clear := checkCommand(cmd); got != want || clear {
+			t.Errorf("checkCommand(%q) = %q, %v; want %q, unclear", cmd, got, clear, want)
 		}
 	}
 }

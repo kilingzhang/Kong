@@ -374,7 +374,7 @@ func TestFileAPIOpensABotsNotesToYourDevices(t *testing.T) {
 		filepath.Join(bot, "avatar.png"),
 		filepath.Join(bot, "memory", "key.md"),
 		filepath.Join(bot, "other", "USER.md"),
-		filepath.Join(srv.cfg.StateDir, "bots", "workspace", "USER.md"),
+		filepath.Join(srv.cfg.StateDir, "bots", "skills", "USER.md"),
 		filepath.Join(srv.cfg.StateDir, "device", "USER.md"),
 		bot,
 	} {
@@ -448,6 +448,63 @@ func TestFileAPIReadsAnAgentsArtifactsOnYourDevices(t *testing.T) {
 	} {
 		if _, apiErr := fsRPC(t, srv, device, call.method, call.input); apiErr == nil || apiErr.Status != http.StatusForbidden {
 			t.Fatalf("%s of an artifact = %v, want 403", call.method, apiErr)
+		}
+	}
+}
+
+// TestFileAPIOpensTheBotsWorkFolderToYourDevices: a Bot names the files it
+// made in its chat, and they open on all of your devices. What lies beside
+// that folder, such as the sealed logins, stays private.
+func TestFileAPIOpensTheBotsWorkFolderToYourDevices(t *testing.T) {
+	srv := managementServer(t)
+	bots := filepath.Join(srv.cfg.StateDir, "bots")
+	letter := writeTestFile(t, filepath.Join(bots, "workspace", "2026 letter", "dossier.md"), "the year")
+	sealed := writeTestFile(t, filepath.Join(bots, "apps.sealed"), "sealed logins")
+	cookies := writeTestFile(t, filepath.Join(bots, "browser", "Default", "Cookies"), "cookies")
+	sibling := writeTestFile(t, filepath.Join(bots, "workspace-old", "note.md"), "note")
+	nested := writeTestFile(t, filepath.Join(srv.cfg.StateDir, "device", "bots", "workspace", "key.json"), "key")
+	escape := filepath.Join(bots, "workspace", "up")
+	if err := os.Symlink(bots, escape); err != nil {
+		t.Fatal(err)
+	}
+	device := deviceTestPrincipal(testDeviceKey(0x4d))
+	anonymous := kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tcp"}
+
+	for _, call := range []struct {
+		method string
+		input  any
+	}{
+		{"fs.stat", kongrpc.FSStatInput{Path: letter}},
+		{"fs.read", kongrpc.FSReadInput{Path: letter}},
+		{"fs.list", kongrpc.FSListInput{Path: filepath.Dir(letter)}},
+		{"fs.list", kongrpc.FSListInput{Path: filepath.Join(bots, "workspace")}},
+		{"fs.write", kongrpc.FSWriteInput{Path: letter, Content: "the year, edited"}},
+	} {
+		if _, apiErr := fsRPC(t, srv, anonymous, call.method, call.input); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Errorf("an anonymous client: %s = %v, want 403", call.method, apiErr)
+		}
+		if _, apiErr := fsRPC(t, srv, device, call.method, call.input); apiErr != nil {
+			t.Errorf("one of your devices: %s: %v", call.method, apiErr)
+		}
+	}
+	out, apiErr := fsRPC(t, srv, device, "fs.stat", kongrpc.FSStatInput{Path: filepath.Join(bots, "workspace", "gone.md")})
+	if st, ok := out.(kongrpc.FSStatOutput); apiErr != nil || !ok || st.Exists {
+		t.Errorf("stat of a file that is not there = %+v, %v", out, apiErr)
+	}
+	for _, path := range []string{
+		sealed, cookies, sibling, nested, bots, escape,
+		filepath.Join(escape, "apps.sealed"),
+		filepath.Join(bots, "workspace", "..", "apps.sealed"),
+	} {
+		for method, input := range map[string]any{
+			"fs.stat":  kongrpc.FSStatInput{Path: path},
+			"fs.read":  kongrpc.FSReadInput{Path: path},
+			"fs.list":  kongrpc.FSListInput{Path: path},
+			"fs.write": kongrpc.FSWriteInput{Path: path, Content: "replaced"},
+		} {
+			if _, apiErr := fsRPC(t, srv, device, method, input); apiErr == nil || apiErr.Status != http.StatusForbidden {
+				t.Errorf("%s of %s = %v, want 403", method, path, apiErr)
+			}
 		}
 	}
 }

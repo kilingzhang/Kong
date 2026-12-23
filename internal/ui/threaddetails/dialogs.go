@@ -254,7 +254,7 @@ func (ctrl *Controller) renderScriptFields(c *ui.Context, args ctrlArgs, saveScr
 }
 
 func (ctrl *Controller) renderScriptFooter(c *ui.Context, args ctrlArgs, isEdit, disableMotion bool, saveScript func()) {
-	t, p, tones, surf, tx, blk, st, proj := args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.st, args.proj
+	p, tones, surf, tx, blk, st, proj := args.p, args.tones, args.surf, args.tx, args.blk, args.st, args.proj
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		if isEdit {
 			delLbl := tx.WorkspaceDeleteScript()
@@ -329,10 +329,10 @@ func (ctrl *Controller) renderScriptFooter(c *ui.Context, args ctrlArgs, isEdit,
 			Primary: true, Disabled: !canSave, DisableMotion: disableMotion, OnClick: saveScript,
 		})
 		saveBtn.Children(func() {
+			label := ui.Text(c, saveLbl).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
 			if st.Branch.ScriptBusy {
-				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+				kit.SpinnerOverLabel(c, label, 11, p, disableMotion)
 			}
-			ui.Text(c, saveLbl).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})
 	})
 }

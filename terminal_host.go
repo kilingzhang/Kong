@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"kong/internal/client/gateway"
 	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
@@ -97,8 +96,11 @@ func (h *terminalHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKo
 func (h *terminalHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
-func (h *terminalHost) QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
-	return gateway.QualifySingleTerminalInfo(serverID, info)
+func (h *terminalHost) QualifyTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
+	return h.a.gwMgr().QualifyTerminalInfo(serverID, info)
+}
+func (h *terminalHost) DeviceForServer(serverID string) string {
+	return h.a.gwMgr().DeviceForServer(serverID)
 }
 func (h *terminalHost) HostNotConnectedError(serverID string) error {
 	return hostNotConnectedError{ServerID: serverID}
@@ -478,8 +480,8 @@ func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock)
 	}
 	if anchorBlk != nil && anchorBlk.WorkbenchKey != "" {
 		blk.ServerID = kit.ServerIDForBlock(anchorBlk)
-	} else if sid, _ := splitServerEntityID(blk.ProjectID); sid != localServerID {
-		blk.ServerID = sid
+	} else if blk.ProjectID != "" {
+		blk.ServerID, _ = splitServerEntityID(blk.ProjectID)
 	} else if anchorBlk != nil {
 		blk.ServerID = kit.ServerIDForBlock(anchorBlk)
 	}

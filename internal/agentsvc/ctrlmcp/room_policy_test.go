@@ -42,7 +42,7 @@ func TestRoomToolsReachWhoUsesThem(t *testing.T) {
 		if decl.Domain != "room" || decl.Action != c.action || !decl.CLIExposed || decl.Risk != c.risk || !json.Valid(decl.InputSchema) {
 			t.Fatalf("decl = %+v", decl)
 		}
-		if decl.NoBotCheck != (c.tool != ToolRoomOpen) {
+		if startsSessions := c.tool == ToolRoomOpen || c.tool == ToolRoomInvite; decl.NoBotCheck == startsSessions {
 			t.Errorf("%s NoBotCheck = %v", c.tool, decl.NoBotCheck)
 		}
 		if !slices.Contains(DirectToolNames(), c.tool) {

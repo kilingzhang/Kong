@@ -388,6 +388,11 @@ func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
 	if !ok || sess.IsHiddenChild() || sess.BotID != "" {
 		return "", false
 	}
+	// The members of a hive wake each other all the time; the hive's own row
+	// and title say who is at work.
+	if _, _, inHive := h.a.rooms().ForSession(sessionID); inHive {
+		return "", false
+	}
 	body := strings.TrimSpace(agentproto.CleanSubagentResultPreview(chat.AgentSessionTitleText(sess.Title), 0))
 	if body == "" {
 		if project, ok := h.a.chatCtrl().AgentFindProject(sess.ProjectID); ok {

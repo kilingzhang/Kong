@@ -538,8 +538,8 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 		pendingOrch = pv.PendingOrchestrationID
 		pv.PendingOrchestrationID = ""
 	}
-	projSID, _ := kit.SplitServerEntityID(projectID)
-	a.gwMgr.RecordMutationAgentIndex(projSID, snap)
+	ownerSID, _ := kit.SplitServerEntityID(sess.ID)
+	a.gwMgr.RecordMutationAgentIndex(ownerSID, snap)
 	a.State.SidebarSearch.SelectedProjectID = projectID
 	a.State.SidebarSearch.SelectedProjectAuto = false
 	a.gwMgr.SetRememberedNewSessionProjectID(projectID)
@@ -547,7 +547,6 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 	sv := a.State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Hydration.NeedsHydrate = false
-	ownerSID, _ := kit.SplitServerEntityID(sess.ID)
 	catchUpCreatedReplay := false
 	if alreadyAttached && a.gwMgr.HasControlBackendFor(ownerSID) {
 		a.State.Attached[sess.ID] = true
@@ -820,7 +819,7 @@ func (a *Controller) agentInterruptTurn(sessionID string) {
 	var remoteBgTaskIDs []string
 	var remoteBgDriver string
 	if !escalateForce && sid != gateway.LocalServerID && rawSessionID != "" {
-		if hasSess && sess.BackgroundTaskCount > 0 && a.sessionTargetServerID(sess) == "" &&
+		if hasSess && sess.BackgroundTaskCount > 0 &&
 			a.Host.ProviderCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
 			if sv == nil || sv.ActiveTurnID == "" {
 				remoteBgTaskIDs = claudeSettledBgTaskStopIDs(sv)

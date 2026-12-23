@@ -1,34 +1,18 @@
 package room
 
 import (
-	"slices"
 	"testing"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 )
 
-func TestRevealPathOpensTheFoldsARecordStandsUnder(t *testing.T) {
-	rows := []feedRow{
-		{kind: rowRound, seq: 1, inner: []feedRow{
-			{kind: rowPerson, seq: 1},
-			{kind: rowFinished, seq: 6, answers: []feedRow{{kind: rowMember, seq: 3}}, work: []feedRow{{kind: rowSystem, seq: 4}}},
-		}},
-		{kind: rowMember, seq: 8},
-	}
-	for _, tc := range []struct {
-		seq, at int64
-		folds   []string
-	}{
-		{1, 1, []string{"round-1"}},
-		{3, 3, []string{"round-1", "answers-6"}},
-		{5, 4, []string{"round-1", "work-6"}}, // a record with no row of its own
-		{6, 6, []string{"round-1"}},
-		{9, 8, nil},
-	} {
-		at, folds := revealPath(rows, tc.seq)
-		if at != tc.at || !slices.Equal(folds, tc.folds) {
-			t.Errorf("record %d: row %d under %v, want row %d under %v", tc.seq, at, folds, tc.at, tc.folds)
+func TestRevealGoesToTheRowThatShowsARecord(t *testing.T) {
+	rows := []feedRow{{seq: 1}, {seq: 4}, {seq: 8}}
+	// A record with no row of its own is shown by the row before it.
+	for seq, want := range map[int64]int64{0: 0, 1: 1, 3: 1, 4: 4, 7: 4, 9: 8} {
+		if got := revealRow(rows, seq); got != want {
+			t.Errorf("record %d: row %d, want row %d", seq, got, want)
 		}
 	}
 }

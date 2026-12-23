@@ -9,6 +9,7 @@ import (
 	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +21,7 @@ type historyPageTransport struct {
 	turnIDs []string
 	// answerBytes is the length of each turn's answer.
 	answerBytes int
+	listings    atomic.Int32 // thread/turns/list calls
 }
 
 func newHistoryPageTransport(turnIDs []string, answerBytes int) *historyPageTransport {
@@ -41,6 +43,7 @@ func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSON
 		})
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	case "thread/turns/list":
+		h.listings.Add(1)
 		var in struct {
 			Cursor        string `json:"cursor"`
 			Limit         uint32 `json:"limit"`
@@ -49,9 +52,6 @@ func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSON
 		}
 		if err := json.Unmarshal(req.Params, &in); err != nil {
 			return agentsvc.MockJSONRPCResponse{}, err
-		}
-		if in.SortDirection == "desc" {
-			return agentsvc.MockJSONRPCResponse{}, fmt.Errorf("unexpected desc request")
 		}
 		start := 0
 		if in.Cursor != "" {
@@ -68,7 +68,11 @@ func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSON
 		end := min(start+limit, len(h.turnIDs))
 		full := in.ItemsView != "notLoaded"
 		data := make([]any, 0, end-start)
-		for _, id := range h.turnIDs[start:end] {
+		ordered := slices.Clone(h.turnIDs)
+		if in.SortDirection == "desc" {
+			slices.Reverse(ordered)
+		}
+		for _, id := range ordered[start:end] {
 			items := []any{}
 			if full {
 				items = []any{
@@ -134,6 +138,12 @@ func newHistoryPagingService(t *testing.T, turnIDs []string) (*agentsvc.Service,
 
 func newSizedHistoryPagingService(t *testing.T, turnIDs []string, answerBytes int) (*agentsvc.Service, string) {
 	t.Helper()
+	svc, sessionID, _ := newCountedHistoryPagingService(t, turnIDs, answerBytes)
+	return svc, sessionID
+}
+
+func newCountedHistoryPagingService(t *testing.T, turnIDs []string, answerBytes int) (*agentsvc.Service, string, *historyPageTransport) {
+	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
@@ -164,7 +174,7 @@ func newSizedHistoryPagingService(t *testing.T, turnIDs []string, answerBytes in
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return svc, sess.ID
+	return svc, sess.ID, tr
 }
 
 func TestLoadOlderTurnsReturnsNewestOlderPage(t *testing.T) {
@@ -185,6 +195,26 @@ func TestLoadOlderTurnsReturnsNewestOlderPage(t *testing.T) {
 		if len(turn.Items) != 2 {
 			t.Fatalf("turn %s lost items: %+v", turn.TurnID, turn.Items)
 		}
+	}
+}
+
+// Finding a page costs how far back it is, not how long the session is.
+func TestScrollingUpListsTurnsFromTheNewest(t *testing.T) {
+	ids := make([]string, 400)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("turn-%03d", i)
+	}
+	svc, sessionID, tr := newCountedHistoryPagingService(t, ids, 16)
+
+	res, err := svc.LoadOlderTurns(context.Background(), sessionID, "turn-390")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Turns) != 24 || res.Turns[0].TurnID != "turn-366" || res.Turns[23].TurnID != "turn-389" || !res.HasMore {
+		t.Fatalf("unexpected older page: %+v", turnIDs(res.Turns))
+	}
+	if got := tr.listings.Load(); got != 1 {
+		t.Fatalf("turn listings = %d, want 1", got)
 	}
 }
 
@@ -370,8 +400,15 @@ func TestItemDetailPullRecoversWholeItems(t *testing.T) {
 	if !ans.DetailTruncated || len(ans.Text) >= len(fullAnswer) {
 		t.Fatalf("expected the >600 KiB answer in short on opening, got truncated=%v len=%d", ans.DetailTruncated, len(ans.Text))
 	}
+	// Long command outputs wait for their step to be opened, so the turn
+	// fits one page with every step.
 	if n := len(hyd.Turns[0].Items); n != len(rawItems) {
-		t.Fatalf("opening kept %d of %d items, want every step", n, len(rawItems))
+		t.Fatalf("opened with %d of %d items", n, len(rawItems))
+	}
+	for _, it := range hyd.Turns[0].Items {
+		if it.Kind == "command" && (it.Output != "" || !it.HasDetail || !it.DetailTruncated) {
+			t.Fatalf("expected %s to open without its output, got %d bytes, truncated=%v", it.ID, len(it.Output), it.DetailTruncated)
+		}
 	}
 
 	// 2. One item detail request returns every byte of the answer.
@@ -514,7 +551,7 @@ func TestLoadOlderTurnsCompactsHistoricalTraceInOnePass(t *testing.T) {
 			for _, id := range turnIDsList {
 				data = append(data, map[string]any{"id": id, "status": "completed", "itemsView": "notLoaded", "items": []any{}})
 			}
-			b, _ := json.Marshal(map[string]any{"data": data})
+			b, _ := json.Marshal(map[string]any{"data": listedTurns(req.Params, data)})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/items/list":
 			var in struct {
@@ -639,9 +676,12 @@ func TestPageHydrateResultKeepsTheLatestTurnsWhole(t *testing.T) {
 		t.Fatal("expected earlier turns marked")
 	}
 	for _, turn := range res.Turns {
-		if it := turn.Items[0]; it.DetailTruncated || len(it.Output) != len(turns[0].Items[0].Output) {
-			t.Fatalf("turn %s cut: truncated=%v output %d bytes", turn.TurnID, it.DetailTruncated, len(it.Output))
+		if it := turn.Items[0]; it.Output != "" || !it.HasDetail || !it.DetailTruncated {
+			t.Fatalf("turn %s kept a long output: truncated=%v output %d bytes", turn.TurnID, it.DetailTruncated, len(it.Output))
 		}
+	}
+	if turns[10].Items[0].Output == "" {
+		t.Fatal("the turns given must be left as they are")
 	}
 
 	short := agentproto.HydrateResult{Turns: turns[:3]}
@@ -651,12 +691,34 @@ func TestPageHydrateResultKeepsTheLatestTurnsWhole(t *testing.T) {
 	}
 }
 
-// sizedTurns makes n turns whose output is outputBytes long.
-func sizedTurns(n, outputBytes int) []agentproto.HydrateTurn {
+// Outputs a step shows without opening it, or is still writing, travel with
+// it, as short ones do.
+func TestDeferLargeOutputsKeepsWhatShows(t *testing.T) {
+	long := strings.Repeat("x", 8<<10)
+	turns := []agentproto.HydrateTurn{{TurnID: "t", Items: []agentproto.TurnItem{
+		{ID: "short", Kind: "command", Status: "completed", Output: "ok"},
+		{ID: "running", Kind: "command", Status: "running", Output: long},
+		{ID: "typed", Kind: "command", Status: "completed", Source: "user_shell", Output: long},
+		{ID: "tool", Kind: "mcp_tool", Status: "completed", Output: long},
+		{ID: "long", Kind: "command", Status: "completed", Output: long},
+	}}}
+	got := agentsvc.DeferLargeOutputs(turns)[0].Items
+	for _, it := range got[:4] {
+		if it.Output == "" || it.DetailTruncated {
+			t.Fatalf("%s lost its output", it.ID)
+		}
+	}
+	if got[4].Output != "" || !got[4].DetailTruncated {
+		t.Fatalf("long output travelled: %d bytes", len(got[4].Output))
+	}
+}
+
+// sizedTurns makes n turns whose reply is size bytes long.
+func sizedTurns(n, size int) []agentproto.HydrateTurn {
 	turns := make([]agentproto.HydrateTurn, n)
 	for i := range turns {
 		turns[i] = agentproto.HydrateTurn{TurnID: fmt.Sprintf("turn-%02d", i), Status: "completed", Items: []agentproto.TurnItem{
-			{ID: fmt.Sprintf("cmd-%02d", i), Kind: "command", Output: strings.Repeat("x", outputBytes)},
+			{ID: fmt.Sprintf("a-%02d", i), Kind: "assistant", Text: strings.Repeat("x", size)},
 		}}
 	}
 	return turns
@@ -692,8 +754,8 @@ func TestPageHydrateResultEndsAPageAtItsSize(t *testing.T) {
 		t.Fatalf("page is %d bytes, over the %d byte size", len(raw), agentsvc.TestPageBytes)
 	}
 	for _, turn := range res.Turns {
-		if len(turn.Items[0].Output) != 100<<10 {
-			t.Fatalf("turn %s cut to %d bytes", turn.TurnID, len(turn.Items[0].Output))
+		if len(turn.Items[0].Text) != 100<<10 {
+			t.Fatalf("turn %s cut to %d bytes", turn.TurnID, len(turn.Items[0].Text))
 		}
 	}
 }
@@ -706,7 +768,7 @@ func TestPageHydrateResultSendsAnOversizedNewestTurnWhole(t *testing.T) {
 	turns[4].TurnID = "turn-04"
 	res := agentproto.HydrateResult{Turns: turns}
 	agentsvc.TestPageHydrateResult(&res)
-	if len(res.Turns) != 1 || res.Turns[0].TurnID != "turn-04" || len(res.Turns[0].Items[0].Output) != 3*agentsvc.TestPageBytes {
+	if len(res.Turns) != 1 || res.Turns[0].TurnID != "turn-04" || len(res.Turns[0].Items[0].Text) != 3*agentsvc.TestPageBytes {
 		t.Fatalf("page holds %d turns, want the oversized newest turn alone and whole", len(res.Turns))
 	}
 	if res.PreviousTurnID != "turn-03" || !res.Truncated {

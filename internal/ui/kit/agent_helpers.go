@@ -270,13 +270,24 @@ func SessionHasActiveWork(sess agentproto.Session) bool {
 	return agentproto.SessionHasActiveWork(sess)
 }
 
-// AgentSessionServerID returns the owning server ID of sess (falling back to ProjectID).
+// AgentSessionServerID returns the computer that keeps sess. The one of its
+// project counts when the ID of the session names none.
 func AgentSessionServerID(sess agentproto.Session) string {
 	sid, _ := SplitServerEntityID(sess.ID)
-	if sid == LocalServerID {
+	if sid == LocalServerID && sess.ProjectHost == "" {
 		sid, _ = SplitServerEntityID(sess.ProjectID)
 	}
 	return sid
+}
+
+// SessionFilesServerID returns the computer with the folder sess works in: its
+// files, changes, terminals and ports are there.
+func SessionFilesServerID(sess agentproto.Session) string {
+	if sess.ProjectHost != "" {
+		sid, _ := SplitServerEntityID(sess.ProjectID)
+		return sid
+	}
+	return AgentSessionServerID(sess)
 }
 
 // SessionHasActiveTurnStall reports whether sess has an active stalled turn without stalled background tasks.
@@ -406,7 +417,6 @@ type SessionCheckoutTagOpts struct {
 	Display        SessionCheckoutDisplay
 	FontSize       float32
 	IconSize       float32
-	BadgeFontSize  float32
 	PillHeight     float32
 	LabelColor     ui.Color
 	IconColor      ui.Color
@@ -456,10 +466,6 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 			if pillH <= 0 {
 				pillH = max(14, fontSize+4)
 			}
-			badgeSize := opts.BadgeFontSize
-			if badgeSize <= 0 {
-				badgeSize = max(9.5, fontSize-1.5)
-			}
 			pillBg := opts.Palette.Accent.Alpha(0.12)
 			if opts.Dark {
 				pillBg = opts.Palette.Accent.Alpha(0.18)
@@ -469,7 +475,7 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 				pill.Translate(0, opts.TextTranslateY*0.5)
 			}
 			pill.Children(func() {
-				ui.Text(c, "wt").FontSize(badgeSize).FontWeight(700).TextColor(opts.Palette.Accent).SingleLine()
+				ui.Text(c, "wt").FontSize(FontMicro).FontWeight(WeightStrong).TextColor(opts.Palette.Accent).SingleLine()
 			})
 			if disp.Label != "" {
 				txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(WeightMedium).TextColor(labelColor).

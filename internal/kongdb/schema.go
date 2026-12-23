@@ -222,3 +222,31 @@ CREATE TABLE IF NOT EXISTS room_reads (
     PRIMARY KEY (room_id, member_id)
 ) WITHOUT ROWID;
 `
+
+// schemaV11ChatHomeDDL adds what chats that live on another computer than
+// their project need (docs/specs/chat-home.md): the loans of this computer's
+// folders, the notes that wait for another computer, and how far the notes of
+// each computer were applied here.
+const schemaV11ChatHomeDDL = `
+CREATE TABLE IF NOT EXISTS lent_workspaces (
+    session_id    TEXT PRIMARY KEY,
+    chat_host     TEXT NOT NULL,
+    project_id    TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    data_json     TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lent_workspaces_project ON lent_workspaces(project_id);
+CREATE TABLE IF NOT EXISTS peer_notes (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    device        TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    body_json     TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_peer_notes_device ON peer_notes(device, seq);
+CREATE TABLE IF NOT EXISTS peer_notes_applied (
+    device TEXT PRIMARY KEY,
+    seq    INTEGER NOT NULL
+);
+`

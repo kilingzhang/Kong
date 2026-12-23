@@ -43,6 +43,8 @@ func roomWakeReason(tx locales.Messages, reason, arg string) string {
 		return tx.RoomWakeToolsReady()
 	case agentproto.RoomWakeTaskStopped:
 		return tx.RoomWakeTaskStopped()
+	case agentproto.RoomWakeCutOff:
+		return tx.RoomWakeCutOff()
 	case agentproto.RoomWakeReview:
 		return tx.RoomWakeReview()
 	case agentproto.RoomWakeReviewEach:
@@ -53,6 +55,8 @@ func roomWakeReason(tx locales.Messages, reason, arg string) string {
 		return tx.RoomWakeStandStill()
 	case agentproto.RoomWakeRoomNews:
 		return tx.RoomWakeRoomNews()
+	case agentproto.RoomWakeFinished:
+		return tx.RoomWakeFinished()
 	}
 	if arg == "" {
 		return tx.RoomWakeOther()

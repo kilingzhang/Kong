@@ -290,7 +290,7 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 						rc: rc, surface: s, index: i,
 						tabH: tabH, tabSelH: tabSelH, tabCloseSz: tabCloseSz,
 						narrowTouchTabs: narrowTouchTabs, canReorder: canReorder,
-						compress: compress,
+						compress: compress, shrinks: len(rp.Surfaces) <= 2,
 					})
 					if drop.moveID != "" {
 						dragMoveID, dragTargetID, dragMoveBefore = drop.moveID, drop.targetID, drop.before
@@ -300,10 +300,10 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 					w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
 				}
 			}
-			// A single tab keeps its icon. Two tabs share the strip width and
-			// truncate their titles instead of scrolling a tab's tail into
-			// view. Three or more keep the horizontal scroll so every tab stays
-			// reachable.
+			// One tab or two share the strip width and truncate their titles
+			// instead of scrolling a tab's tail into view; a single one keeps
+			// its icon. Three or more keep the horizontal scroll so every tab
+			// stays reachable.
 			if len(rp.Surfaces) <= 2 {
 				ui.Row(c.Key("rp-tabs-fit-"+blk.ID)).Fill().Padding(0, 6).Gap(4).AlignItems(ui.Center).
 					MinWidth(0).Children(func() { renderTabs(len(rp.Surfaces) == 2) })
@@ -338,7 +338,9 @@ type rightPanelTabRenderOpts struct {
 	tabCloseSz      float32
 	narrowTouchTabs bool
 	canReorder      bool
-	compress        bool
+	// compress leaves the icon out; shrinks lets the title give way.
+	compress bool
+	shrinks  bool
 }
 
 type rightPanelTabDrop struct {
@@ -373,7 +375,7 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 	}
 	tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(opts.tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
 		AlignItems(ui.Center).Shrink(0)
-	if opts.compress {
+	if opts.shrinks {
 		tabRow.Shrink(1).MinWidth(0)
 	}
 	if rp.RevealSurfaceID == surfItem.ID {
@@ -437,7 +439,7 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 		}
 		selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(opts.tabSelH).Gap(5).
 			AlignItems(ui.Center).Label(tabTitleLabel).AccessSelected(isActive)
-		if opts.compress {
+		if opts.shrinks {
 			selBtn.Shrink(1).MinWidth(0)
 		}
 		selBtn.Tooltip(tabTitleLabel)
@@ -470,7 +472,7 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 					Tone: tabFg, ToneOverride: true,
 				}); ok {
 					md.MaxWidth(tabMaxW)
-					if opts.compress {
+					if opts.shrinks {
 						md.Shrink(1).MinWidth(0)
 					}
 				} else {

@@ -82,7 +82,7 @@ func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, fieldIdx 
 			ctrl.renderMcpBooleanField(c, rc, meta, fieldLabel, vals)
 			return
 		}
-		ui.Column(c.Key("mcp-field-hdr-wrap-" + req.ID + "-" + field.Name)).FillWidth().Gap(2).MinWidth(0).Children(func() {
+		ui.Column(c.Key("mcp-field-hdr-wrap-" + req.ID + "-" + field.Name)).FillWidth().MinWidth(0).Children(func() {
 			ui.Row(c.Key("mcp-field-hdr-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
 					BlockID: rc.BlockID, Source: fieldLabelSource, Style: AgentMarkdownPreviewStyle,
@@ -101,12 +101,10 @@ func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, fieldIdx 
 					ui.Text(c, hint).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 			})
-			if titleRail != "" {
-				ctrl.renderBilingualSubtextRail(c, translatedMarkdownBlockOpts{
-					Theme: rc.Theme, Palette: p, Tones: tones,
-					BlockID: rc.BlockID, RailZh: titleRail, RailStyle: AgentMarkdownCardStyle, MaxLines: 2,
-				}, "mcp-field-title-tr-"+req.ID+"-"+field.Name)
-			}
+			ctrl.renderBilingualSubtextRail(c, translatedMarkdownBlockOpts{
+				Theme: rc.Theme, Palette: p, Tones: tones,
+				BlockID: rc.BlockID, RailZh: titleRail, RailGap: 2, RailStyle: AgentMarkdownCardStyle, MaxLines: 2,
+			}, "mcp-field-title-tr-"+req.ID+"-"+field.Name)
 		})
 
 		if strings.TrimSpace(descPrimary) != "" {

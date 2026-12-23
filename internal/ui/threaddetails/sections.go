@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -33,9 +34,7 @@ type automationsInput struct {
 	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
 	claudeCrons     []agentproto.ClaudeCronJob
-	schedSrvID      string
-	schedTZ         string
-	boundSchedTasks []agentproto.ScheduledTask
+	boundSchedTasks []agentchat.TaskOnServer
 }
 
 func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, servers []LocalDevServerEntry) {
@@ -295,7 +294,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 	blk, st, sv, sess := tc.blk, tc.st, tc.sv, tc.sess
 	orcState, goalState := in.orcState, in.goalState
 	claudeCrons := in.claudeCrons
-	schedSrvID, schedTZ, boundSchedTasks := in.schedSrvID, in.schedTZ, in.boundSchedTasks
+	boundSchedTasks := in.boundSchedTasks
 
 	sec := tc.beginSection("td-sec-automations-" + blk.ID)
 	tc.trackDynamic(sec)
@@ -312,7 +311,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 				mgrBtn.Children(func() {
 					kit.TdAutomateIcon.StandardView(c, tones.Secondary)
 				})
-				targetSrv := schedSrvID
+				targetSrv := boundSchedTasks[0].ServerID
 				mgrBtn.OnClick(func() {
 					st.DismissTransient()
 					ctrl.host.OpenScheduledTaskSettings(targetSrv, "")
@@ -363,7 +362,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 		if len(boundSchedTasks) > 0 {
 			now := c.Now()
 			for _, task := range boundSchedTasks {
-				ctrl.renderScheduledTaskRow(c, tc, schedSrvID, schedTZ, task, now)
+				ctrl.renderScheduledTaskRow(c, tc, task, now)
 			}
 		}
 	})
@@ -478,11 +477,11 @@ func unixMillisISO(ms int64) string {
 }
 
 func (ctrl *Controller) renderScheduledTaskRow(
-	c *ui.Context, tc *cardRenderCtx, schedSrvID, schedTZ string, task agentproto.ScheduledTask, now time.Time,
+	c *ui.Context, tc *cardRenderCtx, task agentchat.TaskOnServer, now time.Time,
 ) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, st := tc.blk, tc.st
-	taskKey := schedSrvID + ":" + task.ID
+	taskKey := task.ServerID + ":" + task.ID
 	busy := ctrl.host.IsScheduledTaskBusy(taskKey)
 	dotCol := tones.Tertiary.Alpha(0.55)
 	switch task.LastRunStatus {
@@ -493,7 +492,7 @@ func (ctrl *Controller) renderScheduledTaskRow(
 	case agentproto.ScheduledRunStatusFailed:
 		dotCol = p.Danger
 	}
-	subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, schedTZ)
+	subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, task.TimeZone)
 	switch {
 	case !task.Enabled:
 		subLine += " · " + tx.SchedTaskStatusPaused()
@@ -524,7 +523,7 @@ func (ctrl *Controller) renderScheduledTaskRow(
 		})
 		editBtn.OnClick(func() {
 			st.DismissTransient()
-			ctrl.host.OpenScheduledTaskSettings(schedSrvID, task.ID)
+			ctrl.host.OpenScheduledTaskSettings(task.ServerID, task.ID)
 		})
 		if task.Schedule.Type != agentproto.ScheduleTypeWebhook {
 			runDisabled := busy || task.LastRunStatus == agentproto.ScheduledRunStatusRunning
@@ -539,7 +538,7 @@ func (ctrl *Controller) renderScheduledTaskRow(
 			})
 			runBtn.OnClick(func() {
 				ctrl.host.SetScheduledTaskBusy(taskKey, true)
-				ctrl.host.RunScheduledTaskNow(schedSrvID, task.ID, func(err error) {
+				ctrl.host.RunScheduledTaskNow(task.ServerID, task.ID, func(err error) {
 					ctrl.host.SetScheduledTaskBusy(taskKey, false)
 					if err != nil {
 						ctrl.host.QueueErrorToast(err)
@@ -555,7 +554,7 @@ func (ctrl *Controller) renderScheduledTaskRow(
 		sw.OnChange(func() {
 			next := enabledVal
 			ctrl.host.SetScheduledTaskBusy(taskKey, true)
-			ctrl.host.SetScheduledTaskEnabled(schedSrvID, task.ID, next, func(err error) {
+			ctrl.host.SetScheduledTaskEnabled(task.ServerID, task.ID, next, func(err error) {
 				ctrl.host.SetScheduledTaskBusy(taskKey, false)
 				if err != nil {
 					ctrl.host.QueueErrorToast(err)

@@ -359,7 +359,7 @@ func buildThreadReadItem(pos int, msg HistoricalMessage, textOffset, maxChars in
 func (s *Service) loadTurnsForThreadRead(ctx context.Context, target agentproto.Session) ([]agentproto.HydrateTurn, error) {
 	_, proj, _ := s.store.FindSessionAny(target.ID)
 	if len(target.DistinctProviderEngines()) > 1 {
-		buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, target, proj, true)
+		buckets, _, _, _ := s.loadMultiEngineTurnBuckets(ctx, target, proj, HistoryLoadOptions{AllowSpawn: true})
 		turns := mergeChronologicalMultiEngineTurns(buckets)
 		turns, _ = s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), turns)
 		return turns, nil

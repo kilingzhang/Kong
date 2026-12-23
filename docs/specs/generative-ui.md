@@ -88,7 +88,7 @@ Kong's own MCP gateway (`internal/agentsvc/ctrlmcp`) exposes `render_html`, `pre
 
 ## 6. Integration in the conversation
 
-- `renderAgentAssistantBody` merges display text with original item references (`mergeVisualSegments`), so translated answers preserve cards even if the translator omits `visualize...` markers. Under bilingual reading mode, prose segments in a visual answer render through `RenderBilingualMarkdown`.
+- `renderAgentAssistantBody` cuts the original answer at its cards (`answerParts`) and gives each run of text its share of the translation (`answerReadings`), so translated answers keep their cards even if the translator omits their references. Each run renders through the translation controller's `RenderReply`, which adds to the original and never replaces its view.
 - A card reads its fragment or JSON spec from the executor that wrote it (through the gateway via `ReadNodeFileBytes` on remote/mobile clients, or local disk on local desktop).
 - Code: `visualize_card_ui.go` finds references and dispatches; `native_card_ui.go`, `native_card_chart_ui.go` and `native_card_table_ui.go` lay out native blocks from a `nativeRenderCtx` (content width, full screen, touch); `html_card_ui.go` owns HTML pages; `visual_card_chrome_ui.go` holds the shared header, notices and placeholder; `visual_card_fullscreen_ui.go` is the viewer (`agentCardFullscreen` on the controller, drawn by the chat pane showing the card's block with `ui.DialogBase`).
 

@@ -38,10 +38,7 @@ func (s *Service) sessionsInCheckout(checkoutRoot string, includeArchived bool) 
 	for _, project := range s.store.projects {
 		projects[project.ID] = project
 	}
-	sessions := make([]agentproto.Session, len(s.store.sessions))
-	for index := range s.store.sessions {
-		sessions[index] = agentproto.CloneSession(s.store.sessions[index])
-	}
+	sessions := s.store.folderUsersLocked()
 	s.store.mu.RUnlock()
 	background := s.backgroundTaskStatesBySession()
 	var occupants []agentproto.Session

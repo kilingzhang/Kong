@@ -38,10 +38,20 @@ type sidebarHeaderActionsArgs struct {
 	tones          kit.AgentTones
 	sideTones      kit.AgentSidebarTones
 	surf           kit.AgentSurfaceSpec
-	m              kit.UIMetrics
 	tx             locales.Messages
 	scopedProjects []agentproto.Project
 	spec           sidebarHeaderLayoutSpec
+}
+
+// sidebarToggleOnTone marks a sidebar icon toggle as switched on with an
+// accent wash, so it never reads like a hover.
+func sidebarToggleOnTone(p kit.Palette, btn ui.Element) ui.Color {
+	wash := float32(0.14)
+	if btn.Hovered() || btn.Pressed() {
+		wash = 0.20
+	}
+	btn.Background(p.Accent.Alpha(wash))
+	return p.Accent
 }
 
 func (s *Controller) sidebarHeaderIconButtonTone(c *ui.Context, t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
@@ -57,19 +67,24 @@ func (s *Controller) sidebarHeaderIconButtonTone(c *ui.Context, t *ui.Theme, p k
 		}
 		return kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed() || active)
 	}
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if btn.Hovered() || active {
-		btn.Background(surf.RowHover)
+	var tone ui.Color
+	if active {
+		tone = sidebarToggleOnTone(p, btn)
+	} else {
+		if btn.Pressed() {
+			btn.Background(p.Pressed)
+		} else if btn.Hovered() {
+			btn.Background(surf.RowHover)
+		}
+		tone = kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed())
 	}
 	kit.ApplyHoverColorTransition(c, btn)
 	kit.ApplyTouchPressScale(c, btn, 0.94, spec.disableMotion)
-	return kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed() || active)
+	return tone
 }
 
 func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
-	t, p, surf, m, tx, sideTones, spec :=
-		args.t, args.p, args.surf, args.m, args.tx, args.sideTones, args.spec
+	t, p, surf, tx, sideTones, spec := args.t, args.p, args.surf, args.tx, args.sideTones, args.spec
 	searchFocused := s.search.SearchHandle.Focused(c)
 	if searchFocused {
 		s.h.SessionSearchWarmUp()
@@ -199,7 +214,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 			})
 		}
 		if spec.phoneRoot {
-			s.renderSidebarFilterScopeChip(c, p, sideTones, m, tx, args.scopedProjects)
+			s.renderSidebarFilterScopeChip(c, p, sideTones, tx, args.scopedProjects)
 			ui.Box(c).Size(0.5, 18).Background(p.Border.Alpha(0.65)).Shrink(0)
 			s.renderSidebarHeaderActionButtons(c, headerRow, args)
 		}
@@ -346,7 +361,8 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 				Bind(&s.search.ProjectFilterBtnHandle).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(filterLabel).Tooltip(filterLabel)
-			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, s.search.ProjectFilterOpen)
+			filterOn := s.search.ProjectFilterOpen || len(s.search.ProjectFilterIDs) > 0 || machineFiltered
+			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, filterOn)
 			filterBtn.Children(func() {
 				vis := ui.Box(c).Center()
 				kit.ApplyTouchPressScaleTarget(c, filterBtn, vis, 0.88, spec.disableMotion)
@@ -393,7 +409,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 	})
 }
 
-func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages) {
+func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
 	phoneRoot := s.h.UsesPhoneSessionRoot()
 	spec := sidebarHeaderLayoutSpec{
 		searchH:       kit.WorkspaceControlSize(c, HeaderHeight),
@@ -417,7 +433,6 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 		tones:          kit.AgentChatTones(s.h.Material(), t, p),
 		sideTones:      kit.AgentSidebarTextTones(t, p),
 		surf:           s.h.AgentSurfaces(t, p),
-		m:              m,
 		tx:             tx,
 		scopedProjects: s.h.ScopedFilterProjects(),
 		spec:           spec,
@@ -430,13 +445,13 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 	headerRow.Children(func() {
 		s.renderSidebarSearchInputBox(c, headerRow, args)
 		if !spec.phoneRoot {
-			s.renderSidebarFilterScopeChip(c, p, args.sideTones, m, tx, args.scopedProjects)
+			s.renderSidebarFilterScopeChip(c, p, args.sideTones, tx, args.scopedProjects)
 			s.renderSidebarHeaderActionButtons(c, headerRow, args)
 		}
 	})
 }
 
-func (s *Controller) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, sideTones kit.AgentSidebarTones, m kit.UIMetrics, tx locales.Messages, projects []agentproto.Project) {
+func (s *Controller) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, sideTones kit.AgentSidebarTones, tx locales.Messages, projects []agentproto.Project) {
 	var scope []string
 	switch count := len(s.search.MachineFilterIDs); {
 	case count == 1:

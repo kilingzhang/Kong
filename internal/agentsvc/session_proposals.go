@@ -142,8 +142,15 @@ func IsCapabilityPreconfirmed(ctx context.Context) bool {
 // PendingRequestPermissions approval card until the user explicitly approves or declines.
 // CLI callers (empty callerSessionID or preconfirmed ctx) skip duplicate GUI confirmation prompts.
 func (s *Service) RequestCapabilityConfirmation(ctx context.Context, callerSessionID, toolName, reason, argsSummary string) (bool, error) {
+	if IsCapabilityPreconfirmed(ctx) {
+		return true, nil
+	}
+	if from := callFromElsewhere(ctx); from != nil && from.Session != nil {
+		// The user is asked in the caller's chat, on its computer.
+		return false, fmt.Errorf("%w: the user has not agreed to this yet", ErrCapabilityDenied)
+	}
 	sid := strings.TrimSpace(callerSessionID)
-	if sid == "" || IsCapabilityPreconfirmed(ctx) {
+	if sid == "" {
 		return true, nil
 	}
 	sess, _, ok := s.store.FindSessionAny(sid)
@@ -292,7 +299,7 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		if existing, _, found := s.store.FindSessionAny(meta.CreatedSessionID); found {
 			return meta, existing, nil
 		}
-		return meta, agentproto.Session{}, nil
+		return meta, agentproto.Session{ID: meta.CreatedSessionID, ProjectID: meta.ProjectID, Title: meta.Title}, nil
 	}
 	if meta.Status == agentproto.SessionProposalDismissed {
 		ps.mu.Unlock()
@@ -334,6 +341,7 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 		Context:            meta.Context,
 		SourceSessionID:    meta.SourceSessionID,
 		Background:         meta.Background,
+		Agent:              meta.Agent,
 		Model:              meta.Model,
 		ReasoningEffort:    meta.ReasoningEffort,
 		RuntimeMode:        meta.RuntimeMode,
@@ -353,17 +361,17 @@ func (s *Service) StartSessionProposalWithPrompt(ctx context.Context, proposalID
 	if strings.TrimSpace(meta.Prompt) == "" {
 		meta.Prompt = effectivePrompt
 	}
-	if strings.TrimSpace(meta.ServerID) == "" && strings.TrimSpace(created.UserSelection.ServerID) != "" {
-		meta.ServerID = strings.TrimSpace(created.UserSelection.ServerID)
-	}
 	meta.Status = agentproto.SessionProposalStarted
 	meta.CreatedSessionID = created.ID
+	if created.device != "" {
+		meta.ServerID = created.device
+	}
 	meta.UpdatedAtMs = s.currentTime().UnixMilli()
 	ps.byID[id] = meta
 	ps.mu.Unlock()
 
 	s.emitSessionProposalItem(meta, true)
-	return meta, created, nil
+	return meta, created.Session, nil
 }
 
 // DismissSessionProposal marks a pending proposal dismissed and updates its timeline card.

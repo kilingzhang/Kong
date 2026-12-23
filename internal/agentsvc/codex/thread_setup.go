@@ -70,13 +70,15 @@ func (d *Driver) ensureThreadForSession(
 	effort string,
 	runtimeMode string,
 ) (string, string, string, error) {
-	var devInstr string
+	p := codexThreadEnsureParams{proc: proc, sess: sess, proj: proj, model: model, effort: effort, runtimeMode: runtimeMode}
 	if d.svc != nil {
-		devInstr, _ = d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection)
+		var err error
+		if p.mcpEndpoint, p.mcpToken, p.toolsSig, err = d.svc.SessionTools(sess, sess.NativeThreadIDForEngine(agentproto.EngineCodex)); err != nil {
+			return "", "", "", err
+		}
+		p.devInstr, _ = d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection)
 	}
-	return d.ensureThreadForSessionWithMCP(ctx, codexThreadEnsureParams{
-		proc: proc, sess: sess, proj: proj, model: model, effort: effort, runtimeMode: runtimeMode, devInstr: devInstr,
-	})
+	return d.ensureThreadForSessionWithMCP(ctx, p)
 }
 
 func (d *Driver) ensureSessionLoadedProc(ctx context.Context, proc *appserver.Process, sess agentproto.Session, proj agentproto.Project) error {
@@ -195,9 +197,11 @@ func (d *Driver) tryForkSideChatThread(
 	if model != "" {
 		forkParams.Model = protocol.Ptr(model)
 	}
-	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, "", "", shellEnv); len(cfg) > 0 {
-		forkParams.Config = cfg
+	cfg, err := d.threadConfig(ctx, p.proc, sess.ID, effort, "", "", shellEnv)
+	if err != nil {
+		return "", "", "", true, err
 	}
+	forkParams.Config = cfg
 	resp, forkErr := withAppServerDeadline(d, ctx, p.proc, "thread/fork", func(rpcCtx context.Context) (protocol.ThreadForkResponse, error) {
 		return p.proc.Client.Thread.Fork(rpcCtx, forkParams)
 	})
@@ -214,7 +218,7 @@ func (d *Driver) tryForkSideChatThread(
 	d.recordDevInstr(sess.ID, resp.Thread.ID, devInstr)
 	d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", agentsvc.FirstNonEmptyTrimmed(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
 	if _, _, updateErr := d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-		st.BindProviderThread(agentproto.DriverCodex, agentsvc.FirstNonEmptyTrimmed(st.UserSelection.ProviderInstanceID, "codex:default"), st.UserSelection.ServerID, resp.Thread.ID, 0)
+		st.BindProviderThread(agentproto.DriverCodex, agentsvc.FirstNonEmptyTrimmed(st.UserSelection.ProviderInstanceID, "codex:default"), resp.Thread.ID, 0)
 		sc := st.EnsureSideChatState()
 		sc.ForkPending = false
 		sc.ForkedFromParent = true
@@ -268,15 +272,14 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 		Sandbox:               &sandbox,
 		ThreadSource:          &threadSource,
 	}
-	if sess.IsEphemeral() {
-		params.Ephemeral = protocol.Ptr(true)
-	}
 	if model != "" {
 		params.Model = protocol.Ptr(model)
 	}
-	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
-		params.Config = cfg
+	cfg, err := d.threadConfig(ctx, p.proc, sess.ID, effort, p.mcpEndpoint, p.mcpToken, shellEnv)
+	if err != nil {
+		return "", "", "", err
 	}
+	params.Config = cfg
 	resp, err := withAppServerDeadline(d, ctx, p.proc, "thread/start", func(rpcCtx context.Context) (protocol.ThreadStartResponse, error) {
 		return p.proc.Client.Thread.Start(rpcCtx, params)
 	})
@@ -407,9 +410,11 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 		resumeParams.Model = protocol.Ptr(model)
 	}
 	effEffort := d.effectiveCodexEffort(model, effort)
-	if cfg := agentsvc.BuildCodexThreadConfigWithShellEnv(effEffort, p.mcpEndpoint, p.mcpToken, shellEnv); len(cfg) > 0 {
-		resumeParams.Config = cfg
+	cfg, err := d.threadConfig(ctx, p.proc, sess.ID, effEffort, p.mcpEndpoint, p.mcpToken, shellEnv)
+	if err != nil {
+		return "", "", "", err
 	}
+	resumeParams.Config = cfg
 	resp, err := withAppServerDeadline(d, ctx, p.proc, "thread/resume", func(rpcCtx context.Context) (protocol.ThreadResumeResponse, error) {
 		return p.proc.Client.Thread.Resume(rpcCtx, resumeParams)
 	})
@@ -473,6 +478,10 @@ func (d *Driver) openStandaloneNativeThread(
 ) (nativeThreadID, model, effort string, err error) {
 	model = spec.model
 	effort = spec.effort
+	config, err := d.threadConfig(rpcCtx, proc, cfg.SessionID, effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv)
+	if err != nil {
+		return "", "", "", err
+	}
 	switch {
 	case strings.TrimSpace(cfg.ForkFromNativeThreadID) != "":
 		forkParams := protocol.ThreadForkParams{
@@ -487,9 +496,7 @@ func (d *Driver) openStandaloneNativeThread(
 		if model != "" {
 			forkParams.Model = protocol.Ptr(model)
 		}
-		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
-			forkParams.Config = cfgJSON
-		}
+		forkParams.Config = config
 		if d.ProtocolProfile().UsePaginatedHydration {
 			forkParams.ExcludeTurns = protocol.Ptr(true)
 		}
@@ -522,9 +529,7 @@ func (d *Driver) openStandaloneNativeThread(
 		if model != "" {
 			resumeParams.Model = protocol.Ptr(model)
 		}
-		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
-			resumeParams.Config = cfgJSON
-		}
+		resumeParams.Config = config
 		resp, rErr := withAppServerDeadline(d, rpcCtx, proc, "thread/resume", func(ctx context.Context) (protocol.ThreadResumeResponse, error) {
 			return proc.Client.Thread.Resume(ctx, resumeParams)
 		})
@@ -546,18 +551,13 @@ func (d *Driver) openStandaloneNativeThread(
 			ApprovalPolicy:        &spec.approvalPolicy,
 			Sandbox:               &spec.sandboxMode,
 		}
-		if cfg.Ephemeral {
-			startParams.Ephemeral = protocol.Ptr(true)
-		}
 		if spec.cwd != "" {
 			startParams.Cwd = protocol.Ptr(spec.cwd)
 		}
 		if model != "" {
 			startParams.Model = protocol.Ptr(model)
 		}
-		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
-			startParams.Config = cfgJSON
-		}
+		startParams.Config = config
 		resp, sErr := withAppServerDeadline(d, rpcCtx, proc, "thread/start", func(ctx context.Context) (protocol.ThreadStartResponse, error) {
 			return proc.Client.Thread.Start(ctx, startParams)
 		})

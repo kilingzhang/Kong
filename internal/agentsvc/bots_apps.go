@@ -132,9 +132,10 @@ func (s *Service) askForApp(ctx context.Context, sessionID, app string, q apphub
 	return a, nil
 }
 
-// botOfSession returns the bot a session works for: its chat, or work it started.
-func (s *Service) botOfSession(sessionID, tool string) (agentproto.Bot, error) {
-	sess, _, ok := s.store.FindSession(sessionID)
+// botOfSession returns the bot a session works for: its chat, or work it
+// started here or on another computer.
+func (s *Service) botOfSession(ctx context.Context, sessionID, tool string) (agentproto.Bot, error) {
+	sess, ok := s.botSession(ctx, sessionID)
 	if !ok {
 		return agentproto.Bot{}, ErrSessionNotFound
 	}
@@ -174,7 +175,7 @@ const maxToolsInFull = 12
 
 // HandleBotApps runs an apps tool call from a bot's session.
 func (s *Service) HandleBotApps(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	b, err := s.botOfSession(sessionID, "apps")
+	b, err := s.botOfSession(ctx, sessionID, "apps")
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +389,7 @@ func (c botAppCall) drafts(b agentproto.Bot, directed bool) bool {
 
 // HandleBotAppCall runs an app_call from a bot's session.
 func (s *Service) HandleBotAppCall(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	b, err := s.botOfSession(sessionID, "app_call")
+	b, err := s.botOfSession(ctx, sessionID, "app_call")
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +397,7 @@ func (s *Service) HandleBotAppCall(ctx context.Context, sessionID string, raw js
 	if err != nil {
 		return nil, err
 	}
-	if c.drafts(b, s.TurnUserDirected(sessionID)) {
+	if c.drafts(b, s.userAskedFor(ctx, sessionID)) {
 		if err := s.addBotDraft(b, c); err != nil {
 			return nil, err
 		}

@@ -11,29 +11,29 @@ import (
 // Canonical Session-domain control tool names.
 const (
 	ToolSessionList    = "session_list"
-	ToolSessionSearch  = "session_search"
+	ToolSessionSearch  = agentproto.CtrlMCPToolSessionSearch
 	ToolSessionTargets = "session_targets"
 	ToolSessionStart   = agentproto.CtrlMCPToolSessionStart
 	ToolSessionSend    = agentproto.CtrlMCPToolSessionSend
 	ToolSessionHandoff = agentproto.CtrlMCPToolSessionHandoff
-	ToolSessionUpdate  = "session_update"
-	ToolSessionDelete  = "session_delete"
+	ToolSessionUpdate  = agentproto.CtrlMCPToolSessionUpdate
+	ToolSessionDelete  = agentproto.CtrlMCPToolSessionDelete
 )
 
 const deviceRequirementsSchemaFragment = `"device_requirements":{"type":"object","description":"Automatic execution device placement criteria across connected Kong Mesh nodes (ignored when server_id is explicitly set).","properties":{"os":{"type":"string"},"arch":{"type":"string"},"model":{"type":"string"},"chip":{"type":"string"},"gpu":{"type":"string"},"labels":{"type":"array","items":{"type":"string"}},"min_cpu_cores":{"type":"integer","minimum":0},"min_memory_bytes":{"type":"integer","minimum":0},"min_available_memory_bytes":{"type":"integer","minimum":0},"min_free_disk_bytes":{"type":"integer","minimum":0}},"additionalProperties":false}`
 
 var (
-	schemaSessionList = json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string","description":"Optional project ID filter (omit for current project, or for every project on every computer in a bot's chat; pass \"*\" for all projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"lineage":{"type":"string","enum":["all","root","children"],"description":"Filter by session lineage (default \"all\")."},"linked_to":{"type":"string","description":"Filter to sessions linked in the same lineage/fork family as this session ID (accepts \"self\")."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum sessions to return (default 20, max 100)."}},"additionalProperties":false}`)
+	schemaSessionList = json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string","description":"Optional project ID filter, on any of the user's computers (omit for current project, or for every project in a bot's chat; pass \"*\" for all projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"lineage":{"type":"string","enum":["all","root","children"],"description":"Filter by session lineage (default \"all\")."},"linked_to":{"type":"string","description":"Filter to sessions linked in the same lineage/fork family as this session ID (accepts \"self\")."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum sessions to return (default 20, max 100)."}},"additionalProperties":false}`)
 
 	schemaSessionSearch = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Case-insensitive search query matched against session titles and persisted transcript text."},"project_id":{"type":"string","description":"Optional project ID filter (omit for all visible projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"limit":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum matching sessions to return (default 20, max 50)."}},"required":["query"],"additionalProperties":false}`)
 
 	schemaSessionTargets = json.RawMessage(`{"type":"object","properties":{"project_root":{"type":"string","description":"Optional project directory path to check local workspace accessibility and free disk space."}},"additionalProperties":false}`)
 
-	schemaSessionStart = json.RawMessage(`{"type":"object","properties":{"prompt":{"type":"string","description":"Initial user prompt for the new session (required unless offer=true, dismiss=true, or starting an existing proposal_id that already has a prompt)."},"title":{"type":"string","description":"Short descriptive title for the new session."},"project_id":{"type":"string","description":"Target project ID (defaults to caller's project)."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh (default) starts clean; fork inherits history from source_session_id."},"source_session_id":{"type":"string","description":"Source session to fork when context is \"fork\" (defaults to \"self\")."},"background":{"type":"string","description":"Optional background context prepended to a fresh session's initial prompt."},"model":{"type":"string","description":"Optional model override."},"reasoning_effort":{"type":"string","description":"Optional reasoning effort override."},"runtime_mode":{"type":"string","enum":["read-only","workspace-write","auto","full-access"],"description":"Optional permission mode (must not exceed caller's own runtime_mode)."},"use_worktree":{"type":"boolean","description":"Run the new session in an isolated Git worktree."},"source_branch":{"type":"string","description":"Optional base branch for a new worktree."},"branch_name":{"type":"string","description":"Optional branch name for a new worktree."},"server_id":{"type":"string","description":"Optional explicit execution device server ID (defaults to local)."},"workspace_attach":{"type":"string","enum":["attach","remote_native"],"description":"Optional remote workspace placement mode: \"attach\" (default) keeps project files on the host and mounts them virtually on server_id; \"remote_native\" uses a local checkout on server_id."},` + deviceRequirementsSchemaFragment + `,"wake_when_done":{"type":"boolean","description":"Ask the new session and wait for its answer: end your turn after asking, and Kong wakes you with its last message once it is done. Asks sent in one turn wake you once, when all have answered or one has failed. Put the point of the question in the first line. One request from the person allows 20 asks in all."},"proposal":{"type":"boolean","description":"When true, emit an interactive proposed-session card for user approval instead of starting immediately."},"offer":{"type":"boolean","description":"When true, emit a lightweight two-step offer card requiring only title (and optional tldr); follow up with proposal_id and prompt if accepted."},"tldr":{"type":"string","description":"One or two plain sentences shown on the proposal/offer card."},"proposal_id":{"type":"string","description":"Existing proposal ID to start (with optional prompt override) or dismiss (when dismiss=true)."},"dismiss":{"type":"boolean","description":"When true with proposal_id, dismiss that pending proposal card instead of starting it."},"dismiss_reason":{"type":"string","description":"Optional short reason recorded when dismissing a pending proposal."}},"additionalProperties":false}`)
+	schemaSessionStart = json.RawMessage(`{"type":"object","properties":{"prompt":{"type":"string","description":"Initial user prompt for the new session (required unless offer=true, dismiss=true, or starting an existing proposal_id that already has a prompt)."},"title":{"type":"string","description":"Short descriptive title for the new session."},"project_id":{"type":"string","description":"Target project ID, on any of the user's computers (defaults to caller's project)."},"context":{"type":"string","enum":["fresh","fork"],"description":"fresh (default) starts clean; fork inherits history from source_session_id, on the same computer."},"source_session_id":{"type":"string","description":"Source session to fork when context is \"fork\" (defaults to \"self\")."},"background":{"type":"string","description":"Optional background context prepended to a fresh session's initial prompt."},"agent":{"type":"string","description":"Agent to run, such as codex, claude, or kimi, that session_targets lists for the computer it runs on. Leave out for your own. A fork keeps the agent of its source."},"model":{"type":"string","description":"Model of that agent, as session_targets lists it. Leave out for yours, or with another agent for that agent's default."},"reasoning_effort":{"type":"string","description":"Optional reasoning effort override."},"runtime_mode":{"type":"string","enum":["read-only","workspace-write","auto","full-access"],"description":"Optional permission mode (must not exceed caller's own runtime_mode)."},"use_worktree":{"type":"boolean","description":"Run the new session in an isolated Git worktree."},"source_branch":{"type":"string","description":"Optional base branch for a new worktree."},"branch_name":{"type":"string","description":"Optional branch name for a new worktree."},"server_id":{"type":"string","description":"Optional computer to run the session on, from session_targets (defaults to the caller's). It works on the same project there: the files stay on the project's computer. For a copy that computer has of its own, give that copy's project_id."},` + deviceRequirementsSchemaFragment + `,"wake_when_done":{"type":"boolean","description":"Ask the new session and wait for its answer: end your turn after asking, and Kong wakes you with its last message once it is done. Asks sent in one turn wake you once, when all have answered or one has failed. Put the point of the question in the first line. One request from the person allows 20 asks in all."},"proposal":{"type":"boolean","description":"When true, emit an interactive proposed-session card for user approval instead of starting immediately."},"offer":{"type":"boolean","description":"When true, emit a lightweight two-step offer card requiring only title (and optional tldr); follow up with proposal_id and prompt if accepted."},"tldr":{"type":"string","description":"One or two plain sentences shown on the proposal/offer card."},"proposal_id":{"type":"string","description":"Existing proposal ID to start (with optional prompt override) or dismiss (when dismiss=true)."},"dismiss":{"type":"boolean","description":"When true with proposal_id, dismiss that pending proposal card instead of starting it."},"dismiss_reason":{"type":"string","description":"Optional short reason recorded when dismissing a pending proposal."}},"additionalProperties":false}`)
 
 	schemaSessionSend = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID."},"action":{"type":"string","enum":["message","stop"],"description":"message (default) enqueues a prompt; stop interrupts the active turn."},"prompt":{"type":"string","description":"Prompt text to enqueue when action is \"message\"."},"priority":{"type":"boolean","description":"Enqueue ahead of normal queued turns."},"wake_when_done":{"type":"boolean","description":"Ask the session and wait for its answer: end your turn after asking, and Kong wakes you with its last message once it is done. Asks sent in one turn wake you once, when all have answered or one has failed. Put the point of the question in the first line. One request from the person allows 20 asks in all. action=\"stop\" withdraws your asks to it."}},"required":["session_id"],"additionalProperties":false}`)
 
-	schemaSessionHandoff = json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","description":"Short title naming the handed-off task."},"remaining_plan":{"type":"string","description":"Remaining steps, target files, and verification criteria for the new session."},"context":{"type":"string","enum":["fork","fresh"],"description":"fork (default) inherits current history; fresh starts clean."},"use_worktree":{"type":"boolean","description":"Run the handed-off session in an isolated Git worktree."},"server_id":{"type":"string","description":"Optional explicit execution device server ID."},` + deviceRequirementsSchemaFragment + `,"wake_when_done":{"type":"boolean","description":"Ask the new session to finish the plan and wait for its answer: end your turn, and Kong wakes you with its last message once it is done."}},"required":["title","remaining_plan"],"additionalProperties":false}`)
+	schemaSessionHandoff = json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","description":"Short title naming the handed-off task."},"remaining_plan":{"type":"string","description":"Remaining steps, target files, and verification criteria for the new session."},"context":{"type":"string","enum":["fork","fresh"],"description":"fork (default on this computer) inherits current history; fresh (default on another computer) starts clean."},"use_worktree":{"type":"boolean","description":"Run the handed-off session in an isolated Git worktree."},"server_id":{"type":"string","description":"Optional explicit execution device server ID."},` + deviceRequirementsSchemaFragment + `,"wake_when_done":{"type":"boolean","description":"Ask the new session to finish the plan and wait for its answer: end your turn, and Kong wakes you with its last message once it is done."}},"required":["title","remaining_plan"],"additionalProperties":false}`)
 
 	schemaSessionUpdate = json.RawMessage(`{"type":"object","properties":{"session_id":{"type":"string","description":"Target session ID (defaults to \"self\")."},"title":{"type":"string","description":"New session title."},"archived":{"type":"boolean","description":"true to archive, false to unarchive."},"promote_sidechat":{"type":"boolean","description":"When true, promote a sidechat in place into a top-level root session."},"clear_context":{"type":"boolean","description":"When true, reset the session's active provider thread and runtime context so the next turn starts fresh while preserving persisted history."},"model":{"type":"string","description":"Model override (omitted preserves current value)."},"reasoning_effort":{"type":"string","description":"Reasoning effort override (omitted preserves current value)."},"service_tier":{"type":"string","enum":["standard","fast"],"description":"Service tier override (omitted preserves current value)."},"runtime_mode":{"type":"string","enum":["read-only","workspace-write","auto","full-access"],"description":"Permission mode update. Raising permissions requires explicit confirmation."}},"additionalProperties":false}`)
 
@@ -110,7 +110,13 @@ func checkSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRis
 	if liveSess == nil {
 		return capabilityDenied(toolName, "caller session not found")
 	}
+	// These are how a chat works in its own folder when another computer lends
+	// it, so a side chat or a subagent has them as well.
+	ownFolder := strings.HasPrefix(toolName, "workspace_")
 	if risk == agentproto.CapabilityRiskRead {
+		if ownFolder {
+			return nil
+		}
 		switch toolName {
 		case ToolSessionList, ToolSessionRead, ToolSessionSearch, ToolWorktreeStatus:
 			if !exposeSessionReadCapability(liveSess) {
@@ -123,7 +129,7 @@ func checkSessionCapabilityAccess(toolName string, risk agentproto.CapabilityRis
 		}
 		return nil
 	}
-	if isNonRootChild(liveSess) {
+	if isNonRootChild(liveSess) && !ownFolder {
 		return capabilityDenied(toolName, "cross-session write capabilities are restricted to root sessions")
 	}
 	if agentproto.NormalizeRuntimeMode(liveSess.RuntimeMode) == agentproto.RuntimeModeReadOnly {
@@ -144,7 +150,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionList,
 			Domain:        "session",
 			Action:        "list",
-			Description:   "List sessions in the current project or across all projects (optionally filtered by lineage or linked_to family), returning ID, title, status, model, device, and timestamps.",
+			Description:   "List sessions on all of the user's computers, in the current project or across all projects (optionally filtered by lineage or linked_to family), returning ID, title, status, model, computer, and timestamps. Sessions of offline_computers are as last seen.",
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionList,
@@ -155,7 +161,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionRead,
 			Domain:        "session",
 			Action:        "read",
-			Description:   "Read a session's summary/token usage, history, or complete transcript export by session_id (defaults to \"self\"). View 'summary', 'messages' (default), 'activity', or 'export'. Recover omitted handoff items with item_id and page long text with text_offset=nextTextOffset until null.",
+			Description:   "Read a session on any of the user's computers: its summary/token usage, history, or complete transcript export by session_id (defaults to \"self\"). View 'summary', 'messages' (default), 'activity', or 'export'. Recover omitted handoff items with item_id and page long text with text_offset=nextTextOffset until null.",
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionRead,
@@ -166,7 +172,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionSearch,
 			Domain:        "session",
 			Action:        "search",
-			Description:   "Search across sessions by title and persisted transcript text, returning matching sessions and snippets. In a bot's chat it searches every computer at once: hits from another computer name it, and computers it could not search are listed.",
+			Description:   "Search across sessions by title and persisted transcript text, returning matching sessions and snippets. It searches all of the user's computers at once: hits from another computer name it, and computers it could not search are listed.",
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionSearch,
@@ -199,7 +205,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionSend,
 			Domain:        "session",
 			Action:        "send",
-			Description:   "Send a message to a target session (action=\"message\"; with wake_when_done it is an ask, and you are woken with the answer) or stop its active turn (action=\"stop\").",
+			Description:   "Send a message to a target session on any of the user's computers (action=\"message\"; with wake_when_done it is an ask, and you are woken with the answer) or stop its active turn (action=\"stop\").",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionSend,
@@ -221,7 +227,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionUpdate,
 			Domain:        "session",
 			Action:        "update",
-			Description:   "Patch session metadata or settings (title, archived, promote_sidechat, clear_context, model, reasoning_effort, service_tier, runtime_mode). Omitted fields stay unchanged; raising runtime_mode requires confirmation.",
+			Description:   "Patch metadata or settings of a session on any of the user's computers (title, archived, promote_sidechat, clear_context, model, reasoning_effort, service_tier, runtime_mode). Omitted fields stay unchanged; raising runtime_mode requires confirmation.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionUpdate,
@@ -233,7 +239,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionDelete,
 			Domain:        "session",
 			Action:        "delete",
-			Description:   "Permanently delete 1 to 25 sessions. Always requires explicit user confirmation.",
+			Description:   "Permanently delete 1 to 25 sessions on any of the user's computers. Always requires explicit user confirmation.",
 			Risk:          agentproto.CapabilityRiskConfirm,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionDelete,

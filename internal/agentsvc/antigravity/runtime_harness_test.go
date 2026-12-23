@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,8 +42,58 @@ type mockACPPeer struct {
 	setConfigCalls    []string
 	setModelCalls     []string
 	forkCalls         int
-	logoutCalls       int
-	nextSessNum       atomic.Int64
+	// memory holds each conversation's prompts and answers once a test sets it;
+	// forks then copy it the way agy 1.6.1 does.
+	memory      map[string][]mockAgyMessage
+	forkPoints  bool
+	logoutCalls int
+	nextSessNum atomic.Int64
+}
+
+type mockAgyMessage struct{ id, text string }
+
+// remember answers one prompt and stores both sides.
+func (p *mockACPPeer) remember(conn *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error) {
+	var b strings.Builder
+	for _, blk := range prompt {
+		txt, _ := blk["text"].(string)
+		b.WriteString(txt)
+	}
+	p.mu.Lock()
+	id := fmt.Sprintf("agy-msg-%d", p.nextSessNum.Add(1))
+	p.memory[sessionID] = append(p.memory[sessionID], mockAgyMessage{text: b.String()}, mockAgyMessage{id: id, text: "ok"})
+	p.mu.Unlock()
+	conn.sendUpdate(sessionID, map[string]any{
+		"sessionUpdate": "agent_message_chunk", "messageId": id, "content": map[string]any{"type": "text", "text": "ok"},
+	})
+	return "end_turn", nil
+}
+
+// forkMemory copies a conversation up to the message _meta names. Like agy, it
+// copies everything when _meta has another shape.
+func (p *mockACPPeer) forkMemory(from, to string, params json.RawMessage) *agyRPCError {
+	var req struct {
+		Meta struct {
+			Jetbrains struct {
+				Air struct {
+					Fork struct {
+						MessageID string `json:"messageId"`
+					} `json:"fork"`
+				} `json:"air"`
+			} `json:"jetbrains"`
+		} `json:"_meta"`
+	}
+	_ = json.Unmarshal(params, &req)
+	msgs, at := p.memory[from], req.Meta.Jetbrains.Air.Fork.MessageID
+	if at != "" && p.forkPoints {
+		i := slices.IndexFunc(msgs, func(m mockAgyMessage) bool { return m.id == at })
+		if i < 0 {
+			return &agyRPCError{Code: -32602, Message: "Invalid params"}
+		}
+		msgs = msgs[:i+1]
+	}
+	p.memory[to] = slices.Clone(msgs)
+	return nil
 }
 
 type mockClientReply struct {
@@ -410,6 +461,17 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 		sid := fmt.Sprintf("agy-fork-%d", c.peer.nextSessNum.Add(1))
 		c.peer.mu.Lock()
 		c.peer.forkCalls++
+		if c.peer.memory != nil {
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+			_ = json.Unmarshal(params, &p)
+			if rpcErr := c.peer.forkMemory(p.SessionID, sid, params); rpcErr != nil {
+				c.peer.mu.Unlock()
+				reply(nil, rpcErr)
+				return
+			}
+		}
 		c.peer.createdSessions = append(c.peer.createdSessions, sid)
 		c.curModel[sid] = "gemini-4-carbon"
 		c.curEffort[sid] = "high"

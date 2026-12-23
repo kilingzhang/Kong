@@ -68,6 +68,7 @@ func newFakeChatHost() *fakeChatHost {
 func (h *fakeChatHost) RuntimeReady() bool                    { return h.runtimeReady }
 func (h *fakeChatHost) InvalidateAllWindows()                 { h.invalidated++ }
 func (h *fakeChatHost) PreferencesChanged()                   { h.prefsChanged++ }
+func (h *fakeChatHost) ProjectUsed(string)                    {}
 func (h *fakeChatHost) DiagEnabled() bool                     { return h.diagEnabled }
 func (h *fakeChatHost) Msg() locales.Messages                 { return locales.In("en") }
 func (h *fakeChatHost) Bots() *agentchat.BotsController       { return nil }
@@ -80,7 +81,7 @@ func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
 func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}
 func (h *fakeChatHost) RenderRoomWakeRow(*ui.Context, RoomWakeRowOpts)       {}
 func (h *fakeChatHost) RoomMemberName(string) string                         { return "" }
-func (h *fakeChatHost) OpenRoomSheet(string, string, string)                 {}
+func (h *fakeChatHost) HiveStart() HiveStart                                 { return nil }
 func (h *fakeChatHost) OpenRoom(string)                                      {}
 
 func (h *fakeChatHost) Viewport() kit.ViewportProfile {

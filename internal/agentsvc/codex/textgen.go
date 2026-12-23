@@ -39,6 +39,10 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		return out, err
 	}
 	defer os.RemoveAll(dir)
+	config, err := json.Marshal(bareThreadConfig(ctx, proc))
+	if err != nil {
+		return out, err
+	}
 	var never appserver.AskForApproval = protocol.ApprovalPolicyNever
 	opts := appserver.RunOptions{
 		Prompt:           req.Prompt,
@@ -46,7 +50,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		Cwd:              &dir,
 		ApprovalPolicy:   &never,
 		Sandbox:          protocol.Ptr(protocol.SandboxModeReadOnly),
-		Config:           bareThreadConfig(ctx, proc),
+		Config:           config,
 	}
 	if model := strings.TrimSpace(req.Model); model != "" {
 		opts.Model = &model
@@ -67,7 +71,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 
 // bareThreadConfig switches off what a thread would otherwise start with:
 // the MCP servers of the user's own Codex setup, and web search.
-func bareThreadConfig(ctx context.Context, proc *appserver.Process) json.RawMessage {
+func bareThreadConfig(ctx context.Context, proc *appserver.Process) map[string]any {
 	cfg := map[string]any{"web_search": "disabled"}
 	if resp, err := proc.Client.Config.Read(ctx, protocol.ConfigReadParams{}); err == nil && resp.Config != nil {
 		off := map[string]any{}
@@ -78,8 +82,7 @@ func bareThreadConfig(ctx context.Context, proc *appserver.Process) json.RawMess
 			cfg["mcp_servers"] = off
 		}
 	}
-	raw, _ := json.Marshal(cfg)
-	return raw
+	return cfg
 }
 
 var _ agentsvc.TextGeneratorProvider = (*Driver)(nil)

@@ -108,6 +108,7 @@ func (d *Driver) Logout(ctx context.Context, _ string) (agentproto.ProviderStatu
 	d.mu.Lock()
 	d.authState = agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle}
 	d.catalog.lastAccount = agentproto.AccountStatus{RequiresOpenaiAuth: true}
+	d.catalog.loginExpired = false
 	d.mu.Unlock()
 	if d.svc != nil {
 		d.svc.ReportCodexAuthFailure("authentication required: signed out")

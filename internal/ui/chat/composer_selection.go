@@ -277,6 +277,9 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 			return
 		}
 		projectID = sess.ProjectID
+		if away := a.agentAwayServerID(blk, pv); away != "" {
+			device = a.gwMgr.DeviceForServer(away)
+		}
 		baseSelection := sess.EffectiveUserSelection()
 		sessEngine := agentproto.EngineForProfile(baseSelection)
 		if engine == "" {
@@ -289,7 +292,7 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 			if effort == "" {
 				effort = baseSelection.Effort
 			}
-			if a.Host.ProviderCapabilitiesForServer(a.sessionExecutionServerID(sess), sessEngine).SupportsPromptUltrathink ||
+			if a.Host.ProviderCapabilitiesForServer(kit.AgentSessionServerID(sess), sessEngine).SupportsPromptUltrathink ||
 				(baseSelection.ContextWindow != "" || baseSelection.AlwaysThinking != nil || baseSelection.Ultracode) {
 				if ctxWindow == "" {
 					ctxWindow = baseSelection.ContextWindow

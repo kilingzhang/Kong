@@ -111,3 +111,13 @@ func (db *DB) PutTranslationCache(_ TranslationCacheRow, _ int) error {
 }
 func (db *DB) CountTranslationCache() (int64, error) { return 0, ErrUnsupported }
 func (db *DB) ClearTranslationCache() (int64, error) { return 0, ErrUnsupported }
+
+func (db *DB) ListLentWorkspaces() ([]LentWorkspaceRow, error)      { return nil, ErrUnsupported }
+func (db *DB) PutLentWorkspace(_ LentWorkspaceRow) error            { return ErrUnsupported }
+func (db *DB) DeleteLentWorkspace(_ string) error                   { return ErrUnsupported }
+func (db *DB) AddPeerNote(_ PeerNoteRow) (int64, error)             { return 0, ErrUnsupported }
+func (db *DB) ListPeerNotes(_ string, _ int) ([]PeerNoteRow, error) { return nil, ErrUnsupported }
+func (db *DB) PeerNoteDevices() ([]string, error)                   { return nil, ErrUnsupported }
+func (db *DB) DeletePeerNotes(_ string, _ int64) error              { return ErrUnsupported }
+func (db *DB) PeerNotesApplied(_ string) (int64, error)             { return 0, ErrUnsupported }
+func (db *DB) SetPeerNotesApplied(_ string, _ int64) error          { return ErrUnsupported }

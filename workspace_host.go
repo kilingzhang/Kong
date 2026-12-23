@@ -389,7 +389,7 @@ func (h *workspaceHost) RoomTitle(roomKey string) string {
 func (h *workspaceHost) RoomPhoneStatus(tx locales.Messages, roomKey string) string {
 	return h.a.roomUI().PhoneStatus(roomKey, tx)
 }
-func (h *workspaceHost) RoomPhoneActions(tx locales.Messages, blockID, roomKey string) []kit.ActionSheetItem {
+func (h *workspaceHost) RoomPhoneActions(tx locales.Messages, blockID, roomKey string) (items, last []kit.ActionSheetItem) {
 	return h.a.roomUI().PhoneActions(blockID, roomKey, tx)
 }
 func (h *workspaceHost) RoomShowDetails(blockID, roomKey string) {
@@ -404,8 +404,8 @@ func (h *workspaceHost) PaneTargetProjectID(blockID string) string {
 	}
 	return ""
 }
-func (h *workspaceHost) BlockWorkspaceServerID(blk *kit.UIBlock) string {
-	return h.a.blockWorkspaceServerID(blk)
+func (h *workspaceHost) BlockFilesServerID(blk *kit.UIBlock) string {
+	return h.a.chatCtrl().BlockFilesServerID(blk)
 }
 func (h *workspaceHost) HasChatPane(blockID string) bool {
 	return h.a.chatCtrl().State.Panes[blockID] != nil
@@ -579,7 +579,6 @@ func (h *workspaceHost) RenderCreationHeaderStatusPill(c *ui.Context, opts works
 	h.a.creation.RenderHeaderStatusPill(c, creationui.HeaderStatusPillArgs{
 		Theme:       opts.Theme,
 		Palette:     opts.Pal,
-		Metrics:     opts.Met,
 		Tx:          opts.Tx,
 		BlockID:     opts.BlockID,
 		PopoverOpen: opts.PopoverOpen,
@@ -598,12 +597,12 @@ func (h *workspaceHost) OpenCreationWorkshop() { h.a.creation.OpenWorkshop() }
 
 func (h *workspaceHost) RenderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32) {
 	h.a.explorer().RenderFilePreviewBlock(c, explorer.RenderPreviewOpts{
-		Theme: t, Palette: p, Metrics: m, BlockID: blockID, FadeContent: fadeContent, PaneW: paneW,
+		Theme: t, Palette: p, BlockID: blockID, FadeContent: fadeContent, PaneW: paneW,
 	})
 }
 func (h *workspaceHost) RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32) {
 	h.a.explorer().RenderExplorerBlock(c, explorer.RenderExplorerOpts{
-		Theme: t, Palette: p, Metrics: m, BlockID: blockID, FadeContent: fadeContent, PaneW: paneW,
+		Theme: t, Palette: p, BlockID: blockID, FadeContent: fadeContent, PaneW: paneW,
 	})
 }
 func (h *workspaceHost) ExplorerRoot(blockID string) string {

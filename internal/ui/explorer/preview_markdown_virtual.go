@@ -2,6 +2,7 @@ package explorer
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,7 @@ const (
 	mdVirtualMergeMaxLines     = 6
 	mdVirtualMinOverscanDIP    = 520
 	mdCodeLinkCacheMaxEntries  = 4096
+	mdTableEdgeDIP             = 12
 )
 
 type filePreviewCodeLinkEntry struct {
@@ -49,9 +51,14 @@ type mdVirtualChunk struct {
 	isTable      bool
 	headingLevel int
 	headingSlugs []string
-	topGapEm     float32
-	estLines     int
-	estChars     int
+	// head and tail are the first and last blocks the chunk shows, which
+	// space it from its neighbors; listPart marks a later part of a list
+	// split between chunks, spaced as the list's items are (tight or not).
+	head, tail      parser.Block
+	listPart, tight bool
+	topGapEm        float32
+	estLines        int
+	estChars        int
 }
 
 type mdVirtualDoc struct {
@@ -61,14 +68,17 @@ type mdVirtualDoc struct {
 	virtualize bool
 	chunks     []mdVirtualChunk
 
-	layoutKey        mdVirtualLayoutKey
-	heights          []float32
-	measured         []bool
-	handles          []ui.Handle
-	mountedFirst     int
-	mountedLast      int
-	viewportHandle   ui.Handle
-	lastViewportH    float32
+	layoutKey      mdVirtualLayoutKey
+	heights        []float32
+	measured       []bool
+	handles        []ui.Handle
+	mountedFirst   int
+	mountedLast    int
+	viewportHandle ui.Handle
+	lastViewportH  float32
+	// settling is the chunk jumped to while its place is only estimated, from
+	// 1, 0 for none.
+	settling         int
 	appliedAnchor    string
 	appliedAnchorVer uint64
 }
@@ -97,7 +107,7 @@ func (v *mdVirtualDoc) ensure(rawBody string) {
 		return
 	}
 	v.source = rawBody
-	v.normalized = workbench.NormalizeMarkdownText(rawBody)
+	v.normalized = withoutMarkdownComments(workbench.NormalizeMarkdownText(rawBody))
 	v.hasMedia = chunkNeedsMediaBlock(v.normalized)
 	v.chunks = nil
 	v.heights = nil
@@ -144,6 +154,28 @@ func (v *mdVirtualDoc) ensure(rawBody string) {
 	v.heights = make([]float32, len(chunks))
 	v.measured = make([]bool, len(chunks))
 	v.handles = make([]ui.Handle, len(chunks))
+}
+
+var markdownCommentBlock = regexp.MustCompile(`(?s)\A\s*(?:<!--.*?-->\s*)+\z`)
+
+// withoutMarkdownComments drops blocks of HTML comments alone, which the
+// Markdown view shows as text wherever Options.Block is set.
+func withoutMarkdownComments(src string) string {
+	if !strings.Contains(src, "<!--") {
+		return src
+	}
+	doc := parser.New(parser.Default)
+	doc.Set(src)
+	var b strings.Builder
+	kept := 0
+	for i := range doc.Children(0) {
+		blk := doc.Block(i)
+		if blk.Kind == parser.HTMLBlock && blk.Start >= kept && blk.End <= len(src) && markdownCommentBlock.MatchString(src[blk.Start:blk.End]) {
+			b.WriteString(src[kept:blk.Start])
+			kept = blk.End
+		}
+	}
+	return b.String() + src[kept:]
 }
 
 func extractMarkdownLinkRefDefs(src string, doc *parser.Document, topBlocks []int) string {
@@ -195,23 +227,12 @@ func chunkNeedsMediaBlock(text string) bool {
 	return false
 }
 
-func headingTopGapEm(level int) float32 {
-	switch level {
-	case 1:
-		return 1.35
-	case 2:
-		return 1.20
-	case 3:
-		return 1.05
-	default:
-		return 0.90
-	}
-}
-
 type mdVirtualChunkOpts struct {
 	text         string
 	refDefs      string
-	topGapEm     float32
+	head, tail   *parser.Block
+	listPart     bool
+	tight        bool
 	isCode       bool
 	isMermaid    bool
 	isTable      bool
@@ -234,7 +255,10 @@ func makeVirtualChunk(o mdVirtualChunkOpts) mdVirtualChunk {
 		isTable:      o.isTable,
 		headingLevel: o.headingLevel,
 		headingSlugs: o.slugs,
-		topGapEm:     o.topGapEm,
+		head:         *o.head,
+		tail:         *o.tail,
+		listPart:     o.listPart,
+		tight:        o.tight,
 		estLines:     lines,
 		estChars:     len(trimmed),
 	}
@@ -265,7 +289,7 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 
 	var pendingStart, pendingEnd int
 	var pendingOpen bool
-	var pendingGap float32
+	var pendingHead, pendingTail *parser.Block
 	var pendingHeading int
 	var pendingSlugs []string
 
@@ -277,32 +301,17 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{
 				text:         src[pendingStart:pendingEnd],
 				refDefs:      refDefs,
-				topGapEm:     pendingGap,
+				head:         pendingHead,
+				tail:         pendingTail,
 				headingLevel: pendingHeading,
 				slugs:        pendingSlugs,
 			}))
 		}
 		pendingOpen = false
 		pendingStart, pendingEnd = 0, 0
-		pendingGap = 0
+		pendingHead, pendingTail = nil, nil
 		pendingHeading = 0
 		pendingSlugs = nil
-	}
-
-	prevHeading := 0
-	firstBlock := true
-	blockTopGap := func(b *parser.Block) float32 {
-		if firstBlock {
-			return 0
-		}
-		gap := float32(0.75)
-		if prevHeading > 0 {
-			gap = 0.45
-		}
-		if b.Kind == parser.Heading {
-			gap = max(gap, headingTopGapEm(b.Level))
-		}
-		return gap
 	}
 
 	for _, idx := range topBlocks {
@@ -310,7 +319,6 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 		if b.Start < 0 || b.End <= b.Start || b.End > len(src) {
 			continue
 		}
-		gap := blockTopGap(b)
 
 		// Split large top-level lists into bounded sub-chunks so even a 500-item
 		// list virtualizes smoothly.
@@ -323,10 +331,6 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			}
 			if len(items) > mdVirtualMaxListChunkItems {
 				flushPending()
-				subGap := float32(0.30)
-				if !b.Tight {
-					subGap = 0.70
-				}
 				for k := 0; k < len(items); k += mdVirtualMaxListChunkItems {
 					endK := min(k+mdVirtualMaxListChunkItems, len(items))
 					s0 := doc.Block(items[k]).Start
@@ -338,14 +342,10 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 					if b.Ordered && k > 0 {
 						part = rewriteOrderedListChunkStart(part, b.Number+k)
 					}
-					g := gap
-					if k > 0 {
-						g = subGap
-					}
-					chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{text: part, refDefs: refDefs, topGapEm: g}))
+					chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{
+						text: part, refDefs: refDefs, head: b, tail: b, listPart: k > 0, tight: b.Tight,
+					}))
 				}
-				firstBlock = false
-				prevHeading = 0
 				continue
 			}
 		}
@@ -357,11 +357,9 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			isMermaid := isCode && strings.EqualFold(strings.TrimSpace(b.Language()), "mermaid")
 			isTable := b.Kind == parser.Table
 			chunks = append(chunks, makeVirtualChunk(mdVirtualChunkOpts{
-				text: src[b.Start:b.End], refDefs: refDefs, topGapEm: gap,
+				text: src[b.Start:b.End], refDefs: refDefs, head: b, tail: b,
 				isCode: isCode, isMermaid: isMermaid, isTable: isTable,
 			}))
-			firstBlock = false
-			prevHeading = 0
 			continue
 		}
 
@@ -376,11 +374,9 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			}
 			pendingOpen = true
 			pendingStart, pendingEnd = b.Start, b.End
-			pendingGap = gap
+			pendingHead, pendingTail = b, b
 			pendingHeading = b.Level
 			pendingSlugs = slugs
-			firstBlock = false
-			prevHeading = b.Level
 			continue
 		}
 
@@ -391,8 +387,7 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 			mergedLines := strings.Count(src[pendingStart:b.End], "\n") + 1
 			if mergedLen <= mdVirtualMergeMaxBytes && mergedLines <= mdVirtualMergeMaxLines {
 				pendingEnd = b.End
-				firstBlock = false
-				prevHeading = 0
+				pendingTail = b
 				continue
 			}
 			flushPending()
@@ -400,11 +395,9 @@ func buildMarkdownVirtualChunks(src string, doc *parser.Document, topBlocks []in
 
 		pendingOpen = true
 		pendingStart, pendingEnd = b.Start, b.End
-		pendingGap = gap
+		pendingHead, pendingTail = b, b
 		pendingHeading = 0
 		pendingSlugs = nil
-		firstBlock = false
-		prevHeading = 0
 	}
 	flushPending()
 	return chunks
@@ -468,6 +461,21 @@ func (v *mdVirtualDoc) syncLayoutKey(contentW, fontSize, lineHeight float32, com
 	}
 }
 
+// space puts between chunks what th puts between their blocks within one.
+func (v *mdVirtualDoc) space(th *markdown.Theme) {
+	for i := 1; i < len(v.chunks); i++ {
+		ch := &v.chunks[i]
+		switch {
+		case !ch.listPart:
+			ch.topGapEm = th.Gap(&v.chunks[i-1].tail, &ch.head)
+		case ch.tight:
+			ch.topGapEm = th.ItemSpacing
+		default:
+			ch.topGapEm = th.BlockSpacing
+		}
+	}
+}
+
 func (v *mdVirtualDoc) chunkGapPx(i int, fontSize float32) float32 {
 	if i <= 0 || i >= len(v.chunks) {
 		return 0
@@ -509,6 +517,9 @@ func (v *mdVirtualDoc) applyAnchorScroll(c *ui.Context, fp *filePreviewPane, fon
 	if targetIdx < 0 {
 		return
 	}
+	if fp.translation.phase != docOriginal {
+		v.settling = targetIdx + 1
+	}
 	y := float32(18)
 	for i := 0; i < targetIdx; i++ {
 		y += v.chunkGapPx(i, fontSize) + v.heights[i]
@@ -519,6 +530,17 @@ func (v *mdVirtualDoc) applyAnchorScroll(c *ui.Context, fp *filePreviewPane, fon
 		return
 	}
 	fp.mdView.mdScroll.ScrollTo(0, max(0, y-12), ui.Smooth)
+}
+
+// settleAnchor scrolls to the chunk jumped to where the last frame laid it
+// out: translations make the chunks above it taller than estimated.
+func (v *mdVirtualDoc) settleAnchor(c *ui.Context, scroll *ui.ScrollState, column *ui.Handle) {
+	if v.settling > 0 && v.settling <= len(v.handles) {
+		if b := v.handles[v.settling-1].Bounds(c); b.H > 0 {
+			scroll.Y = max(0, b.Y-column.Bounds(c).Y+mdColumnTop-12)
+		}
+	}
+	v.settling = 0
 }
 
 func (v *mdVirtualDoc) measureMountedAnchorDelta(c *ui.Context, scrollY, fontSize float32) float32 {
@@ -587,6 +609,27 @@ func (v *mdVirtualDoc) computeVisibleRange(scrollY, viewH, fontSize float32) (fi
 	return first, last, topPad, botPad
 }
 
+type mdPreviewResizeFreeze struct {
+	colHandle      ui.Handle
+	frozen         bool
+	frozenColW     float32
+	frozenMaxColW  float32
+	frozenContentW float32
+}
+
+// mdBodyFrame is how one frame lays out a Markdown document.
+type mdBodyFrame struct {
+	justify       ui.Align
+	padX          float32
+	contentW      float32
+	viewH         float32
+	tableBleed    float32
+	column        func() ui.Element
+	columnHandle  *ui.Handle
+	translated    bool
+	wasTranslated bool
+}
+
 func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePreviewViewArgs) {
 	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
 	mdPadX := float32(22)
@@ -612,13 +655,6 @@ func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePrev
 		contentW = min(maxColW, max(float32(160), paneW-2*mdPadX))
 	}
 
-	type mdPreviewResizeFreeze struct {
-		colHandle      ui.Handle
-		frozen         bool
-		frozenColW     float32
-		frozenMaxColW  float32
-		frozenContentW float32
-	}
 	rf := ui.Local(scrollWrap, "fp-md-resize-freeze", func() mdPreviewResizeFreeze {
 		return mdPreviewResizeFreeze{}
 	})
@@ -657,60 +693,92 @@ func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePrev
 		return ui.Column(c.Key("fp-md-col-" + blockID)).Bind(&rf.colHandle).Grow(1).MaxWidth(effMaxColW).MinWidth(0).Gap(18)
 	}
 
-	if !fp.mdView.mdVirtual.virtualize {
-		mdOpts := fp.markdownViewOptionsFor(c, t, ex, blockID, fp.mdView.mdVirtual.hasMedia, false)
-		scrollWrap.Children(func() {
-			ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdView.mdScroll).Children(func() {
-				ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, mdPadX, 24, mdPadX).Children(func() {
-					buildMdCol().Children(func() {
-						if fp.frontMatter != nil {
-							ex.renderMarkdownFrontMatterCard(c, p, tx, blockID, fp, fp.frontMatter)
-						}
-						if fp.agentContext != nil {
-							ex.renderAgentContextCard(c, p, tx, blockID, fp, fp.agentContext)
-						}
-						if fp.mdView.mdVirtual.normalized != "" {
-							doc := workbench.RenderNormalizedMarkdown(c, fp.mdView.mdVirtual.normalized, mdOpts, false)
-							ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), doc)
-						}
-					})
+	// A table wider than the reading column spreads into the margins beside
+	// it, short of the pane's edges and its scroll bar.
+	tableBleed := float32(0)
+	if vpW := fp.mdView.mdVirtual.viewportHandle.Bounds(c).W; vpW > 0 && rowJustify == ui.Center {
+		tableBleed = max(0, (vpW-effContentW)/2-mdTableEdgeDIP)
+	}
+
+	fr := mdBodyFrame{
+		justify: rowJustify, padX: mdPadX, contentW: effContentW, viewH: viewH, tableBleed: tableBleed,
+		column: buildMdCol, columnHandle: &rf.colHandle, wasTranslated: fp.translation.phase != docOriginal,
+	}
+	fr.translated = ex.beginDocTranslation(c, fp, fr.columnHandle)
+	defer ex.continueDocTranslation(c, fp, fr)
+	if fp.mdView.mdVirtual.virtualize {
+		ex.renderVirtualMarkdownBody(c, scrollWrap, args, fr)
+		return
+	}
+	mdOpts := fp.markdownViewOptionsFor(c, t, ex, blockID, fp.mdView.mdVirtual.hasMedia, false)
+	mdOpts.Theme.TableBleed = tableBleed
+	if fr.translated {
+		fp.translation.prepare(t, p, ex.host.ChatTones(t, p), mdOpts)
+		mdOpts = fp.translation.wrap(mdOpts)
+	}
+	scrollWrap.Children(func() {
+		ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdView.mdScroll).Children(func() {
+			ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, mdPadX, 24, mdPadX).Children(func() {
+				buildMdCol().Children(func() {
+					if fp.frontMatter != nil {
+						ex.renderMarkdownFrontMatterCard(c, p, tx, blockID, fp, fp.frontMatter)
+					}
+					if fp.agentContext != nil {
+						ex.renderAgentContextCard(c, p, tx, blockID, fp, fp.agentContext)
+					}
+					if fp.mdView.mdVirtual.normalized != "" {
+						doc := workbench.RenderNormalizedMarkdown(c, fp.mdView.mdVirtual.normalized, mdOpts)
+						ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), doc)
+					}
 				})
 			})
 		})
-		return
-	}
+	})
+}
 
+// renderVirtualMarkdownBody mounts only the chunks of a long document near the
+// viewport, in wrap.
+func (ex *Controller) renderVirtualMarkdownBody(c *ui.Context, wrap ui.Element, args filePreviewViewArgs, fr mdBodyFrame) {
+	t, p, tx, blockID, fp := args.t, args.p, args.tx, args.blockID, args.fp
+	tr := &fp.translation
 	fontSize := ex.host.ContentFontSize()
 	lineHeight := ex.host.ProseLineHeight()
 	v := &fp.mdView.mdVirtual
-	v.syncLayoutKey(effContentW, fontSize, lineHeight, ex.host.IsCompactViewport())
-	v.applyAnchorScroll(c, fp, fontSize, ex.host.MotionDisabled(c) || c.Preferences().ReduceMotion)
+	v.syncLayoutKey(fr.contentW, fontSize, lineHeight, ex.host.IsCompactViewport())
+	optsPlain := fp.markdownViewOptionsFor(c, t, ex, blockID, false, true)
+	optsPlain.Theme.TableBleed = fr.tableBleed
+	v.space(optsPlain.Theme)
+	v.settleAnchor(c, &fp.mdView.mdScroll, fr.columnHandle)
+	v.applyAnchorScroll(c, fp, fontSize, fr.translated || ex.host.MotionDisabled(c) || c.Preferences().ReduceMotion)
+	if fr.translated {
+		tr.prepare(t, p, ex.host.ChatTones(t, p), optsPlain)
+	}
 
 	// Measure only chunks mounted on the previous frame and apply gentle scroll
 	// anchoring only when not actively scrolling so TrackScroll momentum is
 	// never disturbed.
 	scrollY := max(float32(0), fp.mdView.mdScroll.Y)
-	if anchorDelta := v.measureMountedAnchorDelta(c, scrollY, fontSize); anchorDelta != 0 && !fp.mdView.mdScroll.Active() && !fp.mdView.mdScroll.Scrolling() {
+	if anchorDelta := v.measureMountedAnchorDelta(c, scrollY, fontSize); anchorDelta != 0 && !fr.wasTranslated && !fp.mdView.mdScroll.Active() && !fp.mdView.mdScroll.Scrolling() {
 		fp.mdView.mdScroll.Y = max(0, fp.mdView.mdScroll.Y+anchorDelta)
 		scrollY = fp.mdView.mdScroll.Y
 	}
 
-	first, last, topPad, botPad := v.computeVisibleRange(scrollY, viewH, fontSize)
+	first, last, topPad, botPad := v.computeVisibleRange(scrollY, fr.viewH, fontSize)
 	v.mountedFirst, v.mountedLast = first, last
 
-	optsPlain := fp.markdownViewOptionsFor(c, t, ex, blockID, false, true)
 	var optsMedia *markdown.Options
 	for i := first; i < last; i++ {
 		if v.chunks[i].hasMedia {
 			optsMedia = fp.markdownViewOptionsFor(c, t, ex, blockID, true, true)
+			optsMedia.Theme.TableBleed = fr.tableBleed
 			break
 		}
 	}
 
-	scrollWrap.Children(func() {
+	wrap.Children(func() {
 		ui.Scroll(c.Key("fp-md-scroll-" + blockID)).Fill().TrackScroll(&fp.mdView.mdScroll).Children(func() {
-			ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, mdPadX, 24, mdPadX).Children(func() {
-				buildMdCol().Children(func() {
+			ui.Row(c).FillWidth().Justify(fr.justify).Padding(18, fr.padX, 24, fr.padX).Children(func() {
+				fr.column().Children(func() {
 					if fp.frontMatter != nil {
 						ex.renderMarkdownFrontMatterCard(c, p, tx, blockID, fp, fp.frontMatter)
 					}
@@ -734,13 +802,17 @@ func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePrev
 							if ch.hasMedia && optsMedia != nil {
 								chunkOpts = optsMedia
 							}
+							if fr.translated {
+								tr.chunk = i
+								chunkOpts = tr.wrap(chunkOpts)
+							}
 							chunkWrap := ui.Column(c.Key("fp-md-chunk-" + blockID + "-" + strconv.Itoa(i))).
 								FillWidth().MinWidth(0).Bind(&v.handles[i])
 							if gap := v.chunkGapPx(i, fontSize); gap > 0 {
 								chunkWrap.Margin(gap, 0, 0, 0)
 							}
 							chunkWrap.Children(func() {
-								workbench.RenderNormalizedMarkdown(c, ch.text, chunkOpts, false)
+								workbench.RenderNormalizedMarkdown(c, ch.text, chunkOpts)
 							})
 						}
 						if botPad > 0 {

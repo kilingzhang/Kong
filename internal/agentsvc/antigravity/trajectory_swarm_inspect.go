@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	agyMaxSwarmWorkers        = 64
-	agyTranscriptTailByteCap  = 512 * 1024
+	agyMaxSwarmWorkers       = 64
+	agyTranscriptTailByteCap = 512 * 1024
 )
 
 var (

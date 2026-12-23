@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"math"
 	"strconv"
@@ -219,20 +220,12 @@ func (a *Controller) AgentOpenRollbackConfirm(blockID string, sv *SessionView, i
 		return
 	}
 
-	projectRoot := ""
-	if sess, ok := a.AgentFindSession(sessID); ok {
-		if proj, ok := a.AgentFindProject(sess.ProjectID); ok {
-			projectRoot = proj.RootPath
-		}
-	}
-
 	st := &a.State.MediaModals.RollbackConfirm
 	*st = AgentRollbackConfirm{
-		Open:        true,
-		BlockID:     blockID,
-		SessionID:   sessID,
-		turnID:      item.TurnID,
-		ProjectRoot: projectRoot,
+		Open:      true,
+		BlockID:   blockID,
+		SessionID: sessID,
+		turnID:    item.TurnID,
 		Restore: agentRestoreDraft{
 			BlockID:     blockID,
 			Text:        translationui.UserOriginalPromptForItem(a.TranslationSnapshotForBlock(blockID, item)),
@@ -244,69 +237,32 @@ func (a *Controller) AgentOpenRollbackConfirm(blockID string, sv *SessionView, i
 		ExpandedFiles: make(map[int]bool),
 	}
 
-	allFiles := make(map[string]struct{})
-	shownFiles := make(map[string]int)
 	userTurnCount := 0
-	for i := start; i < len(sv.Items); i++ {
-		it := sv.Items[i]
-		if it == nil {
-			continue
-		}
-		if it.Kind == "user" && it.Phase != "steer" && !IsInternalSchedulerHandoffPrompt(it.Text) {
+	for _, it := range sv.Items[start:] {
+		if it != nil && it.Kind == "user" && it.Phase != "steer" && !IsInternalSchedulerHandoffPrompt(it.Text) {
 			userTurnCount++
 		}
-		if it.Kind != "file_change" {
-			continue
-		}
-		for _, ch := range it.Changes {
-			rawPath := kit.FirstNonEmptyString(ch.Path, ch.MovePath)
-			if rawPath == "" {
-				continue
-			}
-			adds, dels := ch.Additions, ch.Deletions
-			if adds == 0 && dels == 0 {
-				_, _, adds, dels = kit.ParseFileChangeDiffRows(ch)
-			}
-			idx, shown := shownFiles[rawPath]
-			if !shown {
-				if _, seen := allFiles[rawPath]; !seen {
-					allFiles[rawPath] = struct{}{}
-				}
-				if len(st.Files) >= agentRollbackMaxFiles {
-					continue
-				}
-				idx = len(st.Files)
-				shownFiles[rawPath] = idx
-				st.Files = append(st.Files, agentRollbackFile{
-					Path: rawPath,
-					Rel:  kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), rawPath),
-					Kind: ch.Kind,
-				})
-			}
-			f := &st.Files[idx]
-			if ch.MovePath != "" {
-				f.MovePath = ch.MovePath
-				if f.Kind == "" {
-					f.Kind = "move"
-				}
-			} else if ch.Kind == "delete" {
-				f.Kind = "delete"
-			} else if ch.Kind == "add" && f.Kind == "" {
-				f.Kind = "add"
-			}
-			f.Additions += adds
-			f.Deletions += dels
-			f.Changes = append(f.Changes, ch)
-			st.TotalAdditions += adds
-			st.TotalDeletions += dels
-		}
 	}
-	st.FileCount = len(allFiles)
 	st.TurnCount = userTurnCount
 	if st.TurnCount < 1 {
 		st.TurnCount = 1
 	}
+	a.agentPreviewRollback(sessID, item.TurnID)
 	a.Host.InvalidateAllWindows()
+}
+
+// showFiles takes over what the server says about the files.
+func (st *AgentRollbackConfirm) showFiles(files agentproto.RollbackFiles) {
+	rel := func(path string) string { return kit.FirstNonEmptyString(kit.RelPath(files.Root, path), path) }
+	st.filesToken, st.filesReason, st.filesPath = files.Token, files.Reason, rel(files.Path)
+	st.withFiles = files.Token != "" && files.Count > 0
+	st.Files, st.FileCount, st.TotalAdditions, st.TotalDeletions = nil, files.Count, 0, 0
+	st.ExpandedFiles = map[int]bool{}
+	for _, ch := range files.Changes {
+		st.TotalAdditions += ch.Additions
+		st.TotalDeletions += ch.Deletions
+		st.Files = append(st.Files, agentRollbackFile{Path: ch.Path, Rel: rel(ch.Path), change: ch})
+	}
 }
 
 func (a *Controller) AgentRestoreDraft(sessionID string, restore *agentRestoreDraft) {
@@ -356,14 +312,18 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 		a.Host.InvalidateAllWindows()
 	}
 	confirmDialog := func() {
-		if !st.Open || rewindPending {
+		if !st.Open || rewindPending || st.checking {
 			return
 		}
 		sessionID := st.SessionID
 		turnID := st.turnID
 		restore := st.Restore
+		files := ""
+		if st.withFiles {
+			files = st.filesToken
+		}
 		st.Err = ""
-		a.agentRevertSession(sessionID, turnID, &restore, func(err error) {
+		a.agentRollbackSession(sessionID, turnID, files, &restore, func(err error) {
 			if a.State.MediaModals.RollbackConfirm.SessionID != sessionID {
 				return
 			}
@@ -371,6 +331,9 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 				// Keep the dialog open with the reason here: it is where the
 				// user just confirmed, and the transcript banner may be far away.
 				a.State.MediaModals.RollbackConfirm.Err = err.Error()
+				if files != "" {
+					a.agentPreviewRollback(sessionID, turnID) // the files may have changed
+				}
 				a.Host.InvalidateAllWindows()
 				return
 			}
@@ -398,13 +361,20 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 		listMaxH := min(float32(330), max(float32(120), bodyMaxH-80))
 
 		panel.Children(func() {
-			ui.Text(c, tx.AgentRollbackConfirmTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Shrink(0)
-			ui.Text(c, tx.AgentRollbackConfirmBody(st.TurnCount)).FontSize(12.5).TextColor(tones.Secondary).Shrink(0)
-			ui.Text(c, tx.AgentRollbackFilesNote()).FontSize(11).TextColor(tones.Tertiary).Shrink(0)
+			ui.Text(c, tx.AgentRollbackConfirmTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Shrink(0)
+			ui.Text(c, tx.AgentRollbackConfirmBody(st.TurnCount)).FontSize(kit.FontBody).TextColor(tones.Secondary).Shrink(0)
+			ui.Text(c, tx.AgentRollbackForgetsNote()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).Shrink(0)
+			if st.Summary {
+				ui.Text(c.Key("codex-rollback-summary"), tx.AgentRollbackSummaryNote()).FontSize(kit.FontLabel).TextColor(p.Warning).Shrink(0)
+			}
 
-			if st.FileCount == 0 {
-				ui.Text(c, tx.AgentRollbackNoFiles()).FontSize(12).TextColor(tones.Secondary)
-			} else {
+			switch {
+			case st.checking || st.filesReason != "" || st.FileCount > 0:
+				a.renderAgentRollbackScope(c, p, tones, surf)
+			case st.filesToken != "":
+				ui.Text(c, tx.AgentRollbackNoFiles()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
+			}
+			if st.withFiles {
 				a.renderAgentRollbackFilesList(c, agentRollbackViewArgs{
 					T: t, P: p, Tones: tones, Surf: surf, listMaxH: listMaxH,
 				})
@@ -430,9 +400,71 @@ func (a *Controller) AgentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Pale
 				kit.SettingsButton(c, "codex-rollback-cancel", p, tx.AgentRollbackCancelAction()).
 					MinHeight(btnH).OnClick(closeDialog)
 				kit.SettingsDangerButton(c, "codex-rollback-confirm", p, tx.AgentRollbackConfirmAction()).
-					MinHeight(btnH).OnClick(confirmDialog)
+					Disabled(st.checking).MinHeight(btnH).OnClick(confirmDialog)
 			})
 		})
+	})
+}
+
+// renderAgentRollbackScope asks whether the files go back as well. Where they
+// cannot, it says why.
+func (a *Controller) renderAgentRollbackScope(c *ui.Context, p kit.Palette, tones kit.AgentTones, surf kit.AgentSurfaceSpec) {
+	st := &a.State.MediaModals.RollbackConfirm
+	tx := a.Host.Tx(c)
+	filesNote := ""
+	switch {
+	case st.checking:
+		filesNote = tx.AgentRollbackFilesChecking()
+	case st.filesReason == agentproto.RollbackFilesNoWorktree:
+		filesNote = tx.AgentRollbackFilesNoWorktree()
+	case st.filesReason == agentproto.RollbackFilesOffline:
+		filesNote = tx.AgentRollbackFilesOffline()
+	case st.filesReason == agentproto.RollbackFilesShared:
+		filesNote = tx.AgentRollbackFilesShared()
+	case st.filesReason == agentproto.RollbackFilesMoved:
+		filesNote = tx.AgentRollbackFilesMoved()
+	case st.filesReason == agentproto.RollbackFilesConflict:
+		filesNote = tx.AgentRollbackFilesConflict(st.filesPath)
+	case st.filesReason != "":
+		filesNote = tx.AgentRollbackFilesNotRecorded()
+	default:
+		filesNote = tx.AgentRollbackScopeFilesNote(st.FileCount)
+	}
+	option := func(key, title, note string, on, off bool, pick func()) {
+		b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(a.Host.TouchControlSize(c, 44)).Padding(8, 12).Gap(10).Radius(10).
+			AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleRadio).Checked(on).Label(title).Disabled(off).Border(1, surf.PopoverBorder)
+		ring := tones.Tertiary
+		if on {
+			ring = p.Accent
+			b.Background(p.Accent.Alpha(0.08)).Border(1, p.Accent.Alpha(0.55))
+		} else if !off && b.Hovered() {
+			b.Background(p.Hover)
+		}
+		titleColor := p.Text
+		if off {
+			titleColor = tones.Tertiary
+		}
+		b.OnClick(pick).Children(func() {
+			ui.Row(c).Size(16, 16).Radius(8).Center().Shrink(0).Border(1.5, ring).Children(func() {
+				if on {
+					ui.Box(c).Size(8, 8).Radius(4).Background(p.Accent)
+				}
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(titleColor)
+				ui.Text(c.Key("note"), note).FontSize(kit.FontLabel).TextColor(tones.Secondary)
+			})
+		})
+	}
+	set := func(withFiles bool) func() {
+		return func() {
+			st.withFiles = withFiles
+			a.Host.InvalidateAllWindows()
+		}
+	}
+	ui.Column(c.Key("codex-rollback-scope")).FillWidth().Gap(6).Shrink(0).Role(ui.RoleRadioGroup).Label(tx.AgentRollbackScope()).Children(func() {
+		option("messages", tx.AgentRollbackScopeMessages(), tx.AgentRollbackScopeMessagesNote(), !st.withFiles, false, set(false))
+		option("files", tx.AgentRollbackScopeFiles(), filesNote, st.withFiles, st.checking || st.filesReason != "", set(true))
 	})
 }
 
@@ -445,9 +477,7 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 	headerFont := a.Host.ScaledCardMonoFont(kit.FontLabel)
 
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, tx.AgentRollbackFilesTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
-		ui.Text(c, tx.AgentRollbackFileCount(st.FileCount)).FontSize(11.5).
-			FontFeatures("tnum").TextColor(tones.Tertiary)
+		ui.Text(c, tx.AgentRollbackFilesTitle()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(tones.Tertiary).SingleLine()
 		if st.TotalAdditions > 0 {
 			ui.Text(c, "+"+fmt.Sprint(st.TotalAdditions)).FontSize(kit.FontLabel).
 				TextColor(p.Success).FontFeatures("tnum").SingleLine()
@@ -457,7 +487,9 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 				TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		ui.Text(c, tx.AgentRollbackFilesHint()).FontSize(10.5).TextColor(tones.Tertiary.Alpha(0.8)).SingleLine()
+		if !kit.UsesTouchControls(c) {
+			ui.Text(c, tx.AgentRollbackFilesHint()).FontSize(kit.FontCaption).TextColor(tones.Tertiary.Alpha(0.8)).SingleLine()
+		}
 	})
 
 	if st.FileCount > 8 {
@@ -492,7 +524,7 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 				shownAny = true
 				expanded := st.ExpandedFiles[idx]
 				hdr := ui.ButtonBase(c.Key("codex-rollback-file-"+strconv.Itoa(idx))).
-					Height(30).Padding(5, 8).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
+					Height(a.Host.TouchControlSize(c, 30)).Padding(5, 8).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
 					FillWidth().MinWidth(0).Label(f.Rel).Tooltip(tx.AgentRollbackFilesHint())
 				if hdr.Pressed() {
 					hdr.Background(p.Pressed)
@@ -501,23 +533,21 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 				}
 				openProg := a.Host.AgentProgress(hdr, "rollback-file-open-"+strconv.Itoa(idx), expanded, c)
 				hdr.Children(func() {
-					switch f.Kind {
+					switch f.change.Kind {
 					case "add":
-						kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+						kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentRollbackFileReturns(), false)
 					case "delete":
-						kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-					case "move":
-						kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+						kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentRollbackFileRemoved(), false)
 					}
 					ui.Text(c, f.Rel).Font(monoFont).FontSize(headerFont).FontWeight(kit.WeightMedium).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					ui.Box(c).Grow(1)
-					if f.Additions > 0 {
-						ui.Text(c, "+"+fmt.Sprint(f.Additions)).Font(monoFont).FontSize(11.5).
+					if f.change.Additions > 0 {
+						ui.Text(c, "+"+fmt.Sprint(f.change.Additions)).Font(monoFont).FontSize(kit.FontLabel).
 							TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
-					if f.Deletions > 0 {
-						ui.Text(c, "-"+fmt.Sprint(f.Deletions)).Font(monoFont).FontSize(11.5).
+					if f.change.Deletions > 0 {
+						ui.Text(c, "-"+fmt.Sprint(f.change.Deletions)).Font(monoFont).FontSize(kit.FontLabel).
 							TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
 					kit.RenderDisclosureChevron(c, 12, 1, openProg*90, tones.Tertiary)
@@ -530,11 +560,7 @@ func (a *Controller) renderAgentRollbackFilesList(c *ui.Context, args agentRollb
 					continue
 				}
 				if !f.RowsLoaded {
-					var rows []kit.DiffRow
-					for _, ch := range f.Changes {
-						parsed, _, _, _ := kit.ParseFileChangeDiffRows(ch)
-						rows = append(rows, parsed...)
-					}
+					rows, _, _, _ := kit.ParseFileChangeDiffRows(f.change)
 					if len(rows) > agentRollbackMaxRowsPerFile {
 						f.Truncated = len(rows) - agentRollbackMaxRowsPerFile
 						rows = rows[:agentRollbackMaxRowsPerFile]
@@ -605,4 +631,40 @@ func (a *Controller) renderAgentRollbackFileRows(c *ui.Context, args agentRollba
 			})
 		}
 	}
+}
+
+// renderAgentRolledBackBanner tells about the last rollback, and offers to undo
+// it where that is possible, until the next message is sent.
+func (a *Controller) renderAgentRolledBackBanner(c *ui.Context, b agentComposerBannerCtx) {
+	rb := b.Sess.Rollback
+	text := b.Tx.AgentRolledBack(rb.Messages)
+	if rb.Summary {
+		text = b.Tx.AgentRolledBackSummary(rb.Messages)
+	}
+	if rb.Files > 0 {
+		if strings.HasSuffix(text, ".") { // Chinese puts no space between sentences
+			text += " "
+		}
+		text += b.Tx.AgentRolledBackFiles(rb.Files)
+	}
+	undo := b.Tx.AgentRollbackUndo()
+	if rb.Final { // the messages stay removed
+		undo = b.Tx.AgentRollbackUndoFiles()
+	}
+	var actions []agentBannerAction
+	if !rb.Final || rb.FilesID != "" {
+		actions = []agentBannerAction{{
+			Key: "rolled-back-undo-" + b.BlockID, Label: undo,
+			OnClick: func() { a.agentUndoRollback(b.Sess.ID) },
+		}}
+	}
+	renderAgentSessionStatusBanner(a, c, agentStatusBannerArgs{
+		T: b.T, P: b.P, Tones: b.Tones, Tx: b.Tx,
+		Key:     "rolled-back-banner-" + b.BlockID + "-" + b.Sess.ID,
+		Text:    text,
+		AvailW:  b.AvailW,
+		Icon:    &agentRollbackIcon,
+		Long:    rb.Summary || rb.Files > 0,
+		Actions: actions,
+	}, rb.ID, nil)
 }

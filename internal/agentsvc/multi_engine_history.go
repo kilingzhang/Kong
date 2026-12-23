@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 type multiEngineTurnBucket struct {
@@ -41,7 +40,10 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 
 	preSeq := res.LastSeq
 	preActive := res.ActiveTurnID
-	buckets, tokenFallback, diffFallback := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
+	buckets, tokenFallback, diffFallback, err := s.loadMultiEngineTurnBuckets(ctx, sess, proj, wholeHistory)
+	if err != nil {
+		return agentproto.HydrateResult{}, err
+	}
 	turns := mergeChronologicalMultiEngineTurns(buckets)
 	turns, res.ActiveTurnID, res.LastSeq = s.overlayLiveStreamOnHydrateWithSeq(sess.ID, res.ActiveTurnID, turns, preSeq, preActive)
 	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
@@ -86,17 +88,21 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 	return res, nil
 }
 
+// wholeHistory reads a session that spans agents without leaving out what was
+// slow to arrive.
+var wholeHistory = HistoryLoadOptions{AllowSpawn: true, Whole: true}
+
 func (s *Service) loadMultiEngineTurnBuckets(
 	ctx context.Context,
 	sess agentproto.Session,
 	proj agentproto.Project,
-	allowSpawnCodex bool,
-) ([]multiEngineTurnBucket, *agentproto.TokenUsageSnapshot, string) {
+	opts HistoryLoadOptions,
+) ([]multiEngineTurnBucket, *agentproto.TokenUsageSnapshot, string, error) {
 	engines := sess.DistinctProviderEngines()
 	if len(engines) == 0 {
 		engines = []string{sess.EffectiveEngine()}
 	}
-	return s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, engines, allowSpawnCodex)
+	return s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, engines, opts)
 }
 
 func (s *Service) loadMultiEngineTurnBucketsForEngines(
@@ -104,14 +110,13 @@ func (s *Service) loadMultiEngineTurnBucketsForEngines(
 	sess agentproto.Session,
 	proj agentproto.Project,
 	engines []string,
-	allowSpawnCodex bool,
-) ([]multiEngineTurnBucket, *agentproto.TokenUsageSnapshot, string) {
+	opts HistoryLoadOptions,
+) ([]multiEngineTurnBucket, *agentproto.TokenUsageSnapshot, string, error) {
 	bindingCreatedByEngine := make(map[string]int64, len(sess.ProviderThreads))
 	for _, pt := range sess.ProviderThreads {
 		eng := agentproto.EngineForProfile(agentproto.ExecutionProfile{
 			Driver:             pt.Driver,
 			ProviderInstanceID: pt.ProviderInstanceID,
-			ServerID:           pt.ServerID,
 		})
 		if prev, ok := bindingCreatedByEngine[eng]; !ok || (pt.CreatedAt > 0 && (prev == 0 || pt.CreatedAt < prev)) {
 			bindingCreatedByEngine[eng] = pt.CreatedAt
@@ -135,24 +140,37 @@ func (s *Service) loadMultiEngineTurnBucketsForEngines(
 		ok   bool
 	}
 	results := make([]engineLoadRes, len(reqs))
+	var (
+		mu   sync.Mutex
+		late error // a read that ran out of time
+	)
 	if len(reqs) == 1 {
-		snap, ok, err := s.loadPersistedHistoryForEngine(ctx, reqs[0], sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawnCodex})
+		snap, ok, err := s.loadPersistedHistoryForEngine(ctx, reqs[0], sess, proj, opts)
 		if err == nil && ok {
 			results[0] = engineLoadRes{snap: snap, ok: true}
 		}
+		late = err
 	} else if len(reqs) > 1 {
 		var wg sync.WaitGroup
 		for i, eng := range reqs {
 			wg.Add(1)
 			go func(idx int, engineName string) {
 				defer wg.Done()
-				snap, ok, err := s.loadPersistedHistoryForEngine(ctx, engineName, sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawnCodex})
+				snap, ok, err := s.loadPersistedHistoryForEngine(ctx, engineName, sess, proj, opts)
 				if err == nil && ok {
 					results[idx] = engineLoadRes{snap: snap, ok: true}
+				} else if errors.Is(err, context.DeadlineExceeded) {
+					mu.Lock()
+					late = err
+					mu.Unlock()
 				}
 			}(i, eng)
 		}
 		wg.Wait()
+	}
+
+	if !errors.Is(late, context.DeadlineExceeded) {
+		late = nil
 	}
 
 	activeEngine := sess.EffectiveEngine()
@@ -192,26 +210,7 @@ func (s *Service) loadMultiEngineTurnBucketsForEngines(
 			})
 		}
 	}
-	return buckets, tokenFallback, diffFallback
-}
-
-func (s *Service) loadCodexTurnsBestEffort(ctx context.Context, sess agentproto.Session, proj agentproto.Project, allowSpawn bool) []agentproto.HydrateTurn {
-	if sess.NativeThreadIDForEngine(agentproto.EngineCodex) == "" {
-		return nil
-	}
-	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
-	if !ok || drv == nil {
-		return nil
-	}
-	hp, ok := drv.(HistoryProvider)
-	if !ok {
-		return nil
-	}
-	snap, err := hp.LoadPersistedTurns(ctx, sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawn})
-	if err != nil {
-		return nil
-	}
-	return snap.Turns
+	return buckets, tokenFallback, diffFallback, late
 }
 
 type chronologicalTurnEntry struct {
@@ -292,7 +291,7 @@ func (s *Service) collectSessionTurnsForHandoff(
 	targetEngine string,
 	returningToExisting bool,
 ) (turns []agentproto.HydrateTurn, strategy string) {
-	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, false)
+	buckets, _, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, HistoryLoadOptions{})
 	allTurns := mergeChronologicalMultiEngineTurns(buckets)
 	allTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", allTurns)
 	if cut := sess.ContextClearedAtMs; cut > 0 {
@@ -377,7 +376,10 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 	if cleanBefore == "" {
 		return agentproto.OlderTurnsResult{}, nil
 	}
-	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
+	buckets, _, _, err := s.loadMultiEngineTurnBuckets(ctx, sess, proj, wholeHistory)
+	if err != nil {
+		return agentproto.OlderTurnsResult{}, err
+	}
 	allTurns := mergeChronologicalMultiEngineTurns(buckets)
 	allTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), allTurns)
 	allTurns = s.overlayPersistedSchedulerEvents(sess.ID, allTurns)
@@ -416,7 +418,7 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 			total := len(combined)
 			combined = combined[pageStart(combined, olderTurnsTargetTurns):]
 			return agentproto.OlderTurnsResult{
-				Turns:   combined,
+				Turns:   FitTurns(combined),
 				HasMore: len(combined) < total,
 			}, nil
 		}
@@ -440,7 +442,7 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 		hasMore = true
 	}
 	return agentproto.OlderTurnsResult{
-		Turns:   slice,
+		Turns:   FitTurns(slice),
 		HasMore: hasMore,
 	}, nil
 }
@@ -466,7 +468,7 @@ func (s *Service) loadSingleHydratedTurnMultiEngine(
 	}
 	var localTurns []agentproto.HydrateTurn
 	if len(localEngines) > 0 {
-		localBuckets, _, _ := s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, localEngines, false)
+		localBuckets, _, _, _ := s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, localEngines, HistoryLoadOptions{})
 		localTurns = mergeChronologicalMultiEngineTurns(localBuckets)
 	}
 	localTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", localTurns)
@@ -486,404 +488,11 @@ func (s *Service) loadSingleHydratedTurnMultiEngine(
 			return match, true, nil
 		}
 	}
-	codexBuckets, _, _ := s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, []string{agentproto.EngineCodex}, true)
+	codexBuckets, _, _, _ := s.loadMultiEngineTurnBucketsForEngines(ctx, sess, proj, []string{agentproto.EngineCodex}, HistoryLoadOptions{AllowSpawn: true})
 	codexTurns := mergeChronologicalMultiEngineTurns(codexBuckets)
 	stripConversationContextFromTurns(codexTurns, sess)
 	if match, ok := findMultiEngineTurnMatch(codexTurns, cleanTurnID, cleanItemID); ok {
 		return match, true, nil
 	}
 	return agentproto.HydrateTurn{}, false, nil
-}
-
-// rollbackMultiEngineSession rolls back the last numTurns chronological turns across EVERY engine
-// represented in a multi-engine session.
-func (s *Service) rollbackMultiEngineSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error) {
-	if numTurns == 0 {
-		numTurns = 1
-	}
-	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
-	allTurns := mergeChronologicalMultiEngineTurns(buckets)
-	if len(allTurns) == 0 {
-		return s.HydrateSession(ctx, sess.ID)
-	}
-	keep := len(allTurns) - int(numTurns)
-	if keep < 0 {
-		keep = 0
-	}
-	if keep >= len(allTurns) {
-		return s.HydrateSession(ctx, sess.ID)
-	}
-	return s.applyMultiEngineRewind(ctx, sess, proj, allTurns, keep)
-}
-
-// revertMultiEngineSession reverts a multi-engine session before beforeTurnID, atomically trimming
-// every engine's persisted history and native thread state for turns at or after the revert boundary.
-func (s *Service) revertMultiEngineSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error) {
-	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
-	allTurns := mergeChronologicalMultiEngineTurns(buckets)
-	cutIdx := -1
-	for i, t := range allTurns {
-		if strings.TrimSpace(t.TurnID) == beforeTurnID {
-			cutIdx = i
-			break
-		}
-	}
-	if cutIdx < 0 {
-		return agentproto.HydrateResult{}, errors.New("turn not found in multi-engine session history")
-	}
-	return s.applyMultiEngineRewind(ctx, sess, proj, allTurns, cutIdx)
-}
-
-type multiEngineRewindState struct {
-	droppedTurnIDs     map[string]bool
-	cutTsMs            int64
-	dropEngineBindings map[string]bool
-	keptTurnsByEngine  map[string]int
-	engineByTurnID     map[string]string
-	engines            []string
-	trimmedACP         bool
-}
-
-func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Session, proj agentproto.Project, allTurns []agentproto.HydrateTurn, cutIdx int) (agentproto.HydrateResult, error) {
-	if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
-		if intr, ok := drv.(SessionInterruptDriver); ok {
-			_ = intr.InterruptSession(ctx, sess)
-		}
-	}
-	s.ResetSessionRuntimeForRewind(sess.ID)
-
-	keptTurns := allTurns[:cutIdx]
-	droppedTurns := allTurns[cutIdx:]
-	rw := &multiEngineRewindState{
-		droppedTurnIDs:     make(map[string]bool, len(droppedTurns)),
-		dropEngineBindings: make(map[string]bool),
-		keptTurnsByEngine:  make(map[string]int),
-		engineByTurnID:     make(map[string]string, len(allTurns)),
-		engines:            sess.DistinctProviderEngines(),
-	}
-	for i, t := range droppedTurns {
-		if tid := strings.TrimSpace(t.TurnID); tid != "" {
-			rw.droppedTurnIDs[tid] = true
-		}
-		if i == 0 {
-			rw.cutTsMs = turnChronologicalTimestampMs(t, 0)
-		}
-	}
-
-	for _, eng := range rw.engines {
-		switch {
-		case isRemoteTargetServerID(sess.UserSelection.ServerID):
-			s.rewindRemoteHistoryForCut(sess, eng, rw)
-		case eng == agentproto.EngineAntigravity:
-			s.rewindAntigravityHistoryForCut(sess, rw)
-		case eng == agentproto.EngineClaude:
-			s.rewindClaudeHistoryForCut(sess, rw)
-		case eng == agentproto.EngineFake:
-			if droppedAny := s.rewindLocalNamespaceHistoryForCut(sess, LocalHistoryNamespaceFake, agentproto.EngineFake, rw); droppedAny {
-				rw.dropEngineBindings[agentproto.EngineFake] = true
-			}
-		case isNonAntigravityACPEngine(eng):
-			s.rewindACPHistoryForCut(sess, eng, rw)
-		case eng == agentproto.EngineCodex:
-			s.rewindCodexHistoryForCut(ctx, sess, proj, rw)
-		}
-	}
-
-	s.prunePersistedSchedulerEvents(sess.ID, rw.droppedTurnIDs, rw.cutTsMs)
-	return s.commitMultiEngineRewindState(ctx, sess, keptTurns, rw)
-}
-
-// rewindRemoteHistoryForCut drops the turns engine ran on another computer.
-// The session there keeps them, so the next turn opens a new one.
-func (s *Service) rewindRemoteHistoryForCut(sess agentproto.Session, eng string, rw *multiEngineRewindState) {
-	ns := remoteHistoryNamespace(eng)
-	if ns == LocalHistoryNamespaceACP {
-		if rw.trimmedACP {
-			return
-		}
-		rw.trimmedACP = true
-	}
-	if !s.rewindLocalNamespaceHistoryForCut(sess, ns, eng, rw) {
-		return
-	}
-	for _, other := range rw.engines {
-		if remoteHistoryNamespace(other) == ns {
-			rw.dropEngineBindings[other] = true
-		}
-	}
-}
-
-func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {
-	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
-	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
-	droppedAny := false
-	for _, t := range hist.Turns {
-		ts := turnChronologicalTimestampMs(t, 0)
-		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
-			droppedAny = true
-			continue
-		}
-		kept = append(kept, t)
-		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = agentproto.EngineAntigravity
-	}
-	rw.keptTurnsByEngine[agentproto.EngineAntigravity] = len(kept)
-	if !droppedAny {
-		return
-	}
-	oldAgyTID := sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
-	hist.Turns = kept
-	hist.ThreadID = ""
-	hist.TurnDiff = ""
-	if len(kept) == 0 {
-		hist.TokenUsage = nil
-	}
-	s.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, hist)
-	rw.dropEngineBindings[agentproto.EngineAntigravity] = true
-	if oldAgyTID != "" {
-		if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
-			if hk, ok := drv.(DriverHistoryHook); ok {
-				hk.OnThreadRewound(oldAgyTID)
-			}
-		}
-	}
-}
-
-func (s *Service) rewindClaudeHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {
-	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
-	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
-	droppedAny := false
-	for _, t := range hist.Turns {
-		ts := turnChronologicalTimestampMs(t, 0)
-		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
-			droppedAny = true
-			continue
-		}
-		kept = append(kept, t)
-		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = agentproto.EngineClaude
-	}
-	rw.keptTurnsByEngine[agentproto.EngineClaude] = len(kept)
-	if !droppedAny {
-		return
-	}
-	hist.Turns = kept
-	hist.TurnDiff = ""
-	if len(kept) == 0 {
-		if strings.TrimSpace(hist.ForkHeadUUID) != "" && sess.NativeThreadIDForEngine(agentproto.EngineClaude) != "" {
-			hist.ResumeSessionAt = strings.TrimSpace(hist.ForkHeadUUID)
-		} else {
-			hist.ThreadID = ""
-			hist.ResumeSessionAt = ""
-			hist.TokenUsage = nil
-			rw.dropEngineBindings[agentproto.EngineClaude] = true
-		}
-	} else if claudeTID := sess.NativeThreadIDForEngine(agentproto.EngineClaude); claudeTID != "" {
-		if resumeAt := s.ResolveResumeSessionAt(sess, len(kept)); resumeAt != "" {
-			hist.ResumeSessionAt = resumeAt
-		} else {
-			hist.ThreadID = ""
-			hist.ResumeSessionAt = ""
-			rw.dropEngineBindings[agentproto.EngineClaude] = true
-		}
-	}
-	s.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, hist)
-}
-
-func (s *Service) rewindLocalNamespaceHistoryForCut(sess agentproto.Session, namespace, eng string, rw *multiEngineRewindState) bool {
-	hist := s.loadLocalHistory(namespace, sess.ID)
-	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
-	droppedAny := false
-	for _, t := range hist.Turns {
-		ts := turnChronologicalTimestampMs(t, 0)
-		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
-			droppedAny = true
-			continue
-		}
-		kept = append(kept, t)
-		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = eng
-	}
-	rw.keptTurnsByEngine[eng] = len(kept)
-	if !droppedAny {
-		return false
-	}
-	hist.Turns = kept
-	hist.ThreadID = ""
-	hist.TurnDiff = ""
-	if len(kept) == 0 {
-		hist.TokenUsage = nil
-	}
-	s.saveLocalHistory(namespace, sess.ID, hist)
-	return true
-}
-
-func (s *Service) rewindACPHistoryForCut(sess agentproto.Session, eng string, rw *multiEngineRewindState) {
-	if rw.trimmedACP {
-		return
-	}
-	rw.trimmedACP = true
-	if !s.rewindLocalNamespaceHistoryForCut(sess, LocalHistoryNamespaceACP, eng, rw) {
-		return
-	}
-	for _, e2 := range rw.engines {
-		if isNonAntigravityACPEngine(e2) {
-			rw.dropEngineBindings[e2] = true
-		}
-	}
-}
-
-func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess agentproto.Session, proj agentproto.Project, rw *multiEngineRewindState) {
-	codexTID := sess.NativeThreadIDForEngine(agentproto.EngineCodex)
-	if codexTID == "" {
-		return
-	}
-	codexTurns := s.loadCodexTurnsBestEffort(ctx, sess, proj, false)
-	firstDroppedCodexTurn := ""
-	droppedCodexCount := uint32(0)
-	keptCodex := 0
-	for _, t := range codexTurns {
-		ts := turnChronologicalTimestampMs(t, 0)
-		if rw.droppedTurnIDs[strings.TrimSpace(t.TurnID)] || (rw.cutTsMs > 0 && ts >= rw.cutTsMs) {
-			if firstDroppedCodexTurn == "" {
-				firstDroppedCodexTurn = strings.TrimSpace(t.TurnID)
-			}
-			droppedCodexCount++
-		} else {
-			keptCodex++
-			rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = agentproto.EngineCodex
-		}
-	}
-	rw.keptTurnsByEngine[agentproto.EngineCodex] = keptCodex
-	if droppedCodexCount == 0 {
-		return
-	}
-	revertedNative := false
-	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
-		if rb, ok := drv.(SessionRollbackDriver); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			revertedNative = rb.RewindNativeThread(rpcCtx, sess, proj, firstDroppedCodexTurn, droppedCodexCount)
-			cancel()
-		}
-	}
-	if !revertedNative || int(droppedCodexCount) >= len(codexTurns) {
-		rw.dropEngineBindings[agentproto.EngineCodex] = true
-	}
-}
-
-func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentproto.Session, keptTurns []agentproto.HydrateTurn, rw *multiEngineRewindState) (agentproto.HydrateResult, error) {
-	// Determine the engine at the new timeline tip after rewind.
-	lastKeptEngine := ""
-	for i := len(keptTurns) - 1; i >= 0; i-- {
-		if eng := rw.engineByTurnID[strings.TrimSpace(keptTurns[i].TurnID)]; eng != "" {
-			lastKeptEngine = eng
-			break
-		}
-	}
-	nextActiveEngine := sess.EffectiveEngine()
-	if lastKeptEngine != "" && rw.keptTurnsByEngine[nextActiveEngine] == 0 {
-		nextActiveEngine = lastKeptEngine
-	}
-	targetEngine := sess.EffectiveUserSelectionEngine()
-	activeEngineDropped := rw.dropEngineBindings[nextActiveEngine] || rw.dropEngineBindings[targetEngine]
-	var rewindDigest string
-	if activeEngineDropped && len(keptTurns) > 0 {
-		rewindDigest = BuildPortableHistoryHandoff(
-			"rewind_history",
-			sess.ID,
-			keptTurns,
-			HandoffBudgetInput{
-				TokenCap:           ResolveHandoffTokenCap(),
-				ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
-			},
-		)
-	}
-
-	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
-		if len(rw.dropEngineBindings) > 0 {
-			filtered := make([]agentproto.ProviderThreadBinding, 0, len(st.ProviderThreads))
-			for _, pt := range st.ProviderThreads {
-				ptEng := agentproto.EngineForProfile(agentproto.ExecutionProfile{
-					Driver:             pt.Driver,
-					ProviderInstanceID: pt.ProviderInstanceID,
-					ServerID:           pt.ServerID,
-				})
-				if rw.dropEngineBindings[ptEng] {
-					if rw.keptTurnsByEngine[ptEng] > 0 {
-						// Keep an unbound provenance marker so hydrateMultiEngineSession still
-						// merges this engine's retained turns while next turn opens a fresh thread.
-						pt.NativeThreadID = ""
-						filtered = append(filtered, pt)
-					}
-					continue
-				}
-				filtered = append(filtered, pt)
-			}
-			st.ProviderThreads = filtered
-			activeFound := false
-			for _, pt := range filtered {
-				if pt.Ref == st.ActiveThreadRef && pt.NativeThreadID != "" {
-					activeFound = true
-					break
-				}
-			}
-			if !activeFound {
-				st.ActiveThreadRef = ""
-				for i := len(filtered) - 1; i >= 0; i-- {
-					if filtered[i].NativeThreadID != "" {
-						st.ActiveThreadRef = filtered[i].Ref
-						break
-					}
-				}
-			}
-		}
-		if nextActiveEngine != "" && nextActiveEngine != st.EffectiveEngine() {
-			latest := st.EffectiveUserSelection()
-			latestEngine := agentproto.EngineForProfile(latest)
-			if latestEngine != nextActiveEngine {
-				desired := latest.Clone()
-				st.PendingSelection = &desired
-			}
-			if latestEngine != nextActiveEngine || st.PendingSelection != nil {
-				drv, inst := agentproto.DriverAndInstanceForEngine(nextActiveEngine)
-				st.UserSelection.Driver = drv
-				st.UserSelection.ProviderInstanceID = inst
-				st.UserSelection.Model = ""
-				st.UserSelection.Effort = ""
-				st.UserSelection.ServiceTier = ""
-				st.UserSelection.ContextWindow = ""
-				st.UserSelection.AlwaysThinking = nil
-				st.UserSelection.Ultracode = false
-			}
-		}
-		st.Status = "idle"
-		st.AwaitingInput = false
-		st.TurnStartedAt = nil
-		st.ClearErrorState()
-		st.UsageLimitRecovery = nil
-		st.PendingHandoff = nil
-		st.MessageCount = len(keptTurns)
-		syncSideChatAfterRewind(st, keptTurns, false)
-		if activeEngineDropped {
-			sc := st.EnsureSideChatState()
-			if strings.TrimSpace(rewindDigest) != "" {
-				sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
-				sc.ContextDigest = rewindDigest
-				sc.ContextDelivered = false
-			} else {
-				sc.ContextFraming = ""
-				sc.ContextDigest = ""
-				sc.ContextDelivered = false
-			}
-		}
-		return true
-	})
-	if err == nil {
-		s.syncSelectionMutation(sess.ID, sess, updated)
-		sess = updated
-		s.notifyIndexChanged(s.withPendingCounts(snap))
-	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      "thread_reverted",
-		SessionID: sess.ID,
-		ThreadID:  sess.ActiveNativeThreadID(),
-	})
-	return s.hydrateSessionFresh(ctx, sess.ID)
 }

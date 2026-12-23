@@ -30,7 +30,7 @@ func renderAgentSystemNotice(c *ui.Context, key, text string, tones kit.AgentTon
 // renderCodexHistoryEarlierControl replaces the static truncation banner with
 // a divider control that pages older turns into the timeline on demand.
 func (a *Controller) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, sv *SessionView, tones kit.AgentTones, p kit.Palette, tx locales.Messages) {
-	loading := sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil
+	loading := sv.OlderPull.StepsTurnID == "" && (sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil)
 	label := tx.AgentHistoryLoadEarlier()
 	if loading {
 		label = tx.AgentHistoryLoadingEarlier()
@@ -374,7 +374,7 @@ func isStaleSettledReconnectError(status, errMsg string) bool {
 // is being hydrated.
 func (a *Controller) renderAgentSessionLoading(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, sessID string, sv *SessionView) {
 	label := tx.AgentSessionLoading()
-	ui.Column(c.Key("chat-session-loading-"+sessID)).FillWidth().Padding(48, 16, 24, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+	kit.ShowLoadingLate(c, ui.Column(c.Key("chat-session-loading-"+sessID)).FillWidth().Padding(48, 16, 24, 16).Gap(10).AlignItems(ui.Center)).Children(func() {
 		ui.Box(c).Size(20, 20).Center().Children(func() {
 			kit.RenderSessionLoadingSprite(c, sessID, 20, c.Theme().Dark, p, a.Host.AgentMotionDisabled(c))
 		})
@@ -390,6 +390,9 @@ func (a *Controller) renderAgentTurnErrorBanner(c *ui.Context, tones kit.AgentTo
 	summary := agentchat.SummarizeTurnError(tx, sv.TurnError)
 	if sv.Hydration.HydrateError {
 		summary = tx.AgentSessionLoadFailed()
+		if len(sv.Items) > 0 {
+			summary = tx.AgentSessionRefreshFailed()
+		}
 	}
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	copyItemID := "__turn_error__" + sv.LatestTurnID

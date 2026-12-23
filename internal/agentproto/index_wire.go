@@ -1,6 +1,7 @@
 package agentproto
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -50,7 +51,8 @@ type IndexDelta struct {
 	BaseMaxRevision           uint64             `json:"base_max_revision,omitempty"`
 	Revision                  uint64             `json:"revision"`
 	Projects                  []Project          `json:"projects,omitempty"`
-	ProjectsReplaced          bool               `json:"projects_replaced,omitempty"`
+	ProjectRefs               []Project          `json:"project_refs,omitempty"`
+	ProjectsReplaced          bool               `json:"projects_replaced,omitempty"` // both lists
 	Profiles                  []ExecutionProfile `json:"profiles,omitempty"`
 	ProfilesReplaced          bool               `json:"profiles_replaced,omitempty"`
 	UpsertedSessions          []Session          `json:"upserted_sessions,omitempty"`
@@ -76,7 +78,7 @@ func TruncateWireUTF8Bytes(s string, maxBytes int) string {
 // Orchestrator.ActivePlan and ProviderSubagent text).
 func StripInternalSessionFields(sess Session) Session {
 	out := sess
-	out.EarlierThreads = nil // only the session's own server reads them
+	out.EarlierThreads, out.RetiredThreads = nil, nil // only the session's own server reads them
 	out.ContextClearedAtMs = 0
 	if sess.TurnStall != nil {
 		st := *sess.TurnStall
@@ -205,42 +207,13 @@ func ProjectSessionForWire(sess Session) Session {
 }
 
 // ProjectIndexForWire returns a slim, wire-safe copy of snap suitable for
-// server.bootstrap, agent.index.list, mutation responses, and index events. It
-// leaves out the copies of sessions that live on another computer.
+// server.bootstrap, agent.index.list, mutation responses, and index events.
 func ProjectIndexForWire(snap IndexSnapshot) IndexSnapshot {
-	snap = withoutRunnerCopies(snap)
 	out := IndexSnapshot{
 		Revision: snap.Revision,
 	}
-	if len(snap.Projects) > 0 {
-		out.Projects = make([]Project, len(snap.Projects))
-		for i, p := range snap.Projects {
-			cp := p
-			if p.PinnedAt != nil {
-				v := *p.PinnedAt
-				cp.PinnedAt = &v
-			}
-			if p.ArchivedAt != nil {
-				v := *p.ArchivedAt
-				cp.ArchivedAt = &v
-			}
-			if len(p.Meta) > 0 {
-				cp.Meta = make(map[string]string, len(p.Meta))
-				for k, v := range p.Meta {
-					cp.Meta[k] = v
-				}
-			} else {
-				cp.Meta = nil
-			}
-			if len(p.Scripts) > 0 {
-				cp.Scripts = slices.Clone(p.Scripts)
-			} else {
-				cp.Scripts = nil
-			}
-			cp.ApprovalRules = CloneProjectApprovalRules(p.ApprovalRules)
-			out.Projects[i] = cp
-		}
-	}
+	out.Projects = projectsForWire(snap.Projects)
+	out.ProjectRefs = projectsForWire(snap.ProjectRefs)
 	if len(snap.Sessions) > 0 {
 		out.Sessions = make([]Session, len(snap.Sessions))
 		for i, s := range snap.Sessions {
@@ -269,6 +242,37 @@ func ProjectIndexForWire(snap IndexSnapshot) IndexSnapshot {
 	return out
 }
 
+// projectsForWire returns copies of projects that share nothing with the store.
+func projectsForWire(projects []Project) []Project {
+	if len(projects) == 0 {
+		return nil
+	}
+	out := make([]Project, len(projects))
+	for i, p := range projects {
+		cp := p
+		if p.PinnedAt != nil {
+			v := *p.PinnedAt
+			cp.PinnedAt = &v
+		}
+		if p.ArchivedAt != nil {
+			v := *p.ArchivedAt
+			cp.ArchivedAt = &v
+		}
+		cp.Host = p.Host.Clone()
+		cp.Meta = nil
+		if len(p.Meta) > 0 {
+			cp.Meta = maps.Clone(p.Meta)
+		}
+		cp.Scripts = nil
+		if len(p.Scripts) > 0 {
+			cp.Scripts = slices.Clone(p.Scripts)
+		}
+		cp.ApprovalRules = CloneProjectApprovalRules(p.ApprovalRules)
+		out[i] = cp
+	}
+	return out
+}
+
 // IndexDeltaHasChanges reports whether delta modifies any projects, profiles,
 // or sessions rather than merely advancing revision metadata.
 func IndexDeltaHasChanges(d IndexDelta) bool {
@@ -289,8 +293,9 @@ func ComputeIndexDelta(prev, next IndexSnapshot) (IndexDelta, bool) {
 	}
 	changed := false
 
-	if !reflect.DeepEqual(prev.Projects, next.Projects) {
+	if !reflect.DeepEqual(prev.Projects, next.Projects) || !reflect.DeepEqual(prev.ProjectRefs, next.ProjectRefs) {
 		delta.Projects = next.Projects
+		delta.ProjectRefs = next.ProjectRefs
 		delta.ProjectsReplaced = true
 		changed = true
 	}
@@ -352,6 +357,7 @@ func ApplyIndexDelta(cur IndexSnapshot, delta IndexDelta) (IndexSnapshot, bool) 
 	}
 	out := IndexSnapshot{
 		Projects:         cur.Projects,
+		ProjectRefs:      cur.ProjectRefs,
 		Profiles:         cur.Profiles,
 		Sessions:         cur.Sessions,
 		ArchivedSessions: cur.ArchivedSessions,
@@ -359,6 +365,7 @@ func ApplyIndexDelta(cur IndexSnapshot, delta IndexDelta) (IndexSnapshot, bool) 
 	}
 	if delta.ProjectsReplaced {
 		out.Projects = slices.Clone(delta.Projects)
+		out.ProjectRefs = slices.Clone(delta.ProjectRefs)
 	}
 	if delta.ProfilesReplaced {
 		out.Profiles = slices.Clone(delta.Profiles)

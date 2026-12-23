@@ -540,7 +540,6 @@ type tearMockSession struct {
 
 func (s *tearMockSession) Driver() string             { return s.drv.Name() }
 func (s *tearMockSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *tearMockSession) ServerID() string           { return s.cfg.ServerID }
 func (s *tearMockSession) NativeThreadID() string {
 	return "tear-thread-" + s.cfg.SessionID
 }

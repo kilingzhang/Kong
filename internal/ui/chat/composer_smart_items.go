@@ -138,61 +138,43 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 	slashSID := a.paneExecutionServerID(blk, pv)
 	effEngine := a.effectivePaneEngine(blk, pv)
 	blkID := ""
+	scope := agentSlashScope{a: a, blk: blk, pv: pv, engine: effEngine}
 	if blk != nil {
 		blkID = blk.ID
+		scope.hasSession = strings.TrimSpace(blk.SessionID) != ""
+		if sess, ok := a.AgentFindSession(blk.SessionID); blk.SessionID != "" && ok {
+			// A bot chat is one permanent conversation: no new session,
+			// review, side chat, fork, or rewind.
+			scope.botChat = sess.IsBotChat()
+			scope.hiddenChild = sess.IsHiddenChild()
+		}
 	}
-	btwDesc := tx.AgentSlashBtwDesc()
-	btwSubtitle := kit.FirstNonEmptyString(a.Host.Companion().SideChatDisabledReason(tx, blkID), btwDesc)
+	scope.rootWork = a.isRootChatPane(blk) && !a.isBotChatBlock(blk)
+	_, scope.hive = a.hivePlace(blk, pv)
 	defs := make([]agentSlashDef, 0, 16)
-	addBuiltIn := func(id AgentSlashCmdID, desc, searchDesc string) {
-		defs = append(defs, agentSlashDef{Id: id, desc: desc, searchDesc: searchDesc})
+	for _, cmd := range agentSlashCommands {
+		if cmd.offered != nil && !cmd.offered(scope) {
+			continue
+		}
+		desc := cmd.desc(tx)
+		def := agentSlashDef{Id: cmd.id, desc: desc, searchDesc: desc + " " + cmd.keywords}
+		if cmd.id == agentSlashBtw {
+			def.desc = kit.FirstNonEmptyString(a.Host.Companion().SideChatDisabledReason(tx, blkID), desc)
+		}
+		defs = append(defs, def)
 	}
-	hasSession := blk != nil && strings.TrimSpace(blk.SessionID) != ""
-	if hasSession && a.paneSupports(blk, pv, effEngine, a.Host.SupportsManualCompactionForServer) {
-		addBuiltIn(AgentSlashCompact, tx.AgentSlashCompactDesc(), tx.AgentSlashCompactDesc())
-	}
-	addBuiltIn(agentSlashNew, tx.AgentSlashNewDesc(), tx.AgentSlashNewDesc())
-	addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
-	if hasSession && a.paneSupports(blk, pv, effEngine, a.Host.SupportsNativeReviewForServer) {
-		addBuiltIn(AgentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
-	}
-	if a.paneSupports(blk, pv, effEngine, a.Host.SupportsHooksForServer) {
-		addBuiltIn(AgentSlashHooks, tx.AgentSlashHooksDesc(), tx.AgentSlashHooksDesc()+" hooks")
-	}
-	if hasSession {
-		addBuiltIn(AgentSlashFork, tx.AgentSlashForkDesc(), tx.AgentSlashForkDesc())
-	}
-	addBuiltIn(agentSlashBtw, btwSubtitle, btwDesc)
-	if hasSession {
-		addBuiltIn(AgentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
-	}
-	// A bot schedules its own work, so its chat offers no Goal, Orchestrator, or room.
-	if a.isRootChatPane(blk) && !a.isBotChatBlock(blk) {
-		addBuiltIn(AgentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
-		addBuiltIn(AgentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
-		addBuiltIn(AgentSlashHive, tx.AgentSlashHiveDesc(), tx.AgentSlashHiveDesc()+" room team together")
+	if after := args.Trig.After; after != "" {
+		// After a first command only its partner can follow, by name.
+		defs = slices.DeleteFunc(defs, func(def agentSlashDef) bool {
+			return def.Id != after || !strings.HasPrefix(string(def.Id), q)
+		})
+		return filterSlashPopupItems(defs, "")
 	}
 	var projSkills []agentproto.SkillMeta
 	if hasProj && proj.ID != "" {
 		projSkills = a.paneSkills(blk, pv, proj.ID, effEngine)
 	}
 	defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, projSkills, tx)
-	if blk != nil && blk.SessionID != "" {
-		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
-			var drop []AgentSlashCmdID
-			switch {
-			case sess.IsBotChat():
-				// A bot chat is one permanent conversation: no new session,
-				// review, side chat, fork, or rewind.
-				drop = []AgentSlashCmdID{agentSlashNew, AgentSlashReview, agentSlashBtw, AgentSlashFork, AgentSlashRollback}
-			case sess.IsHiddenChild():
-				drop = []AgentSlashCmdID{agentSlashBtw, AgentSlashFork}
-			}
-			if len(drop) > 0 {
-				defs = slices.DeleteFunc(defs, func(def agentSlashDef) bool { return slices.Contains(drop, def.Id) })
-			}
-		}
-	}
 	return filterSlashPopupItems(defs, q)
 }
 
@@ -200,10 +182,12 @@ func (a *Controller) appendProviderSlashDefs(
 	defs []agentSlashDef, slashSID, effEngine string, skills []agentproto.SkillMeta, tx locales.Messages,
 ) []agentSlashDef {
 	// Keep model, effort, sandbox, and fast reserved because those controls live in the composer UI.
-	reserved := map[string]bool{
-		"compact": true, "clear": true, "new": true, "model": true, "effort": true,
-		"sandbox": true, "fast": true, "review": true, "hooks": true, "fork": true, "btw": true,
-		"rollback": true, "goal": true, "orchestrator": true, "orc": true, "hive": true,
+	reserved := map[string]bool{"model": true, "effort": true, "sandbox": true, "fast": true}
+	for _, cmd := range agentSlashCommands {
+		reserved[string(cmd.id)] = true
+		if cmd.alias != "" {
+			reserved[cmd.alias] = true
+		}
 	}
 	fallbackDesc := tx.AgySlashProviderCommandDesc()
 	for _, d := range a.State.ProviderStat.Catalog.SlashCommands(slashSID, effEngine) {

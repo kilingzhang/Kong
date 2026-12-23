@@ -233,6 +233,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				s.handleBrowseTunnelHTTP(w, r)
 				return
 			}
+			if r.URL.Path == kongproto.ProjectServerPath {
+				s.handleProjectServerHTTP(w, r)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/api/mesh/node/") {
 				s.handleMeshNodeProxyHTTP(w, r)
 				return

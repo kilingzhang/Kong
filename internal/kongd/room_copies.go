@@ -24,6 +24,14 @@ type roomCopies struct{ svc *agentsvc.Service }
 
 var _ room.Copies = roomCopies{}
 
+// chat finds a chat that works on a project here, wherever it lives.
+func (c roomCopies) chat(sessionID string) (agentproto.Session, agentproto.Project, bool) {
+	if sess, proj, ok := c.svc.LentSession(sessionID); ok {
+		return sess, proj, true
+	}
+	return c.svc.FindSession(sessionID)
+}
+
 func (c roomCopies) Ready(ctx context.Context, projectID, from string) (string, error) {
 	if c.svc.Worktrees() == nil {
 		return "", errors.New("Kong's worktree engine is not running")
@@ -33,7 +41,7 @@ func (c roomCopies) Ready(ctx context.Context, projectID, from string) (string, 
 		return "", fmt.Errorf("no project %s", projectID)
 	}
 	dir := proj.RootPath
-	if sess, _, ok := c.svc.FindSession(from); ok && strings.TrimSpace(sess.WorktreePath) != "" {
+	if sess, _, ok := c.chat(from); ok && strings.TrimSpace(sess.WorktreePath) != "" {
 		dir = sess.WorktreePath
 	}
 	if strings.TrimSpace(dir) == "" {
@@ -50,50 +58,48 @@ func (c roomCopies) Branch(ctx context.Context, dir, branch string) (string, err
 	return base, worktree.CreateRoomBranch(ctx, dir, branch, base)
 }
 
-func (c roomCopies) Give(ctx context.Context, sessionID, member, branch, roomBranch string) (string, error) {
+func (c roomCopies) Give(ctx context.Context, projectID string, mem agentproto.RoomMember, branch, roomBranch string) error {
 	mgr := c.svc.Worktrees()
 	if mgr == nil {
-		return "", errors.New("Kong's worktree engine is not running")
+		return errors.New("Kong's worktree engine is not running")
 	}
-	sess, proj, ok := c.svc.FindSession(sessionID)
+	sess, proj, ok := c.chat(mem.SessionID)
+	if !ok && mem.Computer != "" {
+		// It has not worked here yet. The loan has to know its copy before
+		// the chat asks for its folder.
+		if _, err := c.svc.LendWorkspace(ctx, agentproto.AttachWorkspaceInput{
+			SessionID: mem.SessionID, ChatHost: mem.Computer, ProjectID: projectID, Title: mem.Name,
+		}); err != nil {
+			return err
+		}
+		sess, proj, ok = c.chat(mem.SessionID)
+	}
 	if !ok {
-		return "", fmt.Errorf("no session %s", sessionID)
+		return fmt.Errorf("no session %s", mem.SessionID)
 	}
 	lease, err := mgr.Acquire(ctx, agentsvc.WorktreeAcquireOptions{
 		ProjectID:         proj.ID,
 		ProjectRoot:       proj.RootPath,
-		SessionID:         sessionID,
-		MemberName:        member,
+		SessionID:         sess.ID,
+		MemberName:        mem.Name,
 		Origin:            agentproto.WorktreeOriginRoom,
 		Branch:            branch,
 		BaseRef:           roomBranch,
 		UseBranchHashPath: true,
 	})
 	if err != nil {
-		return "", err
+		return err
 	}
-	path, leaseID, leaseBranch, expected := lease.Path, lease.ID, lease.Branch, sess.WorktreePath
-	updated, _, err := c.svc.UpdateSessionWorkspace(sessionID, agentproto.SessionWorkspacePatch{
-		WorktreePath:         &path,
-		WorktreeLeaseID:      &leaseID,
-		Branch:               &leaseBranch,
-		ExpectedWorktreePath: &expected,
-	})
+	err = c.move(sess.ID, sess.WorktreePath, agentproto.SessionWorkspacePatch{WorktreePath: &lease.Path, WorktreeLeaseID: &lease.ID, Branch: &lease.Branch})
 	if err != nil {
 		_ = mgr.Release(context.Background(), lease.ID, true)
-		return "", err
 	}
-	if gw := c.svc.Gateway(); gw != nil {
-		if u, ok := gw.(interface{ UpdateSessionSnapshot(*agentproto.Session) }); ok {
-			u.UpdateSessionSnapshot(&updated)
-		}
-	}
-	return path, nil
+	return err
 }
 
 // copyOf is a member's own copy and the branch it has checked out.
 func (c roomCopies) copyOf(ctx context.Context, sessionID string) (string, string, error) {
-	sess, _, ok := c.svc.FindSession(sessionID)
+	sess, _, ok := c.chat(sessionID)
 	if !ok {
 		return "", "", fmt.Errorf("no session %s", sessionID)
 	}
@@ -135,6 +141,58 @@ func (c roomCopies) Finish(ctx context.Context, sessionID, roomBranch, message s
 		_ = worktree.FastForward(ctx, dir, roomBranch)
 	}
 	return room.Merge{Commit: res.Commit, Files: res.Files}, nil
+}
+
+func (c roomCopies) Back(ctx context.Context, sessionID, from, base, roomBranch string) error {
+	if sess, _, ok := c.chat(sessionID); !ok || strings.TrimSpace(sess.WorktreePath) == "" {
+		return nil
+	}
+	dir, _, err := c.copyOf(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if all, err := worktree.AllOn(ctx, dir, roomBranch); err != nil || !all {
+		return err
+	}
+	_, proj, ok := c.chat(sessionID)
+	if !ok {
+		return fmt.Errorf("no session %s", sessionID)
+	}
+	if from == "" {
+		from = proj.RootPath
+	}
+	branch, err := worktree.CurrentBase(ctx, from)
+	if err != nil {
+		// Kong released a clean worktree meanwhile; it comes back from its
+		// branch before the chat's next turn.
+		branch = base
+	}
+	path, lease := "", ""
+	if from != proj.RootPath {
+		path = from
+		for _, l := range c.svc.Worktrees().ListByProject(proj.ID) {
+			if l.Path == from {
+				lease = l.ID
+			}
+		}
+	}
+	return c.move(sessionID, dir, agentproto.SessionWorkspacePatch{WorktreePath: &path, WorktreeLeaseID: &lease, Branch: &branch})
+}
+
+// move puts a chat that works in the folder was in another one, and tells its
+// agent.
+func (c roomCopies) move(sessionID, was string, to agentproto.SessionWorkspacePatch) error {
+	to.ExpectedWorktreePath = &was
+	updated, _, err := c.svc.UpdateSessionWorkspace(sessionID, to)
+	if err != nil {
+		return err
+	}
+	if gw := c.svc.Gateway(); gw != nil {
+		if u, ok := gw.(interface{ UpdateSessionSnapshot(*agentproto.Session) }); ok {
+			u.UpdateSessionSnapshot(&updated)
+		}
+	}
+	return nil
 }
 
 func (c roomCopies) Diff(ctx context.Context, projectID, base, branch string) (agentproto.RoomDiff, error) {

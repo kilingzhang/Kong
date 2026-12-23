@@ -5,6 +5,7 @@ import (
 	citpkg "kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
+	"kong/internal/genui"
 	"strings"
 	"time"
 	"unicode"
@@ -13,7 +14,6 @@ import (
 
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/internal/workbench"
 )
 
 type agentCitationCommentAction uint8
@@ -202,7 +202,7 @@ func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCa
 			showTransQuote := !sidebarPreview && cleanTransQuote != "" && cleanTransQuote != cleanOrigQuote
 			if !showTransQuote {
 				quote := ui.RichText(c, AssistantCitationCardSpans(cit, p, tones)...).
-					FontSize(max(11.5, a.Host.ContentFontSize()-1.5)).LineHeight(1.35).
+					FontSize(a.Host.ScaledDocFont(kit.FontBody)).LineHeight(1.35).
 					MaxLines(2).Ellipsis("…").MinWidth(0).Shrink(1)
 				if sidebarPreview {
 					quote.SingleLine()
@@ -211,7 +211,7 @@ func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCa
 			}
 			ui.Column(c).MinWidth(0).Shrink(1).Gap(3).Children(func() {
 				ui.RichText(c, AssistantCitationCardSpans(cit, p, tones)...).
-					FontSize(max(11.5, a.Host.ContentFontSize()-1.5)).LineHeight(1.35).
+					FontSize(a.Host.ScaledDocFont(kit.FontBody)).LineHeight(1.35).
 					MaxLines(2).Ellipsis("…").MinWidth(0)
 				ui.Text(c, tx.ChatTransEnglishPrefix()+" · "+cleanTransQuote).
 					FontSize(kit.FontCaption).LineHeight(1.35).MaxLines(2).Ellipsis("…").
@@ -486,71 +486,134 @@ func (a *Controller) renderUserInlineRefGroup(c *ui.Context, g userInlineRefGrou
 	return trailEnd, last, citDelta
 }
 
+// answerPart is a run of an answer's text, or what stands between two: a card
+// it refers to, or a citation on a line of its own.
+type answerPart struct {
+	Text     string
+	Card     *genui.Ref
+	Citation *citpkg.Citation
+}
+
+// answerParts cuts answer text into its parts. A card's reference that is
+// still being written is left out.
+func answerParts(text string) []answerPart {
+	segments, _ := genui.SplitAnswer(text)
+	var out []answerPart
+	add := func(text string) {
+		if strings.TrimSpace(text) != "" {
+			out = append(out, answerPart{Text: text})
+		}
+	}
+	for _, seg := range segments {
+		if seg.Ref != nil {
+			ref := *seg.Ref
+			out = append(out, answerPart{Card: &ref})
+			continue
+		}
+		cursor := 0
+		for _, match := range citpkg.Collect(seg.Text) {
+			if !AssistantCitationStandalone(seg.Text, match) {
+				continue
+			}
+			add(seg.Text[cursor:match.Start])
+			cit := match.Citation
+			out = append(out, answerPart{Citation: &cit})
+			cursor = match.End
+		}
+		add(seg.Text[cursor:])
+	}
+	return out
+}
+
+// answerReadings gives each run of text among parts its share of the
+// translation, which has the same cards between its own runs.
+func answerReadings(parts []answerPart, whole translationui.Reading) []translationui.Reading {
+	texts := 0
+	for _, part := range parts {
+		if part.Text != "" {
+			texts++
+		}
+	}
+	out := make([]translationui.Reading, texts)
+	for i := range out {
+		out[i] = whole
+		out[i].Text = ""
+	}
+	if texts == 0 {
+		return out
+	}
+	var translated []string
+	for _, part := range answerParts(whole.Text) {
+		if part.Text != "" {
+			translated = append(translated, part.Text)
+		}
+	}
+	if whole.Done && len(translated) != texts {
+		out[texts-1].Text = strings.Join(translated, "\n\n")
+		return out
+	}
+	for i := range out {
+		if i < len(translated) {
+			out[i].Text = translated[i]
+			out[i].Done = whole.Done || i < len(translated)-1
+		}
+	}
+	return out
+}
+
+// renderAgentAssistantBody shows an answer: its text with its translation, and
+// the cards it refers to where they stood. It reports whether the element is a
+// view of text that comes in as it is written.
 func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs) (ui.Element, bool) {
-	t, p, tones, tx, pv, blockID, item, mdOpts :=
-		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Item, args.mdOpts
+	item := args.Item
 	if item == nil {
 		return ui.Text(c, ""), true
 	}
-	if !item.Completed || item.Status == "running" {
-		if segments, ok := agentVisualizeSegments(item.Text); ok {
-			return a.renderAgentVisualAnswer(c, args, segments, true), false
-		}
-		return workbench.RenderMarkdown(c, citpkg.ReadableLinks(item.Text), mdOpts, true), true
+	key := agentchat.ItemKey(item)
+	writing := !item.Completed || item.Status == "running"
+	parts := answerParts(item.Text)
+	readings := answerReadings(parts, a.Host.Translation().ItemReading(a.TranslationSnapshotForBlock(args.BlockID, item)))
+	reply := func(text, key string, writing bool, reading translationui.Reading) ui.Element {
+		return a.Host.Translation().RenderReply(c, translationui.ReplyOpts{
+			T: args.T, P: args.P, Secondary: args.Tones.Secondary, Tertiary: args.Tones.Tertiary,
+			BlockID: args.BlockID, Key: key, Text: text, Streaming: writing, Reading: reading, MdOpts: args.mdOpts,
+		})
 	}
-	snap := a.TranslationSnapshotForBlock(blockID, item)
-	renderText := a.Host.Translation().AssistantDisplayTextForRender(snap)
-	streamingChinese := false
-	if ov := a.Host.Translation().ItemOverlay(snap); ov != nil &&
-		a.translationPrefsForBlock(blockID).ReadingMode == prefs.TranslationModeChinese &&
-		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
-		streamingChinese = true
+	if len(parts) == 0 {
+		return reply("", key, writing, translationui.Reading{}), true
 	}
-	if segments, ok := mergeVisualSegments(renderText, item.Text); ok {
-		return a.renderAgentVisualAnswer(c, args, segments, streamingChinese), false
+	if len(parts) == 1 && parts[0].Text != "" {
+		return reply(parts[0].Text, key, writing, readings[0]), true
 	}
-	matches := citpkg.Collect(renderText)
-	standalone := make([]citpkg.Match, 0, len(matches))
-	for _, match := range matches {
-		if AssistantCitationStandalone(renderText, match) {
-			standalone = append(standalone, match)
-		}
-	}
-	if len(standalone) == 0 {
-		if _, _, isBilingual := a.Host.Translation().BilingualOverlayText(snap); isBilingual {
-			var paneTr *translationui.PaneState
-			if pv != nil {
-				paneTr = &pv.TransUI
-			}
-			return a.Host.Translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
-				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
-				CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
-				Pane: paneTr, KeyPrefix: "msg-bi-" + snap.Key, Item: snap,
-				RenderText: renderText, MdOpts: mdOpts,
-			}), false
-		}
-		return workbench.RenderMarkdown(c, citpkg.ReadableLinks(renderText), mdOpts, streamingChinese), true
-	}
-	body := ui.Column(c.Key("msg-body-" + agentchat.ItemKey(item))).FillWidth().MinWidth(0).Gap(8)
+	body := ui.Column(c.Key("msg-genui-" + key)).FillWidth().MinWidth(0).Gap(8)
 	body.Children(func() {
-		cursor := 0
-		for i, match := range standalone {
-			if match.Start > cursor {
-				text := renderText[cursor:match.Start]
-				if strings.TrimSpace(text) != "" {
-					workbench.RenderMarkdown(c, citpkg.ReadableLinks(text), mdOpts, false)
+		runs, cards := 0, 0
+		for i, part := range parts {
+			switch {
+			case part.Card != nil:
+				title := strings.TrimSpace(part.Card.Title)
+				if title == "" {
+					title = genui.DefaultTitle(*part.Card)
 				}
-			}
-			a.renderAgentCitationCard(c, agentCitationCardArgs{
-				T: t, P: p, Tones: tones, Tx: tx, BlockID: blockID, Pv: pv,
-				cit: match.Citation, Key: fmt.Sprintf("%s-%d", agentchat.ItemKey(item), i),
-			})
-			cursor = match.End
-		}
-		if cursor < len(renderText) {
-			text := renderText[cursor:]
-			if strings.TrimSpace(text) != "" {
-				workbench.RenderMarkdown(c, citpkg.ReadableLinks(text), mdOpts, false)
+				a.renderAgentVisualCard(c, agentVisualCardArgs{
+					T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Pv: args.Pv,
+					BlockID: args.BlockID, ProjectRoot: args.ProjectRoot,
+					Key:  fmt.Sprintf("%s-viz-%d", key, cards),
+					Path: part.Card.Path, Title: title, Kind: part.Card.Kind,
+					MdOpts: args.mdOpts,
+				})
+				cards++
+			case part.Citation != nil:
+				a.renderAgentCitationCard(c, agentCitationCardArgs{
+					T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, BlockID: args.BlockID, Pv: args.Pv,
+					cit: *part.Citation, Key: fmt.Sprintf("%s-%d", key, i),
+				})
+			default:
+				// Text comes in after the last card alone: what stands before
+				// one was on screen as the card came.
+				text := reply(part.Text, fmt.Sprintf("%s-run-%d", key, runs), writing && i == len(parts)-1, readings[runs])
+				a.registerAgentCitationRoot(c, args.P, args.Pv, item.ID, text, text)
+				runs++
 			}
 		}
 	})

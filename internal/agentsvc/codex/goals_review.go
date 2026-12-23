@@ -82,7 +82,7 @@ func (d *Driver) SetThreadGoal(ctx context.Context, sess agentproto.Session, pro
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, threadID, 0)
 			return true
 		})
 	}

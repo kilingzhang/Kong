@@ -67,7 +67,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabPulse:
-				w.RenderPhonePulseTab(c, t, p, m, headerH, pending)
+				w.RenderPhonePulseTab(c, t, p, headerH, pending)
 			case kit.PhoneTabNodes:
 				w.RenderPhoneNodesTab(c, t, p, m, headerH)
 			case kit.PhoneTabUsage:
@@ -172,7 +172,7 @@ func (w *Controller) renderPhoneHomeDock(
 		n := float32(len(tabs))
 		gaps := (n - 1) * 2
 		tabW := (pillW - 8 - gaps) / n
-		labelSize, labelNeed := float32(10.5), float32(0)
+		labelSize, labelNeed := kit.FontMicro, float32(0)
 		if compact {
 			labelSize = kit.FontLabel
 		}
@@ -315,7 +315,7 @@ func (w *Controller) renderPhoneHomeDockTab(
 			if iconOnly {
 				return
 			}
-			labelSize := float32(10.5)
+			labelSize := kit.FontMicro
 			if compact {
 				labelSize = kit.FontLabel
 			}

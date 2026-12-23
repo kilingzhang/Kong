@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"kong/internal/kongproto"
 	"kong/internal/wsfsclient"
 )
@@ -106,7 +108,11 @@ func (m *darwinFSKitMounter) CheckAvailable() (bool, string) {
 // moduleState establishes what is known about the extension, in the order
 // of what changes least often to what the user decides last.
 func (m *darwinFSKitMounter) moduleState() fskitModuleState {
-	if override := strings.TrimSpace(os.Getenv("KONG_FSKIT_TEST_SOCKET")); override != "" {
+	switch strings.TrimSpace(os.Getenv("KONG_FSKIT_TEST_SOCKET")) {
+	case "":
+	case "off": // whatever this Mac has
+		return fskitModuleMissing
+	default:
 		return fskitModuleReady
 	}
 	if !macOSSupportsFSKitURLResources() {
@@ -175,6 +181,12 @@ type fskitBridgeResp struct {
 	DataB64  string                   `json:"data_b64,omitempty"`
 }
 
+// TargetPath implements Mounter.
+func (m *darwinFSKitMounter) TargetPath(attachmentID, repoName string) string {
+	_, target := mountTargetPath(m.stateDir, attachmentID, repoName)
+	return target
+}
+
 func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Client, repoName string) (*MountHandle, error) {
 	if client == nil {
 		return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusFSKitMissing, "wsfs client is nil")
@@ -196,13 +208,13 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		_ = os.RemoveAll(parentDir)
+		removeMountPoint(parentDir, targetPath)
 		return nil, fmt.Errorf("listen fskit bridge: %w", err)
 	}
 	token, err := newFSKitBridgeToken()
 	if err != nil {
 		_ = ln.Close()
-		_ = os.RemoveAll(parentDir)
+		removeMountPoint(parentDir, targetPath)
 		return nil, fmt.Errorf("generate fskit bridge token: %w", err)
 	}
 
@@ -225,7 +237,7 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 		cmd := exec.CommandContext(ctx, "mount", "-F", "-t", "kongws", "-o", "nobrowse", urlStr, targetPath)
 		if out, mErr := cmd.CombinedOutput(); mErr != nil {
 			_ = bridge.close()
-			_ = os.RemoveAll(parentDir)
+			removeMountPoint(parentDir, targetPath)
 			return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusFSKitDisabled, fmt.Sprintf("fskit mount failed: %v (%s)", mErr, strings.TrimSpace(string(out))))
 		}
 		mounted = true
@@ -250,7 +262,7 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 					args = []string{"-f", targetPath}
 				}
 				uErr = exec.Command("umount", args...).Run()
-				if uErr != nil && !force {
+				if uErr != nil {
 					uErr = exec.Command("diskutil", "unmount", "force", targetPath).Run()
 				}
 			}
@@ -259,7 +271,7 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 				refresh.close()
 			}
 			_ = bridge.close()
-			_ = os.RemoveAll(parentDir)
+			removeMountPoint(parentDir, targetPath)
 			return uErr
 		},
 	}, nil
@@ -958,19 +970,9 @@ func OpenMountSetup() error {
 
 // CleanOrphanMounts unmounts leftover FSKit mounts in <stateDir>/ws on startup.
 func CleanOrphanMounts(stateDir string) {
-	wsDir := filepath.Join(strings.TrimSpace(stateDir), "ws")
-	entries, err := os.ReadDir(wsDir)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
-		attDir := filepath.Join(wsDir, ent.Name())
-		if subEntries, err := os.ReadDir(attDir); err == nil {
-			for _, sub := range subEntries {
-				mp := filepath.Join(attDir, sub.Name())
-				_ = syscall.Unmount(mp, 0)
-			}
-		}
-		_ = os.RemoveAll(attDir)
-	}
+	cleanMountPoints(stateDir, func(targetPath string) {
+		// Nothing answers for a mount of an earlier run, so a program that
+		// still has a file open there does not keep it.
+		_ = syscall.Unmount(targetPath, unix.MNT_FORCE)
+	})
 }

@@ -195,7 +195,7 @@ func (c *Controller) RestartBlock(blockID string) {
 			ctx := context.Background()
 			var info kongproto.SessionInfo
 			err := c.host.CallServerNode(ctx, targetSID, "terminal.restart", params, &info)
-			qInfo := c.host.QualifySingleTerminalInfo(targetSID, info)
+			qInfo := c.host.QualifyTerminalInfo(targetSID, info)
 			c.host.RunOnMain(func() {
 				if c.host.ServerGenFor(targetSID) != serverGen {
 					return
@@ -296,6 +296,16 @@ func (c *Controller) applyMeta(blockID string, info kongproto.SessionInfo) {
 		c.host.SetBlockCwd(blockID, info.Cwd)
 	}
 	c.host.InvalidateAllWindows()
+}
+
+// ownTerminals names the terminals of the connected server as this client knows
+// them: their chats can live on other computers.
+func (c *Controller) ownTerminals(list []kongproto.SessionInfo) []kongproto.SessionInfo {
+	out := make([]kongproto.SessionInfo, len(list))
+	for i, info := range list {
+		out[i] = c.host.QualifyTerminalInfo(kit.LocalServerID, info)
+	}
+	return out
 }
 
 func (c *Controller) applySessionIndex(list []kongproto.SessionInfo) {
@@ -512,6 +522,7 @@ func (c *Controller) OnServerConnected(list []kongproto.SessionInfo) {
 	if c == nil || c.host == nil {
 		return
 	}
+	list = c.ownTerminals(list)
 	c.applySessionIndex(list)
 	var toReattach []struct {
 		id string
@@ -579,7 +590,7 @@ func (c *Controller) HandleServerEvent(evType string, data json.RawMessage) {
 			Terminals []kongproto.SessionInfo `json:"terminals"`
 		}
 		if json.Unmarshal(data, &payload) == nil {
-			c.applySessionIndex(payload.Terminals)
+			c.applySessionIndex(c.ownTerminals(payload.Terminals))
 		}
 	case "terminal_event":
 		var ev kongproto.Event

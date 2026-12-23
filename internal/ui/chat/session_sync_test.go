@@ -14,22 +14,23 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func (*historyTestHost) PromoteDraftPanesToSession(*kit.UIBlock, string)                     {}
-func (*historyTestHost) ChatBlockOwnerKey(*kit.UIBlock, string, string) string               { return "" }
-func (*historyTestHost) StashSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string, string) {}
+func (*historyTestHost) PromoteDraftPanesToSession(*kit.UIBlock, string)       {}
+func (*historyTestHost) ChatBlockOwnerKey(*kit.UIBlock, string, string) string { return "" }
+func (*historyTestHost) StashSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string, string) {
+}
 func (*historyTestHost) RestoreSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string) {}
-func (*historyTestHost) ParkActiveWorkbenchForSessionSwitch(*kit.WorkspaceWindow) bool { return false }
-func (*historyTestHost) SyncWorkbenchProjectID(string, string)                        {}
-func (*historyTestHost) WorkbenchDockedChatForBlock(string) *kit.UIBlock              { return nil }
-func (*historyTestHost) CanSummonWorkbenchChatForBlock(string) bool                   { return false }
-func (*historyTestHost) SummonWorkbenchChatForBlock(string) *kit.UIBlock              { return nil }
-func (*historyTestHost) ResetTDTransientState(string)                                        {}
-func (*historyTestHost) Voice() *voice.Controller                                            { return nil }
-func (*historyTestHost) ToolCards() *toolcards.Controller                                    { return nil }
-func (*historyTestHost) InvalidateArchiveCache()                                             {}
-func (*historyTestHost) IsAgentAutoTitleEnabled() bool                                       { return false }
-func (*historyTestHost) IsSessionVisibleInWorkspace(string) bool                             { return true }
-func (*historyTestHost) ClearAgentSessionRead(string)                                        {}
+func (*historyTestHost) ParkActiveWorkbenchForSessionSwitch(*kit.WorkspaceWindow) bool              { return false }
+func (*historyTestHost) SyncWorkbenchProjectID(string, string)                                      {}
+func (*historyTestHost) WorkbenchDockedChatForBlock(string) *kit.UIBlock                            { return nil }
+func (*historyTestHost) CanSummonWorkbenchChatForBlock(string) bool                                 { return false }
+func (*historyTestHost) SummonWorkbenchChatForBlock(string) *kit.UIBlock                            { return nil }
+func (*historyTestHost) ResetTDTransientState(string)                                               {}
+func (*historyTestHost) Voice() *voice.Controller                                                   { return nil }
+func (*historyTestHost) ToolCards() *toolcards.Controller                                           { return nil }
+func (*historyTestHost) InvalidateArchiveCache()                                                    {}
+func (*historyTestHost) IsAgentAutoTitleEnabled() bool                                              { return false }
+func (*historyTestHost) IsSessionVisibleInWorkspace(string) bool                                    { return true }
+func (*historyTestHost) ClearAgentSessionRead(string)                                               {}
 func (*historyTestHost) ClaudeStatusForServer(string) (agentproto.ClaudeStatus, bool) {
 	return agentproto.ClaudeStatus{Probed: true, Models: []agentproto.ModelOption{{ID: "m"}}}, true
 }
@@ -39,8 +40,19 @@ func (*historyTestHost) ProfileSync() *gateway.ProfileSync              { return
 func (*historyTestHost) SyncTurnDiffPreviewPanes(string, string)        {}
 
 func (g *historyTestGateway) CallNodeRaw(_ context.Context, _, method string, params any) (json.RawMessage, error) {
-	var out agentproto.HydrateResult
-	if err := g.call(method, params, &out); err != nil {
+	if g.call == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	var out any
+	switch method {
+	case "agent.session.older_turns":
+		out = new(agentproto.OlderTurnsResult)
+	case "agent.session.item_detail":
+		out = new(agentproto.ItemDetailResult)
+	default:
+		out = new(agentproto.HydrateResult)
+	}
+	if err := g.call(method, params, out); err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(out)

@@ -75,7 +75,7 @@ func (s *Service) openBotBrowser(exe string, args ...string) {
 		Ended:      s.botScreenEnded,
 		ToolDir:    filepath.Join(filepath.Dir(codexManagedRootDir(s.stateDir)), botBrowserDir),
 		ProfileDir: filepath.Join(m.files.root, botBrowserProfile),
-		FilesDir:   filepath.Join(m.files.root, botWorkspaceDir, botDownloadsFolder),
+		FilesDir:   filepath.Join(m.files.root, agentproto.BotWorkspaceDir, botDownloadsFolder),
 		Client:     s.httpClientOrDefault(),
 		Language:   s.currentLocale,
 		Changed:    s.botScreenChanged,
@@ -86,7 +86,7 @@ func (s *Service) openBotBrowser(exe string, args ...string) {
 
 // botScreenName is what the Space of a session is called in Keel.
 func (s *Service) botScreenName(sessionID string) string {
-	sess, _, ok := s.store.FindSession(sessionID)
+	sess, ok := s.botSession(context.Background(), sessionID)
 	if !ok {
 		return ""
 	}
@@ -266,7 +266,7 @@ func parseBrowserArgs(raw json.RawMessage) (browserArgs, error) {
 // HandleBrowser does one step in the bot's browser and returns what the page
 // says afterwards.
 func (s *Service) HandleBrowser(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	if _, err := s.botOfSession(sessionID, "browser"); err != nil {
+	if _, err := s.botOfSession(ctx, sessionID, "browser"); err != nil {
 		return nil, err
 	}
 	in, err := parseBrowserArgs(raw)
@@ -291,7 +291,7 @@ func (s *Service) HandleBrowser(ctx context.Context, sessionID string, raw json.
 			Times: in.Times, Dir: in.Direction, Tab: in.Tab, Yes: in.Yes, Wait: time.Duration(in.Seconds) * time.Second,
 		}
 		if in.Action == "upload" {
-			if step.Files, err = s.botUploads(sessionID, in.Files); err != nil {
+			if step.Files, err = s.botUploads(ctx, sessionID, in.Files); err != nil {
 				return nil, err
 			}
 		}
@@ -311,20 +311,24 @@ func (s *Service) HandleBrowser(ctx context.Context, sessionID string, raw json.
 	if len(res.Picture) > 0 {
 		out["picture"] = base64.StdEncoding.EncodeToString(res.Picture)
 	}
+	files := slices.DeleteFunc(scr.TakeFiles(), func(f string) bool { return !strings.Contains(res.Text, f) })
+	if len(files) > 0 && callFromElsewhere(ctx) != nil {
+		out["files"] = files
+	}
 	return json.Marshal(out)
 }
 
 // botUploads resolves the files a bot gives to a page.
-func (s *Service) botUploads(sessionID string, files []string) ([]string, error) {
-	sess, proj, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return nil, ErrSessionNotFound
+func (s *Service) botUploads(ctx context.Context, sessionID string, files []string) ([]string, error) {
+	folder, err := s.botWorkFolder(ctx, sessionID)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]string, 0, len(files))
 	for _, f := range files {
 		path := strings.TrimSpace(f)
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(s.resolveSessionCwd(sess, proj), path)
+			path = filepath.Join(folder, path)
 		}
 		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 			return nil, &agentproto.BotInvalidError{Field: "files", Reason: "there is no file " + path}
@@ -352,7 +356,7 @@ func (s *Service) BotScreens(botID string) agentproto.BotScreensResult {
 
 func (s *Service) botScreen(sessionID string) (agentproto.BotScreen, bool) {
 	out := agentproto.BotScreen{SessionID: sessionID}
-	if sess, _, ok := s.store.FindSession(sessionID); ok {
+	if sess, ok := s.botSession(context.Background(), sessionID); ok {
 		out.BotID = sess.BotID
 	}
 	scr, ok := s.bots.browser.engine.Find(sessionID)
@@ -373,8 +377,8 @@ func (s *Service) botScreen(sessionID string) (agentproto.BotScreen, bool) {
 }
 
 // openBotScreen returns the screen of a bot's session, for the user.
-func (s *Service) openBotScreen(sessionID string) (*botbrowser.Screen, error) {
-	if _, err := s.botOfSession(sessionID, "browser"); err != nil {
+func (s *Service) openBotScreen(ctx context.Context, sessionID string) (*botbrowser.Screen, error) {
+	if _, err := s.botOfSession(ctx, sessionID, "browser"); err != nil {
 		return nil, err
 	}
 	if st := s.bots.browser; st != nil && st.engine != nil {
@@ -391,7 +395,7 @@ const maxBotFrameWait = 8 * time.Second
 // BotScreenFrame returns the newest picture of a screen.
 func (s *Service) BotScreenFrame(ctx context.Context, in agentproto.BotScreenFrameInput) (agentproto.BotScreenFrame, error) {
 	out := agentproto.BotScreenFrame{Width: botbrowser.ScreenWidth, Height: botbrowser.ScreenHeight}
-	scr, err := s.openBotScreen(in.SessionID)
+	scr, err := s.openBotScreen(ctx, in.SessionID)
 	if err != nil {
 		return out, err
 	}
@@ -418,7 +422,7 @@ func (s *Service) TakeBotScreen(ctx context.Context, in agentproto.BotScreenTake
 		s.closeHandovers(in.SessionID)
 		return nil
 	}
-	scr, err := s.openBotScreen(in.SessionID)
+	scr, err := s.openBotScreen(ctx, in.SessionID)
 	if err != nil {
 		return err
 	}
@@ -437,7 +441,7 @@ const maxBotScreenEvents = 200
 // UseBotScreen does what the user did on a screen they took over.
 func (s *Service) UseBotScreen(ctx context.Context, in agentproto.BotScreenInput) (agentproto.BotScreenInputResult, error) {
 	var out agentproto.BotScreenInputResult
-	scr, err := s.openBotScreen(in.SessionID)
+	scr, err := s.openBotScreen(ctx, in.SessionID)
 	if err != nil {
 		return out, err
 	}

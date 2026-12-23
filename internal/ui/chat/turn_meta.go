@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	agentRollbackMaxFiles       = 500
 	agentRollbackMaxRowsPerFile = 40
 )
 
@@ -27,11 +26,7 @@ type agentRestoreDraft struct {
 type agentRollbackFile struct {
 	Path       string
 	Rel        string
-	MovePath   string
-	Kind       string
-	Additions  int
-	Deletions  int
-	Changes    []agentproto.FileChangeMeta
+	change     agentproto.FileChangeMeta
 	Rows       []kit.DiffRow
 	RowsLoaded bool
 	Truncated  int
@@ -42,7 +37,6 @@ type AgentRollbackConfirm struct {
 	BlockID        string
 	SessionID      string
 	turnID         string
-	ProjectRoot    string
 	Restore        agentRestoreDraft
 	Files          []agentRollbackFile
 	FileCount      int
@@ -54,6 +48,12 @@ type AgentRollbackConfirm struct {
 	fileFilterH    ui.Handle
 	Scroll         ui.ScrollState
 	Err            string
+	Summary        bool // the agent cannot return to this exact point
+	checking       bool // the server has not said yet what is possible
+	filesToken     string
+	withFiles      bool
+	filesReason    string // why the files have to stay
+	filesPath      string
 }
 
 func FormatAgentSentTime(ms int64, now time.Time) string {

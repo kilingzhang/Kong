@@ -153,8 +153,6 @@ type peerHub struct {
 	remoteSubs       map[peerRemoteAttachKey]map[*clientState]struct{}
 	clientRemoteSub  map[*clientState]map[peerRemoteAttachKey]struct{}
 	remoteSubLastSeq map[peerRemoteAttachKey]uint64
-	nextObserverID   uint64
-	followers        map[string]map[uint64]*peerSessionFollower
 	broadcast        meshBroadcastState
 }
 
@@ -165,7 +163,6 @@ func newPeerHub(s *Server) *peerHub {
 		remoteSubs:       make(map[peerRemoteAttachKey]map[*clientState]struct{}),
 		clientRemoteSub:  make(map[*clientState]map[peerRemoteAttachKey]struct{}),
 		remoteSubLastSeq: make(map[peerRemoteAttachKey]uint64),
-		followers:        make(map[string]map[uint64]*peerSessionFollower),
 	}
 }
 
@@ -671,6 +668,9 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 
 	if prevCli != nil && prevCli != sess.cli {
 		go prevCli.Close(context.Background())
+	}
+	if h.server.agent != nil {
+		h.server.agent.PeerConnected(peerSyncID)
 	}
 	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
 	go func(cli *kongrpc.Client) {

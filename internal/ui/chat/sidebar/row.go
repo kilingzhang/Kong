@@ -12,7 +12,6 @@ import (
 type agentSidebarSessionRowSpec struct {
 	t                 *ui.Theme
 	p                 kit.Palette
-	m                 kit.UIMetrics
 	tx                locales.Messages
 	sess              agentproto.Session
 	active            bool
@@ -33,7 +32,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		s.renderRoomRow(c, spec, r)
 		return
 	}
-	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
+	t, p, tx := spec.t, spec.p, spec.tx
 	sess, active, keyPrefix := spec.sess, spec.active, spec.keyPrefix
 	searchHighlighted, recentPosition, previews := spec.searchHighlighted, spec.recentPosition, spec.previews
 	if previews != nil {
@@ -60,7 +59,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		density = rowDensityCompactSettled
 	}
 	compact := density == rowDensityCompactSettled
-	sessRowH := s.sidebarSessionRowHeightForDensity(c, m, density)
+	sessRowH := s.sidebarSessionRowHeightForDensity(c, density)
 	monogramSize, monogramRadius := float32(14), float32(3.5)
 	if phoneRoot {
 		monogramSize = 16
@@ -69,7 +68,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	renameSource := s.search.RenamingSessionSource
 	showRename := s.search.RenamingSessionID == sess.ID && (renameSource == "" && keyPrefix == "sess-" || renameSource == keyPrefix)
 	if showRename {
-		s.renderSidebarSessionRenameRow(c, m, tx, sess, keyPrefix, renameSource, sessRowH)
+		s.renderSidebarSessionRenameRow(c, tx, sess, keyPrefix, renameSource, sessRowH)
 		return
 	}
 
@@ -133,7 +132,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		actionIcon = kit.AgentResetIcon
 	}
 	rc := &sidebarRowRenderCtx{
-		t: t, p: p, m: m, tx: tx,
+		t: t, p: p, tx: tx,
 		surf: surf, sideTones: sideTones, statusColors: statusColors,
 		sess: sess, proj: proj, previews: previews,
 		keyPrefix: keyPrefix, title: title, projLabel: projLabel, projText: projText,

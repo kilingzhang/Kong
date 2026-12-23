@@ -81,13 +81,13 @@ func (u *Controller) openUsageLimitSourcesDialog(hostID string) {
 }
 
 type usageSourceCardOpts struct {
-	p      kit.Palette
-	popBg  ui.Color
-	tx     locales.Messages
-	hostID string
-	id     string
-	src    kongproto.LimitSourceConfig
-	btnH   float32
+	p         kit.Palette
+	popBg     ui.Color
+	tx        locales.Messages
+	hostID    string
+	id        string
+	src       kongproto.LimitSourceConfig
+	btnH      float32
 }
 
 func (u *Controller) renderUsageLimitSourcesHostPills(c *ui.Context, p kit.Palette, allHosts []string, hostID string) {

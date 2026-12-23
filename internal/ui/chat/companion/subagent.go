@@ -790,10 +790,9 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 		stopTaskID = strings.TrimSpace(it.ID)
 	}
 	stopSID := ctrl.host.BlockWorkspaceServerID(blockID)
-	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" {
+	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" && sess.ProjectHost == "" {
 		stopSID, _ = ctrl.host.SplitServerEntityID(sess.ProjectID)
 	}
-	runsElsewhere := sess != nil && sess.TargetServerID() != ""
 	stopHint := tx.AgentSubagentStopHint()
 	if isWorkflow {
 		stopHint = tx.AgentWorkflowStopHint()
@@ -806,7 +805,7 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 		wfSummary:  WorkflowProgressSummary(tx, EffectiveSubagentWorkflow(meta, sess)),
 		stopTaskID: stopTaskID, stopHint: stopHint, confirmKey: blockID + ":subagent:" + stopTaskID,
 		rowKey: firstNonEmptyString(it.ID, targetID, "item"), active: active, canOpen: targetID != "",
-		isWorkflow: isWorkflow, showStopAction: active && stopTaskID != "" && !runsElsewhere && ctrl.host.SupportsStopTask(stopSID, rowEngine),
+		isWorkflow: isWorkflow, showStopAction: active && stopTaskID != "" && ctrl.host.SupportsStopTask(stopSID, rowEngine),
 	}
 }
 
@@ -891,7 +890,7 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	minHeight := kit.WorkspaceControlSize(c, 26)
 	rowFont := ctrl.host.ScaledDocFont(kit.FontReading)
 	if args.TwoColumn {
-		rowFont = max(12.0, ctrl.host.ScaledDocFont(12.5))
+		rowFont = ctrl.host.ScaledDocFont(kit.FontBody)
 		if args.GutterMode != 1 {
 			minHeight = kit.WorkspaceControlSize(c, 23)
 		}

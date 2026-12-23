@@ -43,6 +43,9 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		}
 	}
 
+	interruptedTurn := map[string]any{"id": "turn-rpc-1", "status": "interrupted", "items": []any{
+		map[string]any{"type": "userMessage", "id": "first", "content": []any{map[string]any{"type": "text", "text": "hi"}}},
+	}}
 	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
@@ -68,7 +71,9 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 			})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
-			b, _ := json.Marshal(map[string]any{"thread": mockThread("thr-rpc-1")})
+			thread := mockThread("thr-rpc-1")
+			thread["turns"] = []any{interruptedTurn}
+			b, _ := json.Marshal(map[string]any{"thread": thread})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/resume":
 			b, _ := json.Marshal(map[string]any{
@@ -92,13 +97,22 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 				"thread":            mockThread("thr-rpc-fork"),
 			})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
-		case "thread/rollback", "thread/revert", "thread/metadata/update":
+		case "thread/metadata/update":
 			b, _ := json.Marshal(map[string]any{"thread": mockThread("thr-rpc-1")})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/loaded/list":
 			b, _ := json.Marshal(map[string]any{"data": []string{"thr-rpc-1"}})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
-		case "thread/list", "thread/turns/list":
+		case "turn/interrupt":
+			go tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+				"threadId": "thr-rpc-1",
+				"turn":     interruptedTurn,
+			})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		case "thread/turns/list":
+			b, _ := json.Marshal(map[string]any{"data": []any{interruptedTurn}})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		case "thread/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/items/list":
@@ -248,8 +262,9 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		method string
 		params any
 	}{
-		{"agent.session.rollback", map[string]any{"session_id": sessOut.Session.ID, "num_turns": 1}},
-		{"agent.session.revert", map[string]any{"session_id": sessOut.Session.ID, "before_turn_id": "t-1"}},
+		{"agent.session.rollback.preview", map[string]any{"session_id": sessOut.Session.ID}},
+		{"agent.session.rollback.apply", map[string]any{"session_id": sessOut.Session.ID, "before_turn_id": "turn-rpc-1"}},
+		{"agent.session.rollback.undo", map[string]any{"session_id": sessOut.Session.ID}},
 		{"agent.session.mark_read", map[string]any{"session_id": sessOut.Session.ID}},
 		{"provider.external_sessions.sync", map[string]any{"driver": agentproto.EngineCodex, "project_id": projOut.Project.ID}},
 		{"agent.review.start", agentproto.ReviewStartOptions{SessionID: sessOut.Session.ID, TargetKind: "uncommittedChanges"}},

@@ -37,9 +37,10 @@ func (f *fakeScheduledTasksHost) QualifyServerEntityID(sid, raw string) string {
 	}
 	return "@" + sid + "/" + raw
 }
-func (f *fakeScheduledTasksHost) HasControlBackendFor(string) bool { return true }
-func (f *fakeScheduledTasksHost) ServerIDs() []string              { return []string{localServerID} }
-func (f *fakeScheduledTasksHost) RunAgentRPC(fn func())            { fn() }
+func (f *fakeScheduledTasksHost) ServerIDForDevice(id string) string { return "host:" + id }
+func (f *fakeScheduledTasksHost) HasControlBackendFor(string) bool   { return true }
+func (f *fakeScheduledTasksHost) ServerIDs() []string                { return []string{localServerID} }
+func (f *fakeScheduledTasksHost) RunAgentRPC(fn func())              { fn() }
 func (f *fakeScheduledTasksHost) CallServerNode(_ context.Context, _, method string, _, out any) error {
 	f.calls = append(f.calls, method)
 	if method == "agent.scheduled_tasks.list" && out != nil {
@@ -81,9 +82,9 @@ func TestScheduledTasksControllerLifecycle(t *testing.T) {
 	}
 	ctrl := NewScheduledTasksController(h)
 
-	srvID, tasks, tz := ctrl.TasksForSession("sess-1")
-	if srvID != localServerID || len(tasks) != 1 || tasks[0].ID != "task-1" || tz != "UTC" {
-		t.Fatalf("unexpected TasksForSession: srv=%q tasks=%+v tz=%q", srvID, tasks, tz)
+	tasks := ctrl.TasksForSession("sess-1")
+	if len(tasks) != 1 || tasks[0].ServerID != localServerID || tasks[0].ID != "task-1" || tasks[0].TimeZone != "UTC" {
+		t.Fatalf("unexpected TasksForSession: %+v", tasks)
 	}
 	if title := ctrl.TaskTitleByID("sess-1", "task-1"); title != "Nightly Audit" {
 		t.Fatalf("TaskTitleByID = %q, want Nightly Audit", title)
@@ -91,13 +92,33 @@ func TestScheduledTasksControllerLifecycle(t *testing.T) {
 	if projs := ctrl.ProjectsOnServer(localServerID); len(projs) != 1 || projs[0].ID != "proj-1" {
 		t.Fatalf("unexpected ProjectsOnServer: %+v", projs)
 	}
-	if dests := ctrl.DestinationSessionsForProject(localServerID, "proj-1"); len(dests) != 1 || dests[0].ID != "sess-1" {
+	if dests := ctrl.DestinationSessionsForProject("proj-1"); len(dests) != 1 || dests[0].ID != "sess-1" {
 		t.Fatalf("unexpected DestinationSessionsForProject: %+v", dests)
 	}
 
 	ctrl.OpenSettings(localServerID, "task-1")
 	if h.openedSID != localServerID || h.openedTask == nil || h.openedTask.ID != "task-1" {
 		t.Fatalf("expected OpenSettings to pass task-1, got sid=%q task=%+v", h.openedSID, h.openedTask)
+	}
+}
+
+// A task here can go on in a chat of another computer: both are found.
+func TestScheduledTaskOfAChatElsewhere(t *testing.T) {
+	h := &fakeScheduledTasksHost{}
+	ctrl := NewScheduledTasksController(h)
+	ctrl.ApplyList(localServerID, agentproto.ScheduledTaskListResult{TimeZone: "UTC", Tasks: []agentproto.ScheduledTask{
+		{ID: "task-far", Title: "Nightly Audit", SessionID: "sess-1", SessionHost: "mac"},
+	}})
+	ctrl.ApplyList("host:mac", agentproto.ScheduledTaskListResult{TimeZone: "Europe/Oslo"})
+	tasks := ctrl.TasksForSession("@host:mac/sess-1")
+	if len(tasks) != 1 || tasks[0].ID != "task-far" || tasks[0].ServerID != localServerID || tasks[0].TimeZone != "UTC" {
+		t.Fatalf("tasks of the chat elsewhere: %+v", tasks)
+	}
+	if tasks := ctrl.TasksForSession("sess-1"); len(tasks) != 0 {
+		t.Fatalf("a chat here with the same ID has %+v", tasks)
+	}
+	if title := ctrl.TaskTitleByID("@host:mac/sess-1", "task-far"); title != "Nightly Audit" {
+		t.Fatalf("title = %q", title)
 	}
 }
 

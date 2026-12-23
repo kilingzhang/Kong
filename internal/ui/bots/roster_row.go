@@ -103,7 +103,7 @@ func (r *roster) renderTileName(c *ui.Context, name string, strong bool) {
 
 // renderPill says a word or two over the top edge of a tile.
 func (r *roster) renderPill(c *ui.Context, text string) {
-	size := r.size.tileName - 1.5
+	size := kit.Smaller(r.size.tileName)
 	ui.Row(c.Key("pill")).Absolute().IgnoreInput(true).Top(-6).Left(-10).Right(-10).Justify(ui.Center).Children(func() {
 		ui.Row(c).Height(size+7).Radius((size+7)/2).Padding(0, 7).AlignItems(ui.Center).Shrink(0).Background(r.p.Accent).Children(func() {
 			ui.Text(c, text).FontSize(size).FontWeight(kit.WeightStrong).TextColor(ui.Hex("#FFFFFF")).SingleLine()

@@ -15,7 +15,7 @@ import (
 // TestOthersLearnWhenFileAccessComesOn: the person switches file access on in
 // the system's settings, and the other computers see it without asking again.
 func TestOthersLearnWhenFileAccessComesOn(t *testing.T) {
-	t.Setenv("KONG_FSKIT_TEST_SOCKET", "")
+	t.Setenv("KONG_FSKIT_TEST_SOCKET", "off")
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})

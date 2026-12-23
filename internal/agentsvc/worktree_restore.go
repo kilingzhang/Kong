@@ -51,8 +51,25 @@ func (s *Service) RestoreMissingWorktree(ctx context.Context, sessionID string) 
 	}
 	sess, proj, ok := s.FindSession(sessionID)
 	if !ok {
+		sess, proj, ok = s.LentSession(sessionID)
+	}
+	if !ok {
 		return WorktreeRestoreResult{}, ErrSessionNotFound
 	}
+	if sess.ProjectHost != "" {
+		// The other computer does it when it lends the folder.
+		return WorktreeRestoreResult{}, nil
+	}
+	res, err := s.restoreWorktree(ctx, sess, proj)
+	if err == nil && res.Restored && res.Branch != "" && res.Branch != sess.Branch {
+		_, _, _ = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{Branch: &res.Branch})
+	}
+	return res, err
+}
+
+// restoreWorktree is RestoreMissingWorktree for a chat that uses a checkout
+// here, wherever it lives. It leaves the chat's record alone.
+func (s *Service) restoreWorktree(ctx context.Context, sess agentproto.Session, proj agentproto.Project) (WorktreeRestoreResult, error) {
 	wtPath := strings.TrimSpace(sess.WorktreePath)
 	if wtPath == "" {
 		return WorktreeRestoreResult{}, nil
@@ -121,11 +138,6 @@ func (s *Service) RestoreMissingWorktree(ctx context.Context, sessionID string) 
 	}
 
 	finalBranch := currentGitBranchQuick(ctx, wtPath)
-	if finalBranch != "" && finalBranch != sess.Branch {
-		_, _, _ = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{
-			Branch: &finalBranch,
-		})
-	}
 	return WorktreeRestoreResult{
 		Restored:     true,
 		Path:         wtPath,

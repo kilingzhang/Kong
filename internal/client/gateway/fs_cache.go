@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"os"
@@ -117,6 +116,20 @@ func isTerminalBadStatError(err error) bool {
 func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exists bool, pending bool) {
 	stat, pending := g.AgentCachedPathForServer(serverID, absPath)
 	return stat.Kind == pathfmt.PathFile, pending
+}
+
+// PathOnEither looks for absPath on two computers and returns the one that has
+// it. The second counts once the first has no such path, or cannot be asked.
+func (g *Manager) PathOnEither(first, second, absPath string) (serverID string, stat pathfmt.PathStat, pending bool) {
+	stat, pending = g.AgentCachedPathForServer(first, absPath)
+	if first == second || stat.Kind != pathfmt.PathMissing || pending && g.HasControlBackendFor(first) {
+		return first, stat, pending
+	}
+	other, wait := g.AgentCachedPathForServer(second, absPath)
+	if other.Kind != pathfmt.PathMissing {
+		return second, other, wait
+	}
+	return first, stat, pending || wait
 }
 
 // AgentCachedPathForServer resolves what absPath, or a path from the home
@@ -396,46 +409,6 @@ func safeMediaCacheExt(path, fallbackExt string) string {
 	return ext
 }
 
-func (g *Manager) StreamNodeFileViaFSRead(ctx context.Context, serverID, path string, dst io.Writer, maxBytes int64) (int64, error) {
-	const chunkLimit = 512 << 10
-	var offset int64
-	for offset < maxBytes {
-		rem := maxBytes - offset
-		reqLimit := chunkLimit
-		if rem < int64(reqLimit) {
-			reqLimit = int(rem)
-		}
-		var out kongrpc.FSReadOutput
-		err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
-			Path:   path,
-			Offset: offset,
-			Limit:  reqLimit,
-		}, &out)
-		if err != nil {
-			return offset, err
-		}
-		var chunk []byte
-		if out.Encoding == "base64" {
-			chunk, err = base64.StdEncoding.DecodeString(out.Content)
-			if err != nil {
-				return offset, err
-			}
-		} else {
-			chunk = []byte(out.Content)
-		}
-		if len(chunk) > 0 {
-			if _, wErr := dst.Write(chunk); wErr != nil {
-				return offset, wErr
-			}
-			offset += int64(len(chunk))
-		}
-		if out.EOF || len(chunk) == 0 {
-			return offset, nil
-		}
-	}
-	return offset, fmt.Errorf("remote file exceeds %d MiB limit", maxBytes>>20)
-}
-
 func (g *Manager) ReadNodeFileBytesFast(parentCtx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error) {
 	timeout := 20 * time.Second
 	if size > 0 {
@@ -447,18 +420,12 @@ func (g *Manager) ReadNodeFileBytesFast(parentCtx context.Context, serverID, pat
 	dlCtx, dlCancel := context.WithTimeout(parentCtx, timeout)
 	defer dlCancel()
 
-	if gwCli := g.ActiveKongdClient(); gwCli != nil {
-		var buf bytes.Buffer
-		cw := &pathfmt.CappedMediaWriter{Dst: &buf, Limit: maxBytes}
-		if _, err := gwCli.DownloadNodeFileStream(dlCtx, g.TargetNodeID(serverID), path, cw); err == nil {
-			return buf.Bytes(), nil
-		}
-		if dlCtx.Err() != nil {
-			return nil, dlCtx.Err()
-		}
+	var buf bytes.Buffer
+	cw := &pathfmt.CappedMediaWriter{Dst: &buf, Limit: maxBytes}
+	if _, err := g.ActiveKongdClient().DownloadNodeFileStream(dlCtx, g.TargetNodeID(serverID), path, cw); err != nil {
+		return nil, err
 	}
-	data, _, _, err := g.ReadNodeFileBytes(dlCtx, serverID, path, maxBytes)
-	return data, err
+	return buf.Bytes(), nil
 }
 
 func (g *Manager) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
@@ -503,26 +470,9 @@ func (g *Manager) FetchNodeMediaToCache(ctx context.Context, serverID, remotePat
 		}
 	}()
 
-	var dlErr error
-	if gwCli := g.ActiveKongdClient(); gwCli != nil {
-		cw := &pathfmt.CappedMediaWriter{Dst: tmpFile, Limit: maxBytes}
-		_, dlErr = gwCli.DownloadNodeFileStream(dlCtx, g.TargetNodeID(serverID), remotePath, cw)
-	} else {
-		dlErr = kongrpc.ErrNotConnected
-	}
-	if dlErr != nil {
-		if dlCtx.Err() != nil {
-			return "", dlCtx.Err()
-		}
-		if _, sErr := tmpFile.Seek(0, io.SeekStart); sErr != nil {
-			return "", dlErr
-		}
-		if tErr := tmpFile.Truncate(0); tErr != nil {
-			return "", dlErr
-		}
-		if _, rpcErr := g.StreamNodeFileViaFSRead(dlCtx, serverID, remotePath, tmpFile, maxBytes); rpcErr != nil {
-			return "", rpcErr
-		}
+	cw := &pathfmt.CappedMediaWriter{Dst: tmpFile, Limit: maxBytes}
+	if _, err := g.ActiveKongdClient().DownloadNodeFileStream(dlCtx, g.TargetNodeID(serverID), remotePath, cw); err != nil {
+		return "", err
 	}
 	if err := tmpFile.Close(); err != nil {
 		return "", err

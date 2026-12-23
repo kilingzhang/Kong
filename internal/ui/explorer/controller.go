@@ -15,6 +15,9 @@ type Controller struct {
 	host      Host
 	explorers map[string]*explorerPane
 	previews  map[string]*filePreviewPane
+	// docTranslationOnly is how the reader last chose to read translated
+	// documents, nil until they did.
+	docTranslationOnly *bool
 }
 
 func New(host Host) *Controller {
@@ -87,7 +90,7 @@ func (ex *Controller) RenderExplorerBlock(c *ui.Context, opts RenderExplorerOpts
 	if !ok {
 		return
 	}
-	ex.renderExplorerBlock(c, opts.Theme, opts.Palette, opts.Metrics, &blk, opts.FadeContent, opts.PaneW)
+	ex.renderExplorerBlock(c, opts.Theme, opts.Palette, &blk, opts.FadeContent, opts.PaneW)
 }
 
 func (ex *Controller) DestroyFilePreviewPane(blockID string) {
@@ -129,7 +132,7 @@ func (ex *Controller) RenderFilePreviewBlock(c *ui.Context, opts RenderPreviewOp
 	if !ok {
 		return
 	}
-	ex.renderFilePreviewBlock(c, opts.Theme, opts.Palette, opts.Metrics, &blk, opts.FadeContent, opts.PaneW)
+	ex.renderFilePreviewBlock(c, opts.Theme, opts.Palette, &blk, opts.FadeContent, opts.PaneW)
 }
 
 func (ex *Controller) RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView) {

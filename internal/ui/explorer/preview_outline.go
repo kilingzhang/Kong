@@ -41,6 +41,7 @@ func parseMarkdownOutline(src string) []mdOutlineItem {
 		items = append(items, mdOutlineItem{
 			level: b.Level,
 			title: title,
+			piece: docPieceText(doc, i),
 			slug:  markdown.Slug(title),
 			line:  line,
 		})
@@ -62,6 +63,19 @@ func (fp *filePreviewPane) ensureMarkdownOutline() []mdOutlineItem {
 	fp.outline.textHash = sum
 	fp.outline.items = items
 	return items
+}
+
+const (
+	outlineListH  = 340
+	outlineRowH   = 26
+	outlineRowGap = 2
+)
+
+// onScreen returns the headings in view of the open list, and one more to
+// either side.
+func (o *fpOutlineState) onScreen() []mdOutlineItem {
+	at := func(y float32) int { return min(len(o.items), max(0, int(y/(outlineRowH+outlineRowGap)))) }
+	return o.items[at(o.scroll.Y-outlineRowH):at(o.scroll.Y+outlineListH+2*outlineRowH)]
 }
 
 func (ex *Controller) jumpToOutlineItem(fp *filePreviewPane, item mdOutlineItem) {
@@ -100,21 +114,22 @@ func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme,
 			ui.Text(c, tx.FilePreviewOutlineEmpty()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(8, 10)
 			return
 		}
-		ui.Scroll(c.Key("fp-outline-scroll-" + blockID)).FillWidth().MaxHeight(340).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
+		ui.Scroll(c.Key("fp-outline-scroll-" + blockID)).FillWidth().MaxHeight(outlineListH).TrackScroll(&fp.outline.scroll).Children(func() {
+			ui.Column(c).FillWidth().Gap(outlineRowGap).Children(func() {
 				for idx, it := range items {
 					item := it
+					title := fp.translation.headingTitle(item)
 					indent := float32(8 + max(0, item.level-1)*12)
 					row := ui.ButtonBase(c.Key("fp-out-it-"+strconv.Itoa(idx)+"-"+blockID)).FillWidth().
-						MinHeight(26).Padding(4, 10, 4, indent).Radius(7).AlignItems(ui.Center).Gap(6).Label(item.title)
+						MinHeight(outlineRowH).Padding(4, 10, 4, indent).Radius(7).AlignItems(ui.Center).Gap(6).Label(title)
 					if row.Pressed() {
 						row.Background(p.Pressed)
 					} else if row.Hovered() {
 						row.Background(surf.RowHover)
 					}
 					row.Children(func() {
-						weight := 400
-						fontSize := float32(12)
+						weight := kit.WeightRegular
+						fontSize := kit.FontLabel
 						col := p.Text
 						if item.level == 1 {
 							weight = kit.WeightStrong
@@ -123,7 +138,7 @@ func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme,
 							col = p.Muted
 							fontSize = kit.FontLabel
 						}
-						ui.Text(c, item.title).FontSize(fontSize).FontWeight(weight).TextColor(col).
+						ui.Text(c, title).FontSize(fontSize).FontWeight(weight).TextColor(col).
 							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 						ui.Text(c, "L"+strconv.Itoa(item.line)).Font(ex.host.MonoFontFamily()).FontSize(kit.FontMicro).
 							TextColor(p.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)

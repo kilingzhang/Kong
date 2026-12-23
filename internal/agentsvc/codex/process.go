@@ -102,56 +102,6 @@ func (d *Driver) unmarkThreadLoaded(threadID string) {
 
 const localRevertSuppressTTL = 5 * time.Second
 
-func (d *Driver) noteLocalThreadRevert(threadID string) {
-	if threadID == "" {
-		return
-	}
-	now := time.Now()
-	d.mu.Lock()
-	if d.procState.pendingLocalReverts == nil {
-		d.procState.pendingLocalReverts = make(map[string]time.Time)
-	} else {
-		for k, exp := range d.procState.pendingLocalReverts {
-			if !now.Before(exp) {
-				delete(d.procState.pendingLocalReverts, k)
-			}
-		}
-	}
-	d.procState.pendingLocalReverts[threadID] = now.Add(localRevertSuppressTTL)
-	d.mu.Unlock()
-}
-
-func (d *Driver) clearLocalThreadRevert(threadID string) {
-	if threadID == "" {
-		return
-	}
-	d.mu.Lock()
-	delete(d.procState.pendingLocalReverts, threadID)
-	d.mu.Unlock()
-}
-
-func (d *Driver) consumeLocalThreadRevert(threadID string) bool {
-	if threadID == "" {
-		return false
-	}
-	now := time.Now()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if len(d.procState.pendingLocalReverts) == 0 {
-		return false
-	}
-	for k, exp := range d.procState.pendingLocalReverts {
-		if !now.Before(exp) {
-			delete(d.procState.pendingLocalReverts, k)
-		}
-	}
-	_, ok := d.procState.pendingLocalReverts[threadID]
-	if ok {
-		delete(d.procState.pendingLocalReverts, threadID)
-	}
-	return ok
-}
-
 func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string, int, error) {
 	if d.procFn != nil {
 		return d.ensureCustomProviderProcess(ctx)
@@ -931,10 +881,14 @@ func (d *Driver) OnSessionUnarchived(ctx context.Context, sess agentproto.Sessio
 }
 
 // OnSessionDeleted deletes all Codex native threads associated with sess upstream,
-// including the earlier threads a bot chat set aside.
+// including the earlier threads a bot chat set aside. Codex refuses to delete a
+// thread that a branch still refers to, so the retired ones are tried
+// before and after the thread in use.
 func (d *Driver) OnSessionDeleted(ctx context.Context, sess agentproto.Session) {
 	proc, _, ok := d.currentProc()
-	for _, pt := range slices.Concat(sess.EarlierThreads, sess.ProviderThreads) {
+	retired := slices.Clone(sess.RetiredThreads)
+	slices.Reverse(retired)
+	for _, pt := range slices.Concat(retired, sess.EarlierThreads, sess.ProviderThreads, retired) {
 		if !strings.EqualFold(strings.TrimSpace(pt.Driver), agentproto.DriverCodex) {
 			continue
 		}

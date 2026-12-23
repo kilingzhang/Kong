@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"kong/internal/client/agentchat"
 	"fmt"
+	"kong/internal/client/agentchat"
 	"strings"
 	"time"
 

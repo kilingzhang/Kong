@@ -16,9 +16,6 @@ const (
 	LocalHistoryNamespaceClaude      = "claude"
 	LocalHistoryNamespaceACP         = "acp"
 	LocalHistoryNamespaceFake        = "fake"
-	// LocalHistoryNamespaceRemoteCodex holds the Codex turns that ran on
-	// another computer. The Codex here has no thread for them.
-	LocalHistoryNamespaceRemoteCodex = "codex-remote"
 )
 
 // PersistedSessionHistory is the unified SQLite-backed history record shared by every
@@ -29,22 +26,20 @@ type PersistedSessionHistory struct {
 	ThreadID           string                         `json:"thread_id,omitempty"`
 	ExternalAppDataDir string                         `json:"external_app_data_dir,omitempty"`
 	ResumeSessionAt    string                         `json:"resume_session_at,omitempty"`
-	ForkHeadUUID       string                         `json:"fork_head_uuid,omitempty"`
 	PendingNativeFork  *PendingNativeFork             `json:"pending_native_fork,omitempty"`
 	Turns              []agentproto.HydrateTurn       `json:"turns,omitempty"`
 	TokenUsage         *agentproto.TokenUsageSnapshot `json:"token_usage,omitempty"`
 	TurnDiff           string                         `json:"turn_diff,omitempty"`
 }
 
-// PendingNativeFork records the native parent thread a forked session must be branched from when
-// its first turn opens, and how many leading local turns were inherited from that parent. Claude
-// Code only writes a forked session's transcript once that session receives a message, so the fork
-// cannot be materialized eagerly at fork time. The chain anchor is resolved from the parent
-// transcript when the fork is applied, so rewinds that happen before the first turn stay aligned
-// with the local history.
+// PendingNativeFork records the native thread a session branches from when its next turn opens, and
+// the message the branch ends at. Claude Code only writes a branch once it receives a message, so it
+// cannot be made earlier.
 type PendingNativeFork struct {
 	ParentThreadID string `json:"parent_thread_id"`
-	InheritedTurns int    `json:"inherited_turns"`
+	ResumeAt       string `json:"resume_at"`
+	// ParentTurns is how many turns the parent chat had when the branch was recorded.
+	ParentTurns int `json:"parent_turns,omitempty"`
 }
 
 type localHistoryCacheKey struct {
@@ -53,10 +48,10 @@ type localHistoryCacheKey struct {
 }
 
 type localHistoryStore struct {
-	mu          sync.Mutex
-	cache       map[localHistoryCacheKey]PersistedSessionHistory
-	stamps      map[localHistoryCacheKey]sessionDiskFileStamp
-	saveGen     uint64
+	mu      sync.Mutex
+	cache   map[localHistoryCacheKey]PersistedSessionHistory
+	stamps  map[localHistoryCacheKey]sessionDiskFileStamp
+	saveGen uint64
 }
 
 func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHistory {
@@ -65,7 +60,6 @@ func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHi
 		ThreadID:           in.ThreadID,
 		ExternalAppDataDir: in.ExternalAppDataDir,
 		ResumeSessionAt:    in.ResumeSessionAt,
-		ForkHeadUUID:       in.ForkHeadUUID,
 		PendingNativeFork:  clonePendingNativeFork(in.PendingNativeFork),
 		TokenUsage:         cloneTokenUsage(in.TokenUsage),
 		TurnDiff:           in.TurnDiff,
@@ -145,25 +139,8 @@ func (s *Service) localHistoryNamespaceForSession(sess agentproto.Session) (stri
 		return LocalHistoryNamespaceFake, true
 	case s.isGenericACPSession(sess):
 		return LocalHistoryNamespaceACP, true
-	case isRemoteTargetServerID(sess.UserSelection.ServerID):
-		return LocalHistoryNamespaceRemoteCodex, true
 	default:
 		return "", false
-	}
-}
-
-// remoteHistoryNamespace is where this computer keeps the turns engine ran on
-// another computer.
-func remoteHistoryNamespace(engine string) string {
-	switch agentproto.NormalizeEngine(engine) {
-	case agentproto.EngineClaude:
-		return LocalHistoryNamespaceClaude
-	case agentproto.EngineFake:
-		return LocalHistoryNamespaceFake
-	case agentproto.EngineCodex:
-		return LocalHistoryNamespaceRemoteCodex
-	default:
-		return LocalHistoryNamespaceACP
 	}
 }
 
@@ -176,7 +153,8 @@ func (s *Service) sessionHasDeferredNativeFork(sess agentproto.Session) bool {
 	if !ok {
 		return false
 	}
-	return s.loadLocalHistory(ns, sess.ID).PendingNativeFork != nil
+	pending := s.loadLocalHistory(ns, sess.ID).PendingNativeFork
+	return pending != nil && pending.ResumeAt != ""
 }
 
 // loadLocalHistory returns a private deep copy the caller may mutate freely.
@@ -297,6 +275,7 @@ func (s *Service) storeLocalHistory(namespace, sessionID string, doc PersistedSe
 		return
 	}
 	doc.SessionID = sessionID
+	doc.Turns = s.shownTurns(sessionID, doc.Turns)
 	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
 	s.localHist.mu.Lock()
 	defer s.localHist.mu.Unlock()

@@ -639,8 +639,11 @@ func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
 	h.a.scheduledTasks().StateForServer(serverID).Err = errMsg
 }
 func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasks().ServerIDs() }
-func (h *settingsHost) DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
-	return h.a.scheduledTasks().DestinationSessionsForProject(serverID, rawProjectID)
+func (h *settingsHost) DestinationSessionsForProject(projectID string) []agentproto.Session {
+	return h.a.scheduledTasks().DestinationSessionsForProject(projectID)
+}
+func (h *settingsHost) ScheduledTaskEntityID(serverID, device, rawID string) string {
+	return h.a.scheduledTasks().EntityOf(serverID, device, rawID)
 }
 func (h *settingsHost) RefreshScheduledTasksAsync(serverID string) {
 	h.a.scheduledTasks().RefreshForServerAsync(serverID)

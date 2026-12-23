@@ -1,6 +1,7 @@
 package room
 
 import (
+	"slices"
 	"strings"
 
 	"kong/internal/agentproto"
@@ -15,24 +16,18 @@ type rowKind int
 const (
 	// rowPerson is the person's message, on the right.
 	rowPerson rowKind = iota
-	// rowMember is a member's message, with its logo and name.
+	// rowMember is a member's message, beside its character.
 	rowMember
-	// rowSystem is a quiet line in the middle: joins, tasks taken, merges.
-	rowSystem
-	// rowWarn is a line in the middle that needs a look: trouble, conflicts.
-	rowWarn
-	// rowStep is a member's step on its task, a small line under its name.
-	rowStep
 	// rowTaskDone is a member finishing a task: its result and checks.
 	rowTaskDone
 	// rowQuestion is a member asking the person about a task.
 	rowQuestion
-	// rowFinished is a conclusion of the room, with the answers it stands
-	// for and the rest of its round folded under it.
+	// rowFinished is the last word of a job: the hive's conclusion.
 	rowFinished
-	// rowRound is an earlier round folded into one line: the person's
-	// question and the first line of its conclusion.
-	rowRound
+	// rowSystem is a quiet line in the middle: joins, tasks taken, pauses.
+	rowSystem
+	// rowWarn is a line in the middle that needs a look: trouble, conflicts.
+	rowWarn
 )
 
 // feedRow is one row of the room's conversation.
@@ -43,32 +38,30 @@ type feedRow struct {
 	author string
 	text   string
 	// to is who a message is for: a member id, or the person; all marks
-	// the person's word to every member, and said the person's word to the
-	// room rather than an answer or the goal.
-	to   string
-	all  bool
-	said bool
-	// members is how many members the room had when the person said it.
-	members int
-	task    string
-	files   []agentproto.RoomFile
-	// take marks a task taken, so takes in a row share one line; added
-	// counts the tasks a line of added tasks names; review marks Kong
-	// asking a member to review the whole.
-	take   bool
-	added  int
-	review bool
-	// answers are the members' answers a conclusion stands for, and work
-	// the rest of its round; both fold under it. last marks the room's
-	// latest conclusion, which carries the room's checks and changes.
-	answers, work []feedRow
-	last          bool
-	// inner is a folded round as it shows once opened; summary is its
-	// conclusion's first line, and tasks the number of tasks it worked on.
-	inner   []feedRow
-	summary string
-	tasks   int
+	// the person's word to every member.
+	to    string
+	all   bool
+	task  string
+	files []agentproto.RoomFile
+	// stands is what a line says is still so: a pause, a member's trouble or
+	// a task that waits. While it is, the end of the chat says it instead.
+	stands stands
+	// last marks the latest conclusion, which carries the checks and changes.
+	last bool
+	// show is a message's Markdown with its mentions in bold, and with whom
+	// it is for at its start when the words leave that out.
+	show string
 }
+
+// stands names something that goes on until the person acts.
+type stands struct {
+	paused bool
+	member string
+	task   string
+}
+
+// bubble reports whether a row is something said, in a bubble.
+func (r feedRow) bubble() bool { return r.kind != rowSystem && r.kind != rowWarn }
 
 // names gives the display name of a record's author or a member id.
 type names struct {
@@ -96,6 +89,9 @@ func (n names) task(id string) string {
 	return id
 }
 
+// quoted is a task's name as it stands in a sentence.
+func (n names) quoted(id string) string { return n.tx.RoomTaskQuoteFmt(n.task(id)) }
+
 // taskTitle is a task's title as the person reads it. Kong names the tasks of
 // a hive where each member answers alone after the member, in English; they
 // read as that member's answer in the person's language.
@@ -118,231 +114,340 @@ func joinNames(tx locales.Messages, list []string) string {
 	return tx.RoomNamesAndFmt(strings.Join(list[:len(list)-1], tx.RoomNamesSep()), list[len(list)-1])
 }
 
-// buildChatFeed turns a room's records into its conversation, for a room
-// that grew out of one of the person's chats (fromChat) or was started fresh.
-// Runs of joins and of added tasks fold into one line; merges and checks show
-// on the card of the task they belong to, not as rows of their own.
-func buildChatFeed(e *agentchat.RoomEntry, tx locales.Messages, fromChat bool) []feedRow {
-	n := names{e: e, tx: tx}
-	var rows []feedRow
-	// inRoom is how many members the room had at each record, for the line
-	// under a word to everyone.
-	inRoom := 0
-	var joined []string
-	var joinedRow *feedRow
-	flushJoined := func() {
-		if joinedRow != nil {
-			joinedRow.text = tx.RoomJoinedFmt(joinNames(tx, joined))
-			rows = append(rows, *joinedRow)
-		}
-		joined, joinedRow = nil, nil
+// taskNews is what happened to one task in a run of such news.
+type taskNews struct {
+	verb  string
+	who   string
+	tasks []string
+}
+
+// taskRun gathers the news about tasks between two messages into one line, so
+// planning and picking up work never crowd out what people say.
+type taskRun struct {
+	row  *feedRow
+	news []taskNews
+}
+
+// tell adds one task's news. What a later word already says is left out: a
+// member that starts a task has added it or been given it.
+func (t *taskRun) tell(rec agentproto.RoomRecord, verb, who, task string) {
+	if t.row == nil {
+		t.row = &feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author}
 	}
-	var added []string
-	var addedRow *feedRow
-	flushAdded := func() {
-		if addedRow != nil {
-			addedRow.text = tx.RoomTasksAddedFmt(n.of(addedRow.author), strings.Join(added, " · "))
-			addedRow.added = len(added)
-			rows = append(rows, *addedRow)
-		}
-		added, addedRow = nil, nil
+	for i := range t.news {
+		n := &t.news[i]
+		n.tasks = slices.DeleteFunc(n.tasks, func(id string) bool { return id == task })
 	}
-	// A room that grew out of a chat has that chat's agent as its first
-	// member: it was there already, so it does not join.
-	homeJoined := e.Home == "" || !fromChat
-	sys := func(rec agentproto.RoomRecord, kind rowKind, text string) {
-		rows = append(rows, feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: text})
+	t.news = slices.DeleteFunc(t.news, func(n taskNews) bool { return len(n.tasks) == 0 })
+	if last := len(t.news) - 1; last >= 0 && t.news[last].verb == verb && t.news[last].who == who {
+		t.news[last].tasks = append(t.news[last].tasks, task)
+		return
 	}
-	for _, rec := range e.Records {
-		// Where each member answers alone, Kong hands everybody their own
-		// task at the start; saying so is noise.
-		if e.Mode == agentproto.RoomModeEach && rec.Author == agentproto.RoomAuthorKong &&
-			(rec.Kind == agentproto.RoomRecordTaskAdd || (rec.Kind == agentproto.RoomRecordTask && rec.Task != nil && rec.Task.Action == agentproto.RoomTaskGive)) {
+	t.news = append(t.news, taskNews{verb: verb, who: who, tasks: []string{task}})
+}
+
+// line says the run in words.
+func (t *taskRun) line(n names) string {
+	tx := n.tx
+	parts := make([]string, 0, len(t.news))
+	for _, one := range t.news {
+		if one.verb == taskAdded && len(one.tasks) > 1 {
+			parts = append(parts, closeUp(tx.RoomTasksAddedFmt(n.of(one.who), len(one.tasks)), n.of(one.who)))
 			continue
 		}
-		if rec.Kind != agentproto.RoomRecordMember {
-			flushJoined()
+		titles := make([]string, 0, len(one.tasks))
+		for _, id := range one.tasks {
+			titles = append(titles, n.quoted(id))
 		}
-		if rec.Kind != agentproto.RoomRecordTaskAdd || (addedRow != nil && addedRow.author != rec.Author) {
-			flushAdded()
-		}
-		switch rec.Kind {
-		case agentproto.RoomRecordOpen:
-			if rec.Open == nil {
-				continue
-			}
-			kind := rowMember
-			if rec.Author == agentproto.RoomAuthorPerson {
-				kind = rowPerson
-			}
-			rows = append(rows, feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: rec.Open.Goal})
-		case agentproto.RoomRecordMember:
-			if rec.Member == nil {
-				continue
-			}
-			inRoom++
-			if !homeJoined {
-				homeJoined = true
-				continue
-			}
-			if joinedRow == nil {
-				joinedRow = &feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: agentproto.RoomAuthorKong}
-			}
-			joined = append(joined, rec.Member.Name)
-		case agentproto.RoomRecordMemberLeft:
-			if rec.MemberLeft == nil {
-				continue
-			}
-			inRoom--
-			text := tx.RoomLeftFmt(n.of(rec.MemberLeft.Member))
-			if why := strings.TrimSpace(rec.MemberLeft.Why); why != "" {
-				text = tx.RoomLeftWhyFmt(n.of(rec.MemberLeft.Member), why)
-			}
-			sys(rec, rowSystem, text)
-		case agentproto.RoomRecordSay:
-			if rec.Say == nil || rec.Say.Opening {
-				continue
-			}
-			kind := rowMember
-			switch rec.Author {
-			case agentproto.RoomAuthorPerson:
-				kind = rowPerson
-			case agentproto.RoomAuthorKong:
-				kind = rowSystem
-			}
-			rows = append(rows, feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: rec.Say.Text, to: rec.Say.To, all: rec.Say.All,
-				said: kind == rowPerson, members: inRoom, task: rec.Say.Task, files: rec.Say.Files})
-		case agentproto.RoomRecordTaskAdd:
-			if rec.TaskAdd == nil {
-				continue
-			}
-			if addedRow == nil {
-				addedRow = &feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author}
-			}
-			added = append(added, rec.TaskAdd.Title)
-		case agentproto.RoomRecordTask:
-			if rec.Task == nil {
-				continue
-			}
-			rows = appendTaskRow(rows, n, rec)
-		case agentproto.RoomRecordConflict:
-			if rec.Conflict == nil {
-				continue
-			}
-			sys(rec, rowWarn, tx.RoomConflictFmt(n.task(rec.Conflict.Task), strings.Join(rec.Conflict.Files, ", ")))
-		case agentproto.RoomRecordPause:
-			if rec.Pause == nil {
-				continue
-			}
-			switch {
-			case !rec.Pause.On:
-				sys(rec, rowSystem, tx.RoomResumed())
-			case strings.TrimSpace(rec.Pause.Why) != "":
-				sys(rec, rowWarn, tx.RoomPausedWhyFmt(rec.Pause.Why))
-			case rec.Pause.By == agentproto.RoomAuthorPerson:
-				sys(rec, rowSystem, tx.RoomPausedByYou())
-			default:
-				sys(rec, rowSystem, tx.RoomPausedByFmt(n.of(rec.Pause.By)))
-			}
-		case agentproto.RoomRecordTrouble:
-			if rec.Trouble == nil {
-				continue
-			}
-			if rec.Trouble.Clear {
-				sys(rec, rowSystem, tx.RoomTroubleClearFmt(n.of(rec.Trouble.Member)))
-			} else {
-				sys(rec, rowWarn, tx.RoomTroubleFmt(n.of(rec.Trouble.Member), strings.TrimSpace(rec.Trouble.Why)))
-			}
-		case agentproto.RoomRecordReview:
-			if rec.Review == nil {
-				continue
-			}
-			text := tx.RoomReviewFmt(n.of(rec.Review.Reviewer))
-			if e.Mode == agentproto.RoomModeEach {
-				text = tx.RoomEachReviewFmt(n.of(rec.Review.Reviewer))
-			}
-			sys(rec, rowSystem, text)
-			rows[len(rows)-1].review = true
-		case agentproto.RoomRecordFinished:
-			if rec.Finished == nil {
-				continue
-			}
-			if rec.Finished.Ended {
-				sys(rec, rowSystem, tx.RoomEndedLine())
-				continue
-			}
-			rows = append(rows, feedRow{kind: rowFinished, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: rec.Finished.Conclusion})
+		list := joinNames(tx, titles)
+		switch one.verb {
+		case taskAdded:
+			parts = append(parts, closeUp(tx.RoomTaskAddedFmt(n.of(one.who), list), n.of(one.who)))
+		case agentproto.RoomTaskGive:
+			parts = append(parts, tx.RoomGaveFmt(list, n.of(one.who)))
+		default:
+			parts = append(parts, tx.RoomTookFmt(n.of(one.who), list))
 		}
 	}
-	flushJoined()
-	flushAdded()
-	if e.Mode == agentproto.RoomModeEach {
-		// Where each member answers alone, a task is only the place for one
-		// answer: its result reads as that member's answer, so the
-		// conclusion gathers it with the others.
-		for i := range rows {
-			switch rows[i].kind {
-			case rowTaskDone:
-				rows[i].kind, rows[i].task = rowMember, ""
-			case rowStep:
-				rows[i].task = ""
-			}
+	return strings.Join(parts, " · ")
+}
+
+// taskAdded is the news of a task put on the list.
+const taskAdded = "add"
+
+// feedBuild puts a room's conversation together, record by record.
+type feedBuild struct {
+	n    names
+	rows []feedRow
+	// each marks a room where each member answers alone.
+	each bool
+	// joined is the line of members that joined in a row, and run the line of
+	// news about tasks: they end where somebody speaks.
+	joined    []string
+	joinedRow *feedRow
+	run       taskRun
+	// homeJoined says the chat's own agent is accounted for.
+	homeJoined bool
+	// stuck is what the conversation says keeps a member from going on. It is
+	// tried again whenever the person speaks, and says the same only once.
+	stuck map[string]string
+}
+
+func (b *feedBuild) flush() {
+	if b.joinedRow != nil {
+		b.joinedRow.text = b.n.tx.RoomJoinedFmt(joinNames(b.n.tx, b.joined))
+		b.rows = append(b.rows, *b.joinedRow)
+		b.joined, b.joinedRow = nil, nil
+	}
+	if b.run.row != nil {
+		b.run.row.text = b.run.line(b.n)
+		b.rows = append(b.rows, *b.run.row)
+		b.run = taskRun{}
+	}
+}
+
+func (b *feedBuild) add(row feedRow) {
+	b.flush()
+	b.rows = append(b.rows, row)
+}
+
+func (b *feedBuild) line(rec agentproto.RoomRecord, kind rowKind, text string, still stands) {
+	b.add(feedRow{kind: kind, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, text: text, stands: still})
+}
+
+// tell adds news about a task to the running line. Where each member answers
+// alone, a task is only the place for one answer: who has which is noise.
+func (b *feedBuild) tell(rec agentproto.RoomRecord, verb, who, task string) {
+	if b.each {
+		return
+	}
+	if b.run.row == nil {
+		b.flush()
+	}
+	b.run.tell(rec, verb, who, task)
+}
+
+// buildChatFeed turns a room's records into its conversation, for a room
+// that grew out of one of the person's chats (fromChat) or was started fresh.
+// Everything somebody said is a message; runs of joins and of news about tasks
+// fold into one line. Steps show at the end of the chat while they go on, and
+// merges and checks on the message of the task they belong to.
+func buildChatFeed(e *agentchat.RoomEntry, tx locales.Messages, fromChat bool) []feedRow {
+	// A room that grew out of a chat has that chat's agent as its first
+	// member: it was there already, so it does not join.
+	b := &feedBuild{n: names{e: e, tx: tx}, each: e.Mode == agentproto.RoomModeEach, homeJoined: e.Home == "" || !fromChat, stuck: map[string]string{}}
+	for _, rec := range e.Records {
+		if rec.Trouble == nil {
+			delete(b.stuck, rec.Author)
+		}
+		switch {
+		case rec.Open != nil || rec.Say != nil || rec.Finished != nil:
+			b.words(rec)
+		case rec.Member != nil || rec.MemberLeft != nil:
+			b.comings(rec)
+		case rec.TaskAdd != nil:
+			b.tell(rec, taskAdded, rec.Author, rec.TaskAdd.ID)
+		case rec.Task != nil:
+			b.taskChange(rec)
+		default:
+			b.event(rec)
+		}
+	}
+	b.flush()
+	rows := b.rows
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].kind == rowFinished {
+			rows[i].last = true
+			break
+		}
+	}
+	for i := range rows {
+		if rows[i].bubble() {
+			rows[i].show = shownText(b.n, rows, i)
 		}
 	}
 	return rows
 }
 
-// appendTaskRow adds the row of one change to a task.
-func appendTaskRow(rows []feedRow, n names, rec agentproto.RoomRecord) []feedRow {
+// words adds what somebody said: the goal, a message, or a conclusion.
+func (b *feedBuild) words(rec agentproto.RoomRecord) {
+	row := feedRow{kind: rowMember, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author}
+	switch rec.Author {
+	case agentproto.RoomAuthorPerson:
+		row.kind = rowPerson
+	case agentproto.RoomAuthorKong:
+		row.kind = rowSystem
+	}
+	switch {
+	case rec.Open != nil:
+		row.text = rec.Open.Goal
+	case rec.Say != nil:
+		// The opening message repeats the goal already shown.
+		if rec.Say.Opening {
+			return
+		}
+		row.text, row.to, row.all, row.task, row.files = rec.Say.Text, rec.Say.To, rec.Say.All, rec.Say.Task, rec.Say.Files
+	case rec.Finished.Ended:
+		b.line(rec, rowSystem, b.n.tx.RoomEndedLine(), stands{})
+		return
+	default:
+		row.kind, row.text = rowFinished, rec.Finished.Conclusion
+	}
+	b.add(row)
+}
+
+// comings adds who joined and who left.
+func (b *feedBuild) comings(rec agentproto.RoomRecord) {
+	tx := b.n.tx
+	if left := rec.MemberLeft; left != nil {
+		text := tx.RoomLeftFmt(b.n.of(left.Member))
+		if kind, _ := agentproto.ParseRoomWhy(left.Why); kind == agentproto.RoomWhyRemoved {
+			text = tx.RoomYouRemovedFmt(b.n.of(left.Member))
+		} else if why := strings.TrimSpace(left.Why); why != "" {
+			text = tx.RoomLeftWhyFmt(b.n.of(left.Member), b.n.why(why))
+		}
+		b.line(rec, rowSystem, text, stands{})
+		return
+	}
+	if !b.homeJoined {
+		b.homeJoined = true
+		return
+	}
+	if b.joinedRow == nil {
+		b.flush()
+		b.joinedRow = &feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: agentproto.RoomAuthorKong}
+	}
+	b.joined = append(b.joined, rec.Member.Name)
+}
+
+// taskChange adds what happened to a task.
+func (b *feedBuild) taskChange(rec agentproto.RoomRecord) {
+	switch ch := rec.Task; ch.Action {
+	case agentproto.RoomTaskTake:
+		b.tell(rec, ch.Action, rec.Author, ch.Task)
+	case agentproto.RoomTaskGive:
+		b.tell(rec, ch.Action, ch.Member, ch.Task)
+	default:
+		row, ok := taskRow(b.n, rec)
+		if !ok {
+			return
+		}
+		if b.each && row.kind == rowTaskDone {
+			// The result reads as that member's answer.
+			if row.text == "" {
+				return
+			}
+			row.kind, row.task = rowMember, ""
+		}
+		b.add(row)
+	}
+}
+
+// event adds what happened to the room itself.
+func (b *feedBuild) event(rec agentproto.RoomRecord) {
+	n, tx := b.n, b.n.tx
+	switch {
+	case rec.Conflict != nil:
+		b.line(rec, rowWarn, tx.RoomConflictFmt(n.quoted(rec.Conflict.Task), strings.Join(rec.Conflict.Files, ", ")), stands{})
+	case rec.Pause != nil:
+		switch {
+		case !rec.Pause.On:
+			b.line(rec, rowSystem, tx.RoomResumed(), stands{})
+		case strings.TrimSpace(rec.Pause.Why) != "":
+			b.line(rec, rowWarn, tx.RoomPausedWhyFmt(n.why(rec.Pause.Why)), stands{paused: true})
+		case rec.Pause.By == agentproto.RoomAuthorPerson:
+			b.line(rec, rowSystem, tx.RoomPausedByYou(), stands{paused: true})
+		default:
+			b.line(rec, rowSystem, tx.RoomPausedByFmt(n.of(rec.Pause.By)), stands{paused: true})
+		}
+	case rec.Trouble != nil:
+		member, why := rec.Trouble.Member, n.why(rec.Trouble.Why)
+		if rec.Trouble.Clear {
+			delete(b.stuck, member)
+			b.line(rec, rowSystem, tx.RoomTroubleClearFmt(n.of(member)), stands{})
+			return
+		}
+		if b.stuck[member] == why {
+			return
+		}
+		b.stuck[member] = why
+		b.line(rec, rowWarn, tx.RoomTroubleFmt(n.of(member), why), stands{member: member})
+	case rec.Review != nil:
+		text := tx.RoomReviewFmt(n.of(rec.Review.Reviewer))
+		if b.each {
+			text = tx.RoomEachReviewFmt(n.of(rec.Review.Reviewer))
+		}
+		b.line(rec, rowSystem, text, stands{})
+	case rec.Brought != nil && rec.Brought.Commit != "":
+		b.line(rec, rowSystem, tx.RoomBroughtIntoFmt(n.e.BaseBranch, len(rec.Brought.Files)), stands{})
+	}
+}
+
+// shownText is what row i's bubble says, as Markdown.
+func shownText(n names, rows []feedRow, i int) string {
+	r := rows[i]
+	text := keepLines(boldMentions(n.tx, r.text, n.e.Members), r.kind == rowPerson)
+	to := ""
+	switch {
+	case r.all:
+		if !namesEveryone(n.tx, r.text) {
+			to = n.tx.RoomCardEveryone()
+		}
+	case r.kind == rowPerson && r.task != "":
+		// An answer right under its question needs no name.
+		if t, ok := n.e.Task(r.task); ok && t.Holder != "" && (i == 0 || rows[i-1].kind != rowQuestion || rows[i-1].task != r.task) {
+			to = n.of(t.Holder)
+		}
+	case r.to != "" && r.to != agentproto.RoomAuthorPerson:
+		if !slices.Contains(agentproto.MentionedMembers(r.text, n.e.Members), r.to) {
+			to = n.of(r.to)
+		}
+	}
+	if to == "" {
+		return text
+	}
+	sep := " "
+	if startsBlock(text) {
+		sep = "\n\n"
+	}
+	return "**@" + to + "**" + sep + text
+}
+
+// taskRow is the row of one change to a task, for the changes that have one of
+// their own.
+func taskRow(n names, rec agentproto.RoomRecord) (feedRow, bool) {
 	tx := n.tx
 	ch := rec.Task
-	title := n.task(ch.Task)
-	row := feedRow{kind: rowSystem, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, task: ch.Task}
+	title := n.quoted(ch.Task)
+	row := feedRow{kind: rowWarn, seq: rec.Seq, atMs: rec.AtMs, author: rec.Author, task: ch.Task}
 	switch ch.Action {
-	case agentproto.RoomTaskTake:
-		row.text, row.take = tx.RoomTookFmt(n.of(rec.Author), title), true
-		// Takes in a row share one line.
-		if last := len(rows) - 1; last >= 0 && rows[last].take {
-			rows[last].text += tx.RoomNamesSep() + row.text
-			return rows
-		}
-	case agentproto.RoomTaskGive:
-		row.text = tx.RoomGaveFmt(title, n.of(ch.Member))
-	case agentproto.RoomTaskStep:
-		step := strings.TrimSpace(ch.Step)
-		if step == "" && len(ch.Steps) > 0 {
-			return rows
-		}
-		row.kind, row.text = rowStep, step
 	case agentproto.RoomTaskFinish:
-		row.kind, row.text = rowTaskDone, ch.Result
+		row.kind, row.text = rowTaskDone, strings.TrimSpace(ch.Result)
+		return row, true
 	case agentproto.RoomTaskDrop:
-		row.kind = rowWarn
 		row.text = tx.RoomDroppedFmt(n.of(rec.Author), title)
 		if why := strings.TrimSpace(ch.Reason); why != "" {
-			row.text = tx.RoomDroppedWhyFmt(n.of(rec.Author), title, why)
+			row.text = tx.RoomDroppedWhyFmt(n.of(rec.Author), title, n.why(why))
 		}
 	case agentproto.RoomTaskAsk:
 		row.kind, row.text = rowQuestion, ch.Question
 	case agentproto.RoomTaskAnswer:
-		row.kind, row.text, row.to = rowPerson, ch.Answer, ""
+		row.kind, row.text = rowPerson, ch.Answer
 	case agentproto.RoomTaskWait:
-		row.kind = rowWarn
+		row.stands = stands{task: ch.Task}
 		row.text = tx.RoomWaitsFmt(title)
 		if why := strings.TrimSpace(ch.Reason); why != "" {
-			row.text = tx.RoomWaitsWhyFmt(title, why)
+			row.text = tx.RoomWaitsWhyFmt(title, n.why(why))
 		}
 	case agentproto.RoomTaskNote:
-		if strings.TrimSpace(ch.Note) == "" {
-			return rows
+		note := strings.TrimSpace(kit.MarkdownMarks.Replace(n.why(ch.Note)))
+		if note == "" {
+			return row, false
 		}
 		// A note is a compact line, so Markdown marks would show as typed.
-		row.text = n.of(rec.Author) + " · " + strings.TrimSpace(kit.MarkdownMarks.Replace(ch.Note))
+		row.kind, row.text = rowSystem, n.of(rec.Author)+" · "+note
 	default:
-		return rows
+		return row, false
 	}
-	if strings.TrimSpace(row.text) == "" && row.kind != rowTaskDone {
-		return rows
-	}
-	return append(rows, row)
+	return row, strings.TrimSpace(row.text) != ""
 }

@@ -339,7 +339,8 @@ type Host interface {
 	ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot
 	SetScheduledTasksError(serverID, errMsg string)
 	ScheduledTasksServerIDs() []string
-	DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session
+	DestinationSessionsForProject(projectID string) []agentproto.Session
+	ScheduledTaskEntityID(serverID, device, rawID string) string
 	RefreshScheduledTasksAsync(serverID string)
 	UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error))
 	SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error))

@@ -46,7 +46,7 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 					{AtMs: at(5 * time.Minute), Count: 2, Device: "keymacbook", Event: "path_changed", Reason: "cheaper", Path: "direct"},
 				},
 				Requests: []kongproto.RequestJournalEntry{
-					{AtMs: at(5 * time.Minute), Device: "keymacbook", Method: "fs.list", Lane: "normal", DurationMs: 10000, DeadlineMs: 10000, Outcome: "deadline_exceeded", Path: "relay", QueuedMs: 300},
+					{AtMs: at(5 * time.Minute), Device: "keymacbook", Method: "fs.list", Lane: "normal", DurationMs: 10000, DeadlineMs: 10000, Outcome: "deadline_exceeded", Path: "relay", QueuedMs: 300, StreamWaitMs: 9700},
 				},
 			},
 			Phones: []kongproto.MeshJournal{{
@@ -81,7 +81,7 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 		"slow 1",
 		"Old Mac: not read (offline)",
 		"iPhone → Studio  session.list (normal)  4.2s of 10s  ok  tailnet  (reply at 3.9s, handler 3.6s, 650 KB)",
-		"Studio → MacBook  fs.list (normal)  10s of 10s  deadline_exceeded  relay  (queued 300ms, no reply)",
+		"Studio → MacBook  fs.list (normal)  10s of 10s  deadline_exceeded  relay  (queued 300ms, waited for a stream 9.7s, no reply)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, out)

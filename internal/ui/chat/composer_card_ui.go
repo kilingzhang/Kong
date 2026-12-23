@@ -36,8 +36,12 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			return
 		}
 
-		a.renderComposerTouchPlusButton(c, fc, fc.iconTarget)
-		a.renderComposerAttachButton(c, fc, fc.iconTarget)
+		if fc.hive.on {
+			a.renderComposerHiveNoFiles(c, fc)
+		} else {
+			a.renderComposerTouchPlusButton(c, fc, fc.iconTarget)
+			a.renderComposerAttachButton(c, fc, fc.iconTarget)
+		}
 
 		showExpandToggle := !fc.isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() &&
 			(pv.CompFocus.ComposerExpanded || strings.Count(pv.Draft, "\n") >= 2 || utf8.RuneCountInString(pv.Draft) >= 72)
@@ -81,7 +85,8 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			})
 		}
 
-		if voice.Supported() || a.Host.Voice().DictationSupported() {
+		// On a computer the button records a file to attach.
+		if a.composerRecords() && (!fc.hive.on || !a.Host.IsDesktopPlatform()) {
 			voiceLbl := tx.AgentVoiceRecord()
 			if !a.Host.IsDesktopPlatform() {
 				voiceLbl = a.Host.Voice().MobileVoiceLabel(tx)
@@ -109,7 +114,20 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			})
 		}
 
+		if a.Host.IsDesktopPlatform() {
+			a.renderComposerHiveToggle(c, fc)
+		}
+		if fc.hive.on {
+			a.Host.HiveStart().RenderHiveWays(c, fc.hiveBox())
+		}
+
 		ui.Box(c).Grow(1).MinWidth(4)
+
+		if !a.Host.IsDesktopPlatform() {
+			// A phone has no room for the buttons a hive does not use, so what
+			// is on the left moves. Here the toggle stays under the finger.
+			a.renderComposerHiveToggle(c, fc)
+		}
 
 		if fc.vpFlags.shortKB {
 			hideKB := ui.ButtonBase(c.Key("composer-dismiss-kb-"+blk.ID)).
@@ -196,7 +214,7 @@ func (a *Controller) renderComposerInputRow(
 			if r := pv.TriggerUI.PendingTextReplace; r != nil {
 				pv.TriggerUI.PendingTextReplace = nil
 				in.ReplaceText(r.Start, r.End, r.Text)
-				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running, fc.isDraft)
+				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running || fc.hive.on, fc.isDraft)
 			}
 			if !voiceLocked {
 				autoSpaceComposerMarkerInput(in, pv)
@@ -223,7 +241,7 @@ func (a *Controller) renderComposerInputRow(
 			a.configureComposerTextAreaSizing(c, fc, inSlot, in)
 
 			if fc.vpFlags.compactCapsuleInline && pv.Draft == "" {
-				phSize := min(a.Host.ContentFontSize(), float32(15))
+				phSize := min(a.Host.ContentFontSize(), kit.FontHeading)
 				compactPh := fc.placeholderText
 				if fc.offeredSuggestion == "" {
 					compactPh = tx.AgentComposerCompactPlaceholder()
@@ -292,7 +310,7 @@ func (a *Controller) renderAgentComposerSessionPopovers(c *ui.Context, card ui.E
 	}
 	if !isDraft && found && a.paneSupports(deck.Blk, deck.Pv, sess.EffectiveEngine(), a.Host.SupportsNativeReviewForServer) {
 		a.renderAgentReviewPopover(c, AgentComposerDeckArgs{
-			T: deck.T, P: deck.P, Tones: deck.Tones, M: deck.M, Tx: deck.Tx, Pv: deck.Pv, Sess: sess,
+			T: deck.T, P: deck.P, Tones: deck.Tones, Tx: deck.Tx, Pv: deck.Pv, Sess: sess,
 		}, card)
 	}
 	if a.paneSupports(deck.Blk, deck.Pv, deck.effEngine, a.Host.SupportsHooksForServer) {
@@ -401,10 +419,11 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		barHeight: barHeight, iconTarget: iconTarget, availAboveKB: availAboveKB, look: a.composerLookOf(blk),
 		fireSend: fireSend, fireWithMode: fireWithMode, fireAlternate: fireAlternate,
 	}
+	a.syncHive(fc)
 	group.Children(func() {
 		var fileDragOver bool
 		pill := fc.look == composerLookPill
-		compactResting := !pill && a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
+		compactResting := !pill && !fc.hive.on && a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
 		cardBorderW := float32(0.75)
 		cardShadowY := float32(6)
 		cardShadowBlur := float32(24)
@@ -422,6 +441,9 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 			fileDragOver = a.handleAgentComposerDrop(c, blk.ID, card)
 		})
 		kit.ApplyHoverColorTransition(c, card)
+		if fc.hive.on && !disableMotion {
+			card.Transition(kit.HiveBoxSource(c, blk.ID))
+		}
 		card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
 			pv.ComposerCardBounds = r
 		})
@@ -446,7 +468,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		a.renderAgentComposerTriggerPopup(c, card, agentComposerTriggerPopupArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox, local: fc.local, Trig: trig, items: trigItems})
 		if blk != nil {
 			a.renderAgentComposerSessionPopovers(c, card, AgentComposerDeckArgs{
-				T: t, P: p, Tones: tones, M: kit.Metrics(a.Host.Density() == 1), Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: proj.RootPath, effEngine: effEngine,
+				T: t, P: p, Tones: tones, Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: proj.RootPath, effEngine: effEngine,
 			}, effSID, isDraft)
 		}
 		// A bot chat is only a conversation: its model, folder, and
@@ -467,7 +489,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 				a.renderAgentBottomContextStrip(c, agentBottomContextStripArgs{
 					T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, Proj: proj, HasProj: hasProj,
 					EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
-					columnWidth: args.columnWidth, sideChatRow: args.sideChatRow,
+					columnWidth: args.columnWidth, sideChatRow: args.sideChatRow, hive: fc.hive.on,
 				})
 			})
 		}

@@ -17,7 +17,6 @@ type decisionDeckRenderCtx struct {
 	sideTones    kit.AgentSidebarTones
 	surf         kit.AgentSurfaceSpec
 	statusColors kit.SidebarSessionColors
-	m            kit.UIMetrics
 	tx           locales.Messages
 	queue        []agentproto.Session
 	curIdx       int
@@ -29,7 +28,7 @@ type decisionDeckRenderCtx struct {
 }
 
 // RenderDecisionDeckOverlay draws the centered Decision Deck overlay above the main workspace.
-func (s *Controller) RenderDecisionDeckOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
+func (s *Controller) RenderDecisionDeckOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	tx := s.h.Tx(c)
 	tones := kit.AgentChatTones(s.h.Material(), t, p)
 	surf := s.h.AgentSurfaces(t, p)
@@ -73,7 +72,6 @@ func (s *Controller) RenderDecisionDeckOverlay(c *ui.Context, t *ui.Theme, p kit
 			sideTones:    kit.AgentSidebarTextTones(t, p),
 			surf:         surf,
 			statusColors: kit.SidebarSessionStatusColors(t.Dark),
-			m:            m,
 			tx:           tx,
 			queue:        queue,
 			curIdx:       curIdx,
@@ -228,16 +226,15 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 				}
 				if checkout.Label != "" || checkout.IsWorktree {
 					kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
-						Dark:          dc.t.Dark,
-						Palette:       dc.p,
-						Display:       checkout,
-						FontSize:      12,
-						IconSize:      11,
-						BadgeFontSize: 10,
-						PillHeight:    16,
-						LabelColor:    tones.Tertiary,
-						Shrink:        2,
-						Tooltip:       kit.SessionCheckoutTooltip(tx, checkout),
+						Dark:       dc.t.Dark,
+						Palette:    dc.p,
+						Display:    checkout,
+						FontSize:   kit.FontLabel,
+						IconSize:   11,
+						PillHeight: 16,
+						LabelColor: tones.Tertiary,
+						Shrink:     2,
+						Tooltip:    kit.SessionCheckoutTooltip(tx, checkout),
 					})
 				}
 				kit.EngineBrandIcon(effEngine).DrawView(c, 13, kit.EngineBrandColor(effEngine, dc.t.Dark, tones.Secondary, false, false), 0, false).

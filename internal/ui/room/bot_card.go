@@ -45,7 +45,7 @@ func (ctrl *Controller) RenderBotCard(c *ui.Context, args BotCardArgs) {
 					kit.AgentCollabIcon.View(c, 16, tones.Tertiary)
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, kit.FirstNonEmptyString(args.Title, tx.RoomOpenTitle())).FontSize(size + 1).FontWeight(600).TextColor(p.Text).MaxLines(2).Ellipsis("…")
+					ui.Text(c, kit.FirstNonEmptyString(args.Title, tx.RoomOpenTitle())).FontSize(kit.Larger(size)).FontWeight(kit.WeightStrong).TextColor(p.Text).MaxLines(2).Ellipsis("…")
 					ui.Text(c, tx.RoomMissingDesc()).FontSize(size).LineHeight(1.4).TextColor(tones.Secondary)
 				})
 			})
@@ -59,17 +59,10 @@ func (ctrl *Controller) RenderBotCard(c *ui.Context, args BotCardArgs) {
 			project = kit.ProjectDisplayName(tx, proj)
 		}
 		ui.Row(c).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
-				for i, m := range v.activeMembers() {
-					if i == 3 {
-						break
-					}
-					ui.Box(c).Margin(0, 0, 0, float32(min(i, 1))*-8).Children(func() { v.avatar(c, m, 28, true) })
-				}
-			})
+			kit.RenderHivePicture(c, Looks(e), 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.RoomBotCardOverFmt(project)).FontSize(size - 1).FontWeight(500).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-				ui.Text(c, kit.FirstNonEmptyString(e.Title, tx.RoomOpenTitle())).FontSize(size + 1).FontWeight(600).LineHeight(1.35).TextColor(p.Text).MaxLines(2).Ellipsis("…")
+				ui.Text(c, tx.RoomBotCardOverFmt(project)).FontSize(kit.Smaller(size)).FontWeight(kit.WeightMedium).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+				ui.Text(c, kit.FirstNonEmptyString(e.Title, tx.RoomOpenTitle())).FontSize(kit.Larger(size)).FontWeight(kit.WeightStrong).LineHeight(1.35).TextColor(p.Text).MaxLines(2).Ellipsis("…")
 			})
 			v.statePill(c)
 		})

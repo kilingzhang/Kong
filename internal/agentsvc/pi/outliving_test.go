@@ -52,6 +52,8 @@ func TestPiOutlivingToolBlocksIdleCloseAndClearsOnEnd(t *testing.T) {
 				id, _ := cmd["id"].(string)
 				typ, _ := cmd["type"].(string)
 				switch typ {
+				case "get_entries":
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": false, "error": "Unknown command: get_entries"})
 				case "get_available_models":
 					send(map[string]any{
 						"id": id, "type": "response", "command": typ, "success": true,

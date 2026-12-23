@@ -325,12 +325,12 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 	_, _, qPrimary, qRail := ctrl.translatedQuestionDisplay(qc.transView, qIdx, q)
 	if qPrimary != "" || q.Optional {
 		qWrap := ui.Column(c.Key("inline-q-question-wrap-"+req.ID+"-"+q.ID)).FillWidth().
-			Padding(2, 8, 2, 8).Gap(4).MinWidth(0)
+			Padding(2, 8, 2, 8).MinWidth(0)
 		if qProg < 0.999 {
 			qWrap.Opacity(qProg).Translate(qSlideX, 0)
 		}
 		qWrap.Children(func() {
-			qRow := ui.Row(c.Key("inline-q-question-row-" + req.ID + "-" + q.ID)).FillWidth().
+			qRow := ui.Row(c.Key("inline-q-question-row-"+req.ID+"-"+q.ID)).FillWidth().
 				Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0)
 			qRow.Children(func() {
 				if qPrimary != "" {
@@ -346,18 +346,17 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 					kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
 				}
 			})
-			if qRail != "" {
-				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
-					Theme:     qc.t,
-					Palette:   p,
-					Tones:     tones,
-					BlockID:   qc.blockID,
-					Key:       "inline-q-question-tr-" + req.ID + "-" + q.ID,
-					RailZh:    qRail,
-					Style:     AgentMarkdownChatStyle,
-					RailStyle: AgentMarkdownChatStyle,
-				})
-			}
+			ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+				Theme:     qc.t,
+				Palette:   p,
+				Tones:     tones,
+				BlockID:   qc.blockID,
+				Key:       "inline-q-question-tr-" + req.ID + "-" + q.ID,
+				RailZh:    qRail,
+				RailGap: 4,
+				Style:     AgentMarkdownChatStyle,
+				RailStyle: AgentMarkdownChatStyle,
+			})
 		})
 	}
 

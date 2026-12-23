@@ -235,7 +235,7 @@ func (h *testHost) HasIngressGatewayTarget() bool { return false }
 func (h *testHost) RemoteHosts() []RemoteHostInfo { return nil }
 func (h *testHost) SessionDevices(_ locales.Messages, sess agentproto.Session) kit.SessionDevices {
 	if sid := kit.AgentSessionServerID(sess); sid != kit.LocalServerID {
-		return kit.SessionDevices{Files: h.ServerLabel(sid)}
+		return kit.SessionDevices{Files: h.ServerLabel(sid), Engine: sess.EffectiveEngine()}
 	}
 	return kit.SessionDevices{}
 }
@@ -609,11 +609,10 @@ func TestSidebarResidentRemoteDesktopStrip(t *testing.T) {
 		dark := false
 		tTheme := &ui.Theme{Dark: dark}
 		p := kit.Colors(dark)
-		m := kit.Metrics(false)
 		tx := locales.In("zh-Hans")
 		ui.Column(c).Fill().Padding(12).Background(p.Canvas).Children(func() {
 			ui.Spacer(c)
-			ctrl.renderSidebarRemoteDesktopStrip(c, tTheme, p, m, tx)
+			ctrl.renderSidebarRemoteDesktopStrip(c, tTheme, p, tx)
 		})
 	}
 

@@ -17,6 +17,19 @@ import (
 	"time"
 )
 
+// listedTurns answers thread/turns/list in the order asked for, as Codex does.
+func listedTurns[T any](params json.RawMessage, oldestFirst []T) []T {
+	var in struct {
+		SortDirection string `json:"sortDirection"`
+	}
+	_ = json.Unmarshal(params, &in)
+	ordered := slices.Clone(oldestFirst)
+	if in.SortDirection == "desc" {
+		slices.Reverse(ordered)
+	}
+	return ordered
+}
+
 func newSideChatTestService(t *testing.T) (*agentsvc.Service, agentproto.Project, agentproto.Session) {
 	t.Helper()
 	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
@@ -841,7 +854,7 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 				"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "workspaceWrite"},
 			}
 		case "thread/turns/list":
-			result = map[string]any{"data": history}
+			result = map[string]any{"data": listedTurns(req.Params, history)}
 		case "turn/start":
 			history = append(history, next)
 			result = map[string]any{"turn": map[string]any{"id": nextID, "status": "inProgress", "items": []any{}}}
@@ -1064,7 +1077,7 @@ func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
 		case "thread/read":
 			result = map[string]any{"thread": m2ThreadWire("parent-thread", "/tmp", turns)}
 		case "thread/turns/list":
-			result = map[string]any{"data": turns}
+			result = map[string]any{"data": listedTurns(req.Params, turns)}
 		default:
 			return agentsvc.MockJSONRPCResponse{}, fmt.Errorf("unexpected method %s", req.Method)
 		}

@@ -3,7 +3,10 @@
 package acp
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"io"
 	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
@@ -35,6 +38,54 @@ func TestACPDriverReplayAllFixtures(t *testing.T) {
 	}
 }
 
+// refuseGrokExtensions answers the calls the recordings predate with "method not
+// found", so they never reach the strict transcript.
+func refuseGrokExtensions(next TransportFactory) TransportFactory {
+	return func(ctx context.Context, spec SpawnSpec) (StdioPipes, error) {
+		pipes, err := next(ctx, spec)
+		if err != nil {
+			return pipes, err
+		}
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		var mu sync.Mutex
+		write := func(line []byte) {
+			mu.Lock()
+			defer mu.Unlock()
+			_, _ = outW.Write(append(slices.Clone(line), '\n'))
+		}
+		stdin, stdout := pipes.Stdin, pipes.Stdout
+		go func() {
+			defer stdin.Close()
+			sc := bufio.NewScanner(inR)
+			sc.Buffer(nil, 4*1024*1024)
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) == nil && strings.HasPrefix(msg.Method, "_x.ai/") {
+					write([]byte(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"error":{"code":-32601,"message":"Method not found"}}`))
+					continue
+				}
+				if _, err := stdin.Write(append(slices.Clone(sc.Bytes()), '\n')); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			defer outW.Close()
+			sc := bufio.NewScanner(stdout)
+			sc.Buffer(nil, 4*1024*1024)
+			for sc.Scan() {
+				write(sc.Bytes())
+			}
+		}()
+		pipes.Stdin, pipes.Stdout = inW, outR
+		return pipes, nil
+	}
+}
+
 func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 	t.Helper()
 	tr, err := replay.LoadTranscript(fixturePath)
@@ -53,7 +104,7 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 
 	drv := NewDriver(Options{
 		KongExecutable:   "/usr/local/bin/kong",
-		TransportFactory: peer.Factory(),
+		TransportFactory: refuseGrokExtensions(peer.Factory()),
 	})
 	defer func() { _ = drv.Close() }()
 

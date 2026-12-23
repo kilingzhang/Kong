@@ -291,27 +291,54 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 		t.Fatalf("unexpected accepted offer result: %s", string(raw))
 	}
 
-	// 4. session_start with device_requirements routes via selectTaskDevice
+	// 4. session_start with device_requirements starts the session on the computer that fits
 	var pickedReqs kongproto.DeviceRequirements
-	svc.selectTaskDevice = func(_ context.Context, reqs kongproto.DeviceRequirements, _ string) (string, error) {
+	picked := "peer-gpu-1"
+	svc.elsewhere.selectTaskDevice = func(_ context.Context, reqs kongproto.DeviceRequirements, _ string) (string, error) {
 		pickedReqs = reqs
-		return "peer-gpu-1", nil
+		return picked, nil
 	}
-	raw, err = svc.HandleSessionStartMCP(context.Background(), rootSess.ID, json.RawMessage(`{"title":"GPU Eval","prompt":"Run eval","device_requirements":{"labels":["gpu"]},"wake_when_done":true}`))
-	if err != nil {
-		t.Fatalf("session_start device_requirements: %v", err)
-	}
+	var sent agentproto.SessionToolInput
+	svc.SetSessionDirectory(SessionDirectory{
+		Self: "here",
+		Computers: func() []SessionComputer {
+			return []SessionComputer{{HostID: "peer-gpu-1", Name: "GPU box", Online: true}}
+		},
+		Call: func(_ context.Context, _ string, in agentproto.SessionToolInput) (json.RawMessage, error) {
+			sent = in
+			return json.RawMessage(`{"session_id":"sess-gpu","title":"GPU Eval","status":"running"}`), nil
+		},
+	})
 	var gpuStarted struct {
 		SessionID    string `json:"session_id"`
 		ServerID     string `json:"server_id"`
 		WakeWhenDone bool   `json:"wake_when_done"`
 	}
-	if err := json.Unmarshal(raw, &gpuStarted); err != nil || gpuStarted.ServerID != "peer-gpu-1" || !gpuStarted.WakeWhenDone {
+	startGPU := func() {
+		t.Helper()
+		raw, err = svc.HandleSessionStartMCP(context.Background(), rootSess.ID, json.RawMessage(`{"title":"GPU Eval","prompt":"Run eval","device_requirements":{"labels":["gpu"]},"wake_when_done":true}`))
+		if err != nil {
+			t.Fatalf("session_start device_requirements: %v", err)
+		}
+		gpuStarted.ServerID = ""
+		if err := json.Unmarshal(raw, &gpuStarted); err != nil || !gpuStarted.WakeWhenDone {
+			t.Fatalf("unexpected device_requirements start result: %s", string(raw))
+		}
+	}
+	startGPU()
+	if gpuStarted.SessionID != "sess-gpu" || gpuStarted.ServerID != "peer-gpu-1" {
 		t.Fatalf("unexpected device_requirements start result: %s", string(raw))
 	}
 	if len(pickedReqs.Labels) != 1 || pickedReqs.Labels[0] != "gpu" {
 		t.Fatalf("expected device_requirements labels=[gpu], got %+v", pickedReqs)
 	}
+	if sent.Tool != agentproto.CtrlMCPToolSessionStart || !strings.Contains(string(sent.Args), `"project_host":"here"`) || sent.Caller.Session.ID != rootSess.ID || sent.Caller.Ask == nil {
+		t.Fatalf("the other computer was asked %s %s for %+v, want a chat in this computer's project with the ask", sent.Tool, sent.Args, sent.Caller)
+	}
+	svc.withdrawAsks(rootSess.ID, "sess-gpu")
+	svc.SetSessionDirectory(SessionDirectory{})
+	picked = "local"
+	startGPU()
 
 	// 5. session_list(linked_to=...) filters to connected lineage/fork/spawned family
 	forked, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{

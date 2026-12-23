@@ -56,7 +56,7 @@ func (w *Controller) AgentBlockEffectiveServerAndRoot(blk *kit.UIBlock) (serverI
 			serverID, _ = kit.SplitServerEntityID(p.ID)
 			return kit.NormalizeServerID(serverID), rootPath, proj, true
 		}
-		serverID = w.host.BlockWorkspaceServerID(blk)
+		serverID = w.host.BlockFilesServerID(blk)
 		if blk.ProjectID != "" {
 			if p, ok := w.host.FindProject(blk.ProjectID); ok {
 				proj = p

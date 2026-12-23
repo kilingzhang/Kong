@@ -15,7 +15,6 @@ type AgentComposerDeckArgs struct {
 	Tones         kit.AgentTones
 	Surf          kit.AgentSurfaceSpec
 	Tx            locales.Messages
-	M             kit.UIMetrics
 	Blk           *kit.UIBlock
 	BlockID       string
 	Pv            *PaneView
@@ -138,6 +137,8 @@ type AgentTurnEnqueueReq struct {
 	// forceModel marks Model as authoritative even when empty, selecting the
 	// provider default instead of inheriting the current model.
 	forceModel bool
+	// declineRequestIDs are the approval cards the steering message redirects.
+	declineRequestIDs []string
 }
 
 type agentUserMsgBodyArgs struct {
@@ -237,6 +238,9 @@ type PanelSelectionOverlayArgs struct {
 	Blk        *kit.UIBlock
 	OwnerChat  *kit.UIBlock
 	SurfaceKey string
+	// Quote takes a quote of the selected text, for a pane with a message box
+	// of its own.
+	Quote func(text string)
 }
 
 type agentMarkdownLinkArgs struct {
@@ -286,7 +290,6 @@ type agentNewSessionPaneArgs struct {
 	T          *ui.Theme
 	P          kit.Palette
 	Tones      kit.AgentTones
-	M          kit.UIMetrics
 	Tx         locales.Messages
 	Blk        *kit.UIBlock
 	Pv         *PaneView
@@ -300,7 +303,6 @@ type AgentEmptyPaneArgs struct {
 	T     *ui.Theme
 	Tones kit.AgentTones
 	P     kit.Palette
-	M     kit.UIMetrics
 	Tx    locales.Messages
 	Blk   *kit.UIBlock
 	Pv    *PaneView

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"kong/internal/agentproto"
@@ -13,11 +14,18 @@ import (
 // used in Persistent mode). Nothing waits for the answer, so the card holds up
 // no turn. The answer reaches the agent as the user's message: into the turn
 // under way, or as a new turn when it has ended. Skip closes the card and sends
-// nothing. This follows T3 Code's message-mode questions.
+// nothing. This follows T3 Code's message-mode questions, which also means the
+// open cards come back after Kong restarts.
 
 // MessageQuestionIDPrefix begins the id of such a card. The rest is the id of
 // the agent's question item, so the same question opens one card.
 const MessageQuestionIDPrefix = "async-question:"
+
+// The open cards are kept together as one record of the store.
+const (
+	messageQuestionStateNS  = "message_questions"
+	messageQuestionStateKey = "open"
+)
 
 // OpenMessageQuestion shows a question the agent asked without waiting.
 func (s *Service) OpenMessageQuestion(req agentproto.PendingRequest) {
@@ -40,6 +48,7 @@ func (s *Service) OpenMessageQuestion(req agentproto.PendingRequest) {
 	}
 	s.reqs.pendingReqs[req.ID] = &pendingRequestEntry{req: req, byMessage: true}
 	s.reqs.reqMu.Unlock()
+	s.saveMessageQuestions()
 	shown := clonePendingRequest(req)
 	s.emitEvent(agentproto.SessionEvent{
 		Type: "request_opened", SessionID: shown.SessionID, ThreadID: shown.ThreadID, TurnID: shown.TurnID,
@@ -59,6 +68,7 @@ func (s *Service) answerMessageQuestion(ctx context.Context, req agentproto.Pend
 	if text == "" {
 		outcome = "cancelled"
 	}
+	s.saveMessageQuestions()
 	s.emitEvent(agentproto.SessionEvent{
 		Type: "request_resolved", SessionID: req.SessionID, ThreadID: req.ThreadID, TurnID: req.TurnID, ItemID: req.ItemID,
 		RequestID: req.ID, RequestKind: req.Kind, Outcome: outcome, HandlerAttribution: "user",
@@ -108,9 +118,63 @@ func (s *Service) dropMessageQuestions(sessionID string) {
 		}
 	}
 	s.reqs.reqMu.Unlock()
+	if len(dropped) > 0 {
+		s.saveMessageQuestions()
+	}
 	for _, req := range dropped {
 		s.emitEvent(agentproto.SessionEvent{
 			Type: "request_resolved", SessionID: req.SessionID, RequestID: req.ID, RequestKind: req.Kind, Outcome: "cancelled",
 		})
+	}
+}
+
+// saveMessageQuestions records the open cards. saveMu keeps an older list from
+// being written over a newer one.
+func (s *Service) saveMessageQuestions() {
+	if s.db == nil {
+		return
+	}
+	s.reqs.questionSaveMu.Lock()
+	defer s.reqs.questionSaveMu.Unlock()
+	open := []agentproto.PendingRequest{}
+	s.reqs.reqMu.Lock()
+	for _, entry := range s.reqs.pendingReqs {
+		if entry.byMessage {
+			open = append(open, clonePendingRequest(entry.req))
+		}
+	}
+	s.reqs.reqMu.Unlock()
+	raw, err := json.Marshal(open)
+	if err == nil {
+		err = s.db.PutEngineSessionState(messageQuestionStateNS, messageQuestionStateKey, string(raw), s.currentTime().UnixMilli())
+	}
+	if err != nil {
+		s.diagEvent("agent", "message_question.persist_failed", map[string]any{"error": err.Error()})
+	}
+}
+
+// restoreMessageQuestions brings the open cards back when Kong starts. A card
+// whose session was archived or removed since stays closed.
+func (s *Service) restoreMessageQuestions() {
+	if s.db == nil {
+		return
+	}
+	raw, _, ok, err := s.db.GetEngineSessionState(messageQuestionStateNS, messageQuestionStateKey)
+	var open []agentproto.PendingRequest
+	if err == nil && ok {
+		err = json.Unmarshal([]byte(raw), &open)
+	}
+	if err != nil {
+		s.diagEvent("agent", "message_question.restore_failed", map[string]any{"error": err.Error()})
+		return
+	}
+	for _, req := range open {
+		sess, _, found := s.store.FindSession(req.SessionID)
+		if !found || sess.ArchivedAt != nil {
+			continue
+		}
+		s.reqs.reqMu.Lock()
+		s.reqs.pendingReqs[req.ID] = &pendingRequestEntry{req: req, byMessage: true}
+		s.reqs.reqMu.Unlock()
 	}
 }

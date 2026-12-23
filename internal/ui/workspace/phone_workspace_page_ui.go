@@ -362,7 +362,7 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 			if title == "" {
 				title = tx.AgentSideChatFleeting()
 			}
-			titleSize := float32(13)
+			titleSize := kit.FontBody
 			if touch {
 				titleSize = kit.FontReading
 			}

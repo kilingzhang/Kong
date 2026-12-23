@@ -84,6 +84,9 @@ type claudeStreamDecodeState struct {
 	emittedAssistantText   bool
 	compactionItemID       string
 	lastMsgUUID            string
+	anchorTurnID           string // the turn anchorPrompt and anchorEnd belong to
+	anchorPrompt           string
+	anchorEnd              string // the turn's newest top-level answer message
 }
 
 type claudeTaskTrackerState struct {

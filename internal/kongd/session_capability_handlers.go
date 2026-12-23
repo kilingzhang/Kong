@@ -38,21 +38,12 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionList, err)
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		if res, handled, err := s.readSessionOnPeer(ctx, svc, caller.SessionID, args); handled {
-			return res, mapSessionCapErr(ctrlmcp.ToolSessionRead, err)
-		}
-		res, err := svc.HandleSessionReadMCP(ctx, caller.SessionID, args)
-		if err != nil {
-			return nil, mapSessionCapErr(ctrlmcp.ToolSessionRead, err)
-		}
-		return s.attachUsageLimitsIfRequested(ctx, args, res), nil
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionSearch, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleSessionSearchMCP(ctx, caller.SessionID, args)
-		return res, mapSessionCapErr(ctrlmcp.ToolSessionSearch, err)
-	})
+	for name, run := range s.sessionTools() {
+		_ = gw.SetToolHandler(name, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+			res, err := run(ctx, caller.SessionID, args)
+			return res, mapSessionCapErr(name, err)
+		})
+	}
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolSessionTargets, func(ctx context.Context, _ ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
@@ -64,32 +55,14 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return s.handleSessionTargetsCapability(ctx, strings.TrimSpace(in.ProjectRoot))
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionStart, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleSessionStartMCP(ctx, caller.SessionID, args)
-		return res, mapSessionCapErr(ctrlmcp.ToolSessionStart, err)
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionSend, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleSessionSendMCP(ctx, caller.SessionID, args)
-		return res, mapSessionCapErr(ctrlmcp.ToolSessionSend, err)
-	})
-
 	_ = gw.SetToolHandler(ctrlmcp.ToolSessionHandoff, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := svc.HandleSessionHandoffMCP(ctx, caller.SessionID, args)
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionHandoff, err)
 	})
 
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionUpdate, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleSessionUpdateMCP(ctx, caller.SessionID, args)
-		return res, mapSessionCapErr(ctrlmcp.ToolSessionUpdate, err)
-	})
-
-	_ = gw.SetToolHandler(ctrlmcp.ToolSessionDelete, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		res, err := svc.HandleSessionDeleteMCP(ctx, caller.SessionID, args)
-		return res, mapSessionCapErr(ctrlmcp.ToolSessionDelete, err)
-	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
 	gw.SetBotToolCheck(svc.CheckBotTool)
+	gw.SetOwnerForwarder(svc.CallOwnerTool)
 	s.registerKongAPITool(gw, svc)
 	s.registerAttachedWorkspaceControlHandlers(gw)
 }
@@ -120,11 +93,14 @@ func (s *Server) handleSessionTargetsCapability(ctx context.Context, projectRoot
 	localCard := s.currentNodeCardLocked()
 	s.mu.Unlock()
 
-	resources := s.localDeviceResources(projectRoot)
+	resources := s.localDeviceResources()
 	var accessible *bool
 	if projectRoot != "" {
-		ok := resources.WorkspaceAvailable
+		ok := folderOpens(projectRoot)
 		accessible = &ok
+		if ok {
+			resources.FreeDiskBytes = deviceFreeDisk(projectRoot)
+		}
 	}
 
 	localOS := runtime.GOOS

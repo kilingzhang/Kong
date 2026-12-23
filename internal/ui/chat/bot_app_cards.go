@@ -230,7 +230,7 @@ func (a *Controller) renderBotDraft(c *ui.Context, args botTimelineRowArgs) {
 		if email && !d.Reply {
 			field("subject", tx.BotsDraftSubject(), &ed.subject)
 		}
-		kit.SettingsTextArea(c, "bot-draft-body-"+d.ID, &ed.body, tx.BotsDraftText(), 84, 320).FontSize(size + .5).TextColor(p.Text).
+		kit.SettingsTextArea(c, "bot-draft-body-"+d.ID, &ed.body, tx.BotsDraftText(), 84, 320).FontSize(size).TextColor(p.Text).
 			MaxLength(agentproto.MaxBotDraftBodyRunes).Disabled(ed.busy)
 		a.renderDraftFiles(c, args, d)
 	}

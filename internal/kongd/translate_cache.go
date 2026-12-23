@@ -399,6 +399,17 @@ func (tp *translatePlugin) storeBatchToChinese(texts, outs []string, provKey, mo
 	})
 }
 
+func translationDocumentCacheKey(op, piece string) string {
+	return hashTranslationCacheParts("v1", "document", op, strings.TrimSpace(piece))
+}
+
+func (tp *translatePlugin) lookupDocumentPiece(op, piece string) (translationCacheEntry, bool) {
+	if tp == nil || tp.cache == nil || strings.TrimSpace(piece) == "" {
+		return translationCacheEntry{}, false
+	}
+	return tp.cache.get(tp.cacheDB(), translationDocumentCacheKey(op, piece))
+}
+
 func (tp *translatePlugin) lookupSegmentsToEnglish(segs []translate.BatchSegment, contextHint string) ([]string, string, string, bool) {
 	if tp == nil || tp.cache == nil || len(segs) == 0 {
 		return nil, "", "", false
@@ -480,6 +491,18 @@ func (tp *translatePlugin) lookupInvokeCache(in kongrpc.MeshTranslateInvokeInput
 	if tp == nil || tp.cache == nil {
 		return kongrpc.MeshTranslateInvokeOutput{}, false
 	}
+	if in.Document {
+		out := kongrpc.MeshTranslateInvokeOutput{Cached: true}
+		for _, seg := range in.Batch {
+			ent, ok := tp.lookupDocumentPiece(in.Op, seg.Text)
+			if !ok {
+				return kongrpc.MeshTranslateInvokeOutput{}, false
+			}
+			out.BatchTranslated = append(out.BatchTranslated, ent.Translated)
+			out.ProviderKey, out.Model = ent.ProviderKey, ent.Model
+		}
+		return out, len(in.Batch) > 0
+	}
 	switch in.Op {
 	case "analyze_chinese":
 		if len(in.Batch) > 0 {
@@ -553,6 +576,17 @@ func (tp *translatePlugin) lookupInvokeCache(in kongrpc.MeshTranslateInvokeInput
 
 func (tp *translatePlugin) storeInvokeCache(in kongrpc.MeshTranslateInvokeInput, out kongrpc.MeshTranslateInvokeOutput) {
 	if tp == nil || tp.cache == nil {
+		return
+	}
+	if in.Document {
+		if len(out.BatchTranslated) != len(in.Batch) {
+			return
+		}
+		for i, seg := range in.Batch {
+			tp.cache.put(tp.cacheDB(), translationDocumentCacheKey(in.Op, seg.Text), translationCacheEntry{
+				Op: in.Op, Translated: out.BatchTranslated[i], ProviderKey: out.ProviderKey, Model: out.Model,
+			})
+		}
 		return
 	}
 	switch in.Op {

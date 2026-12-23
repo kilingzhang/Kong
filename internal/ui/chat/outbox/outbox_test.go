@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -398,5 +399,29 @@ func TestOutboxSettlesEntriesTheServerAlreadyDelivered(t *testing.T) {
 		if e.ID == delivered.ID {
 			t.Fatalf("delivered entry %q still stored after drain", delivered.ID)
 		}
+	}
+}
+
+func TestLockedOutboxIsReadAgain(t *testing.T) {
+	host := &fakeOutboxHost{stateDir: t.TempDir(), offline: true}
+	path := filepath.Join(host.stateDir, OutboxFileName)
+	writeOutboxDiskSnapshot(path, []Entry{{ID: "e1", SessionID: "s1", Prompt: "hello", State: StateQueued}})
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Skip("this user reads files without permission")
+	}
+	c := NewController(host)
+	c.ensureLoaded()
+	if len(c.entries) != 0 || c.loaded {
+		t.Fatalf("a locked file is not an empty queue: entries=%d loaded=%v", len(c.entries), c.loaded)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.ensureLoaded()
+	if len(c.entries) != 1 || c.entries[0].ID != "e1" {
+		t.Fatalf("the queued message must be back, got %+v", c.entries)
 	}
 }

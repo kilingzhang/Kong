@@ -1159,7 +1159,7 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 			Phase:      PhaseExecute,
 			ActivePlan: "Old interrupted plan",
 		}
-		crashed.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "thr-1", 1)
+		crashed.BindProviderThread(agentproto.DriverCodex, "codex:default", "thr-1", 1)
 		host.putSession(crashed)
 
 		// User-initiated turn (!IsSchedulerTurn) must auto-heal back to PhasePlan + planner profile.
@@ -1234,7 +1234,7 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		claudeExecSess.UserSelection.Driver = agentproto.DriverClaude
 		claudeExecSess.ProviderThreads = nil
 		claudeExecSess.ActiveThreadRef = ""
-		claudeExecSess.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 1)
+		claudeExecSess.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-1", 1)
 		claudeHost := newMockHost()
 		claudeHost.putSession(claudeExecSess)
 		_, _ = claudeHost.profiles.Upsert(agentproto.ExecutionProfile{

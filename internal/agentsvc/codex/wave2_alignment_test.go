@@ -199,7 +199,7 @@ func TestWave2CodexRuntimeWiring(t *testing.T) {
 		t.Fatalf("ensureThreadForSessionWithMCP = %q, err=%v", tid, err)
 	}
 	_, _, _ = svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "thr-m2", time.Now().UnixMilli())
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "thr-m2", time.Now().UnixMilli())
 		return true
 	})
 	latestSess, _, _ := svc.FindSessionByID(sess.ID)

@@ -639,7 +639,7 @@ func (s *Service) sendInternalSteer(sessionID, text string) (sent <-chan struct{
 			defer close(done)
 			rpcCtx, cancel := context.WithTimeout(runCtx, turnRPCWaitTimeout)
 			defer cancel()
-			_, _, _ = ps.SteerTurn(rpcCtx, ProviderTurnRequest{
+			_, _, _ = ps.SteerTurn(rpcCtx, s.givenTurn(ProviderTurnRequest{
 				SessionID:   sessionID,
 				TurnIDHint:  expectedTurnID,
 				Prompt:      wireText,
@@ -648,7 +648,7 @@ func (s *Service) sendInternalSteer(sessionID, text string) (sent <-chan struct{
 				Effort:      effort,
 				ServiceTier: serviceTier,
 				RuntimeMode: runtimeMode,
-			})
+			}))
 		}()
 		return done, nil
 	}

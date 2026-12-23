@@ -7,8 +7,6 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -53,8 +51,6 @@ func newAntigravitySession(drv *Driver, cfg agentsvc.ProviderSessionConfig) *ses
 func (s *session) Driver() string { return agentproto.DriverACP }
 
 func (s *session) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-
-func (s *session) ServerID() string { return s.cfg.ServerID }
 
 func (s *session) NativeThreadID() string {
 	if s.svc != nil {
@@ -244,16 +240,8 @@ func (s *session) ForkSession(_ context.Context, _ agentsvc.ProviderForkOptions)
 }
 
 func (s *session) Close() error {
-	tid := s.NativeThreadID()
 	s.mu.Lock()
 	s.alive = false
 	s.mu.Unlock()
-	if s.cfg.Ephemeral && s.drv != nil && strings.TrimSpace(tid) != "" {
-		acpDir := s.drv.antigravityACPDataDir()
-		if acpDir != "" {
-			_ = os.RemoveAll(filepath.Join(acpDir, "brain", tid))
-			_ = os.Remove(filepath.Join(acpDir, "conversations", tid+".pb"))
-		}
-	}
 	return nil
 }

@@ -4,6 +4,8 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"sync"
 
 	"kong/internal/kongproto"
@@ -11,9 +13,10 @@ import (
 	"kong/internal/pathfmt"
 )
 
-// selectTaskDevice runs only for an explicit automatic placement request. The
-// returned server ID is pinned to the new session before it starts executing.
-func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.DeviceRequirements, projectRoot string) (string, error) {
+// selectTaskDevice picks the computer that runs an agent for whoever left that
+// to Kong. projectHost is the one with the project, empty for this one; any
+// other has to be able to open its files.
+func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.DeviceRequirements, projectHost string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -23,10 +26,12 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 	requirements = requirements.Normalized()
 	s.mu.Lock()
 	localCard := s.currentNodeCardLocked()
+	projectHost = pathfmt.FirstNonEmptyString(strings.TrimSpace(projectHost), s.hostID)
+	atHome := projectHost == s.hostID
 	s.mu.Unlock()
 	var best taskDeviceChoice
-	if requirements.MatchesCard(localCard) {
-		sample := s.localDeviceResources(projectRoot)
+	if requirements.MatchesCard(localCard) && (atHome || opensOtherFiles(localCard)) {
+		sample := s.localDeviceResources()
 		if requirements.MatchesResources(sample) {
 			best = taskDeviceChoice{id: pathfmt.LocalServerID, activeTurns: sample.ActiveTurns}
 			if best.activeTurns == 0 {
@@ -38,13 +43,13 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 	// Only already-connected peers with matching static attributes need a live
 	// request. The calls run at once, outside the mesh locks; the probe's short
 	// budget in the method table keeps a slow device from holding the choice.
-	peers := s.transports.peerHub.taskDevicePeers(requirements)
+	peers := s.transports.peerHub.taskDevicePeers(requirements, projectHost)
 	var probes sync.WaitGroup
 	choices := make([]taskDeviceChoice, len(peers))
 	for i, peer := range peers {
 		probes.Go(func() {
 			var sample kongproto.DeviceResources
-			err := peer.client.Call(ctx, "mesh.device.resources", map[string]string{"project_root": projectRoot}, &sample)
+			err := peer.client.Call(ctx, "mesh.device.resources", struct{}{}, &sample)
 			if err == nil && requirements.MatchesResources(sample) {
 				choices[i] = taskDeviceChoice{id: peer.id, activeTurns: sample.ActiveTurns}
 			}
@@ -60,9 +65,41 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 		}
 	}
 	if best.id == "" {
-		return "", kongproto.NewAPIError(kongproto.ErrCodeNoMatchingDevice, 409, "no online device meets the task requirements and can open the project directory")
+		return "", kongproto.NewAPIError(kongproto.ErrCodeNoMatchingDevice, 409, "no online device meets the task requirements and can open the project's files")
 	}
 	return best.id, nil
+}
+
+// opensOtherFiles reports whether a computer can work in the project folder of
+// another one.
+func opensOtherFiles(card kongproto.NodeCard) bool {
+	return card.Capabilities.MountStatus() == kongproto.AttachedWorkspaceStatusReady
+}
+
+// registerDevicePick has the app learn which computer Kong picks for a new
+// chat, which it then makes there.
+func (s *Server) registerDevicePick() {
+	s.RegisterMethod("mesh.device.pick", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		if !isYourDevice(p) {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Device management requires authentication.")
+		}
+		var in struct {
+			Requirements kongproto.DeviceRequirements `json:"requirements"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		}
+		id, err := s.selectTaskDevice(ctx, in.Requirements, "")
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		if id == pathfmt.LocalServerID {
+			s.mu.Lock()
+			id = s.hostID
+			s.mu.Unlock()
+		}
+		return map[string]string{"host_id": id}, nil
+	})
 }
 
 type taskDevicePeer struct {
@@ -70,7 +107,7 @@ type taskDevicePeer struct {
 	client *kongrpc.Client
 }
 
-func (h *peerHub) taskDevicePeers(requirements kongproto.DeviceRequirements) []taskDevicePeer {
+func (h *peerHub) taskDevicePeers(requirements kongproto.DeviceRequirements, projectHost string) []taskDevicePeer {
 	if h == nil {
 		return nil
 	}
@@ -81,7 +118,9 @@ func (h *peerHub) taskDevicePeers(requirements kongproto.DeviceRequirements) []t
 		p.mu.RLock()
 		if p.online && p.client != nil && !p.closed && !p.record.Disabled && !p.caps.selfLoop &&
 			!p.presence.dormant && p.presence.state != kongproto.NodePresenceRestarting && p.caps.card != nil && requirements.MatchesCard(*p.caps.card) {
-			peers = append(peers, taskDevicePeer{id: pathfmt.FirstNonEmptyString(p.hostID, id), client: p.client})
+			if id := pathfmt.FirstNonEmptyString(p.hostID, id); id == projectHost || opensOtherFiles(*p.caps.card) {
+				peers = append(peers, taskDevicePeer{id: id, client: p.client})
+			}
 		}
 		p.mu.RUnlock()
 	}

@@ -110,7 +110,7 @@ func TestExplorerSplitOverviewAndPinToTab(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Pane).Children(func() {
 			ex.RenderExplorerBlock(c, RenderExplorerOpts{
-				Theme: c.Theme(), Palette: p, Metrics: kit.Metrics(false), BlockID: blk.ID, PaneW: paneW,
+				Theme: c.Theme(), Palette: p, BlockID: blk.ID, PaneW: paneW,
 			})
 		})
 	}
@@ -330,7 +330,7 @@ func TestFilePreviewEditSaveConflictAndOutlineAndImageZoom(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Pane).Children(func() {
 			ex.RenderExplorerBlock(c, RenderExplorerOpts{
-				Theme: c.Theme(), Palette: p, Metrics: kit.Metrics(false), BlockID: blk.ID, PaneW: 940,
+				Theme: c.Theme(), Palette: p, BlockID: blk.ID, PaneW: 940,
 			})
 		})
 	}
@@ -367,7 +367,7 @@ func TestFilePreviewEditSaveConflictAndOutlineAndImageZoom(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Pane).Children(func() {
 			ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-				Theme: c.Theme(), Palette: p, Metrics: kit.Metrics(false), BlockID: "fp-md", PaneW: 720,
+				Theme: c.Theme(), Palette: p, BlockID: "fp-md", PaneW: 720,
 			})
 		})
 	}, 720, 560)
@@ -384,7 +384,7 @@ func TestFilePreviewEditSaveConflictAndOutlineAndImageZoom(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Pane).Children(func() {
 			ex.RenderFilePreviewBlock(c, RenderPreviewOpts{
-				Theme: c.Theme(), Palette: p, Metrics: kit.Metrics(false), BlockID: "fp-img", PaneW: 720,
+				Theme: c.Theme(), Palette: p, BlockID: "fp-img", PaneW: 720,
 			})
 		})
 	}, 720, 540)

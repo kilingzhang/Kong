@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
@@ -177,17 +176,7 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 		if s.agent.SessionHasActiveWork(in.SessionID) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "cannot switch worktree while a turn is running")
 		}
-		wt := strings.TrimSpace(in.WorktreePath)
-		br := strings.TrimSpace(in.Branch)
-		if br == "" {
-			if out, _, err := runGitWithTimeout(ctx, 2*time.Second, wt, "", "branch", "--show-current"); err == nil {
-				br = strings.TrimSpace(out)
-			}
-		}
-		updated, snap, err := s.agent.UpdateSessionWorkspace(in.SessionID, agentproto.SessionWorkspacePatch{
-			WorktreePath: &wt,
-			Branch:       &br,
-		})
+		updated, snap, err := s.agent.UseCheckout(ctx, in.SessionID, in.WorktreePath, in.Branch)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

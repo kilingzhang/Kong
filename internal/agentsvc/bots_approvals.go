@@ -63,11 +63,11 @@ func (r *botRefusals) forget(sessionID string) {
 }
 
 // isBotSession reports a session of a Bot: its chat, or work it started.
-func (s *Service) isBotSession(sessionID string) bool {
+func (s *Service) isBotSession(ctx context.Context, sessionID string) bool {
 	if s == nil || s.bots == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	sess, _, ok := s.store.FindSession(sessionID)
+	sess, ok := s.botSession(ctx, sessionID)
 	return ok && sess.BotID != ""
 }
 
@@ -88,7 +88,9 @@ func (s *Service) noteBotUserMessage(sessionID, prompt, messageID string) {
 	if agentproto.IsBotAskID(messageID) || strings.HasPrefix(messageID, agentproto.BotAnswerIDPrefix) {
 		return
 	}
-	s.noteUserWrote(sess.BotID)
+	if sess.BotHost == "" {
+		s.noteUserWrote(sess.BotID)
+	}
 	s.bots.refused.forget(sess.ID)
 	s.answerCardsInWords(sess.ID, strings.TrimSpace(citation.PromptDisplayText(agentproto.StripConversationContext(prompt, sess))))
 }
@@ -137,10 +139,11 @@ func (s *Service) settleBotRequest(ctx context.Context, req *agentproto.PendingR
 	if ofKong && !fromGateway && !confirms {
 		return run()
 	}
-	sess, proj, ok := s.store.FindSession(req.SessionID)
+	sess, ok := s.botSession(ctx, req.SessionID)
 	if !ok {
 		return nil, false
 	}
+	_, proj, _ := s.store.FindSession(sess.ID)
 	// What the user allowed on a card runs now, once.
 	allowed := func() (any, bool) {
 		d, ok := s.takeBotOK(sess.ID, botAskKey(*req))
@@ -174,7 +177,7 @@ func (s *Service) settleBotRequest(ctx context.Context, req *agentproto.PendingR
 	if req.Card != nil {
 		return nil, false // about a computer: only the user says
 	}
-	a.InPlace = a.Kind == botaction.KindFiles && sess.UserSelection.ServerID == "" &&
+	a.InPlace = a.Kind == botaction.KindFiles &&
 		botaction.FilesInside(s.botFolders(sess, proj), firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj)), a.Files)
 	switch mode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode); {
 	case mode == agentproto.RuntimeModeFullAccess:
@@ -308,11 +311,11 @@ func (s *Service) CheckBotTool(ctx context.Context, sessionID, tool string, risk
 	if err := s.tooLongForChat(sessionID, tool, args); err != nil {
 		return err
 	}
-	if !s.isBotSession(sessionID) || risk == agentproto.CapabilityRiskConfirm {
+	if !s.isBotSession(ctx, sessionID) || risk == agentproto.CapabilityRiskConfirm {
 		// A tool that always wants the user's word asks for it itself.
 		return nil
 	}
-	computer, err := s.toolComputer(ctx, tool, risk, args)
+	computer, err := s.toolComputer(ctx, sessionID, tool, risk, args)
 	if err != nil || computer == nil {
 		return err
 	}

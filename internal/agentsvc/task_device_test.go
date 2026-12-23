@@ -6,198 +6,33 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"testing"
 )
 
-func TestTaskDeviceCreation(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		requirements *kongproto.DeviceRequirements
-		explicit     string
-		choice       string
-		selectionErr error
-		wantErr      bool
-	}{
-		{name: "ordinary"},
-		{name: "local", requirements: &kongproto.DeviceRequirements{}, choice: "local"},
-		{name: "remote", requirements: &kongproto.DeviceRequirements{Labels: []string{"gpu"}}, choice: "peer-gpu"},
-		{name: "explicit", requirements: &kongproto.DeviceRequirements{}, explicit: "peer-explicit"},
-		{name: "explicit local", requirements: &kongproto.DeviceRequirements{}, explicit: "local"},
-		{name: "no match", requirements: &kongproto.DeviceRequirements{}, selectionErr: errors.New("no match"), wantErr: true},
-		{name: "empty result", requirements: &kongproto.DeviceRequirements{}, wantErr: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			service := newCheckoutTestService(t)
-			root := t.TempDir()
-			project, _, err := service.AddProject("task", root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			root = project.RootPath
-			calls := 0
-			service.selectTaskDevice = func(_ context.Context, requirements kongproto.DeviceRequirements, cwd string) (string, error) {
-				calls++
-				if cwd != root {
-					t.Fatalf("workspace = %q, want %q", cwd, root)
-				}
-				if len(requirements.Labels) > 0 {
-					requirements.Labels[0] = "changed"
-				}
-				return test.choice, test.selectionErr
-			}
-			thinking := true
-			opts := agentproto.CreateSessionOptions{ProjectID: project.ID, Engine: agentproto.EngineCodex, Model: "model", ReasoningEffort: "high", ServiceTier: "fast", ContextWindow: "1m", AlwaysThinking: &thinking, Ultracode: true, RuntimeMode: agentproto.RuntimeModeReadOnly, DeviceRequirements: test.requirements}
-			if test.explicit != "" {
-				profile := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "model", "high", "fast")
-				profile.ServerID = test.explicit
-				opts.UserSelection = &profile
-			}
-			session, _, err := service.CreateSessionWithContext(context.Background(), opts)
-			if test.wantErr {
-				if !errors.Is(err, ErrTaskDeviceUnavailable) {
-					t.Fatalf("error = %v", err)
-				}
-				if len(service.Index().Sessions) != 0 {
-					t.Fatal("no-match created a session")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantCalls := 0
-			wantServer := test.explicit
-			if test.requirements != nil && test.explicit == "" {
-				wantCalls = 1
-				wantServer = test.choice
-			}
-			if calls != wantCalls || session.UserSelection.ServerID != wantServer {
-				t.Fatalf("calls=%d server=%q", calls, session.UserSelection.ServerID)
-			}
-			if session.RuntimeMode != agentproto.RuntimeModeReadOnly {
-				t.Fatal("lost runtime mode")
-			}
-			if test.explicit == "" && (session.UserSelection.ContextWindow != "1m" || session.UserSelection.AlwaysThinking == nil || !*session.UserSelection.AlwaysThinking || !session.UserSelection.Ultracode) {
-				t.Fatal("lost execution options")
-			}
-			if test.requirements != nil && len(test.requirements.Labels) > 0 && test.requirements.Labels[0] != "gpu" {
-				t.Fatal("selector mutated caller requirements")
-			}
-		})
-	}
-}
-
-func TestTaskDeviceMissingSelectorAndPreparedWorkspaces(t *testing.T) {
+// A chat is made on the computer that runs its agent, never for another one.
+func TestAChatIsMadeWhereItsAgentRuns(t *testing.T) {
 	service := newCheckoutTestService(t)
+	service.SetSessionDirectory(SessionDirectory{Self: "here"})
 	project, _, err := service.AddProject("task", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := service.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: project.ID, DeviceRequirements: &kongproto.DeviceRequirements{}}); !errors.Is(err, ErrTaskDeviceUnavailable) {
-		t.Fatalf("missing selector: %v", err)
+	create := func(server string) (agentproto.Session, error) {
+		profile := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "model", "high", "fast")
+		profile.ServerID, profile.DeviceRequirements = server, &kongproto.DeviceRequirements{OS: "linux"}
+		session, _, err := service.CreateSessionWithContext(context.Background(), agentproto.CreateSessionOptions{ProjectID: project.ID, UserSelection: &profile})
+		return session, err
 	}
-	if _, _, err := service.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: project.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := service.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{Create: agentproto.CreateSessionOptions{ProjectID: project.ID, DeviceRequirements: &kongproto.DeviceRequirements{}}, Strategy: agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyExistingWorktree}}); err == nil {
-		t.Fatal("empty checkout silently used the project root")
-	}
-	checkout := t.TempDir()
-	manager := &checkoutTestManager{leases: map[string]WorktreeLease{"lease": {ID: "lease", ProjectID: project.ID, Path: checkout, Branch: "task"}}}
-	service.SetWorktrees(manager)
-	driver := &crossEngineSteerMockDriver{name: agentproto.DriverRemote, autoComplete: true}
-	service.RegisterDriver(driver)
-	service.selectTaskDevice = func(_ context.Context, _ kongproto.DeviceRequirements, cwd string) (string, error) {
-		if cwd != checkout {
-			t.Fatalf("selected root %q instead of execution checkout %q", cwd, checkout)
-		}
-		return "peer-checkout", nil
-	}
-	for _, strategy := range []agentproto.WorkspaceStrategy{
-		{Type: agentproto.WorkspaceStrategyExistingWorktree, WorktreePath: checkout},
-		{Type: agentproto.WorkspaceStrategyWorktree},
-	} {
-		session, _, err := service.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{Create: agentproto.CreateSessionOptions{ProjectID: project.ID, DeviceRequirements: &kongproto.DeviceRequirements{}}, Strategy: strategy, InitialPrompt: "work", InitialTurnOpts: agentproto.TurnOptions{SkipTranslation: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if session.UserSelection.ServerID != "peer-checkout" || session.WorktreePath != checkout {
-			t.Fatalf("wrong execution workspace: %+v", session)
-		}
-		driver.mu.Lock()
-		opened := driver.activeSessions[session.ID]
-		driver.mu.Unlock()
-		if opened == nil || opened.cfg.Cwd != checkout {
-			t.Fatal("driver did not execute in the selected checkout")
+	for _, server := range []string{"", "local", "here"} {
+		if session, err := create(server); err != nil || session.UserSelection.ServerID != "" || session.UserSelection.DeviceRequirements != nil || session.UserSelection.Model != "model" {
+			t.Fatalf("made for %q: %+v, %v", server, session.UserSelection, err)
 		}
 	}
-	before := len(service.Index().Sessions)
-	service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
-		return "", errors.New("no match")
-	}
-	if _, _, err := service.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{Create: agentproto.CreateSessionOptions{ProjectID: project.ID, DeviceRequirements: &kongproto.DeviceRequirements{}}, Strategy: agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyWorktree}}); !errors.Is(err, ErrTaskDeviceUnavailable) {
-		t.Fatalf("no match: %v", err)
-	}
-	if len(service.Index().Sessions) != before || len(manager.releases) != 1 {
-		t.Fatal("failed placement leaked session or lease")
-	}
-	if _, _, err := service.SetProjectScripts(project.ID, []agentproto.ProjectScript{{Name: "Setup", Command: "must not execute", RunOnWorktreeCreate: true}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, choice := range []string{"local", "peer-checkout"} {
-		service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) { return choice, nil }
-		if _, _, err := service.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{Create: agentproto.CreateSessionOptions{ProjectID: project.ID, DeviceRequirements: &kongproto.DeviceRequirements{}}, Strategy: agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyWorktree}}); err == nil {
-			t.Fatal("unavailable setup silently skipped")
-		}
-		if len(service.Index().Sessions) != before {
-			t.Fatal("unprepared worktree created a session")
-		}
-	}
-}
-
-func TestTaskDeviceLocalDispatchKeepsExecutionOptions(t *testing.T) {
-	for _, automatic := range []bool{false, true} {
-		service := newCheckoutTestService(t)
-		project, _, err := service.AddProject("task", t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		calls := 0
-		if automatic {
-			service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
-				calls++
-				return "local", nil
-			}
-		}
-		driver := &crossEngineSteerMockDriver{name: agentproto.DriverCodex, autoComplete: true}
-		service.RegisterDriver(driver)
-		thinking := true
-		opts := agentproto.CreateSessionOptions{ProjectID: project.ID, Engine: agentproto.EngineCodex, Model: "gpt-test", ReasoningEffort: "high", ServiceTier: "fast", ContextWindow: "1m", AlwaysThinking: &thinking, Ultracode: true, RuntimeMode: agentproto.RuntimeModeReadOnly}
-		if automatic {
-			opts.DeviceRequirements = &kongproto.DeviceRequirements{}
-		}
-		session, _, err := service.CreateSessionWithOptions(opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := service.StartTurnWithOptions(context.Background(), session.ID, "work", agentproto.TurnOptions{Engine: agentproto.EngineCodex, SkipTranslation: true}); err != nil {
-			t.Fatal(err)
-		}
-		driver.mu.Lock()
-		opened := driver.activeSessions[session.ID]
-		driver.mu.Unlock()
-		if opened == nil {
-			t.Fatal("did not dispatch to the local driver")
-		}
-		config := opened.cfg
-		if config.Profile.ContextWindow != "1m" || config.Profile.AlwaysThinking == nil || !*config.Profile.AlwaysThinking || !config.Profile.Ultracode || config.RuntimeMode != agentproto.RuntimeModeReadOnly {
-			t.Fatalf("lost local options: %+v", config)
-		}
-		if automatic && calls != 1 || !automatic && calls != 0 {
-			t.Fatalf("automatic=%v probes=%d", automatic, calls)
-		}
+	if session, err := create("there"); !errors.Is(err, ErrTaskDeviceUnavailable) {
+		t.Fatalf("made for another computer: %+v, %v", session, err)
 	}
 }
 
@@ -212,12 +47,11 @@ func TestTaskDeviceScheduledMCPPersistenceAndBoundAffinity(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
+	service.elsewhere.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
 		calls++
 		return "peer-task", nil
 	}
-	driver := &crossEngineSteerMockDriver{name: agentproto.DriverRemote, autoComplete: true}
-	service.RegisterDriver(driver)
+	runs := runsElsewhere(service, "peer-task")
 	result, err := service.HandleScheduleTaskMCP(context.Background(), caller.ID, json.RawMessage(`{"title":"auto task","prompt":"work","enabled":false,"bind_to_current_session":false,"device_requirements":{"labels":["gpu"]},"schedule":{"type":"interval","every_ms":60000}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -246,16 +80,15 @@ func TestTaskDeviceScheduledMCPPersistenceAndBoundAffinity(t *testing.T) {
 	if err != nil || run.SessionID == "" || run.Task.LastRunError != "" {
 		t.Fatalf("run: %+v %v", run, err)
 	}
-	session, _, ok := service.FindSession(run.SessionID)
-	if !ok || session.UserSelection.ServerID != "peer-task" || calls != 1 {
-		t.Fatalf("first dispatch: %+v calls=%d", session, calls)
+	if first := (*runs)[0]; calls != 1 || first.Task.ProjectHost != "here" || first.Host != "here" || first.Task.DeviceRequirements != nil || run.Task.SessionHost != "peer-task" {
+		t.Fatalf("first dispatch: %+v calls=%d", first, calls)
 	}
-	service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
+	service.elsewhere.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
 		t.Fatal("bound task reprobed devices")
 		return "", nil
 	}
-	if _, err := service.RunScheduledTaskNow(context.Background(), task.ID); err != nil {
-		t.Fatal(err)
+	if _, err := service.RunScheduledTaskNow(context.Background(), task.ID); err != nil || len(*runs) != 2 || (*runs)[1].Task.SessionID != run.SessionID {
+		t.Fatalf("the next run did not go on in the chat: %+v, %v", *runs, err)
 	}
 	stateDir := service.StateDir()
 	if err := service.Close(); err != nil {
@@ -266,31 +99,39 @@ func TestTaskDeviceScheduledMCPPersistenceAndBoundAffinity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	persisted, _, ok := reopened.FindSession(session.ID)
-	if !ok || persisted.UserSelection.ServerID != "peer-task" || persisted.UserSelection.DeviceRequirements == nil {
-		t.Fatalf("session persistence: %+v", persisted)
-	}
-	if reopened.ListScheduledTasks().Tasks[0].DeviceRequirements == nil {
-		t.Fatal("task requirements not persisted")
+	if kept := reopened.ListScheduledTasks().Tasks[0]; kept.DeviceRequirements == nil || kept.SessionID != run.SessionID || kept.SessionHost != "peer-task" {
+		t.Fatalf("task not persisted: %+v", kept)
 	}
 	_, err = reopened.HandleScheduleTaskMCP(context.Background(), caller.ID, json.RawMessage(`{"scheduled_task_id":"`+task.ID+`","use_default_device":true}`))
 	if err != nil || reopened.ListScheduledTasks().Tasks[0].DeviceRequirements != nil {
 		t.Fatalf("returning the task to its default device failed: %v", err)
 	}
-	bound, _, ok := reopened.FindSession(session.ID)
-	if !ok || bound.UserSelection.ServerID != "peer-task" {
+	if kept := reopened.ListScheduledTasks().Tasks[0]; kept.SessionID != run.SessionID || kept.SessionHost != "peer-task" {
 		t.Fatal("changing the task default moved its existing session")
 	}
 }
 
-func TestTaskDeviceScheduledFailureRetryAndRoomMemberProfiles(t *testing.T) {
+// runsElsewhere has the computer device take scheduled runs, and lists them.
+func runsElsewhere(service *Service, device string) *[]agentproto.ScheduledRun {
+	runs := &[]agentproto.ScheduledRun{}
+	service.SetSessionDirectory(SessionDirectory{Self: "here", ScheduledRun: func(_ context.Context, to string, run agentproto.ScheduledRun) (agentproto.ScheduledRunStarted, error) {
+		if to != device {
+			return agentproto.ScheduledRunStarted{}, errors.New("sent to " + to)
+		}
+		*runs = append(*runs, run)
+		return agentproto.ScheduledRunStarted{SessionID: "sess-" + device, TurnID: fmt.Sprintf("turn-%d", len(*runs))}, nil
+	}})
+	return runs
+}
+
+func TestTaskDeviceScheduledFailureRetry(t *testing.T) {
 	service := newCheckoutTestService(t)
 	project, _, err := service.AddProject("task", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
-	service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
+	service.elsewhere.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
 		calls++
 		return "", errors.New("no device")
 	}
@@ -302,35 +143,14 @@ func TestTaskDeviceScheduledFailureRetryAndRoomMemberProfiles(t *testing.T) {
 	if err != nil || run.Task.LastRunStatus != agentproto.ScheduledRunStatusFailed || run.Task.LastRunError == "" || run.SessionID != "" || len(service.Index().Sessions) != 0 {
 		t.Fatalf("failure not reported cleanly: %+v %v", run, err)
 	}
-	service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
+	service.elsewhere.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
 		calls++
 		return "peer-retry", nil
 	}
-	service.RegisterDriver(&crossEngineSteerMockDriver{name: agentproto.DriverRemote, autoComplete: true})
+	runsElsewhere(service, "peer-retry")
 	run, err = service.RunScheduledTaskNow(context.Background(), task.ID)
 	if err != nil || run.SessionID == "" || run.Task.LastRunError != "" || calls != 2 {
 		t.Fatalf("retry: %+v %v calls=%d", run, err, calls)
-	}
-	profile := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "model", "high", "")
-	profile.DeviceRequirements = &kongproto.DeviceRequirements{OS: "linux"}
-	// Room members are started like this (kongd room_tools.go), so they
-	// pick a device the same way.
-	member := func(sel agentproto.ExecutionProfile) (agentproto.Session, error) {
-		sess, _, err := service.CreateSessionWithContext(context.Background(), agentproto.CreateSessionOptions{
-			ProjectID:     project.ID,
-			UserSelection: &sel,
-			Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember, SpawnedBySessionID: run.SessionID},
-		})
-		return sess, err
-	}
-	child, err := member(profile)
-	if err != nil || child.UserSelection.ServerID != "peer-retry" || calls != 3 {
-		t.Fatalf("member: %+v %v calls=%d", child, err, calls)
-	}
-	profile.ServerID = "peer-explicit"
-	child, err = member(profile)
-	if err != nil || child.UserSelection.ServerID != "peer-explicit" || calls != 3 {
-		t.Fatalf("explicit member: %+v %v calls=%d", child, err, calls)
 	}
 }
 
@@ -340,26 +160,24 @@ func TestTaskDeviceScheduledExplicitAndExistingSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
+	service.elsewhere.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) {
 		t.Fatal("explicit or bound task probed devices")
 		return "", nil
 	}
 	service.RegisterDriver(&crossEngineSteerMockDriver{name: agentproto.DriverCodex, autoComplete: true})
-	service.RegisterDriver(&crossEngineSteerMockDriver{name: agentproto.DriverRemote, autoComplete: true})
+	runs := runsElsewhere(service, "peer-explicit")
 	bound, _, err := service.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: project.ID, Engine: agentproto.EngineCodex})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, existing := range []bool{false, true} {
 		input := agentproto.ScheduledTaskUpsertInput{Title: "affinity", Prompt: "work", ProjectID: project.ID, Engine: agentproto.EngineCodex, DeviceRequirements: &kongproto.DeviceRequirements{OS: "linux"}, Schedule: agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: 60000}, WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot}}
-		wantServer := "peer-explicit"
 		if existing {
 			input.SessionID = bound.ID
 			input.ThreadMode = agentproto.ScheduledThreadModeContinue
-			wantServer = ""
 		} else {
 			profile := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-test", "", "")
-			profile.ServerID = wantServer
+			profile.ServerID = "peer-explicit"
 			input.UserSelection = &profile
 		}
 		task, err := service.UpsertScheduledTask(context.Background(), input)
@@ -370,11 +188,10 @@ func TestTaskDeviceScheduledExplicitAndExistingSession(t *testing.T) {
 		if err != nil || run.SessionID == "" || run.Task.LastRunError != "" {
 			t.Fatalf("run=%+v %v", run, err)
 		}
-		session, _, ok := service.FindSession(run.SessionID)
-		if !ok || session.UserSelection.ServerID != wantServer {
-			t.Fatalf("bound=%v session=%+v", existing, session)
+		if len(*runs) != 1 || (*runs)[0].Task.UserSelection.Model != "gpt-test" || (*runs)[0].Task.UserSelection.ServerID != "" {
+			t.Fatalf("bound=%v runs elsewhere=%+v", existing, *runs)
 		}
-		if existing && session.ID != bound.ID {
+		if existing && run.SessionID != bound.ID {
 			t.Fatal("replaced a bound session")
 		}
 	}
@@ -409,7 +226,7 @@ func TestScheduledTaskDeviceChoiceReplacesTheEarlierOne(t *testing.T) {
 		return task.UserSelection.ServerID
 	}
 	pick := func(in *agentproto.ScheduledTaskUpsertInput) {
-		in.UserSelection = &agentproto.ExecutionProfile{ServerID: "peer-picked", WorkspaceAttachMode: kongproto.WorkspaceAttachModeAttach}
+		in.UserSelection = &agentproto.ExecutionProfile{ServerID: "peer-picked"}
 	}
 	if task := save(func(in *agentproto.ScheduledTaskUpsertInput) {
 		in.DeviceRequirements = &kongproto.DeviceRequirements{OS: "linux"}
@@ -422,9 +239,9 @@ func TestScheduledTaskDeviceChoiceReplacesTheEarlierOne(t *testing.T) {
 	if task := save(func(*agentproto.ScheduledTaskUpsertInput) {}); device(task) != "peer-picked" {
 		t.Fatalf("an edit that does not name a device lost it: %+v", task)
 	}
-	session, err := service.createScheduledTaskSession(context.Background(), service.ListScheduledTasks().Tasks[0], project)
-	if err != nil || session.UserSelection.ServerID != "peer-picked" || session.UserSelection.Model != "gpt-there" {
-		t.Fatalf("the task's session runs on %+v, %v", session.UserSelection, err)
+	runs := runsElsewhere(service, "peer-picked")
+	if run, err := service.RunScheduledTaskNow(context.Background(), input.ID); err != nil || run.SessionID == "" || len(*runs) != 1 || (*runs)[0].Task.Model != "gpt-there" {
+		t.Fatalf("the task ran with %+v, %+v, %v", *runs, run, err)
 	}
 	if task := save(func(in *agentproto.ScheduledTaskUpsertInput) {
 		in.DeviceRequirements = &kongproto.DeviceRequirements{OS: "linux"}

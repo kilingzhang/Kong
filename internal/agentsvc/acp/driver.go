@@ -163,6 +163,13 @@ func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSe
 		}
 	}
 
+	if settings := projectSettings(backend, base.Env, cfg.Project); settings != "" {
+		if len(base.Env) == 0 {
+			base.Env = os.Environ()
+		}
+		base.Env = agentsvc.ReplaceOrSetEnv(slices.Clone(base.Env), openCodeSettingsEnv, settings)
+	}
+
 	return SpawnSpec{
 		Backend:        backend,
 		ExecutablePath: base.ExecutablePath,
@@ -207,15 +214,14 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		backend:               backend,
 		sessionID:             cfg.SessionID,
 		providerInstanceID:    instID,
-		serverID:              strings.TrimSpace(cfg.ServerID),
 		cwd:                   strings.TrimSpace(cfg.Cwd),
 		runtimeMode:           mode,
 		model:                 strings.TrimSpace(cfg.Profile.Model),
 		effort:                strings.TrimSpace(cfg.Profile.Effort),
 		serviceTier:           strings.TrimSpace(cfg.Profile.ServiceTier),
-		mcpEndpointURL:        strings.TrimSpace(cfg.MCPEndpointURL),
-		mcpBearerToken:        strings.TrimSpace(cfg.MCPBearerToken),
+		kongTools:             toolsEndpoint{url: strings.TrimSpace(cfg.MCPEndpointURL), token: strings.TrimSpace(cfg.MCPBearerToken)},
 		defaultDeveloperInstr: strings.TrimSpace(cfg.DeveloperInstructions),
+		project:               cfg.Project,
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		onEvent:               cfg.OnEvent,
 		onStep:                cfg.OnStep,
@@ -455,6 +461,9 @@ func (d *Driver) Close() error {
 	return firstErr
 }
 
+// toolsEndpoint is where the agent reaches Kong's own tools.
+type toolsEndpoint struct{ url, token string }
+
 // Session implements agentsvc.ProviderSession for one ACP stdio session.
 type Session struct {
 	driver             *Driver
@@ -462,7 +471,6 @@ type Session struct {
 	client             *acpSDK.Client
 	sessionID          string
 	providerInstanceID string
-	serverID           string
 	cwd                string
 	runtimeMode        string
 
@@ -471,15 +479,16 @@ type Session struct {
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 	delegatedTaskWillWake func() bool
 
-	mu                      sync.Mutex
-	nativeThreadID          string
-	model                   string
-	effort                  string
-	serviceTier             string
-	currentMode             string
-	mcpEndpointURL          string
-	mcpBearerToken          string
-	defaultDeveloperInstr   string
+	mu                    sync.Mutex
+	nativeThreadID        string
+	model                 string
+	effort                string
+	serviceTier           string
+	currentMode           string
+	kongTools             toolsEndpoint
+	defaultDeveloperInstr string
+	// project is what a project on another computer sets up.
+	project                 *agentsvc.BorrowedProject
 	deliveredDeveloperInstr string
 	configOptions           []protocol.ConfigOption
 	modelConfigID           string
@@ -500,13 +509,25 @@ type Session struct {
 	lastContextWindow       int64
 	lastUsedTokens          int64
 	cumUsage                agentproto.TokenUsageSnapshot
-	turnHasUsageUpdate      bool
-	turnUsageUpdateSnap     agentproto.TokenUsageSnapshot
+	turnUsage               acpTurnUsage
+	anchor                  acpTurnAnchor
 	turnSawCompaction       bool
 	bg                      acpBackgroundState
 }
 
 const acpForceKillAfter = 5 * time.Second
+
+// acpTurnUsage is what the running turn reported through usage updates.
+type acpTurnUsage struct {
+	reported bool
+	snap     agentproto.TokenUsageSnapshot
+}
+
+// acpTurnAnchor is where turnID stands in the agent's own conversation.
+type acpTurnAnchor struct {
+	turnID string
+	at     agentproto.NativeAnchor
+}
 
 type acpBackgroundState struct {
 	outlivingBgTools   map[string]inFlightACPTool
@@ -527,8 +548,6 @@ type inFlightACPTool struct {
 func (s *Session) Driver() string { return agentproto.DriverACP }
 
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
-
-func (s *Session) ServerID() string { return s.serverID }
 
 func (s *Session) Cwd() string { return s.cwd }
 
@@ -715,16 +734,17 @@ func (d *Driver) ListSlashCommands(providerInstanceID string) []string {
 }
 
 func (s *Session) currentMCPServersLocked() []any {
+	servers := s.projectServersLocked()
 	if s.client != nil && s.client.SupportsHTTPMCP() {
-		if httpSrv, ok := BuildKongHTTPMCPServer(s.mcpEndpointURL, s.mcpBearerToken); ok {
-			return []any{httpSrv}
+		if httpSrv, ok := BuildKongHTTPMCPServer(s.kongTools.url, s.kongTools.token); ok {
+			return append(servers, httpSrv)
 		}
 	}
-	srv, ok := BuildKongMCPBridgeServer(s.driver.kongExe, s.mcpEndpointURL, s.mcpBearerToken)
+	srv, ok := BuildKongMCPBridgeServer(s.driver.kongExe, s.kongTools.url, s.kongTools.token)
 	if !ok {
-		return []any{}
+		return servers
 	}
-	return []any{srv}
+	return append(servers, srv)
 }
 
 func (s *Session) applyConfigOptionsLocked(opts []protocol.ConfigOption) {
@@ -817,8 +837,7 @@ func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string
 		s.mu.Unlock()
 		return errors.New("acp session closed")
 	}
-	s.mcpEndpointURL = strings.TrimSpace(endpointURL)
-	s.mcpBearerToken = strings.TrimSpace(bearerToken)
+	s.kongTools = toolsEndpoint{url: strings.TrimSpace(endpointURL), token: strings.TrimSpace(bearerToken)}
 	servers := s.currentMCPServersLocked()
 	nativeID := s.nativeThreadID
 	client := s.client

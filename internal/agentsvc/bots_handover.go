@@ -27,8 +27,8 @@ type botHandover struct {
 }
 
 // HandleHandOver shows the card that asks the user to do a step themselves.
-func (s *Service) HandleHandOver(sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	b, err := s.botOfSession(sessionID, "hand_over")
+func (s *Service) HandleHandOver(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
+	b, err := s.botOfSession(ctx, sessionID, "hand_over")
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +43,7 @@ func (s *Service) HandleHandOver(sessionID string, raw json.RawMessage) (json.Ra
 		return nil, &agentproto.BotInvalidError{Field: "reason", Reason: "say what the user should do"}
 	}
 	site := ""
-	if scr, err := s.openBotScreen(sessionID); err == nil {
+	if scr, err := s.openBotScreen(ctx, sessionID); err == nil {
 		site, _ = scr.Page()
 	}
 	if site == "" {

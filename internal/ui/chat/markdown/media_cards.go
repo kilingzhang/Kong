@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -43,6 +44,8 @@ type inlineMediaCardArgs struct {
 	remoteFS bool
 	cardKey  string
 	item     mediaItem
+	// document is the whole document the card is in.
+	document func() *parser.Document
 }
 
 func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCardArgs) {
@@ -50,10 +53,6 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 		args.p, args.tones, args.tx, args.serverID, args.baseDir, args.cardKey, args.item
 	thumb := ctl.host.LoadMarkdownImage(sid, baseDir, item.rawDest)
 	if thumb != nil && thumb.OK && thumb.Src != nil {
-		label := item.alt
-		if label == "" {
-			label = kit.RemotePathBase(item.rawDest)
-		}
 		w, h := ui.ImageSize(thumb.Src)
 		maxW, maxH := ctl.inlineImageBounds(mc)
 		dispW, dispH := kit.FitMediaBoxSize(w, h, maxW, maxH)
@@ -80,14 +79,11 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 		}
 		img.Border(1, borderCol)
 		if img.Clicked() {
-			ctl.host.OpenImagePreview(label, thumb)
+			ctl.openDocumentImage(args)
 		}
 		return
 	}
-	label := item.alt
-	if label == "" {
-		label = kit.RemotePathBase(item.rawDest)
-	}
+	label := imageLabel(item)
 	if thumb != nil && !thumb.Loading && thumb.Failure != kit.ImageFailureNone {
 		ctl.renderFailedImageCard(mc, args, label, thumb.Failure)
 		return
@@ -102,6 +98,40 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 		}
 		ui.Text(mc, label).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 	})
+}
+
+func imageLabel(item mediaItem) string {
+	if item.alt != "" {
+		return item.alt
+	}
+	return kit.RemotePathBase(item.rawDest)
+}
+
+// openDocumentImage previews the clicked image among all its document shows.
+func (ctl *Controller) openDocumentImage(args inlineMediaCardArgs) {
+	d := args.document()
+	var images []PreviewImage
+	index := -1
+	for block := 1; block < d.Len(); block++ {
+		items, ok := ctl.extractMediaParagraph(d, block, args.baseDir, args.remoteFS)
+		if !ok {
+			continue
+		}
+		for _, item := range items {
+			if item.kind != MediaImage {
+				continue
+			}
+			if index < 0 && item.rawDest == args.item.rawDest && item.alt == args.item.alt {
+				index = len(images)
+			}
+			images = append(images, PreviewImage{Label: imageLabel(item), Load: func() *ImageThumb {
+				return ctl.host.LoadMarkdownImage(args.serverID, args.baseDir, item.rawDest)
+			}})
+		}
+	}
+	if index >= 0 {
+		ctl.host.OpenImagePreview(images, index)
+	}
 }
 
 // renderFailedImageCard says which picture failed and why, and loads it again

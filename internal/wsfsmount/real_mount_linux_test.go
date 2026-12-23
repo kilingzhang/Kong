@@ -26,6 +26,16 @@ func TestRealFUSEMount(t *testing.T) {
 	runRealMountRoundTrip(t, mounter)
 }
 
+// TestRealFUSEMountsAgain needs what TestRealFUSEMount needs.
+func TestRealFUSEMountsAgain(t *testing.T) {
+	if os.Getenv("KONG_REAL_FUSE_MOUNT") != "1" {
+		t.Skip("set KONG_REAL_FUSE_MOUNT=1 on a Linux machine with FUSE available")
+	}
+	mounter := wsfsmount.NewMounter(t.TempDir())
+	requireRealMounter(t, mounter, "FUSE")
+	runRealMountAgain(t, mounter)
+}
+
 // TestRealFUSEReportedChanges needs what TestRealFUSEMount needs. Run it with
 // KONG_REAL_FUSE_MOUNT=1 and -run TestRealFUSEReportedChanges.
 func TestRealFUSEReportedChanges(t *testing.T) {

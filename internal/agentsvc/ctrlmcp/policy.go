@@ -28,8 +28,8 @@ const (
 	ToolKongAPI          = agentproto.CtrlMCPToolKongAPI
 	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
 	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
-	ToolSessionRead      = "session_read"
-	ToolWorktreeStatus   = "worktree_status"
+	ToolSessionRead      = agentproto.CtrlMCPToolSessionRead
+	ToolWorktreeStatus   = agentproto.CtrlMCPToolWorktreeStatus
 	ToolWorktreeHandoff  = agentproto.CtrlMCPToolWorktreeHandoff
 	ToolDeviceList       = "device_list"
 	ToolDeviceOpen       = "device_open"

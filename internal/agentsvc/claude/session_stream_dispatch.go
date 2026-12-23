@@ -354,6 +354,12 @@ func (s *Session) trackClaudeStreamMeta(meta protocol.FrameMeta) {
 				s.stream.emittedMessageUUIDs = make(map[string]struct{})
 			}
 			s.stream.emittedMessageUUIDs[meta.UUID] = struct{}{}
+			if id := s.turn.activeTurnID; meta.Type == "assistant" && id != "" {
+				if s.stream.anchorTurnID != id {
+					s.stream.anchorTurnID, s.stream.anchorPrompt = id, ""
+				}
+				s.stream.anchorEnd = meta.UUID
+			}
 		}
 		s.mu.Unlock()
 	}

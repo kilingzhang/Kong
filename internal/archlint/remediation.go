@@ -23,6 +23,7 @@ const (
 	CodeDriverBypass = "ARCH-DRIVER-BYPASS"
 	CodeUnsafeExec   = "ARCH-UNSAFE-EXEC"
 	CodeScrollGuard  = "ARCH-SCROLL-GUARD"
+	CodeTypeScale    = "ARCH-TYPE-SCALE"
 )
 
 // Violation represents an architectural invariant failure paired with concrete,

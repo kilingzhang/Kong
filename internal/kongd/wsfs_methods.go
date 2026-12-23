@@ -37,6 +37,8 @@ func (m *wsfsModule) Register(s *Server) error {
 	}
 	s.registerWSFSMethods()
 	s.registerWorkspaceExecMethods()
+	s.registerProjectProgramMethods()
+	s.registerChatHomeMethods()
 	return nil
 }
 
@@ -47,24 +49,12 @@ func (m *wsfsModule) Close() error {
 	return nil
 }
 
-// SessionWorkspaceLease authorizes one Host workspace directory/worktree for a
-// remote session, which keeps its lease between turns.
-func (s *Server) SessionWorkspaceLease(opts wsfs.CreateLeaseOptions) (*wsfs.Lease, error) {
-	if s == nil || s.transports.wsfs == nil || s.transports.wsfs.store == nil {
-		return nil, errors.New("wsfs store unavailable")
+// takeBackFolder ends what a chat on another computer has from this one, which
+// unmounts it there.
+func (s *Server) takeBackFolder(sessionID string) {
+	if s.transports.wsfs != nil && s.transports.wsfs.store != nil {
+		s.transports.wsfs.store.ReleaseBySession(sessionID)
 	}
-	if strings.TrimSpace(opts.HostDeviceKey) == "" {
-		opts.HostDeviceKey = s.hostID
-	}
-	return s.transports.wsfs.store.SessionLease(opts)
-}
-
-// ReleaseWorkspaceAttachmentBySession revokes any host lease bound to sessionID.
-func (s *Server) ReleaseWorkspaceAttachmentBySession(sessionID string) bool {
-	if s == nil || s.transports.wsfs == nil || s.transports.wsfs.store == nil {
-		return false
-	}
-	return s.transports.wsfs.store.ReleaseBySession(sessionID)
 }
 
 func (s *Server) wsfsStore() (*wsfs.LeaseStore, *kongproto.APIError) {
@@ -301,9 +291,14 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
-		expMs, gen, err := store.Renew(in.AttachmentID, in.CapabilityToken)
+		expMs, gen, err := store.Renew(in.AttachmentID, in.CapabilityToken, in.Working)
 		if err != nil {
 			return nil, mapWSFSError(err)
+		}
+		if s.agent != nil {
+			if lease, err := store.Authorize(in.AttachmentID, in.CapabilityToken); err == nil {
+				s.agent.LentWorkspaceSeen(lease.Attachment.SessionID, in.Working)
+			}
 		}
 		return kongproto.WSFSLeaseRenewOutput{ExpiresAtUnixMs: expMs, WorkspaceGen: gen}, nil
 	})

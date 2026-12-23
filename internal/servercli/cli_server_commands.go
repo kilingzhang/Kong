@@ -216,6 +216,10 @@ func dispatchInternalGroup(args []string) int {
 		return sshaskpass.RunHelperClient(args[1:], os.Stdout, os.Stderr)
 	case "mcp-bridge":
 		return runMCPBridgeCommand(args[1:])
+	case "project-hook":
+		return runProjectHookCommand(args[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "project-server":
+		return runProjectServerCommand(args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "preview-html":
 		return runPreviewHTMLCommand(args[1:])
 	case "display-set-mode":

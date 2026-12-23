@@ -944,6 +944,6 @@ func (w *winFspFS) winDirectoryListing(fc *winFileCtx) ([]kongproto.WSFSDirEntry
 
 // CleanOrphanMounts removes stale mount directories under <stateDir>/ws on startup.
 func CleanOrphanMounts(stateDir string) {
-	wsDir := filepath.Join(strings.TrimSpace(stateDir), "ws")
-	_ = os.RemoveAll(wsDir)
+	// WinFsp takes a mount away with the program that made it.
+	cleanMountPoints(stateDir, func(string) {})
 }

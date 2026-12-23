@@ -45,7 +45,7 @@ func (ctrl *Controller) RenderMemberLine(c *ui.Context, args MemberLineArgs) {
 		if e.Home == args.SessionID && e.State != agentproto.RoomStateEnded {
 			open = tx.RoomBackToGroup()
 		}
-		ctrl.memberLineRow(c, args, e.Key, head, what, open)
+		ctrl.memberLineRow(c, args, e, mem, head, what, open)
 		ui.Box(c).FillWidth().Height(1).Background(args.Tones.CardBorder)
 	})
 }
@@ -63,10 +63,11 @@ func (ctrl *Controller) memberStatus(e *agentchat.RoomEntry, mem agentproto.Room
 	return v.activityOf(mem).text
 }
 
-func (ctrl *Controller) memberLineRow(c *ui.Context, args MemberLineArgs, key, head, what, label string) {
+func (ctrl *Controller) memberLineRow(c *ui.Context, args MemberLineArgs, e *agentchat.RoomEntry, mem agentproto.RoomMember, head, what, label string) {
 	p := args.Palette
 	ui.Row(c).FillWidth().MinWidth(0).Padding(6, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.AgentCollabIcon.View(c, 14, p.Muted).Shrink(0)
+		// The member's chat wears its character, as its words in the hive do.
+		kit.RenderHiveFace(c, kit.BotFace{BotAvatar: lookOf(e, mem.ID), ID: "line" + args.BlockID, Still: true}, 18)
 		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, head).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(0).MaxWidth(240)
 			if what != "" {
@@ -86,6 +87,6 @@ func (ctrl *Controller) memberLineRow(c *ui.Context, args MemberLineArgs, key, h
 		open.Children(func() {
 			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
 		})
-		open.OnClick(func() { ctrl.host.OpenRoom(key) })
+		open.OnClick(func() { ctrl.host.OpenRoom(e.Key) })
 	})
 }

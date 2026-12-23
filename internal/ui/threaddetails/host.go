@@ -4,6 +4,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -128,7 +129,7 @@ type Host interface {
 	SelectProjectForPane(blockID, projectID string)
 	OpenProjectPicker(blockID string)
 	CheckoutPRInWorktree(blockID, sid, root, projectID, sessionID, ref string)
-	RebindSessionToWorktree(blockID, sid, sessionID, wtPath, branch string)
+	RebindSessionToWorktree(blockID, sessionID, wtPath, branch string)
 	ForceRefreshSession(sessionID string)
 	ToggleTerminalSplit(blockID string)
 	ToggleRightPanel(blockID string)
@@ -144,7 +145,7 @@ type Host interface {
 	ClearComposerOverlaysOnPopoverOpen(blockID string)
 	ClearComposerFocus(blockID string)
 
-	ScheduledTasksForSession(sessionID string) (srvID string, tasks []agentproto.ScheduledTask, tz string)
+	ScheduledTasksForSession(sessionID string) []agentchat.TaskOnServer
 	OpenScheduledTaskSettings(srvID, taskID string)
 	RunScheduledTaskNow(srvID, taskID string, onDone func(err error))
 	SetScheduledTaskEnabled(srvID, taskID string, enabled bool, onDone func(err error))

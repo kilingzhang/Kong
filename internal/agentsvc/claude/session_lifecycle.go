@@ -21,15 +21,17 @@ import (
 
 // Session implements agentsvc.ProviderSession for one Claude Code conversation.
 type Session struct {
-	driver                *Driver
-	sessionID             string
-	providerInstanceID    string
-	serverID              string
-	cwd                   string
-	runtimeMode           string
-	extraEnv              map[string]string
-	ephemeral             bool
-	attachedWorkspace     bool
+	driver             *Driver
+	sessionID          string
+	providerInstanceID string
+	cwd                string
+	runtimeMode        string
+	extraEnv           map[string]string
+	attachedWorkspace  bool
+	// project is what a project on another computer sets up, and kongTools
+	// are the names of Kong's tools for this session.
+	project               *agentsvc.BorrowedProject
+	kongTools             []string
 	developerInstr        string
 	delegatedTaskWillWake func() bool
 	resourceEvent         func(resourcediag.Event)
@@ -125,8 +127,6 @@ func (s *Session) Driver() string { return agentproto.DriverClaude }
 
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 
-func (s *Session) ServerID() string { return s.serverID }
-
 func (s *Session) Cwd() string { return s.cwd }
 
 func (s *Session) RuntimeMode() string { return s.runtimeMode }
@@ -156,6 +156,16 @@ func (s *Session) Alive() bool {
 	closed := s.closed
 	s.mu.Unlock()
 	return !closed && proc != nil && proc.Alive()
+}
+
+// TurnAnchor returns where turnID stands in Claude's own saved conversation.
+func (s *Session) TurnAnchor(turnID string) (agentproto.NativeAnchor, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if turnID == "" || s.stream.anchorTurnID != turnID {
+		return agentproto.NativeAnchor{}, false
+	}
+	return agentproto.NativeAnchor{ThreadID: s.nativeThreadID, Start: s.stream.anchorPrompt, End: s.stream.anchorEnd}, true
 }
 
 // SetResumeSessionAt sets the rewind/resume anchor UUID used on the next transparent `--resume`.
@@ -272,7 +282,7 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 	pinnedAlias := settings.PinnedCustomModelAlias(routedModel, cfg.CustomModels)
 
 	if startCfg.mcpURL != "" && openedPerm != "bypassPermissions" {
-		startCfg.allowedTools = append(startCfg.allowedTools, "mcp__kong__*")
+		startCfg.allowedTools = append(startCfg.allowedTools, s.kongToolsAllowed()...)
 	}
 	autoCompactWin := cfg.AutoCompactWindow
 	if autoCompactWin <= 0 {
@@ -312,8 +322,10 @@ func (s *Session) bootProcessAttempt(
 	disallowed := append([]string(nil), startCfg.disallowedTools...)
 	settingSources := ""
 	if s.attachedWorkspace {
-		settingSources = "user"
-		for _, tool := range []string{"Bash", "Grep", "Glob"} {
+		if s.project == nil {
+			settingSources = "user"
+		}
+		for _, tool := range localOnlyTools {
 			if !slices.Contains(disallowed, tool) {
 				disallowed = append(disallowed, tool)
 			}
@@ -337,8 +349,8 @@ func (s *Session) bootProcessAttempt(
 		CustomModels:          rt.cfg.CustomModels,
 		AllowedTools:          startCfg.allowedTools,
 		DisallowedTools:       disallowed,
-		NoSessionPersistence:  s.ephemeral,
 		SettingSources:        settingSources,
+		ProjectSettings:       s.borrowedSettings(),
 		PluginDirs:            rt.pluginDirs,
 		RuntimeMode:           s.runtimeMode,
 		BypassAvailability:    rt.bypassAvail,
@@ -354,6 +366,7 @@ func (s *Session) bootProcessAttempt(
 		RequestPrefix:        "kong-ctl-",
 		PromptSuggestions:    rt.promptSuggestions,
 		SupportedDialogKinds: []string{"resume_return"},
+		Hooks:                s.ruleHooks(),
 		ControlTimeout:       protocol.DefaultControlTimeout,
 		StartTimeout:         s.driver.bootTimeout,
 		ProcessFactory:       s.spawnProcessPipes,
@@ -368,6 +381,7 @@ func (s *Session) bootProcessAttempt(
 			OnUserDialog: func(reqCtx context.Context, reqID string, req protocol.UserDialogRequest) (map[string]any, error) {
 				return s.evaluateUserDialog(reqCtx, s.currentTurnID(), reqID, req)
 			},
+			OnControlRequest: s.answerControlRequest,
 			OnControlCancel: func(reqID string) {
 				if s.driver != nil && s.driver.onControlCancelRequest != nil {
 					s.driver.onControlCancelRequest(s.sessionID, reqID)
@@ -653,7 +667,8 @@ func (s *Session) sendMCPServersControl(ctx context.Context, proc *claudeSDK.Ses
 	mcpCtx, cancel := context.WithTimeout(ctx, s.driver.mcpRegTimeout)
 	defer cancel()
 
-	failedNames, err := proc.SetMCPServersWithErrors(mcpCtx, map[string]any{"kong": serverCfg})
+	own := map[string]any{"kong": serverCfg}
+	failedNames, err := proc.SetMCPServersWithErrors(mcpCtx, own)
 	if err != nil {
 		return fmt.Errorf("claude set_mcp_servers failed: %w", err)
 	}
@@ -665,6 +680,7 @@ func (s *Session) sendMCPServersControl(ctx context.Context, proc *claudeSDK.Ses
 			Text:      "Claude MCP server registration reported errors for: " + strings.Join(failedNames, ", "),
 		})
 	}
+	s.addBorrowedServers(ctx, proc, own)
 	return nil
 }
 

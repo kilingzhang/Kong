@@ -218,7 +218,7 @@ func TestReadingTranslationDeduplicatesIdenticalCodeBlocks(t *testing.T) {
 func TestHighlightExpressionsProtectsCodeAndLinks(t *testing.T) {
 	text := "Take a look at `take a look` and [take a look](https://example.com) before you take a look at the **take a look** diff."
 	got := HighlightExpressions(text, []Phrase{{Expression: "take a look", Meaning: "看一看", Example: "Take a look."}})
-	want := "**Take a look** at `take a look` and [take a look](https://example.com) before you **take a look** at the **take a look** diff."
+	want := "<mark>Take a look</mark> at `take a look` and [take a look](https://example.com) before you <mark>take a look</mark> at the **take a look** diff."
 	if got != want {
 		t.Fatalf("HighlightExpressions mismatch:\ngot:  %q\nwant: %q", got, want)
 	}
@@ -364,11 +364,11 @@ func mustJSON(v any) string {
 func TestHighlightExpressionsUnicodeCaseExpansionNoPanic(t *testing.T) {
 	// U+0130 'İ' (2 bytes) lowercases to "i\u0307" (3 bytes); indexing seg with lowerSeg offsets panics.
 	got := HighlightExpressions("İ ab", []Phrase{{Expression: "ab", Meaning: "test", Example: "ab"}})
-	if got != "İ **ab**" {
-		t.Fatalf("expected 'İ **ab**', got %q", got)
+	if got != "İ <mark>ab</mark>" {
+		t.Fatalf("expected 'İ <mark>ab</mark>', got %q", got)
 	}
 	got2 := HighlightExpressions("İstanbul: Take a look at İSTANBUL.", []Phrase{{Expression: "take a look", Meaning: "看一看", Example: "Take a look."}})
-	want2 := "İstanbul: **Take a look** at İSTANBUL."
+	want2 := "İstanbul: <mark>Take a look</mark> at İSTANBUL."
 	if got2 != want2 {
 		t.Fatalf("mismatch:\ngot:  %q\nwant: %q", got2, want2)
 	}

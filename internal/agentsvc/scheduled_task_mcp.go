@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // ErrScheduledTaskPermissionDenied indicates a caller tried to create, edit, delete, or run
@@ -30,6 +32,7 @@ type mcpScheduledTaskSummary struct {
 	NextRunAt          string                           `json:"next_run_at,omitempty"`
 	LastRunSessionID   string                           `json:"last_run_session_id,omitempty"`
 	LastRunStatus      string                           `json:"last_run_status"`
+	Computer           string                           `json:"computer,omitempty"` // the other computer it is on
 	WebhookURL         string                           `json:"webhook_url,omitempty"`
 	WebhookSignature   string                           `json:"webhook_signature,omitempty"`
 }
@@ -67,7 +70,7 @@ func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookU
 	return out
 }
 
-func (s *Service) checkScheduledTaskCallerLimits(caller agentproto.Session, task agentproto.ScheduledTask) error {
+func (s *Service) checkScheduledTaskCallerLimits(ctx context.Context, caller agentproto.Session, task agentproto.ScheduledTask) error {
 	callerRank := agentproto.RuntimeModeRank(caller.RuntimeMode)
 	if agentproto.NormalizeRuntimeMode(caller.RuntimeMode) == agentproto.RuntimeModeAuto {
 		// An auto session may already run commands without asking.
@@ -77,7 +80,7 @@ func (s *Service) checkScheduledTaskCallerLimits(caller agentproto.Session, task
 		return fmt.Errorf("%w: task runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, task.RuntimeMode, caller.RuntimeMode)
 	}
 	if task.SessionID != "" {
-		if bound, _, ok := s.store.FindSession(task.SessionID); ok {
+		if bound := s.chatToBind(ctx, task.SessionID); bound != nil {
 			if agentproto.RuntimeModeRank(bound.RuntimeMode) > callerRank {
 				return fmt.Errorf("%w: bound session runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, bound.RuntimeMode, caller.RuntimeMode)
 			}
@@ -103,18 +106,14 @@ type scheduleTaskMCPInput struct {
 // HandleScheduleTaskMCP creates or partially updates a scheduled task on behalf of callerSessionID,
 // enforcing no-privilege-escalation against the caller session's RuntimeMode.
 func (s *Service) HandleScheduleTaskMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	cid := strings.TrimSpace(callerSessionID)
-	var caller agentproto.Session
-	hasCaller := false
-	if cid != "" {
-		c, _, ok := s.store.FindSession(cid)
-		if !ok {
-			return nil, ErrSessionNotFound
-		}
-		caller = c
-		hasCaller = true
-	} else {
-		caller.RuntimeMode = agentproto.RuntimeModeFullAccess
+	from, err := s.resolveCaller(ctx, callerSessionID)
+	if err != nil {
+		return nil, err
+	}
+	hasCaller := from != nil
+	caller := agentproto.Session{RuntimeMode: agentproto.RuntimeModeFullAccess}
+	if hasCaller {
+		caller = *from
 	}
 	var in scheduleTaskMCPInput
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
@@ -128,25 +127,20 @@ func (s *Service) HandleScheduleTaskMCP(ctx context.Context, callerSessionID str
 
 	// Update existing task when scheduled_task_id is provided.
 	if tid := strings.TrimSpace(in.ScheduledTaskID); tid != "" {
+		if _, here := s.findScheduledTask(tid); !here {
+			return s.scheduleToolElsewhere(ctx, from, agentproto.CtrlMCPToolScheduleSave, tid, rawArgs, nil)
+		}
 		return s.handleUpdateScheduledTaskByMCP(ctx, caller, tid, in)
 	}
 	return s.handleCreateScheduledTaskByMCP(ctx, caller, in)
 }
 
 func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller agentproto.Session, tid string, in scheduleTaskMCPInput) (json.RawMessage, error) {
-	listed := s.ListScheduledTasks()
-	var existing *agentproto.ScheduledTask
-	for i := range listed.Tasks {
-		if listed.Tasks[i].ID == tid {
-			cp := listed.Tasks[i].Clone()
-			existing = &cp
-			break
-		}
-	}
-	if existing == nil {
+	existing, ok := s.findScheduledTask(tid)
+	if !ok {
 		return nil, ErrScheduledTaskNotFound
 	}
-	if err := s.checkScheduledTaskCallerLimits(caller, *existing); err != nil {
+	if err := s.checkScheduledTaskCallerLimits(ctx, caller, existing); err != nil {
 		return nil, err
 	}
 	if in.BindToCurrentSession != nil && *in.BindToCurrentSession && caller.ProjectID != existing.ProjectID {
@@ -223,6 +217,7 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller age
 		Enabled:            enabled,
 		Schedule:           sched,
 		ProjectID:          existing.ProjectID,
+		ProjectHost:        existing.ProjectHost,
 		SessionID:          sessionID,
 		UnbindSession:      unbind,
 		ThreadMode:         threadMode,
@@ -297,6 +292,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 
 	selection := caller.EffectiveUserSelection()
 	input := agentproto.ScheduledTaskUpsertInput{
+		ProjectHost:        s.projectHome(&caller, projectID),
 		UseDefaultDevice:   in.UseDefaultDevice,
 		DeviceRequirements: in.DeviceRequirements,
 		CommandID:          cmdID,
@@ -327,13 +323,12 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 
 // HandleListScheduledTasksMCP lists scheduled tasks visible to callerSessionID (omitting webhook URLs).
 func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	cid := strings.TrimSpace(callerSessionID)
-	var callerProjectID string
-	if cid != "" {
-		caller, _, ok := s.store.FindSession(cid)
-		if !ok {
-			return nil, ErrSessionNotFound
-		}
+	caller, err := s.resolveCaller(ctx, callerSessionID)
+	if err != nil {
+		return nil, err
+	}
+	callerProjectID := ""
+	if caller != nil {
 		callerProjectID = caller.ProjectID
 	}
 	var in struct {
@@ -351,6 +346,7 @@ func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSession
 		projectID = callerProjectID
 	}
 	taskFilter := strings.TrimSpace(in.ScheduledTaskID)
+	others := s.tasksElsewhere(ctx, projectID, taskFilter)
 	listed := s.ListScheduledTasks()
 	out := make([]mcpScheduledTaskSummary, 0, len(listed.Tasks))
 	for _, task := range listed.Tasks {
@@ -362,19 +358,108 @@ func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSession
 		}
 		out = append(out, summarizeScheduledTaskForMCP(task, false))
 	}
-	return json.Marshal(map[string]any{"tasks": out})
+	answer := map[string]any{}
+	var unlisted []unsearchedComputer
+	for _, c := range others {
+		if c.err != nil {
+			unlisted = append(unlisted, unsearchedComputer{Computer: c.at.name(), Reason: c.err.Error()})
+		}
+		out = append(out, c.tasks...)
+	}
+	if answer["tasks"] = out; len(unlisted) > 0 {
+		answer["unlisted_computers"] = unlisted
+	}
+	return json.Marshal(answer)
+}
+
+func (s *Service) findScheduledTask(id string) (agentproto.ScheduledTask, bool) {
+	tasks := s.ListScheduledTasks().Tasks
+	at := slices.IndexFunc(tasks, func(t agentproto.ScheduledTask) bool { return t.ID == id })
+	if at < 0 {
+		return agentproto.ScheduledTask{}, false
+	}
+	return tasks[at].Clone(), true
+}
+
+// computerTasks is what one of the user's other computers has scheduled, or
+// why it did not say.
+type computerTasks struct {
+	at    SessionComputer
+	tasks []mcpScheduledTaskSummary
+	err   error
+}
+
+// tasksElsewhere asks the user's other computers what they have scheduled, all
+// projects without projectID, or only one task.
+func (s *Service) tasksElsewhere(ctx context.Context, projectID, taskID string) []computerTasks {
+	if callFromElsewhere(ctx) != nil {
+		return nil
+	}
+	if projectID == "" {
+		projectID = "*"
+	}
+	args, _ := json.Marshal(map[string]string{"project_id": projectID, "scheduled_task_id": taskID})
+	ctx, cancel := context.WithTimeout(ctx, sessionSearchTimeout)
+	defer cancel()
+	computers := s.otherComputers()
+	out := make([]computerTasks, len(computers))
+	var wg sync.WaitGroup
+	for i, c := range computers {
+		out[i].at = c
+		wg.Go(func() {
+			if !c.Online {
+				out[i].err = ErrPeerOffline
+				return
+			}
+			raw, err := s.callSessionTool(ctx, c.HostID, agentproto.SessionToolInput{Tool: agentproto.CtrlMCPToolScheduleList, Args: args, Caller: s.asCaller(nil)})
+			var res struct {
+				Tasks []mcpScheduledTaskSummary `json:"tasks"`
+			}
+			if err == nil {
+				err = json.Unmarshal(raw, &res)
+			}
+			for j := range res.Tasks {
+				res.Tasks[j].Computer = c.name()
+			}
+			out[i].tasks, out[i].err = res.Tasks, err
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// scheduleToolElsewhere has the computer that has a task run a tool on it.
+// confirm asks the user first, when the tool needs that.
+func (s *Service) scheduleToolElsewhere(ctx context.Context, caller *agentproto.Session, tool, taskID string, args json.RawMessage, confirm func(title string) error) (json.RawMessage, error) {
+	var offline []string
+	for _, c := range s.tasksElsewhere(ctx, "", taskID) {
+		if len(c.tasks) == 0 {
+			if c.err != nil {
+				offline = append(offline, c.at.name())
+			}
+			continue
+		}
+		in := agentproto.SessionToolInput{Tool: tool, Args: args, Caller: s.asCaller(caller)}
+		if confirm != nil {
+			if err := confirm(c.tasks[0].Title); err != nil {
+				return nil, err
+			}
+			in.Approved = true
+		}
+		return s.askComputerTo(ctx, c.at, in)
+	}
+	if len(offline) > 0 {
+		return nil, fmt.Errorf("%w here. It may be on a computer that does not answer now: %s", ErrScheduledTaskNotFound, strings.Join(offline, ", "))
+	}
+	return nil, ErrScheduledTaskNotFound
 }
 
 // HandleDeleteScheduledTaskMCP deletes a scheduled task if its runtime mode does not exceed callerSessionID's limits.
 func (s *Service) HandleDeleteScheduledTaskMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	cid := strings.TrimSpace(callerSessionID)
-	var caller *agentproto.Session
-	if cid != "" {
-		c, _, ok := s.store.FindSession(cid)
-		if !ok {
-			return nil, ErrSessionNotFound
-		}
-		caller = &c
+	caller, err := s.resolveCaller(ctx, cid)
+	if err != nil {
+		return nil, err
 	}
 	var in struct {
 		ScheduledTaskID string `json:"scheduled_task_id"`
@@ -383,35 +468,24 @@ func (s *Service) HandleDeleteScheduledTaskMCP(ctx context.Context, callerSessio
 		return nil, errors.New("scheduled_task_id is required")
 	}
 	tid := strings.TrimSpace(in.ScheduledTaskID)
-	listed := s.ListScheduledTasks()
-	var existing *agentproto.ScheduledTask
-	for i := range listed.Tasks {
-		if listed.Tasks[i].ID == tid {
-			cp := listed.Tasks[i].Clone()
-			existing = &cp
-			break
+	confirm := func(title string) error {
+		approved, err := s.RequestCapabilityConfirmation(ctx, cid, "schedule_delete", fmt.Sprintf("Delete scheduled task %q (%s)", title, tid), string(rawArgs))
+		if err == nil && !approved {
+			err = fmt.Errorf("%w: user declined schedule_delete", ErrScheduledTaskPermissionDenied)
 		}
+		return err
 	}
-	if existing == nil {
-		return nil, ErrScheduledTaskNotFound
+	existing, ok := s.findScheduledTask(tid)
+	if !ok {
+		return s.scheduleToolElsewhere(ctx, caller, agentproto.CtrlMCPToolScheduleDelete, tid, rawArgs, confirm)
 	}
 	if caller != nil {
-		if err := s.checkScheduledTaskCallerLimits(*caller, *existing); err != nil {
+		if err := s.checkScheduledTaskCallerLimits(ctx, *caller, existing); err != nil {
 			return nil, err
 		}
 	}
-	approved, err := s.RequestCapabilityConfirmation(
-		ctx,
-		cid,
-		"schedule_delete",
-		fmt.Sprintf("Delete scheduled task %q (%s)", existing.Title, tid),
-		string(rawArgs),
-	)
-	if err != nil {
+	if err := confirm(existing.Title); err != nil {
 		return nil, err
-	}
-	if !approved {
-		return nil, fmt.Errorf("%w: user declined schedule_delete", ErrScheduledTaskPermissionDenied)
 	}
 	if err := s.DeleteScheduledTask(tid); err != nil {
 		return nil, err
@@ -421,17 +495,12 @@ func (s *Service) HandleDeleteScheduledTaskMCP(ctx context.Context, callerSessio
 
 // HandleRunScheduledTaskNowMCP triggers a scheduled task immediately if the caller has sufficient permissions.
 func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	cid := strings.TrimSpace(callerSessionID)
-	var caller *agentproto.Session
-	if cid != "" {
-		c, _, ok := s.store.FindSession(cid)
-		if !ok {
-			return nil, ErrSessionNotFound
-		}
-		if agentproto.RuntimeModeRank(c.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
-			return nil, fmt.Errorf("%w: schedule_run requires workspace-write or full-access permissions", ErrScheduledTaskPermissionDenied)
-		}
-		caller = &c
+	caller, err := s.resolveCaller(ctx, callerSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil && agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
+		return nil, fmt.Errorf("%w: schedule_run requires workspace-write or full-access permissions", ErrScheduledTaskPermissionDenied)
 	}
 	var in struct {
 		ScheduledTaskID string `json:"scheduled_task_id"`
@@ -447,20 +516,12 @@ func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessio
 	if tid == "" {
 		return nil, errors.New("scheduled_task_id is required")
 	}
-	listed := s.ListScheduledTasks()
-	var existing *agentproto.ScheduledTask
-	for i := range listed.Tasks {
-		if listed.Tasks[i].ID == tid {
-			cp := listed.Tasks[i].Clone()
-			existing = &cp
-			break
-		}
-	}
-	if existing == nil {
-		return nil, ErrScheduledTaskNotFound
+	existing, ok := s.findScheduledTask(tid)
+	if !ok {
+		return s.scheduleToolElsewhere(ctx, caller, agentproto.CtrlMCPToolScheduleRun, tid, rawArgs, nil)
 	}
 	if caller != nil {
-		if err := s.checkScheduledTaskCallerLimits(*caller, *existing); err != nil {
+		if err := s.checkScheduledTaskCallerLimits(ctx, *caller, existing); err != nil {
 			return nil, err
 		}
 	}

@@ -32,14 +32,6 @@ type TestProbeState struct {
 	TestMsg       string
 }
 
-// HighlightCacheEntry memoizes vocabulary-highlighted English markdown for an item.
-type HighlightCacheEntry struct {
-	TextLen     int
-	UpdatedAtMs int64
-	PhraseCount int
-	Highlighted string
-}
-
 // SendError wraps translation failures returned along outbound turn submission.
 type SendError struct {
 	Err error
@@ -101,8 +93,8 @@ type Controller struct {
 	InFlightItems       map[string]bool
 	InFlightRequests    map[string]time.Time
 	PendingUserOrig     map[string]string
-	HighlightCache      map[string]HighlightCacheEntry
 	CacheState          CacheUIState
+	replies             map[string]*replyState
 	DispatchMain        func(func())
 }
 

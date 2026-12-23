@@ -224,3 +224,32 @@ func TestRouteAgentRPCAndQualifyBatchSettleIDs(t *testing.T) {
 		t.Fatalf("unexpected qualified batch response: %+v", gotResp)
 	}
 }
+
+// A chat and its project can be on two computers. The chat decides where a call
+// about it goes, unless the caller names the server.
+func TestRouteAgentRPCFollowsTheChat(t *testing.T) {
+	rt := NewRuntime()
+	p := prefs.Default()
+	mgr := NewManager(ManagerConfig{RT: &rt, Prefs: &p})
+	at := pathfmt.QualifyServerEntityID
+	for name, tc := range map[string]struct {
+		server string
+		params map[string]any
+		want   string
+		wire   map[string]any
+	}{
+		"chat here, project there": {LocalServerID, map[string]any{"session_id": "s", "project_id": at("pc", "p")}, LocalServerID, map[string]any{"session_id": "s", "project_id": "p"}},
+		"chat there, project here": {LocalServerID, map[string]any{"session_id": at("mac", "s"), "project_id": "p"}, "mac", map[string]any{"session_id": "s", "project_id": "p"}},
+		"two other computers":      {LocalServerID, map[string]any{"project_id": at("pc", "p"), "parent_session_id": at("mac", "s")}, "mac", map[string]any{"project_id": "p", "parent_session_id": "s"}},
+		"only a project":           {LocalServerID, map[string]any{"project_id": at("pc", "p")}, "pc", map[string]any{"project_id": "p"}},
+		"the caller decides":       {LocalServerID, map[string]any{"server_id": "pc", "session_id": at("mac", "s")}, "pc", map[string]any{"session_id": "s"}},
+		"an ID without a server":   {"mac", map[string]any{"session_id": "s", "project_id": at("pc", "p")}, "mac", map[string]any{"session_id": "s", "project_id": "p"}},
+	} {
+		sid, wire := mgr.RouteAgentRPC(tc.server, tc.params)
+		got, _ := json.Marshal(wire)
+		want, _ := json.Marshal(tc.wire)
+		if sid != tc.want || string(got) != string(want) {
+			t.Errorf("%s: %s %s, want %s %s", name, sid, got, tc.want, want)
+		}
+	}
+}

@@ -529,17 +529,17 @@ func TestBotForkedWorkKeepsTheBotID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	got := svc.adoptForkedSession(fork, env.bot.ChatSessionID, env.bot.ID)
+	got := svc.adoptForkedSession(fork, "", env.bot.ChatSessionID, env.bot.ID, "")
 	if got.BotID != env.bot.ID || got.Lineage.SpawnedBySessionID != env.bot.ChatSessionID {
 		t.Fatalf("a fork a bot asked for is the bot's work: %+v", got)
 	}
 	// Another session adopting it later never takes the bot's work away.
-	again := svc.adoptForkedSession(got, "sess-other", "")
+	again := svc.adoptForkedSession(got, "", "sess-other", "", "")
 	if again.BotID != env.bot.ID || again.Lineage.SpawnedBySessionID != env.bot.ChatSessionID {
 		t.Fatalf("adoption must only fill what is missing: %+v", again)
 	}
 	plain, _, _ := svc.CreateSession(env.work.ProjectID, "Plain fork", "", "")
-	if p := svc.adoptForkedSession(plain, "sess-user", ""); p.BotID != "" || p.Lineage.SpawnedBySessionID != "sess-user" {
+	if p := svc.adoptForkedSession(plain, "", "sess-user", "", ""); p.BotID != "" || p.Lineage.SpawnedBySessionID != "sess-user" {
 		t.Fatalf("a fork a person asked for is not bot work: %+v", p)
 	}
 }

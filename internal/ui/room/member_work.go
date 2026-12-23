@@ -10,31 +10,33 @@ import (
 
 // seeWork shows a member's work in the panel beside the conversation.
 func (v *view) seeWork(m agentproto.RoomMember) {
-	v.st.shown.member, v.st.shown.details = m.ID, true
+	v.st.shown.member, v.st.shown.details, v.st.shown.tasks = m.ID, true, false
 }
 
 // memberWork is one member's work in the group (docs/specs/hive.md 7.2):
-// who it is, what it does now, its tasks, and what it said lately, with
-// ways to write to it and to open its whole chat.
+// who it is, what it does now, its tasks, and what it said lately, with ways
+// to write to it, to open its whole chat, and to take it out. The lead's says
+// why it stays, and ends the hive instead.
 func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 	p, tx, st, e := v.p, v.tx, v.st, v.e
+	ends := m.ID == e.Lead && e.Home != "" && !e.Starting && e.State != agentproto.RoomStateEnded
 	ui.Column(c.Key("room-member-work-" + m.ID)).Fill().MinHeight(0).Children(func() {
-		ui.Row(c).FillWidth().Height(40).Shrink(0).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(barHeight).Shrink(0).Padding(0, 8, 0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
 			back := v.iconButton(c, "room-member-back", kit.BackIcon, tx.RoomDetails(), false)
 			back.OnClick(func() { st.shown.member = "" })
-			ui.Text(c, m.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+			ui.Text(c, tx.RoomDetails()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine().Grow(1).MinWidth(0)
 			close := v.iconButton(c, "room-member-close", kit.CloseIcon, tx.RoomDetailsClose(), false)
 			close.OnClick(func() { st.shown.details, st.shown.member = false, "" })
 		})
 		ui.Scroll(c.Key("room-member-scroll-" + v.args.BlockID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Padding(4, 16, 20, 16).Gap(18).Children(func() {
+			v.selectable(c, ui.Column(c.Key("text")).FillWidth().Padding(4, 16, 20, 16).Gap(18)).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					v.avatar(c, m, 34, false)
+					v.face(c, m, 36)
 					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, m.Name).FontSize(kit.FontReading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 							if m.ID == e.Lead {
-								v.leadTag(c)
+								leadTag(c, p, tx, v.inChat())
 							}
 						})
 						sub := []string{agentLabel(m)}
@@ -51,6 +53,9 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 						v.activityText(c, v.activityOf(m), true)
 					})
 				}
+				if ends {
+					ui.Text(c, tx.RoomLeadNote()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).MinWidth(0)
+				}
 				ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 					if !m.Left && e.State != agentproto.RoomStateEnded {
 						kit.SettingsButton(c, "room-member-msg-"+v.args.BlockID, p, tx.RoomMessageFmt(m.Name)).OnClick(func() { v.talkTo(m) })
@@ -58,6 +63,12 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 					kit.SettingsButton(c, "room-member-chat-"+v.args.BlockID, p, tx.RoomOpenFullChat()).OnClick(func() {
 						v.ctrl.host.OpenSession(m.SessionID)
 					})
+					if v.canRemove(m) {
+						kit.SettingsButton(c, "room-member-out-"+v.args.BlockID, p, tx.RoomRemoveMember()).Disabled(st.busy["remove-"+m.ID]).OnClick(func() { v.askRemove(m) })
+					}
+					if ends {
+						kit.SettingsButton(c, "room-member-end-"+v.args.BlockID, p, tx.RoomEnd()).OnClick(func() { st.confirmEnd = true })
+					}
 				})
 				var tasks []agentproto.RoomTask
 				for _, t := range e.Tasks {
@@ -66,10 +77,10 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 					}
 				}
 				if len(tasks) > 0 {
-					v.section(c, tx.RoomTasksTitle(), func() {
+					v.section(c, "tasks", tx.RoomTasksTitle(), func() {
 						ui.Column(c).FillWidth().Gap(2).Children(func() {
 							for _, t := range tasks {
-								v.taskRow(c, t)
+								v.taskRow(c, t, "work")
 							}
 						})
 					})
@@ -94,7 +105,7 @@ func (v *view) memberWork(c *ui.Context, m agentproto.RoomMember) {
 				}
 				if len(said) > 0 {
 					said = said[max(0, len(said)-6):]
-					v.section(c, tx.RoomMemberSaid(), func() {
+					v.section(c, "said", tx.RoomMemberSaid(), func() {
 						ui.Column(c).FillWidth().Gap(10).Children(func() {
 							for _, r := range said {
 								ui.Column(c.Key(r.seq)).FillWidth().Gap(2).Children(func() {

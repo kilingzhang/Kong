@@ -23,6 +23,10 @@ func (s *Service) botMessages(sessionID string) locales.Messages {
 	if sess, _, ok := s.store.FindSession(sessionID); ok {
 		if b, ok := s.Bot(sess.BotID); ok {
 			lang = b.Language
+		} else if sess.BotHost != "" {
+			s.bots.mu.Lock()
+			lang = s.bots.meta.Guests[sess.BotID].Language
+			s.bots.mu.Unlock()
 		}
 	}
 	return locales.In(lang)

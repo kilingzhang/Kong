@@ -20,6 +20,8 @@ func (unsupportedMounter) CheckAvailable() (bool, string) {
 	return false, kongproto.AttachedWorkspaceStatusUnsupportedOS
 }
 
+func (unsupportedMounter) TargetPath(_, _ string) string { return "" }
+
 func (unsupportedMounter) Mount(_ context.Context, _ *wsfsclient.Client, _ string) (*MountHandle, error) {
 	return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusUnsupportedOS, "remote workspace mounting is not supported on this OS")
 }

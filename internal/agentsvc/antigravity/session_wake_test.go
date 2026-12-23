@@ -142,7 +142,7 @@ func TestAntigravitySessionWakeOnDoneAndBackgroundDeferral(t *testing.T) {
 			Detail:          agentproto.SubagentStatusCompleted,
 			Body:            "Child summary body",
 		})
-		_, turnID, err := svc.StartTurnWithOptions(ctx, parent.ID, wakePrompt, agentproto.TurnOptions{SkipTranslation: true})
+		_, turnID, err := svc.StartTurnWithOptions(ctx, parent.ID, wakePrompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip})
 		if err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
@@ -275,7 +275,7 @@ func TestAntigravitySessionWakeOnDoneAndBackgroundDeferral(t *testing.T) {
 		}
 		childID = child.ID
 
-		if _, _, err := svc.StartTurnWithOptions(ctx, child.ID, "Child bg task", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, child.ID, "Child bg task", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 			t.Fatalf("StartTurn child: %v", err)
 		}
 
@@ -391,7 +391,7 @@ func TestAntigravityPostTurnDrainsBgQueue(t *testing.T) {
 		}
 		sid = sess.ID
 
-		if _, _, err := svc.StartTurnWithOptions(ctx, sid, "Arm wakeup turn", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sid, "Arm wakeup turn", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 			t.Fatalf("StartTurn: %v", err)
 		}
 		<-turn1ArmedWakeup

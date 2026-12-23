@@ -3,7 +3,7 @@
 - **Status**: Proposal (2026-12-15). Replaces the 2026-12-14 assistant design. Of that design, the bot record, the permanent chat, routines on the scheduled task timer, the cheap check before a watch wakes a model, `kong_api`, and chat history across a restarted conversation are built and released in 0.2.68-beta.3 and carry over; everything section 13 lists is deleted. Groups 1 to 6 of section 12 are written and were checked in the real app on a Mac. On 2026-12-16 the interface was rebuilt around the chat (section 3.1), after the user approved it as a clickable mock-up. Still open in them: phone alerts and device apps on a real iPhone, a real sign-in to an app, and two real computers. The rest is not built.
 - **Domain**: Bots: durable AI teammates with a name, a job, one conversation, memory, routines, and a computer to work on, who take work off the user's plate, check in on their own, and ask before consequential actions. The computer is the user's own devices.
 - **Product link**: the always-on Kong of [PRODUCT.md](../../PRODUCT.md): work keeps moving while the user is away, and only the calls that need the user reach them.
-- **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [mobile-experience.md](mobile-experience.md), [generative-ui.md](generative-ui.md), [mcp-apps.md](mcp-apps.md), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md)
+- **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [mobile-experience.md](mobile-experience.md), [generative-ui.md](generative-ui.md), [mcp-apps.md](mcp-apps.md), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md), [chat-home.md](chat-home.md) for work a bot starts on another computer
 
 ## 1. Principle and sources
 
@@ -314,7 +314,7 @@ All bots share one system project, **Bots**, whose folder is the shared bots fol
 
 ```
 <StateDir>/bots/
-  workspace/            shared bots folder on this device, where bots work
+  workspace/            shared bots folder on this device, where bots work; the user's other devices open its files
   <bot-id>/             what is the bot's own
     AGENTS.md, SOUL.md, IDENTITY.md, USER.md, MEMORY.md, HEARTBEAT.md, BOOTSTRAP.md (section 7)
     memory/YYYY-MM-DD.md  daily notes
@@ -578,6 +578,8 @@ The old design's decision side chats, `decides_for`, decision history, "Should h
 - The home host asks the other computer for its setting before a bot's action there. A Kong too old to know the setting counts as **Bot computer**.
 - With **Ask every time**, a card in the chat offers **Allow once**, **Always allow**, **Deny once**, and **Never**. **Always allow** and **Never** change the setting of that computer.
 - On the computer a bot lives on, **Ask every time** and **Never allow** cover what it changes outside its own folder. It can still chat, browse, and use apps.
+- On another computer, **Never allow** lets a bot start and reach nothing. Work it already has there may still look at files, and is refused what changes something. With **Ask every time** the card comes when the work starts, not for each of its steps.
+- Work a bot starts on another computer is a chat that lives there and names the bot and its computer (`bots_elsewhere.go`). Its approvals show in the bot's chat, and the bot hears how it ends, as with work on its own computer ([chat-home.md](chat-home.md) 8).
 
 ### 10.4 What is not built
 

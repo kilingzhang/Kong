@@ -542,7 +542,7 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 					ui.Box(c).Width(0.5).FillHeight().Background(p.Border.Alpha(0.75))
 					ui.Box(c).Grow(1).FillHeight().Background(p.Canvas)
 				})
-				ctrl.RenderDecisionDeckOverlay(c, tTheme, p, m)
+				ctrl.RenderDecisionDeckOverlay(c, tTheme, p)
 			})
 		}, w, h)
 		tt.Frame()
@@ -903,7 +903,7 @@ func TestStandaloneDecisionDeckFlowsAndShortcuts(t *testing.T) {
 			ui.Box(c).Width(288).FillHeight().Background(p.SurfaceSubtle).Children(func() {
 				ctrl.RenderBody(c, tTheme, p, m, 10)
 			})
-			ctrl.RenderDecisionDeckOverlay(c, tTheme, p, m)
+			ctrl.RenderDecisionDeckOverlay(c, tTheme, p)
 		})
 	}, 920, 720)
 	tt.Frame()
@@ -1613,9 +1613,8 @@ func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T)
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme := &ui.Theme{Dark: false}
 		p := kit.Colors(false)
-		m := kit.Metrics(false)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			ctrl.RenderDecisionDeckOverlay(c, tTheme, p, m)
+			ctrl.RenderDecisionDeckOverlay(c, tTheme, p)
 		})
 	}, 920, 720)
 	ctrl.OpenDecisionDeck()

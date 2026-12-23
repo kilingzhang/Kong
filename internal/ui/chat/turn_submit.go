@@ -125,15 +125,11 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	a.SyncAgentAttachments()
-	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wirePrompt, wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, providerPrompt, atts, cleanMedia)
-		stageCancel()
+		turn, err := a.stageTurn(sessionID, providerPrompt, atts, cleanMedia)
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		var out agentchat.StartTurnResult
-		err := stageErr
 		if err == nil {
 			runtimeMode := ""
 			if req.SandboxMode != "" {
@@ -141,7 +137,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 			}
 			startReq := agentchat.StartTurnRequest{
 				SessionID:       req.SessionID,
-				Prompt:          wirePrompt,
+				Prompt:          turn.Prompt,
 				ClientMessageID: req.ClientMessageID,
 				Engine:          req.Engine,
 				Model:           req.Model,
@@ -151,20 +147,20 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 				ContextWindow:   ctxWindow,
 				AlwaysThinking:  alwaysThinking,
 				Ultracode:       ultracode,
-				Attachments:     wireAtts,
-				Media:           wireMedia,
+				Attachments:     turn.Attachments,
+				Media:           turn.Media,
 				Skills:          cleanSkills,
 				Mentions:        cleanMentions,
 				SkipTranslation: req.SkipTranslation,
 			}
 			var sentGen uint64
-			out, sentGen, err = a.chatPort().StartTurn(ctx, sid, startReq)
-			if sid != gateway.LocalServerID {
-				gen = sentGen
+			out, sentGen, err = a.chatPort().StartTurn(ctx, turn.ServerID, startReq)
+			if turn.ServerID != gateway.LocalServerID {
+				turn.Gen = sentGen
 			}
 		}
 		outcome := SubmittedTurnOutcome{
-			Req: req, Sid: sid, Sv: sv, optID: optID, Gen: gen,
+			Req: req, Sid: turn.ServerID, Sv: sv, optID: optID, Gen: turn.Gen,
 			atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 			outSession: out.Session, OutTurnID: out.TurnID, Err: err,
 			Queued: out.Queued, QueuedTurns: out.QueuedTurns, Replayed: out.Replayed,
@@ -286,28 +282,29 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 }
 
 type createSessionTurnPlan struct {
-	deviceRequirements  *kongproto.DeviceRequirements
-	targetServerID      string
-	workspaceAttachMode string
-	providerInstanceID  string
-	req                 AgentTurnSubmitRequest
-	sid                 string
-	gen                 uint64
-	createConnEpoch     uint64
-	effEngine           string
-	initTitle           string
-	providerPrompt      string
-	ctxWindow           string
-	AlwaysThinking      *bool
-	Ultracode           bool
-	atomicInitialTurn   bool
-	launchStrategy      *agentproto.WorkspaceStrategy
-	atts                []string
-	cleanMedia          []agentproto.MediaInput
-	cleanSkills         []agentproto.SkillInput
-	cleanMentions       []agentproto.MentionInput
-	clearCreatingPane   func() *AgentRenderItem
-	restoreOnError      func()
+	// deviceRequirements leave the computer to Kong.
+	deviceRequirements *kongproto.DeviceRequirements
+	providerInstanceID string
+	req                AgentTurnSubmitRequest
+	// sid is the server that runs the agent and keeps the chat, projectSID
+	// the one with the project.
+	sid, projectSID   string
+	gen               uint64
+	createConnEpoch   uint64
+	effEngine         string
+	initTitle         string
+	providerPrompt    string
+	ctxWindow         string
+	AlwaysThinking    *bool
+	Ultracode         bool
+	atomicInitialTurn bool
+	launchStrategy    *agentproto.WorkspaceStrategy
+	atts              []string
+	cleanMedia        []agentproto.MediaInput
+	cleanSkills       []agentproto.SkillInput
+	cleanMentions     []agentproto.MentionInput
+	clearCreatingPane func() *AgentRenderItem
+	restoreOnError    func()
 }
 
 func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
@@ -381,7 +378,13 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
 		ctxWindow, alwaysThinking, ultracode, providerInstanceID = a.agentResolvePaneClaudeExtras(blk, pv)
 	}
-	sid, _ := kit.SplitServerEntityID(projectID)
+	projectSID, _ := kit.SplitServerEntityID(projectID)
+	sid := projectSID
+	if pv != nil {
+		if target := pv.DevicePlacement.Target(); target != "" {
+			sid = a.gwMgr.ServerIDForDevice(target)
+		}
+	}
 
 	var prebuiltOpt *AgentRenderItem
 	if pv != nil {
@@ -421,6 +424,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	var launchStrategy *agentproto.WorkspaceStrategy
 	if pv != nil {
 		pendingOrch = pv.PendingOrchestrationID
+		pv.WtPicker.UseProject(projectID)
 		st := pv.WtPicker.EffectiveStrategy(a.Host.WorktreeUI().ResolvedSettingsForProject(projectID))
 		if st.Type != "" && st.Type != agentproto.WorkspaceStrategyLocal {
 			launchStrategy = &st
@@ -428,7 +432,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	plan := createSessionTurnPlan{
-		req: req, sid: sid, gen: a.gwMgr.ServerGenFor(sid), effEngine: effEngine, initTitle: initTitle,
+		req: req, sid: sid, projectSID: projectSID, gen: a.gwMgr.ServerGenFor(sid), effEngine: effEngine, initTitle: initTitle,
 		providerPrompt: citation.ExpandForProvider(a.CanonicalizeSessionReferences(prompt)),
 		ctxWindow:      ctxWindow, AlwaysThinking: alwaysThinking, Ultracode: ultracode, providerInstanceID: providerInstanceID,
 		atomicInitialTurn: pendingOrch != OrchestrationIDOrchestrator, launchStrategy: launchStrategy,
@@ -437,12 +441,29 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 	if pv != nil {
 		plan.deviceRequirements = agentproto.CloneDeviceRequirements(pv.DevicePlacement.Requirements)
-		plan.targetServerID = pv.DevicePlacement.Target()
-		plan.workspaceAttachMode = strings.TrimSpace(pv.DevicePlacement.WorkspaceAttachMode)
 	}
 	a.gwMgr.RunAgentRPC(func() {
 		a.runCreateSessionAndTurnRPC(plan)
 	})
+}
+
+// pickCreateServer asks the project's computer which one runs the agent of a
+// new chat when that was left to Kong.
+func (a *Controller) pickCreateServer(plan *createSessionTurnPlan) error {
+	if plan.deviceRequirements == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var picked struct {
+		HostID string `json:"host_id"`
+	}
+	if _, err := a.gwMgr.CallAgentRPC(ctx, plan.projectSID, "mesh.device.pick", map[string]any{"requirements": plan.deviceRequirements}, &picked); err != nil {
+		return err
+	}
+	plan.sid = a.gwMgr.ServerIDForDevice(picked.HostID)
+	plan.gen = a.gwMgr.ServerGenFor(plan.sid)
+	return nil
 }
 
 func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
@@ -450,8 +471,8 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	wirePrompt := plan.providerPrompt
 	var wireAtts []string
 	var wireMedia []agentproto.MediaInput
-	var stageErr error
-	if plan.atomicInitialTurn {
+	stageErr := a.pickCreateServer(&plan)
+	if stageErr == nil && plan.atomicInitialTurn {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(plan.sid, plan.atts, plan.cleanMedia))
 		wirePrompt, wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(stageCtx, plan.sid, plan.providerPrompt, plan.atts, plan.cleanMedia)
 		stageCancel()
@@ -469,25 +490,12 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	err := stageErr
 	gen := plan.gen
 	if err == nil {
-		params := map[string]any{"project_id": req.ProjectID, "attach": true}
-		if plan.deviceRequirements != nil {
-			params["device_requirements"] = plan.deviceRequirements
+		params := map[string]any{"server_id": plan.sid, "project_id": req.ProjectID, "attach": true}
+		if plan.sid != plan.projectSID {
+			params["project_host"] = a.gwMgr.DeviceForServer(plan.projectSID)
 		}
-		selection := map[string]any{}
 		if plan.providerInstanceID != "" {
-			selection["provider_instance_id"] = plan.providerInstanceID
-		}
-		if plan.targetServerID != "" {
-			attachMode := plan.workspaceAttachMode
-			if attachMode == "" {
-				attachMode = kongproto.WorkspaceAttachModeAttach
-			}
-			params["workspace_attach_mode"] = attachMode
-			selection["server_id"] = plan.targetServerID
-			selection["workspace_attach_mode"] = attachMode
-		}
-		if len(selection) > 0 {
-			params["user_selection"] = selection
+			params["user_selection"] = map[string]any{"provider_instance_id": plan.providerInstanceID}
 		}
 		if plan.launchStrategy != nil {
 			params["workspace_strategy"] = plan.launchStrategy
@@ -576,8 +584,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			LastSeq: out.LastSeq, PrebuiltOpt: handedOpt, TurnStarted: turnStarted, StartedTurnID: out.TurnID,
 		})
 		if plan.deviceRequirements != nil {
-			executionSID := kit.ExecutionDeviceServerID(out.Session)
-			a.Host.QueueToast("success", a.Host.Msg().RunElsewhereKongPicked(), a.gwMgr.ServerLabel(executionSID))
+			a.Host.QueueToast("success", a.Host.Msg().RunElsewhereKongPicked(), a.gwMgr.ServerLabel(plan.sid))
 		}
 		if pane := a.State.Panes[req.BlockID]; pane != nil {
 			pane.DevicePlacement = kit.DevicePlacementState{}
@@ -703,32 +710,28 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 		Mentions:             cleanMentions,
 		SkipTranslation:      req.skipTranslation,
 		ForceSelectionSwitch: req.forceSelectionSwitch,
+		DeclineRequestIDs:    req.declineRequestIDs,
 	}
 
-	sid, _ := kit.SplitServerEntityID(sessionID)
 	a.SyncAgentAttachments()
-	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wirePrompt, wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, opts.Prompt, atts, cleanMedia)
-		stageCancel()
+		turn, err := a.stageTurn(sessionID, opts.Prompt, atts, cleanMedia)
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		var out agentchat.SteerTurnResult
-		err := stageErr
 		if err == nil {
 			wireOpts := opts
-			wireOpts.Prompt = wirePrompt
-			wireOpts.Attachments = wireAtts
-			wireOpts.Media = wireMedia
+			wireOpts.Prompt = turn.Prompt
+			wireOpts.Attachments = turn.Attachments
+			wireOpts.Media = turn.Media
 			var sentGen uint64
-			out, sentGen, err = a.chatPort().SteerTurn(ctx, sid, wireOpts)
-			if sid != gateway.LocalServerID {
-				gen = sentGen
+			out, sentGen, err = a.chatPort().SteerTurn(ctx, turn.ServerID, wireOpts)
+			if turn.ServerID != gateway.LocalServerID {
+				turn.Gen = sentGen
 			}
 		}
 		a.AgentRunMain(func() {
-			if !a.Host.CanApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
+			if !a.Host.CanApplyAgentRPCResult(turn.ServerID, sessionID, sv, turn.Gen, err) {
 				if err != nil && !req.preserveDraft && a.State.Sessions[sessionID] == sv {
 					if removeUnacceptedOptimisticAgentItem(sv, optID) {
 						a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)

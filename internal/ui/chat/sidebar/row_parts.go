@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -55,7 +56,6 @@ type sidebarRowFrameFlags struct {
 type sidebarRowRenderCtx struct {
 	t                *ui.Theme
 	p                kit.Palette
-	m                kit.UIMetrics
 	tx               locales.Messages
 	surf             kit.AgentSurfaceSpec
 	sideTones        kit.AgentSidebarTones
@@ -86,21 +86,23 @@ type sidebarRowRenderCtx struct {
 	reopenSize       float32
 	pendingCount     int
 	pendingApprovals int
-	recentPosition   int
-	searchSubtitle   string
-	searchSemantic   bool
-	titleWeight      int
-	rowRole          sidebarRowRole
-	density          sidebarRowDensity
-	familyRootID     string
-	drag             *sidebarDragFrame
-	flags            sidebarRowFlags
-	work             sidebarRowWorkFlags
-	frame            sidebarRowFrameFlags
+	// room says that the row stands for a hive.
+	room           bool
+	recentPosition int
+	searchSubtitle string
+	searchSemantic bool
+	titleWeight    int
+	rowRole        sidebarRowRole
+	density        sidebarRowDensity
+	familyRootID   string
+	drag           *sidebarDragFrame
+	flags          sidebarRowFlags
+	work           sidebarRowWorkFlags
+	frame          sidebarRowFrameFlags
 }
 
 func (s *Controller) renderSidebarSessionRenameRow(
-	c *ui.Context, m kit.UIMetrics, tx locales.Messages,
+	c *ui.Context, tx locales.Messages,
 	sess agentproto.Session, keyPrefix, renameSource string, sessRowH float32,
 ) {
 	if s.shelves.HoverCard.SessionID == sess.ID {
@@ -291,7 +293,7 @@ func (s *Controller) buildSidebarSessionRowElement(
 			press = s.renderFullSidebarSessionRow(c, row, rc, checkout, openSession)
 		}
 		if dropHover {
-			s.renderSidebarStandaloneDropBadge(c, rc.t, p, rc.m, rc.tx, rc.sessRowH)
+			s.renderSidebarStandaloneDropBadge(c, rc.t, p, rc.tx, rc.sessRowH)
 		}
 	})
 	return row, press
@@ -595,12 +597,10 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
 	sessRowH, sessRadius := rc.sessRowH, rc.sessRadius
-	titleLineH, pinW, pinH := rc.titleLineH, rc.pinW, rc.pinH
-	sideTones := rc.sideTones
+	titleLineH, pinW := rc.titleLineH, rc.pinW
 	titleWeight, labelColor := rc.titleWeight, rc.labelColor
 	active, phoneRoot, glass := rc.flags.active, rc.flags.phoneRoot, rc.flags.glass
-	activelyRunning, hasPin, hasFork := rc.work.activelyRunning, rc.work.hasPin, rc.work.hasFork
-	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
+	hasPin, showAction := rc.work.hasPin, rc.frame.showAction
 	effEngine := s.effectiveSessionEngine(sess)
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
 	var btn, content ui.Element
@@ -638,8 +638,6 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 		Gap(rowGap).AlignItems(ui.Start).Justify(ui.Center)
 	var pinSlot ui.Element
 	renderRowBody := func() {
-		renderStatus := func() { s.renderSidebarRowStatusBadge(c, rc, metaFontSize) }
-
 		titleRow := ui.Row(c.Key(keyPrefix + "title-" + sess.ID)).FillWidth().Height(titleLineH).
 			AlignItems(ui.Center).Gap(6).MinWidth(0)
 		if showAction {
@@ -664,39 +662,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 					lbl.Opacity(0.55)
 				}
 			})
-			statusSlot := ui.Row(c.Key(keyPrefix + "status-slot-" + sess.ID)).Height(titleLineH).
-				Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(4)
-			statusSlot.Children(func() {
-				if showAction {
-					return
-				}
-				statusBadge := func() {
-					ui.Row(c.Key(keyPrefix + "status-" + sess.ID)).Shrink(0).
-						AlignItems(ui.Center).Gap(4).Justify(ui.End).Children(renderStatus)
-				}
-				if !activelyRunning {
-					statusBadge()
-				}
-				if hasFork {
-					forkTone := sideTones.Section
-					if active || rowHovered {
-						forkTone = sideTones.TitleRecede
-					}
-					ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						kit.AgentForkIcon.StandardView(c, forkTone)
-					})
-				}
-				if hasPin {
-					pinSlot = ui.Box(c).Size(pinW, pinH).Shrink(0)
-				} else if phoneRoot {
-					ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						kit.RenderDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
-					})
-				}
-				if activelyRunning {
-					statusBadge()
-				}
-			})
+			pinSlot = s.renderSidebarRowTitleEnd(c, rc, titleLineH, metaFontSize)
 		})
 
 		s.renderFullSidebarSessionRowMeta(c, rc, checkout, engineLabel, metaFontSize, monogram)
@@ -718,6 +684,47 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	return btn
 }
 
+// renderSidebarRowTitleEnd draws the right end of a row's title line: how long
+// it has been at work or how long ago it was, its state, and its pin. It
+// returns the place of the pin.
+func (s *Controller) renderSidebarRowTitleEnd(c *ui.Context, rc *sidebarRowRenderCtx, titleLineH, metaFontSize float32) (pinSlot ui.Element) {
+	sess, keyPrefix, sideTones := rc.sess, rc.keyPrefix, rc.sideTones
+	pinW, pinH := rc.pinW, rc.pinH
+	ui.Row(c.Key(keyPrefix + "status-slot-" + sess.ID)).Height(titleLineH).
+		Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(4).Children(func() {
+		if rc.frame.showAction {
+			return
+		}
+		statusBadge := func() {
+			ui.Row(c.Key(keyPrefix + "status-" + sess.ID)).Shrink(0).
+				AlignItems(ui.Center).Gap(4).Justify(ui.End).Children(func() { s.renderSidebarRowStatusBadge(c, rc, metaFontSize) })
+		}
+		if !rc.work.activelyRunning {
+			statusBadge()
+		}
+		if rc.work.hasFork {
+			forkTone := sideTones.Section
+			if rc.flags.active || rc.frame.rowHovered {
+				forkTone = sideTones.TitleRecede
+			}
+			ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+				kit.AgentForkIcon.StandardView(c, forkTone)
+			})
+		}
+		if rc.work.hasPin {
+			pinSlot = ui.Box(c).Size(pinW, pinH).Shrink(0)
+		} else if rc.flags.phoneRoot {
+			ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+				kit.RenderDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
+			})
+		}
+		if rc.work.activelyRunning {
+			statusBadge()
+		}
+	})
+	return pinSlot
+}
+
 func (s *Controller) renderFullSidebarSessionRowMeta(
 	c *ui.Context,
 	rc *sidebarRowRenderCtx,
@@ -729,14 +736,12 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 	t, p, tx := rc.t, rc.p, rc.tx
 	sess := rc.sess
 	keyPrefix, projText := rc.keyPrefix, rc.projText
-	metaLineH, pinW := rc.metaLineH, rc.pinW
+	metaLineH := rc.metaLineH
 	sideTones := rc.sideTones
 	pendingCount := rc.pendingCount
-	active, phoneRoot, rowHovered := rc.flags.active, rc.flags.phoneRoot, rc.frame.rowHovered
-	if phoneRoot {
+	if rc.flags.phoneRoot {
 		metaLineH = max(18, metaLineH+2)
 	}
-	effEngine := s.effectiveSessionEngine(sess)
 	checkoutTag := func(shrink float32) {
 		kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
 			Dark:           t.Dark,
@@ -744,7 +749,6 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			Display:        checkout,
 			FontSize:       metaFontSize,
 			IconSize:       max(10, metaFontSize-1),
-			BadgeFontSize:  max(9.5, metaFontSize-2),
 			PillHeight:     max(14, metaFontSize+3),
 			LabelColor:     sideTones.Meta,
 			Shrink:         shrink,
@@ -760,7 +764,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			Padding(0, 4).Radius(4).Background(p.Accent.Alpha(0.14)).Shrink(0).
 			Children(func() {
 				ui.Text(c, tx.SidebarSearchSemanticTag()).
-					FontSize(max(9.5, metaFontSize-2)).FontWeight(600).
+					FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).
 					TextColor(p.Accent).SingleLine()
 			})
 	}
@@ -803,27 +807,34 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 		if pendingCount > 0 {
 			s.renderSidebarPendingBadge(c, rc, 5, 3, 9)
 		}
-		if rc.devices.Files != "" {
-			nameMaxW, devicesShrink := float32(112), float32(0)
-			if rc.devices.Sent() {
-				nameMaxW = 76
-			} else if pendingCount > 0 {
-				nameMaxW, devicesShrink = 60, 1
-			}
-			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
-				Devices: rc.devices, Dark: t.Dark, FontSize: metaFontSize, Color: sideTones.Meta, NameMaxWidth: nameMaxW, TextOffsetY: -0.75,
-				// One whole name next to the pending badge says more than two cut ones.
-				AgentOnly: pendingCount > 0,
-			}).Shrink(devicesShrink)
-		}
+		s.renderSidebarRowDevices(c, rc, engineLabel, metaFontSize, metaLineH)
+	})
+}
+
+// renderSidebarRowDevices draws the right end of a row's second line: the
+// agent, and the computer when it is another one.
+func (s *Controller) renderSidebarRowDevices(c *ui.Context, rc *sidebarRowRenderCtx, engineLabel string, metaFontSize, metaLineH float32) {
+	t, sideTones, pending := rc.t, rc.sideTones, rc.pendingCount > 0
+	if rc.devices.Files != "" {
+		nameMaxW, devicesShrink := float32(112), float32(0)
 		if rc.devices.Sent() {
-			return // The capsule shows the agent's logo.
+			nameMaxW = 76
+		} else if pending {
+			nameMaxW, devicesShrink = 60, 1
 		}
-		brandCol := EngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
-		ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
-			kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
-				Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
-		})
+		// The capsule shows the agent's logo.
+		kit.RenderSessionDevices(c, rc.tx, kit.SessionDevicesOpts{
+			Devices: rc.devices, Dark: t.Dark, FontSize: metaFontSize, Color: sideTones.Meta, NameMaxWidth: nameMaxW, TextOffsetY: -0.75,
+			// One whole name next to the pending badge says more than two cut ones.
+			AgentOnly: pending,
+		}).Shrink(devicesShrink)
+		return
+	}
+	effEngine := s.effectiveSessionEngine(rc.sess)
+	brandCol := EngineBrandColor(effEngine, t.Dark, sideTones.Meta, rc.flags.active || rc.frame.rowHovered, false)
+	ui.Box(c).Size(rc.pinW, metaLineH).Center().Shrink(0).Children(func() {
+		kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
+			Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
 	})
 }
 
@@ -843,10 +854,16 @@ func (s *Controller) renderSidebarPendingBadge(c *ui.Context, rc *sidebarRowRend
 		badgeBg = statusColors.Failed.Alpha(0.14)
 		badgeFg = statusColors.Failed
 	}
+	tip := badge
+	if rc.room {
+		// The row's own line says in words what waits.
+		badge, tip = strconv.Itoa(rc.pendingCount), tx.RoomSidebarWaitingFmt(rc.pendingCount)
+		badgeFg, badgeBg = rc.p.Accent, rc.p.Accent.Alpha(0.14)
+	}
 	ui.Row(c.Key(rc.keyPrefix+"pending-"+sess.ID)).
 		Padding(1, padH).Radius(99).Gap(gap).AlignItems(ui.Center).Shrink(0).
 		Background(badgeBg).Border(0.5, badgeFg.Alpha(0.26)).
-		Tooltip(badge).Children(func() {
+		Tooltip(tip).Children(func() {
 		kit.RenderPixelPendingBeacon(c, beaconSize, t.Dark, kit.SidebarStatusSpritePalette(badgeFg))
 		ui.Text(c, badge).FontSize(kit.FontMicro).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 			TextColor(badgeFg).SingleLine()
@@ -861,7 +878,7 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 	activelyRunning, waitingBackground := rc.work.activelyRunning, rc.work.waitingBackground
 	if sess.RunningSubagentCount > 0 {
 		ui.Text(c, tx.SidebarSubagentsRunningCount(sess.RunningSubagentCount)).
-			FontSize(max(10, metaFontSize-1)).FontWeight(500).FontFeatures("tnum").
+			FontSize(kit.Smaller(metaFontSize)).FontWeight(kit.WeightMedium).FontFeatures("tnum").
 			TextColor(statusColors.Running).SingleLine().Shrink(0)
 	}
 	if activelyRunning {

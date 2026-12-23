@@ -11,7 +11,6 @@ import (
 type agentSidebarFamilyCardSpec struct {
 	t               *ui.Theme
 	p               kit.Palette
-	m               kit.UIMetrics
 	tx              locales.Messages
 	fam             SessionFamily
 	activeSessionID string
@@ -39,7 +38,7 @@ func familyCardChromeColors(t *ui.Theme, p kit.Palette, glass bool) (bg, border,
 }
 
 func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSidebarFamilyCardSpec) {
-	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
+	t, p, tx := spec.t, spec.p, spec.tx
 	fam := spec.fam
 	parent := fam.Parent
 	keyPrefix := spec.keyPrefix
@@ -49,7 +48,7 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 		density = rowDensityCompactSettled
 	}
 	compactChrome := density != rowDensityFull
-	cardPad, childTopPad, childGap, _, rowH := s.familyCardMetricsForDensity(c, m, density)
+	cardPad, childTopPad, childGap, _, rowH := s.familyCardMetricsForDensity(c, density)
 
 	cardRadius := float32(8)
 	if compactChrome {
@@ -83,7 +82,6 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
 			t:               t,
 			p:               p,
-			m:               m,
 			tx:              tx,
 			sess:            parent,
 			active:          parent.ID == spec.activeSessionID,
@@ -118,7 +116,6 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 							s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
 								t:               t,
 								p:               p,
-								m:               m,
 								tx:              tx,
 								sess:            child,
 								active:          child.ID == spec.activeSessionID,
@@ -140,7 +137,7 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 			if prog < 0.999 {
 				childrenH := childTopPad + float32(len(visibleChildren))*rowH + float32(max(0, len(visibleChildren)-1))*childGap
 				if foldedQuiet > 0 {
-					childrenH += childGap + s.sidebarFamilyQuietBarHeight(c, m, compactChrome)
+					childrenH += childGap + s.sidebarFamilyQuietBarHeight(c, compactChrome)
 				}
 				contentH := max(content.LayoutBounds().H, childrenH)
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!expanded)
@@ -156,10 +153,10 @@ func (s *Controller) renderFamilyQuietFoldRow(
 	foldedQuiet int,
 	compactChrome bool,
 ) {
-	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
+	t, p, tx := spec.t, spec.p, spec.tx
 	sideTones := kit.AgentSidebarTextTones(t, p)
 	surf := s.h.AgentSurfaces(t, p)
-	barH := s.sidebarFamilyQuietBarHeight(c, m, compactChrome)
+	barH := s.sidebarFamilyQuietBarHeight(c, compactChrome)
 	label := tx.SidebarFamilyQuietFolded(foldedQuiet)
 	btn := ui.ButtonBase(c.Key(spec.keyPrefix+"fam-quiet-"+parentID)).
 		FillWidth().Height(barH).Radius(5).
@@ -198,7 +195,7 @@ func (s *Controller) renderFamilyToggleBar(
 	prog float32,
 	dropHover bool,
 ) {
-	t, p, m, tx := spec.t, spec.p, spec.m, spec.tx
+	t, p, tx := spec.t, spec.p, spec.tx
 	parentID := spec.fam.Parent.ID
 	phoneRoot := s.h.UsesPhoneSessionRoot()
 	sideTones := kit.AgentSidebarTextTones(t, p)
@@ -207,7 +204,7 @@ func (s *Controller) renderFamilyToggleBar(
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 
 	compactChrome := spec.compact || s.isCompactRows()
-	barH := s.sidebarFamilyBarHeight(c, m, compactChrome)
+	barH := s.sidebarFamilyBarHeight(c, compactChrome)
 	barRadius := float32(5)
 	if compactChrome {
 		barRadius = 4

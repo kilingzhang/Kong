@@ -160,10 +160,13 @@ func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetSc
 	v := &fp.diffView
 	if resetScroll || !v.diffHasPayload || target.Path != fp.path ||
 		v.diffRaw != target.Diff || v.diffKind != kind || v.diffMovePath != move {
-		scroll, rowHeight := v.diffScroll, v.diffRowH
+		scroll, rowHeight, patchUI := v.diffScroll, v.diffRowH, v.patchUI
 		fp.clearDiff()
 		if !resetScroll {
-			v.diffScroll, v.diffRowH = scroll, rowHeight
+			v.diffScroll, v.diffRowH, v.patchUI = scroll, rowHeight, patchUI
+		}
+		if patch := kit.ParsePatchPreview(target.Diff); len(patch.Files) > 1 {
+			v.patch = patch
 		}
 
 		meta := agentproto.FileChangeMeta{Path: target.Path, Kind: kind, MovePath: move, Diff: target.Diff}
@@ -332,6 +335,7 @@ func (ex *Controller) syncFilePreviewAfterFileChange(sessionID string, changes [
 	sessSID, _ := kit.SplitServerEntityID(sessionID)
 	var sessionRoot string
 	if sess, ok := ex.host.FindSession(sessionID); ok {
+		sessSID = kit.SessionFilesServerID(sess)
 		if proj, ok := ex.host.FindProject(sess.ProjectID); ok {
 			sessionRoot = proj.RootPath
 		}

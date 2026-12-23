@@ -294,7 +294,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 
 	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	tt.Frame()
-	autoUpdateTitle := scrollUntilVisible(tx.CliRuntimesAutoLabel())
+	autoUpdateTitle := scrollUntilVisible(tx.AgentsKeepUpdated())
 	a.settings.NavigateSubpage("agent_profiles")
 	tt.Frame()
 	scrollUntilVisible(tx.SchedProfilesBuiltInHeading())
@@ -518,7 +518,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 
 			a.settings.Navigate(settingsui.CategoryIndex("agents"))
 			tt.Frame()
-			if moreBtn, ok := tt.AccessByRole(ui.RoleButton, tx.CliRuntimesMoreShowFmt(5)); ok {
+			if moreBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentsAddTitle()); ok {
 				tt.Move(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
 				tt.Frame()
 			}

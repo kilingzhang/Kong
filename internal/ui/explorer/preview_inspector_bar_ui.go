@@ -27,7 +27,7 @@ func renderFilePreviewModeSeg(c *ui.Context, p kit.Palette, segKey string, items
 	}
 	touch := kit.UsesTouchControls(c)
 	outerH, btnH, outerR, btnR := float32(22), float32(18), float32(6), float32(4.5)
-	padX, fontSz := float32(8), float32(11)
+	padX, fontSz := float32(8), kit.FontCaption
 	if touch {
 		outerH, btnH, outerR, btnR = 30, 25, 8, 6
 		padX, fontSz = 10, kit.FontLabel
@@ -135,7 +135,6 @@ func renderFilePreviewTimedCopy(c *ui.Context, o filePreviewTimedCopyOpts) {
 type filePreviewInspectorBarArgs struct {
 	t            *ui.Theme
 	p            kit.Palette
-	m            kit.UIMetrics
 	tx           locales.Messages
 	blockID      string
 	hostBlockID  string
@@ -623,6 +622,7 @@ func (ex *Controller) renderFilePreviewInspectorBar(c *ui.Context, args filePrev
 		}
 
 		ex.renderFilePreviewModeSwitch(c, args, hasDiff)
+		ex.renderDocTranslationButton(c, p, tx, blockID, fp)
 		ex.renderFilePreviewInspectorActions(c, args, filePreviewInspectorActionState{
 			compactBar: compactBar, showingDiff: showingDiff, onDisk: onDisk, barW: barW,
 		})

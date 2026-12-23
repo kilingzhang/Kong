@@ -65,23 +65,23 @@ type remoteHostStreamLimit struct {
 
 // remoteHostEncoder is a shared native capture/encode resource.
 type remoteHostEncoder struct {
-	key            string
-	opts           kongproto.RemoteHostCaptureOptions
-	refs           int
-	avcc           []byte
-	width          int
-	height         int
+	key              string
+	opts             kongproto.RemoteHostCaptureOptions
+	refs             int
+	avcc             []byte
+	width            int
+	height           int
 	subs             map[*remoteHostViewer]struct{}
 	viewerBitrates   map[*remoteHostViewer]int
 	viewerLimits     map[*remoteHostViewer]remoteHostStreamLimit
 	viewerPrefLimits map[*remoteHostViewer]remoteHostStreamLimit
 	lastBitrate      int
-	lastMaxFPS     int
-	lastScale      float64
-	lastLimitAt    time.Time
-	cancel         context.CancelFunc
-	started        bool
-	lastDrop       int64
+	lastMaxFPS       int
+	lastScale        float64
+	lastLimitAt      time.Time
+	cancel           context.CancelFunc
+	started          bool
+	lastDrop         int64
 }
 
 type remoteHostBitrateSetter interface {
@@ -161,15 +161,15 @@ func NewRemoteHostManager(opts RemoteHostManagerOptions) (*RemoteHostManager, er
 		logger = log.New(os.Stderr, "remotehost: ", log.LstdFlags)
 	}
 	m := &RemoteHostManager{
-		stateDir:     opts.StateDir,
-		serverDir:    opts.ServerDir,
-		serverUI:     opts.ServerUI,
-		env:          env,
-		logger:       logger,
-		sessions:     make(map[string]*remoteHostSession),
-		encoders:     make(map[string]*remoteHostEncoder),
-		leases:       make(map[string]*remoteHostLease),
-		tickets:      newHostStreamTicketStore(),
+		stateDir:  opts.StateDir,
+		serverDir: opts.ServerDir,
+		serverUI:  opts.ServerUI,
+		env:       env,
+		logger:    logger,
+		sessions:  make(map[string]*remoteHostSession),
+		encoders:  make(map[string]*remoteHostEncoder),
+		leases:    make(map[string]*remoteHostLease),
+		tickets:   newHostStreamTicketStore(),
 		trustPerm: remoteHostTrustPermState{
 			permFlowing: make(map[kongproto.RemoteHostPermission]bool),
 		},

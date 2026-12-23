@@ -88,7 +88,7 @@ const (
 	BotEventOffer         = "bot_offer"
 	BotEventNewChat       = "new_chat"
 	BotEventChatRecreated = "chat_recreated"
-	BotEventCard        = "bot_review"
+	BotEventCard          = "bot_review"
 	BotEventConnect       = "bot_connect"
 	BotEventDraft         = "bot_draft"
 	BotEventSecret        = "bot_secret"
@@ -135,8 +135,6 @@ func (e *BotInvalidError) Error() string {
 	return fmt.Sprintf("invalid bot %s: %s", e.Field, e.Reason)
 }
 
-// Bot is a named, long-lived agent with one permanent chat on its home host.
-// Its engine, model, and effort are its chat session's.
 type Bot struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
@@ -394,6 +392,9 @@ const (
 	// BotNotesDir holds one file of notes a day, "YYYY-MM-DD.md".
 	BotNotesDir = "memory"
 )
+
+// BotWorkspaceDir is the folder under <StateDir>/bots that all bots work in.
+const BotWorkspaceDir = "workspace"
 
 // BotFileNames lists a bot's files in the order it reads them and the user sees them.
 var BotFileNames = []string{BotFileAgents, BotFileSoul, BotFileIdentity, BotFileUser, BotFileMemory, BotFileHeartbeat, BotFileBootstrap}

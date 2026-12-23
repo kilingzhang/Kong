@@ -7,6 +7,7 @@ import (
 	toolcards "kong/internal/ui/chat/toolcards"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"kong/locales"
@@ -182,6 +183,126 @@ func AgentMergedGoalCompletedEvent(sv *SessionView, goal *agentproto.GoalState) 
 	return nil, nil
 }
 
+// RenderRoomGoal draws the goal card of the chat a hive lives in, above the
+// hive's composer (docs/specs/hive.md 7.2).
+func (a *Controller) RenderRoomGoal(c *ui.Context, blockID, sessionID string) {
+	blk := a.Host.EnsureLayout().Blocks[blockID]
+	if blk == nil || sessionID == "" || blk.SessionID != sessionID {
+		return
+	}
+	sess, ok := a.AgentFindSession(sessionID)
+	if !ok || a.hiveSaidGoal(a.EffectiveSessionGoal(a.State.Sessions[sessionID], sess), sessionID) {
+		return
+	}
+	t := c.Theme()
+	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
+	a.renderAgentSessionGoalLine(c, AgentComposerDeckArgs{
+		T: t, P: p, Tones: a.Host.AgentChatTones(t, p), Tx: a.Host.Tx(c), BlockID: blockID,
+		Pv: a.State.EnsurePaneView(blockID), Sv: a.State.Sessions[sessionID], Sess: sess,
+	})
+}
+
+// hiveSaidGoal reports whether a hive's last word already says how its goal
+// came out, unless the goal waits for the person to take it up again.
+func (a *Controller) hiveSaidGoal(goal *agentproto.GoalState, sessionID string) bool {
+	if goal == nil {
+		return false
+	}
+	switch agentproto.NormalizeThreadGoalStatus(goal.Status) {
+	case "complete", "completed":
+		return true
+	case "active":
+		e, _, inRoom := a.Host.Rooms().ForSession(sessionID)
+		return inRoom && e.State == agentproto.RoomStateFinished
+	}
+	return false
+}
+
+// RunRoomGoalCommand runs a /goal typed in a hive's composer on the chat the
+// hive lives in, and reports whether text was one.
+func (a *Controller) RunRoomGoalCommand(blockID, sessionID, text string) bool {
+	if goal, keepGoing, ok := ParseHiveCommand(text); ok && keepGoing {
+		text = "/goal " + goal
+	}
+	blk := a.Host.EnsureLayout().Blocks[blockID]
+	if blk == nil || sessionID == "" || blk.SessionID != sessionID || agentproto.ParseGoalCommand(text, false) == nil {
+		return false
+	}
+	a.agentSubmitGoalCommand(blockID, text)
+	return true
+}
+
+// agentGoalWorking reports whether a session's goal is being worked on: by its
+// own turn, or by the others of its hive while the lead waits for them.
+func (a *Controller) agentGoalWorking(sv *SessionView, sess agentproto.Session) bool {
+	if e, _, inRoom := a.Host.Rooms().ForSession(sess.ID); inRoom &&
+		(e.State == agentproto.RoomStateWorking || e.State == agentproto.RoomStateReviewing) {
+		return true
+	}
+	return sess.HasActiveWork() || (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != ""))
+}
+
+// goalObjectiveFolds reports whether a goal's words fold to one line. In a hive
+// they are the chat's first message too, so there they fold as soon as they
+// would wrap.
+func (a *Controller) goalObjectiveFolds(objective, sessionID string) bool {
+	most := 96
+	if _, _, inRoom := a.Host.Rooms().ForSession(sessionID); inRoom {
+		most = 32
+	}
+	return strings.ContainsAny(objective, "\r\n") || utf8.RuneCountInString(objective) > most
+}
+
+// leaveGoalToHive takes the goal's own Pause away while its chat is a hive:
+// the hive's Pause holds everyone, the goal with them, which then shows as
+// paused, and Go on takes the goal up again.
+func (a *Controller) leaveGoalToHive(tx locales.Messages, g *agentGoalPresentation, sessionID string) {
+	e, _, inRoom := a.Host.Rooms().ForSession(sessionID)
+	if !inRoom || !e.Live() {
+		return
+	}
+	g.canPause = false
+	if e.State == agentproto.RoomStatePaused && g.Status == "active" {
+		g.Status, g.Title, g.canResume = "paused", tx.AgentGoalStatusPaused(), false
+	}
+}
+
+// joinWideLines puts the lines of s in one, for a preview: no space goes
+// between two Chinese, Japanese or Korean characters, or after their full
+// stops and commas. A paragraph break stays.
+func joinWideLines(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	wide := func(r rune) bool { return r >= 0x2E80 && r < utf8.RuneError }
+	var b strings.Builder
+	for i, line := range lines {
+		if i > 0 {
+			before, after := strings.TrimRight(lines[i-1], " \t"), strings.TrimLeft(line, " \t")
+			last, _ := utf8.DecodeLastRuneInString(before)
+			next, _ := utf8.DecodeRuneInString(after)
+			if before == "" || after == "" || !wide(last) || !wide(next) && !unicode.IsPunct(last) {
+				b.WriteByte('\n')
+			} else {
+				line = after
+			}
+		}
+		b.WriteString(strings.TrimRight(line, " \t"))
+	}
+	return b.String()
+}
+
+// renderGoalMark shows the goal's state in one place for every state, so the
+// words after it stay put. A glyph is smaller than its box, which starts a
+// little early to put the glyph in line with the goal below.
+func renderGoalMark(c *ui.Context, vis agentGoalCardVisuals, working, dark, still bool) {
+	ui.Box(c).Size(kit.UIIconSize, kit.UIIconSize).Margin(0, 0, 0, -2).Center().Shrink(0).Children(func() {
+		if vis.isActive && working {
+			kit.RenderPixelOrbitSpinner(c, 11, dark, kit.SidebarStatusSpritePalette(vis.tone), still)
+		} else {
+			vis.Icon.StandardView(c, vis.tone).Shrink(0)
+		}
+	})
+}
+
 func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentComposerDeckArgs) {
 	t, p, tones, tx, blockID, sv, sess :=
 		args.T, args.P, args.Tones, args.Tx, args.BlockID, args.Sv, args.Sess
@@ -189,11 +310,12 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 	if goal == nil || strings.TrimSpace(goal.Objective) == "" {
 		return
 	}
-	working := sess.HasActiveWork() || (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != ""))
+	working := a.agentGoalWorking(sv, sess)
 	presentation := a.agentGoalPresentationAt(tx, goal, working, c.Now())
 	if presentation.objective == "" {
 		return
 	}
+	a.leaveGoalToHive(tx, &presentation, sess.ID)
 
 	surf := a.Host.AgentSurfaces(t, p)
 	vis := agentGoalCardStyle(t.Dark, p, tones, surf, presentation)
@@ -250,12 +372,8 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 			// Eyebrow row: crisp unboxed semantic icon + status + tabular metrics | quiet ghost actions.
 			ui.Row(c.Key("session-goal-hdr-" + sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Row(c.Key("session-goal-meta-" + sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					if vis.isActive && working {
-						kit.RenderPixelOrbitSpinner(c, 11, t.Dark, kit.SidebarStatusSpritePalette(vis.tone), disableMotion)
-					} else {
-						vis.Icon.StandardView(c, vis.tone).Shrink(0)
-					}
-					ui.Text(c, presentation.Title).FontSize(11.5).FontWeight(600).
+					renderGoalMark(c, vis, working, t.Dark, disableMotion)
+					ui.Text(c, presentation.Title).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).
 						TextColor(vis.tone).SingleLine().Shrink(0)
 					if presentation.usage != "" {
 						ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary.Alpha(0.65)).SingleLine().Shrink(0)
@@ -284,10 +402,10 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 			// Hero objective line with clean left alignment and strong hierarchy.
 			// Keep long or multi-line objectives collapsed to one line by default so a
 			// pasted spec never crowds the viewport while sticky at the bottom.
-			longObjective := strings.ContainsAny(presentation.objective, "\r\n") || utf8.RuneCountInString(presentation.objective) > 96
+			longObjective := a.goalObjectiveFolds(presentation.objective, sess.ID)
 			objExpandKey := "session-goal-objective-" + sess.ID
 			objExpanded := !shortKB && longObjective && sv != nil && sv.Disclosures.ExpandedTools != nil && sv.Disclosures.ExpandedTools[objExpandKey]
-			objFontSize := max(13.5, a.Host.ContentFontSize())
+			objFontSize := a.Host.ContentFontSize()
 			goalMdOpts := a.AgentMarkdownOptions(c, t, args.Pv, blockID, args.ProjectRoot, tx, AgentMarkdownChatStyle)
 			if cloned := toolcards.CloneMarkdownOptions(goalMdOpts); cloned != nil {
 				if cloned.Theme != nil {
@@ -298,15 +416,15 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 				}
 				goalMdOpts = cloned
 			}
-			renderObjective := func(tone ui.Color, maxLines int) ui.Element {
+			renderObjective := func(source string, tone ui.Color, maxLines int) ui.Element {
 				return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
 					T: t, Pv: args.Pv, BlockID: blockID, ProjectRoot: args.ProjectRoot, Tx: tx,
-					Source: presentation.objective, Style: AgentMarkdownChatStyle, MarkdownOpts: goalMdOpts,
+					Source: source, Style: AgentMarkdownChatStyle, MarkdownOpts: goalMdOpts,
 					Tone: tone, ToneOverride: true, MaxLines: maxLines,
 				})
 			}
 			if !longObjective {
-				renderObjective(p.Text, 0).FillWidth().MinWidth(0)
+				renderObjective(presentation.objective, p.Text, 0).FillWidth().MinWidth(0)
 			} else {
 				previewLine := FirstSingleLine(presentation.objective)
 				objToggle := ui.ButtonBase(c.Key("session-goal-obj-toggle-"+sess.ID)).
@@ -316,7 +434,7 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 				}
 				objToggle.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						renderObjective(p.Text, 1)
+						renderObjective(joinWideLines(presentation.objective), p.Text, 1).Grow(1).MinWidth(0)
 						if objExpanded {
 							kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						} else {
@@ -337,7 +455,7 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 					ui.Scroll(c.Key("session-goal-obj-scroll-"+sess.ID)).FillWidth().MaxHeight(120).
 						ScrollbarAxes(false, true).MinWidth(0).Children(func() {
 						ui.Box(c).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
-							renderObjective(tones.Secondary, 0).FillWidth().MinWidth(0)
+							renderObjective(presentation.objective, tones.Secondary, 0).FillWidth().MinWidth(0)
 						})
 					})
 				}

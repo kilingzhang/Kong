@@ -190,11 +190,6 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	if meta.chatBlk != nil && meta.chatBlk.Kind == kit.BlockKindAgentChat && meta.chatBlk.SessionID == "" {
 		hostLbl = "" // a new chat's chip under the message box names its device
 	}
-	if hasSess {
-		if devices := w.host.SessionDevices(tx, sess); devices.Sent() {
-			meta.devices, hostLbl = devices, ""
-		}
-	}
 
 	var gitSum kongrpc.FSGitSummaryOutput
 	gitErr := ""
@@ -243,6 +238,16 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 		if eng := strings.TrimSpace(sess.EffectiveEngine()); eng != "" {
 			effEngine = eng
 			engineLbl = strings.TrimSpace(w.host.MobileEngineDisplayLabel(tx, eng))
+		}
+	}
+
+	if hasSess {
+		devices := w.host.SessionDevices(tx, sess)
+		if devices.Files == "" && effEngine != "" {
+			devices = kit.SessionDevices{Files: hostLbl, Engine: effEngine, EngineLabel: engineLbl}
+		}
+		if devices.Files != "" {
+			meta.devices, hostLbl = devices, "" // the capsule names it
 		}
 	}
 
@@ -419,12 +424,8 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 				}
 			})
 			if meta.engine != "" || meta.subtitle != "" {
-				subtitleH := float32(16)
-				if meta.devices.Sent() {
-					subtitleH = 17 // the height of the capsule
-				}
-				ui.Row(c).FillWidth().Height(subtitleH).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-					if meta.devices.Sent() {
+				ui.Row(c).FillWidth().Height(16).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+					if meta.devices.Files != "" {
 						kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
 							Devices: meta.devices, Dark: c.Theme().Dark, FontSize: kit.FontCaption, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
 						}).Shrink(0)
@@ -491,12 +492,16 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	// room: a short title keeps the label, and a long one keeps at least
 	// phoneNavMinTitleW so a narrow phone still shows a readable title.
 	const phoneNavMinTitleW float32 = 190
-	labelW, _ := c.MeasureText(0, ui.Span{Text: wsLabel, Size: 12.5, Weight: 600})
-	titleW, _ := c.MeasureText(0, ui.Span{Text: cleanAgentLabel(meta.sessTitle), Size: 14.5, Weight: 600})
-	subW, _ := c.MeasureText(0, ui.Span{Text: meta.subtitle, Size: 11})
-	if meta.devices.Sent() {
-		namesW, _ := c.MeasureText(0, ui.Span{Text: meta.devices.Agent + meta.devices.Files, Size: 11})
-		subW += namesW + 54 // both icons, the padding of both parts, the gap
+	labelW, _ := c.MeasureText(0, ui.Span{Text: wsLabel, Size: kit.FontBody, Weight: kit.WeightStrong})
+	titleW, _ := c.MeasureText(0, ui.Span{Text: cleanAgentLabel(meta.sessTitle), Size: kit.FontHeading, Weight: kit.WeightStrong})
+	subW, _ := c.MeasureText(0, ui.Span{Text: meta.subtitle, Size: kit.FontCaption})
+	if d := meta.devices; d.Files != "" {
+		names, extra := d.Files, float32(31) // one icon, the padding of one part, the gap
+		if d.Sent() {
+			names, extra = d.Agent+d.Files, 54 // both icons, both paddings, the gap
+		}
+		namesW, _ := c.MeasureText(0, ui.Span{Text: names, Size: kit.FontCaption})
+		subW += namesW + extra
 	}
 	titleNeed := max(titleW+14, subW) + 12 // chevron + gap, button padding
 	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4
@@ -628,8 +633,10 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			}
 		}
 	}
+	var roomLast []kit.ActionSheetItem
 	if blk != nil && blk.RoomID != "" {
-		if roomItems := w.host.RoomPhoneActions(tx, blk.ID, blk.RoomID); len(roomItems) > 0 {
+		roomItems, last := w.host.RoomPhoneActions(tx, blk.ID, blk.RoomID)
+		if roomLast = last; len(roomItems) > 0 {
 			appendSep()
 			items = append(items, roomItems...)
 		}
@@ -732,6 +739,10 @@ func (w *Controller) buildPhoneNavOverflowActions(
 		Icon:  &searchIc,
 		Run:   func() { w.host.OpenQuickPalette(false) },
 	})
+	if len(roomLast) > 0 {
+		appendSep()
+		items = append(items, roomLast...)
+	}
 	items = append(items, w.buildPhoneNavSessionFooterActions(tx, wl, win, layer, blk, len(items) > 0)...)
 	return items
 }

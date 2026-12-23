@@ -5,8 +5,8 @@ import "testing"
 func TestSessionDropProviderThreadByNativeID(t *testing.T) {
 	newSession := func() *Session {
 		sess := &Session{ID: "sess-fork", UserSelection: ExecutionProfile{Driver: DriverClaude, ProviderInstanceID: "claude:default"}}
-		sess.BindProviderThread(DriverCodex, "", "", "codex-thread", 1)
-		sess.BindProviderThread(DriverClaude, "claude:default", "", "claude-dangling", 2)
+		sess.BindProviderThread(DriverCodex, "", "codex-thread", 1)
+		sess.BindProviderThread(DriverClaude, "claude:default", "claude-dangling", 2)
 		return sess
 	}
 
@@ -45,7 +45,7 @@ func TestSessionDropProviderThreadByNativeID(t *testing.T) {
 
 	t.Run("dropping the only binding leaves the session unbound", func(t *testing.T) {
 		sess := &Session{ID: "sess-single"}
-		sess.BindProviderThread(DriverClaude, "claude:default", "", "only-thread", 1)
+		sess.BindProviderThread(DriverClaude, "claude:default", "only-thread", 1)
 		if !sess.DropProviderThreadByNativeID("only-thread") || sess.ActiveNativeThreadID() != "" || len(sess.ProviderThreads) != 0 {
 			t.Fatalf("expected an unbound session, got active=%q bindings=%+v", sess.ActiveNativeThreadID(), sess.ProviderThreads)
 		}

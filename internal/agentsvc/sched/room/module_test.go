@@ -87,6 +87,10 @@ func (h *fakeHost) FindSession(id string) (agentproto.Session, agentproto.Projec
 	return agentproto.CloneSession(*s), agentproto.Project{ID: s.ProjectID, RootPath: h.root}, true
 }
 
+func (h *fakeHost) FindSessionAny(id string) (agentproto.Session, agentproto.Project, bool) {
+	return h.FindSession(id)
+}
+
 func (h *fakeHost) UpdateSession(id string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -717,25 +721,6 @@ func TestDeletedRoomIsGoneForGood(t *testing.T) {
 	}
 }
 
-func TestRoomTitlesFromTheGoalAreShort(t *testing.T) {
-	for goal, want := range map[string]string{
-		"Build a small ledger CLI: read a CSV of transactions, sum them by category, and print a report.": "Build a small ledger CLI",
-		"fix the upload timeouts\nThey started last week.":                                                "Fix the upload timeouts",
-		"Make the settings page load faster on old phones without changing how it looks":                  "Make the settings page load…",
-		"修复上传超时，然后补上测试":                                                                                   "修复上传超时",
-		"Refactor": "Refactor",
-		"Say in one sentence what greet.py does. Change no files.": "Say in one sentence what…",
-		"Bump Go to 1.27.5, then rebuild":                          "Bump Go to 1.27.5",
-		"todo.json or SQLite? Say why":                             "todo.json or SQLite",
-		"iPhone layout breaks":                                     "iPhone layout breaks",
-		"done 命令删掉的任务要不要放进回收站？各自说说理由。":                             "done 命令删掉的任务要不要放进回收站",
-	} {
-		if got := shortTitle(goal); got != want {
-			t.Errorf("shortTitle(%q) = %q, want %q", goal, got, want)
-		}
-	}
-}
-
 // A member that stops without putting anything in the room, when the room
 // has no tasks and nobody works, is reminded once; the second time the room
 // pauses for the person instead of showing Working with nothing going on.
@@ -807,6 +792,15 @@ func TestThePersonsPlainWordGoesToTheLeadOnly(t *testing.T) {
 	}
 	if got := woken(); !slices.Equal(got, []string{"s2"}) {
 		t.Fatalf("a word to one member wakes that member, woke %v", got)
+	}
+	both := "@" + room.Members[1].Name + " and @" + room.Members[2].Name + ", compare notes"
+	if err := m.PersonSay(ctx, room.ID, room.Members[1].Name, agentproto.RoomSay{Text: both}); err != nil {
+		t.Fatal(err)
+	}
+	named := woken()
+	slices.Sort(named)
+	if !slices.Equal(named, []string{"s2", "s3"}) {
+		t.Fatalf("a word that names two members wakes both, woke %v", named)
 	}
 	if err := m.PersonSay(ctx, room.ID, "everyone", agentproto.RoomSay{Text: "Anything else?"}); err != nil {
 		t.Fatal(err)

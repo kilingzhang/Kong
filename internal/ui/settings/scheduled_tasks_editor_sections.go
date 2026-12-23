@@ -75,7 +75,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 	})
 
 	if d.ThreadMode != agentproto.ScheduledThreadModeNewThread {
-		sessList := s.host.DestinationSessionsForProject(d.ServerID, d.ProjectID)
+		sessList := s.host.DestinationSessionsForProject(s.scheduledTaskProjectID(d))
 		sessOpts := make([]kit.SelectOption, 0, len(sessList)+1)
 		sessOpts = append(sessOpts, kit.SelectOption{Value: "", Label: tx.SchedTaskThreadCreateOnFirstRun()})
 		for _, sess := range sessList {
@@ -94,7 +94,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 		})
 	}
 
-	projs := s.host.ProjectsOnServer(d.ServerID)
+	projs := s.scheduledTaskProjects(d)
 	var projOpts []kit.SelectOption
 	for _, proj := range projs {
 		_, rawPID := kit.SplitServerEntityID(proj.ID)

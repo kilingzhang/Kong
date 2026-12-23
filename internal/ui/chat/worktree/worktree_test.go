@@ -2,11 +2,13 @@ package worktree
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -24,9 +26,9 @@ func (s *stubHost) LocalServerID() string { return "local" }
 func (s *stubHost) SplitServerEntityID(id string) (string, string) {
 	return "local", id
 }
-func (s *stubHost) DraftState() *DraftState     { return &s.draft }
-func (s *stubHost) OrphanConfirm() *OrphanConfirm { return &s.orphan }
-func (s *stubHost) SelectedRepos(string) []string { return nil }
+func (s *stubHost) DraftState() *DraftState           { return &s.draft }
+func (s *stubHost) OrphanConfirm() *OrphanConfirm     { return &s.orphan }
+func (s *stubHost) SelectedRepos(string) []string     { return nil }
 func (s *stubHost) SetSelectedRepos(string, []string) {}
 func (s *stubHost) FindSession(id string) (agentproto.Session, bool) {
 	for _, sess := range s.sessions {
@@ -48,29 +50,29 @@ func (s *stubHost) FindProject(id string) (agentproto.Project, bool) {
 	}
 	return agentproto.Project{}, false
 }
-func (s *stubHost) PaneLocalBranches(string) []string               { return nil }
-func (s *stubHost) OpenBranchesPopover(*ui.Context, string)         {}
-func (s *stubHost) LoadBranchesIfEmpty(string, string)              {}
+func (s *stubHost) PaneBranches(string, string) BranchList                   { return BranchList{} }
+func (s *stubHost) OpenBranchesPopover(*ui.Context, string)                  {}
+func (s *stubHost) LoadBranches(string, string)                              {}
 func (s *stubHost) OnCheckoutPRResult(string, string, string, string, error) {}
-func (s *stubHost) OnRebindPane(string, string, string)             {}
-func (s *stubHost) RestoreSetupDraft(string, string, []string)      {}
-func (s *stubHost) ActivateOrOpenTerminalByID(string)               {}
-func (s *stubHost) ArchiveSession(id string)                        { s.archivedIDs = append(s.archivedIDs, id) }
-func (s *stubHost) ArchiveSessions(ids []string)                    { s.archivedIDs = append(s.archivedIDs, ids...) }
-func (s *stubHost) DeleteSession(string)                            {}
+func (s *stubHost) OnRebindPane(string, string, string)                      {}
+func (s *stubHost) RestoreSetupDraft(string, string, []string)               {}
+func (s *stubHost) ActivateOrOpenTerminalByID(string)                        {}
+func (s *stubHost) ArchiveSession(id string)                                 { s.archivedIDs = append(s.archivedIDs, id) }
+func (s *stubHost) ArchiveSessions(ids []string)                             { s.archivedIDs = append(s.archivedIDs, ids...) }
+func (s *stubHost) DeleteSession(string)                                     {}
 func (s *stubHost) CallAgentRPCWithGeneration(context.Context, string, string, any, any) error {
 	return nil
 }
-func (s *stubHost) BeginSettingsFetch() bool                              { return false }
-func (s *stubHost) EndSettingsFetch()                                     {}
+func (s *stubHost) BeginSettingsFetch() bool                                      { return false }
+func (s *stubHost) EndSettingsFetch()                                             {}
 func (s *stubHost) SyncHydratedWorktreeDraft(string, agentproto.WorktreeSettings) {}
-func (s *stubHost) RunOnMain(fn func())                                   { fn() }
-func (s *stubHost) MonoFontFamily() string                                { return "Menlo" }
-func (s *stubHost) MotionDisabled(*ui.Context) bool                       { return true }
-func (s *stubHost) TouchHapticSelection(*ui.Context)                      {}
-func (s *stubHost) Msg() locales.Messages                                 { return locales.In("en") }
-func (s *stubHost) QueueToast(string, string, string)                     {}
-func (s *stubHost) QueueErrorToast(error)                                 {}
+func (s *stubHost) RunOnMain(fn func())                                           { fn() }
+func (s *stubHost) MonoFontFamily() string                                        { return "Menlo" }
+func (s *stubHost) MotionDisabled(*ui.Context) bool                               { return true }
+func (s *stubHost) TouchHapticSelection(*ui.Context)                              {}
+func (s *stubHost) Msg() locales.Messages                                         { return locales.In("en") }
+func (s *stubHost) QueueToast(string, string, string)                             {}
+func (s *stubHost) QueueErrorToast(error)                                         {}
 func (s *stubHost) ConfigureAdaptiveDialog(*ui.Context, ui.Element, ui.Element, float32) bool {
 	return false
 }
@@ -140,5 +142,44 @@ func TestWorktreePureHelpersAndProjectOverrides(t *testing.T) {
 	ch, ok := ctrl.LastForProject("p1")
 	if !ok || ch.Path != "/tmp/wt/one" || ch.Branch != "feat/one" {
 		t.Fatalf("unexpected last choice: %+v ok=%v", ch, ok)
+	}
+}
+
+func TestBaseRowsPutTheCurrentBranchFirstAndFilter(t *testing.T) {
+	branches := []kongrpc.FSGitBranchItem{{Name: "feat/new"}, {Name: "main", IsDefault: true}, {Name: "fix/old"}}
+	prev := &LastChoice{Path: "/wt/feat-prev", Branch: "feat/prev"}
+	names := func(rows []baseRow) string {
+		var out []string
+		for _, r := range rows {
+			if r.previous != nil {
+				out = append(out, "prev:"+r.previous.label())
+				continue
+			}
+			out = append(out, r.branch.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(baseRows(prev, branches, "main", "")); got != "main feat/new fix/old prev:feat/prev" {
+		t.Fatalf("all rows: %s", got)
+	}
+	if got := names(baseRows(prev, branches, "main", " FEAT")); got != "feat/new prev:feat/prev" {
+		t.Fatalf("rows matching feat: %s", got)
+	}
+	if rows := baseRows(nil, nil, "main", ""); len(rows) != 1 || !rows[0].branch.Current {
+		t.Fatalf("before the branches load: %+v", rows)
+	}
+}
+
+func TestPickerStateDropsChoicesOfAnotherProject(t *testing.T) {
+	ps := &PickerState{}
+	ps.UseProject("p1")
+	ps.Mode, ps.ExistingPath, ps.BaseBranch = agentproto.WorkspaceStrategyExistingWorktree, "/wt/one", "feat/one"
+	ps.UseProject("p1")
+	if ps.ExistingPath != "/wt/one" {
+		t.Fatalf("same project lost its choice: %+v", ps)
+	}
+	ps.UseProject("p2")
+	if ps.Mode != "" || ps.ExistingPath != "" || ps.BaseBranch != "" {
+		t.Fatalf("another project kept the choice: %+v", ps)
 	}
 }

@@ -179,7 +179,6 @@ type scriptedMockSession struct {
 
 func (s *scriptedMockSession) Driver() string             { return s.driver.name }
 func (s *scriptedMockSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *scriptedMockSession) ServerID() string           { return s.cfg.ServerID }
 func (s *scriptedMockSession) NativeThreadID() string     { return s.nativeTID }
 func (s *scriptedMockSession) Cwd() string                { return s.cfg.Cwd }
 func (s *scriptedMockSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
@@ -921,11 +920,10 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 		t.Fatal("expected all live ProviderSessions closed on Service.Close()")
 	}
 
-	if !slices.Contains(wtMgr.ReleasedLeaseIDs(), cleanLease.ID) {
-		t.Fatalf("expected clean worktree %s released on Close, released=%v", cleanLease.ID, wtMgr.ReleasedLeaseIDs())
-	}
-	if !slices.Contains(wtMgr.ActiveLeaseIDs(), dirtyLease.ID) {
-		t.Fatalf("expected dirty worktree %s preserved on Close, active=%v", dirtyLease.ID, wtMgr.ActiveLeaseIDs())
+	for _, lease := range []string{cleanLease.ID, dirtyLease.ID} {
+		if !slices.Contains(wtMgr.ActiveLeaseIDs(), lease) {
+			t.Fatalf("Close removed worktree %s, active=%v", lease, wtMgr.ActiveLeaseIDs())
+		}
 	}
 
 	waitForCondition(t, 2*time.Second, "goroutines settled after Close", func() bool {

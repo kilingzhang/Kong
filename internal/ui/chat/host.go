@@ -54,7 +54,6 @@ type Host interface {
 	ServerConnected() bool
 	ServerGen() uint64
 	ServerStateDir() string
-	ServerHostID() string
 	ServerStartedAt() time.Time
 
 	CurrentLocale() string
@@ -64,6 +63,9 @@ type Host interface {
 
 	InvalidateAllWindows()
 	PreferencesChanged()
+	// ProjectUsed records that the user picked a project or sent a message in
+	// it, for the project picker's Recent list.
+	ProjectUsed(projectID string)
 	AgentRunOnMain(fn func())
 	PostHubUIUpdate(fn func())
 
@@ -101,8 +103,10 @@ type Host interface {
 	VoiceHostOwnerKey(blockID string) string
 	PreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string)
 	PreviewMediaAt(location UserMessageLocation, m agentproto.MediaInput, label string)
-	PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string)
-	NewMarkdownImageLoader(serverID string, localClient *kongrpc.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
+	// PreviewImagesAt previews images[index] of the images of one message.
+	PreviewImagesAt(location UserMessageLocation, images []agentproto.MediaInput, labels []string, index int)
+	PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string, attached []agentproto.MediaInput)
+	NewMarkdownImageLoader(serverIDs []string, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
 }
 
 // SubsystemHost provides access to child chat/* and client-layer controllers.
@@ -134,8 +138,8 @@ type SubsystemHost interface {
 	RenderRoomWakeRow(c *ui.Context, opts RoomWakeRowOpts)
 	// RenderBotRoomCard draws a room a bot opened as a card in its chat.
 	RenderBotRoomCard(c *ui.Context, opts BotRoomCardOpts)
-	// OpenRoomSheet asks who works together on goal, in a project or from a chat.
-	OpenRoomSheet(projectID, sessionID, goal string)
+	// HiveStart is the hive being put together in a message box; nil without one.
+	HiveStart() HiveStart
 	OpenRoom(roomKey string)
 	// ConnectBotApp signs in to an app of a computer's bots, or opens its page
 	// when the user has to enter something first. OpenBotApp opens that page.

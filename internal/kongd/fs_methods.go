@@ -65,14 +65,14 @@ func resolveFSPath(raw string) (string, string, error) {
 // folders of the daemon's state directory that hold what the user made in
 // Kong. The rest of the directory is this computer's alone: kong.db there
 // holds its device key and a token for every other computer, which would let
-// that caller act as this one everywhere. The exception is a Bot's own
-// notes, for one of the user's devices.
+// that caller act as this one everywhere. The exceptions are a Bot's own
+// notes and the folder bots work in, for one of the user's devices.
 func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (string, string, *kongproto.APIError) {
 	target, home, err := resolveFSPath(raw)
 	if err != nil {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) && !(isYourDevice(p) && s.fsPathIsBotFile(target)) {
+	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) && !(isYourDevice(p) && (s.fsPathIsBotFile(target) || s.fsPathIsBotWork(target))) {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Kong's own files stay on this computer and are not available to other devices.")
 	}
 	return target, home, nil
@@ -167,21 +167,40 @@ func (s *Server) fsPathIsBotFile(path string) bool {
 // leads out of it is not one.
 func (s *Server) fsPathIsAgentArtifact(path string) bool {
 	is := func(target string) bool {
-		var below []string // nearest first
-		for dir := target; !s.fsDirIsStateDir(dir); {
-			below = append(below, filepath.Base(dir))
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				return false
-			}
-			dir = parent
-		}
-		slices.Reverse(below)
+		below := s.fsBelowStateDir(target)
 		return len(below) > 6 &&
 			strings.EqualFold(below[0], "providers") && strings.EqualFold(below[1], "antigravity") &&
 			strings.EqualFold(below[3], "antigravity-acp") && strings.EqualFold(below[4], "brain")
 	}
 	return is(path) && is(fsResolveSymlinks(path))
+}
+
+// fsPathIsBotWork reports whether path is the folder bots work in, or lies in
+// it, so the files a Bot names in its chat open on every device. The sealed
+// logins and the browser profiles beside that folder stay private, and a link
+// that leads out of it is not in it.
+func (s *Server) fsPathIsBotWork(path string) bool {
+	is := func(target string) bool {
+		below := s.fsBelowStateDir(target)
+		return len(below) >= 2 && strings.EqualFold(below[0], "bots") && strings.EqualFold(below[1], agentproto.BotWorkspaceDir)
+	}
+	return is(path) && is(fsResolveSymlinks(path))
+}
+
+// fsBelowStateDir returns the names on the way from the daemon's state
+// directory down to path, or none when path is not inside it.
+func (s *Server) fsBelowStateDir(path string) []string {
+	var below []string // nearest first
+	for dir := path; !s.fsDirIsStateDir(dir); {
+		below = append(below, filepath.Base(dir))
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
+	slices.Reverse(below)
+	return below
 }
 
 // fsStateStat returns the identity of the daemon's state directory.

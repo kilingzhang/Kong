@@ -74,7 +74,7 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 		KeyboardOpen:      a.Host.Viewport().KeyboardOpen,
 		AvailableHeight:   availH,
 		OnOpenSession: func(targetSessionID string) {
-			a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), targetBlockID)
+			a.OpenLinkedSession(ownerSID, targetSessionID, targetBlockID)
 		},
 		OnHapticSelection: func() {
 			a.Host.TouchHapticSelection(c)

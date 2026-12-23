@@ -280,13 +280,14 @@ func ToToolCardItem(it *agentchat.RenderItem) *toolcards.Item {
 // ToolCardSession implements toolcards.Session for a single chat session view and item.
 type ToolCardSession struct {
 	ctrl *Controller
+	pv   *PaneView
 	Sv   *SessionView
 	Item *agentchat.RenderItem
 }
 
-// NewToolCardSession returns a *ToolCardSession bound to ctrl, sv, and item.
-func NewToolCardSession(ctrl *Controller, sv *SessionView, item *agentchat.RenderItem) *ToolCardSession {
-	return &ToolCardSession{ctrl: ctrl, Sv: sv, Item: item}
+// NewToolCardSession returns a *ToolCardSession for item as the pane pv draws it.
+func NewToolCardSession(ctrl *Controller, pv *PaneView, sv *SessionView, item *agentchat.RenderItem) *ToolCardSession {
+	return &ToolCardSession{ctrl: ctrl, pv: pv, Sv: sv, Item: item}
 }
 
 // IsToolFullExpanded reports whether tool details for itemKey or itemID are expanded.
@@ -354,7 +355,7 @@ func (s *ToolCardSession) SetToolExpanded(itemKey, itemID string, expanded bool)
 
 // ToolScrollState returns or allocates scroll state for key.
 func (s *ToolCardSession) ToolScrollState(key string) *ui.ScrollState {
-	return s.Sv.ToolScrollState(key)
+	return s.Sv.ToolScrollState(s.pv.boxScrollKey(key))
 }
 
 // PeekToolScrollState returns existing scroll state for key without allocating.
@@ -362,7 +363,7 @@ func (s *ToolCardSession) PeekToolScrollState(key string) *ui.ScrollState {
 	if s == nil || s.Sv == nil || s.Sv.ToolScrolls == nil {
 		return nil
 	}
-	return s.Sv.ToolScrolls[key]
+	return s.Sv.ToolScrolls[s.pv.boxScrollKey(key)]
 }
 
 // ToolCompactHeight returns cached compact height for key.

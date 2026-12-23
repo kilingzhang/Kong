@@ -331,7 +331,7 @@ func TestHydrateSessionWithKnownTurnsSingleflight(t *testing.T) {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "codex-thr-sf", 1000)
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "codex-thr-sf", 1000)
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)

@@ -9,7 +9,7 @@
 
 - **Extension Bundle Runtime & Artideck Driver**: ext_manager.go, `internal/kongd/ext_artideck_*.go`, `internal/kongd/ext_overlays.go`
 - **Cross-Origin Loopback Preview Bridges**: bridge.go, ext_bridge.go
-- **Server-Side Translation Overlay Plugin**: translate_plugin.go, translate_cache.go, `internal/translate`, controller.go, settings_ui.go, bilingual_ui.go
+- **Server-Side Translation Overlay Plugin**: translate_plugin.go, translate_cache.go, `internal/translate`, controller.go, settings_ui.go, reply_ui.go
 - **On-Device Text-to-Speech Selection Action**: `internal/speech`, tts.go
 - **Extensions Management UI**: ext_host.go, `internal/ui/extensions/`, plugins_artideck.go
 
@@ -32,6 +32,7 @@
 4. **Server-Owned Session Translation Overlays & Persistent Translation Cache**:
    - All Phrase Translate settings (enabled/default/reading mode/language pair/learning, plus agent and session overrides) live per device in `NodeConfig.Translation.Plugin`; they never replicate through `MeshProfile`. Each client resolves the settings of the device that owns the session, and the executing `kongd` reads its own NodeConfig. A device's local legacy `MeshProfile` translation block is adopted into its NodeConfig exactly once.
    - Translation credentials (`NodeSecrets`), provider HTTP/SSE streaming, and cached message/citation overlays execute solely on `kongd` (`translate_plugin.go`) and persist in `<StateDir>/kong.db` (`turn_overlays` plus the bounded `translation_cache` table reused across prompts, replies, selections, and mesh borrowing); clients render block- and list-item-interleaved bilingual overlays and selection popovers with zero client-held API keys.
+   - Markdown files in the preview read in translation too: English in Simplified Chinese, Chinese in English. The preview asks for the paragraphs, headings and table rows in view first (`plugin.translation.translate` with `document`, two requests at most), then for about the next screen one request at a time, and for nothing the reader only scrolls past. `kongd` caches each piece on its own, so an edited file costs only what changed, and sends the model at most two document requests at a time from all windows and devices. The device the file is on translates it with its own settings, and the reader's device when that one cannot. The file is never changed.
    - Outgoing prompt translation in `BeforeTurnSend` fails closed (`ErrCodeTranslationFailed`) when active and `!skip_translation`, preserving the user's unsent draft for Retry or explicit Send Original (`skip_translation`), while `agent.session.attach` hydrates turns whenever `OverlayStore` holds updates newer than the client's `known_turns` overlay version.
 5. **Client-Local On-Device Speech Synthesis (`internal/speech`)**:
    - Selection and translation-popup playback (`Speak` / `Stop`) runs locally on-device via `AVSpeechSynthesizer` with automatic language/script routing and zero subprocess spawns.

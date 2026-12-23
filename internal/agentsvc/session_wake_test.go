@@ -99,7 +99,7 @@ func TestSessionWakeNormalSettlementSkipsTranslationAndWaitsForChildQueue(t *tes
 		}
 		svc.RegisterDriver(drv)
 		var translatedCalls atomic.Int32
-		svc.SetQueuedTurnPromptTransform(func(_ context.Context, _, _, prompt string, skip bool) (string, bool, error) {
+		svc.SetTurnPromptTransform(func(_ context.Context, _, _, prompt string, skip bool) (string, bool, error) {
 			if strings.Contains(prompt, agentproto.TurnItemSourceSessionWake) {
 				translatedCalls.Add(1)
 				return prompt, false, errors.New("translation must be skipped for wake turns")
@@ -224,7 +224,7 @@ func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateSession parent: %v", err)
 		}
-		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent long turn", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent long turn", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 			t.Fatalf("StartTurn parent: %v", err)
 		}
 		waitUntilWake(t, 2*time.Second, func() bool {
@@ -299,7 +299,7 @@ func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateSession parent: %v", err)
 		}
-		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent busy", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent busy", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 			t.Fatalf("StartTurn parent: %v", err)
 		}
 		waitUntilWake(t, 2*time.Second, func() bool {
@@ -597,7 +597,7 @@ func TestAutomatedTurnsSkipTranslation(t *testing.T) {
 	drv := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
 	svc.RegisterDriver(drv)
 	var translatedPrompts []string
-	svc.SetQueuedTurnPromptTransform(func(_ context.Context, _, _, prompt string, skip bool) (string, bool, error) {
+	svc.SetTurnPromptTransform(func(_ context.Context, _, _, prompt string, skip bool) (string, bool, error) {
 		translatedPrompts = append(translatedPrompts, prompt)
 		return prompt, false, errors.New("automated prompt should skip translation")
 	})
@@ -658,14 +658,15 @@ func TestAutomatedTurnsSkipTranslation(t *testing.T) {
 	}
 
 	// 4. dispatchScheduledTaskRun (new_thread) sets SkipTranslation: true
-	if _, _, err := svc.dispatchScheduledTaskRun(context.Background(), agentproto.ScheduledTask{
+	if _, _, err := svc.dispatchScheduledTaskRun(context.Background(), agentproto.ScheduledRun{Task: agentproto.ScheduledTask{
 		ID:          "sched-1",
 		ProjectID:   proj.ID,
 		Title:       "Scheduled",
 		Engine:      agentproto.EngineCodex,
 		Model:       "gpt-5.3-codex",
 		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
-	}, agentproto.ScheduledThreadModeNewThread, "Run nightly scan"); err != nil {
+		ThreadMode:  agentproto.ScheduledThreadModeNewThread,
+	}, Prompt: "Run nightly scan"}); err != nil {
 		t.Fatalf("dispatchScheduledTaskRun: %v", err)
 	}
 

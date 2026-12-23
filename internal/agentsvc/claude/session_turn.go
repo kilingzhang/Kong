@@ -592,6 +592,7 @@ func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nati
 	s.usage.steeredLedgerValid = true
 	s.usage.steeredFallbackText = ""
 	s.stream.emittedAssistantText = false
+	s.stream.anchorTurnID, s.stream.anchorPrompt, s.stream.anchorEnd = turnID, promptUUID, ""
 	s.turn.rejectedRateLimits = nil
 	s.turn.retryBudgetErr = ""
 	s.stream.textStream.Reset()

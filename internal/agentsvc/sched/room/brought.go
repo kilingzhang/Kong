@@ -14,6 +14,7 @@ type broughtIn struct {
 	seq    int64
 	commit string
 	files  []string
+	first  string // The merge that first brought work in.
 }
 
 // applyBrought keeps what the person brought in, so the room does not offer
@@ -25,7 +26,11 @@ func (s *State) applyBrought(seq int64, author string, b agentproto.RoomBrought)
 	if s.open.Files != agentproto.RoomFilesOwn {
 		return errors.New("a room without its own copies has nothing to bring in")
 	}
-	s.brought = broughtIn{seq: seq, commit: b.Commit, files: slices.Clone(b.Files)}
+	first := s.brought.first
+	if first == "" {
+		first = b.Commit
+	}
+	s.brought = broughtIn{seq: seq, commit: b.Commit, files: slices.Clone(b.Files), first: first}
 	return nil
 }
 

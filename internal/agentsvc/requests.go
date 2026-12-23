@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"kong/internal/agentproto"
 	"strings"
@@ -280,7 +281,7 @@ func (s *Service) waitPendingRequest(
 	if req.CreatedAt == 0 {
 		req.CreatedAt = time.Now().UnixMilli()
 	}
-	if s.isBotSession(req.SessionID) {
+	if s.isBotSession(ctx, req.SessionID) {
 		return s.answerForBot(ctx, req, defaultResp, resolve)
 	}
 	if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
@@ -440,6 +441,26 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	// Unblock the provider turn only after recording and emitting the answered-input
 	// item so subsequent agent items stay strictly after the Q&A card.
 	replyCh <- requestReply{resp: wireResp, outcome: outcome}
+	return nil
+}
+
+// declineRedirectedApprovals declines the approvals a message was typed next
+// to, as T3 Code does, so the agent takes the message instead of waiting on
+// them. Questions and cards answered elsewhere stay as they are.
+func (s *Service) declineRedirectedApprovals(ctx context.Context, sessionID string, requestIDs []string) error {
+	for _, id := range requestIDs {
+		s.reqs.reqMu.Lock()
+		entry := s.reqs.pendingReqs[id]
+		approval := entry != nil && entry.req.SessionID == sessionID && !entry.req.Parked && !agentproto.PendingRequestIsUserInput(entry.req)
+		s.reqs.reqMu.Unlock()
+		if !approval {
+			continue
+		}
+		err := s.RespondRequest(ctx, sessionID, id, agentproto.RequestDecision{Action: "decline", HandlerAttribution: "user"})
+		if err != nil && !errors.Is(err, agentproto.ErrRequestNotFound) {
+			return err
+		}
+	}
 	return nil
 }
 

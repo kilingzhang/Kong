@@ -72,7 +72,7 @@ func (s *Service) buildSwitchHandoffWithStrategy(ctx context.Context, in switchH
 				// (omitting noisy historical shell command dumps).
 				return BuildHandoffBundle(
 					"agent_switch_handoff",
-					strings.TrimSpace(summary),
+					shown(s, sess.ID, strings.TrimSpace(summary)),
 					CapUTF8BytesHead(diff, 16*1024),
 					nil,
 					files,
@@ -139,7 +139,6 @@ func (s *Service) sampleWarmThreadHandoff(
 	prevProf := agentproto.ExecutionProfile{
 		Driver:             prevBinding.Driver,
 		ProviderInstanceID: prevBinding.ProviderInstanceID,
-		ServerID:           prevBinding.ServerID,
 	}
 	drv, hasDrv := s.DriverForProfile(prevProf)
 	if !hasDrv || drv == nil {
@@ -183,7 +182,6 @@ func (s *Service) sampleProviderDriverThreadHandoff(
 	openCfg := ProviderSessionConfig{
 		SessionID:              sess.ID + ":handoff-sample",
 		ProviderInstanceID:     prevBinding.ProviderInstanceID,
-		ServerID:               prevBinding.ServerID,
 		Cwd:                    cwd,
 		RuntimeMode:            "read-only",
 		ForkFromNativeThreadID: prevBinding.NativeThreadID,

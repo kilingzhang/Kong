@@ -609,6 +609,9 @@ func (d *Driver) probeAntigravityQuotaViaClient(ctx context.Context, client *agy
 		if isAntigravityMethodNotFound(err) {
 			return kongproto.ProviderAccountLimits{}, false
 		}
+		if isAntigravityLoginRefused(err) {
+			d.verifyLogin(ctx)
+		}
 		return kongproto.ProviderAccountLimits{
 			Driver:            kongproto.ProviderAntigravity,
 			AccountKey:        "antigravity-" + agentproto.NormalizeAntigravityAuthMethod(method),
@@ -659,6 +662,7 @@ func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, authCfg persis
 		d.agy.quota.mu.Lock()
 		d.agy.quota.signedOutPath = exePath
 		d.agy.quota.mu.Unlock()
+		d.verifyLogin(ctx)
 		return kongproto.ProviderAccountLimits{}, false
 	}
 	now := time.Now()

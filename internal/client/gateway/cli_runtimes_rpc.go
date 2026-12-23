@@ -327,32 +327,6 @@ func (g *Manager) RefreshExternalCLIBinariesAsync() {
 	})
 }
 
-func (g *Manager) ConfigureExternalCLISharedPolicy(policy string, intervalHours float64) {
-	if !g.HasControlBackendFor(LocalServerID) {
-		return
-	}
-	gen := g.srv.Gen
-	payload := map[string]any{
-		"driver":               "*",
-		"update_policy":        policy,
-		"check_interval_hours": intervalHours,
-	}
-	g.RunAgentRPC(func() {
-		ctx := context.Background()
-		var m map[string]agentproto.ProviderBinaryState
-		err := g.CallServerNode(ctx, LocalServerID, "provider.binary.configure", payload, &m)
-		g.host.RunOnCodexBinaryMain(func() {
-			if g.srv.Gen != gen {
-				return
-			}
-			if err == nil {
-				g.ApplyExternalCLIRuntimesMap(m)
-				g.host.InvalidateAllWindows()
-			}
-		})
-	})
-}
-
 func (g *Manager) RunExternalCLIBinaryRPC(driver, method string, payload any, timeout time.Duration) {
 	g.EnsureExtCLIMaps()
 	if !g.HasControlBackendFor(LocalServerID) {

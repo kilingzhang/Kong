@@ -3,6 +3,7 @@ package threaddetails
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -74,9 +75,7 @@ type cardLayoutState struct {
 	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
 	claudeCrons     []agentproto.ClaudeCronJob
-	schedSrvID      string
-	boundSchedTasks []agentproto.ScheduledTask
-	schedTZ         string
+	boundSchedTasks []agentchat.TaskOnServer
 	parentSess      agentproto.Session
 	childSubagents  []agentproto.Session
 	sideChats       []agentproto.Session
@@ -154,7 +153,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 			out.claudeCrons = append([]agentproto.ClaudeCronJob(nil), out.sess.Schedulers.ClaudeCron.Jobs...)
 		}
 		if ctrl.host.IsItemVisible("automations") {
-			out.schedSrvID, out.boundSchedTasks, out.schedTZ = ctrl.host.ScheduledTasksForSession(out.sess.ID)
+			out.boundSchedTasks = ctrl.host.ScheduledTasksForSession(out.sess.ID)
 		}
 		if out.sess.Lineage.ParentSessionID != "" {
 			out.parentSess, out.dataFlags.hasParentSess = ctrl.host.FindSession(out.sess.Lineage.ParentSessionID)
@@ -318,8 +317,8 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 		if layout.extraVis.has(cardExtraAutomations) {
 			ctrl.renderAutomationsSection(c, tc, automationsInput{
 				orcState: layout.orcState, goalState: layout.goalState,
-				claudeCrons: layout.claudeCrons,
-				schedSrvID:  layout.schedSrvID, schedTZ: layout.schedTZ, boundSchedTasks: layout.boundSchedTasks,
+				claudeCrons:     layout.claudeCrons,
+				boundSchedTasks: layout.boundSchedTasks,
 			})
 		}
 		if layout.extraVis.has(cardExtraLineage) {

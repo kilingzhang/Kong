@@ -332,21 +332,24 @@ func (ctrl *Controller) BindAgentSession(terminalID, agentSessionID string, remo
 		return
 	}
 	termSID, rawTermID := kit.SplitServerEntityID(terminalID)
-	sessSID, rawSessID := kit.SplitServerEntityID(agentSessionID)
-	sid := termSID
-	if sid == kit.LocalServerID && sessSID != kit.LocalServerID {
-		sid = sessSID
-	}
-	if remote || sid != kit.LocalServerID {
-		if !ctrl.host.HasControlBackendFor(sid) {
+	if remote || termSID != kit.LocalServerID {
+		if !ctrl.host.HasControlBackendFor(termSID) {
 			return
 		}
-		go func(nodeID, tid, asid string) {
-			ctx := context.Background()
-			_ = ctrl.host.CallServerNode(ctx, nodeID, "terminal.bind_session", kongproto.BindSessionParams{
-				TerminalID:     tid,
-				AgentSessionID: asid,
-			}, nil)
-		}(sid, rawTermID, rawSessID)
+		params := kongproto.BindSessionParams{TerminalID: rawTermID}
+		params.AgentSessionID, params.AgentSessionHost = ctrl.chatOfTerminal(termSID, agentSessionID)
+		go func() {
+			_ = ctrl.host.CallServerNode(context.Background(), termSID, "terminal.bind_session", params, nil)
+		}()
 	}
+}
+
+// chatOfTerminal names a chat for the server that has its terminal: by its raw
+// ID, with the device that keeps it when that is another one.
+func (ctrl *Controller) chatOfTerminal(serverID, sessionID string) (rawID, device string) {
+	sid, rawID := kit.SplitServerEntityID(sessionID)
+	if rawID != "" && kit.NormalizeServerID(sid) != kit.NormalizeServerID(serverID) {
+		device = ctrl.host.DeviceForServer(sid)
+	}
+	return rawID, device
 }

@@ -168,8 +168,8 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 	canOpenSession := linkedSessionID != "" && args.OnOpenSession != nil
 	hasBody := bodyText != ""
 
-	docFont12 := float32(12)
-	docFont11 := float32(11)
+	docFont12 := kit.FontLabel
+	docFont11 := kit.FontCaption
 	if ctrl.host != nil {
 		docFont12 = ctrl.host.ScaledDocFont(kit.FontLabel)
 		docFont11 = ctrl.host.ScaledDocFont(kit.FontCaption)

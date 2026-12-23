@@ -752,9 +752,6 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 	if st.TurnCount != 1 {
 		t.Fatalf("rollback turnCount = %d, want 1 (must not match turn-1 msg_0)", st.TurnCount)
 	}
-	if len(st.Files) != 1 || st.Files[0].Path != "turn2_only.go" {
-		t.Fatalf("rollback files = %+v, want only turn2_only.go", st.Files)
-	}
 
 	a.chatCtrl().AgentRestoreDraft(sess.ID, &st.Restore)
 	pv := a.chatCtrl().State.EnsurePaneView(chatBlk.ID)

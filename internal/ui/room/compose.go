@@ -1,52 +1,24 @@
 package room
 
 import (
-	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 )
 
-// toEveryone is the recipient that wakes every member: the person picks it
-// on purpose, since each member spends a turn (docs/specs/hive.md 4.3).
-const toEveryone = "everyone"
+const (
+	// boxRadius is the corner of the composer, as of a chat's.
+	boxRadius = float32(18)
+	// atWidth is the width of the @ card.
+	atWidth = float32(300)
+)
 
-// recipient is who the message being written goes to: a member still in
-// the room, everyone, or "" for the lead.
-func (v *view) recipient() string {
-	to := v.st.composer.to
-	if to == toEveryone {
-		return to
-	}
-	if m, ok := v.e.Member(to); ok && !m.Left {
-		return to
-	}
-	return ""
-}
-
-// lead is the member the person's plain messages go to.
-func (v *view) lead() (agentproto.RoomMember, bool) {
-	m, ok := v.e.Member(v.e.Lead)
-	return m, ok && !m.Left
-}
-
-// talkTo makes m the recipient of the message being written.
-func (v *view) talkTo(m agentproto.RoomMember) {
-	st := v.st
-	st.composer.to = m.ID
-	if m.ID == v.e.Lead {
-		st.composer.to = ""
-	}
-	st.composer.card, st.composer.focus = false, true
-	if !v.beside {
-		st.shown.details = false
-	}
-}
+// ---- The @ card ----
 
 // cardKind is what a line of the @ card does.
 type cardKind int
@@ -54,146 +26,142 @@ type cardKind int
 const (
 	cardMember cardKind = iota
 	cardEveryone
+	cardQuestion
 	cardAdd
-	cardMore
 )
 
 // cardItem is one line of the @ card.
 type cardItem struct {
 	kind  cardKind
 	m     agentproto.RoomMember
-	with  agentchat.RoomWith
-	agent string
 	label string
 	sub   string
+	// seq is the record of a question.
+	seq int64
 }
 
-// atQuery is the word after an @ the person is typing at the end of the
-// draft, and where that @ starts.
-func atQuery(draft string) (string, int, bool) {
-	at := strings.LastIndexByte(draft, '@')
-	if at < 0 || (at > 0 && !strings.ContainsAny(draft[at-1:at], " \n\t")) {
-		return "", 0, false
-	}
-	q := draft[at+1:]
-	if strings.ContainsAny(q, " \n\t") {
-		return "", 0, false
-	}
-	return q, at, true
+// atWord is an @ the person is writing: the word between it and the caret, and
+// the runes both take in the message.
+type atWord struct {
+	q        string
+	from, to int
+	// glued says that the @ stands right after a Latin word, as in an email
+	// address.
+	glued bool
 }
 
-// cardItems are the @ card's lines that match q: the members, everyone,
-// then who can join, one per computer that can hold a member, and more
-// choices.
-func (v *view) cardItems(q string) []cardItem {
-	e, tx := v.e, v.tx
-	q = strings.ToLower(strings.TrimSpace(q))
-	match := func(words ...string) bool {
-		if q == "" {
+// atCaret is the @ word that ends at the caret, given in runes. A Chinese
+// input method may write a full-width @.
+func atCaret(text string, caret int) (atWord, bool) {
+	runes := []rune(text)
+	caret = min(max(caret, 0), len(runes))
+	for i := caret - 1; i >= 0 && !unicode.IsSpace(runes[i]); i-- {
+		if runes[i] == '@' || runes[i] == '＠' {
+			before := string(runes[:i]) + "@"
+			return atWord{q: string(runes[i+1 : caret]), from: i, to: caret, glued: !agentproto.MentionStarts(before, len(before)-1)}, true
+		}
+	}
+	return atWord{}, false
+}
+
+// follow keeps the @ card with what is typed: it opens as an @ word is
+// written, or when the caret goes to an @ with nothing after it, and closes
+// when the caret leaves the word.
+func (s *composerState) follow(text string, from, to int) {
+	word, ok := atCaret(text, to)
+	typed, moved := text != s.seen, to != s.caret
+	s.seen, s.caret = text, to
+	switch {
+	case !ok || from != to:
+		s.card = false
+	case typed, moved && word.q == "":
+		s.card = true
+	case word.from != s.word.from:
+		s.card = false
+	}
+	if word != s.word {
+		s.word, s.pick = word, 0
+	}
+}
+
+// cardItems are the @ card's lines that match the word being written: the
+// members, everyone, and the way to bring somebody new in.
+func (v *view) cardItems() []cardItem {
+	e, tx, word := v.e, v.tx, v.st.composer.word
+	q := strings.ToLower(word.q)
+	match := func(name string, more ...string) bool {
+		name = strings.ToLower(name)
+		if q == "" || strings.HasPrefix(name, q) {
 			return true
 		}
-		for _, w := range words {
-			if strings.Contains(strings.ToLower(w), q) {
-				return true
-			}
-		}
-		return false
+		// After a Latin word it may be an email address: only a name counts.
+		return !word.glued && (strings.Contains(name, q) || slices.ContainsFunc(more, func(w string) bool { return strings.Contains(strings.ToLower(w), q) }))
 	}
 	var out []cardItem
 	active := v.activeMembers()
 	for _, m := range active {
 		if match(m.Name, engineName(m.Agent), m.ComputerName) {
-			out = append(out, cardItem{kind: cardMember, m: m, label: m.Name})
+			out = append(out, cardItem{kind: cardMember, m: m, label: m.Name, sub: v.activityOf(m).text})
 		}
 	}
-	if len(active) > 1 && match(tx.RoomCardEveryone(), toEveryone) {
+	if len(active) > 1 && slices.ContainsFunc(everyoneWords(tx), func(w string) bool { return match(w) }) {
 		out = append(out, cardItem{kind: cardEveryone, label: tx.RoomCardEveryone(), sub: tx.RoomCardEveryoneDescFmt(len(active))})
 	}
-	if e.State == agentproto.RoomStateEnded {
-		return out
+	if to := v.hears(v.st.composer.draft); q == "" && to.answers {
+		if seq := v.askedAt(to); seq > 0 {
+			name := to.who[0].Name
+			out = append(out, cardItem{kind: cardQuestion, label: tx.RoomCardQuestionFmt(name), seq: seq})
+		}
 	}
-	for _, pc := range v.ctrl.host.Computers(tx, e.ServerID) {
-		if pc.Why != "" || v.ctrl.noAgents(pc.ServerID) {
-			continue
-		}
-		agent := v.ctrl.host.DefaultEngine(pc.ServerID)
-		if !match(engineName(agent), pc.Label) {
-			continue
-		}
-		w := agentchat.RoomWith{Agent: agent}
-		if pc.ServerID != e.ServerID {
-			w.Computer = pc.Ref
-		}
-		out = append(out, cardItem{kind: cardAdd, with: w, agent: agent, label: engineName(agent) + " · " + pc.Label, sub: tx.RoomCardAddDesc()})
+	if e.State != agentproto.RoomStateEnded && q == "" {
+		out = append(out, cardItem{kind: cardAdd, label: tx.RoomAddMembers()})
 	}
-	out = append(out, cardItem{kind: cardMore, label: tx.RoomCardMore()})
 	return out
 }
 
-// cardShows reports whether the @ card is open, and what it filters by.
-func (v *view) cardShows() (string, bool) {
-	st := v.st
-	if q, _, ok := atQuery(st.composer.draft); ok && st.composer.draft != st.composer.dismissed {
-		return q, true
-	}
-	return "", st.composer.card
-}
-
-// closeCard closes the @ card, dropping the @word that opened it.
-func (v *view) closeCard() {
-	st := v.st
-	if _, at, ok := atQuery(st.composer.draft); ok {
-		st.composer.put = strings.TrimRight(st.composer.draft[:at], " ")
-		if st.composer.put != "" {
-			st.composer.put += " "
-		} else {
-			st.composer.clear = true
+// askedAt is the record of the question a message to to answers, 0 when it is
+// not here.
+func (v *view) askedAt(to hearers) int64 {
+	for _, rec := range slices.Backward(v.e.Records) {
+		if rec.Author != to.to {
+			continue
+		}
+		if to.task == "" && rec.Say != nil || to.task != "" && rec.Task != nil && rec.Task.Task == to.task && rec.Task.Action == agentproto.RoomTaskAsk {
+			return rec.Seq
 		}
 	}
-	st.composer.card, st.composer.pick, st.composer.focus = false, 0, true
+	return 0
 }
 
-// choose does what a line of the @ card says. alt is its second button:
-// See work for a member, Add only for someone new.
-func (v *view) choose(it cardItem, alt bool) {
-	st, e, tx := v.st, v.e, v.tx
-	v.closeCard()
+// cardShows are the lines of the @ card while it is open. An @ word that names
+// nobody is just a word.
+func (v *view) cardShows() []cardItem {
+	if !v.st.composer.card || v.e.State == agentproto.RoomStateEnded {
+		return nil
+	}
+	return v.cardItems()
+}
+
+// choose does what a line of the @ card says: it puts the name in the message,
+// in place of the @ word that opened the card.
+func (v *view) choose(it cardItem) {
+	st := v.st
+	word, runes := st.composer.word, []rune(st.composer.draft)
+	edit := &textEdit{from: word.from, to: word.to}
+	st.composer.card, st.composer.pick, st.composer.focus, st.composer.edit = false, 0, true, edit
 	switch it.kind {
-	case cardMember:
-		if alt {
-			v.seeWork(it.m)
-			return
-		}
-		v.talkTo(it.m)
-	case cardEveryone:
-		st.composer.to = toEveryone
 	case cardAdd:
-		before := map[string]bool{}
-		for _, m := range e.Members {
-			before[m.ID] = true
+		v.bring()
+	case cardQuestion:
+		v.show(it.seq)
+	default:
+		edit.text = "@" + it.label + " "
+		if word.glued {
+			edit.text = " " + edit.text
 		}
-		st.composer.adding = true
-		v.ctrl.host.Rooms().Invite(e.Key, []agentchat.RoomWith{it.with}, func(err error) {
-			st.composer.adding = false
-			if err != nil {
-				v.ctrl.fail(tx, err)
-				return
-			}
-			if alt {
-				return
-			}
-			// The room the reply carries has the new member last.
-			if now, ok := v.ctrl.host.Rooms().Room(e.Key); ok {
-				for _, m := range slices.Backward(now.Members) {
-					if !before[m.ID] && !m.Left {
-						st.composer.to = m.ID
-						break
-					}
-				}
-			}
-		})
-	case cardMore:
-		v.ctrl.OpenInvite(e.Key)
+		if edit.to < len(runes) && runes[edit.to] == ' ' {
+			edit.to++
+		}
 	}
 }
 
@@ -203,255 +171,138 @@ func (v *view) cardKey(k ui.TextKey) bool {
 	if k.Mods != 0 {
 		return false
 	}
-	q, shows := v.cardShows()
-	if !shows {
-		// Backspace in an empty message goes back to the lead.
-		if k.Key == ui.KeyBackspace && k.Text() == "" && st.composer.to != "" {
-			st.composer.to = ""
-			return true
-		}
-		return false
-	}
-	items := v.cardItems(q)
-	if k.Key == ui.KeyEscape {
-		st.composer.card, st.composer.dismissed = false, k.Text()
-		return true
-	}
+	// The keys may be ahead of what the last frame drew.
+	st.composer.draft = k.Text()
+	anchor, caret := k.Selection()
+	st.composer.follow(st.composer.draft, anchor, caret)
+	items := v.cardShows()
 	if len(items) == 0 {
 		return false
 	}
 	i := min(st.composer.pick, len(items)-1)
 	switch k.Key {
+	case ui.KeyEscape:
+		st.composer.card = false
 	case ui.KeyUp:
 		st.composer.pick = (i - 1 + len(items)) % len(items)
 	case ui.KeyDown:
 		st.composer.pick = (i + 1) % len(items)
 	case ui.KeyTab, ui.KeyEnter:
-		st.composer.draft = k.Text()
-		v.choose(items[i], false)
+		v.choose(items[i])
 	default:
 		return false
 	}
 	return true
 }
 
-// atCard is the @ card: who in the group the message can go to, everyone,
-// and who can join (docs/specs/hive.md 7.2).
+// atCard floats right above the composer, whatever else stands there: who the
+// message can go to, and the way to bring somebody new in (docs/specs/hive.md
+// 7.2).
 func (v *view) atCard(c *ui.Context) {
-	p, tx, st := v.p, v.tx, v.st
-	q, shows := v.cardShows()
-	if !shows {
+	p, st := v.p, v.st
+	items := v.cardShows()
+	if len(items) == 0 {
 		return
 	}
-	items := v.cardItems(q)
-	ui.Column(c.Key("room-at-card-"+v.args.BlockID)).FillWidth().Gap(1).Padding(0, 0, 6, 0).Children(func() {
-		if len(items) == 0 {
-			ui.Text(c, tx.RoomCardNoneFmt(q)).FontSize(12.5).TextColor(p.Muted).Padding(8, 6)
-			return
-		}
-		pick := min(st.composer.pick, len(items)-1)
-		section := ""
-		for i, it := range items {
-			sec := tx.RoomCardInGroup()
-			if it.kind != cardMember && it.kind != cardEveryone {
-				sec = tx.RoomCardAdd()
-			}
-			if sec != section {
-				section = sec
-				ui.Text(c, sec).FontSize(11).FontWeight(600).TextColor(p.Tertiary).Padding(6, 6, 2, 6)
-			}
-			v.cardLine(c, i, it, i == pick)
-		}
-		if !v.args.Phone {
-			ui.Text(c, tx.RoomCardKeys()).FontSize(11).TextColor(p.Tertiary).Padding(4, 6, 0, 6)
-		}
-		ui.Box(c).FillWidth().Height(1).Margin(6, 0, 0, 0).Background(p.Border)
+	pick := min(st.composer.pick, len(items)-1)
+	surf := kit.AgentSurfaces(v.ctrl.host.Material(), v.args.Theme, p)
+	card := ui.Column(c.Key("room-at-card")).Absolute().BottomPercent(100).Left(0).Margin(0, 0, 8, 0).ZIndex(7).
+		Width(atWidth).MaxWidthPercent(100).Padding(6).Gap(1).Radius(16).
+		Background(surf.PopoverBg).Border(1, surf.PopoverBorder).Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, .2))
+	kit.FadeIn(c, card, v.still(c))
+	_, winH := c.Size()
+	card.Children(func() {
+		ui.Scroll(c.Key("room-at-scroll")).FillWidth().MaxHeight(max(180, winH*.4)).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				for i, it := range items {
+					v.cardLine(c, i, it, i == pick)
+				}
+			})
+		})
 	})
 }
 
 func (v *view) cardLine(c *ui.Context, i int, it cardItem, picked bool) {
-	p, tx := v.p, v.tx
-	side := v.ctrl.host.TouchControlSize(c, 38)
-	// The line is its main button and, beside it, the line's own actions,
-	// each a control of its own.
-	line := ui.Row(c.Key("at-"+strconv.Itoa(i)+"-"+it.label)).FillWidth().MinHeight(side).Padding(0, 6, 0, 0).Radius(8).Gap(6).AlignItems(ui.Center)
-	hovered := kit.TouchHover(c, line)
-	if picked || hovered {
+	p := v.p
+	line := ui.ButtonBase(c.Key("at-"+strconv.Itoa(i)+"-"+it.label)).FillWidth().MinWidth(0).MinHeight(v.ctrl.host.TouchControlSize(c, 42)).
+		Padding(5, 8).Radius(11).Gap(10).AlignItems(ui.Center).Justify(ui.Start).Label(it.label).AccessSelected(picked)
+	line.KeepFocus()
+	if picked || kit.TouchHover(c, line) {
 		line.Background(p.Hover)
 	}
 	line.Children(func() {
-		main := ui.ButtonBase(c.Key("main")).Grow(1).Shrink(1).MinWidth(0).MinHeight(side).Padding(4, 6).Radius(8).Gap(9).AlignItems(ui.Center).
-			Label(it.label).AccessSelected(picked)
-		main.KeepFocus()
-		main.Children(func() {
-			switch it.kind {
-			case cardMember:
-				v.avatar(c, it.m, 22, false)
-			case cardEveryone:
-				v.stack(c, v.activeMembers(), 18)
-			case cardAdd:
-				tint := kit.EngineBrandColor(it.agent, v.args.Theme.Dark, p.Accent, true, false)
-				ui.Box(c).Size(22, 22).Radius(11).Center().Shrink(0).Border(1, p.Border).Children(func() {
-					kit.EngineBrandIcon(it.agent).View(c, kit.EngineBrandOpticalSize(it.agent, 12), tint)
-				})
-			case cardMore:
-				ui.Box(c).Size(22, 22).Radius(11).Center().Shrink(0).Border(1, p.Border).Children(func() {
-					kit.AddIcon.View(c, 11, p.Muted)
-				})
-			}
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, it.label).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					if it.kind == cardMember && it.m.ID == v.e.Lead {
-						v.leadTag(c)
-					}
-				})
-				sub := it.sub
-				if it.kind == cardMember {
-					parts := []string{}
-					if n := engineName(it.m.Agent); n != it.m.Name {
-						parts = append(parts, n)
-					}
-					if it.m.ComputerName != "" && v.multiComputer() {
-						parts = append(parts, it.m.ComputerName)
-					}
-					sub = strings.Join(append(parts, v.activityOf(it.m).text), " · ")
-				}
-				if sub != "" {
-					ui.Text(c, sub).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-				}
-			})
-		})
-		main.OnClick(func() { v.choose(it, false) })
 		switch it.kind {
 		case cardMember:
-			if picked || hovered {
-				v.cardButton(c, "see", tx.RoomCardSeeWork(), tx.RoomCardSeeWorkOfFmt(it.m.Name), false, func() { v.choose(it, true) })
+			v.face(c, it.m, 28)
+		case cardEveryone:
+			kit.RenderHivePicture(c, Looks(v.e), 28)
+		case cardQuestion, cardAdd:
+			icon := kit.NewTabIcon
+			if it.kind == cardQuestion {
+				icon = kit.MessageIcon
 			}
-		case cardAdd:
-			v.cardButton(c, "add-msg", tx.RoomCardAddMessage(), tx.RoomCardAddMessageOfFmt(it.label), true, func() { v.choose(it, false) })
-			v.cardButton(c, "add-only", tx.RoomCardAddOnly(), tx.RoomCardAddOnlyOfFmt(it.label), false, func() { v.choose(it, true) })
+			ui.Box(c).Size(28, 28).Radius(kit.BotPictureRadius(28)).Center().Shrink(0).Background(p.Text.Alpha(.07)).Children(func() {
+				icon.View(c, 12, p.Muted)
+			})
 		}
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			ui.Text(c, it.label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+			if it.sub != "" {
+				ui.Text(c, it.sub).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
+			}
+		})
 	})
+	line.OnClick(func() { v.choose(it) })
 }
 
-// cardButton is one of a card line's actions: label shows, and name says
-// for the line it acts on.
-func (v *view) cardButton(c *ui.Context, key, label, name string, primary bool, run func()) {
-	p := v.p
-	b := ui.ButtonBase(c.Key("at-btn-"+key)).Padding(3, 9).Radius(7).Shrink(0).Label(name)
-	b.KeepFocus()
-	fg := p.Text
-	switch {
-	case primary:
-		b.Background(p.Accent.Alpha(.14))
-		fg = p.Accent
-	case kit.TouchHover(c, b):
-		b.Background(p.Hover)
-	default:
-		b.Border(1, p.Border)
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine() })
-	b.OnClick(run)
-}
+// ---- The composer ----
 
-// leadTag marks the lead, whom the person's plain messages go to.
-func (v *view) leadTag(c *ui.Context) {
-	p := v.p
-	ui.Box(c).Padding(0, 5).Radius(5).Background(p.Text.Alpha(.07)).Shrink(0).Children(func() {
-		ui.Text(c, v.tx.RoomLeadTag()).FontSize(10.5).FontWeight(600).TextColor(p.Muted).SingleLine()
-	})
-}
-
-// stack overlaps a few members' logos.
-func (v *view) stack(c *ui.Context, ms []agentproto.RoomMember, size float32) {
-	shown := ms[:min(len(ms), 3)]
-	w := size + float32(max(len(shown)-1, 0))*size*.55
-	ui.Box(c).Size(w, size).Shrink(0).Children(func() {
-		for i, m := range shown {
-			ui.Box(c.Key(i)).Absolute().Left(float32(i) * size * .55).Top(0).Children(func() { v.avatar(c, m, size, true) })
-		}
-	})
-}
-
-// toRow says who the message goes to, and opens the @ card to change it.
-func (v *view) toRow(c *ui.Context) {
-	p, tx, st := v.p, v.tx, v.st
-	to := v.recipient()
-	who := tx.RoomCardEveryone()
-	if to != toEveryone {
-		m, ok := v.e.Member(to)
-		if to == "" {
-			m, ok = v.lead()
-		}
-		if ok {
-			who = m.Name
-		}
-	}
-	ui.Row(c.Key("room-composer-to")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tx.RoomComposerTo()).FontSize(11.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
-		chip := ui.ButtonBase(c.Key("room-to-chip-"+v.args.BlockID)).Padding(2, 8, 2, 4).Radius(11).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).
-			Label(tx.RoomToFmt(who)).Role(ui.RolePopUpButton).Expanded(st.composer.card)
-		chip.KeepFocus()
-		if chip.Pressed() {
-			chip.Background(p.Pressed)
-		} else if kit.TouchHover(c, chip) || st.composer.card {
-			chip.Background(p.Hover)
-		} else {
-			chip.Background(p.Text.Alpha(.05))
-		}
-		chip.Children(func() {
-			switch {
-			case st.composer.adding:
-				ui.Text(c, tx.RoomCardAdding()).FontSize(12).TextColor(p.Muted).SingleLine()
-			case to == toEveryone:
-				v.stack(c, v.activeMembers(), 16)
-				ui.Text(c, tx.RoomCardEveryone()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
-			case to != "":
-				m, _ := v.e.Member(to)
-				v.avatar(c, m, 16, false)
-				ui.Text(c, m.Name).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			default:
-				if m, ok := v.lead(); ok {
-					v.avatar(c, m, 16, false)
-					ui.Text(c, m.Name).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					v.leadTag(c)
+// foot is what stands under the conversation: the goal the hive works toward,
+// the people about to join, and the composer.
+func (v *view) foot(c *ui.Context) {
+	ui.Column(c.Key("room-foot-"+v.args.BlockID)).FillWidth().Shrink(0).AlignItems(ui.Center).Padding(4, v.side(), 12, v.side()).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(kit.BotChatColumn).Gap(8).Children(func() {
+			v.ctrl.host.RenderGoal(c, v.args.BlockID, v.e.Home)
+			ui.Column(c).FillWidth().Children(func() {
+				var people func()
+				if s := v.st.bring; s != nil {
+					people = func() { v.newcomers(c, s) }
 				}
-			}
-			kit.WSChevronDownIcon.View(c, 10, p.Muted)
+				kit.Reveal(c, "room-bring", v.still(c), people)
+				ui.Box(c.Key("room-composer-place")).FillWidth().Children(func() {
+					v.composer(c)
+					v.atCard(c)
+				})
+			})
 		})
-		chip.OnClick(func() {
-			st.composer.card, st.composer.pick, st.composer.focus = !st.composer.card, 0, true
-			st.composer.dismissed = ""
-		})
-		if to != "" && !st.composer.adding {
-			x := ui.ButtonBase(c.Key("room-to-clear-"+v.args.BlockID)).Size(18, 18).Radius(9).Center().Shrink(0).Label(tx.RoomComposerBackToLead())
-			x.KeepFocus()
-			if kit.TouchHover(c, x) {
-				x.Background(p.Hover)
-			}
-			x.Children(func() { kit.CloseIcon.View(c, 9, p.Muted) })
-			x.OnClick(func() { st.composer.to = "" })
-		}
 	})
 }
 
-// placeholder says who the message goes to, and how to pick someone else.
-func (v *view) placeholder() string {
-	tx := v.tx
-	switch to := v.recipient(); {
-	case to == toEveryone:
-		return tx.RoomComposerToFmt(tx.RoomCardEveryoneLower())
-	case to != "":
-		m, _ := v.e.Member(to)
-		return tx.RoomComposerToFmt(m.Name)
+// box is the look of the composer, the same as a chat's.
+func (v *view) box(c *ui.Context, key string) ui.Element {
+	t := v.args.Theme
+	surf := kit.AgentSurfaces(v.ctrl.host.Material(), t, v.p)
+	shadow := ui.RGBA(15, 18, 30, .065)
+	if t.Dark {
+		shadow = ui.RGBA(0, 0, 0, .24)
 	}
-	if m, ok := v.lead(); ok {
-		return tx.RoomComposerLeadFmt(m.Name)
-	}
-	return tx.RoomComposerLabel()
+	return ui.Column(c.Key(key)).FillWidth().MinWidth(0).Radius(boxRadius).Background(surf.PopoverBg).Border(1, v.tones.CardBorder).Shadow(0, 6, 24, 0, shadow)
 }
 
+// placeholder is what the empty message box says: whom a plain message goes
+// to, when it is not the lead, and that an @ names somebody.
+func (v *view) placeholder() string {
+	switch to := v.hears(""); {
+	case to.answers:
+		return v.tx.RoomReplyingFmt(to.who[0].Name)
+	case to.standsIn:
+		return v.tx.RoomToStandInFmt(to.who[0].Name, v.leadStuck())
+	}
+	return v.tx.RoomComposerPlaceholder()
+}
+
+// composer is where the person writes: the words, and under them the way to
+// bring people in and Send.
 func (v *view) composer(c *ui.Context) {
 	p, tx, e, st := v.p, v.tx, v.e, v.st
 	if e.State == agentproto.RoomStateEnded {
@@ -460,69 +311,141 @@ func (v *view) composer(c *ui.Context) {
 		})
 		return
 	}
-	send := func() {
-		text := strings.TrimSpace(st.composer.draft)
-		if text == "" || st.composer.sending || st.composer.adding {
-			return
-		}
-		st.composer.sending = true
-		v.ctrl.host.Rooms().Say(e.Key, v.recipient(), text, func(err error) {
-			st.composer.sending = false
-			if err != nil {
-				v.ctrl.fail(tx, err)
-				return
-			}
-			// The next message goes to the lead again, unless the person
-			// picks somebody.
-			st.composer.draft, st.composer.to = "", ""
-			st.feed.pinned = true
-		})
-	}
 	if st.composer.sendNow {
 		st.composer.sendNow = false
-		send()
+		v.send()
 	}
-	box := ui.Column(c.Key("room-composer-"+v.args.BlockID)).FillWidth().Radius(13).Padding(8, 8, 8, 12).Gap(6).
-		Background(p.SurfaceRaised).Border(1, p.Border)
+	box := v.box(c, "room-composer-"+v.args.BlockID)
+	if e.Starting && !v.still(c) {
+		// It comes from the message box of the chat that starts the hive.
+		box.Transition(kit.HiveBoxFlight(c, v.args.BlockID))
+	}
+	box.OnClick(func() { st.composer.input.Focus(c) })
 	box.Children(func() {
-		v.atCard(c)
-		v.toRow(c)
-		// Keyed: the lines that come and go above must not take the caret
-		// out of the message being typed.
-		ui.Row(c.Key("room-composer-row")).FillWidth().Gap(8).AlignItems(ui.End).Children(func() {
-			in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).Grow(1).MinWidth(0).MinHeight(22).MaxHeight(160).
-				FontSize(14).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(v.placeholder()).Label(tx.RoomComposerLabel()).
-				Padding(3, 0)
-			if put := st.composer.put; put != "" || st.composer.clear {
-				st.composer.put, st.composer.clear = "", false
-				in.ReplaceText(0, math.MaxInt, put)
-				st.composer.focus = true
+		in := ui.TextAreaBase(c.Key("room-composer-in-"+v.args.BlockID), &st.composer.draft).Bind(&st.composer.input).FillWidth().MinWidth(0).Lines(1, 8).
+			MinHeight(kit.WorkspaceControlSize(c, 44)).FontSize(kit.FontReading).LineHeight(1.45).TextColor(p.Text).PlaceholderColor(p.Tertiary).
+			Placeholder(v.placeholder()).Label(tx.RoomComposerLabel()).Padding(12, 14, 4, 14)
+		kit.ApplyHD2DCrystalRim(box, v.args.Theme.Dark, c.Preferences().HighContrast, p, boxRadius, .68*kit.BoolToFloat(in.Focused()))
+		box.BorderWidth(1, 1, 1, 1)
+		from, to := in.TextSelection()
+		if edit := st.composer.edit; edit != nil {
+			in.ReplaceText(edit.from, edit.to, edit.text)
+			from, to = in.TextSelection()
+			// Words put here open no card.
+			st.composer.edit, st.composer.seen, st.composer.caret, st.composer.focus = nil, st.composer.draft, to, true
+		}
+		st.composer.follow(st.composer.draft, from, to)
+		if st.composer.focus {
+			st.composer.focus = false
+			st.composer.input.Focus(c)
+		}
+		in.OnTextKey(func(k ui.TextKey) bool {
+			switch {
+			case v.cardKey(k):
+				return true
+			case k.Key == ui.KeyEscape && k.Mods == 0 && v.leaveBring():
+				return true
+			case k.Key == ui.KeyEnter && k.Mods == 0:
+				st.composer.draft, st.composer.sendNow = k.Text(), true
+				return true
 			}
-			if st.composer.focus {
-				st.composer.focus = false
-				st.composer.input.Focus(c)
+			return false
+		})
+		ui.Row(c.Key("room-composer-row")).FillWidth().MinWidth(0).Padding(0, 8, 8, 9).Gap(4).AlignItems(ui.Center).Children(func() {
+			size := kit.WorkspaceControlSize(c, 30)
+			add := ui.ButtonBase(c.Key("room-plus-"+v.args.BlockID)).Size(size, size).Radius(9).Center().Shrink(0).
+				Label(tx.RoomAddMembers()).Tooltip(tx.RoomAddMembers()).Expanded(st.bring != nil).Disabled(e.Starting)
+			add.KeepFocus()
+			switch {
+			case add.Pressed():
+				add.Background(p.Pressed)
+			case kit.TouchHover(c, add) || st.bring != nil:
+				add.Background(p.Hover)
 			}
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if v.cardKey(k) {
-					return true
-				}
-				if k.Key == ui.KeyEnter && k.Mods == 0 {
-					st.composer.draft, st.composer.sendNow = k.Text(), true
-					return true
-				}
-				return false
-			})
-			side := v.ctrl.host.TouchControlSize(c, 28)
-			ready := strings.TrimSpace(st.composer.draft) != "" && !st.composer.sending && !st.composer.adding
-			btn := ui.ButtonBase(c.Key("room-send-"+v.args.BlockID)).Size(side, side).Radius(side / 2).Center().Shrink(0).Label(tx.RoomSend()).Disabled(!ready)
-			bg, fg := p.Text.Alpha(.08), p.Tertiary
+			kit.ApplyHoverColorTransition(c, add)
+			kit.ApplyTouchPressScale(c, add, .92, v.still(c))
+			add.Children(func() { kit.NewTabIcon.View(c, 15, p.Muted) })
+			add.OnClick(v.bring)
+			ui.Box(c).Grow(1).MinWidth(4)
+			ready := strings.TrimSpace(st.composer.draft) != "" && !st.composer.sending && !e.Starting
+			btn := ui.ButtonBase(c.Key("room-send-"+v.args.BlockID)).Size(size, size).Radius(size / 2).Center().Shrink(0).Label(tx.RoomSend()).Disabled(!ready)
+			btn.KeepFocus()
+			bg, fg := p.Text.Alpha(.06), p.Tertiary
 			if ready {
 				bg, fg = p.Accent, p.AccentOnSolid
 			}
 			btn.Background(bg)
+			kit.ApplyHoverColorTransition(c, btn)
 			kit.ApplyTouchPressScale(c, btn, .92, v.still(c))
-			btn.Children(func() { kit.AgentSendIcon.View(c, 14, fg) })
-			btn.OnClick(send)
+			btn.Children(func() { kit.AgentSendIcon.View(c, 15, fg) })
+			kit.BindTouchClickEnabled(c, btn, ready, v.send)
+		})
+	})
+}
+
+// ---- Bringing people in ----
+
+// bring opens and closes the row of people about to join.
+func (v *view) bring() {
+	st := v.st
+	st.shown.tasks, st.composer.card = false, false
+	if !v.beside {
+		st.shown.details = false
+	}
+	switch {
+	case st.bring != nil && !st.bring.busy:
+		st.bring = nil
+	case st.bring == nil && !v.e.Starting && v.e.State != agentproto.RoomStateEnded:
+		st.bring = v.ctrl.bringIn(v.e)
+	}
+}
+
+// leaveBring closes a card of the people about to join, or else their row, and
+// reports whether either was there.
+func (v *view) leaveBring() bool {
+	s := v.st.bring
+	if s == nil {
+		return false
+	}
+	if !s.closeCard() && !s.busy {
+		v.st.bring = nil
+	}
+	return true
+}
+
+// newcomers are the people about to join, over the composer: the same row a
+// hive starts with.
+func (v *view) newcomers(c *ui.Context, s *starter) {
+	p, tx, st := v.p, v.tx, v.st
+	s.at.BlockID = v.args.BlockID
+	box := v.box(c, "room-bring-"+v.args.BlockID).Border(1, p.Accent.Alpha(.45)).Margin(0, 0, 8, 0)
+	kit.FadesOut(c, box, v.still(c))
+	box.Children(func() {
+		c.OnWindowShortcut(0, ui.KeyEscape, func() { v.leaveBring() })
+		surf := kit.AgentSurfaces(v.ctrl.host.Material(), v.args.Theme, p)
+		v.ctrl.team(c, kit.HiveBox{Palette: p, Surface: surf, Tx: tx, Place: s.at, PutAway: func() { st.bring = nil }}, s)
+		ui.Row(c.Key("room-bring-foot")).FillWidth().MinWidth(0).Wrap().Gap(8).Padding(8, 9, 9, 14).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			ui.Text(c, tx.RoomInviteDesc()).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted).Grow(1).Shrink(1).Basis(180).MinWidth(0)
+			ui.Row(c).Gap(8).Shrink(0).Children(func() {
+				no := kit.ChatButton(c, "room-bring-no", tx.RoomCancel(), false).Disabled(s.busy)
+				kit.BindTouchClickEnabled(c, no, !s.busy, v.bring)
+				label, ready := tx.RoomInviteOK(), v.ctrl.teamCanStart(tx, s)
+				if s.busy {
+					label = tx.RoomStartCalling()
+				}
+				yes := kit.ChatButton(c, "room-bring-yes", label, true).Disabled(!ready)
+				if !ready {
+					yes.Opacity(.6)
+				}
+				kit.BindTouchClickEnabled(c, yes, ready, func() {
+					v.ctrl.invite(tx, s, func() {
+						if st.bring == s {
+							st.bring = nil
+						}
+						st.feed.list.ScrollToEnd()
+					})
+				})
+			})
 		})
 	})
 }

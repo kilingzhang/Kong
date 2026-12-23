@@ -70,11 +70,10 @@ func (a *Controller) agentBlockHooksTarget(blk *kit.UIBlock, pv *PaneView) (sid,
 	sid = pathfmt.NormalizeServerID(sid)
 	engine = a.effectivePaneEngine(blk, pv)
 	if blk.SessionID != "" {
-		entSID, raw := kit.SplitServerEntityID(blk.SessionID)
-		if entSID != gateway.LocalServerID && sid == gateway.LocalServerID {
-			sid = pathfmt.NormalizeServerID(entSID)
-		}
-		rawSessionID = raw
+		// The agent runs where the chat is, which can be another computer than
+		// the one with the project.
+		sid, rawSessionID = kit.SplitServerEntityID(blk.SessionID)
+		sid = pathfmt.NormalizeServerID(sid)
 		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
 			if engine != "" {
 				threadID = strings.TrimSpace(sess.NativeThreadIDForEngine(engine))

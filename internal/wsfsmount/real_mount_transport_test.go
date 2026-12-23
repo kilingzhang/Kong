@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -101,7 +102,7 @@ func (t *leaseTransport) Call(_ context.Context, method string, in any, out any)
 		}
 		var expiresAt int64
 		var gen uint64
-		expiresAt, gen, err = t.store.Renew(req.AttachmentID, req.CapabilityToken)
+		expiresAt, gen, err = t.store.Renew(req.AttachmentID, req.CapabilityToken, false)
 		result = kongproto.WSFSLeaseRenewOutput{ExpiresAtUnixMs: expiresAt, WorkspaceGen: gen}
 	case "wsfs.lease.release":
 		var req kongproto.WSFSLeaseReleaseInput
@@ -275,6 +276,48 @@ func mountRealWorkspaceThrough(t *testing.T, mounter wsfsmount.Mounter, transpor
 	assertFile("sub/inside.txt", []byte("nested\n"))
 	assertFile("large.bin", large)
 	return handle, realMount{t: t, mount: handle.MountRoot, root: root}
+}
+
+// runRealMountAgain mounts, unmounts and mounts another folder at the same
+// path, the way a session is unmounted and shared again. Neither folder may
+// lose a file, and nothing of the first may show in the second.
+func runRealMountAgain(t *testing.T, mounter wsfsmount.Mounter) {
+	t.Helper()
+	handle, first := mountRealWorkspace(t, mounter)
+	first.writeThrough("only-first.txt", []byte("of the first\n"))
+	first.writeThrough("sub/inside.txt", []byte("changed\n"))
+	if runtime.GOOS != "windows" {
+		// A program that still has a file open does not keep the mount.
+		held, err := os.Open(first.at("large.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Close()
+	}
+	if err := handle.Unmount(true); err != nil {
+		t.Fatalf("unmount: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(first.mount)); !os.IsNotExist(err) {
+		t.Fatalf("the mount point is still there: %v", err)
+	}
+
+	handle, second := mountRealWorkspace(t, mounter)
+	if second.mount != first.mount {
+		t.Fatalf("the mount moved from %q to %q", first.mount, second.mount)
+	}
+	second.assertMountMissing("only-first.txt")
+	second.writeThrough("only-second.txt", []byte("of the second\n"))
+	if err := handle.Unmount(true); err != nil {
+		t.Fatalf("second unmount: %v", err)
+	}
+
+	first.assertHost("hello.txt", []byte("hello from the host\n"))
+	first.assertHost("only-first.txt", []byte("of the first\n"))
+	first.assertHost("sub/inside.txt", []byte("changed\n"))
+	first.assertHostMissing("only-second.txt")
+	second.assertHost("hello.txt", []byte("hello from the host\n"))
+	second.assertHost("sub/inside.txt", []byte("nested\n"))
+	second.assertHost("only-second.txt", []byte("of the second\n"))
 }
 
 // runRealMountRoundTrip verifies reads, the directory listing, writes,

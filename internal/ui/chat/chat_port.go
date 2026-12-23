@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"kong/internal/pathfmt"
 	"context"
+	"kong/internal/pathfmt"
 
 	"kong/internal/client/agentchat"
 )

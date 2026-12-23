@@ -21,7 +21,6 @@ type Session struct {
 	sdkSess            *fakeagent.Session
 	sessionID          string
 	providerInstanceID string
-	serverID           string
 	onEvent            func(agentproto.SessionEvent)
 	onStep             func(agentsvc.StepEvent)
 	onApproval         func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
@@ -29,7 +28,6 @@ type Session struct {
 
 func (s *Session) Driver() string             { return agentproto.DriverFake }
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
-func (s *Session) ServerID() string           { return s.serverID }
 func (s *Session) NativeThreadID() string     { return s.sdkSess.ThreadID() }
 func (s *Session) Cwd() string                { return s.sdkSess.Cwd() }
 func (s *Session) RuntimeMode() string        { return s.sdkSess.RuntimeMode() }

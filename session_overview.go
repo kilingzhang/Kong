@@ -63,7 +63,7 @@ func (a *app) closeSessionOverview() {
 	a.refreshMain()
 }
 
-func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, windowW, windowH float32, bar ui.TitleBar) overviewui.RenderArgs {
+func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, windowW, windowH float32, bar ui.TitleBar) overviewui.RenderArgs {
 	var toggleMods ui.Modifiers
 	var toggleKey ui.Key
 	var hasToggle bool
@@ -74,7 +74,6 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 		Theme:          t,
 		Palette:        p,
 		Tones:          a.agentChatTones(t, p),
-		Metrics:        m,
 		Messages:       a.tx(c),
 		Sessions:       a.sessionOverviewCards(c),
 		WindowW:        windowW,
@@ -116,7 +115,6 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 			a.chatCtrl().RenderSessionTranscriptPreview(previewCtx, chat.SessionTranscriptPreviewArgs{
 				Theme:    t,
 				Palette:  p,
-				Metrics:  m,
 				Messages: a.tx(previewCtx),
 				Session:  sess,
 				Width:    width,
@@ -126,8 +124,8 @@ func (a *app) sessionOverviewArgs(c *ui.Context, t *ui.Theme, p kit.Palette, m k
 	}
 }
 
-func (a *app) renderSessionOverview(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, windowW, windowH float32, bar ui.TitleBar) {
-	a.overviewCtrl().Render(c, a.sessionOverviewArgs(c, t, p, m, windowW, windowH, bar))
+func (a *app) renderSessionOverview(c *ui.Context, t *ui.Theme, p kit.Palette, windowW, windowH float32, bar ui.TitleBar) {
+	a.overviewCtrl().Render(c, a.sessionOverviewArgs(c, t, p, windowW, windowH, bar))
 }
 
 func (a *app) sessionOverviewCards(c *ui.Context) []overviewui.SessionCard {
@@ -175,10 +173,10 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 	serverID, _ := kit.SplitServerEntityID(sess.ID)
 	host := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr().ServerLabel(serverID))
 	devices := a.chatCtrl().SessionDevices(tx, sess)
-	if devices.Sent() {
-		host = ""
+	if devices.Files == "" {
+		engine := sess.ActiveEngine()
+		devices = kit.SessionDevices{Files: host, Engine: engine, EngineLabel: a.chatCtrl().Host.EngineDisplayLabel(tx, engine)}
 	}
-	engine := a.chatCtrl().Host.EngineDisplayLabel(tx, sess.ActiveEngine())
 	pending := sess.PendingCount
 	if sv != nil && len(sv.PendingRequests) > pending {
 		pending = len(sv.PendingRequests)
@@ -201,9 +199,7 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 		ID:              sess.ID,
 		Title:           title,
 		Project:         project,
-		Host:            host,
 		Devices:         devices,
-		Engine:          engine,
 		StatusLabel:     statusLabel,
 		StatusKind:      statusKind,
 		Elapsed:         elapsed,

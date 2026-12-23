@@ -94,7 +94,7 @@ func TestAntigravityCreationPolicyBlocksSessionOpen(t *testing.T) {
 					sess.Lineage.Role = agentproto.SessionRoleCreation
 				}
 				if threadID != "" {
-					sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", threadID, 0)
+					sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", threadID, 0)
 				}
 				_, _, _, _, err := driver.ensureAntigravitySession(context.Background(), antigravitySessionSetupParams{sess: sess, proj: proj})
 				if !errors.Is(err, agentsvc.ErrCreationModeDisabled) {
@@ -149,7 +149,7 @@ func TestAntigravityCreationPolicyBlocksExistingBindingStartTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "existing-thread", 0)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "existing-thread", 0)
 	})
 	if err != nil {
 		t.Fatal(err)

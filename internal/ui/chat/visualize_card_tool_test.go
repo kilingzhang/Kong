@@ -2,16 +2,17 @@ package chat
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
-	"kong/internal/genui"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -157,40 +158,22 @@ func TestAgentVisualCardFrameHeightMatchesPageUnderUIZoom(t *testing.T) {
 	}
 }
 
-func TestMergeVisualSegmentsPreservesCardsWhenTranslationStripsMarkers(t *testing.T) {
-	orig := "Before card.\n\n\ue200visualize\ue202{\"path\":\"/tmp/cards/q4.html\",\"title\":\"Q4\"}\ue201\n\nAfter card."
-	translatedDropped := "卡片前说明。\n\n卡片后说明。"
-	segs, ok := mergeVisualSegments(translatedDropped, orig)
-	if !ok {
-		t.Fatal("expected mergeVisualSegments to restore stripped card reference")
+func TestAnswerReadingsKeepCardsWhenTranslationStripsMarkers(t *testing.T) {
+	const card = "\ue200visualize\ue202{\"path\":\"/tmp/cards/q4.html\",\"title\":\"Q4\"}\ue201"
+	parts := answerParts("Before card.\n\n" + card + "\n\nAfter card.")
+	if len(parts) != 3 || parts[1].Card == nil || parts[1].Card.Path != "/tmp/cards/q4.html" || parts[1].Card.Title != "Q4" {
+		t.Fatalf("answer parts = %+v", parts)
 	}
-	if !genui.HasReferences(segs) {
-		t.Fatalf("expected restored reference, got %+v", segs)
+	kept := translationui.Reading{On: true, Done: true, Text: "卡片前说明。\n\n" + card + "\n\n卡片后说明。"}
+	got := answerReadings(parts, kept)
+	if len(got) != 2 || strings.TrimSpace(got[0].Text) != "卡片前说明。" || strings.TrimSpace(got[1].Text) != "卡片后说明。" {
+		t.Fatalf("a translation with the card in it reads %+v", got)
 	}
-	foundCard := false
-	for _, seg := range segs {
-		if seg.Ref != nil && seg.Ref.Path == "/tmp/cards/q4.html" && seg.Ref.Title == "Q4" {
-			foundCard = true
-		}
-	}
-	if !foundCard {
-		t.Fatalf("restored card missing from segments: %+v", segs)
-	}
-
-	// Already preserved marker is not duplicated.
-	translatedKept := "卡片前说明。\n\n\ue200visualize\ue202{\"path\":\"/tmp/cards/q4.html\",\"title\":\"Q4\"}\ue201\n\n卡片后说明。"
-	segsKept, ok := mergeVisualSegments(translatedKept, orig)
-	if !ok {
-		t.Fatal("expected segments with preserved marker")
-	}
-	refCount := 0
-	for _, seg := range segsKept {
-		if seg.Ref != nil {
-			refCount++
-		}
-	}
-	if refCount != 1 {
-		t.Fatalf("refCount = %d, want 1", refCount)
+	// Without the card nothing tells the runs apart: all of it follows the last.
+	dropped := translationui.Reading{On: true, Done: true, Text: "卡片前说明。\n\n卡片后说明。"}
+	got = answerReadings(parts, dropped)
+	if len(got) != 2 || got[0].Text != "" || !strings.Contains(got[1].Text, "卡片前说明。") || !strings.Contains(got[1].Text, "卡片后说明。") {
+		t.Fatalf("a translation without the card reads %+v", got)
 	}
 }
 
@@ -245,7 +228,7 @@ func TestRenderAgentAssistantBodyPreservesCardUnderChineseTranslation(t *testing
 		tones := kit.AgentChatTones(1, tTheme, p)
 		ctrl.renderAgentAssistantBody(c, agentCitationCardArgs{
 			T: tTheme, P: p, Tones: tones, Tx: locales.In("en"),
-			BlockID: "blk-1", Item: item,
+			BlockID: "blk-1", Item: item, mdOpts: &markdown.Options{Theme: markdown.DefaultTheme(tTheme)},
 		})
 	}, 720, 480)
 	tt.Frame()

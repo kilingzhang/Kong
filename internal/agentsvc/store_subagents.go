@@ -229,7 +229,7 @@ func (s *Store) UpsertSubagentSession(opts agentproto.UpsertSubagentSessionOptio
 		parentThreadID: parentThreadID,
 		nowMs:          nowMs,
 	})
-	if err := s.appendSessionLocked(sess); err != nil {
+	if err := s.appendSessionLocked(&sess); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, false, err
 	}
 	return agentproto.CloneSession(sess), s.snapshotLocked(), true, nil
@@ -299,7 +299,7 @@ func applySubagentSessionUpdateFields(next *agentproto.Session, in subagentUpser
 		next.Lineage.Role = in.parent.Lineage.Role
 	}
 	if next.ActiveNativeThreadID() == "" && in.threadID != "" {
-		next.BindProviderThread(next.UserSelection.Driver, next.UserSelection.ProviderInstanceID, next.UserSelection.ServerID, in.threadID, in.nowMs)
+		next.BindProviderThread(next.UserSelection.Driver, next.UserSelection.ProviderInstanceID, in.threadID, in.nowMs)
 	}
 	if sub.ParentThreadID == "" {
 		sub.ParentThreadID = firstNonEmptyTrimmed(in.parentThreadID, in.parent.ActiveNativeThreadID())
@@ -467,7 +467,7 @@ func buildNewSubagentSession(in subagentUpsertParams) agentproto.Session {
 		sess.ArchivedAt = &v
 	}
 	if in.threadID != "" {
-		sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, in.threadID, startedAt)
+		sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, in.threadID, startedAt)
 	}
 	return sess
 }
@@ -543,19 +543,20 @@ func (s *Store) DeleteSession(sessionID string) (agentproto.Session, agentproto.
 	s.sessions = slices.Delete(s.sessions, idx, idx+1)
 	s.revision++
 	var err error
-	if !deleted.IsEphemeral() {
-		if s.closed || s.fullSavePending {
-			err = s.saveLocked()
-		} else if s.db != nil {
-			err = s.db.DeleteAgentSession(deleted.ID, s.agentStoreMetaLocked(), s.now().UnixMilli())
-		}
+	if s.closed || s.fullSavePending {
+		err = s.saveLocked()
+	} else if s.db != nil {
+		err = s.db.DeleteAgentSession(deleted.ID, s.agentStoreMetaLocked(), s.now().UnixMilli())
 	}
 	if err != nil {
 		s.sessions = slices.Insert(s.sessions, idx, deleted)
 		s.revision--
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	s.pruneEphemeralProjectLocked(deleted.ProjectID)
+	if s.pruneProjectReferenceLocked(deleted.ProjectID) {
+		// The reference is only a name. Left behind, it is pruned next time.
+		_ = s.saveLocked()
+	}
 	return agentproto.CloneSession(deleted), s.snapshotLocked(), nil
 }
 
@@ -608,7 +609,7 @@ func (s *Store) ImportExternalThreadWithEngine(projID string, rec agentproto.Thr
 
 	hasProj := false
 	for i := range s.projects {
-		if s.projects[i].ID == projID && s.projects[i].ArchivedAt == nil {
+		if s.projects[i].ID == projID && s.projects[i].ArchivedAt == nil && !s.projects[i].IsElsewhere() {
 			hasProj = true
 			break
 		}
@@ -694,7 +695,7 @@ func (s *Store) ImportExternalThreadWithEngine(projID string, rec agentproto.Thr
 		UpdatedAt:       updatedAt,
 		ArchivedAt:      archivedAt,
 	}
-	sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, threadID, createdAt)
+	sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, threadID, createdAt)
 	s.sessions = append(s.sessions, sess)
 	s.revision++
 	if err := s.saveLocked(); err != nil {

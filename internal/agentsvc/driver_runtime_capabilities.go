@@ -154,13 +154,6 @@ type HistoryPageProvider interface {
 	LoadSingleHydratedTurn(ctx context.Context, sess agentproto.Session, proj agentproto.Project, turnID, itemID string, textCap, outputCap int) (agentproto.HydrateTurn, bool, error)
 }
 
-// SessionRollbackDriver rewinds upstream thread turns by count or target turn ID.
-type SessionRollbackDriver interface {
-	RollbackSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error)
-	RevertSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error)
-	RewindNativeThread(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, numTurns uint32) bool
-}
-
 // WorkspaceFileSearcher executes native driver workspace fuzzy file search.
 type WorkspaceFileSearcher interface {
 	SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]agentproto.FuzzyFileHit, error)
@@ -234,11 +227,6 @@ type InstanceConfigDirResolver interface {
 // SessionTitleGenerator generates a concise session title from persisted conversation turns.
 type SessionTitleGenerator interface {
 	GenerateSessionTitle(ctx context.Context, sess agentproto.Session, force bool) (string, error)
-}
-
-// ResumeAnchorProvider resolves the native resume UUID anchor corresponding to keptTurnCount turns.
-type ResumeAnchorProvider interface {
-	ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount int) string
 }
 
 // BinaryChangeObserver reacts when the managed CLI binary configuration, path, or state changes.

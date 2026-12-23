@@ -62,7 +62,6 @@ type stallTestSession struct {
 
 func (s *stallTestSession) Driver() string             { return s.drv.name }
 func (s *stallTestSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *stallTestSession) ServerID() string           { return s.cfg.ServerID }
 func (s *stallTestSession) NativeThreadID() string     { return "thr-" + s.cfg.SessionID }
 func (s *stallTestSession) Cwd() string                { return s.cfg.Cwd }
 func (s *stallTestSession) RuntimeMode() string        { return s.cfg.RuntimeMode }

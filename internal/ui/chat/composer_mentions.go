@@ -317,18 +317,7 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 		a.AgentOpenHooksPopover(blk, pv)
 		return
 	}
-	// /hive opens the sheet that has agents work together on the goal typed
-	// after it, or the room this chat is in already.
-	if goal, ok := ParseHiveCommand(prompt); ok && !a.isBotChatBlock(blk) {
-		pv := a.State.EnsurePaneView(blockID)
-		pv.Draft = ""
-		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-		if e, _, inRoom := a.Host.Rooms().ForSession(blk.SessionID); inRoom && e.Live() {
-			a.Host.OpenRoom(e.Key)
-			return
-		}
-		proj, _ := a.AgentPaneProject(blk)
-		a.Host.OpenRoomSheet(proj.ID, blk.SessionID, goal)
+	if a.submitHive(blk, prompt) {
 		return
 	}
 	// /orchestrator (/orc) commands forward to kongd's authoritative slash router whenever attached
@@ -360,6 +349,7 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 	pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 	if proj, ok := a.AgentPaneProject(blk); ok {
 		pv.Mentions = AgentMergeTypedFileMentions(prompt, proj.RootPath, pv.Mentions)
+		a.noteProjectUsed(proj.ID)
 	}
 	if blk.SessionID != "" {
 		if sess, hasSess := a.AgentFindSession(blk.SessionID); hasSess && sess.IsProviderNativeSubagent() {
@@ -418,9 +408,16 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 				})
 				return
 			}
-			if steerNow {
+			// A message sent next to approval cards redirects the agent: it
+			// steers and declines them, whatever the follow-up setting.
+			var declined []string
+			if sv != nil {
+				declined = agentchat.RedirectableApprovals(blk.SessionID, sv.PendingRequests)
+			}
+			if steerNow || len(declined) > 0 {
 				a.agentSteerTurnWithOptions(AgentTurnEnqueueReq{
-					BlockID: blockID, SessionID: blk.SessionID, Prompt: prompt, Engine: effEngine,
+					declineRequestIDs: declined,
+					BlockID:           blockID, SessionID: blk.SessionID, Prompt: prompt, Engine: effEngine,
 					Model: model, Effort: effort, sandboxMode: sandbox, ServiceTier: serviceTier,
 					Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
 					skipTranslation: skipTranslation,

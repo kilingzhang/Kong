@@ -33,6 +33,8 @@ type ImagePreviewOpenOpts struct {
 	LoadFullRes      func(context.Context) (src ui.ImageSource, size int64, gifData []byte)
 	EditTarget       *EditTarget
 	InSettingsWindow bool
+	// Gallery, if set, is the pictures shown together with this one.
+	Gallery *ImageGallery
 }
 
 // VideoPreviewOpenOpts configures opening the workspace video lightbox/fullscreen overlay.

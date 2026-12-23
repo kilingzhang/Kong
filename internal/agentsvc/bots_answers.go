@@ -18,6 +18,12 @@ import (
 // it. ended says how the card ended when that was not their answer. writing
 // is the session in which a message of theirs is about to reach the bot.
 func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, writing string) error {
+	return s.endBotAsk(id, d, ended, writing, "")
+}
+
+// endBotAsk is answerBotAsk for an answer that comes from another computer,
+// which keeps the card too, or from here when from is empty.
+func (s *Service) endBotAsk(id string, d agentproto.RequestDecision, ended, writing, from string) error {
 	m := s.bots
 	yes := ended == "" && acceptsRequest(d)
 	m.mu.Lock()
@@ -36,7 +42,7 @@ func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, w
 	// An answer in words reaches the bot as a message. Of a no, the chat's
 	// next turn hears.
 	inWords := yes && ask.Req.Kind == agentproto.PendingRequestUserInput
-	if inWords || ended == agentproto.BotCardClosed {
+	if inWords || ended == agentproto.BotCardClosed || yes && ask.Twin {
 		m.meta.Asks = slices.Delete(m.meta.Asks, i, i+1)
 	} else {
 		m.meta.Asks[i] = ask
@@ -52,9 +58,22 @@ func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, w
 	if ask.Req.Card != nil {
 		s.noteCardAnswer(ask, d, ended)
 	}
+	other := ask.BotHost
+	if ask.Twin {
+		other = ask.WorkHost
+	}
+	if other != "" && other != from {
+		told := ask
+		told.Answer = &d
+		s.passBotCard(other, told, false)
+	}
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 	s.noteBotSessionChange()
 	switch {
+	case ask.Twin:
+		if inWords {
+			s.noteBotAnswer(ask)
+		}
 	case inWords:
 		s.sayBotAnswer(ask)
 	case yes:
@@ -92,12 +111,18 @@ func (s *Service) sayBotAnswer(ask botAsk) {
 		return
 	}
 	if ask.WorkID != ask.Req.SessionID {
-		// The message shows in the other session, so the chat keeps a line.
-		if chat, _, ok := s.store.FindSession(ask.Req.SessionID); ok {
-			s.recordBotCard(chat, ask.Req, agentproto.BotCardRecord{Outcome: agentproto.BotCardAnswered, Title: botRequestText(ask.Req), Detail: text})
-		}
+		s.noteBotAnswer(ask)
 	}
-	s.startFromUser(ask.WorkID, text, newBotRandomID(agentproto.BotAnswerIDPrefix, 12), nil)
+	s.startFromUser(ask, text, newBotRandomID(agentproto.BotAnswerIDPrefix, 12), nil)
+}
+
+// noteBotAnswer keeps a line in the chat about an answer to a piece of work,
+// where the message with it shows.
+func (s *Service) noteBotAnswer(ask botAsk) {
+	text := botAnswerText(ask.Req.Questions, ask.Answer.Answers)
+	if chat, _, ok := s.store.FindSession(ask.Req.SessionID); ok && text != "" {
+		s.recordBotCard(chat, ask.Req, agentproto.BotCardRecord{Outcome: agentproto.BotCardAnswered, Title: botRequestText(ask.Req), Detail: text})
+	}
 }
 
 // botAnswerText is an answer as the user would write it: what they picked,
@@ -168,7 +193,7 @@ func (s *Service) startAllowed(sessionID string) {
 			parts = append(parts, tx.BotsCardAllowedMessage(a.text()))
 		}
 	}
-	s.startFromUser(sessionID, strings.Join(parts, "\n\n"), newBotRandomID(agentproto.BotOKIDPrefix, 12), func() {
+	s.startFromUser(asks[0], strings.Join(parts, "\n\n"), newBotRandomID(agentproto.BotOKIDPrefix, 12), func() {
 		// Nothing started, so the next turn of the session hears of them.
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -181,8 +206,14 @@ func (s *Service) startAllowed(sessionID string) {
 	})
 }
 
-// startFromUser starts a turn with what the user decided on a card.
-func (s *Service) startFromUser(sessionID, text, messageID string, failed func()) {
+// startFromUser starts a turn of what asked for it with what the user decided
+// on a card.
+func (s *Service) startFromUser(ask botAsk, text, messageID string, failed func()) {
+	sessionID := ask.WorkID
+	if ask.WorkHost != "" {
+		s.goOnElsewhere(ask.WorkHost, agentproto.GoOn{SessionID: sessionID, MessageID: messageID, Text: text, AskedAtMs: s.currentTime().UnixMilli()})
+		return
+	}
 	m := s.bots
 	m.mu.Lock()
 	if m.closed {
@@ -219,16 +250,16 @@ func (s *Service) takeBotOK(sessionID, key string) (agentproto.RequestDecision, 
 	return d, true
 }
 
-// tendAnswersAfterTurn forgets the answers that the turn which just ended
-// knew of, and starts another for what was allowed meanwhile. Of a no to its
-// other work the chat is the one to know.
-func (s *Service) tendAnswersAfterTurn(sessionID string, stopped bool) {
+// forgetKnownAnswers drops the answers that the turn which ends now knew of,
+// before the next one learns of more. Of a no to its other work the chat is
+// the one to know.
+func (s *Service) forgetKnownAnswers(sessionID string) {
+	if s.bots == nil {
+		return
+	}
 	s.closeBotAsks("", func(a botAsk) bool {
 		return !a.open() && a.Told && (a.WorkID == sessionID || a.Req.SessionID == sessionID && !a.allowed())
 	})
-	if !stopped {
-		s.startAllowed(sessionID)
-	}
 }
 
 // answerCardsInWords lets a message of the user answer what is open: a plain
@@ -294,7 +325,7 @@ func (s *Service) botAskLines(b agentproto.Bot, chat bool) (waiting, decided []s
 	for _, a := range asks {
 		line := "- " + strings.ReplaceAll(a.text(), "\n", "\n  ")
 		if a.WorkID != b.ChatSessionID {
-			if sess, _, ok := s.store.FindSession(a.WorkID); ok {
+			if sess, ok := s.botSession(context.Background(), a.WorkID); ok {
 				line += "\n  (for your work \"" + sess.Title + "\")"
 				if a.open() && a.Req.Kind == agentproto.PendingRequestUserInput {
 					line += "\n  When the user answers it in this chat, or you know the answer, pass it on with session_send to " + a.WorkID + "."

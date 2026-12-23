@@ -5,9 +5,6 @@ const (
 	WSFSChangesPath   = "/api/wsfs/changes"
 	AIProxyStreamPath = "/api/rpc/ai.proxy.stream"
 
-	WorkspaceAttachModeAttach       = "attach"
-	WorkspaceAttachModeRemoteNative = "remote_native"
-
 	ExtraRootScopeDir = "dir"
 	ExtraRootScopeAll = "*"
 
@@ -22,6 +19,7 @@ const (
 	AttachedWorkspaceStatusWinFspMissing   = "winfsp_missing"
 	AttachedWorkspaceStatusFuseUnavailable = "fuse_unavailable"
 	AttachedWorkspaceStatusUnsupportedOS   = "unsupported_os"
+	AttachedWorkspaceStatusOldKong         = "old_kong"
 
 	WSFSKindFile    = "file"
 	WSFSKindDir     = "dir"
@@ -61,10 +59,6 @@ type WorkspaceAttachment struct {
 	CapabilityToken string      `json:"capability_token"`
 	InitialGen      uint64      `json:"initial_gen"`
 	ExpiresAtUnixMs int64       `json:"expires_at_unix_ms"`
-	// Room is the room the host session is a member of. The runner offers
-	// that session the room's tools and runs every call on the workspace
-	// host, where the room lives (docs/specs/hive.md 4.9).
-	Room string `json:"room,omitempty"`
 }
 
 // Clone returns a deep copy of WorkspaceAttachment.
@@ -303,6 +297,8 @@ type WorkspaceExecInput struct {
 	MaxBytes    int               `json:"max_bytes,omitempty"`
 	MinWriteSeq uint64            `json:"min_write_seq,omitempty"`
 	MountRoot   string            `json:"mount_root,omitempty"` // Runner mount root for bidirectional path mapping
+	// Before are shell lines the project's hooks set up for later commands.
+	Before string `json:"before,omitempty"`
 }
 
 type WorkspaceExecOutput struct {
@@ -360,6 +356,7 @@ type WorkspaceGitInput struct {
 	Create      bool     `json:"create,omitempty"`
 	Limit       int      `json:"limit,omitempty"`
 	MinWriteSeq uint64   `json:"min_write_seq,omitempty"`
+	MountRoot   string   `json:"mount_root,omitempty"`
 }
 
 type WorkspaceGitOutput struct {
@@ -378,6 +375,7 @@ type WorkspaceCapabilityInput struct {
 	Confirmed   bool   `json:"confirmed,omitempty"`
 	Args        []byte `json:"args,omitempty"` // JSON object bytes
 	MinWriteSeq uint64 `json:"min_write_seq,omitempty"`
+	MountRoot   string `json:"mount_root,omitempty"`
 }
 
 // AIProxyConfig configures Tier 1 remote model inference bridging over Kong Mesh.

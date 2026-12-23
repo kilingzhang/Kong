@@ -639,7 +639,8 @@ func (g *Manager) RunningSessionCount() int {
 	n := 0
 	for _, s := range g.host.IndexSessions() {
 		if sid, _ := pathfmt.SplitServerEntityID(s.ID); sid != LocalServerID {
-			if target := s.TargetServerID(); target == "" || g.ServerIDForDevice(target) != LocalServerID {
+			folder, _ := pathfmt.SplitServerEntityID(s.ProjectID)
+			if s.ProjectHost == "" || folder != LocalServerID {
 				continue
 			}
 		}

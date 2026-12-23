@@ -8,6 +8,7 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -497,7 +498,41 @@ func (d *Driver) resolveAntigravitySessionMCPServers(ctx context.Context, client
 			})
 		}
 	}
-	return selectAntigravitySessionMCPServers(client.initRes, cfg, client.isV2Wire)
+	servers := selectAntigravitySessionMCPServers(client.initRes, cfg, client.isV2Wire)
+	for _, srv := range d.projectMCPServers(sess.ID) {
+		if srv.Type == "http" && !client.initRes.AgentCapabilities.MCPCapabilities.HTTP {
+			continue
+		}
+		if wire, ok := serializeAntigravityMCPServer(srv, client.isV2Wire); ok {
+			servers = append(servers, wire)
+		}
+	}
+	return servers
+}
+
+// projectMCPServers are the tool servers of the session's project, when that is
+// on another computer. agy does not find their file in the folder it works in.
+func (d *Driver) projectMCPServers(sessionID string) []agentproto.AntigravityMCPServer {
+	if d.svc == nil {
+		return nil
+	}
+	pairs := func(from map[string]string) (out []agentproto.AntigravityMCPKeyValue) {
+		for _, name := range slices.Sorted(maps.Keys(from)) {
+			out = append(out, agentproto.AntigravityMCPKeyValue{Name: name, Value: from[name]})
+		}
+		return out
+	}
+	var out []agentproto.AntigravityMCPServer
+	for _, one := range d.svc.BorrowedProjectOf(sessionID, agentproto.EngineAntigravity).Servers() {
+		srv := agentproto.AntigravityMCPServer{Type: "stdio", Name: one.Name, Command: one.Command, Args: one.Args, Env: pairs(one.Env)}
+		if one.URL != "" {
+			srv = agentproto.AntigravityMCPServer{Type: "http", Name: one.Name, URL: one.URL, Headers: pairs(one.Headers)}
+		}
+		if one.Name != agyKongMCPServerName {
+			out = append(out, srv)
+		}
+	}
+	return out
 }
 
 func modeConfigFromOptions(opts []agyConfigOption) (optID, current string, available []string) {

@@ -334,7 +334,6 @@ func (s *Controller) renderSidebarStandaloneDropBadge(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	rowH float32,
 ) {
@@ -382,7 +381,6 @@ func (s *Controller) renderSidebarDetachDropZone(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
-	m kit.UIMetrics,
 	tx locales.Messages,
 	drag *sidebarDragFrame,
 ) {

@@ -168,9 +168,19 @@ func TestBringingInAConflictLeavesThePersonsBranchAsItWas(t *testing.T) {
 	if _, err := CommitAll(ctx, cp, "t1"); err != nil {
 		t.Fatal(err)
 	}
+	on := func(want bool, when string) {
+		t.Helper()
+		if all, err := AllOn(ctx, cp, "kong/room-2"); err != nil || all != want {
+			t.Fatalf("%s: everything is on the room branch = %v, %v", when, all, err)
+		}
+	}
+	on(false, "a commit that is not merged")
 	if _, err := MergeBranch(ctx, repo, "kong/room-2", "kong/room-2-m1", "t1"); err != nil {
 		t.Fatal(err)
 	}
+	on(true, "merged")
+	writeT(t, cp, "new.txt", "later\n")
+	on(false, "a file that is not committed")
 	writeT(t, repo, "app.txt", "person\n")
 	gitT(t, repo, "commit", "--quiet", "-am", "person's own change")
 	before := gitT(t, repo, "rev-parse", "HEAD")

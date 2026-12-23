@@ -53,9 +53,9 @@ func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card 
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				if card.over != "" {
-					ui.Text(c, card.over).FontSize(size - 1).FontWeight(500).TextColor(tones.Tertiary)
+					ui.Text(c, card.over).FontSize(kit.Smaller(size)).FontWeight(kit.WeightMedium).TextColor(tones.Tertiary)
 				}
-				ui.Text(c, card.title).FontSize(size + 1).FontWeight(600).LineHeight(1.35).TextColor(p.Text).MaxLines(3).Ellipsis("…").Selectable()
+				ui.Text(c, card.title).FontSize(kit.Larger(size)).FontWeight(kit.WeightStrong).LineHeight(1.35).TextColor(p.Text).MaxLines(3).Ellipsis("…").Selectable()
 				if card.text != "" {
 					lines := 8
 					if card.whole {

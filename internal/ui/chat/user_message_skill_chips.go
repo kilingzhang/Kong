@@ -11,9 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 func agentAccentInlineChipColors(p kit.Palette, dark bool) (fg, bg, border ui.Color) {
@@ -26,29 +24,17 @@ func agentMentionInlineChipColors(p kit.Palette, tones kit.AgentTones, dark bool
 	return p.Text.Alpha(kit.MapBoolFloat(dark, 0.92, 0.88)), tones.CardBg, tones.CardBorder
 }
 
-func (a *Controller) agentUserBlockContext(blockID string, pv *PaneView) (blk *kit.UIBlock, proj agentproto.Project, hasProj bool, serverID, engine string) {
+func (a *Controller) agentUserBlockContext(blockID string, pv *PaneView) (blk *kit.UIBlock, proj agentproto.Project, hasProj bool, engine string) {
 	if a != nil && a.Host != nil {
-		if blockID != "" {
-			if wl := a.Host.EnsureLayout(); wl != nil {
-				blk = wl.Blocks[blockID]
-			}
-			serverID = a.Host.BlockWorkspaceServerIDByID(blockID)
+		if wl := a.Host.EnsureLayout(); wl != nil && blockID != "" {
+			blk = wl.Blocks[blockID]
 		}
 		if blk != nil {
 			proj, hasProj = a.AgentPaneProject(blk)
 			engine = a.effectivePaneEngine(blk, pv)
-			if serverID == "" || serverID == gateway.LocalServerID {
-				serverID = a.Host.BlockWorkspaceServerID(blk)
-			}
-		}
-		if (serverID == "" || serverID == gateway.LocalServerID) && hasProj && proj.ID != "" {
-			serverID, _ = kit.SplitServerEntityID(proj.ID)
 		}
 	}
-	if serverID == "" {
-		serverID = gateway.LocalServerID
-	}
-	return blk, proj, hasProj, serverID, engine
+	return blk, proj, hasProj, engine
 }
 
 func (a *Controller) agentUserMessageLeadingCommand(blockID string, pv *PaneView, text string, itemSkills ...agentproto.SkillInput) string {
@@ -56,8 +42,8 @@ func (a *Controller) agentUserMessageLeadingCommand(blockID string, pv *PaneView
 	if !ok {
 		return ""
 	}
-	blk, proj, hasProj, serverID, engine := a.agentUserBlockContext(blockID, pv)
-	known := a.agentComposerCommandKnown(name, serverID, engine)
+	blk, proj, hasProj, engine := a.agentUserBlockContext(blockID, pv)
+	known := a.agentComposerCommandKnown(name, a.paneExecutionServerID(blk, pv), engine)
 	if !known && hasProj && strings.TrimSpace(proj.ID) != "" && strings.Contains(name, ":") {
 		bare := strings.TrimPrefix(name, "agents-skills:")
 		for _, sk := range a.paneSkills(blk, pv, proj.ID, engine) {
@@ -186,7 +172,7 @@ func (a *Controller) configureAgentUserMessageSkillChips(args userMessageInlineC
 	// Keep @path/to/file mentions in one Text run so InlineChip can match the full path.
 	opts.Extensions = parser.Default &^ parser.ExtMentions
 	a.setUserMessageInlineChipFunc(args)
-	blk, proj, hasProj, serverID, engine := a.agentUserBlockContext(args.BlockID, args.Pv)
+	blk, proj, hasProj, engine := a.agentUserBlockContext(args.BlockID, args.Pv)
 	effectiveRoot := args.ProjectRoot
 	if effectiveRoot == "" && hasProj {
 		effectiveRoot = proj.RootPath
@@ -199,7 +185,7 @@ func (a *Controller) configureAgentUserMessageSkillChips(args userMessageInlineC
 			case strings.HasPrefix(tok.Raw, "$"):
 				a.agentOpenUserMessageSkill(c, blk, args.Pv, proj, engine, tok)
 			case strings.HasPrefix(tok.Raw, "@"):
-				a.agentOpenUserMessageMention(c, args.BlockID, effectiveRoot, serverID, tok)
+				a.agentOpenUserMessageMention(c, args.BlockID, effectiveRoot, tok)
 			case strings.HasPrefix(tok.Raw, "/"):
 				// Commands are read-only badges in sent bubbles.
 			}
@@ -218,7 +204,7 @@ func (a *Controller) configureAgentUserMessageSkillChips(args userMessageInlineC
 			case strings.HasPrefix(tok.Raw, "@"):
 				return a.agentUserMessageMentionTip(c, effectiveRoot, tok)
 			case strings.HasPrefix(tok.Raw, "/"):
-				return a.agentUserMessageCommandTip(c, serverID, engine, tok)
+				return a.agentUserMessageCommandTip(c, a.paneExecutionServerID(blk, args.Pv), engine, tok)
 			}
 			return nil
 		}
@@ -235,7 +221,7 @@ func (a *Controller) setUserMessageInlineChipFunc(args userMessageInlineChipArgs
 	if opts == nil {
 		return
 	}
-	blk, proj, hasProj, serverID, engine := a.agentUserBlockContext(blockID, pv)
+	blk, proj, hasProj, engine := a.agentUserBlockContext(blockID, pv)
 	effectiveRoot := projectRoot
 	if effectiveRoot == "" && hasProj {
 		effectiveRoot = proj.RootPath
@@ -333,7 +319,7 @@ func (a *Controller) setUserMessageInlineChipFunc(args userMessageInlineChipArgs
 			var fileExists func(string) bool
 			if effectiveRoot != "" && a != nil && a.gwMgr != nil {
 				fileExists = func(absPath string) bool {
-					exists, _ := a.gwMgr.AgentCachedFileExistsForServer(serverID, absPath)
+					exists, _ := a.gwMgr.AgentCachedFileExistsForServer(a.FileServerID(blockID, absPath), absPath)
 					return exists
 				}
 			}
@@ -388,7 +374,7 @@ func (a *Controller) setUserMessageInlineChipFunc(args userMessageInlineChipArgs
 }
 
 func (a *Controller) agentOpenUserMessageMention(
-	c *ui.Context, blockID, projectRoot, serverID string, tok markdown.InlineToken,
+	c *ui.Context, blockID, projectRoot string, tok markdown.InlineToken,
 ) {
 	if a == nil || a.Host == nil {
 		return
@@ -404,7 +390,6 @@ func (a *Controller) agentOpenUserMessageMention(
 	if !ok {
 		return
 	}
-	tgt.ServerID = serverID
 	a.Host.TouchHapticSelection(c)
 	a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 	c.Services().Invalidate()
@@ -447,7 +432,10 @@ func (a *Controller) agentUserMessageCommandTip(
 		return nil
 	}
 	tx := a.Host.Tx(c)
-	desc := agentBuiltinSlashDesc(tx, cmdName)
+	desc := ""
+	if cmd, ok := agentBuiltinSlashCommand(cmdName); ok {
+		desc = cmd.desc(tx)
+	}
 	if desc == "" {
 		for _, def := range a.State.ProviderStat.Catalog.SlashCommands(serverID, engine) {
 			if agentNormalizeCommandName(def.Name) == cmdName {
@@ -463,33 +451,6 @@ func (a *Controller) agentUserMessageCommandTip(
 		return nil
 	}
 	return a.agentTokenTooltipCard(c, "/"+cmdName, desc, true)
-}
-
-func agentBuiltinSlashDesc(tx locales.Messages, cmdName string) string {
-	switch cmdName {
-	case "compact":
-		return tx.AgentSlashCompactDesc()
-	case "new":
-		return tx.AgentSlashNewDesc()
-	case "clear":
-		return tx.AgentSlashClearDesc()
-	case "review":
-		return tx.AgentSlashReviewDesc()
-	case "hooks":
-		return tx.AgentSlashHooksDesc()
-	case "fork":
-		return tx.AgentSlashForkDesc()
-	case "btw":
-		return tx.AgentSlashBtwDesc()
-	case "rollback":
-		return tx.AgentSlashRollbackDesc()
-	case "goal":
-		return tx.AgentSlashGoalDesc()
-	case "orchestrator", "orc":
-		return tx.AgentSlashOrchestratorDesc()
-	default:
-		return ""
-	}
 }
 
 func (a *Controller) agentTokenTooltipCard(c *ui.Context, title, subtitle string, accentTitle bool) func(tip ui.Element) {

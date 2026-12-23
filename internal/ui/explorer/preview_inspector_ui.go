@@ -66,14 +66,18 @@ func filePreviewNoticeMessage(tx locales.Messages, fp *filePreviewPane) string {
 	}
 }
 
-func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewArgs, m kit.UIMetrics, blk *BlockRef, canOpenShell bool) {
+func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewArgs, blk *BlockRef, canOpenShell bool) {
 	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
 	services := c.Services()
 	switch {
+	case fp.isShowingDiff() && fp.diffView.patch != nil:
+		// The bar above counts the lines and turns wrapping on and off.
+		fp.diffView.patchUI.SoftWrap = fp.softWrap
+		ex.renderPatchFiles(c, t, p, tx, blockID, fp.diffView.patch, &fp.diffView.patchUI)
 	case fp.isShowingDiff():
 		ex.renderFilePreviewDiffView(c, args, services)
 	case fp.loading:
-		ui.Column(c.Key("fp-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
+		kit.ShowLoadingLate(c, ui.Column(c.Key("fp-loading-"+blockID)).Fill().Center().Gap(8)).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
 			ui.Text(c, tx.FilePreviewLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})
@@ -135,7 +139,6 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 type filePreviewRenderOpts struct {
 	t            *ui.Theme
 	p            kit.Palette
-	m            kit.UIMetrics
 	blk          *BlockRef
 	previewKey   string
 	hostBlockID  string
@@ -146,11 +149,10 @@ type filePreviewRenderOpts struct {
 	onToggleTree func()
 }
 
-func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *BlockRef, fadeContent bool, paneW float32) {
+func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *BlockRef, fadeContent bool, paneW float32) {
 	ex.renderFilePreviewBlockWithHost(c, filePreviewRenderOpts{
 		t:           t,
 		p:           p,
-		m:           m,
 		blk:         blk,
 		previewKey:  blk.ID,
 		hostBlockID: blk.ID,
@@ -160,7 +162,7 @@ func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.P
 }
 
 func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePreviewRenderOpts) {
-	t, p, m, blk := opts.t, opts.p, opts.m, opts.blk
+	t, p, blk := opts.t, opts.p, opts.blk
 	previewKey := opts.previewKey
 	if previewKey == "" && blk != nil {
 		previewKey = blk.ID
@@ -193,7 +195,6 @@ func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePre
 		ex.renderFilePreviewInspectorBar(c, filePreviewInspectorBarArgs{
 			t:            t,
 			p:            p,
-			m:            m,
 			tx:           tx,
 			blockID:      previewKey,
 			hostBlockID:  hostID,
@@ -204,6 +205,7 @@ func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePre
 			onToggleTree: opts.onToggleTree,
 		})
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
+		ex.renderDocTranslationBar(c, t, p, tx, previewKey, fp)
 		ex.renderFilePreviewEditConflictBanner(c, p, tx, previewKey, fp)
 
 		if notice := filePreviewNoticeMessage(tx, fp); notice != "" {
@@ -235,7 +237,7 @@ func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePre
 			bodyWrap.Opacity(motionOpacity)
 		}
 		bodyWrap.Children(func() {
-			ex.renderFilePreviewBodyContent(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: previewKey, fp: fp, paneW: opts.paneW}, m, blk, canOpenShell)
+			ex.renderFilePreviewBodyContent(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: previewKey, fp: fp, paneW: opts.paneW}, blk, canOpenShell)
 		})
 
 		if fp.isShowingDiff() || fp.kind == fileKindCode || fp.kind == fileKindMarkdown ||

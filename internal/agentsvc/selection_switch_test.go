@@ -57,7 +57,7 @@ func newSelectionSwitchTestService(
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	if _, turnID, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "work", agentproto.TurnOptions{
-		SkipTranslation: true,
+		Translation: agentproto.TranslationSkip,
 	}); err != nil || turnID == "" {
 		t.Fatalf("StartTurnWithOptions: turn=%q err=%v", turnID, err)
 	}
@@ -560,34 +560,23 @@ func TestForceModelMakesEmptySelectionAuthoritative(t *testing.T) {
 	}
 }
 
-func TestSelectionSwitchDoesNotSteerProviderInstanceOrServerChanges(t *testing.T) {
+func TestSelectionSwitchDoesNotSteerProviderInstanceChanges(t *testing.T) {
 	snap := liveProviderSelectionSnapshot{
 		available: true,
 		engine:    agentproto.EngineClaude,
 		profile: agentproto.ExecutionProfile{
 			Driver:             agentproto.DriverClaude,
 			ProviderInstanceID: "claude:default",
-			ServerID:           "local",
 			Model:              "claude-a",
 		},
 		caps: agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude),
 	}
-	for _, target := range []agentproto.ExecutionProfile{
-		{
-			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:work",
-			ServerID: "local", Model: "claude-b",
-		},
-		{
-			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default",
-			ServerID: "device-b", Model: "claude-b",
-		},
-	} {
-		if !selectionSwitchRequired(target, snap.profile, false) {
-			t.Fatalf("provider/server change was not detected: %+v", target)
-		}
-		if canSteerSelectionSwitch(target, snap.profile, snap) {
-			t.Fatalf("provider/server change must restart rather than steer: %+v", target)
-		}
+	target := agentproto.ExecutionProfile{Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:work", Model: "claude-b"}
+	if !selectionSwitchRequired(target, snap.profile, false) {
+		t.Fatal("the change was not detected")
+	}
+	if canSteerSelectionSwitch(target, snap.profile, snap) {
+		t.Fatal("the change must restart rather than steer")
 	}
 }
 
@@ -722,7 +711,7 @@ func TestLiveSessionSnapshotUsesEffectiveSelection(t *testing.T) {
 			return &p
 		}(),
 	}
-	sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr", 1)
+	sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr", 1)
 	snap := svc.liveSessionSnapshot(sess.ID, sess)
 	if !snap.Active || snap.Model != "gemini-b" || snap.Effort != "high" {
 		t.Fatalf("live snapshot ignored effective selection: %+v", snap)
@@ -804,7 +793,7 @@ func TestManagedLifecycleTurnPersistsLatestSelection(t *testing.T) {
 		ps:                  ps,
 		sess:                sess,
 		prompt:              "Continue",
-		opts:                agentproto.TurnOptions{SkipTranslation: true},
+		opts:                agentproto.TurnOptions{Translation: agentproto.TranslationSkip},
 		effProfile:          target,
 		isScheduledOverride: false,
 	})
@@ -865,7 +854,7 @@ func TestManagedLifecycleTurnPreservesNewerSelectionDuringStart(t *testing.T) {
 		ps:                  ps,
 		sess:                sess,
 		prompt:              "Continue",
-		opts:                agentproto.TurnOptions{SkipTranslation: true},
+		opts:                agentproto.TurnOptions{Translation: agentproto.TranslationSkip},
 		effProfile:          applied,
 		isScheduledOverride: false,
 	}); err != nil {

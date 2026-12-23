@@ -4,16 +4,13 @@ package kongd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/wsfsclient"
 	"kong/internal/wsfsmount"
@@ -27,6 +24,10 @@ type runnerMountManager struct {
 	mu      sync.Mutex
 	byAttID map[string]*wsfsmount.MountHandle
 	bySess  map[string]string
+	// changing has a lock for each attachment. A session's workspace is
+	// mounted at the same path every time, so one mount has to be gone before
+	// the next is made.
+	changing map[string]*sync.Mutex
 }
 
 func newRunnerMountManager(srv *Server, customMounter wsfsmount.Mounter) *runnerMountManager {
@@ -40,97 +41,66 @@ func newRunnerMountManager(srv *Server, customMounter wsfsmount.Mounter) *runner
 		custom:  customMounter != nil,
 		byAttID: make(map[string]*wsfsmount.MountHandle),
 		bySess:  make(map[string]string),
+
+		changing: make(map[string]*sync.Mutex),
 	}
 }
 
-func (m *runnerMountManager) bindSession(sessionID, attID string) {
+// change waits until nothing else mounts or unmounts attID, and holds that off
+// until done is called.
+func (m *runnerMountManager) change(attID string) (done func()) {
 	m.mu.Lock()
-	m.bySess[sessionID] = attID
+	lock := m.changing[attID]
+	if lock == nil {
+		lock = new(sync.Mutex)
+		m.changing[attID] = lock
+	}
 	m.mu.Unlock()
+	lock.Lock()
+	return lock.Unlock
 }
 
-func (m *runnerMountManager) mount(ctx context.Context, att kongproto.WorkspaceAttachment) (string, error) {
-	if m == nil || m.mounter == nil {
-		return "", fmt.Errorf("%w: workspace mounter unavailable", wsfsmount.ErrMountUnavailable)
-	}
+// mounted returns the mount of attID when it is on the lease with token, or on
+// any lease for an empty token.
+func (m *runnerMountManager) mounted(attID, token string) *wsfsmount.MountHandle {
 	m.mu.Lock()
-	if existing, ok := m.byAttID[att.AttachmentID]; ok && existing != nil {
-		mp := existing.MountRoot
-		m.mu.Unlock()
-		return mp, nil
+	defer m.mu.Unlock()
+	h := m.byAttID[attID]
+	if h == nil || token != "" && (h.Client == nil || h.Client.Attachment().CapabilityToken != token) {
+		return nil
 	}
-	m.mu.Unlock()
-
-	tr := &peerHubWSFSTransport{srv: m.srv, hostKey: att.HostDeviceKey}
-	vc := wsfsclient.New(wsfsclient.Options{
-		Attachment: att,
-		Transport:  tr,
-		OnRevoked: func() {
-			// The workspace is gone for good, and so is every session on it.
-			sessions := m.unmountByAtt(att.AttachmentID, true)
-			if m.srv != nil {
-				m.srv.deleteRevokedSessions(sessions)
-			}
-		},
-	})
-	handle, err := m.mounter.Mount(ctx, vc, att.RepoName)
-	if err != nil {
-		vc.Close(false)
-		return "", err
-	}
-	m.mu.Lock()
-	m.byAttID[att.AttachmentID] = handle
-	m.mu.Unlock()
-	return handle.MountRoot, nil
+	return h
 }
 
-// unmountByAtt removes a mount and returns the sessions that worked on it.
-func (m *runnerMountManager) unmountByAtt(attID string, force bool) []string {
+// unmount removes the mount of attID. The caller holds change.
+func (m *runnerMountManager) unmount(attID string, force bool) {
 	m.mu.Lock()
 	handle := m.byAttID[attID]
 	delete(m.byAttID, attID)
-	var sessions []string
 	for sid, id := range m.bySess {
 		if id == attID {
 			delete(m.bySess, sid)
-			sessions = append(sessions, sid)
 		}
 	}
 	m.mu.Unlock()
 	if handle != nil {
 		_ = handle.Unmount(force)
 	}
-	return sessions
 }
 
-// unmountBySession lets go of the mount of a closed session. Sessions of one
-// attachment share its mount, so it stays while another one works on it.
+// unmountBySession lets go of the folder that a session here borrowed.
 func (m *runnerMountManager) unmountBySession(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if m == nil || sid == "" {
+	if m == nil {
 		return
 	}
 	m.mu.Lock()
-	attID := m.bySess[sid]
-	delete(m.bySess, sid)
+	attID := m.bySess[strings.TrimSpace(sessionID)]
 	m.mu.Unlock()
-	m.releaseUnused(attID)
-}
-
-// releaseUnused removes the mount of attID unless a session works on it.
-func (m *runnerMountManager) releaseUnused(attID string) {
-	if m == nil || attID == "" {
+	if attID == "" {
 		return
 	}
-	m.mu.Lock()
-	for _, id := range m.bySess {
-		if id == attID {
-			m.mu.Unlock()
-			return
-		}
-	}
-	m.mu.Unlock()
-	m.unmountByAtt(attID, false)
+	defer m.change(attID)()
+	m.unmount(attID, false)
 }
 
 func (m *runnerMountManager) clientForAtt(attID string) *wsfsclient.Client {
@@ -144,6 +114,16 @@ func (m *runnerMountManager) clientForAtt(attID string) *wsfsclient.Client {
 		return nil
 	}
 	return h.Client
+}
+
+func (m *runnerMountManager) clientForSession(sessionID string) *wsfsclient.Client {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	attID := m.bySess[sessionID]
+	m.mu.Unlock()
+	return m.clientForAtt(attID)
 }
 
 func (m *runnerMountManager) closeAll() {
@@ -162,35 +142,6 @@ func (m *runnerMountManager) closeAll() {
 	m.mu.Unlock()
 	for _, h := range handles {
 		_ = h.Unmount(true)
-	}
-}
-
-func (s *Server) mountRunnerAttachedWorkspace(ctx context.Context, att kongproto.WorkspaceAttachment) (string, error) {
-	if s == nil || s.transports.wsfsMounts == nil {
-		return "", fmt.Errorf("%w: runner mount manager unavailable", wsfsmount.ErrMountUnavailable)
-	}
-	return s.transports.wsfsMounts.mount(ctx, att)
-}
-
-func (s *Server) unmountRunnerAttachedWorkspace(sessionID string) {
-	if s == nil || s.transports.wsfsMounts == nil {
-		return
-	}
-	s.transports.wsfsMounts.unmountBySession(sessionID)
-}
-
-// deleteRevokedSessions ends the sessions whose workspace the host took back.
-// They live in memory only and have nothing left to work on.
-func (s *Server) deleteRevokedSessions(sessionIDs []string) {
-	if s.agent == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	for _, sid := range sessionIDs {
-		if _, err := s.agent.DeleteSession(ctx, sid); err != nil && !errors.Is(err, agentsvc.ErrSessionNotFound) {
-			logServerDiagnostic(s.logger, "attached_workspace", "session_cleanup_failed", map[string]any{"session_id": sid, "error": err.Error()})
-		}
 	}
 }
 

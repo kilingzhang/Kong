@@ -3,6 +3,7 @@ package kongd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -92,5 +93,43 @@ func TestForwardedReplyPassesThroughCompressed(t *testing.T) {
 	resp, body = post(false)
 	if resp.Header.Get("Content-Encoding") != "" || !bytes.Equal(body, want) {
 		t.Fatalf("not offered: Content-Encoding %q, %d bytes", resp.Header.Get("Content-Encoding"), len(body))
+	}
+
+	// A request with much text crosses compressed as well, once B has said
+	// that it takes that, and B's handler reads it as it was sent.
+	var got json.RawMessage
+	srvB.RegisterMethod("remotehost.status", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		got = bytes.Clone(payload)
+		return map[string]any{"ok": true}, nil
+	})
+	if _, err := cliA.CallNodeRaw(ctx, peerID, "remotehost.status", json.RawMessage(want)); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("B's handler got %d bytes of %d: %v", len(got), len(want), err)
+	}
+
+	// The direct routes: a text file, a picture and an empty file go there
+	// and come back whole.
+	peer, ok := srvA.transports.peerHub.PeerClient(peerID)
+	if !ok {
+		t.Fatal("B is not connected")
+	}
+	noise := make([]byte, 300_000)
+	_, _ = rand.Read(noise)
+	for name, data := range map[string][]byte{"notes.txt": want, "photo.png": noise, "empty.log": {}} {
+		path, err := peer.UploadAttachmentBytes(ctx, name, "", data)
+		if err != nil {
+			t.Fatalf("upload %s: %v", name, err)
+		}
+		back, err := peer.DownloadFileBytes(ctx, path, 1<<20)
+		if err != nil || !bytes.Equal(back, data) {
+			t.Fatalf("download %s: %d bytes of %d, %v", name, len(back), len(data), err)
+		}
+		if len(data) > 1000 {
+			if _, err := peer.DownloadFileBytes(ctx, path, 1000); err == nil {
+				t.Fatalf("download %s passed its limit", name)
+			}
+		}
+	}
+	if _, err := peer.DownloadFileBytes(ctx, "/no/such/file.txt", 1<<20); err == nil {
+		t.Fatal("a missing file was downloaded")
 	}
 }

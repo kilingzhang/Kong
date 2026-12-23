@@ -66,17 +66,17 @@ type PendingRequestSummary struct {
 
 // SessionTriageState stores precomputed post-turn urgency, summary, and diff stats.
 type SessionTriageState struct {
-	Tier            string            `json:"tier,omitempty"` // "decision" | "review" | "fyi"
-	Summary         string            `json:"summary,omitempty"`
-	SummaryMarkdown string            `json:"summary_markdown,omitempty"` // Markdown source of the latest reply; empty when Summary is not a reply digest
-	ChangedFiles    int               `json:"changed_files,omitempty"`
-	AddedLines      int               `json:"added_lines,omitempty"`
-	DeletedLines    int               `json:"deleted_lines,omitempty"`
-	TestStatus      string            `json:"test_status,omitempty"` // "" | "passed" | "failed"
-	PlanReady       bool              `json:"plan_ready,omitempty"`
-	Source          string            `json:"source,omitempty"`      // "heuristic" | "systemone"
-	TurnID          string            `json:"turn_id,omitempty"`
-	UpdatedAtMs     int64             `json:"updated_at_ms,omitempty"`
+	Tier            string `json:"tier,omitempty"` // "decision" | "review" | "fyi"
+	Summary         string `json:"summary,omitempty"`
+	SummaryMarkdown string `json:"summary_markdown,omitempty"` // Markdown source of the latest reply; empty when Summary is not a reply digest
+	ChangedFiles    int    `json:"changed_files,omitempty"`
+	AddedLines      int    `json:"added_lines,omitempty"`
+	DeletedLines    int    `json:"deleted_lines,omitempty"`
+	TestStatus      string `json:"test_status,omitempty"` // "" | "passed" | "failed"
+	PlanReady       bool   `json:"plan_ready,omitempty"`
+	Source          string `json:"source,omitempty"` // "heuristic" | "systemone"
+	TurnID          string `json:"turn_id,omitempty"`
+	UpdatedAtMs     int64  `json:"updated_at_ms,omitempty"`
 }
 
 // CloneProjectApprovalRules returns a shallow slice copy of rules (elements are value structs).

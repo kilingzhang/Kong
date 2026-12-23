@@ -504,6 +504,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	if cur.OnboardingCompleted {
 		incoming.OnboardingCompleted = true
 	}
+	incoming.Version = cur.Version
 	sec := s.loadNodeSecretsLocked()
 	secretChanged := applyNodeSecretMutations(&sec, secIn)
 	if secretChanged {

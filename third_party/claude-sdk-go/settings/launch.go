@@ -13,23 +13,26 @@ import (
 
 // LaunchParams collects structured inputs converted into Claude CLI stream-json arguments.
 type LaunchParams struct {
-	ExecutablePath        string
-	ConfigDir             string
-	Cwd                   string
-	Env                   []string
-	Model                 string
-	WireModel             string // Optional pre-formatted CLI --model string (including e.g. [1m]).
-	Effort                string
-	CLIEffort             string // Optional caller-normalized CLI effortLevel.
-	EffortResolved        bool   // When true, uses CLIEffort directly without default Effort normalization.
-	FastMode              bool
-	FastModeSet           bool
-	Ultracode             bool
-	ContextWindow         string
-	AlwaysThinking        *bool
-	AutoCompactWindow     int64
-	PromptSuggestions     bool
-	LaunchArgs            string
+	ExecutablePath    string
+	ConfigDir         string
+	Cwd               string
+	Env               []string
+	Model             string
+	WireModel         string // Optional pre-formatted CLI --model string (including e.g. [1m]).
+	Effort            string
+	CLIEffort         string // Optional caller-normalized CLI effortLevel.
+	EffortResolved    bool   // When true, uses CLIEffort directly without default Effort normalization.
+	FastMode          bool
+	FastModeSet       bool
+	Ultracode         bool
+	ContextWindow     string
+	AlwaysThinking    *bool
+	AutoCompactWindow int64
+	PromptSuggestions bool
+	LaunchArgs        string
+	// ProjectSettings are settings of the project that the CLI does not find by
+	// itself. Those of LaunchArgs win over them, and lists of both count.
+	ProjectSettings       map[string]any
 	CustomModels          []string
 	RuntimeMode           string
 	BypassAvailability    BypassAvailability
@@ -149,6 +152,7 @@ func BuildLaunchSpec(p LaunchParams) transport.LaunchSpec {
 		}
 		cfgMap[k] = v
 	}
+	addProjectSettings(cfgMap, p.ProjectSettings)
 	SanitizeLaunchSettings(cfgMap)
 
 	requestThinking := (p.AlwaysThinking == nil || *p.AlwaysThinking) && !strings.EqualFold(extraLaunch.thinkingDisplay, "omitted")
@@ -305,6 +309,42 @@ func SanitizeLaunchSettings(settings map[string]any) {
 			delete(perms, "disableAutoMode")
 		}
 	}
+}
+
+// addProjectSettings puts the project's settings below those cfg has. Hooks and
+// permission rules are lists, of which the CLI uses all.
+func addProjectSettings(cfg, project map[string]any) {
+	for key, value := range project {
+		below, isMap := value.(map[string]any)
+		above, both := cfg[key].(map[string]any)
+		switch {
+		case cfg[key] == nil:
+			cfg[key] = value
+		case isMap && both && (key == "hooks" || key == "permissions"):
+			merged := make(map[string]any, len(above)+len(below))
+			for name, one := range above {
+				merged[name] = one
+			}
+			for name, one := range below {
+				merged[name] = append(anyList(one), anyList(above[name])...)
+			}
+			cfg[key] = merged
+		}
+	}
+}
+
+func anyList(v any) []any {
+	switch v := v.(type) {
+	case []any:
+		return append([]any(nil), v...)
+	case []string:
+		out := make([]any, len(v))
+		for i, one := range v {
+			out[i] = one
+		}
+		return out
+	}
+	return nil
 }
 
 func shouldOverrideToolSearch(env []string, settingsEnv map[string]string, configDir, cwd string) bool {

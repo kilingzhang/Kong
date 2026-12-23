@@ -221,6 +221,9 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 		args.P, args.Tx, args.Blk, args.Pv, args.local, args.actionSize, args.hasContent, args.DisableMotion, args.fireWithMode
 	showSendToQueue := hasContent && !pv.Creating.CreatingSession
 	defaultSteer := a.gwMgr.DefaultFollowUpSteer()
+	if sv := a.State.Sessions[blk.SessionID]; sv != nil && len(agentchat.RedirectableApprovals(blk.SessionID, sv.PendingRequests)) > 0 {
+		defaultSteer = true
+	}
 	sendDraftWithMode := func(steerNow bool) {
 		if pv.TransUI.Busy {
 			return

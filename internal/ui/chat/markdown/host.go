@@ -74,6 +74,12 @@ type ImageThumb struct {
 	Raw     any
 }
 
+// PreviewImage is one image of a document, which its preview can move to.
+type PreviewImage struct {
+	Label string
+	Load  func() *ImageThumb
+}
+
 // VideoPreviewRequest describes an inline video handover to the modal lightbox player.
 type VideoPreviewRequest struct {
 	Title      string
@@ -108,7 +114,8 @@ type Host interface {
 
 	LoadMarkdownImage(serverID, baseDir, rawDest string) *ImageThumb
 	RetryMarkdownImage(serverID, baseDir, rawDest string)
-	OpenImagePreview(label string, thumb *ImageThumb)
+	// OpenImagePreview previews images[index] of the images of a document.
+	OpenImagePreview(images []PreviewImage, index int)
 	OpenVideoPreview(req VideoPreviewRequest)
 	IsVideoPlayerInLightbox(player *ui.VideoPlayer) bool
 	DetachInlineVideoIfBorrowed(player *ui.VideoPlayer)

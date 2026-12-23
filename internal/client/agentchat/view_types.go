@@ -232,6 +232,7 @@ type SkillToken struct {
 // SessionHydrateFlags tracks cache/refresh modifiers for session hydration.
 type SessionHydrateFlags struct {
 	DiskCacheOnly   bool
+	CacheMissed     bool // the client's cache has no copy to show while its computer is away
 	ForceRefreshing bool
 	DeferredLiveSeq uint64
 }
@@ -280,7 +281,7 @@ type SessionOlderPullState struct {
 // EarlierStepsState is where the loaded steps of one large turn begin.
 type EarlierStepsState struct {
 	// Failed stops these steps loading by themselves until asked again.
-	Failed bool
+	Failed  bool
 	Before string // the oldest loaded step: the rest come before it
 	// Drawn and ScrollY note where the pane was when the control for loading
 	// them was last drawn, so that only scrolling up to it loads them.
@@ -443,5 +444,6 @@ type SessionCore struct {
 	PromptSuggestion          *agentproto.PromptSuggestion
 	LatestTurnID              string
 	RewindInFlight            int
+	RolledBackDraft string // what the last rollback put in the composer
 	Diag                      SessionDiagState
 }

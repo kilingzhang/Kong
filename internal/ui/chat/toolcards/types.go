@@ -11,8 +11,6 @@ import (
 )
 
 const (
-	// DefaultCardMonoFont is the fallback monospace font stack for tool cards.
-	DefaultCardMonoFont = "SF Mono, Menlo, monospace"
 	// ScrollMaxHeight caps expandable scrollable tool-card bodies.
 	ScrollMaxHeight = float32(240)
 	// FullMaxHeadLines caps leading lines in expanded tool cards.
@@ -182,6 +180,7 @@ type ImageView struct {
 	Target   kit.FilePreviewTarget
 	Thumb    *ThumbEntry
 	LastGood ThumbEntry
+	serverID string
 }
 
 // HasThumbnail reports whether a decoded image source is ready to draw.

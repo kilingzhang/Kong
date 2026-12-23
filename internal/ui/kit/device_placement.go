@@ -6,17 +6,15 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/locales"
 )
 
 type DevicePlacementState struct {
-	Requirements        *kongproto.DeviceRequirements
-	TargetServerID      string
-	WorkspaceAttachMode string
-	Open                bool
-	NoMatch             bool
+	Requirements   *kongproto.DeviceRequirements
+	TargetServerID string
+	Open           bool
+	NoMatch        bool
 	// MountSetupErr says why the last tap on the action that enables mounts
 	// on the selected device did nothing. It is empty once settings opened
 	// there, or when the user turned the system prompt down.
@@ -36,6 +34,12 @@ func (state *DevicePlacementState) SelectHost(serverID string) {
 	state.hostID = serverID
 }
 
+// projectIsAt reports whether the project's device is the one running this
+// interface, which has two names.
+func (state *DevicePlacementState) projectIsAt(localHostID string) bool {
+	return state.hostID == "" || strings.EqualFold(state.hostID, LocalServerID) || strings.EqualFold(state.hostID, localHostID)
+}
+
 // Target returns the device picked to run the agent. It is empty while the
 // project's own computer runs it, and while Kong picks one by requirements.
 func (state *DevicePlacementState) Target() string {
@@ -43,14 +47,6 @@ func (state *DevicePlacementState) Target() string {
 		return ""
 	}
 	return strings.TrimSpace(state.TargetServerID)
-}
-
-func ExecutionDeviceServerID(session agentproto.Session) string {
-	if serverID := session.TargetServerID(); serverID != "" {
-		return serverID
-	}
-	serverID, _ := SplitServerEntityID(session.ID)
-	return serverID
 }
 
 func DevicePlacementLabels(cards []kongproto.NodeCard, selected []string) []string {
@@ -75,7 +71,7 @@ type DevicePlacementOptions struct {
 	Online          func(hostID string) bool
 	Disabled        bool
 	HideLocalDevice bool
-	LocalHostID     string // Real host ID of the machine running this UI; never offered as a remote target.
+	LocalHostID     string // Real host ID of the machine running this UI.
 	// OnSetUp asks a device for the file access it lacks.
 	OnSetUp          func(serverID string)
 	OnRefreshDevices func()
@@ -156,10 +152,9 @@ func RenderDevicePlacementField(c *ui.Context, key string, p Palette, tx locales
 func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, anchor ui.Element, options DevicePlacementOptions) {
 	disabled := options.Disabled
 	localHostID := strings.TrimSpace(options.LocalHostID)
-	// A target saved before local cards were filtered must fall back to this device.
-	if localHostID != "" && strings.EqualFold(strings.TrimSpace(state.TargetServerID), localHostID) {
+	// The device with the project is no other device.
+	if localHostID != "" && state.projectIsAt(localHostID) && strings.EqualFold(strings.TrimSpace(state.TargetServerID), localHostID) {
 		state.TargetServerID = ""
-		state.WorkspaceAttachMode = ""
 	}
 	PhonePopoverOrSheet(c, anchor, PhonePopoverSheetOpts{
 		Key: key, Open: &state.Open, Title: tx.RunElsewhereTitle(), SheetBg: p.SurfaceRaised, BorderCol: p.Border,
@@ -248,7 +243,7 @@ func devicePlacementChoices(tx locales.Messages, state *DevicePlacementState, ca
 	localHostID := strings.TrimSpace(options.LocalHostID)
 	hostID := strings.TrimSpace(state.hostID)
 	baseCard := devicePlacementCardByHostID(cards, hostID)
-	baseLocal := hostID == "" || strings.EqualFold(hostID, LocalServerID) || (localHostID != "" && strings.EqualFold(hostID, localHostID))
+	baseLocal := state.projectIsAt(localHostID)
 	// A phone has no projects of its own: its "local" device is the
 	// computer it goes through, named by HostLabel.
 	thisDevice := baseLocal && !options.HideLocalDevice
@@ -266,7 +261,7 @@ func devicePlacementChoices(tx locales.Messages, state *DevicePlacementState, ca
 		card := &cards[index]
 		hid := strings.TrimSpace(card.HostID)
 		if hid == "" || strings.EqualFold(hid, hostID) || strings.EqualFold(hid, LocalServerID) ||
-			(localHostID != "" && strings.EqualFold(hid, localHostID)) {
+			baseLocal && strings.EqualFold(hid, localHostID) {
 			continue
 		}
 		if options.Online != nil && !options.Online(hid) {
@@ -278,7 +273,7 @@ func devicePlacementChoices(tx locales.Messages, state *DevicePlacementState, ca
 			continue
 		}
 		choice := devicePlacementChoice{
-			serverID: hid, label: label, detail: DeviceHardwareSummary(card),
+			serverID: hid, label: label, detail: DeviceHardwareSummary(card), local: strings.EqualFold(hid, localHostID),
 			selected: state.Requirements == nil && strings.EqualFold(hid, strings.TrimSpace(state.TargetServerID)), card: card,
 		}
 		if why, canSetUp := FileAccessNeed(tx, card); canSetUp {
@@ -400,7 +395,6 @@ func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, tx locale
 				state.NoMatch = false
 				state.Requirements = nil
 				state.TargetServerID = sid
-				state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
 				options.OnSetUp(sid)
 			})
 		}
@@ -419,14 +413,13 @@ func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, tx locale
 			if state.Requirements == nil {
 				state.Requirements = &kongproto.DeviceRequirements{}
 			}
-			state.TargetServerID, state.WorkspaceAttachMode = "", ""
+			state.TargetServerID = ""
 		case choice.serverID == "":
 			state.Requirements = nil
-			state.TargetServerID, state.WorkspaceAttachMode = "", ""
+			state.TargetServerID = ""
 		default:
 			state.Requirements = nil
 			state.TargetServerID = choice.serverID
-			state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
 		}
 	})
 }
@@ -526,6 +519,8 @@ func attachedWorkspaceStatusLabel(tx locales.Messages, raw string) string {
 		return tx.DevicePlacementStatusFuseUnavailable()
 	case kongproto.AttachedWorkspaceStatusUnsupportedOS:
 		return tx.DevicePlacementStatusRequiresMacOS26()
+	case kongproto.AttachedWorkspaceStatusOldKong:
+		return tx.RunElsewhereNeedsUpdate()
 	default:
 		return raw
 	}

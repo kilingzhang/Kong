@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"context"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"time"
 )
@@ -16,6 +16,7 @@ func (a *Controller) ApplyCodexStatus(serverID string, st agentproto.DaemonStatu
 	if a != nil {
 		a.State.ProviderStat.Catalog.ApplyStatusSnapshot(sid, agentproto.BuildCodexProviderStatusSnapshot(st))
 	}
+	a.noteExpiredLogin(sid, agentproto.EngineCodex, st.Account)
 	if sid == gateway.LocalServerID {
 		if len(st.Models) == 0 && st.Error != "" && len(a.State.ProviderStat.Daemon.Models) > 0 {
 			st.Models = a.State.ProviderStat.Daemon.Models

@@ -118,6 +118,9 @@ func cloneIndexDeltaForWire(in agentproto.IndexDelta, omitArchived bool) agentpr
 	if len(in.Projects) > 0 {
 		out.Projects = slices.Clone(in.Projects)
 	}
+	if len(in.ProjectRefs) > 0 {
+		out.ProjectRefs = slices.Clone(in.ProjectRefs)
+	}
 	if len(in.Profiles) > 0 {
 		out.Profiles = slices.Clone(in.Profiles)
 	}

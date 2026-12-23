@@ -243,5 +243,7 @@ func configPreviewToggle(c *ui.Context, p kit.Palette, key, label string, fn fun
 	b.OnClick(fn)
 }
 func configPreviewBadge(c *ui.Context, p kit.Palette, label string) {
-	ui.Box(c).Padding(2, 7).Radius(5).Background(p.AccentContainer).Children(func() { ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine() })
+	ui.Box(c).Padding(2, 7).Radius(5).Background(p.AccentContainer).Children(func() {
+		ui.Text(c, label).FontSize(kit.FontMicro).FontWeight(kit.WeightStrong).TextColor(p.AccentOnContainer).SingleLine()
+	})
 }

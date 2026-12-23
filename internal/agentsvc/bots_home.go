@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -292,20 +293,20 @@ var botNotesPath = regexp.MustCompile(`[/\\]` + agentproto.BotNotesDir + `[/\\]\
 
 // botWorkBlock is what a session a bot started is told: the bot's AGENTS.md,
 // and nothing else of it.
-func (s *Service) botWorkBlock(sess agentproto.Session) (string, bool) {
+func (s *Service) botWorkBlock(ctx context.Context, sess agentproto.Session) (string, bool) {
 	if sess.BotID == "" || sess.ActsAsBot() {
 		return "", false
 	}
-	b, ok := s.Bot(sess.BotID)
-	if !ok {
+	var bot agentproto.GuestBot
+	if sess.BotHost != "" {
+		bot, _ = s.guestBot(ctx, sess)
+	} else if b, ok := s.Bot(sess.BotID); ok {
+		bot = *s.asGuest(b)
+	}
+	if bot.Rules == "" {
 		return "", false
 	}
-	text, ok := s.botFileText(b.ID, agentproto.BotFileAgents)
-	if !ok || text == "" {
-		return "", false
-	}
-	return fmt.Sprintf("<kong_bot_rules>\nThe bot %s started this session. What its AGENTS.md says holds here too.\n%s\n</kong_bot_rules>",
-		b.Name, cutBotFile(text, maxBotFileRunes, false)), true
+	return fmt.Sprintf("<kong_bot_rules>\nThe bot %s started this session. What its AGENTS.md says holds here too.\n%s\n</kong_bot_rules>", bot.Name, bot.Rules), true
 }
 
 // Card details never stay in a bot's files, even when it writes them by

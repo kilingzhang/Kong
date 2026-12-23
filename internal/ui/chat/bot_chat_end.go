@@ -113,7 +113,7 @@ func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 		if hovered && step != "" && st.mood != pixelart.BotNeedsYou {
 			text = step
 		}
-		font := float32(13)
+		font := kit.FontBody
 		if kit.IsPhoneWorkspace(c) {
 			font = kit.FontReading
 		}

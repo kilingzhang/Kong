@@ -294,7 +294,7 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 						targetWT := st.WorktreePath
 						targetRoot := st.ProjectRoot
 						act := st.Action
-						srvID := ctrl.orphanRemovalServerID(targetSID)
+						srvID := ctrl.worktreeServerID(st.ProjectID)
 						st.Open = false
 						runSessionAction(targetSID, act)
 						ctrl.RemoveWorktree(srvID, targetWT, targetRoot, true)
@@ -379,7 +379,7 @@ func (ctrl *Controller) renderArchiveFamilyConfirmModal(
 						st.Open = false
 						ctrl.host.ArchiveSessions(ids)
 						for _, wt := range wts {
-							ctrl.RemoveWorktree(ctrl.orphanRemovalServerID(wt.SessionID), wt.WorktreePath, wt.ProjectRoot, true)
+							ctrl.RemoveWorktree(ctrl.worktreeServerID(wt.ProjectID), wt.WorktreePath, wt.ProjectRoot, true)
 						}
 					},
 				})
@@ -388,9 +388,10 @@ func (ctrl *Controller) renderArchiveFamilyConfirmModal(
 	})
 }
 
-// orphanRemovalServerID resolves the server that owns a confirmed session's worktree.
-func (ctrl *Controller) orphanRemovalServerID(sessionID string) string {
-	srvID, _ := ctrl.host.SplitServerEntityID(sessionID)
+// worktreeServerID is the server that has the worktrees of a project. The
+// session in one may live on another (docs/specs/chat-home.md).
+func (ctrl *Controller) worktreeServerID(projectID string) string {
+	srvID, _ := ctrl.host.SplitServerEntityID(projectID)
 	if strings.TrimSpace(srvID) == "" {
 		return ctrl.host.LocalServerID()
 	}
@@ -443,6 +444,7 @@ func (ctrl *Controller) CheckoutPR(blockID, serverID, repoRoot, projectID, sessi
 			WorktreePath string `json:"worktree_path"`
 		}
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "fs.git.checkout_pr", map[string]any{
+			"server_id":       serverID, // the folder's computer, also for a chat elsewhere
 			"path":            repoRoot,
 			"pr_ref":          prRef,
 			"create_worktree": true,
@@ -459,8 +461,10 @@ func (ctrl *Controller) CheckoutPR(blockID, serverID, repoRoot, projectID, sessi
 	}()
 }
 
-// RebindSession rebinds a session and its pane picker to an existing worktree path and branch.
-func (ctrl *Controller) RebindSession(blockID, serverID, sessionID, wtPath, branch string) {
+// RebindSession rebinds a session and its pane picker to an existing worktree
+// path and branch. It asks the computer that has the chat, which may not be the
+// one with the worktree.
+func (ctrl *Controller) RebindSession(blockID, sessionID, wtPath, branch string) {
 	if ctrl == nil {
 		return
 	}
@@ -471,9 +475,6 @@ func (ctrl *Controller) RebindSession(blockID, serverID, sessionID, wtPath, bran
 	ctrl.host.OnRebindPane(blockID, wtPath, branch)
 	if sid := strings.TrimSpace(sessionID); sid != "" {
 		srvID, rawSID := ctrl.host.SplitServerEntityID(sid)
-		if serverID != "" {
-			srvID = serverID
-		}
 		go func() {
 			ctx := context.Background()
 			err := ctrl.host.CallAgentRPCWithGeneration(ctx, srvID, "agent.worktree.rebind", map[string]any{

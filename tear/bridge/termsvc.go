@@ -329,7 +329,7 @@ func (s *termsvcServer) handle(req request) response {
 			result["info"] = s.view(info)
 		}
 	case "bind":
-		info, err := s.svc.BindAgentSession(a.ID, a.AgentSessionID)
+		info, err := s.svc.BindAgentSession(kongproto.BindSessionParams{TerminalID: a.ID, AgentSessionID: a.AgentSessionID})
 		if err != nil {
 			putTermErr(result, err)
 		} else {

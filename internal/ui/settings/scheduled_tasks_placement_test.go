@@ -66,7 +66,7 @@ func TestScheduledTaskDevicePlacementDefaultsToExistingHost(t *testing.T) {
 }
 
 func TestScheduledTaskKeepsThePickedDevice(t *testing.T) {
-	const device = "hostid:d3a49483b041a1963293253f83f9bd99"
+	const device = "hostid:b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3"
 	host := &placementSettingsHost{fakeHost: newFakeHost()}
 	controller := New(host)
 	draft := &controller.SchedTasks.EditorUI.Draft
@@ -83,7 +83,7 @@ func TestScheduledTaskKeepsThePickedDevice(t *testing.T) {
 	draft.Model = "gpt-there"
 	save()
 	sel := host.input.UserSelection
-	if sel == nil || sel.ServerID != device || sel.WorkspaceAttachMode != kongproto.WorkspaceAttachModeAttach || host.input.UseDefaultDevice {
+	if sel == nil || sel.ServerID != device || host.input.UseDefaultDevice {
 		t.Fatalf("the picked device was not saved: %+v", host.input)
 	}
 

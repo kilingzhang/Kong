@@ -24,6 +24,7 @@
   "runElsewhereMenu": "Run on Another Device…",
   "runElsewhereFilesHere": "Where the files are. Fastest.",
   "runElsewhereNeedsAccess": "Needs file access first",
+  "runElsewhereNeedsUpdate": "Update Kong on it first",
   "runElsewhereSetUp": "Set Up",
   "runElsewhereLetKongPick": "Let Kong Pick",
   "runElsewhereLetKongPickHint": "An online device with the labels you choose.",
@@ -379,8 +380,6 @@
   "typographyFontsHeading": "Fonts",
   "typographyUIFont": "Interface font",
   "typographyUIFontDesc": "Used for menus, sidebars, messages, and headings.",
-  "typographyUIFontSystem": "System Default",
-  "typographyCustomUIFont": "Custom interface font",
   "typographyMonoFont": "Code font",
   "typographyMonoFontDesc": "Used for code, diffs, tool output, and file previews, and for the terminal unless it has its own.",
   "fontSystem": "System",
@@ -390,7 +389,6 @@
   "fontAll": "All fonts",
   "fontNone": "No font with that name",
   "fontMissingFmt": "“{name}” is not installed on this device, so the system font is used here.",
-  "typographyCustomMonoFont": "Custom monospace font",
   "typographyLineHeight": "Line height",
   "typographyLineHeightDesc": "Line spacing multiplier for messages and Markdown.",
   "interfaceAnimationStyle": "Animation style",
@@ -802,6 +800,7 @@
   "agentEmptySessionReady": "What should we work on?",
   "agentSessionLoading": "Loading conversation…",
   "agentSessionLoadFailed": "Couldn't load this conversation. Try again, or restart Kong if it keeps failing.",
+  "agentSessionRefreshFailed": "Couldn't refresh. You're seeing what was already loaded.",
   "agentProjectFolder": "Project folder",
   "agentGitBranchTooltip": "Git branch: {branch}",
   "@agentGitBranchTooltip": {
@@ -816,6 +815,8 @@
   "agentSandboxFullAccess": "Full access",
   "agentHistoryLoadEarlier": "Load earlier turns",
   "agentHistoryLoadingEarlier": "Loading earlier turns…",
+  "agentStepsLoadEarlier": "Load earlier steps",
+  "agentStepsLoadingEarlier": "Loading earlier steps…",
   "agentHistoryNeedsServerUpdate": "The Kong server needs to update before earlier turns can load.",
   "agentItemLoadFull": "Load full content",
   "agentItemLoadingFull": "Loading full content…",
@@ -2559,6 +2560,8 @@
   "agentImagePreviewZoomIn": "Zoom In",
   "agentImagePreviewZoomOut": "Zoom Out",
   "agentImagePreviewFit": "Fit to Window",
+  "agentImagePreviewPrevious": "Previous Image",
+  "agentImagePreviewNext": "Next Image",
   "agentImagePreviewSize": "{width} × {height} px",
   "@agentImagePreviewSize": {
     "placeholders": {
@@ -2996,10 +2999,6 @@
   "terminalExitCloseClean": "Close on clean exit",
   "terminalExitCloseAlways": "Always close",
   "terminalFontFamily": "Font",
-  "terminalFontMonospace": "System Monospace",
-  "terminalFontCustom": "Custom…",
-  "terminalCustomFontFamily": "Custom Font Name",
-  "terminalCustomFontFamilyDesc": "Comma-separated font family list.",
   "terminalFontSize": "Font Size",
   "terminalFontSizeDesc": "Terminal text size in points.",
   "terminalLineHeight": "Line Height",
@@ -3022,7 +3021,7 @@
   "agentSlashReviewDesc": "Run code review on current changes",
   "agentSlashForkDesc": "Fork session from latest turn",
   "agentSlashBtwDesc": "Ask a quick question about the main thread",
-  "agentSlashRollbackDesc": "Roll back the last turn",
+  "agentSlashRollbackDesc": "Roll back the last message",
   "agentSlashGoalDesc": "Set a goal the agent keeps working toward until it is done. Add an objective, or pause, resume, clear.",
   "agentSideChatFleeting": "Side chat",
   "agentSideChatParentHint": "Open the main thread",
@@ -3190,18 +3189,10 @@
       }
     }
   },
-  "agentRollbackFilesTitle": "File changes in these turns",
+  "agentRollbackFilesTitle": "Files that will change",
   "agentRollbackFilesHint": "Click a file to view its changes",
   "agentRollbackFileFilter": "Filter files",
   "agentRollbackNoMatches": "No matching files",
-  "agentRollbackFileCount": "{count, plural, one {# file} other {# files}}",
-  "@agentRollbackFileCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "agentRollbackMoreFiles": "{count, plural, one {# more file not shown} other {# more files not shown}}",
   "@agentRollbackMoreFiles": {
     "placeholders": {
@@ -3219,7 +3210,62 @@
     }
   },
   "agentRollbackNoFiles": "These turns did not change any files.",
-  "agentRollbackFilesNote": "Rolling back removes the conversation turns only. Workspace files stay as they are.",
+  "agentRollbackForgetsNote": "The agent forgets the removed messages too.",
+  "agentRollbackScope": "What to roll back",
+  "agentRollbackScopeMessages": "Messages only",
+  "agentRollbackScopeMessagesNote": "Files stay as they are.",
+  "agentRollbackScopeFiles": "Messages and files",
+  "agentRollbackScopeFilesNote": "{count, plural, one {Takes back what these turns changed in # file. Commits stay.} other {Takes back what these turns changed in # files. Commits stay.}}",
+  "@agentRollbackScopeFilesNote": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackFilesChecking": "Checking files…",
+  "agentRollbackFilesNoWorktree": "Files can only be restored in a worktree.",
+  "agentRollbackFilesOffline": "The computer that has the files cannot be reached.",
+  "agentRollbackFilesShared": "Another session also worked in this worktree.",
+  "agentRollbackFilesNotRecorded": "There is no record of the files for these messages.",
+  "agentRollbackFilesMoved": "This worktree has switched to another branch.",
+  "agentRollbackFilesConflict": "{path} was changed again later.",
+  "@agentRollbackFilesConflict": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentRollbackFileReturns": "Returns",
+  "agentRollbackFileRemoved": "Removed",
+  "agentRolledBackFiles": "{count, plural, one {# file went back too.} other {# files went back too.}}",
+  "@agentRolledBackFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackUndoFiles": "Undo file rollback",
+  "agentRollbackSummaryNote": "The agent can't return to this exact point. It will start again from a summary of the messages that stay.",
+  "agentRolledBack": "{count, plural, one {Rolled back # message.} other {Rolled back # messages.}}",
+  "@agentRolledBack": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRolledBackSummary": "{count, plural, one {Rolled back # message. The agent uses a summary.} other {Rolled back # messages. The agent uses a summary.}}",
+  "@agentRolledBackSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackUndo": "Undo",
   "agentRollbackConfirmAction": "Roll back",
   "agentRollbackCancelAction": "Cancel",
   "agentHeaderDiffAction": "Diff",
@@ -3550,12 +3596,56 @@
       }
     }
   },
+  "agentUpdateFoundToast": "{name} {version} is available",
+  "@agentUpdateFoundToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "agentUpdateFailedToast": "Could not update {name}",
+  "@agentUpdateFailedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentUpdateFailedDetail": "Version {version} keeps working.",
+  "@agentUpdateFailedDetail": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "agentNoticeView": "View",
+  "agentLoginExpiredToast": "Sign in to {name} again",
+  "@agentLoginExpiredToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentLoginExpiredElsewhereToast": "Sign in to {name} on {computer} again",
+  "@agentLoginExpiredElsewhereToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "agentLoginExpiredDetail": "Your saved login has expired.",
+  "agentLoginExpiredAction": "Sign in",
   "agentLoginExpiredHint": "Login expired",
-  "cliRuntimesAutoLabel": "Automatic updates",
-  "cliRuntimesAutoDesc": "Choose how Kong checks and updates installed CLI runtimes.",
-  "cliRuntimesPolicyCheck": "Check and notify",
-  "cliRuntimesPolicyAuto": "Auto-update when idle",
-  "cliRuntimesPolicyManual": "Check manually",
   "agyBinTitle": "Antigravity CLI",
   "agyBinInstallAction": "Install Antigravity",
   "agyBinStatusChecking": "Checking for Antigravity updates…",
@@ -4789,15 +4879,6 @@
   "cursorBinInstallAction": "Install Cursor",
   "kimiBinTitle": "Kimi CLI",
   "kimiBinInstallAction": "Install Kimi",
-  "cliRuntimesMoreShowFmt": "Show more CLIs ({count})",
-  "@cliRuntimesMoreShowFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "cliRuntimesMoreHide": "Hide uninstalled optional CLIs",
   "extCliCheckUpdatesAriaFmt": "Check {name} for updates",
   "@extCliCheckUpdatesAriaFmt": {
     "placeholders": {
@@ -5127,17 +5208,6 @@
         "type": "String"
       },
       "files": {
-        "type": "String"
-      }
-    }
-  },
-  "sessionDevicesOwnCopy": "{engine} runs on {agent} and works on the copy of the project there.",
-  "@sessionDevicesOwnCopy": {
-    "placeholders": {
-      "engine": {
-        "type": "String"
-      },
-      "agent": {
         "type": "String"
       }
     }
@@ -6944,7 +7014,7 @@
   },
   "historyImportAgentClaude": "Claude Code",
   "extTransName": "Phrase Translate",
-  "extTransSummary": "Automatically translate prompts before sending and assistant replies in the background without polluting agent history, with optional English expression learning.",
+  "extTransSummary": "Automatically translate prompts before sending and assistant replies in the background without polluting agent history, and read Markdown files in translation, with optional English expression learning.",
   "extTransBaseURLLabel": "Gateway Base URL",
   "extTransBaseURLDesc": "OpenAI-compatible endpoint (defaults to local Magpie at http://127.0.0.1:3425/v1).",
   "extTransModelLabel": "Model",
@@ -7059,11 +7129,15 @@
     }
   },
   "chatTransActionTranslate": "Translate",
+  "chatSelectionCopy": "Copy",
+  "chatSelectionCopied": "Copied",
+  "chatSelectionSearch": "Search",
+  "chatSelectionSearchTip": "Search the web",
   "chatSelectionSpeak": "Speak",
   "chatSelectionStopSpeaking": "Stop",
   "chatSelectionStopSpeakingTip": "Stop speaking",
-  "wtModeLocal": "Current checkout",
   "wtModeNew": "New worktree",
+  "wtModeReuse": "Use worktree",
   "wtModeExistingFmt": "Worktree ({branch})",
   "@wtModeExistingFmt": {
     "placeholders": {
@@ -7107,15 +7181,6 @@
   },
   "wtStartFromRemote": "Start from remote",
   "wtStartFromRemoteDesc": "Fetch origin before creating worktree",
-  "wtNewWorktreeSummaryFmt": "New worktree · {base}",
-  "@wtNewWorktreeSummaryFmt": {
-    "placeholders": {
-      "base": {
-        "type": "String"
-      }
-    }
-  },
-  "wtModeMenuTitle": "Workspace",
   "wtScriptRunOnCreate": "Run on worktree create",
   "wtScriptRunAsync": "Run asynchronously",
   "wtSetupTitlePreparing": "Preparing worktree…",
@@ -7152,6 +7217,9 @@
       }
     }
   },
+  "wtPickerSearch": "Search branches",
+  "wtPickerContinue": "Continue in the last worktree",
+  "wtPickerNewFrom": "New worktree from",
   "wtBadgeCurrent": "current",
   "wtBadgeWorktree": "worktree",
   "wtBadgeRemote": "remote",
@@ -7981,7 +8049,6 @@
   "claudeEffortLockedByUltrathink": "Reasoning effort is locked to Ultrathink by prompt text",
   "projectPickerRecent": "Recent",
   "projectPickerSearchAllDevices": "Search all devices…",
-  "projectPickerAll": "All",
   "projectPickerEmptyHost": "No projects on {host} yet",
   "@projectPickerEmptyHost": {
     "placeholders": {
@@ -8033,6 +8100,14 @@
   },
   "chatHostConnectingBannerFmt": "Connecting to {host}…",
   "@chatHostConnectingBannerFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "chatFilesOfflineFmt": "{host} is offline and has this chat's files. Send your message when it's back.",
+  "@chatFilesOfflineFmt": {
     "placeholders": {
       "host": {
         "type": "String"
@@ -8956,6 +9031,11 @@
   "explorerOverviewEmptyHint": "Select a file on the left to preview, or double-click to open a tab.",
   "explorerOverviewShortcuts": "↑↓ Navigate · ←→ Expand · ↵ Open · / Search · F2 Rename",
   "filePreviewReload": "Reload",
+  "filePreviewShowOriginal": "Show Original",
+  "filePreviewTranslationOnly": "Translation Only",
+  "filePreviewTranslateAgain": "Translate Again",
+  "filePreviewTranslationMissed": "{count, plural, one {# part not translated} other {# parts not translated}}",
+  "@filePreviewTranslationMissed": {"placeholders": {"count": {"type": "int"}}},
   "filePreviewRevealInFiles": "Reveal in Files",
   "filePreviewPinToTab": "Open in Tab",
   "filePreviewEdit": "Edit",
@@ -9921,18 +10001,19 @@
   "roomWakeOpenJoin": "The hive started: read up and take a part when there is one",
   "roomWakeOpenEach": "The hive started: work the question out on your own",
   "roomWakeToolsReady": "The hive is ready: go on with it",
-  "roomWakeTaskGivenFmt": "You were given {task}",
+  "roomWakeTaskGivenFmt": "You were given “{task}”",
   "@roomWakeTaskGivenFmt": {"placeholders": {"task": {"type": "String"}}},
-  "roomWakeTaskFreeFmt": "{task} is free for you",
+  "roomWakeTaskFreeFmt": "“{task}” is free for you",
   "@roomWakeTaskFreeFmt": {"placeholders": {"task": {"type": "String"}}},
-  "roomWakeTaskYoursFmt": "Nobody took {task}, so it is yours",
+  "roomWakeTaskYoursFmt": "Nobody took “{task}”, so it is yours",
   "@roomWakeTaskYoursFmt": {"placeholders": {"task": {"type": "String"}}},
-  "roomWakeTaskHeldFmt": "You still hold {task}",
+  "roomWakeTaskHeldFmt": "You still hold “{task}”",
   "@roomWakeTaskHeldFmt": {"placeholders": {"task": {"type": "String"}}},
   "roomWakeTaskStopped": "You stopped while holding a task: finish it or give it back",
+  "roomWakeCutOff": "Your last turn was cut off: go on from where you were",
   "roomWakeSplitNowFmt": "{name} cannot go on: you split the job now",
   "@roomWakeSplitNowFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomWakeConflictFmt": "{task} did not merge with the hive's work",
+  "roomWakeConflictFmt": "“{task}” did not merge with the hive's work",
   "@roomWakeConflictFmt": {"placeholders": {"task": {"type": "String"}}},
   "roomWakeReview": "Every task is done: check the whole result and write the conclusion",
   "roomWakeReviewEach": "Every answer is in: write the one conclusion",
@@ -9943,21 +10024,13 @@
   "@roomWakeFreshLookFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomWakeStandStill": "Nothing is on the list and nobody is working: split the job or finish the hive",
   "roomWakeRoomNews": "The hive has news for you to pass on",
+  "roomWakeFinished": "The hive finished: check the goal and keep going",
+  "roomKeepGoingLabel": "Until done",
+  "roomKeepGoingDesc": "They only stop once it is done. No need to ask them to go on.",
   "roomWakeOther": "The hive has something for you",
   "roomConclusion": "Conclusion",
-  "roomConclusionByFmt": "{name} combined {count, plural, one {# answer} other {# answers}}",
-  "@roomConclusionByFmt": {"placeholders": {"name": {"type": "String"}, "count": {"type": "int"}}},
-  "roomAnswersFmt": "Answers from {names} · {count}",
-  "@roomAnswersFmt": {"placeholders": {"names": {"type": "String"}, "count": {"type": "int"}}},
-  "roomWorkFmt": "How it went · {tasks, plural, one {# task} other {# tasks}} · {messages, plural, one {# message} other {# messages}}",
-  "@roomWorkFmt": {"placeholders": {"tasks": {"type": "int"}, "messages": {"type": "int"}}},
-  "roomRoundAnswersFmt": "Conclusion · {count, plural, one {# answer} other {# answers}}",
-  "@roomRoundAnswersFmt": {"placeholders": {"count": {"type": "int"}}},
-  "roomRoundTasksFmt": "Conclusion · {count, plural, one {# task} other {# tasks}}",
-  "@roomRoundTasksFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomShowAllFmt": "Show all · {count, plural, one {# more section} other {# more sections}}",
   "@roomShowAllFmt": {"placeholders": {"count": {"type": "int"}}},
-  "roomReadAll": "Read all",
   "agentTraceFailedHooks": "· {count, plural, one {# hook failed} other {# hooks failed}}",
   "@agentTraceFailedHooks": {"placeholders": {"count": {"type": "int"}}},
   "roomYou": "You",
@@ -9966,8 +10039,8 @@
   "roomNamesSep": ", ",
   "roomJoinedFmt": "{names} joined",
   "@roomJoinedFmt": {"placeholders": {"names": {"type": "String"}}},
-  "roomTasksAddedFmt": "{who} added tasks: {titles}",
-  "@roomTasksAddedFmt": {"placeholders": {"who": {"type": "String"}, "titles": {"type": "String"}}},
+  "roomTasksAddedFmt": "{who} added {count, plural, one {# task} other {# tasks}}",
+  "@roomTasksAddedFmt": {"placeholders": {"who": {"type": "String"}, "count": {"type": "int"}}},
   "roomLeftFmt": "{name} left",
   "@roomLeftFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomLeftWhyFmt": "{name} left: {why}",
@@ -9988,7 +10061,7 @@
   "roomEachReviewFmt": "{who} compares the answers",
   "@roomEachReviewFmt": {"placeholders": {"who": {"type": "String"}}},
   "roomEndedLine": "The hive ended",
-  "roomTookFmt": "{who} took {task}",
+  "roomTookFmt": "{who} started {task}",
   "@roomTookFmt": {"placeholders": {"who": {"type": "String"}, "task": {"type": "String"}}},
   "roomGaveFmt": "{task} went to {to}",
   "@roomGaveFmt": {"placeholders": {"task": {"type": "String"}, "to": {"type": "String"}}},
@@ -9998,14 +10071,39 @@
   "@roomDroppedWhyFmt": {"placeholders": {"who": {"type": "String"}, "task": {"type": "String"}, "why": {"type": "String"}}},
   "roomWaitsFmt": "{task} waits for you",
   "@roomWaitsFmt": {"placeholders": {"task": {"type": "String"}}},
+  "roomWaitsTitle": "Waits for you",
   "roomWaitsWhyFmt": "{task} waits for you: {why}",
   "@roomWaitsWhyFmt": {"placeholders": {"task": {"type": "String"}, "why": {"type": "String"}}},
+  "roomTaskAddedFmt": "{who} added {task}",
+  "@roomTaskAddedFmt": {"placeholders": {"who": {"type": "String"}, "task": {"type": "String"}}},
+  "roomTaskQuoteFmt": "“{title}”",
+  "@roomTaskQuoteFmt": {"placeholders": {"title": {"type": "String"}}},
+  "roomBroughtIntoFmt": "Merged into {base} · {count, plural, one {# file} other {# files}}",
+  "@roomBroughtIntoFmt": {"placeholders": {"base": {"type": "String"}, "count": {"type": "int"}}},
+  "roomChecksPassed": "Checks passed",
+  "roomFilesChangedFmt": "{count, plural, one {# file changed} other {# files changed}}",
+  "@roomFilesChangedFmt": {"placeholders": {"count": {"type": "int"}}},
+  "roomMinutesFmt": "{count} min",
+  "@roomMinutesFmt": {"placeholders": {"count": {"type": "int"}}},
+  "roomHoursFmt": "{hours} h {minutes} min",
+  "@roomHoursFmt": {"placeholders": {"hours": {"type": "int"}, "minutes": {"type": "int"}}},
+  "roomReplyingFmt": "Reply to {name}, or type @ to name someone",
+  "@roomReplyingFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomComposerPlaceholder": "Message, or type @ to name someone",
+  "roomToStandInFmt": "To {name} · {why}",
+  "@roomToStandInFmt": {"placeholders": {"name": {"type": "String"}, "why": {"type": "String"}}},
+  "roomLeadNoQuotaFmt": "{name} is out of quota",
+  "@roomLeadNoQuotaFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomLeadStuckFmt": "{name} stopped",
+  "@roomLeadStuckFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomActionFailed": "That didn't work",
   "roomActivityApproval": "Waiting for your approval",
   "roomActivityAskingFmt": "Asking you about {task}",
   "@roomActivityAskingFmt": {"placeholders": {"task": {"type": "String"}}},
   "roomActivityDoneFmt": "{count, plural, one {Done with # task} other {Done with # tasks}}",
   "@roomActivityDoneFmt": {"placeholders": {"count": {"type": "int"}}},
+  "roomActivityComparing": "Comparing the answers",
+  "roomActivityAnswering": "Working on an answer",
   "roomActivityIdle": "Idle",
   "roomActivityTroubleFmt": "Stopped: {why}",
   "@roomActivityTroubleFmt": {"placeholders": {"why": {"type": "String"}}},
@@ -10013,26 +10111,23 @@
   "roomActivityReviewing": "Reviewing the work",
   "roomActivityNoTasks": "Did no tasks",
   "roomActivityWorking": "Working",
-  "roomAddMember": "Add a member",
+  "roomActivityReading": "Reading your message",
+  "roomActivitySplitting": "Working out who does what",
   "roomAddMembers": "Add members",
   "roomAddTask": "Add task",
   "roomAddTaskPlaceholder": "Add a task",
-  "roomAnswer": "Answer",
-  "roomAnswerBelow": "Answer it below",
   "roomAsksYouFmt": "Asks you about {task}",
   "@roomAsksYouFmt": {"placeholders": {"task": {"type": "String"}}},
   "roomBranchFmt": "On branch {branch}",
   "@roomBranchFmt": {"placeholders": {"branch": {"type": "String"}}},
-  "roomBringConflictFmt": "Not brought in: {files} conflict with your branch",
+  "roomBringConflictFmt": "Not merged: {files} conflict with your branch",
   "@roomBringConflictFmt": {"placeholders": {"files": {"type": "String"}}},
   "roomBringDescFmt": "Kong merges the hive's changes into {base} in the project's folder.",
   "@roomBringDescFmt": {"placeholders": {"base": {"type": "String"}}},
-  "roomBringFmt": "Bring into {base}",
+  "roomBringFmt": "Merge into {base}",
   "@roomBringFmt": {"placeholders": {"base": {"type": "String"}}},
-  "roomBringNothing": "Nothing new to bring in",
-  "roomBringOK": "Bring it in",
-  "roomBroughtFmt": "Brought in as {commit} · {count, plural, one {# file} other {# files}}",
-  "@roomBroughtFmt": {"placeholders": {"commit": {"type": "String"}, "count": {"type": "int"}}},
+  "roomBringNothing": "Nothing new to merge",
+  "roomBringOK": "Merge",
   "roomCancel": "Cancel",
   "roomChanges": "Changes",
   "roomChecks": "Checks",
@@ -10050,13 +10145,14 @@
   "roomEndDesc": "Every member stops for good. Their sessions and the hive's branch stay.",
   "roomEndTitle": "End this hive?",
   "roomEndedNote": "This hive has ended.",
-  "roomFilesKong": "Kong picks",
-  "roomFilesKongDesc": "Each member gets its own copy when the project uses Git. Otherwise everyone shares one folder.",
-  "roomFilesLabel": "Files",
+  "roomFilesKong": "Automatic",
+  "roomFilesKongDesc": "Own copies when the project uses Git, one folder otherwise.",
+  "roomFilesLabel": "When they edit files",
   "roomFilesOwn": "Own copies",
-  "roomFilesOwnDesc": "Each member works on its own copy, and Kong merges finished work into the hive's branch.",
+  "roomFilesOwnDesc": "Each works on a copy, and Kong brings finished work together.",
   "roomFilesShared": "One folder",
-  "roomFilesSharedDesc": "Everyone works in the project's folder and takes care not to edit the same file at once.",
+  "roomFilesSharedDesc": "Everyone works in the project's folder and avoids editing the same file at once.",
+  "roomFilesSent": "Files shared",
   "roomFinishedTaskByFmt": "{who} finished {task}",
   "@roomFinishedTaskByFmt": {"placeholders": {"who": {"type": "String"}, "task": {"type": "String"}}},
   "roomFinishedTaskFmt": "Finished {task}",
@@ -10067,11 +10163,8 @@
   "roomGiveTo": "Give to",
   "roomGoOn": "Go on",
   "roomGoal": "Goal",
-  "roomGoalLabel": "What should they do?",
-  "roomGoalPlaceholder": "Describe the job. The members split it into tasks.",
-  "roomHowLabel": "How they work",
-  "roomInviteDesc": "New members read the hive so far and pick up free tasks.",
-  "roomInviteOK": "Add",
+  "roomInviteDesc": "They read the hive first, then pick up free tasks.",
+  "roomInviteOK": "Bring in",
   "roomLoading": "Loading the hive…",
   "roomMemberApprovalFmt": "{name} needs your approval",
   "@roomMemberApprovalFmt": {"placeholders": {"name": {"type": "String"}}},
@@ -10080,7 +10173,6 @@
   "roomMemberLeft": "Left",
   "roomMemberStoppedFmt": "{name} stopped: {why}",
   "@roomMemberStoppedFmt": {"placeholders": {"name": {"type": "String"}, "why": {"type": "String"}}},
-  "roomMemberWhere": "Runs on",
   "roomMembers": "Members",
   "roomMergeConflictFmt": "Conflicts in {files}",
   "@roomMergeConflictFmt": {"placeholders": {"files": {"type": "String"}}},
@@ -10089,9 +10181,9 @@
   "roomMissingDesc": "Its computer may not be connected right now, or the hive was removed.",
   "roomMissingTitle": "This hive isn't available",
   "roomModeEach": "Each on their own",
-  "roomModeEachDesc": "Everyone answers the same question alone, then one member compares the answers.",
+  "roomModeEachDesc": "Everyone answers the same question, then one compares the answers.",
   "roomModeSplit": "Split the work",
-  "roomModeSplitDesc": "The members split the job into tasks and take them, then one member reviews the result.",
+  "roomModeSplitDesc": "The job becomes tasks, each does their own, and one checks the result.",
   "roomMore": "More",
   "roomMoreFilesFmt": "{count, plural, one {and # more file} other {and # more files}}",
   "@roomMoreFilesFmt": {"placeholders": {"count": {"type": "int"}}},
@@ -10102,21 +10194,50 @@
   "@roomComputerAwayFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomNoAgentsFmt": "No agent is installed on {name}",
   "@roomNoAgentsFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomOnProjectComputer": "On the project's computer",
-  "roomOpenDesc": "Several agents form a hive and do one job together in one chat.",
-  "roomOpenOK": "Start",
+  "roomOpenDesc": "Several agents do one job together, in one chat",
   "roomOpenSession": "Open session",
   "roomOpenSessionOfFmt": "Open {name}'s session",
   "@roomOpenSessionOfFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomOpenTitle": "Start a hive",
-  "roomOpenerJoins": "This chat's agent is the lead.",
-  "roomOpening": "Starting…",
-  "roomOthersWorkingFmt": "{count, plural, one {+# more working} other {+# more working}}",
-  "@roomOthersWorkingFmt": {"placeholders": {"count": {"type": "int"}}},
+  "roomStartOff": "Back to one agent",
+  "roomStartPlaceholder": "Say what you need. They split the work themselves.",
+  "roomStartEachPlaceholder": "Ask something. Each answers on their own.",
+  "roomStartOwnFmt": "{name} is this chat and knows everything said in it. It leads: when you name nobody, it replies.",
+  "@roomStartOwnFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomStartFirstFmt": "{name} leads: it splits the work, and replies when you name nobody.",
+  "@roomStartFirstFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomStartOther": "Does its own part. Type @ to reach it.",
+  "roomStartAgent": "Agent",
+  "roomStartComputer": "Computer",
+  "roomStartLeadsFmt": "Let {name} lead",
+  "@roomStartLeadsFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomStartLeaveFmt": "Remove {name}",
+  "@roomStartLeaveFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomStartAdd": "Add someone",
+  "roomStartAddHint": "Click one to add it",
+  "roomStartSignedOut": "Not signed in",
+  "roomStartCalling": "Calling everyone in…",
+  "roomStartFilesLater": "A hive takes no attachments with its first message yet",
+  "roomHiveWord": "Hive",
+  "roomStartNoFiles": "A hive cannot take attachments yet. Remove them to send.",
   "roomPause": "Pause",
   "roomQuietFmt": "{count, plural, one {No activity for # minute} other {No activity for # minutes}}",
   "@roomQuietFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomRemoveMember": "Remove",
+  "roomRemoveTitleFmt": "Remove {name}?",
+  "@roomRemoveTitleFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomRemoveTaskFmt": "{name} is working on “{task}”. It stops right away, and the task goes back on the list.",
+  "@roomRemoveTaskFmt": {"placeholders": {"name": {"type": "String"}, "task": {"type": "String"}}},
+  "roomRemoveBusyFmt": "{name} is at work. It stops right away.",
+  "@roomRemoveBusyFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomRemoveLastTitleFmt": "Remove {name} and go back to an ordinary chat?",
+  "@roomRemoveLastTitleFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomRemoveLastUnmergedFmt": "That leaves only this chat in the hive. {count, plural, one {# finished file is} other {# finished files are}} not merged into {base} yet.",
+  "@roomRemoveLastUnmergedFmt": {"placeholders": {"count": {"type": "int"}, "base": {"type": "String"}}},
+  "roomRemoveUnmerged": "Not now",
+  "roomRemoveMerge": "Merge and remove",
+  "roomRemoveMergeFmt": "Merge into {base} and remove",
+  "@roomRemoveMergeFmt": {"placeholders": {"base": {"type": "String"}}},
   "roomSend": "Send",
   "roomShowLess": "Show less",
   "roomStateEnded": "Ended",
@@ -10124,27 +10245,17 @@
   "roomStatePaused": "Paused",
   "roomStateReviewing": "Reviewing",
   "roomStateWorking": "Working",
-  "roomSummary": "Summary",
-  "roomSummaryAskingFmt": "{count, plural, one {# question waits for your answer} other {# questions wait for your answer}}",
-  "@roomSummaryAskingFmt": {"placeholders": {"count": {"type": "int"}}},
-  "roomSummaryConflictsFmt": "{count, plural, one {# task has conflicts} other {# tasks have conflicts}}",
-  "@roomSummaryConflictsFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomSummaryFailedChecksFmt": "{count, plural, one {# check failed} other {# checks failed}}",
   "@roomSummaryFailedChecksFmt": {"placeholders": {"count": {"type": "int"}}},
-  "roomSummaryFinished": "The work is done.",
-  "roomSummaryTasksFmt": "Tasks done: {done} of {total}",
-  "@roomSummaryTasksFmt": {"placeholders": {"done": {"type": "String"}, "total": {"type": "String"}}},
-  "roomSummaryWaitingFmt": "{count, plural, one {# task waits for you} other {# tasks wait for you}}",
-  "@roomSummaryWaitingFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomTalkTo": "Talk to",
   "roomTaskAsking": "Asking you",
   "roomTaskWaiting": "Waiting for you",
+  "roomTaskNeedsFmt": "Starts after {tasks}",
+  "@roomTaskNeedsFmt": {"placeholders": {"tasks": {"type": "String"}}},
   "roomTasksProgressFmt": "{done} of {total} done",
   "@roomTasksProgressFmt": {"placeholders": {"done": {"type": "String"}, "total": {"type": "String"}}},
   "roomTasksTitle": "Tasks",
   "roomTimeline": "Timeline",
-  "roomToFmt": "To {name}",
-  "@roomToFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomNewMessagesFmt": "{count, plural, one {# new message} other {# new messages}}",
   "@roomNewMessagesFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomViewInRoom": "View in hive",
@@ -10153,59 +10264,31 @@
   "roomWakesWaitingFmt": "Waiting until {name} is free ({count})",
   "@roomWakesWaitingFmt": {"placeholders": {"name": {"type": "String"}, "count": {"type": "int"}}},
   "roomViewChanges": "View changes",
-  "roomWhoTitle": "Who's doing what",
-  "roomYourAnswer": "Your answer",
   "roomDiffTitleFmt": "{title}: changes",
   "@roomDiffTitleFmt": {"placeholders": {"title": {"type": "String"}}},
   "roomSidebarMetaFmt": "{count, plural, one {# agent} other {# agents}}",
   "@roomSidebarMetaFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomCardEveryone": "Everyone",
-  "roomCardEveryoneLower": "everyone",
   "roomCardEveryoneDescFmt": "All {count} wake up, each one spends a turn",
   "@roomCardEveryoneDescFmt": {"placeholders": {"count": {"type": "int"}}},
-  "roomCardInGroup": "In this hive",
-  "roomCardAdd": "Add to the hive",
-  "roomCardAddDesc": "Joins and reads the chat so far",
-  "roomCardAddMessage": "Add and message",
-  "roomCardAddOnly": "Add only",
-  "roomCardMore": "Choose agent and model…",
+  "roomCardQuestionFmt": "Show {name}'s question",
+  "@roomCardQuestionFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomCardSeeWork": "See work",
-  "roomCardNoneFmt": "Nobody matches \"{query}\". Try another name, agent or computer.",
-  "@roomCardNoneFmt": {"placeholders": {"query": {"type": "String"}}},
-  "roomCardKeys": "↑↓ move · Enter pick · Esc close",
-  "roomCardAdding": "Adding…",
-  "roomComposerTo": "To",
-  "roomComposerBackToLead": "Back to the lead",
-  "roomComposerLeadFmt": "Message {name} · type @ to pick or add someone",
-  "@roomComposerLeadFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomComposerToFmt": "Message {name}",
-  "@roomComposerToFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomLeadTag": "Lead",
-  "roomDeliveredFmt": "{name} replies · the others see it next time they act",
-  "@roomDeliveredFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomDeliveredAloneFmt": "{name} replies",
-  "@roomDeliveredAloneFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomDeliveredAllFmt": "{count, plural, one {# member woke up} other {All # woke up}}",
-  "@roomDeliveredAllFmt": {"placeholders": {"count": {"type": "int"}}},
+  "roomLeadTag": "Leads",
+  "roomLeadTagHere": "This chat · leads",
+  "roomLeadNote": "This is the chat itself and remembers everything said in it, so it cannot be removed. When you no longer need the hive, end it and this is an ordinary chat again.",
   "roomOpenFullChat": "Open full chat",
   "roomEarlierInChat": "Earlier in this chat",
   "roomMessageFmt": "Message {name}",
   "@roomMessageFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomMemberSaid": "Said in the hive",
   "roomBackToGroup": "Back to the hive",
-  "roomMakeGroupTitle": "Make this chat a hive",
-  "roomMakeGroupDesc": "The agent of this chat stays as the lead and keeps everything said so far. Others join to help.",
-  "roomMakeGroupOK": "Make it a hive",
-  "roomCardSeeWorkOfFmt": "See {name}'s work",
-  "@roomCardSeeWorkOfFmt": {"placeholders": {"name": {"type": "String"}}},
-  "roomCardAddMessageOfFmt": "Add {who} and message",
-  "@roomCardAddMessageOfFmt": {"placeholders": {"who": {"type": "String"}}},
-  "roomCardAddOnlyOfFmt": "Add {who} only",
-  "@roomCardAddOnlyOfFmt": {"placeholders": {"who": {"type": "String"}}},
   "roomSidebarDoneFmt": "Done · {conclusion}",
   "@roomSidebarDoneFmt": {"placeholders": {"conclusion": {"type": "String"}}},
   "roomSidebarWorkingFmt": "{names} working",
   "@roomSidebarWorkingFmt": {"placeholders": {"names": {"type": "String"}}},
+  "roomSidebarWorkingManyFmt": "{count, plural, one {# agent working} other {# agents working}}",
+  "@roomSidebarWorkingManyFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomSidebarWaitingFmt": "{count, plural, one {# thing waits for you} other {# things wait for you}}",
   "@roomSidebarWaitingFmt": {"placeholders": {"count": {"type": "int"}}},
   "roomMemberOfFmt": "In {room}",
@@ -10217,8 +10300,6 @@
   "@roomMemberWaitsAnswerFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomActivityWaitsAnswer": "Waits for your answer",
   "roomReply": "Reply",
-  "roomAnswerToFmt": "Answer to {name}",
-  "@roomAnswerToFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomEachAnswerFmt": "{name}'s answer",
   "@roomEachAnswerFmt": {"placeholders": {"name": {"type": "String"}}},
   "roomBackToChat": "Back to the chat",
@@ -10228,5 +10309,32 @@
   "agentCheckReplyKongPicksDesc": "An agent on another engine when there is one",
   "agentCheckReplySent": "Another agent is checking this reply. This chat tells you what it finds.",
   "agentSlashHiveDesc": "Start a hive: several agents work on this together",
-  "roomPausedByYou": "You paused the hive"
+  "roomPausedByYou": "You paused the hive",
+  "roomWhyNobodyCould": "nobody in the hive could do it",
+  "roomWhyNobodyReviews": "nobody is left to check the work",
+  "roomWhyReviewStoppedFmt": "the check stopped: {why}",
+  "@roomWhyReviewStoppedFmt": {"placeholders": {"why": {"type": "String"}}},
+  "roomWhyNoCopyFmt": "its own copy could not be made: {why}",
+  "@roomWhyNoCopyFmt": {"placeholders": {"why": {"type": "String"}}},
+  "roomWhyNoMergeFmt": "{task} could not be merged: {why}",
+  "@roomWhyNoMergeFmt": {"placeholders": {"task": {"type": "String"}, "why": {"type": "String"}}},
+  "roomWhyRoundsFmt": "{count} rounds went by without you. Say something and the hive goes on.",
+  "@roomWhyRoundsFmt": {"placeholders": {"count": {"type": "String"}}},
+  "roomWhyIdleFmt": "{name} stopped twice with nothing done. Say what to do next.",
+  "@roomWhyIdleFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomWhyYouStoppedFmt": "you stopped {name}",
+  "@roomWhyYouStoppedFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomWhySessionGone": "its session is gone",
+  "roomWhySessionGoneOfFmt": "{name}'s session is gone",
+  "@roomWhySessionGoneOfFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomWhyTurnFailed": "its turn failed",
+  "roomYouRemovedFmt": "You removed {name}",
+  "@roomYouRemovedFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomWhyRemovedFmt": "you removed {name}",
+  "@roomWhyRemovedFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomWhyCannotGoOnFmt": "{name} cannot go on: {why}",
+  "@roomWhyCannotGoOnFmt": {"placeholders": {"name": {"type": "String"}, "why": {"type": "String"}}},
+  "roomWhyComputerAwayFmt": "{name}'s computer is out of reach",
+  "@roomWhyComputerAwayFmt": {"placeholders": {"name": {"type": "String"}}},
+  "roomWhyNoQuota": "out of quota"
 }

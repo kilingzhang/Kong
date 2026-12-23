@@ -116,7 +116,7 @@ type MeshInterfaceConfig struct {
 	HideModelServiceTierWarnings    bool              `json:"hide_model_service_tier_warnings,omitempty"`
 	AutoContinueRestartedSessions   bool              `json:"auto_continue_restarted_sessions"`
 	DefaultGitAction                string            `json:"default_git_action,omitempty"`
-	FollowUpBehavior                string            `json:"follow_up_behavior,omitempty"`
+	FollowUpBehavior                string            `json:"follow_up,omitempty"`
 	ThreadDetailsOpen               bool              `json:"thread_details_open,omitempty"`
 	ThreadDetailsItems              map[string]bool   `json:"thread_details_items,omitempty"`
 	PreferredScriptByProject        map[string]string `json:"preferred_script_by_project,omitempty"`

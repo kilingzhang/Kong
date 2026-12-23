@@ -74,6 +74,9 @@ type ExternalSessionProvider interface {
 // HistoryLoadOptions controls persisted turn loading via HistoryProvider.
 type HistoryLoadOptions struct {
 	AllowSpawn bool
+	// Whole makes a read that runs out of time an error rather than a history
+	// with turns or steps missing.
+	Whole bool
 }
 
 // HistorySnapshot carries persisted turns and lightweight metadata returned by HistoryProvider.
@@ -217,13 +220,9 @@ func (s *Service) hasCustomAntigravityConnFactory() bool {
 }
 
 // DriverForProfile resolves the effective ProviderDriver for prof.
-// Remote profiles always route to DriverRemote; Antigravity profiles route to
-// DriverAntigravity unless a test injected a custom DriverACP without a custom ConnFactory.
+// Antigravity profiles route to DriverAntigravity unless a test injected a custom DriverACP without a custom ConnFactory.
 func (s *Service) DriverForProfile(prof agentproto.ExecutionProfile) (ProviderDriver, bool) {
 	norm := agentproto.NormalizeExecutionProfile(prof)
-	if srvID := strings.TrimSpace(norm.ServerID); srvID != "" && !strings.EqualFold(srvID, "local") {
-		return s.Driver(agentproto.DriverRemote)
-	}
 	if agentproto.EngineForProfile(norm) == agentproto.EngineAntigravity {
 		if !s.hasCustomAntigravityConnFactory() {
 			if acpDrv, ok := s.Driver(agentproto.DriverACP); ok {
@@ -244,6 +243,7 @@ func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Sess
 		if hp, ok := drv.(HistoryProvider); ok {
 			snap, err := hp.LoadPersistedTurns(ctx, sess, proj, opts)
 			if err == nil || !errors.Is(err, ErrUnsupportedCapability) {
+				snap.Turns = s.shownTurns(sess.ID, snap.Turns)
 				return snap, true, err
 			}
 		}
@@ -260,13 +260,11 @@ func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Sess
 
 func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine string, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
 	eng := agentproto.NormalizeEngine(engine)
-	if isRemoteTargetServerID(sess.UserSelection.ServerID) {
-		return s.loadLocalHistorySnapshot(remoteHistoryNamespace(eng), sess, eng), true, nil
-	}
 	if drv, ok := s.DriverForEngine(eng); ok && drv != nil {
 		if hp, ok := drv.(HistoryProvider); ok {
 			snap, err := hp.LoadPersistedTurns(ctx, sess, proj, opts)
 			if err == nil || !errors.Is(err, ErrUnsupportedCapability) {
+				snap.Turns = s.shownTurns(sess.ID, snap.Turns)
 				return snap, true, err
 			}
 		}
@@ -861,7 +859,7 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 	// The provider turn continues after this request returns, so its lifetime
 	// must not be tied to the request context. Interrupting the turn is
 	// handled explicitly through InterruptTurn.
-	turnID, startErr := in.ps.StartTurn(context.WithoutCancel(ctx), turnReq)
+	turnID, startErr := in.ps.StartTurn(context.WithoutCancel(ctx), s.givenTurn(turnReq))
 	if startErr != nil {
 		return agentproto.Session{}, "", startErr
 	}

@@ -78,7 +78,7 @@ func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessa
 			}
 			btn.Tooltip(label)
 			btn.OnClick(func() {
-				blk, proj, _, _, _ := a.agentUserBlockContext(location.BlockID, mc.pv)
+				blk, proj, _, _ := a.agentUserBlockContext(location.BlockID, mc.pv)
 				a.Host.TouchHapticSelection(c)
 				agentOpenSkillPreview(a, blk, proj, path)
 				c.Services().Invalidate()
@@ -151,7 +151,7 @@ func (a *Controller) agentUnmatchedUserSkills(mc userMessageBodyRenderCtx) []age
 	if item == nil || len(item.Skills) == 0 || !strings.ContainsRune(item.Text, '$') {
 		return nil
 	}
-	blk, proj, hasProj, _, engine := a.agentUserBlockContext(mc.location.BlockID, mc.pv)
+	blk, proj, hasProj, engine := a.agentUserBlockContext(mc.location.BlockID, mc.pv)
 	var catalog []agentproto.SkillMeta
 	if hasProj && strings.TrimSpace(proj.ID) != "" {
 		catalog = a.paneSkills(blk, mc.pv, proj.ID, engine)

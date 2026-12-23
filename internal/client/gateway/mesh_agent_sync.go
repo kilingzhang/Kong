@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -200,36 +201,23 @@ func qualifyTurnItemEntityIDs(sid string, it *agentproto.TurnItem) {
 	}
 }
 
-func qualifyTerminalInfos(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
+// QualifyTerminalInfo names a terminal of serverID, its project and its chat as
+// this client knows them. The chat can live on another computer.
+func (g *Manager) QualifyTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
 	sid := pathfmt.NormalizeServerID(serverID)
-	if sid == LocalServerID || len(list) == 0 {
-		return slices.Clone(list)
-	}
-	out := make([]kongproto.SessionInfo, len(list))
-	for i, info := range list {
-		info.ID = pathfmt.QualifyServerEntityID(sid, info.ID)
-		info.ProjectID = pathfmt.QualifyServerEntityID(sid, info.ProjectID)
-		info.AgentSessionID = pathfmt.QualifyServerEntityID(sid, info.AgentSessionID)
-		out[i] = info
-	}
-	return out
-}
-
-func QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
-	sid := pathfmt.NormalizeServerID(serverID)
-	if sid == LocalServerID {
-		return info
-	}
 	info.ID = pathfmt.QualifyServerEntityID(sid, info.ID)
-	if info.ProjectID != "" {
-		info.ProjectID = pathfmt.QualifyServerEntityID(sid, info.ProjectID)
+	info.ProjectID = pathfmt.QualifyServerEntityID(sid, info.ProjectID)
+	if info.AgentSessionHost != "" {
+		sid = g.ServerIDForDevice(info.AgentSessionHost)
 	}
-	if info.AgentSessionID != "" {
-		info.AgentSessionID = pathfmt.QualifyServerEntityID(sid, info.AgentSessionID)
-	}
+	info.AgentSessionID = pathfmt.QualifyServerEntityID(sid, info.AgentSessionID)
 	return info
 }
 
+// RouteAgentRPC picks the server for a call from the IDs in its params, and
+// returns the params with the IDs that server knows. A server_id decides. Then
+// a chat does, which can live on another computer than its project, and only
+// then a project.
 func (g *Manager) RouteAgentRPC(defaultServerID string, params any) (serverID string, wireParams any) {
 	serverID = pathfmt.NormalizeServerID(defaultServerID)
 	if params == nil {
@@ -243,42 +231,44 @@ func (g *Manager) RouteAgentRPC(defaultServerID string, params any) (serverID st
 	if json.Unmarshal(raw, &m) != nil || m == nil {
 		return serverID, params
 	}
+	mutated, decided := false, false
 	if explicitSID, ok := m["server_id"].(string); ok && strings.TrimSpace(explicitSID) != "" {
-		serverID = pathfmt.NormalizeServerID(explicitSID)
+		serverID, decided = pathfmt.NormalizeServerID(explicitSID), true
 		delete(m, "server_id")
+		mutated = true
 	}
-	idFields := []string{
+	// own returns id as its server knows it. An ID that names no server is one of
+	// the default server.
+	own := func(id string) string {
+		sid, rawID := pathfmt.SplitServerEntityID(id)
+		if sid != LocalServerID {
+			if mutated = true; !decided {
+				serverID = sid
+			}
+		}
+		decided = true
+		return rawID
+	}
+	for _, field := range []string{
 		"session_id", "sessionId",
-		"project_id", "projectId",
 		"parent_session_id", "parentSessionId",
 		"origin_session_id", "originSessionId",
 		"target_session_id", "targetSessionId",
-	}
-	mutated := false
-	for _, field := range idFields {
-		val, ok := m[field].(string)
-		if !ok || val == "" {
-			continue
-		}
-		if sid, rawID := pathfmt.SplitServerEntityID(val); sid != LocalServerID {
-			serverID = sid
-			m[field] = rawID
-			mutated = true
+	} {
+		if id, _ := m[field].(string); id != "" {
+			m[field] = own(id)
 		}
 	}
-	if rawList, ok := m["session_ids"].([]any); ok && len(rawList) > 0 {
-		for i, elem := range rawList {
-			val, ok := elem.(string)
-			if !ok || val == "" {
-				continue
+	if list, ok := m["session_ids"].([]any); ok {
+		for i := range list {
+			if id, _ := list[i].(string); id != "" {
+				list[i] = own(id)
 			}
-			if sid, rawID := pathfmt.SplitServerEntityID(val); sid != LocalServerID {
-				if serverID == LocalServerID {
-					serverID = sid
-				}
-				rawList[i] = rawID
-				mutated = true
-			}
+		}
+	}
+	for _, field := range []string{"project_id", "projectId"} {
+		if id, _ := m[field].(string); id != "" {
+			m[field] = own(id)
 		}
 	}
 	if !mutated && serverID == LocalServerID {
@@ -314,6 +304,13 @@ func (g *Manager) FormatAppError(err error) string {
 		}
 		return g.host.Msg().RemoteHostNotConnected(g.ServerLabel(sid))
 	}
+	if apiErr, ok := kongproto.AsAPIError(err); ok && apiErr.Device != "" {
+		device := g.ServerLabel(g.ServerIDForDevice(apiErr.Device))
+		switch apiErr.Code {
+		case kongproto.ErrCodeFilesOffline:
+			return g.host.Msg().ChatFilesOfflineFmt(device)
+		}
+	}
 	return strings.TrimSpace(err.Error())
 }
 
@@ -327,7 +324,11 @@ func (g *Manager) CallAgentRPC(ctx context.Context, defaultServerID, method stri
 func (g *Manager) CallAgentRPCWithGeneration(ctx context.Context, defaultServerID, method string, params any, target any) (string, uint64, error) {
 	sid, wireParams := g.RouteAgentRPC(defaultServerID, params)
 	gen := g.ServerGenFor(sid)
+	err := g.callAgentServer(ctx, sid, method, wireParams, target)
+	return sid, gen, err
+}
 
+func (g *Manager) callAgentServer(ctx context.Context, sid, method string, wireParams, target any) error {
 	gw := g.Gateway()
 	if gw == nil && sid == LocalServerID && g.host.IsRuntimeReady() {
 		if waited, err := g.AwaitLocalConnectClient(ctx); err == nil && waited != nil {
@@ -339,36 +340,25 @@ func (g *Manager) CallAgentRPCWithGeneration(ctx context.Context, defaultServerI
 			var decode func(json.RawMessage) error
 			if target != nil {
 				decode = func(raw json.RawMessage) error {
-					if sid != LocalServerID {
-						raw = QualifyAgentRawPayload(sid, raw)
-					}
-					return json.Unmarshal(raw, target)
+					return json.Unmarshal(g.qualifyReply(sid, raw), target)
 				}
 			}
-			err := cli.CallWithDecoder(ctx, method, wireParams, decode)
-			return sid, gen, err
+			return cli.CallWithDecoder(ctx, method, wireParams, decode)
 		}
-		return sid, gen, HostNotConnectedError{ServerID: sid}
+		return HostNotConnectedError{ServerID: sid}
 	}
 
-	if sid == LocalServerID {
-		err := gw.CallNode(ctx, "", method, wireParams, target)
-		return sid, gen, err
-	}
 	if target == nil {
-		err := gw.CallNode(ctx, g.TargetNodeID(sid), method, wireParams, nil)
-		return sid, gen, err
+		return gw.CallNode(ctx, g.TargetNodeID(sid), method, wireParams, nil)
 	}
 	raw, err := gw.CallNodeRaw(ctx, g.TargetNodeID(sid), method, wireParams)
 	if err != nil {
-		return sid, gen, err
+		return err
 	}
 	if len(raw) > 0 && string(raw) != "null" {
-		if uErr := json.Unmarshal(QualifyAgentRawPayload(sid, raw), target); uErr != nil {
-			return sid, gen, uErr
-		}
+		return json.Unmarshal(g.qualifyReply(sid, raw), target)
 	}
-	return sid, gen, nil
+	return nil
 }
 
 func (g *Manager) CanApplyAgentRPCResult(sid, sessionID string, sv *agentchat.SessionCore, gen uint64, err error) bool {
@@ -593,14 +583,14 @@ func (g *Manager) qualifyReply(serverID string, raw json.RawMessage) json.RawMes
 
 func qualifyPayload(serverID string, raw json.RawMessage, serverOf func(device string) string) json.RawMessage {
 	sid := pathfmt.NormalizeServerID(serverID)
-	if sid == LocalServerID || len(raw) == 0 {
+	if len(raw) == 0 || sid == LocalServerID && !bytes.Contains(raw, []byte(`"project_host"`)) && !bytes.Contains(raw, []byte(`"spawned_by_device"`)) {
 		return raw
 	}
 	var obj map[string]any
 	if json.Unmarshal(raw, &obj) != nil || obj == nil {
 		return raw
 	}
-	qualifyMapEntityIDs(sid, obj, "")
+	qualifyMapEntityIDs(sid, obj, "", serverOf)
 	out, err := json.Marshal(obj)
 	if err != nil {
 		return raw
@@ -608,20 +598,42 @@ func qualifyPayload(serverID string, raw json.RawMessage, serverOf func(device s
 	return out
 }
 
-func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
+func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string, serverOf func(device string) string) {
+	projectServer, spawnerServer := sid, sid
+	if host, _ := m["project_host"].(string); host != "" {
+		projectServer = serverOf(host)
+	}
+	if device, _ := m["spawned_by_device"].(string); device != "" {
+		spawnerServer = serverOf(device)
+	}
 	for k, v := range m {
 		switch tv := v.(type) {
 		case string:
 			switch k {
-			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "sender_session_id", "project_id", "projectId", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "spawned_by_session_id", "spawnedBySessionId", "wake_parent_session_id", "wakeParentSessionId", "caller_session_id", "callerSessionId", "created_session_id", "createdSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
+			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "sender_session_id", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "caller_session_id", "callerSessionId", "created_session_id", "createdSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
 				if tv != "" {
 					m[k] = pathfmt.QualifyServerEntityID(sid, tv)
+				}
+			case "project_id", "projectId":
+				if tv != "" {
+					m[k] = pathfmt.QualifyServerEntityID(projectServer, tv)
+				}
+			case "spawned_by_session_id", "spawnedBySessionId", "wake_parent_session_id", "wakeParentSessionId":
+				if tv != "" {
+					m[k] = pathfmt.QualifyServerEntityID(spawnerServer, tv)
 				}
 			case "source_session_id", "sourceSessionId":
 				if tv != "" && !strings.EqualFold(strings.TrimSpace(tv), "self") {
 					m[k] = pathfmt.QualifyServerEntityID(sid, tv)
 				}
 			case "id":
+				if host, _ := m["host"].(map[string]any); parentKey == "project" && host != nil {
+					// A project that the chat's computer only knows of.
+					if device, _ := host["device"].(string); device != "" {
+						m[k] = pathfmt.QualifyServerEntityID(serverOf(device), tv)
+						continue
+					}
+				}
 				if parentKey == "project" || parentKey == "projects" || parentKey == "session" || parentKey == "sessions" || parentKey == "archived_sessions" || parentKey == "forked_session" {
 					if tv != "" {
 						m[k] = pathfmt.QualifyServerEntityID(sid, tv)
@@ -629,12 +641,12 @@ func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
 				}
 			}
 		case map[string]any:
-			qualifyMapEntityIDs(sid, tv, k)
+			qualifyMapEntityIDs(sid, tv, k, serverOf)
 		case []any:
 			for i, elem := range tv {
 				switch sub := elem.(type) {
 				case map[string]any:
-					qualifyMapEntityIDs(sid, sub, k)
+					qualifyMapEntityIDs(sid, sub, k, serverOf)
 				case string:
 					switch k {
 					case "settled_ids", "session_ids", "archived_ids", "unarchived_ids", "updated_ids":
@@ -729,7 +741,7 @@ func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexS
 	g.ScheduleClientCacheSaveNodeIndex(sid, g.CurrentServerInstanceIDFor(sid), snap)
 
 	if sid == LocalServerID && !hasRemote {
-		g.host.ApplyAgentIndex(snap)
+		g.host.ApplyAgentIndex(g.withChatsInProjects(snap))
 		return
 	}
 	g.RebuildMergedAgentIndex()
@@ -741,6 +753,7 @@ func (g *Manager) RebuildMergedAgentIndex() {
 	merged.Projects = slices.Clone(merged.Projects)
 	merged.Sessions = slices.Clone(merged.Sessions)
 	merged.ArchivedSessions = slices.Clone(merged.ArchivedSessions)
+	merged.ProjectRefs = slices.Clone(merged.ProjectRefs)
 	seenHost := make(map[string]bool, len(g.rt.Hosts)+len(g.rt.Nodes))
 	for _, h := range g.rt.Hosts {
 		if h.Disabled {
@@ -754,6 +767,7 @@ func (g *Manager) RebuildMergedAgentIndex() {
 		merged.Projects = append(merged.Projects, st.AgentIndex.Projects...)
 		merged.Sessions = append(merged.Sessions, st.AgentIndex.Sessions...)
 		merged.ArchivedSessions = append(merged.ArchivedSessions, st.AgentIndex.ArchivedSessions...)
+		merged.ProjectRefs = append(merged.ProjectRefs, st.AgentIndex.ProjectRefs...)
 	}
 	meshIDs := make([]string, 0, len(g.rt.Nodes))
 	for id, st := range g.rt.Nodes {
@@ -782,10 +796,73 @@ func (g *Manager) RebuildMergedAgentIndex() {
 		merged.Projects = append(merged.Projects, idx.Projects...)
 		merged.Sessions = append(merged.Sessions, idx.Sessions...)
 		merged.ArchivedSessions = append(merged.ArchivedSessions, idx.ArchivedSessions...)
+		merged.ProjectRefs = append(merged.ProjectRefs, idx.ProjectRefs...)
 	}
 	g.rt.Mu.RUnlock()
 	g.BumpStateRev()
-	g.host.ApplyAgentIndex(merged)
+	g.host.ApplyAgentIndex(g.withChatsInProjects(merged))
+}
+
+// withChatsInProjects names the project of each chat, and the chat that started
+// it, after the computer that holds them, which can be another one than the
+// chat's (docs/specs/chat-home.md 9). The project of a computer that is not in
+// the list is shown as the chat's computer remembers it, so that its chats stay
+// in reach. A chat that is moving is listed once, on the computer it goes to.
+func (g *Manager) withChatsInProjects(snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
+	servers := map[string]string{}
+	onDevice := func(device, id string) string {
+		server, ok := servers[device]
+		if !ok {
+			server = g.ServerIDForDevice(device)
+			servers[device] = server
+		}
+		_, raw := pathfmt.SplitServerEntityID(id)
+		return pathfmt.QualifyServerEntityID(server, raw)
+	}
+	inUse, left := map[string]bool{}, map[string]bool{}
+	place := func(sessions []agentproto.Session) []agentproto.Session {
+		if !slices.ContainsFunc(sessions, func(s agentproto.Session) bool { return s.ProjectHost != "" || s.Lineage.SpawnedByDevice != "" }) {
+			return sessions
+		}
+		sessions = slices.Clone(sessions)
+		for i := range sessions {
+			s := &sessions[i]
+			if s.ProjectHost != "" {
+				s.ProjectID = onDevice(s.ProjectHost, s.ProjectID)
+				inUse[s.ProjectID] = true
+				if was := onDevice(s.ProjectHost, s.ID); was != s.ID {
+					left[was] = true
+				}
+			}
+			if lin := &s.Lineage; lin.SpawnedByDevice != "" {
+				if lin.SpawnedBySessionID != "" {
+					lin.SpawnedBySessionID = onDevice(lin.SpawnedByDevice, lin.SpawnedBySessionID)
+				}
+				if lin.WakeParentSessionID != "" {
+					lin.WakeParentSessionID = onDevice(lin.SpawnedByDevice, lin.WakeParentSessionID)
+				}
+			}
+		}
+		return sessions
+	}
+	snap.Sessions, snap.ArchivedSessions = place(snap.Sessions), place(snap.ArchivedSessions)
+	if hasLeft := func(s agentproto.Session) bool { return left[s.ID] }; len(left) > 0 {
+		snap.Sessions = slices.DeleteFunc(slices.Clone(snap.Sessions), hasLeft)
+		snap.ArchivedSessions = slices.DeleteFunc(slices.Clone(snap.ArchivedSessions), hasLeft)
+	}
+	for _, p := range snap.Projects {
+		delete(inUse, p.ID)
+	}
+	for _, ref := range snap.ProjectRefs {
+		if !ref.IsElsewhere() {
+			continue
+		}
+		if ref.ID = onDevice(ref.Host.Device, ref.ID); inUse[ref.ID] {
+			delete(inUse, ref.ID)
+			snap.Projects = append(slices.Clip(snap.Projects), ref)
+		}
+	}
+	return snap
 }
 
 func (g *Manager) OnRemoteHostAgentDisconnected(serverID string) {
@@ -838,15 +915,11 @@ func (g *Manager) ServerGenFor(serverID string) uint64 {
 	return g.srv.Gen
 }
 
-func (g *Manager) ApplyRemoteTerminalSessionIndex(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
+func (g *Manager) ApplyRemoteTerminalSessionIndex(serverID string, list []kongproto.SessionInfo) {
 	sid := pathfmt.NormalizeServerID(serverID)
-	qualified := qualifyTerminalInfos(sid, list)
-	g.rt.Mu.Lock()
-	if st := g.rt.Nodes[sid]; st != nil {
-		st.Terminals = qualified
+	qualified := make([]kongproto.SessionInfo, len(list))
+	for i, info := range list {
+		qualified[i] = g.QualifyTerminalInfo(sid, info)
 	}
-	g.rt.Mu.Unlock()
-
 	g.host.ApplyRemoteTerminalSessionIndex(sid, qualified)
-	return qualified
 }

@@ -231,6 +231,11 @@ func (d *Driver) handleAuthFailure(err error, clearCredentials bool) {
 	if err == nil {
 		return
 	}
+	if clearCredentials {
+		d.mu.Lock()
+		d.catalog.loginExpired = true
+		d.mu.Unlock()
+	}
 	d.markCodexSignedOut()
 	if d.svc != nil {
 		d.svc.ReportCodexAuthFailure(err.Error())

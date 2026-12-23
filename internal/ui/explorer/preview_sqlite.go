@@ -38,7 +38,9 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 	p, tx, blockID, data, state :=
 		args.p, args.tx, args.blockID, args.data, args.state
 	if data != nil && data.Err != "" {
-		ui.Column(c.Key("sqlite-error-"+blockID)).FillWidth().Padding(12).Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.3)).Children(func() { ui.Text(c, pathfmt.ShortenHomeInText(data.Err)).TextColor(p.Danger).FontSize(12).Selectable() })
+		ui.Column(c.Key("sqlite-error-"+blockID)).FillWidth().Padding(12).Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.3)).Children(func() {
+			ui.Text(c, pathfmt.ShortenHomeInText(data.Err)).TextColor(p.Danger).FontSize(kit.FontLabel).Selectable()
+		})
 		return
 	}
 	if data == nil || len(data.Tables) == 0 {

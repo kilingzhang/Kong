@@ -70,7 +70,7 @@ func (a *Controller) renderAgentComposerCitationButtons(
 						tip = tx.AgentPreviewFileTooltip(AgentMediaDisplayName(tx, m))
 					}
 					link.Tooltip(tip).OnClick(func() {
-						a.Host.PreviewComposerMedia(blk.ID, args.ProjectRoot, -1, m, label)
+						a.Host.PreviewComposerMedia(blk.ID, args.ProjectRoot, -1, m, label, nil)
 					})
 					if composerImageCitationEditable(m) {
 						editLabel := tx.AgentImageEdit()

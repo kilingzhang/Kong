@@ -102,7 +102,7 @@ func (d *Driver) startAntigravityTurn(ctx context.Context, req antigravityTurnSt
 	threadID, resolvedModel, resolvedEffort, resolvedClient, err := d.ensureAntigravitySession(rpcCtx, antigravitySessionSetupParams{
 		client: client, sess: sess, proj: proj, wantModel: effModel, wantEffort: effEffort, wantRuntimeMode: effRuntime,
 		wantSkipPermissions: wantSkipPermissions,
-		mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig, requireOriginal: opts.ResourceDiagnosticID != "",
+		mcpEndpoint:         mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig, requireOriginal: opts.ResourceDiagnosticID != "",
 	})
 	cancel()
 	if err != nil {

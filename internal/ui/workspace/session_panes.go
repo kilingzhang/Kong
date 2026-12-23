@@ -229,7 +229,18 @@ func (w *Controller) ClearAuxiliaryBlockOwner(blk *kit.UIBlock) {
 	}
 }
 
-// bindAuxiliaryBlockOwnerFromAnchor assigns blk to the root session (or draft
+// filesServerID returns the computer with the folder that blk is about, which
+// for a chat can be another one than its own.
+func (w *Controller) filesServerID(blk *kit.UIBlock) string {
+	if blk.Kind == kit.BlockKindAgentChat {
+		if sess, ok := w.host.FindSession(blk.SessionID); ok && sess.ProjectHost != "" {
+			return kit.NormalizeServerID(kit.SessionFilesServerID(sess))
+		}
+	}
+	return kit.ServerIDForBlock(blk)
+}
+
+// BindAuxiliaryBlockOwnerFromAnchor assigns blk to the root session (or draft
 // chat pane) owning anchorBlk, falling back to the window's primary chat pane.
 func (w *Controller) BindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk *kit.UIBlock) {
 	if blk == nil || (blk.Kind == kit.BlockKindAgentChat && !w.IsCompanionBlock(blk)) {
@@ -250,7 +261,7 @@ func (w *Controller) BindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk *kit.UIBlo
 	if anchorBlk == nil {
 		return
 	}
-	blk.ServerID = kit.ServerIDForBlock(anchorBlk)
+	blk.ServerID = w.filesServerID(anchorBlk)
 	if anchorBlk.WorkbenchKey != "" {
 		kit.InheritAuxiliaryBlockOwner(blk, anchorBlk)
 		return

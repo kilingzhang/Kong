@@ -539,7 +539,6 @@ type fakeCrossAgentSession struct {
 
 func (s *fakeCrossAgentSession) Driver() string             { return s.drv.name }
 func (s *fakeCrossAgentSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *fakeCrossAgentSession) ServerID() string           { return s.cfg.ServerID }
 func (s *fakeCrossAgentSession) NativeThreadID() string     { return s.nativeID }
 func (s *fakeCrossAgentSession) Cwd() string                { return s.cfg.Cwd }
 func (s *fakeCrossAgentSession) RuntimeMode() string        { return s.cfg.RuntimeMode }

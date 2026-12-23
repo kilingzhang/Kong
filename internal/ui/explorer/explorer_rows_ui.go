@@ -63,7 +63,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 	}
 
 	rowH := float32(explorerRowHeight)
-	nameFontSize := float32(12)
+	nameFontSize := kit.FontLabel
 	if touch {
 		rowH = explorerTouchRowHeight
 		nameFontSize = kit.FontReading
@@ -301,7 +301,7 @@ func (ex *Controller) buildExplorerContextMenu(c *ui.Context, a explorerContextM
 func (ex *Controller) renderExplorerSearchResults(c *ui.Context, rc *explorerRenderCtx) {
 	p, tx, blk, ep, root := rc.p, rc.tx, rc.blk, rc.ep, rc.root
 	if ep.search.searching && len(ep.search.entries) == 0 {
-		ui.Column(c.Key("exp-search-loading-" + blk.ID)).Grow(1).Center().Gap(8).Children(func() {
+		kit.ShowLoadingLate(c, ui.Column(c.Key("exp-search-loading-"+blk.ID)).Grow(1).Center().Gap(8)).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 16, rc.t.Dark, p, ex.host.MotionDisabled(c))
 			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 		})

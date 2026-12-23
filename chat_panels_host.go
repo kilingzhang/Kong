@@ -717,16 +717,16 @@ func (h *approvalsHost) RenderBilingualRailBlock(c *ui.Context, opts approvalsui
 	mdOpts := h.a.chatCtrl().AgentMarkdownOptions(
 		c, opts.Theme, nil, opts.BlockID, h.PaneProjectRoot(opts.BlockID), tx, toChatMarkdownStyle(opts.Style),
 	)
-	h.a.translation().RenderBilingualSubtextBlock(c, translationui.BilingualOpts{
-		T:          opts.Theme,
-		P:          opts.Palette,
-		Secondary:  opts.Secondary,
-		Tertiary:   opts.Tertiary,
-		CardBg:     opts.CardBg,
-		CardBorder: opts.CardBorder,
-		MdOpts:     mdOpts,
-		BlockID:    opts.BlockID,
-	}, opts.Key, opts.ZhMarkdown, opts.Streaming)
+	h.a.translation().RenderTranslatedText(c, translationui.ReplyOpts{
+		T:         opts.Theme,
+		P:         opts.Palette,
+		Secondary: opts.Secondary,
+		Tertiary:  opts.Tertiary,
+		MdOpts:    mdOpts,
+		BlockID:   opts.BlockID,
+		Key:       "card-" + opts.Key,
+		Text:      opts.ZhMarkdown,
+	}, opts.Key)
 }
 func (h *approvalsHost) Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)

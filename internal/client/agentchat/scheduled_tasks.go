@@ -1,9 +1,11 @@
 package agentchat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ type ScheduledTasksHost interface {
 	NormalizeServerID(serverID string) string
 	SplitServerEntityID(id string) (serverID, rawID string)
 	QualifyServerEntityID(serverID, rawID string) string
+	ServerIDForDevice(hostID string) string
 	HasControlBackendFor(serverID string) bool
 	ServerIDs() []string
 	RunAgentRPC(fn func())
@@ -261,47 +264,71 @@ func (c *ScheduledTasksController) HandleServerEvent(serverID string, raw json.R
 	return true
 }
 
-// TasksForSession returns scheduled tasks bound to qualifiedSessionID on its owning server.
-func (c *ScheduledTasksController) TasksForSession(qualifiedSessionID string) (serverID string, tasks []agentproto.ScheduledTask, tz string) {
+// TaskOnServer is a scheduled task with the computer it was made on.
+type TaskOnServer struct {
+	agentproto.ScheduledTask
+	ServerID string
+	TimeZone string
+}
+
+// tasksOnServers are the tasks of every computer, those of the session's own
+// first: a task can run its chat on another one than its own.
+func (c *ScheduledTasksController) tasksOnServers(qualifiedSessionID string) iter.Seq[TaskOnServer] {
+	return func(yield func(TaskOnServer) bool) {
+		owner, _ := c.host.SplitServerEntityID(qualifiedSessionID)
+		own := c.normSID(owner)
+		for i, sid := range append([]string{own}, c.host.ServerIDs()...) {
+			if sid = c.normSID(sid); i > 0 && sid == own {
+				continue
+			}
+			st := c.StateForServer(sid)
+			if !st.Loaded && !st.Loading && st.Err == "" {
+				c.RefreshForServerAsync(sid)
+			}
+			for _, task := range st.Tasks {
+				if !yield(TaskOnServer{ScheduledTask: task, ServerID: sid, TimeZone: cmp.Or(st.TimeZone, agentproto.ServerLocalTimeZoneName())}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// TasksForSession returns the scheduled tasks that go on in a session.
+func (c *ScheduledTasksController) TasksForSession(qualifiedSessionID string) []TaskOnServer {
 	if c == nil || c.host == nil || strings.TrimSpace(qualifiedSessionID) == "" {
-		return localServerID, nil, ""
+		return nil
 	}
-	owner, rawID := c.host.SplitServerEntityID(qualifiedSessionID)
-	sid := c.normSID(owner)
-	st := c.StateForServer(sid)
-	if !st.Loaded && !st.Loading {
-		c.RefreshForServerAsync(sid)
-	}
-	tz = st.TimeZone
-	if tz == "" {
-		tz = agentproto.ServerLocalTimeZoneName()
-	}
-	for _, task := range st.Tasks {
-		if task.SessionID != "" && task.SessionID == rawID {
+	var tasks []TaskOnServer
+	for task := range c.tasksOnServers(qualifiedSessionID) {
+		if task.SessionID != "" && c.EntityOf(task.ServerID, task.SessionHost, task.SessionID) == qualifiedSessionID {
 			tasks = append(tasks, task)
 		}
 	}
-	return sid, tasks, tz
+	return tasks
 }
 
-// TaskTitleByID looks up the title of taskID on the server owning qualifiedSessionID.
+// TaskTitleByID looks up the title of a task that a session has a run of.
 func (c *ScheduledTasksController) TaskTitleByID(qualifiedSessionID, taskID string) string {
 	taskID = strings.TrimSpace(taskID)
 	if c == nil || c.host == nil || taskID == "" {
 		return ""
 	}
-	owner, _ := c.host.SplitServerEntityID(qualifiedSessionID)
-	sid := c.normSID(owner)
-	st := c.StateForServer(sid)
-	if !st.Loaded && !st.Loading {
-		c.RefreshForServerAsync(sid)
-	}
-	for _, task := range st.Tasks {
+	for task := range c.tasksOnServers(qualifiedSessionID) {
 		if task.ID == taskID {
 			return strings.TrimSpace(task.Title)
 		}
 	}
 	return ""
+}
+
+// EntityOf names a chat or project that a task of serverID keeps: one of
+// device, or of the task's own computer when that is empty.
+func (c *ScheduledTasksController) EntityOf(serverID, device, rawID string) string {
+	if device != "" {
+		serverID = c.host.ServerIDForDevice(device)
+	}
+	return c.host.QualifyServerEntityID(serverID, rawID)
 }
 
 // OpenSettings navigates Settings to scheduled tasks on serverID, optionally editing editTaskID.
@@ -334,7 +361,7 @@ func (c *ScheduledTasksController) ProjectsOnServer(serverID string) []agentprot
 	idx := c.host.IndexSnapshot()
 	out := make([]agentproto.Project, 0, len(idx.Projects))
 	for _, proj := range idx.Projects {
-		if proj.IsSystem() || proj.ArchivedAt != nil {
+		if proj.IsSystem() || proj.ArchivedAt != nil || proj.IsElsewhere() {
 			continue
 		}
 		owner, _ := c.host.SplitServerEntityID(proj.ID)
@@ -345,19 +372,19 @@ func (c *ScheduledTasksController) ProjectsOnServer(serverID string) []agentprot
 	return out
 }
 
-// DestinationSessionsForProject returns active chat sessions under rawProjectID on serverID.
-func (c *ScheduledTasksController) DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
+// DestinationSessionsForProject returns the active chats of a project, wherever
+// they live.
+func (c *ScheduledTasksController) DestinationSessionsForProject(projectID string) []agentproto.Session {
 	if c == nil || c.host == nil {
 		return nil
 	}
-	qualProjID := c.host.QualifyServerEntityID(serverID, rawProjectID)
 	idx := c.host.IndexSnapshot()
 	out := make([]agentproto.Session, 0)
 	for _, sess := range idx.Sessions {
 		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {
 			continue
 		}
-		if sess.ProjectID == qualProjID {
+		if sess.ProjectID == projectID {
 			out = append(out, sess)
 		}
 	}

@@ -30,7 +30,7 @@ func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
 		},
 		Title: "设计说明 " + quote + " </session_reference>",
 	}
-	sessRef.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "provider-42", 1)
+	sessRef.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "provider-42", 1)
 	ref := chat.NewAgentSessionReference(sessRef, "Kong")
 	if ref.SessionID != "session-1" || ref.ServerID != "source-machine" ||
 		ref.ThreadID != "provider-42" || ref.AgentType != agentproto.EngineAntigravity {

@@ -104,6 +104,9 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 			Action: protocol.McpServerElicitationActionDecline,
 		}, nil
 	}
+	if call, ok := d.projectCall(sess.ID, params); ok {
+		return d.askAboutProjectCall(ctx, params, call)
+	}
 
 	var stdProps map[string]any
 	var stdReq []string
@@ -171,6 +174,19 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 // which it says only in _meta. A Bot's card shows the call by them, and tells
 // one call from another when it keeps the answer.
 func describeToolCall(req *agentproto.PendingRequest, meta any) {
+	tool, params, ok := askedToolCall(meta)
+	if !ok {
+		return
+	}
+	req.ToolName, req.ToolArguments = tool, string(params)
+	// Codex words the question itself, and it says no more than the card does.
+	if tool != "" && strings.Contains(req.Reason, `run tool "`+tool+`"`) {
+		req.Reason = ""
+	}
+}
+
+// askedToolCall reads the call of a tool that Codex asks about.
+func askedToolCall(meta any) (tool string, params json.RawMessage, ok bool) {
 	var call struct {
 		Kind   string          `json:"codex_approval_kind"`
 		Tool   string          `json:"tool_name"`
@@ -178,11 +194,7 @@ func describeToolCall(req *agentproto.PendingRequest, meta any) {
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil || json.Unmarshal(raw, &call) != nil || call.Kind != "mcp_tool_call" {
-		return
+		return "", nil, false
 	}
-	req.ToolName, req.ToolArguments = call.Tool, string(call.Params)
-	// Codex words the question itself, and it says no more than the card does.
-	if call.Tool != "" && strings.Contains(req.Reason, `run tool "`+call.Tool+`"`) {
-		req.Reason = ""
-	}
+	return call.Tool, call.Params, true
 }

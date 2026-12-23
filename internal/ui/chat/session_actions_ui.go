@@ -206,6 +206,7 @@ func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv.ResetTimelineItems()
 	sv.historyRetention.paged = false
 	sv.OlderPull.OldestLoadedTurnID = ""
+	sv.OlderPull.EarlierSteps = nil
 	sv.TurnStatus = nil
 	sv.TurnServerItemCount = nil
 	sv.Disclosures.AnsweredUserInputs = nil
@@ -229,66 +230,48 @@ func (a *Controller) applyAuthoritativeRehydrate(sessionID string, hyd agentprot
 	a.ApplyAgentHydrateResultWithMode(hyd, true)
 }
 
-func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
+// agentRollbackSession removes beforeTurnID and everything after it, or the
+// last message when it is empty. files is the token of the listed files that go
+// back too, or empty. onDone, when set, runs once the rollback
+// finished or failed, so the dialog can stay open until the chat is updated.
+func (a *Controller) agentRollbackSession(sessionID, beforeTurnID, files string, restore *agentRestoreDraft, onDone func(error)) {
+	params := map[string]any{}
+	beforeTurnID = strings.TrimSpace(beforeTurnID)
+	if beforeTurnID != "" {
+		params["before_turn_id"] = beforeTurnID
+	}
+	if files != "" {
+		params["files"] = files
+	}
+	a.agentCallRollback(sessionID, "agent.session.rollback.apply", beforeTurnID, params, func() {
+		if restore != nil {
+			a.State.EnsureSessionView(sessionID).RolledBackDraft = restore.Text
+			a.AgentRestoreDraft(sessionID, restore)
+		}
+	}, onDone)
+}
+
+// agentUndoRollback puts the removed messages back. The composer lets go of the
+// message the rollback put there, unless it was edited since.
+func (a *Controller) agentUndoRollback(sessionID string) {
+	a.agentCallRollback(sessionID, "agent.session.rollback.undo", "", map[string]any{}, func() {
+		sv := a.State.EnsureSessionView(sessionID)
+		put := sv.RolledBackDraft
+		sv.RolledBackDraft = ""
+		for _, blk := range a.Host.EnsureLayout().Blocks {
+			if put != "" && blk != nil && blk.SessionID == sessionID && a.State.EnsurePaneView(blk.ID).Draft == put {
+				a.AgentRestoreDraft(sessionID, &agentRestoreDraft{BlockID: blk.ID})
+			}
+		}
+	}, nil)
+}
+
+func (a *Controller) agentCallRollback(sessionID, method, beforeTurnID string, params map[string]any, applied func(), onDone func(error)) {
 	if sessionID == "" {
 		return
 	}
-	if numTurns == 0 {
-		numTurns = 1
-	}
 	opKey := AgentPendingOpKey(AgentPendingRewind, sessionID)
-	if !a.BeginAgentPendingOp(opKey, agentRewindOpTimeout, "") {
-		return
-	}
-	sid, _ := kit.SplitServerEntityID(sessionID)
-	applyHyd := func(hyd agentproto.HydrateResult) {
-		a.FinishAgentPendingOp(opKey)
-		a.applyAuthoritativeRehydrate(sessionID, hyd)
-		a.Host.InvalidateAllWindows()
-	}
-	sv := a.State.EnsureSessionView(sessionID)
-	sv.RewindInFlight++
-	gen := a.gwMgr.ServerGenFor(sid)
-	a.gwMgr.RunAgentRPC(func() {
-		ctx := context.Background()
-		var hyd agentproto.HydrateResult
-		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.session.rollback", map[string]any{
-			"session_id": sessionID,
-			"num_turns":  numTurns,
-		}, &hyd)
-		a.Host.RunOnCodexBinaryMain(func() {
-			a.FinishAgentPendingOp(opKey)
-			if sv := a.State.EnsureSessionView(sessionID); sv.RewindInFlight > 0 {
-				sv.RewindInFlight--
-			}
-			expectedGen := gen
-			if sid != gateway.LocalServerID && rpcGen != 0 {
-				expectedGen = rpcGen
-			}
-			if a.gwMgr.ServerGenFor(sid) != expectedGen {
-				return
-			}
-			if err != nil {
-				a.State.EnsureSessionView(sessionID).SetTurnError(err.Error(), "", "")
-				a.ShowAgentActionFailure(sessionID, err.Error())
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			applyHyd(hyd)
-		})
-	})
-}
-
-// codexRevertSession reverts the thread before beforeTurnID. onDone, when set,
-// runs once the revert finished (or failed) so a confirmation dialog can stay
-// open with a busy state until the timeline is actually updated.
-func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore *agentRestoreDraft, onDone func(error)) {
-	cleanTurn := strings.TrimSpace(beforeTurnID)
-	if sessionID == "" || cleanTurn == "" {
-		return
-	}
-	opKey := AgentPendingOpKey(AgentPendingRewind, sessionID)
-	if !a.BeginAgentPendingOp(opKey, agentRewindOpTimeout, cleanTurn) {
+	if !a.BeginAgentPendingOp(opKey, agentRewindOpTimeout, beforeTurnID) {
 		return
 	}
 	done := func(err error) {
@@ -297,17 +280,13 @@ func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore 
 			onDone(err)
 		}
 	}
+	params["session_id"] = sessionID
 	sid, _ := kit.SplitServerEntityID(sessionID)
-	sv := a.State.EnsureSessionView(sessionID)
-	sv.RewindInFlight++
+	a.State.EnsureSessionView(sessionID).RewindInFlight++
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx := context.Background()
 		var hyd agentproto.HydrateResult
-		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.session.revert", map[string]any{
-			"session_id":     sessionID,
-			"before_turn_id": cleanTurn,
-		}, &hyd)
+		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(context.Background(), sid, method, params, &hyd)
 		a.Host.RunOnCodexBinaryMain(func() {
 			if sv := a.State.EnsureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
@@ -328,9 +307,37 @@ func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore 
 				return
 			}
 			a.applyAuthoritativeRehydrate(sessionID, hyd)
-			a.AgentRestoreDraft(sessionID, restore)
+			if applied != nil {
+				applied()
+			}
 			a.Host.InvalidateAllWindows()
 			done(nil)
+		})
+	})
+}
+
+// agentPreviewRollback asks whether the agent can return to exactly this point,
+// and whether the files can.
+func (a *Controller) agentPreviewRollback(sessionID, beforeTurnID string) {
+	a.State.MediaModals.RollbackConfirm.checking = true
+	sid, _ := kit.SplitServerEntityID(sessionID)
+	a.gwMgr.RunAgentRPC(func() {
+		var out agentproto.RollbackPreview
+		_, err := a.gwMgr.CallAgentRPC(context.Background(), sid, "agent.session.rollback.preview", map[string]any{
+			"session_id": sessionID, "before_turn_id": beforeTurnID,
+		}, &out)
+		a.AgentRunMain(func() {
+			st := &a.State.MediaModals.RollbackConfirm
+			if !st.Open || st.SessionID != sessionID || st.turnID != beforeTurnID {
+				return
+			}
+			st.checking = false
+			if err != nil {
+				st.Err = err.Error()
+			}
+			st.Summary = out.Summary
+			st.showFiles(out.Files)
+			a.Host.InvalidateAllWindows()
 		})
 	})
 }

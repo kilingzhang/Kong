@@ -1,12 +1,13 @@
 # Remote Attached Workspaces (code stays on its machine, agents run on other devices)
 
 - **Status**: In progress. The architecture and the three mount shells are confirmed. Sections 1 to 5 and 7 to 10 give the agreed design, section 6 the mount layer as implemented, and section 11 what was measured on real systems and what is still unverified.
+- **Who holds the chat**: [chat-home.md](chat-home.md). The chat lives with its agent, on the agent runner. This document covers how the runner gets the project of another computer: the lease, the mount, and the commands that run on the workspace host.
 - **Domain**: Project sources and material stay on the machine that holds them, while model capacity or agent processes on a paired device join the work on demand
-- **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [mesh-network.md](mesh-network.md)
+- **Related Specs**: [chat-home.md](chat-home.md), [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [mesh-network.md](mesh-network.md)
 
 ## 1. Background and constraints
 
-The user wants to keep the sources, Git history, documents, environment variables, build tool chain and session history of a project on their own computer (the **workspace host**), and at any time bring in agents running on another paired device (an **agent runner**) without syncing code to it and without leaving project material on its disk.
+The user wants to keep the sources, Git history, documents, environment variables and build tool chain of a project on their own computer (the **workspace host**), and at any time bring in agents running on another paired device (an **agent runner**) without syncing code to it.
 
 Four constraints follow:
 
@@ -15,15 +16,15 @@ Four constraints follow:
    - **macOS (26.0+)**: Apple's **FSKit**, shipped as an App Extension inside `Kong.app`. `Kong.app` has to be installed and has to carry a provisioning profile that includes the FSKit entitlement.
    - **Linux**: the kernel's **FUSE3** (pure Go `github.com/hanwen/go-fuse/v2`).
    - **Windows**: **WinFsp** (pure Go `syscall.NewLazyDLL` calls into the native C ABI of `winfsp-*.dll`; no CGO; the WinFsp installer ships with the Kong Windows package).
-3. **No project data written on the agent runner.** The virtual file system caches metadata and file content in memory only. The mount goes away as soon as the session ends or the link drops, and session persistence is turned off or the one session's files are removed, following each engine's real process model, so no source and no CLI transcript with code in it is left behind.
+3. **No project file written on the agent runner.** The virtual file system caches metadata and file content in memory only, and the mount goes away when the session is settled. The chat and the agent's own saved session do stay on the agent runner, because the chat lives there, and they can quote project code ([chat-home.md](chat-home.md) 13).
 4. **Heavy work goes back to the workspace host.** Repository-wide search, compilation, tests, Git and dev servers run natively on the workspace host. The agent runner needs no project SDK, libraries or environment variables.
 
 ## 2. Roles and the three execution tiers
 
 ### 2.1 Roles
 
-- **Workspace host**: the computer that holds the project sources, the Git repository, APFS/Git worktrees, session history, the approval queue and the build tool chain. All project material lives on its disk only.
-- **Agent runner**: a paired computer that provides model capacity or a separate agent process (Claude Code, Codex, Antigravity, Cursor and similar, signed in on another Mac, Linux or Windows machine). It stores no project sources.
+- **Workspace host**: the computer that holds the project sources, the Git repository, APFS/Git worktrees and the build tool chain. The project's files live on its disk only. [chat-home.md](chat-home.md) calls it the project's computer.
+- **Agent runner**: a paired computer that runs the agent (Claude Code, Codex, Antigravity, Cursor and similar, signed in on another Mac, Linux or Windows machine) and holds the chat with its approvals. It stores no project files. [chat-home.md](chat-home.md) calls it the chat's computer.
 
 ### 2.2 Three tiers by real need
 
@@ -32,8 +33,8 @@ Not every "borrow another device" need requires running an agent there. The desi
 | Tier | Real need | Where it runs | Engines | Notes |
 | --- | --- | --- | --- | --- |
 | **Tier 1: remote model bridge** | The agent runner has a local GPU (Ollama / MLX / vLLM) or an API / network exit | **The agent stays on the workspace host**; only the model HTTP request is forwarded over Kong Mesh | Claude, Codex, Pi, OpenCode and other engines that accept a custom base URL | No file system cost; disk and builds stay local |
-| **Tier 2: remote attached workspace (this document)** | Borrow the subscription of a closed-source agent that is signed in on the agent runner, or bring agents of several devices into one room | **File access through the runner's in-memory VFS mount; search / build / test / Git run natively on the workspace host** | **All engines** (Claude / Codex / Antigravity / ACP / Pi) | Near local speed on a LAN; over a WAN repeated reads hit the memory cache and heavy work runs on the workspace host |
-| **Tier 3: remote code and build environment of its own** | The agent runner is a dedicated build machine (a separate `ios-build` Mac for example) that already has the repository | **The whole session runs on the agent runner** | All engines | Reuses [remote/driver.go](../../internal/agentsvc/remote/driver.go) unchanged |
+| **Tier 2: remote attached workspace (this document)** | Borrow the subscription of a closed-source agent that is signed in on the agent runner, or bring agents of several devices into one hive | **File access through the runner's in-memory VFS mount; search / build / test / Git run natively on the workspace host** | **All engines** (Claude / Codex / Antigravity / ACP / Pi) | Near local speed on a LAN; over a WAN repeated reads hit the memory cache and heavy work runs on the workspace host |
+| **Tier 3: remote code and build environment of its own** | The agent runner is a dedicated build machine (a separate `ios-build` Mac for example) that already has the repository | **The whole session runs on the agent runner** | All engines | An ordinary chat in a project of that computer |
 
 ## 3. Architecture and code ownership
 
@@ -43,28 +44,29 @@ Not every "borrow another device" need requires running an agent there. The desi
 flowchart LR
   subgraph Host["Workspace host (kongd)"]
     direction TB
-    Session["Session / History / Approval / Room"]
+    Lent["Lent folders and leases (lent_workspaces)"]
     WT["Worktree Manager (APFS / Git)"]
     WSFS["wsfs file service + fsnotify change stream"]
-    Exec["Host execution (workspace_exec / search / git)"]
+    Exec["Host execution (workspace_exec / search / git, project hooks and tool servers)"]
+    Lent --> WT
     WT --> WSFS
     WT --> Exec
   end
 
   subgraph Runner["Agent runner (kongd)"]
     direction TB
-    Ephem["Ephemeral Session (no persistence / one-session cleanup)"]
+    Session["Session / History / Approvals"]
     Agent["Agent process (Claude / Codex / AGY / ACP / Pi)"]
     VFSCore["Shared Go VFS core (in-memory cache + flush write-through barrier)"]
     Mount["Thin OS mount shell (macOS FSKit / Linux FUSE3 / Windows WinFsp)"]
-    MCP["Thin ctrlmcp proxy (workspace_* / service_* / device_*)"]
-    Ephem --> Agent
+    MCP["ctrlmcp (workspace_* / service_* / device_*)"]
+    Session --> Agent
     Agent -- "POSIX file reads and writes" --> Mount
     Mount --> VFSCore
     Agent -- "MCP / DynamicTool" --> MCP
   end
 
-  Session <-- "Same two-way Mesh Link (remote.Driver control and event stream)" --> Ephem
+  Session -- "Same two-way Mesh Link (workspace.attach)" --> Lent
   WSFS <-- "Same two-way Mesh Link (wsfs.* RPC + wsfs.changes)" --> VFSCore
   Exec <-- "Same two-way Mesh Link (workspace.* / capability forwarding)" --> MCP
 ```
@@ -82,7 +84,7 @@ flowchart LR
 - **Existing modules reused and extended**:
   - Protocol registry: [methods_table.go](../../internal/kongproto/methods_table.go) (declares the `wsfs.*`, `workspace.*` and `ai.proxy.*` methods with their lane and budget).
   - Host control and execution: [remote_exec.go](../../internal/kongd/remote_exec.go), [fs_methods.go](../../internal/kongd/fs_methods.go), [worktree_methods.go](../../internal/kongd/worktree_methods.go), [agent_methods.go](../../internal/kongd/agent_methods.go), [ai_providers.go](../../internal/kongd/ai_providers.go), [workspace_ports.go](../../internal/kongd/workspace_ports.go), [node_proxy.go](../../internal/kongd/node_proxy.go).
-  - Session, scheduling and capability layer: [remote/driver.go](../../internal/agentsvc/remote/driver.go), [ctrlmcp/policy.go](../../internal/agentsvc/ctrlmcp/policy.go), [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go), [worktree/manager.go](../../internal/agentsvc/worktree/manager.go), [room/tools.go](../../internal/agentsvc/sched/room/tools.go), [room_tools.go](../../internal/kongd/room_tools.go).
+  - Session, scheduling and capability layer: [workspace.go](../../internal/agentsvc/workspace.go), [attached_workspace_host.go](../../internal/agentsvc/attached_workspace_host.go), [lent_workspaces.go](../../internal/agentsvc/lent_workspaces.go), [mount_paths.go](../../internal/agentsvc/mount_paths.go), [workspace_attach.go](../../internal/kongd/workspace_attach.go), [ctrlmcp/policy.go](../../internal/agentsvc/ctrlmcp/policy.go), [worktree/manager.go](../../internal/agentsvc/worktree/manager.go), [room/tools.go](../../internal/agentsvc/sched/room/tools.go), [room_tools.go](../../internal/kongd/room_tools.go).
   - Packaging scripts: [build-creation-bundle.sh](../../script/build-creation-bundle.sh) (builds, signs and embeds `KongFSKitExtension`), [build-windows.sh](../../script/build-windows.sh) (puts WinFsp into the Windows package).
 
 ## 4. Protocol and RPC design
@@ -91,7 +93,7 @@ Every new RPC follows section 4 of [mesh-network.md](mesh-network.md): it is dec
 
 ### 4.1 Workspace attachment lease (`WorkspaceAttachment`)
 
-When the workspace host hands a session (or a room member) to an agent runner, it creates a lease record and sends it with `agent.session.create`:
+Before a turn, the agent runner asks the workspace host for the project of the session with `workspace.attach` ([chat-home.md](chat-home.md) 4.1). The answer holds a lease record:
 
 ```go
 type ExtraRoot struct {
@@ -103,12 +105,12 @@ type ExtraRoot struct {
 }
 
 type WorkspaceAttachment struct {
-	AttachmentID    string      `json:"attachment_id"`          // unique lease ID
+	AttachmentID    string      `json:"attachment_id"`          // the same for every lease of a session
 	HostDeviceKey   string      `json:"host_device_key"`        // Ed25519 device key of the workspace host
 	HostOS          string      `json:"host_os"`                // darwin | linux | windows (for cross-system shells and path mapping)
 	HostArch        string      `json:"host_arch"`              // arm64 | amd64
 	HostShell       string      `json:"host_shell"`             // zsh | bash | pwsh | cmd
-	SessionID       string      `json:"session_id"`             // session ID held by the workspace host
+	SessionID       string      `json:"session_id"`             // session ID, held by the agent runner
 	WorktreeID      string      `json:"worktree_id,omitempty"`  // the lease ID of the worktree, when one is used
 	RepoName        string      `json:"repo_name"`              // names the mount directory on the agent runner
 	RuntimeMode     string      `json:"runtime_mode"`           // read-only | workspace-write | full-access
@@ -122,12 +124,13 @@ type WorkspaceAttachment struct {
 Lease and outside-directory rules:
 - **Smallest scope by default**: with `extra_roots` empty, a lease is bound to one project directory (or the given worktree root) and cannot reach outside it.
 - **Named outside directories (an UE engine, a shared SDK, a sibling library)**: the user adds read-only outside roots in the project settings (such as `ue-engine -> UE_5.5`). When a project file that refers to an outside engine (`.uproject` and similar) is found, the UI can offer to let the agent read it, and one confirmation writes it to the project configuration.
-- **Wildcard `*` (every host directory)**: the user can set `*` in the project settings or the session approval. It lets the agent reach every path on the workspace host, which saves listing each outside dependency one by one on a device the user fully trusts. `*` is never on by default. It mounts read-only, and is writable only when `read_only: false` is also set and the session is `full-access`. On a Windows workspace host, `*` projects each drive as `/.kong-extra/host/C/...`, `/.kong-extra/host/D/...`.
-- **Mounting and caching of outside directories**: named outside directories and `*` mount under their own subpath (`<mount_root>/.kong-extra/<alias>/` or `<mount_root>/.kong-extra/host/`). They read single files on demand and never warm a directory or watch the whole disk with `fsnotify`, so a 50 GB engine directory or `*` causes no scan storm and uses no disk.
-- **One lease per session**: every turn of a session that runs on another computer asks for the session's lease first. The lease stays the same, with the access mode of the turn, as long as it shares the same directories; otherwise a new one replaces it. A turn whose project cannot be shared fails, so the agent never works in a folder of its own.
-- **Keeping the workspace host awake**: while a session with a lease runs a turn, the workspace host holds an idle-sleep assertion (macOS `IOPMAssertion`, Windows `SetThreadExecutionState`, Linux `systemd-inhibit`) and releases it when the last related turn settles.
-- **Lease life**: a lease lasts 5 minutes. The agent runner renews it every 90 seconds while its session is alive, and keeps asking while the workspace host is away. A lease that ran out is renewed for the same token holder: a device that slept past the end comes back with its lease. A lease that the session released, and another token, are refused. When the workspace host restarts it loses every lease, and the runner unmounts. The host revokes a lease when its session closes, the user cancels it or it is not renewed, and then stops its `fsnotify` watcher.
-- **One two-way Mesh `Link` reused**: the session is created in the direction "workspace host to agent runner", and once the mount runs, `wsfs.*`, the `wsfs.changes` subscription and `workspace.*` calls go the other way. The agent runner must reuse the existing two-way Mesh `Link` through `HostDeviceKey` ([mesh-network.md](mesh-network.md#L68)) and must not open a separate connection back, so that reverse calls also work behind a one-way network ACL or an SSH tunnel.
+- **Wildcard `*` (every host directory)**: the user can set `*` in the project settings or the session approval. It lets the agent reach every path on the workspace host, which saves listing each outside dependency one by one on a device the user fully trusts. `*` is never on by default. It mounts read-only, and is writable only when `read_only: false` is also set and the session is `full-access`. On a Windows workspace host, `*` projects each drive as `/.kong-extra/*/C/...`, `/.kong-extra/*/D/...`.
+- **Mounting and caching of outside directories**: named outside directories and `*` mount under their own subpath (`<mount_root>/.kong-extra/<alias>/` or `<mount_root>/.kong-extra/*/`). They read single files on demand and never warm a directory or watch the whole disk with `fsnotify`, so a 50 GB engine directory or `*` causes no scan storm and uses no disk.
+- **One lease per session**: every turn of a session whose project is on another computer asks for the session's lease first. The lease stays the same, with the access mode of the turn, as long as it shares the same directories; otherwise a new one replaces it. `attachment_id` is derived from the host and the session, so every lease of a session is mounted at the same path; `capability_token` is new each time and tells one lease from the next. A turn whose project cannot be shared fails, so the agent never works in a folder of its own.
+- **Keeping the workspace host awake**: each renewal says whether the session runs a turn. While one does, the workspace host holds an idle-sleep assertion (macOS `IOPMAssertion`, Windows `SetThreadExecutionState`, Linux `systemd-inhibit`). A renewal follows the end of a turn at once, so the assertion goes when the last related turn settles.
+- **Lease life**: a lease lasts 5 minutes. The agent runner renews it every 90 seconds while the project is mounted, and keeps asking while the workspace host is away. A lease that ran out is renewed for the same token holder: a device that slept past the end comes back with its lease. A lease that was released, and another token, are refused. A workspace host that restarts has no leases, and the runner asks for a new one. The workspace host ends a lease once it hears that the session is settled, archived or deleted, and then stops its `fsnotify` watcher.
+- **Settle and reopen**: settling a session unmounts its project and gives the lease back. The chat, the agent's saved session and the row that says who uses the folder stay. A session that still runs a turn, has messages queued or has background work keeps its mount, and the end of its last turn takes it away. Reopening mounts nothing by itself: the next message asks for a lease again, mounted at the same path, and the agent goes on with the session it saved.
+- **One two-way Mesh `Link` reused**: `workspace.attach`, `wsfs.*`, the `wsfs.changes` subscription and the `workspace.*` calls all go from the agent runner to the workspace host. The agent runner reuses the existing two-way Mesh `Link` through `HostDeviceKey` ([mesh-network.md](mesh-network.md#L68)) and opens no separate connection, so that the calls also work behind a one-way network ACL or an SSH tunnel.
 - Every `wsfs.*` and `workspace.*` request checks that the `Principal` is a paired device that matches the lease's device, that `capability_token` is valid and that the lease has not been revoked.
 
 ### 4.2 File RPCs (`wsfs.*`) and the change subscription
@@ -136,15 +139,15 @@ Lease and outside-directory rules:
 | --- | --- | --- | --- | --- | --- |
 | `wsfs.stat` | `LaneNormal` | 15 s | `true` | `false` | Returns the `stat` of one path by `(root_alias, path)`: kind, size, mode, mtime, etag/version, symlink target. An empty `root_alias` is the project root |
 | `wsfs.readdir_plus` | `LaneNormal` | 15 s | `true` | `false` | Returns the names and full `stat` of many entries of a directory in one answer (paged by cursor), which removes the N round trips of `ls` and traversal |
-| `wsfs.read` | `LaneNormal` | 15 s | `true` | `false` | Reads a chunk of a small or medium source file by `(root_alias, path, offset, length)` (files up to 4 MiB, at most 256 KiB per call) |
+| `wsfs.read` | `LaneNormal` | 15 s | `true` | `false` | Reads a chunk of a small or medium source file by `(root_alias, path, offset, length)` (files up to 4 MiB, at most 1 MiB per call; the client asks for 256 KiB) |
 | `wsfs.read_bulk` | `LaneBulk` | streamed, no total limit (the no-progress timeout applies) | `true` | `false` | Reads large files and binary assets over 4 MiB (UE `.uasset` / `.pak`, big logs) as a stream that bypasses the memory cache, so they do not crowd out small source files |
-| `wsfs.write` | `LaneNormal` | 15 s | `false` | `true` | Writes back to the workspace host by `(root_alias, path, offset, data, truncate, mode, idempotency_key)` and returns the next `write_seq` with the `stat`. **Updating an existing file keeps its POSIX permission bits by default**, so a Windows runner cannot clear `0755` from a script of a macOS or Linux host. A file opened with truncation whose first write does not start at the beginning is cut before that write. Syncing to disk is left to `wsfs.sync` when the caller asks for that, because a sync on every small write costs a disk round trip each |
-| `wsfs.mkdir` | `LaneNormal` | 15 s | `false` | `true` | Creates a directory and returns `write_seq` with the `stat` |
-| `wsfs.rename` | `LaneNormal` | 15 s | `false` | `true` | Atomic rename (POSIX `replace: true` over an existing target, which supports the "write a temporary file, then rename" save) and returns `write_seq` |
-| `wsfs.remove` | `LaneNormal` | 15 s | `false` | `true` | Removes a file or an empty directory and returns `write_seq` |
-| `wsfs.symlink` | `LaneNormal` | 15 s | `false` | `true` | Creates a symbolic link. The link text is stored as the runner sent it; following it later still goes through the lease's rooted access, so a link cannot expose anything outside the authorized roots |
-| `wsfs.setattr` | `LaneNormal` | 15 s | `false` | `true` | Changes the permission bits, the access time or the modification time of a file or directory, and only the properties that were sent. The modification time is applied last, because the other two set it to the current time |
-| `wsfs.sync` | `LaneNormal` | 15 s | `true` | `true` | Flushes what was written to a file to the disk of the workspace host |
+| `wsfs.write` | `LaneNormal` | 15 s | `false` | `false` | Writes back to the workspace host by `(root_alias, path, offset, data, truncate, mode, idempotency_key)` and returns the next `write_seq` with the `stat`. **Updating an existing file keeps its POSIX permission bits by default**, so a Windows runner cannot clear `0755` from a script of a macOS or Linux host. A file opened with truncation whose first write does not start at the beginning is cut before that write. Syncing to disk is left to `wsfs.sync` when the caller asks for that, because a sync on every small write costs a disk round trip each |
+| `wsfs.mkdir` | `LaneNormal` | 15 s | `false` | `false` | Creates a directory and returns `write_seq` with the `stat` |
+| `wsfs.rename` | `LaneNormal` | 15 s | `false` | `false` | Atomic rename (POSIX `replace: true` over an existing target, which supports the "write a temporary file, then rename" save) and returns `write_seq` |
+| `wsfs.remove` | `LaneNormal` | 15 s | `false` | `false` | Removes a file or an empty directory and returns `write_seq` |
+| `wsfs.symlink` | `LaneNormal` | 15 s | `false` | `false` | Creates a symbolic link. The link text is stored as the runner sent it; following it later still goes through the lease's rooted access, so a link cannot expose anything outside the authorized roots |
+| `wsfs.setattr` | `LaneNormal` | 15 s | `false` | `false` | Changes the permission bits, the access time or the modification time of a file or directory, and only the properties that were sent. The modification time is applied last, because the other two set it to the current time |
+| `wsfs.sync` | `LaneNormal` | 15 s | `true` | `false` | Flushes what was written to a file to the disk of the workspace host |
 | `wsfs.lease.renew` | `LaneBackground` | 60 s | `true` | `false` | Renews the lease |
 | `wsfs.lease.release` | `LaneNormal` | 15 s | `true` | `false` | Releases the lease and stops the watcher on the workspace host |
 | `wsfs.open_settings` | `LaneNormal` | 150 s | `false` | `false` | Opens what lets an agent runner mount workspaces and returns the current readiness. On macOS it makes the system know `KongFSKitExtension` and opens the File System Extensions sheet. On Windows it starts the WinFsp installer, which waits at a UAC prompt for the user, so the budget is longer than that prompt |
@@ -157,7 +160,7 @@ The change stream carries three event types. Every stream opens with a `ping` th
 
 ### 4.3 Execution RPCs (`workspace.*`) and the `ctrlmcp` tools
 
-When an agent runner opens an attached-workspace session, it adds these three workspace tools to that session's `ctrlmcp` (a plain local session does not see them). Each calls one RPC on the workspace host:
+A session whose project is on another computer has these three workspace tools in its `ctrlmcp` (one with a local project does not see them). Each calls one RPC on the workspace host:
 
 | MCP tool | Workspace host RPC | Lane | Purpose and reused modules |
 | --- | --- | --- | --- |
@@ -165,13 +168,26 @@ When an agent runner opens an attached-workspace session, it adds these three wo
 | `workspace_search` | `workspace.search` | `LaneNormal` (budget 30 s) | Runs `rg` (content regex) or `fd` (file name / glob) on the workspace host. It searches the project root by default and takes a `root_alias` (or a host path once `*` is on) to search outside directories such as engine sources. It follows `.gitignore`, skips `.git`, and returns structured matches in one round trip with paths mapped back to the runner's mount. |
 | `workspace_git` | `workspace.git` | `LaneNormal` (budget 30 s) | Reuses the `fs.git_*` operations and the worktree support of [fs_methods.go](../../internal/kongd/fs_methods.go) for `status` / `diff` / `log` / `branch` / `stage` / `commit` and similar structured operations. The agent runner never scans `.git/objects` through the virtual disk. |
 
-In an attached-workspace session these capabilities are routed to the **workspace host**, so that they cannot land on the agent runner. Only the runner's copy of the session forwards: the workspace host's own session holds the same lease and runs a forwarded call itself.
-- **Background services (`service_start` / `service_stop` / `service_list` / `service_logs`)**: the runner's `ctrlmcp` creates no local service record. It forwards the call with the `SessionID` and `CapabilityToken` of the workspace host over the same Mesh `Link`, so the dev server or test service runs on the workspace host and can be previewed there (following the independent lifetime and restart adoption rules of [scheduling-and-sessions.md](scheduling-and-sessions.md#L42-L52)).
-- **A room member's tools (`room_say`, `room_task`, `room_read`, `room_invite`)**: the lease names the room the host session is a member of (`room`). The runner offers that session the room's member tools and forwards each call like a service call; the room lives on the workspace host ([hive.md](hive.md) 4.9).
+In an attached-workspace session these capabilities are routed to the **workspace host**, so that they cannot land on the agent runner:
+- **Background services (`service_start` / `service_stop` / `service_list` / `service_logs`)**: the runner's `ctrlmcp` creates no local service record. It forwards the call with the session's ID and `CapabilityToken` over the same Mesh `Link`, so the dev server or test service runs on the workspace host and can be previewed there (following the independent lifetime and restart adoption rules of [scheduling-and-sessions.md](scheduling-and-sessions.md#L42-L52)).
 - **Preview ports and device screenshots (`workspace.ports.*`, `workspace.loopback_ticket`, `portfwd.*`, `device_*`)**: also forwarded by the runner's `ctrlmcp`. In an attached-workspace session a `device_*` call without a target device means the **workspace host**, so the agent can look at the web page or UE window that runs there.
-- **Chat images and document attachments (`pasted-images/`)**: a screenshot pasted on the workspace host is outside the project directory. The `remote.Driver` sends its content with the turn's input and not through the project VFS. The agent runner writes it to `attached-media/<session>/` in its state directory, which other devices cannot read, so that every engine gets an ordinary local file. The folder goes away with the session, and what a crash left goes away at the next start. The files of one message may hold 11 MB together; a larger one fails the turn with a clear error. A file inside the workspace is not sent: the runner opens it through the mount.
-- **Skills and mentioned files**: paths of the workspace host mean nothing on the agent runner. A turn names its skills without a path, and the runner finds them in the mounted project or among its own. A mentioned file inside the workspace travels relative to it and is completed with the mount path; one outside stays a name in the prompt.
-- **Approval ownership**: `workspace_exec` and sensitive writes are judged by the **workspace host** from its own project approval rules and `runtime_mode`. A confirmation goes to the user as a `PendingRequest`. The runner's local policy cannot approve on its behalf.
+- **Everything else stays with the chat.** Session tools, visual cards, hive tools and scheduled tasks work as in any chat of the runner. A hive tool goes to the hive's computer by the hive's own link ([chat-home.md](chat-home.md) 8), not through the lease.
+- **Pictures and documents**: a file sent with a message goes to the agent runner, where the chat is, and is an ordinary local file for the agent. So is a picture the agent made for the chat. Nothing is copied between the two computers before or after a turn.
+- **Approval ownership**: the session's access mode and its approvals are the chat's, so a question goes to the user as a `PendingRequest` of the agent runner. The **workspace host** still enforces the access mode of the lease on every file change and command, so a read-only session cannot write there whatever the runner says. The saved approval rules of the project come with the lease.
+
+#### Paths between the two computers
+
+The agent runner sees the project under its mount (`<state dir>/ws/<attachment_id>/<repo_name>/`), a path that means nothing anywhere else and only exists while the mount lasts. Whatever is stored or shown names the **workspace host's** files; whatever the agent gets names its own. `internal/mountpath` does the translation inside any text, in every spelling (either separator, escaped spaces, `~`, Windows drive letters and Git Bash, outside folders under `.kong-extra`).
+
+| What crosses | Direction | Who translates |
+| --- | --- | --- |
+| Replies, tool calls, file changes, turn diffs, approval requests, history read from the agent's saved session | agent to chat | `internal/agentsvc/mount_paths.go`, on the agent runner |
+| The message, context added to it, answers to requests | chat to agent | the same. The stored message stays as the user wrote it |
+| `workspace_exec` command, arguments, environment and output; `workspace_git` paths; forwarded tool arguments and results; input and output of project hooks and tool servers | both | host `workspace.*` handlers |
+
+- Text still streaming is held back where a path may have begun and not ended, so a mount path is never shown.
+- **Hive messages**: a file a member on another computer shares is copied to the computers that read it, unless they have it in the lent folder ([chat-home.md](chat-home.md) 8).
+- Clients read any mount path inside the session's project folder (`kit.JoinRemoteOrLocalPath`), which covers chats stored before this translation.
 
 ### 4.4 Tier 1 remote model bridge RPC
 
@@ -188,7 +204,11 @@ In an attached-workspace session these capabilities are routed to the **workspac
   - **Large-file threshold (4 MiB)**: a file over 4 MiB stays out of the page cache and is read in chunks through `wsfs.read_bulk`, so opening a large binary asset or log does not flush the hot source cache.
 - **Read path**:
   - A directory listing pulls the metadata of all entries at once with `wsfs.readdir_plus` and fills the directory and child `stat` caches;
-  - A repeated read of a cached source file, rule file or `stat` is answered from memory with no network round trip.
+  - A repeated read of a cached source file, rule file or `stat` is answered from memory with no network round trip;
+  - A file is fetched in pieces of 256 KiB, at most 8 under way per mount, and readers of the same piece share one request. A file read from front to back is fetched up to 2 MiB ahead; reading only its start fetches nothing more. One 64 KiB page per round trip had held a picture to 0.65 MB/s over an 80 ms road, whatever the line could carry; the pieces read it at 4.3 MB/s on an 80 Mbit/s line and fill a 16 Mbit/s one.
+  - **Many small files**: a search or a build reads one small file after another, and each used to cost two round trips. Once two small files had to be fetched within 2 seconds, the client lists the folder and fetches the files that follow (64 KiB each at most, up to 32 files or 512 KiB ahead). A second lookup in one folder brings its listing, which answers for the rest, and a program that lists folder after folder gets the next ones ahead (up to 16). At most 16 such requests are under way, and a folder whose listing takes several requests is left alone. What was fetched ahead is ordinary cache content under the rules below, so it never makes a file older than it could be before. 40 small files over an 80 ms road went from 6.8 s to 0.7 s.
+  - **Large files from front to back**: a file over 4 MiB that is read on from where the last read ended is fetched in pieces of 1 MiB, 3 under way at once, checked against the version the read began with and dropped once read. Reads here and there go straight to the host.
+  - A lookup or read that got no answer in time is asked once more before the program sees an error.
 - **Invalidation and self-echo suppression**:
   - The workspace host watches the bound project directory recursively with `fsnotify` (leaving out `.git/objects` and the noisy build output directories). A change raises `workspace_gen`, and `wsfs.changes` sends the changed paths.
   - An event carries `origin_attachment_id` and `origin_write_seq`. A runner drops the batches that carry its own origin, because its own write already updated its cache. One batch can mix a write made through this lease with a change another program made in the same window, so the host sends the two groups apart. The host remembers what the runner's change left behind (kind, size, date): a path that looks different by the time it is reported was changed by someone else, and is reported as such.
@@ -234,7 +254,8 @@ sequenceDiagram
 ```
 
 The rules:
-1. **A write buffer per handle, written through in `Flush` / `Fsync` (never deferred to the asynchronous `Release`)**. The kernel splits a file write into many `write(offset, buf)` calls. `wsfsclient` merges the writes of an open handle in memory, so that no `write` costs a serialized network round trip. The write-through happens in the hook that blocks the user's `close()` (`Flush`, and `Fsync` / the WinFsp `Cleanup` / `Flush` / FSKit `synchronize`): one `wsfs.write` that returns an increasing `write_seq` before the call returns. **The write-through must never move to FUSE's asynchronous `Release` callback**, which runs after `close()` returned and would break the barrier.
+1. **A write buffer per handle, written through in `Flush` / `Fsync` (never deferred to the asynchronous `Release`)**. The kernel splits a file write into many `write(offset, buf)` calls. `wsfsclient` merges the writes of an open handle in memory, so that no `write` costs a serialized network round trip. The write-through happens in the hook that blocks the user's `close()` (`Flush`, and `Fsync` / the WinFsp `Cleanup` / `Flush` / FSKit `synchronize`), which returns only once the host has confirmed every piece. A large save sends pieces of 512 KiB while the program goes on writing, up to 4 at once; the piece that creates or cuts the file goes alone, and so does one that overlaps a piece under way. A piece that got lost goes back into the buffer, and the flush sends it again or reports the error. On macOS one large `write` of the system is sent as pieces of 1 MiB, 4 at once, and answered when all have arrived. **The write-through must never move to FUSE's asynchronous `Release` callback**, which runs after `close()` returned and would break the barrier.
+   The `wsfs.*` changes of a client therefore run side by side, not in one queue. The host numbers a write and looks at the file in one step, so the highest `write_seq` carries the newest size and date, and the client takes the `stat` of a reply only when no newer one came before it.
 2. **Barrier before execution**: every `workspace_exec` / `workspace_search` / `workspace_git` call carries the runner's current `latest_write_seq`. The workspace host starts the process only once every write up to that number is on disk.
 3. **Invalidation after execution**: the three RPCs return the `changed_paths` seen while they ran and the latest `workspace_gen`. The runner **invalidates its memory cache and the OS mount before it hands the tool result to the model**.
 
@@ -265,7 +286,7 @@ The rules:
 
 1. **Both directions across systems (a Windows workspace host with a macOS or Linux agent runner, for example)**:
    - **Shell awareness**: `WorkspaceAttachment` carries `host_os`, `host_arch` and `host_shell`. They go into the runner session's persistent system instructions and the `workspace_exec` description, so that a macOS agent does not send `export` or `bash`-only syntax to a Windows workspace host.
-   - **Paths normalized both ways**: the path mapping of `workspace_exec` and `workspace_search` handles `\` against `/`, Windows drive letters (`D:\...` against `/.kong-extra/host/D/...`) and the line format of compiler errors (`file.cpp(42)` against `file.cpp:42`).
+   - **Paths normalized both ways**: the path mapping of `workspace_exec` and `workspace_search` handles `\` against `/`, Windows drive letters (`D:\...` against `/.kong-extra/*/D/...`) and the line format of compiler errors (`file.cpp(42)` against `file.cpp:42`).
    - **Permission bits kept**: `wsfs.write` keeps the POSIX mode of the host file when a file is edited across systems, so a save from Windows cannot clear the execute bit of a script.
    - **Atomic save and Windows handle semantics**: `wsfs.rename` replaces atomically as POSIX does; the WinFsp shell supports marking an open file for deletion (`SetFileDisposition`); file operations on a Windows host use the long path prefix (`\\?\`) to stay clear of the 260-character limit.
 2. **No kernel hang when the network drops or a machine restarts**:
@@ -275,7 +296,8 @@ The rules:
    - **A gap in the stream clears the cache**: every new stream opens with a `ping` that carries the host's current generation. A generation above the last one this client saw on a stream means the stream was down while the workspace changed, and the changes of that gap were not delivered: nothing cached can be trusted, so the cache is cleared and the mount is told that everything may have changed. The generation reported by a read or a renewal does not count for this, because it says the host moved on, not that this client saw each change.
    - **A host that lost the lease ends the mount**: when the workspace host answers that it has no lease for this token (it restarted, or the session let go of the workspace), the client is revoked, the mount is removed and later calls fail at once with `ErrLinkDown`.
    - **Errors keep their meaning across systems**: the workspace host runs another operating system than the runner and its error arrives as text. `wsfsclient.ClassifyError` sorts an error into a kind (`not found`, `exists`, `permission`, `not empty`, `is a directory`, `link down`, `busy`, `too large`, `no space`, `unsupported`, ...), and each mount shell turns the kind into its own errno or NTSTATUS. Whether a lease ran out is decided by the reason at the end of the message only, so that a path such as `notes/lease expired.md` does not make a missing file look like a lapsed lease.
-   - **Unmount order**: the ephemeral agent process group is stopped first, then the mount is unmounted. When an outside process holds the mount point past a timeout, the platform's forced unmount runs (lazy unmount on Linux, force unmount on macOS, closing the volume handles on WinFsp), so an agent runner is never left hanging.
+   - **Unmount order**: the agent process group is stopped first, then the mount is unmounted. When an outside process holds the mount point past a timeout, the platform's forced unmount runs (lazy unmount on Linux, force unmount on macOS, closing the volume handles on WinFsp), so an agent runner is never left hanging.
+   - **One mount at a path**: mounting and unmounting the same `attachment_id` never overlap. A runner that gets a new lease removes the mount of the old one first, and the end of an old lease leaves a newer mount alone. Removing a mount point only removes empty folders: a mount that did not go away shows the project of the workspace host, so nothing in it may be deleted.
 
 ## 6. Mount shells (`internal/wsfsmount`)
 
@@ -358,7 +380,7 @@ type Mounter interface {
 ### 6.3 Linux: FUSE3
 
 - **Architecture**: pure Go `github.com/hanwen/go-fuse/v2` against the kernel's `/dev/fuse` (user space only, no root, `CGO_ENABLED=0` kept).
-- **Mount path**: `$XDG_RUNTIME_DIR/kong/ws/<attachment_id>/<repo_name>` (with `$HOME/.cache/kong/ws/...` as the fallback when `XDG_RUNTIME_DIR` is not set). It holds only the empty mount point; no file content is written.
+- **Mount path**: `<state dir>/ws/<attachment_id>/<repo_name>`, as on the other systems. It holds only the empty mount point; no file content is written.
 - **Kernel cache**: entries, attributes and negative entries time out after 500 milliseconds, so what the host changed reaches a program within half a second even without a report. `DirectMount` (FUSE3) is on, writes go in units of at most 128 KiB, extended attributes are off, and other users of the machine cannot reach the mount.
 - **Handles**: what a program does to a file it keeps open behaves as on a local disk. What was written is cut by a truncation through the same handle, and closing the handle does not bring it back. Another handle of the same file reads what this one wrote before either is closed, and reports the length. A file renamed while open takes its handle along: what is written after the move is in the moved file, and the old name stays gone. A file removed while open stays removed when more is written to it. Another file renamed onto one that is open keeps its own content, and the handle of the old one does not change it.
 - **Availability**: `/dev/fuse` has to be openable by the user of `kongd`. A rootless container that is not given the device reports `fuse_unavailable`.
@@ -409,82 +431,74 @@ Without the delay, `TestRealFSKitEverydayTools` runs everyday tools in the mount
 
 | Engine | File reads and writes, rules and diff | Search / build / test / Git | Extra start constraints |
 | --- | --- | --- | --- |
-| **Claude Code** | Native `Read` / `Edit` / `Write` go through the VFS; `CLAUDE.md`, rules and the native diff are kept | Started with `--disallowedTools Bash,Grep,Glob`, and `ctrlmcp` adds `workspace_exec` / `workspace_search` / `workspace_git` | `--setting-sources user`, so the project hooks and `.mcp.json` of the repository do not run on the agent runner |
-| **Pi** ([pi/driver.go](../../internal/agentsvc/pi/driver.go)) | Native, through the VFS | The Pi extension layer routes `bash` / `grep` / `find` to `workspace_*` on the workspace host | No extra prompt; fully transparent |
+| **Claude Code** | Native `Read` / `Edit` / `Write` go through the VFS; `CLAUDE.md`, rules and the native diff are kept | Started with `--disallowedTools Bash,Grep,Glob`, and `ctrlmcp` adds `workspace_exec` / `workspace_search` / `workspace_git` | The project's rules, skills, commands and subagents load from the mount. Its hooks, tool servers and permission rules arrive with `--settings` and `--mcp-config` |
+| **Pi** ([pi/driver.go](../../internal/agentsvc/pi/driver.go)) | Native, through the VFS | Its own `bash`, `powershell`, `grep` and `find` are off, and a small extension of Kong's offers `workspace_exec` / `workspace_search` / `workspace_git` with the rest of Kong's tools | Needs a Pi that can register tool servers; an older one says so instead of starting |
 | **Codex** ([codex/dynamic_tools.go](../../internal/agentsvc/codex/dynamic_tools.go)) | Native file reads and `apply_patch` go through the VFS; `AGENTS.md` applies by itself | `RegisterDynamicTool` adds `workspace_exec` / `workspace_search` / `workspace_git`, and `DeveloperInstructions` point every search, build, test and Git command at `workspace_*` | The VFS is a real directory, so a built-in command that reads a small file now and then neither fails nor reads an empty directory |
-| **Antigravity / generic ACP** (Cursor / Kimi / Grok / OpenCode) | Native reads and writes, rules, sub-agents and diff all go through the VFS | `ctrlmcp` adds `workspace_exec` / `workspace_search` / `workspace_git`, and system instructions send heavy work back to the workspace host | The agent runner does not load local executable MCP servers of the repository |
+| **Antigravity / generic ACP** (Cursor / Kimi / Grok / OpenCode) | Native reads and writes, rules, sub-agents and diff all go through the VFS | `ctrlmcp` adds `workspace_exec` / `workspace_search` / `workspace_git`, and system instructions send heavy work back to the workspace host | The mount leaves out the files that make an agent start programs ([chat-home.md](chat-home.md) 6.1) |
 
 > **Routing instructions survive context compaction**: the system instructions of an attached workspace (the `host_os` / `host_shell` of the workspace host, the routing rules for `workspace_*` and `service_*`, and the list of available `extra_roots`) are a persistent instruction template that is sent again on every turn and after compaction, so they are not lost with the conversation history.
 
 ### 7.2 Repository configuration: plain-text rules against executable configuration
 
 - **Plain-text rules and documents**: `AGENTS.md`, `CLAUDE.md`, `.claude/skills/` and the project documents are read through the VFS and apply natively in every engine.
-- **Executable configuration**: a `.mcp.json`, git hooks, Claude repository hooks and project scripts of the repository **never start on the agent runner** (dependencies are missing and the environment does not match). Project-level MCP tools that the remote session needs start on the workspace host and are bridged through `ctrlmcp`.
+- **Executable configuration**: the tool servers, git hooks, agent hooks and scripts of the repository **never start on the agent runner** (dependencies are missing and the environment does not match). They run on the workspace host, and the agent reaches them through Kong. [chat-home.md](chat-home.md) 6 has the rules for each engine.
 
-## 8. Entry points, session ownership, rooms and cleanup without leftovers
+## 8. Entry points, session ownership, hives and cleanup
 
-### 8.1 One entry point (UI / MCP inside a session / CLI / room / scheduled task)
+### 8.1 One entry point (UI / MCP inside a session / CLI / hive / scheduled task)
 
-A remote attached workspace is not only a UI interaction. It lives in the session creation and device placement layer of `agentsvc.Service`. Through Kong's shared `ctrlmcp.Gateway` (see [scheduling-and-sessions.md](scheduling-and-sessions.md#L31-L34)) these entry points share one decision and one execution path:
+A chat whose project is on another computer is created on the computer that runs its agent, whoever asks for it ([chat-home.md](chat-home.md) 7). These entry points share one decision and one execution path in `agentsvc.Service`:
 
 | Entry point | How it is called | Notes |
 | --- | --- | --- |
-| **UI (desktop / phone)** | When a session is created under a local project (or the engine of an existing session is changed), the agent of another paired device is selected | The local machine issues the lease and the agent runner mounts the virtual disk; the timeline and the diff stay local |
-| **Agent scheduling inside a session (MCP)** | Reuses `session_targets` and `session_start` ([session_capabilities.go](../../internal/agentsvc/session_capabilities.go#L337-L361)) with a `workspace_attach` parameter | The main session's agent finds the agent runners that support mounting and their engines through `session_targets`, then calls `session_start` (with `server_id` / `device_requirements`, `use_worktree`, `wake_when_done`) to hand work to a remote agent, and the main session is woken when it is done |
-| **CLI (terminal / script / command inside a session)** | Exposed as `kong session targets` and `kong session start` (with `--server-id`, `--attach-workspace`, `--use-worktree`, `--wake-when-done`) | No UI needed: the command line, an automation script or the shell inside a session can bring a remote agent into the local project |
-| **Rooms and scheduled tasks** | `room_open` and `room_invite` ([room/tools.go](../../internal/agentsvc/sched/room/tools.go)) name a member's `computer`; `schedule_save` names a target device or `device_requirements` | A room of one local project can hold members on the local machine and on several agent runners at once; a scheduled task picks an agent runner by device conditions |
+| **UI (desktop / phone)** | The new chat screen of a project picks an agent of another of the user's computers | `agent.session.create` goes to that computer, with `project_host` naming the one with the project |
+| **Agent inside a session (MCP)** | `session_targets` lists the computers and their agents, then `session_start` with `server_id` or `device_requirements`, and `use_worktree` / `wake_when_done` as needed | The new session works on the same project, and the caller is woken when it is done |
+| **CLI (terminal / script / command inside a session)** | `kong session targets` and `kong session start`, with the same parameters as the tools | No UI needed |
+| **Hives and scheduled tasks** | `room_open` and `room_invite` ([room/tools.go](../../internal/agentsvc/sched/room/tools.go)) name a member's `computer`; `schedule_save` names a target device or `device_requirements` | A hive can hold members on several computers at once; a scheduled task picks its computer by conditions |
 
 Shared decision rules and workspace policy:
-- **Capability discovery**: an agent runner reports `supports_attached_workspace: bool` (decided live by its `Mounter.CheckAvailable()`) and the list of its engines in its device capabilities and in `session_targets`.
-- **Attach mode**: when the `project_id` belongs to the **workspace host** and the target `server_id` is **another paired device**, `workspace_attach` decides:
-  - `attach` (the default when work of a local project is handed to a remote device): issues a `WorkspaceAttachment` and takes Tier 2, the in-memory virtual mount with execution on the workspace host;
-  - `remote_native` (only when named explicitly): takes Tier 3 (the existing behavior of [remote/driver.go](../../internal/agentsvc/remote/driver.go)) and uses the repository that is already on the agent runner.
-- **Project root against worktree (for large projects)**: one remote session can **attach the project root directly (`direct` mode)** and needs no worktree. That matters for a UE project of 50 GB (Windows NTFS has no APFS `clonefile`, and much of `Content` / `Intermediate` is not in Git). A separate worktree is created on the workspace host only when several remote sessions work on one project at the same time, when several room members work in parallel, or when the user selects `use_worktree`.
+- **Capability discovery**: a computer reports `supports_attached_workspace: bool` (decided live by its `Mounter.CheckAvailable()`) with a status, and the list of its engines, on its device card and in `session_targets`. One whose Kong is too old to keep such chats has the status `old_kong`.
+- **The same project or a copy**: a session works on the project it was asked for, wherever its agent runs. To work on a copy that the other computer has of its own, name that copy's `project_id`: that is an ordinary session there.
+- **Project root against worktree (for large projects)**: a session can **work in the project root directly (`direct` mode)** and needs no worktree. That matters for a UE project of 50 GB (Windows NTFS has no APFS `clonefile`, and much of `Content` / `Intermediate` is not in Git). A separate worktree is created on the workspace host only when several hive members work in parallel, or when the user selects `use_worktree`.
 
 #### What the composer offers for a picked device
 
 - **The computer that runs the agent decides what is offered**: the composer of a new session, of a session and of its side chat, and the editor of a scheduled task, read agents, models, efforts, access modes, sign-ins, limits and slash commands from the picked device. The project, its files and its Git state come from the workspace host.
 - **Skills** are those of the project plus the personal ones of the picked device (`agent.skills.list` without a project).
 - **One remembered choice per project and device**: going back to a device brings its last agent, model and effort back. A device used for the first time starts with the project's choice as far as it has that agent, model and effort, and with its own defaults otherwise.
-- **A session keeps the device it was created with.** The composer of an existing session offers only what that device has. Moving a session to another device (section 8.4) is agreed and not built.
-- **Every list and title shows both computers** of a session that was sent to another one, as one capsule with two parts: the agent's logo in its color with the computer it runs on, then a folder with the computer that has the files. It is in the rows and hover card of the sidebar, the title bar, the details panel, the overview and on the phone, and its tooltip says the same in a sentence. A session that stays on one computer keeps the plain machine icon, so a capsule always means that the agent runs elsewhere.
-- **The agent's part stands alone** next to the model in the composer, where the project at the other end of the row belongs to the computer with the files; in one-line rows and next to a pending badge, where there is no room for two names; and for a session in `remote_native` mode, because the agent works on the copy on its own computer. A one-line row with a pending badge shows the computers only in its tooltip.
+- **A session keeps the device it was created with**, which is where it lives. The composer of an existing session offers only what that device has. Moving one to another device by hand is not built ([chat-home.md](chat-home.md) 19).
+- **A session's computer is a capsule** wherever a list or title names it: the agent's logo in its color with the computer it runs on. A session whose project is on another computer adds a second part, a folder with the computer that has the files, so a second part always means that the files are elsewhere. One-line rows keep the first part only. It is in the rows and hover card of the sidebar, the details panel, the overview and on the phone, and its tooltip says where the session works in a sentence.
+- **The agent's part stands alone** next to the model in the composer, where the project at the other end of the row belongs to the computer with the files, and in one-line rows and next to a pending badge, where there is no room for two names. A one-line row with a pending badge shows the computers only in its tooltip.
 - `SessionDevices` of `internal/ui/chat` is the one place that decides the names, and `RenderSessionDevices` of `internal/ui/kit` the one that draws them.
-- **Automatic placement** picks the device when the session starts, so the composer shows what the workspace host has until then.
-- **Not offered when the agent runs on another computer**: manual compaction, native review, hooks and stopping a single background task. They reach into the agent's own process, and only turns travel to another computer.
-- **Scheduled tasks** run on the project's computer, on a picked device, or on one that meets `device_requirements`. The newest choice replaces the earlier one, and a device named together with requirements wins.
+- **Automatic placement** picks the device when the session starts (`mesh.device.pick`), so the composer shows what the workspace host has until then. Any computer can be the one, the workspace host and the one the user is at included.
+- **Every control of a chat works the same**: manual compaction, native review, hooks and stopping a single background task reach the agent's process, which is where the chat is.
+- **Scheduled tasks** run on the task's own computer, on a picked device, or on one that meets `device_requirements`. The newest choice replaces the earlier one, and a device named together with requirements wins.
 
-### 8.2 Session ownership and the `remote.Driver` extension
+### 8.2 Session ownership
 
-- **The workspace host holds the whole truth of the session**: `Project`, `Session`, the worktree lease, the `engine_session_state` history, the approval queue and the room's messages and tasks all stay on the workspace host.
-- **Extending [remote/driver.go](../../internal/agentsvc/remote/driver.go)**:
-  - **Skip the remote `agent.project.add`**: `remote.Driver.OpenSession` first calls `agent.project.add(root_path: cwd)` on the remote side by default. With `cfg.AttachedWorkspace != nil` that call is **skipped** (the `cwd` of the workspace host does not exist on the agent runner, and the project list of its `kong.db` must not be polluted), and `agent.session.create(attached_workspace, ephemeral: true)` is called directly.
-  - An agent runner that receives `attached_workspace` mounts the virtual directory through `Mounter.Mount`, configures `ctrlmcp` to add `workspace_*` and to route `service_*` / `device_*` to the workspace host, starts the engine session with the mount path as `cwd`, and sends progress and approvals back through the existing `SessionEvent` / `PendingRequest` streams.
-  - **Recovery after a restart of either computer**: an ephemeral session on the agent runner is not persisted, and a workspace host that restarts loses its leases. Before every turn the workspace host asks whether the remote session still exists and works on the session's current lease (`AttachedSessionReady`). If not, it forgets that remote session and opens a new mounted one, which gets the earlier conversation through `BuildPortableHistoryHandoff` of [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go).
-  - `TurnDiff`: in attached-workspace mode the workspace host computes the diff from its local project or worktree, and no `git diff` runs across the network on the agent runner.
+- **The agent runner holds the session**: its history, approvals, queue, drafts, pictures, and the agent's own saved session. The **workspace host** holds the project, its worktrees and services, its hives, and one row per session elsewhere that uses the project (`lent_workspaces`, [chat-home.md](chat-home.md) 3.3 and 4.4).
+- **A turn**: the agent runner asks for the lease, mounts it, starts or resumes the agent with the mount path as `cwd`, and offers it `workspace_*`, with `service_*` / `device_*` routed to the workspace host. A turn whose project cannot be shared does not start, and says why.
+- **Recovery after a restart of either computer**: the next turn asks for the lease again and mounts it at the same path. The agent goes on with its saved session, and the workspace host rebuilds nothing.
+- **`TurnDiff`**: made on the agent runner from the file changes the agent reports, with the project's real paths. The changes and Git state of the folder come from the workspace host, and no `git diff` runs through the mount.
 
-### 8.3 Rooms across machines
+### 8.3 Hives across machines
 
-- `room_open` and `room_invite` ([room/tools.go](../../internal/agentsvc/sched/room/tools.go)) take a `computer` for a member. [room_tools.go](../../internal/kongd/room_tools.go) creates that member's session with the computer as its `server_id` and `workspace_attach: attach`.
-- The workspace host gives every remote member its own copy, a local APFS / Git worktree on a branch of the room ([hive.md](hive.md) 4.5), and its own `WorkspaceAttachment`. The agents on the agent runners change their own mounted worktree without getting in each other's way, and the diff is reviewed and merged on the workspace host.
+- `room_open` and `room_invite` ([room/tools.go](../../internal/agentsvc/sched/room/tools.go)) take a `computer` for a member. That member's session is created on it, for the hive's project ([chat-home.md](chat-home.md) 8).
+- The workspace host gives every member that writes its own copy, a local APFS / Git worktree on a branch of the hive ([hive.md](hive.md) 4.5), and a member on another computer its own `WorkspaceAttachment` for it. The members change their own worktree without getting in each other's way, and the diff is reviewed and merged on the workspace host.
 
-### 8.4 Disconnects and switching devices
+### 8.4 Disconnects
 
-- **A short drop or a service restart (under 15 to 30 seconds)**: the `Restarting` grace period, the automatic path switch and the idempotency keys of [mesh-network.md](mesh-network.md) are reused; the VFS lease and the session continue by themselves (section 5.5).
-- **A turn across a lost link**: the workspace host follows the remote session on whatever connection the link has. When the link is back it asks for the session's state. A turn that still runs goes on, one that settled meanwhile settles here too, and one the agent runner no longer knows ends with an error the user can read. The next message goes on as in section 8.2.
-- **Stop while the agent runner is away**: the turn ends on the workspace host at once, and the agent runner is told to stop it when the link is back.
-- **Switching devices (agreed, not built)**: in the same session the user can switch back to the workspace host or to another device that is online, and `BuildPortableHistoryHandoff` of [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go) hands the context over.
+- **A short drop or a service restart (under 15 to 30 seconds)**: the `Restarting` grace period, the automatic path switch and the idempotency keys of [mesh-network.md](mesh-network.md) are reused; the VFS lease and the turn continue by themselves (section 5.5).
+- **The workspace host is away during a turn**: file and command calls fail with that reason and the turn goes on. If it is back within 5 minutes, the turn continues with the same mount. After that Kong stops the turn, keeps what was written, and names the missing computer.
+- **The workspace host is away between turns**: a new message is not sent. Its text stays in the message box, and Kong names the computer that is off ([chat-home.md](chat-home.md) 10).
+- **The device the user looks from loses the agent runner**: the chat and its agent are together, so a turn that runs goes on by itself, and the device catches up when the runner is back.
 
-### 8.5 Cleanup without project leftovers on the agent runner
+### 8.5 Cleanup
 
-1. **Memory**: the VFS cache lives in the memory of the process. When the session closes or the lease is released, the mount is removed and the memory is freed. A lease the host revoked also deletes the runner's ephemeral sessions that worked on it.
-2. **No session in the database**: a remote attached session with `ephemeral: true` is not written to the project list and the session history of the agent runner's `kong.db`. It is not listed either: `ProjectIndexForWire` leaves the runner's copy, its project and its subagents out of what the apps get, and session search and `session_list` skip them. People see the one session on the workspace host. Before the server of a computer stops, the app counts the sessions of other computers whose agent runs there, because the stop would end those turns too.
-3. **No CLI transcript left, following each engine's real process model (login state and shared process pools kept)**:
-   - **Claude Code** ([claude/probe.go](../../internal/agentsvc/claude/probe.go)): **`CLAUDE_CONFIG_DIR` stays as it is** (changing it on macOS changes the hash of the Keychain service name and loses the login state); the native `--no-session-persistence` keeps the transcript off the disk.
-   - **Codex** ([codex/driver.go](../../internal/agentsvc/codex/driver.go)): several sessions share one `codex app-server` process; `thread/start` gets the native `ephemeral: true` (`ThreadStartParams.Ephemeral`), so the thread writes no rollout JSONL.
-   - **Antigravity** ([antigravity/client_service_pin.go](../../internal/agentsvc/antigravity/client_service_pin.go)): several sessions share the `agy` process pool; the runner records the `<conversation-id>` of an ephemeral session and removes `appDataDir/brain/<conversation-id>/` when the session closes.
-   - **Generic ACP / Pi**: the no-persistence option of the CLI is used where there is one. An external CLI without such an option has the cache files of that one session removed by session ID when the session ends; the shared credential paths are not touched.
-4. **Cleanup after a crash**: at every start the agent runner's `kongd` scans `<ws-mount-root>`, its temporary attachment directories and its table of ephemeral `<conversation-id>` entries, and force-unmounts and deletes orphaned mount points and one-session files that an earlier abnormal exit left.
+1. **Memory**: the VFS cache lives in the memory of the process. When the session is settled, archived or deleted, the mount is removed and the memory is freed.
+2. **No project file on the disk of the agent runner.** What stays there is the chat and the agent's own saved session. Both go when the chat is deleted, the saved session as far as the engine allows it.
+3. **After a crash**: at every start `kongd` looks through `<state dir>/ws`, force-unmounts what an earlier run left mounted and removes the empty mount points.
+4. **Before the server of a computer stops**, the app counts the busy chats it holds and those of other computers that work in one of its folders, because the stop interrupts both.
 
 ## 9. Hard invariants and non-goals
 
@@ -492,17 +506,17 @@ Shared decision rules and workspace policy:
 
 - **One mount architecture**: every platform keeps one virtual mount path, FSKit / FUSE3 / WinFsp. There is no MCP-only fallback and no SMB compatibility path for older macOS versions.
 - **Hard confinement to authorized roots**: without `*`, every file access of `wsfs` and `workspace_search` stays inside the `os.Root` handle of the project root or of one explicitly authorized `extra_roots` directory. Paths outside and symbolic links that escape are refused. The wildcard `*` is turned on by the user only, never by default.
-- **No project data on disk**: the disk of an agent runner persists no project source, no object database and no CLI transcript of an attached session.
+- **No project file on disk**: the disk of an agent runner holds no project source and no object database of an attached session. The chat and the agent's saved session are there on purpose ([chat-home.md](chat-home.md) 13).
 - **Causal consistency**: every `workspace_exec` / `workspace_search` / `workspace_git` waits until every write `<= min_write_seq` is on disk. The agent runner invalidates its local VFS cache by the `changed_paths` of the answer before the tool output reaches the model.
 - **The VFS never blocks forever**: on a network timeout or a `Down` Mesh link the VFS answers the kernel with `EIO` / `ETIMEDOUT` within its deadline. An unmount that times out is forced, so an agent runner is never left hanging.
-- **The workspace host holds approvals and background services**: command approval, `service_*` background services and the default target of `device_*` belong to the workspace host. Large files (over 4 MiB) bypass the VFS memory cache and take `LaneBulk`.
-- **One registry, one capability layer, one entry point**: new RPCs are declared in [methods_table.go](../../internal/kongproto/methods_table.go); workspace tools are declared in `ctrlmcp.Gateway`; UI, MCP inside a session, CLI, rooms and scheduled tasks all go through the attached-workspace decision of `agentsvc.Service`. The life cycle of a local worktree keeps following the single busy rule and the protection of unsaved changes of [worktrees.md](worktrees.md).
+- **The workspace host holds background services and enforces the access mode**: `service_*` background services and the default target of `device_*` belong to it, and it refuses what the mode of the lease does not allow. Questions to the user are asked by the agent runner, where the chat is. Large files (over 4 MiB) bypass the VFS memory cache and take `LaneBulk`.
+- **One registry, one capability layer, one entry point**: new RPCs are declared in [methods_table.go](../../internal/kongproto/methods_table.go); workspace tools are declared in `ctrlmcp.Gateway`; UI, MCP inside a session, CLI, hives and scheduled tasks all create a session the same way (section 8.1). The life cycle of a local worktree keeps following the single busy rule and the protection of unsaved changes of [worktrees.md](worktrees.md).
 
 ### 9.2 Non-goals
 
 - No content-addressed repository or copy-on-write branch file system of its own (like LayerFS): the Git / APFS worktrees of the workspace host are used directly.
 - No support for macOS older than 26.0 (no `FSGenericURLResource`), and no fallback mode for a confined container that cannot mount.
-- No hooks, build scripts or local `.mcp.json` processes of the repository run on the agent runner.
+- No hooks, build scripts or tool servers of the repository run on the agent runner. They run on the workspace host ([chat-home.md](chat-home.md) 6).
 - A phone (iOS / Android) is not an agent runner node; it stays a client for control and approval.
 
 ## 10. Phases and verification plan
@@ -510,10 +524,10 @@ Shared decision rules and workspace policy:
 | Phase | Scope | Main output | How it is verified |
 | --- | --- | --- | --- |
 | **Phase 1: Tier 1 remote model bridge** | A local agent borrows the AI provider or a local model port of a paired device | `ai.proxy.stream` + the loopback HTTP proxy + remote models in the model picker | `./script/test.sh ./internal/kongd ./internal/aiprovider`; an end-to-end streaming test from a local mock inference endpoint through a two-node in-memory Mesh |
-| **Phase 2: `wsfs`, `workspace_*` and the attach protocol of `remote.Driver` on the workspace host** | The `internal/wsfs` server (leases, `os.Root` confinement, `extra_roots` and `*` authorization, file operations and `read_bulk`, permission bits kept, the `fsnotify` change stream with origin marks, the `.git` view, the sleep lock), `workspace_exec` / `search` / `git` (with cross-OS path mapping and local approval), forwarding of `service_*` / `device_*` / attachments over the two-way Mesh `Link`, session creation without `project.add` and handoff rebuild after a restart in `remote.Driver`, and ephemeral integration without leftovers in each engine | The declarations in `methods_table.go`, `internal/wsfs`, the workspace and scheduling capabilities of `ctrlmcp`, `remote.Driver` and the ephemeral support of each engine | Unit tests for refusing a symbolic link escape, the boundary of `extra_roots` and `*`, refusing writes in `read-only`, cross-OS paths and permission bits, the `write_seq` barrier, self-echo filtering, the no-leftover policy of Claude / Codex / AGY, and the CLI `kong session start --attach-workspace`; fake and replay tests, following the rule not to start real external CLIs |
+| **Phase 2: `wsfs` and `workspace_*` on the workspace host** | The `internal/wsfs` server (leases, `os.Root` confinement, `extra_roots` and `*` authorization, file operations and `read_bulk`, permission bits kept, the `fsnotify` change stream with origin marks, the `.git` view, the sleep lock), `workspace_exec` / `search` / `git` (with cross-OS path mapping), and forwarding of `service_*` / `device_*` over the two-way Mesh `Link`. Who holds the chat came later, with [chat-home.md](chat-home.md) | The declarations in `methods_table.go`, `internal/wsfs`, the workspace and scheduling capabilities of `ctrlmcp` | Unit tests for refusing a symbolic link escape, the boundary of `extra_roots` and `*`, refusing writes in `read-only`, cross-OS paths and permission bits, the `write_seq` barrier and self-echo filtering; fake and replay tests, following the rule not to start real external CLIs |
 | **Phase 3: Shared Go VFS core, Linux FUSE3 and Windows WinFsp** | `internal/wsfsclient` (in-memory LRU, bypass for files over 4 MiB, a write buffer per handle with synchronous write-through in `Flush` / `Fsync`, invalidation, scan-storm protection, no hang on a dropped link, forced unmount) + `mount_linux.go` (pure Go `go-fuse/v2`) + `mount_windows.go` (pure Go `NewLazyDLL` into `winfsp-*.dll`, `CGO_ENABLED=0` kept) + WinFsp in the Windows package | Remote workspaces mount on Linux and Windows and `workspace_*` keeps its causal consistency, without breaking the macOS cross builds | `./script/check-build-matrix.sh` passes + a real `/dev/fuse` integration test on Linux + a mount of an empty directory with WinFsp on a Windows machine or VM, no drive letter clutter, `Flush` write-through, no hang when the network drops, and `go test` for causal consistency |
 | **Phase 4: the macOS FSKit extension (macOS 26.0+)** | `KongFSKitExtension` (`FSUnaryFileSystem` + `FSGenericURLResource`; `FSVolume.DataCacheHandler` from 27.0 on) + the loopback TCP bridge + the marker refresh of section 6.2 on macOS 26 + `MNT_DONTBROWSE` / `.metadata_never_index` + the embedded Developer ID FSKit provisioning profile in [build-creation-bundle.sh](../../script/build-creation-bundle.sh) + the first-enable path through System Settings | A native signed mount on macOS 26.0 and later, with no kext | Acceptance on an isolated macOS 26+ VM through `cua-pool`: the signed extension loads, mounting works, Spotlight does not scan, a dropped network does not hang, unmount and cleanup after a disconnect work; the end-to-end behavior of Claude / Codex / Antigravity / Pi |
-| **Phase 5: Product entry points and rooms across machines** | The session creator of the desktop and mobile apps selects "an agent on another device (attaching the current project)" for a local project; the project settings configure `extra_roots` and `*` (an outside engine found through `.uproject` and similar files is offered for a one-tap confirmation); rooms and scheduled tasks schedule across devices (with `direct` and `worktree`); the copy of both languages stays in sync (`locales/en.json`, `locales/zh-Hans.json`) | UI entry points, configuration and detection of outside directories, the guidance for turning on FSKit, rooms across machines, the copy and `mygo i18n check` | `go tool mygo vet .`, headless `ui.Tester` tests on the diff, and interactive acceptance through `cua-pool` |
+| **Phase 5: Product entry points and hives across machines** | The session creator of the desktop and mobile apps selects "an agent on another device (attaching the current project)" for a local project; the project settings configure `extra_roots` and `*` (an outside engine found through `.uproject` and similar files is offered for a one-tap confirmation); rooms and scheduled tasks schedule across devices (with `direct` and `worktree`); the copy of both languages stays in sync (`locales/en.json`, `locales/zh-Hans.json`) | UI entry points, configuration and detection of outside directories, the guidance for turning on FSKit, rooms across machines, the copy and `mygo i18n check` | `go tool mygo vet .`, headless `ui.Tester` tests on the diff, and interactive acceptance through `cua-pool` |
 
 ## 11. What was measured, and what is still open
 
@@ -533,7 +547,7 @@ Each row mounted a real workspace through the real mount of that system, with th
 
 The limit of section 6.5 was measured on `build-pc` with a limit of 256 MiB: an allocation of 512 MiB failed after 75 ms, and the allocation of 2,121,713,844,247 bytes that once stopped the machine failed after 1.1 s. The commit charge of the system was 20.4 GB before and after both.
 
-On the same Mac with macOS 27.3, Codex 0.177.4 ran a whole session inside the real mount, twice. It read a file of the project and wrote a new one, which appeared on the workspace host. After the host changed the first file, a second message returned the old content from the conversation and the new content from the file. Deleting the session removed the mount and left no Codex history on the runner.
+On the same Mac with macOS 27.3, Codex 0.177.4 ran a whole session inside the real mount, twice. It read a file of the project and wrote a new one, which appeared on the workspace host. After the host changed the first file, a second message returned the old content from the conversation and the new content from the file. Deleting the session removed the mount and left no Codex history on the runner. That was before the runner kept the chat ([chat-home.md](chat-home.md) 17 has what was tried since).
 
 ### 11.2 Status and settings on macOS 26.5.2
 
@@ -545,7 +559,7 @@ On the same Mac with macOS 27.3, Codex 0.177.4 ran a whole session inside the re
 ### 11.3 Not verified
 
 - **The WinFsp installer step on Windows.** `build-windows.sh` ran from end to end, and its installer holds `drivers/winfsp/winfsp.msi` with the pinned SHA-256. The script compiled into that installer was read back: the step comes last in the install section, after the files are in place, and starts `$SYSDIR\msiexec.exe` through `runas` unless WinFsp is in `$PROGRAMFILES32\WinFsp`. On `build-pc` Kong found the installed WinFsp in `C:\Program Files (x86)\WinFsp`, whose `InstallDir` is in the 32-bit registry view, and a start that fails is reported as failed. The step itself did not run on a Windows desktop: the UAC prompt, the MSI installing and the machine being ready afterwards are untested, and neither `TestRealWinFspSetup` nor an install of the built installer ran.
-- **Engines other than Codex inside a mount.** Section 11.1 has the Codex run. Claude, Antigravity and Pi were not run inside a mounted workspace.
+- **Engines other than Codex inside a mount.** Section 11.1 has the Codex run. No other engine was run inside a real mount.
 - **A session between two computers with the corrections of section 6.2.** Codex sessions ran between two Macs with the version before them, and showed the faults those corrections are for. The corrections themselves ran on one Mac with a simulated delay.
 - **The corrections of names on macOS 26.** They were measured on macOS 27 only.
 - **A Mac that runs only the server.** A plain server tarball cannot register the extension with the system; that path was not exercised.

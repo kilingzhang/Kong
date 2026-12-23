@@ -98,9 +98,9 @@ func (m *Module) startReviewLocked(lr *liveRoom, from, why string) effects {
 	}
 	reviewer := m.reviewerLocked(lr)
 	if reviewer == "" {
-		stop := "nobody in the room can review the whole"
+		stop := agentproto.RoomWhyNobodyReviews.Text()
 		if why != "" {
-			stop = "the review stopped: " + why
+			stop = agentproto.RoomWhyReviewStopped.Text(why)
 		}
 		if !lr.state.paused {
 			_ = m.commitLocked(lr, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorKong, Why: stop}})
@@ -159,7 +159,7 @@ func (m *Module) FinishReview(ctx context.Context, roomID, member, conclusion st
 
 	merged := ""
 	if own {
-		res, err := m.copies.Finish(ctx, sessionID, branch, "Final review ("+name+")")
+		res, err := m.finishCopy(ctx, lr, sessionID, branch, "Final review ("+name+")")
 		switch {
 		case err != nil:
 			return "", fmt.Errorf("room: Kong could not merge what you put right: %w", err)
@@ -184,6 +184,7 @@ func (m *Module) FinishReview(ctx context.Context, roomID, member, conclusion st
 	if err != nil {
 		return "", err
 	}
+	m.wakeGoalLead(ctx, roomID, member)
 	return "The room has finished with your conclusion." + merged + " It waits for the person; end your turn.", nil
 }
 
@@ -215,24 +216,16 @@ func reviewSection(b *strings.Builder, lr *liveRoom, member, where string) {
 
 // checksLine sums up a task's checks: the last run of each command.
 func checksLine(checks []agentproto.RoomCheck) string {
-	if len(checks) == 0 {
-		return ""
-	}
-	last := map[string]bool{}
-	var order []string
-	for _, c := range checks {
-		if _, seen := last[c.Command]; !seen {
-			order = append(order, c.Command)
-		}
-		last[c.Command] = c.Passed
-	}
 	var parts []string
-	for _, cmd := range order {
+	for _, c := range agentproto.LatestChecks(checks) {
 		state := "passed"
-		if !last[cmd] {
+		if !c.Passed {
 			state = "failed"
 		}
-		parts = append(parts, fmt.Sprintf("`%s` %s", agentproto.TruncateRunes(cmd, 80), state))
+		parts = append(parts, fmt.Sprintf("`%s` %s", agentproto.TruncateRunes(c.Command, 80), state))
+	}
+	if len(parts) == 0 {
+		return ""
 	}
 	return " (checks: " + strings.Join(parts, ", ") + ")"
 }

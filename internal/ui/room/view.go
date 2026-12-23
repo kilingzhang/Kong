@@ -1,8 +1,6 @@
 package room
 
 import (
-	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,18 +12,15 @@ import (
 )
 
 const (
-	// contentMax is the widest the conversation and the cards get (DESIGN.md).
-	contentMax = float32(840)
 	// detailsWidth is the details panel's width; detailsBeside the least pane
 	// width that keeps it beside the room rather than over it.
 	detailsWidth  = float32(304)
 	detailsBeside = float32(860)
-	avatarSize    = float32(28)
+	// barHeight is the height of the hive's bar, and of the panel's beside it.
+	barHeight = float32(46)
 	// quietAfter is how long a busy member goes without a sign of work before
 	// the room says so (docs/specs/hive.md 7.2).
 	quietAfter = 90 * time.Second
-	// groupGap is how long one member's messages in a row stay one group.
-	groupGap = 5 * time.Minute
 )
 
 // view is one frame of one room pane.
@@ -43,8 +38,8 @@ type view struct {
 	beside bool
 }
 
-// Render draws the room pane: its bar, the conversation, what waits on the
-// person, the two cards and the composer, and the details beside or over it.
+// Render draws the room pane as a group chat (docs/specs/hive.md 7.2): its
+// bar, the conversation, the composer, and the details beside or over it.
 func (ctrl *Controller) Render(c *ui.Context, args Args) {
 	rooms := ctrl.host.Rooms()
 	e, ok := rooms.Room(args.RoomKey)
@@ -56,7 +51,7 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 	st := ctrl.pane(args.BlockID, args.RoomKey)
 	if draft, ok := ctrl.drafts[args.RoomKey]; ok {
 		delete(ctrl.drafts, args.RoomKey)
-		st.composer.put = draft
+		st.composer.write(draft)
 	}
 	if ctrl.askDelete[args.RoomKey] {
 		delete(ctrl.askDelete, args.RoomKey)
@@ -74,15 +69,20 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 		delete(ctrl.jumps, args.RoomKey)
 		v.show(find(e))
 	}
-	ui.Row(c.Key("room-pane-" + args.BlockID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
+	// Each hive has a view of its own: going from one to another in the same
+	// pane hands nothing over, neither a place in the conversation nor motion.
+	pane := ui.Row(c.Key("room-pane-" + args.BlockID + "-" + e.Key)).Fill().MinWidth(0).MinHeight(0)
+	pane.Children(func() {
+		defer v.selectionBar(c, pane)
 		ui.Column(c.Key("room-main-" + args.BlockID)).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Children(func() {
 			// On the phone the header above says the room's state and holds
 			// its actions; a Bot's room keeps its bar, for the way back.
 			if !args.Phone || args.Back != nil {
 				v.bar(c)
+				ui.Box(c).FillWidth().Height(1).Shrink(0).Background(v.p.Border)
 			}
 			v.feed(c)
-			v.dock(c)
+			v.foot(c)
 		})
 		if !st.shown.details {
 			return
@@ -119,6 +119,9 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 	if st.confirmBring {
 		v.confirmBring(c)
 	}
+	if st.confirmRemove.open {
+		v.removeDialog(c)
+	}
 }
 
 // renderMissing says why a room does not show: its computer is not
@@ -137,50 +140,58 @@ func (v *view) still(c *ui.Context) bool { return kit.MotionDisabled(v.ctrl.host
 
 // ---- The bar ----
 
-// bar is the room's state, its members, its progress, and the room's own
-// actions: pause or go on, details, and end.
+// bar is the hive as a group chat's head: its picture and how it goes, which
+// open the details, the tasks as a small ring, and pause or go on. The pane's
+// header above it already says the chat's title.
 func (v *view) bar(c *ui.Context) {
 	p, tx, e, st := v.p, v.tx, v.e, v.st
-	padL := float32(16)
+	// The picture stands in line with the title above it and the characters
+	// below, and the menu with the last of the buttons above.
+	padL := v.side() - 5
 	if v.args.Back != nil {
-		padL = 8
+		padL = 6
 	}
-	ui.Row(c.Key("room-bar-"+v.args.BlockID)).FillWidth().Height(40).Shrink(0).Padding(0, 12, 0, padL).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("room-bar-"+v.args.BlockID)).FillWidth().Height(barHeight).Shrink(0).Padding(0, 5, 0, padL).Gap(2).AlignItems(ui.Center).Children(func() {
 		if back := v.args.Back; back != nil {
 			v.iconButton(c, "room-back", kit.BackIcon, tx.RoomBackToChat(), false).OnClick(back)
 		}
-		v.statePill(c)
-		ui.Row(c).Shrink(1).MinWidth(0).Gap(0).AlignItems(ui.Center).Children(func() {
-			shown := 0
-			for _, m := range e.Members {
-				if m.Left {
-					continue
-				}
-				if shown == 5 {
-					ui.Text(c, "+"+strconv.Itoa(len(v.activeMembers())-5)).FontSize(11).TextColor(p.Muted).Margin(0, 0, 0, 6)
-					break
-				}
-				ui.Box(c).Margin(0, 0, 0, float32(min(shown, 1))*-6).Children(func() {
-					v.memberButton(c, "bar-"+m.ID, m, func() { v.avatar(c, m, 24, true) })
-				})
-				shown++
-			}
-		})
-		if len(e.Tasks) > 0 && v.args.PaneW > 420 {
-			ui.Text(c, tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(len(e.Tasks)))).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
+		head := ui.ButtonBase(c.Key("room-details-"+v.args.BlockID)).MinWidth(0).Shrink(1).Height(38).Padding(0, 10, 0, 5).Radius(11).Gap(9).
+			AlignItems(ui.Center).Justify(ui.Start).Label(tx.RoomDetails()).Expanded(st.shown.details)
+		switch {
+		case head.Pressed():
+			head.Background(p.Pressed)
+		case kit.TouchHover(c, head) || st.shown.details:
+			head.Background(p.Hover)
 		}
+		kit.ApplyHoverColorTransition(c, head)
+		head.Children(func() {
+			v.picture(c)
+			text, waiting := v.status(false)
+			tone := v.tones.Secondary
+			if waiting {
+				tone = p.Accent
+			}
+			ui.Column(c).MinWidth(0).Shrink(1).Children(func() {
+				if v.args.Back != nil {
+					ui.Text(c, kit.FirstNonEmptyString(v.ctrl.title(e), tx.RoomOpenTitle())).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+				}
+				ui.Text(c, text).FontSize(kit.FontBody).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+			})
+		})
+		head.OnClick(func() { st.shown.details, st.shown.member = !st.shown.details, "" })
 		ui.Box(c).Grow(1)
+		if e.Starting {
+			// There is nothing to stop or look into yet.
+			return
+		}
+		v.tasksRing(c)
 		if e.Live() {
 			if e.State == agentproto.RoomStatePaused {
-				v.barButton(c, "room-resume", kit.PlayIcon, tx.RoomGoOn(), false, func(done func()) { v.ctrl.host.Rooms().Resume(e.Key, v.doneErr(done)) })
+				v.barButton(c, "room-resume", kit.PlayIcon, tx.RoomGoOn(), func(done func()) { v.ctrl.host.Rooms().Resume(e.Key, v.doneErr(done)) })
 			} else {
-				v.barButton(c, "room-pause", kit.PauseIcon, tx.RoomPause(), false, func(done func()) { v.ctrl.host.Rooms().Pause(e.Key, v.doneErr(done)) })
+				v.barButton(c, "room-pause", kit.PauseIcon, tx.RoomPause(), func(done func()) { v.ctrl.host.Rooms().Pause(e.Key, v.doneErr(done)) })
 			}
 		}
-		v.barButton(c, "room-details", kit.InfoIcon, tx.RoomDetails(), st.shown.details, func(done func()) {
-			st.shown.details = !st.shown.details
-			done()
-		})
 		// A Bot's room is the Bot's work: it ends with the Bot's say, and
 		// stays to back the Bot's card.
 		if e.Bot == "" || e.Live() {
@@ -192,12 +203,25 @@ func (v *view) bar(c *ui.Context) {
 	})
 }
 
+// picture is the hive's picture. The characters of one that just started come
+// into it from the message box it started in.
+func (v *view) picture(c *ui.Context) {
+	var from []ui.ElementTransition
+	if v.e.Starting && !v.still(c) {
+		for _, m := range v.activeMembers() {
+			from = append(from, kit.HiveFaceFlight(c, v.e.ID, m.Name))
+		}
+	}
+	kit.RenderHivePicture(c, Looks(v.e), 28, from...)
+}
+
 // moreItems are the group's menu: its chat as it was before, then ending
 // or deleting the group.
 func (v *view) moreItems() []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
 	if home := v.e.Home; home != "" {
-		items = append(items, kit.ActionSheetItem{Label: v.tx.RoomOpenFullChat(), Run: func() { v.ctrl.host.OpenSession(home) }},
+		chat := kit.AgentSideChatIcon
+		items = append(items, kit.ActionSheetItem{Label: v.tx.RoomOpenFullChat(), Icon: &chat, Run: func() { v.ctrl.host.OpenSession(home) }},
 			kit.ActionSheetItem{Separator: true})
 	}
 	return append(items, removals(v.tx, v.e, v.st)...)
@@ -206,12 +230,13 @@ func (v *view) moreItems() []kit.ActionSheetItem {
 // removals are the menu entries that end or delete a room.
 func removals(tx locales.Messages, e *agentchat.RoomEntry, st *paneState) []kit.ActionSheetItem {
 	var items []kit.ActionSheetItem
+	stop, trash := kit.AgentStopIcon, kit.AgentTrashIcon
 	// A finished hive ends too: that hands its chat back as a plain chat.
 	if e.State != agentproto.RoomStateEnded {
-		items = append(items, kit.ActionSheetItem{Label: tx.RoomEnd(), Destructive: true, Run: func() { st.confirmEnd = true }})
+		items = append(items, kit.ActionSheetItem{Label: tx.RoomEnd(), Icon: &stop, Destructive: true, Run: func() { st.confirmEnd = true }})
 	}
 	if e.Bot == "" {
-		items = append(items, kit.ActionSheetItem{Label: tx.RoomDelete(), Destructive: true, Run: func() { st.confirmDelete = true }})
+		items = append(items, kit.ActionSheetItem{Label: tx.RoomDelete(), Icon: &trash, Destructive: true, Run: func() { st.confirmDelete = true }})
 	}
 	return items
 }
@@ -272,8 +297,8 @@ func (v *view) iconButton(c *ui.Context, key string, icon kit.IconRef, label str
 }
 
 // barButton runs an action once at a time.
-func (v *view) barButton(c *ui.Context, key string, icon kit.IconRef, label string, on bool, run func(done func())) {
-	btn := v.iconButton(c, key, icon, label, on)
+func (v *view) barButton(c *ui.Context, key string, icon kit.IconRef, label string, run func(done func())) {
+	btn := v.iconButton(c, key, icon, label, false)
 	busy := v.st.busy[key]
 	btn.Disabled(busy)
 	btn.OnClick(func() {
@@ -303,86 +328,43 @@ func (v *view) activeMembers() []agentproto.RoomMember {
 	return out
 }
 
-// avatar is a member's agent logo on its agent's tint; a busy one has a dot.
-func (v *view) avatar(c *ui.Context, m agentproto.RoomMember, size float32, ring bool) {
-	p := v.p
-	dark := v.args.Theme.Dark
-	tint := kit.EngineBrandColor(m.Agent, dark, p.Accent, true, false)
-	box := ui.Box(c).Size(size, size).Radius(size / 2).Center().Shrink(0).Background(p.Canvas.Mix(tint, .16))
-	if ring {
-		box.Border(1.5, p.Canvas)
-	}
-	box.Tooltip(m.Name)
-	box.Children(func() {
-		icon := kit.EngineBrandIcon(m.Agent)
-		icon.View(c, kit.EngineBrandOpticalSize(m.Agent, size*.52), tint)
-		if v.memberBusy(m) {
-			dot := size * .3
-			ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(dot, dot).Radius(dot/2).Background(p.Success).Border(1.5, p.Canvas)
-		}
-	})
-}
-
 // ---- The conversation ----
 
 // rows is the conversation, worked out again only when the room changes.
 func (v *view) rows() []feedRow {
 	rev := v.ctrl.host.Rooms().Rev()
 	if v.st.feed.rev != rev || v.st.feed.tx != v.tx || v.st.feed.rows == nil {
-		v.st.feed.rows, v.st.feed.rev, v.st.feed.tx = foldRounds(buildChatFeed(v.e, v.tx, v.fromChat())), rev, v.tx
+		v.st.feed.rows, v.st.feed.rev, v.st.feed.tx = buildChatFeed(v.e, v.tx, v.fromChat()), rev, v.tx
 	}
 	return v.st.feed.rows
 }
 
-// feed draws the conversation and keeps it at its end while the person
-// reads the end.
+// feed draws the conversation, and over its end the way back there.
 func (v *view) feed(c *ui.Context) {
-	st, e := v.st, v.e
-	rows := v.rows()
-	if sc := &st.feed.scroll; !sc.Scrolling() {
-		switch {
-		case sc.Y < st.feed.lastY && sc.Y < sc.MaxY:
-			// Only the person scrolls back from the end (a smaller feed stops at
-			// MaxY). The smallest notch lets go, or the end pulls it back.
-			st.feed.following, st.feed.pinned = false, false
-		case st.feed.following:
-			// The glide to the end ended, or the person's scrolling took over.
-			st.feed.following, st.feed.pinned = false, !sc.Active()
-		case sc.MaxY == st.feed.lastMaxY && sc.Y != st.feed.lastY:
-			// Their own scrolling near the end takes the feed back to it.
-			st.feed.pinned = sc.Y >= sc.MaxY-48
-		}
-		// A feed that follows its end stays there however the conversation
-		// or the room for it changes size.
-		if st.feed.pinned && sc.Y < sc.MaxY {
-			sc.Y = math.MaxFloat32
-		}
+	f, seq := &v.st.feed, v.e.ReadSeq
+	if v.e.Starting && f.landedAt.IsZero() {
+		f.landedAt = v.now
+		// The person goes on writing where the message box went.
+		v.st.composer.focus = !kit.UsesTouchControls(c)
 	}
-	st.feed.lastMaxY, st.feed.lastY = st.feed.scroll.MaxY, st.feed.scroll.Y
-	// New records take the reader to them once any scroll of theirs ends.
-	if e.ReadSeq != st.feed.lastSeq && !st.feed.scroll.Scrolling() {
-		if st.feed.pinned {
-			if st.feed.lastSeq == 0 || v.still(c) {
-				st.feed.scroll.Y = math.MaxFloat32
-			} else {
-				st.feed.scroll.ScrollTo(0, math.MaxFloat32, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
-				st.feed.following = true
-			}
+	if seq != f.lastSeq {
+		// What was there when the pane opened stands; what comes later
+		// appears softly, but not again when the person scrolls back to it.
+		if f.lastSeq > 0 && v.now.Sub(f.freshAt) > freshFor {
+			f.freshSeq = f.lastSeq
 		}
-		st.feed.lastSeq = e.ReadSeq
+		f.freshAt, f.lastSeq = v.now, seq
 	}
-	if st.feed.pinned || st.feed.following || st.feed.seen == 0 {
-		st.feed.seen = e.ReadSeq
-	}
-	if st.feed.following {
-		// The glide aims at the end as the last frame laid it out, and its
-		// last step asks for no frame after it: ask for one, so the feed
-		// still reaches an end that grew on the way.
-		c.Invalidate()
+	if f.seen == 0 || f.list.AtEnd() {
+		f.seen = seq
 	}
 	wrap := ui.Column(c.Key("room-feed-wrap-" + v.args.BlockID)).Grow(1).FillWidth().MinHeight(0)
+	if !v.touch(c) {
+		// On a touch screen a long press on a message offers to copy it.
+		v.selectable(c, wrap)
+	}
 	wrap.Children(func() {
-		v.conversation(c, rows)
+		v.conversation(c, v.shown(v.rows()))
 		// A sliver of conversation has no place for the button.
 		if wrap.Bounds().H >= jumpNeeds {
 			v.jumpPill(c)
@@ -390,26 +372,109 @@ func (v *view) feed(c *ui.Context) {
 	})
 }
 
-// conversation is the scrolling part of the feed.
+// selectable lets the person select and copy the text in el, which holds no
+// other selectable part.
+func (v *view) selectable(c *ui.Context, el ui.Element) ui.Element {
+	el.Selectable()
+	v.ctrl.host.AttachSelection(c, v.args, el)
+	return el
+}
+
+// selectionBar draws what the person can do with the text they selected in
+// the pane.
+func (v *view) selectionBar(c *ui.Context, pane ui.Element) {
+	quote := v.quote
+	if v.e.State == agentproto.RoomStateEnded {
+		quote = nil
+	}
+	v.ctrl.host.RenderSelectionBar(c, v.args, pane, quote)
+}
+
+// quote puts a quote at the end of the message being written. The names in it
+// call nobody.
+func (v *view) quote(text string) {
+	before := strings.TrimRight(v.st.composer.draft, " \n")
+	if before != "" {
+		before += "\n\n"
+	}
+	v.st.composer.write(before + callsNobody(v.tx, text, v.e.Members) + "\n")
+}
+
+// fresh reports a record that came in just now, after the pane opened.
+func (v *view) fresh(seq int64) bool {
+	f := &v.st.feed
+	return f.freshSeq > 0 && seq > f.freshSeq && v.now.Sub(f.freshAt) <= freshFor
+}
+
+// side is the space beside the conversation and the composer.
+func (v *view) side() float32 {
+	if v.args.Phone {
+		return 12
+	}
+	return 20
+}
+
+// conversation is the scrolling part of the feed: the way to what was said
+// before, the rows, and what goes on now. A hive may say thousands of things,
+// so only the rows in view are drawn.
 func (v *view) conversation(c *ui.Context, rows []feedRow) {
-	p, st := v.p, v.st
-	ui.Scroll(c.Key("room-feed-" + v.args.BlockID)).TrackScroll(&st.feed.scroll).Grow(1).FillWidth().MinHeight(0).Label(v.tx.RoomConversation()).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(14, 20, 16, 20).Children(func() {
-			ui.Column(c.Key("room-feed-col")).FillWidth().MaxWidth(contentMax).Children(func() {
-				if len(rows) == 0 {
-					ui.Row(c).FillWidth().Justify(ui.Center).Padding(32, 0).Children(func() {
-						ui.Text(c, v.tx.RoomLoading()).FontSize(12.5).TextColor(p.Muted)
-					})
-					return
-				}
-				v.earlier(c)
-				for i := range rows {
-					v.row(c, rows, i)
+	f := &v.st.feed
+	if len(rows) == 0 {
+		ui.Row(c).FillWidth().Grow(1).Justify(ui.Center).Padding(40, v.side()).Children(func() {
+			ui.Text(c, v.tx.RoomLoading()).FontSize(kit.FontBody).TextColor(v.p.Muted)
+		})
+		return
+	}
+	v.backLands(c)
+	n := len(rows) + 2
+	f.list.FollowEnd, f.list.FollowAnimation = true, nil
+	if v.ctrl.host.Selecting(v.args.BlockID) {
+		// What comes in does not pull the text away the person selected.
+		f.list.HoldPlace()
+	}
+	if !v.still(c) {
+		f.glide = kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c))
+		f.list.FollowAnimation = &f.glide
+	}
+	f.list.Key = func(i int) any {
+		switch i {
+		case 0:
+			return "earlier"
+		case n - 1:
+			return "now"
+		}
+		return rows[i-1].seq
+	}
+	feed := ui.List(c.Key("room-feed-"+v.args.BlockID), &f.list, n, func(i int) {
+		line := ui.Column(c).FillWidth().MinWidth(0).AlignItems(ui.Center)
+		if v.now.Sub(f.landedAt) < landsFor {
+			kit.RiseIn(c, line, 16, landStep*time.Duration(i), v.still(c))
+		}
+		line.Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).MaxWidth(kit.BotChatColumn).Children(func() {
+				switch i {
+				case 0:
+					v.earlier(c)
+				case n - 1:
+					v.ending(c, rows)
+				default:
+					v.row(c, rows, i-1)
 				}
 			})
 		})
 	})
+	// Drawn anew, as when a panel opens beside the hive, the list still knows
+	// the message it showed, or that it showed the end. The offset of before
+	// would take it elsewhere: the messages wrap at another width now.
+	ui.Local(feed, feedPlace{}, func() bool {
+		f.scroll.Y = 0
+		return true
+	})
+	feed.TrackScroll(&f.scroll).Grow(1).FillWidth().MinHeight(0).Padding(8, v.side(), 14, v.side()).Label(v.tx.RoomConversation())
 }
+
+// feedPlace marks the list of a conversation that has its place.
+type feedPlace struct{}
 
 // earlier leads from the group to what was said in its chat before it
 // became a group (docs/specs/hive.md 7.2).
@@ -419,7 +484,7 @@ func (v *view) earlier(c *ui.Context) {
 		return
 	}
 	btn := ui.ButtonBase(c.Key("room-earlier-"+v.args.BlockID)).AlignSelf(ui.Center).Padding(4, 10).Radius(12).Gap(6).AlignItems(ui.Center).
-		Margin(0, 0, 18, 0).Label(tx.RoomEarlierInChat())
+		Margin(4, 0, 6, 0).Label(tx.RoomEarlierInChat())
 	if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 	} else {
@@ -432,8 +497,6 @@ func (v *view) earlier(c *ui.Context) {
 	btn.OnClick(func() { v.ctrl.host.OpenSession(e.Home) })
 }
 
-// fromChat reports a hive that grew out of one of the person's chats, rather
-// than one started fresh, whose first chat Kong made for it.
 // deleteDesc says what stays once the hive is deleted: the chat it grew in
 // (or the Bot's chat) and its branch, when it has them.
 func (v *view) deleteDesc() string {
@@ -449,21 +512,25 @@ func (v *view) deleteDesc() string {
 	return v.tx.RoomDeleteDescPlain()
 }
 
+// fromChat reports a hive that grew out of one of the person's chats, rather
+// than one started fresh, whose first chat Kong made for it.
 func (v *view) fromChat() bool {
 	home, ok := v.ctrl.host.FindSession(v.e.Home)
 	return ok && home.Lineage.Kind != agentproto.LineageKindRoomMember
 }
 
-// changeActions are View changes and, with own copies, Bring into my branch.
-// Until a task changed a file there is nothing to view or bring in.
+// changeActions are View changes and, with own copies, Merge into my branch.
+// Until a task changed a file there is nothing to view or merge.
 func (v *view) changeActions(c *ui.Context, where string) {
-	p, tx, e, st := v.p, v.tx, v.e, v.st
+	tx, e, st := v.tx, v.e, v.st
 	if e.Mode == agentproto.RoomModeEach || e.Branch == "" || len(v.changedFiles()) == 0 {
 		return
 	}
-	ui.Row(c.Key("changes-" + where)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		view := kit.SettingsButton(c, "room-diff-"+where+"-"+v.args.BlockID, p, tx.RoomViewChanges()).Disabled(st.busy["diff"])
-		view.OnClick(func() {
+	merges := e.Files == agentproto.RoomFilesOwn && e.BaseBranch != "" && !e.BroughtAll()
+	// Kept whole: a row too narrow for them beside its words puts them below.
+	ui.Row(c.Key("changes-" + where)).Shrink(0).MaxWidthPercent(100).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		show := kit.ChatButton(c, "room-diff-"+where+"-"+v.args.BlockID, tx.RoomViewChanges(), false).Disabled(st.busy["diff"])
+		kit.BindTouchClick(c, show, func() {
 			st.busy["diff"] = true
 			v.ctrl.host.Rooms().Diff(e.Key, func(d agentproto.RoomDiff, err error) {
 				delete(st.busy, "diff")
@@ -478,22 +545,24 @@ func (v *view) changeActions(c *ui.Context, where string) {
 				v.ctrl.host.ShowDiff(v.args.BlockID, tx.RoomDiffTitleFmt(v.ctrl.title(e)), d)
 			})
 		})
-		// Brought in, and nothing came since: the room keeps that, so the
-		// button stays away after a restart too.
-		brought := e.Brought != nil && e.LastSeq <= e.BroughtSeq
-		if e.Files == agentproto.RoomFilesOwn && e.BaseBranch != "" && !brought {
-			bring := kit.SettingsPrimaryButton(c, "room-bring-"+where+"-"+v.args.BlockID, p, tx.RoomBringFmt(e.BaseBranch)).Disabled(st.busy["bring"])
-			bring.OnClick(func() { st.confirmBring = true })
-		}
-		switch {
-		case st.bringConflict != "" && !brought:
-			ui.Text(c, st.bringConflict).FontSize(12).TextColor(p.Warning).Shrink(1).MinWidth(0)
-		case brought && e.Brought.Commit == "":
-			ui.Text(c, tx.RoomBringNothing()).FontSize(12).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
-		case brought:
-			ui.Text(c, tx.RoomBroughtFmt(shortCommit(e.Brought.Commit), len(e.Brought.Files))).FontSize(12).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
+		if merges {
+			merge := kit.ChatButton(c, "room-bring-"+where+"-"+v.args.BlockID, tx.RoomBringFmt(e.BaseBranch), true).Disabled(st.busy["bring"])
+			kit.BindTouchClick(c, merge, func() { st.confirmBring = true })
 		}
 	})
+}
+
+// changeNote says what became of merging the changes, when it did not simply
+// go in.
+func (v *view) changeNote(c *ui.Context) {
+	e, tx := v.e, v.tx
+	brought := e.BroughtAll()
+	switch {
+	case v.st.bringConflict != "" && !brought:
+		ui.Text(c, v.st.bringConflict).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(v.p.Warning).MinWidth(0)
+	case brought && e.Brought.Commit == "":
+		ui.Text(c, tx.RoomBringNothing()).FontSize(kit.FontLabel).TextColor(v.tones.Secondary).MinWidth(0)
+	}
 }
 
 func (v *view) fileChips(c *ui.Context, files []agentproto.RoomFile) {
@@ -513,7 +582,7 @@ func (v *view) fileChips(c *ui.Context, files []agentproto.RoomFile) {
 }
 
 func (v *view) markdown(c *ui.Context, text string, tone ui.Color, size float32, lines int) {
-	v.ctrl.host.RenderMarkdown(c, MarkdownOpts{BlockID: v.args.BlockID, Source: text, Tone: tone, FontSize: size, MaxLines: lines}).FillWidth().MinWidth(0)
+	v.ctrl.host.RenderMarkdown(c, MarkdownOpts{BlockID: v.args.BlockID, Source: keepLines(text, false), Tone: tone, FontSize: size, MaxLines: lines}).FillWidth().MinWidth(0)
 }
 
 // ---- Confirmations ----
@@ -533,21 +602,25 @@ func (v *view) confirmEnd(c *ui.Context) {
 				if err != nil {
 					return
 				}
-				// The person followed the members' work in the hive, so their
-				// chats do not come back as unread once they fold under it.
-				for _, mem := range e.Members {
-					if !mem.Left && mem.SessionID != "" {
-						v.ctrl.host.MarkRead(mem.SessionID)
-					}
-				}
-				// An ended group hands its chat back to the lead's own
-				// transcript (docs/specs/hive.md 3).
-				if e.Home != "" {
-					v.ctrl.host.OpenSession(e.Home)
-				}
+				v.backToChat()
 			})
 		},
 	})
+}
+
+// backToChat hands the chat of a hive that ended back to the lead's own
+// transcript (docs/specs/hive.md 3).
+func (v *view) backToChat() {
+	// The person followed the members' work in the hive, so their chats do not
+	// come back as unread once they fold under it.
+	for _, m := range v.e.Members {
+		if !m.Left && m.SessionID != "" {
+			v.ctrl.host.MarkRead(m.SessionID)
+		}
+	}
+	if v.e.Home != "" {
+		v.ctrl.host.OpenSession(v.e.Home)
+	}
 }
 
 // confirmDelete deletes the room, then goes back to the chat that opened
@@ -593,20 +666,27 @@ func (v *view) confirmBring(c *ui.Context) {
 		title: tx.RoomBringFmt(e.BaseBranch), desc: tx.RoomBringDescFmt(e.BaseBranch), ok: tx.RoomBringOK(),
 		busy: st.busy["bring"],
 		run: func() {
-			st.busy["bring"] = true
-			v.ctrl.host.Rooms().Bring(e.Key, func(res agentchat.RoomBringResult, err error) {
-				delete(st.busy, "bring")
+			v.bringIn(func(err error) {
 				st.confirmBring = false
-				if err != nil {
-					v.ctrl.fail(tx, err)
-					return
-				}
-				// Brought in, the room records it and shows it from there.
-				st.bringConflict = ""
-				if len(res.Conflicts) > 0 {
-					st.bringConflict = tx.RoomBringConflictFmt(strings.Join(res.Conflicts, ", "))
-				}
+				v.ctrl.fail(tx, err)
 			})
 		},
+	})
+}
+
+// bringIn merges the hive's work into the person's branch. Brought in, the room
+// records it and shows it from there; bringConflict says what stood in the way.
+func (v *view) bringIn(done func(error)) {
+	st, tx := v.st, v.tx
+	st.busy["bring"] = true
+	v.ctrl.host.Rooms().Bring(v.e.Key, func(res agentchat.RoomBringResult, err error) {
+		delete(st.busy, "bring")
+		if err == nil {
+			st.bringConflict = ""
+			if len(res.Conflicts) > 0 {
+				st.bringConflict = tx.RoomBringConflictFmt(strings.Join(res.Conflicts, ", "))
+			}
+		}
+		done(err)
 	})
 }

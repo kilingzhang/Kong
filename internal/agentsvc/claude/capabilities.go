@@ -20,7 +20,6 @@ var (
 	_ agentsvc.ExternalSessionProvider   = (*Driver)(nil)
 	_ agentsvc.HistoryProvider           = (*Driver)(nil)
 	_ agentsvc.SessionForkDriver         = (*Driver)(nil)
-	_ agentsvc.SessionRollbackDriver     = (*Driver)(nil)
 	_ agentsvc.CompactableDriver         = (*Driver)(nil)
 	_ agentsvc.InstanceManagerProvider   = (*Driver)(nil)
 	_ agentsvc.SessionMCPController      = (*Driver)(nil)
@@ -30,7 +29,6 @@ var (
 	_ agentsvc.CachedUsageLimitsProvider = (*Driver)(nil)
 	_ agentsvc.InstanceConfigDirResolver = (*Driver)(nil)
 	_ agentsvc.SessionTitleGenerator     = (*Driver)(nil)
-	_ agentsvc.ResumeAnchorProvider      = (*Driver)(nil)
 	_ agentsvc.BinaryChangeObserver      = (*Driver)(nil)
 	_ agentsvc.TurnSettledObserver       = (*Driver)(nil)
 )
@@ -165,24 +163,6 @@ func (d *Driver) ForkSession(ctx context.Context, sess agentproto.Session, proj 
 	return d.ForkClaudeDriverSession(ctx, sess, proj, opts)
 }
 
-func (d *Driver) RollbackSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error) {
-	if d == nil || d.rt == nil || d.svc == nil {
-		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
-	}
-	return d.rollbackClaudeSession(ctx, sess, numTurns)
-}
-
-func (d *Driver) RevertSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error) {
-	if d == nil || d.rt == nil || d.svc == nil {
-		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
-	}
-	return d.revertClaudeSession(ctx, sess, beforeTurnID)
-}
-
-func (d *Driver) RewindNativeThread(_ context.Context, _ agentproto.Session, _ agentproto.Project, _ string, _ uint32) bool {
-	return false
-}
-
 func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project) error {
 	if d == nil || d.rt == nil {
 		return agentsvc.ErrUnsupportedCapability
@@ -287,15 +267,6 @@ func (d *Driver) GenerateSessionTitle(ctx context.Context, sess agentproto.Sessi
 		return "", agentsvc.ErrUnsupportedCapability
 	}
 	return d.GenerateClaudeSessionTitle(ctx, sess, force)
-}
-
-func (d *Driver) ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount int) string {
-	claudeTID := sess.NativeThreadIDForEngine(agentproto.EngineClaude)
-	if claudeTID == "" {
-		return ""
-	}
-	cfgDir := d.ResolveConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-	return ResolveClaudeResumeSessionAt(cfgDir, claudeTID, keptTurnCount)
 }
 
 func (d *Driver) OnExternalCLIBinaryChanged() {

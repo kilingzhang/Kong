@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -613,69 +614,84 @@ func (c *Client) TranslateBatchToChinese(ctx context.Context, texts []string) ([
 		return out, nil
 	}
 	translatedUnique := make([]string, len(unique))
-	if len(unique) == 1 {
-		res, err := c.AnalyzeToChinese(ctx, unique[0], false)
-		if err != nil {
-			return nil, err
-		}
-		translatedUnique[0] = res.Translation
-	} else {
-		prefix := newMarkerPrefix()
-		maskedSegs := make([]MaskedText, len(unique))
-		maskedInputs := make([]string, len(unique))
-		nextIdx := 0
-		for i, u := range unique {
-			m := maskIntoPrefix(prefix, nextIdx, u, maskOptions{})
-			nextIdx += len(m.Values)
-			maskedSegs[i] = m
-			maskedInputs[i] = m.Text
-		}
-		rawArray, err := json.Marshal(maskedInputs)
-		if err != nil {
-			return nil, err
-		}
-		openTag, closeTag, wrappedUser := wrapTranslationSource(MaskedText{Prefix: prefix, Text: string(rawArray)})
-		system := strings.Join([]string{
-			"You are a high-precision English-to-Simplified-Chinese technical translation engine for interactive developer UI prompts and options.",
-			sourceBoundaryRule(openTag, closeTag),
-			"Translate every string in the JSON array from English into natural, concise Simplified Chinese as a JSON object.",
-			"All entries belong to the same interactive question/approval prompt; keep terminology consistent across all entries.",
-			"Keep every Kong mask token (e.g. " + prefix + "0__) verbatim and in the right grammatical position.",
-			"Preserve line breaks, bullet lists, and Markdown emphasis, and keep technical terms clear.",
-			fmt.Sprintf("Respond strictly with a JSON object {\"translations\": [\"...\", ...]} containing exactly %d strings in the exact same order.", len(unique)),
-		}, "\n")
-		redact := make([]string, 0, len(unique)*2)
-		redact = append(redact, unique...)
-		redact = append(redact, maskedInputs...)
-		content, err := c.chatJSON(ctx, "analyze_batch", system, wrappedUser, analyzeTimeout, redact)
-		if err != nil {
-			return nil, err
-		}
-		var payload struct {
-			Translations []string `json:"translations"`
-		}
-		batchOK := parseJSONObject(content, &payload) == nil && len(payload.Translations) == len(unique)
-		for i, u := range unique {
-			if batchOK {
-				rawTr := strings.TrimSpace(stripSourceBoundaryTags(payload.Translations[i], openTag, closeTag))
-				if rawTr != "" {
-					if restored, rErr := maskedSegs[i].Restore(rawTr); rErr == nil && strings.TrimSpace(restored) != "" {
-						translatedUnique[i] = restored
-						continue
-					}
-				}
+	if len(unique) > 1 {
+		answered, err := c.translateArray(ctx, "analyze_batch", unique, maskOptions{}, func(marker string) []string {
+			return []string{
+				"You are a high-precision English-to-Simplified-Chinese technical translation engine for interactive developer UI prompts and options.",
+				"Translate every string in the JSON array from English into natural, concise Simplified Chinese as a JSON object.",
+				"All entries belong to the same interactive question/approval prompt; keep terminology consistent across all entries.",
+				"Keep every Kong mask token (e.g. " + marker + ") verbatim and in the right grammatical position.",
+				"Preserve line breaks, bullet lists, and Markdown emphasis, and keep technical terms clear.",
 			}
-			// Fallback per segment when batch output shape mismatches or corrupts a marker.
-			res, fErr := c.AnalyzeToChinese(ctx, u, false)
-			if fErr != nil {
-				return nil, fErr
-			}
-			translatedUnique[i] = res.Translation
+		})
+		if err != nil {
+			return nil, err
 		}
+		copy(translatedUnique, answered)
+	}
+	for i, u := range unique {
+		if translatedUnique[i] != "" {
+			continue
+		}
+		// A lone text, or one whose batch answer cannot be used.
+		res, err := c.AnalyzeToChinese(ctx, u, false)
+		if err != nil {
+			return nil, err
+		}
+		translatedUnique[i] = res.Translation
 	}
 	for i, uIdx := range slotToUnique {
 		if uIdx >= 0 {
 			out[i] = translatedUnique[uIdx]
+		}
+	}
+	return out, nil
+}
+
+// translateArray translates texts in one call as a JSON array, so that each
+// answer belongs to its text by position. rules opens the instructions, given
+// an example of the markers that stand for protected text. An answer that
+// cannot be used is "" (all of them when the array does not match).
+func (c *Client) translateArray(ctx context.Context, op string, texts []string, protect maskOptions, rules func(marker string) []string) ([]string, error) {
+	prefix := newMarkerPrefix()
+	masked := make([]MaskedText, len(texts))
+	inputs := make([]string, len(texts))
+	next := 0
+	for i, text := range texts {
+		m := maskIntoPrefix(prefix, next, text, protect)
+		next += len(m.Values)
+		masked[i], inputs[i] = m, m.Text
+	}
+	var array bytes.Buffer
+	enc := json.NewEncoder(&array)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(inputs); err != nil {
+		return nil, err
+	}
+	openTag, closeTag, user := wrapTranslationSource(MaskedText{Prefix: prefix, Text: strings.TrimSpace(array.String())})
+	lines := append(rules(prefix+"0_END"),
+		sourceBoundaryRule(openTag, closeTag),
+		fmt.Sprintf("Respond strictly with a JSON object {\"translations\": [\"...\", ...]} containing exactly %d strings in the exact same order.", len(texts)),
+	)
+	content, err := c.chatStream(ctx, chatCallParams{
+		Op: op, System: strings.Join(lines, "\n"), User: user,
+		IdleTimeout: streamIdleTimeout, TotalTimeout: streamTotalTimeout,
+		Secrets: append(append([]string(nil), texts...), inputs...),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(texts))
+	var payload struct {
+		Translations []string `json:"translations"`
+	}
+	if parseJSONObject(content, &payload) != nil || len(payload.Translations) != len(texts) {
+		return out, nil
+	}
+	for i, answer := range payload.Translations {
+		restored, err := masked[i].Restore(strings.TrimSpace(stripSourceBoundaryTags(answer, openTag, closeTag)))
+		if err == nil {
+			out[i] = strings.TrimSpace(restored)
 		}
 	}
 	return out, nil

@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	deviceTestHostID = "hostid:d3a49483b041a1963293253f83f9bd99"
-	deviceTestNodeID = "host:peer-d3a49483b041a1963293253f83f9bd99"
-	deviceTestProj   = "proj-kong"
+	deviceTestThisHostID = "hostid:a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4"
+	deviceTestHostID     = "hostid:b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3"
+	deviceTestNodeID     = "host:peer-b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3"
+	deviceTestProj       = "proj-kong"
 )
 
 // devicePair is a Mac with DeepSeek on Codex, linked to build-box, which has
@@ -62,7 +63,7 @@ func newDevicePairWith(t *testing.T, others []kongrpc.MeshNodeSummary, sessions 
 			{Model: "opus-remote", DisplayName: "Opus Remote", IsDefault: true, DefaultReasoningEffort: "high", SupportedEfforts: efforts},
 		}},
 	}
-	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
+	gw := newFakeGateway(deviceTestThisHostID)
 	status := func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
 		var in struct {
 			Driver string `json:"driver"`
@@ -80,8 +81,8 @@ func newDevicePairWith(t *testing.T, others []kongrpc.MeshNodeSummary, sessions 
 	gw.Handle("provider.status", status)
 	gw.Handle("provider.refresh", status)
 	creates := make(chan map[string]any, 1)
-	gw.Handle("agent.session.create", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
-		var in map[string]any
+	gw.Handle("agent.session.create", func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
+		in := map[string]any{"sent_to": nodeID}
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, err
 		}
@@ -115,6 +116,21 @@ func newDevicePairWith(t *testing.T, others []kongrpc.MeshNodeSummary, sessions 
 		a.chatCtrl().AgentSelectProjectForPane(blk.ID, deviceTestProj)
 	}
 	return &devicePair{T: t, a: a, tt: newTester(t, a), gw: gw, blk: blk, creates: creates}
+}
+
+// livesOnBuildBox lists chats that live on build-box, where their agent is.
+func (d *devicePair) livesOnBuildBox(sessions ...agentproto.Session) {
+	d.Helper()
+	d.a.gwMgr().RecordServerAgentIndex(deviceTestNodeID, agentproto.IndexSnapshot{Revision: 1, Sessions: sessions})
+}
+
+// openRemoteWork opens a chat in this Mac's project that lives on build-box.
+func (d *devicePair) openRemoteWork() {
+	d.Helper()
+	sess := sentSession("sess-remote", deviceTestProj, "Remote work", deviceTestThisHostID)
+	sess.UserSelection.Model, sess.UserSelection.Effort = "gpt-remote", "low"
+	d.livesOnBuildBox(sess)
+	d.a.chatCtrl().SwitchBlockSession(d.blk, "@"+deviceTestNodeID+"/sess-remote")
 }
 
 func (d *devicePair) pane() *chat.PaneView { return d.a.chatCtrl().State.EnsurePaneView(d.blk.ID) }
@@ -218,9 +234,8 @@ func TestNewSessionOffersTheAgentsOfThePickedDevice(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no session was created")
 	}
-	selection, _ := create["user_selection"].(map[string]any)
-	if create["engine"] != agentproto.EngineClaude || create["model"] != "opus-remote" || selection["server_id"] != deviceTestHostID ||
-		selection["workspace_attach_mode"] != kongproto.WorkspaceAttachModeAttach {
+	if create["engine"] != agentproto.EngineClaude || create["model"] != "opus-remote" || create["sent_to"] != deviceTestNodeID ||
+		create["project_id"] != deviceTestProj || create["project_host"] != deviceTestThisHostID {
 		t.Fatalf("created with %v", create)
 	}
 }
@@ -240,23 +255,37 @@ func TestAutomaticPlacementForgetsThePickedDevice(t *testing.T) {
 	d.showsModel("Default Model · Medium")
 	d.pane().DevicePlacement.Requirements = &kongproto.DeviceRequirements{}
 	d.showsModel("Default Model · High")
-	d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "hello")
-	select {
-	case create := <-d.creates:
-		if create["device_requirements"] == nil || create["user_selection"] != nil {
-			t.Fatalf("automatic placement was sent with a fixed device: %v", create)
+	pick := deviceTestThisHostID
+	d.gw.Handle("mesh.device.pick", func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
+		if string(raw) != `{"requirements":{}}` || nodeID != "" && nodeID != localServerID {
+			return nil, fmt.Errorf("asked %q with %s", nodeID, raw)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("no session was created")
+		return map[string]string{"host_id": pick}, nil
+	})
+	for _, want := range []struct {
+		pick, sentTo string
+		projectHost  any
+	}{{deviceTestThisHostID, "", nil}, {deviceTestHostID, deviceTestNodeID, deviceTestThisHostID}} {
+		pick = want.pick
+		d.pane().DevicePlacement.Requirements = &kongproto.DeviceRequirements{}
+		d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "hello")
+		select {
+		case create := <-d.creates:
+			if create["sent_to"] != want.sentTo || create["project_host"] != want.projectHost {
+				t.Fatalf("Kong picked %s: %v", want.pick, create)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no session was created")
+		}
+		for deadline := time.Now().Add(3 * time.Second); d.pane().Creating.CreatingSession && time.Now().Before(deadline); d.tt.Frame() {
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 }
 
 func TestSessionOnAnotherDeviceOffersItsModels(t *testing.T) {
-	sess := agentproto.Session{
-		ID: "sess-remote", ProjectID: deviceTestProj, Title: "Remote work", Status: "idle", MessageCount: 2,
-		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverCodex, ServerID: deviceTestHostID, Model: "gpt-remote", Effort: "low"},
-	}
-	d := newDevicePair(t, sess)
+	d := newDevicePair(t)
+	d.openRemoteWork()
 	d.showsModel("GPT Remote · Low")
 	d.a.gwMgr().SetComposerSelectionForProjectFull(deviceTestProj, prefs.ComposerProjectSelection{Model: "deepseek-v4.1-flash"})
 	d.pick(agentproto.EngineCodex, "gpt-shared")
@@ -299,17 +328,27 @@ func TestSkillMenuOffersWhatThePickedDeviceHas(t *testing.T) {
 			d.tt.Frame()
 		}
 	}
-	d.tt.Frame()
-	field, ok := d.tt.AccessByRole(ui.RoleTextField, d.a.msg().AgentComposerPlaceholder())
-	if !ok {
-		t.Fatal("no composer")
+	openMenu := func() {
+		t.Helper()
+		d.tt.Frame()
+		field, ok := d.tt.AccessByRole(ui.RoleTextField, d.a.msg().AgentComposerPlaceholder())
+		if !ok {
+			t.Fatalf("no composer, texts=%v", d.tt.Texts())
+		}
+		d.tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
+		d.tt.Type("$")
 	}
-	d.tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
-	d.tt.Type("$")
+	openMenu()
 	offers("mac-notes", "box-deploy")
 	d.pane().DevicePlacement.TargetServerID = deviceTestHostID
 	offers("box-deploy", "mac-notes")
 	d.snapshot("device-selection-05-skills")
+
+	// A chat that lives there has the same ones.
+	d.pane().DevicePlacement.TargetServerID = ""
+	d.openRemoteWork()
+	openMenu()
+	offers("box-deploy", "mac-notes")
 }
 
 func TestScheduledTaskEditorOffersTheModelsOfThePickedDevice(t *testing.T) {

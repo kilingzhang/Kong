@@ -1,91 +1,83 @@
 package room
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 )
 
-// textInset is where a member's text starts: past its logo and the gap.
-const textInset = avatarSize + 10
+const (
+	// groupGap is how long one member's messages in a row stay one group.
+	groupGap = 5 * time.Minute
+	// messageLines is how much of a message shows before the rest folds, and
+	// lastWordLines how much of a conclusion.
+	messageLines  = 12
+	lastWordLines = 18
+)
 
-// cardInset is the width a card's border and padding take from its text.
-const cardInset = 26
-
-// sameGroup reports whether row i follows a short row of the same member
-// closely enough to leave out its name and logo. A long message always
-// says who wrote it, so the reader knows whose words they are in.
-func sameGroup(rows []feedRow, i int) bool {
-	if i == 0 {
-		return false
-	}
-	a, b := rows[i-1], rows[i]
-	if a.author != b.author || !memberKind(a.kind) || !memberKind(b.kind) || isLong(a.text) || isLong(b.text) || a.to != b.to {
-		return false
-	}
-	return time.Duration(b.atMs-a.atMs)*time.Millisecond < groupGap
+// follows reports whether b goes on from a: the same speaker, soon after.
+func follows(a, b feedRow) bool {
+	return a.bubble() && b.bubble() && a.author == b.author && !kit.ChatTimeShows(a.atMs, b.atMs) &&
+		time.Duration(b.atMs-a.atMs)*time.Millisecond < groupGap
 }
 
-// memberKind reports whether a row stands under a member's logo and name.
-func memberKind(k rowKind) bool {
-	return k == rowMember || k == rowStep || k == rowTaskDone || k == rowQuestion
-}
-
+// row draws row i of the conversation, with the time above it after a pause.
 func (v *view) row(c *ui.Context, rows []feedRow, i int) {
 	r := rows[i]
-	grouped := sameGroup(rows, i)
-	top := float32(16)
+	after := i > 0 && follows(rows[i-1], r)
+	before := i+1 < len(rows) && follows(r, rows[i+1])
+	top := float32(12)
 	switch {
-	case i == 0:
+	case i == 0 || kit.ChatTimeShows(rows[i-1].atMs, r.atMs):
 		top = 0
-	case grouped:
-		top = 4
-	case r.kind == rowRound && rows[i-1].kind == rowRound:
-		top = 6
-	case r.kind == rowSystem || r.kind == rowWarn:
-		top = 8
+		ui.Box(c.Key("time-" + strconv.FormatInt(r.seq, 10))).FillWidth().Unselectable().Children(func() {
+			kit.RenderChatTime(c, v.tx, r.atMs, v.now, v.tones.Tertiary)
+		})
+	case after:
+		top = kit.BotBubbleGap
+	case !r.bubble() && !rows[i-1].bubble():
+		top = 3
 	}
-	box := ui.Box(c.Key(r.seq)).FillWidth().Margin(top, 0, 0, 0)
-	// A folded round's line has its question's number: the question, not
-	// the line, is what the person is taken to.
-	if r.kind != rowRound {
-		v.markShown(c, box, r.seq)
-	}
+	box := ui.Box(c.Key(r.seq)).FillWidth().MinWidth(0).Margin(top, 0, 0, 0)
+	kit.FadeIn(c, box, !v.fresh(r.seq) || r.seq == v.st.composer.landed || v.still(c))
+	lit := v.lit(c, r)
 	box.Children(func() {
 		switch r.kind {
 		case rowPerson:
-			v.personRow(c, r)
-		case rowMember:
-			v.memberRow(c, r, grouped, func() { v.message(c, r) })
-		case rowStep:
-			v.memberRow(c, r, grouped, func() { v.stepLine(c, r) })
-		case rowTaskDone:
-			v.memberRow(c, r, grouped, func() { v.taskDoneCard(c, r) })
-		case rowQuestion:
-			v.memberRow(c, r, grouped, func() { v.questionCard(c, r) })
-		case rowFinished:
-			v.conclusion(c, r)
-		case rowRound:
-			v.roundLine(c, r)
-		case rowWarn:
-			v.eventLine(c, r, true)
+			v.personSays(c, r, after, before, lit)
+		case rowSystem, rowWarn:
+			v.eventLine(c, r, lit)
 		default:
-			v.eventLine(c, r, false)
+			v.says(c, says{
+				key: strconv.FormatInt(r.seq, 10), who: r.author, after: after, before: before, lit: lit,
+				wide: isWide(r.text), row: &rows[i],
+			}, func() { v.rowBody(c, r) })
 		}
 	})
 }
 
-// rowsIn draws rows folded under another row.
-func (v *view) rowsIn(c *ui.Context, key string, rows []feedRow) {
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Children(func() {
-		for i := range rows {
-			v.row(c, rows, i)
+// rowBody is what stands in the bubble of a member's row.
+func (v *view) rowBody(c *ui.Context, r feedRow) {
+	switch r.kind {
+	case rowTaskDone:
+		v.taskDone(c, r)
+	case rowQuestion:
+		v.askedBody(c, r)
+	case rowFinished:
+		v.foldText(c, r, lastWordLines)
+		if r.last {
+			v.outcome(c)
 		}
-	})
+	default:
+		v.foldText(c, r, messageLines)
+		v.fileChips(c, r.files)
+	}
 }
 
 // clock is a time of day, the same in every language.
@@ -96,301 +88,350 @@ func clock(ms int64) string {
 	return time.UnixMilli(ms).Format("15:04")
 }
 
-func (v *view) personRow(c *ui.Context, r feedRow) {
-	p := v.p
-	ui.Column(c).FillWidth().AlignItems(ui.End).Gap(4).Children(func() {
-		switch {
-		case r.all:
-			v.chip(c, "→ "+v.tx.RoomCardEveryone())
-		case r.task != "" && v.asker(r) != "":
-			// An answer names whose question it answers.
-			v.chip(c, "↩ "+v.tx.RoomAnswerToFmt(v.asker(r)))
-		case r.to != "" && r.to != agentproto.RoomAuthorPerson:
-			v.toChip(c, r.to)
+// ---- Bubbles ----
+
+// says is how one thing a member says is drawn.
+type says struct {
+	key string
+	who string
+	// after and before say that the same member has a bubble right above, or
+	// right under, this one.
+	after, before bool
+	wide          bool
+	// lit marks the bubble the person was taken to.
+	lit  bool
+	mood pixelart.BotMood
+	// acts lets the character move: it is at the end of the chat, at work.
+	acts bool
+	// row is the row of the conversation it draws, nil for what goes on now.
+	row *feedRow
+}
+
+// says draws a member's bubble beside its character, and its name over the
+// first of several.
+func (v *view) says(c *ui.Context, s says, body func()) {
+	m, known := v.e.Member(s.who)
+	picture := func() {
+		if !known {
+			v.kongFace(c, kit.SpeakerSide)
+			return
 		}
-		bubble := ui.Column(c).MaxWidthPercent(82).MaxWidth(560).MinWidth(0).Shrink(1).Padding(8, 12).Radius(14).Background(v.tones.UserBubbleBg).Tooltip(clock(r.atMs))
-		bubble.Children(func() {
-			v.markdown(c, r.text, p.Text, 14, 0)
-			v.fileChips(c, r.files)
+		v.memberButton(c, "pic-"+s.key, m, func() { v.actingFace(c, m, kit.SpeakerSide, s.mood, !s.acts || v.still(c)) }).
+			Radius(kit.BotPictureRadius(kit.SpeakerSide)).TabStop(false)
+	}
+	if s.after {
+		picture = nil
+	}
+	kit.RenderSpeaker(c, false, picture, func() {
+		if !s.after {
+			v.speakerName(c, s.key, m, known)
+		}
+		row := ui.Row(c.Key("bubble-row-" + s.key)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center)
+		row.Children(func() {
+			bubble := kit.RenderChatBubble(c, "bubble-"+s.key, kit.ChatBubble{After: s.after, Before: s.before, Glass: v.glass()}).Shrink(1).Gap(6)
+			if s.wide {
+				bubble.MaxWidth(kit.BotChatColumn)
+			}
+			ink := v.p.Muted
+			if known {
+				ink = kit.HiveInk(lookOf(v.e, m.ID), v.args.Theme.Dark)
+			}
+			v.light(c, bubble, false, s.lit, ink)
+			bubble.Children(body)
+			if s.row != nil {
+				v.aside(c, row, bubble, *s.row)
+			}
 		})
-		if line := v.delivery(r); line != "" {
-			ui.Text(c, line).FontSize(11.5).TextColor(p.Tertiary).SingleLine().Ellipsis("…").MaxWidth(560)
+	})
+}
+
+// glass reports that the window's material shows behind the chat.
+func (v *view) glass() bool { return v.ctrl.host.Material() == 0 && !v.args.Phone }
+
+// speakerName is a member's name in its color, with its computer when the
+// members are on several.
+func (v *view) speakerName(c *ui.Context, key string, m agentproto.RoomMember, known bool) {
+	ui.Row(c.Key("name-row-"+key)).Unselectable().MinWidth(0).Gap(6).AlignItems(ui.Baseline).Margin(0, 0, 2, kit.BubblePad).Children(func() {
+		if !known {
+			ui.Text(c, "Kong").FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(v.p.Muted).SingleLine()
+			return
+		}
+		ink := kit.HiveInk(lookOf(v.e, m.ID), v.args.Theme.Dark)
+		v.memberButton(c, "name-"+key, m, func() {
+			ui.Text(c, m.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ink).SingleLine()
+		})
+		if m.ComputerName != "" && v.multiComputer() {
+			ui.Text(c, m.ComputerName).FontSize(kit.FontLabel).TextColor(v.p.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		}
 	})
 }
 
-// asker names the member whose question about r's task the person answers.
-func (v *view) asker(r feedRow) string {
-	id := r.to
-	if id == "" || id == agentproto.RoomAuthorPerson {
-		if t, ok := v.e.Task(r.task); ok {
-			id = t.Holder
-		}
-	}
-	if m, ok := v.e.Member(id); ok {
-		return m.Name
-	}
-	return ""
+// personSays draws the person's own message, on the right.
+func (v *view) personSays(c *ui.Context, r feedRow, after, before, lit bool) {
+	v.personBubble(c, strconv.FormatInt(r.seq, 10), r, after, before, lit)
 }
 
-// delivery says under the person's word who answers it, and that the
-// others read it when they next act (docs/specs/hive.md 4.3).
-func (v *view) delivery(r feedRow) string {
-	tx := v.tx
-	if !r.said || r.task != "" {
-		return ""
-	}
-	active := r.members
-	if active == 0 {
-		active = len(v.activeMembers())
-	}
-	if r.all {
-		return tx.RoomDeliveredAllFmt(active)
-	}
-	to := r.to
-	if to == "" {
-		to = v.e.Lead
-	}
-	m, ok := v.e.Member(to)
-	if !ok {
-		return ""
-	}
-	if active <= 1 {
-		return tx.RoomDeliveredAloneFmt(m.Name)
-	}
-	return tx.RoomDeliveredFmt(m.Name)
-}
-
-// memberRow puts a member's logo, name, agent, and time before the first of
-// its rows in a group, and keeps the rest of the group under it.
-func (v *view) memberRow(c *ui.Context, r feedRow, grouped bool, body func()) {
-	p := v.p
-	m, known := v.e.Member(r.author)
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Box(c).Width(avatarSize).Shrink(0).Children(func() {
-			if !grouped {
-				if known {
-					v.memberButton(c, "row-"+strconv.FormatInt(r.seq, 10), m, func() { v.authorAvatar(c, m, known, avatarSize) }).TabStop(false)
-				} else {
-					v.authorAvatar(c, m, known, avatarSize)
-				}
-			}
-		})
-		col := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3)
-		hovered := kit.TouchHover(c, col)
-		col.Children(func() {
-			if !grouped {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Baseline).Children(func() {
-					name := func() {
-						ui.Text(c, v.names.of(r.author)).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
-					}
-					if known {
-						v.memberButton(c, "name-"+strconv.FormatInt(r.seq, 10), m, name)
-					} else {
-						name()
-					}
-					if known && m.ID == v.e.Lead {
-						v.leadTag(c)
-					}
-					if known && m.Agent != "" && engineName(m.Agent) != m.Name {
-						ui.Text(c, engineName(m.Agent)).FontSize(11.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
-					}
-					if known && m.ComputerName != "" && v.multiComputer() {
-						ui.Text(c, m.ComputerName).FontSize(11.5).TextColor(p.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					}
-					ui.Text(c, clock(r.atMs)).FontSize(11).TextColor(p.Tertiary).SingleLine().Shrink(0)
-					if r.kind == rowMember && r.to != "" && r.to != agentproto.RoomAuthorPerson {
-						v.toChip(c, r.to)
-					}
-					// Reply writes back to the member that said it.
-					if known && !m.Left && r.kind == rowMember && v.e.State != agentproto.RoomStateEnded && !v.args.Phone {
-						ui.Box(c).Grow(1)
-						reply := ui.ButtonBase(c.Key("reply-"+strconv.FormatInt(r.seq, 10))).Padding(1, 7).Radius(6).Shrink(0).Label(v.tx.RoomReply())
-						if !hovered && !reply.Focused() {
-							reply.Opacity(0)
-						} else if kit.TouchHover(c, reply) {
-							reply.Background(p.Hover)
-						}
-						reply.Children(func() {
-							ui.Text(c, v.tx.RoomReply()).FontSize(11.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-						})
-						reply.OnClick(func() { v.talkTo(m) })
-					}
+// personBubble is something the person said. Until the conversation has it, it
+// is nothing to copy or reply to.
+func (v *view) personBubble(c *ui.Context, key string, r feedRow, after, before, lit bool) {
+	row := ui.Row(c.Key("bubble-row-" + key)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End)
+	row.Children(func() {
+		bubble := func() ui.Element {
+			el := kit.RenderChatBubble(c, "bubble-"+key, kit.ChatBubble{Mine: true, After: after, Before: before}).Shrink(1)
+			v.light(c, el, true, lit, ui.Hex("#ffffff"))
+			return el.Children(func() {
+				kit.InUserBubble(c, v.ctrl.host.DarkPalette(), func(t *ui.Theme, p kit.Palette) {
+					in := *v
+					in.p, in.tones, in.args.Theme, in.args.Palette = p, v.ctrl.host.AgentTones(t, p), t, p
+					ui.Column(c).MinWidth(0).Gap(6).Children(func() {
+						in.foldText(c, r, messageLines)
+						in.fileChips(c, r.files)
+					})
 				})
+			})
+		}
+		switch {
+		case r.seq == 0:
+			bubble().MaxWidthPercent(88)
+		case v.touch(c):
+			v.aside(c, row, bubble().MaxWidthPercent(88), r)
+		default:
+			v.aside(c, row, ui.Element{}, r)
+			bubble()
+		}
+	})
+}
+
+// light tints the bubble the person was taken to with ink, for a moment.
+func (v *view) light(c *ui.Context, bubble ui.Element, mine, lit bool, ink ui.Color) {
+	kit.ApplyHoverColorTransition(c, bubble)
+	switch bg, _ := kit.BubbleColors(v.args.Theme.Dark, mine); {
+	case lit && mine:
+		bubble.Background(bg.Mix(ink, .24))
+	case lit:
+		// Over the page and not over the bubble's own blue, which would dull it.
+		bubble.Background(v.p.SurfaceRaised.Mix(ink, .22))
+	}
+}
+
+func (v *view) touch(c *ui.Context) bool { return v.args.Phone || kit.UsesTouchControls(c) }
+
+// aside puts a message's time and Reply next to its bubble while the pointer
+// is over it; on a touch screen a long press on the bubble finds them.
+func (v *view) aside(c *ui.Context, row, bubble ui.Element, r feedRow) {
+	tx, p := v.tx, v.p
+	key := strconv.FormatInt(r.seq, 10)
+	m, known := v.e.Member(r.author)
+	replies := known && !m.Left && v.e.State != agentproto.RoomStateEnded
+	if v.touch(c) {
+		text := r.text
+		v.ctrl.host.AttachContextMenu(c, p, bubble, "room-bubble-menu-"+v.args.BlockID+"-"+key, clock(r.atMs), func() []kit.ActionSheetItem {
+			icon := kit.CopyIcon
+			items := []kit.ActionSheetItem{{Label: tx.AgentCopyMessage(), Icon: &icon, Run: func() { c.Services().WriteClipboard(text) }}}
+			if replies {
+				items = append(items, kit.ActionSheetItem{Label: tx.RoomReply(), Run: func() { v.talkTo(m) }})
 			}
-			body()
+			return items
 		})
-	})
-}
-
-// toChip names the one member a message is for.
-func (v *view) toChip(c *ui.Context, to string) {
-	v.chip(c, "→ "+v.names.of(to))
-}
-
-// chip is a small accent label above or beside a message.
-func (v *view) chip(c *ui.Context, text string) {
-	p := v.p
-	ui.Box(c).Padding(0, 6).Radius(6).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(11.5).FontWeight(500).TextColor(p.Accent).SingleLine()
-	})
-}
-
-// authorAvatar is a member's logo, or Kong's sign for anybody else.
-func (v *view) authorAvatar(c *ui.Context, m agentproto.RoomMember, known bool, size float32) {
-	if known {
-		v.avatar(c, m, size, false)
 		return
 	}
-	p := v.p
-	ui.Box(c).Size(size, size).Radius(size / 2).Center().Background(p.SurfaceSubtle).Children(func() {
-		kit.AgentCollabIcon.View(c, size/2, p.Muted)
-	})
-}
-
-// multiComputer reports whether the members are on more than one computer,
-// so that naming each one's computer says something.
-func (v *view) multiComputer() bool {
-	first := ""
-	for _, m := range v.e.Members {
-		name := kit.FirstNonEmptyString(m.Computer, m.ComputerName)
-		if first == "" {
-			first = name
-		} else if name != first {
-			return true
+	box := ui.Row(c.Key("beside-" + key)).Unselectable().Shrink(0).Gap(2).AlignItems(ui.Center)
+	focused := false
+	box.Children(func() {
+		when := func() {
+			ui.Text(c, clock(r.atMs)).FontSize(kit.FontCaption).FontFeatures("tnum").TextColor(v.tones.Tertiary).SingleLine().Margin(0, 3)
 		}
-	}
-	return false
-}
-
-func (v *view) message(c *ui.Context, r feedRow) {
-	text := r.text
-	if r.to != "" {
-		text = leadingMention(text, v.names.of(r.to))
-	}
-	v.foldText(c, r.seq, text, 14, 0, 5, false)
-	v.fileChips(c, r.files)
-}
-
-func (v *view) stepLine(c *ui.Context, r feedRow) {
-	p := v.p
-	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(5, 5).Radius(3).Background(p.Tertiary).Shrink(0)
-		text := r.text
-		if t := v.names.task(r.task); r.task != "" && t != "" {
-			text = t + " · " + text
-		}
-		ui.Text(c, text).FontSize(12.5).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
-	})
-}
-
-// eventLine is a quiet line in line with the members' text: joins, tasks
-// added and taken, pauses. A line that needs a look stands on a tint.
-func (v *view) eventLine(c *ui.Context, r feedRow, warn bool) {
-	p := v.p
-	mark := "·"
-	switch {
-	case r.added > 0:
-		mark = "+"
-	case r.take:
-		mark = "→"
-	}
-	ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, textInset).Children(func() {
-		line := ui.Row(c).MaxWidthPercent(100).MinWidth(0).Gap(7).AlignItems(ui.Start).Tooltip(clock(r.atMs))
-		tone := v.tones.Secondary
-		if warn {
-			tone = p.WarningOnContainer
-			line.Padding(4, 10).Radius(8).Background(p.WarningContainer)
-		}
-		line.Children(func() {
-			if !warn {
-				ui.Text(c, mark).FontSize(12.5).TextColor(p.Tertiary).Width(10).Shrink(0)
+		if replies {
+			reply := ui.ButtonBase(c.Key("reply")).Padding(3, 8).Radius(8).Shrink(0).Label(tx.RoomReply())
+			focused = reply.Focused()
+			if kit.TouchHover(c, reply) || focused {
+				reply.Background(p.Hover)
 			}
-			ui.Text(c, r.text).FontSize(12.5).TextColor(tone).Shrink(1).MinWidth(0)
-		})
+			kit.ApplyHoverColorTransition(c, reply)
+			reply.Children(func() {
+				ui.Text(c, tx.RoomReply()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
+			})
+			reply.OnClick(func() { v.talkTo(m) })
+		}
+		when()
 	})
-}
-
-// card is the surface of the rows that carry a result or a question.
-func (v *view) card(c *ui.Context, key any, accent ui.Color, body func()) {
-	card := ui.Column(c.Key(key)).FillWidth().Padding(10, 12).Gap(7).Radius(13).Background(v.tones.CardBg).Border(1, v.tones.CardBorder)
-	if accent != (ui.Color{}) {
-		card.Border(1, accent.Alpha(.4))
+	if !row.Hovered() && !focused {
+		box.Opacity(0)
 	}
-	card.Children(body)
 }
 
-func (v *view) taskDoneCard(c *ui.Context, r feedRow) {
+// ---- What stands in a bubble ----
+
+// taskDone is a member finishing a task: which, what came of it, and how its
+// checks went. Everything else about the task is in the task list.
+func (v *view) taskDone(c *ui.Context, r feedRow) {
 	p, tx := v.p, v.tx
 	task, _ := v.e.Task(r.task)
-	v.card(c, "done-card", ui.Color{}, func() {
-		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			kit.StatusDoneIcon.View(c, 14, p.Success).Shrink(0)
-			ui.Text(c, tx.RoomFinishedTaskFmt(v.names.task(r.task))).FontSize(13).FontWeight(600).TextColor(p.Text).Shrink(1).MinWidth(0)
-		})
-		if strings.TrimSpace(r.text) != "" {
-			v.foldText(c, r.seq, r.text, 13.5, cardInset, 5, false)
+	ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		kit.StatusDoneIcon.View(c, 13, p.Success).Shrink(0)
+		ui.Text(c, tx.RoomFinishedTaskFmt(v.names.quoted(r.task))).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(v.tones.Secondary).Shrink(1).MinWidth(0)
+	})
+	if r.text != "" {
+		v.foldText(c, r, messageLines)
+	}
+	if len(task.Checks) > 0 || len(task.Changed) > 0 {
+		ui.Box(c).MinWidth(0).Margin(2, 0, 0, 0).Children(func() { v.checkedLine(c, task.Checks, len(task.Changed)) })
+	}
+}
+
+// checkedLine says in a few words whether the checks passed and how many
+// files changed.
+func (v *view) checkedLine(c *ui.Context, checks []agentproto.RoomCheck, files int) {
+	p, tx := v.p, v.tx
+	checks = agentproto.LatestChecks(checks)
+	if len(checks) == 0 && files == 0 {
+		return
+	}
+	failed := 0
+	var ran []string
+	for _, ch := range checks {
+		if !ch.Passed {
+			failed++
 		}
-		v.checkChips(c, task.Checks)
+		ran = append(ran, ch.Command)
+	}
+	line := ui.Row(c.Key("checked")).Unselectable().MinWidth(0).Gap(5).AlignItems(ui.Center).Wrap()
+	if len(ran) > 0 {
+		line.Tooltip(strings.Join(ran, "\n"))
+	}
+	line.Children(func() {
 		switch {
-		case len(task.Conflicts) > 0:
-			ui.Text(c, tx.RoomMergeConflictFmt(strings.Join(task.Conflicts, ", "))).FontSize(12).TextColor(p.Warning)
-		case task.Merged && task.Commit != "":
-			ui.Text(c, tx.RoomMergedFmt(shortCommit(task.Commit), len(task.Changed))).FontSize(12).TextColor(v.tones.Secondary)
+		case failed > 0:
+			ui.Text(c, tx.RoomSummaryFailedChecksFmt(failed)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Danger).SingleLine()
+		case len(checks) > 0:
+			ui.Text(c, tx.RoomChecksPassed()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Success).SingleLine()
+		}
+		if files > 0 {
+			text := tx.RoomFilesChangedFmt(files)
+			if len(checks) > 0 {
+				text = "· " + text
+			}
+			ui.Text(c, text).FontSize(kit.FontLabel).TextColor(v.tones.Secondary).SingleLine()
 		}
 	})
 }
 
-func shortCommit(commit string) string {
-	if len(commit) > 7 {
-		return commit[:7]
+// outcome closes the hive's last word: how the checks went, and the ways to
+// see the changes and merge them.
+func (v *view) outcome(c *ui.Context) {
+	checks, files := v.e.Checks, len(v.changedFiles())
+	if len(checks) == 0 && files == 0 {
+		return
 	}
-	return commit
+	ui.Box(c).FillWidth().Height(1).Margin(4, 0, 3, 0).Background(v.p.Text.Alpha(.1))
+	ui.Row(c.Key("outcome")).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+		v.checkedLine(c, checks, files)
+		v.changeActions(c, "feed")
+	})
+	v.changeNote(c)
 }
 
-// foldText shows the start of a long text, with a way to read all of it.
-// Agents put their point first (docs/specs/hive.md 4.3), so the start says
-// what the message is about. inset is the width the text gives up to what
-// holds it.
-func (v *view) foldText(c *ui.Context, seq int64, text string, size, inset float32, lines int, readAll bool) {
-	p, st, tx := v.p, v.st, v.tx
-	head, hidden := preview(text, lines, float64(v.textWidth(inset)/size))
-	open := st.feed.expanded[seq]
-	if hidden == 0 || open {
-		head = text
+// askedBody is a member asking the person, with the answers it offers while
+// the question is open.
+func (v *view) askedBody(c *ui.Context, r feedRow) {
+	v.foldText(c, r, messageLines)
+	task, open := v.openQuestion(r)
+	if !open || len(task.Options) == 0 {
+		return
 	}
-	v.markdown(c, head, p.Text, size, 0)
+	ui.Row(c.Key("options")).FillWidth().MinWidth(0).Gap(7).Wrap().Margin(3, 0, 2, 0).Children(func() {
+		for i, option := range task.Options {
+			pill := kit.ChatPill(c, "option-"+strconv.Itoa(i), option).Disabled(v.st.composer.sending)
+			kit.BindTouchClick(c, pill, func() {
+				m, _ := v.e.Member(task.Holder)
+				v.say(option, hearers{to: m.ID, task: task.ID, who: []agentproto.RoomMember{m}, answers: true})
+			})
+		}
+	})
+}
+
+// openQuestion is the task a question row asks about, while it waits for the
+// answer to that very question.
+func (v *view) openQuestion(r feedRow) (agentproto.RoomTask, bool) {
+	task, ok := v.e.Task(r.task)
+	return task, ok && v.e.Live() && asks(task) && strings.TrimSpace(task.Question) == strings.TrimSpace(r.text)
+}
+
+// asks reports whether a task waits for the person's answer.
+func asks(t agentproto.RoomTask) bool {
+	return t.State == agentproto.RoomTaskAsking && strings.TrimSpace(t.Question) != ""
+}
+
+// eventLine is a quiet line in the middle: joins, tasks added and started,
+// pauses. One that needs a look stands in the color of a warning.
+func (v *view) eventLine(c *ui.Context, r feedRow, lit bool) {
+	tone := v.tones.Tertiary
+	switch {
+	case lit:
+		tone = v.p.Accent
+	case r.kind == rowWarn:
+		tone = v.p.Warning
+	}
+	v.middle(c, func() {
+		line := ui.Text(c, r.text).FontSize(v.lineSize()).LineHeight(1.45).TextColor(tone).TextAlign(ui.Center).MinWidth(0).MaxWidthPercent(92)
+		line.Unselectable().Tooltip(clock(r.atMs))
+	})
+}
+
+// lineSize is the size of the lines in the middle.
+func (v *view) lineSize() float32 {
+	if v.args.Phone {
+		return 13
+	}
+	return 12
+}
+
+// middle centers body in the chat.
+func (v *view) middle(c *ui.Context, body func()) {
+	ui.Column(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(body)
+}
+
+// ---- Long messages ----
+
+// foldText shows the start of a long message, with a way to read all of it.
+// Agents put their point first (docs/specs/hive.md 4.3), so the start says
+// what the message is about.
+func (v *view) foldText(c *ui.Context, r feedRow, lines int) {
+	st, tx := v.st, v.tx
+	head, hidden := preview(r.show, lines, float64(v.textWidth(isWide(r.text))/14))
+	open := st.feed.expanded[r.seq]
+	if hidden == 0 || open {
+		head = r.show
+	}
+	v.markdown(c, head, v.p.Text, kit.FontReading, 0)
 	if hidden == 0 {
 		return
 	}
 	label := tx.RoomShowAllFmt(hidden)
-	switch {
-	case open:
+	if open {
 		label = tx.RoomShowLess()
-	case readAll:
-		label = tx.RoomReadAll()
 	}
-	v.linkButton(c, "more-"+strconv.FormatInt(seq, 10), label, func() {
+	v.linkButton(c, "more-"+strconv.FormatInt(r.seq, 10), label, func() {
 		if !open {
-			v.holdPlace()
+			// Held at its end, the conversation would push the start of what
+			// opens out of sight.
+			st.feed.list.HoldPlace()
 		}
-		st.feed.expanded[seq] = !open
+		st.feed.expanded[r.seq] = !open
 	})
 }
 
-// holdPlace keeps the conversation where it is while something in it opens:
-// a feed held at its end would push the start of what opened out of sight.
-func (v *view) holdPlace() {
-	v.st.feed.pinned, v.st.feed.following = false, false
-}
-
-// textWidth is the width of the text of a feed row, less inset.
-func (v *view) textWidth(inset float32) float32 {
-	w := v.args.PaneW - 40
-	if v.st.shown.details && !v.args.Phone && v.args.PaneW >= detailsBeside {
+// textWidth is the width of the text in a bubble, or in a wide one.
+func (v *view) textWidth(wide bool) float32 {
+	w := v.args.PaneW - 2*v.side()
+	if v.st.shown.details && v.beside {
 		w -= detailsWidth
 	}
-	return min(w, contentMax) - textInset - inset
+	w = min(w, kit.BotChatColumn) - kit.SpeakerSide - kit.SpeakerGap
+	if !wide {
+		w = min(w, kit.BotBubbleWidth)
+	}
+	return w - 2*kit.BubblePad
 }
 
 // linkButton is a small accent text button.
@@ -405,244 +446,12 @@ func (v *view) linkButton(c *ui.Context, key, label string, run func()) {
 	btn.OnClick(run)
 }
 
-// checkChips shows commands a member ran to check its work, passed or failed:
-// each command once, as its latest run came out.
-func (v *view) checkChips(c *ui.Context, checks []agentproto.RoomCheck) {
-	checks = latestRuns(checks)
-	if len(checks) == 0 {
-		return
-	}
-	p := v.p
-	ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-		for i, ch := range checks {
-			tone, icon := p.Success, kit.StatusDoneIcon
-			if !ch.Passed {
-				tone, icon = p.Danger, kit.StatusErrorIcon
-			}
-			chip := ui.Row(c.Key(i)).Height(22).Padding(0, 8, 0, 6).Radius(6).Gap(5).AlignItems(ui.Center).MinWidth(0).MaxWidthPercent(100).
-				Background(tone.Alpha(.10))
-			if out := strings.TrimSpace(ch.Output); out != "" {
-				chip.Tooltip(agentproto.TruncateRunes(out, 600))
-			}
-			chip.Children(func() {
-				icon.View(c, 12, tone).Shrink(0)
-				ui.Text(c, ch.Command).FontSize(11.5).TextColor(tone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			})
-		}
+// multiComputer reports whether the members are on more than one computer,
+// so that naming each one's computer says something.
+func (v *view) multiComputer() bool {
+	ms := v.e.Members
+	return slices.ContainsFunc(ms, func(m agentproto.RoomMember) bool {
+		// The project's own computer has no name here, and is one too.
+		return kit.FirstNonEmptyString(m.Computer, m.ComputerName) != kit.FirstNonEmptyString(ms[0].Computer, ms[0].ComputerName)
 	})
-}
-
-func (v *view) questionCard(c *ui.Context, r feedRow) {
-	p, tx := v.p, v.tx
-	task, _ := v.e.Task(r.task)
-	open := task.State == agentproto.RoomTaskAsking && strings.TrimSpace(task.Question) == strings.TrimSpace(r.text)
-	accent := ui.Color{}
-	if open {
-		accent = p.Accent
-	}
-	v.card(c, "ask-card", accent, func() {
-		ui.Text(c, tx.RoomAsksYouFmt(v.names.task(r.task))).FontSize(12).FontWeight(500).TextColor(v.tones.Secondary)
-		v.markdown(c, r.text, p.Text, 14, 0)
-		if open {
-			ui.Text(c, tx.RoomAnswerBelow()).FontSize(12).TextColor(p.Accent)
-		}
-	})
-}
-
-// ---- Rounds and conclusions ----
-
-// chevronAngle turns a fold's chevron down once the fold is open.
-func chevronAngle(open bool) float32 {
-	if open {
-		return 90
-	}
-	return 0
-}
-
-// foldOpen reports whether a fold of the conversation is open.
-func (v *view) foldOpen(key string) bool { return v.st.feed.open[key] }
-
-func (v *view) toggleFold(key string) {
-	if v.st.feed.open == nil {
-		v.st.feed.open = map[string]bool{}
-	}
-	if !v.st.feed.open[key] {
-		v.holdPlace()
-	}
-	v.st.feed.open[key] = !v.st.feed.open[key]
-}
-
-// conclusion is a conclusion of the room: who wrote it and how many answers
-// it stands for, its start, and the answers and the rest of its round
-// folded under it. The latest one carries the room's checks and changes.
-func (v *view) conclusion(c *ui.Context, r feedRow) {
-	p, tx, e := v.p, v.tx, v.e
-	name := v.names.of(r.author)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(0, 0, 0, textInset).Children(func() {
-		v.card(c, "conclusion-"+strconv.FormatInt(r.seq, 10), p.Success, func() {
-			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-				kit.AgentSettleCheckIcon.View(c, 14, p.Success).Shrink(0)
-				ui.Text(c, tx.RoomConclusion()).FontSize(13).FontWeight(600).TextColor(p.Text).Shrink(0)
-				by := "· " + name
-				if len(r.answers) > 0 {
-					by = "· " + tx.RoomConclusionByFmt(name, len(r.answers))
-				}
-				ui.Text(c, by).FontSize(12).TextColor(v.tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				ui.Box(c).Grow(1)
-				ui.Text(c, clock(r.atMs)).FontSize(11).TextColor(p.Tertiary).SingleLine().Shrink(0)
-			})
-			if strings.TrimSpace(r.text) != "" {
-				v.foldText(c, r.seq, r.text, 14, cardInset, 7, false)
-			}
-			if r.last {
-				v.checkChips(c, e.Checks)
-				v.changeActions(c, "feed")
-			}
-			if len(r.answers) > 0 {
-				v.answers(c, r)
-			}
-		})
-		if len(r.work) > 0 {
-			v.workFold(c, r)
-		}
-	})
-}
-
-// answers folds the members' own answers under a conclusion: one line with
-// their logos until opened, then each answer's start with a way to read all.
-func (v *view) answers(c *ui.Context, r feedRow) {
-	p, tx := v.p, v.tx
-	key := "answers-" + strconv.FormatInt(r.seq, 10)
-	open := v.foldOpen(key)
-	var names []string
-	var who []agentproto.RoomMember
-	seen := map[string]bool{}
-	for _, a := range r.answers {
-		if seen[a.author] {
-			continue
-		}
-		seen[a.author] = true
-		names = append(names, v.names.of(a.author))
-		if m, ok := v.e.Member(a.author); ok {
-			who = append(who, m)
-		}
-	}
-	ui.Box(c).FillWidth().Height(1).Background(v.tones.CardBorder)
-	label := tx.RoomAnswersFmt(joinNames(tx, names), len(r.answers))
-	btn := ui.ButtonBase(c.Key(key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Padding(2, 0).Label(label).Expanded(open)
-	btn.Children(func() {
-		ui.Row(c).Shrink(0).Children(func() {
-			for i, m := range who {
-				ui.Box(c).Margin(0, 0, 0, float32(min(i, 1))*-5).Children(func() { v.avatar(c, m, 20, true) })
-			}
-		})
-		tone := v.tones.Secondary
-		if kit.TouchHover(c, btn) {
-			tone = p.Text
-		}
-		ui.Text(c, label).FontSize(12.5).TextColor(tone).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		kit.RenderAgentTraceCompactChevron(c, chevronAngle(open), p.Tertiary)
-	})
-	btn.OnClick(func() { v.toggleFold(key) })
-	if !open {
-		return
-	}
-	ui.Column(c.Key(key + "-list")).FillWidth().MinWidth(0).Gap(10).Children(func() {
-		for _, a := range r.answers {
-			m, known := v.e.Member(a.author)
-			row := ui.Row(c.Key(a.seq)).FillWidth().MinWidth(0).Gap(9).AlignItems(ui.Start)
-			v.markShown(c, row, a.seq)
-			row.Children(func() {
-				v.authorAvatar(c, m, known, 20)
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-						ui.Text(c, v.names.of(a.author)).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
-						ui.Text(c, clock(a.atMs)).FontSize(11).TextColor(p.Tertiary).SingleLine()
-					})
-					v.foldText(c, a.seq, a.text, 13, cardInset+29, 2, true)
-				})
-			})
-		}
-	})
-}
-
-// workFold folds the rest of a concluded round: its tasks and messages.
-func (v *view) workFold(c *ui.Context, r feedRow) {
-	p, tx := v.p, v.tx
-	key := "work-" + strconv.FormatInt(r.seq, 10)
-	open := v.foldOpen(key)
-	messages := 0
-	for _, w := range r.work {
-		if w.kind == rowMember || w.kind == rowPerson {
-			messages++
-		}
-	}
-	label := tx.RoomWorkFmt(r.tasks, messages)
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Radius(11).Border(1, v.tones.CardBorder).Padding(2, 12).Children(func() {
-		btn := ui.ButtonBase(c.Key(key+"-toggle")).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Padding(6, 0).Label(label).Expanded(open)
-		btn.Children(func() {
-			tone := v.tones.Secondary
-			if kit.TouchHover(c, btn) {
-				tone = p.Text
-			}
-			ui.Text(c, label).FontSize(12.5).TextColor(tone).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-			kit.RenderAgentTraceCompactChevron(c, chevronAngle(open), p.Tertiary)
-		})
-		btn.OnClick(func() { v.toggleFold(key) })
-		if open {
-			ui.Box(c).FillWidth().Padding(4, 0, 12, 0).Children(func() { v.rowsIn(c, key+"-rows", r.work) })
-		}
-	})
-}
-
-// roundLine is an earlier round in one line: the person's question, the
-// start of its conclusion, and how many answers or tasks it had. Opened, it
-// shows the round as it was.
-func (v *view) roundLine(c *ui.Context, r feedRow) {
-	p, tx := v.p, v.tx
-	key := "round-" + strconv.FormatInt(r.seq, 10)
-	open := v.foldOpen(key)
-	meta := tx.RoomRoundAnswersFmt(len(r.answers))
-	if r.tasks > 0 {
-		meta = tx.RoomRoundTasksFmt(r.tasks)
-	}
-	question := firstLine(r.text)
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(4).Children(func() {
-		btn := ui.ButtonBase(c.Key(key+"-line")).FillWidth().MinWidth(0).Gap(9).AlignItems(ui.Center).Justify(ui.Start).
-			Padding(8, 12).Radius(11).Background(v.tones.CardBg).Border(1, v.tones.CardBorder).Label(question).Expanded(open)
-		if kit.TouchHover(c, btn) {
-			btn.Background(p.Hover)
-		}
-		kit.ApplyHoverColorTransition(c, btn)
-		btn.Children(func() {
-			kit.AgentSettleCheckIcon.View(c, 13, p.Success).Shrink(0)
-			ui.Text(c, question).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidthPercent(40).Shrink(0)
-			ui.Text(c, r.summary).FontSize(12.5).TextColor(v.tones.Secondary).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-			if v.args.PaneW > 520 {
-				ui.Text(c, meta).FontSize(12).TextColor(p.Tertiary).SingleLine().Shrink(0)
-			}
-			kit.RenderAgentTraceCompactChevron(c, chevronAngle(open), p.Tertiary)
-		})
-		btn.OnClick(func() { v.toggleFold(key) })
-		if open {
-			ui.Box(c).FillWidth().Padding(6, 0, 14, 0).Children(func() { v.rowsIn(c, key+"-rows", r.inner) })
-		}
-	})
-}
-
-// latestRuns keeps each command's latest run, in the order the commands
-// first ran, so a check run again after a fix shows once, as it ended.
-func latestRuns(checks []agentproto.RoomCheck) []agentproto.RoomCheck {
-	at := map[string]int{}
-	var out []agentproto.RoomCheck
-	for _, ch := range checks {
-		k := strings.TrimSpace(ch.Command)
-		if i, ok := at[k]; ok {
-			out[i] = ch
-			continue
-		}
-		at[k] = len(out)
-		out = append(out, ch)
-	}
-	return out
 }

@@ -31,7 +31,6 @@ type LiveSessionSnapshot struct {
 	Active             bool
 	Driver             string
 	ProviderInstanceID string
-	ServerID           string
 	NativeThreadID     string
 	Cwd                string
 	RuntimeMode        string
@@ -83,13 +82,12 @@ func (svc *ProviderSwitchService) Evaluate(sess agentproto.Session, live LiveSes
 	if live.Active {
 		liveDriver := strings.ToLower(strings.TrimSpace(live.Driver))
 		liveInst := strings.TrimSpace(live.ProviderInstanceID)
-		liveSrv := strings.TrimSpace(live.ServerID)
 		liveMode := agentproto.NormalizeRuntimeMode(live.RuntimeMode)
 		liveCwd := strings.TrimSpace(live.Cwd)
 
-		if !sameDriverVendor(liveDriver, liveInst, liveSrv, normProfile.Driver, normProfile.ProviderInstanceID, normProfile.ServerID) {
+		if !sameDriverVendor(liveDriver, liveInst, normProfile.Driver, normProfile.ProviderInstanceID) {
 			resumeID := ""
-			if existing, ok := sess.NativeThreadIDForInstance(normProfile.Driver, normProfile.ProviderInstanceID, normProfile.ServerID); ok {
+			if existing, ok := sess.NativeThreadIDForInstance(normProfile.Driver, normProfile.ProviderInstanceID); ok {
 				resumeID = existing.NativeThreadID
 			}
 			return TransitionDecision{
@@ -161,9 +159,9 @@ func (svc *ProviderSwitchService) Evaluate(sess agentproto.Session, live LiveSes
 
 	// 2. No live process running: check persisted ProviderThreads on Session.
 	if activeBinding, hasActive := sess.ActiveThread(); hasActive && activeBinding.NativeThreadID != "" {
-		if !sameDriverVendor(activeBinding.Driver, activeBinding.ProviderInstanceID, activeBinding.ServerID, normProfile.Driver, normProfile.ProviderInstanceID, normProfile.ServerID) {
+		if !sameDriverVendor(activeBinding.Driver, activeBinding.ProviderInstanceID, normProfile.Driver, normProfile.ProviderInstanceID) {
 			resumeID := ""
-			if existing, ok := sess.NativeThreadIDForInstance(normProfile.Driver, normProfile.ProviderInstanceID, normProfile.ServerID); ok {
+			if existing, ok := sess.NativeThreadIDForInstance(normProfile.Driver, normProfile.ProviderInstanceID); ok {
 				resumeID = existing.NativeThreadID
 			}
 			return TransitionDecision{
@@ -209,15 +207,10 @@ func (svc *ProviderSwitchService) Evaluate(sess agentproto.Session, live LiveSes
 func SameProfileVendor(a, b agentproto.ExecutionProfile) bool {
 	na := agentproto.NormalizeExecutionProfile(a)
 	nb := agentproto.NormalizeExecutionProfile(b)
-	return sameDriverVendor(na.Driver, na.ProviderInstanceID, na.ServerID, nb.Driver, nb.ProviderInstanceID, nb.ServerID)
+	return sameDriverVendor(na.Driver, na.ProviderInstanceID, nb.Driver, nb.ProviderInstanceID)
 }
 
-func sameDriverVendor(drvA, instA, srvA, drvB, instB, srvB string) bool {
-	normSrvA := normalizeLocalServerID(srvA)
-	normSrvB := normalizeLocalServerID(srvB)
-	if normSrvA != normSrvB {
-		return false
-	}
+func sameDriverVendor(drvA, instA, drvB, instB string) bool {
 	a := strings.ToLower(strings.TrimSpace(drvA))
 	b := strings.ToLower(strings.TrimSpace(drvB))
 	if a != b {
@@ -230,14 +223,6 @@ func sameDriverVendor(drvA, instA, srvA, drvB, instB, srvB string) bool {
 		return vendorA == vendorB
 	}
 	return true
-}
-
-func normalizeLocalServerID(id string) string {
-	trimmed := strings.TrimSpace(id)
-	if strings.EqualFold(trimmed, "local") {
-		return ""
-	}
-	return trimmed
 }
 
 func firstNonEmptyTrimmed(vals ...string) string {

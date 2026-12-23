@@ -27,6 +27,7 @@ type roomUITest struct {
 	tt   *testpreview.Tester
 	proj agentproto.Project
 	ids  []string
+	snap agentproto.IndexSnapshot
 }
 
 func newRoomUITest(t *testing.T, w, h int) *roomUITest {
@@ -57,6 +58,7 @@ func newRoomUITest(t *testing.T, w, h int) *roomUITest {
 		}
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
+	rt.snap = snap
 	rt.tt = testpreview.NewTester(t, a.view, w, h)
 	rt.tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	// Let the store's first look for rooms come back before a room is put in.
@@ -131,13 +133,11 @@ func (rt *roomUITest) sidebarRow(name string) bool {
 	return ok && info.Bounds.X < 290
 }
 
-func hasPlaceholder(tt *testpreview.Tester, text string) bool {
-	for _, info := range tt.AccessAll() {
-		if strings.Contains(info.Placeholder, text) {
-			return true
-		}
-	}
-	return false
+// hints reports whether the empty message box says words.
+func (rt *roomUITest) hints(words string) bool {
+	rt.tt.Frame()
+	box, ok := rt.tt.Access(rt.a.msg().RoomComposerLabel())
+	return ok && box.Value == "" && box.Placeholder == words
 }
 
 func (rt *roomUITest) see(texts ...string) {
@@ -215,22 +215,24 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 		t.Fatalf("the active pane does not show the group in its chat: %+v", blk)
 	}
 	rt.see(
-		"Build a small ledger CLI",        // the person's goal
-		"Lyra and Orin joined",            // the chat's own agent was there already
-		"Jade added tasks: Parse the CSV", // added tasks folded
-		"Jade took Parse the CSV",
-		"Finished Parse the CSV",
-		"go test ./ledger/...",
-		"Merged as 4f2a9c1",
-		"Orin asks about Write tests", // waiting on you
-		"Round to cents",
-		"Who's doing what",
-		"Tasks",
+		"Build a small ledger CLI", // the person's goal
+		"Lyra and Orin joined",     // the chat's own agent was there already
+		"Jade added 2 tasks · Jade started “Parse the CSV” · Lyra started “Sum by category”", // one line of news
+		"Finished “Parse the CSV”",
+		"Checks passed",
+		"2 files changed",
+		"Should the totals round to cents", // the question is a message,
+		"Round to cents",                   // with answers to tap
+		"Grouping rows by category",        // Lyra is at work
+		"1 min",
+		"1/4",
 		"Message the hive",
 		"Ledger CLI", // the chat's title in the header
-		"Lead",
-		"Jade replies · the others see it next time they act", // the person's word went to the lead
 	)
+	if !rt.hints(rt.a.msg().RoomReplyingFmt("Orin")) {
+		t.Error("the message box does not say that a message answers Orin")
+	}
+
 	if !rt.sidebarRow("Ledger CLI") {
 		t.Error("the sidebar has no row for the group's chat")
 	}
@@ -241,36 +243,44 @@ func TestRoomPaneShowsTheGroupChat(t *testing.T) {
 		}
 	}
 	rt.see("Orin asks about Write tests") // what waits on the person, on the row too
+	// Only who works types: Jade is idle, and Orin's question is its message.
+	tx := rt.a.msg()
+	if !rt.inView(tx.RoomOpenSessionOfFmt("Lyra")) || rt.inView(tx.RoomOpenSessionOfFmt("Jade")) || rt.inView(tx.RoomOpenSessionOfFmt("Orin")) {
+		t.Error("the end of the chat does not show Lyra alone at work")
+	}
 	rt.snapshot("working-light")
 
-	rt.click(ui.RoleButton, "Who's doing what")
 	rt.click(ui.RoleButton, "Tasks")
-	rt.see("Grouping rows by category", "Give to")
-	// Orin's question shows in Waiting on you, so Who's doing what leaves
-	// Orin out.
-	inPane := func(name string) bool {
-		for _, info := range rt.tt.AccessAll() {
-			if info.Role == ui.RoleButton && info.Name == name && info.Bounds.X > 290 {
-				return true
-			}
-		}
-		return false
+	rt.see("Print the report", "Give to", "Members", "Codex · gpt-5.5 · Done with 1 task", "Add members")
+	rt.snapshot("tasks-open-light")
+	rt.tt.SetDark(true)
+	rt.settle()
+	rt.snapshot("tasks-open-dark")
+	rt.tt.SetDark(false)
+	rt.tt.Key(0, ui.KeyEscape)
+	rt.settle()
+	if rt.tt.HasText("Print the report") {
+		t.Error("Escape leaves the tasks open")
 	}
-	if !inPane("Lyra") || !inPane("Jade") || inPane("Orin") {
-		t.Errorf("Who's doing what: Lyra %v, Jade %v, Orin %v; want Lyra and Jade only", inPane("Lyra"), inPane("Jade"), inPane("Orin"))
-	}
-	rt.snapshot("cards-open-light")
 
 	rt.click(ui.RoleButton, "Details")
-	rt.see("Summary", "Tasks done: 1 of 4", "1 question waits for your answer", "Members", "Changes", "Timeline")
+	rt.see(tx.RoomWaitsTitle(), "Members", "Changes", "Timeline")
 	rt.snapshot("details-light")
+	// What waits on the person leads to where it was asked.
+	rt.click(ui.RoleButton, "Orin asks about Write tests")
+	if !rt.inView("Round to cents") {
+		t.Error("what waits on the person does not lead to the question")
+	}
+	if _, open := rt.tt.AccessByRole(ui.RoleButton, "Close details"); !open {
+		rt.click(ui.RoleButton, "Details")
+	}
 
 	rt.tt.SetDark(true)
 	rt.tt.Frame()
 	rt.tt.Advance(400 * time.Millisecond)
 	rt.snapshot("details-dark")
 	rt.click(ui.RoleButton, "Close details")
-	rt.snapshot("cards-open-dark")
+	rt.snapshot("working-dark")
 	rt.tt.SetDark(false)
 
 	// A member's own chat names its room and what it does there.
@@ -406,10 +416,7 @@ func TestRoomFeedFollowsItsEnd(t *testing.T) {
 	if !ok {
 		t.Fatalf("the last message is not drawn; texts=%v", rt.tt.Texts())
 	}
-	composer, ok := rt.tt.Find("Message everyone, or start with @name for one")
-	if !ok {
-		composer = ui.Rect{Y: 900}
-	}
+	composer := rt.composer()
 	if at.Y <= 0 || at.Y+at.H > composer.Y {
 		t.Fatalf("the feed stopped short of its end: last message at %+v, composer at %+v", at, composer)
 	}
@@ -494,19 +501,11 @@ func TestShortRoomFollowsAsItGrows(t *testing.T) {
 	if !rt.tt.HasText("Jade waits for your answer") && !rt.tt.HasText("Opal waits for your answer") {
 		t.Fatalf("the room does not say it waits; texts=%v", rt.tt.Texts())
 	}
-	// The line above the composer that waits on the person ends in Reply,
-	// the lowest Reply in the pane.
-	var bar ui.Rect
-	for _, info := range rt.tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == "Reply" && info.Bounds.X > 290 && info.Bounds.Y > bar.Y {
-			bar = info.Bounds
-		}
+	if !rt.hints(rt.a.msg().RoomReplyingFmt("Opal")) {
+		t.Fatal("the composer does not say that a message answers Opal")
 	}
-	if bar.H == 0 {
-		t.Fatal("the line that waits on the person has no Reply")
-	}
-	if at.Y+at.H > bar.Y-8 {
-		t.Fatalf("the feed stopped short of its end: last message at %+v, the bar at %+v", at, bar)
+	if bar := rt.composer(); at.Y+at.H > bar.Y-8 {
+		t.Fatalf("the feed stopped short of its end: last message at %+v, the composer at %+v", at, bar)
 	}
 }
 
@@ -550,16 +549,12 @@ func TestRoomWaitsForThePersonsAnswer(t *testing.T) {
 		t.Errorf("a room Kong paused flags %d things, want 1", n)
 	}
 	e.State, e.PausedBy, e.AskedBy = agentproto.RoomStateWorking, "", "m1"
-	var reply ui.AccessInfo
-	for _, info := range rt.tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == "Reply" && info.Bounds.Y > reply.Bounds.Y {
-			reply = info
-		}
+	if !rt.hints(tx.RoomReplyingFmt("Jade")) {
+		t.Error("the composer does not say that a message answers Jade, who asked")
 	}
-	rt.tt.ClickAt(reply.Bounds.X+reply.Bounds.W/2, reply.Bounds.Y+reply.Bounds.H/2)
-	rt.tt.Frame()
-	if !rt.addressed("Jade") {
-		t.Error("Reply does not start the answer to Jade")
+	rt.click(ui.RoleButton, tx.RoomReply())
+	if got := rt.composed(); got != "@Jade " {
+		t.Errorf("Reply starts the message with %q", got)
 	}
 	rt.tt.Frame()
 	if !rt.tt.Focused(rt.a.msg().RoomComposerLabel()) {
@@ -586,16 +581,14 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	rt.a.openRoom(r.ID)
 	rt.tt.Frame()
 	rt.tt.Advance(600 * time.Millisecond)
-	// The conclusion closes the round: what led up to it folds under it.
-	rt.see("Conclusion", "View changes", "Bring into main", "How it went · 1 task · 1 message")
-	if rt.tt.HasText("Got it, plain text. Sums are next.") {
-		t.Error("a concluded round still shows the messages that led up to it")
-	}
-	if !hasPlaceholder(rt.tt, "Message Jade") {
+	// The conclusion is the last message, with the checks and what to do with
+	// the changes; what led up to it stays above it.
+	rt.see("The ledger CLI reads the CSV", "Checks passed", "2 files changed", "View changes", "Merge into main", "Got it, plain text. Sums are next.")
+	if !rt.hints(rt.a.msg().RoomComposerPlaceholder()) {
 		t.Error("a finished group does not let the person go on with the lead")
 	}
-	if hasAccessContaining(rt.tt, "Who's doing what") {
-		t.Error("a finished room still shows who is doing what")
+	if rt.inView(rt.a.msg().RoomOpenSessionOfFmt("Lyra")) {
+		t.Error("a finished room still shows somebody at work")
 	}
 	rt.snapshot("finished-light")
 
@@ -652,23 +645,6 @@ func TestRoomPaneShowsAFinishedRoom(t *testing.T) {
 	}
 }
 
-func TestWorkTogetherOpensTheRoomSheet(t *testing.T) {
-	rt := newRoomUITest(t, 1100, 760)
-	rt.a.roomUI().OpenNew(rt.proj.ID, "", "Build the ledger")
-	rt.tt.Frame()
-	rt.tt.Advance(500 * time.Millisecond)
-	rt.see("Start a hive", "What should they do?", "Codex", "Split the work", "Kong picks", "Start")
-	rt.snapshot("sheet-light")
-	rt.tt.SetDark(true)
-	rt.tt.Frame()
-	rt.tt.Advance(400 * time.Millisecond)
-	rt.snapshot("sheet-dark")
-	rt.click(ui.RoleButton, "Cancel")
-	if rt.a.roomUI().SheetOpen() {
-		t.Fatal("Cancel did not close the sheet")
-	}
-}
-
 func TestRoomPaneFitsAPhone(t *testing.T) {
 	rt := newRoomUITest(t, 390, 844)
 	rt.tt.SetInsets(47, 0, 34, 0)
@@ -677,7 +653,10 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 	rt.a.openRoom(r.ID)
 	rt.tt.Frame()
 	rt.tt.Advance(600 * time.Millisecond)
-	rt.see("Orin asks about Write tests", "Round to cents", "Tasks")
+	rt.see("Should the totals round to cents", "Round to cents")
+	if !rt.hints(rt.a.msg().RoomReplyingFmt("Orin")) {
+		t.Error("the message box does not say that a message answers Orin")
+	}
 	// One bar: the phone's header names the room and says how it is, and the
 	// room draws none of its own.
 	rt.see("Working · 1 of 4 done")
@@ -685,29 +664,87 @@ func TestRoomPaneFitsAPhone(t *testing.T) {
 		t.Error("the room draws a second bar under the phone's header")
 	}
 	rt.snapshot("phone-light")
+	rt.tt.SetDark(true)
+	rt.settle()
+	rt.snapshot("phone-dark")
+	rt.tt.SetDark(false)
 
 	rt.click(ui.RoleButton, rt.a.msg().LayoutPaneActions())
 	rt.see("Pause", "Details", "End hive")
+	// What ends the hive stands at the end, away from what is used often.
+	if end, ok := rt.tt.Access("End hive"); ok {
+		if rename, ok := rt.tt.Access(rt.a.msg().AgentRenameSession()); !ok || end.Bounds.Y < rename.Bounds.Y {
+			t.Error("ending the hive stands among the everyday actions")
+		}
+	}
 	rt.snapshot("phone-menu-light")
 	rt.tt.Key(0, ui.KeyEscape)
 	rt.tt.Frame()
 	rt.tt.Advance(600 * time.Millisecond)
 
 	rt.click(ui.RoleButton, "Ledger CLI")
-	rt.see("Summary", "Members", "Timeline")
+	rt.see("Waits for you", "Print the report", "Give to", "Members", "Timeline")
+	if out, ok := rt.tt.AccessByRole(ui.RoleButton, rt.a.msg().RoomStartLeaveFmt("Lyra")); !ok || out.Bounds.W < 28 || out.Bounds.X+out.Bounds.W > 390 {
+		t.Errorf("a finger finds no way to take Lyra out on her line: %+v", out.Bounds)
+	}
 	rt.snapshot("phone-details-light")
 	rt.click(ui.RoleButton, "Close details")
 
-	rt.tt.SetDark(true)
-	rt.click(ui.RoleButton, "Tasks")
-	rt.see("Give to")
-	rt.snapshot("phone-tasks-dark")
+	// Bringing somebody in is one line that scrolls, over the composer.
+	tx := rt.a.msg()
+	rt.click(ui.RoleButton, tx.RoomAddMembers())
+	rt.settle()
+	rt.see(tx.RoomInviteDesc(), tx.RoomInviteOK())
+	rt.snapshot("phone-bring-light")
+}
 
-	rt.a.roomUI().OpenNew(rt.proj.ID, "", "Build the ledger")
-	rt.tt.Frame()
-	rt.tt.Advance(500 * time.Millisecond)
-	rt.see("What should they do?", "Start")
-	rt.snapshot("phone-sheet-dark")
+// TestAPhoneStartsAHive checks the message box on a phone: the people in one
+// line that scrolls beside the way to add one, and a card that opens as a
+// sheet.
+func TestAPhoneStartsAHive(t *testing.T) {
+	rt := newRoomUITest(t, 390, 844)
+	desktop := false
+	rt.a.wsCtrl().NavB.PlatformDesktopOverride = &desktop
+	rt.tt.SetInsets(47, 0, 34, 0)
+	tx := rt.a.msg()
+	rt.a.chatCtrl().AgentCreateSession(rt.proj.ID, "")
+	rt.settle()
+	on, _ := rt.tt.AccessByRole(ui.RoleButton, tx.RoomOpenTitle())
+	rt.click(ui.RoleButton, tx.RoomOpenTitle())
+	rt.settle()
+	rt.see(tx.RoomLeadTag(), tx.RoomModeSplit())
+	if off, ok := rt.tt.AccessByRole(ui.RoleButton, tx.RoomStartOff()); !ok || max(off.Bounds.X-on.Bounds.X, on.Bounds.X-off.Bounds.X) > 1 {
+		t.Fatalf("the hive button goes from under the finger: %+v, then %+v", on.Bounds, off.Bounds)
+	}
+	crosses := func() (out []ui.Rect) {
+		for _, info := range rt.tt.AccessAll() {
+			if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, tx.RoomStartLeaveFmt("")) {
+				out = append(out, info.Bounds)
+			}
+		}
+		return out
+	}
+	// The row scrolls to whoever comes in, and the plus stays in reach.
+	for range 3 {
+		before := len(crosses())
+		rt.click(ui.RolePopUpButton, tx.RoomStartAdd())
+		rt.settle()
+		rt.click(ui.RoleButton, "Codex")
+		rt.settle()
+		all := crosses()
+		if last := all[len(all)-1]; len(all) != before+1 || last.X < 0 || last.X+last.W > 390 {
+			t.Fatalf("who just came in is out of sight: %+v, %d before", all, before)
+		}
+	}
+	add, ok := rt.tt.AccessByRole(ui.RolePopUpButton, tx.RoomStartAdd())
+	if !ok || add.Bounds.X+add.Bounds.W > 390 || add.Bounds.H < 34 {
+		t.Fatalf("the way to add somebody is off the screen: %+v", add.Bounds)
+	}
+	rt.snapshot("phone-start-light")
+	rt.click(ui.RolePopUpButton, tx.RoomModeSplit())
+	rt.settle()
+	rt.see(tx.RoomKeepGoingLabel(), tx.RoomModeEach())
+	rt.snapshot("phone-start-how-light")
 }
 
 func TestOverviewShowsARoomAsOneCard(t *testing.T) {
@@ -825,10 +862,98 @@ func TestTaskQuestionStandsForItsAsker(t *testing.T) {
 	rt.tt.Advance(600 * time.Millisecond)
 	rt.see("Orin asks about Write tests")
 	if rt.tt.HasText("Orin waits for your answer") {
-		t.Error("Orin's question shows twice above the composer")
+		t.Error("Orin's question is told twice")
 	}
 	e, _ := rt.a.rooms().Room(r.ID)
 	if n := rt.a.roomUI().NeedsYou(e, rt.a.msg()); n != 1 {
 		t.Errorf("the room flags %d things, want Orin's one question", n)
+	}
+}
+
+// TestAHivesPauseHoldsItsGoal: the goal card in a hive has no Pause of its
+// own, and no Continue while the hive is paused, as the hive's own buttons do
+// both (docs/specs/hive.md 7.2).
+func TestAHivesPauseHoldsItsGoal(t *testing.T) {
+	rt := newRoomUITest(t, 1100, 760)
+	tx := rt.a.msg()
+	r, recs := rt.workingRoom()
+	rt.put(r, recs)
+	rt.a.openRoom(r.ID)
+	set := func(status, state string) {
+		rt.snap.Revision++
+		for i := range rt.snap.Sessions {
+			if rt.snap.Sessions[i].ID == rt.ids[0] {
+				rt.snap.Sessions[i].Schedulers.Goal = &agentproto.GoalState{Objective: "Ship the ledger", Status: status}
+			}
+		}
+		rt.a.chatCtrl().ApplyAgentIndex(rt.snap)
+		r.State = state
+		rt.put(r, recs)
+		rt.settle()
+	}
+	show := func(status, state string) {
+		t.Helper()
+		set(status, state)
+		if !rt.inView(tx.AgentGoalClearAction()) {
+			t.Fatal("the hive does not show its goal")
+		}
+	}
+	// The bar's button counts too.
+	offers := func(name string) (n int) {
+		for _, node := range rt.tt.AccessAll() {
+			if node.Role == ui.RoleButton && node.Name == name && node.Bounds.H > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	show("active", agentproto.RoomStateWorking)
+	if offers(tx.AgentGoalPauseAction()) != 1 {
+		t.Error("the goal has a Pause beside the hive's own")
+	}
+	show("active", agentproto.RoomStatePaused)
+	if offers(tx.AgentGoalPauseAction())+offers(tx.AgentGoalResumeAction()) != 0 {
+		t.Error("the goal of a paused hive offers to pause or continue by itself")
+	}
+	if !rt.tt.HasText(tx.AgentGoalStatusPaused()) || rt.tt.HasText(tx.AgentGoalStatusPursuing()) {
+		t.Error("the goal of a paused hive says that it goes on")
+	}
+	show("paused", agentproto.RoomStateWorking)
+	if offers(tx.AgentGoalResumeAction()) != 1 {
+		t.Error("a goal that is itself paused cannot be taken up again")
+	}
+	// Once the hive is done, its last word says how the goal came out.
+	show("paused", agentproto.RoomStateFinished)
+	for _, status := range []string{"active", "complete"} {
+		if set(status, agentproto.RoomStateFinished); rt.inView(tx.AgentGoalClearAction()) {
+			t.Errorf("a finished hive still shows its goal, %s", status)
+		}
+	}
+}
+
+// TestAGoalTypedInAHiveGoesToItsChat: the hive's composer runs /goal on the
+// chat the hive lives in; anything else is said to the hive
+// (docs/specs/hive.md 4.11).
+func TestAGoalTypedInAHiveGoesToItsChat(t *testing.T) {
+	rt := newRoomUITest(t, 1100, 760)
+	r, recs := rt.workingRoom()
+	rt.put(r, recs)
+	rt.a.openRoom(r.ID)
+	rt.tt.Frame()
+	var blkID string
+	for id, b := range rt.a.wsCtrl().EnsureLayout().Blocks {
+		if b.RoomID == r.ID {
+			blkID = id
+		}
+	}
+	chat := rt.a.chatCtrl()
+	for text, want := range map[string]bool{"/goal ship it": true, "/goal /hive ship it": true, "ship it": false, "/hive ship it": false} {
+		if got := chat.RunRoomGoalCommand(blkID, rt.ids[0], text); got != want {
+			t.Errorf("RunRoomGoalCommand(%q) = %v, want %v", text, got, want)
+		}
+	}
+	// A Bot's room shows in a pane of another chat, which gets no goal.
+	if chat.RunRoomGoalCommand(blkID, rt.ids[1], "/goal ship it") {
+		t.Error("a goal went to a chat the pane does not show")
 	}
 }

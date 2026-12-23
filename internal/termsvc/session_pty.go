@@ -21,31 +21,32 @@ type session struct {
 
 	mirrorMu sync.Mutex
 
-	mu             sync.Mutex
-	projectID      string
-	agentSessionID string
-	title          string
-	initialCwd     string
-	cwd            string
-	shell          string
-	origCommand    []string
-	origEnv        []string
-	cols           int
-	rows           int
-	cellW          int
-	cellH          int
-	scrollback     int
-	cursor         terminal.CursorStyle
-	noBlink        bool
-	theme          *terminal.Theme
-	exited         bool
-	exitCode       int
-	bellSeq        uint64
-	createdAt      time.Time
-	updatedAt      time.Time
-	closed         bool
-	gen            uint64
-	outputTail     []byte
+	mu               sync.Mutex
+	projectID        string
+	agentSessionID   string
+	agentSessionHost string
+	title            string
+	initialCwd       string
+	cwd              string
+	shell            string
+	origCommand      []string
+	origEnv          []string
+	cols             int
+	rows             int
+	cellW            int
+	cellH            int
+	scrollback       int
+	cursor           terminal.CursorStyle
+	noBlink          bool
+	theme            *terminal.Theme
+	exited           bool
+	exitCode         int
+	bellSeq          uint64
+	createdAt        time.Time
+	updatedAt        time.Time
+	closed           bool
+	gen              uint64
+	outputTail       []byte
 
 	resourceProcess       resourcediag.Event
 	resourceOwnershipFile string
@@ -66,20 +67,21 @@ func (s *session) snapshotInfo() kongproto.SessionInfo {
 
 func (s *session) infoLocked() kongproto.SessionInfo {
 	return kongproto.SessionInfo{
-		ID:             s.id,
-		ProjectID:      s.projectID,
-		AgentSessionID: s.agentSessionID,
-		Title:          s.title,
-		Cwd:            s.cwd,
-		InitialCwd:     s.initialCwd,
-		Shell:          s.shell,
-		Cols:           s.cols,
-		Rows:           s.rows,
-		Exited:         s.exited,
-		ExitCode:       s.exitCode,
-		BellSeq:        s.bellSeq,
-		CreatedAt:      s.createdAt,
-		UpdatedAt:      s.updatedAt,
+		ID:               s.id,
+		ProjectID:        s.projectID,
+		AgentSessionID:   s.agentSessionID,
+		AgentSessionHost: s.agentSessionHost,
+		Title:            s.title,
+		Cwd:              s.cwd,
+		InitialCwd:       s.initialCwd,
+		Shell:            s.shell,
+		Cols:             s.cols,
+		Rows:             s.rows,
+		Exited:           s.exited,
+		ExitCode:         s.exitCode,
+		BellSeq:          s.bellSeq,
+		CreatedAt:        s.createdAt,
+		UpdatedAt:        s.updatedAt,
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/botaction"
+	"kong/internal/kongproto"
 )
 
 // otherComputers is a laptop and an old computer next to the bots' own.
@@ -131,6 +132,52 @@ func TestBotsAskBeforeAnotherComputer(t *testing.T) {
 	}
 }
 
+// A new chat may land on another computer that the call does not name.
+func TestBotsAskAboutTheComputerAChatGoesTo(t *testing.T) {
+	e := newCardEnv(t)
+	laptop := &otherComputers{access: map[string]string{"laptop": agentproto.BotsAsk}}
+	laptop.install(e.svc)
+	e.svc.SetSessionDirectory(SessionDirectory{Self: "home", Computers: func() []SessionComputer {
+		return []SessionComputer{{HostID: "laptop", Name: "Sam's laptop", Online: true,
+			Projects: []agentproto.Project{{ID: "proj-laptop", Name: "Shop"}}, Sessions: []agentproto.Session{{ID: "sess-laptop", Title: "Shop"}}}}
+	}})
+	e.svc.elsewhere.selectTaskDevice = func(context.Context, kongproto.DeviceRequirements, string) (string, error) { return "laptop", nil }
+	defer e.begin(t, "fix the shop")()
+	start := func(args string) error {
+		t.Helper()
+		return <-e.tool("session_start", agentproto.CapabilityRiskWrite, args)
+	}
+	if err := start(`{"prompt":"tidy up"}`); err != nil {
+		t.Fatalf("a chat on this computer: %v", err)
+	}
+	for _, args := range []string{`{"prompt":"fix it","project_id":"proj-laptop"}`, `{"prompt":"go on","context":"fork","source_session_id":"sess-laptop"}`} {
+		if err := start(args); err == nil || err.Error() != askedForOK {
+			t.Fatalf("%s: heard %v", args, err)
+		}
+		card := e.card(t)
+		if card.Card.Computer == nil || card.Card.Computer.Name != "Sam's laptop" {
+			t.Fatalf("%s: the card: %+v", args, card.Card)
+		}
+		e.answer(t, card, agentproto.RequestDecision{Action: "decline"})
+	}
+
+	// Kong's own pick is known only once it is made.
+	fits := func() error {
+		_, err := e.svc.HandleSessionStartMCP(t.Context(), e.bot.ChatSessionID, json.RawMessage(`{"prompt":"render it","device_requirements":{"gpu":"nvidia"}}`))
+		return err
+	}
+	if err := fits(); err == nil || !strings.Contains(err.Error(), `server_id "laptop"`) {
+		t.Fatalf("heard %v", err)
+	}
+	laptop.set("laptop", agentproto.BotsNever)
+	if err := fits(); err == nil || !strings.Contains(err.Error(), "does not let Bots use Sam's laptop") {
+		t.Fatalf("heard %v", err)
+	}
+	if err := start(`{"prompt":"fix it","project_id":"proj-laptop"}`); err == nil || !strings.Contains(err.Error(), "does not let Bots use Sam's laptop") {
+		t.Fatalf("heard %v", err)
+	}
+}
+
 func TestBotsOnTheirOwnComputer(t *testing.T) {
 	e := &cardEnv{botEnv: newBotEnv(t, nil)}
 	(&otherComputers{}).install(e.svc)
@@ -230,23 +277,74 @@ func TestBotsOnTheirOwnComputer(t *testing.T) {
 	}
 }
 
-// A session a bot started on another computer was allowed when it started.
-// From then on only a no stops it.
-func TestBotWorkOnAnotherComputer(t *testing.T) {
+// A session that a bot of another computer started here was allowed when it
+// started. From then on only a no stops what it changes.
+func TestBotWorkForAnotherComputer(t *testing.T) {
 	e := newCardEnv(t)
-	laptop := &otherComputers{access: map[string]string{"laptop": agentproto.BotsAsk}}
-	laptop.install(e.svc)
+	(&otherComputers{access: map[string]string{}}).install(e.svc)
 	sess, proj, _ := e.svc.store.FindSession(e.bot.ChatSessionID)
-	sess.UserSelection.ServerID = "laptop"
-	check := func(cmd string) (*agentproto.CardComputer, error) {
+	check := func(access, cmd string) (*agentproto.CardComputer, error) {
+		t.Helper()
+		if _, err := e.svc.SetBotComputerAccess(access); err != nil {
+			t.Fatal(err)
+		}
 		a, _ := botaction.FromRequest(e.command(cmd))
 		return e.svc.sessionComputer(context.Background(), sess, proj, a)
 	}
-	if ask, err := check("npm test"); ask != nil || err != nil {
+	if ask, err := check(agentproto.BotsAsk, "npm test"); ask == nil || err != nil {
+		t.Fatalf("work of a bot here: %+v %v", ask, err)
+	}
+	sess.BotHost = "laptop"
+	if ask, err := check(agentproto.BotsAsk, "npm test"); ask != nil || err != nil {
 		t.Fatalf("%+v %v", ask, err)
 	}
-	laptop.set("laptop", agentproto.BotsNever)
-	if _, err := check("ls"); err == nil {
-		t.Fatal("looking there still works")
+	if _, err := check(agentproto.BotsNever, "npm test"); err == nil {
+		t.Fatal("it went on after a no")
+	}
+	if ask, err := check(agentproto.BotsNever, "ls"); ask != nil || err != nil {
+		t.Fatalf("looking: %+v %v", ask, err)
+	}
+}
+
+// A hive starts chats where its members are put: with its project, or on the
+// computer each names.
+func TestBotsAskAboutTheComputersOfAHive(t *testing.T) {
+	e := newCardEnv(t)
+	other := &otherComputers{access: map[string]string{"laptop": agentproto.BotsAsk}}
+	other.install(e.svc)
+	e.svc.SetSessionDirectory(SessionDirectory{Self: "home", Computers: func() []SessionComputer {
+		return []SessionComputer{{HostID: "laptop", Name: "Sam's laptop", Online: true, Projects: []agentproto.Project{{ID: "proj-laptop", Name: "Shop"}}}}
+	}})
+	defer e.begin(t, "fix the shop")()
+	for _, c := range []struct {
+		tool, args string
+		asks       bool
+	}{
+		{"room_open", `{"project_id":"proj-here","with":[{"agent":"codex"}]}`, false},
+		{"room_open", `{"project_id":"proj-laptop","with":[{"agent":"codex"}]}`, true},
+		{"room_open", `{"project_id":"proj-laptop","with":[{"agent":"codex","computer":"home"}]}`, false},
+		{"room_open", `{"project_id":"proj-here","with":[{"agent":"codex"},{"agent":"kimi","computer":"Sam's laptop"}]}`, true},
+		{"room_invite", `{"with":[{"agent":"codex"}]}`, false},
+		{"room_invite", `{"with":[{"agent":"codex","computer":"laptop"}]}`, true},
+	} {
+		err := <-e.tool(c.tool, agentproto.CapabilityRiskWrite, c.args)
+		if !c.asks {
+			if err != nil {
+				t.Errorf("%s %s: heard %v", c.tool, c.args, err)
+			}
+			continue
+		}
+		if err == nil || err.Error() != askedForOK {
+			t.Fatalf("%s %s: heard %v", c.tool, c.args, err)
+		}
+		card := e.card(t)
+		if card.Card.Computer == nil || card.Card.Computer.Name != "Sam's laptop" {
+			t.Fatalf("%s %s: the card: %+v", c.tool, c.args, card.Card)
+		}
+		e.answer(t, card, agentproto.RequestDecision{Action: "decline"})
+	}
+	other.set("laptop", agentproto.BotsNever)
+	if err := <-e.tool("room_open", agentproto.CapabilityRiskWrite, `{"project_id":"proj-here","with":[{"agent":"codex","computer":"laptop"}]}`); err == nil || !strings.Contains(err.Error(), "does not let Bots use Sam's laptop") {
+		t.Fatalf("heard %v", err)
 	}
 }

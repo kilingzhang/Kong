@@ -763,3 +763,40 @@ func TestHydrateRunningSessionSettlesStaleHistoricalFailedTurnCommands(t *testin
 		t.Fatalf("expected paged older Turn 0 stale command settled, got %+v", cmd0)
 	}
 }
+
+// A step opened while older history loads is asked for again, and what it
+// held while running never stands in for its whole output.
+func TestDeferredStepOutputIsNotLost(t *testing.T) {
+	a, host, backend := newHistoryTestController(t)
+	host.runtimeReady = false
+	a.State.Index.Sessions = []agentproto.Session{{ID: "steps", Status: "running"}}
+	sv := a.State.EnsureSessionView("steps")
+	sv.Hydration.Hydrated = true
+	turn := func(status string, output string, truncated bool) agentproto.HydrateResult {
+		return agentproto.HydrateResult{
+			Session:      agentproto.Session{ID: "steps", Status: "running"},
+			ActiveTurnID: "t",
+			Turns: []agentproto.HydrateTurn{{TurnID: "t", Status: "running", Items: []agentproto.TurnItem{
+				{ID: "cmd", Kind: "command", Status: status, Output: output, DetailTruncated: truncated, HasDetail: truncated},
+			}}},
+		}
+	}
+	a.ApplyAgentHydrateResultWithOptions(turn("running", "first line", false), false, false)
+	a.ApplyAgentHydrateResultWithOptions(turn("completed", "", true), false, false)
+	cur := sv.LookupRenderItem("t", "cmd")
+	if cur == nil || !cur.DetailMeta.DetailTruncated {
+		t.Fatalf("partial output taken for all of it: %+v", cur)
+	}
+
+	backend.call = func(method string, _ any, out any) error {
+		sv.OlderPull.OlderPullSeq++ // older history started loading
+		*out.(*agentproto.ItemDetailResult) = agentproto.ItemDetailResult{Item: agentproto.TurnItem{ID: "cmd", Kind: "command", Output: "all of it"}}
+		return nil
+	}
+	a.AgentPullItemDetail("steps", "t", "cmd")
+	awaitHistoryUIUpdate(t, host)
+	cur = sv.LookupRenderItem("t", "cmd")
+	if cur.DetailMeta.DetailLoading || !cur.DetailMeta.DetailTruncated {
+		t.Fatalf("overtaken pull left the step loading=%v truncated=%v", cur.DetailMeta.DetailLoading, cur.DetailMeta.DetailTruncated)
+	}
+}

@@ -165,6 +165,37 @@ func galleryTester(t *testing.T, sess *answerui.Session, width int, dark bool, f
 	return tt
 }
 
+// Two answers of a chat each start with a chart, and a chat can be on the
+// screen twice, so charts at the same place of their blocks draw side by side.
+func TestChartsAtTheSamePlaceOfTwoAnswers(t *testing.T) {
+	sess := answerui.NewSession(nopHost{}, answerui.Budgets{First: 2 * time.Second, Event: time.Second})
+	defer sess.Close()
+	sess.Update(`<Chart kind="bar" labels={["Mon", "Tue"]} series={[{name: "Cookies", values: [12, 18]}]} />`, false)
+	snap := sess.Snapshot()
+	if snap.Err != nil || snap.Render == nil {
+		t.Fatalf("the chart did not render: %+v", snap)
+	}
+	states := []*State{{}, {}}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		th := c.Theme()
+		p := kit.Colors(th.Dark)
+		ui.Row(c).Fill().Children(func() {
+			for i, width := range []float32{600, 300} {
+				ui.Column(c.Key(fmt.Sprintf("answer-%d", i))).Width(width).Children(func() {
+					Draw(c, View{
+						Host: galleryHost{t: th}, State: states[i], T: th, P: p, Tones: kit.AgentChatTones(1, th, p), Tx: locales.In("en"),
+						MdOpts: &markdown.Options{Theme: markdown.DefaultTheme(th)}, Width: width,
+						Surface: p.Pane, Scale: 1, KeyPfx: "g", Dispatch: func(int, any) {},
+					}, snap.Render.Nodes)
+				})
+			}
+		})
+	}, 900, 400, ui.TesterOptions{})
+	for range 3 {
+		tt.Frame()
+	}
+}
+
 func TestGalleryDrawsEveryComponent(t *testing.T) {
 	sess := answerui.NewSession(nopHost{}, answerui.Budgets{First: 2 * time.Second, Event: time.Second})
 	defer sess.Close()

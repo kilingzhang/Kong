@@ -9,19 +9,15 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
-func (s *Service) resolveCallerAndTarget(callerSessionID, requestedTarget string) (caller *agentproto.Session, targetID string, err error) {
-	cid := strings.TrimSpace(callerSessionID)
-	if cid != "" {
-		c, _, ok := s.store.FindSessionAny(cid)
-		if !ok {
-			return nil, "", ErrSessionNotFound
-		}
-		caller = &c
+// resolveCallerAndTarget finds the chat that uses a session tool, nil for the
+// user, and the ID of the chat it names. A caller on another computer comes
+// with the call.
+func (s *Service) resolveCallerAndTarget(ctx context.Context, callerSessionID, requestedTarget string) (caller *agentproto.Session, targetID string, err error) {
+	if caller, err = s.resolveCaller(ctx, callerSessionID); err != nil {
+		return nil, "", err
 	}
 	tid := strings.TrimSpace(requestedTarget)
 	if tid == "" || strings.EqualFold(tid, "self") {
@@ -31,6 +27,21 @@ func (s *Service) resolveCallerAndTarget(callerSessionID, requestedTarget string
 		tid = caller.ID
 	}
 	return caller, tid, nil
+}
+
+func (s *Service) resolveCaller(ctx context.Context, callerSessionID string) (*agentproto.Session, error) {
+	if from := callFromElsewhere(ctx); from != nil {
+		return from.Session, nil
+	}
+	cid := strings.TrimSpace(callerSessionID)
+	if cid == "" {
+		return nil, nil
+	}
+	c, _, ok := s.store.FindSessionAny(cid)
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return &c, nil
 }
 
 // HandleSessionReadMCP implements `session_read` / `kong session read`, supporting summary, messages, activity, and export views.
@@ -45,9 +56,12 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 		}
 	}
 	req := in.ThreadReadRequest
-	_, targetID, err := s.resolveCallerAndTarget(callerSessionID, req.ThreadID)
+	caller, targetID, err := s.resolveCallerAndTarget(ctx, callerSessionID, req.ThreadID)
 	if err != nil {
 		return nil, err
+	}
+	if at, _, ok := s.chatElsewhere(ctx, targetID); ok {
+		return s.onChatComputer(ctx, at, caller, agentproto.CtrlMCPToolSessionRead, rawArgs)
 	}
 	if strings.EqualFold(strings.TrimSpace(req.View), "export") {
 		return s.ExportSessionTranscript(ctx, targetID, in.Format)
@@ -61,7 +75,7 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 		return json.Marshal(map[string]any{
 			"session_id":            target.ID,
 			"project_id":            target.ProjectID,
-			"project_root":          proj.RootPath,
+			"project_root":          proj.OwnRoot(),
 			"title":                 target.Title,
 			"status":                target.Status,
 			"engine":                agentproto.EngineForProfile(selection),
@@ -89,138 +103,15 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 	return json.Marshal(res)
 }
 
-type sessionSearchHit struct {
-	SessionID   string   `json:"session_id"`
-	ProjectID   string   `json:"project_id"`
-	Title       string   `json:"title"`
-	Status      string   `json:"status"`
-	Archived    bool     `json:"archived"`
-	UpdatedAtMs int64    `json:"updated_at_ms"`
-	Snippets    []string `json:"snippets,omitempty"`
-	Computer    string   `json:"computer,omitempty"` // another of the user's computers, for a bot's search
-}
-
-// HandleSessionSearchMCP implements `session_search` / `kong session search`.
-// A bot's chat searches the user's other computers at the same time.
-func (s *Service) HandleSessionSearchMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	var in struct {
-		Query           string `json:"query"`
-		ProjectID       string `json:"project_id"`
-		IncludeArchived bool   `json:"include_archived"`
-		Limit           int    `json:"limit"`
-	}
-	if err := json.Unmarshal(rawArgs, &in); err != nil {
-		return nil, fmt.Errorf("invalid session_search arguments: %w", err)
-	}
-	query := strings.TrimSpace(in.Query)
-	if query == "" {
-		return nil, errors.New("query is required")
-	}
-	lowerQuery := strings.ToLower(query)
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 50 {
-		limit = 50
-	}
-	projectFilter := strings.TrimSpace(in.ProjectID)
-	peers := s.startPeerSessionSearch(ctx, callerSessionID, rawArgs)
-	snap := s.Index()
-	sessions := append([]agentproto.Session(nil), snap.Sessions...)
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].UpdatedAt > sessions[j].UpdatedAt
-	})
-
-	hits := make([]sessionSearchHit, 0, limit)
-	for _, sess := range sessions {
-		if sess.IsHiddenChild() || sess.IsRunnerCopy() {
-			continue
-		}
-		if projectFilter != "" && sess.ProjectID != projectFilter {
-			continue
-		}
-		isArchived := sess.ArchivedAt != nil || sess.Status == "archived"
-		if isArchived && !in.IncludeArchived {
-			continue
-		}
-		matched := strings.Contains(strings.ToLower(sess.Title), lowerQuery)
-		var snippets []string
-		turns, _ := s.loadTurnsForThreadRead(ctx, sess)
-		for _, msg := range HistoricalMessagesFromTurns(sess.ID, turns) {
-			if msg.Text == "" {
-				continue
-			}
-			idx := strings.Index(strings.ToLower(msg.Text), lowerQuery)
-			if idx < 0 {
-				continue
-			}
-			matched = true
-			if len(snippets) < 2 {
-				snippets = append(snippets, extractSearchSnippet(msg.Text, idx, len(query)))
-			}
-		}
-		if matched {
-			hits = append(hits, sessionSearchHit{
-				SessionID:   sess.ID,
-				ProjectID:   sess.ProjectID,
-				Title:       sess.Title,
-				Status:      sess.Status,
-				Archived:    isArchived,
-				UpdatedAtMs: sess.UpdatedAt,
-				Snippets:    snippets,
-			})
-			if len(hits) >= limit {
-				break
-			}
-		}
-	}
-	out := map[string]any{
-		"query": query,
-		"hits":  hits,
-	}
-	if peers != nil {
-		var unsearched []unsearchedComputer
-		out["hits"], unsearched = mergePeerSearchHits(hits, <-peers, limit)
-		if len(unsearched) > 0 {
-			out["unsearched_computers"] = unsearched
-		}
-	}
-	return json.Marshal(out)
-}
-
-func extractSearchSnippet(text string, matchByteIdx, queryLen int) string {
-	start := matchByteIdx - 60
-	if start < 0 {
-		start = 0
-	}
-	for start > 0 && start < len(text) && !utf8.RuneStart(text[start]) {
-		start--
-	}
-	end := matchByteIdx + queryLen + 100
-	if end > len(text) {
-		end = len(text)
-	}
-	for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
-		end--
-	}
-	snippet := strings.TrimSpace(strings.ReplaceAll(text[start:end], "\n", " "))
-	if start > 0 {
-		snippet = "..." + snippet
-	}
-	if end < len(text) {
-		snippet += "..."
-	}
-	return snippet
-}
-
 type sessionStartMCPInput struct {
 	Prompt             string                        `json:"prompt"`
 	Title              string                        `json:"title"`
 	ProjectID          string                        `json:"project_id"`
-	Context            string                        `json:"context"` // "fresh" | "fork"
+	ProjectHost        string                        `json:"project_host,omitempty"` // the computer that holds the project, once the chat is placed
+	Context            string                        `json:"context"`                // "fresh" | "fork"
 	SourceSessionID    string                        `json:"source_session_id"`
 	Background         string                        `json:"background"`
+	Agent              string                        `json:"agent,omitempty"`
 	Model              string                        `json:"model"`
 	ReasoningEffort    string                        `json:"reasoning_effort"`
 	RuntimeMode        string                        `json:"runtime_mode"`
@@ -228,7 +119,6 @@ type sessionStartMCPInput struct {
 	SourceBranch       string                        `json:"source_branch"`
 	BranchName         string                        `json:"branch_name"`
 	ServerID           string                        `json:"server_id"`
-	WorkspaceAttach    string                        `json:"workspace_attach"`
 	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements"`
 	WakeWhenDone       bool                          `json:"wake_when_done"`
 	Proposal           bool                          `json:"proposal"`
@@ -245,8 +135,8 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_start arguments: %w", err)
 	}
-	caller, _, err := s.resolveCallerAndTarget(callerSessionID, "self")
-	if callerSessionID != "" && err != nil {
+	caller, err := s.resolveCaller(ctx, callerSessionID)
+	if err != nil {
 		return nil, err
 	}
 	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.ActsAsBot()
@@ -344,6 +234,7 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 			DeviceRequirements: in.DeviceRequirements,
 			WakeWhenDone:       in.WakeWhenDone,
 			Offer:              in.Offer,
+			Agent:              in.Agent,
 		})
 		if err != nil {
 			return nil, err
@@ -367,15 +258,11 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{
-		"session_id":     created.ID,
-		"project_id":     created.ProjectID,
-		"title":          created.Title,
-		"status":         created.Status,
-		"runtime_mode":   agentproto.NormalizeRuntimeMode(created.RuntimeMode),
-		"server_id":      created.UserSelection.ServerID,
-		"wake_when_done": in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "",
-	})
+	out := created.fields()
+	out["project_id"] = created.ProjectID
+	out["runtime_mode"] = agentproto.NormalizeRuntimeMode(created.RuntimeMode)
+	out["wake_when_done"] = in.WakeWhenDone && caller != nil
+	return json.Marshal(out)
 }
 
 func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) error {
@@ -388,16 +275,34 @@ func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) e
 	return nil
 }
 
-func (s *Service) executeSessionStart(ctx context.Context, callerSessionID string, in sessionStartMCPInput) (_ agentproto.Session, err error) {
-	var caller *agentproto.Session
-	spawnedByID := strings.TrimSpace(callerSessionID)
-	if spawnedByID != "" {
-		if c, _, ok := s.store.FindSessionAny(spawnedByID); ok {
-			caller = &c
-			spawnedByID = s.wakeHome(c)
-		}
+// executeSessionStart makes a chat and sends its first message, on the
+// computer that will run its agent.
+func (s *Service) executeSessionStart(ctx context.Context, callerSessionID string, in sessionStartMCPInput) (startedSession, error) {
+	caller, err := s.resolveCaller(ctx, callerSessionID)
+	if err != nil && !errors.Is(err, ErrSessionNotFound) { // a proposal outlives its chat
+		return startedSession{}, err
 	}
-	ask, err := s.sessionStartAsk(caller, in)
+	at, err := s.placeSessionStart(ctx, caller, &in)
+	if err != nil {
+		return startedSession{}, err
+	}
+	if at != nil {
+		return s.startElsewhere(ctx, at, caller, in)
+	}
+	sess, err := s.startSessionHere(ctx, callerSessionID, caller, in)
+	return startedSession{Session: sess}, err
+}
+
+func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, caller *agentproto.Session, in sessionStartMCPInput) (_ agentproto.Session, err error) {
+	spawnedByDevice, spawnedByID := "", strings.TrimSpace(callerSessionID)
+	if caller != nil {
+		spawnedByDevice, spawnedByID = s.homeOf(ctx, *caller)
+	}
+	engine, model, effort, err := s.agentFor(ctx, caller, in)
+	if err != nil {
+		return agentproto.Session{}, err
+	}
+	ask, err := s.sessionStartAsk(ctx, caller, in)
 	if err != nil {
 		return agentproto.Session{}, err
 	}
@@ -409,31 +314,9 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}()
 	}
 	wakeParent := in.WakeWhenDone && spawnedByID != "" && ask == nil
-	projectID := strings.TrimSpace(in.ProjectID)
-	if projectID == "" && caller != nil {
-		projectID = caller.ProjectID
-	}
-	if projectID == "" {
-		if snap := s.Index(); len(snap.Projects) > 0 {
-			projectID = snap.Projects[0].ID
-		}
-	}
 	runtimeMode := strings.TrimSpace(in.RuntimeMode)
 	if runtimeMode == "" && caller != nil {
 		runtimeMode = agentproto.NormalizeRuntimeMode(caller.RuntimeMode)
-	}
-	model := strings.TrimSpace(in.Model)
-	effort := strings.TrimSpace(in.ReasoningEffort)
-	engine := ""
-	if caller != nil {
-		selection := caller.EffectiveUserSelection()
-		engine = agentproto.EngineForProfile(selection)
-		if model == "" {
-			model = selection.Model
-		}
-		if effort == "" {
-			effort = selection.Effort
-		}
 	}
 
 	promptText := sessionStartPrompt(in, caller, ask)
@@ -447,8 +330,13 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			}
 			srcID = caller.ID
 		}
-		if src, _, ok := s.store.FindSession(srcID); ok && src.ActsAsBot() {
-			return agentproto.Session{}, errForkedBot
+		if src, _, ok := s.store.FindSession(srcID); ok {
+			if src.ActsAsBot() {
+				return agentproto.Session{}, errForkedBot
+			}
+			if in.Agent != "" && engine != src.EffectiveEngine() {
+				return agentproto.Session{}, fmt.Errorf("a copy goes on with the agent of its chat, %s. Leave agent out, or start a fresh chat", src.EffectiveEngine())
+			}
 		}
 		sess, _, err = s.ForkSession(ctx, agentproto.ForkSessionOptions{
 			SessionID:       srcID,
@@ -460,24 +348,21 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		if err != nil {
 			return agentproto.Session{}, err
 		}
-		callerBotID := ""
-		if caller != nil {
-			callerBotID = caller.BotID
-		}
-		sess = s.adoptForkedSession(sess, spawnedByID, callerBotID)
+		botID, botHost := s.botOf(ctx, caller)
+		sess = s.adoptForkedSession(sess, spawnedByDevice, spawnedByID, botID, botHost)
 		if ask != nil {
 			s.askTo(ask.ID, sess.ID, sess.Title)
 		}
 		if in.UseWorktree {
 			if wakeParent {
-				s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
+				s.registerSessionWakeOnDone(sess.ID, spawnedByDevice, spawnedByID, sess.Title)
 			}
 			launched, lErr := s.launchForkedSessionInWorktree(ctx, sess, in.BranchName, in.SourceBranch, promptText, agentproto.TurnOptions{
 				Engine:          engine,
 				Model:           model,
 				ReasoningEffort: effort,
 				RuntimeMode:     runtimeMode,
-				SkipTranslation: true,
+				Translation:     agentproto.TranslationSkip,
 			})
 			if lErr == nil && ask != nil {
 				s.askSent(ask.ID)
@@ -486,27 +371,21 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}
 	} else {
 		createOpts := agentproto.CreateSessionOptions{
-			ProjectID:           projectID,
-			Title:               strings.TrimSpace(in.Title),
-			Engine:              engine,
-			Model:               model,
-			ReasoningEffort:     effort,
-			RuntimeMode:         runtimeMode,
-			WorkspaceAttachMode: strings.TrimSpace(in.WorkspaceAttach),
-			DeviceRequirements:  agentproto.CloneDeviceRequirements(in.DeviceRequirements),
+			ProjectID:       in.ProjectID,
+			ProjectHost:     in.ProjectHost,
+			Title:           strings.TrimSpace(in.Title),
+			Engine:          engine,
+			Model:           model,
+			ReasoningEffort: effort,
+			RuntimeMode:     runtimeMode,
 		}
-		if caller != nil {
-			createOpts.BotID = caller.BotID
-		}
+		createOpts.BotID, createOpts.BotHost = s.botOf(ctx, caller)
 		if spawnedByID != "" {
-			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID}
+			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID, SpawnedByDevice: spawnedByDevice}
 			if wakeParent {
 				lin.WakeParentSessionID = spawnedByID
 			}
 			createOpts.Lineage = &lin
-		}
-		if sid := strings.TrimSpace(in.ServerID); sid != "" {
-			createOpts.UserSelection = &agentproto.ExecutionProfile{ServerID: sid}
 		}
 		if in.UseWorktree {
 			launched, _, lErr := s.LaunchSessionWithWorkspace(ctx, agentproto.LaunchSessionWithWorkspaceOptions{
@@ -522,14 +401,14 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 					Model:           model,
 					ReasoningEffort: effort,
 					RuntimeMode:     runtimeMode,
-					SkipTranslation: true,
+					Translation:     agentproto.TranslationSkip,
 				},
 			})
 			if lErr != nil {
 				return agentproto.Session{}, lErr
 			}
 			if wakeParent {
-				s.registerSessionWakeOnDone(launched.ID, spawnedByID, launched.Title)
+				s.registerSessionWakeOnDone(launched.ID, spawnedByDevice, spawnedByID, launched.Title)
 			}
 			if ask != nil {
 				s.askTo(ask.ID, launched.ID, launched.Title)
@@ -548,7 +427,7 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 	}
 
 	if wakeParent {
-		s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
+		s.registerSessionWakeOnDone(sess.ID, spawnedByDevice, spawnedByID, sess.Title)
 	}
 	s.sendFirstPrompt(ctx, agentproto.StartTurnOptions{
 		SessionID:       sess.ID,
@@ -567,14 +446,14 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 
 // sessionStartAsk begins the ask a session_start with wake_when_done makes
 // for a root session or room member; a bot's sessions report back to the bot.
-func (s *Service) sessionStartAsk(caller *agentproto.Session, in sessionStartMCPInput) (*askRecord, error) {
+func (s *Service) sessionStartAsk(ctx context.Context, caller *agentproto.Session, in sessionStartMCPInput) (*askRecord, error) {
 	if !in.WakeWhenDone || caller == nil || !mayAsk(*caller) {
 		return nil, nil
 	}
 	if strings.TrimSpace(in.Prompt) == "" {
 		return nil, errors.New("wake_when_done needs a prompt: it is what the new session answers")
 	}
-	return s.beginAsk(*caller, false)
+	return s.beginAskFor(ctx, *caller)
 }
 
 // sessionStartPrompt is the first message of a started session: from
@@ -627,7 +506,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_send arguments: %w", err)
 	}
-	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, in.SessionID)
+	caller, targetID, err := s.resolveCallerAndTarget(ctx, callerSessionID, in.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -638,11 +517,15 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	if action == "" {
 		action = "message"
 	}
+	if at, target, ok := s.chatElsewhere(ctx, targetID); ok {
+		return s.sendElsewhere(ctx, at, target, caller, action, in.WakeWhenDone, rawArgs)
+	}
 	ownWork := s.isOwnBotWork(caller, targetID)
 	switch action {
 	case "stop":
 		if ownWork {
-			s.consumeSessionWakeWatcher(targetID, s.wakeHome(*caller)) // it knows
+			_, home := s.homeOf(ctx, *caller)
+			s.consumeSessionWakeWatcher(targetID, home) // it knows
 		}
 		if caller != nil {
 			s.withdrawAsks(caller.ID, targetID) // it knows too
@@ -653,7 +536,8 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		return json.Marshal(map[string]any{"session_id": targetID, "action": "stop", "ok": true})
 	case "message":
 		if ownWork {
-			s.registerSessionWakeOnDone(targetID, s.wakeHome(*caller), "")
+			device, home := s.homeOf(ctx, *caller)
+			s.registerSessionWakeOnDone(targetID, device, home, "")
 			s.dropWorkQuestions(targetID)
 		}
 		if !in.WakeWhenDone || ownWork || caller == nil || !mayAsk(*caller) {
@@ -662,7 +546,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		if caller.ID == targetID {
 			return nil, errors.New("wake_when_done asks another session, not this one")
 		}
-		ask, err := s.beginAsk(*caller, false)
+		ask, err := s.beginAskFor(ctx, *caller)
 		if err != nil {
 			return nil, err
 		}
@@ -700,6 +584,20 @@ func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID s
 	ctxMode := strings.ToLower(strings.TrimSpace(in.Context))
 	if ctxMode == "" {
 		ctxMode = "fork"
+		// Another computer has nothing to copy: the plan and this chat, which
+		// can be read from there, are what the new one starts from.
+		place := sessionStartMCPInput{ServerID: in.ServerID, DeviceRequirements: in.DeviceRequirements}
+		caller, err := s.resolveCaller(ctx, callerSessionID)
+		if err != nil {
+			return nil, err
+		}
+		at, err := s.wantedComputer(ctx, caller, &place)
+		if err != nil {
+			return nil, err
+		}
+		if at != nil {
+			ctxMode, in.ServerID, in.DeviceRequirements = "fresh", at.HostID, nil
+		}
 	}
 	if callerSessionID == "" && ctxMode == "fork" {
 		ctxMode = "fresh"
@@ -721,14 +619,10 @@ func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID s
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{
-		"session_id":     created.ID,
-		"title":          created.Title,
-		"context":        ctxMode,
-		"status":         created.Status,
-		"server_id":      created.UserSelection.ServerID,
-		"wake_when_done": in.WakeWhenDone && strings.TrimSpace(callerSessionID) != "",
-	})
+	out := created.fields()
+	out["context"] = ctxMode
+	out["wake_when_done"] = in.WakeWhenDone && strings.TrimSpace(callerSessionID) != ""
+	return json.Marshal(out)
 }
 
 // HandleSessionUpdateMCP implements `session_update` / `kong session update` with strict patch semantics.
@@ -747,16 +641,19 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_update arguments: %w", err)
 	}
-	caller, targetID, err := s.resolveCallerAndTarget(callerSessionID, in.SessionID)
+	caller, targetID, err := s.resolveCallerAndTarget(ctx, callerSessionID, in.SessionID)
 	if err != nil {
 		return nil, err
 	}
-	target, _, ok := s.store.FindSessionAny(targetID)
-	if !ok {
-		return nil, ErrSessionNotFound
+	at, target, elsewhere := s.chatElsewhere(ctx, targetID)
+	if !elsewhere {
+		var ok bool
+		if target, _, ok = s.store.FindSessionAny(targetID); !ok {
+			return nil, ErrSessionNotFound
+		}
 	}
 	if caller != nil && agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
-		isElevatingMode := callerSessionID != "" && in.RuntimeMode != nil &&
+		isElevatingMode := in.RuntimeMode != nil &&
 			agentproto.RuntimeModeRank(agentproto.NormalizeRuntimeMode(*in.RuntimeMode)) > agentproto.RuntimeModeRank(target.RuntimeMode)
 		if !isElevatingMode {
 			return nil, fmt.Errorf("%w: session_update is not permitted in read-only mode", ErrCapabilityDenied)
@@ -766,6 +663,10 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 	if in.RuntimeMode != nil && caller != nil && caller.BotID != "" && target.BotID != "" {
 		return nil, fmt.Errorf("%w: only the user can change a Bot's mode", ErrCapabilityDenied)
 	}
+	if elsewhere && !at.Online {
+		return nil, errChatOffline(at) // before the user is asked anything
+	}
+	raised := false
 	if in.RuntimeMode != nil {
 		wantMode := agentproto.NormalizeRuntimeMode(*in.RuntimeMode)
 		if agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(target.RuntimeMode) {
@@ -782,7 +683,14 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 			if !approved {
 				return nil, fmt.Errorf("%w: user declined raising runtime_mode to %q", ErrCapabilityDenied, wantMode)
 			}
+			raised = true
 		}
+	}
+	if elsewhere {
+		return s.askComputerTo(ctx, at, agentproto.SessionToolInput{Tool: agentproto.CtrlMCPToolSessionUpdate, Args: rawArgs, Caller: s.asCaller(caller), Approved: raised})
+	}
+	if in.RuntimeMode != nil {
+		wantMode := agentproto.NormalizeRuntimeMode(*in.RuntimeMode)
 		updated, snap, changed, uErr := s.store.UpdateSessionAny(targetID, false, func(st *agentproto.Session) bool {
 			if agentproto.NormalizeRuntimeMode(st.RuntimeMode) == wantMode {
 				return false
@@ -890,14 +798,12 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 	if len(in.SessionIDs) == 0 || len(in.SessionIDs) > 25 {
 		return nil, errors.New("session_ids must contain between 1 and 25 session IDs")
 	}
-	if cid := strings.TrimSpace(callerSessionID); cid != "" {
-		caller, _, ok := s.store.FindSessionAny(cid)
-		if !ok {
-			return nil, ErrSessionNotFound
-		}
-		if agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
-			return nil, fmt.Errorf("%w: session_delete is not permitted in read-only mode", ErrCapabilityDenied)
-		}
+	caller, err := s.resolveCaller(ctx, callerSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil && agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
+		return nil, fmt.Errorf("%w: session_delete is not permitted in read-only mode", ErrCapabilityDenied)
 	}
 
 	targets := make([]string, 0, len(in.SessionIDs))
@@ -917,6 +823,11 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 		return nil, errors.New("at least one non-empty session_id is required")
 	}
 
+	here, elsewhere, err := s.splitByComputer(ctx, targets)
+	if err != nil {
+		return nil, err
+	}
+
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
 		reason = fmt.Sprintf("Delete %d session(s): %s", len(targets), strings.Join(targets, ", "))
@@ -932,7 +843,7 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 	}
 
 	deleted := make([]string, 0, len(targets))
-	for _, id := range targets {
+	for _, id := range here {
 		if _, dErr := s.DeleteSessionWithOptions(ctx, id, in.ForceWorktreeCleanup); dErr != nil {
 			if errors.Is(dErr, ErrSessionNotFound) {
 				continue
@@ -941,6 +852,13 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 		}
 		deleted = append(deleted, id)
 	}
+	for _, group := range elsewhere {
+		gone, dErr := s.deleteElsewhere(ctx, group, caller, in.ForceWorktreeCleanup)
+		if dErr != nil {
+			return nil, dErr
+		}
+		deleted = append(deleted, gone...)
+	}
 	return json.Marshal(map[string]any{
 		"deleted": deleted,
 		"count":   len(deleted),
@@ -948,9 +866,9 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 }
 
 // adoptForkedSession records the session that asked for a fork and, when a
-// bot asked, the bot's ID, so work a bot started stays its work. It only
-// fills what is missing.
-func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByID, callerBotID string) agentproto.Session {
+// bot asked, that bot and its computer, so work a bot started stays its work.
+// It only fills what is missing.
+func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByDevice, spawnedByID, callerBotID, botHost string) agentproto.Session {
 	if spawnedByID == "" || spawnedByID == sess.ID {
 		return sess
 	}
@@ -960,11 +878,11 @@ func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByID, calle
 	updated, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		changed := false
 		if st.Lineage.SpawnedBySessionID == "" {
-			st.Lineage.SpawnedBySessionID = spawnedByID
+			st.Lineage.SpawnedBySessionID, st.Lineage.SpawnedByDevice = spawnedByID, spawnedByDevice
 			changed = true
 		}
 		if callerBotID != "" && st.BotID == "" {
-			st.BotID = callerBotID
+			st.BotID, st.BotHost = callerBotID, botHost
 			changed = true
 		}
 		return changed

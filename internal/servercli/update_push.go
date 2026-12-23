@@ -26,7 +26,7 @@ import (
 	"kong/internal/pathfmt"
 )
 
-const meshUpdatePartBytes = 24 << 20 // 24 MiB per uploaded part (< 32 MiB fs.upload_attachment limit)
+const meshUpdatePartBytes = 24 << 20 // 24 MiB per uploaded part
 
 type meshBundleArchive struct {
 	Data         []byte
@@ -450,7 +450,7 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 		}
 	}
 
-	// Stream compressed archive in <=24 MiB parts via fs.upload_attachment (works over LAN, Tailscale, Iroh P2P).
+	// Stream compressed archive in <=24 MiB parts (works over LAN, Tailscale, Iroh P2P).
 	parts := splitArchiveParts(opts.Archive.Data, meshUpdatePartBytes)
 	tag := randomShortTag()
 	remoteParts := make([]string, 0, len(parts))

@@ -59,6 +59,8 @@ type OrphanConfirm struct {
 
 // PickerState holds per-pane composer worktree selector and setup disclosure state.
 type PickerState struct {
+	// ProjectID is the project the choices below were made for.
+	ProjectID        string
 	Mode             string
 	BaseBranch       string
 	StartFromRemote  *bool
@@ -67,8 +69,8 @@ type PickerState struct {
 	SelectedRepos    []string
 	ReposQuery       string
 	ActiveRepoPath   string
-	ModeMenuOpen     bool
 	BaseMenuOpen     bool
+	baseMenu         baseMenuState
 	ReposMenuOpen    bool
 	CompactNarrow    bool
 	SetupDetailsOpen bool
@@ -127,6 +129,18 @@ type SetupCardArgs struct {
 	Picker  *PickerState
 	Session agentproto.Session
 	Snap    *agentproto.WorktreeSetupSnapshot
+}
+
+// UseProject drops the choices made for another project: its branches and
+// worktrees mean nothing in this one.
+func (ps *PickerState) UseProject(projectID string) {
+	if ps == nil || projectID == "" || ps.ProjectID == projectID {
+		return
+	}
+	if ps.ProjectID != "" {
+		*ps = PickerState{CompactNarrow: ps.CompactNarrow}
+	}
+	ps.ProjectID = projectID
 }
 
 // EffectiveStrategy resolves the session launch WorkspaceStrategy from pane picker state and settings.

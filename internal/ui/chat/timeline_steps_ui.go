@@ -77,7 +77,7 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 		opts.P, opts.Tones, opts.Tx, opts.KeyPrefix, opts.ConfirmKey, opts.Hint, opts.PadX, opts.marginLeft, opts.DisableMotion, opts.OnConfirm
 	btnH := float32(20)
 	btnR := float32(6)
-	fontSize := float32(10.5)
+	fontSize := kit.FontCaption
 	if kit.UsesTouchControls(c) {
 		btnH = 32
 		btnR = btnH / 2
@@ -211,21 +211,20 @@ func (a *Controller) renderAgentAssistantItem(c *ui.Context, args agentAssistant
 			}
 			a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: item, Key: "assistant-pull-" + itemKey})
 		}
-		var paneTr *translationui.PaneState
-		if pv != nil {
-			paneTr = &pv.TransUI
-		}
-		sessIDForTr, engForTr := "", ""
+		sessID, engine := "", ""
 		if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
-			sessIDForTr = blk.SessionID
-			engForTr = a.effectivePaneEngine(blk, pv)
+			sessID = blk.SessionID
+			engine = a.effectivePaneEngine(blk, pv)
 		}
-		a.Host.Translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
-			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
-			CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
-			Pane: paneTr, SessionID: sessIDForTr, EffEngine: engForTr,
-			Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: a.Host.AgentMotionDisabled(c),
-		})
+		translated := itemTranslationArgs{
+			T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blockID, SessionID: sessID, Engine: engine,
+			Item: a.TranslationSnapshotForBlock(blockID, item), Gap: 3,
+		}
+		over := ui.Element{}
+		if !reserveFooter {
+			over = msgCol
+		}
+		a.renderItemTranslation(c, translated, over)
 		a.renderAgentWellbeingNote(c, p, tones, tx, itemKey, item)
 
 		// Only the terminal assistant message of a turn owns the footer. When
@@ -236,6 +235,56 @@ func (a *Controller) renderAgentAssistantItem(c *ui.Context, args agentAssistant
 		}
 		a.renderAgentAssistantFooter(c, args, itemKey, revealed)
 	})
+}
+
+type itemTranslationArgs struct {
+	T         *ui.Theme
+	P         kit.Palette
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	Pv        *PaneView
+	BlockID   string
+	SessionID string
+	Engine    string
+	Item      translationui.ItemSnapshot
+	// Gap is what the column puts between its parts.
+	Gap float32
+}
+
+// renderItemTranslation shows what a translation adds below a text. Over is the
+// text when it has no footer to hold the translation's controls.
+func (a *Controller) renderItemTranslation(c *ui.Context, args itemTranslationArgs, over ui.Element) {
+	var pane *translationui.PaneState
+	if args.Pv != nil {
+		pane = &args.Pv.TransUI
+	}
+	still := a.Host.AgentMotionDisabled(c)
+	// Its place is there before it, and takes no gap of the column's.
+	ui.Column(c.Key("translation-more")).FillWidth().MinWidth(0).Margin(-args.Gap, 0, 0, 0).Children(func() {
+		a.Host.Translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
+			T: args.T, P: args.P, Secondary: args.Tones.Secondary, Tertiary: args.Tones.Tertiary,
+			CardBg: args.Tones.CardBg, CardBorder: args.Tones.CardBorder, Tx: args.Tx,
+			Pane: pane, BlockID: args.BlockID, SessionID: args.SessionID, EffEngine: args.Engine, Item: args.Item, DisableMotion: still,
+		})
+	})
+	action := translationui.ItemActionOpts{
+		T: args.T, P: args.P, Secondary: args.Tones.Secondary, Tx: args.Tx,
+		SessionID: args.SessionID, Engine: args.Engine, Item: args.Item, DisableMotion: still,
+	}
+	if !over.Valid() || !a.Host.Translation().HasItemAction(action) {
+		return
+	}
+	if kit.UsesTouchControls(c) {
+		a.Host.Translation().RenderItemAction(c, action)
+		return
+	}
+	if !over.Hovered() {
+		return
+	}
+	// Over the text: a row that came with the pointer would push what follows.
+	ui.Row(c.Key("translation-action-"+args.Item.Key)).Absolute().Right(0).Bottom(0).Radius(99).
+		Background(args.P.SurfaceRaised).Border(0.5, args.Tones.CardBorder).
+		Children(func() { a.Host.Translation().RenderItemAction(c, action) })
 }
 
 func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssistantItemArgs, itemKey string, revealed bool) {
@@ -275,7 +324,8 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 	}
 	copied := agentItemCopyState(c, sv, itemKey)
 	footTarget := float32(0)
-	if touchControls || turnHovered || copied || item.Status == "interrupted" || citCount > 0 || footRow.Hovered() {
+	if touchControls || turnHovered || copied || item.Status == "interrupted" || citCount > 0 || footRow.Hovered() ||
+		a.Host.Translation().Translating(a.TranslationSnapshotForBlock(blockID, item)) {
 		footTarget = 1
 	} else if isLatestTurn {
 		footTarget = 0.78
@@ -290,6 +340,10 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 		sessID = blk.SessionID
 		engine = a.effectivePaneEngine(blk, pv)
 		botChat = a.isBotChatBlock(blk)
+	}
+	translation := translationui.ItemActionOpts{
+		T: t, P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine,
+		Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: disableMotion,
 	}
 	footRow.Children(func() {
 		ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -336,10 +390,7 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 			if sessID != "" && !botChat && isLatestTurn && AgentTurnCanFork(sv, item) {
 				a.renderCheckReplyButton(c, checkReplyButton{t: t, p: p, tones: tones, tx: tx, itemKey: itemKey, sessionID: sessID, w: btnW, h: btnH, disableMotion: disableMotion})
 			}
-			a.Host.Translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
-				P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine,
-				Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: disableMotion,
-			})
+			a.Host.Translation().RenderItemAction(c, translation)
 		})
 
 		if endMs := AgentTurnEndMsFor(sv, item); endMs > 0 {
@@ -485,15 +536,17 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			// Only a sent chat's messages wait in the outbox for its device.
 			offline := sess.ID != "" && a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
 				Palette: p, Tx: tx, CardBorder: tones.CardBorder, TextSecondary: tones.Secondary,
-				BlockID: blk.ID, ServerID: chatOwnerServerID(blk, sess), ColMaxW: colMaxW,
+				BlockID: blk.ID, ServerID: chatOwnerServerID(blk, sess), FilesServerID: kit.SessionFilesServerID(sess), ColMaxW: colMaxW,
 			})
-			a.renderAgentConnectionNotice(c, p, tx, a.paneProjectServerID(blk), sv, offline)
+			a.renderAgentConnectionNotice(c, p, tx, a.paneChatServerID(blk), sv, offline)
 			if sess.ID != "" {
 				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width, Pv: pv, Sv: sv}
 				if sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {
 					a.renderAgentBackgroundTasksBanner(c, bCtx)
 				} else if kit.SessionHasActiveTurnStall(sess) {
 					a.renderAgentTurnStallBanner(c, bCtx)
+				} else if rb := sess.Rollback; rb != nil && !rb.Unfinished {
+					a.renderAgentRolledBackBanner(c, bCtx)
 				}
 			}
 			a.Host.Companion().RenderMergeBackNotice(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
@@ -546,6 +599,8 @@ type agentStatusBannerArgs struct {
 	Actions     []agentBannerAction
 	OnTextClick func()
 	JumpLabel   string
+	Icon        *kit.IconRef // instead of the spinner, when nothing is running
+	Long        bool         // a text that needs its own row on a phone
 }
 
 // renderAgentBackgroundTasksBanner keeps finite background commands running
@@ -624,7 +679,7 @@ func renderAgentSessionStatusBanner[T comparable](
 	a *Controller, c *ui.Context, args agentStatusBannerArgs, occurrence T, onActive func(),
 ) {
 	hasTwoActions := len(args.Actions) > 1
-	stacked := hasTwoActions && (a.Host.Viewport().IsCompactOrShort() || kit.NoticeCompactStack(c, args.AvailW))
+	stacked := (hasTwoActions || args.Long) && (a.Host.Viewport().IsCompactOrShort() || kit.NoticeCompactStack(c, args.AvailW))
 
 	var container ui.Element
 	if stacked {
@@ -665,6 +720,10 @@ func renderAgentSessionStatusBanner[T comparable](
 	renderIndicator := func() {
 		if args.Warning {
 			kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.Hex("#ffffff"), 0.30), false, disableMotion)
+			return
+		}
+		if args.Icon != nil {
+			args.Icon.StandardView(c, tones.Secondary).Shrink(0)
 			return
 		}
 		kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)

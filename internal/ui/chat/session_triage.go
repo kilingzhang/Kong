@@ -481,6 +481,9 @@ func (a *Controller) AgentQuickSendTurn(sessionID, prompt, engine, model string)
 	if sid == "" || text == "" {
 		return
 	}
+	if sess, ok := a.AgentFindSession(sid); ok {
+		a.noteProjectUsed(sess.ProjectID)
+	}
 	a.SubmitAgentTurn(AgentTurnSubmitRequest{
 		SessionID:     sid,
 		Prompt:        text,
@@ -501,7 +504,7 @@ func (a *Controller) AgentRetrySession(sessionID, engine, model, prompt string) 
 
 // AgentAlternateModelsForSession returns up to 6 distinct alternate engine/model choices for session retry.
 func (a *Controller) AgentAlternateModelsForSession(sess agentproto.Session) []sidebarui.RetryModelOption {
-	sid := a.sessionExecutionServerID(sess)
+	sid := kit.AgentSessionServerID(sess)
 	tx := a.Host.Msg()
 	curEng := sess.EffectiveUserSelectionEngine()
 	curModel := strings.TrimSpace(sess.EffectiveUserSelection().Model)

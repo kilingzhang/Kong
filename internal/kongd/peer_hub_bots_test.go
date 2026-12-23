@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
@@ -18,8 +20,8 @@ import (
 )
 
 // A bot on one computer hears about the sessions on the user's other
-// computers, lists them, and reads them where they live. Other sessions keep
-// to their own computer.
+// computers, lists them, and reads them where they live, and so does any other
+// session.
 func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -52,7 +54,9 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if cli, _, found := srvA.transports.peerHub.sessionPeer(sessB.ID); found && cli != nil {
+		if slices.ContainsFunc(srvA.transports.peerHub.sessionComputers(), func(c agentsvc.SessionComputer) bool {
+			return c.Online && slices.ContainsFunc(c.Sessions, func(s agentproto.Session) bool { return s.ID == sessB.ID })
+		}) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -80,12 +84,12 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 
 	// What bots watch: B's sessions with their projects, and both computers.
 	var heard bool
-	for _, peer := range srvA.transports.peerHub.peerSessionLists() {
+	for _, peer := range srvA.transports.peerHub.sessionComputers() {
 		heard = heard || (peer.Name == nameB && slices.ContainsFunc(peer.Sessions, func(s agentproto.Session) bool { return s.ID == sessB.ID }) &&
 			slices.ContainsFunc(peer.Projects, func(p agentproto.Project) bool { return p.ID == projB.ID }))
 	}
 	if !heard {
-		t.Fatalf("watched sessions miss B's session: %+v", srvA.transports.peerHub.peerSessionLists())
+		t.Fatalf("watched sessions miss B's session: %+v", srvA.transports.peerHub.sessionComputers())
 	}
 	devices := srvA.transports.peerHub.botDevices()
 	if len(devices) != 2 || !devices[0].Self || devices[0].Name == "" || devices[1].Name != nameB || !devices[1].Online {
@@ -151,7 +155,7 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 		t.Fatalf("bot's session_search = %s (%v), want B's session from %q", raw, err, nameB)
 	}
 
-	// Any other session keeps to its own computer.
+	// Any other session reads and finds it as well.
 	projA, _, err := srvA.agent.AddProject("ProjA", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -160,28 +164,18 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, handled, _ := srvA.readSessionOnPeer(ctx, srvA.agent, sessA.ID, json.RawMessage(readArgs)); handled {
-		t.Fatal("an ordinary session read a session on another computer")
+	for tool, args := range map[string]string{
+		ctrlmcp.ToolSessionRead:   readArgs,
+		ctrlmcp.ToolSessionList:   `{"project_id":"*"}`,
+		ctrlmcp.ToolSessionSearch: `{"query":"ipad build"}`,
+	} {
+		if raw, err = call(sessA.ID, tool, args); err != nil || !strings.Contains(string(raw), sessB.ID) || !strings.Contains(string(raw), nameB) {
+			t.Fatalf("%s of an ordinary session = %s (%v), want B's session on %s", tool, raw, err, nameB)
+		}
 	}
-	raw, err = call(sessA.ID, ctrlmcp.ToolSessionList, `{"project_id":"*"}`)
-	if err != nil {
-		t.Fatalf("session_list: %v", err)
-	}
-	if err := json.Unmarshal(raw, &list); err != nil || slices.ContainsFunc(list.Sessions, func(e struct {
-		SessionID string `json:"session_id"`
-		Computer  string `json:"computer"`
-	}) bool {
-		return e.SessionID == sessB.ID
-	}) {
-		t.Fatalf("an ordinary session listed another computer's session: %s", raw)
-	}
-	raw, err = call(sessA.ID, ctrlmcp.ToolSessionSearch, `{"query":"ipad build"}`)
-	if err != nil {
-		t.Fatalf("session_search: %v", err)
-	}
-	found = searchHits{}
-	if err := json.Unmarshal(raw, &found); err != nil || len(found.Hits) != 0 {
-		t.Fatalf("an ordinary session found another computer's session: %s (%v)", raw, err)
+	// Its list is about its own project unless it asks for more.
+	if raw, err = call(sessA.ID, ctrlmcp.ToolSessionList, `{}`); err != nil || strings.Contains(string(raw), sessB.ID) {
+		t.Fatalf("session_list of an ordinary session = %s (%v), want its own project", raw, err)
 	}
 }
 

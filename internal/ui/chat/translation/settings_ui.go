@@ -544,7 +544,7 @@ func (c *Controller) RenderAgentsMultiSelect(ctx *ui.Context, t *ui.Theme, p kit
 
 	ctrlH := kit.WorkspaceControlSize(ctx, 26)
 	radius := float32(7)
-	fontSize := float32(12.5)
+	fontSize := kit.FontBody
 	if kit.UsesTouchControls(ctx) {
 		ctrlH = max(ctrlH, 40)
 		radius = 9
@@ -629,7 +629,7 @@ type agentsMultiSelectItemsOpts struct {
 
 func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMultiSelectItemsOpts) {
 	t, p, tx, tp, serverID, selectedColor, enabledCount, touch := o.t, o.p, o.tx, o.tp, o.serverID, o.selectedColor, o.enabledCount, o.touch
-	rowH, rowPadV, rowPadH, itemFont := kit.WorkspaceControlSize(ctx, 26), float32(0), float32(8), float32(12.5)
+	rowH, rowPadV, rowPadH, itemFont := kit.WorkspaceControlSize(ctx, 26), float32(0), float32(8), kit.FontBody
 	if touch {
 		rowH, rowPadV, rowPadH, itemFont = 44, 6, 12, kit.FontReading
 	}

@@ -468,7 +468,8 @@ func (h *devicesHost) OpenDeviceFiles(serverID string) {
 	h.a.wsCtrl().OpenHostWorkbench(serverID, workspace.RPKindFiles)
 }
 
-// DeviceChats returns the latest chats whose project is on the device.
+// DeviceChats returns the latest chats that live on the device: their agent runs
+// there.
 func (h *devicesHost) DeviceChats(serverID string, limit int) ([]devicesui.DeviceChat, int) {
 	sid := normalizeServerID(serverID)
 	var out []devicesui.DeviceChat

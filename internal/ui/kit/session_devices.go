@@ -11,11 +11,11 @@ import (
 type SessionDevices struct {
 	// Files is the computer with the project the agent works on.
 	Files string
-	// Agent is the computer that runs the agent, when the session was sent to
-	// another one than holds it. It equals Files when the agent works on its
-	// own computer's copy of the project.
+	// Agent is the computer that runs the agent, when that is another one than
+	// the one with the project.
 	Agent string
-	// Engine is the agent, whose logo marks the computer it runs on.
+	// Engine is the agent, whose logo marks the computer it runs on. It is set
+	// whenever a computer is named.
 	Engine string
 	// EngineLabel is the name of the agent.
 	EngineLabel string
@@ -24,17 +24,14 @@ type SessionDevices struct {
 	FilesHere bool
 }
 
-// Sent reports whether the agent runs on another computer than the one that
-// holds the session.
+// Sent reports whether the agent runs on another computer than the one with the
+// project.
 func (d SessionDevices) Sent() bool { return d.Agent != "" }
 
 // Tooltip says in a sentence what RenderSessionDevices shows.
 func (d SessionDevices) Tooltip(tx locales.Messages) string {
-	switch d.Agent {
-	case "":
+	if d.Agent == "" {
 		return tx.SessionDevicesOn(d.Files)
-	case d.Files:
-		return tx.SessionDevicesOwnCopy(d.EngineLabel, d.Agent)
 	}
 	return tx.SessionDevicesTooltip(d.EngineLabel, d.Agent, d.Files)
 }
@@ -54,10 +51,10 @@ type SessionDevicesOpts struct {
 	AgentOnly bool
 }
 
-// RenderSessionDevices shows the computers of a session. One that was sent to
-// another computer is a capsule of two parts: the agent's logo in its color with
-// the computer it runs on, and a folder with the computer that has the files. A
-// session that stays on one computer has a plain machine icon.
+// RenderSessionDevices shows the computers of a session as a capsule: the
+// agent's logo in its color with the computer it runs on. A session that was
+// sent to another computer than the one with the files adds a second part, a
+// folder with that computer.
 func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevicesOpts) ui.Element {
 	d := opts.Devices
 	tip := d.Tooltip(tx)
@@ -66,18 +63,12 @@ func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevice
 		ui.Text(c, text).FontSize(opts.FontSize).FontWeight(weight).TextColor(opts.Color).
 			SingleLine().Ellipsis("…").MaxWidth(opts.NameMaxWidth).MinWidth(0).Translate(0, opts.TextOffsetY)
 	}
-	if !d.Sent() {
-		return row.Gap(3).Children(func() {
-			SidebarMachineIcon.StandardView(c, opts.Color).Shrink(0).Translate(0, 0.25)
-			name(d.Files, 400)
-		})
-	}
 	brand := EngineBrandColor(d.Engine, opts.Dark, opts.Color, true, false)
 	tint := brand.Alpha(0.12)
 	if opts.Dark {
 		tint = brand.Alpha(0.2)
 	}
-	height := opts.FontSize + 6
+	height := max(float32(15), opts.FontSize+2) // grows only with large text
 	part := func() ui.Element {
 		return ui.Row(c).MinWidth(0).Height(height).Padding(0, 6, 0, 5).Gap(3.5).AlignItems(ui.Center)
 	}
@@ -88,9 +79,13 @@ func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevice
 				EngineBrandIcon(d.Engine).DrawView(
 					c, EngineBrandOpticalSize(d.Engine, opts.FontSize+1), brand, 0, false,
 				).Shrink(0)
-				name(d.Agent, 500)
+				agent := d.Agent
+				if !d.Sent() {
+					agent = d.Files
+				}
+				name(agent, WeightMedium)
 			})
-			if opts.AgentOnly || d.Agent == d.Files || d.FilesHere {
+			if opts.AgentOnly || !d.Sent() || d.FilesHere {
 				return
 			}
 			part().Children(func() {

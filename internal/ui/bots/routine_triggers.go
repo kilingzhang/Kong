@@ -202,7 +202,7 @@ func (ctl *Controller) renderEvents(c *ui.Context, p kit.Palette, tx locales.Mes
 
 // timeLook gives the fields for times the look of the other fields.
 func timeLook(c *ui.Context, p kit.Palette, in ui.Element) ui.Element {
-	h, font := float32(30), float32(13)
+	h, font := float32(30), kit.FontBody
 	if kit.IsPhoneWorkspace(c) {
 		h, font = 40, kit.FontHeading
 	}

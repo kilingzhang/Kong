@@ -130,6 +130,13 @@ type Module struct {
 	nowFn    func() time.Time
 	mu       sync.Mutex
 	sessions map[string]*sessionTracker
+	hold     func(sessionID string) string
+}
+
+// WithHold lets another module keep a goal from being completed: a non-empty
+// answer is why, and goal_complete is refused with it.
+func WithHold(hold func(sessionID string) string) Option {
+	return func(m *Module) { m.hold = hold }
 }
 
 // New constructs a built-in Goal SchedulerModule wired to host.
@@ -365,6 +372,8 @@ func (m *Module) PauseGoal(ctx context.Context, sessionID, reason string) (Comma
 			return
 		}
 		s.Schedulers.Goal.Status = StatusPaused
+		// Paused by the person: a later wake must not take it up again.
+		s.Schedulers.Goal.ResumeOnWake = false
 		s.Schedulers.Goal.UpdatedAt = now.Unix()
 	})
 	if err != nil {

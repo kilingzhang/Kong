@@ -9,7 +9,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
-	"kong/internal/kongrpc"
 	markdownui "kong/internal/ui/chat/markdown"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -50,7 +49,7 @@ func (h *queueDeckTestHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentS
 	return kit.AgentSurfaces(1, t, p)
 }
 func (h *queueDeckTestHost) ServerConnected() bool { return false }
-func (h *queueDeckTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, string, bool) func(string) (ui.ImageSource, error) {
+func (h *queueDeckTestHost) NewMarkdownImageLoader([]string, string, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 func (h *queueDeckTestHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.tasks }
@@ -82,6 +81,7 @@ func (queueScheduledTasksHost) NormalizeServerID(id string) string {
 }
 func (queueScheduledTasksHost) SplitServerEntityID(id string) (string, string) { return "", id }
 func (queueScheduledTasksHost) QualifyServerEntityID(_, rawID string) string   { return rawID }
+func (queueScheduledTasksHost) ServerIDForDevice(id string) string             { return id }
 func (queueScheduledTasksHost) HasControlBackendFor(string) bool               { return false }
 func (queueScheduledTasksHost) ServerIDs() []string                            { return []string{gateway.LocalServerID} }
 func (queueScheduledTasksHost) RunAgentRPC(func())                             {}

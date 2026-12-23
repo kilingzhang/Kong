@@ -32,7 +32,6 @@ var (
 	_ agentsvc.HistoryProvider           = (*Driver)(nil)
 	_ agentsvc.HistoryPageProvider       = (*Driver)(nil)
 	_ agentsvc.SessionForkDriver         = (*Driver)(nil)
-	_ agentsvc.SessionRollbackDriver     = (*Driver)(nil)
 	_ agentsvc.HandoffSampler            = (*Driver)(nil)
 	_ agentsvc.CompactableDriver         = (*Driver)(nil)
 	_ agentsvc.SessionInterruptDriver    = (*Driver)(nil)
@@ -72,6 +71,8 @@ type driverCatalogState struct {
 	modelsLoaded bool
 	cachedModels []agentproto.ModelOption
 	lastAccount  agentproto.AccountStatus
+	// loginExpired remembers that OpenAI revoked the saved login, until the next sign-in or sign-out.
+	loginExpired bool
 }
 
 // turnDiffTracker owns the per-thread turn diff state behind its own lock so
@@ -97,6 +98,7 @@ type Driver struct {
 	servicePinRecheck         *time.Timer
 	servicePinRecheckInterval time.Duration
 	procState                 driverProcState
+	hookApprovals             hookApprovals
 	catalog                   driverCatalogState
 	authState                 agentproto.CodexAuthState
 	credentialCleanupAt       time.Time
@@ -316,7 +318,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			driver:             d,
 			sessionID:          strings.TrimSpace(cfg.SessionID),
 			providerInstanceID: instID,
-			serverID:           strings.TrimSpace(cfg.ServerID),
 			nativeThreadID:     strings.TrimSpace(cfg.ResumeNativeThreadID),
 			cwd:                strings.TrimSpace(cfg.Cwd),
 			runtimeMode:        mode,
@@ -366,7 +367,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		driver:             d,
 		sessionID:          strings.TrimSpace(cfg.SessionID),
 		providerInstanceID: instID,
-		serverID:           strings.TrimSpace(cfg.ServerID),
 		nativeThreadID:     nativeThreadID,
 		cwd:                strings.TrimSpace(cfg.Cwd),
 		runtimeMode:        mode,

@@ -87,7 +87,7 @@ func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
 	}
 	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "running"
-		st.BindProviderThread(agentsvc.DriverAntigravity, "antigravity:default", "", threadID, time.Now().UnixMilli())
+		st.BindProviderThread(agentsvc.DriverAntigravity, "antigravity:default", threadID, time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -250,7 +250,7 @@ func TestAntigravityRewindPrunesSchedulerEventsAndClearsState(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-rb", now)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr-rb", now)
 		st.AwaitingInput = true
 		st.PendingHandoff = &agentproto.PendingHandoffState{FromEngine: agentproto.EngineCodex, ToEngine: agentproto.EngineAntigravity}
 		st.MessageCount = 2

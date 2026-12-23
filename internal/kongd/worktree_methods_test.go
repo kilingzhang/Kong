@@ -256,4 +256,12 @@ func TestSchedulingRuntimeReclaimSkipsSessionWorktrees(t *testing.T) {
 	if _, err := os.Stat(lease.Path); err != nil {
 		t.Fatalf("expected Origin=session worktree preserved after startup ReclaimOrphans: %v", err)
 	}
+
+	// Stopping the server removes nothing either.
+	if err := srv.agent.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lease.Path); err != nil {
+		t.Fatalf("the worktree went with the server: %v", err)
+	}
 }

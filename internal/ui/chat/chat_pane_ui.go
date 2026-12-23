@@ -36,14 +36,15 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 				a.Host.InvalidateAllWindows()
 			}
 		}
+		a.showRoomHome(blk)
 		if blk.RoomID != "" {
-			a.Host.RenderRoomPane(c, RoomPaneOpts{Theme: t, Palette: p, Metrics: m, Tx: tx, Block: blk, PaneW: paneW})
+			a.Host.RenderRoomPane(c, RoomPaneOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
 			return
 		}
 		defer a.Host.RenderTDResidentOverlay(c, TDResidentOverlayOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
 		a.Host.ReconcilePaneProjectPicker(blk)
 		rc := &chatPaneRenderCtx{
-			T: t, P: p, M: m, Tx: tx, Tones: tones,
+			T: t, P: p, Tx: tx, Tones: tones,
 			Blk: blk, Pv: pv, PaneW: paneW,
 		}
 		sess, sv, ok := a.resolveChatPaneSessionOrEmpty(c, rc)
@@ -80,7 +81,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			}
 			pv.ScrollAnchor.LastSessionID = sess.ID
 			pv.ScrollAnchor.LastContentSeq = sv.ContentSeq
-			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: proj, Sess: sess, hasSession: true, PaneW: paneW})
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, Sess: sess, hasSession: true, PaneW: paneW})
 			return
 		}
 

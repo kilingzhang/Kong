@@ -301,7 +301,7 @@ func (d *Driver) commitAntigravityTurnSession(
 			st.UserSelection.Driver = agentproto.DriverACP
 			st.UserSelection.ProviderInstanceID = "acp:antigravity"
 		}
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", threadID, nowMs)
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
@@ -339,6 +339,7 @@ func (d *Driver) commitAntigravityTurnSession(
 			st.PendingHandoff = nil
 		}
 		st.MessageCount++
+		st.Rollback = nil
 		if mergeBackPrefix != "" {
 			sc := st.EnsureSideChatState()
 			sc.MergeBackPending = false
@@ -378,6 +379,9 @@ func (d *Driver) commitAntigravityTurnSession(
 	}
 	updated.PendingCount = d.svc.PendingCountForSession(sess.ID)
 	d.svc.NotifyIndexChanged(snap)
+	if sess.Rollback != nil {
+		d.svc.SettleRollback(updated)
+	}
 
 	return updated, nil
 }

@@ -137,6 +137,10 @@ func (s *Service) botGoesOnIn(ctx context.Context, b agentproto.Bot, sessionID, 
 	if s.currentTime().UnixMilli()-askedMs > botWaitKeep.Milliseconds() {
 		return
 	}
+	if device := s.computerOf(ctx, sessionID); device != "" {
+		s.goOnElsewhere(device, agentproto.GoOn{SessionID: sessionID, MessageID: id, Text: text, AskedAtMs: askedMs})
+		return
+	}
 	if s.activeTurn(sessionID) != "" {
 		// What is under way hears of it at once, as of any message of the user.
 		if _, _, _, err := s.SteerTurnDetailed(ctx, agentproto.StartTurnOptions{SessionID: sessionID, Prompt: text, ClientMessageID: id, SkipTranslation: true}); err == nil {

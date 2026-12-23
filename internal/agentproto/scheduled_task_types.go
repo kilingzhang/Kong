@@ -166,8 +166,10 @@ type ScheduledTask struct {
 	Enabled            bool                           `json:"enabled"`
 	Schedule           ScheduledTaskSchedule          `json:"schedule"`
 	ProjectID          string                         `json:"project_id"`
+	ProjectHost        string                         `json:"project_host,omitempty"` // the computer that holds the project, empty for the task's own
 	SessionID          string                         `json:"session_id,omitempty"`
-	ThreadMode         string                         `json:"thread_mode"` // "new_thread" | "continue" | "fresh_session"
+	SessionHost        string                         `json:"session_host,omitempty"` // the computer that holds the session, empty for the task's own
+	ThreadMode         string                         `json:"thread_mode"`            // "new_thread" | "continue" | "fresh_session"
 	WorkspaceStrategy  ScheduledTaskWorkspaceStrategy `json:"workspace_strategy"`
 	Engine             string                         `json:"engine,omitempty"`
 	Model              string                         `json:"model,omitempty"`
@@ -181,7 +183,8 @@ type ScheduledTask struct {
 	NextRunAt          string                         `json:"next_run_at,omitempty"`
 	LastRunAt          string                         `json:"last_run_at,omitempty"`
 	LastRunSessionID   string                         `json:"last_run_session_id,omitempty"`
-	LastRunStatus      string                         `json:"last_run_status"` // "never" | "running" | "succeeded" | "failed" | "paused"
+	LastRunSessionHost string                         `json:"last_run_session_host,omitempty"` // the computer that holds it, empty for the task's own
+	LastRunStatus      string                         `json:"last_run_status"`                 // "never" | "running" | "succeeded" | "failed" | "paused"
 	LastRunError       string                         `json:"last_run_error,omitempty"`
 	RunCount           int                            `json:"run_count"`
 	Webhook            *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`
@@ -206,6 +209,7 @@ type ScheduledTaskUpsertInput struct {
 	Enabled            bool                           `json:"enabled"`
 	Schedule           ScheduledTaskUpsertSchedule    `json:"schedule"`
 	ProjectID          string                         `json:"project_id"`
+	ProjectHost        string                         `json:"project_host,omitempty"` // the computer that holds the project, empty when this one does or knows
 	SessionID          string                         `json:"session_id,omitempty"`
 	UnbindSession      bool                           `json:"unbind_session,omitempty"`
 	ThreadMode         string                         `json:"thread_mode,omitempty"`

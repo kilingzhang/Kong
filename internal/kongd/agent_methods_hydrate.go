@@ -180,11 +180,18 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, caller *
 		var in struct {
 			SessionID    string `json:"session_id"`
 			BeforeTurnID string `json:"before_turn_id"`
+			BeforeItemID string `json:"before_item_id"` // set for one turn's earlier steps
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
-		resp, err := s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID)
+		var resp agentproto.OlderTurnsResult
+		var err error
+		if in.BeforeItemID != "" {
+			resp, err = s.agent.LoadEarlierSteps(ctx, in.SessionID, in.BeforeTurnID, in.BeforeItemID)
+		} else {
+			resp, err = s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID)
+		}
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

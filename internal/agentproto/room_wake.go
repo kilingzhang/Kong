@@ -17,6 +17,7 @@ const (
 	RoomWakeTaskYours      = "task_yours"      // nobody took a task, so it is the member's (Arg: its title)
 	RoomWakeTaskHeld       = "task_held"       // the member still holds a task (Arg: its title)
 	RoomWakeTaskStopped    = "task_stopped"    // the member stopped while holding a task
+	RoomWakeCutOff         = "cut_off"         // the member's last turn was lost when a computer was cut off
 	RoomWakeSplitNow       = "split_now"       // the opener cannot go on (Arg: its name)
 	RoomWakeConflict       = "conflict"        // the member's work did not merge (Arg: the task title)
 	RoomWakeReview         = "review"          // every task is done; review the whole
@@ -26,6 +27,7 @@ const (
 	RoomWakeFreshLook      = "fresh_look"      // a member failed a check twice (Arg: its name)
 	RoomWakeStandStill     = "stand_still"     // the room stands still
 	RoomWakeRoomNews       = "room_news"       // a Bot's room has news to pass on to the person
+	RoomWakeFinished       = "finished"        // the room finished and the lead's Goal goes on
 )
 
 const roomWakeKongPrefix = RoomWakeFromKong + "/"

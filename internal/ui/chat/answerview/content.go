@@ -246,7 +246,7 @@ func inlineSpans(v View, text string, look textLook) ([]ui.Span, bool) {
 			}
 			flush()
 			spans = append(spans, ui.Span{
-				Text: text[i+1 : i+1+end], Font: "monospace", Size: look.size * 0.92, Weight: 400,
+				Text: text[i+1 : i+1+end], Font: v.codeFont(), Size: look.size * 0.92, Weight: kit.WeightRegular,
 				Color: look.color, Background: v.P.Text.Alpha(0.07), Radius: 4, PaddingX: 3,
 			})
 			i += end + 2
@@ -458,7 +458,7 @@ func drawCode(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	}
 	look := textVariant(v, "")
 	v.inline(ui.RichText(c.Key(keys.el("-code")), ui.Span{
-		Text: strings.TrimSpace(code), Font: "monospace", Size: look.size * 0.92, Color: look.color,
+		Text: strings.TrimSpace(code), Font: v.codeFont(), Size: look.size * 0.92, Color: look.color,
 		Background: v.P.Text.Alpha(0.07), Radius: 4, PaddingX: 4,
 	})).MinWidth(0)
 }

@@ -97,7 +97,7 @@ func (s *Service) enqueuePendingSystemEvent(
 		return "", 0, agentproto.ErrResourcePaused
 	}
 
-	opts.SkipTranslation = true
+	opts.Translation = agentproto.TranslationSkip
 	eventID := newID("sysev")
 	rec := pendingSystemEventRecord{
 		Event:    parsePendingSystemEventSummary(eventID, time.Now().UnixMilli(), prompt),
@@ -160,7 +160,7 @@ func (s *Service) deliverSystemEventTurn(
 		return false, "", "", 0, errors.New("provider-native subagents run on their own")
 	}
 
-	opts.SkipTranslation = true
+	opts.Translation = agentproto.TranslationSkip
 	s.queue.queueMu.Lock()
 	if !s.resourceTurnAllowed(sessionID, "") {
 		s.queue.queueMu.Unlock()
@@ -287,7 +287,7 @@ func (s *Service) popNextDrainCandidateLocked(sessionID string) (
 
 func combinePendingSystemEventBatch(batch []pendingSystemEventRecord) (string, agentproto.TurnOptions) {
 	opts := batch[0].Opts
-	opts.SkipTranslation = true
+	opts.Translation = agentproto.TranslationSkip
 	if len(batch) == 1 {
 		return batch[0].Prompt, opts
 	}
@@ -369,7 +369,7 @@ func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentpr
 	}
 	if agentproto.IsSystemEventPrompt(sentPrompt) {
 		dispatched, _, turnID, pendingCount, err := s.deliverSystemEventTurn(ctx, targetID, sentPrompt, agentproto.TurnOptions{
-			SkipTranslation: true,
+			Translation: agentproto.TranslationSkip,
 		}, priority, nil)
 		if err != nil {
 			return nil, err

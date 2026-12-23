@@ -300,11 +300,7 @@ func drawCartesianChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlo
 	// A tapped point stays picked in the card and in full screen alike;
 	// the hover belongs to the chart the mouse is over.
 	plotKey, hoverKey := keys.State+"-plot", keys.el("-plot")
-	handle := ui.Local(c.Root(), keys.el("-plot-handle"), func() ui.Handle { return ui.Handle{} })
-	plotW := handle.Bounds(c).W
-	if plotW <= 1 {
-		plotW = max(1, ctx.Width-gutter-gap)
-	}
+	plotW := max(1, ctx.Width-gutter-gap)
 	plot := newChartPlot(lo, hi, plotH)
 
 	// The point under the mouse, or else the one a finger tapped.
@@ -327,8 +323,11 @@ func drawCartesianChart(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlo
 					Absolute().Right(2).Top(plot.y(v) - labelSize*0.67)
 			}
 		})
-		plotBox := ui.Box(c.Key(keys.el("-plot"))).Bind(handle).Grow(1).Basis(0).MinWidth(0).Height(plotH).
+		plotBox := ui.Box(c.Key(keys.el("-plot"))).Grow(1).Basis(0).MinWidth(0).Height(plotH).
 			Label(strings.TrimSpace(blk.Title))
+		if w := plotBox.LayoutBounds().W; w > 1 {
+			plotW = w
+		}
 		px, _, over := plotBox.PointerPosition()
 		if over && !ctx.Touch {
 			ctx.State.setHoverIdx(hoverKey, chartPointAt(bar, px, pointCount, plotW))

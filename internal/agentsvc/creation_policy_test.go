@@ -245,7 +245,7 @@ func TestCreationPolicyDisableBlocksExistingProviderWork(t *testing.T) {
 			svc.providers.providerSessions[sess.ID] = managed
 			svc.providers.providerMu.Unlock()
 			sess, _, err = svc.store.UpdateSession(sess.ID, func(current *agentproto.Session) {
-				current.BindProviderThread(driver.Name(), "", "", managed.ps.NativeThreadID(), current.UpdatedAt)
+				current.BindProviderThread(driver.Name(), "", managed.ps.NativeThreadID(), current.UpdatedAt)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -387,7 +387,7 @@ func TestCreationPolicyRestartDefaultOffRetainsHistory(t *testing.T) {
 	}
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(current *agentproto.Session) {
 		current.UserSelection = agentproto.ExecutionProfile{Driver: agentproto.EngineFake}
-		current.BindProviderThread(agentproto.EngineFake, "", "", "historical-thread", current.UpdatedAt)
+		current.BindProviderThread(agentproto.EngineFake, "", "historical-thread", current.UpdatedAt)
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -210,7 +210,7 @@ func (a *Controller) renderAgentQuietThoughtMarkdown(
 	}
 	if opts.Theme != nil {
 		quiet := *opts.Theme
-		quiet.FontSize = max(11.5, a.Host.ScaledDocFont(12.0))
+		quiet.FontSize = a.Host.ScaledDocFont(kit.FontLabel)
 		quiet.LineHeight = 1.52
 		quiet.CodeSize = 0.88
 		if tc.T.Dark {
@@ -311,34 +311,35 @@ func (a *Controller) renderAgentFocusedLiveThought(
 	if expandedFull {
 		maxH = agentThoughtExpandedMaxHeight
 	}
-	if gs.Scroll == nil {
-		gs.Scroll = &ui.ScrollState{}
+	view := tc.Sv.TimelineGroupState(tc.Pv.boxScrollKey(stateKey))
+	if view.Scroll == nil {
+		view.Scroll = &ui.ScrollState{}
 	}
 	follow := lt.running
-	settleSnap := !follow && (gs.followPhase == 0 || gs.followPhase == 1)
+	settleSnap := !follow && (view.followPhase == 0 || view.followPhase == 1)
 	if follow {
-		if gs.followPhase != 1 {
-			gs.followPhase = 1
-			gs.PinnedBottom = gs.Scroll.MaxY <= 1 || gs.Scroll.MaxY-gs.Scroll.Y <= 1
+		if view.followPhase != 1 {
+			view.followPhase = 1
+			view.PinnedBottom = view.Scroll.MaxY <= 1 || view.Scroll.MaxY-view.Scroll.Y <= 1
 		}
-		if !gs.Scroll.Scrolling() && gs.Scroll.MaxY > 0 {
-			distFromBottom := gs.Scroll.MaxY - gs.Scroll.Y
-			if gs.PinnedBottom && distFromBottom > 1 {
-				gs.PinnedBottom = false
-			} else if !gs.PinnedBottom && distFromBottom <= 1 {
-				gs.PinnedBottom = true
+		if !view.Scroll.Scrolling() && view.Scroll.MaxY > 0 {
+			distFromBottom := view.Scroll.MaxY - view.Scroll.Y
+			if view.PinnedBottom && distFromBottom > 1 {
+				view.PinnedBottom = false
+			} else if !view.PinnedBottom && distFromBottom <= 1 {
+				view.PinnedBottom = true
 			}
 		}
-		if gs.PinnedBottom && !gs.Scroll.Scrolling() {
-			gs.Scroll.Y = gs.Scroll.MaxY
+		if view.PinnedBottom && !view.Scroll.Scrolling() {
+			view.Scroll.Y = view.Scroll.MaxY
 		}
 	} else {
-		if gs.followPhase == 0 {
-			gs.PinnedBottom = true
+		if view.followPhase == 0 {
+			view.PinnedBottom = true
 		}
-		gs.followPhase = 2
-		if settleSnap && gs.PinnedBottom && !gs.Scroll.Scrolling() {
-			gs.Scroll.Y = gs.Scroll.MaxY
+		view.followPhase = 2
+		if settleSnap && view.PinnedBottom && !view.Scroll.Scrolling() {
+			view.Scroll.Y = view.Scroll.MaxY
 		}
 	}
 
@@ -385,15 +386,15 @@ func (a *Controller) renderAgentFocusedLiveThought(
 		}
 	})
 	box.Children(func() {
-		showBar := hovered || gs.Scroll.Scrolling()
+		showBar := hovered || view.Scroll.Scrolling()
 		ui.Box(c).FillWidth().MinWidth(0).Children(func() {
 			sc := ui.Scroll(c.Key("timeline-scroll-"+stateKey)).FillWidth().MinWidth(0).
-				MaxHeight(maxH).TrackScroll(gs.Scroll).
-				Bind(&gs.ScrollRef).
+				MaxHeight(maxH).TrackScroll(view.Scroll).
+				Bind(&view.ScrollRef).
 				ScrollbarAxes(false, showBar).ScrollbarStyle(kit.AgentReqScrollbarStyle(tc.Tones))
 			sc.Draw(func(_ *ui.Painter, _ ui.Rect) {
-				if (follow || settleSnap) && gs.PinnedBottom && !gs.Scroll.Scrolling() && gs.Scroll.MaxY > gs.Scroll.Y+0.5 {
-					gs.Scroll.Y = gs.Scroll.MaxY
+				if (follow || settleSnap) && view.PinnedBottom && !view.Scroll.Scrolling() && view.Scroll.MaxY > view.Scroll.Y+0.5 {
+					view.Scroll.Y = view.Scroll.MaxY
 					c.Invalidate()
 				}
 			})
@@ -414,7 +415,7 @@ func (a *Controller) renderAgentFocusedLiveThought(
 				if tc.P.Canvas.A == 255 {
 					fadeA = 0.92
 				}
-				if gs.Scroll.Y > 1 {
+				if view.Scroll.Y > 1 {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(10).
 						IgnoreInput(true).AccessHidden(true).
 						Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -427,7 +428,7 @@ func (a *Controller) renderAgentFocusedLiveThought(
 							}, 0)
 						})
 				}
-				if gs.Scroll.MaxY-gs.Scroll.Y > 1 {
+				if view.Scroll.MaxY-view.Scroll.Y > 1 {
 					ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(10).
 						IgnoreInput(true).AccessHidden(true).
 						Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -603,6 +604,7 @@ func (a *Controller) renderFocusedTraceHistoryDrawer(
 				previewedThoughtKey: args.previewedThoughtKey,
 				CompactSubagents:    true,
 			}
+			a.renderTraceEarlierSteps(c, tcHist, a.agentBlockSessionID(blockID), args.Seg)
 			a.renderAgentWorkItemsChronological(c, tcHist, mdOpts, historyItems, false, 0)
 		})
 	})
@@ -694,7 +696,7 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 			})
 			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 				if displayElapsedMs >= 1000 {
-					ui.Text(c, FormatAgentWorkDuration(displayElapsedMs)).FontSize(max(11.5, traceFont-1.5)).
+					ui.Text(c, FormatAgentWorkDuration(displayElapsedMs)).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				if canExpand {
@@ -723,7 +725,7 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 							kit.ApplyHD2DCrystalRim(chipEl, t.Dark, false, p, 0, 0.35)
 						}
 						chipEl.Children(func() {
-							ui.Text(c, stepChipText).FontSize(max(11.0, traceFont-2.0)).FontWeight(500).
+							ui.Text(c, stepChipText).FontSize(a.Host.ScaledDocFont(kit.FontLabel)).FontWeight(kit.WeightMedium).
 								TextColor(chipFg).FontFeatures("tnum").SingleLine()
 							kit.RenderAgentTraceCompactChevron(c, ephProg*90, chipFg)
 						})

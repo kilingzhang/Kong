@@ -48,7 +48,7 @@ func TestPreviewWarnsOnABrokenBlock(t *testing.T) {
 		{"attribute", "<Text color=\"red\">x</Text>", "no attribute \"color\""},
 		{"empty data", "<Chart kind=\"bar\" />", "<Chart> has nothing to draw"},
 		{"image", "<Image src=\"file:///etc/hosts\" />", "needs an https src"},
-		{"cut value", "<Row><Metric label=\"Top match\" value=\"ThinkPad X1 Carbon Gen 13 Aura, 32GB, 1TB\" /><Metric label=\"Price\" value=\"$1,449\" /><Metric label=\"Score\" value=\"9.0\" /></Row>", "is cut off at this width"},
+		{"cut value", "<Row><Metric label=\"Top match\" value=\"ThinkPad X1 Carbon Gen 13 Aura Edition, 32GB, 1TB\" /><Metric label=\"Price\" value=\"$1,449\" /><Metric label=\"Score\" value=\"9.0\" /></Row>", "is cut off at this width"},
 	}
 	for _, tc := range cases {
 		res, err := Preview(answerui.PreviewRequest{Source: tc.src, Width: 393})

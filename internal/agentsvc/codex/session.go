@@ -33,7 +33,6 @@ type Session struct {
 	mu                 sync.Mutex
 	sessionID          string
 	providerInstanceID string
-	serverID           string
 	nativeThreadID     string
 	cwd                string
 	runtimeMode        string
@@ -58,7 +57,6 @@ type Session struct {
 
 func (s *Session) Driver() string             { return agentproto.DriverCodex }
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
-func (s *Session) ServerID() string           { return s.serverID }
 func (s *Session) NativeThreadID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -226,7 +224,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			}
 			if latest.NativeThreadIDForEngine(agentproto.EngineCodex) != threadID {
 				_, _, _ = s.driver.svc.UpdateSessionAny(sid, false, func(st *agentproto.Session) bool {
-					st.BindProviderThread(agentproto.DriverCodex, s.providerInstanceID, s.serverID, threadID, time.Now().UnixMilli())
+					st.BindProviderThread(agentproto.DriverCodex, s.providerInstanceID, threadID, time.Now().UnixMilli())
 					return true
 				})
 			}
@@ -577,7 +575,6 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	forkSel := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 		Driver:             agentproto.DriverCodex,
 		ProviderInstanceID: s.providerInstanceID,
-		ServerID:           s.serverID,
 		Model:              strings.TrimSpace(opts.Model),
 		Effort:             strings.TrimSpace(opts.Effort),
 	})

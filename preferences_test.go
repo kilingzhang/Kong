@@ -335,11 +335,11 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 
 func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelections(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	const remoteNodeID = "host:peer-d3a49483b041a1963293253f83f9bd99"
+	const remoteNodeID = "host:peer-b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3"
 	const remoteRawProjID = "proj-9298adb281fc9a12"
 	remoteProjID := qualifyServerEntityID(remoteNodeID, remoteRawProjID)
 
-	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
+	gw := newFakeGateway("hostid:a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4")
 	savedMP := kongproto.DefaultMeshProfile()
 	savedMP.Revision = 5
 	savedMP.Composer = kongproto.MeshComposerPrefs{
@@ -350,7 +350,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 				Effort:             "max",
 				ProviderInstanceID: "claude:default",
 			},
-			"@host:peer-d578e8aac6faba342630ced4719f92d8/proj-local-mac": {
+			"@host:peer-a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4/proj-local-mac": {
 				Engine: "antigravity",
 				Model:  "gemini-4-carbon",
 			},
@@ -365,11 +365,11 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	}
 	gw.bootstrap.MeshProfile = &savedMP
 	gw.bootstrap.NodeConfig = &localNC
-	gw.bootstrap.ServerStatus.HostID = "hostid:d578e8aac6faba342630ced4719f92d8"
+	gw.bootstrap.ServerStatus.HostID = "hostid:a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4"
 	gw.bootstrap.MeshNodes = []kongrpc.MeshNodeSummary{
 		{
 			ID:         remoteNodeID,
-			HostID:     "hostid:d3a49483b041a1963293253f83f9bd99",
+			HostID:     "hostid:b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3",
 			Label:      "kong-lab-pc-01",
 			Online:     true,
 			NodeConfig: &remoteNC,

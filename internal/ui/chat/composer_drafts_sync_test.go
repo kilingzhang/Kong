@@ -21,13 +21,13 @@ type draftSyncGatewayClient struct {
 	callFn func(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error)
 }
 
-func (c *draftSyncGatewayClient) IsInlineTestDouble() bool      { return true }
-func (c *draftSyncGatewayClient) Connected() bool               { return true }
-func (c *draftSyncGatewayClient) RawClient() *kongrpc.Client    { return nil }
-func (c *draftSyncGatewayClient) HostID() string                { return "host:local" }
-func (c *draftSyncGatewayClient) Endpoint() string              { return "" }
-func (c *draftSyncGatewayClient) SupportsFeature(string) bool   { return false }
-func (c *draftSyncGatewayClient) Close(context.Context) error   { return nil }
+func (c *draftSyncGatewayClient) IsInlineTestDouble() bool    { return true }
+func (c *draftSyncGatewayClient) Connected() bool             { return true }
+func (c *draftSyncGatewayClient) RawClient() *kongrpc.Client  { return nil }
+func (c *draftSyncGatewayClient) HostID() string              { return "host:local" }
+func (c *draftSyncGatewayClient) Endpoint() string            { return "" }
+func (c *draftSyncGatewayClient) SupportsFeature(string) bool { return false }
+func (c *draftSyncGatewayClient) Close(context.Context) error { return nil }
 func (c *draftSyncGatewayClient) DialRaw(context.Context) (net.Conn, error) {
 	return nil, nil
 }

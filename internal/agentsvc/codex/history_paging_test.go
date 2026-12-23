@@ -127,7 +127,7 @@ func TestHydratePaginatedTurnsSendsTheTurnBeforeALateEventAgain(t *testing.T) {
 	svc, drv, proc := newHydratePageService(t, tr)
 	known := []agentproto.KnownTurnFingerprint{{TurnID: "turn-1", Status: "completed", ItemCount: 2}, {TurnID: "turn-2", Status: "completed", ItemCount: 2}}
 	load := func() (int, int) {
-		turns, _, _, prefix := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{ID: "s-late"}, "thr-late", known)
+		turns, _, _, prefix, _ := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{ID: "s-late"}, "thr-late", known, turnPageLimit{})
 		return len(turns), prefix
 	}
 	event := func(at time.Time) {
@@ -151,7 +151,10 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 	tr := &hydratePageTransport{turnIDs: ids}
 	_, drv, proc := newHydratePageService(t, tr)
 
-	turns, truncated, _, _ := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{}, "thr-page", nil)
+	turns, truncated, _, _, err := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{}, "thr-page", nil, openingLimit())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !truncated {
 		t.Fatal("expected older history to remain after a bounded initial hydrate")
 	}
@@ -176,92 +179,152 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 	if call.ItemsView == nil || *call.ItemsView != protocol.TurnItemsViewNotLoaded {
 		t.Fatalf("expected notLoaded turns view, got %+v", call.ItemsView)
 	}
-	if got := int(tr.itemCalls.Load()); got != len(turns) {
-		t.Fatalf("expected one items page per hydrated turn, got %d for %d turns", got, len(turns))
+	// What is read follows what is sent: the page and at most the wave that
+	// found its end.
+	if got := int(tr.itemCalls.Load()); got < len(turns) || got > len(turns)+turnItemWaveMax {
+		t.Fatalf("read %d turns for a page of %d", got, len(turns))
 	}
 }
 
-type heavyTracePageTransport struct {
-	mockTransport
-	turnIDs []string
+func openingLimit() turnPageLimit {
+	return turnPageLimit{bytes: agentsvc.HydratePageBytes(), size: openedTurnBytes}
 }
 
-func (h *heavyTracePageTransport) handle(_ context.Context, req protocol.Request) (protocol.Response, error) {
-	switch req.Method {
-	case "thread/turns/list":
-		data := make([]any, 0, len(h.turnIDs))
-		for _, id := range h.turnIDs {
-			data = append(data, map[string]any{
-				"id": id, "status": "completed", "itemsView": "notLoaded", "items": []any{},
-			})
-		}
-		b, _ := json.Marshal(map[string]any{"data": data})
-		return protocol.Response{ID: req.ID, Result: b}, nil
-	case "thread/items/list":
-		var in struct {
-			TurnID string `json:"turnId"`
-		}
+// faultyItemsTransport serves turns turn-0 (newest) onwards. Listing the items
+// of a turn in stall hangs until the caller gives up, and of one in broken
+// fails. Every turn has steps items, served in pages of the asked size.
+type faultyItemsTransport struct {
+	mockTransport
+	turns, steps   int
+	stall, broken  map[string]bool
+	noTurnListings bool
+}
+
+func (f *faultyItemsTransport) handle(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	var in struct {
+		TurnID string `json:"turnId"`
+		Cursor string `json:"cursor"`
+		Limit  int    `json:"limit"`
+	}
+	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &in); err != nil {
 			return protocol.Response{}, err
 		}
-		heavyOut := strings.Repeat("build ok\n", 10*1024) // ~90 KiB raw command output per item x 3 = ~270 KiB raw/turn
-		items := []any{
-			map[string]any{
-				"turnId": in.TurnID,
-				"item": map[string]any{
-					"type": "userMessage", "id": "u-" + in.TurnID,
-					"content": []any{map[string]any{"type": "text", "text": "prompt " + in.TurnID}},
-				},
-			},
+	}
+	reply := func(v any) (protocol.Response, error) {
+		b, err := json.Marshal(v)
+		return protocol.Response{ID: req.ID, Result: b}, err
+	}
+	fail := protocol.Response{ID: req.ID, Error: &protocol.Error{Code: -32000, Message: "unreadable"}}
+	switch req.Method {
+	case "thread/turns/list":
+		if f.noTurnListings {
+			return fail, nil
 		}
-		for c := 0; c < 3; c++ {
-			items = append(items, map[string]any{
-				"turnId": in.TurnID,
-				"item": map[string]any{
-					"type":             "commandExecution",
-					"id":               fmt.Sprintf("cmd-%s-%d", in.TurnID, c),
-					"command":          "go test ./...",
-					"cwd":              "/tmp",
-					"status":           "completed",
-					"aggregatedOutput": heavyOut,
-				},
-			})
+		data := []any{}
+		for i := range f.turns {
+			data = append(data, map[string]any{"id": fmt.Sprintf("turn-%d", i), "status": "completed", "itemsView": "notLoaded", "items": []any{}})
 		}
-		items = append(items, map[string]any{
-			"turnId": in.TurnID,
-			"item": map[string]any{
-				"type": "agentMessage", "id": "a-" + in.TurnID,
-				"text": "done " + in.TurnID,
-			},
-		})
-		b, _ := json.Marshal(map[string]any{"data": items})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return reply(map[string]any{"data": data})
+	case "thread/items/list":
+		if f.stall[in.TurnID] {
+			<-ctx.Done()
+			return protocol.Response{}, ctx.Err()
+		}
+		if f.broken[in.TurnID] {
+			return fail, nil
+		}
+		from := 0
+		if in.Cursor != "" {
+			from, _ = strconv.Atoi(in.Cursor)
+		}
+		to := min(from+in.Limit, f.steps)
+		data := []any{}
+		for i := from; i < to; i++ {
+			data = append(data, map[string]any{"turnId": in.TurnID, "item": map[string]any{
+				"type": "agentMessage", "id": fmt.Sprintf("%s-%d", in.TurnID, i), "text": "step",
+			}})
+		}
+		page := map[string]any{"data": data}
+		if to < f.steps {
+			page["nextCursor"] = strconv.Itoa(to)
+		}
+		return reply(page)
 	}
 	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 }
 
-func TestHydratePaginatedTurnsCompactsCompletedTracesBeforeBudgetCutoff(t *testing.T) {
-	ids := make([]string, 20)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("turn-%02d", i)
-	}
-	tr := &heavyTracePageTransport{turnIDs: ids}
-	tmp := t.TempDir()
+func loadFaultyPage(t *testing.T, tr *faultyItemsTransport, limit turnPageLimit) ([]protocol.Turn, bool, string, error) {
+	t.Helper()
 	tr.mockTransport.onSend = tr.handle
-	svc, drv := newCodexDriverService(t, agentsvc.Options{
-		StateDir: filepath.Join(tmp, "state"),
-	}, &tr.mockTransport, "/opt/homebrew/bin/codex")
+	svc, drv := newCodexDriverService(t, agentsvc.Options{StateDir: t.TempDir()}, &tr.mockTransport, "/opt/homebrew/bin/codex")
 	t.Cleanup(func() { _ = svc.Close() })
 	proc, _, _, err := drv.ensureProcess(context.Background())
 	if err != nil {
-		t.Fatalf("ensureProcess: %v", err)
+		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	turns, truncated, previous, _, err := drv.hydratePaginatedTurnsWithKnown(ctx, proc, agentproto.Session{}, "thr-faulty", nil, limit)
+	return turns, truncated, previous, err
+}
 
-	turns, truncated, _, _ := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{}, "thr-heavy-trace", nil)
-	if truncated {
-		t.Fatalf("expected compacted completed traces across 20 turns not to truncate prematurely, got %d turns (truncated=%v)", len(turns), truncated)
+func TestSlowOlderTurnsEndThePageInTime(t *testing.T) {
+	tr := &faultyItemsTransport{turns: 8, steps: 1, stall: map[string]bool{"turn-3": true}}
+	limit := openingLimit()
+	limit.until = time.Now().Add(300 * time.Millisecond)
+	turns, truncated, previous, err := loadFaultyPage(t, tr, limit)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(turns) != len(ids) {
-		t.Fatalf("hydrated %d turns, want all %d once completed traces are measured compacted", len(turns), len(ids))
+	if len(turns) != 3 || turns[0].ID != "turn-2" || !truncated || previous != "turn-3" {
+		t.Fatalf("page=%d truncated=%v previous=%q, want turn-2..turn-0 and more from turn-3", len(turns), truncated, previous)
+	}
+}
+
+func TestATurnCodexCannotListDoesNotKeepASessionFromOpening(t *testing.T) {
+	tr := &faultyItemsTransport{turns: 4, steps: 2, broken: map[string]bool{"turn-0": true, "turn-2": true}}
+	turns, truncated, _, err := loadFaultyPage(t, tr, openingLimit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 4 || truncated {
+		t.Fatalf("page=%d truncated=%v, want all 4 turns", len(turns), truncated)
+	}
+}
+
+func TestALoadWithNoPageLimitKeepsEveryTurn(t *testing.T) {
+	tr := &faultyItemsTransport{turns: 8, steps: 1, stall: map[string]bool{"turn-0": true, "turn-3": true}}
+	turns, truncated, _, err := loadFaultyPage(t, tr, turnPageLimit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 8 || truncated {
+		t.Fatalf("turns=%d truncated=%v, want all 8", len(turns), truncated)
+	}
+}
+
+// An empty page would clear what the person has on screen.
+func TestUnreadableHistoryIsAnErrorNotAnEmptyPage(t *testing.T) {
+	for name, tr := range map[string]*faultyItemsTransport{
+		"newest turn never arrives": {turns: 4, steps: 1, stall: map[string]bool{"turn-0": true}},
+		"turn list fails":           {turns: 4, steps: 1, noTurnListings: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if turns, _, _, err := loadFaultyPage(t, tr, openingLimit()); err == nil {
+				t.Fatalf("got %d turns and no error", len(turns))
+			}
+		})
+	}
+}
+
+func TestAHugeTurnKeepsItsNewestSteps(t *testing.T) {
+	tr := &faultyItemsTransport{turns: 1, steps: 5300}
+	turns, _, _, err := loadFaultyPage(t, tr, openingLimit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 || len(turns[0].Items) != 5300 {
+		t.Fatalf("loaded %d items, want all 5300", len(turns[0].Items))
 	}
 }

@@ -137,6 +137,9 @@ func (ctrl *Controller) StripPromptReferencesForSubtext(raw string) string {
 	return out
 }
 
+// userSubtextGap is the room between the parts of a user's message.
+const userSubtextGap = 7
+
 // RenderUserSubtext renders the dimmed secondary translated line beneath a user bubble.
 func (ctrl *Controller) RenderUserSubtext(c *ui.Context, tertiary ui.Color, prefix string, item ItemSnapshot, sidebarPreview bool) {
 	if sidebarPreview || ctrl == nil || ctrl.host == nil {
@@ -144,86 +147,105 @@ func (ctrl *Controller) RenderUserSubtext(c *ui.Context, tertiary ui.Color, pref
 	}
 	ov := ctrl.ItemOverlay(item)
 	tp := ctrl.PrefsForServer(item.ServerID)
-	if ov == nil || ov.OriginalText == "" || tp.ReadingMode == prefs.TranslationModeEnglish {
+	if tp.ReadingMode == prefs.TranslationModeEnglish || ov == nil && !tp.Enabled {
 		return
 	}
-	sent := ctrl.StripPromptReferencesForSubtext(item.Text)
-	orig := ctrl.StripPromptReferencesForSubtext(ov.OriginalText)
-	if sent == "" || sent == orig {
-		return
-	}
-	ui.Text(c, prefix+" · "+sent).FontSize(11.5).LineHeight(1.45).TextColor(tertiary)
-}
-
-// AssistantDisplayTextForRender resolves primary markdown text for assistant/commentary items.
-func (ctrl *Controller) AssistantDisplayTextForRender(item ItemSnapshot) string {
-	ov := ctrl.ItemOverlay(item)
-	if ov == nil || ctrl == nil || ctrl.host == nil {
-		return item.Text
-	}
-	tp := ctrl.PrefsForServer(item.ServerID)
-	mode := tp.ReadingMode
-	if mode == prefs.TranslationModeChinese && (ov.Status == "ready" || ov.Status == "translating") && strings.TrimSpace(ov.Translated) != "" {
-		return ov.Translated
-	}
-	if tp.LearningEnabled && len(ov.Phrases) > 0 && mode != prefs.TranslationModeChinese {
-		cacheKey := item.Key
-		ctrl.Mu.Lock()
-		if ent, ok := ctrl.HighlightCache[cacheKey]; ok &&
-			ent.TextLen == len(item.Text) && ent.UpdatedAtMs == ov.UpdatedAtMs && ent.PhraseCount == len(ov.Phrases) {
-			ctrl.Mu.Unlock()
-			return ent.Highlighted
+	sent := ""
+	if ov != nil && ov.OriginalText != "" {
+		sent = ctrl.StripPromptReferencesForSubtext(item.Text)
+		if sent == ctrl.StripPromptReferencesForSubtext(ov.OriginalText) {
+			sent = ""
 		}
-		ctrl.Mu.Unlock()
-
-		phrases := make([]translate.Phrase, 0, len(ov.Phrases))
-		for _, p := range ov.Phrases {
-			phrases = append(phrases, translate.Phrase{
-				Expression: p.Expression,
-				Meaning:    p.Meaning,
-				Example:    p.Example,
+	}
+	var line func()
+	if sent != "" {
+		line = func() {
+			row := ui.Column(c.Key("sent")).MinWidth(0).Padding(userSubtextGap, 0, 0, 0)
+			kit.ApplyFadeEnter(c, row).Children(func() {
+				ui.Text(c, prefix+" · "+sent).FontSize(kit.FontLabel).LineHeight(1.45).TextColor(tertiary)
 			})
 		}
 	}
-	return item.Text
+	// It comes once the message is sent, in a place that is there before and
+	// takes no gap of the column's.
+	ui.Column(c.Key("user-subtext")).MinWidth(0).Margin(-userSubtextGap, 0, 0, 0).Children(func() {
+		kit.Reveal(c, "line", kit.MotionContextDisabled(c), line)
+	})
 }
 
-// RenderHoverActionButton renders the on-demand Translate hover button on untranslated items.
-func (ctrl *Controller) RenderHoverActionButton(c *ui.Context, opts HoverBtnOpts) {
+// WidenWithSubtext has a user's bubble take the width of the line that
+// RenderUserSubtext adds step by step, as the line opens.
+func (ctrl *Controller) WidenWithSubtext(c *ui.Context, bubble ui.Element, item ItemSnapshot) {
+	if ctrl == nil || ctrl.host == nil || kit.MotionContextDisabled(c) {
+		return
+	}
+	if tp := ctrl.PrefsForServer(item.ServerID); !tp.Enabled || tp.ReadingMode == prefs.TranslationModeEnglish {
+		return
+	}
+	anim := kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c))
+	bubble.Transition(ui.ElementTransition{Animation: &anim, Position: true, Width: true})
+}
+
+// HasItemAction reports whether RenderItemAction shows anything: a way to
+// translate a reply, or to stop its translation under way.
+func (ctrl *Controller) HasItemAction(opts ItemActionOpts) bool {
 	if ctrl == nil || ctrl.host == nil {
-		return
+		return false
 	}
-	tp := ctrl.PrefsForSession(opts.SessionID)
 	item := opts.Item
-	if !tp.Enabled || !item.Completed || item.Status == "running" {
-		return
-	}
-	if item.Kind != "assistant" && item.Kind != "commentary" {
-		return
+	if item.Kind != "assistant" && item.Kind != "commentary" || !item.Completed || item.Status == "running" {
+		return false
 	}
 	if ctrl.ItemOverlay(item) != nil {
+		return ctrl.Translating(item)
+	}
+	return ctrl.PrefsForSession(opts.SessionID).Enabled && opts.SessionID != "" &&
+		ctrl.EnabledFor(opts.SessionID, opts.Engine) && translate.ShouldTranslateReply(item.Text)
+}
+
+// Translating reports whether item's translation is under way, for a reader
+// who is to see it.
+func (ctrl *Controller) Translating(item ItemSnapshot) bool {
+	ov := ctrl.ItemOverlay(item)
+	return ov != nil && ov.Status == "translating" && ctrl.PrefsForServer(item.ServerID).ReadingMode != prefs.TranslationModeEnglish
+}
+
+// RenderItemAction renders the button that has a reply translated, and in the
+// same place how that goes with a button to stop it.
+func (ctrl *Controller) RenderItemAction(c *ui.Context, opts ItemActionOpts) {
+	if !ctrl.HasItemAction(opts) {
 		return
 	}
-	if opts.SessionID == "" || !ctrl.EnabledFor(opts.SessionID, opts.Engine) || !translate.ShouldTranslateReply(item.Text) {
+	item := opts.Item
+	_, height := ctrl.host.TurnFooterActionSize(c)
+	action := func(key, label string, onClick func()) {
+		btn := ui.ButtonBase(c.Key(key+item.Key)).Height(height).Padding(0, 7).Radius(height / 2).Center().
+			Label(label).Tooltip(label)
+		ctrl.host.StyleTurnGhostAction(c, btn, opts.P, false, opts.DisableMotion)
+		fg := opts.Secondary
+		if kit.TouchHover(c, btn) || btn.Pressed() {
+			fg = opts.P.Text
+		}
+		btn.Children(func() {
+			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+		})
+		btn.OnClick(onClick)
+	}
+	if !ctrl.Translating(item) {
+		action("tr-hist-btn-", opts.Tx.ChatTransActionTranslate(), func() {
+			ctrl.RequestItemTranslation(opts.SessionID, opts.Engine, item.ID, item.Text, false)
+		})
 		return
 	}
-	_, btnH := ctrl.host.TurnFooterActionSize(c)
-	btn := ui.ButtonBase(c.Key("tr-hist-btn-"+item.Key)).Height(btnH).Padding(0, 7).Radius(btnH / 2).Center().
-		Label(opts.Tx.ChatTransActionTranslate()).Tooltip(opts.Tx.ChatTransActionTranslate())
-	ctrl.host.StyleTurnGhostAction(c, btn, opts.P, false, opts.DisableMotion)
-	fg := opts.Secondary
-	if kit.TouchHover(c, btn) || btn.Pressed() {
-		fg = opts.P.Text
-	}
-	btn.Children(func() {
-		ui.Text(c, opts.Tx.ChatTransActionTranslate()).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-	})
-	btn.OnClick(func() {
-		ctrl.RequestItemTranslation(opts.SessionID, opts.Engine, item.ID, item.Text, false)
+	ui.Row(c.Key("tr-loading-"+item.Key)).Height(height).Padding(0, 0, 0, 7).Gap(6).AlignItems(ui.Center).Children(func() {
+		kit.RenderPixelOrbitSpinner(c, 11, opts.T.Dark, opts.P, opts.DisableMotion)
+		ui.Text(c, opts.Tx.ChatTransTranslating()).FontSize(kit.FontCaption).TextColor(opts.Secondary).SingleLine()
+		action("tr-stop-", opts.Tx.AgentStop(), func() { ctrl.StopItemTranslation(opts.SessionID, item.ID) })
 	})
 }
 
-// RenderAssistantOverlay renders translation progress/stop, error/retry, or vocabulary expressions.
+// RenderAssistantOverlay renders what follows a translated reply: why its
+// translation failed, or its expressions to learn.
 func (ctrl *Controller) RenderAssistantOverlay(c *ui.Context, opts AssistantOverlayOpts) {
 	if ctrl == nil || ctrl.host == nil {
 		return
@@ -240,30 +262,28 @@ func (ctrl *Controller) RenderAssistantOverlay(c *ui.Context, opts AssistantOver
 	if ov == nil {
 		return
 	}
-	if ov.Status == "translating" {
-		if tp.ReadingMode != prefs.TranslationModeEnglish {
-			ui.Row(c.Key("tr-loading-"+item.Key)).FillWidth().Padding(6, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 11, opts.T.Dark, opts.P, opts.DisableMotion)
-				ui.Text(c, opts.Tx.ChatTransTranslating()).FontSize(11.5).TextColor(opts.Tertiary).SingleLine().Grow(1).MinWidth(0)
-				_, btnH := ctrl.host.TurnFooterActionSize(c)
-				stopBtn := ui.ButtonBase(c.Key("tr-stop-"+item.Key)).Height(btnH).Padding(0, 8).Radius(btnH / 2).Center().
-					Label(opts.Tx.AgentStop()).Tooltip(opts.Tx.AgentStop())
-				ctrl.host.StyleTurnGhostAction(c, stopBtn, opts.P, false, opts.DisableMotion)
-				stopFg := opts.Tertiary
-				if kit.TouchHover(c, stopBtn) || stopBtn.Pressed() {
-					stopFg = opts.P.Text
-				}
-				stopBtn.Children(func() {
-					ui.Text(c, opts.Tx.AgentStop()).FontSize(11).FontWeight(500).TextColor(stopFg).SingleLine()
-				})
-				stopBtn.OnClick(func() {
-					ctrl.StopItemTranslation(opts.SessionID, item.ID)
-				})
-			})
-		}
+	learn := ov.Status == "ready" && tp.LearningEnabled && len(ov.Phrases) > 0
+	if !learn && ov.Status != "error" {
+		ctrl.reveal(c, "tr-more-"+item.Key, opts.BlockID, false, nil)
 		return
 	}
-	if ov.Status == "error" {
+	ctrl.reveal(c, "tr-more-"+item.Key, opts.BlockID, false, func() {
+		if learn {
+			ctrl.renderExpressionsCard(c, ExpressionsCardOpts{
+				T:          opts.T,
+				P:          opts.P,
+				Secondary:  opts.Secondary,
+				Tertiary:   opts.Tertiary,
+				CardBg:     opts.CardBg,
+				CardBorder: opts.CardBorder,
+				Tx:         opts.Tx,
+				Pane:       opts.Pane,
+				ItemKey:    item.Key,
+				ServerID:   item.ServerID,
+				Phrases:    ov.Phrases,
+			})
+			return
+		}
 		ui.Row(c.Key("tr-err-"+item.Key)).FillWidth().Margin(6, 0, 4, 0).Padding(8, 10).Radius(10).
 			Background(opts.P.Danger.Alpha(0.08)).Border(0.5, opts.P.Danger.Alpha(0.25)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, opts.Tx.ChatTransInputFailedFmt(ov.Error)).FontSize(kit.FontLabel).TextColor(opts.P.Danger).Grow(1).MinWidth(120).Selectable()
@@ -276,23 +296,7 @@ func (ctrl *Controller) RenderAssistantOverlay(c *ui.Context, opts AssistantOver
 				ctrl.RequestItemTranslation(opts.SessionID, opts.EffEngine, item.ID, item.Text, true)
 			})
 		})
-		return
-	}
-	if ov.Status == "ready" && tp.LearningEnabled && len(ov.Phrases) > 0 {
-		ctrl.renderExpressionsCard(c, ExpressionsCardOpts{
-			T:          opts.T,
-			P:          opts.P,
-			Secondary:  opts.Secondary,
-			Tertiary:   opts.Tertiary,
-			CardBg:     opts.CardBg,
-			CardBorder: opts.CardBorder,
-			Tx:         opts.Tx,
-			Pane:       opts.Pane,
-			ItemKey:    item.Key,
-			ServerID:   item.ServerID,
-			Phrases:    ov.Phrases,
-		})
-	}
+	})
 }
 
 func (ctrl *Controller) renderExpressionsCard(c *ui.Context, opts ExpressionsCardOpts) {
@@ -305,7 +309,7 @@ func (ctrl *Controller) renderExpressionsCard(c *ui.Context, opts ExpressionsCar
 	}
 	hdr := opts.Tx.ChatTransExpressionsFmt(strconv.Itoa(len(opts.Phrases)))
 	cardBg := opts.CardBg.Alpha(kit.MapBoolFloat(opts.T.Dark, 0.72, 0.56))
-	ui.Column(c.Key("tr-expr-"+opts.ItemKey)).FillWidth().MinWidth(0).Padding(10, 0, 6, 0).Gap(6).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Padding(10, 0, 6, 0).Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			toggleBtn := ui.ButtonBase(c.Key("tr-expr-toggle-"+opts.ItemKey)).
 				Height(22).Padding(0, 6, 0, 0).Radius(6).Gap(4).AlignItems(ui.Center).

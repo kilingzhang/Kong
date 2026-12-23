@@ -19,7 +19,6 @@ type DeviceResources struct {
 	AvailableMemoryBytes uint64 `json:"available_memory_bytes"`
 	FreeDiskBytes        uint64 `json:"free_disk_bytes"`
 	ActiveTurns          int    `json:"active_turns"`
-	WorkspaceAvailable   bool   `json:"workspace_available"`
 }
 
 func NormalizeDeviceLabels(labels []string) []string {

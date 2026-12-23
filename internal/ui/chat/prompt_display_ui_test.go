@@ -100,7 +100,7 @@ func TestNewAgentSessionReferenceEmbedsDisplayTitle(t *testing.T) {
 		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"},
 		Title:         testSessionReferenceWire + " 的日志",
 	}
-	sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "provider-7", 1)
+	sess.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "provider-7", 1)
 	ref := NewAgentSessionReference(sess, "Kong")
 	want := "排查设备卡死 的日志"
 	if ref.Title != want {

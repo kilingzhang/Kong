@@ -188,21 +188,21 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, lastT
 	var cum agentproto.TokenUsageSnapshot
 	evTurnID := turnID
 	if turnID != "" {
-		s.turnHasUsageUpdate = true
+		s.turnUsage.reported = true
 		s.turnSawCompaction = false
-		s.turnUsageUpdateSnap.TotalTokens = max(s.turnUsageUpdateSnap.TotalTokens, used)
+		s.turnUsage.snap.TotalTokens = max(s.turnUsage.snap.TotalTokens, used)
 		if hasBreakdown {
-			s.turnUsageUpdateSnap.InputTokens = max(s.turnUsageUpdateSnap.InputTokens, inTok)
-			s.turnUsageUpdateSnap.CachedInputTokens = max(s.turnUsageUpdateSnap.CachedInputTokens, cachedTok)
-			s.turnUsageUpdateSnap.OutputTokens = max(s.turnUsageUpdateSnap.OutputTokens, outTok)
-			s.turnUsageUpdateSnap.ReasoningOutputTokens = max(s.turnUsageUpdateSnap.ReasoningOutputTokens, reasonTok)
+			s.turnUsage.snap.InputTokens = max(s.turnUsage.snap.InputTokens, inTok)
+			s.turnUsage.snap.CachedInputTokens = max(s.turnUsage.snap.CachedInputTokens, cachedTok)
+			s.turnUsage.snap.OutputTokens = max(s.turnUsage.snap.OutputTokens, outTok)
+			s.turnUsage.snap.ReasoningOutputTokens = max(s.turnUsage.snap.ReasoningOutputTokens, reasonTok)
 		}
 		cum = agentproto.TokenUsageSnapshot{
-			TotalTokens:           s.cumUsage.TotalTokens + s.turnUsageUpdateSnap.TotalTokens,
-			InputTokens:           s.cumUsage.InputTokens + s.turnUsageUpdateSnap.InputTokens,
-			CachedInputTokens:     s.cumUsage.CachedInputTokens + s.turnUsageUpdateSnap.CachedInputTokens,
-			OutputTokens:          s.cumUsage.OutputTokens + s.turnUsageUpdateSnap.OutputTokens,
-			ReasoningOutputTokens: s.cumUsage.ReasoningOutputTokens + s.turnUsageUpdateSnap.ReasoningOutputTokens,
+			TotalTokens:           s.cumUsage.TotalTokens + s.turnUsage.snap.TotalTokens,
+			InputTokens:           s.cumUsage.InputTokens + s.turnUsage.snap.InputTokens,
+			CachedInputTokens:     s.cumUsage.CachedInputTokens + s.turnUsage.snap.CachedInputTokens,
+			OutputTokens:          s.cumUsage.OutputTokens + s.turnUsage.snap.OutputTokens,
+			ReasoningOutputTokens: s.cumUsage.ReasoningOutputTokens + s.turnUsage.snap.ReasoningOutputTokens,
 		}
 	} else {
 		// Post-turn usage update (e.g. Kimi reporting context size after prompt settles, #40220).

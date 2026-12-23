@@ -746,7 +746,7 @@ func (s *Service) pruneLiveStreamTurnItems(sessionID, turnID, status string, pro
 	}
 }
 
-func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
+func (s *Service) deliverShownEvent(ev agentproto.SessionEvent) {
 	if ev.Type == "turn_completed" && ev.CompletedAtMs <= 0 {
 		ev.CompletedAtMs = time.Now().UnixMilli()
 	}

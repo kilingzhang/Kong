@@ -240,7 +240,11 @@ type ExternalThreadCandidate struct {
 
 // IndexSnapshot is the project/session index synchronized across daemon clients.
 type IndexSnapshot struct {
-	Projects         []Project          `json:"projects"`
+	Projects []Project `json:"projects"`
+	// ProjectRefs are the projects of other computers that sessions here
+	// work on. They are kept apart so that no list takes them for projects of
+	// this computer.
+	ProjectRefs      []Project          `json:"project_refs,omitempty"`
 	Sessions         []Session          `json:"sessions"`
 	ArchivedSessions []Session          `json:"archived_sessions,omitempty"`
 	Profiles         []ExecutionProfile `json:"profiles,omitempty"`
@@ -595,6 +599,9 @@ type StartTurnOptions struct {
 	FreshContext         bool           `json:"fresh_context,omitempty"`
 	ExtraContext         string         `json:"extra_context,omitempty"`
 	SkipTranslation      bool           `json:"skip_translation,omitempty"`
+	// DeclineRequestIDs are the approval cards a steering message was typed
+	// next to. They are declined so the message redirects the agent.
+	DeclineRequestIDs []string `json:"decline_request_ids,omitempty"`
 }
 
 // RuntimeModeLimitReason identifies whose settings prevent running a runtime mode in a directory.

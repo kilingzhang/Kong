@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +36,12 @@ func (m *linuxFUSEMounter) CheckAvailable() (bool, string) {
 	}
 	_ = f.Close()
 	return true, kongproto.AttachedWorkspaceStatusReady
+}
+
+// TargetPath implements Mounter.
+func (m *linuxFUSEMounter) TargetPath(attachmentID, repoName string) string {
+	_, target := mountTargetPath(m.stateDir, attachmentID, repoName)
+	return target
 }
 
 func (m *linuxFUSEMounter) Mount(_ context.Context, client *wsfsclient.Client, repoName string) (*MountHandle, error) {
@@ -79,7 +84,7 @@ func (m *linuxFUSEMounter) Mount(_ context.Context, client *wsfsclient.Client, r
 		srv, err = fs.Mount(targetPath, root, opts)
 	}
 	if err != nil {
-		_ = os.RemoveAll(parentDir)
+		removeMountPoint(parentDir, targetPath)
 		return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusFuseUnavailable, err.Error())
 	}
 
@@ -89,13 +94,14 @@ func (m *linuxFUSEMounter) Mount(_ context.Context, client *wsfsclient.Client, r
 		AttachmentID: att.AttachmentID,
 		MountRoot:    targetPath,
 		Client:       client,
-		unmountFn: func(force bool) error {
+		unmountFn: func(bool) error {
 			uErr := srv.Unmount()
-			if uErr != nil && force {
+			if uErr != nil {
+				// A program still has a file or its working folder in it.
 				_ = exec.Command("fusermount3", "-uz", targetPath).Run()
 				_ = exec.Command("umount", "-l", targetPath).Run()
 			}
-			_ = os.RemoveAll(parentDir)
+			removeMountPoint(parentDir, targetPath)
 			return uErr
 		},
 	}, nil
@@ -668,22 +674,12 @@ func OpenMountSetup() error {
 	return errors.ErrUnsupported
 }
 
-// cleanLeftoverLinuxMounts best-effort unmounts stale kongws mounts inside stateDir on startup.
+// CleanOrphanMounts unmounts leftover FUSE mounts in <stateDir>/ws on startup.
 func CleanOrphanMounts(stateDir string) {
-	wsDir := filepath.Join(strings.TrimSpace(stateDir), "ws")
-	entries, err := os.ReadDir(wsDir)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
-		attDir := filepath.Join(wsDir, ent.Name())
-		subEntries, err := os.ReadDir(attDir)
-		if err == nil {
-			for _, sub := range subEntries {
-				mp := filepath.Join(attDir, sub.Name())
-				_ = syscall.Unmount(mp, syscall.MNT_DETACH)
-			}
+	cleanMountPoints(stateDir, func(targetPath string) {
+		if syscall.Unmount(targetPath, syscall.MNT_DETACH) != nil {
+			// Without root only the helper may unmount.
+			_ = exec.Command("fusermount3", "-uz", targetPath).Run()
 		}
-		_ = os.RemoveAll(attDir)
-	}
+	})
 }

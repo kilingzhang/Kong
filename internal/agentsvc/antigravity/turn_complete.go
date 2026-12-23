@@ -422,6 +422,11 @@ func (d *Driver) persistCompletedAntigravityTurn(ts *agyActiveTurnState, in agyP
 			TurnID: ts.turnID, Status: in.turnStatus, StartedAtMs: ts.startedAtMs,
 			CompletedAtMs: in.nowMs, DurationMs: in.elapsedMs, ErrorMessage: in.errMsg, Items: in.finalItems,
 		}
+		ts.mu.Lock()
+		if ts.lastMessageID != "" {
+			completedTurn.Anchor = &agentproto.NativeAnchor{ThreadID: ts.threadID, End: ts.lastMessageID}
+		}
+		ts.mu.Unlock()
 		hist.Turns = agentsvc.UpsertPersistedTurn(hist.Turns, completedTurn)
 		normalizeAntigravityHistoryTurns(hist.Turns)
 		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID, hist)

@@ -167,7 +167,8 @@ func collapseBlankLines(s string) string {
 	return s
 }
 
-// HighlightExpressions bolds literal whole-expression occurrences from phrases in prose
+// HighlightExpressions marks literal whole-expression occurrences from phrases in prose,
+// which colors them and leaves every word in its place,
 // while protecting fenced/indented/inline code, links, URLs, and existing emphasis.
 func HighlightExpressions(text string, phrases []Phrase) string {
 	exprs := make([]string, 0, len(phrases))
@@ -267,9 +268,9 @@ func highlightProseSegment(seg string, exprs []string) string {
 			}
 		}
 		if matchedLen > 0 {
-			b.WriteString("**")
+			b.WriteString("<mark>")
 			b.WriteString(seg[i : i+matchedLen])
-			b.WriteString("**")
+			b.WriteString("</mark>")
 			i += matchedLen
 		} else {
 			_, sz := utf8.DecodeRuneInString(seg[i:])

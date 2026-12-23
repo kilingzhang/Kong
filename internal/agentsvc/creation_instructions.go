@@ -80,7 +80,7 @@ func (s *Service) SessionBaseInstructions(sess agentproto.Session, proj agentpro
 	if SessionExposesRenderHTML(sess) {
 		visual = VisualAnswerInstructions
 	}
-	att := AttachedWorkspaceInstructions(sess, proj)
+	att := AttachedWorkspaceInstructions(sess)
 	return PrependUniqueInstructionBlocks(att, base, visual)
 }
 
@@ -102,6 +102,9 @@ func (s *Service) composeCodexDeveloperInstructions(sess agentproto.Session, pro
 	if base := s.SessionBaseInstructions(sess, proj); base != "" {
 		parts = append(parts, base)
 	}
+	if borrowed := s.borrowedProject(sess.ID).Instructions(); borrowed != "" {
+		parts = append(parts, borrowed)
+	}
 	hasScheduled := false
 	var ctxBlocks []string
 	for _, blk := range plan.AppendContext {
@@ -116,7 +119,7 @@ func (s *Service) composeCodexDeveloperInstructions(sess agentproto.Session, pro
 		hasScheduled = true
 		parts = append(parts, schedulerContextOpenTag+"\n"+strings.Join(ctxBlocks, "\n\n")+"\n"+schedulerContextCloseTag)
 	}
-	return strings.Join(parts, "\n\n"), hasScheduled
+	return given(s, sess.ID, strings.Join(parts, "\n\n")), hasScheduled
 }
 
 // BuildCreationDeveloperInstructions builds concise, safety-bounded developer instructions

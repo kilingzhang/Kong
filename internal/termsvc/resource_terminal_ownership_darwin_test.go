@@ -3,9 +3,11 @@
 package termsvc
 
 import (
-	"kong/internal/resourcediag"
 	"os"
 	"testing"
+
+	"kong/internal/kongproto"
+	"kong/internal/resourcediag"
 )
 
 func TestTerminalIncidentRestoresOnlyUnrevokedOriginalRoot(t *testing.T) {
@@ -38,7 +40,7 @@ func TestTerminalIncidentRestoresOnlyUnrevokedOriginalRoot(t *testing.T) {
 	event.SessionID = "B"
 	check(event, "new", 0)
 	event.SessionID = "A"
-	if _, err := service.BindAgentSession("term", "B"); err != nil {
+	if _, err := service.BindAgentSession(kongproto.BindSessionParams{TerminalID: "term", AgentSessionID: "B"}); err != nil {
 		t.Fatal(err)
 	}
 	check(event, "new", 0)

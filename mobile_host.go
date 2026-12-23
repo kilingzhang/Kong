@@ -621,7 +621,7 @@ func (h *workspaceHost) MobileUserProjects() []agentproto.Project {
 	if h == nil || h.a == nil {
 		return nil
 	}
-	return h.a.chatCtrl().AgentUserProjects()
+	return h.a.sidebarUI().ProjectsByRecentUse(h.a.chatCtrl().AgentUserProjects())
 }
 
 func (h *workspaceHost) MobileVisibleSessions() []agentproto.Session {
@@ -728,6 +728,7 @@ func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch string,
 	}
 	if targetID != "" {
 		pv := chatCtrl.State.EnsurePaneView(targetID)
+		pv.WtPicker.UseProject(projID)
 		if useWorktree {
 			pv.WtPicker.Mode = agentproto.WorkspaceStrategyWorktree
 			pv.WtPicker.BaseBranch = strings.TrimSpace(branch)

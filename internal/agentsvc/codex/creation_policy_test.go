@@ -40,7 +40,7 @@ func TestCodexCreationPolicyBlocksForkAndCompact(t *testing.T) {
 					project.Meta = nil
 				}
 				if threadID != "" {
-					source.BindProviderThread(agentproto.DriverCodex, "codex:default", "", threadID, 0)
+					source.BindProviderThread(agentproto.DriverCodex, "codex:default", threadID, 0)
 				}
 				if _, _, err := driver.ForkSession(context.Background(), source, project, agentproto.ForkSessionOptions{}); !errors.Is(err, agentsvc.ErrCreationModeDisabled) {
 					t.Fatalf("fork policy error = %v", err)
@@ -126,7 +126,7 @@ func TestCodexForkUsesCentralizedDeveloperInstructions(t *testing.T) {
 				proj.Meta = nil
 			}
 			sess.UserSelection.AppendPrompt = "Keep scheduler instructions."
-			sess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "existing-thread", 0)
+			sess.BindProviderThread(agentproto.DriverCodex, "codex:default", "existing-thread", 0)
 			if _, _, err := driver.ForkSession(context.Background(), sess, proj, agentproto.ForkSessionOptions{}); err != nil {
 				t.Fatal(err)
 			}

@@ -18,6 +18,7 @@ func (a *Controller) ApplyAntigravityStatus(serverID string, st agentproto.Antig
 	if a != nil {
 		a.State.ProviderStat.Catalog.ApplyStatusSnapshot(sid, agentproto.BuildAntigravityProviderStatusSnapshot(st))
 	}
+	a.noteExpiredLogin(sid, agentproto.EngineAntigravity, st.Account)
 	if sid == gateway.LocalServerID {
 		a.State.ProviderStat.Antigravity = st
 		a.State.ProviderStat.AntigravityLoaded = true

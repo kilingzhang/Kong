@@ -64,56 +64,9 @@ func matchesHostID(target string, candidates ...string) bool {
 	return false
 }
 
-func (a *Controller) sessionReferenceHostID(serverID string) string {
-	if a == nil {
-		return ""
-	}
-	sid := pathfmt.NormalizeServerID(serverID)
-	if sid == gateway.LocalServerID {
-		if hid := strings.TrimSpace(a.Host.ServerHostID()); hid != "" {
-			return hid
-		}
-		if gw := a.Host.Gateway(); gw != nil {
-			if hid := strings.TrimSpace(gw.HostID()); hid != "" {
-				return hid
-			}
-		}
-		a.gw.Mu.RLock()
-		defer a.gw.Mu.RUnlock()
-		for _, st := range a.gw.Nodes {
-			if st != nil && st.Summary.IsIngress {
-				if hid := kit.FirstNonEmptyString(st.Summary.HostID, st.Status.HostID, st.Record.HostID); hid != "" {
-					return hid
-				}
-			}
-		}
-		return ""
-	}
-	a.gw.Mu.RLock()
-	defer a.gw.Mu.RUnlock()
-	if st := a.gw.Nodes[sid]; st != nil {
-		if hid := kit.FirstNonEmptyString(st.Summary.HostID, st.Status.HostID, st.Record.HostID); hid != "" {
-			return hid
-		}
-	}
-	for _, h := range a.gw.Hosts {
-		if h.ID == sid || matchesHostID(sid, h.HostID) {
-			if hid := strings.TrimSpace(h.HostID); hid != "" {
-				return hid
-			}
-		}
-	}
-	for _, st := range a.gw.Nodes {
-		if st != nil && matchesHostID(sid, st.Summary.HostID, st.Status.HostID, st.Record.HostID) {
-			return kit.FirstNonEmptyString(st.Summary.HostID, st.Status.HostID, st.Record.HostID)
-		}
-	}
-	return ""
-}
-
 func (a *Controller) BuildAgentSessionReference(sess agentproto.Session, project string) AgentSessionReference {
 	ref := NewAgentSessionReference(sess, project)
-	if hostID := a.sessionReferenceHostID(ref.ServerID); hostID != "" {
+	if hostID := a.gwMgr.DeviceForServer(ref.ServerID); hostID != "" {
 		ref.ServerID = hostID
 	}
 	return ref
@@ -136,7 +89,7 @@ func (a *Controller) CanonicalizeSessionReferences(text string) string {
 			ref.SessionID == "" || ref.AgentType == "" || ref.ServerID == "" {
 			continue
 		}
-		hostID := a.sessionReferenceHostID(ref.ServerID)
+		hostID := a.gwMgr.DeviceForServer(ref.ServerID)
 		if hostID == "" || strings.EqualFold(hostID, ref.ServerID) {
 			continue
 		}
@@ -164,7 +117,7 @@ func (a *Controller) resolveSessionReferenceServerID(serverID string) string {
 	if a == nil {
 		return pathfmt.NormalizeServerID(raw)
 	}
-	if localHID := a.sessionReferenceHostID(gateway.LocalServerID); localHID != "" && strings.EqualFold(localHID, raw) {
+	if localHID := a.gwMgr.DeviceForServer(gateway.LocalServerID); localHID != "" && strings.EqualFold(localHID, raw) {
 		return gateway.LocalServerID
 	}
 	a.gw.Mu.RLock()

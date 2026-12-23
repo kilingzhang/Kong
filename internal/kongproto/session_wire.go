@@ -80,6 +80,23 @@ func IsTransportErrorCode(code string) bool {
 	return false
 }
 
+// OutcomeUnknown reports whether err leaves open if the other side did what it
+// was asked: the request may have arrived, and only the answer is missing.
+func OutcomeUnknown(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	apiErr, ok := AsAPIError(err)
+	if !ok {
+		return false
+	}
+	switch apiErr.Code {
+	case ErrCodeStalled, ErrCodeCancelled, ErrCodeLinkLost, ErrCodeRestarting:
+		return true
+	}
+	return false
+}
+
 // ErrDeadlineExceeded is the APIError a caller gets when no reply started
 // within the request's budget.
 func ErrDeadlineExceeded(msg string) *APIError {

@@ -37,6 +37,15 @@ type pluginOverlayDiskState struct {
 	UpdatedAtMs   int64                          `json:"updated_at_ms,omitempty"`
 }
 
+func newPluginOverlays() *pluginOverlayDiskState {
+	return &pluginOverlayDiskState{
+		SchemaVersion: 1,
+		Contents:      make(map[string]overlayContentEntry),
+		Sessions:      make(map[string]map[string]string),
+		UserTexts:     make(map[string]map[string]string),
+	}
+}
+
 const overlayPluginStateItemID = "__plugin_state__"
 
 // overlayScopePattern limits the scope IDs that own overlay rows.
@@ -167,12 +176,7 @@ func (s *OverlayStore) PutForItems(pluginID, sessionID string, itemIDs []string,
 
 	ps := s.byPlugin[pid]
 	if ps == nil {
-		ps = &pluginOverlayDiskState{
-			SchemaVersion: 1,
-			Contents:      make(map[string]overlayContentEntry),
-			Sessions:      make(map[string]map[string]string),
-			UserTexts:     make(map[string]map[string]string),
-		}
+		ps = newPluginOverlays()
 		s.byPlugin[pid] = ps
 	}
 	ps.Contents[hashKey] = overlayContentEntry{

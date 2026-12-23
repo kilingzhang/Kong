@@ -23,14 +23,36 @@ func FormatCompactTokenCount(n int64) string {
 
 // AnchoredPopover presents an adaptive anchored popover on desktop/tablet or a bottom sheet on phones.
 func AnchoredPopover(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, surf AgentSurfaceSpec, build func()) {
-	PhonePopoverOrSheet(c, anchor, PhonePopoverSheetOpts{Key: key, Open: open, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	AnchoredCard{Key: key, Open: open, Width: width, Surface: surf}.Show(c, anchor, build)
+}
+
+// AnchoredCard is AnchoredPopover with a say in where it goes.
+type AnchoredCard struct {
+	Key     string
+	Open    *bool
+	Width   float32
+	Surface AgentSurfaceSpec
+	// Above, when set, has it stand as far over the anchor where there is
+	// room: what is under the anchor, as a message being written, stays in
+	// view.
+	Above float32
+}
+
+// Show presents the card at anchor.
+func (o AnchoredCard) Show(c *ui.Context, anchor ui.Element, build func()) {
+	key, surf := o.Key, o.Surface
+	PhonePopoverOrSheet(c, anchor, PhonePopoverSheetOpts{Key: key, Open: o.Open, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		if sheet {
 			ui.Scroll(c.Key(key + "-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 8, 0).Gap(4).Children(build)
 			})
 			return
 		}
-		panel.Margin(6, 0, 0, 0).Width(width).Padding(6).Gap(3).Radius(12).
+		panel.Margin(6, 0, 0, 0)
+		if o.Above > 0 {
+			panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, o.Above, 0)
+		}
+		panel.Width(o.Width).Padding(6).Gap(3).Radius(12).
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24)).Children(build)
 	})

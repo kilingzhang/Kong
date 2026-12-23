@@ -5,11 +5,11 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -68,33 +68,26 @@ func (s *Server) setDeviceLabels(labels []string) (kongproto.NodeCard, error) {
 	return card, nil
 }
 
-func (s *Server) localDeviceResources(projectRoot string) kongproto.DeviceResources {
+func (s *Server) localDeviceResources() kongproto.DeviceResources {
 	resources := kongproto.DeviceResources{AvailableMemoryBytes: deviceAvailableMemory()}
 	if s.agent != nil {
 		resources.ActiveTurns = s.agent.ActiveTurnCount()
 	}
-	root := strings.TrimSpace(projectRoot)
-	if root == "" {
-		root = s.cfg.StateDir
+	if s.cfg.StateDir != "" {
+		resources.FreeDiskBytes = deviceFreeDisk(s.cfg.StateDir)
 	}
-	if root == "" {
-		return resources
-	}
+	return resources
+}
+
+// folderOpens reports whether this computer can list a folder.
+func folderOpens(root string) bool {
 	directory, err := os.Open(root)
 	if err != nil {
-		return resources
+		return false
 	}
 	defer directory.Close()
-	info, err := directory.Stat()
-	if err != nil || !info.IsDir() {
-		return resources
-	}
-	if _, err := directory.Readdirnames(1); err != nil && err != io.EOF {
-		return resources
-	}
-	resources.WorkspaceAvailable = true
-	resources.FreeDiskBytes = deviceFreeDisk(root)
-	return resources
+	_, err = directory.Readdirnames(1)
+	return err == nil || errors.Is(err, io.EOF)
 }
 
 func (s *Server) registerDeviceInventoryMethods() {
@@ -114,18 +107,11 @@ func (s *Server) registerDeviceInventoryMethods() {
 		}
 		return card, nil
 	})
-	s.RegisterMethod("mesh.device.resources", func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	s.registerDevicePick()
+	s.RegisterMethod("mesh.device.resources", func(_ context.Context, principal kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Device management requires authentication.")
 		}
-		var input struct {
-			ProjectRoot string `json:"project_root"`
-		}
-		if len(payload) > 0 {
-			if err := json.Unmarshal(payload, &input); err != nil {
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-			}
-		}
-		return s.localDeviceResources(input.ProjectRoot), nil
+		return s.localDeviceResources(), nil
 	})
 }

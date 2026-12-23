@@ -52,7 +52,7 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 
 	first, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
 		ClientMessageID: firstClientID,
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil {
 		t.Fatalf("first start: %v", err)
@@ -63,7 +63,7 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 
 	replay, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
 		ClientMessageID: firstClientID,
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil {
 		t.Fatalf("replay: %v", err)
@@ -78,7 +78,7 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 	const followUpClientID = "cmid-weak-network-follow-up"
 	busy, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Follow up", agentproto.TurnOptions{
 		ClientMessageID: followUpClientID,
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil {
 		t.Fatalf("busy enqueue: %v", err)
@@ -90,7 +90,7 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 
 	busyReplay, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Follow up", agentproto.TurnOptions{
 		ClientMessageID: followUpClientID,
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil {
 		t.Fatalf("queued replay: %v", err)
@@ -175,7 +175,7 @@ func TestSteerQueuedTurnUpgradesClientMessageReplay(t *testing.T) {
 	ctx := context.Background()
 	const clientID = "cmid-steer-queued"
 
-	_, liveTurn, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running work", agentproto.TurnOptions{SkipTranslation: true})
+	_, liveTurn, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running work", agentproto.TurnOptions{Translation: agentproto.TranslationSkip})
 	if err != nil {
 		t.Fatalf("start live turn: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {
 	start := func() {
 		res, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Retry from weak network", agentproto.TurnOptions{
 			ClientMessageID: clientID,
-			SkipTranslation: true,
+			Translation:     agentproto.TranslationSkip,
 		})
 		results <- result{res: res, err: err}
 	}
@@ -335,7 +335,7 @@ func TestActiveTurnErrorPreservesLiveTurn(t *testing.T) {
 	svc, driver, sess := newClientTurnTestService(t)
 	ctx := context.Background()
 
-	liveSess, liveTurn, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running work", agentproto.TurnOptions{SkipTranslation: true})
+	liveSess, liveTurn, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running work", agentproto.TurnOptions{Translation: agentproto.TranslationSkip})
 	if err != nil {
 		t.Fatalf("start live turn: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestActiveTurnErrorPreservesLiveTurn(t *testing.T) {
 	driver.startErr = errors.New("claude session already has an active turn")
 	driver.mu.Unlock()
 
-	_, _, err = svc.StartTurnWithOptions(ctx, liveSess.ID, "Retry from iOS", agentproto.TurnOptions{SkipTranslation: true})
+	_, _, err = svc.StartTurnWithOptions(ctx, liveSess.ID, "Retry from iOS", agentproto.TurnOptions{Translation: agentproto.TranslationSkip})
 	if !IsTurnInProgressError(err) {
 		t.Fatalf("start error = %v, want active-turn error", err)
 	}
@@ -364,7 +364,7 @@ func TestActiveTurnErrorPreservesLiveTurn(t *testing.T) {
 
 	queued, err := svc.StartTurnWithClientMessageID(ctx, liveSess.ID, "Queue this retry", agentproto.TurnOptions{
 		ClientMessageID: "cmid-after-active-turn-error",
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil {
 		t.Fatalf("retry after active-turn error: %v", err)
@@ -423,7 +423,7 @@ func TestClientMessageIDStampsTheTurnItStarted(t *testing.T) {
 
 	res, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
 		ClientMessageID: clientID,
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	})
 	if err != nil || res.TurnID == "" {
 		t.Fatalf("start = %+v, %v", res, err)

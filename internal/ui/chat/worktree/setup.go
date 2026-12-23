@@ -62,7 +62,6 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 		reposBtn.OnClick(func() {
 			ps.ReposMenuOpen = !ps.ReposMenuOpen
 			if ps.ReposMenuOpen {
-				ps.ModeMenuOpen = false
 				ps.BaseMenuOpen = false
 			}
 		})
@@ -384,7 +383,7 @@ func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArg
 					tailBorder = p.Danger.Alpha(0.28)
 					tailText = p.Danger
 				}
-				ui.Column(c.Key("wt-setup-tail-"+sess.ID)).FillWidth().Margin(2, 0, 2, 22).
+				ui.Column(c.Key("wt-setup-tail-"+sess.ID)).Margin(2, 0, 2, 22).
 					Padding(6, 10).Radius(7).Gap(2).Background(p.SurfaceSubtle).Border(0.5, tailBorder).
 					Children(func() {
 						for i, line := range stage.Tail {

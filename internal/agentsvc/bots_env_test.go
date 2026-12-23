@@ -84,7 +84,6 @@ type botScriptSession struct {
 
 func (s *botScriptSession) Driver() string             { return agentproto.DriverCodex }
 func (s *botScriptSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *botScriptSession) ServerID() string           { return s.cfg.ServerID }
 func (s *botScriptSession) NativeThreadID() string     { return "bot-thread-" + s.cfg.SessionID }
 func (s *botScriptSession) Cwd() string                { return s.cfg.Cwd }
 func (s *botScriptSession) CurrentModel() string       { return s.cfg.Profile.Model }

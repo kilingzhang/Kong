@@ -24,19 +24,27 @@ type With struct {
 	Computer        string `json:"computer,omitempty"`
 }
 
-// MemberStarter starts the session of a member Kong adds, in the caller's
-// project, never with a looser permission mode than the caller's. It gets the
+// Opener is the chat that asks for members, with its computer when that is not
+// this one.
+type Opener struct {
+	agentproto.Session
+	Computer     string
+	ComputerName string
+}
+
+// MemberStarter starts the session of a member Kong adds, in the opener's
+// project, never with a looser permission mode than the opener's. It gets the
 // member with its agent named, and its computer as a server id, "" for this
 // one.
-type MemberStarter func(ctx context.Context, caller agentproto.Session, w With, title string) (agentproto.Session, error)
+type MemberStarter func(ctx context.Context, opener Opener, w With, title string) (agentproto.Session, error)
 
 // startMembers starts a session for each member asked for, naming none yet.
 // Every member is checked against its computer first, so a refused one
 // leaves no sessions of the others behind.
-func (m *Module) startMembers(ctx context.Context, caller agentproto.Session, with []With, title string) ([]MemberSpec, error) {
+func (m *Module) startMembers(ctx context.Context, opener Opener, with []With, title string) ([]MemberSpec, error) {
 	places := make([]place, len(with))
 	for i, w := range with {
-		p, err := m.placeMember(ctx, caller, w)
+		p, err := m.placeMember(ctx, opener, w)
 		if err != nil {
 			return nil, err
 		}
@@ -44,7 +52,7 @@ func (m *Module) startMembers(ctx context.Context, caller agentproto.Session, wi
 	}
 	var out []MemberSpec
 	for _, p := range places {
-		sess, err := m.startMember(ctx, caller, p.with, title)
+		sess, err := m.startMember(ctx, opener, p.with, title)
 		if err != nil {
 			return nil, fmt.Errorf("room: start a member: %w", err)
 		}
@@ -64,7 +72,7 @@ type place struct {
 // placeMember checks one member against the computer it is to run on and
 // fills in what it leaves out. Nothing is swapped: what is not there is
 // refused with what is (docs/specs/hive.md 4.1, 4.9).
-func (m *Module) placeMember(ctx context.Context, caller agentproto.Session, w With) (place, error) {
+func (m *Module) placeMember(ctx context.Context, opener Opener, w With) (place, error) {
 	w.Agent, w.Model = strings.TrimSpace(w.Agent), strings.TrimSpace(w.Model)
 	w.ReasoningEffort, w.ServiceTier = strings.TrimSpace(w.ReasoningEffort), strings.TrimSpace(w.ServiceTier)
 	if m.computers == nil {
@@ -94,7 +102,7 @@ func (m *Module) placeMember(ctx context.Context, caller agentproto.Session, w W
 	}
 	named := w.Model != ""
 	if w.Agent == "" {
-		w = ownAgent(caller, w, id, local, agents[0])
+		w = ownAgent(opener, w, id, local, agents[0])
 	}
 	w.Agent = agentproto.NormalizeEngine(w.Agent)
 	if !slices.Contains(agents, w.Agent) {
@@ -122,15 +130,14 @@ func (m *Module) placeMember(ctx context.Context, caller agentproto.Session, w W
 // ownAgent fills a member asked for without an agent with the opener's own.
 // The opener's model goes with it only on the opener's computer; elsewhere,
 // and with no opener yet, the agent's default there is used.
-func ownAgent(caller agentproto.Session, w With, id string, local bool, first string) With {
-	own := caller.EffectiveUserSelection()
-	if caller.ID == "" || strings.TrimSpace(own.Driver) == "" {
+func ownAgent(opener Opener, w With, id string, local bool, first string) With {
+	own := opener.EffectiveUserSelection()
+	if opener.ID == "" || strings.TrimSpace(own.Driver) == "" {
 		w.Agent = first
 		return w
 	}
 	w.Agent = agentproto.EngineForProfile(own)
-	at := strings.TrimSpace(own.ServerID)
-	here := strings.EqualFold(at, id) || local && (at == "" || strings.EqualFold(at, "local"))
+	here := strings.EqualFold(opener.Computer, id) || local && opener.Computer == ""
 	if w.Model == "" && here {
 		w.Model = own.Model
 		if w.ReasoningEffort == "" {

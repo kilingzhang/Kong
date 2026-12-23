@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -94,7 +95,7 @@ func (s *Service) findComputer(host string) (agentproto.CardComputer, error) {
 	if find != nil {
 		return find(strings.TrimSpace(host))
 	}
-	if isRemoteTargetServerID(host) {
+	if agentproto.NamedComputer(host) != "" {
 		return agentproto.CardComputer{}, errors.New("no other computer is connected")
 	}
 	return agentproto.CardComputer{Here: true}, nil
@@ -111,8 +112,11 @@ func errBotsNever(c agentproto.CardComputer) error {
 // toolComputer returns the computer a call of one of Kong's own tools would
 // work on when the user has to be asked first, nil when it may go on, and an
 // error when bots may not use that computer.
-func (s *Service) toolComputer(ctx context.Context, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) (*agentproto.CardComputer, error) {
-	host, works := s.toolHost(tool, risk, args)
+func (s *Service) toolComputer(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) (*agentproto.CardComputer, error) {
+	if tool == agentproto.CtrlMCPToolRoomOpen || tool == agentproto.CtrlMCPToolRoomInvite {
+		return s.hiveComputer(ctx, args)
+	}
+	host, works := s.toolHost(ctx, sessionID, tool, risk, args)
 	if !works {
 		return nil, nil
 	}
@@ -136,13 +140,55 @@ func (s *Service) toolComputer(ctx context.Context, tool string, risk agentproto
 	return nil, nil
 }
 
+// hiveComputer is toolComputer for the members a hive gets: each works on the
+// computer it is put on, or on the one of the project. On this one every step
+// of a member's is checked by itself.
+func (s *Service) hiveComputer(ctx context.Context, args json.RawMessage) (*agentproto.CardComputer, error) {
+	var in struct {
+		ProjectID string `json:"project_id"`
+		With      []struct {
+			Computer string `json:"computer"`
+		} `json:"with"`
+	}
+	if json.Unmarshal(args, &in) != nil {
+		return nil, nil
+	}
+	var asks []agentproto.CardComputer
+	for _, w := range in.With {
+		host := strings.TrimSpace(w.Computer)
+		if host == "" {
+			host = s.projectHome(nil, strings.TrimSpace(in.ProjectID))
+		}
+		c, err := s.findComputer(host)
+		if err != nil || c.Here || slices.ContainsFunc(asks, func(a agentproto.CardComputer) bool { return a.ID == c.ID }) {
+			continue
+		}
+		access, err := s.accessTo(ctx, c)
+		switch {
+		case err != nil:
+			return nil, err
+		case access == agentproto.BotsNever:
+			return nil, errBotsNever(c)
+		case access == agentproto.BotsAsk:
+			asks = append(asks, c)
+		}
+	}
+	switch len(asks) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &asks[0], nil
+	}
+	return nil, fmt.Errorf("The user wants to be asked before Bots use %s and before they use %s, and Kong asks about one computer at a time. Call this again with members on only one of them", asks[0].Name, asks[1].Name)
+}
+
 // computerTools are the parts of kong_api that work with a computer's files
 // and programs rather than with Kong.
 var computerTools = []string{"fs.", "remote.", "terminal.", "workspace."}
 
-// toolHost returns the computer a call names, empty for this one, and
-// whether the call does anything there.
-func (s *Service) toolHost(tool string, risk agentproto.CapabilityRisk, args json.RawMessage) (host string, works bool) {
+// toolHost returns the computer a session's call works on, empty for this one,
+// and whether the call does anything there.
+func (s *Service) toolHost(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) (host string, works bool) {
 	var in struct {
 		Action    string `json:"action"`
 		Method    string `json:"method"`
@@ -168,18 +214,62 @@ func (s *Service) toolHost(tool string, risk agentproto.CapabilityRisk, args jso
 		return in.Host, risk != agentproto.CapabilityRiskRead || usesComputer(in.Method)
 	case agentproto.CtrlMCPToolSessionSend:
 		return s.userSessionHost(in.SessionID), true
+	case agentproto.CtrlMCPToolSessionStart:
+		if in.ServerID == "" {
+			host = s.startHost(ctx, sessionID, args)
+			return host, host != ""
+		}
 	}
 	return firstNonEmptyString(in.Host, in.ServerID), in.Host != "" || in.ServerID != "" || runsHere(tool, args)
+}
+
+// startHost returns the other computer a new chat goes to when the call names
+// none: the one of the chat it copies, or of the project.
+func (s *Service) startHost(ctx context.Context, sessionID string, args json.RawMessage) string {
+	var in sessionStartMCPInput
+	if json.Unmarshal(args, &in) != nil || in.DeviceRequirements != nil { // wantedComputer checks what it picks
+		return ""
+	}
+	caller, _, ok := s.store.FindSession(sessionID)
+	if !ok {
+		return ""
+	}
+	at, err := s.placeSessionStart(ctx, &caller, &in)
+	if err != nil || at == nil {
+		return ""
+	}
+	return at.HostID
+}
+
+// mayPickFor refuses a computer picked for a bot that the user has a say in:
+// nobody was asked about it, as the call did not name it.
+func (s *Service) mayPickFor(ctx context.Context, caller *agentproto.Session, at SessionComputer) error {
+	if caller == nil || caller.BotID == "" {
+		return nil
+	}
+	c := agentproto.CardComputer{ID: at.HostID, Name: at.name()}
+	access, err := s.accessTo(ctx, c)
+	switch {
+	case err != nil:
+		return err
+	case access == agentproto.BotsNever:
+		return errBotsNever(c)
+	case access == agentproto.BotsAsk:
+		return fmt.Errorf("%s fits, but the user wants to be asked before Bots use it. Call this again with server_id %q instead of device_requirements, and Kong asks them", c.Name, at.HostID)
+	}
+	return nil
 }
 
 // userSessionHost returns the other computer one of the user's own sessions
 // works on. What a bot's work does there is checked step by step.
 func (s *Service) userSessionHost(sessionID string) string {
-	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
-	if !ok || sess.BotID != "" || !isRemoteTargetServerID(sess.UserSelection.ServerID) {
-		return ""
+	if at, sess, ok := s.chatElsewhere(context.Background(), sessionID); ok {
+		if sess.BotID != "" {
+			return ""
+		}
+		return at.HostID
 	}
-	return sess.UserSelection.ServerID
+	return ""
 }
 
 func usesComputer(method string) bool {
@@ -206,25 +296,22 @@ func runsHere(tool string, args json.RawMessage) bool {
 	return false
 }
 
-// sessionComputer checks an action of a bot's session against the computer it
-// works on. On this one, looking and the bots' own folders are always free,
-// and ask is the card to show. Another computer was asked about when the
-// session started, so only a no counts from then on.
+// sessionComputer checks an action of a bot's session here against what the
+// user lets Bots do on this computer. Looking and the bots' own folders are
+// always free. ask is the card to show.
 func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, proj agentproto.Project, a botaction.Action) (ask *agentproto.CardComputer, err error) {
-	c, err := s.findComputer(sess.UserSelection.ServerID)
+	c, err := s.findComputer("")
 	if err != nil {
 		return nil, nil
 	}
-	if c.Here {
-		own := s.ownBotFolders()
-		if sess.ActsAsBot() {
-			own = s.botFolders(sess, proj)
-		}
-		cwd := firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj))
-		a.InPlace = a.Kind == botaction.KindFiles && botaction.FilesInside(own, cwd, a.Files)
-		if a.Harmless() {
-			return nil, nil
-		}
+	own := s.ownBotFolders()
+	if sess.ActsAsBot() {
+		own = s.botFolders(sess, proj)
+	}
+	cwd := firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj))
+	a.InPlace = a.Kind == botaction.KindFiles && botaction.FilesInside(own, cwd, a.Files)
+	if a.Harmless() {
+		return nil, nil
 	}
 	access, err := s.accessTo(ctx, c)
 	switch {
@@ -232,7 +319,7 @@ func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, 
 		return nil, nil
 	case access == agentproto.BotsNever:
 		return nil, errBotsNever(c)
-	case access == agentproto.BotsAsk && c.Here:
+	case access == agentproto.BotsAsk && !askedWhenStarted(sess):
 		return &c, nil
 	}
 	return nil, nil

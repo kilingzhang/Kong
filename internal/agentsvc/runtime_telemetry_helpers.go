@@ -113,7 +113,7 @@ func (s *Service) setLiveFileChanges(sessionID, turnID, itemID string, changes [
 	if sessionID == "" || itemID == "" || len(changes) == 0 {
 		return
 	}
-	copied := append([]agentproto.FileChangeMeta(nil), changes...)
+	copied := shown(s, sessionID, append([]agentproto.FileChangeMeta(nil), changes...))
 	s.turnRT.runtimeMu.Lock()
 	if s.turnRT.liveFileChanges == nil {
 		s.turnRT.liveFileChanges = make(map[itemKey][]agentproto.FileChangeMeta)

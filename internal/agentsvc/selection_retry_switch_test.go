@@ -458,7 +458,7 @@ func TestCreateForkedSessionUsesLatestSameEngineSelection(t *testing.T) {
 		}),
 		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	}
-	src.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "thread-source", 1)
+	src.BindProviderThread(agentproto.DriverCodex, "codex:default", "thread-source", 1)
 	latest := src.UserSelection.Clone()
 	latest.Model = "gpt-latest"
 	latest.Effort = "high"
@@ -501,7 +501,7 @@ func TestCreateForkedSessionStagesCrossEngineSelectionOverNativeFork(t *testing.
 		}),
 		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	}
-	src.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "thread-source", 1)
+	src.BindProviderThread(agentproto.DriverCodex, "codex:default", "thread-source", 1)
 	latest := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 		Driver:             agentproto.DriverClaude,
 		ProviderInstanceID: "claude:default",

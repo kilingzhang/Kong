@@ -400,8 +400,11 @@ func (ctl *Controller) toggleInlineVideo(cardKey, path string, modTime time.Time
 }
 
 // ConfigureMediaBlock installs an inline media paragraph renderer (bounded image
-// previews, video cards, and audio player cards) onto opts.
-func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID, sourceBlockID, baseDir string, remoteFS bool) {
+// previews, video cards, and audio player cards) onto opts. whole, for a view
+// that shows part of a document, returns all of it, so that the preview of one
+// image moves through every image of the document. The document is on serverID,
+// and serverOf, when given, tells which computer has one of its files.
+func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID string, serverOf func(path string) string, sourceBlockID, baseDir string, remoteFS bool, whole func() string) {
 	if opts == nil {
 		return
 	}
@@ -411,6 +414,16 @@ func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID, sourceBlo
 		items, ok := ctl.extractMediaParagraph(d, i, baseDir, remoteMedia)
 		if !ok {
 			return false
+		}
+		document := func() *parser.Document {
+			if whole != nil {
+				if src := whole(); src != "" {
+					full := parser.New(parser.Default)
+					full.Set(src)
+					return full
+				}
+			}
+			return d
 		}
 		t := mc.Theme()
 		p := ctl.host.ThemePalette(t.Dark, kit.Colors(t.Dark))
@@ -432,7 +445,11 @@ func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID, sourceBlo
 				cardKey := sourceBlockID + "|" + strconv.Itoa(i) + "|" + strconv.Itoa(idx) + "|" + keyDest
 				args := inlineMediaCardArgs{
 					t: t, p: p, tones: tones, tx: tx, serverID: sid, blockID: sourceBlockID,
-					baseDir: baseDir, remoteFS: remoteMedia, cardKey: cardKey, item: item,
+					baseDir: baseDir, remoteFS: remoteMedia, cardKey: cardKey, item: item, document: document,
+				}
+				if serverOf != nil && item.resolved != "" {
+					args.serverID = serverOf(item.resolved)
+					args.remoteFS = remoteFS && !ctl.host.CanOpenInLocalHostShell(args.serverID)
 				}
 				switch item.kind {
 				case MediaVideo:

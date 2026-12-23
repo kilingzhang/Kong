@@ -136,7 +136,7 @@ func TestHookTraceStepLabelsAndPopoverUI(t *testing.T) {
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Justify(ui.End).Children(func() {
 			anchor.Children(func() {})
 			ctrl.renderAgentHooksPopover(c, AgentComposerDeckArgs{
-				T: tTheme, P: p, Tones: tones, M: kit.Metrics(false), Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: projRoot, effEngine: agentproto.EngineCodex,
+				T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: projRoot, effEngine: agentproto.EngineCodex,
 			}, gateway.LocalServerID, anchor)
 		})
 	}, 520, 320, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -262,7 +262,7 @@ func TestDesktopHooksPopoverRenders11HooksScrollableAndStates(t *testing.T) {
 		ui.Column(c).Fill().Background(p.Canvas).Padding(24).Justify(ui.End).Children(func() {
 			anchor.Children(func() {})
 			ctrl.renderAgentHooksPopover(c, AgentComposerDeckArgs{
-				T: tTheme, P: p, Tones: tones, M: kit.Metrics(false), Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: projRoot, effEngine: agentproto.EngineCodex,
+				T: tTheme, P: p, Tones: tones, Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: projRoot, effEngine: agentproto.EngineCodex,
 			}, gateway.LocalServerID, anchor)
 		})
 	}, 960, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})

@@ -409,7 +409,7 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 		borderCol = t.Text.Alpha(.18)
 	}
 	ctrlH := kit.WorkspaceControlSize(c, 28)
-	fontSize := float32(12)
+	fontSize := kit.FontLabel
 	if kit.UsesTouchControls(c) {
 		ctrlH = max(ctrlH, 38)
 		fontSize = kit.FontBody
@@ -494,7 +494,7 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 		}
 
 		chipH := float32(24)
-		chipFont := float32(11)
+		chipFont := kit.FontCaption
 		if kit.UsesTouchControls(c) {
 			chipH = 32
 			chipFont = kit.FontLabel
@@ -537,7 +537,7 @@ func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFil
 						ui.Box(c).Size(6, 6).Radius(3).Background(dotFg).Shrink(0)
 					}
 					ui.Text(c, label).FontSize(chipFont).FontWeight(weight).TextColor(fg).SingleLine()
-					ui.Text(c, strconv.Itoa(cnt)).Font(s.host.MonoFontFamily()).FontSize(chipFont - 0.5).
+					ui.Text(c, strconv.Itoa(cnt)).Font(s.host.MonoFontFamily()).FontSize(chipFont).
 						FontFeatures("tnum").FontWeight(weight).TextColor(cntFg).SingleLine()
 				})
 				btn.OnClick(func() {

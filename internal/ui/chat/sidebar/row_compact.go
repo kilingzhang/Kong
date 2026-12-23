@@ -81,15 +81,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 					})
 				}
 				if showDevices {
-					if rc.devices.Sent() {
-						renderCompactRowAgentDevice(c, rc, metaFontSize)
-					} else {
-						ui.Row(c).MaxWidth(84).MinWidth(0).Shrink(0).
-							AlignItems(ui.Center).Tooltip(rc.devices.Tooltip(tx)).Children(func() {
-							ui.Text(c, rc.devices.Files).FontSize(metaFontSize).FontWeight(400).
-								TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
-						})
-					}
+					renderCompactRowAgentDevice(c, rc, metaFontSize)
 					if age != "" {
 						sepEl = ui.Text(c, "·").FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 							TextColor(sideTones.Meta.Alpha(0.55)).SingleLine().Shrink(0)
@@ -138,11 +130,9 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 	sess := rc.sess
 	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
-	monogramSize, monogramRadius, pinW, pinH := rc.monogramSize, rc.monogramRadius, rc.pinW, rc.pinH
-	sideTones, labelColor, titleWeight := rc.sideTones, rc.labelColor, rc.titleWeight
-	active, glass := rc.flags.active, rc.flags.glass
-	activelyRunning, hasPin, hasFork := rc.work.activelyRunning, rc.work.hasPin, rc.work.hasFork
-	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
+	monogramSize, monogramRadius, pinW := rc.monogramSize, rc.monogramRadius, rc.pinW
+	labelColor, titleWeight, glass := rc.labelColor, rc.titleWeight, rc.flags.glass
+	hasPin, showAction := rc.work.hasPin, rc.frame.showAction
 
 	rowPadV, rowPadH := float32(3), float32(8)
 	rc.titleLineH = max(float32(18), rc.sessRowH-2*rowPadV)
@@ -184,31 +174,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 		if showAction {
 			return
 		}
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-			if rc.pendingCount > 0 {
-				s.renderSidebarPendingBadge(c, rc, 4, 2.5, 8)
-			} else if rc.devices.Sent() {
-				renderCompactRowAgentDevice(c, rc, metaFontSize)
-			}
-			if !activelyRunning {
-				s.renderSidebarRowStatusBadge(c, rc, metaFontSize)
-			}
-			if hasFork {
-				forkTone := sideTones.Section
-				if active || rowHovered {
-					forkTone = sideTones.TitleRecede
-				}
-				ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-					kit.AgentForkIcon.StandardView(c, forkTone)
-				})
-			}
-			if hasPin {
-				pinSlot = ui.Box(c).Size(pinW, pinH).Shrink(0)
-			}
-			if activelyRunning {
-				s.renderSidebarRowStatusBadge(c, rc, metaFontSize)
-			}
-		})
+		pinSlot = s.renderCompactRowEnd(c, rc, metaFontSize)
 	})
 	if glass {
 		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
@@ -216,6 +182,39 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 	s.styleSidebarRowSurface(c, row, rc, btn.Pressed())
 	s.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
 	return btn
+}
+
+// renderCompactRowEnd draws the right end of a one-line row: what waits on the
+// person or the computer, the time and state, and the pin. It returns the
+// place of the pin.
+func (s *Controller) renderCompactRowEnd(c *ui.Context, rc *sidebarRowRenderCtx, metaFontSize float32) (pinSlot ui.Element) {
+	sess, sideTones, activelyRunning := rc.sess, rc.sideTones, rc.work.activelyRunning
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+		if rc.pendingCount > 0 {
+			s.renderSidebarPendingBadge(c, rc, 4, 2.5, 8)
+		} else if rc.devices.Sent() {
+			renderCompactRowAgentDevice(c, rc, metaFontSize)
+		}
+		if !activelyRunning {
+			s.renderSidebarRowStatusBadge(c, rc, metaFontSize)
+		}
+		if rc.work.hasFork {
+			forkTone := sideTones.Section
+			if rc.flags.active || rc.frame.rowHovered {
+				forkTone = sideTones.TitleRecede
+			}
+			ui.Box(c.Key(rc.keyPrefix+"fork-"+sess.ID)).Size(rc.pinW, rc.pinH).Center().Shrink(0).Children(func() {
+				kit.AgentForkIcon.StandardView(c, forkTone)
+			})
+		}
+		if rc.work.hasPin {
+			pinSlot = ui.Box(c).Size(rc.pinW, rc.pinH).Shrink(0)
+		}
+		if activelyRunning {
+			s.renderSidebarRowStatusBadge(c, rc, metaFontSize)
+		}
+	})
+	return pinSlot
 }
 
 func compactRowTooltip(rc *sidebarRowRenderCtx) string {
@@ -231,8 +230,8 @@ func compactRowTooltip(rc *sidebarRowRenderCtx) string {
 	return rc.projText
 }
 
-// renderCompactRowAgentDevice names the computer a session was sent to. One line
-// has no room for the computer with the files, which the tooltip adds.
+// renderCompactRowAgentDevice names the computer a session's agent runs on. One
+// line has no room for another computer with the files, which the tooltip adds.
 func renderCompactRowAgentDevice(c *ui.Context, rc *sidebarRowRenderCtx, fontSize float32) {
 	kit.RenderSessionDevices(c, rc.tx, kit.SessionDevicesOpts{
 		Devices: rc.devices, Dark: rc.t.Dark, FontSize: fontSize, Color: rc.sideTones.Meta,

@@ -86,7 +86,6 @@ func TestOpenSystemPathFolderAndFile(t *testing.T) {
 			ex.RenderExplorerBlock(c, RenderExplorerOpts{
 				Theme:   c.Theme(),
 				Palette: p,
-				Metrics: kit.Metrics(false),
 				BlockID: "exp-1",
 				PaneW:   760,
 			})

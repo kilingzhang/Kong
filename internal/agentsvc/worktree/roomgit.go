@@ -314,6 +314,15 @@ func HasLocalChanges(ctx context.Context, dir string) (bool, error) {
 	return strings.TrimSpace(out) != "", err
 }
 
+// AllOn reports whether everything dir holds is on branch too: nothing is
+// uncommitted there, and branch has its commit.
+func AllOn(ctx context.Context, dir, branch string) (bool, error) {
+	if changed, err := HasLocalChanges(ctx, dir); err != nil || changed {
+		return false, err
+	}
+	return isAncestor(ctx, dir, "HEAD", branch)
+}
+
 func nonEmptyLines(s string) []string {
 	var out []string
 	for _, line := range strings.Split(s, "\n") {

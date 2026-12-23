@@ -145,7 +145,7 @@ func (s *Service) moveOldBotProject(b agentproto.Bot, o oldBot) error {
 	if err != nil {
 		return err
 	}
-	own := filepath.Join(dir, botWorkspaceDir)
+	own := filepath.Join(dir, agentproto.BotWorkspaceDir)
 	if err := moveBotFolder(own, shared, b.Name); err != nil {
 		return err
 	}

@@ -247,7 +247,7 @@ func (a *Controller) AgentSessionSelectionDisplay(tx locales.Messages, sess agen
 	}
 	sid := kit.AgentSessionServerID(sess)
 	if a != nil && a.Host != nil {
-		sid = a.sessionExecutionServerID(sess)
+		sid = kit.AgentSessionServerID(sess)
 		if sid == gateway.LocalServerID && blk != nil {
 			sid = a.paneExecutionServerID(blk, a.State.Panes[blk.ID])
 		}

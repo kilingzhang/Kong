@@ -22,7 +22,6 @@ type restartTestMockSession struct {
 
 func (s *restartTestMockSession) Driver() string             { return agentproto.DriverClaude }
 func (s *restartTestMockSession) ProviderInstanceID() string { return "claude:default" }
-func (s *restartTestMockSession) ServerID() string           { return "" }
 func (s *restartTestMockSession) NativeThreadID() string     { return "thr-restart-1" }
 func (s *restartTestMockSession) Cwd() string                { return "" }
 func (s *restartTestMockSession) RuntimeMode() string        { return "full-access" }

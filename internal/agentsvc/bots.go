@@ -10,6 +10,7 @@ import (
 	"kong/internal/agentsvc/apphub"
 	"kong/internal/agentsvc/botsecrets"
 	"kong/internal/kongdb"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -45,8 +46,6 @@ type botManager struct {
 	deviceCalls       map[string]chan agentproto.BotDeviceAnswerInput
 	lastBroadcastJSON string
 	notifyTimer       *time.Timer
-	peerSessions      func() []PeerSessions
-	peerSearch        func(ctx context.Context, args json.RawMessage) []PeerSearch
 	devices           func() []BotDevice
 	computers         BotComputers
 	rooms             botRooms
@@ -81,6 +80,11 @@ type botsMetaDoc struct {
 	OwnTurns map[string]*botOwnTurn `json:"own_turns,omitempty"`
 	// Access is how bots may use this computer, empty until the user chose.
 	Access string `json:"access,omitempty"`
+	// Guests are the Bots of other computers whose work runs here, by bot ID.
+	Guests map[string]agentproto.GuestBot `json:"guests,omitempty"`
+	// Hives are the hives that bots of this computer opened on others, by
+	// their ID.
+	Hives map[string]botHive `json:"hives,omitempty"`
 }
 
 func newBotManager(stateDir string) *botManager {
@@ -681,6 +685,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	}
 	s.deleteCheckInSessions(ctx, b.ID)
 	s.clearBotIDOnSessions(b.ID)
+	s.tellWorkComputers(agentproto.BotChanged{BotID: b.ID, Deleted: true})
 	if err := m.files.remove(b.ID); err != nil {
 		s.diagEvent("agent", "bots.files_remove_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 	}
@@ -699,6 +704,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.meta.Usage, b.ID)
 	delete(m.meta.Notices, b.ID)
 	delete(m.meta.CheckIns, b.ID)
+	maps.DeleteFunc(m.meta.Hives, func(_ string, h botHive) bool { return h.BotID == b.ID })
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
 	s.notifyBotsChanged()
@@ -716,7 +722,7 @@ func (s *Service) clearBotIDOnSessions(botID string) {
 			if st.BotID != botID {
 				return false
 			}
-			st.BotID = ""
+			st.BotID, st.BotHost = "", ""
 			return true
 		})
 		if err == nil && changed {
@@ -872,6 +878,9 @@ func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot
 			chat = sess
 		}
 		working = working || sess.HasActiveWork()
+	}
+	for _, sess := range s.workElsewhere(b.ID) {
+		working = working || sess.ArchivedAt == nil && sess.HasActiveWork()
 	}
 	if chat != nil {
 		v.Profile = chat.EffectiveUserSelection()

@@ -59,6 +59,11 @@ func CloneSession(s Session) Session {
 	s.ProviderSubagent = s.ProviderSubagent.Clone()
 	s.ProviderThreads = slices.Clone(s.ProviderThreads)
 	s.EarlierThreads = slices.Clone(s.EarlierThreads)
+	s.RetiredThreads = slices.Clone(s.RetiredThreads)
+	if s.Rollback != nil {
+		cp := *s.Rollback
+		s.Rollback = &cp
+	}
 	s.Schedulers = s.Schedulers.Clone()
 	s.ResourceProtection = s.ResourceProtection.Clone()
 	s.UsageLimitRecovery = CloneUsageLimitRecoveryState(s.UsageLimitRecovery)

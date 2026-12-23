@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"kong/internal/agentproto"
 )
@@ -22,15 +23,19 @@ type Copies interface {
 	// Branch makes the room branch from what dir has checked out and returns
 	// where it started: a branch name, or a commit.
 	Branch(ctx context.Context, dir, branch string) (base string, err error)
-	// Give moves a member's session into its own copy on branch, made from
-	// the room branch, and returns the copy's folder.
-	Give(ctx context.Context, sessionID, member, branch, roomBranch string) (string, error)
+	// Give moves a member's chat, wherever it lives, into its own copy of the
+	// project on branch, made from the room branch.
+	Give(ctx context.Context, projectID string, mem agentproto.RoomMember, branch, roomBranch string) error
 	// Refresh moves a member's copy up to the room branch.
 	Refresh(ctx context.Context, sessionID, roomBranch string) error
 	// Finish commits what a member's copy left uncommitted and merges its
 	// branch into the room branch as one commit named message. On a clean
 	// merge the copy moves up to the room branch.
 	Finish(ctx context.Context, sessionID, roomBranch, message string) (Merge, error)
+	// Back moves a chat out of its copy, back to the checkout from of base
+	// ("" is the project's folder). A copy with work that is not on the room
+	// branch keeps its chat.
+	Back(ctx context.Context, sessionID, from, base, roomBranch string) error
 	// Diff is what branch changed since it left base.
 	Diff(ctx context.Context, projectID, base, branch string) (agentproto.RoomDiff, error)
 	// BringIn merges branch into the person's checkout of base, the branch
@@ -100,13 +105,13 @@ func (m *Module) giveCopies(ctx context.Context, roomID string, members []agentp
 		m.mu.Unlock()
 		return
 	}
-	branch := lr.state.open.Branch
+	branch, project := lr.state.open.Branch, lr.state.open.ProjectID
 	m.mu.Unlock()
 	var recs []agentproto.RoomRecord
 	for _, mem := range members {
-		if _, err := m.copies.Give(ctx, mem.SessionID, mem.Name, memberBranch(roomID, mem.ID), branch); err != nil {
+		if err := m.copies.Give(ctx, project, mem, memberBranch(roomID, mem.ID), branch); err != nil {
 			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{
-				Member: mem.ID, Why: agentproto.TruncateRunes("its own copy could not be made: "+err.Error(), 200),
+				Member: mem.ID, Why: agentproto.TruncateRunes(agentproto.RoomWhyNoCopy.Text(err.Error()), 200),
 			}})
 		}
 	}
@@ -120,6 +125,65 @@ func (m *Module) giveCopies(ctx context.Context, roomID string, members []agentp
 		}
 	}
 	m.mu.Unlock()
+}
+
+// backCall puts the chat a room lived in back where it worked before.
+type backCall struct {
+	sessionID, from, base, branch string
+	// away says its turn runs on another computer, which reports its end to
+	// the room only.
+	away bool
+}
+
+// backFrom is what the end of a room means for the folder of its own chat:
+// an ordinary chat works where its project is, with everything the person
+// brought in, and not in a copy of a room that is over.
+func backFrom(lr *liveRoom) []backCall {
+	home, open := lr.state.home(), lr.state.open
+	if home == "" || open.Branch == "" {
+		return nil
+	}
+	return []backCall{{sessionID: home, from: open.From, base: open.BaseBranch, branch: open.Branch, away: lr.inTurn[lr.state.members[0].ID]}}
+}
+
+// backCheckEvery is how often a chat that still works in its copy is looked at.
+const backCheckEvery = 500 * time.Millisecond
+
+// goBack does it now, or once the chat rests: its turn runs in the copy, and
+// what it still changes there must not be left behind.
+func (m *Module) goBack(ctx context.Context, b backCall) {
+	if m.copies == nil {
+		return
+	}
+	sess, _, here := m.host.FindSession(b.sessionID)
+	switch {
+	case here && m.working(sess):
+		go m.goBackAtRest(ctx, b)
+	case here || !b.away:
+		_ = m.copies.Back(ctx, b.sessionID, b.from, b.base, b.branch)
+	}
+}
+
+// goBackAtRest waits for the chat to rest. A chat out of a room has nobody
+// who is told when its turn ends.
+func (m *Module) goBackAtRest(ctx context.Context, b backCall) {
+	t := time.NewTicker(backCheckEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-m.stopped:
+			return
+		case <-t.C:
+		}
+		sess, _, here := m.host.FindSession(b.sessionID)
+		if _, _, again := m.RoomOf(b.sessionID); again || !here {
+			return
+		}
+		if !m.working(sess) {
+			_ = m.copies.Back(ctx, b.sessionID, b.from, b.base, b.branch)
+			return
+		}
+	}
 }
 
 // refresh moves a member's copy up to the room's newest work before it
@@ -175,7 +239,8 @@ func (m *Module) mergeTask(ctx context.Context, roomID, taskID string, wake bool
 	lr.merging[taskID] = true
 	m.mu.Unlock()
 
-	res, err := m.copies.Finish(ctx, sessionID, branch, msg)
+	ctx = context.WithoutCancel(ctx) // as in apply
+	res, err := m.finishCopy(ctx, lr, sessionID, branch, msg)
 
 	m.mu.Lock()
 	delete(lr.merging, taskID)
@@ -188,7 +253,7 @@ func (m *Module) mergeTask(ctx context.Context, roomID, taskID string, wake bool
 	case err != nil:
 		// Kong could not merge at all: the person looks, and Kong tries
 		// again when the room goes on.
-		why := agentproto.TruncateRunes(fmt.Sprintf("Kong could not merge %s: %v", taskID, err), 300)
+		why := agentproto.TruncateRunes(agentproto.RoomWhyNoMerge.Text(taskID, err.Error()), 300)
 		recs := []agentproto.RoomRecord{{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: taskID, Action: agentproto.RoomTaskNote, Note: why}}}
 		if !lr.state.paused {
 			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorKong, Why: why}})
@@ -213,6 +278,13 @@ func (m *Module) mergeTask(ctx context.Context, roomID, taskID string, wake bool
 	m.mu.Unlock()
 	m.apply(ctx, fx)
 	return res, err
+}
+
+// finishCopy merges a member's copy into the room branch.
+func (m *Module) finishCopy(ctx context.Context, lr *liveRoom, sessionID, branch, message string) (Merge, error) {
+	lr.branch.Lock()
+	defer lr.branch.Unlock()
+	return m.copies.Finish(ctx, sessionID, branch, message)
 }
 
 func conflictNote(t *agentproto.RoomTask, branch string) string {
@@ -249,7 +321,16 @@ func (m *Module) Diff(ctx context.Context, roomID string) (agentproto.RoomDiff, 
 	if room.Files != agentproto.RoomFilesOwn || m.copies == nil {
 		return agentproto.RoomDiff{}, errors.New("room: only a room with own copies has a branch to compare")
 	}
-	d, err := m.copies.Diff(ctx, room.ProjectID, room.BaseBranch, room.Branch)
+	var d agentproto.RoomDiff
+	// Once its work is on the base branch, the two no longer differ in it:
+	// compare with what was there before, unless that history is gone.
+	merged := room.Brought != nil && room.Brought.First != ""
+	if merged {
+		d, err = m.copies.Diff(ctx, room.ProjectID, room.Brought.First+"^1", room.Branch)
+	}
+	if !merged || err != nil {
+		d, err = m.copies.Diff(ctx, room.ProjectID, room.BaseBranch, room.Branch)
+	}
 	d.RoomID, d.Base, d.Branch = room.ID, room.BaseBranch, room.Branch
 	return d, err
 }

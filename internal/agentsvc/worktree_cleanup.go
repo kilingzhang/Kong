@@ -42,14 +42,7 @@ func (w *WorktreeCleanupService) ScheduleNextCleanup() {
 	now := w.svc.currentTime()
 	var earliestDue time.Time
 
-	w.svc.store.mu.RLock()
-	sessions := make([]agentproto.Session, len(w.svc.store.sessions))
-	for i := range w.svc.store.sessions {
-		sessions[i] = agentproto.CloneSession(w.svc.store.sessions[i])
-	}
-	w.svc.store.mu.RUnlock()
-
-	for _, sess := range sessions {
+	for _, sess := range w.svc.store.folderUsers() {
 		if strings.TrimSpace(sess.WorktreePath) == "" {
 			continue
 		}
@@ -125,9 +118,7 @@ func (s *Service) AllWorktreeLeaseIDs() map[string]bool {
 	if s == nil || s.store == nil {
 		return out
 	}
-	s.store.mu.RLock()
-	defer s.store.mu.RUnlock()
-	for _, sess := range s.store.sessions {
+	for _, sess := range s.store.folderUsers() {
 		if id := strings.TrimSpace(sess.WorktreeLeaseID); id != "" {
 			out[id] = true
 		}
@@ -198,7 +189,7 @@ func (w *WorktreeCleanupService) ActiveOccupantSessionIDs(worktreePath string, _
 func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived agentproto.Session) agentproto.WorktreeCleanupReport {
 	var report agentproto.WorktreeCleanupReport
 	wtPath := strings.TrimSpace(archived.WorktreePath)
-	if w == nil || w.svc == nil || wtPath == "" || archived.IsHiddenChild() {
+	if w == nil || w.svc == nil || wtPath == "" || archived.IsHiddenChild() || archived.ProjectHost != "" {
 		return report
 	}
 	resolved := w.svc.ResolveWorktreeSettings(archived.ProjectID)
@@ -253,7 +244,7 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted a
 // When force is true, project archive/dirty-keep rules are bypassed so forced cleanup deletes dirty worktrees.
 func (w *WorktreeCleanupService) OnSessionDeletedWithOptions(ctx context.Context, deleted agentproto.Session, force bool) agentproto.WorktreeCleanupReport {
 	var report agentproto.WorktreeCleanupReport
-	if w == nil || w.svc == nil || strings.TrimSpace(deleted.WorktreePath) == "" {
+	if w == nil || w.svc == nil || strings.TrimSpace(deleted.WorktreePath) == "" || deleted.ProjectHost != "" {
 		return report
 	}
 	resolved := w.svc.ResolveWorktreeSettings(deleted.ProjectID)
@@ -316,20 +307,18 @@ func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, bran
 	if !ok {
 		return report
 	}
-	w.svc.store.mu.RLock()
 	var targets []string
-	seen := map[string]bool{}
-	for _, sess := range w.svc.store.sessions {
+	users := map[string][]agentproto.Session{}
+	for _, sess := range w.svc.store.folderUsers() {
 		if sess.ProjectID != projectID || strings.TrimSpace(sess.WorktreePath) == "" || sess.Branch != branch {
 			continue
 		}
 		norm := normalizeWorktreePathKey(sess.WorktreePath)
-		if !seen[norm] {
-			seen[norm] = true
+		if users[norm] == nil {
 			targets = append(targets, sess.WorktreePath)
 		}
+		users[norm] = append(users[norm], sess)
 	}
-	w.svc.store.mu.RUnlock()
 
 	for _, wtPath := range targets {
 		if _, busy := w.svc.HasActiveTurnInCheckout(wtPath); busy {
@@ -338,6 +327,10 @@ func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, bran
 		}
 		if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, wtPath, resolved.Cleanup.WorktreeKeepWhen); keep {
 			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "dirty:" + reason})
+			continue
+		}
+		if keep := w.svc.loansReleased(ctx, users[normalizeWorktreePathKey(wtPath)]); keep != "" {
+			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: keep})
 			continue
 		}
 		if err := w.RemoveWorktree(ctx, wtPath, proj.RootPath, true); err != nil {
@@ -378,9 +371,13 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts agentpro
 	w.svc.store.mu.RLock()
 	projRoots := make(map[string]string, len(w.svc.store.projects))
 	for _, p := range w.svc.store.projects {
-		projRoots[p.ID] = p.RootPath
+		if !p.IsElsewhere() {
+			projRoots[p.ID] = p.RootPath
+		}
 	}
-	for _, sess := range w.svc.store.sessions {
+	users := w.svc.store.folderUsersLocked()
+	w.svc.store.mu.RUnlock()
+	for _, sess := range users {
 		if strings.TrimSpace(sess.WorktreePath) == "" {
 			continue
 		}
@@ -398,9 +395,8 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts agentpro
 			}
 			groups[norm] = g
 		}
-		g.sessions = append(g.sessions, agentproto.CloneSession(sess))
+		g.sessions = append(g.sessions, sess)
 	}
-	w.svc.store.mu.RUnlock()
 
 	for _, g := range groups {
 		if _, err := os.Stat(g.path); err != nil {
@@ -433,6 +429,10 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts agentpro
 			continue
 		}
 		if !opts.DryRun {
+			if keep := w.svc.loansReleased(ctx, g.sessions); keep != "" {
+				report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: g.path, ProjectID: g.projectID, Branch: g.branch, Reason: keep})
+				continue
+			}
 			// Dirty check already passed for the configured worktreeKeepWhen tier, so force=true
 			// safely removes permitted untracked/ignored files and submodules without failing git worktree remove.
 			if err := w.RemoveWorktree(ctx, g.path, g.projRoot, true); err != nil {

@@ -570,6 +570,8 @@ func DefaultIntegrationPreferences() IntegrationPreferences {
 }
 
 func (p *IntegrationPreferences) Normalize() {
+	// Everything but "manual" is automatic: "check" was the default before
+	// that, never a choice anyone had to make.
 	switch strings.ToLower(strings.TrimSpace(p.RuntimeUpdatePolicy)) {
 	case "manual", "off":
 		p.RuntimeUpdatePolicy = "manual"

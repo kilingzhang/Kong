@@ -329,7 +329,7 @@ func TestShouldDisableRealAppleCloudIsolationGuards(t *testing.T) {
 
 func TestIsSupersededSelfNodeCard(t *testing.T) {
 	selfCard := kongproto.NodeCard{
-		HostID:      "hostid:d3a49483b041a1963293253f83f9bd99",
+		HostID:      "hostid:b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3",
 		Label:       "kong-lab-pc-01",
 		Platform:    "macos",
 		MachineSlot: "slot:11112222333344445555666677778888",

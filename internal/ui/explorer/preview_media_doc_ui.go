@@ -421,7 +421,7 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 	if player == nil {
 		if fp.mediaView.videoErr == "" && ex.host.RuntimeReady() && fp.videoSourcePath() != "" {
 			c.After(filePreviewVideoPollDelay)
-			ui.Column(c.Key("fp-video-pending-" + blockID)).Fill().Center().Gap(8).Children(func() {
+			kit.ShowLoadingLate(c, ui.Column(c.Key("fp-video-pending-"+blockID)).Fill().Center().Gap(8)).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
 				ui.Text(c, tx.FilePreviewVideoLoading()).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine()
 			})
@@ -501,7 +501,7 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 		if fp.richView.docView == nil || fp.richView.docView.IsDestroyed() {
 			switch {
 			case fp.richView.docErr == "" && (ex.host.RuntimeReady() || fp.richView.docRoute != nil):
-				ui.Column(c.Key("fp-doc-pending-" + blockID)).Fill().Center().Children(func() {
+				kit.ShowLoadingLate(c, ui.Column(c.Key("fp-doc-pending-"+blockID)).Fill().Center()).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
 				})
 				return
@@ -517,15 +517,14 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 		}
 	}
 
-	wrap := ui.Column(c.Key("fp-doc-wrap-" + blockID)).Fill().MinHeight(0).MinWidth(0).Padding(10).Gap(8)
+	ex.renderFilePreviewDocPage(c, p, tx, blockID, fp)
+}
+
+// renderFilePreviewDocPage draws the document, and over it what is wrong with
+// it.
+func (ex *Controller) renderFilePreviewDocPage(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	wrap := ui.Column(c.Key("fp-doc-wrap-" + blockID)).Fill().MinHeight(0).MinWidth(0).Padding(10)
 	wrap.Children(func() {
-		if fp.richView.docErr != "" {
-			ui.Row(c.Key("fp-doc-err-"+blockID)).FillWidth().Height(26).Shrink(0).Padding(0, 10).Gap(8).
-				Radius(6).Background(p.DangerContainer).Children(func() {
-				kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
-				ui.Text(c, pathfmt.ShortenHomeInText(fp.richView.docErr)).FontSize(11).TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Selectable()
-			})
-		}
 		kit.RenderResizeSmoothWebView(c, "fp-doc-wv-"+blockID, fp.richView.docView, kit.ResizeSmoothWebViewOpts{
 			Radius:     8,
 			Background: p.Canvas,

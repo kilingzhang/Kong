@@ -111,11 +111,7 @@ func (s *Service) emitProviderTurnUserItem(in providerUserItemInput) {
 	if sessionID == "" || turnID == "" || ps == nil {
 		return
 	}
-	drv := strings.TrimSpace(ps.Driver())
-	if strings.EqualFold(drv, agentproto.DriverRemote) {
-		return
-	}
-	if in.isSubagentWake && strings.EqualFold(drv, agentproto.DriverCodex) {
+	if in.isSubagentWake && strings.EqualFold(strings.TrimSpace(ps.Driver()), agentproto.DriverCodex) {
 		return
 	}
 	if s.activeTurn(sessionID) != turnID || s.hasLiveUserItemForTurn(sessionID, turnID, "") {
@@ -384,6 +380,7 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess agentproto.
 	threadID := firstNonEmptyString(nativeThreadID, strings.TrimSpace(ev.ThreadID))
 	usage := s.tokenUsageForSession(sessionID)
 	diff := s.sessionTurnDiff(sessionID)
+	completedTurn.Anchor = s.liveTurnAnchor(sessionID, completedTurn.TurnID)
 	s.commitLocalHistoryTurn(ns, sessionID, *completedTurn, func(doc *PersistedSessionHistory) {
 		if threadID != "" {
 			doc.ThreadID = threadID
@@ -514,17 +511,17 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Sessi
 
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 	res := agentproto.HydrateResult{
-		Session:         sess,
-		Turns:           turns,
-		ActiveTurnID:    activeTurnID,
-		PendingRequests: s.PendingRequests(sess.ID),
-		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
+		Session:             sess,
+		Turns:               turns,
+		ActiveTurnID:        activeTurnID,
+		PendingRequests:     s.PendingRequests(sess.ID),
+		AnsweredInputs:      s.answeredInputsForSession(sess.ID),
 		QueuedTurns:         s.QueuedTurns(sess.ID),
 		PendingSystemEvents: s.PendingSystemEvents(sess.ID),
 		TokenUsage:          usage,
-		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff),
-		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
-		LastSeq:         snapSeq,
+		TurnDiff:            firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff),
+		Goal:                agentproto.CloneGoal(sess.Schedulers.Goal),
+		LastSeq:             snapSeq,
 	}
 	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
 	pageHydrateResult(&res)
@@ -581,7 +578,7 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 	stripConversationContextFromTurns(slice, sess)
 	CompactHistoricalTurnTraces(slice)
 	return agentproto.OlderTurnsResult{
-		Turns:   slice,
+		Turns:   FitTurns(slice),
 		HasMore: start > 0,
 	}, true
 }

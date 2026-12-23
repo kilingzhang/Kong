@@ -28,10 +28,6 @@ type UIMetrics struct {
 	SidebarWidth, WindowRadius, PaneRadius, FloatingRadius, TabRadius float32
 	PaneGap, RowRadius, RowHeight, PaneHeaderHeight                   float32
 
-	// Type scale (see DESIGN.md §2.2: page titles 17pt, body 13pt, supporting
-	// labels 12pt, captions/footnotes 11pt).
-	FontSize, SmallFont, CaptionFont, PageTitleFont float32
-
 	// Content inset inside a pane (21pt compact, 34pt comfortable).
 	ContentInset float32
 
@@ -50,7 +46,6 @@ func Metrics(comfortable bool) UIMetrics {
 	m := UIMetrics{
 		SidebarWidth: 288, WindowRadius: 13, PaneRadius: 0, FloatingRadius: 13, TabRadius: 8,
 		PaneGap: 0, RowRadius: 15, RowHeight: 30, PaneHeaderHeight: 36,
-		FontSize: 13, SmallFont: 12, CaptionFont: 11, PageTitleFont: 17,
 		ContentInset:  21,
 		ControlHeight: 24, SegmentedHeight: 30, SegmentedInner: 28,
 		SettingsRowHeight: 42, SettingsTitleRowHeight: 52,

@@ -142,6 +142,9 @@ type NodeCapabilities struct {
 // files: AttachedWorkspaceStatusReady, also for one that does not say, or
 // what keeps it from it.
 func (c NodeCapabilities) MountStatus() string {
+	if len(c.Features) > 0 && !slices.Contains(c.Features, FeatureChatHome) {
+		return AttachedWorkspaceStatusOldKong
+	}
 	status := strings.TrimSpace(c.AttachedWorkspaceStatus)
 	if c.SupportsAttachedWorkspace || status == "" {
 		return AttachedWorkspaceStatusReady

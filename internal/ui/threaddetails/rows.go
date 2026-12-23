@@ -37,7 +37,7 @@ func (ctrl *Controller) renderRunContextRow(c *ui.Context, args ctrlArgs) {
 	ctrl.styleRow(c, envBtn, p, surf, menuOpen, false)
 	envBtn.Children(func() {
 		kit.WSDeviceIcon.StandardView(c, tones.Secondary).Shrink(0)
-		if devices.Sent() {
+		if devices.Files != "" {
 			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
 				Devices: devices, Dark: args.t.Dark, FontSize: kit.FontBody, Color: p.Text, NameMaxWidth: 110,
 			}).Grow(1)

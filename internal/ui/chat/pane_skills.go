@@ -12,7 +12,7 @@ import (
 // the personal ones of the computer that runs the agent.
 func (a *Controller) paneSkills(blk *kit.UIBlock, pv *PaneView, projectID, engine string) []agentproto.SkillMeta {
 	skills := a.ensureProjectSkillsLoaded(projectID, engine)
-	target := a.paneTargetServerID(blk, pv)
+	target := a.agentAwayServerID(blk, pv)
 	if target == "" {
 		return skills
 	}
@@ -36,7 +36,7 @@ func (a *Controller) paneSkills(blk *kit.UIBlock, pv *PaneView, projectID, engin
 
 func (a *Controller) paneSkillsLoading(blk *kit.UIBlock, pv *PaneView, projectID, engine string) bool {
 	loading := a.State.StatCaches.SkillsLoading
-	target := a.paneTargetServerID(blk, pv)
+	target := a.agentAwayServerID(blk, pv)
 	return loading[skillsCacheKey(projectID, engine)] || target != "" && loading[personalSkillsCacheKey(target, engine)]
 }
 

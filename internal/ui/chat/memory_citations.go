@@ -78,7 +78,7 @@ func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryC
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	citH := float32(20)
 	citPadX := float32(8)
-	citFont := float32(10.5)
+	citFont := kit.FontCaption
 	if touch {
 		citH = 26
 		citPadX = 10
@@ -167,7 +167,7 @@ func (a *Controller) renderAgentMemoryCitations(c *ui.Context, args agentMemoryC
 				if len(cit.Entries) > 0 {
 					divider()
 				}
-				hdrFont := float32(10)
+				hdrFont := kit.FontMicro
 				hdrPad := float32(3)
 				hdrColor := tones.Secondary
 				if sheet {
@@ -207,9 +207,9 @@ func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileAr
 	t, p, surf, tones, tx := args.T, args.P, args.Surf, args.Tones, args.Tx
 	blockID, projectRoot, serverID := args.BlockID, args.ProjectRoot, args.ServerID
 	card, entry, source, reading, sheet := args.Card, args.Entry, args.Source, args.reading, args.sheet
-	excerptSize := a.Host.ScaledDocFont(11)
-	nameSize := float32(11.5)
-	metaSize := float32(10)
+	excerptSize := a.Host.ScaledDocFont(kit.FontCaption)
+	nameSize := kit.FontLabel
+	metaSize := kit.FontMicro
 	if sheet {
 		excerptSize = a.Host.ScaledDocFont(kit.FontBody)
 		nameSize = kit.FontReading
@@ -311,8 +311,8 @@ func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileAr
 func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) {
 	p, surf, tones, tx, blockID, serverID, card, threadID, sheet :=
 		args.P, args.Surf, args.Tones, args.Tx, args.BlockID, args.ServerID, args.Card, args.threadID, args.sheet
-	sessTitleSize := float32(11)
-	sessSubSize := float32(10)
+	sessTitleSize := kit.FontCaption
+	sessSubSize := kit.FontMicro
 	if sheet {
 		sessTitleSize = kit.FontBody
 		sessSubSize = kit.FontLabel

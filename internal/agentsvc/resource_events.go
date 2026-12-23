@@ -72,7 +72,7 @@ func (s *Service) recordClearedResourceTurn(sessionID, turnID string) {
 		return
 	}
 	binding, ok := sess.ActiveThread()
-	if !ok || binding.Driver == agentproto.DriverRemote {
+	if !ok {
 		return
 	}
 	group := agentproto.EngineForProfile(agentproto.ExecutionProfile{Driver: binding.Driver, ProviderInstanceID: binding.ProviderInstanceID})

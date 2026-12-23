@@ -213,7 +213,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 				active[sess.ID] = struct{}{}
 			}
 			s.terms.CloseMatching(func(info kongproto.SessionInfo) bool {
-				if info.AgentSessionID == "" {
+				if info.AgentSessionID == "" || info.AgentSessionHost != "" {
 					return false
 				}
 				_, ok := active[info.AgentSessionID]
@@ -329,28 +329,25 @@ type agentSessionInitialTurnPayload struct {
 }
 
 type agentSessionCreatePayload struct {
-	DeviceRequirements  *kongproto.DeviceRequirements   `json:"device_requirements"`
-	ProjectID           string                          `json:"project_id"`
-	Title               string                          `json:"title"`
-	AutoTitle           bool                            `json:"auto_title"`
-	Model               string                          `json:"model"`
-	ReasoningEffort     string                          `json:"reasoning_effort"`
-	ServiceTier         string                          `json:"service_tier"`
-	ContextWindow       string                          `json:"context_window"`
-	AlwaysThinking      *bool                           `json:"always_thinking"`
-	Ultracode           bool                            `json:"ultracode"`
-	RuntimeMode         string                          `json:"runtime_mode"`
-	Engine              string                          `json:"engine"`
-	UserSelection       *agentproto.ExecutionProfile    `json:"user_selection"`
-	Lineage             *agentproto.SessionLineage      `json:"lineage"`
-	Role                string                          `json:"role"`
-	WorktreeLeaseID     string                          `json:"worktree_lease_id"`
-	WorkspaceStrategy   *agentproto.WorkspaceStrategy   `json:"workspace_strategy"`
-	AttachedWorkspace   *kongproto.WorkspaceAttachment  `json:"attached_workspace"`
-	Ephemeral           bool                            `json:"ephemeral"`
-	WorkspaceAttachMode string                          `json:"workspace_attach_mode"`
-	Attach              bool                            `json:"attach"`
-	InitialTurn         *agentSessionInitialTurnPayload `json:"initial_turn"`
+	ProjectID         string                          `json:"project_id"`
+	ProjectHost       string                          `json:"project_host"`
+	Title             string                          `json:"title"`
+	AutoTitle         bool                            `json:"auto_title"`
+	Model             string                          `json:"model"`
+	ReasoningEffort   string                          `json:"reasoning_effort"`
+	ServiceTier       string                          `json:"service_tier"`
+	ContextWindow     string                          `json:"context_window"`
+	AlwaysThinking    *bool                           `json:"always_thinking"`
+	Ultracode         bool                            `json:"ultracode"`
+	RuntimeMode       string                          `json:"runtime_mode"`
+	Engine            string                          `json:"engine"`
+	UserSelection     *agentproto.ExecutionProfile    `json:"user_selection"`
+	Lineage           *agentproto.SessionLineage      `json:"lineage"`
+	Role              string                          `json:"role"`
+	WorktreeLeaseID   string                          `json:"worktree_lease_id"`
+	WorkspaceStrategy *agentproto.WorkspaceStrategy   `json:"workspace_strategy"`
+	Attach            bool                            `json:"attach"`
+	InitialTurn       *agentSessionInitialTurnPayload `json:"initial_turn"`
 }
 
 func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientState, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
@@ -358,32 +355,29 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientSta
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if in.AttachedWorkspace == nil && strings.TrimSpace(in.ProjectID) == "" {
+	if strings.TrimSpace(in.ProjectID) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
 	}
-	if in.AttachedWorkspace != nil && (strings.TrimSpace(in.AttachedWorkspace.AttachmentID) == "" || strings.TrimSpace(in.AttachedWorkspace.CapabilityToken) == "" || strings.TrimSpace(in.AttachedWorkspace.HostDeviceKey) == "") {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "attached_workspace requires attachment_id, capability_token, and host_device_key")
-	}
 	createOpts := agentproto.CreateSessionOptions{
-		DeviceRequirements:  in.DeviceRequirements,
-		ProjectID:           in.ProjectID,
-		Title:               in.Title,
-		TitleAuto:           in.AutoTitle,
-		Model:               in.Model,
-		ReasoningEffort:     in.ReasoningEffort,
-		ServiceTier:         in.ServiceTier,
-		ContextWindow:       in.ContextWindow,
-		AlwaysThinking:      in.AlwaysThinking,
-		Ultracode:           in.Ultracode,
-		RuntimeMode:         strings.TrimSpace(in.RuntimeMode),
-		Engine:              in.Engine,
-		UserSelection:       in.UserSelection,
-		Lineage:             in.Lineage,
-		Role:                in.Role,
-		WorktreeLeaseID:     in.WorktreeLeaseID,
-		AttachedWorkspace:   in.AttachedWorkspace,
-		Ephemeral:           in.Ephemeral || in.AttachedWorkspace != nil,
-		WorkspaceAttachMode: strings.TrimSpace(in.WorkspaceAttachMode),
+		ProjectID:       in.ProjectID,
+		ProjectHost:     strings.TrimSpace(in.ProjectHost),
+		Title:           in.Title,
+		TitleAuto:       in.AutoTitle,
+		Model:           in.Model,
+		ReasoningEffort: in.ReasoningEffort,
+		ServiceTier:     in.ServiceTier,
+		ContextWindow:   in.ContextWindow,
+		AlwaysThinking:  in.AlwaysThinking,
+		Ultracode:       in.Ultracode,
+		RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
+		Engine:          in.Engine,
+		UserSelection:   in.UserSelection,
+		Lineage:         in.Lineage,
+		Role:            in.Role,
+		WorktreeLeaseID: in.WorktreeLeaseID,
+	}
+	if s.IsLocalNodeID(createOpts.ProjectHost) {
+		createOpts.ProjectHost = ""
 	}
 	if in.WorkspaceStrategy != nil && strings.TrimSpace(in.WorkspaceStrategy.Type) != "" {
 		launchOpts := agentproto.LaunchSessionWithWorkspaceOptions{
@@ -411,7 +405,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientSta
 				Media:           in.InitialTurn.Media,
 				Skills:          in.InitialTurn.Skills,
 				Mentions:        in.InitialTurn.Mentions,
-				SkipTranslation: in.InitialTurn.SkipTranslation,
+				Translation:     agentproto.UserMessageTranslation(in.InitialTurn.SkipTranslation),
 			}
 			if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
 				launchOpts.InitialTurnOpts.UserTurnContext = append(launchOpts.InitialTurnOpts.UserTurnContext, extra)
@@ -450,9 +444,6 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 	sess, snap, err := s.agent.CreateSessionWithContext(ctx, createOpts)
 	if err != nil {
 		return nil, mapAgentError(err)
-	}
-	if sess.IsEphemeral() && sess.AttachedWorkspace != nil && sess.AttachedWorkspace.Attachment != nil && s.transports.wsfsMounts != nil {
-		s.transports.wsfsMounts.bindSession(sess.ID, sess.AttachedWorkspace.Attachment.AttachmentID)
 	}
 	attached := false
 	var lastSeq uint64
@@ -499,28 +490,12 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 			Media:           in.InitialTurn.Media,
 			Skills:          in.InitialTurn.Skills,
 			Mentions:        in.InitialTurn.Mentions,
+			Translation:     agentproto.UserMessageTranslation(in.InitialTurn.SkipTranslation),
 		}
 		if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
 			initTurnOpts.UserTurnContext = append(initTurnOpts.UserTurnContext, extra)
 		}
-		initPrompt := in.InitialTurn.Prompt
-		if s.translator != nil {
-			effEngine := strings.TrimSpace(in.InitialTurn.Engine)
-			if effEngine == "" {
-				effEngine = strings.TrimSpace(in.Engine)
-			}
-			var transformed bool
-			var tErr error
-			initPrompt, transformed, tErr = s.translator.BeforeTurnSend(ctx, sess.ID, effEngine, initPrompt, in.InitialTurn.SkipTranslation)
-			if tErr != nil {
-				rollbackEmptySession()
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, tErr.Error())
-			}
-			if transformed && strings.TrimSpace(initTurnOpts.TitleSeed) == "" {
-				initTurnOpts.TitleSeed = in.InitialTurn.Prompt
-			}
-		}
-		startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, initPrompt, initTurnOpts)
+		startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, in.InitialTurn.Prompt, initTurnOpts)
 		if err != nil {
 			rollbackEmptySession()
 			return nil, mapAgentError(err)

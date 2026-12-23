@@ -34,7 +34,6 @@ func (v Semver) AtLeast(major, minor, patch int) bool {
 type CodexProtocolProfile struct {
 	Version                           Semver
 	Mode                              string
-	UseThreadRevert                   bool
 	UsePaginatedHydration             bool
 	AcceptLegacyApprovals             bool
 	AcceptLegacyNotifs                bool

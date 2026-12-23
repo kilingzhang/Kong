@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestControlRPCServerDiagnostics(t *testing.T) {
@@ -111,5 +112,34 @@ func TestVerboseAgentItemDiagnosticsSuppressedByDefault(t *testing.T) {
 	logServerDiagnostic(logger, "agent", "item.started", map[string]any{"session_id": "s1", "kind": "command"})
 	if output.Len() == 0 {
 		t.Fatal("expected KONG_VERBOSE_AGENT_DIAG=1 to emit item.started diagnostic")
+	}
+}
+
+func TestRequestsAUserWaitsForAreTimed(t *testing.T) {
+	var output bytes.Buffer
+	s := &Server{logger: log.New(&output, "", 0)}
+	req := rpcRequest{Method: "agent.session.fork", admittedAt: time.Now().Add(-3 * time.Second)}
+	s.logRequestTiming(&clientState{ID: "client:a"}, kongproto.Principal{Transport: "unix"}, req, 42)
+	var entry struct {
+		Event  string         `json:"event"`
+		Fields map[string]any `json:"fields"`
+	}
+	raw, _ := strings.CutPrefix(strings.TrimSpace(output.String()), "diag ")
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		t.Fatalf("%v: %s", err, output.String())
+	}
+	if ms, _ := entry.Fields["duration_ms"].(float64); entry.Event != "request_timing" || ms < 3000 || entry.Fields["method"] != req.Method || entry.Fields["reply_bytes"] != float64(42) {
+		t.Fatalf("entry = %+v", entry)
+	}
+	output.Reset()
+	req.Method = "fs.stat"
+	s.logRequestTiming(nil, kongproto.Principal{}, req, 0)
+	if output.Len() != 0 {
+		t.Fatalf("a routine request was logged: %s", output.String())
+	}
+	for _, method := range timedMethods {
+		if _, ok := kongproto.LookupMethod(method); !ok {
+			t.Errorf("%s is not a method", method)
+		}
 	}
 }

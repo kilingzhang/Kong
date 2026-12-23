@@ -18,7 +18,8 @@ type APIError struct {
 	// Device, Road and RoadMs belong to a transport error: the device that
 	// did not answer, and the path its link took then ("lan", "direct",
 	// "tailnet", "relay", "ssh") with that path's delay. The client whose
-	// hop failed fills them, and a forwarder passes them on.
+	// hop failed fills them, and a forwarder passes them on. The error of a
+	// chat that is on another computer, or needs one, names it in Device.
 	Device string `json:"device,omitempty"`
 	Road   string `json:"road,omitempty"`
 	RoadMs int64  `json:"road_ms,omitempty"`

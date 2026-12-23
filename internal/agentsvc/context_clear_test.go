@@ -32,7 +32,7 @@ func newClearContextService(t *testing.T) (*Service, agentproto.Session, *crossE
 	}
 	old := time.Now().Add(-time.Hour).UnixMilli()
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-old", old)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-old", old)
 		st.MessageCount = 1
 	})
 	if err != nil {

@@ -34,7 +34,7 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 		w.ensureRightPanelPRs(rpID, rp, sid, root, false)
 	}
 	if rp.PRLoading && !rp.PRLoaded {
-		ui.Column(c).Fill().Center().Gap(8).Children(func() {
+		kit.ShowLoadingLate(c, ui.Column(c).Fill().Center().Gap(8)).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, kit.MotionDisabled(w.host.Motion(), c))
 		})
 		return
@@ -114,7 +114,7 @@ func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPa
 		w.ensureRightPanelPRs(rpID, rp, sid, root, false)
 	}
 	if rp.PRLoading && !rp.PRLoaded {
-		ui.Column(c).Fill().Center().Gap(8).Children(func() {
+		kit.ShowLoadingLate(c, ui.Column(c).Fill().Center().Gap(8)).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, kit.MotionDisabled(w.host.Motion(), c))
 		})
 		return

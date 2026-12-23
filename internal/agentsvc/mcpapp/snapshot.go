@@ -53,12 +53,13 @@ func DocumentHTML(html string, csp *CSP, proof string) string {
 
 // SnapshotPaths returns where a snapshot's document and metadata live.
 func SnapshotPaths(stateDir, sessionID, itemID string) (htmlPath, metaPath string) {
-	dir := snapshotDir(stateDir, sessionID)
+	dir := SnapshotDir(stateDir, sessionID)
 	name := safeItemName(itemID)
 	return filepath.Join(dir, name+".html"), filepath.Join(dir, name+".json")
 }
 
-func snapshotDir(stateDir, sessionID string) string {
+// SnapshotDir is where the app documents of a session are.
+func SnapshotDir(stateDir, sessionID string) string {
 	sum := sha256.Sum256([]byte(sessionID))
 	return filepath.Join(stateDir, "mcpapps", hex.EncodeToString(sum[:8]))
 }
@@ -134,7 +135,7 @@ func RemoveSessionSnapshots(stateDir, sessionID string) {
 	if strings.TrimSpace(stateDir) == "" || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	_ = os.RemoveAll(snapshotDir(stateDir, sessionID))
+	_ = os.RemoveAll(SnapshotDir(stateDir, sessionID))
 }
 
 func writeFileAtomic(path string, data []byte) error {

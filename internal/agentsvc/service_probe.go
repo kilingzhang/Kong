@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	DefaultServiceProbeTimeout         = 2 * time.Second
-	DefaultServicePinRecheckInterval   = 30 * time.Second
-	DefaultMaxIdlePinDuration          = 4 * time.Hour
+	DefaultServiceProbeTimeout       = 2 * time.Second
+	DefaultServicePinRecheckInterval = 30 * time.Second
+	DefaultMaxIdlePinDuration        = 4 * time.Hour
 )
 
 // ServiceProbeState is the result of checking a provider process tree for

@@ -37,7 +37,6 @@ func (s *Service) acquireManagedProviderSession(
 	mcpEndpoint, mcpToken, visibleTools := in.mcpEndpoint, in.mcpToken, in.visibleTools
 	sessionID := sess.ID
 	resourceGroup := agentproto.EngineForProfile(effProfile)
-	localProvider := !strings.EqualFold(strings.TrimSpace(drv.Name()), agentproto.DriverRemote)
 
 	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
 		if existing != nil && existing.ps != nil {
@@ -50,11 +49,14 @@ func (s *Service) acquireManagedProviderSession(
 			existing.markDetached()
 			_ = existing.ps.Close()
 		}
+		project, err := s.borrowProjectSetup(ctx, sess, resourceGroup)
+		if err != nil {
+			return nil, err
+		}
 		detached := &atomic.Bool{}
 		cfg := ProviderSessionConfig{
 			SessionID:            sessionID,
 			ProviderInstanceID:   effProfile.ProviderInstanceID,
-			ServerID:             effProfile.ServerID,
 			Cwd:                  cwd,
 			RuntimeMode:          effRuntime,
 			Profile:              effProfile.Clone(),
@@ -64,18 +66,17 @@ func (s *Service) acquireManagedProviderSession(
 			DynamicTools:         slices.Clone(visibleTools),
 			ExtraEnv:             s.resolveSessionExtraEnv(ctx, sess, effProfile),
 			AttachedWorkspace:    sess.AttachedWorkspace.ToWire(),
-			Ephemeral:            sess.IsEphemeral(),
+			Project:              project,
 			DelegatedTaskWillWake: func() bool {
 				return s.sessionHasDelegatedWake(sessionID)
 			},
+			ResourceEvent: s.resourceEvent,
 			OnEvent: func(ev agentproto.SessionEvent) {
 				if detached.Load() {
 					return
 				}
-				if localProvider {
-					ev.SessionID = sessionID
-					s.recordResourceSessionEvent(resourceGroup, ev)
-				}
+				ev.SessionID = sessionID
+				s.recordResourceSessionEvent(resourceGroup, ev)
 				s.handleDriverSessionEvent(sessionID, ev)
 			},
 			OnStep: func(step StepEvent) {
@@ -94,14 +95,11 @@ func (s *Service) acquireManagedProviderSession(
 		if prep, ok := drv.(SessionTurnPrepHook); ok {
 			prep.BeforeTurnPrepare(ctx, sess, &cfg)
 		}
-		if localProvider {
-			cfg.ResourceEvent = s.resourceEvent
-		}
 		if caps.SupportsDeveloperInstructions {
-			devInstr, _ := s.composeCodexDeveloperInstructions(sess, in.proj, in.plan, effProfile)
-			cfg.DeveloperInstructions = devInstr
+			cfg.DeveloperInstructions, _ = s.composeCodexDeveloperInstructions(sess, in.proj, in.plan, effProfile)
 		} else {
-			cfg.DeveloperInstructions = s.ComposeSessionDeveloperInstructions(sess, in.proj, effProfile.AppendPrompt)
+			cfg.DeveloperInstructions = PrependUniqueInstructionBlocks(
+				given(s, sess.ID, s.ComposeSessionDeveloperInstructions(sess, in.proj, effProfile.AppendPrompt)), project.Instructions())
 		}
 		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
 		if openErr != nil {
@@ -112,7 +110,6 @@ func (s *Service) acquireManagedProviderSession(
 			ps:             ps,
 			driverName:     agentproto.NormalizeExecutionProfile(effProfile).Driver,
 			providerInstID: effProfile.ProviderInstanceID,
-			serverID:       effProfile.ServerID,
 			cwd:            cwd,
 			runtimeMode:    effRuntime,
 			model:          firstNonEmptyString(ps.CurrentModel(), effProfile.Model),
@@ -156,14 +153,16 @@ func (s *Service) acquireManagedProviderSession(
 		return true
 	}
 
+	// An agent whose project changed its hooks starts again to have the new ones.
+	stale := s.borrowedProject(sessionID).Changed() && !s.hasBackgroundWorkForSession(sessionID, time.Now())
 	switch in.decision.Kind {
 	case TransitionReuse:
-		if existing != nil && existing.ps != nil && existing.ps.Alive() && attachLiveMCPIfNeeded(existing) {
+		if existing != nil && existing.ps != nil && existing.ps.Alive() && !stale && attachLiveMCPIfNeeded(existing) {
 			return existing, nil
 		}
 		return openFreshOrResume(in.decision.ResumeNativeThreadID)
 	case TransitionSwitchModelInSession:
-		if existing != nil && existing.ps != nil && existing.ps.Alive() {
+		if existing != nil && existing.ps != nil && existing.ps.Alive() && !stale {
 			var swErr error
 			if fullSwitcher, ok := existing.ps.(selectionSwitchingSession); ok {
 				swErr = fullSwitcher.SwitchSelectionInSession(ctx, effProfile, effRuntime)
@@ -287,7 +286,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	keepUnread := botTurnKeepsUnread(sess, turnOriginForPrompt(prompt, opts.IsSchedulerTurn))
 	updated, uErr := s.updateTurnSession(sessionID, func(st *agentproto.Session) {
 		if nativeThreadID != "" {
-			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
+			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, nativeThreadID, nowMs)
 		}
 		st.Status = "running"
 		st.InterruptedByRestart = false
@@ -329,15 +328,19 @@ func (s *Service) persistAndDispatchDriverTurn(
 
 	turnReq := s.buildProviderTurnRequest(in, managed, prep, cleanInput)
 
+	recording := time.Now()
 	pending := s.beginTurnStart(sessionID, opts.ResourceDiagnosticID)
 	if pending == nil {
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
+	in.times.files = time.Since(recording)
 	s.setPendingTurnClientMessage(sessionID, pending, opts.ClientMessageID)
 	turnReq.OnTurnStartSent = func() bool {
 		return s.markTurnStartSent(sessionID, pending)
 	}
+	sending := time.Now()
 	turnID, startErr := s.startProviderTurnBounded(ctx, sessionID, managed.ps, turnReq)
+	in.times.send = time.Since(sending)
 	if startErr != nil {
 		s.forgetBotTold(sessionID)
 		if IsTurnInProgressError(startErr) {
@@ -370,6 +373,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, in.isScheduledOverride, startErr)
 	}
 
+	s.diagTurnStart(sessionID, turnID, in.times, in.translation)
 	s.setTurnTrackingID(sessionID, turnID)
 	s.recordLastTurnUserPrompt(sessionID, turnID, prompt, len(cleanInput.attachments) > 0 || len(cleanInput.media) > 0, updated)
 	if wantInterrupt := s.finishTurnStart(sessionID, pending, turnID); wantInterrupt && turnID != "" {
@@ -473,11 +477,12 @@ func (s *Service) recordDispatchedDriverTurn(
 	finalSess, err := s.updateTurnSession(in.sess.ID, func(st *agentproto.Session) {
 		st.TurnStartPending = false
 		st.MessageCount++
+		st.Rollback = nil
 		if !isSlashCmd && in.handoff != nil {
 			st.PendingHandoff = nil
 		}
 		if nativeThreadID != "" {
-			st.BindProviderThread(in.effProfile.Driver, in.effProfile.ProviderInstanceID, in.effProfile.ServerID, nativeThreadID, turnStartedAt)
+			st.BindProviderThread(in.effProfile.Driver, in.effProfile.ProviderInstanceID, nativeThreadID, turnStartedAt)
 		}
 		if prep.mergeBackPrefix != "" {
 			sc := st.EnsureSideChatState()
@@ -514,6 +519,9 @@ func (s *Service) recordDispatchedDriverTurn(
 	})
 	if err == nil {
 		updated = finalSess
+		if in.sess.Rollback != nil {
+			s.settleRollback(finalSess)
+		}
 	}
 	return updated
 }

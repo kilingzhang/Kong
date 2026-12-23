@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+// observeOwnPlan tells the schedulers of a session's own plan or to-do list as a
+// step, whatever engine wrote it.
+func (s *Service) observeOwnPlan(ev agentproto.SessionEvent) {
+	it := ev.Item
+	if it == nil || it.Kind != "plan" || it.Source != "checklist" || ev.Type != "turn_plan_updated" && ev.Type != "item_completed" {
+		return
+	}
+	s.observeStep(context.Background(), ev.SessionID, StepEvent{
+		TurnID: firstNonEmptyString(ev.TurnID, s.activeTurn(ev.SessionID)),
+		ItemID: it.ID,
+		Kind:   StepKindPlan,
+		Output: it.Text,
+	})
+}
+
 func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.SessionEvent) {
 	ev.SessionID = sessionID
 	if ev.ThreadID == "" {
@@ -18,18 +33,9 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 			ev.ThreadID = sess.ActiveNativeThreadID()
 		}
 	}
+	ev = s.shownEvent(ev)
 
-	// A session's own plan or to-do list reaches the schedulers as a step,
-	// whatever engine wrote it.
-	if it := ev.Item; it != nil && it.Kind == "plan" && it.Source == "checklist" && (ev.Type == "turn_plan_updated" || ev.Type == "item_completed") {
-		s.observeStep(context.Background(), sessionID, StepEvent{
-			TurnID: firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
-			ItemID: it.ID,
-			Kind:   StepKindPlan,
-			Output: it.Text,
-		})
-	}
-
+	s.observeOwnPlan(ev)
 	switch ev.Type {
 	case "turn_started":
 		if ev.TurnID != "" {
@@ -304,6 +310,9 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
 	outcome.AssistantItemText = agentproto.FinalAssistantReply(ev.TurnItems)
+	if stallTimedOut {
+		outcome.stoppedBy = stallKind
+	}
 	if outcome.AssistantText == "" {
 		for _, item := range ev.TurnItems {
 			if item.Kind == "assistant" && item.Text != "" {
@@ -425,7 +434,7 @@ func (s *Service) buildTurnOutcome(
 		if strings.HasPrefix(strings.TrimSpace(agentproto.StripConversationContext(tr.prompt, sess)), "/") {
 			outcome.SkipMissingReplyContinue = true
 		}
-		outcome.AssistantText = tr.assistantText.String()
+		outcome.AssistantText = shown(s, sessionID, tr.assistantText.String())
 		outcome.Origin, outcome.Refs = tr.direction.origin, tr.direction.refs
 		outcome.TokensUsed = tr.tokensUsed
 		outcome.ControlSignal = tr.controlSignal
@@ -459,6 +468,10 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 	go func() {
 		defer s.sched.schedWG.Done()
 		s.runTurnSettled(sessionID, settledEpoch, outcome, retryPrompt, willDrainQueue)
+		// The session may have been settled while the turn still ran.
+		if sess, _, ok := s.store.FindSession(sessionID); ok {
+			s.giveBackSettled([]agentproto.Session{sess})
+		}
 	}()
 }
 
@@ -563,16 +576,6 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	}
 	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.lastMessage())
-}
-
-// lastMessage is what a turn said last: its final reply, or all it said
-// when it ended without one.
-func (o TurnOutcome) lastMessage() string {
-	return firstNonEmptyString(strings.TrimSpace(o.AssistantItemText), o.AssistantText)
-}
-
-func (o TurnOutcome) completed() bool {
-	return strings.EqualFold(strings.TrimSpace(o.Status), "completed")
 }
 
 // releaseSettledTurn makes the session idle after a turn. A message queued
@@ -686,6 +689,11 @@ func (s *Service) runSettledHookContinuation(
 		return true, willDrainQueue
 
 	case SettledDeferredToPeers:
+		// A wake that came while the turn was settling, such as the room's own
+		// reminder, goes next: asleep, the session would never start it.
+		if willDrainQueue || outcome.completed() && s.hasQueuedTurns(sessionID) {
+			return false, true
+		}
 		// The session sleeps at zero token cost while work it waits on, such as its room's, is in flight.
 		s.clearTurnCycleStartedAt(sessionID)
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
@@ -731,10 +739,7 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 		return true, nil
 	}
 	if turnID == "" {
-		bgSt := providerSessionBackgroundState(managed.ps)
-		hasBg := bgSt.Count > 0 || bgSt.WakeupPending
-		isRemote := strings.EqualFold(strings.TrimSpace(managed.ps.Driver()), agentproto.DriverRemote)
-		if !hasBg && !isRemote {
+		if bgSt := providerSessionBackgroundState(managed.ps); bgSt.Count == 0 && !bgSt.WakeupPending {
 			return true, nil
 		}
 		return true, managed.ps.InterruptTurn(ctx, "")
@@ -749,7 +754,6 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		ps             ProviderSession
 		driverName     string
 		providerInst   string
-		serverID       string
 		model          string
 		effort         string
 		serviceTier    string
@@ -761,7 +765,6 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		ps = managed.ps
 		driverName = managed.driverName
 		providerInst = managed.providerInstID
-		serverID = managed.serverID
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
@@ -779,13 +782,9 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	if strings.TrimSpace(providerInst) == "" {
 		providerInst = sess.UserSelection.ProviderInstanceID
 	}
-	if strings.TrimSpace(serverID) == "" {
-		serverID = sess.UserSelection.ServerID
-	}
 	liveProfile := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 		Driver:             driverName,
 		ProviderInstanceID: providerInst,
-		ServerID:           serverID,
 		Model:              model,
 		Effort:             effort,
 		ServiceTier:        serviceTier,
@@ -837,7 +836,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	if sess.IsBotChat() {
 		req.UserTurnContext = append(req.UserTurnContext, botSteerNote)
 	}
-	turnID, steered, err := ps.SteerTurn(ctx, req)
+	turnID, steered, err := ps.SteerTurn(ctx, s.givenTurn(req))
 	if err != nil {
 		return agentproto.Session{}, "", false, true, err
 	}
@@ -868,7 +867,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		sess.PendingCount = s.pendingCountForSession(sess.ID)
 		return sess, turnID, steered, true, nil
 	}
-	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), agentproto.DriverRemote) {
+	if steered {
 		if steeredItem, ok := buildTrackedProviderUserItem(providerUserItemInput{
 			turnID:      turnID,
 			itemID:      steerClientID,
@@ -938,10 +937,10 @@ func (s *Service) closeSchedulerRuntime() {
 		}
 	}
 
-	// Snapshot gateway, drivers, and worktree manager before tearing down outside locks.
+	// Snapshot gateway and drivers before tearing down outside locks. Worktrees
+	// stay: the next start removes those nobody uses.
 	s.hooks.hookMu.Lock()
 	gw := s.hooks.mcpGateway
-	wtMgr := s.hooks.worktreeMgr
 	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
 	for _, drv := range s.hooks.drivers {
 		if drv != nil {
@@ -963,30 +962,5 @@ func (s *Service) closeSchedulerRuntime() {
 	// Close all registered ProviderDrivers cleanly.
 	for _, drv := range drivers {
 		_ = drv.Close()
-	}
-
-	// Release clean worktrees while preserving any dirty worktrees with uncommitted changes.
-	if wtMgr != nil {
-		relCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		snap := s.store.Snapshot()
-		seenProjects := make(map[string]bool, len(snap.Projects))
-		for _, proj := range snap.Projects {
-			if proj.ID == "" || seenProjects[proj.ID] {
-				continue
-			}
-			seenProjects[proj.ID] = true
-			leases := wtMgr.ListByProject(proj.ID)
-			if len(leases) == 0 {
-				continue
-			}
-			statuses, _ := wtMgr.SampleStatuses(relCtx, proj.ID)
-			for _, lease := range leases {
-				if st, ok := statuses[lease.ID]; ok && st.Dirty {
-					continue
-				}
-				_ = wtMgr.Release(relCtx, lease.ID, false)
-			}
-		}
 	}
 }

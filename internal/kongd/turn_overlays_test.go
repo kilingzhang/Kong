@@ -3,12 +3,14 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"kong/internal/agentsvc"
@@ -261,7 +263,7 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 	}
 	ctx := context.Background()
 	repoDir := t.TempDir()
-	turns := []string{"turn-1", "turn-2", "turn-3"}
+	threads := map[string][]string{"thr-ov-1": {"turn-1", "turn-2", "turn-3"}}
 	makeTurn := func(id string) map[string]any {
 		return map[string]any{
 			"id":     id,
@@ -282,15 +284,24 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 			},
 		}
 	}
-	threadObj := func(rawTurns []any) map[string]any {
+	threadObj := func(id string, rawTurns []any) map[string]any {
 		return map[string]any{
-			"id": "thr-ov-1", "cwd": repoDir, "modelProvider": "openai", "source": "exec",
+			"id": id, "cwd": repoDir, "modelProvider": "openai", "source": "exec",
 			"cliVersion": "1.0.0", "status": map[string]any{"type": "idle"}, "turns": rawTurns,
 			"createdAt": 1700000000, "updatedAt": 1700000000, "preview": "", "ephemeral": false,
 			"projectId": nil, "sessionId": "sess-ov",
 		}
 	}
 	transport := &stubCodexTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+		var in struct {
+			ThreadID   string `json:"threadId"`
+			LastTurnID string `json:"lastTurnId"`
+		}
+		_ = json.Unmarshal(req.Params, &in)
+		if in.ThreadID == "" {
+			in.ThreadID = "thr-ov-1"
+		}
+		turns := threads[in.ThreadID]
 		var result any = map[string]any{}
 		switch req.Method {
 		case "account/read":
@@ -301,7 +312,7 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 			result = map[string]any{
 				"approvalPolicy": "on-request", "approvalsReviewer": "user",
 				"cwd": repoDir, "model": "gpt-5.4", "modelProvider": "openai",
-				"sandbox": map[string]any{"type": "workspaceWrite"}, "thread": threadObj([]any{}),
+				"sandbox": map[string]any{"type": "workspaceWrite"}, "thread": threadObj(in.ThreadID, []any{}),
 			}
 		case "turn/start":
 			result = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress", "items": []any{}}}
@@ -310,33 +321,22 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 			for _, tid := range turns {
 				asc = append(asc, makeTurn(tid))
 			}
-			result = map[string]any{"thread": threadObj(asc)}
+			result = map[string]any{"thread": threadObj(in.ThreadID, asc)}
 		case "thread/turns/list":
 			desc := make([]any, 0, len(turns))
 			for i := len(turns) - 1; i >= 0; i-- {
 				desc = append(desc, makeTurn(turns[i]))
 			}
 			result = map[string]any{"data": desc}
-		case "thread/revert":
-			var in struct {
-				BeforeTurnID string `json:"beforeTurnId"`
+		case "thread/fork":
+			forked := fmt.Sprintf("thr-ov-%d", len(threads)+1)
+			threads[forked] = slices.Clone(turns[:slices.Index(turns, in.LastTurnID)+1])
+			thread := threadObj(forked, []any{})
+			result = map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"}, "thread": thread,
 			}
-			_ = json.Unmarshal(req.Params, &in)
-			for i, tid := range turns {
-				if tid == in.BeforeTurnID {
-					turns = turns[:i]
-					break
-				}
-			}
-			result = map[string]any{"thread": threadObj([]any{})}
-		case "thread/rollback":
-			var in struct {
-				NumTurns int `json:"numTurns"`
-			}
-			_ = json.Unmarshal(req.Params, &in)
-			keep := max(0, len(turns)-in.NumTurns)
-			turns = turns[:keep]
-			result = map[string]any{"thread": threadObj([]any{})}
 		}
 		body, err := json.Marshal(result)
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
@@ -365,7 +365,10 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := srv.agent.StartTurn(ctx, sess.ID, "prompt-turn-1", "gpt-5.4", "medium"); err != nil {
+	if _, _, err := srv.agent.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		st.SetActiveNativeThreadID("thr-ov-1")
+		return true
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.overlays.Put("translation", sess.ID, "a-turn-1", "", agentproto.TurnItemOverlay{
@@ -398,12 +401,9 @@ func TestAgentSessionRollbackAndRevertHydrateOverlays(t *testing.T) {
 		}
 	}
 
-	assertHydratedOverlay("agent.session.revert", map[string]any{
+	assertHydratedOverlay("agent.session.rollback.apply", map[string]any{
 		"session_id":     sess.ID,
 		"before_turn_id": "turn-3",
 	}, 2)
-	assertHydratedOverlay("agent.session.rollback", map[string]any{
-		"session_id": sess.ID,
-		"num_turns":  1,
-	}, 1)
+	assertHydratedOverlay("agent.session.rollback.apply", map[string]any{"session_id": sess.ID}, 1)
 }

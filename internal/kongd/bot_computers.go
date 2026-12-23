@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 )
 
@@ -29,13 +30,12 @@ func (s *Server) findBotComputer(host string) (agentproto.CardComputer, error) {
 // it, and changes that first when set is not empty. A Kong too old to have
 // the setting lets them work, as one that was never asked does.
 func (s *Server) botAccessElsewhere(ctx context.Context, id, set string) (string, error) {
-	cli, err := s.dialRemoteAgentHost(ctx, id)
-	if err != nil {
-		return "", err
+	cli, ok := s.peerClientForAttachedHost(id)
+	if !ok {
+		return "", agentsvc.ErrPeerOffline
 	}
-	defer func() { _ = cli.Close(ctx) }()
 	var out agentproto.BotComputerAccess
-	err = cli.Call(ctx, "agent.bots.computer.access", agentproto.BotComputerAccessInput{Access: set}, &out)
+	err := cli.Call(ctx, "agent.bots.computer.access", agentproto.BotComputerAccessInput{Access: set}, &out)
 	var apiErr *kongproto.APIError
 	if set == "" && errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeUnsupportedByPeer || apiErr.Code == kongproto.ErrCodeMethodNotFound) {
 		return agentproto.BotsFree, nil

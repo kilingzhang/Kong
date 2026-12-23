@@ -148,8 +148,8 @@ func (ctrl *Controller) renderBranchPickerHeader(
 func (ctrl *Controller) renderBranchLocalSection(
 	c *ui.Context, args ctrlArgs, lists branchListData, sv branchScrollView, doCheckout func(string, bool, string),
 ) float32 {
-	p, tones, surf, tx, blk, st, sid, root, sum :=
-		args.p, args.tones, args.surf, args.tx, args.blk, args.st, args.sid, args.root, args.sum
+	p, tones, surf, tx, blk, st, root, sum :=
+		args.p, args.tones, args.surf, args.tx, args.blk, args.st, args.root, args.sum
 	const branchRowH, branchGap, branchHdrH = float32(28), float32(1), float32(20)
 	yOff := float32(0)
 	if len(lists.localList) == 0 {
@@ -208,7 +208,7 @@ func (ctrl *Controller) renderBranchLocalSection(
 						return
 					}
 				}
-				ctrl.host.RebindSessionToWorktree(blk.ID, sid, blk.SessionID, item.WorktreePath, item.Name)
+				ctrl.host.RebindSessionToWorktree(blk.ID, blk.SessionID, item.WorktreePath, item.Name)
 				return
 			}
 			st.Branch.BranchHold = item.Name
@@ -279,7 +279,8 @@ func (ctrl *Controller) renderBranchPickerPopover(c *ui.Context, args ctrlArgs, 
 	t, p, tones, surf, tx, blk, st, sid, root :=
 		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.st, args.sid, args.root
 	disableMotion := ctrl.host.MotionDisabled(c)
-	if !st.Branch.BranchesLoading && st.Branch.BranchesRoot != root {
+	// What went wrong stays to be read; opening the picker again asks again.
+	if !st.Branch.BranchesLoading && st.Branch.BranchesErr == "" && st.Branch.BranchesRoot != root {
 		ctrl.LoadWorkspacePopoverBranches(blk.ID, st, sid, root)
 	}
 
@@ -318,58 +319,84 @@ func (ctrl *Controller) renderBranchPickerPopover(c *ui.Context, args ctrlArgs, 
 			lists := collectBranchLists(st.Branch.Branches, st.Branch.BranchQuery)
 			ctrl.renderBranchPickerHeader(c, args, lists, doCheckout)
 
-			if st.Branch.BranchesLoading || st.Branch.CheckoutBusy {
+			waiting := ""
+			switch {
+			case st.Branch.CheckoutBusy:
+				waiting = tx.WorkspaceSwitchingBranch()
+			case st.Branch.BranchesLoading:
+				waiting = tx.GitChangesLoading()
+			}
+			// Branches of the folder already listed stay in place, with the
+			// notice over them, so that the popover keeps its height.
+			listed := len(lists.localList)+len(lists.remoteList) > 0 &&
+				(st.Branch.BranchesRoot == root || st.Branch.BranchesRoot == "")
+			if waiting != "" && !listed {
 				ui.Row(c).FillWidth().Padding(8).Center().Gap(6).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
-					lbl := tx.GitChangesLoading()
-					if st.Branch.CheckoutBusy {
-						lbl = tx.WorkspaceSwitchingBranch()
-					}
-					ui.Text(c, lbl).FontSize(12).TextColor(tones.Secondary)
+					ui.Text(c, waiting).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 				})
 				return
 			}
-
-			branchScrollEl := ui.Scroll(c.Key("ws-branch-list-"+blk.ID)).FillWidth().MaxHeight(220).
-				TrackScroll(&st.Layout.BranchScroll).ScrollbarAxes(false, true)
-			branchViewH := branchScrollEl.LayoutBounds().H
-			if branchViewH <= 0 {
-				branchViewH = 220
-			}
-			branchScrollEl.Children(func() {
-				ui.Column(c).FillWidth().Gap(1).Children(func() {
-					scrollY := st.Layout.BranchScroll.Y
-					yOff := ctrl.renderBranchLocalSection(c, args, lists, branchScrollView{viewH: branchViewH, scrollY: scrollY}, doCheckout)
-					renderBranchRemoteSection(c, args, lists, branchScrollView{yOff: yOff, viewH: branchViewH, scrollY: scrollY}, doCheckout)
-					if len(lists.localList) == 0 && len(lists.remoteList) == 0 && lists.qTrim == "" {
-						ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(12).TextColor(tones.Tertiary).Padding(8)
-					}
-				})
-			})
-
-			if lists.hasAnyRemote {
-				ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(surf.PopoverBorder)
-				remToggle := ui.ButtonBase(c.Key("td-br-from-remote-"+blk.ID)).
-					FillWidth().Height(28).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
-					Label(tx.TdBranchStartFromRemote()).AccessSelected(st.MenusB.StartFromRemote)
-				if remToggle.Hovered() {
-					remToggle.Background(surf.RowHover)
+			ui.Box(c.Key("ws-branch-body-" + blk.ID)).FillWidth().Children(func() {
+				body := ui.Column(c.Key("ws-branch-choices")).FillWidth().Gap(4).IgnoreInput(waiting != "")
+				if kit.LoadingLasts(c, body, waiting != "") {
+					body.Opacity(0.45)
 				}
-				remToggle.Children(func() {
-					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
-					if st.MenusB.StartFromRemote {
-						chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
-					} else {
-						chk.Border(1, surf.PopoverBorder)
-					}
-					ui.Text(c, tx.TdBranchStartFromRemote()).FontSize(12).TextColor(tones.Secondary).SingleLine().Grow(1)
+				body.Children(func() {
+					ctrl.renderBranchChoices(c, args, lists, doCheckout)
 				})
-				remToggle.OnClick(func() {
-					st.MenusB.StartFromRemote = !st.MenusB.StartFromRemote
-				})
+				if waiting != "" {
+					kit.RenderWaitingOver(c, "ws-branch-waiting", waiting)
+				}
+			})
+		})
+	})
+}
+
+// renderBranchChoices lists the branches to switch to, and where a new one
+// starts from.
+func (ctrl *Controller) renderBranchChoices(
+	c *ui.Context, args ctrlArgs, lists branchListData, doCheckout func(string, bool, string),
+) {
+	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
+	branchScrollEl := ui.Scroll(c.Key("ws-branch-list-"+blk.ID)).FillWidth().MaxHeight(220).
+		TrackScroll(&st.Layout.BranchScroll).ScrollbarAxes(false, true)
+	branchViewH := branchScrollEl.LayoutBounds().H
+	if branchViewH <= 0 {
+		branchViewH = 220
+	}
+	branchScrollEl.Children(func() {
+		ui.Column(c).FillWidth().Gap(1).Children(func() {
+			scrollY := st.Layout.BranchScroll.Y
+			yOff := ctrl.renderBranchLocalSection(c, args, lists, branchScrollView{viewH: branchViewH, scrollY: scrollY}, doCheckout)
+			renderBranchRemoteSection(c, args, lists, branchScrollView{yOff: yOff, viewH: branchViewH, scrollY: scrollY}, doCheckout)
+			if len(lists.localList) == 0 && len(lists.remoteList) == 0 && lists.qTrim == "" {
+				ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).Padding(8)
 			}
 		})
 	})
+
+	if lists.hasAnyRemote {
+		ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(surf.PopoverBorder)
+		remToggle := ui.ButtonBase(c.Key("td-br-from-remote-"+blk.ID)).
+			FillWidth().Height(28).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+			Label(tx.TdBranchStartFromRemote()).AccessSelected(st.MenusB.StartFromRemote)
+		if remToggle.Hovered() {
+			remToggle.Background(surf.RowHover)
+		}
+		remToggle.Children(func() {
+			chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
+			if st.MenusB.StartFromRemote {
+				chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
+			} else {
+				chk.Border(1, surf.PopoverBorder)
+			}
+			ui.Text(c, tx.TdBranchStartFromRemote()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Grow(1)
+		})
+		remToggle.OnClick(func() {
+			st.MenusB.StartFromRemote = !st.MenusB.StartFromRemote
+		})
+	}
 }
 
 func (ctrl *Controller) renderGitActionsPopover(

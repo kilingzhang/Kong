@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -21,6 +22,36 @@ func TestMountTargetPathSanitization(t *testing.T) {
 	wantMP := filepath.Join(wantParent, "my-repo-name")
 	if parent != wantParent || mp != wantMP {
 		t.Fatalf("mountTargetPath = (%q, %q), want (%q, %q)", parent, mp, wantParent, wantMP)
+	}
+}
+
+// A mount that did not go away shows the project of the other computer, so
+// cleaning up must leave everything in it alone.
+func TestCleaningMountPointsKeepsWhatIsInThem(t *testing.T) {
+	stateDir := t.TempDir()
+	emptyParent, empty := mountTargetPath(stateDir, "att-1", "repo")
+	fullParent, full := mountTargetPath(stateDir, "att-2", "repo")
+	project := filepath.Join(full, "src", "main.go")
+	for _, dir := range []string{empty, filepath.Dir(project)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(project, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var unmounted []string
+	cleanMountPoints(stateDir, func(targetPath string) { unmounted = append(unmounted, targetPath) })
+	removeMountPoint(fullParent, full)
+	if len(unmounted) != 2 || unmounted[0] != empty || unmounted[1] != full {
+		t.Fatalf("unmounted %q", unmounted)
+	}
+	if _, err := os.Stat(emptyParent); !os.IsNotExist(err) {
+		t.Fatalf("an empty mount point was left: %v", err)
+	}
+	if _, err := os.Stat(project); err != nil {
+		t.Fatalf("a file of the project was deleted: %v", err)
 	}
 }
 

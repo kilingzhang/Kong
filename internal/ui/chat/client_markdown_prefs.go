@@ -16,6 +16,7 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -38,7 +39,7 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 	p := a.Host.ThemePalette(dark, kit.Colors(dark))
 	sid := pathfmt.NormalizeServerID(serverID)
 	if sid == gateway.LocalServerID && serverID == "" {
-		sid = a.Host.BlockWorkspaceServerIDByID(blockID)
+		sid = a.FilesServerID(blockID)
 	}
 	if pv != nil {
 		pv.MdLayout.mdFrameServices = services
@@ -85,7 +86,8 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 		}
 		a.openMarkdownLink(blockID, sid, dest, services)
 	}
-	lookup := a.textLinkLookup(pv, sid, projectRoot, remoteFS)
+	_, chatSID := a.blockServers(blockID)
+	lookup := a.textLinkLookup(pv, sid, chatSID, projectRoot, remoteFS)
 	opts.CodeLink = lookup
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		services := getServices()
@@ -95,7 +97,7 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 				a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
 			}
-			if !remoteFS && a.Host.IsDesktopPlatform() {
+			if !remoteFS && a.FileServerID(blockID, target.Path) == sid && a.Host.IsDesktopPlatform() {
 				if m.Item(curTx.FilePreviewOpenExternal()).Chosen() {
 					if a.Host.RuntimeReady() {
 						go func(p string) { _ = mygo.Shell.OpenPath(p) }(target.Path)
@@ -127,12 +129,9 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 		m.EditItems()
 	}
 	if pv != nil {
-		var localClient *kongrpc.Client
-		if sid == gateway.LocalServerID && a.Host.ServerConnected() {
-			localClient = a.Host.ActiveKongdClient()
-		}
-		opts.LoadImage = a.Host.NewMarkdownImageLoader(sid, localClient, projectRoot, remoteFS)
-		a.Host.Markdown().ConfigureMediaBlock(opts, sid, blockID, projectRoot, remoteFS)
+		opts.LoadImage = a.Host.NewMarkdownImageLoader(slices.Compact([]string{sid, chatSID}), projectRoot, remoteFS)
+		serverOf := func(path string) string { return a.FileServerID(blockID, path) }
+		a.Host.Markdown().ConfigureMediaBlock(opts, sid, serverOf, blockID, projectRoot, remoteFS, nil)
 	}
 	opts.FindLinks, opts.TextLink = nil, nil
 	if !args.Excerpt {
@@ -199,14 +198,14 @@ func (a *Controller) streamReveal(c *ui.Context, pv *PaneView) *markdown.Reveal 
 func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneView, blockID, projectRoot string, tx locales.Messages, style AgentMarkdownStyle) *markdown.Options {
 	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.Host.AgentChatTones(t, p)
-	serverID := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
+	serverID, chatServerID := a.blockServers(blockID)
 	remoteFS := a.gwMgr.UsesGatewayFS(serverID)
 	compact := style == agentMarkdownExcerptStyle
 	userBubble := style == agentMarkdownUserStyle
 	compactViewport := !compact && a.Host.Viewport().IsCompact()
 	key := a.agentMarkdownLookKey(t.Dark, p, tones, compact)
 	key.BlockID = blockID
-	key.ServerID = serverID
+	key.ServerID, key.chatServerID = serverID, chatServerID
 	key.ProjectRoot = projectRoot
 	key.remoteFS = remoteFS
 	key.compactViewport = compactViewport
@@ -344,8 +343,6 @@ func agentMarkdownTheme(key AgentMdOptsKey, p kit.Palette, tones kit.AgentTones,
 		CodeBlockBorder:     tones.CardBorder,
 		CodeBlockRadius:     12,
 		CodeBlockPadding:    0.86,
-		BlockSpacing:        0.74,
-		ItemSpacing:         0.34,
 		ListIndent:          1.48,
 		Rule:                ruleCol,
 		QuoteBar:            p.Accent.Alpha(0.55),
@@ -379,10 +376,10 @@ func agentMarkdownTheme(key AgentMdOptsKey, p kit.Palette, tones kit.AgentTones,
 
 func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdownOptsArgs) *markdown.Options {
 	t, p, tones, pv, blockID, projectRoot, tx := args.T, args.P, args.Tones, args.Pv, args.BlockID, args.ProjectRoot, args.Tx
-	serverID := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
+	serverID, chatServerID := a.blockServers(blockID)
 	remoteFS := a.gwMgr.UsesGatewayFS(serverID)
 	compactViewport := a.Host.Viewport().IsCompact()
-	fontSize := max(12.5, a.Host.ScaledDocFont(13))
+	fontSize := a.Host.ScaledDocFont(kit.FontBody)
 	lineHeight := max(1.5, a.Host.ProseLineHeight()-0.04)
 	key := AgentMdOptsKey{
 		inited:          true,
@@ -393,6 +390,7 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 		lineHeight:      lineHeight,
 		BlockID:         blockID,
 		ServerID:        serverID,
+		chatServerID:    chatServerID,
 		ProjectRoot:     projectRoot,
 		remoteFS:        remoteFS,
 		compactViewport: compactViewport,
@@ -420,6 +418,7 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 		}
 	}
 	opts.Reveal = nil
+	opts.WrapCode = compactViewport
 	if cachedKey != nil && *cachedKey == key && opts.Theme != nil {
 		return opts
 	}
@@ -449,21 +448,8 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 		CodeBackground:      codeBg,
 		CodeBlockBackground: tones.CardBg,
 		CodeBlockBorder:     tones.CardBorder,
-		CodeBlockRadius:     12,
-		CodeBlockPadding:    0.86,
-		BlockSpacing:        0.62,
-		ItemSpacing:         0.3,
-		ListIndent:          1.15,
 		QuoteBar:            tones.Rail,
 		QuoteText:           tones.Secondary,
-		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.30, Weight: 600, Color: strongCol, Top: 1.0, Bottom: 0.34},
-			{Size: 1.20, Weight: 600, Color: strongCol, Top: 0.95, Bottom: 0.32},
-			{Size: 1.12, Weight: 600, Color: strongCol, Top: 0.85, Bottom: 0.3},
-			{Size: 1.06, Weight: 600, Color: strongCol, Top: 0.7, Bottom: 0.26},
-			{Size: 1.0, Weight: 600, Color: bodyCol, Top: 0.55, Bottom: 0.2},
-			{Size: 1.0, Weight: 600, Color: bodyCol, Top: 0.5, Bottom: 0.2},
-		},
 	}
 	kit.ApplyMarkdownReadingTheme(opts.Theme, kit.MarkdownNotes, t.Dark, compactViewport, p.Text, tones.CardBorder)
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
@@ -476,9 +462,39 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 	return opts
 }
 
+// agentNoteMarkdownOptions is how the notes an agent leaves as it works read:
+// as its answer in every size, in the quieter colors of the trace. A text that
+// comes in may turn out to be either, and is not to move when it does.
+func (a *Controller) agentNoteMarkdownOptions(c *ui.Context, tc AgentTimelineTraceCtx) *markdown.Options {
+	quiet := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{
+		T: tc.T, P: tc.P, Tones: tc.Tones, Pv: tc.Pv, BlockID: tc.BlockID, ProjectRoot: tc.ProjectRoot, Tx: tc.Tx,
+	}).Theme
+	answer := a.AgentMarkdownOptions(c, tc.T, tc.Pv, tc.BlockID, tc.ProjectRoot, tc.Tx, AgentMarkdownChatStyle)
+	kept := &noteTheme{}
+	if tc.Pv != nil {
+		kept = &tc.Pv.MdLayout.noteTheme
+	}
+	if kept.theme == nil || kept.answer != answer.Theme || kept.quiet != quiet {
+		th := *answer.Theme
+		th.Text, th.Strong, th.Muted, th.Link, th.Code = quiet.Text, quiet.Strong, quiet.Muted, quiet.Link, quiet.Code
+		th.CodeBackground, th.QuoteBar, th.QuoteText = quiet.CodeBackground, quiet.QuoteBar, quiet.QuoteText
+		for i := range th.Headings {
+			th.Headings[i].Color = quiet.Strong
+		}
+		*kept = noteTheme{answer: answer.Theme, quiet: quiet, theme: &th}
+	}
+	opts := &markdown.Options{}
+	streamreveal.CopyMarkdownOptions(opts, answer)
+	opts.Theme = kept.theme
+	return opts
+}
+
+// noteTheme keeps the theme of notes for the two it is made of.
+type noteTheme struct{ answer, quiet, theme *markdown.Theme }
+
 func (a *Controller) AgentCardMarkdownOptions(c *ui.Context, args AgentMarkdownOptsArgs) *markdown.Options {
 	t, p, tones, ct, pv, blockID, projectRoot, tx := args.T, args.P, args.Tones, args.Ct, args.Pv, args.BlockID, args.ProjectRoot, args.Tx
-	serverID := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
+	serverID, chatServerID := a.blockServers(blockID)
 	remoteFS := a.gwMgr.UsesGatewayFS(serverID)
 	compactViewport := a.Host.Viewport().IsCompact()
 	fontSize := a.Host.ScaledDocFont(kit.FontLabel)
@@ -492,6 +508,7 @@ func (a *Controller) AgentCardMarkdownOptions(c *ui.Context, args AgentMarkdownO
 		lineHeight:      lineHeight,
 		BlockID:         blockID,
 		ServerID:        serverID,
+		chatServerID:    chatServerID,
 		ProjectRoot:     projectRoot,
 		remoteFS:        remoteFS,
 		compactViewport: compactViewport,

@@ -26,6 +26,18 @@ func HoldsUpTurn(reqs []agentproto.PendingRequest) bool {
 	return slices.ContainsFunc(reqs, func(r agentproto.PendingRequest) bool { return !r.Parked })
 }
 
+// RedirectableApprovals returns the approval cards of sessionID that a message
+// sent now declines. Questions, a bot's cards, and a subagent's cards stay.
+func RedirectableApprovals(sessionID string, reqs []agentproto.PendingRequest) []string {
+	var ids []string
+	for _, r := range reqs {
+		if !r.Parked && !agentproto.PendingRequestIsUserInput(r) && (r.SubagentSessionID == "" || r.SubagentSessionID == sessionID) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
 // SortPendingRequests orders pending requests deterministically by creation
 // timestamp, breaking ties by request ID.
 func SortPendingRequests(reqs []agentproto.PendingRequest) {

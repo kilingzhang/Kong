@@ -45,24 +45,37 @@ type RoomWakeRowOpts struct {
 	Plain bool
 }
 
-// ParseHiveCommand reads "/hive" and the goal typed after it.
-func ParseHiveCommand(prompt string) (goal string, ok bool) {
-	t := strings.TrimSpace(prompt)
-	if len(t) < 5 || !strings.EqualFold(t[:5], "/hive") {
-		return "", false
+// ParseHiveCommand reads "/hive" and the goal typed after it. "/goal" written
+// before or after it asks the hive to keep going until that goal is done.
+func ParseHiveCommand(prompt string) (goal string, keepGoing, ok bool) {
+	first, rest := cutSlashCommand(prompt)
+	second, after := cutSlashCommand(rest)
+	switch {
+	case first == "hive" && second == "goal", first == "goal" && second == "hive":
+		return after, true, true
+	case first == "hive":
+		return rest, false, true
 	}
-	rest := t[5:]
-	if rest != "" && rest[0] != ' ' && rest[0] != '\n' && rest[0] != '\t' {
-		return "", false
+	return "", false, false
+}
+
+// cutSlashCommand splits a leading "/name" from what follows it.
+func cutSlashCommand(prompt string) (name, rest string) {
+	t, ok := strings.CutPrefix(strings.TrimSpace(prompt), "/")
+	if !ok {
+		return "", ""
 	}
-	return strings.TrimSpace(rest), true
+	end := strings.IndexAny(t, " \t\r\n")
+	if end < 0 {
+		end = len(t)
+	}
+	return strings.ToLower(t[:end]), strings.TrimSpace(t[end:])
 }
 
 // RoomPaneOpts places a room in a chat block.
 type RoomPaneOpts struct {
 	Theme   *ui.Theme
 	Palette kit.Palette
-	Metrics kit.UIMetrics
 	Tx      locales.Messages
 	Block   *kit.UIBlock
 	PaneW   float32
@@ -101,7 +114,8 @@ type ChatHostOfflineStripOpts struct {
 	CardBorder    ui.Color
 	TextSecondary ui.Color
 	BlockID       string
-	ServerID      string
+	ServerID      string // the computer the chat lives on
+	FilesServerID string // the one with its files
 	SidePad       float32
 	InsetStart    float32
 	InsetEnd      float32

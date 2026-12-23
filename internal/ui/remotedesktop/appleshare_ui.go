@@ -218,7 +218,7 @@ func (r *Controller) renderRDConnectionModeSwitch(c *ui.Context, ch rdChromePale
 			}
 			for _, it := range items {
 				h := float32(26)
-				fs := float32(11)
+				fs := kit.FontCaption
 				if mobile {
 					h = 34
 					fs = kit.FontLabel

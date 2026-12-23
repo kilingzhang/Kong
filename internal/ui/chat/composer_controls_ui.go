@@ -49,6 +49,7 @@ type composerRenderCtx struct {
 	compactBtnSize    float32
 	availAboveKB      float32
 	look              composerLook
+	hive              composerHive
 	composerMorph     float32
 	cardRadius        float32
 	offeredSuggestion string
@@ -250,7 +251,7 @@ func (a *Controller) renderComposerSuggestionAccept(c *ui.Context, fc *composerR
 	touchSug := kit.UsesTouchControls(c)
 	pillPadX := float32(7)
 	pillRadius := float32(6)
-	pillFontSize := float32(11)
+	pillFontSize := kit.FontCaption
 	pillBg := surf.SegmentTrackBg
 	pillBorder := tones.CardBorder
 	pillTextCol := tones.Secondary
@@ -334,7 +335,7 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, actionHeight float32, showSuggestionButtons, popupOpenNow bool) {
 	p, tones, surf, tx, blk, pv, sv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv, fc.Sv
 	hasContent := agentHasSendableContent(pv)
-	if fc.Running {
+	if fc.Running && !fc.hive.on {
 		a.renderAgentRunningActionCluster(c, agentRunningClusterArgs{
 			P: p, Tx: tx, Blk: blk, Pv: pv, local: fc.local,
 			actionSize: actionHeight, hasContent: hasContent, DisableMotion: fc.DisableMotion,
@@ -346,7 +347,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		a.renderComposerSuggestionChips(c, fc, actionHeight)
 	}
 	canResume, resumeTurn := false, false
-	if !fc.isDraft {
+	if !fc.isDraft && !fc.hive.on {
 		canResume, resumeTurn, _ = a.AgentSessionResumeState(blk, sv)
 	}
 	composerEngine := a.effectivePaneEngine(blk, pv)
@@ -381,6 +382,9 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		if blockedByProvider {
 			btnTooltip = sendBlockReason
 		}
+	}
+	if fc.hive.on {
+		btnEnabled, btnTooltip = a.hiveReady(fc, pv.Draft), tx.AgentSend()+agentComposerSubmitHint(c)
 	}
 	fg := surf.SendDisabledFg
 	if btnEnabled {
@@ -451,7 +455,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 			a.agentResumeSession(blk.ID, continuePrompt)
 			return
 		}
-		if pv.TransUI.Busy {
+		if pv.TransUI.Busy && !fc.hive.on {
 			return
 		}
 		fc.fireSend(pv.Draft)
@@ -614,6 +618,8 @@ func (a *Controller) applyComposerPointerAndFocusGlow(c *ui.Context, fc *compose
 			borderCol = p.Accent.Alpha(0.88)
 		}
 		card.Border(borderW, borderCol)
+	} else if fc.hive.on {
+		card.Border(1, p.Accent.Alpha(.4+.25*focusStrength))
 	} else {
 		kit.ApplyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, fc.cardRadius, focusStrength)
 		// Border width participates in layout. Keep it fixed across focus
@@ -683,6 +689,9 @@ func (a *Controller) handleComposerTextKey(
 			fc.local.skillCardHovered = false
 			return true
 		}
+		if fc.hive.on {
+			return a.handleComposerHiveKey(fc, k)
+		}
 		if k.Mods == 0 && !fc.Running && fc.offeredSuggestion != "" && k.Text() == "" && sv != nil && sv.PromptSuggestion != nil {
 			a.agentDismissPromptSuggestion(blk.SessionID, sv.PromptSuggestion.TurnID)
 			k.SetText("")
@@ -713,7 +722,7 @@ func (a *Controller) handleComposerTextKey(
 			}
 			if len(trigItems) > 0 {
 				chosen := trigItems[pv.TriggerUI.composerTriggerIdx]
-				if chosen.Kind == "/" && chosen.providerSlash == "" && chosen.SlashID != agentSlashBtw && chosen.SlashID != AgentSlashGoal && chosen.SlashID != AgentSlashOrchestrator && chosen.SlashID != AgentSlashOrc && chosen.SlashID != AgentSlashHive {
+				if cmd, ok := agentBuiltinSlashCommand(string(chosen.SlashID)); ok && !cmd.takesArgument {
 					k.SetText("")
 					pv.Draft = ""
 				}
@@ -731,6 +740,9 @@ func (a *Controller) handleComposerTextKey(
 		k.SetText(fc.offeredSuggestion)
 		pv.Draft = fc.offeredSuggestion
 		return true
+	}
+	if fc.hive.on {
+		return a.handleComposerHiveKey(fc, k)
 	}
 	composerEngine := a.effectivePaneEngine(blk, pv)
 	composerSID := a.paneExecutionServerID(blk, pv)
@@ -777,6 +789,37 @@ func (a *Controller) handleComposerTextKey(
 	return false
 }
 
+// padComposerBody gives the text and the buttons of the message box their room.
+func (a *Controller) padComposerBody(c *ui.Context, fc *composerRenderCtx, body ui.Element) {
+	top, right, bottom, left, gap := float32(26), float32(14), float32(22), float32(14), float32(10)
+	switch vp := a.Host.Viewport(); {
+	case fc.look == composerLookPill:
+		top, right, bottom, left, gap = composerPillPad, composerPillPad, composerPillPad, composerPillPad, 6
+	case fc.vpFlags.shortKB:
+		top, right, bottom, left, gap = 6, 10, 4, 10, 2
+	case fc.vpFlags.compactKB:
+		top, right, bottom, left, gap = 8, 12, 6, 12, 3
+	case !fc.isDraft && vp.DockedComposer && vp.IsCompactOrShort():
+		m := fc.composerMorph
+		top, right, bottom, left, gap = 4+6*m, 4+8*m, 4+4*m, 4+8*m, 4*m
+	case fc.vpFlags.touchTargets:
+		top, right, bottom, left, gap = 10, 12, 8, 12, 4
+	case fc.hasPendingReq:
+		top, bottom, gap = 12, 10, 6
+	case fc.Sv != nil && (len(fc.Sv.Sched.QueuedTurns) > 0 || len(fc.Sv.Sched.PendingSystemEvents) > 0):
+		top, bottom, gap = 14, 14, 8
+	}
+	// The row of people takes the room above the text.
+	hive := kit.BoolToFloat(fc.hive.on)
+	if fc.DisableMotion {
+		hive = body.Jump("hive", hive)
+	} else {
+		hive = body.AnimateTo("hive", hive, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
+	}
+	top += (min(top, 11) - top) * hive
+	body.Padding(top, right, bottom, left).Gap(gap)
+}
+
 func (a *Controller) renderAgentUnifiedComposerCardContents(
 	c *ui.Context, fc *composerRenderCtx, card ui.Element, fileDragOver bool,
 ) (AgentComposerTrigger, []AgentComposerPopupItem) {
@@ -784,10 +827,10 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 	blk, pv, sv, proj := fc.Blk, fc.Pv, fc.Sv, fc.Proj
 	effModel, shownEffort := fc.EffModel, fc.ShownEffort
 	running, isDraft, disableMotion := fc.Running, fc.isDraft, fc.DisableMotion
-	shortKB, compactKB, touchTargets := fc.vpFlags.shortKB, fc.vpFlags.compactKB, fc.vpFlags.touchTargets
+	shortKB := fc.vpFlags.shortKB
 
 	deckArgs := AgentComposerDeckArgs{
-		T: t, P: p, Tones: tones, Surf: surf, Tx: tx, M: kit.Metrics(a.Host.Density() == 1),
+		T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
 		Blk: blk, Pv: pv, Sv: sv, ProjectRoot: proj.RootPath,
 		EffModel: effModel, ShownEffort: shownEffort,
 		Running: running, DisableMotion: disableMotion,
@@ -797,24 +840,10 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 	}
 	a.renderAgentPendingSystemEventsDeck(c, deckArgs)
 	a.renderAgentQueuedTurnsDeck(c, deckArgs)
+	a.renderComposerHiveTeam(c, fc)
 
-	inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).
-		Padding(26, 14, 22, 14).Gap(10).Role(ui.RoleNone)
-	if fc.look == composerLookPill {
-		inputBody.Padding(composerPillPad).Gap(6)
-	} else if shortKB {
-		inputBody.Padding(6, 10, 4, 10).Gap(2)
-	} else if compactKB {
-		inputBody.Padding(8, 12, 6, 12).Gap(3)
-	} else if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
-		inputBody.Padding(4+6*fc.composerMorph, 4+8*fc.composerMorph, 4+4*fc.composerMorph, 4+8*fc.composerMorph).Gap(4 * fc.composerMorph)
-	} else if touchTargets {
-		inputBody.Padding(10, 12, 8, 12).Gap(4)
-	} else if fc.hasPendingReq {
-		inputBody.Padding(12, 14, 10, 14).Gap(6)
-	} else if sv != nil && (len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0) {
-		inputBody.Padding(14, 14, 14, 14).Gap(8)
-	}
+	inputBody := ui.Column(c.Key("composer-body-" + blk.ID)).FillWidth().MinWidth(0).Role(ui.RoleNone)
+	a.padComposerBody(c, fc, inputBody)
 	inputBody.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 			pv.CompFocus.composerPtrSettled = true
@@ -837,8 +866,9 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		}
 		a.renderAgentComposerChips(c, deckArgs)
 		a.renderAgentComposerVoiceAndModalityNotices(c, p, surf, tx, blk, pv, effModel)
+		a.renderComposerHiveNote(c, fc)
 
-		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running, isDraft)
+		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running || fc.hive.on, isDraft)
 		fc.basePlaceholder = tx.AgentComposerPlaceholder()
 		if blk != nil && blk.SessionID != "" {
 			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsSideChat() {
@@ -848,6 +878,9 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 			}
 		} else if kit.IsDraftSideChatBlock(blk) {
 			fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
+		}
+		if fc.hive.on {
+			fc.basePlaceholder = a.Host.HiveStart().HivePlaceholder(tx, fc.hive.at)
 		}
 		fc.placeholderText = fc.basePlaceholder
 		if fc.offeredSuggestion != "" {

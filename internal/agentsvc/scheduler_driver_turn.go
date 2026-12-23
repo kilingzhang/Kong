@@ -29,12 +29,17 @@ type providerDriverTurnInput struct {
 	isScheduledOverride bool
 	providerModel       string
 	forceModel          bool
+	translation         *promptTranslation
+	times               turnStartTimes
 }
 
 func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriverTurnInput) (agentproto.Session, string, error) {
 	sessionID := in.sess.ID
 	providerModel, forceModel, resolveErr := s.resolveProviderTurnModel(ctx, in.drv, in.effProfile, in.opts.ForceModel)
 	if resolveErr != nil {
+		if err := in.translation.apply(&in.prompt, &in.opts); err != nil {
+			return in.sess, "", err
+		}
 		s.releaseTurnSlot(sessionID)
 		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, resolveErr)
 	}
@@ -52,8 +57,13 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 
 	caps := CapabilitiesForDriver(in.drv)
 	toolsSig := VisibleToolsSignature(in.visibleTools)
+	opening := time.Now()
 	managed, err := s.acquireManagedProviderSession(ctx, in, caps, toolsSig, existing)
+	in.times.open, in.times.reused = time.Since(opening), managed != nil && managed == existing
 	if err != nil {
+		if tErr := in.translation.apply(&in.prompt, &in.opts); tErr != nil {
+			return in.sess, "", tErr
+		}
 		s.releaseTurnSlot(sessionID)
 		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, err)
 	}
@@ -68,6 +78,16 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	}
 	s.providers.providerSessions[sessionID] = managed
 	s.providers.providerMu.Unlock()
+
+	waiting := time.Now()
+	if err := in.translation.apply(&in.prompt, &in.opts); err != nil {
+		if managed != existing {
+			// Nothing was sent, so the chat goes back to how it was.
+			s.closeLiveProviderSession(sessionID)
+		}
+		return in.sess, "", err
+	}
+	in.times.waited += time.Since(waiting)
 
 	if usesHostManagedTurnLifecycle(managed.ps) {
 		lifecycleIn := managedLifecycleTurnInput{
@@ -172,7 +192,9 @@ func (s *Service) handleSynchronousStartError(
 	if errClass == "usage_limit" && errResetAt != "" {
 		s.maybeArmUsageLimitRecovery(sessionID, startErr.Error(), errResetAt)
 	}
-	s.noteTurnStartFailed(ctx, failed, effProfile, startErr)
+	if failed.ProjectHost == "" || failed.Schedulers.Room == nil {
+		s.noteTurnStartFailed(ctx, failed, effProfile, startErr)
+	} // else noteMemberTurnNotStarted does
 	_ = isSchedulerTurn
 	return failed, "", startErr
 }
@@ -345,7 +367,7 @@ func (s *Service) evaluateSchedulerApproval(ctx context.Context, sess agentproto
 		return ApprovalDecision{Action: ApprovalPassThrough}, nil
 	}
 	sessCopy := agentproto.CloneSession(sess)
-	return hc.RunOnApprovalRequest(ctx, &sessCopy, req)
+	return hc.RunOnApprovalRequest(ctx, &sessCopy, shown(s, sess.ID, req))
 }
 
 func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, req ApprovalRequest) (agentproto.RequestDecision, error) {
@@ -353,6 +375,8 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 	if !ok {
 		return agentproto.RequestDecision{Action: "decline"}, nil
 	}
+	cwd, command := req.Cwd, req.Command
+	req = shown(s, sessionID, req)
 	isUserInput := req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")
 	if !isUserInput {
 		dec, err := s.evaluateSchedulerApproval(ctx, sess, req)
@@ -398,7 +422,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 	}
 	pushHooks := append([]string(nil), req.PushHooks...)
 	if len(pushHooks) == 0 && (kind == agentproto.PendingRequestCommandExecution || kind == agentproto.PendingRequestMcpElicitation) {
-		pushHooks = DetectGitPushRepoHooks(req.Cwd, req.Command)
+		pushHooks = DetectGitPushRepoHooks(cwd, command)
 	}
 	pendingReq := agentproto.PendingRequest{
 		ID:                req.RequestID,
@@ -480,7 +504,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		return defaultResp, err
 	}
 	if dec, ok := rawResp.(agentproto.RequestDecision); ok {
-		return dec, nil
+		return given(s, sessionID, dec), nil
 	}
 	return defaultResp, nil
 }
@@ -552,6 +576,7 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 	if sid == "" {
 		return
 	}
+	step = shown(s, sid, step)
 	if step.Kind == StepKindCommand && step.ExitCode != nil {
 		s.RecordSessionCommand(sid, agentproto.CommandSummary{
 			Command:    strings.TrimSpace(step.Command),

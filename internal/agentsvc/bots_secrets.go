@@ -60,8 +60,8 @@ type secretRequestArgs struct {
 }
 
 // HandleSecretRequest shows the card that asks the user for a secret.
-func (s *Service) HandleSecretRequest(sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	b, err := s.botOfSession(sessionID, "secret_request")
+func (s *Service) HandleSecretRequest(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
+	b, err := s.botOfSession(ctx, sessionID, "secret_request")
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (s *Service) parseSecretRun(raw json.RawMessage) (secretRunArgs, botsecrets
 // HandleSecretRun runs a command with secrets in its environment and takes
 // their values out of what it printed.
 func (s *Service) HandleSecretRun(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	if _, err := s.botOfSession(sessionID, "secret_run"); err != nil {
+	if _, err := s.botOfSession(ctx, sessionID, "secret_run"); err != nil {
 		return nil, err
 	}
 	args, use, err := s.parseSecretRun(raw)

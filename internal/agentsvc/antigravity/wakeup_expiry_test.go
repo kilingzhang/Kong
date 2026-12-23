@@ -92,7 +92,7 @@ func newExpiredWakeupEnv(t *testing.T) expiredWakeupEnv {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "hello", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "hello", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 		t.Fatalf("StartTurn: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

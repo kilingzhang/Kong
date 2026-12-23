@@ -13,12 +13,6 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
-type codexRollbackAnchor struct {
-	numTurns     uint32
-	beforeTurnID string
-	expiresAt    time.Time
-}
-
 type codexTurnTrackState struct {
 	promptPending        bool
 	pendingSteers        map[string]bool
@@ -42,13 +36,11 @@ type codexTurnSettleResult struct {
 }
 
 // codexTurnTracker holds per-turn prompt/steer confirmation, retried reply
-// superseding, open live items, known native turns, and retry rollback anchors.
+// superseding, and open live items.
 // Its zero value is ready for concurrent use.
 type codexTurnTracker struct {
 	mu                 sync.Mutex
 	turns              map[string]*codexTurnTrackState
-	knownTurns         map[string][]string
-	rollbackAnchors    map[string]codexRollbackAnchor
 	unknownCommands    map[string]map[string]agentproto.TurnItem
 	leftRunning        map[string]bool // commands that outlived a completed turn
 	deniedRationales   map[string]string
@@ -74,114 +66,6 @@ func (t *codexTurnTracker) ensureTurnLocked(threadID, turnID string) *codexTurnT
 	return st
 }
 
-func (t *codexTurnTracker) recordKnownTurnLocked(threadID, turnID string) {
-	tid := strings.TrimSpace(threadID)
-	turn := strings.TrimSpace(turnID)
-	if tid == "" || turn == "" {
-		return
-	}
-	if t.knownTurns == nil {
-		t.knownTurns = make(map[string][]string)
-	}
-	if !slices.Contains(t.knownTurns[tid], turn) {
-		t.knownTurns[tid] = append(t.knownTurns[tid], turn)
-	}
-}
-
-func (t *codexTurnTracker) recordKnownTurns(threadID string, ids []string, replace bool) {
-	tid := strings.TrimSpace(threadID)
-	if tid == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.knownTurns == nil {
-		t.knownTurns = make(map[string][]string)
-	}
-	if replace {
-		clean := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if c := strings.TrimSpace(id); c != "" && !slices.Contains(clean, c) {
-				clean = append(clean, c)
-			}
-		}
-		t.knownTurns[tid] = clean
-		return
-	}
-	for _, id := range ids {
-		t.recordKnownTurnLocked(tid, id)
-	}
-}
-
-func (t *codexTurnTracker) knownTurnsForThread(threadID string) []string {
-	tid := strings.TrimSpace(threadID)
-	if tid == "" {
-		return nil
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return slices.Clone(t.knownTurns[tid])
-}
-
-func (t *codexTurnTracker) saveRollbackAnchor(threadID string, numTurns uint32, beforeTurnID string) {
-	tid := strings.TrimSpace(threadID)
-	bt := strings.TrimSpace(beforeTurnID)
-	if tid == "" || bt == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.rollbackAnchors == nil {
-		t.rollbackAnchors = make(map[string]codexRollbackAnchor)
-	}
-	t.rollbackAnchors[tid] = codexRollbackAnchor{
-		numTurns:     numTurns,
-		beforeTurnID: bt,
-		expiresAt:    time.Now().Add(5 * time.Minute),
-	}
-}
-
-func (t *codexTurnTracker) lookupRollbackAnchor(threadID string, numTurns uint32) string {
-	tid := strings.TrimSpace(threadID)
-	if tid == "" {
-		return ""
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	anchor, ok := t.rollbackAnchors[tid]
-	if !ok || anchor.numTurns != numTurns || time.Now().After(anchor.expiresAt) {
-		return ""
-	}
-	return anchor.beforeTurnID
-}
-
-func (t *codexTurnTracker) clearRollbackAnchor(threadID string) {
-	tid := strings.TrimSpace(threadID)
-	if tid == "" {
-		return
-	}
-	t.mu.Lock()
-	delete(t.rollbackAnchors, tid)
-	t.mu.Unlock()
-}
-
-func (t *codexTurnTracker) clearRollbackState(threadID, beforeTurnID string) {
-	tid := strings.TrimSpace(threadID)
-	if tid == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.rollbackAnchors, tid)
-	if bt := strings.TrimSpace(beforeTurnID); bt != "" {
-		if list := t.knownTurns[tid]; len(list) > 0 {
-			if idx := slices.Index(list, bt); idx >= 0 {
-				t.knownTurns[tid] = slices.Clone(list[:idx])
-			}
-		}
-	}
-}
-
 func (t *codexTurnTracker) markPromptPending(threadID, turnID string) {
 	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(turnID) == "" {
 		return
@@ -190,8 +74,6 @@ func (t *codexTurnTracker) markPromptPending(threadID, turnID string) {
 	defer t.mu.Unlock()
 	st := t.ensureTurnLocked(threadID, turnID)
 	st.promptPending = true
-	t.recordKnownTurnLocked(threadID, turnID)
-	delete(t.rollbackAnchors, strings.TrimSpace(threadID))
 }
 
 func (t *codexTurnTracker) confirmPrompt(threadID, turnID string) {
@@ -351,7 +233,6 @@ func (t *codexTurnTracker) settleTurn(threadID, turnID, turnStatus string, wireI
 	turn := strings.TrimSpace(turnID)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.recordKnownTurnLocked(tid, turn)
 	key := codexTurnTrackKey(tid, turn)
 	st := t.turns[key]
 	delete(t.turns, key)

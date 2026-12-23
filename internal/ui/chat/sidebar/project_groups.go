@@ -47,7 +47,7 @@ func (s *Controller) buildDesktopProjectGroups(now time.Time, args sidebarSessio
 				}
 			}
 			hostLbl := ""
-			if sid := kit.AgentSessionServerID(fam.Parent); sid != kit.LocalServerID && len(s.search.MachineFilterIDs) != 1 {
+			if sid, _ := kit.SplitServerEntityID(pid); sid != kit.LocalServerID && len(s.search.MachineFilterIDs) != 1 {
 				hostLbl = kit.DisplayHostLabel(s.h.ServerLabel(sid))
 			}
 			grp = &projectSidebarGroup{
@@ -220,7 +220,6 @@ func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sideba
 						s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 							t:               baseSec.t,
 							p:               baseSec.p,
-							m:               baseSec.m,
 							tx:              baseSec.tx,
 							families:        grp.families,
 							activeSessionID: baseSec.activeSessionID,
@@ -236,14 +235,14 @@ func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sideba
 					})
 				})
 				if prog < 0.999 {
-					contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, baseSec.m, false, grp.families, rowGap, baseSec.activeSessionID))
+					contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, false, grp.families, rowGap, baseSec.activeSessionID))
 					clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(collapsed)
 				}
 			}
 		})
 		curY += 4 + hdrH + args.listGap
 		if !collapsed {
-			curY += 1 + s.sectionFamiliesHeight(c, baseSec.m, false, grp.families, rowGap, baseSec.activeSessionID)
+			curY += 1 + s.sectionFamiliesHeight(c, false, grp.families, rowGap, baseSec.activeSessionID)
 		}
 	}
 

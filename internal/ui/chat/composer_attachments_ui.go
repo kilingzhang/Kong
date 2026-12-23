@@ -289,7 +289,9 @@ func renderAgentComposerDropOverlay(c *ui.Context, p kit.Palette, surf kit.Agent
 	})
 }
 
-func (a *Controller) renderAgentComposerImageChip(c *ui.Context, args AgentComposerDeckArgs, i int, m agentproto.MediaInput, renderRemove func()) {
+// renderAgentComposerImageChip draws attached[i], an image of a draft.
+func (a *Controller) renderAgentComposerImageChip(c *ui.Context, args AgentComposerDeckArgs, i int, attached []agentproto.MediaInput, renderRemove func()) {
+	m := attached[i]
 	p, tones, surf, tx, blk, projectRoot := args.P, args.Tones, args.Surf, args.Tx, args.Blk, args.ProjectRoot
 	src := AgentMediaItemSource(m)
 	displayName := AgentMediaDisplayName(tx, m)
@@ -312,7 +314,7 @@ func (a *Controller) renderAgentComposerImageChip(c *ui.Context, args AgentCompo
 			} else if openBtn.Hovered() {
 				openBtn.Background(surf.RowHover)
 			}
-			openBtn.OnClick(func() { a.Host.PreviewComposerMedia(blk.ID, projectRoot, i, m, displayName) })
+			openBtn.OnClick(func() { a.Host.PreviewComposerMedia(blk.ID, projectRoot, i, m, displayName, attached) })
 		}
 		openBtn.Children(func() {
 			if thumb != nil && thumb.Src != nil {
@@ -457,7 +459,7 @@ func (a *Controller) renderAgentComposerChips(c *ui.Context, args AgentComposerD
 			}
 			switch m.Kind {
 			case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-				a.renderAgentComposerImageChip(c, args, i, m, renderRemove)
+				a.renderAgentComposerImageChip(c, args, i, media, renderRemove)
 			case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 				a.renderAgentComposerAudioChip(c, args, i, m, renderRemove)
 			default:
@@ -766,6 +768,7 @@ func (a *Controller) renderAgentUserBubbleBox(c *ui.Context, args agentUserBubbl
 	if !a.Host.UseTouchUI(c) {
 		bubble.Shadow(0, 1, 3, 0, shadowCol)
 	}
+	a.Host.Translation().WidenWithSubtext(c, bubble, a.TranslationSnapshotForBlock(blockID, item))
 	a.renderAgentUserMessageBody(c, bubble, agentUserMsgBodyArgs{
 		Tones: tones, P: p, Tx: tx, Sv: sv,
 		Pv:       args.Pv,

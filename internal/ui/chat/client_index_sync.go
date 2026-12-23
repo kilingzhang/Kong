@@ -155,6 +155,7 @@ func (a *Controller) ApplyProviderStatusSnapshot(serverID string, snap agentprot
 }
 
 func (a *Controller) applyLocalProviderBinaryState(st agentproto.ProviderBinaryState) bool {
+	a.noteAgentUpdate(st)
 	switch agentproto.NormalizeEngine(st.Driver) {
 	case agentproto.EngineCodex:
 		a.Host.ApplyCodexBinaryState(st)

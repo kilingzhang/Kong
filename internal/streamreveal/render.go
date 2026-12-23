@@ -1,6 +1,8 @@
 package streamreveal
 
 import (
+	"cmp"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ type revealStateKey struct{}
 // RevealHostState tracks the reveal lifecycle of one rendered Markdown element.
 type RevealHostState struct {
 	initialized bool
+	still       bool // shows its text at once
 	tracker     Tracker
 	lastCfg     Config
 	wrappedOpts markdown.Options
@@ -32,79 +35,6 @@ func RenderMarkdown(c *ui.Context, src string, opts *markdown.Options, streaming
 	return RenderMarkdownWithConfig(c, src, opts, streaming, FromContext(c))
 }
 
-type activeStreamMapKey struct{}
-
-type activeStreamEntry struct {
-	src string
-	at  time.Time
-}
-
-type activeStreamTrackers struct {
-	items []activeStreamEntry
-}
-
-func markActiveStream(c *ui.Context, src string, now time.Time) {
-	if c == nil || !c.Root().Valid() || src == "" {
-		return
-	}
-	tr := ui.Local(c.Root(), activeStreamMapKey{}, func() activeStreamTrackers { return activeStreamTrackers{} })
-	pruneActiveStreams(tr, now)
-	for i := range tr.items {
-		if src == tr.items[i].src || strings.HasPrefix(src, tr.items[i].src) {
-			tr.items[i].src = src
-			tr.items[i].at = now
-			return
-		}
-	}
-	if len(tr.items) >= 32 {
-		tr.items = append(tr.items[1:], activeStreamEntry{src: src, at: now})
-		return
-	}
-	tr.items = append(tr.items, activeStreamEntry{src: src, at: now})
-}
-
-func hasActiveStreamPrefix(c *ui.Context, src string, now time.Time) bool {
-	if c == nil || !c.Root().Valid() || src == "" {
-		return false
-	}
-	tr := ui.Local(c.Root(), activeStreamMapKey{}, func() activeStreamTrackers { return activeStreamTrackers{} })
-	pruneActiveStreams(tr, now)
-	for _, it := range tr.items {
-		if src == it.src || strings.HasPrefix(src, it.src) {
-			return true
-		}
-	}
-	return false
-}
-
-func clearActiveStream(c *ui.Context, src string) {
-	if c == nil || !c.Root().Valid() || src == "" {
-		return
-	}
-	tr := ui.Local(c.Root(), activeStreamMapKey{}, func() activeStreamTrackers { return activeStreamTrackers{} })
-	kept := tr.items[:0]
-	for _, it := range tr.items {
-		if src == it.src || strings.HasPrefix(src, it.src) {
-			continue
-		}
-		kept = append(kept, it)
-	}
-	tr.items = kept
-}
-
-func pruneActiveStreams(tr *activeStreamTrackers, now time.Time) {
-	if len(tr.items) == 0 || now.IsZero() {
-		return
-	}
-	kept := tr.items[:0]
-	for _, it := range tr.items {
-		if now.Sub(it.at) <= 8*time.Second {
-			kept = append(kept, it)
-		}
-	}
-	tr.items = kept
-}
-
 // RenderMarkdownWithConfig renders Markdown text with an explicit reveal Config.
 //
 // The view always has the same shape, whether its text is still coming or came
@@ -120,25 +50,29 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 	}
 	now := c.Now()
 
-	// Static or motion-disabled views must return markdown.View/Stream directly
-	// without an intermediate wrapper so callers (e.g. AttachPanelSelectable)
-	// receive the Selectable markdown root element itself.
-	if !cfg.enabled() || (!streaming && !hasActiveStreamPrefix(c, src, now)) {
-		atOnce := cloneDirectOptions(c, opts)
-		if streaming {
-			return markdown.Stream(c, src, atOnce)
-		}
-		return markdown.View(c, src, atOnce)
-	}
-
-	if streaming {
-		markActiveStream(c, src, now)
-	}
-
 	host := ui.Column(c)
 	st := ui.Local(host, revealStateKey{}, func() RevealHostState { return RevealHostState{initialized: true} })
-	st.initialized = true
 	st.lastCfg = cfg
+	if !cfg.enabled() || !streaming && !st.tracker.startedStreaming {
+		st.still = true
+		host.Children(func() {
+			defer noteComingIn(c, streaming)()
+			if streaming {
+				markdown.Stream(c, holdTail(holdOpen(src)), cloneDirectOptions(c, opts))
+			} else {
+				markdown.View(c, src, cloneDirectOptions(c, opts))
+			}
+		})
+		if streaming {
+			// Motion coming back reveals only what comes after this.
+			st.tracker.Show(src, true, now, cfg)
+		}
+		return host
+	}
+	st.still = false
+	if streaming {
+		src = holdOpen(src)
+	}
 	if opts.Reveal == AlreadyWritten {
 		st.tracker.Show(src, streaming, now, cfg)
 	} else {
@@ -146,57 +80,24 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 	}
 
 	wrapped := &st.wrappedOpts
-	copyMarkdownOptionsFields(wrapped, opts)
+	CopyMarkdownOptions(wrapped, opts)
 	wrapped.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
 
+	shownSrc, whole := src, !streaming
 	if st.tracker.Revealing() {
-		shownEnd := st.tracker.shownByteEnd()
-		if shownEnd > len(src) {
-			shownEnd = len(src)
-		}
-		shownSrc := src[:shownEnd]
-		origBlock := opts.Block
-		activeFrom := st.tracker.activeByteStart(now, cfg)
-
-		wrapped.Block = func(bc *ui.Context, d *parser.Document, i int) bool {
-			if origBlock != nil && origBlock(bc, d, i) {
-				return true
-			}
-			b := d.Block(i)
-			if b.Kind != parser.Paragraph && b.Kind != parser.Heading {
-				return false
-			}
-			if b.End <= activeFrom {
-				return false
-			}
-			inlines := d.Inlines(i)
-			if b.Kind == parser.Paragraph && blockImagesOrMathOnly(inlines, wrapped.InlineMath != nil) {
-				return false
-			}
-			return renderRevealBlock(bc, d, i, &st.tracker, cfg, now, wrapped)
-		}
-
-		host.Children(func() {
-			if !streaming && shownEnd == len(src) {
-				markdown.View(c, shownSrc, wrapped)
-			} else {
-				markdown.Stream(c, shownSrc, wrapped)
-			}
-		})
+		shownEnd := min(st.tracker.shownByteEnd(), len(src))
+		shownSrc, whole = src[:shownEnd], !streaming && shownEnd == len(src)
+		withReveal(wrapped, &st.tracker, cfg, now, st.tracker.activeByteStart(now, cfg))
 		if st.tracker.Active() {
 			c.AnimationFrame()
 		}
-		return host
-	}
-
-	if !streaming {
-		clearActiveStream(c, src)
 	}
 	host.Children(func() {
-		if streaming {
-			markdown.Stream(c, src, wrapped)
+		defer noteComingIn(c, streaming || st.tracker.Revealing())()
+		if whole {
+			markdown.View(c, shownSrc, wrapped)
 		} else {
-			markdown.View(c, src, wrapped)
+			markdown.Stream(c, holdTail(shownSrc), wrapped)
 		}
 	})
 	return host
@@ -265,7 +166,7 @@ func cloneDirectOptions(c *ui.Context, src *markdown.Options) *markdown.Options 
 		}
 	}
 	dst := ui.Local(c.Root(), directOptsKey{}, func() markdown.Options { return markdown.Options{} })
-	copyMarkdownOptionsFields(dst, src)
+	CopyMarkdownOptions(dst, src)
 	dst.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
 	return dst
 }
@@ -278,12 +179,14 @@ func Revealed(el ui.Element) bool {
 	}
 	st := ui.Local(el, revealStateKey{}, func() RevealHostState { return RevealHostState{} })
 	if st.initialized {
-		return !st.tracker.Revealing()
+		return st.still || !st.tracker.Revealing()
 	}
 	return markdown.Revealed(el)
 }
 
-func copyMarkdownOptionsFields(dst, src *markdown.Options) {
+// CopyMarkdownOptions sets what dst shows to what src does. Options cannot be
+// copied as a value: it holds the images it loaded.
+func CopyMarkdownOptions(dst, src *markdown.Options) {
 	if dst == nil || src == nil {
 		return
 	}
@@ -356,259 +259,100 @@ type styledInlineRun struct {
 	Italic        bool
 	Color         ui.Color
 	Background    ui.Color
-	PaddingX      float32
 	Radius        float32
-	Underline     bool
 	Strikethrough bool
+	// Whole shows the run as one, as code on its background.
+	Whole bool
+	// Object is what is drawn in place of the text, a link's icon or a
+	// formula.
+	Object *markdown.InlineObject
+	// Link says the text is a link's or a code's, which no link found in
+	// the text takes in.
+	Link bool
 }
 
+// resolvedBlockStyle is what the Markdown view draws a paragraph or a heading
+// with.
 type resolvedBlockStyle struct {
 	Font, CodeFont string
 	BaseSize       float32
 	LineHeight     float32
 	InlineCodeSize float32
-	StrongWeight   int
-	LinkWeight     int
-	Text           ui.Color
-	Strong         ui.Color
-	Link           ui.Color
-	Code           ui.Color
-	CodeBg         ui.Color
-	Heading        bool
-	HeadingLevel   int
-	RuleColor      ui.Color
-	RulePad        float32
+	// Weight is that of the text, none for a paragraph's, and Bold that of
+	// strong text.
+	Weight, Bold int
+	LinkWeight   int
+	// BodySize is the size of a paragraph's text, and CodeSize that of code
+	// blocks to it.
+	BodySize, CodeSize float32
+	Text, Strong, Link ui.Color
+	Code, CodeBg       ui.Color
+	Muted              ui.Color
+	// Colored tells text in a color of its own, which strong text keeps.
+	Colored      bool
+	HeadingLevel int
+	RuleColor    ui.Color
+	RulePad      float32
 }
 
 func resolveBlockStyle(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options) resolvedBlockStyle {
-	t := c.Theme()
-	var th markdown.Theme
-	if opts != nil && opts.Theme != nil {
-		th = *opts.Theme
+	def := markdown.DefaultTheme(c.Theme())
+	th := def
+	if opts.Theme != nil {
+		th = opts.Theme
 	}
-	font := th.Font
-	if font == "" && t != nil {
-		font = t.Font
+	size := cmp.Or(th.FontSize, def.FontSize)
+	codeSize := cmp.Or(th.CodeSize, def.CodeSize)
+	out := resolvedBlockStyle{
+		Font:           cmp.Or(th.Font, def.Font),
+		CodeFont:       cmp.Or(th.CodeFont, def.CodeFont),
+		BaseSize:       size,
+		BodySize:       size,
+		LineHeight:     cmp.Or(th.LineHeight, def.LineHeight),
+		CodeSize:       codeSize,
+		InlineCodeSize: cmp.Or(th.InlineCodeSize, codeSize),
+		Bold:           cmp.Or(th.StrongWeight, def.StrongWeight),
+		LinkWeight:     th.LinkWeight,
+		Text:           cmp.Or(th.Text, def.Text),
+		Link:           cmp.Or(th.Link, def.Link),
+		Code:           cmp.Or(th.Code, th.Text, def.Text),
+		CodeBg:         cmp.Or(th.CodeBackground, def.CodeBackground),
+		Muted:          cmp.Or(th.Muted, def.Muted),
 	}
-	baseSize := th.FontSize
-	if baseSize <= 0 {
-		if t != nil && t.FontSize > 0 {
-			baseSize = t.FontSize
-		} else {
-			baseSize = 14
-		}
-	}
-	lh := th.LineHeight
-	if lh <= 0 {
-		lh = 1.5
-	}
-	inlineCode := th.InlineCodeSize
-	if inlineCode <= 0 {
-		inlineCode = th.CodeSize
-	}
-	if inlineCode <= 0 {
-		inlineCode = 0.875
-	}
-	strongW := th.StrongWeight
-	if strongW <= 0 {
-		strongW = 600
-	}
-	textCol := th.Text
-	if textCol.A == 0 && t != nil {
-		textCol = t.Text
-	}
-	inQuote := false
+	out.Strong = cmp.Or(th.Strong, out.Text)
 	b := d.Block(blockIdx)
 	for p := b.Parent; p > 0; p = d.Block(p).Parent {
 		if d.Block(p).Kind == parser.Quote {
-			inQuote = true
+			out.Text, out.Colored = cmp.Or(th.QuoteText, out.Muted), true
 			break
 		}
 	}
-	if inQuote {
-		if th.QuoteText.A > 0 {
-			textCol = th.QuoteText
-		} else if t != nil {
-			textCol = t.TextMuted
-		}
-	}
-	strongCol := th.Strong
-	if strongCol.A == 0 {
-		strongCol = textCol
-	}
-	linkCol := th.Link
-	if linkCol.A == 0 && t != nil {
-		linkCol = t.Accent
-	}
-	codeCol := th.Code
-	if codeCol.A == 0 {
-		codeCol = textCol
-	}
-	codeBg := th.CodeBackground
-	if codeBg.A == 0 && t != nil {
-		codeBg = t.Text.Alpha(0.07)
-	}
-
-	out := resolvedBlockStyle{
-		Font:           font,
-		CodeFont:       th.CodeFont,
-		BaseSize:       baseSize,
-		LineHeight:     lh,
-		InlineCodeSize: inlineCode,
-		StrongWeight:   strongW,
-		LinkWeight:     th.LinkWeight,
-		Text:           textCol,
-		Strong:         strongCol,
-		Link:           linkCol,
-		Code:           codeCol,
-		CodeBg:         codeBg,
-	}
-
 	if b.Kind == parser.Heading && b.Level >= 1 && b.Level <= 6 {
-		out.Heading = true
+		h, dh := th.Headings[b.Level-1], def.Headings[b.Level-1]
 		out.HeadingLevel = b.Level
-		h := th.Headings[b.Level-1]
-		defaultSizes := [6]float32{1.75, 1.4, 1.2, 1.05, 1.0, 0.9}
-		scale := h.Size
-		if scale <= 0 {
-			scale = defaultSizes[b.Level-1]
+		out.BaseSize = size * cmp.Or(h.Size, dh.Size)
+		out.Weight = cmp.Or(h.Weight, dh.Weight)
+		own := cmp.Or(th.Text, def.Text)
+		if b.Level == 6 {
+			own = out.Muted
 		}
-		out.BaseSize = baseSize * scale
-		w := h.Weight
-		if w <= 0 {
-			w = strongW
-		}
-		out.StrongWeight = w
-		if h.Color.A > 0 {
-			out.Text = h.Color
-			out.Strong = h.Color
-		}
+		out.Text, out.Colored = cmp.Or(h.Color, own), true
 		if h.Rule {
-			rc := th.Rule
-			if rc.A == 0 && t != nil {
-				rc = t.Border
-			}
-			out.RuleColor = rc
-			out.RulePad = baseSize * 0.3
+			out.RuleColor, out.RulePad = cmp.Or(th.Rule, def.Rule), size*0.3
 		}
 	}
 	return out
 }
 
-func flattenBlockInlines(d *parser.Document, blockIdx int, bs resolvedBlockStyle, opts *markdown.Options) []styledInlineRun {
-	inlines := d.Inlines(blockIdx)
-	if len(inlines) == 0 {
-		return nil
-	}
-	baseW := 0
-	if bs.Heading {
-		baseW = bs.StrongWeight
-	}
-	base := styledInlineRun{
-		Font:   bs.Font,
-		Size:   bs.BaseSize,
-		Weight: baseW,
-		Color:  bs.Text,
-	}
-	var out []styledInlineRun
-	var walk func(idx, end int, cur styledInlineRun)
-	walk = func(idx, end int, cur styledInlineRun) {
-		for idx < end {
-			in := inlines[idx]
-			nextIdx := in.Next
-			if nextIdx <= idx {
-				nextIdx = idx + 1
-			}
-			switch in.Kind {
-			case parser.Text, parser.HTML, parser.Math:
-				if in.Text != "" {
-					r := cur
-					r.Text = in.Text
-					r.StartByte = in.Start
-					r.EndByte = in.End
-					out = append(out, r)
-				}
-			case parser.SoftBreak:
-				r := cur
-				r.Text = " "
-				r.StartByte = in.Start
-				r.EndByte = in.End
-				out = append(out, r)
-			case parser.LineBreak:
-				r := cur
-				r.Text = "\n"
-				r.StartByte = in.Start
-				r.EndByte = in.End
-				out = append(out, r)
-			case parser.Code:
-				if in.Text != "" {
-					r := cur
-					r.Text = in.Text
-					r.StartByte = in.Start
-					r.EndByte = in.End
-					if bs.CodeFont != "" {
-						r.Font = bs.CodeFont
-					}
-					r.Size = bs.BaseSize * bs.InlineCodeSize
-					r.Color = bs.Code
-					r.Background = bs.CodeBg
-					r.PaddingX = 2
-					r.Radius = 3
-					out = append(out, r)
-				}
-			case parser.Strong:
-				nested := cur
-				nested.Weight = bs.StrongWeight
-				nested.Color = bs.Strong
-				walk(idx+1, nextIdx, nested)
-			case parser.Emphasis:
-				nested := cur
-				nested.Italic = true
-				walk(idx+1, nextIdx, nested)
-			case parser.Strikethrough:
-				nested := cur
-				nested.Strikethrough = true
-				walk(idx+1, nextIdx, nested)
-			case parser.Link, parser.FootnoteRef, parser.Mention, parser.Reference:
-				nested := cur
-				nested.Underline = true
-				if bs.LinkWeight > nested.Weight {
-					nested.Weight = bs.LinkWeight
-				}
-				linkCol := bs.Link
-				if opts != nil && opts.LinkColor != nil && in.Dest != "" {
-					if custom, ok := opts.LinkColor(in.Dest); ok && custom.A > 0 {
-						linkCol = custom
-					}
-				}
-				nested.Color = linkCol
-				if nextIdx > idx+1 {
-					walk(idx+1, nextIdx, nested)
-				} else if in.Text != "" {
-					nested.Text = in.Text
-					nested.StartByte = in.Start
-					nested.EndByte = in.End
-					out = append(out, nested)
-				}
-			default:
-				if nextIdx > idx+1 {
-					walk(idx+1, nextIdx, cur)
-				}
-			}
-			idx = nextIdx
-		}
-	}
-	walk(0, len(inlines), base)
-	return out
-}
-
-func (tr *Tracker) groupForByte(byteOff int) (revealGroup, time.Time) {
+// groupForByte returns the group on screen at byteOff, when it was revealed
+// and how far the front reached for it.
+func (tr *Tracker) groupForByte(byteOff int) (revealGroup, time.Time, float64) {
 	n := tr.visibleGroups
 	if n > len(tr.groups) {
 		n = len(tr.groups)
 	}
 	if n == 0 {
-		return revealGroup{}, time.Time{}
+		return revealGroup{}, time.Time{}, math.Inf(1)
 	}
 	idx := sort.Search(n, func(i int) bool {
 		return tr.groups[i].ByteEnd > byteOff
@@ -616,17 +360,13 @@ func (tr *Tracker) groupForByte(byteOff int) (revealGroup, time.Time) {
 	if idx >= n {
 		idx = n - 1
 	}
-	var t0 time.Time
-	if idx < len(tr.revealAt) {
-		t0 = tr.revealAt[idx]
-	}
-	return tr.groups[idx], t0
+	return tr.groups[idx], tr.revealAt[idx], tr.reached[idx]
 }
 
 func renderRevealBlock(c *ui.Context, d *parser.Document, blockIdx int, tr *Tracker, cfg Config, now time.Time, opts *markdown.Options) bool {
 	bs := resolveBlockStyle(c, d, blockIdx, opts)
-	runs := flattenBlockInlines(d, blockIdx, bs, opts)
-	if len(runs) == 0 {
+	runs, ok := flattenBlockInlines(d, blockIdx, bs, opts)
+	if !ok || len(runs) == 0 {
 		return false
 	}
 
@@ -648,8 +388,11 @@ func renderRevealBlock(c *ui.Context, d *parser.Document, blockIdx int, tr *Trac
 	if !el.Valid() {
 		return false
 	}
-	el.Font(bs.Font).FontSize(bs.BaseSize).LineHeight(bs.LineHeight).TextColor(bs.Text).FillWidth().MinWidth(0)
-	if bs.Heading {
+	drawObjects(el, runs)
+	// The font and size are the view's own: a heading's are its text's alone,
+	// which its lines are measured by.
+	el.FillWidth().MinWidth(0)
+	if bs.HeadingLevel > 0 {
 		el.Role(ui.RoleHeading).Level(bs.HeadingLevel)
 		if bs.RuleColor.A > 0 {
 			el.BorderWidth(0, 0, 1, 0).BorderColor(bs.RuleColor).Padding(0, 0, bs.RulePad, 0)

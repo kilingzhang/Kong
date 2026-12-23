@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,13 +158,9 @@ func (d *Driver) trustHooksWithClient(ctx context.Context, client hooksProtocolC
 			}
 			seenKey[k] = true
 			keyPrefix := "hooks.state." + formatTOMLBasicStringKey(k)
-			if hookHash, contentHash, ok := strings.Cut(curHash, "/"); ok && hookHash != "" && contentHash != "" {
-				edits = append(edits,
-					newConfigUpsertEdit(keyPrefix+".trusted_hash", hookHash),
-					newConfigUpsertEdit(keyPrefix+".trusted_content_hash", contentHash),
-				)
-			} else {
-				edits = append(edits, newConfigUpsertEdit(keyPrefix+".trusted_hash", curHash))
+			trust := hookTrust(curHash)
+			for _, name := range slices.Sorted(maps.Keys(trust)) {
+				edits = append(edits, newConfigUpsertEdit(keyPrefix+"."+name, trust[name]))
 			}
 		}
 	}

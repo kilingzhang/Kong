@@ -40,6 +40,7 @@ type rpcRequest struct {
 // The handler's context ends with the caller's budget or when the caller
 // closes the stream, on every hop.
 func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
+	kongrpc.OfferZstd(w.Header())
 	if r.Method != http.MethodPost {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusMethodNotAllowed, "POST required"))
 		return
@@ -89,6 +90,11 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeTooLarge, http.StatusRequestEntityTooLarge, "request exceeds the size limit"))
 		return
 	}
+	if payload, err = kongrpc.DecodeRequest(r.Header, payload); err != nil {
+		apiErr, _ := kongproto.AsAPIError(err)
+		writeAPIError(w, apiErr)
+		return
+	}
 	req.Payload = payload
 
 	ctx := r.Context()
@@ -132,6 +138,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		} else {
 			res = stripRedundantIndexForDeltaConn(caller, req, res)
 		}
+		s.logRequestTiming(caller, p, req, len(res))
 		return http.StatusOK, res, true
 	}
 	if req.IdempotencyKey != "" && !spec.Idempotent {

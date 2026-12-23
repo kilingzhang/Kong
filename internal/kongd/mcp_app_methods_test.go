@@ -39,15 +39,15 @@ func mcpAppTestServer(t *testing.T) (*Server, agentproto.Session) {
 func TestAgentMcpAppDocumentServesStoredSnapshot(t *testing.T) {
 	srv, sess := mcpAppTestServer(t)
 	snap := mcpapp.Snapshot{
-		Server:        "weather",
-		Tool:          "show_forecast",
-		ResourceURI:   "ui://weather/forecast",
-		Title:         "Forecast",
-		DisplayMode:   "inline",
-		HTML:          "<!doctype html><p>sunny</p>",
-		CSP:           &mcpapp.CSP{ConnectDomains: []string{"https://api.weather.example"}},
-		Permissions:   &mcpapp.Permissions{},
-		ReadOnly:      true,
+		Server:      "weather",
+		Tool:        "show_forecast",
+		ResourceURI: "ui://weather/forecast",
+		Title:       "Forecast",
+		DisplayMode: "inline",
+		HTML:        "<!doctype html><p>sunny</p>",
+		CSP:         &mcpapp.CSP{ConnectDomains: []string{"https://api.weather.example"}},
+		Permissions: &mcpapp.Permissions{},
+		ReadOnly:    true,
 	}
 	if err := mcpapp.WriteSnapshot(srv.agent.StateDir(), sess.ID, "item-1", snap); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)

@@ -53,7 +53,6 @@ type requeueSelectionSession struct {
 
 func (s *requeueSelectionSession) Driver() string             { return agentproto.DriverFake }
 func (s *requeueSelectionSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *requeueSelectionSession) ServerID() string           { return s.cfg.ServerID }
 func (s *requeueSelectionSession) NativeThreadID() string {
 	return "requeue-thread-" + s.cfg.SessionID
 }

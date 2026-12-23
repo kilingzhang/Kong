@@ -21,6 +21,10 @@ const (
 	// answerUIIdle is how long a block left undrawn may be let go of once
 	// more than answerUIKeep run.
 	answerUIIdle = 2 * time.Second
+	// answerUIFirstWait is how long a frame waits, in all, for the finished
+	// blocks it shows for the first time, so that a chat opens with them in
+	// place rather than with a gap that fills, moving what is below.
+	answerUIFirstWait = 24 * time.Millisecond
 	// answerUILogLines is how much console output a block keeps.
 	answerUILogLines = 20
 )
@@ -31,6 +35,10 @@ const (
 type answerUIStore struct {
 	mu     sync.Mutex
 	blocks map[uint64]*answerUIBlock
+	// frame is the frame that waited last for finished blocks to come up,
+	// and waited how long it did.
+	frame  time.Time
+	waited time.Duration
 }
 
 // answerUIBlock is one kong-ui block of an answer: its session, run on a
@@ -45,6 +53,8 @@ type answerUIBlock struct {
 
 	// jobs runs the block's work in order: compiles, events and timers.
 	jobs chan func()
+	// ready closes once the block compiled the first time.
+	ready chan struct{}
 
 	mu        sync.Mutex
 	src       string
@@ -77,7 +87,7 @@ func (s *answerUIStore) block(a *Controller, id uint64, blockID string) *answerU
 	if len(s.blocks) >= answerUIKeep {
 		s.evictLocked(now)
 	}
-	b := &answerUIBlock{a: a, blockID: blockID, jobs: make(chan func(), 64), timers: map[int]*time.Timer{}, drawn: now}
+	b := &answerUIBlock{a: a, blockID: blockID, jobs: make(chan func(), 64), ready: make(chan struct{}), timers: map[int]*time.Timer{}, drawn: now}
 	b.sess = answerui.NewSession(b, answerui.DefaultBudgets)
 	go b.run()
 	s.blocks[id] = b
@@ -158,10 +168,40 @@ func (b *answerUIBlock) submit(src string, open bool) {
 		b.queued = false
 		b.mu.Unlock()
 		b.sess.Update(src, open)
+		select {
+		case <-b.ready:
+		default:
+			close(b.ready)
+		}
 	})
 	// A compile that could not queue tries again on the next frame.
 	b.submitted = b.queued
 	b.mu.Unlock()
+}
+
+// awaitFirst waits for the first compile of b, for what is left of the frame's
+// answerUIFirstWait.
+func (s *answerUIStore) awaitFirst(b *answerUIBlock, frame time.Time) {
+	select {
+	case <-b.ready:
+		return
+	default:
+	}
+	if !s.frame.Equal(frame) {
+		s.frame, s.waited = frame, 0
+	}
+	left := answerUIFirstWait - s.waited
+	if left <= 0 {
+		return
+	}
+	start := time.Now()
+	timer := time.NewTimer(left)
+	defer timer.Stop()
+	select {
+	case <-b.ready:
+	case <-timer.C:
+	}
+	s.waited += time.Since(start)
 }
 
 func (b *answerUIBlock) dispatch(id int, arg any) {
@@ -294,6 +334,9 @@ func (a *Controller) renderAnswerUIBlock(c *ui.Context, args answerUIArgs, cb *m
 	b.onLink = args.MdOpts.OnLink
 	b.mu.Unlock()
 	b.submit(cb.Code(), cb.Open)
+	if !cb.Open {
+		a.answerUI.awaitFirst(b, c.Now())
+	}
 	snap := b.sess.Snapshot()
 	box.Children(func() {
 		if snap.Render != nil {

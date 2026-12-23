@@ -166,12 +166,9 @@ func visibleRows(ctx View, n int) int {
 }
 
 func drawMetricsBlock(c *ui.Context, ctx View, keys blockKeys, blk genui.UIBlock) {
-	valueSize := ctx.fs(19)
-	switch {
-	case ctx.Fullscreen && !ctx.compact():
-		valueSize = ctx.fs(24)
-	case ctx.compact():
-		valueSize = ctx.fs(18)
+	valueSize := ctx.fs(kit.FontTitle)
+	if ctx.Fullscreen && !ctx.compact() {
+		valueSize = ctx.fs(kit.FontDisplay)
 	}
 	// A tile is as wide as its widest value needs, so short figures sit
 	// three or four abreast on a phone and long ones get room.
@@ -232,7 +229,7 @@ func drawLabelValue(c *ui.Context, ctx View, lv labelValue) {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(labelMin).Gap(1).Children(func() {
 			ui.Text(c, label).FontSize(fontSize).TextColor(ctx.Tones.Secondary)
 			if sub != "" {
-				ui.Text(c, sub).FontSize(fontSize - 1).TextColor(ctx.Tones.Tertiary)
+				ui.Text(c, sub).FontSize(kit.Smaller(fontSize)).TextColor(ctx.Tones.Tertiary)
 			}
 		})
 		if value == "" {
@@ -242,7 +239,7 @@ func drawLabelValue(c *ui.Context, ctx View, lv labelValue) {
 			colr := toneColor(ctx.T, ctx.P, tone)
 			ui.Box(c).Padding(2, 7).Radius(5).Background(colr.Alpha(0.12)).Shrink(1).MinWidth(0).
 				MaxWidthPercent(62).Children(func() {
-				ui.Text(c, value).FontSize(fontSize - 0.5).FontWeight(500).TextColor(colr).TextAlign(ui.End)
+				ui.Text(c, value).FontSize(fontSize).FontWeight(kit.WeightMedium).TextColor(colr).TextAlign(ui.End)
 			})
 			return
 		}

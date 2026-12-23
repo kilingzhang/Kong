@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
@@ -35,29 +34,6 @@ var AgentEngines = []string{
 type TextSpan struct {
 	Start int
 	End   int
-}
-
-// MdOptsKey caches resolved markdown theme parameters for bilingual subtext rendering.
-type MdOptsKey struct {
-	Inited      bool
-	Dark        bool
-	UIFont      string
-	MonoFont    string
-	FontSize    float32
-	LineHeight  float32
-	TextColor   ui.Color
-	MutedColor  ui.Color
-	AccentColor ui.Color
-	CardBg      ui.Color
-	CardBorder  ui.Color
-}
-
-// BilingualCache caches bilingual markdown options per theme polarity and trace depth.
-type BilingualCache struct {
-	MdOpts      [2]*markdown.Options
-	TraceMdOpts [2]*markdown.Options
-	MdKeys      [2]MdOptsKey
-	TraceMdKeys [2]MdOptsKey
 }
 
 // SelectionPopup holds the active floating selection-translation state.
@@ -93,7 +69,6 @@ type PaneState struct {
 	ScopeMenuOpen  bool
 	ExprExpanded   map[string]bool
 	SelectionPopup *SelectionPopup
-	Bilingual      BilingualCache
 }
 
 // ItemSnapshot carries only the immutable item fields needed by translation rendering/RPC.
@@ -153,8 +128,10 @@ type SideOrbOpts struct {
 	HasMessages    bool
 }
 
-// HoverBtnOpts configures the per-message hover Translate button.
-type HoverBtnOpts struct {
+// ItemActionOpts configures the button that translates a reply, and how that
+// goes.
+type ItemActionOpts struct {
+	T             *ui.Theme
 	P             kit.Palette
 	Secondary     ui.Color
 	Tx            locales.Messages
@@ -174,6 +151,7 @@ type AssistantOverlayOpts struct {
 	CardBorder    ui.Color
 	Tx            locales.Messages
 	Pane          *PaneState
+	BlockID       string
 	SessionID     string
 	EffEngine     string
 	Item          ItemSnapshot
@@ -193,23 +171,6 @@ type ExpressionsCardOpts struct {
 	ItemKey    string
 	ServerID   string
 	Phrases    []agentproto.TranslationPhrase
-}
-
-// BilingualOpts configures aligned bilingual block rendering.
-type BilingualOpts struct {
-	T          *ui.Theme
-	P          kit.Palette
-	Secondary  ui.Color
-	Tertiary   ui.Color
-	CardBg     ui.Color
-	CardBorder ui.Color
-	BlockID    string
-	Pane       *PaneState
-	KeyPrefix  string
-	Item       ItemSnapshot
-	RenderText string
-	MdOpts     *markdown.Options
-	Trace      bool
 }
 
 // SelectionPopupWithOpts configures floating selection translation popup rendering.
@@ -275,8 +236,9 @@ type Host interface {
 
 	SubmitOrSteer(blockID, prompt string, steerNow, skipTranslation bool)
 	PromptReferenceSpans(text string) []TextSpan
-	RegisterBilingualCitationElement(c *ui.Context, p kit.Palette, blockID, itemID string, mdEl ui.Element)
-	NoteStreamReveal(blockID string, el ui.Element)
+	// KeepFollowing has the chat in blockID stay at its end, where it is,
+	// while something in it opens.
+	KeepFollowing(blockID string)
 	TurnFooterActionSize(c *ui.Context) (float32, float32)
 	StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element
 	IsTextSpeakable(text string) bool

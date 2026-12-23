@@ -739,6 +739,7 @@ func (ex *Controller) syncExplorersAfterFileChange(sessionID string, changes []a
 	sessSID, _ := kit.SplitServerEntityID(sessionID)
 	var sessionRoot string
 	if sess, ok := ex.host.FindSession(sessionID); ok {
+		sessSID = kit.SessionFilesServerID(sess)
 		if proj, ok := ex.host.FindProject(sess.ProjectID); ok {
 			sessionRoot = proj.RootPath
 		}

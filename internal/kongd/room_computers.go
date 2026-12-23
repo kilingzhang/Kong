@@ -114,6 +114,8 @@ func (c roomComputers) CannotHold(id string) string {
 		return "FUSE3 is not available there"
 	case kongproto.AttachedWorkspaceStatusUnsupportedOS:
 		return "its system cannot open another computer's files"
+	case kongproto.AttachedWorkspaceStatusOldKong:
+		return "the Kong there is too old; it needs an update"
 	}
 	return p.mount
 }

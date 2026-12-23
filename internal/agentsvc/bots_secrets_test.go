@@ -16,7 +16,7 @@ import (
 func (e *cardEnv) secretCall(tool, args string) (string, error) {
 	ctx, raw, sid := context.Background(), json.RawMessage(args), e.bot.ChatSessionID
 	if tool == agentproto.CtrlMCPToolSecretRequest { // the card is the question
-		out, err := e.svc.HandleSecretRequest(sid, raw)
+		out, err := e.svc.HandleSecretRequest(context.Background(), sid, raw)
 		return string(out), err
 	}
 	if err := e.svc.CheckBotTool(ctx, sid, tool, agentproto.CapabilityRiskWrite, raw); err != nil {

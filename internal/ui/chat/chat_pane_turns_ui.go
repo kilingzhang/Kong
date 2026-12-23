@@ -34,7 +34,6 @@ type chatPaneRenderFlags struct {
 type chatPaneRenderCtx struct {
 	T                   *ui.Theme
 	P                   kit.Palette
-	M                   kit.UIMetrics
 	Tx                  locales.Messages
 	Tones               kit.AgentTones
 	Blk                 *kit.UIBlock
@@ -72,7 +71,7 @@ type chatTurnSegState struct {
 }
 
 func (a *Controller) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx) (agentproto.Session, *SessionView, bool) {
-	t, p, tones, m, tx := rc.T, rc.P, rc.Tones, rc.M, rc.Tx
+	t, p, tones, tx := rc.T, rc.P, rc.Tones, rc.Tx
 	blk, pv, paneW := rc.Blk, rc.Pv, rc.PaneW
 	sess, ok := a.AgentFindSession(blk.SessionID)
 	var sv *SessionView
@@ -111,7 +110,7 @@ func (a *Controller) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRe
 	}
 	if !ok {
 		if proj, hasProj := a.AgentPaneProject(blk); hasProj {
-			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: proj, PaneW: paneW})
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, PaneW: paneW})
 			return agentproto.Session{}, nil, false
 		}
 		if kit.IsWorkbenchDockedChatBlock(blk) && (strings.TrimSpace(blk.ExplorerRoot) != "" || blk.WorkbenchMode == kit.WorkbenchModeHost) {
@@ -127,14 +126,14 @@ func (a *Controller) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRe
 			if virtProj.Name == "" || virtProj.Name == "." || virtProj.Name == "/" || root == "~" {
 				virtProj.Name = a.gwMgr.ServerLabel(sid)
 			}
-			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: virtProj, PaneW: paneW})
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: virtProj, PaneW: paneW})
 			return agentproto.Session{}, nil, false
 		}
 		if len(a.AgentUserProjects()) == 0 {
-			a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, M: m, Tx: tx, Blk: blk, Pv: pv})
+			a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, Tx: tx, Blk: blk, Pv: pv})
 			return agentproto.Session{}, nil, false
 		}
-		a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, M: m, Tx: tx, Blk: blk, Pv: pv})
+		a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, Tx: tx, Blk: blk, Pv: pv})
 		return agentproto.Session{}, nil, false
 	}
 
@@ -629,6 +628,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 	}
 	lastAssistantInterrupted := false
 	settlePinForTurns(pv, sv, sess, displayTurns)
+	pv.turnMinimapY = pv.turnMinimapY[:0] // also without turns, when the last chat's would stay
 	if n := len(displayTurns); n > 0 && !sess.IsBotChat() {
 		holdNewestMessage(pv, sess.ID, sv.ActiveTurnID, displayTurns[n-1])
 	}
@@ -711,14 +711,13 @@ func (a *Controller) renderChatPaneDisplayTurns(
 		}
 		computeMinimap := pv != nil && !a.Host.UseTouchUI(c)
 		if pv != nil {
-			pv.turnMinimapY = pv.turnMinimapY[:0]
 			pv.turnMinimapLabels = sv.TurnCache.CachedTurnLabels
 		}
 		turnsKey := "chat-turns-" + blk.ID
 		if sv.RenderEpoch > 0 {
 			turnsKey += "-" + strconv.FormatUint(sv.RenderEpoch, 10)
 		}
-		ui.Column(c.Key(turnsKey)).FillWidth().MinWidth(0).Gap(turnGap).Children(func() {
+		ui.Column(c.Key(turnsKey)).FillWidth().MinWidth(0).Gap(turnGap).Bind(&pv.ScrollAnchor.turnsHandle).Children(func() {
 			for turnIdx, turn := range displayTurns {
 				turnGroupKey := agentDisplayTurnKey(turn, turnIdx)
 				if count := seenTurnKeys[turnGroupKey]; count > 0 {
@@ -759,7 +758,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 					turn:         turn,
 					turnIdx:      turnIdx,
 					isLatestTurn: isLatestTurn && !sess.IsBotChat(),
-					bottomPad:    bottomPad,
+					bottomPad:    bottomPad + pv.ScrollAnchor.afterTurnsH,
 				})
 				if pinStageFrom == 0 && stageH > 0 {
 					turnCol.MinHeight(stageH)
@@ -874,7 +873,7 @@ func (a *Controller) renderChatPaneTurnSegments(
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 				BlockID: blk.ID, Item: ToCompanionRenderItem(seg.NotificationItem),
 				OnOpenSession: func(targetSessionID string) {
-					a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), targetBlockID)
+					a.OpenLinkedSession(ownerSID, targetSessionID, targetBlockID)
 				},
 			})
 			return

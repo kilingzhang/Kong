@@ -631,8 +631,7 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 	if ri.Kind == "file_change" {
 		a.Host.SyncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, true)
 		if a.isSessionDisplayedInAnyPane(ev.SessionID) {
-			ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
-			a.Host.ToolCards().InvalidateThumbFreshnessForPaths(ownerSID, ri.Changes)
+			a.Host.ToolCards().InvalidateThumbFreshnessForPaths(a.sessionFilesServerID(ev.SessionID), ri.Changes)
 		}
 	}
 	if a.State.ReplayingEvents == 0 && (sv.ActiveTurnID == "" || sv.Status != "running") && (ri.Kind == "file_change" || ri.Kind == "command") {
@@ -651,8 +650,7 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 	if ri.Kind == "thought" {
 		a.recordAgentThoughtCompletedDiag(sv, ev, ri, thoughtWasRunning)
 	} else if a.isSessionDisplayedInAnyPane(ev.SessionID) {
-		ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
-		a.Host.ToolCards().InvalidateThumbFreshnessForServer(ownerSID)
+		a.Host.ToolCards().InvalidateThumbFreshnessForServer(a.sessionFilesServerID(ev.SessionID))
 	}
 	a.settleOvertakenAgentThoughts(sv, ev)
 
@@ -676,8 +674,7 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 		sv.streamedReply.release()
 	}
 	if a.isSessionDisplayedInAnyPane(ev.SessionID) {
-		ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
-		a.Host.ToolCards().InvalidateThumbFreshnessForServer(ownerSID)
+		a.Host.ToolCards().InvalidateThumbFreshnessForServer(a.sessionFilesServerID(ev.SessionID))
 	}
 	a.recordAgentTurnEndLeftoversDiag(sv, ev)
 	if ev.Status == "completed" {

@@ -6,10 +6,10 @@ import "encoding/json"
 // UI. The fields mirror what Codex reports for the call, plus the input and
 // result so the card host can hand them to the app after it initializes.
 type McpAppMeta struct {
-	Server       string `json:"server,omitempty"`
-	Tool         string `json:"tool,omitempty"`
-	ResourceURI  string `json:"resource_uri,omitempty"`
-	DisplayMode  string `json:"display_mode,omitempty"`
+	Server        string `json:"server,omitempty"`
+	Tool          string `json:"tool,omitempty"`
+	ResourceURI   string `json:"resource_uri,omitempty"`
+	DisplayMode   string `json:"display_mode,omitempty"`
 	EnvironmentID string `json:"environment_id,omitempty"`
 	// ReadOnly is the tool's declared readOnlyHint; calls an app makes to a
 	// tool that is not read-only ask the user first.

@@ -11,7 +11,7 @@ import (
 
 // olderTurnsTargetTurns is the most turns in a page of older turns, which
 // also ends at pageBytes. They load in pages as the person scrolls up, so a
-// session reaches its whole persisted history; each page's turns are whole.
+// session reaches its whole persisted history.
 const olderTurnsTargetTurns = 24
 
 // LoadOlderTurns returns the page of turns that precede beforeTurnID,
@@ -23,6 +23,7 @@ func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID st
 		return agentproto.OlderTurnsResult{}, ErrSessionNotFound
 	}
 	res, err := s.loadOlderTurnsForSession(ctx, sess, proj, beforeTurnID)
+	res.Turns = s.shownTurns(sessionID, res.Turns)
 	fields := map[string]any{
 		"session_id":     sessionID,
 		"before_turn_id": beforeTurnID,
@@ -56,6 +57,44 @@ func (s *Service) loadOlderTurnsForSession(ctx context.Context, sess agentproto.
 		return agentproto.OlderTurnsResult{}, nil
 	}
 	return hp.LoadOlderTurns(ctx, sess, proj, beforeTurnID)
+}
+
+// LoadEarlierSteps returns the page of a turn's steps that precede
+// beforeItemID, for a turn too large to come in one page. The computer reads
+// the whole turn from its own history; only the page travels.
+func (s *Service) LoadEarlierSteps(ctx context.Context, sessionID, turnID, beforeItemID string) (agentproto.OlderTurnsResult, error) {
+	started := time.Now()
+	sess, proj, ok := s.store.FindSessionAny(sessionID)
+	if !ok {
+		return agentproto.OlderTurnsResult{}, ErrSessionNotFound
+	}
+	turn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, strings.TrimSpace(turnID), "", maxHydrateItemTextBytes, maxItemOutputBytes)
+	if err != nil {
+		return agentproto.OlderTurnsResult{}, err
+	}
+	if !found {
+		return agentproto.OlderTurnsResult{}, agentproto.ErrItemNotFound
+	}
+	var events []persistedSchedulerEvent
+	for _, rec := range s.loadPersistedSchedulerEvents(sess.ID) {
+		if firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID) == turn.TurnID {
+			events = append(events, rec)
+		}
+	}
+	turns := overlaySchedulerEventRecords(events, []agentproto.HydrateTurn{cloneHydrateTurn(turn)})
+	stripConversationContextFromTurns(turns, sess)
+	CompactHistoricalTurnTraces(turns)
+	page, ok := pageSteps(turns[0], beforeItemID)
+	if !ok {
+		return agentproto.OlderTurnsResult{}, agentproto.ErrItemNotFound
+	}
+	s.diagEvent("agent", "earlier_steps", map[string]any{
+		"session_id": sessionID,
+		"turn_id":    turnID,
+		"steps":      len(page.Items),
+		"elapsed_ms": time.Since(started).Milliseconds(),
+	})
+	return agentproto.OlderTurnsResult{Turns: []agentproto.HydrateTurn{page}, BeforeItemID: beforeItemID}, nil
 }
 
 func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess agentproto.Session, proj agentproto.Project, turnID, itemID string, textCap, outputCap int) (agentproto.HydrateTurn, bool, error) {

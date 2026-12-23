@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -793,7 +794,6 @@ type mockHandoffProviderSession struct {
 
 func (s *mockHandoffProviderSession) Driver() string             { return s.drv.name }
 func (s *mockHandoffProviderSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *mockHandoffProviderSession) ServerID() string           { return s.cfg.ServerID }
 func (s *mockHandoffProviderSession) NativeThreadID() string     { return "thr-" + s.cfg.SessionID }
 func (s *mockHandoffProviderSession) Cwd() string                { return s.cfg.Cwd }
 func (s *mockHandoffProviderSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
@@ -1061,5 +1061,66 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 	waitSessStatus("idle")
 	if got := svc.currentTurnCycleStartedAt(sess.ID); got != 0 {
 		t.Fatalf("expected SettledDeferredToPeers to clear cycleStartedAtBySess, got %d", got)
+	}
+}
+
+// TestAWakeWhileAGoalSettlesStartsNext is the lead of a hive that keeps going
+// until done (docs/specs/hive.md 4.11): its room wakes it as its turn settles,
+// and its Goal, which sleeps while the room works, must not leave that wake
+// in the queue.
+func TestAWakeWhileAGoalSettlesStartsNext(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir(), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	turns := make(chan string, 4)
+	svc.RegisterDriver(&mockHandoffProviderDriver{
+		name: agentproto.DriverCodex,
+		onStart: func(_ int, turnID string, req ProviderTurnRequest, emit func(agentproto.SessionEvent)) {
+			turns <- req.Prompt
+			emit(agentproto.SessionEvent{Type: "turn_completed", SessionID: req.SessionID, ThreadID: "thr-" + req.SessionID, TurnID: turnID, Status: "completed"})
+		},
+	})
+	proj, _, err := svc.AddProject("wake-repo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hc := NewHookChain(svc.ProfileRegistry())
+	hc.Register(&stubSchedulerModule{id: "goal", order: OrderGoal, settledFn: func(context.Context, *agentproto.Session, TurnOutcome) (SettledAction, error) {
+		return SettledAction{Kind: SettledDeferredToPeers, Tier: TierStopGuard, GuardPriority: GuardPriorityGoal}, nil
+	}})
+	room := &stubRoomModule{stubSchedulerModule: &stubSchedulerModule{id: "room", order: OrderRoom}}
+	room.idleFn = func(ctx context.Context, s *agentproto.Session, _ TurnOutcome) error {
+		if room.idleCalls.Load() > 1 {
+			return nil
+		}
+		return svc.WakeSession(ctx, s.ID, "You stopped while holding a task", nil, nil)
+	}
+	hc.Register(room)
+	svc.SetHookChain(hc)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Goal = &agentproto.GoalState{Status: "active", Objective: "test"}
+		st.Schedulers.Room = &agentproto.RoomBinding{RoomID: "r1", MemberID: "m1"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "go on", agentproto.TurnOptions{Engine: agentproto.EngineCodex}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"go on", "You stopped while holding a task"} {
+		select {
+		case got := <-turns:
+			if !strings.Contains(got, want) {
+				t.Fatalf("the turn ran %q, want %q", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no turn ran %q: the wake stayed in the queue", want)
+		}
 	}
 }

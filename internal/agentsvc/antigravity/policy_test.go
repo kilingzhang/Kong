@@ -106,7 +106,7 @@ func TestAntigravityChangedPathsAndRuntimeModeAuto(t *testing.T) {
 	}
 	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.RuntimeMode = agentproto.RuntimeModeAuto
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "thr-auto-1", time.Now().UnixMilli())
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "thr-auto-1", time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -520,7 +520,7 @@ func TestAntigravityTypedAnswerAcrossElicitationAndInteraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-custom", time.Now().UnixMilli())
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr-custom", time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatal(err)

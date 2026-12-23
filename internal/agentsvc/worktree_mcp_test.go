@@ -233,8 +233,8 @@ func TestHandleWorktreeHandoffMCPContinuationDispatch(t *testing.T) {
 
 		select {
 		case call := <-dispatched:
-			if !call.opts.IsSchedulerTurn || !call.opts.SkipTranslation {
-				t.Fatalf("expected IsSchedulerTurn=true and SkipTranslation=true, got %+v", call.opts)
+			if !call.opts.IsSchedulerTurn || call.opts.Translation != agentproto.TranslationSkip {
+				t.Fatalf("expected a scheduler turn sent as written, got %+v", call.opts)
 			}
 			if call.opts.FallbackTitleSeed != "Implement step 1." {
 				t.Fatalf("expected FallbackTitleSeed preserved, got %q", call.opts.FallbackTitleSeed)

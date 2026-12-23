@@ -6,9 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"kong/internal/agentproto"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -210,7 +208,7 @@ func (s *Service) setThreadGoal(ctx context.Context, opts agentproto.ThreadGoalS
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, threadID, 0)
 			return true
 		})
 	}
@@ -276,7 +274,7 @@ func (s *Service) InjectThreadItems(ctx context.Context, sessionID string, items
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, threadID, 0)
 		}); err == nil {
 			s.notifyIndexChanged(snap)
 		}
@@ -294,9 +292,6 @@ func (s *Service) StartReview(ctx context.Context, opts agentproto.ReviewStartOp
 	if sess.EffectiveEngine() != agentproto.EngineCodex {
 		return agentproto.Session{}, "", errors.New("inline code review is only supported on Codex sessions")
 	}
-	if _, err := os.Stat(proj.RootPath); err != nil {
-		return agentproto.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
-	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
 	if !ok || drv == nil {
 		return agentproto.Session{}, "", ErrUnsupportedCapability
@@ -305,7 +300,15 @@ func (s *Service) StartReview(ctx context.Context, opts agentproto.ReviewStartOp
 	if !ok {
 		return agentproto.Session{}, "", ErrUnsupportedCapability
 	}
-	return rs.StartReview(ctx, sess, proj, opts)
+	var turnID string
+	err := s.withProjectFolder(ctx, sess, proj, func(at agentproto.Session, proj agentproto.Project) (err error) {
+		sess, turnID, err = rs.StartReview(ctx, at, proj, given(s, at.ID, opts))
+		return err
+	})
+	if err != nil {
+		return agentproto.Session{}, "", err
+	}
+	return sess, turnID, nil
 }
 
 func (s *Service) applyGoalUpdate(sessionID, threadID string, goal *agentproto.GoalState, emit bool) {

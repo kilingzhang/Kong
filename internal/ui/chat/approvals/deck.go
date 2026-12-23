@@ -258,6 +258,15 @@ func (ctrl *Controller) bindPendingRequestShortcuts(c *ui.Context, el ui.Element
 	ctrl.bindUserInputOptionShortcuts(c, args.Draft, args.Deck, args.Req)
 }
 
+// renderReturnKeycap marks the button Return presses. With text in the
+// composer, Return sends that text instead, so the mark goes away.
+func (ctrl *Controller) renderReturnKeycap(c *ui.Context, rc reqRenderCtx) {
+	if ctrl.host.HasComposerDraftOrTrigger(rc.BlockID) {
+		return
+	}
+	kit.AgentRenderKeycap(c, c.Theme().Dark, rc.Palette, rc.Tones, "↩", true)
+}
+
 func (ctrl *Controller) performPendingRequestPrimary(c *ui.Context, fallbackSessionID string, draft DraftState, st *DeckState, req agentproto.PendingRequest) {
 	tx := ctrl.host.Messages(c)
 	disableMotion := ctrl.host.MotionDisabled(c) || c.Instant()

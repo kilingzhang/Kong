@@ -59,6 +59,7 @@ type AgentMdOptsKey struct {
 	lineHeight      float32
 	BlockID         string
 	ServerID        string
+	chatServerID    string
 	ProjectRoot     string
 	remoteFS        bool
 	compactViewport bool
@@ -139,6 +140,18 @@ type PaneView struct {
 	ItemReveal             paneItemRevealState
 	ComposerChips          paneComposerChipState
 	ComposerTyping         paneComposerTypingState
+}
+
+// boxScrollKey is where a session keeps the scroll of a box in this pane's
+// timeline, such as a thought or a tool's output. A session has one scroll per
+// box, which follows it from pane to pane. An overview card is drawn next to
+// the session's pane, so it keeps its own: a window takes a scroll state on one
+// control only.
+func (pv *PaneView) boxScrollKey(key string) string {
+	if pv == nil {
+		return key
+	}
+	return pv.ScrollAnchor.boxPrefix + key
 }
 
 type AgentGitBranchEntry struct {

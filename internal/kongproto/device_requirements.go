@@ -78,6 +78,6 @@ func deviceHasGPU(advertised, requested string) bool {
 }
 
 func (r DeviceRequirements) MatchesResources(sample DeviceResources) bool {
-	return sample.WorkspaceAvailable && sample.AvailableMemoryBytes >= r.MinAvailableMemoryBytes &&
+	return sample.AvailableMemoryBytes >= r.MinAvailableMemoryBytes &&
 		sample.FreeDiskBytes >= r.MinFreeDiskBytes
 }

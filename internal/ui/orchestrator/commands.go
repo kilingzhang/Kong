@@ -377,6 +377,8 @@ func localizeGoalPausedEventDetail(tx locales.Messages, raw string) string {
 	switch {
 	case trimmed == "", low == "paused by user", low == "user_paused":
 		return ""
+	case trimmed == agentproto.GoalPausedHiveEnded:
+		return tx.RoomEndedLine()
 	case strings.HasPrefix(trimmed, "Goal ("):
 		return localizeGoalStatusEventDetail(tx, trimmed)
 	case strings.HasPrefix(low, "turn budget reached ("):

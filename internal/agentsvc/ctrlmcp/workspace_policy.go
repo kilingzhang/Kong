@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 )
 
 // Workspace-host routed control tools exposed only to remote attached workspace sessions.
@@ -25,7 +26,7 @@ var (
 )
 
 func exposeWorkspaceTool(sess *agentproto.Session) bool {
-	return sess != nil && sess.HasAttachedWorkspace()
+	return sess != nil && sess.BorrowsProject()
 }
 
 func resolveWorkspaceGitRisk(_ *agentproto.Session, rawArgs json.RawMessage) agentproto.CapabilityRisk {
@@ -43,6 +44,23 @@ func resolveWorkspaceGitRisk(_ *agentproto.Session, rawArgs json.RawMessage) age
 	}
 }
 
+// resolveWorkspaceExecRisk lets a command that only looks run where a chat may
+// only read, as the agent's own shell does.
+func resolveWorkspaceExecRisk(sess *agentproto.Session, rawArgs json.RawMessage) agentproto.CapabilityRisk {
+	var in struct {
+		Command string            `json:"command"`
+		Argv    []string          `json:"argv"`
+		Env     map[string]string `json:"env"`
+	}
+	if sess == nil || json.Unmarshal(rawArgs, &in) != nil || len(in.Argv) > 0 || len(in.Env) > 0 {
+		return agentproto.CapabilityRiskWrite
+	}
+	if att := sess.AttachedWorkspace.ToWire(); att != nil && agentsvc.SafeCommand(att.HostOS, in.Command) {
+		return agentproto.CapabilityRiskRead
+	}
+	return agentproto.CapabilityRiskWrite
+}
+
 func builtInWorkspaceToolDecls() []ToolDecl {
 	return []ToolDecl{
 		{
@@ -51,6 +69,7 @@ func builtInWorkspaceToolDecls() []ToolDecl {
 			Action:        "exec",
 			Description:   "Run a build, test, linter, or shell command directly on the Workspace Host where project source code and SDKs live, without streaming files over the network mount.",
 			Risk:          agentproto.CapabilityRiskWrite,
+			ResolveRisk:   resolveWorkspaceExecRisk,
 			CLIExposed:    false,
 			InputSchema:   schemaWorkspaceExec,
 			ExposeToModel: exposeWorkspaceTool,

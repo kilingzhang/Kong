@@ -66,7 +66,7 @@ func TestResourceTerminalProcessTracksRebinding(t *testing.T) {
 		t.Fatalf("independent terminal: %+v", start)
 	}
 	for _, owner := range []string{"session-a", "session-b", ""} {
-		if _, err := svc.BindAgentSession(info.ID, owner); err != nil {
+		if _, err := svc.BindAgentSession(kongproto.BindSessionParams{TerminalID: info.ID, AgentSessionID: owner}); err != nil {
 			t.Fatal(err)
 		}
 		bound := next()

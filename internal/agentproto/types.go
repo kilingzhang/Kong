@@ -222,22 +222,21 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 // ExecutionProfile binds a logical slot to a concrete provider account, host, model, effort,
 // service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
 type ExecutionProfile struct {
-	DeviceRequirements  *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
-	ID                  string                        `json:"id"`                     // "inherit" | "planner" | "executor" | custom ID
-	ProviderInstanceID  string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
-	Driver              string                        `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
-	ServerID            string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
-	Model               string                        `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
-	Effort              string                        `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
-	ServiceTier         string                        `json:"service_tier,omitempty"` // "standard" | "fast"
-	ContextWindow       string                        `json:"context_window,omitempty"`
-	AlwaysThinking      *bool                         `json:"always_thinking,omitempty"`
-	Ultracode           bool                          `json:"ultracode,omitempty"`
-	DefaultSkills       []string                      `json:"default_skills,omitempty"`
-	AppendPrompt        string                        `json:"append_prompt,omitempty"`
-	FailoverChain       []string                      `json:"failover_chain,omitempty"`        // fallback profile IDs on 429 limits or transient outages
-	AIProxy             *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`              // Tier 1 remote model inference bridge
-	WorkspaceAttachMode string                        `json:"workspace_attach_mode,omitempty"` // "" | "attach" | "remote_native"
+	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
+	ID                 string                        `json:"id"`                     // "inherit" | "planner" | "executor" | custom ID
+	ProviderInstanceID string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
+	Driver             string                        `json:"driver"`                 // "codex" | "claude" | "acp"
+	ServerID           string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
+	Model              string                        `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
+	Effort             string                        `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
+	ServiceTier        string                        `json:"service_tier,omitempty"` // "standard" | "fast"
+	ContextWindow      string                        `json:"context_window,omitempty"`
+	AlwaysThinking     *bool                         `json:"always_thinking,omitempty"`
+	Ultracode          bool                          `json:"ultracode,omitempty"`
+	DefaultSkills      []string                      `json:"default_skills,omitempty"`
+	AppendPrompt       string                        `json:"append_prompt,omitempty"`
+	FailoverChain      []string                      `json:"failover_chain,omitempty"` // fallback profile IDs on 429 limits or transient outages
+	AIProxy            *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`       // Tier 1 remote model inference bridge
 }
 
 // Clone returns a deep copy of ExecutionProfile.
@@ -292,8 +291,6 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 			out.Driver = DriverPi
 		case strings.HasPrefix(low, "acp:"):
 			out.Driver = DriverACP
-		case strings.HasPrefix(low, "remote:"):
-			out.Driver = DriverRemote
 		case strings.HasPrefix(low, "fake:"):
 			out.Driver = DriverFake
 		default:
@@ -319,8 +316,6 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 			out.ProviderInstanceID = "pi:default"
 		case DriverACP:
 			out.ProviderInstanceID = "acp:antigravity"
-		case DriverRemote:
-			out.ProviderInstanceID = "remote:default"
 		case DriverFake:
 			out.ProviderInstanceID = "fake:default"
 		default:
@@ -336,8 +331,11 @@ type SessionLineage struct {
 	ForkedFromID        string `json:"forked_from_id,omitempty"`
 	SpawnedBySessionID  string `json:"spawned_by_session_id,omitempty"`
 	WakeParentSessionID string `json:"wake_parent_session_id,omitempty"`
-	Kind                string `json:"kind"`           // "root" | "sidechat_fleeting" | "subagent" | "room_member" | "bot"
-	Role                string `json:"role,omitempty"` // "creation" or empty
+	// SpawnedByDevice is the computer of SpawnedBySessionID and
+	// WakeParentSessionID, empty for this one.
+	SpawnedByDevice string `json:"spawned_by_device,omitempty"`
+	Kind            string `json:"kind"`           // "root" | "sidechat_fleeting" | "subagent" | "room_member" | "bot"
+	Role            string `json:"role,omitempty"` // "creation" or empty
 }
 
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
@@ -462,7 +460,6 @@ type ProviderThreadBinding struct {
 	Ref                    string `json:"ref"`
 	ProviderInstanceID     string `json:"provider_instance_id"`
 	Driver                 string `json:"driver"`
-	ServerID               string `json:"server_id,omitempty"`
 	NativeThreadID         string `json:"native_thread_id"`
 	ThreadReadToolAttached bool   `json:"thread_read_tool_attached,omitempty"`
 	CreatedAt              int64  `json:"created_at"`
@@ -522,6 +519,8 @@ type Project struct {
 	TrackedRepos          []string              `json:"tracked_repos,omitempty"`
 	ExtraRoots            []kongproto.ExtraRoot `json:"extra_roots,omitempty"`
 	WorktreeLayoutCommand string                `json:"worktree_layout_command,omitempty"`
+	// Host is set on a reference to a project that another computer holds.
+	Host *ProjectHost `json:"host,omitempty"`
 }
 
 // IsCreation reports whether the project is the internal Creation Mode system workspace.
@@ -584,8 +583,11 @@ func (e *SessionErrorState) ClearErrorState() {
 //
 //archlint:allow ARCH-STATE flat persisted session JSON schema shared by store, index, and hydrate wire payloads
 type Session struct {
-	ID               string                `json:"id"`
-	ProjectID        string                `json:"project_id"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// ProjectHost is the device ID of the computer that holds the project,
+	// empty when it is the one that holds the session.
+	ProjectHost      string                `json:"project_host,omitempty"`
 	Title            string                `json:"title,omitempty"`
 	TitleAuto        bool                  `json:"title_auto,omitempty"`
 	Branch           string                `json:"branch,omitempty"`
@@ -604,10 +606,13 @@ type Session struct {
 	AttachedWorkspace     *AttachedWorkspaceState  `json:"attached_workspace,omitempty"`
 	TaskFolderRoot        string                   `json:"task_folder_root,omitempty"`
 	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
-	BotID                 string                   `json:"bot_id,omitempty"` // the bot's chat and its work
+	BotID                 string                   `json:"bot_id,omitempty"`   // the bot's chat and its work
+	BotHost               string                   `json:"bot_host,omitempty"` // the computer that Bot lives on, empty for this one
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
 	ActiveThreadRef       string                   `json:"active_thread_ref"`
 	EarlierThreads        []ProviderThreadBinding  `json:"earlier_threads,omitempty"`       // threads a bot chat's New chat set aside, oldest first; their turns stay in its timeline
+	RetiredThreads        []ProviderThreadBinding  `json:"retired_threads,omitempty"`       // threads a rollback replaced; a branch may still be stored as a reference to them
+	Rollback              *SessionRollback         `json:"rollback,omitempty"`              // the last rollback, until the next message is sent
 	ContextClearedAtMs    int64                    `json:"context_cleared_at_ms,omitempty"` // last clear of the model's context; no turn before it is handed to a model again
 	PendingHandoff        *PendingHandoffState     `json:"pending_handoff,omitempty"`
 	OpeningThreadReadTool *bool                    `json:"-"`
@@ -702,7 +707,6 @@ func (s Session) ActiveEngine() string {
 		return EngineForProfile(ExecutionProfile{
 			Driver:             pt.Driver,
 			ProviderInstanceID: pt.ProviderInstanceID,
-			ServerID:           pt.ServerID,
 		})
 	}
 	return s.EffectiveEngine()
@@ -731,23 +735,14 @@ func (s Session) HasNativeThreadID(nativeID string) bool {
 	return false
 }
 
-// NativeThreadIDForInstance returns the most recent native thread bound to (driver, instanceID, serverID).
-func (s Session) NativeThreadIDForInstance(driver, instanceID, serverID string) (ProviderThreadBinding, bool) {
+// NativeThreadIDForInstance returns the most recent native thread bound to (driver, instanceID).
+func (s Session) NativeThreadIDForInstance(driver, instanceID string) (ProviderThreadBinding, bool) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	inst := strings.TrimSpace(instanceID)
-	normSrv := func(raw string) string {
-		t := strings.TrimSpace(raw)
-		if strings.EqualFold(t, "local") {
-			return ""
-		}
-		return t
-	}
-	srv := normSrv(serverID)
 	for i := len(s.ProviderThreads) - 1; i >= 0; i-- {
 		pt := s.ProviderThreads[i]
 		if strings.ToLower(pt.Driver) == drv &&
 			(inst == "" || pt.ProviderInstanceID == inst) &&
-			normSrv(pt.ServerID) == srv &&
 			pt.NativeThreadID != "" {
 			return pt, true
 		}
@@ -759,10 +754,10 @@ func (s Session) NativeThreadIDForInstance(driver, instanceID, serverID string) 
 func (s Session) NativeThreadIDForEngine(engine string) string {
 	drv, inst := DriverAndInstanceForEngine(engine)
 	if drv == DriverCodex || drv == DriverClaude || drv == DriverPi {
-		// Allow any instance of the same vendor driver on the same host (e.g. default or custom instance).
+		// Allow any instance of the same vendor driver (e.g. default or custom instance).
 		inst = ""
 	}
-	if pt, ok := s.NativeThreadIDForInstance(drv, inst, s.UserSelection.ServerID); ok {
+	if pt, ok := s.NativeThreadIDForInstance(drv, inst); ok {
 		return strings.TrimSpace(pt.NativeThreadID)
 	}
 	return ""
@@ -788,7 +783,6 @@ func (s Session) DistinctProviderEngines() []string {
 		add(EngineForProfile(ExecutionProfile{
 			Driver:             pt.Driver,
 			ProviderInstanceID: pt.ProviderInstanceID,
-			ServerID:           pt.ServerID,
 		}))
 	}
 	if len(out) > 0 || s.MessageCount > 0 || strings.TrimSpace(s.UserSelection.Driver) != "" {
@@ -797,21 +791,8 @@ func (s Session) DistinctProviderEngines() []string {
 	return out
 }
 
-// ForgetProviderThread drops a native provider thread that no longer exists.
-func (s *Session) ForgetProviderThread(nativeThreadID string) {
-	s.ProviderThreads = slices.DeleteFunc(s.ProviderThreads, func(pt ProviderThreadBinding) bool {
-		if pt.NativeThreadID != nativeThreadID {
-			return false
-		}
-		if pt.Ref == s.ActiveThreadRef {
-			s.ActiveThreadRef = ""
-		}
-		return true
-	})
-}
-
 // BindProviderThread idempotently records or activates a native provider thread on s.
-func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadID string, createdAt int64) ProviderThreadBinding {
+func (s *Session) BindProviderThread(driver, instanceID, nativeThreadID string, createdAt int64) ProviderThreadBinding {
 	nativeThreadID = strings.TrimSpace(nativeThreadID)
 	if nativeThreadID == "" {
 		if s.ProviderThreads == nil {
@@ -822,14 +803,12 @@ func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadI
 	norm := NormalizeExecutionProfile(ExecutionProfile{
 		Driver:             driver,
 		ProviderInstanceID: instanceID,
-		ServerID:           serverID,
 	})
 	for i := range s.ProviderThreads {
 		if s.ProviderThreads[i].NativeThreadID == nativeThreadID && s.ProviderThreads[i].Driver == norm.Driver {
 			if norm.ProviderInstanceID != "" {
 				s.ProviderThreads[i].ProviderInstanceID = norm.ProviderInstanceID
 			}
-			s.ProviderThreads[i].ServerID = norm.ServerID
 			s.ActiveThreadRef = s.ProviderThreads[i].Ref
 			return s.ProviderThreads[i]
 		}
@@ -862,7 +841,6 @@ func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadI
 		Ref:                    ref,
 		ProviderInstanceID:     norm.ProviderInstanceID,
 		Driver:                 norm.Driver,
-		ServerID:               norm.ServerID,
 		NativeThreadID:         nativeThreadID,
 		ThreadReadToolAttached: threadReadAttached,
 		CreatedAt:              createdAt,
@@ -878,7 +856,7 @@ func (s *Session) SetActiveNativeThreadID(nativeThreadID string) {
 		s.ClearActiveProviderThread()
 		return
 	}
-	s.BindProviderThread(s.UserSelection.Driver, s.UserSelection.ProviderInstanceID, s.UserSelection.ServerID, nativeThreadID, 0)
+	s.BindProviderThread(s.UserSelection.Driver, s.UserSelection.ProviderInstanceID, nativeThreadID, 0)
 }
 
 // ClearActiveProviderThread clears ActiveThreadRef and removes the active binding (e.g. on thread reset).

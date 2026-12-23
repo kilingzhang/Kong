@@ -28,7 +28,7 @@ const (
 	// thread resume for fork/rewind/review plus its follow-up work, and 20s for
 	// the thread list scan behind a history sync.
 	agentForkOpTimeout     = 45 * time.Second
-	agentRewindOpTimeout   = 45 * time.Second
+	agentRewindOpTimeout   = 75 * time.Second
 	agentSyncOpTimeout     = 25 * time.Second
 	agentReviewOpTimeout   = 35 * time.Second
 	agentSideChatOpTimeout = 30 * time.Second

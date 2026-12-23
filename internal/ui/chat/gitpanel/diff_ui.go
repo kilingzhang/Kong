@@ -118,7 +118,7 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 		}
 
 		if entry == nil || entry.loading {
-			ui.Column(ctx.Key("changes-diff-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
+			kit.ShowLoadingLate(ctx, ui.Column(ctx.Key("changes-diff-loading-"+blockID)).Fill().Center().Gap(8)).Children(func() {
 				kit.RenderPixelOrbitSpinner(ctx, 15, t.Dark, p, disableMotion)
 				ui.Text(ctx, tx.GitChangesLoadingDiff()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
 			})

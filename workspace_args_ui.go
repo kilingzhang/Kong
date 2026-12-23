@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	companionui "kong/internal/ui/chat/companion"
@@ -304,8 +305,8 @@ func (h *threadDetailsHost) OpenProjectPicker(blockID string) {
 func (h *threadDetailsHost) CheckoutPRInWorktree(blockID, sid, root, pid, sessionID, ref string) {
 	h.a.worktreeUI().CheckoutPR(blockID, sid, root, pid, sessionID, ref)
 }
-func (h *threadDetailsHost) RebindSessionToWorktree(blockID, sid, sessionID, wtPath, branch string) {
-	h.a.worktreeUI().RebindSession(blockID, sid, sessionID, wtPath, branch)
+func (h *threadDetailsHost) RebindSessionToWorktree(blockID, sessionID, wtPath, branch string) {
+	h.a.worktreeUI().RebindSession(blockID, sessionID, wtPath, branch)
 }
 func (h *threadDetailsHost) ForceRefreshSession(sid string) {
 	h.a.chatCtrl().AgentForceRefreshSession(sid)
@@ -360,7 +361,7 @@ func (h *threadDetailsHost) ClearComposerFocus(blockID string) {
 		pv.CompFocus.ComposerFocused = false
 	}
 }
-func (h *threadDetailsHost) ScheduledTasksForSession(sessionID string) (string, []agentproto.ScheduledTask, string) {
+func (h *threadDetailsHost) ScheduledTasksForSession(sessionID string) []agentchat.TaskOnServer {
 	return h.a.scheduledTasks().TasksForSession(sessionID)
 }
 func (h *threadDetailsHost) OpenScheduledTaskSettings(srvID, taskID string) {
@@ -486,8 +487,11 @@ func (h *toolCardsHost) BlockSessionID(blockID string) string {
 	}
 	return ""
 }
-func (h *toolCardsHost) BlockWorkspaceServerID(blockID string) string {
-	return h.a.blockWorkspaceServerIDByID(blockID)
+func (h *toolCardsHost) FilesServerID(blockID string) string {
+	return h.a.chatCtrl().FilesServerID(blockID)
+}
+func (h *toolCardsHost) FileServerID(blockID, path string) string {
+	return h.a.chatCtrl().FileServerID(blockID, path)
 }
 func (h *toolCardsHost) UsesGatewayFS(serverID string) bool {
 	return h.a.gwMgr().UsesGatewayFS(serverID)
@@ -581,6 +585,12 @@ func (h *toolCardsHost) OpenFilePreviewFromBlock(blockID, projectRoot string, ta
 }
 func (h *toolCardsHost) OpenImagePreviewFromThumb(label string, thumb *toolcards.ThumbEntry) {
 	h.a.openImagePreviewFromThumb(label, thumb, nil)
+}
+
+func (h *toolCardsHost) OpenImagePreviewSet(images []toolcards.PreviewImage, index int) {
+	h.a.openThumbPreviewSet(len(images), index, func(i int) (string, *chat.AgentThumbEntry) {
+		return images[i].Label, images[i].Load()
+	})
 }
 func (h *toolCardsHost) OpenVideoPreview(title, path, blockID, baseDir string) {
 	h.a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{

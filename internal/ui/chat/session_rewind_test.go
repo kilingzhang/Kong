@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -14,26 +13,13 @@ import (
 	"kong/internal/ui/kit"
 )
 
-type rewindTestGateway struct {
-	*historyTestGateway
-}
-
-func (g *rewindTestGateway) CallNodeRaw(_ context.Context, _, method string, params any) (json.RawMessage, error) {
-	if g.call != nil {
-		if err := g.call(method, params, nil); err != nil {
-			return nil, err
-		}
-	}
-	return json.RawMessage(`{}`), nil
-}
-
 type rewindTestHost struct {
 	*historyTestHost
 }
 
-func (h *rewindTestHost) RunOnCodexBinaryMain(fn func())                     { h.updates <- fn }
-func (h *rewindTestHost) AgentRunOnMain(fn func())                           { h.updates <- fn }
-func (h *rewindTestHost) SessionLayouts() map[string]*kit.SessionPaneLayout  { return nil }
+func (h *rewindTestHost) RunOnCodexBinaryMain(fn func())                      { h.updates <- fn }
+func (h *rewindTestHost) AgentRunOnMain(fn func())                            { h.updates <- fn }
+func (h *rewindTestHost) SessionLayouts() map[string]*kit.SessionPaneLayout   { return nil }
 func (h *rewindTestHost) FindParkedOrHiddenBlock(string, string) *kit.UIBlock { return nil }
 func (h *rewindTestHost) BlockWorkspaceServerIDByID(string) string            { return "" }
 
@@ -48,7 +34,7 @@ func newRewindTestController(t *testing.T) (*Controller, *rewindTestHost, *histo
 	gHost := &historyTestGatewayHost{host: host.historyTestHost}
 	p, rt := prefs.Default(), gateway.NewRuntime()
 	baseGW := &historyTestGateway{}
-	rt.Client = &rewindTestGateway{historyTestGateway: baseGW}
+	rt.Client = baseGW
 	mgr := gateway.NewManager(gateway.ManagerConfig{
 		RT:    &rt,
 		Prefs: &p,
@@ -129,7 +115,7 @@ func TestAgentRevertAndRollbackKeepTimelineWhenLiveSeqAdvancesDuringRewind(t *te
 
 			backend.call = func(method string, params, out any) error {
 				switch method {
-				case "agent.session.revert", "agent.session.rollback":
+				case "agent.session.rollback.apply":
 					rpcStarted <- struct{}{}
 					<-releaseRPC
 					*out.(*agentproto.HydrateResult) = rewindTestOneTurnHydrate(sessID, 11)
@@ -161,12 +147,12 @@ func TestAgentRevertAndRollbackKeepTimelineWhenLiveSeqAdvancesDuringRewind(t *te
 			)
 			if mode == "revert" {
 				restore := agentRestoreDraft{BlockID: blk.ID, Text: "second prompt"}
-				ctrl.agentRevertSession(sessID, "turn-2", &restore, func(err error) {
+				ctrl.agentRollbackSession(sessID, "turn-2", "", &restore, func(err error) {
 					doneCalled = true
 					doneErr = err
 				})
 			} else {
-				ctrl.agentRollbackSession(sessID, 1)
+				ctrl.agentRollbackSession(sessID, "", "", nil, nil)
 			}
 
 			<-rpcStarted
@@ -311,7 +297,7 @@ func TestAgentSlashRollbackGuardsAndClearsStaleAttach(t *testing.T) {
 
 	var rollbackRPCCalls int
 	backend.call = func(method string, _, _ any) error {
-		if method == "agent.session.rollback" {
+		if method == "agent.session.rollback.apply" {
 			rollbackRPCCalls++
 		}
 		return nil

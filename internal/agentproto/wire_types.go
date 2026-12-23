@@ -2,10 +2,39 @@ package agentproto
 
 import (
 	"errors"
-	"kong/internal/kongproto"
 	"slices"
 	"strings"
 )
+
+// TurnTranslation says whether a turn's message is translated before it goes to
+// the agent.
+type TurnTranslation uint8
+
+const (
+	// TranslationUnset sends the message as written. If it has to wait, it is
+	// translated when its turn comes.
+	TranslationUnset TurnTranslation = iota
+	// TranslationSkip sends the message as written, now or later.
+	TranslationSkip
+	// TranslationOnStart translates the message while the agent starts.
+	TranslationOnStart
+)
+
+// UserMessageTranslation is the setting for a person's own message, which is
+// translated unless they asked for the original.
+func UserMessageTranslation(skip bool) TurnTranslation {
+	if skip {
+		return TranslationSkip
+	}
+	return TranslationOnStart
+}
+
+func waitingTranslation(skip bool) TurnTranslation {
+	if skip {
+		return TranslationSkip
+	}
+	return TranslationUnset
+}
 
 // TurnOptions configures optional per-turn execution parameters.
 type TurnOptions struct {
@@ -32,7 +61,7 @@ type TurnOptions struct {
 	TitleSeed            string
 	ScheduledTaskID      string
 	FreshContext         bool
-	SkipTranslation      bool
+	Translation          TurnTranslation
 	ForceSelectionSwitch bool
 	FallbackTitleSeed    string             `json:"-"`
 	RuntimeModeOverride  string             `json:"-"`
@@ -64,7 +93,7 @@ func (o StartTurnOptions) ToTurnOptions() TurnOptions {
 		Mentions:             o.Mentions,
 		ScheduledTaskID:      o.ScheduledTaskID,
 		FreshContext:         o.FreshContext,
-		SkipTranslation:      o.SkipTranslation,
+		Translation:          waitingTranslation(o.SkipTranslation),
 		ForceSelectionSwitch: o.ForceSelectionSwitch,
 	}
 	if extra := strings.TrimSpace(o.ExtraContext); extra != "" {
@@ -97,7 +126,7 @@ func (o TurnOptions) ToStartTurnOptions(sessionID, prompt string) StartTurnOptio
 		ExtraContext:         extraContext,
 		ScheduledTaskID:      o.ScheduledTaskID,
 		FreshContext:         o.FreshContext,
-		SkipTranslation:      o.SkipTranslation,
+		SkipTranslation:      o.Translation == TranslationSkip,
 		ForceSelectionSwitch: o.ForceSelectionSwitch,
 	}
 }
@@ -116,7 +145,7 @@ func (qt QueuedTurn) ToTurnOptions() TurnOptions {
 		Mentions:        slices.Clone(qt.Mentions),
 		ScheduledTaskID: qt.ScheduledTaskID,
 		FreshContext:    qt.FreshContext,
-		SkipTranslation: qt.SkipTranslation,
+		Translation:     waitingTranslation(qt.SkipTranslation),
 	}
 	if extra := strings.TrimSpace(qt.ExtraContext); extra != "" {
 		opts.UserTurnContext = append(opts.UserTurnContext, extra)
@@ -146,11 +175,15 @@ func (qt QueuedTurn) ToStartTurnOptions(sessionID string) StartTurnOptions {
 	}
 }
 
-// OlderTurnsResult is one page of history older than the caller's oldest
-// loaded turn. HasMore reports that at least one older turn still exists.
+// OlderTurnsResult is one page of history older than what the caller holds:
+// the turns before its oldest one, HasMore reporting that older ones still
+// exist, or the steps of one turn before its oldest step.
 type OlderTurnsResult struct {
 	Turns   []HydrateTurn `json:"turns"`
 	HasMore bool          `json:"has_more,omitempty"`
+	// BeforeItemID repeats the step asked about when the page is that of one
+	// turn's earlier steps.
+	BeforeItemID string `json:"before_item_id,omitempty"`
 }
 
 // ItemDetailResult is a turn item in full, for one the session opened with
@@ -181,28 +214,28 @@ const (
 
 // CreateSessionOptions configures creation of a Schema v2 multi-engine session.
 type CreateSessionOptions struct {
-	DeviceRequirements  *kongproto.DeviceRequirements
-	ProjectID           string
-	Title               string
-	TitleAuto           bool
-	Model               string
-	ReasoningEffort     string
-	ServiceTier         string
-	ContextWindow       string
-	AlwaysThinking      *bool
-	Ultracode           bool
-	RuntimeMode         string
-	Engine              string
-	UserSelection       *ExecutionProfile
-	Lineage             *SessionLineage
-	Role                string
-	WorktreeLeaseID     string
-	WorktreePath        string
-	AttachedWorkspace   *kongproto.WorkspaceAttachment
-	Ephemeral           bool
-	WorkspaceAttachMode string
-	ScheduledTaskID     string
-	BotID               string
+	ProjectID string
+	// ProjectHost is the device ID of the computer that holds the project,
+	// when it is not this one.
+	ProjectHost     string
+	Title           string
+	TitleAuto       bool
+	Model           string
+	ReasoningEffort string
+	ServiceTier     string
+	ContextWindow   string
+	AlwaysThinking  *bool
+	Ultracode       bool
+	RuntimeMode     string
+	Engine          string
+	UserSelection   *ExecutionProfile
+	Lineage         *SessionLineage
+	Role            string
+	WorktreeLeaseID string
+	WorktreePath    string
+	ScheduledTaskID string
+	BotID           string
+	BotHost         string
 }
 
 // Selection returns the one execution profile a new session starts with.

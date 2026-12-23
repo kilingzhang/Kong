@@ -1,9 +1,15 @@
 package main
 
 import (
+	"errors"
+	"image/png"
 	"kong/internal/agentproto"
 	worktreeui "kong/internal/ui/chat/worktree"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -104,6 +110,105 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	})
 	if lbl == "" {
 		t.Fatalf("expected non-empty sidebar worktree label")
+	}
+}
+
+// TestBranchPickerKeepsItsListWhileSwitching checks that the branches stay in
+// place, out of reach, while one of them is checked out or the list is read
+// again, instead of making the popover collapse to a line and grow back.
+func TestBranchPickerKeepsItsListWhileSwitching(t *testing.T) {
+	a := newApp()
+	a.motion = int(kit.MotionOff)
+	tx := locales.In("en")
+	blk := &UIBlock{ID: "blk-busy"}
+	td := a.paneTD(blk.ID, true)
+	td.tdMenusA.BranchMenuOpen = true
+	td.wsGitA.BranchesRoot = "/tmp/repo"
+	for _, name := range []string{"main", "feat/one", "feat/two", "feat/three", "fix/four"} {
+		td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: name, Current: name == "main"})
+	}
+	td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: "origin/release", Remote: true})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme := c.Theme()
+		p := a.previewPalette(theme.Dark)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			anchor := ui.Box(c.Key("anchor")).Size(140, 26)
+			a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
+				Theme: theme, Palette: p, Tones: a.agentChatTones(theme, p), Surface: a.agentSurfaces(theme, p), Tx: tx,
+				Block: tdBlockRef(blk), State: td.tdState(), SID: localServerID, Root: "/tmp/repo",
+				Summary: kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", DefaultBranch: "main"},
+			}, anchor)
+		})
+	}, 420, 560)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
+
+	for _, wait := range []struct {
+		name, notice string
+		set          func(bool)
+	}{
+		{"switching", tx.WorkspaceSwitchingBranch(), func(on bool) { td.wsGitA.CheckoutBusy = on }},
+		{"reading again", tx.GitChangesLoading(), func(on bool) { td.wsGitA.BranchesLoading = on }},
+	} {
+		last, ok := tt.Find(tx.TdBranchStartFromRemote())
+		if !ok {
+			t.Fatalf("no list to begin with: %v", tt.Texts())
+		}
+		wait.set(true)
+		tt.Frame()
+		tt.Advance(time.Second)
+		if dir := os.Getenv("KONG_BRANCH_WAIT_DIR"); dir != "" {
+			f, err := os.Create(filepath.Join(dir, "branch-"+strings.ReplaceAll(wait.name, " ", "-")+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(png.Encode(f, tt.Image()), f.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !tt.HasText(wait.notice) || !tt.HasText("feat/one") {
+			t.Fatalf("%s: want the notice over the branches: %v", wait.name, tt.Texts())
+		}
+		if now, ok := tt.Find(tx.TdBranchStartFromRemote()); !ok || now != last {
+			t.Fatalf("%s: the end of the list moved from %v to %v", wait.name, last, now)
+		}
+		row, _ := tt.Find("feat/two")
+		tt.ClickAt(row.X+row.W/2, row.Y+row.H/2)
+		tt.Frame()
+		if td.wsGitA.BranchHold != "" {
+			t.Fatalf("%s: a branch could be picked meanwhile", wait.name)
+		}
+		wait.set(false)
+		tt.Frame()
+		if tt.HasText(wait.notice) {
+			t.Fatalf("%s: the notice stayed", wait.name)
+		}
+	}
+}
+
+// TestBranchPickerSaysWhyItHasNoBranches checks that a failed read of the
+// branches is told, instead of being asked again in every frame.
+func TestBranchPickerSaysWhyItHasNoBranches(t *testing.T) {
+	a := newApp()
+	a.motion = int(kit.MotionOff)
+	tx := locales.In("en")
+	blk := &UIBlock{ID: "blk-err"}
+	td := a.paneTD(blk.ID, true)
+	td.tdMenusA.BranchMenuOpen = true
+	td.wsGitA.BranchesErr = "not a repository any more"
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme := c.Theme()
+		p := a.previewPalette(theme.Dark)
+		anchor := ui.Box(c.Key("anchor")).Size(140, 26)
+		a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
+			Theme: theme, Palette: p, Tones: a.agentChatTones(theme, p), Surface: a.agentSurfaces(theme, p), Tx: tx,
+			Block: tdBlockRef(blk), State: td.tdState(), SID: localServerID, Root: "/tmp/repo",
+		}, anchor)
+	}, 420, 420)
+	tt.Frame()
+	if td.wsGitA.BranchesLoading || !tt.HasText("not a repository any more") {
+		t.Fatalf("loading=%v, texts=%v", td.wsGitA.BranchesLoading, tt.Texts())
 	}
 }
 

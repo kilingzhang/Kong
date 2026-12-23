@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"kong/internal/agentsvc"
@@ -22,14 +21,11 @@ import (
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/fake"
 	"kong/internal/agentsvc/pi"
-	"kong/internal/agentsvc/remote"
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/room"
 	"kong/internal/agentsvc/worktree"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
-	"kong/internal/transport/meshconn"
 )
 
 // SchedulingRuntimeOptions configures wiring concrete drivers, worktrees, ctrlmcp gateway,
@@ -40,7 +36,6 @@ type SchedulingRuntimeOptions struct {
 	Worktrees              agentsvc.WorktreeManager
 	DisableMCPHTTP         bool
 	SkipOrphanReclaim      bool
-	RemoteDialer           remote.ClientDialer
 	ClaudeProbe            agentproto.ClaudeProbeFunc
 	AntigravityConnFactory agentproto.AntigravityConnFactory
 	Rooms                  RoomRuntimeOptions
@@ -57,7 +52,7 @@ type SchedulingRuntime struct {
 	Room         *room.Module
 }
 
-// AttachSchedulingRuntime wires concrete drivers (codex, claude, acp, remote), worktree pool
+// AttachSchedulingRuntime wires concrete drivers (codex, claude, acp), worktree pool
 // (+ startup orphan reclamation), lazy HTTP ctrlmcp Gateway, HookChainRunner, built-in Goal,
 // Room, and Orchestrator modules, the control tools, slash command routing, and user-interjection
 // handling onto svc.
@@ -93,9 +88,11 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			sess, _, ok := svc.FindSessionAny(sessionID)
 			if !ok {
-				return nil, false
+				// A chat on another computer runs what belongs to the folder
+				// it works in here.
+				sess, _, ok = svc.LentSession(sessionID)
 			}
-			return &sess, true
+			return &sess, ok
 		},
 	})
 	if err != nil {
@@ -106,9 +103,15 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	// 3. HookChain + orthogonal built-in scheduler modules (Goal 10 -> Room 20 -> Orchestrator 30).
 	// The hook chain asks every module for pending work, so a Goal sleeps while its room has work.
 	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
-	goalMod := goal.New(svc)
+	var roomMod *room.Module
+	goalMod := goal.New(svc, goal.WithHold(func(sessionID string) string {
+		if roomMod.HoldsGoal(sessionID) {
+			return "the hive still has work: finish your part and end your turn, and Kong wakes you when the hive finishes"
+		}
+		return ""
+	}))
 	orcMod := orchestrator.New(svc)
-	roomMod := newRoomModule(svc, opts)
+	roomMod = newRoomModule(svc, goalMod, opts)
 	svc.SetBotRooms(roomMod.BotRoomLines)
 
 	hc.Register(goalMod)
@@ -160,9 +163,6 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			RuntimePath: func(ctx context.Context) string {
 				return svc.MergedRuntimePath(ctx)
 			},
-		}),
-		remote.NewDriver(remote.Options{
-			Dial: opts.RemoteDialer,
 		}),
 		fake.NewDemoDriver(svc, fakeAssetsDir, 75*time.Millisecond),
 	}
@@ -236,11 +236,11 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 	_ = gw.SetToolHandler(ctrlmcp.ToolBrowser, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleBrowser(ctx, caller.SessionID, args)
 	})
-	_ = gw.SetToolHandler(ctrlmcp.ToolHandOver, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return svc.HandleHandOver(caller.SessionID, args)
+	_ = gw.SetToolHandler(ctrlmcp.ToolHandOver, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleHandOver(ctx, caller.SessionID, args)
 	})
-	_ = gw.SetToolHandler(ctrlmcp.ToolSecretRequest, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return svc.HandleSecretRequest(caller.SessionID, args)
+	_ = gw.SetToolHandler(ctrlmcp.ToolSecretRequest, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleSecretRequest(ctx, caller.SessionID, args)
 	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolSecretRun, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleSecretRun(ctx, caller.SessionID, args)
@@ -274,10 +274,6 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 }
 
 func registerWorktreeTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
-	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeStatus, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return svc.HandleWorktreeStatusMCP(ctx, caller.SessionID, args)
-	})
-
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeHandoff, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleWorktreeHandoffMCP(ctx, caller.SessionID, args)
 	})
@@ -363,7 +359,7 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 		Action:        "list",
 		Risk:          agentproto.CapabilityRiskRead,
 		CLIExposed:    true,
-		Description:   "List scheduled tasks. Omit project_id for this session's project, or pass \"*\" for every project. Pass a scheduled_task_id to inspect a single task.",
+		Description:   "List scheduled tasks, those on the user's other computers included (computer names the one). Omit project_id for this session's project, or pass \"*\" for every project. Pass a scheduled_task_id to inspect a single task.",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string"},"scheduled_task_id":{"type":"string"}}}`),
 		ExposeToModel: exposeScheduledTaskTools,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
@@ -520,168 +516,4 @@ func (s *Server) Scheduling() *SchedulingRuntime {
 // AgentService returns the daemon's underlying *agentsvc.Service.
 func (s *Server) AgentService() *agentsvc.Service {
 	return s.agent
-}
-
-// dialRemoteAgentHost connects to a configured paired remote kongd host over kong.control.v1
-// for remote.Driver cross-host child execution, preferring the server's live PeerHub connection
-// and falling back to host-policy-filtered multi-channel dialing.
-func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remote.ControlClient, error) {
-	want := strings.TrimSpace(serverID)
-	if s.transports.peerHub != nil {
-		if _, ok := s.transports.peerHub.PeerClient(want); ok {
-			return &peerControlClient{hub: s.transports.peerHub, nodeID: want}, nil
-		}
-	}
-	if s.transports.hosts == nil {
-		return nil, fmt.Errorf("remote host store unavailable for %q", serverID)
-	}
-	out, err := s.transports.hosts.list()
-	if err != nil {
-		return nil, err
-	}
-	var found *kongproto.HostRecord
-	for i := range out.Hosts {
-		h := out.Hosts[i]
-		if h.Disabled {
-			continue
-		}
-		if h.ID == want || h.HostID == want || strings.EqualFold(h.Label, want) {
-			cp := h
-			found = &cp
-			break
-		}
-	}
-	if found == nil {
-		return nil, fmt.Errorf("remote host %q not found", serverID)
-	}
-	// A device is reached on its link; a server reached only by SSH gets an
-	// SSH link the client owns and closes.
-	var link meshconn.Link
-	endpoint := recordSSHEndpoint(*found)
-	if key := recordDeviceKey(*found); key != "" {
-		link = s.transports.links.Link(key)
-		endpoint = kongproto.FormatIrohP2PEndpoint(key)
-	}
-	if endpoint == "" {
-		return nil, fmt.Errorf("remote host %q has no device key or SSH endpoint", found.Label)
-	}
-	adapter := &remoteControlClientAdapter{
-		subs: make(map[uint64]remoteEventSub),
-	}
-	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Endpoint:    endpoint,
-		Link:        link,
-		HostLabel:   found.Label,
-		SSHAgent:    found.SSHAgent,
-		ClientLabel: "kongd-remote-driver",
-		ClientKind:  "agent",
-		OnEvent:     adapter.onEvent,
-		OnFlood: func(rec kongrpc.FloodRecord) {
-			s.recordFlood(peerDeviceID(*found), rec)
-		},
-		OnPause: func(rec kongrpc.PauseRecord) {
-			s.recordPause(peerDeviceID(*found), rec)
-		},
-		OnRequest: func(rec kongrpc.RequestRecord) {
-			s.recordRequest(peerDeviceID(*found), rec)
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	adapter.client = cli
-	return adapter, nil
-}
-
-// peerControlClient reaches a linked computer over the hub. The hub replaces
-// its connection whenever the link comes back, so every call asks for the
-// current one.
-type peerControlClient struct {
-	hub    *peerHub
-	nodeID string
-}
-
-func (c *peerControlClient) Call(ctx context.Context, method string, params any, result any) error {
-	cli, ok := c.hub.PeerClient(c.nodeID)
-	if !ok {
-		return kongproto.ErrLinkLost("the computer that runs the agent is offline")
-	}
-	return cli.Call(ctx, method, params, result)
-}
-
-func (c *peerControlClient) FollowSession(remoteSessionID string, onEvent func(agentproto.SessionEvent), onBack func(turnID string, caughtUp bool)) func() {
-	return c.hub.FollowPeerSession(c.nodeID, remoteSessionID, onEvent, onBack)
-}
-
-func (c *peerControlClient) Close(context.Context) error { return nil }
-
-type remoteEventSub struct {
-	sessionID string
-	handler   func(agentproto.SessionEvent)
-}
-
-// remoteControlClientAdapter owns a connection to a computer the hub is not
-// linked to.
-type remoteControlClientAdapter struct {
-	client *kongrpc.Client
-	mu     sync.RWMutex
-	nextID uint64
-	subs   map[uint64]remoteEventSub
-}
-
-func (a *remoteControlClientAdapter) Call(ctx context.Context, method string, params any, result any) error {
-	err := a.client.Call(ctx, method, params, result)
-	return err
-}
-
-func (a *remoteControlClientAdapter) FollowSession(remoteSessionID string, handler func(agentproto.SessionEvent), _ func(turnID string, caughtUp bool)) func() {
-	a.mu.Lock()
-	a.nextID++
-	id := a.nextID
-	a.subs[id] = remoteEventSub{
-		sessionID: strings.TrimSpace(remoteSessionID),
-		handler:   handler,
-	}
-	a.mu.Unlock()
-	return func() {
-		a.mu.Lock()
-		delete(a.subs, id)
-		a.mu.Unlock()
-	}
-}
-
-func (a *remoteControlClientAdapter) Close(ctx context.Context) error {
-	a.client.Close(ctx)
-	return nil
-}
-
-func (a *remoteControlClientAdapter) onEvent(ev kongrpc.SequencedEvent) {
-	switch ev.Type {
-	case "agent_session_event":
-		var sev agentproto.SessionEvent
-		if json.Unmarshal(ev.Data, &sev) == nil {
-			a.dispatch(sev)
-		}
-	case "agent_session_events_batch":
-		var batch []agentproto.SessionEvent
-		if json.Unmarshal(ev.Data, &batch) == nil {
-			for _, sev := range batch {
-				a.dispatch(sev)
-			}
-		}
-	}
-}
-
-func (a *remoteControlClientAdapter) dispatch(sev agentproto.SessionEvent) {
-	a.mu.RLock()
-	var matched []func(agentproto.SessionEvent)
-	for _, sub := range a.subs {
-		if sub.sessionID == "" || sub.sessionID == sev.SessionID {
-			matched = append(matched, sub.handler)
-		}
-	}
-	a.mu.RUnlock()
-	for _, fn := range matched {
-		fn(sev)
-	}
 }

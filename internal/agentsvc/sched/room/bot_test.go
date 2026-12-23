@@ -26,7 +26,9 @@ func botRoom(t *testing.T) (*Module, *fakeHost, string, *[]botTold) {
 	h.sessions["work"].BotID = "bot-1"
 	m, st := withStarter(t, h)
 	var told []botTold
-	m.tellBot = func(bot, room, text string, end bool) { told = append(told, botTold{bot, room, text, end}) }
+	m.tellBot = func(_ string, n agentproto.RoomBotNews) {
+		told = append(told, botTold{n.BotID, n.RoomID, n.Text, n.End})
+	}
 
 	if _, err := m.HandleTool(context.Background(), "chat", ToolOpen, json.RawMessage(`{"title":"Fix uploads","goal":"Stop the upload timeouts","with":[{}]}`)); err == nil || !strings.Contains(err.Error(), "project_id") {
 		t.Fatalf("a bot opened a room without naming the project: %v", err)

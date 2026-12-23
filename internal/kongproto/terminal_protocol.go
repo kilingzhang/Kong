@@ -20,40 +20,45 @@ const (
 const MaxInputChunkBytes = 512 << 10
 
 type SessionInfo struct {
-	ID             string    `json:"id"`
-	ProjectID      string    `json:"project_id,omitempty"`
-	AgentSessionID string    `json:"agent_session_id,omitempty"`
-	Title          string    `json:"title"`
-	Cwd            string    `json:"cwd"`
-	InitialCwd     string    `json:"initial_cwd"`
-	Shell          string    `json:"shell"`
-	Cols           int       `json:"cols"`
-	Rows           int       `json:"rows"`
-	Exited         bool      `json:"exited"`
-	ExitCode       int       `json:"exit_code"`
-	BellSeq        uint64    `json:"bell_seq,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             string `json:"id"`
+	ProjectID      string `json:"project_id,omitempty"`
+	AgentSessionID string `json:"agent_session_id,omitempty"`
+	// AgentSessionHost is the computer that keeps that chat, when it is not the
+	// one with the terminal.
+	AgentSessionHost string    `json:"agent_session_host,omitempty"`
+	Title            string    `json:"title"`
+	Cwd              string    `json:"cwd"`
+	InitialCwd       string    `json:"initial_cwd"`
+	Shell            string    `json:"shell"`
+	Cols             int       `json:"cols"`
+	Rows             int       `json:"rows"`
+	Exited           bool      `json:"exited"`
+	ExitCode         int       `json:"exit_code"`
+	BellSeq          uint64    `json:"bell_seq,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type CreateParams struct {
-	ID             string   `json:"id,omitempty"`
-	ProjectID      string   `json:"project_id,omitempty"`
-	AgentSessionID string   `json:"agent_session_id,omitempty"`
-	Cwd            string   `json:"cwd,omitempty"`
-	Command        []string `json:"command,omitempty"`
-	Env            []string `json:"env,omitempty"`
-	Cols           int      `json:"cols,omitempty"`
-	Rows           int      `json:"rows,omitempty"`
-	Scrollback     int      `json:"scrollback,omitempty"`
-	Cursor         string   `json:"cursor,omitempty"` // "block"|"bar"|"underline"
-	NoBlink        bool     `json:"no_blink,omitempty"`
+	ID               string   `json:"id,omitempty"`
+	ProjectID        string   `json:"project_id,omitempty"`
+	AgentSessionID   string   `json:"agent_session_id,omitempty"`
+	AgentSessionHost string   `json:"agent_session_host,omitempty"`
+	Cwd              string   `json:"cwd,omitempty"`
+	Command          []string `json:"command,omitempty"`
+	Env              []string `json:"env,omitempty"`
+	Cols             int      `json:"cols,omitempty"`
+	Rows             int      `json:"rows,omitempty"`
+	Scrollback       int      `json:"scrollback,omitempty"`
+	Cursor           string   `json:"cursor,omitempty"` // "block"|"bar"|"underline"
+	NoBlink          bool     `json:"no_blink,omitempty"`
 }
 
 // BindSessionParams binds an existing PTY terminal to an owning Agent Session.
 type BindSessionParams struct {
-	TerminalID     string `json:"terminal_id"`
-	AgentSessionID string `json:"agent_session_id"`
+	TerminalID       string `json:"terminal_id"`
+	AgentSessionID   string `json:"agent_session_id"`
+	AgentSessionHost string `json:"agent_session_host,omitempty"`
 }
 
 type ResizeParams struct {

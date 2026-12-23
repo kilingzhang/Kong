@@ -57,7 +57,6 @@ type usageLimitMockSession struct {
 
 func (s *usageLimitMockSession) Driver() string             { return agentproto.DriverClaude }
 func (s *usageLimitMockSession) ProviderInstanceID() string { return "claude:work" }
-func (s *usageLimitMockSession) ServerID() string           { return "" }
 func (s *usageLimitMockSession) NativeThreadID() string     { return "thr-rl-1" }
 func (s *usageLimitMockSession) Cwd() string                { return "" }
 func (s *usageLimitMockSession) RuntimeMode() string        { return "full-access" }

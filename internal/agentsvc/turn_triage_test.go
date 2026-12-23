@@ -79,7 +79,7 @@ func TestHydrateBackfillsTriageSummaryMarkdownWithoutTouchingIndexOrder(t *testi
 	sess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineFake})
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(current *agentproto.Session) {
 		current.UserSelection = agentproto.ExecutionProfile{Driver: agentproto.EngineFake}
-		current.BindProviderThread(agentproto.EngineFake, "", "", "thread-1", current.UpdatedAt)
+		current.BindProviderThread(agentproto.EngineFake, "", "thread-1", current.UpdatedAt)
 		current.Triage = &agentproto.SessionTriageState{Tier: agentproto.TriageTierFYI, Summary: "legacy digest **with markers**", TurnID: "turn-1"}
 	})
 	if err != nil {

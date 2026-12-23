@@ -38,9 +38,9 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 
 	// Bind 3 distinct engines on the same Session (Antigravity, Claude, OpenCode ACP).
 	updated, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 2000)
-		st.BindProviderThread(agentproto.DriverACP, "acp:opencode", "", "oc-thr-1", 4000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr-1", 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-1", 2000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:opencode", "oc-thr-1", 4000)
 		st.UserSelection = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 			Driver:             agentproto.DriverACP,
 			ProviderInstanceID: "acp:opencode",
@@ -202,7 +202,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr-1", 1000)
 		st.MessageCount = 1
 	})
 	if err != nil {
@@ -244,7 +244,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 
 	// 2. Claude completes turn 2, then user switches BACK to Antigravity -> delta_since_target_last_seen!
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-2", 2000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-2", 2000)
 		st.UserSelection = claudeProfile
 		st.MessageCount = 2
 	})
@@ -320,7 +320,7 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 
 	// 2. Started session: same-engine model/effort persists immediately.
 	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-1", 1000)
 		st.MessageCount = 1
 	})
 	if err != nil {
@@ -435,7 +435,7 @@ func TestSwitchAgentAfterFullRewindStartsFreshSession(t *testing.T) {
 			sess, _, err := svc.store.UpdateSession(created.ID, func(st *agentproto.Session) {
 				st.MessageCount = 0
 				if tc.keepStale {
-					st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "codex-thr-empty", 1000)
+					st.BindProviderThread(agentproto.DriverCodex, "codex:default", "codex-thr-empty", 1000)
 				} else {
 					st.ProviderThreads = nil
 					st.ActiveThreadRef = ""
@@ -533,7 +533,6 @@ type crossEngineSteerMockSession struct {
 
 func (s *crossEngineSteerMockSession) Driver() string             { return s.drv.name }
 func (s *crossEngineSteerMockSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
-func (s *crossEngineSteerMockSession) ServerID() string           { return s.cfg.ServerID }
 func (s *crossEngineSteerMockSession) NativeThreadID() string {
 	return "thr-" + s.drv.name + "-" + s.cfg.SessionID
 }
@@ -1066,9 +1065,9 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	}
 
 	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 2000)
-		st.BindProviderThread(agentproto.DriverACP, "acp:opencode", "", "oc-thr-1", 4000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr-1", 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-1", 2000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:opencode", "oc-thr-1", 4000)
 		st.UserSelection = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 			Driver:             agentproto.DriverACP,
 			ProviderInstanceID: "acp:opencode",
@@ -1180,7 +1179,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	}
 
 	// 2. Revert before turn-2-claude -> atomically trims BOTH turn-2-claude AND turn-3-agy across engines!
-	revRes, err := svc.RevertSession(context.Background(), sess.ID, "turn-2-claude")
+	revRes, err := svc.RevertSession(context.Background(), sess.ID, "turn-2-claude", "")
 	if err != nil {
 		t.Fatalf("RevertSession(turn-2-claude): %v", err)
 	}
@@ -1312,9 +1311,9 @@ func TestMultiEngineLoadOlderTurnsAndLocalFirstSingleTurnLookup(t *testing.T) {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-me", 1000)
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-me", 2000)
-		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "codex-thr-me", 3000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "claude-thr-me", 1000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "agy-thr-me", 2000)
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "codex-thr-me", 3000)
 		st.UserSelection = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
 			Driver:             agentproto.DriverCodex,
 			ProviderInstanceID: "codex:default",

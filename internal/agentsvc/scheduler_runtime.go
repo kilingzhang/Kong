@@ -28,7 +28,6 @@ type managedProviderSession struct {
 	// on another computer and ps only passes its turns on.
 	driverName     string
 	providerInstID string
-	serverID       string
 	cwd            string
 	runtimeMode    string
 	model          string
@@ -300,6 +299,11 @@ func (s *Service) pauseActiveGoalOnKernelStop(sessionID, title, reason string) {
 }
 
 func (s *Service) resolveSessionCwd(sess agentproto.Session, proj agentproto.Project) string {
+	if sess.ProjectHost != "" {
+		// The other computer mounts the right checkout; its paths mean
+		// something else here.
+		return sess.MountRoot()
+	}
 	if leaseID := strings.TrimSpace(sess.WorktreeLeaseID); leaseID != "" {
 		if wt := s.Worktrees(); wt != nil {
 			if lease, ok := wt.Get(leaseID); ok && strings.TrimSpace(lease.Path) != "" {
@@ -354,6 +358,14 @@ func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt
 	// commands must not silently drop.
 	hasNonText := len(cleanAttachments) > 0 || len(cleanMedia) > 0 || len(cleanSkills) > 0
 
+	if opts.Translation == agentproto.TranslationOnStart && strings.HasPrefix(strings.TrimSpace(prompt), "/") {
+		// A command may go on as another prompt, so what is sent is settled here.
+		if err := s.startPromptTranslation(ctx, sessionID, prompt, opts).apply(&prompt, &opts); err != nil {
+			sess, _, _ := s.store.FindSession(sessionID)
+			return sess, "", err
+		}
+		opts.Translation = agentproto.TranslationUnset
+	}
 	if !opts.IsSchedulerTurn {
 		if s.hasRegisteredSlashHandlers() {
 			cmdRes, err := s.dispatchSlashCommand(ctx, sessionID, prompt, hasNonText)
@@ -665,7 +677,7 @@ func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueu
 	}
 	s.sched.schedMu.Unlock()
 	s.applyTurnCompletionState(cfg, holdRunning)
-	s.handleScheduledTaskTurnCompleted(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg)
+	s.noteScheduledTurnEnded(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg)
 	return holdRunning
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"strings"
 )
 
 // SettledTier defines the deterministic cascade priority when a turn settles (P1 -> P2 -> P3 -> P4).
@@ -145,6 +146,21 @@ type TurnOutcome struct {
 	SkipMissingReplyContinue bool                        `json:"-"`
 	Origin                   string                      `json:"origin,omitempty"` // TurnOrigin* of the turn's first prompt
 	Refs                     []string                    `json:"refs,omitempty"`   // what the events that started the turn are tracked by
+	stoppedBy                string                      // the reason kind when Kong stopped the turn
+}
+
+// ProjectAway reports whether the turn could not go on without the computer of
+// its project.
+func (o TurnOutcome) ProjectAway() bool { return o.stoppedBy == turnStopProjectAway }
+
+// lastMessage is what a turn said last: its final reply, or all it said
+// when it ended without one.
+func (o TurnOutcome) lastMessage() string {
+	return firstNonEmptyString(strings.TrimSpace(o.AssistantItemText), o.AssistantText)
+}
+
+func (o TurnOutcome) completed() bool {
+	return strings.EqualFold(strings.TrimSpace(o.Status), "completed")
 }
 
 // SettledAction describes the winning continuation, failover, or rest action from OnTurnSettled.

@@ -13,12 +13,11 @@ type agentProjectFilterPopoverArgs struct {
 	t     *ui.Theme
 	p     kit.Palette
 	tones kit.AgentTones
-	m     kit.UIMetrics
 	tx    locales.Messages
 }
 
 func (s *Controller) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFilterPopoverArgs, triggerAnchor, layoutAnchor ui.Element) {
-	t, p, tones, m, tx := args.t, args.p, args.tones, args.m, args.tx
+	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	surf := s.h.AgentSurfaces(t, p)
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 
@@ -31,10 +30,10 @@ func (s *Controller) renderAgentProjectFilterPopover(c *ui.Context, args agentPr
 		c.OnWindowShortcut(0, ui.KeyEscape, func() { s.search.ProjectFilterOpen = false })
 		if s.h.HasRemoteHosts() {
 			if s.search.MachineFilterPicking {
-				s.renderSidebarMachineChoices(c, t, p, tones, m, tx)
+				s.renderSidebarMachineChoices(c, t, p, tones, tx)
 				return
 			}
-			s.renderSidebarMachineScope(c, t, p, tones, m, tx)
+			s.renderSidebarMachineScope(c, t, p, tones, tx)
 		}
 		projectsInScope := func(query string) []agentproto.Project {
 			return slices.DeleteFunc(s.h.FilteredProjects(query), func(proj agentproto.Project) bool {
@@ -89,9 +88,9 @@ func (s *Controller) renderAgentProjectFilterPopover(c *ui.Context, args agentPr
 	})
 }
 
-func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages, activeSessionID string) {
+func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, activeSessionID string) {
 	sideTones := kit.AgentSidebarTextTones(t, p)
-	s.renderAgentSidebarSearchControls(c, t, p, m, tx, sideTones)
+	s.renderAgentSidebarSearchControls(c, t, p, tx, sideTones)
 	matches := s.h.MatchingSessions(*s.searchQuery)
 	if len(matches) == 0 {
 		ui.Column(c.Key("sidebar-search-empty")).Padding(12, 10).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
@@ -152,7 +151,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 		searchViewH = winH - 160
 	}
 	searchScrollY := s.shelves.SidebarSearchScroll.Y
-	rowH := s.sidebarSessionRowHeight(c, m, false)
+	rowH := s.sidebarSessionRowHeight(c, false)
 	const searchGap = float32(2)
 	overscan := max(float32(280), searchViewH*0.55)
 	if s.h.UseTouchUI(c) {
@@ -175,7 +174,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 			semantic = hit.Source == "semantic"
 		}
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
-			t: t, p: p, m: m, tx: tx, sess: sess, active: sess.ID == activeSessionID,
+			t: t, p: p, tx: tx, sess: sess, active: sess.ID == activeSessionID,
 			keyPrefix: "search-sess-", searchHighlighted: i == hlIdx, recentPosition: -1, previews: &previews,
 			searchSubtitle: subtitle, searchSemantic: semantic,
 		})
@@ -215,7 +214,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 }
 
 func (s *Controller) renderAgentSidebarSearchControls(
-	c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages, sideTones kit.AgentSidebarTones,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, sideTones kit.AgentSidebarTones,
 ) {
 	q := strings.TrimSpace(*s.searchQuery)
 	scope := s.h.SessionSearchScope()

@@ -66,7 +66,7 @@ func (w *askWorld) root(title string) agentproto.Session {
 	if err != nil {
 		w.t.Fatalf("CreateSession %s: %v", title, err)
 	}
-	if _, _, err := w.svc.StartTurnWithOptions(context.Background(), sess.ID, "Do the work", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+	if _, _, err := w.svc.StartTurnWithOptions(context.Background(), sess.ID, "Do the work", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 		w.t.Fatalf("StartTurn %s: %v", title, err)
 	}
 	w.turn(sess.ID)
@@ -318,8 +318,8 @@ func TestHaveAnotherAgentCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckReply: %v", err)
 	}
-	if checker.RuntimeMode != agentproto.RuntimeModeReadOnly || checker.Lineage.SpawnedBySessionID != lead.ID {
-		t.Fatalf("expected a read-only checker spawned by the session, got mode=%q lineage=%+v", checker.RuntimeMode, checker.Lineage)
+	if checker.RuntimeMode != lead.RuntimeMode || checker.Lineage.SpawnedBySessionID != lead.ID {
+		t.Fatalf("expected a checker in the session's mode %q spawned by it, got mode=%q lineage=%+v", lead.RuntimeMode, checker.RuntimeMode, checker.Lineage)
 	}
 	w.turn(checker.ID)
 	if p := w.prompt(checker.ID, 0); !strings.Contains(p, fmt.Sprintf("session_read(session_id=%q)", lead.ID)) {

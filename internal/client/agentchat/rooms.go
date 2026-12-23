@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ type RoomsHost interface {
 	NormalizeServerID(serverID string) string
 	QualifyServerEntityID(serverID, rawID string) string
 	SplitServerEntityID(id string) (serverID, rawID string)
+	// ServerIDForDevice is what the app calls the computer with a host id.
+	ServerIDForDevice(hostID string) string
 	HasControlBackendFor(serverID string) bool
 	ServerIDs() []string
 	RunAgentRPC(fn func())
@@ -40,6 +43,13 @@ type RoomEntry struct {
 	// Records are loaded once something shows the room, up to ReadSeq.
 	Records []agentproto.RoomRecord
 	ReadSeq int64
+	// Starting marks a room the person opened here just now: it shows while
+	// its computer starts the members, as that computer is about to say it.
+	Starting bool
+	// sent is the room as its computer sent it.
+	sent agentproto.Room
+	// drafted says Records are the app's own, until the computer's are read.
+	drafted bool
 	loading bool
 	watched bool
 }
@@ -135,7 +145,7 @@ func (c *RoomsController) changed() {
 
 // syncConnections loads the rooms of newly connected computers.
 func (c *RoomsController) syncConnections() {
-	live := map[string]bool{}
+	live, came := map[string]bool{}, false
 	for _, sid := range c.host.ServerIDs() {
 		sid = c.host.NormalizeServerID(sid)
 		if !c.host.HasControlBackendFor(sid) {
@@ -144,7 +154,7 @@ func (c *RoomsController) syncConnections() {
 		live[sid] = true
 		st := c.server(sid)
 		if !st.connected {
-			st.connected, st.loaded = true, false
+			st.connected, st.loaded, came = true, false, true
 		}
 		if !st.loaded && !st.loading {
 			c.load(sid)
@@ -153,6 +163,12 @@ func (c *RoomsController) syncConnections() {
 	for sid, st := range c.servers {
 		if !live[sid] && st.connected {
 			st.connected = false
+		}
+		for _, e := range st.rooms {
+			if came && !e.Starting {
+				// The app may know the computer of a member's chat only now.
+				e.Room = c.named(sid, e.sent)
+			}
 		}
 	}
 }
@@ -176,8 +192,8 @@ func (c *RoomsController) load(sid string) {
 			seen[r.ID] = true
 			c.apply(sid, r)
 		}
-		for id := range st.rooms {
-			if !seen[id] {
+		for id, e := range st.rooms {
+			if !seen[id] && !e.Starting {
 				delete(st.rooms, id)
 			}
 		}
@@ -193,22 +209,38 @@ func (c *RoomsController) apply(sid string, r agentproto.Room) *RoomEntry {
 		e = &RoomEntry{Key: c.host.QualifyServerEntityID(sid, r.ID), ServerID: sid}
 		st.rooms[r.ID] = e
 	}
-	if r.ProjectID != "" {
-		r.ProjectID = c.host.QualifyServerEntityID(sid, r.ProjectID)
-	}
-	if r.Home != "" {
-		r.Home = c.host.QualifyServerEntityID(sid, r.Home)
-	}
-	for i := range r.Members {
-		if r.Members[i].SessionID != "" {
-			r.Members[i].SessionID = c.host.QualifyServerEntityID(sid, r.Members[i].SessionID)
-		}
-	}
-	e.Room = r
+	e.Room, e.sent, e.Starting = c.named(sid, r), r, false
 	if e.watched {
 		c.fetchRecords(e)
 	}
 	return e
+}
+
+// named is a room of the computer sid with the ids the app uses. A member's
+// chat is on the computer that runs its agent.
+func (c *RoomsController) named(sid string, r agentproto.Room) agentproto.Room {
+	if r.ProjectID != "" {
+		r.ProjectID = c.host.QualifyServerEntityID(sid, r.ProjectID)
+	}
+	home := r.Home
+	if home != "" {
+		r.Home = c.host.QualifyServerEntityID(sid, home)
+	}
+	r.Members = slices.Clone(r.Members)
+	for i, m := range r.Members {
+		if m.SessionID == "" {
+			continue
+		}
+		at := sid
+		if m.ChatHost != "" {
+			at = c.host.ServerIDForDevice(m.ChatHost)
+		}
+		r.Members[i].SessionID = c.host.QualifyServerEntityID(at, m.SessionID)
+		if m.SessionID == home {
+			r.Home = r.Members[i].SessionID
+		}
+	}
+	return r
 }
 
 // HandleServerEvent applies agent_room_changed from a computer. It reports
@@ -230,8 +262,15 @@ func (c *RoomsController) HandleServerEvent(serverID string, raw json.RawMessage
 	return true
 }
 
-// Rooms lists every known room, the most recently changed first.
+// Rooms lists every known room, the most recently changed first. One that is
+// still starting is not a room yet.
 func (c *RoomsController) Rooms() []*RoomEntry {
+	return slices.DeleteFunc(c.Shown(), func(e *RoomEntry) bool { return e.Starting })
+}
+
+// Shown lists the rooms as Rooms does, with those still starting: a list shows
+// them from the moment the person sent their first message.
+func (c *RoomsController) Shown() []*RoomEntry {
 	if c == nil {
 		return nil
 	}
@@ -290,6 +329,27 @@ func (c *RoomsController) ForSession(sessionID string) (*RoomEntry, agentproto.R
 	return best, bestMem, best != nil
 }
 
+// WorksIn finds the hive a chat is in now: one that has not ended and that the
+// chat has not left. Such a chat starts no other hive.
+func (c *RoomsController) WorksIn(sessionID string) (*RoomEntry, bool) {
+	if c == nil || sessionID == "" {
+		return nil, false
+	}
+	for _, st := range c.servers {
+		for _, e := range st.rooms {
+			if e.State == agentproto.RoomStateEnded {
+				continue
+			}
+			for _, m := range e.Members {
+				if m.SessionID == sessionID && !m.Left {
+					return e, true
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
 // ForHome finds the group a chat became: the room whose home is the
 // session and that has not ended. An ended room hands the chat back to its
 // own transcript (docs/specs/hive.md 3).
@@ -324,15 +384,22 @@ func (c *RoomsController) Watch(key string) {
 
 // fetchRecords reads the records the app has not read yet, a frame at a time.
 func (c *RoomsController) fetchRecords(e *RoomEntry) {
-	if e.loading || e.ReadSeq >= e.LastSeq {
+	if e.loading || e.Starting || e.ReadSeq >= e.LastSeq && !e.drafted {
 		return
 	}
 	e.loading = true
+	after := e.ReadSeq
+	if e.drafted {
+		after = 0
+	}
 	var out agentproto.RoomDelta
-	c.call(e.ServerID, "agent.room.delta", 30*time.Second, map[string]any{"room_id": e.ID, "after_seq": e.ReadSeq}, &out, func(err error) {
+	c.call(e.ServerID, "agent.room.delta", 30*time.Second, map[string]any{"room_id": e.ID, "after_seq": after}, &out, func(err error) {
 		e.loading = false
 		if err != nil {
 			return
+		}
+		if e.drafted && len(out.Records) > 0 {
+			e.Records, e.ReadSeq, e.drafted = nil, 0, false
 		}
 		for _, rec := range out.Records {
 			if rec.Seq > e.ReadSeq {
@@ -350,19 +417,75 @@ func (c *RoomsController) fetchRecords(e *RoomEntry) {
 	})
 }
 
-// Open opens a room for the person on the computer of the project, or of
-// the chat it opens from.
+// Expect shows the room in asks for before its computer has opened it: the
+// person's message and the members on their way. Open is called next; the
+// computer's own word then takes its place, or it goes when that fails.
+func (c *RoomsController) Expect(in RoomOpenRequest, nowMs int64) *RoomEntry {
+	sid, _ := c.openPayload(in)
+	mode := in.Mode
+	if mode == "" {
+		mode = agentproto.RoomModeSplit
+	}
+	members := in.With
+	if in.SessionID != "" {
+		members = append([]RoomWith{in.Opener}, members...)
+	}
+	r := agentproto.Room{
+		ID: in.ID, ProjectID: in.ProjectID, Title: in.Title, Goal: in.Goal, Mode: mode, State: agentproto.RoomStateWorking,
+		Home: in.SessionID, OpenedAtMs: nowMs, ChangedMs: nowMs,
+	}
+	if r.Title == "" {
+		r.Title = agentproto.RoomTitle(in.Goal)
+	}
+	records := []agentproto.RoomRecord{{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Title: r.Title, Goal: in.Goal, Mode: mode}}}
+	for i, w := range members {
+		m := agentproto.RoomMember{ID: "m" + strconv.Itoa(i+1), Name: w.Name, Agent: w.Agent, Model: w.Model}
+		if i == 0 {
+			m.SessionID, r.Lead, r.Opener = in.SessionID, m.ID, m.ID
+		}
+		r.Members = append(r.Members, m)
+		records = append(records, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &m})
+	}
+	for i := range records {
+		records[i].Seq, records[i].AtMs = int64(i+1), nowMs
+	}
+	r.LastSeq = int64(len(records))
+	e := &RoomEntry{
+		Room: r, Key: c.host.QualifyServerEntityID(sid, in.ID), ServerID: sid,
+		Records: records, ReadSeq: r.LastSeq, Starting: true, drafted: true,
+	}
+	c.server(sid).rooms[in.ID] = e
+	c.changed()
+	return e
+}
+
+// Open opens a room for the person on the computer of the project.
 func (c *RoomsController) Open(in RoomOpenRequest, onDone func(*RoomEntry, error)) {
 	sid, payload := c.openPayload(in)
 	var out struct {
 		Room agentproto.Room `json:"room"`
 	}
 	c.call(sid, "agent.room.open", 60*time.Second, payload, &out, func(err error) {
+		rooms := c.server(sid).rooms
 		if err != nil {
+			e := rooms[in.ID]
+			switch {
+			case e != nil && !e.Starting:
+				// The answer got lost, but the computer has told of the room.
+				err = nil
+			case e != nil:
+				delete(rooms, in.ID)
+				c.changed()
+				e = nil
+			}
 			if onDone != nil {
-				onDone(nil, err)
+				onDone(e, err)
 			}
 			return
+		}
+		if e := rooms[in.ID]; e != nil && e.Starting && out.Room.ID != in.ID {
+			// A computer with an older Kong gives the room an id of its own.
+			delete(rooms, in.ID)
 		}
 		e := c.apply(sid, out.Room)
 		c.changed()
@@ -372,9 +495,12 @@ func (c *RoomsController) Open(in RoomOpenRequest, onDone func(*RoomEntry, error
 	})
 }
 
-// RoomOpenRequest is what the open sheet asks for. ProjectID and SessionID
-// are app ids.
+// RoomOpenRequest is a room the person starts. ProjectID and SessionID are
+// app ids.
 type RoomOpenRequest struct {
+	// ID is the room's id, picked here so that its members show with their
+	// names before it is open (agentproto.NewRoomID).
+	ID        string
 	ProjectID string
 	SessionID string
 	Title     string
@@ -382,7 +508,14 @@ type RoomOpenRequest struct {
 	Mode      string
 	Files     string
 	With      []RoomWith
-	Starters  []string
+	// KeepGoing also sets the job as a Goal on the lead.
+	KeepGoing bool
+	// RuntimeMode is the permission mode of the members of a fresh room; one
+	// that opens from a chat has the chat's.
+	RuntimeMode string
+	// Opener is the chat's own agent, the first member of a room that opens
+	// from a chat. Its computer knows it; it is only for Expect.
+	Opener RoomWith
 }
 
 // RoomWith is one member asked for: an agent on a computer, by its name or
@@ -399,24 +532,26 @@ type RoomWith struct {
 func (c *RoomsController) openPayload(in RoomOpenRequest) (string, map[string]any) {
 	sid := ""
 	payload := map[string]any{"title": in.Title, "goal": in.Goal, "with": in.With}
-	if in.ProjectID != "" {
-		psid, raw := c.host.SplitServerEntityID(in.ProjectID)
-		sid = psid
-		payload["project_id"] = raw
+	if in.ID != "" {
+		payload["id"] = in.ID
+	}
+	if in.KeepGoing {
+		payload["keep_going"] = true
+	}
+	if in.RuntimeMode != "" {
+		payload["runtime_mode"] = in.RuntimeMode
 	}
 	if in.SessionID != "" {
-		ssid, raw := c.host.SplitServerEntityID(in.SessionID)
-		sid = ssid
-		payload["session_id"] = raw
+		sid, payload["session_id"] = c.host.SplitServerEntityID(in.SessionID)
+	}
+	if in.ProjectID != "" {
+		sid, payload["project_id"] = c.host.SplitServerEntityID(in.ProjectID)
 	}
 	if in.Mode != "" {
 		payload["mode"] = in.Mode
 	}
 	if in.Files != "" {
 		payload["files"] = in.Files
-	}
-	if len(in.Starters) > 0 {
-		payload["starters"] = in.Starters
 	}
 	return c.host.NormalizeServerID(sid), payload
 }

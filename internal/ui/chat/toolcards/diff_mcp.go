@@ -506,9 +506,32 @@ type mcpMediaRowOpts struct {
 func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
 	p, tones, ct, tx := o.p, o.tones, o.ct, o.tx
 	blockID, projectRoot, itemKey, rPad, mediaItems := o.blockID, o.projectRoot, o.itemKey, o.rPad, o.mediaItems
-	serverID := ctrl.host.BlockWorkspaceServerID(blockID)
-	remote := ctrl.host.UsesGatewayFS(serverID)
+	remote := ctrl.host.UsesGatewayFS(ctrl.host.FilesServerID(blockID))
 	ui.Row(c.Key("mcp-media-"+itemKey)).Padding(7, rPad, 7, 9).Wrap().Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
+		openRowImage := func(at int) {
+			var images []PreviewImage
+			index := 0
+			for idx, m := range mediaItems {
+				label := ctrl.host.MediaDisplayName(tx, m)
+				var image PreviewImage
+				switch media := ctrl.resolveToolFileMedia(m.Path, projectRoot, remote); {
+				case media.kind == mediaImage:
+					image = ctrl.fileImage(ctrl.host.FileServerID(blockID, media.path), projectRoot, media, label)
+				case media.kind == mediaNone && mediaIsImage(m):
+					src := kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
+					image = PreviewImage{Label: label, Load: func() *ThumbEntry {
+						return ctrl.LoadImageThumbForBlock(blockID, src)
+					}}
+				default:
+					continue
+				}
+				if idx == at {
+					index = len(images)
+				}
+				images = append(images, image)
+			}
+			ctrl.host.OpenImagePreviewSet(images, index)
+		}
 		for idx, mItem := range mediaItems {
 			m := mItem
 			src := kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
@@ -517,8 +540,9 @@ func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
 			if media := ctrl.resolveToolFileMedia(m.Path, projectRoot, remote); media.kind != mediaNone {
 				ctrl.renderToolFileMedia(c, toolMediaArgs{
 					p: p, tones: tones, tx: tx,
-					serverID: serverID, blockID: blockID, baseDir: projectRoot,
+					serverID: ctrl.host.FileServerID(blockID, media.path), blockID: blockID, baseDir: projectRoot,
 					key: tileKey, label: label, media: media,
+					openImage: func() { openRowImage(idx) },
 				})
 				continue
 			}
@@ -529,7 +553,9 @@ func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
 				Size(120, 84).Radius(6).Clip().Center().
 				Background(tones.CardBg).Border(0.5, ct.Sep).Label(label)
 			tile.OnClick(func() {
-				if canOpen {
+				if hasThumb && mediaIsImage(m) {
+					openRowImage(idx)
+				} else if canOpen {
 					ctrl.host.PreviewMedia(blockID, projectRoot, m, label)
 				} else {
 					ctrl.host.ActionBlockedToast(label, tx.AgentMediaPreviewBlocked())
@@ -547,6 +573,10 @@ func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
 			})
 		}
 	})
+}
+
+func mediaIsImage(m agentproto.MediaInput) bool {
+	return m.Kind == agentproto.MediaKindLocalImage || m.Kind == agentproto.MediaKindImage
 }
 
 func mediaIsHTTPURL(raw string) bool {

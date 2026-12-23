@@ -200,7 +200,7 @@ func TestSystemEventChannelSeparationAndDrain(t *testing.T) {
 		t.Fatalf("CreateSession target: %v", err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), target.ID, "Long running turn", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), target.ID, "Long running turn", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 		t.Fatalf("StartTurn target: %v", err)
 	}
 	waitUntilWake(t, 2*time.Second, func() bool {
@@ -292,7 +292,7 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 			t.Fatalf("CreateSession parent: %v", err)
 		}
 
-		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent busy turn", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Parent busy turn", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 			t.Fatalf("StartTurn parent: %v", err)
 		}
 		waitUntilWake(t, 2*time.Second, func() bool {
@@ -315,8 +315,8 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateSession %s: %v", title, err)
 			}
-			svc.registerSessionWakeOnDone(child.ID, parent.ID, title)
-			if _, _, err := svc.StartTurnWithOptions(context.Background(), child.ID, "Work", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+			svc.registerSessionWakeOnDone(child.ID, "", parent.ID, title)
+			if _, _, err := svc.StartTurnWithOptions(context.Background(), child.ID, "Work", agentproto.TurnOptions{Translation: agentproto.TranslationSkip}); err != nil {
 				t.Fatalf("StartTurn %s: %v", title, err)
 			}
 			childIDs = append(childIDs, child.ID)
@@ -525,7 +525,7 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 		normalPrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 			Kind: agentproto.TurnItemSourceSessionMessage, Title: "normal", Body: "normal-body",
 		})
-		if _, _, err := svc.enqueuePendingSystemEvent(sess.ID, normalPrompt, agentproto.TurnOptions{SkipTranslation: true}, false, nil); err != nil {
+		if _, _, err := svc.enqueuePendingSystemEvent(sess.ID, normalPrompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip}, false, nil); err != nil {
 			t.Fatalf("enqueue normal: %v", err)
 		}
 
@@ -535,7 +535,7 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 				priorityPrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 					Kind: agentproto.TurnItemSourceSessionMessage, Title: "priority", Body: "priority-body",
 				})
-				if _, _, err := svc.enqueuePendingSystemEvent(sess.ID, priorityPrompt, agentproto.TurnOptions{SkipTranslation: true}, true, nil); err != nil {
+				if _, _, err := svc.enqueuePendingSystemEvent(sess.ID, priorityPrompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip}, true, nil); err != nil {
 					t.Errorf("enqueue priority during failing start: %v", err)
 				}
 			})

@@ -36,6 +36,7 @@ func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pend
 	s.turnRT.runtimeMu.Unlock()
 	s.stallMonitor.noteTurnStarted(sessionID, "")
 	s.finishCancelPromptSample(cancelJob)
+	s.beginFileTurn(sessionID, "")
 	return p
 }
 
@@ -128,6 +129,7 @@ func (s *Service) abortTurnStartWithErr(sessionID string, p *pendingTurnStart, s
 	idle := len(s.turnRT.activeTurnBySession) == 0 && len(s.turnRT.startingTurnBySession) == 0
 	s.turnRT.runtimeMu.Unlock()
 	s.stallMonitor.noteTurnEnded(sessionID, turnID)
+	s.endFileTurn(sessionID, "")
 	s.recordClearedResourceTurn(sessionID, turnID)
 	if idle && s.resourceTurnAllowed(sessionID, "") {
 		s.maybeRecycleDeferredDaemonAsync()
@@ -146,6 +148,8 @@ func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID 
 		if idle && s.resourceTurnAllowed(sessionID, "") {
 			s.maybeRecycleDeferredDaemonAsync()
 		}
+		s.nameFileTurn(sessionID, turnID)
+		s.endFileTurn(sessionID, turnID)
 		return false
 	}
 	if turnID != "" {
@@ -163,6 +167,7 @@ func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID 
 	idle := len(s.turnRT.activeTurnBySession) == 0 && len(s.turnRT.startingTurnBySession) == 0
 	interrupt := p != nil && p.interruptRequested && turnID != ""
 	s.turnRT.runtimeMu.Unlock()
+	s.nameFileTurn(sessionID, turnID)
 	if turnID != "" && !(p != nil && p.completedTurnIDs[turnID]) {
 		s.stallMonitor.noteTurnStarted(sessionID, turnID)
 	}
@@ -247,6 +252,7 @@ func (s *Service) startOutOfTurnRuntime(sessionID, turnID string) {
 	s.turnRT.runtimeMu.Unlock()
 	s.stallMonitor.noteTurnStarted(sessionID, turnID)
 	s.finishCancelPromptSample(cancelJob)
+	s.beginFileTurn(sessionID, turnID)
 }
 
 func (s *Service) completeTurnRuntime(sessionID, turnID string) int64 {
@@ -254,6 +260,7 @@ func (s *Service) completeTurnRuntime(sessionID, turnID string) int64 {
 }
 
 func (s *Service) completeTurnRuntimeWithEpoch(sessionID, turnID string, slotEpoch uint64) int64 {
+	s.forgetKnownAnswers(sessionID)
 	s.turnRT.runtimeMu.Lock()
 	if p := s.turnRT.startingTurnBySession[sessionID]; p != nil && turnID != "" {
 		p.completedTurnIDs[turnID] = true
@@ -287,6 +294,9 @@ func (s *Service) completeTurnRuntimeWithEpoch(sessionID, turnID string, slotEpo
 		s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
 	} else {
 		s.releaseTurnSlot(sessionID)
+	}
+	if turnID != "" {
+		s.endFileTurn(sessionID, turnID)
 	}
 	if !ok {
 		return 0

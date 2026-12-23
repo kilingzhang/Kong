@@ -1,6 +1,7 @@
 package room
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,69 +35,104 @@ func rowTexts(rows []feedRow) []string {
 	return out
 }
 
-func TestFeedFoldsJoinsAndAddedTasksIntoOneLine(t *testing.T) {
-	e := testRoom(
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: "Build a ledger"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m1", Name: "Jade"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m2", Name: "Lyra"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m3", Name: "Orin"}},
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t1", Title: "Parse rows"}},
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t2", Title: "Sum totals"}},
-		agentproto.RoomRecord{Author: "m2", Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: "t3", Title: "Write tests"}},
-	)
-	got := rowTexts(buildFeed(e, tx))
-	want := []string{
-		"Build a ledger",
-		"Jade, Lyra and Orin joined",
-		"Jade added tasks: Parse rows · Sum totals",
-		"Lyra added tasks: Write tests",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+func say(author, text, to string) agentproto.RoomRecord {
+	return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: text, To: to}}
+}
+
+func finished(author, conclusion string) agentproto.RoomRecord {
+	return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Conclusion: conclusion}}
+}
+
+func joined(id, name string) agentproto.RoomRecord {
+	return agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: id, Name: name}}
+}
+
+func addTask(author, id, title string) agentproto.RoomRecord {
+	return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordTaskAdd, TaskAdd: &agentproto.RoomTaskAdd{ID: id, Title: title}}
+}
+
+func task(author, id, action string, ch agentproto.RoomTaskChange) agentproto.RoomRecord {
+	ch.Task, ch.Action = id, action
+	return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordTask, Task: &ch}
+}
+
+func sameTexts(t *testing.T, rows []feedRow, want ...string) {
+	t.Helper()
+	if got := rowTexts(rows); !slices.Equal(got, want) {
 		t.Fatalf("feed =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+func TestFeedFoldsJoinsAndNewsAboutTasksIntoOneLine(t *testing.T) {
+	take, step, give := agentproto.RoomTaskTake, agentproto.RoomTaskStep, agentproto.RoomTaskGive
+	e := testRoom(
+		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: "Build a ledger"}},
+		joined("m1", "Jade"), joined("m2", "Lyra"), joined("m3", "Orin"),
+		addTask("m1", "t1", "Parse rows"),
+		addTask("m1", "t2", "Sum totals"),
+		addTask("m1", "t3", "Write tests"),
+		say("m1", "That is the plan.", ""),
+		// Whoever starts a task has it: that it was added or given goes
+		// without saying, and a step breaks no line.
+		addTask("m2", "t4", "Print the report"),
+		task("m2", "t4", take, agentproto.RoomTaskChange{}),
+		task("m2", "t4", step, agentproto.RoomTaskChange{Step: "Looking at the columns"}),
+		task(agentproto.RoomAuthorKong, "t1", give, agentproto.RoomTaskChange{Member: "m1"}),
+		task("m1", "t1", take, agentproto.RoomTaskChange{}),
+		task(agentproto.RoomAuthorPerson, "t2", give, agentproto.RoomTaskChange{Member: "m3"}),
+	)
+	e.Tasks = append(e.Tasks, agentproto.RoomTask{ID: "t3", Title: "Write tests"}, agentproto.RoomTask{ID: "t4", Title: "Print the report"})
 	rows := buildFeed(e, tx)
+	sameTexts(t, rows,
+		"Build a ledger",
+		"Jade, Lyra and Orin joined",
+		"Jade added 3 tasks",
+		"That is the plan.",
+		"Lyra started “Print the report” · Jade started “Parse rows” · “Sum totals” went to Orin",
+	)
 	if rows[0].kind != rowPerson || rows[1].kind != rowSystem {
 		t.Fatalf("kinds = %v, %v: the person's goal stands on the right, joins in the middle", rows[0].kind, rows[1].kind)
 	}
 }
 
-func TestFeedShowsTaskChangesAndLeavesOutWhatCardsCarry(t *testing.T) {
+func TestFeedShowsTaskChangesAndLeavesOutWhatTheListCarries(t *testing.T) {
+	kong, you := agentproto.RoomAuthorKong, agentproto.RoomAuthorPerson
 	e := testRoom(
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskTake}},
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskStep, Step: "Reading the CSV"}},
-		// A step list without a line of its own shows on the Tasks card only.
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskStep, Steps: []agentproto.RoomStep{{Text: "a", State: agentproto.RoomStepDoing}}}},
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskAsk, Question: "Commas or tabs?"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskAnswer, Answer: "Commas"}},
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t1", Action: agentproto.RoomTaskFinish, Result: "Parsed."}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMerged, Merged: &agentproto.RoomMerged{Task: "t1", Commit: "abc"}},
+		task("m1", "t1", agentproto.RoomTaskTake, agentproto.RoomTaskChange{}),
+		task("m1", "t1", agentproto.RoomTaskStep, agentproto.RoomTaskChange{Step: "Reading the CSV"}),
+		task("m1", "t1", agentproto.RoomTaskAsk, agentproto.RoomTaskChange{Question: "Commas or tabs?"}),
+		task(you, "t1", agentproto.RoomTaskAnswer, agentproto.RoomTaskChange{Answer: "Commas"}),
+		task("m1", "t1", agentproto.RoomTaskFinish, agentproto.RoomTaskChange{Result: "Parsed."}),
+		agentproto.RoomRecord{Author: kong, Kind: agentproto.RoomRecordMerged, Merged: &agentproto.RoomMerged{Task: "t1", Commit: "abc"}},
 		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordCheck, Check: &agentproto.RoomCheck{Task: "t1", Command: "go test", Passed: true}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t2", Action: agentproto.RoomTaskGive, Member: "m2"}},
-		agentproto.RoomRecord{Author: "m2", Kind: agentproto.RoomRecordTask, Task: &agentproto.RoomTaskChange{Task: "t2", Action: agentproto.RoomTaskDrop, Reason: "Needs the parser"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordConflict, Conflict: &agentproto.RoomConflict{Task: "t2", Files: []string{"a.go", "b.go"}}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: agentproto.RoomAuthorPerson}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: false}},
+		task(you, "t2", agentproto.RoomTaskGive, agentproto.RoomTaskChange{Member: "m2"}),
+		task("m2", "t2", agentproto.RoomTaskDrop, agentproto.RoomTaskChange{Reason: "Needs the parser"}),
+		agentproto.RoomRecord{Author: kong, Kind: agentproto.RoomRecordConflict, Conflict: &agentproto.RoomConflict{Task: "t2", Files: []string{"a.go", "b.go"}}},
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: you}},
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: false}},
 		agentproto.RoomRecord{Author: "m3", Kind: agentproto.RoomRecordReview, Review: &agentproto.RoomReview{Reviewer: "m3"}},
-		agentproto.RoomRecord{Author: "m3", Kind: agentproto.RoomRecordFinished, Finished: &agentproto.RoomFinished{Conclusion: "All good."}},
+		finished("m3", "All good."),
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordBrought, Brought: &agentproto.RoomBrought{Commit: "abc", Files: []string{"a.go", "b.go"}}},
 	)
+	e.BaseBranch = "main"
 	rows := buildFeed(e, tx)
 	type row struct {
 		kind rowKind
 		text string
 	}
 	want := []row{
-		{rowSystem, "Jade took Parse rows"},
-		{rowStep, "Reading the CSV"},
+		{rowSystem, "Jade started “Parse rows”"},
 		{rowQuestion, "Commas or tabs?"},
 		{rowPerson, "Commas"},
 		{rowTaskDone, "Parsed."},
-		{rowSystem, "Sum totals went to Lyra"},
-		{rowWarn, "Lyra put Sum totals back: Needs the parser"},
-		{rowWarn, "Sum totals conflicts in a.go, b.go"},
+		{rowSystem, "“Sum totals” went to Lyra"},
+		{rowWarn, "Lyra put “Sum totals” back: Needs the parser"},
+		{rowWarn, "“Sum totals” conflicts in a.go, b.go"},
 		{rowSystem, "You paused the hive"},
 		{rowSystem, "The hive goes on"},
 		{rowSystem, "Orin reviews the work"},
 		{rowFinished, "All good."},
+		{rowSystem, "Merged into main · 2 files"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("feed = %q, want %d rows", rowTexts(rows), len(want))
@@ -108,49 +144,124 @@ func TestFeedShowsTaskChangesAndLeavesOutWhatCardsCarry(t *testing.T) {
 	}
 }
 
-func TestFeedMessagesKeepWhoTheyAreFor(t *testing.T) {
+// Everything anybody said stays where it was said, however many jobs came
+// after it; only the latest conclusion carries the checks and changes.
+func TestFeedKeepsEveryMessageInItsPlace(t *testing.T) {
+	you := agentproto.RoomAuthorPerson
+	rows := buildFeed(testRoom(
+		say(you, "Is the parser safe?", ""),
+		say("m1", "Quotes break it.", ""),
+		finished("m3", "Not yet."),
+		say(you, "Fix it", ""),
+		say("m2", "On it.", ""),
+		finished("m3", "Fixed."),
+		say("m2", "I can go on.", ""),
+	), tx)
+	sameTexts(t, rows, "Is the parser safe?", "Quotes break it.", "Not yet.", "Fix it", "On it.", "Fixed.", "I can go on.")
+	if rows[2].last || !rows[5].last {
+		t.Fatalf("the checks and changes stand on the wrong conclusion: %v, %v", rows[2].last, rows[5].last)
+	}
+}
+
+// Where each member answers alone, a result reads as that member's message,
+// and who was handed what is left out.
+func TestEachAnswersReadAsMessages(t *testing.T) {
+	kong := agentproto.RoomAuthorKong
 	e := testRoom(
-		agentproto.RoomRecord{Author: "m1", Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Lyra, take the totals", To: "m2"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Thanks"}},
-		// The opening message repeats the goal already shown.
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "goal", Opening: true}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Lyra is back"}},
+		say(agentproto.RoomAuthorPerson, "JSON or SQLite?", ""),
+		addTask(kong, "t1", "Jade's answer"),
+		task(kong, "t1", agentproto.RoomTaskGive, agentproto.RoomTaskChange{Member: "m1"}),
+		task("m1", "t1", agentproto.RoomTaskFinish, agentproto.RoomTaskChange{Result: "JSON is fine."}),
+		finished("m1", "Keep JSON."),
 	)
+	e.Mode = agentproto.RoomModeEach
 	rows := buildFeed(e, tx)
-	if len(rows) != 3 {
-		t.Fatalf("feed = %q", rowTexts(rows))
-	}
-	if rows[0].kind != rowMember || rows[0].to != "m2" || rows[1].kind != rowPerson || rows[2].kind != rowSystem {
-		t.Fatalf("rows = %+v", rows)
+	sameTexts(t, rows, "JSON or SQLite?", "JSON is fine.", "Keep JSON.")
+	if rows[1].kind != rowMember || rows[1].author != "m1" {
+		t.Fatalf("the answer is %+v, want Jade's message", rows[1])
 	}
 }
 
-func TestSameGroupKeepsOneMembersCloseMessagesTogether(t *testing.T) {
+func TestMessagesSayWhoTheyAreFor(t *testing.T) {
+	you, ask := agentproto.RoomAuthorPerson, agentproto.RoomTaskAsk
+	e := testRoom(
+		say("m1", "Take the totals", "m2"),
+		say("m1", "请 @Lyra 看看 `@Lyra`", "m2"),
+		say(you, "- one\n- two", "m3"),
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Anything else?", All: true}},
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "@everyone thanks", All: true}},
+		say("m2", "Done.", you),
+		// The opening message repeats the goal already shown.
+		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "goal", Opening: true}},
+		task("m1", "t1", ask, agentproto.RoomTaskChange{Question: "Tabs?"}),
+		task(you, "t1", agentproto.RoomTaskAnswer, agentproto.RoomTaskChange{Answer: "Yes"}),
+		task("m1", "t1", ask, agentproto.RoomTaskChange{Question: "Quotes?"}),
+		say("m2", "Still here.", ""),
+		task(you, "t1", agentproto.RoomTaskAnswer, agentproto.RoomTaskChange{Answer: "No"}),
+	)
+	e.Tasks[0].Holder = "m1"
+	var got []string
+	for _, r := range buildFeed(e, tx) {
+		got = append(got, r.show)
+	}
+	want := []string{
+		"**@Lyra** Take the totals", "请 **@Lyra** 看看 `@Lyra`", "**@Orin**\n\n- one\n- two",
+		"**@Everyone** Anything else?", "**@everyone** thanks", "Done.",
+		"Tabs?", "Yes", "Quotes?", "Still here.", "**@Jade** No",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("shown =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestOneMembersCloseMessagesStandTogether(t *testing.T) {
 	rows := []feedRow{
-		{kind: rowMember, author: "m1", atMs: 0},
-		{kind: rowStep, author: "m1", atMs: 60_000},
-		{kind: rowMember, author: "m1", atMs: 60_000 + int64(groupGap/1e6)},
-		{kind: rowMember, author: "m2", atMs: 1},
-		{kind: rowSystem, author: "m2", atMs: 2},
-		{kind: rowMember, author: "m2", atMs: 3},
+		{kind: rowMember, author: "m1", atMs: 1},
+		{kind: rowTaskDone, author: "m1", atMs: 60_000},
+		{kind: rowMember, author: "m1", atMs: 60_000 + groupGap.Milliseconds()},
+		{kind: rowMember, author: "m2", atMs: 61_000 + groupGap.Milliseconds()},
+		{kind: rowSystem, author: "m2", atMs: 62_000 + groupGap.Milliseconds()},
+		{kind: rowMember, author: "m2", atMs: 63_000 + groupGap.Milliseconds()},
 	}
-	want := []bool{false, true, false, false, false, false}
+	want := []bool{true, false, false, false, false}
 	for i, w := range want {
-		if got := sameGroup(rows, i); got != w {
-			t.Errorf("sameGroup(%d) = %v, want %v", i, got, w)
+		if got := follows(rows[i], rows[i+1]); got != w {
+			t.Errorf("row %d follows the one before: %v, want %v", i+1, got, w)
 		}
 	}
 }
 
-func TestElapsedReadsAsAClock(t *testing.T) {
-	for d, want := range map[int]string{0: "0:00", 42: "0:42", 725: "12:05", 3729: "1:02:09"} {
-		if got := elapsed(timeSeconds(d)); got != want {
-			t.Errorf("elapsed(%ds) = %q, want %q", d, got, want)
-		}
+// What still goes on shows at the end of the chat, not in its history too.
+func TestTheEndTellsWhatStillGoesOn(t *testing.T) {
+	kong := agentproto.RoomAuthorKong
+	trouble := func(clear bool) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Author: kong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: "m1", Why: "no quota", Clear: clear}}
+	}
+	e := testRoom(
+		trouble(false), trouble(true), trouble(false),
+		task(kong, "t2", agentproto.RoomTaskWait, agentproto.RoomTaskChange{}),
+		agentproto.RoomRecord{Author: kong, Kind: agentproto.RoomRecordPause, Pause: &agentproto.RoomPause{On: true, By: kong}},
+	)
+	v := &view{e: e, tx: tx}
+	all := rowTexts(buildFeed(e, tx))
+	if got := rowTexts(v.shown(buildFeed(e, tx))); !slices.Equal(got, all) {
+		t.Fatalf("with nothing going on, the history reads %q, want %q", got, all)
+	}
+	e.State, e.Members[0].Trouble, e.Tasks[1].State, e.Tasks[1].Waiting = agentproto.RoomStatePaused, "no quota", agentproto.RoomTaskOpen, true
+	sameTexts(t, v.shown(buildFeed(e, tx)), all[0], all[1])
+	e.State = agentproto.RoomStateEnded
+	if got := v.shown(buildFeed(e, tx)); len(got) != len(all) {
+		t.Fatalf("an ended hive leaves out %q", rowTexts(got))
 	}
 }
 
-func timeSeconds(n int) time.Duration { return time.Duration(n) * time.Second }
+func TestWorkedForReadsInMinutes(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Minute: "1 min", 21*time.Minute + 50*time.Second: "21 min", 62 * time.Minute: "1 h 2 min"} {
+		if got := workedFor(tx, d); got != want {
+			t.Errorf("workedFor(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
 
 func TestFirstLineIsPlainText(t *testing.T) {
 	for in, want := range map[string]string{
@@ -183,32 +294,36 @@ func TestBotCardPreviewIsPlainWords(t *testing.T) {
 	}
 }
 
-// A word to everyone says how many woke up then, not how many are in the
-// room now; a plain word says the lead answers it.
-func TestDeliveryLineCountsWhoWasThere(t *testing.T) {
-	you := agentproto.RoomAuthorPerson
-	e := testRoom(
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m1", Name: "Jade"}},
-		agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m2", Name: "Lyra"}},
-		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "All of you", All: true}},
-		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{ID: "m3", Name: "Orin"}},
-		agentproto.RoomRecord{Author: you, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: "Lead, please"}},
-	)
-	e.Lead = "m1"
-	v := &view{e: e, tx: tx}
-	var lines []string
-	for _, r := range buildFeed(e, tx) {
-		if r.kind == rowPerson {
-			lines = append(lines, v.delivery(r))
-		}
+// The chat's own agent was there before the room: only the others join.
+func TestAMemberThePersonTookOutReadsPlainly(t *testing.T) {
+	left := func(why string) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordMemberLeft, MemberLeft: &agentproto.RoomMemberLeft{Member: "m2", Why: why}}
 	}
-	want := []string{tx.RoomDeliveredAllFmt(2), tx.RoomDeliveredFmt("Jade")}
-	if len(lines) != 2 || lines[0] != want[0] || lines[1] != want[1] {
-		t.Fatalf("delivery lines %q, want %q", lines, want)
-	}
+	e := testRoom(left(agentproto.RoomWhyRemoved.Text()), left(""), left("no quota"))
+	sameTexts(t, buildFeed(e, tx), "You removed Lyra", "Lyra left", "Lyra left: no quota")
 }
 
-// The chat's own agent was there before the room: only the others join.
+// TestAStuckMemberSaysSoOnce: it is tried again whenever the person speaks,
+// which is no news until something about it changes.
+func TestAStuckMemberSaysSoOnce(t *testing.T) {
+	trouble := func(why string) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{Member: "m2", Why: why, Clear: why == ""}}
+	}
+	say := func(author, text string) agentproto.RoomRecord {
+		return agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordSay, Say: &agentproto.RoomSay{Text: text}}
+	}
+	until := func(at string) string {
+		return agentproto.RoomWhyNoQuota.Text("usage limit reached, try again at " + at)
+	}
+	e := testRoom(
+		trouble(until("18:00")), say(agentproto.RoomAuthorPerson, "And now?"), trouble(until("18:05")),
+		trouble("the network is down"), trouble(""), trouble("the network is down"),
+		say("m2", "Back."), trouble("the network is down"),
+	)
+	sameTexts(t, buildFeed(e, tx), "Lyra stopped: out of quota", "And now?", "Lyra stopped: the network is down", "Lyra is back at work",
+		"Lyra stopped: the network is down", "Back.", "Lyra stopped: the network is down")
+}
+
 func TestChatsOwnAgentDoesNotJoin(t *testing.T) {
 	e := testRoom(
 		agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordOpen, Open: &agentproto.RoomOpen{Goal: "Build a ledger"}},
@@ -221,9 +336,6 @@ func TestChatsOwnAgentDoesNotJoin(t *testing.T) {
 	rows := buildFeed(e, tx)
 	if got := rowTexts(rows); len(got) != 3 || got[1] != "Lyra and Orin joined" {
 		t.Fatalf("feed = %q", got)
-	}
-	if rows[2].members != 3 {
-		t.Fatalf("the word to everyone counts %d members, want 3", rows[2].members)
 	}
 }
 

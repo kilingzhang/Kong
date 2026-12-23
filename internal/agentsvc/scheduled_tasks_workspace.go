@@ -11,41 +11,36 @@ import (
 	"strings"
 )
 
-func (s *Service) createScheduledTaskSession(ctx context.Context, task agentproto.ScheduledTask, project agentproto.Project) (agentproto.Session, error) {
+// createScheduledTaskSession makes the chat of a run. Its project may be on
+// another computer, which then makes the worktree.
+func (s *Service) createScheduledTaskSession(ctx context.Context, task agentproto.ScheduledTask) (agentproto.Session, error) {
 	opts := agentproto.CreateSessionOptions{
-		DeviceRequirements: task.DeviceRequirements, UserSelection: task.UserSelection,
-		ProjectID: project.ID, Title: task.Title, Engine: task.Engine, Model: task.Model,
+		UserSelection: task.UserSelection,
+		ProjectID:     task.ProjectID, ProjectHost: task.ProjectHost, Title: task.Title, Engine: task.Engine, Model: task.Model,
 		ReasoningEffort: task.ReasoningEffort, ServiceTier: task.ServiceTier,
 		RuntimeMode: task.RuntimeMode, ScheduledTaskID: task.ID,
 	}
 	workspace := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
-	if automaticTaskSelection(opts) {
-		strategy := agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyLocal}
-		switch workspace.Type {
-		case agentproto.ScheduledWorkspaceWorktree:
-			if !s.isNonGitOrSystemProject(project.ID) {
-				strategy.Type = agentproto.WorkspaceStrategyWorktree
-				strategy.BaseRef = workspace.BaseRef
-				strategy.StartFromOrigin = workspace.StartFromOrigin
-			}
-		case agentproto.ScheduledWorkspaceExistingWorktree:
-			strategy.Type = agentproto.WorkspaceStrategyExistingWorktree
-			strategy.WorktreePath = workspace.WorktreePath
+	if workspace.Type == agentproto.ScheduledWorkspaceExistingWorktree {
+		opts.WorktreePath = strings.TrimSpace(workspace.WorktreePath)
+		if opts.WorktreePath == "" {
+			return agentproto.Session{}, errors.New("checkout path is required")
 		}
-		session, _, err := s.LaunchSessionWithWorkspace(ctx, agentproto.LaunchSessionWithWorkspaceOptions{Create: opts, Strategy: strategy})
-		return session, err
+	}
+	if task.ProjectHost != "" {
+		return s.createLentTaskSession(ctx, opts, workspace)
+	}
+	project, ok := s.store.FindProject(task.ProjectID)
+	if !ok {
+		return agentproto.Session{}, ErrProjectNotFound
 	}
 	switch workspace.Type {
 	case agentproto.ScheduledWorkspaceExistingWorktree:
-		if strings.TrimSpace(workspace.WorktreePath) == "" {
-			return agentproto.Session{}, errors.New("checkout path is required")
-		}
-		if info, err := os.Stat(workspace.WorktreePath); err != nil {
+		if info, err := os.Stat(opts.WorktreePath); err != nil {
 			return agentproto.Session{}, fmt.Errorf("checkout path unavailable: %w", err)
 		} else if !info.IsDir() {
 			return agentproto.Session{}, errors.New("checkout path is not a directory")
 		}
-		opts.WorktreePath = workspace.WorktreePath
 	case agentproto.ScheduledWorkspaceWorktree:
 		if manager := s.Worktrees(); manager != nil && !s.isNonGitOrSystemProject(project.ID) {
 			lease, err := manager.Acquire(ctx, WorktreeAcquireOptions{
@@ -63,4 +58,36 @@ func (s *Service) createScheduledTaskSession(ctx context.Context, task agentprot
 		_ = s.ReleaseWorktree(ctx, opts.WorktreeLeaseID, true)
 	}
 	return session, err
+}
+
+func (s *Service) createLentTaskSession(ctx context.Context, opts agentproto.CreateSessionOptions, workspace agentproto.ScheduledTaskWorkspaceStrategy) (agentproto.Session, error) {
+	sess, _, err := s.CreateSessionWithContext(ctx, opts)
+	if err != nil || workspace.Type != agentproto.ScheduledWorkspaceWorktree {
+		return sess, err
+	}
+	lent := lentWorkspace{s: s, sess: sess}
+	git, err := lent.lentGit(ctx)
+	if err == nil && !git {
+		return sess, nil
+	}
+	var settings agentproto.ResolvedWorktreeSettings
+	if err == nil {
+		settings, err = lent.Settings(ctx)
+	}
+	if err == nil {
+		var made agentproto.CreateWorktreeOutput
+		made, err = lent.NewWorktree(ctx, agentproto.WorkspaceStrategy{
+			Branch:  BuildTemporaryWorktreeBranchName(settings.BranchNamingMode, settings.BranchNamePrefix),
+			BaseRef: workspace.BaseRef, StartFromOrigin: workspace.StartFromOrigin,
+		})
+		if err == nil {
+			sess, _, err = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{WorktreePath: &made.Path, WorktreeLeaseID: &made.LeaseID, Branch: &made.Branch})
+		}
+	}
+	if err != nil {
+		// Without its worktree the run would change the user's own checkout.
+		_, _ = s.DeleteSession(context.WithoutCancel(ctx), sess.ID)
+		return agentproto.Session{}, fmt.Errorf("no worktree for this run: %w", err)
+	}
+	return sess, nil
 }

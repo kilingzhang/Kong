@@ -26,7 +26,6 @@ type sidebarSectionArgs struct {
 	t               *ui.Theme
 	p               kit.Palette
 	sideTones       kit.AgentSidebarTones
-	m               kit.UIMetrics
 	tx              locales.Messages
 	families        []SessionFamily
 	activeSessionID string
@@ -53,9 +52,9 @@ func (s *Controller) renderAgentPinnedShelf(c *ui.Context, sec sidebarSectionArg
 		rowGap = 6
 	}
 	rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + rowGap
-	ui.Column(c.Key("sidebar-pinned-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
-		s.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-pinned-hdr", sec.tx.SidebarPinnedShelf())
-		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "pin-sess-", compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
+	kit.HoldSelection(c, ui.Column(c.Key("sidebar-pinned-section")).Gap(rowGap).MinWidth(0).Shrink(0), func() {
+		s.renderAgentShelfHeader(c, sec.sideTones, "sidebar-pinned-hdr", sec.tx.SidebarPinnedShelf())
+		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "pin-sess-", compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 	})
 }
 
@@ -70,9 +69,9 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 		if !s.h.UsesPhoneSessionRoot() {
 			settleIDs = s.recentsSettleableIDs(sec.families)
 		}
-		ui.Column(c.Key("sidebar-recents-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
+		kit.HoldSelection(c, ui.Column(c.Key("sidebar-recents-section")).Gap(rowGap).MinWidth(0).Shrink(0), func() {
 			if s.h.UsesPhoneSessionRoot() {
-				s.renderAgentShelfHeader(c, sec.sideTones, sec.m, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf())
+				s.renderAgentShelfHeader(c, sec.sideTones, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf())
 			} else {
 				var settleAction func(bool)
 				if len(settleIDs) > 0 {
@@ -109,7 +108,7 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 				}
 				s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-recents-hdr", sec.tx.SidebarRecentsShelf(), len(sec.families), settleAction)
 			}
-			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
+			s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: "sess-", compact: false, trackRecentPos: true, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 		})
 	} else if sec.showEmptyHint {
 		ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
@@ -203,7 +202,7 @@ func (s *Controller) renderAgentCollapsibleDrawerVal(
 	case "older-open":
 		label = sec.tx.SidebarOlderShelf()
 	}
-	group.Children(func() {
+	kit.HoldSelection(c, group, func() {
 		s.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
 			key: hdrKey, label: label, count: len(sec.families), prog: prog,
 			alerts: alerts, onToggle: onToggle,
@@ -219,7 +218,7 @@ func (s *Controller) renderAgentCollapsibleDrawerVal(
 				clip = ui.Column(c.Key("sidebar-working-rows")).MinWidth(0).Shrink(0)
 			}
 			var content ui.Element
-			clip.Children(func() {
+			kit.HoldSelection(c, clip, func() {
 				contentKey := drawerKey + "-content"
 				switch progKey {
 				case "sched-open":
@@ -230,12 +229,12 @@ func (s *Controller) renderAgentCollapsibleDrawerVal(
 					contentKey = "sidebar-working-content"
 				}
 				content = ui.Column(c.Key(contentKey)).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
-				content.Children(func() {
-					s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, m: sec.m, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: rowsPrefix, compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
+				kit.HoldSelection(c, content, func() {
+					s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: sec.t, p: sec.p, tx: sec.tx, families: sec.families, activeSessionID: sec.activeSessionID, keyPrefix: rowsPrefix, compact: false, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 				})
 			})
 			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, sec.m, false, sec.families, rowGap, sec.activeSessionID))
+				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, false, sec.families, rowGap, sec.activeSessionID))
 				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!isOpen)
 			}
 		}
@@ -362,7 +361,7 @@ func (s *Controller) renderAgentDrawerHeader(
 	drawHeaderButton(true)
 }
 
-func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSidebarTones, m kit.UIMetrics, key, label string) {
+func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSidebarTones, key, label string) {
 	if s.h.UsesPhoneSessionRoot() {
 		ui.Row(c.Key(key)).Height(28).Padding(4, 2, 2, 2).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
@@ -379,7 +378,7 @@ func (s *Controller) agentSidebarDrawer(c *ui.Context, p kit.Palette, key string
 }
 
 func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionArgs) {
-	t, p, sideTones, m, tx := sec.t, sec.p, sec.sideTones, sec.m, sec.tx
+	t, p, sideTones, tx := sec.t, sec.p, sec.sideTones, sec.tx
 	settled := sec.families
 	group := s.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := kit.Progress(group, "settled-open", s.shelves.SettledExpanded, s.h.Motion(), c)
@@ -402,12 +401,12 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 							ui.Text(c, tx.AgentSettledEmpty()).FontSize(kit.FontLabel).TextColor(sideTones.Meta).SingleLine()
 						})
 					} else {
-						s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: t, p: p, m: m, tx: tx, families: settled, activeSessionID: sec.activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
+						s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{t: t, p: p, tx: tx, families: settled, activeSessionID: sec.activeSessionID, keyPrefix: "settled-sess-", compact: true, trackRecentPos: false, previews: sec.previews, scrollY: sec.scrollY, viewH: sec.viewH, rowsTopY: rowsTopY, rowGap: rowGap, drag: sec.drag})
 					}
 				})
 			})
 			if prog < 0.999 {
-				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, m, true, settled, rowGap, sec.activeSessionID))
+				contentH := max(content.LayoutBounds().H, s.sectionFamiliesHeight(c, true, settled, rowGap, sec.activeSessionID))
 				clip.Height(max(28, contentH) * prog).ClipY().Opacity(max(0, prog)).IgnoreInput(!s.shelves.SettledExpanded)
 			}
 		}

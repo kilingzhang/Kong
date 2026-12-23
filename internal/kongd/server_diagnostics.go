@@ -98,6 +98,29 @@ func (s *Server) logRequestFailure(caller *clientState, p kongproto.Principal, r
 	s.logDiagnostic("control_rpc", "request_failed", fields)
 }
 
+// timedMethods are the ones a user waits for after a click, and rare enough to
+// log every time. turn.start_timing says where the time of a turn went.
+var timedMethods = []string{
+	"agent.session.create", "agent.session.fork", "agent.turn.start",
+	"agent.session.rollback.preview", "agent.session.rollback.apply", "agent.session.rollback.undo",
+}
+
+func (s *Server) logRequestTiming(caller *clientState, p kongproto.Principal, req rpcRequest, replyBytes int) {
+	if !slices.Contains(timedMethods, req.Method) {
+		return
+	}
+	fields := map[string]any{
+		"method":      req.Method,
+		"transport":   p.Transport,
+		"duration_ms": time.Since(req.admittedAt).Milliseconds(),
+		"reply_bytes": replyBytes,
+	}
+	if caller != nil {
+		fields["client_id"] = kongrpc.ControlDiagnosticIdentifier(caller.ID)
+	}
+	s.logDiagnostic("control_rpc", "request_timing", fields)
+}
+
 func controlConnectionFields(p kongproto.Principal, stage, reason string) map[string]any {
 	return map[string]any{
 		"stage":     stage,

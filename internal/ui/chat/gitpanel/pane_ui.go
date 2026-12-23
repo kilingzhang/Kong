@@ -64,7 +64,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 			return
 		}
 		if gp.SummaryLoading && !gp.HasLoaded {
-			ui.Column(ctx.Key("changes-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
+			kit.ShowLoadingLate(ctx, ui.Column(ctx.Key("changes-loading-"+blockID)).Fill().Center().Gap(8)).Children(func() {
 				kit.RenderPixelOrbitSpinner(ctx, 16, t.Dark, p, disableMotion)
 				ui.Text(ctx, tx.GitChangesLoading()).FontSize(kit.FontBody).TextColor(tones.Secondary)
 			})
@@ -109,7 +109,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		}
 
 		rc := &renderCtx{
-			t: t, p: p, m: m, tx: tx, tones: tones, surf: surf,
+			t: t, p: p, tx: tx, tones: tones, surf: surf,
 			blockID: blockID, gp: gp, contentPaneW: contentPaneW,
 			disableMotion: disableMotion, touchUI: c.host.UseTouchUI(ctx),
 		}
@@ -157,7 +157,6 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 type renderCtx struct {
 	t                 *ui.Theme
 	p                 kit.Palette
-	m                 kit.UIMetrics
 	tx                locales.Messages
 	tones             kit.AgentTones
 	surf              kit.AgentSurfaceSpec
@@ -453,7 +452,7 @@ func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *r
 		sc.Children(func() {
 			ui.Column(ctx).FillWidth().Padding(6).Gap(2).Children(func() {
 				fileRowH := float32(28)
-				fileNameFont := float32(12)
+				fileNameFont := kit.FontLabel
 				if touchUI {
 					fileRowH = 44
 					fileNameFont = kit.FontReading

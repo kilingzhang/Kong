@@ -395,7 +395,7 @@
       "type": "object"
      },
      "driver": {
-      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "description": "\"codex\" | \"claude\" | \"acp\"",
       "type": "string"
      },
      "effort": {
@@ -431,10 +431,6 @@
      },
      "ultracode": {
       "type": "boolean"
-     },
-     "workspace_attach_mode": {
-      "description": "\"\" | \"attach\" | \"remote_native\"",
-      "type": "string"
      }
     },
     "type": "object"
@@ -762,7 +758,7 @@
     "type": "object"
    },
    "driver": {
-    "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+    "description": "\"codex\" | \"claude\" | \"acp\"",
     "type": "string"
    },
    "effort": {
@@ -859,7 +855,7 @@
       "type": "object"
      },
      "driver": {
-      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "description": "\"codex\" | \"claude\" | \"acp\"",
       "type": "string"
      },
      "effort": {
@@ -895,10 +891,6 @@
      },
      "ultracode": {
       "type": "boolean"
-     },
-     "workspace_attach_mode": {
-      "description": "\"\" | \"attach\" | \"remote_native\"",
-      "type": "string"
      }
     },
     "type": "object"
@@ -917,10 +909,6 @@
    },
    "ultracode": {
     "type": "boolean"
-   },
-   "workspace_attach_mode": {
-    "description": "\"\" | \"attach\" | \"remote_native\"",
-    "type": "string"
    }
   },
   "type": "object"
@@ -1250,6 +1238,14 @@
    "goal": {
     "type": "string"
    },
+   "id": {
+    "description": "ID is the id the app gave the room, which shows it while its members are on their way; empty has Kong make one.",
+    "type": "string"
+   },
+   "keep_going": {
+    "description": "KeepGoing also sets a Goal on the lead with this job, so it goes on until the job holds (docs/specs/hive.md 4.11).",
+    "type": "boolean"
+   },
    "mode": {
     "type": "string"
    },
@@ -1262,12 +1258,6 @@
    "session_id": {
     "description": "SessionID is the chat the room opens from; it becomes the opener. Empty means Kong starts every member, the first one the opener.",
     "type": "string"
-   },
-   "starters": {
-    "items": {
-     "type": "string"
-    },
-    "type": "array"
    },
    "title": {
     "type": "string"
@@ -1410,6 +1400,10 @@
     "type": "string"
    },
    "model": {
+    "type": "string"
+   },
+   "project_host": {
+    "description": "the computer that holds the project, empty when this one does or knows",
     "type": "string"
    },
    "project_id": {
@@ -1611,7 +1605,7 @@
       "type": "object"
      },
      "driver": {
-      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "description": "\"codex\" | \"claude\" | \"acp\"",
       "type": "string"
      },
      "effort": {
@@ -1647,10 +1641,6 @@
      },
      "ultracode": {
       "type": "boolean"
-     },
-     "workspace_attach_mode": {
-      "description": "\"\" | \"attach\" | \"remote_native\"",
-      "type": "string"
      }
     },
     "type": "object"
@@ -1799,121 +1789,14 @@
    "attach": {
     "type": "boolean"
    },
-   "attached_workspace": {
-    "properties": {
-     "attachment_id": {
-      "type": "string"
-     },
-     "capability_token": {
-      "type": "string"
-     },
-     "expires_at_unix_ms": {
-      "type": "integer"
-     },
-     "extra_roots": {
-      "items": {
-       "properties": {
-        "alias": {
-         "type": "string"
-        },
-        "host_path": {
-         "type": "string"
-        },
-        "read_only": {
-         "type": "boolean"
-        },
-        "scope": {
-         "description": "\"dir\" | \"*\"",
-         "type": "string"
-        }
-       },
-       "type": "object"
-      },
-      "type": "array"
-     },
-     "host_arch": {
-      "type": "string"
-     },
-     "host_device_key": {
-      "type": "string"
-     },
-     "host_os": {
-      "type": "string"
-     },
-     "host_shell": {
-      "type": "string"
-     },
-     "initial_gen": {
-      "type": "integer"
-     },
-     "repo_name": {
-      "type": "string"
-     },
-     "room": {
-      "description": "Room is the room the host session is a member of. The runner offers that session the room's tools and runs every call on the workspace host, where the room lives (docs/specs/hive.md 4.9).",
-      "type": "string"
-     },
-     "runtime_mode": {
-      "type": "string"
-     },
-     "session_id": {
-      "type": "string"
-     },
-     "worktree_id": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "auto_title": {
     "type": "boolean"
    },
    "context_window": {
     "type": "string"
    },
-   "device_requirements": {
-    "properties": {
-     "arch": {
-      "type": "string"
-     },
-     "chip": {
-      "type": "string"
-     },
-     "gpu": {
-      "type": "string"
-     },
-     "labels": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
-     "min_available_memory_bytes": {
-      "type": "integer"
-     },
-     "min_cpu_cores": {
-      "type": "integer"
-     },
-     "min_free_disk_bytes": {
-      "type": "integer"
-     },
-     "min_memory_bytes": {
-      "type": "integer"
-     },
-     "model": {
-      "type": "string"
-     },
-     "os": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "engine": {
     "type": "string"
-   },
-   "ephemeral": {
-    "type": "boolean"
    },
    "initial_turn": {
     "properties": {
@@ -2109,7 +1992,7 @@
         "type": "object"
        },
        "driver": {
-        "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+        "description": "\"codex\" | \"claude\" | \"acp\"",
         "type": "string"
        },
        "effort": {
@@ -2145,10 +2028,6 @@
        },
        "ultracode": {
         "type": "boolean"
-       },
-       "workspace_attach_mode": {
-        "description": "\"\" | \"attach\" | \"remote_native\"",
-        "type": "string"
        }
       },
       "type": "object"
@@ -2207,6 +2086,10 @@
       "description": "\"creation\" or empty",
       "type": "string"
      },
+     "spawned_by_device": {
+      "description": "SpawnedByDevice is the computer of SpawnedBySessionID and WakeParentSessionID, empty for this one.",
+      "type": "string"
+     },
      "spawned_by_session_id": {
       "type": "string"
      },
@@ -2217,6 +2100,9 @@
     "type": "object"
    },
    "model": {
+    "type": "string"
+   },
+   "project_host": {
     "type": "string"
    },
    "project_id": {
@@ -2315,7 +2201,7 @@
       "type": "object"
      },
      "driver": {
-      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "description": "\"codex\" | \"claude\" | \"acp\"",
       "type": "string"
      },
      "effort": {
@@ -2351,16 +2237,9 @@
      },
      "ultracode": {
       "type": "boolean"
-     },
-     "workspace_attach_mode": {
-      "description": "\"\" | \"attach\" | \"remote_native\"",
-      "type": "string"
      }
     },
     "type": "object"
-   },
-   "workspace_attach_mode": {
-    "type": "string"
    },
    "workspace_strategy": {
     "properties": {
@@ -2483,6 +2362,10 @@
  },
  "agent.session.older_turns": {
   "properties": {
+   "before_item_id": {
+    "description": "set for one turn's earlier steps",
+    "type": "string"
+   },
    "before_turn_id": {
     "type": "string"
    },
@@ -2561,9 +2444,12 @@
   },
   "type": "object"
  },
- "agent.session.revert": {
+ "agent.session.rollback.apply": {
   "properties": {
    "before_turn_id": {
+    "type": "string"
+   },
+   "files": {
     "type": "string"
    },
    "session_id": {
@@ -2572,10 +2458,27 @@
   },
   "type": "object"
  },
- "agent.session.rollback": {
+ "agent.session.rollback.preview": {
   "properties": {
-   "num_turns": {
-    "type": "integer"
+   "before_turn_id": {
+    "type": "string"
+   },
+   "files": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.rollback.undo": {
+  "properties": {
+   "before_turn_id": {
+    "type": "string"
+   },
+   "files": {
+    "type": "string"
    },
    "session_id": {
     "type": "string"
@@ -2837,6 +2740,13 @@
    },
    "context_window": {
     "type": "string"
+   },
+   "decline_request_ids": {
+    "description": "DeclineRequestIDs are the approval cards a steering message was typed next to. They are declined so the message redirects the agent.",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
    },
    "engine": {
     "type": "string"
@@ -3221,7 +3131,7 @@
       "type": "object"
      },
      "driver": {
-      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "description": "\"codex\" | \"claude\" | \"acp\"",
       "type": "string"
      },
      "effort": {
@@ -3257,10 +3167,6 @@
      },
      "ultracode": {
       "type": "boolean"
-     },
-     "workspace_attach_mode": {
-      "description": "\"\" | \"attach\" | \"remote_native\"",
-      "type": "string"
      }
     },
     "type": "object"
@@ -3322,6 +3228,13 @@
    },
    "context_window": {
     "type": "string"
+   },
+   "decline_request_ids": {
+    "description": "DeclineRequestIDs are the approval cards a steering message was typed next to. They are declined so the message redirects the agent.",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
    },
    "engine": {
     "type": "string"
@@ -3616,7 +3529,7 @@
         },
         "type": "array"
        },
-       "follow_up_behavior": {
+       "follow_up": {
         "type": "string"
        },
        "font_family": {
@@ -3875,7 +3788,7 @@
         },
         "type": "array"
        },
-       "follow_up_behavior": {
+       "follow_up": {
         "type": "string"
        },
        "font_family": {
@@ -4174,9 +4087,6 @@
        },
        "antigravity_mode": {
         "type": "string"
-       },
-       "auto_update_engines": {
-        "type": "boolean"
        },
        "claude_binary_path": {
         "type": "string"
@@ -5402,29 +5312,6 @@
   },
   "type": "object"
  },
- "fs.upload_attachment": {
-  "properties": {
-   "data_base64": {
-    "type": "string"
-   },
-   "eof": {
-    "type": "boolean"
-   },
-   "filename": {
-    "type": "string"
-   },
-   "mime": {
-    "type": "string"
-   },
-   "offset": {
-    "type": "integer"
-   },
-   "upload_id": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
  "fs.write": {
   "properties": {
    "content": {
@@ -6035,12 +5922,51 @@
   },
   "type": "object"
  },
- "mesh.device.resources": {
+ "mesh.device.pick": {
   "properties": {
-   "project_root": {
-    "type": "string"
+   "requirements": {
+    "properties": {
+     "arch": {
+      "type": "string"
+     },
+     "chip": {
+      "type": "string"
+     },
+     "gpu": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "min_available_memory_bytes": {
+      "type": "integer"
+     },
+     "min_cpu_cores": {
+      "type": "integer"
+     },
+     "min_free_disk_bytes": {
+      "type": "integer"
+     },
+     "min_memory_bytes": {
+      "type": "integer"
+     },
+     "model": {
+      "type": "string"
+     },
+     "os": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    }
   },
+  "type": "object"
+ },
+ "mesh.device.resources": {
+  "properties": {},
   "type": "object"
  },
  "mesh.link.status": {
@@ -7076,6 +7002,10 @@
    "context_hint": {
     "type": "string"
    },
+   "document": {
+    "description": "Document says Batch is consecutive pieces of one Markdown document. Each is cached on its own, and one that could not be translated comes back \"\". A server from before it answers the batch as any other.",
+    "type": "boolean"
+   },
    "force": {
     "type": "boolean"
    },
@@ -7195,14 +7125,8 @@
  },
  "provider.binary.configure": {
   "properties": {
-   "check_interval_hours": {
-    "type": "number"
-   },
    "config": {
     "properties": {
-     "auto_update_engines": {
-      "type": "boolean"
-     },
      "channel": {
       "description": "\"stable\", \"beta\"",
       "type": "string"
@@ -7219,16 +7143,13 @@
       "type": "string"
      },
      "update_policy": {
-      "description": "\"check\", \"auto\", \"manual\"",
+      "description": "\"auto\", \"manual\"",
       "type": "string"
      }
     },
     "type": "object"
    },
    "driver": {
-    "type": "string"
-   },
-   "update_policy": {
     "type": "string"
    }
   },
@@ -8055,6 +7976,9 @@
  },
  "terminal.bind_session": {
   "properties": {
+   "agent_session_host": {
+    "type": "string"
+   },
    "agent_session_id": {
     "type": "string"
    },
@@ -8094,6 +8018,9 @@
  },
  "terminal.create": {
   "properties": {
+   "agent_session_host": {
+    "type": "string"
+   },
    "agent_session_id": {
     "type": "string"
    },
@@ -8407,6 +8334,10 @@
    "attachment_id": {
     "type": "string"
    },
+   "before": {
+    "description": "Before are shell lines the project's hooks set up for later commands.",
+    "type": "string"
+   },
    "capability_token": {
     "type": "string"
    },
@@ -8471,6 +8402,9 @@
    },
    "min_write_seq": {
     "type": "integer"
+   },
+   "mount_root": {
+    "type": "string"
    },
    "paths": {
     "items": {

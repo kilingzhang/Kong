@@ -104,6 +104,7 @@ type fpEditState struct {
 type mdOutlineItem struct {
 	level int
 	title string
+	piece string
 	slug  string
 	line  int
 }
@@ -112,6 +113,7 @@ type fpOutlineState struct {
 	open     bool
 	textHash uint64
 	items    []mdOutlineItem
+	scroll   ui.ScrollState
 }
 
 type previewSiblingItem struct {
@@ -150,4 +152,6 @@ type fpDiffViewState struct {
 	diffRowH        float32
 	revision        uint64
 	highlights      diffHighlights
+	patch           *kit.PatchPreviewData // Set when the diff spans several files, shown one file at a time.
+	patchUI         patchUIState
 }

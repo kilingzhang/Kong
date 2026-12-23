@@ -22,21 +22,47 @@ import (
 // maxBotNewsRunes cuts one piece of news to the bot; room_read has the rest.
 const maxBotNewsRunes = 600
 
+// aBot is a bot and the computer it lives on, empty for this one.
+type aBot struct{ id, host string }
+
 // botCaller returns the bot a calling session acts as: its chat or a check-in.
-func (m *Module) botCaller(sessionID string) (string, bool) {
-	if m.host == nil {
-		return "", false
+func botCaller(caller Opener) (aBot, bool) {
+	return aBot{id: caller.BotID, host: caller.Computer}, caller.ActsAsBot() && caller.BotID != ""
+}
+
+func (b aBot) opened(s *State) bool { return s.open.Bot == b.id && s.open.BotHost == b.host }
+
+// botToolElsewhere is the other computer that runs a room tool for a bot here:
+// the one that holds the project a new room opens in, or the room it names.
+func (m *Module) botToolElsewhere(bot, tool string, args json.RawMessage) string {
+	var in struct {
+		ProjectID string `json:"project_id"`
+		Room      string `json:"room"`
 	}
-	sess, _, ok := m.host.FindSession(sessionID)
-	if !ok || !sess.ActsAsBot() || sess.BotID == "" {
-		return "", false
+	if json.Unmarshal(args, &in) != nil {
+		return ""
 	}
-	return sess.BotID, true
+	if tool == ToolOpen {
+		return m.link.ProjectHost(strings.TrimSpace(in.ProjectID))
+	}
+	ref, at, live := strings.TrimSpace(in.Room), "", 0
+	for _, r := range m.link.BotRooms(bot) {
+		if r.ID == ref {
+			return r.Computer
+		}
+		if r.AtWork {
+			at, live = r.Computer, live+1
+		}
+	}
+	if ref != "" || live != 1 || len(m.BotRoomLines(bot)) > 0 {
+		return ""
+	}
+	return at
 }
 
 // botOpen opens a room for a bot. Kong starts every member it names in the
 // project it names; the first one opens the room and splits the job.
-func (m *Module) botOpen(ctx context.Context, caller agentproto.Session, in openInput) (json.RawMessage, error) {
+func (m *Module) botOpen(ctx context.Context, caller Opener, in openInput) (json.RawMessage, error) {
 	project := strings.TrimSpace(in.ProjectID)
 	if project == "" {
 		return nil, errors.New("room: name the project the job is in with project_id; session_list shows the person's projects")
@@ -66,6 +92,7 @@ func (m *Module) botOpen(ctx context.Context, caller agentproto.Session, in open
 		Starters:  in.Starters,
 		By:        agentproto.RoomAuthorPerson,
 		Bot:       caller.BotID,
+		BotHost:   caller.Computer,
 	})
 	if err != nil {
 		return nil, err
@@ -84,8 +111,16 @@ func (m *Module) botOpen(ctx context.Context, caller agentproto.Session, in open
 
 // botRoom is the room a bot names: one it opened. With none named, its one
 // room still at work.
-func (m *Module) botRoom(bot, ref string) (string, error) {
+func (m *Module) botRoom(bot aBot, ref string) (string, error) {
 	ref = strings.TrimSpace(ref)
+	away := 0
+	if m.link != nil && bot.host == "" {
+		for _, r := range m.link.BotRooms(bot.id) {
+			if r.AtWork {
+				away++
+			}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ref != "" {
@@ -93,18 +128,18 @@ func (m *Module) botRoom(bot, ref string) (string, error) {
 		if lr == nil {
 			return "", ErrNoRoom
 		}
-		if lr.state.open.Bot != bot {
+		if !bot.opened(lr.state) {
 			return "", fmt.Errorf("%w: %s is not a room you opened", ErrDenied, ref)
 		}
 		return ref, nil
 	}
 	var live []string
 	for id, lr := range m.rooms {
-		if lr.state.open.Bot == bot && lr.state.phase != phaseEnded && lr.state.phase != phaseFinished {
+		if bot.opened(lr.state) && lr.state.atWork() {
 			live = append(live, id)
 		}
 	}
-	if len(live) != 1 {
+	if len(live) != 1 || away > 0 {
 		return "", errors.New("room: name the room with room, its id from room_open")
 	}
 	return live[0], nil
@@ -112,7 +147,7 @@ func (m *Module) botRoom(bot, ref string) (string, error) {
 
 // botSay is a bot speaking in its room for the person. A word about a task
 // whose holder asked the person answers that question.
-func (m *Module) botSay(ctx context.Context, bot string, in sayInput) (json.RawMessage, error) {
+func (m *Module) botSay(ctx context.Context, bot aBot, in sayInput) (json.RawMessage, error) {
 	roomID, err := m.botRoom(bot, in.Room)
 	if err != nil {
 		return nil, err
@@ -146,8 +181,9 @@ func (m *Module) asksPerson(roomID, task string) bool {
 }
 
 // botOverview is where a bot's room stands: its state, members, tasks, and
-// latest messages, as the person would see them.
-func (m *Module) botOverview(roomID string) (json.RawMessage, error) {
+// latest messages, as the person would see them. withFiles lists the files it
+// names, for a bot that has to get them from here.
+func (m *Module) botOverview(roomID string, withFiles bool) (json.RawMessage, error) {
 	m.mu.Lock()
 	lr := m.rooms[roomID]
 	if lr == nil {
@@ -180,24 +216,29 @@ func (m *Module) botOverview(roomID string) (json.RawMessage, error) {
 	if v.Conclusion != "" {
 		fmt.Fprintf(&b, "Conclusion: %s\n", v.Conclusion)
 	}
+	var said []agentproto.RoomRecord
 	start := max(s.lastSeq-readPage*3, 0)
 	if rows, err := m.db.LoadRoomRecords(roomID, start, int(s.lastSeq-start)); err == nil {
 		var lines []string
 		for _, row := range rows {
 			if rec, err := DecodeRecord(row); err == nil {
 				if line := newsLine(s, agentproto.RoomAuthorPerson, rec); line != "" {
-					lines = append(lines, fmt.Sprintf("#%d %s", rec.Seq, line))
+					lines, said = append(lines, fmt.Sprintf("#%d %s", rec.Seq, line)), append(said, rec)
 				}
 			}
 		}
-		if len(lines) > readPage {
-			lines = lines[len(lines)-readPage:]
+		if more := len(lines) - readPage; more > 0 {
+			lines, said = lines[more:], said[more:]
 		}
 		if len(lines) > 0 {
 			b.WriteString("Latest, where \"the person\" is also what you said for them:\n" + strings.Join(lines, "\n"))
 		}
 	}
-	return json.Marshal(map[string]any{"room": strings.TrimSpace(b.String())})
+	out := map[string]any{"room": strings.TrimSpace(b.String())}
+	if withFiles {
+		out["files"] = filesNamed(s, agentproto.RoomAuthorPerson, said)
+	}
+	return json.Marshal(out)
 }
 
 func botStateWords(v agentproto.Room) string {
@@ -303,31 +344,68 @@ func botNews(s *State, recs []agentproto.RoomRecord) (text string, end bool) {
 // BotRoomLines lists a bot's rooms still at work for its block, so it can
 // say how they go without looking.
 func (m *Module) BotRoomLines(bot string) []string {
+	own := aBot{id: bot}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var rooms []agentproto.Room
 	for _, lr := range m.rooms {
-		if bot != "" && lr.state.open.Bot == bot && lr.state.phase != phaseEnded && lr.state.phase != phaseFinished {
+		if bot != "" && own.opened(lr.state) && lr.state.atWork() {
 			rooms = append(rooms, lr.state.View())
 		}
 	}
 	slices.SortFunc(rooms, func(a, b agentproto.Room) int { return cmp.Compare(a.OpenedAtMs, b.OpenedAtMs) })
 	var out []string
 	for _, v := range rooms {
-		done, asking := 0, 0
-		for _, t := range v.Tasks {
-			switch t.State {
-			case agentproto.RoomTaskDone:
-				done++
-			case agentproto.RoomTaskAsking:
-				asking++
-			}
-		}
-		state := fmt.Sprintf("%s, %d of %d tasks done", botStateWords(v), done, len(v.Tasks))
-		if asking > 0 {
-			state += fmt.Sprintf(", %d question(s) for the person", asking)
-		}
-		out = append(out, fmt.Sprintf("- room %q (%s): %s", v.Title, v.ID, state))
+		out = append(out, botLine(v))
 	}
 	return out
+}
+
+// botLine says where a room stands, for the bot that opened it.
+func botLine(v agentproto.Room) string {
+	done, asking := 0, 0
+	for _, t := range v.Tasks {
+		switch t.State {
+		case agentproto.RoomTaskDone:
+			done++
+		case agentproto.RoomTaskAsking:
+			asking++
+		}
+	}
+	state := fmt.Sprintf("%s, %d of %d tasks done", botStateWords(v), done, len(v.Tasks))
+	if asking > 0 {
+		state += fmt.Sprintf(", %d question(s) for the person", asking)
+	}
+	return fmt.Sprintf("- room %q (%s): %s", v.Title, v.ID, state)
+}
+
+func (s *State) atWork() bool { return s.phase != phaseEnded && s.phase != phaseFinished }
+
+// tellBotLocked tells the bot that opened a room what recs have for the
+// person. One on another computer also hears where the room stands.
+func (m *Module) tellBotLocked(lr *liveRoom, recs []agentproto.RoomRecord) {
+	s := lr.state
+	if s.open.Bot == "" || m.tellBot == nil {
+		return
+	}
+	news := agentproto.RoomBotNews{BotID: s.open.Bot, RoomID: s.id}
+	news.Text, news.End = botNews(s, recs)
+	if s.open.BotHost != "" {
+		if s.atWork() {
+			news.Line = botLine(s.View())
+		}
+		news.Over = s.phase == phaseEnded
+		for _, rec := range recs {
+			if rec.Kind == agentproto.RoomRecordSay && news.Text != "" {
+				for _, f := range rec.Say.Files {
+					news.Files = append(news.Files, f.Path)
+				}
+			}
+		}
+	}
+	if news.Text == "" && news.Line == lr.botLine && !news.Over {
+		return
+	}
+	lr.botLine = news.Line
+	m.tellBot(s.open.BotHost, news)
 }

@@ -83,15 +83,15 @@ func (ctrl *Controller) renderApprovalReason(c *ui.Context, rc reqRenderCtx, key
 		return
 	}
 	if kit.ApprovalTextNeedsSpecialRender(reasonPrimary) {
-		kit.RenderApprovalText(c, rc.Palette, rc.Tones, rc.Tx, kit.ApprovalTextRenderOpts{
-			Key: key, Text: reasonPrimary, FontSize: size, TextColor: rc.Tones.Secondary,
-		}).FillWidth()
-		if reasonRail != "" {
+		ui.Column(c.Key(key + "-both")).FillWidth().MinWidth(0).Children(func() {
+			kit.RenderApprovalText(c, rc.Palette, rc.Tones, rc.Tx, kit.ApprovalTextRenderOpts{
+				Key: key, Text: reasonPrimary, FontSize: size, TextColor: rc.Tones.Secondary,
+			}).FillWidth()
 			ctrl.renderBilingualSubtextRail(c, translatedMarkdownBlockOpts{
 				Theme: rc.Theme, Palette: rc.Palette, Tones: rc.Tones,
-				BlockID: rc.BlockID, RailZh: reasonRail, RailStyle: AgentMarkdownCardStyle,
+				BlockID: rc.BlockID, RailZh: reasonRail, RailGap: 4, RailStyle: AgentMarkdownCardStyle,
 			}, key+"-zh")
-		}
+		})
 		return
 	}
 	ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
@@ -480,8 +480,8 @@ func (ctrl *Controller) renderApproveDeclineFooter(c *ui.Context, rc reqRenderCt
 				}
 			})
 			allowBtn.Children(func() {
-				ui.Text(c, tx.AgentReqAllowOnce()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
+				ui.Text(c, tx.AgentReqAllowOnce()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
+				ctrl.renderReturnKeycap(c, rc)
 			})
 		})
 	})
@@ -641,8 +641,8 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 					}
 				})
 				allowBtn.Children(func() {
-					ui.Text(c, allowLabel).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
+					ui.Text(c, allowLabel).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
+					ctrl.renderReturnKeycap(c, rc)
 				})
 			})
 		})
@@ -781,8 +781,8 @@ func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx
 				}
 			})
 			allowBtn.Children(func() {
-				ui.Text(c, tx.AgentReqDynamicToolRunAllow()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
+				ui.Text(c, tx.AgentReqDynamicToolRunAllow()).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.AccentOnSolid).SingleLine()
+				ctrl.renderReturnKeycap(c, rc)
 			})
 		})
 	})

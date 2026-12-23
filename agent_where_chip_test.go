@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	devicesui "kong/internal/ui/devices"
 )
 
@@ -51,11 +50,8 @@ func TestWhereChipMovesANewChatToAnotherDevice(t *testing.T) {
 // both devices, clicking keeps the card open, and Open Device Page goes to
 // the project's device.
 func TestWhereChipShowsAnExistingChatsDevices(t *testing.T) {
-	sess := agentproto.Session{
-		ID: "sess-remote", ProjectID: deviceTestProj, Title: "Remote work", Status: "idle", MessageCount: 2,
-		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverCodex, ServerID: deviceTestHostID, Model: "gpt-remote", Effort: "low"},
-	}
-	d := newDevicePair(t, sess)
+	d := newDevicePair(t)
+	d.openRemoteWork()
 	tx := d.a.msg()
 	d.showsModel("GPT Remote · Low")
 	label := "Kong · " + tx.ChatChipOn("build-box")

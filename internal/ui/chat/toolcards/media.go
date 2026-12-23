@@ -25,6 +25,12 @@ type toolFileMedia struct {
 	path string
 }
 
+// PreviewImage is one image of a card's media, which its preview can move to.
+type PreviewImage struct {
+	Label string
+	Load  func() *ThumbEntry
+}
+
 type toolOutputMediaState struct {
 	output, baseDir string
 	remote          bool
@@ -100,6 +106,8 @@ type toolMediaArgs struct {
 	label       string
 	item        *Item
 	media       toolFileMedia
+	// openImage previews this tile's image among the card's.
+	openImage func()
 }
 
 func (ctrl *Controller) renderToolOutputMedia(c *ui.Context, card ui.Element, args toolMediaArgs) {
@@ -109,9 +117,8 @@ func (ctrl *Controller) renderToolOutputMedia(c *ui.Context, card ui.Element, ar
 	if output == "" {
 		return
 	}
-	sid := ctrl.host.BlockWorkspaceServerID(blockID)
 	baseDir := kit.FirstNonEmptyString(item.Cwd, projectRoot)
-	remote := ctrl.host.UsesGatewayFS(sid)
+	remote := ctrl.host.UsesGatewayFS(ctrl.host.FilesServerID(blockID))
 	key := cardItemKey(item)
 	state := ui.Local(card, "tool-output-media", func() toolOutputMediaState { return toolOutputMediaState{} })
 	if state.output != output || state.baseDir != baseDir || state.remote != remote {
@@ -124,13 +131,34 @@ func (ctrl *Controller) renderToolOutputMedia(c *ui.Context, card ui.Element, ar
 	ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
 	ui.Row(c.Key("tool-output-media-"+key)).Padding(8, 10).Gap(6).Wrap().FillWidth().MinWidth(0).
 		Children(func() {
+			openAt := func(path string) {
+				var images []PreviewImage
+				index := 0
+				for _, file := range state.files {
+					if file.kind != mediaImage {
+						continue
+					}
+					if file.path == path {
+						index = len(images)
+					}
+					images = append(images, ctrl.fileImage(ctrl.host.FileServerID(blockID, file.path), baseDir, file, kit.RemotePathBase(file.path)))
+				}
+				ctrl.host.OpenImagePreviewSet(images, index)
+			}
 			for i, media := range state.files {
 				ctrl.renderToolFileMedia(c, toolMediaArgs{
-					p: p, tones: tones, tx: tx, serverID: sid, blockID: blockID, baseDir: baseDir,
+					p: p, tones: tones, tx: tx, serverID: ctrl.host.FileServerID(blockID, media.path), blockID: blockID, baseDir: baseDir,
 					key: key + "-output-" + strconv.Itoa(i), label: kit.RemotePathBase(media.path), media: media,
+					openImage: func() { openAt(media.path) },
 				})
 			}
 		})
+}
+
+func (ctrl *Controller) fileImage(serverID, baseDir string, media toolFileMedia, label string) PreviewImage {
+	return PreviewImage{Label: label, Load: func() *ThumbEntry {
+		return ctrl.LoadMarkdownImage(serverID, baseDir, media.raw)
+	}}
 }
 
 func (ctrl *Controller) renderToolFileMedia(c *ui.Context, args toolMediaArgs) {
@@ -165,7 +193,11 @@ func (ctrl *Controller) renderToolFileMedia(c *ui.Context, args toolMediaArgs) {
 	tile.OnClick(func() {
 		switch {
 		case media.kind == mediaImage && src != nil:
-			ctrl.host.OpenImagePreviewFromThumb(label, image)
+			if args.openImage != nil {
+				args.openImage()
+			} else {
+				ctrl.host.OpenImagePreviewFromThumb(label, image)
+			}
 		case media.kind == mediaVideo && src != nil && ctrl.host.CanOpenInLocalHostShell(serverID):
 			ctrl.host.OpenVideoPreview(label, media.path, blockID, baseDir)
 		default:

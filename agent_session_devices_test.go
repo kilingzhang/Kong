@@ -14,42 +14,43 @@ import (
 )
 
 const (
-	devicesLaptopHostID = "hostid:57e1c0aa41963293253f83f9bd99d3a4"
-	devicesLaptopNodeID = "host:peer-57e1c0aa41963293253f83f9bd99d3a4"
+	devicesLaptopHostID = "hostid:c5c5c5c5d6d6d6d6e7e7e7e7f8f8f8f8"
+	devicesLaptopNodeID = "host:peer-c5c5c5c5d6d6d6d6e7e7e7e7f8f8f8f8"
 )
 
-func sentSession(id, projectID, title, serverID string) agentproto.Session {
+// sentSession is a chat with messages. projectHost names the computer of its
+// project when the chat lives on another one.
+func sentSession(id, projectID, title, projectHost string) agentproto.Session {
 	now := time.Now().UnixMilli()
 	return agentproto.Session{
-		ID: id, ProjectID: projectID, Title: title, Status: "idle", MessageCount: 2, CreatedAt: now, UpdatedAt: now,
-		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverCodex, ServerID: serverID},
+		ID: id, ProjectID: projectID, ProjectHost: projectHost, Title: title, Status: "idle", MessageCount: 2, CreatedAt: now, UpdatedAt: now,
+		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverCodex},
 	}
 }
 
-// newDeviceTrio adds a laptop with a project of its own to a devicePair. Its
-// sessions run on the laptop, on build-box and on this Mac.
+// newDeviceTrio adds a laptop with a project of its own to a devicePair. The
+// chats of its project live on the laptop, on build-box and on this Mac.
 func newDeviceTrio(t *testing.T) *devicePair {
 	t.Helper()
-	ownCopy := sentSession("sess-own-copy", deviceTestProj, "Build with its own copy", deviceTestHostID)
-	ownCopy.UserSelection.WorkspaceAttachMode = kongproto.WorkspaceAttachModeRemoteNative
 	card := kongproto.NodeCard{HostID: devicesLaptopHostID, Label: "laptop", Platform: "darwin"}
 	d := newDevicePairWith(t,
 		[]kongrpc.MeshNodeSummary{{
 			ID: devicesLaptopNodeID, HostID: devicesLaptopHostID, Label: "laptop", Online: true, NodeCard: &card,
 		}},
-		sentSession("sess-out", deviceTestProj, "Sent to the build box", deviceTestHostID),
 		sentSession("sess-here", deviceTestProj, "All on this Mac", ""),
-		ownCopy,
+		sentSession("sess-in", "proj-site", "Laptop files, agent on this Mac", devicesLaptopHostID),
 	)
 	d.a.gwMgr().RecordServerAgentIndex(devicesLaptopNodeID, agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{{ID: "proj-site", Name: "Site", RootPath: "/Users/someone/Site"}},
 		Sessions: []agentproto.Session{
 			sentSession("sess-laptop", "proj-site", "All on the laptop", ""),
-			sentSession("sess-both", "proj-site", "Laptop files, build box agent", deviceTestHostID),
-			sentSession("sess-in", "proj-site", "Laptop files, agent on this Mac", "hostid:d578e8aac6faba342630ced4719f92d8"),
 		},
 	})
+	d.livesOnBuildBox(
+		sentSession("sess-out", deviceTestProj, "Sent to the build box", deviceTestThisHostID),
+		sentSession("sess-both", "proj-site", "Laptop files, build box agent", devicesLaptopHostID),
+	)
 	d.tt.SetSize(1280, 800)
 	d.tt.Frame()
 	return d
@@ -68,12 +69,11 @@ func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 		devices kit.SessionDevices
 		tooltip string
 	}{
-		"sess-here":     {},
-		"sess-out":      {sent("build-box", here), tx.SessionDevicesTooltip("Codex", "build-box", here)},
-		"sess-own-copy": {sent("build-box", "build-box"), tx.SessionDevicesOwnCopy("Codex", "build-box")},
-		"@" + devicesLaptopNodeID + "/sess-laptop": {kit.SessionDevices{Files: "laptop"}, tx.SessionDevicesOn("laptop")},
-		"@" + devicesLaptopNodeID + "/sess-both":   {sent("build-box", "laptop"), tx.SessionDevicesTooltip("Codex", "build-box", "laptop")},
-		"@" + devicesLaptopNodeID + "/sess-in":     {sent(here, "laptop"), tx.SessionDevicesTooltip("Codex", here, "laptop")},
+		"sess-here":                                {},
+		"@" + deviceTestNodeID + "/sess-out":       {sent("build-box", here), tx.SessionDevicesTooltip("Codex", "build-box", here)},
+		"@" + devicesLaptopNodeID + "/sess-laptop": {kit.SessionDevices{Files: "laptop", Engine: agentproto.EngineCodex, EngineLabel: "Codex"}, tx.SessionDevicesOn("laptop")},
+		"@" + deviceTestNodeID + "/sess-both":      {sent("build-box", "laptop"), tx.SessionDevicesTooltip("Codex", "build-box", "laptop")},
+		"sess-in":                                  {sent(here, "laptop"), tx.SessionDevicesTooltip("Codex", here, "laptop")},
 	}
 	seen := 0
 	for _, sess := range d.a.chatCtrl().State.Index.Sessions {
@@ -108,7 +108,7 @@ func TestOpenSessionNamesItsComputers(t *testing.T) {
 		})
 	}
 	for _, view := range []struct{ name, session, chip string }{
-		{"devices-sent", "@" + devicesLaptopNodeID + "/sess-both", "laptop › Site · " + tx.ChatChipOn("build-box")},
+		{"devices-sent", "@" + deviceTestNodeID + "/sess-both", "laptop › Site · " + tx.ChatChipOn("build-box")},
 		{"devices-remote", "@" + devicesLaptopNodeID + "/sess-laptop", "laptop › Site"},
 		{"devices-local", "sess-here", "Kong"},
 	} {
@@ -132,24 +132,38 @@ func TestOpenSessionNamesItsComputers(t *testing.T) {
 	}
 }
 
-// Stopping this Mac's server ends the turns it runs for other computers too.
-func TestServerStopCountsAgentsThatRunHereForOthers(t *testing.T) {
+// Stopping this Mac's server ends the turns of the chats that live here, and
+// takes the folder from those that work in one of this Mac.
+func TestServerStopCountsWhatItInterrupts(t *testing.T) {
 	d := newDeviceTrio(t)
-	count := func(running ...string) int {
-		for i := range d.a.chatCtrl().State.Index.Sessions {
-			sess := &d.a.chatCtrl().State.Index.Sessions[i]
-			sess.Status = "idle"
-			if slices.Contains(running, sess.ID) {
-				sess.Status = "running"
-			}
-		}
-		return d.a.gwMgr().RunningSessionCount()
+	chat := func(id, projectID, projectHost string) agentproto.Session {
+		return sentSession(id, projectID, id, projectHost)
 	}
 	laptop := "@" + devicesLaptopNodeID
-	if got := count(laptop+"/sess-in", "sess-out", "sess-here"); got != 3 {
-		t.Errorf("counted %d sessions, want the one that runs here for the laptop and both of this Mac", got)
+	here := []agentproto.Session{
+		chat("sess-here", deviceTestProj, ""),
+		chat("sess-mine", laptop+"/proj-site", devicesLaptopHostID),
+		chat(laptop+"/sess-theirs", deviceTestProj, deviceTestThisHostID),
 	}
-	if got := count(laptop+"/sess-both", laptop+"/sess-laptop"); got != 0 {
+	elsewhere := []agentproto.Session{
+		chat(laptop+"/sess-laptop", laptop+"/proj-site", ""),
+		chat("@"+deviceTestNodeID+"/sess-far", laptop+"/proj-site", devicesLaptopHostID),
+	}
+	count := func(running []agentproto.Session) int {
+		var sessions []agentproto.Session
+		for _, sess := range slices.Concat(here, elsewhere) {
+			if slices.ContainsFunc(running, func(r agentproto.Session) bool { return r.ID == sess.ID }) {
+				sess.Status = "running"
+			}
+			sessions = append(sessions, sess)
+		}
+		d.a.chatCtrl().State.Index.Sessions = sessions
+		return d.a.gwMgr().RunningSessionCount()
+	}
+	if got := count(here); got != 3 {
+		t.Errorf("counted %d sessions, want the two that live here and the laptop's in a folder of this Mac", got)
+	}
+	if got := count(elsewhere); got != 0 {
 		t.Errorf("counted %d sessions that have nothing to do with this Mac", got)
 	}
 }

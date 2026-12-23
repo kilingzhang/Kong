@@ -515,6 +515,7 @@ func buildAnsweredInputTurnItem(req agentproto.PendingRequest, rec agentproto.An
 }
 
 func (s *Service) recordAnsweredInput(sessionID string, rec agentproto.AnsweredInputRecord) {
+	rec = shown(s, sessionID, rec)
 	if sessionID == "" || len(rec.Questions) == 0 {
 		return
 	}

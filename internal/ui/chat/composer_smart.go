@@ -5,7 +5,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +24,6 @@ const (
 	AgentSlashRollback     AgentSlashCmdID = "rollback"
 	AgentSlashGoal         AgentSlashCmdID = "goal"
 	AgentSlashOrchestrator AgentSlashCmdID = "orchestrator"
-	AgentSlashOrc          AgentSlashCmdID = "orc"
 	AgentSlashHive         AgentSlashCmdID = "hive"
 )
 
@@ -34,6 +32,8 @@ type AgentComposerTrigger struct {
 	Start int    // rune index in draft
 	End   int    // rune index of caret
 	Query string
+	// After is the command already written that this "/" trigger follows.
+	After AgentSlashCmdID
 }
 
 type AgentComposerPopupItem struct {
@@ -145,13 +145,24 @@ func detectAgentComposerTrigger(draft string, selStart, selEnd int) AgentCompose
 		}
 		return AgentComposerTrigger{Kind: string(sigil), Start: start, End: selStart, Query: query}
 	case '/':
-		if strings.TrimSpace(string(runes[:start])) != "" {
-			return AgentComposerTrigger{}
+		trig := AgentComposerTrigger{Kind: "/", Start: start, End: selStart, Query: query}
+		if before := strings.TrimSpace(string(runes[:start])); before != "" {
+			partner, ok := agentSlashPartner(before)
+			if !ok {
+				return AgentComposerTrigger{}
+			}
+			trig.After = partner
 		}
-		return AgentComposerTrigger{Kind: "/", Start: start, End: selStart, Query: query}
-	default:
-		return AgentComposerTrigger{}
+		return trig
 	}
+	// Chinese and Japanese put no space before an @: it starts a mention
+	// wherever a sent message would read one.
+	for at := selStart - 1; at > start; at-- {
+		if runes[at] == '@' && agentTypedMentionBoundary(runes[at-1]) {
+			return AgentComposerTrigger{Kind: "@", Start: at, End: selStart, Query: string(runes[at+1 : selStart])}
+		}
+	}
+	return AgentComposerTrigger{}
 }
 
 func AgentComposerFileIcon(path string) kit.IconRef {
@@ -305,8 +316,8 @@ func (a *Controller) syncAgentComposerTrigger(
 }
 
 func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentComposerTriggerArgs) {
-	blk, pv, proj, trig, item, fromKey :=
-		args.Blk, args.Pv, args.Proj, args.Trig, args.Item, args.fromKey
+	pv, trig, item, fromKey :=
+		args.Pv, args.Trig, args.Item, args.fromKey
 	switch item.Kind {
 	case "@":
 		if item.app.ID != "" {
@@ -348,7 +359,6 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			Text:  text,
 		}
 	case "/":
-		effEngine := a.effectivePaneEngine(blk, pv)
 		if item.providerSlash != "" {
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
 				Start: trig.Start,
@@ -356,68 +366,8 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 				Text:  "/" + item.providerSlash + " ",
 			}
 			pv.CompFocus.ComposerHandle.Focus(c)
-			break
-		}
-		switch item.SlashID {
-		case AgentSlashGoal:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
-				Start: trig.Start,
-				End:   trig.End,
-				Text:  "/goal ",
-			}
-			pv.CompFocus.ComposerHandle.Focus(c)
-		case AgentSlashOrchestrator, AgentSlashOrc:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
-				Start: trig.Start,
-				End:   trig.End,
-				Text:  "/orchestrator ",
-			}
-			pv.PickerUI.ModelPickerOpen = true
-			pv.PickerUI.ModelListOpen = true
-			pv.PickerUI.ModelPickerScope = ComposerScopeOrchestration
-			pv.PickerUI.ModelPickerOpenedAt = c.Now()
-			pv.CompFocus.ComposerHandle.Focus(c)
-		case AgentSlashHive:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
-				Start: trig.Start,
-				End:   trig.End,
-				Text:  "/hive ",
-			}
-			pv.CompFocus.ComposerHandle.Focus(c)
-		case AgentSlashCompact:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk.SessionID != "" && a.paneSupports(blk, pv, effEngine, a.Host.SupportsManualCompactionForServer) {
-				a.agentCompactSession(blk.SessionID)
-			}
-		case agentSlashNew:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			a.AgentCreateSession(proj.ID, blk.ID)
-		case agentSlashClear:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			pv.ClearDraftAll()
-			pv.ComposerSelProject = ""
-			a.ClearPersistedComposerDraftForPane(blk, pv)
-		case AgentSlashReview:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" && a.paneSupports(blk, pv, effEngine, a.Host.SupportsNativeReviewForServer) {
-				a.AgentOpenReviewPopover(pv, c.Now())
-			}
-		case AgentSlashHooks:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && a.paneSupports(blk, pv, effEngine, a.Host.SupportsHooksForServer) {
-				a.AgentOpenHooksPopover(blk, pv)
-			}
-		case AgentSlashFork:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" {
-				a.AgentForkSession(blk.SessionID, "")
-			}
-		case agentSlashBtw:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: "/btw "}
-			pv.CompFocus.ComposerHandle.Focus(c)
-		case AgentSlashRollback:
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			a.agentExecuteSlashRollback(blk)
+		} else if cmd, ok := agentBuiltinSlashCommand(string(item.SlashID)); ok {
+			a.acceptBuiltinSlashCommand(c, cmd, args)
 		}
 	}
 
@@ -427,7 +377,7 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 	pv.TriggerUI.composerTriggerEnd = 0
 	pv.TriggerUI.composerTriggerIdx = 0
 	pv.TriggerUI.composerTriggerShown = ""
-	if !fromKey && item.SlashID != AgentSlashReview && item.SlashID != AgentSlashHooks {
+	if cmd, _ := agentBuiltinSlashCommand(string(item.SlashID)); !fromKey && !cmd.opensSurface {
 		pv.CompFocus.ComposerHandle.Focus(c)
 	}
 }
@@ -461,7 +411,7 @@ func (a *Controller) agentExecuteSlashRollback(blk *kit.UIBlock) {
 		}
 	}
 	if hasSess && sess.MessageCount > 0 {
-		a.agentRollbackSession(blk.SessionID, 1)
+		a.agentRollbackSession(blk.SessionID, "", "", nil, nil)
 	}
 }
 
@@ -499,6 +449,9 @@ type agentBottomContextStripArgs struct {
 	columnWidth float32
 	sideChatRow bool
 	HasProj     bool
+	// hive leaves out what a new hive decides itself: the branch, and the
+	// model of one agent.
+	hive bool
 }
 
 type agentComposerTriggerPopupArgs struct {

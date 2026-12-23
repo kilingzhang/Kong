@@ -186,7 +186,7 @@ func (a *Controller) renderAgentCardFullscreenBar(c *ui.Context, rc *chatPaneRen
 	if title == "" {
 		title = tx.AgentVisualizeTitle()
 	}
-	titleSize, subSize := float32(14), float32(12)
+	titleSize, subSize := kit.FontReading, kit.FontLabel
 	if touch {
 		titleSize, subSize = kit.FontHeading, kit.FontBody
 	}

@@ -86,7 +86,7 @@ func TestCodexHistoryResumeCreationPolicy(t *testing.T) {
 								st.Lineage.Role = ""
 							}
 							st.UserSelection.AppendPrompt = "Retain scheduler instructions."
-							st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "parent-thread", 0)
+							st.BindProviderThread(agentproto.DriverCodex, "codex:default", "parent-thread", 0)
 						})
 						if err != nil {
 							t.Fatal(err)
@@ -102,7 +102,7 @@ func TestCodexHistoryResumeCreationPolicy(t *testing.T) {
 						switch surface {
 						case "hydrate":
 							var fetched codexHydrateFetchResult
-							fetched, err = driver.fetchThreadTurnsForHydrate(context.Background(), sess, proj, "parent-thread", nil, false)
+							fetched, err = driver.fetchThreadTurnsForHydrate(context.Background(), sess, proj, "parent-thread", nil, false, turnPageLimit{})
 							path = fetched.rolloutPath
 						case "paging":
 							path, err = driver.ensureHistoryThread(context.Background(), proc, sess, proj, "parent-thread")

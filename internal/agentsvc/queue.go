@@ -11,35 +11,6 @@ import (
 	"time"
 )
 
-// QueuedTurnPromptTransform transforms a queued prompt right when it leaves the
-// queue to be dispatched or steered to a provider.
-type QueuedTurnPromptTransform func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (sentPrompt string, transformed bool, err error)
-
-// SetQueuedTurnPromptTransform registers an optional prompt transformer invoked
-// only when a queued turn is actually dispatched or steered (not while waiting
-// in the queue).
-func (s *Service) SetQueuedTurnPromptTransform(fn QueuedTurnPromptTransform) {
-	if s == nil {
-		return
-	}
-	s.queue.queueMu.Lock()
-	s.queue.beforeSend = fn
-	s.queue.queueMu.Unlock()
-}
-
-func (s *Service) transformQueuedTurnPrompt(ctx context.Context, sessionID, engine, prompt string, skip bool) (string, bool, error) {
-	if s == nil || skip {
-		return prompt, false, nil
-	}
-	s.queue.queueMu.Lock()
-	fn := s.queue.beforeSend
-	s.queue.queueMu.Unlock()
-	if fn == nil {
-		return prompt, false, nil
-	}
-	return fn(ctx, sessionID, engine, prompt, skip)
-}
-
 // QueuedTurns returns a snapshot of queued turns waiting for sessionID.
 func (s *Service) QueuedTurns(sessionID string) []agentproto.QueuedTurn {
 	if s == nil || sessionID == "" {
@@ -311,19 +282,12 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 			Mentions:        cleanMentions,
 			ScheduledTaskID: opts.ScheduledTaskID,
 			FreshContext:    opts.FreshContext,
-			SkipTranslation: opts.SkipTranslation,
+			Translation:     agentproto.UserMessageTranslation(opts.SkipTranslation),
 		}
 		if extra := strings.TrimSpace(opts.ExtraContext); extra != "" {
 			turnOpts.UserTurnContext = append(turnOpts.UserTurnContext, extra)
 		}
-		sentPrompt, transformed, tErr := s.transformQueuedTurnPrompt(ctx, sessionID, opts.Engine, opts.Prompt, opts.SkipTranslation)
-		if tErr != nil {
-			return agentproto.EnqueueTurnResult{}, tErr
-		}
-		if transformed && strings.TrimSpace(turnOpts.TitleSeed) == "" {
-			turnOpts.TitleSeed = opts.Prompt
-		}
-		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, sentPrompt, turnOpts)
+		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, turnOpts)
 		if err != nil && !errors.Is(err, agentproto.ErrResourcePaused) && !IsTurnInProgressError(err) {
 			return agentproto.EnqueueTurnResult{}, err
 		}
@@ -571,7 +535,7 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 	})
 
 	steerOpts := qt.ToStartTurnOptions(sessionID)
-	sentPrompt, _, err := s.transformQueuedTurnPrompt(ctx, sessionID, steerOpts.Engine, steerOpts.Prompt, steerOpts.SkipTranslation)
+	sentPrompt, _, err := s.transformTurnPrompt(ctx, sessionID, steerOpts.Engine, steerOpts.Prompt, steerOpts.SkipTranslation)
 	var updatedSess agentproto.Session
 	var turnID string
 	var steered bool
@@ -851,20 +815,12 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	if hasMeta {
 		turnOpts = metaOpts
 	}
-	sentPrompt := qt.Prompt
-	skipTrans := qt.SkipTranslation || turnOpts.SkipTranslation || turnOpts.IsSchedulerTurn
-	var err error
-	if !skipTrans {
-		var transformed bool
-		sentPrompt, transformed, err = s.transformQueuedTurnPrompt(context.Background(), sessionID, turnOpts.Engine, qt.Prompt, false)
-		if err == nil && transformed && strings.TrimSpace(turnOpts.TitleSeed) == "" {
-			turnOpts.TitleSeed = qt.Prompt
-		}
+	if turnOpts.IsSchedulerTurn {
+		turnOpts.Translation = agentproto.TranslationSkip
+	} else {
+		turnOpts.Translation = agentproto.UserMessageTranslation(qt.SkipTranslation)
 	}
-	var turnID string
-	if err == nil {
-		_, turnID, err = s.StartTurnWithOptions(context.Background(), sessionID, sentPrompt, turnOpts)
-	}
+	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, qt.Prompt, turnOpts)
 	if err != nil {
 		command := agentproto.ParseGoalCommand(
 			qt.Prompt,

@@ -22,6 +22,8 @@ func (unsupportedWindowsMounter) CheckAvailable() (bool, string) {
 	return false, kongproto.AttachedWorkspaceStatusUnsupportedOS
 }
 
+func (unsupportedWindowsMounter) TargetPath(string, string) string { return "" }
+
 func (unsupportedWindowsMounter) Mount(context.Context, *wsfsclient.Client, string) (*MountHandle, error) {
 	return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusUnsupportedOS, "32-bit Windows is not supported")
 }

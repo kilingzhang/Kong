@@ -16,6 +16,7 @@ import (
 )
 
 type paneScrollAnchorState struct {
+	boxPrefix                string // see PaneView.boxScrollKey
 	LastMaxY                 float32
 	LastViewportH            float32
 	LastSessionID            string
@@ -41,6 +42,10 @@ type paneScrollAnchorState struct {
 	PinnedTopJustArmed       bool
 	PinnedTopOutboxSpacerH   float32
 	PinnedTopMsgHandle       ui.Handle
+	// turnsHandle is the column of turns, and afterTurnsH the height of what
+	// stood below it in the last frame, such as a notice of the engine.
+	turnsHandle ui.Handle
+	afterTurnsH float32
 }
 
 type paneCreatingSessionState struct {
@@ -132,10 +137,10 @@ type paneTriggerSearchState struct {
 }
 
 type PaneReqDeckInputState struct {
-	ReqQuestionIdx      int
-	ReqActiveID         string
-	reqScopeSession     bool
-	ReqDraftAnswers     map[string][]string
+	ReqQuestionIdx       int
+	ReqActiveID          string
+	reqScopeSession      bool
+	ReqDraftAnswers      map[string][]string
 	ReqOtherSelected     map[string]bool
 	ReqOtherText         map[string]string
 	ReqMultiSelect       map[string]bool
@@ -143,15 +148,15 @@ type PaneReqDeckInputState struct {
 	ReqTranslationErrors map[string]string
 	ReqFailedDecisions   map[string]agentproto.RequestDecision
 	ContextPopoverOpen   bool
-	CreationPopoverOpen bool
-	ReviewPopoverOpen   bool
-	HooksPopoverOpen    bool
-	ReviewError         string
-	reviewOpenedAt      time.Time
-	reviewTargetKind    string
-	reviewBranch        string
-	reviewCommitSHA     string
-	reviewInstructions  string
+	CreationPopoverOpen  bool
+	ReviewPopoverOpen    bool
+	HooksPopoverOpen     bool
+	ReviewError          string
+	reviewOpenedAt       time.Time
+	reviewTargetKind     string
+	reviewBranch         string
+	reviewCommitSHA      string
+	reviewInstructions   string
 }
 
 func (d *PaneReqDeckInputState) ApprovalDraft() approvalsui.DraftState {
@@ -364,6 +369,7 @@ type paneMarkdownLayoutCache struct {
 	mdOptsKeyLight        AgentMdOptsKey
 	mdOptsKeyDark         AgentMdOptsKey
 	traceMdOptsKeyLight   AgentMdOptsKey
+	noteTheme             noteTheme
 	traceMdOptsKeyDark    AgentMdOptsKey
 	cardMdOptsKeyLight    AgentMdOptsKey
 	cardMdOptsKeyDark     AgentMdOptsKey

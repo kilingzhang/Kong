@@ -1061,23 +1061,21 @@ func TestScheduledTaskInterruptionAndManualContinueWriteBack(t *testing.T) {
 
 	// Simulate a dispatched run that was interrupted mid-turn.
 	startedAtISO := agentproto.FormatScheduledISO(svc.currentTime())
-	key := sess.ID + "\x00turn-failed"
 	svc.schedTasks.mu.Lock()
 	svc.schedTasks.tasks[task.ID].Task.LastRunAt = startedAtISO
 	svc.schedTasks.tasks[task.ID].Task.LastRunSessionID = sess.ID
 	svc.schedTasks.tasks[task.ID].Task.LastRunStatus = agentproto.ScheduledRunStatusSucceeded
 	svc.schedTasks.tasks[task.ID].Task.RunCount = 1
-	svc.schedTasks.trackedTurns[key] = trackedScheduledTurn{taskID: task.ID, startedAtISO: startedAtISO}
-	svc.schedTasks.trackedSessionIndex[sess.ID] = map[string]struct{}{key: {}}
+	svc.schedTasks.trackLocked(trackedScheduledTurn{TaskID: task.ID, SessionID: sess.ID, TurnID: "turn-failed", StartedAt: startedAtISO})
 	svc.schedTasks.mu.Unlock()
-	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-failed", "interrupted", "")
+	svc.noteScheduledTurnEnded(sess.ID, "turn-failed", "interrupted", "")
 	got := svc.ListScheduledTasks().Tasks[0]
 	if got.LastRunStatus != agentproto.ScheduledRunStatusFailed || got.LastRunError != "The run was stopped." {
 		t.Fatalf("interruption must record a failure, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
 	}
 
 	// Resuming the failed run session by hand and finishing successfully clears the failure.
-	svc.handleScheduledTaskTurnCompleted(sess.ID, "turn-manual", "completed", "")
+	svc.noteScheduledTurnEnded(sess.ID, "turn-manual", "completed", "")
 	got = svc.ListScheduledTasks().Tasks[0]
 	if got.LastRunStatus != agentproto.ScheduledRunStatusSucceeded || got.LastRunError != "" {
 		t.Fatalf("manual continuation must write back success, got status=%q err=%q", got.LastRunStatus, got.LastRunError)

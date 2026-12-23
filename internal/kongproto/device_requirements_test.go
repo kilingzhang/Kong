@@ -33,17 +33,16 @@ func TestDeviceRequirementsMatchEachAdvertisedAttributeAndAllLabels(t *testing.T
 			}
 		})
 	}
-	resources := DeviceResources{WorkspaceAvailable: true, AvailableMemoryBytes: 4 << 30, FreeDiskBytes: 8 << 30}
+	resources := DeviceResources{AvailableMemoryBytes: 4 << 30, FreeDiskBytes: 8 << 30}
 	if !req.MatchesResources(resources) {
 		t.Fatal("resource threshold should include equality")
 	}
 	for _, missing := range []DeviceResources{
-		{WorkspaceAvailable: true, AvailableMemoryBytes: resources.AvailableMemoryBytes},
-		{WorkspaceAvailable: true, FreeDiskBytes: resources.FreeDiskBytes},
-		{FreeDiskBytes: resources.FreeDiskBytes, AvailableMemoryBytes: resources.AvailableMemoryBytes},
+		{AvailableMemoryBytes: resources.AvailableMemoryBytes},
+		{FreeDiskBytes: resources.FreeDiskBytes},
 	} {
 		if req.MatchesResources(missing) {
-			t.Fatal("an absent workspace or unknown required capacity must exclude the device")
+			t.Fatal("an unknown required capacity must exclude the device")
 		}
 	}
 }

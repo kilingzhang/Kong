@@ -476,8 +476,14 @@ func (f *fakeHost) SetScheduledTasksError(serverID, errMsg string) {
 	f.schedTasks[serverID] = s
 }
 func (f *fakeHost) ScheduledTasksServerIDs() []string { return []string{f.targetID} }
-func (f *fakeHost) DestinationSessionsForProject(_, _ string) []agentproto.Session {
+func (f *fakeHost) DestinationSessionsForProject(_ string) []agentproto.Session {
 	return f.active
+}
+func (f *fakeHost) ScheduledTaskEntityID(serverID, device, rawID string) string {
+	if device != "" {
+		serverID = device
+	}
+	return kit.QualifyServerEntityID(serverID, rawID)
 }
 func (f *fakeHost) RefreshScheduledTasksAsync(_ string) {}
 func (f *fakeHost) UpsertScheduledTaskAsync(_ string, in agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error)) {

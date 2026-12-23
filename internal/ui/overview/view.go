@@ -15,8 +15,9 @@ type SessionCard struct {
 	ID      string
 	Title   string
 	Project string
-	// Host is the computer of a session that stays on one; Devices are those of
-	// a session that was sent to another one.
+	// Devices are the computers of a session, drawn as a capsule with the
+	// agent's logo. A hive's card names its computer in Host and its members in
+	// Engine instead.
 	Host            string
 	Devices         kit.SessionDevices
 	Engine          string
@@ -38,7 +39,6 @@ type RenderArgs struct {
 	Theme            *ui.Theme
 	Palette          kit.Palette
 	Tones            kit.AgentTones
-	Metrics          kit.UIMetrics
 	Messages         locales.Messages
 	Sessions         []SessionCard
 	WindowW          float32
@@ -609,7 +609,7 @@ func renderCardHeader(c *ui.Context, args RenderArgs, card SessionCard, statusCo
 	if card.Host != "" {
 		meta = append(meta, card.Host)
 	}
-	if card.Engine != "" && !card.Devices.Sent() {
+	if card.Engine != "" {
 		meta = append(meta, card.Engine)
 	}
 	extra := card.BackgroundLabel
@@ -638,7 +638,7 @@ func renderCardHeader(c *ui.Context, args RenderArgs, card SessionCard, statusCo
 				statusTag(c, statusColor, card.StatusLabel)
 			})
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				if card.Devices.Sent() {
+				if card.Devices.Files != "" {
 					ui.Text(c, strings.Join(meta, " · ")).Shrink(1).MinWidth(0).
 						FontSize(kit.FontMicro).TextColor(tones.Tertiary).SingleLine().TruncateMiddle()
 					kit.RenderSessionDevices(c, args.Messages, kit.SessionDevicesOpts{

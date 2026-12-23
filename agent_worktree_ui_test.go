@@ -40,10 +40,14 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	td := a.paneTD(blk.ID, true)
+	td.wsGitA.BranchesRoot = proj.RootPath
 	td.wsGitA.Branches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true},
 		{Name: "develop"},
 		{Name: "origin/main", Remote: true},
+	}
+	for _, name := range []string{"feat/a", "feat/b", "feat/c", "feat/d", "feat/e", "feat/f"} {
+		td.wsGitA.Branches = append(td.wsGitA.Branches, kongrpc.FSGitBranchItem{Name: name})
 	}
 
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -54,62 +58,84 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(12).Children(func() {
 			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 900})
 		})
-	}, 900, 340)
+	}, 900, 640)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 
 	// 1. Default mode is Current checkout ("local")
 	if pv.WtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID)).Type != agentproto.WorkspaceStrategyLocal {
 		t.Fatalf("expected default strategy local, got %+v", pv.WtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID)))
 	}
-	if !tt.HasText(tx.WtModeLocal()) {
-		t.Fatalf("expected default mode chip text %q", tx.WtModeLocal())
+	render := func(name string, tt *ui.Tester) {
+		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+			writeRender(t, dir, name, tt)
+		}
+	}
+	render("worktree-check-off.png", tt)
+
+	press := func(tt *ui.Tester, role ui.Role, label string) {
+		t.Helper()
+		info, ok := tt.AccessByRole(role, label)
+		if !ok {
+			t.Fatalf("missing %q (texts=%v)", label, tt.Texts())
+		}
+		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.Frame()
 	}
 
-	// 2. Open workspace mode menu and pick "New worktree"
-	clickButtonLabel(t, tt, tx.WtModeLocal())
-	if !pv.WtPicker.ModeMenuOpen {
-		t.Fatalf("expected wtModeMenuOpen after clicking mode chip")
+	// 2. The control names the current branch and opens the picker. Looking
+	// changes nothing; the switch starts in a new worktree and stays in reach.
+	press(tt, ui.RolePopUpButton, "main")
+	if !pv.WtPicker.BaseMenuOpen || pv.WtPicker.Mode != "" {
+		t.Fatalf("expected only the picker to open, got %+v", pv.WtPicker)
 	}
-	if !tt.HasText(tx.WtModeNew()) {
-		t.Fatalf("expected %q option in mode menu", tx.WtModeNew())
+	press(tt, ui.RoleSwitch, tx.WtModeReuse())
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree || pv.WtPicker.BaseBranch != "main" || !pv.WtPicker.BaseMenuOpen {
+		t.Fatalf("the switch picked %+v", pv.WtPicker)
 	}
-	if !tt.HasText(tx.WtModePreviousFmt("feat/prev")) {
-		t.Fatalf("expected previous worktree option %q in mode menu", tx.WtModePreviousFmt("feat/prev"))
-	}
-	clickButtonLabel(t, tt, tx.WtModeNew())
-	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree {
-		t.Fatalf("expected wtMode=%q, got %q", agentproto.WorkspaceStrategyWorktree, pv.WtPicker.Mode)
+	press(tt, ui.RoleSwitch, tx.WtModeReuse())
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyLocal || !pv.WtPicker.BaseMenuOpen {
+		t.Fatalf("the switch went back to %+v", pv.WtPicker)
 	}
 
-	// 3. Base branch chip appears with "From main"; opening base picker shows "Start from remote"
-	if !tt.HasText(tx.WtBaseFromFmt("main")) {
-		t.Fatalf("expected base chip %q", tx.WtBaseFromFmt("main"))
-	}
-	clickButtonLabel(t, tt, tx.WtBaseFromFmt("main"))
-	if !pv.WtPicker.BaseMenuOpen {
-		t.Fatalf("expected wtBaseMenuOpen after clicking base chip")
+	// 3. The remote setting is there before a worktree is chosen.
+	render("worktree-check-on-menu.png", tt)
+	press(tt, ui.RoleSwitch, tx.WtStartFromRemote())
+	if pv.WtPicker.StartFromRemote == nil || !*pv.WtPicker.StartFromRemote {
+		t.Fatalf("expected the switch to turn StartFromRemote on")
 	}
 	clickButtonLabel(t, tt, tx.WtStartFromRemote())
-	if pv.WtPicker.StartFromRemote == nil || !*pv.WtPicker.StartFromRemote {
-		t.Fatalf("expected wtStartFromRemote toggled to true")
+	if *pv.WtPicker.StartFromRemote {
+		t.Fatalf("expected the switch's words to turn it off again")
 	}
-	pv.WtPicker.BaseMenuOpen = false
+	press(tt, ui.RoleSwitch, tx.WtStartFromRemote())
+
+	// 4. Typing filters, and Return picks, without the mouse.
+	tt.Type("dev")
 	tt.Frame()
-	if !tt.HasText(tx.WtBaseFromRemoteFmt("main")) {
-		t.Fatalf("expected remote base chip %q", tx.WtBaseFromRemoteFmt("main"))
+	if tt.HasText(tx.WtPickerContinue()) {
+		t.Fatalf("the last worktree does not match the search (texts=%v)", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree || pv.WtPicker.BaseBranch != "develop" || pv.WtPicker.BaseMenuOpen {
+		t.Fatalf("Return picked %+v", pv.WtPicker)
 	}
 
-	// 4. Switch to Previous worktree option and verify strategy fields
-	clickButtonLabel(t, tt, tx.WtModeNew())
+	// The picker offers the last worktree, and a branch goes back to a new one.
+	press(tt, ui.RolePopUpButton, tx.WtBaseFromRemoteFmt("develop"))
 	clickButtonLabel(t, tt, tx.WtModePreviousFmt("feat/prev"))
 	strat := pv.WtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID))
 	if strat.Type != agentproto.WorkspaceStrategyExistingWorktree || strat.WorktreePath != "/tmp/wt/kong/feat-prev" || strat.Branch != "feat/prev" {
 		t.Fatalf("unexpected existing worktree strategy: %+v", strat)
 	}
+	render("worktree-check-previous.png", tt)
+	press(tt, ui.RolePopUpButton, tx.WtModeExistingFmt("feat/prev"))
+	clickButtonLabel(t, tt, "develop")
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree || pv.WtPicker.BaseBranch != "develop" || pv.WtPicker.BaseMenuOpen {
+		t.Fatalf("picking a branch left %+v", pv.WtPicker)
+	}
 
-	// 5. Narrow width collapses New worktree + Base into single summary chip
-	pv.WtPicker.Mode = agentproto.WorkspaceStrategyWorktree
-	pv.WtPicker.BaseBranch = "develop"
+	// 5. A narrow pane drops the label for the base, and the picker still opens.
 	ttNarrow := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
@@ -118,10 +144,23 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Children(func() {
 			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 520})
 		})
-	}, 520, 120)
+	}, 620, 640)
 	ttNarrow.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	if !ttNarrow.HasText(tx.WtNewWorktreeSummaryFmt("develop")) {
-		t.Fatalf("expected collapsed narrow summary chip %q (texts=%v)", tx.WtNewWorktreeSummaryFmt("develop"), ttNarrow.Texts())
+	if ttNarrow.HasText(tx.WtModeNew()) || !ttNarrow.HasText("origin/develop") {
+		t.Fatalf("expected the base to stay readable (texts=%v)", ttNarrow.Texts())
+	}
+	render("worktree-check-narrow.png", ttNarrow)
+	press(ttNarrow, ui.RolePopUpButton, tx.WtBaseFromRemoteFmt("develop"))
+	if !pv.WtPicker.BaseMenuOpen {
+		t.Fatalf("expected the branch picker to open in a narrow pane")
+	}
+
+	// 6. The switch goes back to the current checkout, which the control names.
+	press(ttNarrow, ui.RoleSwitch, tx.WtModeReuse())
+	pv.WtPicker.BaseMenuOpen = false
+	ttNarrow.Frame()
+	if _, ok := ttNarrow.AccessByRole(ui.RolePopUpButton, "main"); !ok || pv.WtPicker.Mode != agentproto.WorkspaceStrategyLocal {
+		t.Fatalf("switched off left %+v (texts=%v)", pv.WtPicker, ttNarrow.Texts())
 	}
 }
 

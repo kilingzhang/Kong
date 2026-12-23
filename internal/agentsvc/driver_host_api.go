@@ -265,7 +265,7 @@ func CodexResumeEffortConfig(effort string) json.RawMessage {
 
 // WaitPendingRequest registers req, awaits a UI decision, and returns the resolved response payload.
 func (s *Service) WaitPendingRequest(ctx context.Context, req agentproto.PendingRequest, defaultResp any, resolve func(agentproto.RequestDecision) (any, string, error)) (any, error) {
-	return s.waitPendingRequest(ctx, req, defaultResp, resolve)
+	return s.waitPendingRequest(ctx, shown(s, req.SessionID, req), defaultResp, givenAnswers(s, req.SessionID, resolve))
 }
 
 // CancelPendingRequestsForSession resolves all outstanding interactive requests for sessionID with outcome.
@@ -913,16 +913,6 @@ func (s *Service) NotifyDriverTurnSettled(sess agentproto.Session) {
 			obs.OnTurnSettled(sess)
 		}
 	}
-}
-
-// ResolveResumeSessionAt delegates native resume anchor resolution to sess's ResumeAnchorProvider driver.
-func (s *Service) ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount int) string {
-	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
-		if rp, ok := drv.(ResumeAnchorProvider); ok {
-			return rp.ResolveResumeSessionAt(sess, keptTurnCount)
-		}
-	}
-	return ""
 }
 
 // FindSessionAndProject returns the active session and its owning project by sessionID.

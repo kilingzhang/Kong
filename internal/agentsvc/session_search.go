@@ -4,13 +4,16 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"kong/internal/agentproto"
 	"kong/internal/aiprovider"
@@ -367,8 +370,8 @@ func semanticCandidates(
 }
 
 func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionSearchScope, only []string) []sessionsearch.Meta {
-	projects := make(map[string]agentproto.Project, len(snap.Projects))
-	for _, project := range snap.Projects {
+	projects := make(map[string]agentproto.Project, len(snap.Projects)+len(snap.ProjectRefs))
+	for _, project := range slices.Concat(snap.ProjectRefs, snap.Projects) {
 		projects[project.ID] = project
 	}
 	allow := make(map[string]bool, len(only))
@@ -380,7 +383,7 @@ func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionS
 	seen := make(map[string]bool)
 	out := make([]sessionsearch.Meta, 0, len(snap.Sessions)+len(snap.ArchivedSessions))
 	appendSession := func(sess agentproto.Session) {
-		if sess.ID == "" || seen[sess.ID] || sess.IsHiddenChild() || sess.IsRunnerCopy() {
+		if sess.ID == "" || seen[sess.ID] || sess.IsHiddenChild() {
 			return
 		}
 		if len(allow) > 0 && !allow[sess.ID] {
@@ -407,7 +410,7 @@ func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionS
 			NativeThreadID: sess.ActiveNativeThreadID(),
 			ThreadIDs:      threadIDs,
 			ProjectName:    project.Name,
-			ProjectPath:    project.RootPath,
+			ProjectPath:    project.OwnRoot(),
 			Summary:        summary,
 			UpdatedAt:      sess.UpdatedAt,
 			Archived:       sess.ArchivedAt != nil || sess.Status == "archived",
@@ -494,4 +497,129 @@ func (s *Service) storeSessionSearchCache(key string, result agentproto.SessionS
 		delete(s.sessionSearch.cache, oldestKey)
 	}
 	s.sessionSearch.cache[key] = sessionSearchCacheEntry{result: result, at: s.currentTime()}
+}
+
+type sessionSearchHit struct {
+	SessionID   string   `json:"session_id"`
+	ProjectID   string   `json:"project_id"`
+	Title       string   `json:"title"`
+	Status      string   `json:"status"`
+	Archived    bool     `json:"archived"`
+	UpdatedAtMs int64    `json:"updated_at_ms"`
+	Snippets    []string `json:"snippets,omitempty"`
+	Computer    string   `json:"computer,omitempty"` // another of the user's computers
+}
+
+// HandleSessionSearchMCP implements `session_search` / `kong session search`.
+// It searches the user's other computers at the same time.
+func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var in struct {
+		Query           string `json:"query"`
+		ProjectID       string `json:"project_id"`
+		IncludeArchived bool   `json:"include_archived"`
+		Limit           int    `json:"limit"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid session_search arguments: %w", err)
+	}
+	query := strings.TrimSpace(in.Query)
+	if query == "" {
+		return nil, errors.New("query is required")
+	}
+	lowerQuery := strings.ToLower(query)
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	projectFilter := strings.TrimSpace(in.ProjectID)
+	others := s.searchElsewhere(ctx, rawArgs)
+	snap := s.Index()
+	sessions := append([]agentproto.Session(nil), snap.Sessions...)
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].UpdatedAt > sessions[j].UpdatedAt
+	})
+
+	hits := make([]sessionSearchHit, 0, limit)
+	for _, sess := range sessions {
+		if sess.IsHiddenChild() {
+			continue
+		}
+		if projectFilter != "" && sess.ProjectID != projectFilter {
+			continue
+		}
+		isArchived := sess.ArchivedAt != nil || sess.Status == "archived"
+		if isArchived && !in.IncludeArchived {
+			continue
+		}
+		matched := strings.Contains(strings.ToLower(sess.Title), lowerQuery)
+		var snippets []string
+		turns, _ := s.loadTurnsForThreadRead(ctx, sess)
+		for _, msg := range HistoricalMessagesFromTurns(sess.ID, turns) {
+			if msg.Text == "" {
+				continue
+			}
+			idx := strings.Index(strings.ToLower(msg.Text), lowerQuery)
+			if idx < 0 {
+				continue
+			}
+			matched = true
+			if len(snippets) < 2 {
+				snippets = append(snippets, extractSearchSnippet(msg.Text, idx, len(query)))
+			}
+		}
+		if matched {
+			hits = append(hits, sessionSearchHit{
+				SessionID:   sess.ID,
+				ProjectID:   sess.ProjectID,
+				Title:       sess.Title,
+				Status:      sess.Status,
+				Archived:    isArchived,
+				UpdatedAtMs: sess.UpdatedAt,
+				Snippets:    snippets,
+			})
+			if len(hits) >= limit {
+				break
+			}
+		}
+	}
+	out := map[string]any{
+		"query": query,
+		"hits":  hits,
+	}
+	if others != nil {
+		var unsearched []unsearchedComputer
+		out["hits"], unsearched = mergeSearchHits(hits, <-others, limit)
+		if len(unsearched) > 0 {
+			out["unsearched_computers"] = unsearched
+		}
+	}
+	return json.Marshal(out)
+}
+
+func extractSearchSnippet(text string, matchByteIdx, queryLen int) string {
+	start := matchByteIdx - 60
+	if start < 0 {
+		start = 0
+	}
+	for start > 0 && start < len(text) && !utf8.RuneStart(text[start]) {
+		start--
+	}
+	end := matchByteIdx + queryLen + 100
+	if end > len(text) {
+		end = len(text)
+	}
+	for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	snippet := strings.TrimSpace(strings.ReplaceAll(text[start:end], "\n", " "))
+	if start > 0 {
+		snippet = "..." + snippet
+	}
+	if end < len(text) {
+		snippet += "..."
+	}
+	return snippet
 }

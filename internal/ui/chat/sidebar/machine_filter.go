@@ -28,7 +28,7 @@ func (s *Controller) sidebarMachineScopeSummary(tx locales.Messages) (string, bo
 	return tx.SidebarFilterDeviceCount(count), true
 }
 
-func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, m kit.UIMetrics, tx locales.Messages) {
+func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages) {
 	surf := s.h.AgentSurfaces(t, p)
 	value, filtered := s.sidebarMachineScopeSummary(tx)
 	tone := tones.Secondary
@@ -56,7 +56,7 @@ func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit
 	btn.OnClick(func() { s.search.MachineFilterPicking = true })
 }
 
-func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, m kit.UIMetrics, tx locales.Messages) {
+func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages) {
 	surf := s.h.AgentSurfaces(t, p)
 	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
 	summary, filtered := s.sidebarMachineScopeSummary(tx)

@@ -6,64 +6,75 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/kongproto"
-	"kong/internal/wsfs"
+	"kong/internal/wsfsclient"
 )
 
 func (s *Server) buildAttachedWorkspaceHooks() agentsvc.AttachedWorkspaceHooks {
 	return agentsvc.AttachedWorkspaceHooks{
-		AttachLease: func(_ context.Context, sessionID, runtimeMode, workRoot, repoName string, extraRoots []kongproto.ExtraRoot) (*kongproto.WorkspaceAttachment, error) {
-			lease, err := s.SessionWorkspaceLease(wsfs.CreateLeaseOptions{
-				HostDeviceKey: s.hostID,
-				SessionID:     sessionID,
-				RepoName:      repoName,
-				RootPath:      workRoot,
-				RuntimeMode:   runtimeMode,
-				ExtraRoots:    extraRoots,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return lease.Wire(), nil
-		},
-		Mount: func(ctx context.Context, att kongproto.WorkspaceAttachment) (string, error) {
-			return s.mountRunnerAttachedWorkspace(ctx, att)
-		},
+		TakeBack: s.takeBackFolder,
 		TurnEnded: func(sessionID string) {
-			if s.transports.wsfs != nil {
-				s.transports.wsfs.store.TurnEnded(sessionID)
+			if client := s.transports.wsfsMounts.clientForSession(sessionID); client != nil {
+				client.RenewSoon()
 			}
 		},
-		Unmount: func(sessionID string) {
-			s.unmountRunnerAttachedWorkspace(sessionID)
-		},
-		Release: func(attachmentID string) {
-			if s.transports.wsfsMounts != nil {
-				s.transports.wsfsMounts.releaseUnused(attachmentID)
+		MountPath:   s.borrowedFolderPath,
+		Borrow:      s.borrowFolder,
+		GiveBack:    func(sessionID string) { s.transports.wsfsMounts.unmountBySession(sessionID) },
+		ProjectOn:   s.projectOnPeer,
+		Checkout:    s.checkoutOn,
+		Files:       s.filesOn,
+		NewWorktree: s.newWorktreeOn,
+		CheckLoan:   s.checkLoan,
+		ProjectSetup: func(ctx context.Context, sessionID, engine string) (kongproto.ProjectSetup, error) {
+			var out kongproto.ProjectSetup
+			mountRoot, client, err := s.runnerWorkspace(sessionID)
+			if err != nil {
+				return out, err
 			}
+			err = client.Call(ctx, "workspace.setup", func(auth kongproto.WSFSAuth, writeSeq uint64) any {
+				return kongproto.ProjectSetupInput{WSFSAuth: auth, Engine: engine, MinWriteSeq: writeSeq, MountRoot: mountRoot}
+			}, &out)
+			return out, err
+		},
+		ProjectHook: func(ctx context.Context, sessionID string, in kongproto.ProjectHookInput) (kongproto.ProjectHookOutput, error) {
+			var out kongproto.ProjectHookOutput
+			mountRoot, client, err := s.runnerWorkspace(sessionID)
+			if err != nil {
+				return out, err
+			}
+			if err := client.Call(ctx, "workspace.hook", func(auth kongproto.WSFSAuth, writeSeq uint64) any {
+				in.WSFSAuth, in.MinWriteSeq, in.MountRoot = auth, writeSeq, mountRoot
+				return in
+			}, &out); err != nil {
+				return out, err
+			}
+			client.InvalidatePaths(out.ChangedPaths)
+			return out, nil
 		},
 	}
 }
 
-func (s *Server) runnerAttachmentContext(sessionID string) (kongproto.WorkspaceAttachment, string, uint64, error) {
+// runnerWorkspace is the folder of another computer that a session here works
+// in: where it is mounted, and the client that reaches that computer.
+func (s *Server) runnerWorkspace(sessionID string) (mountRoot string, client *wsfsclient.Client, err error) {
 	if s.agent == nil {
-		return kongproto.WorkspaceAttachment{}, "", 0, fmt.Errorf("agent service unavailable")
+		return "", nil, fmt.Errorf("agent service unavailable")
 	}
-	sess, proj, ok := s.agent.FindSessionAny(sessionID)
-	if !ok || !sess.HasAttachedWorkspace() || sess.AttachedWorkspace == nil || sess.AttachedWorkspace.Attachment == nil {
-		return kongproto.WorkspaceAttachment{}, "", 0, fmt.Errorf("session %q is not an attached remote workspace", sessionID)
+	sess, _, ok := s.agent.FindSessionAny(sessionID)
+	if !ok || !sess.BorrowsProject() || sess.AttachedWorkspace == nil || sess.AttachedWorkspace.Attachment == nil {
+		return "", nil, fmt.Errorf("session %q does not work in a folder of another computer", sessionID)
 	}
-	att := *sess.AttachedWorkspace.Attachment
-	mountRoot := firstNonEmptyString(strings.TrimSpace(sess.WorktreePath), strings.TrimSpace(proj.RootPath))
-	var minSeq uint64
-	if cli := s.runnerWSFSClient(att.AttachmentID); cli != nil {
-		minSeq = cli.MaxWriteSeq()
+	client = s.runnerWSFSClient(sess.AttachedWorkspace.Attachment.AttachmentID)
+	if client == nil {
+		return "", nil, fmt.Errorf("the project's folder is not mounted")
 	}
-	return att, mountRoot, minSeq, nil
+	return sess.MountRoot(), client, nil
 }
 
 func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
@@ -72,7 +83,7 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 	}
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorkspaceExec, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		att, mountRoot, minSeq, err := s.runnerAttachmentContext(caller.SessionID)
+		mountRoot, client, err := s.runnerWorkspace(caller.SessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -87,35 +98,38 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 		if len(args) > 0 && json.Unmarshal(args, &req) != nil {
 			return nil, fmt.Errorf("invalid workspace_exec arguments")
 		}
-		cli, ok := s.peerClientForAttachedHost(att.HostDeviceKey)
-		if !ok {
-			return nil, fmt.Errorf("workspace host %q is offline", att.HostDeviceKey)
+		if err := s.agent.AllowProjectCall(ctx, caller.SessionID, ctrlmcp.ToolWorkspaceExec, args); err != nil {
+			return nil, err
+		}
+		env, before := s.agent.ProjectCommandSetup(caller.SessionID)
+		if env == nil {
+			env = req.Env
+		} else {
+			maps.Copy(env, req.Env)
 		}
 		var out kongproto.WorkspaceExecOutput
-		if err := cli.Call(ctx, "workspace.exec", kongproto.WorkspaceExecInput{
-			WSFSAuth: kongproto.WSFSAuth{
-				AttachmentID:    att.AttachmentID,
-				CapabilityToken: att.CapabilityToken,
-			},
-			Command:     req.Command,
-			Argv:        req.Argv,
-			Cwd:         req.Cwd,
-			Env:         req.Env,
-			TimeoutMs:   req.TimeoutMs,
-			MaxBytes:    req.MaxBytes,
-			MinWriteSeq: minSeq,
-			MountRoot:   mountRoot,
+		if err := client.Call(ctx, "workspace.exec", func(auth kongproto.WSFSAuth, writeSeq uint64) any {
+			return kongproto.WorkspaceExecInput{
+				WSFSAuth:    auth,
+				Command:     req.Command,
+				Argv:        req.Argv,
+				Cwd:         req.Cwd,
+				Env:         env,
+				Before:      before,
+				TimeoutMs:   req.TimeoutMs,
+				MaxBytes:    req.MaxBytes,
+				MinWriteSeq: writeSeq,
+				MountRoot:   mountRoot,
+			}
 		}, &out); err != nil {
 			return nil, err
 		}
-		if vc := s.runnerWSFSClient(att.AttachmentID); vc != nil {
-			vc.InvalidatePaths(out.ChangedPaths)
-		}
+		client.InvalidatePaths(out.ChangedPaths)
 		return json.Marshal(out)
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorkspaceSearch, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		att, mountRoot, minSeq, err := s.runnerAttachmentContext(caller.SessionID)
+		mountRoot, client, err := s.runnerWorkspace(caller.SessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -132,26 +146,24 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 		if len(args) > 0 && json.Unmarshal(args, &req) != nil {
 			return nil, fmt.Errorf("invalid workspace_search arguments")
 		}
-		cli, ok := s.peerClientForAttachedHost(att.HostDeviceKey)
-		if !ok {
-			return nil, fmt.Errorf("workspace host %q is offline", att.HostDeviceKey)
+		if err := s.agent.AllowProjectCall(ctx, caller.SessionID, ctrlmcp.ToolWorkspaceSearch, args); err != nil {
+			return nil, err
 		}
 		var out kongproto.WorkspaceSearchOutput
-		if err := cli.Call(ctx, "workspace.search", kongproto.WorkspaceSearchInput{
-			WSFSAuth: kongproto.WSFSAuth{
-				AttachmentID:    att.AttachmentID,
-				CapabilityToken: att.CapabilityToken,
-			},
-			Kind:        req.Kind,
-			Query:       req.Query,
-			RootAlias:   req.RootAlias,
-			Path:        req.Path,
-			Glob:        req.Glob,
-			MaxResults:  req.MaxResults,
-			IgnoreCase:  req.IgnoreCase,
-			Regex:       req.Regex,
-			MinWriteSeq: minSeq,
-			MountRoot:   mountRoot,
+		if err := client.Call(ctx, "workspace.search", func(auth kongproto.WSFSAuth, writeSeq uint64) any {
+			return kongproto.WorkspaceSearchInput{
+				WSFSAuth:    auth,
+				Kind:        req.Kind,
+				Query:       req.Query,
+				RootAlias:   req.RootAlias,
+				Path:        req.Path,
+				Glob:        req.Glob,
+				MaxResults:  req.MaxResults,
+				IgnoreCase:  req.IgnoreCase,
+				Regex:       req.Regex,
+				MinWriteSeq: writeSeq,
+				MountRoot:   mountRoot,
+			}
 		}, &out); err != nil {
 			return nil, err
 		}
@@ -159,7 +171,7 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorkspaceGit, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		att, _, minSeq, err := s.runnerAttachmentContext(caller.SessionID)
+		mountRoot, client, err := s.runnerWorkspace(caller.SessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -176,55 +188,49 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 		if len(args) > 0 && json.Unmarshal(args, &req) != nil {
 			return nil, fmt.Errorf("invalid workspace_git arguments")
 		}
-		cli, ok := s.peerClientForAttachedHost(att.HostDeviceKey)
-		if !ok {
-			return nil, fmt.Errorf("workspace host %q is offline", att.HostDeviceKey)
+		if err := s.agent.AllowProjectCall(ctx, caller.SessionID, ctrlmcp.ToolWorkspaceGit, args); err != nil {
+			return nil, err
 		}
 		var out kongproto.WorkspaceGitOutput
-		if err := cli.Call(ctx, "workspace.git", kongproto.WorkspaceGitInput{
-			WSFSAuth: kongproto.WSFSAuth{
-				AttachmentID:    att.AttachmentID,
-				CapabilityToken: att.CapabilityToken,
-			},
-			Action:      req.Action,
-			BaseRef:     req.BaseRef,
-			File:        req.File,
-			Paths:       req.Paths,
-			Message:     req.Message,
-			Branch:      req.Branch,
-			Create:      req.Create,
-			Limit:       req.Limit,
-			MinWriteSeq: minSeq,
+		if err := client.Call(ctx, "workspace.git", func(auth kongproto.WSFSAuth, writeSeq uint64) any {
+			return kongproto.WorkspaceGitInput{
+				WSFSAuth:    auth,
+				Action:      req.Action,
+				BaseRef:     req.BaseRef,
+				File:        req.File,
+				Paths:       req.Paths,
+				Message:     req.Message,
+				Branch:      req.Branch,
+				Create:      req.Create,
+				Limit:       req.Limit,
+				MinWriteSeq: writeSeq,
+				MountRoot:   mountRoot,
+			}
 		}, &out); err != nil {
 			return nil, err
 		}
-		if vc := s.runnerWSFSClient(att.AttachmentID); vc != nil {
-			vc.InvalidatePaths(out.ChangedPaths)
-		}
+		client.InvalidatePaths(out.ChangedPaths)
 		return json.Marshal(out)
 	})
 
+	gw.SetToolPaths(s.agent)
 	gw.SetAttachedCapabilityForwarder(func(ctx context.Context, caller ctrlmcp.CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error) {
-		att, _, minSeq, err := s.runnerAttachmentContext(caller.SessionID)
+		mountRoot, client, err := s.runnerWorkspace(caller.SessionID)
 		if err != nil {
 			return nil, err
 		}
-		cli, ok := s.peerClientForAttachedHost(att.HostDeviceKey)
-		if !ok {
-			return nil, fmt.Errorf("workspace host %q is offline", att.HostDeviceKey)
-		}
 		domain, action, _ := strings.Cut(name, "_")
 		var res json.RawMessage
-		if err := cli.Call(ctx, "workspace.capability", kongproto.WorkspaceCapabilityInput{
-			WSFSAuth: kongproto.WSFSAuth{
-				AttachmentID:    att.AttachmentID,
-				CapabilityToken: att.CapabilityToken,
-			},
-			Name:        name,
-			Domain:      domain,
-			Action:      action,
-			Args:        args,
-			MinWriteSeq: minSeq,
+		if err := client.Call(ctx, "workspace.capability", func(auth kongproto.WSFSAuth, writeSeq uint64) any {
+			return kongproto.WorkspaceCapabilityInput{
+				WSFSAuth:    auth,
+				Name:        name,
+				Domain:      domain,
+				Action:      action,
+				Args:        args,
+				MinWriteSeq: writeSeq,
+				MountRoot:   mountRoot,
+			}
 		}, &res); err != nil {
 			return nil, err
 		}

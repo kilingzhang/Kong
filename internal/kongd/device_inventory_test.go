@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"testing"
 
 	"kong/internal/applecloud"
@@ -133,7 +132,7 @@ func assertDeviceInventoryMeshPublication(t *testing.T, server *Server, want kon
 
 func TestDeviceInventoryRPCPermissionsAndValidation(t *testing.T) {
 	server := openDeviceInventoryTestServer(t, t.TempDir(), "node")
-	for _, method := range []string{"mesh.device.labels.set", "mesh.device.resources"} {
+	for _, method := range []string{"mesh.device.labels.set", "mesh.device.resources", "mesh.device.pick"} {
 		if _, apiErr := server.goMethods[method].handler(context.Background(), kongproto.Principal{}, json.RawMessage(`{}`)); apiErr == nil || apiErr.Status != 403 {
 			t.Fatalf("%s allowed anonymous caller: %v", method, apiErr)
 		}
@@ -147,9 +146,6 @@ func TestDeviceInventoryRPCPermissionsAndValidation(t *testing.T) {
 	paired := deviceTestPrincipal(testDeviceKey(0x43))
 	if _, apiErr := server.goMethods["mesh.device.labels.set"].handler(context.Background(), paired, json.RawMessage(`{"labels":[]}`)); apiErr != nil {
 		t.Fatal(apiErr)
-	}
-	if _, apiErr := server.goMethods["mesh.device.resources"].handler(context.Background(), paired, json.RawMessage(`{"project_root":3}`)); apiErr == nil || apiErr.Status != 400 {
-		t.Fatalf("accepted invalid project root: %v", apiErr)
 	}
 }
 
@@ -177,36 +173,30 @@ func TestDeviceResourcesOnDemand(t *testing.T) {
 	server.mu.Lock()
 	before := server.currentNodeCardLocked()
 	server.mu.Unlock()
-	workspace := filepath.Join(root, "workspace")
-	if got := server.localDeviceResources(workspace); got.WorkspaceAvailable || got.FreeDiskBytes != 0 {
-		t.Fatalf("missing workspace was available: %+v", got)
-	}
-	if err := os.Mkdir(workspace, 0700); err != nil {
-		t.Fatal(err)
-	}
-	result, apiErr := server.goMethods["mesh.device.resources"].handler(context.Background(), kongproto.Principal{Transport: "internal"}, json.RawMessage(`{"project_root":`+strconv.Quote(workspace)+`}`))
+	result, apiErr := server.goMethods["mesh.device.resources"].handler(context.Background(), kongproto.Principal{Transport: "internal"}, nil)
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	got := result.(kongproto.DeviceResources)
-	if !got.WorkspaceAvailable || got.FreeDiskBytes == 0 || got.ActiveTurns != 0 {
+	if got.FreeDiskBytes == 0 || got.ActiveTurns != 0 {
 		t.Fatalf("live resources = %+v", got)
 	}
-	if err := os.Remove(workspace); err != nil {
+	workspace := filepath.Join(root, "workspace")
+	if folderOpens(workspace) {
+		t.Fatal("a missing folder opened")
+	}
+	if err := os.Mkdir(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if server.localDeviceResources(workspace).WorkspaceAvailable {
-		t.Fatal("query reused stale workspace availability")
+	if !folderOpens(workspace) {
+		t.Fatal("an empty folder did not open")
 	}
 	file := filepath.Join(root, "not-directory")
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if sample := server.localDeviceResources(file); sample.WorkspaceAvailable || sample.FreeDiskBytes != 0 {
-		t.Fatalf("regular file accepted as workspace: %+v", sample)
-	}
-	if !server.localDeviceResources("").WorkspaceAvailable {
-		t.Fatal("basic inventory did not use state filesystem")
+	if folderOpens(file) {
+		t.Fatal("a file opened as a folder")
 	}
 	server.mu.Lock()
 	after := server.currentNodeCardLocked()

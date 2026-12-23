@@ -176,6 +176,7 @@ type agyActiveTurnState struct {
 	curStreamKind          string // "", "thought", "assistant", "plan"
 	curStreamID            string
 	itemSeq                int
+	lastMessageID          string // agy's ID of the turn's newest answer message
 	cumulativeDiff         agentsvc.TurnDiffAccumulator
 	pendingInstState       *agyPromptInstructionState
 	pendingRuntimeInfo     string

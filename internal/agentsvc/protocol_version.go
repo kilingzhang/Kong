@@ -22,7 +22,6 @@ func BuildProtocolProfile(v agentproto.Semver) agentproto.CodexProtocolProfile {
 	return agentproto.CodexProtocolProfile{
 		Version:                           v,
 		Mode:                              mode,
-		UseThreadRevert:                   modern,
 		UsePaginatedHydration:             modern,
 		AcceptLegacyApprovals:             !modern,
 		AcceptLegacyNotifs:                !modern,

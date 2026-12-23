@@ -23,7 +23,6 @@ type sessionOverviewPreviewPane struct {
 type SessionTranscriptPreviewArgs struct {
 	Theme    *ui.Theme
 	Palette  kit.Palette
-	Metrics  kit.UIMetrics
 	Messages locales.Messages
 	Session  agentproto.Session
 	Width    float32
@@ -83,7 +82,8 @@ func (a *Controller) ensureSessionOverviewPreviewPane(sess agentproto.Session) *
 			ProjectID: sess.ProjectID,
 		},
 		pane: &PaneView{
-			Creating: paneCreatingSessionState{PinnedBottom: true},
+			Creating:     paneCreatingSessionState{PinnedBottom: true},
+			ScrollAnchor: paneScrollAnchorState{boxPrefix: "session-overview:"},
 		},
 		followBottom: true,
 	}
@@ -96,7 +96,7 @@ func (a *Controller) ensureSessionOverviewPreviewPane(sess agentproto.Session) *
 // same turn renderer as the main chat pane, follows the newest event while the
 // card is at the bottom, and pauses that follow while the user browses history.
 func (a *Controller) RenderSessionTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs) {
-	t, p, m, tx, sess := args.Theme, args.Palette, args.Metrics, args.Messages, args.Session
+	t, p, tx, sess := args.Theme, args.Palette, args.Messages, args.Session
 	paneW, paneH := args.Width, args.Height
 	if a == nil || c == nil || t == nil || paneW <= 1 || paneH <= 1 {
 		return
@@ -123,7 +123,7 @@ func (a *Controller) RenderSessionTranscriptPreview(c *ui.Context, args SessionT
 	}
 
 	rc := &chatPaneRenderCtx{
-		T: t, P: p, M: m, Tx: tx, Tones: tones,
+		T: t, P: p, Tx: tx, Tones: tones,
 		Blk: preview.block, Pv: pv, Sv: sv, Sess: sess, Proj: proj,
 		PaneW: paneW, livePaneW: paneW, ColMaxW: colMaxW, sidePad: sidePad,
 		bottomPad: 16,

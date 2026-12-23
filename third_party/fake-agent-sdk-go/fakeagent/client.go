@@ -446,6 +446,9 @@ func (c *Client) openSession(cfg SessionConfig, parent *ParentSubagentMeta) *Ses
 	return sess
 }
 
+// turnSeq numbers turns across clients: a conversation may go on in another one.
+var turnSeq atomic.Uint64
+
 func (s *Session) nextSeq() uint64 { return s.client.seq.Add(1) }
 func (s *Session) emit(ev Event) {
 	if s.onEvent != nil {
@@ -576,7 +579,7 @@ func (s *Session) StartTurn(ctx context.Context, in TurnInput) (string, error) {
 	}
 	turnID := strings.TrimSpace(in.TurnID)
 	if turnID == "" {
-		turnID = fmt.Sprintf("fake-turn-%d", s.client.seq.Add(1))
+		turnID = fmt.Sprintf("fake-turn-%d", turnSeq.Add(1))
 	}
 	in.SessionID = s.sessionID
 	in.TurnID = turnID

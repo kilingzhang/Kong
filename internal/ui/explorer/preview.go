@@ -27,12 +27,12 @@ func (ex *Controller) openFilePreviewFromBlock(sourceBlockID, projectRoot string
 		return
 	}
 	ex.host.EnterPhoneThreadView()
-	rpID, defaultSID, ok := ex.host.EnsureRightPanel(sourceBlockID)
+	rpID, sourceID, ok := ex.host.EnsureRightPanel(sourceBlockID)
 	if !ok {
 		return
 	}
 	if target.ServerID == "" {
-		target.ServerID = defaultSID
+		target.ServerID = ex.host.FileServerID(sourceID, target.Path)
 	}
 	if target.IsDir {
 		ex.openExplorerInWorkspaceForServer(sourceBlockID, target.Path, target.ServerID)
@@ -126,6 +126,7 @@ type filePreviewPane struct {
 	edit            fpEditState
 	outline         fpOutlineState
 	siblings        fpSiblingState
+	translation     docTranslation
 }
 
 func newFilePreviewPane() *filePreviewPane {

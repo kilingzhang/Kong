@@ -90,6 +90,23 @@ func (h *roomUIHost) RenderMarkdown(c *ui.Context, o roomui.MarkdownOpts) ui.Ele
 		BlockID: o.BlockID, Source: o.Source, Style: style, Tone: o.Tone, MaxLines: o.MaxLines, Tx: h.a.tx(c),
 	})
 }
+
+func (h *roomUIHost) AttachSelection(c *ui.Context, o roomui.Args, el ui.Element) {
+	h.a.chatCtrl().AttachPanelSelectable(c, o.BlockID, kit.TextSelectionSource{Kind: "hive"}, el)
+}
+
+func (h *roomUIHost) RenderSelectionBar(c *ui.Context, o roomui.Args, pane ui.Element, quote func(string)) {
+	blk := h.a.wsCtrl().EnsureLayout().Blocks[o.BlockID]
+	if blk == nil {
+		return
+	}
+	h.a.chatCtrl().RenderPanelSelectionOverlay(c, pane, chat.PanelSelectionOverlayArgs{
+		T: o.Theme, P: o.Palette, Tones: h.a.agentChatTones(o.Theme, o.Palette), Tx: o.Tx, Blk: blk, SurfaceKey: o.RoomKey, Quote: quote,
+	})
+}
+
+func (h *roomUIHost) Selecting(blockID string) bool { return h.a.chatCtrl().Selecting(blockID) }
+
 func (h *roomUIHost) OpenSession(sessionID string) {
 	if sessionID == "" {
 		return
@@ -98,6 +115,30 @@ func (h *roomUIHost) OpenSession(sessionID string) {
 	h.a.chatCtrl().OpenFullChat(sessionID)
 }
 func (h *roomUIHost) OpenRoom(roomKey string) { h.a.openRoom(roomKey) }
+
+// ShowRoomIn shows a hive in the block of the chat it starts from.
+func (h *roomUIHost) ShowRoomIn(blockID, roomKey string) {
+	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
+		blk.RoomID = roomKey
+		h.a.chatCtrl().State.EnsurePaneView(blockID).FullChatOf = ""
+		h.a.invalidateAllWindows()
+	}
+}
+
+// LeaveRoom goes back to the chat a hive could not start from.
+func (h *roomUIHost) LeaveRoom(roomKey string) { h.moveRoom(roomKey, "") }
+
+// SettleRoom shows the hive a chat became in place of the one that started.
+func (h *roomUIHost) SettleRoom(startedKey, roomKey string) { h.moveRoom(startedKey, roomKey) }
+
+func (h *roomUIHost) moveRoom(from, to string) {
+	for _, blk := range h.a.wsCtrl().EnsureLayout().Blocks {
+		if blk != nil && blk.RoomID == from {
+			blk.RoomID = to
+		}
+	}
+	h.a.invalidateAllWindows()
+}
 func (h *roomUIHost) MarkRead(sessionID string) {
 	h.a.chatCtrl().AgentSetSessionUnread(sessionID, false)
 }
@@ -120,6 +161,9 @@ func (h *roomUIHost) FormatError(err error) string { return h.a.gwMgr().FormatAp
 func (h *roomUIHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return h.a.agentChatTones(t, p)
 }
+func (h *roomUIHost) DarkPalette() kit.Palette {
+	return h.a.themePalette(true, kit.Colors(true))
+}
 func (h *roomUIHost) Motion() int   { return h.a.motion }
 func (h *roomUIHost) Material() int { return h.a.material }
 func (h *roomUIHost) TouchControlSize(c *ui.Context, d float32) float32 {
@@ -136,6 +180,9 @@ func (h *roomUIHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 }
 func (h *roomUIHost) AttachMenu(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
 	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, build)
+}
+func (h *roomUIHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, build)
 }
 func (h *roomUIHost) LoadAgents(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(normalizeServerID(serverID))
@@ -160,11 +207,19 @@ func (h *roomUIHost) HasModel(serverID, engine, model string) (bool, bool) {
 	return has, true
 }
 
-func (h *chatHost) OpenRoomSheet(projectID, sessionID, goal string) {
-	h.a.roomUI().OpenNew(projectID, sessionID, goal)
-	h.a.invalidateAllWindows()
+// RenderGoal draws the goal of the chat a hive lives in.
+func (h *roomUIHost) RenderGoal(c *ui.Context, blockID, sessionID string) {
+	h.a.chatCtrl().RenderRoomGoal(c, blockID, sessionID)
 }
-func (h *chatHost) OpenRoom(roomKey string) { h.a.openRoom(roomKey) }
+
+// RunGoalCommand runs a /goal typed in a hive on that chat.
+func (h *roomUIHost) RunGoalCommand(blockID, sessionID, text string) bool {
+	return h.a.chatCtrl().RunRoomGoalCommand(blockID, sessionID, text)
+}
+
+// HiveStart is the hive being put together in a chat's message box.
+func (h *chatHost) HiveStart() chat.HiveStart { return h.a.roomUI() }
+func (h *chatHost) OpenRoom(roomKey string)   { h.a.openRoom(roomKey) }
 
 // RenderRoomMemberLine names the room a session is a member of.
 func (h *chatHost) RenderRoomMemberLine(c *ui.Context, o chat.RoomMemberLineOpts) {
@@ -197,7 +252,7 @@ func (h *chatHost) RenderBotRoomCard(c *ui.Context, o chat.BotRoomCardOpts) {
 // RenderRoomPane draws a room in a chat block.
 func (h *chatHost) RenderRoomPane(c *ui.Context, o chat.RoomPaneOpts) {
 	args := roomui.Args{
-		Theme: o.Theme, Palette: o.Palette, Metrics: o.Metrics, Tx: o.Tx,
+		Theme: o.Theme, Palette: o.Palette, Tx: o.Tx,
 		BlockID: o.Block.ID, RoomKey: o.Block.RoomID, PaneW: o.PaneW, Phone: kit.IsPhoneWorkspace(c),
 	}
 	// A Bot's room shows in place of the Bot's chat, which it goes back to.
@@ -210,17 +265,27 @@ func (h *chatHost) RenderRoomPane(c *ui.Context, o chat.RoomPaneOpts) {
 	h.a.roomUI().Render(c, args)
 }
 
-// roomBusy reports whether any member of a room has a turn going.
-func (a *app) roomBusy(e *agentchat.RoomEntry) bool {
+// roomBusy reports whether any member of a room has a turn going, and since
+// when the one longest at it has.
+func (a *app) roomBusy(e *agentchat.RoomEntry) (busy bool, sinceMs int64) {
 	for _, m := range e.Members {
 		if m.Left || m.SessionID == "" {
 			continue
 		}
-		if sess, ok := a.chatCtrl().AgentFindSession(m.SessionID); ok && sess.HasActiveWork() {
-			return true
+		sess, ok := a.chatCtrl().AgentFindSession(m.SessionID)
+		if !ok || !sess.HasActiveWork() {
+			continue
 		}
+		at := max(sess.UpdatedAt, sess.CreatedAt)
+		if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+			at = *sess.TurnStartedAt
+		}
+		if !busy || at < sinceMs {
+			sinceMs = at
+		}
+		busy = true
 	}
-	return false
+	return busy, sinceMs
 }
 
 // roomOverviewCard is a room's card in the session overview; the card's
@@ -236,7 +301,7 @@ func (a *app) roomOverviewCard(tx locales.Messages, e *agentchat.RoomEntry, acti
 			members++
 		}
 	}
-	busy := a.roomBusy(e)
+	busy, _ := a.roomBusy(e)
 	waiting := a.roomUI().NeedsYou(e, tx)
 	card := overviewui.SessionCard{
 		ID: e.Key, Title: kit.FirstNonEmptyString(e.Title, tx.RoomOpenTitle()), Project: project,

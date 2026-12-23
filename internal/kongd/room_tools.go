@@ -3,15 +3,17 @@
 package kongd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"strings"
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/room"
 	"kong/internal/kongdb"
-	"kong/internal/kongproto"
 )
 
 // RoomRuntimeOptions wire rooms to the server.
@@ -28,46 +30,80 @@ type RoomRuntimeOptions struct {
 
 // newRoomModule is the rooms' organizer on this computer, with members'
 // own copies from Kong's worktree engine.
-func newRoomModule(svc *agentsvc.Service, opts SchedulingRuntimeOptions) *room.Module {
-	return room.New(svc, room.Options{
+func newRoomModule(svc *agentsvc.Service, goalMod *goal.Module, opts SchedulingRuntimeOptions) *room.Module {
+	mod := room.New(svc, room.Options{
 		DB:          opts.Rooms.DB,
 		StartMember: roomMemberStarter(svc),
 		Copies:      roomCopies{svc: svc},
 		Computers:   opts.Rooms.Computers,
+		Link:        svc.RoomLink(),
 		OnChanged:   opts.Rooms.OnChanged,
 		TellBot:     svc.TellBotAboutRoom,
+		Goals:       roomGoals{svc: svc, goal: goalMod},
 	})
+	svc.SetRooms(mod)
+	return mod
 }
 
-// roomMemberStarter starts the session of a member Kong adds to a room: the
-// agent and model settled on for its computer, in the caller's project and
-// permission mode.
+// roomGoals is the Goal module as a room's lead uses it.
+type roomGoals struct {
+	svc  *agentsvc.Service
+	goal *goal.Module
+}
+
+func (g roomGoals) Prepare(text string) (string, func(context.Context, string) error, error) {
+	cmd, err := goal.ParseCommand("/goal set "+text, false)
+	if err != nil {
+		return "", nil, err
+	}
+	return cmd.Objective, func(ctx context.Context, sessionID string) error {
+		// The room's first wake starts the turn, so StartPrompt is not used.
+		res, err := g.goal.ApplyCommand(ctx, sessionID, cmd)
+		if err == nil {
+			g.svc.EmitGoalState(sessionID, res.Goal)
+		}
+		return err
+	}, nil
+}
+
+func (g roomGoals) Pause(ctx context.Context, sessionID string) {
+	sess, _, ok := g.svc.FindSession(sessionID)
+	if !ok || sess.Schedulers.Goal == nil || sess.Schedulers.Goal.Status != goal.StatusActive {
+		return
+	}
+	if res, err := g.goal.PauseGoal(ctx, sessionID, agentproto.GoalPausedHiveEnded); err == nil {
+		g.svc.EmitGoalState(sessionID, res.Goal)
+	}
+}
+
+// roomMemberStarter starts the session of a member Kong adds to a room, on the
+// computer that runs its agent: the agent and model settled on for it, in the
+// opener's project and permission mode.
 // A bot's member is the bot's work, as the room is (docs/specs/hive.md 7.6).
 func roomMemberStarter(svc *agentsvc.Service) room.MemberStarter {
-	return func(ctx context.Context, caller agentproto.Session, w room.With, title string) (agentproto.Session, error) {
+	return func(ctx context.Context, opener room.Opener, w room.With, title string) (agentproto.Session, error) {
 		sel := agentproto.NewUserSelectionProfile(w.Agent, w.Model, w.ReasoningEffort, w.ServiceTier)
 		// The opener's own agent runs with the opener's account.
-		if own := caller.EffectiveUserSelection(); w.Computer == "" && own.ServerID == "" && agentproto.EngineForProfile(own) == w.Agent {
+		own := opener.EffectiveUserSelection()
+		if strings.EqualFold(w.Computer, cmp.Or(opener.Computer, own.ServerID)) && agentproto.EngineForProfile(own) == w.Agent {
 			sel.ProviderInstanceID = agentproto.NormalizeExecutionProfile(own).ProviderInstanceID
 		}
-		// A member on another computer works on this one's files through
-		// Kong's network (docs/specs/remote-attached-workspaces.md 8.3).
-		if w.Computer != "" {
-			sel.ServerID = w.Computer
-			sel.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
+		in := agentproto.RoomMemberStart{
+			ProjectID:   opener.ProjectID,
+			Title:       title,
+			RuntimeMode: opener.RuntimeModeFor(""),
+			Selection:   sel,
+			BotID:       opener.BotID,
+			BotHost:     opener.BotHost,
+			SpawnedBy:   agentproto.SessionRef{Device: opener.Computer, SessionID: opener.ID},
 		}
-		sess, _, err := svc.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
-			ProjectID:     caller.ProjectID,
-			Title:         title,
-			RuntimeMode:   caller.RuntimeModeFor(""),
-			UserSelection: &sel,
-			BotID:         caller.BotID,
-			Lineage: &agentproto.SessionLineage{
-				Kind:               agentproto.LineageKindRoomMember,
-				SpawnedBySessionID: caller.ID,
-			},
-		})
-		return sess, err
+		if in.BotID != "" { // a chat names the bot's computer when that is not its own
+			in.BotHost = cmp.Or(in.BotHost, opener.Computer)
+		}
+		if w.Computer != "" {
+			return svc.StartRoomMemberOn(ctx, w.Computer, in)
+		}
+		return svc.StartRoomMember(ctx, in)
 	}
 }
 

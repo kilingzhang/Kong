@@ -172,7 +172,7 @@ func (r *roster) renderHead(c *ui.Context) {
 }
 
 func (r *roster) renderSearch(c *ui.Context) {
-	st, h, font := &r.ctl.roster, r.ctl.host.TouchControlSize(c, 30), float32(13)
+	st, h, font := &r.ctl.roster, r.ctl.host.TouchControlSize(c, 30), kit.FontBody
 	if r.phone {
 		h, font = 42, kit.FontHeading
 	}

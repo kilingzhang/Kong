@@ -508,7 +508,7 @@ func TestAntigravitySessionResumeDisconnectRespawnsClientAndAutoModeErrors(t *te
 
 	// Pre-populate stale native thread ID so Turn 1 runs session/resume.
 	_, _, _ = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "stale-huge-thread", 0)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "stale-huge-thread", 0)
 	})
 
 	peer.mu.Lock()

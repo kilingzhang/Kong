@@ -270,14 +270,14 @@ func (a *Controller) renderAgentWorkItemsChronological(
 	}
 }
 
-func (a *Controller) renderAgentTimelineTextGroup(c *ui.Context, tc AgentTimelineTraceCtx, g AgentTimelineGroup, mdOpts *markdown.Options) {
+func (a *Controller) renderAgentTimelineTextGroup(c *ui.Context, tc AgentTimelineTraceCtx, g AgentTimelineGroup) {
 	t, p, tones, tx := tc.T, tc.P, tc.Tones, tc.Tx
-	pv, blockID, sv, projectRoot := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot
+	pv, blockID, sv := tc.Pv, tc.BlockID, tc.Sv
 	var first *AgentRenderItem
 	body := ""
 	if len(g.Items) > 0 && g.Items[0] != nil {
 		first = g.Items[0]
-		body = strings.TrimSpace(a.Host.Translation().AssistantDisplayTextForRender(a.TranslationSnapshotForBlock(blockID, first)))
+		body = strings.TrimSpace(first.Text)
 	}
 	if body == "" && (first == nil || !first.DetailMeta.DetailTruncated) {
 		return
@@ -288,65 +288,42 @@ func (a *Controller) renderAgentTimelineTextGroup(c *ui.Context, tc AgentTimelin
 		sessID = blk.SessionID
 		engine = a.effectivePaneEngine(blk, pv)
 	}
-	commCol := ui.Column(c.Key("timeline-text-"+g.Key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
-	commHovered := commCol.Hovered() || kit.UsesTouchControls(c)
-	disableMotion := a.Host.AgentMotionDisabled(c)
+	commCol := ui.Column(c.Key("timeline-text-"+g.Key)).FillWidth().MinWidth(0).Padding(0, 0, 4, 0)
 	commCol.Children(func() {
+		if first == nil {
+			return
+		}
+		snap := a.TranslationSnapshotForBlock(blockID, first)
 		if body != "" {
-			snap := a.TranslationSnapshotForBlock(blockID, first)
-			var mdEl ui.Element
-			if _, _, isBilingual := a.Host.Translation().BilingualOverlayText(snap); isBilingual {
-				var paneTr *translationui.PaneState
-				if pv != nil {
-					paneTr = &pv.TransUI
-				}
-				mdEl = a.Host.Translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
-					T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
-					CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
-					Pane: paneTr, KeyPrefix: "comm-bi-" + g.Key, Item: snap,
-					RenderText: body, MdOpts: mdOpts, Trace: true,
-				})
-			} else {
-				mdEl = a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-					T: t, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
-					Source: body, Style: AgentMarkdownChatStyle, MarkdownOpts: mdOpts,
-				})
-			}
-			if first != nil {
-				a.registerAgentCitationRoot(c, p, pv, first.ID, mdEl, commCol)
-			}
-		}
-		if first != nil && first.DetailMeta.DetailTruncated {
-			a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: first, Key: "commentary-pull-" + g.Key})
-		}
-		if first != nil {
-			snap := a.TranslationSnapshotForBlock(blockID, first)
-			var paneTr *translationui.PaneState
-			if pv != nil {
-				paneTr = &pv.TransUI
-			}
-			a.Host.Translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
-				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
-				CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
-				Pane: paneTr, SessionID: sessID, EffEngine: engine, Item: snap, DisableMotion: disableMotion,
+			mdEl := a.Host.Translation().RenderReply(c, translationui.ReplyOpts{
+				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, BlockID: blockID,
+				Key: agentchat.ItemKey(first), Text: body, Streaming: !first.Completed || first.Status == "running",
+				Reading: a.Host.Translation().ItemReading(snap), MdOpts: a.agentNoteMarkdownOptions(c, tc), Trace: true,
 			})
-			if commHovered {
-				a.Host.Translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
-					P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine, Item: snap, DisableMotion: disableMotion,
-				})
-			}
+			NoteChatStreamReveal(pv, mdEl)
+			a.registerAgentCitationRoot(c, p, pv, first.ID, mdEl, commCol)
 		}
+		if first.DetailMeta.DetailTruncated {
+			ui.Column(c.Key("commentary-pull")).FillWidth().MinWidth(0).Padding(4, 0, 0, 0).Children(func() {
+				a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: first, Key: "commentary-pull-" + g.Key})
+			})
+		}
+		a.renderItemTranslation(c, itemTranslationArgs{
+			T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blockID, SessionID: sessID, Engine: engine,
+			Item: snap,
+		}, commCol)
 	})
 }
 
 func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTraceCtx, g AgentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
 	t, p, tones, tx := tc.T, tc.P, tc.Tones, tc.Tx
 	pv, blockID, sv, projectRoot, traceKey := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
+	if g.Kind == AgentTimelineText {
+		a.renderAgentTimelineTextGroup(c, tc, g)
+		return
+	}
 	mdOpts := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{T: t, P: p, Tones: tones, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
 	switch g.Kind {
-	case AgentTimelineText:
-		a.renderAgentTimelineTextGroup(c, tc, g, mdOpts)
-		return
 	case AgentTimelineThinking:
 		mode := agentThoughtOpenDefault
 		if forceOpen {
@@ -400,13 +377,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 						a.AgentDismissSessionProposal(sessID, proposalID)
 					},
 					OnOpenSession: func(sessionID string) {
-						targetSrv := ownerSID
-						if g.Items[0].SessionProposal != nil {
-							if s := strings.TrimSpace(g.Items[0].SessionProposal.ServerID); s != "" {
-								targetSrv = s
-							}
-						}
-						a.BindWorkspaceSession(kit.QualifyServerEntityID(targetSrv, sessionID), blockID)
+						a.OpenLinkedSession(ownerSID, sessionID, blockID)
 					},
 					RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color, maxLines int) ui.Element {
 						return a.RenderAgentMarkdown(mc, AgentMarkdownRenderOpts{
@@ -419,7 +390,7 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 			default:
 				a.Host.ToolCards().RenderSchedulerEventCard(c, toolcards.SchedulerEventCardArgs{
 					T: t, P: p, Tones: tones, Tx: tx,
-					Session: NewToolCardSession(a, sv, g.Items[0]), BlockID: blockID,
+					Session: NewToolCardSession(a, pv, sv, g.Items[0]), BlockID: blockID,
 					ProjectRoot:   projectRoot,
 					ProseMdOpts:   a.AgentMarkdownOptions(c, t, pv, blockID, projectRoot, tx, AgentMarkdownChatStyle),
 					PreviewMdOpts: a.AgentMarkdownOptions(c, t, nil, blockID, projectRoot, tx, agentMarkdownExcerptStyle),
@@ -649,7 +620,7 @@ func (a *Controller) renderAgentTimelineBody(c *ui.Context, tc AgentTimelineTrac
 				ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(body)
 				return
 			}
-			gs := sv.TimelineGroupState(stateKey)
+			gs := sv.TimelineGroupState(pv.boxScrollKey(stateKey))
 			if gs.Scroll == nil {
 				gs.Scroll = &ui.ScrollState{}
 			}

@@ -18,12 +18,12 @@ func TestMissingReplyAutoContinueResumesAndResetsOnReply(t *testing.T) {
 	defer cancel()
 
 	var (
-		mu         sync.Mutex
-		statuses   []string
-		willCont   []bool
-		prompts    []string
-		userItems  []agentproto.TurnItem
-		recording  atomic.Bool
+		mu        sync.Mutex
+		statuses  []string
+		willCont  []bool
+		prompts   []string
+		userItems []agentproto.TurnItem
+		recording atomic.Bool
 	)
 	svc, err := New(Options{
 		StateDir: t.TempDir(),

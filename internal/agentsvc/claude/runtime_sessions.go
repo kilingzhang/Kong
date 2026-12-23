@@ -261,124 +261,6 @@ func (d *Driver) compactClaudeSession(ctx context.Context, sess agentproto.Sessi
 	return nil
 }
 
-func (d *Driver) rollbackClaudeSession(ctx context.Context, sess agentproto.Session, numTurns uint32) (agentproto.HydrateResult, error) {
-	if d.svc.IsTurnActive(sess.ID) {
-		return agentproto.HydrateResult{}, errors.New("cannot rollback Claude session while a turn is active")
-	}
-	if numTurns == 0 {
-		numTurns = 1
-	}
-	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID)
-	if len(hist.Turns) == 0 {
-		return d.svc.HydrateLocalSession(ctx, sess, agentsvc.LocalHistoryNamespaceClaude)
-	}
-	keep := len(hist.Turns) - int(numTurns)
-	if keep < 0 {
-		keep = 0
-	}
-	return d.applyClaudeRewind(ctx, sess, hist, keep)
-}
-
-func (d *Driver) revertClaudeSession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
-	if d.svc.IsTurnActive(sess.ID) {
-		return agentproto.HydrateResult{}, errors.New("cannot revert Claude session while a turn is active")
-	}
-	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID)
-	keep := -1
-	for i, t := range hist.Turns {
-		if t.TurnID == beforeTurnID {
-			keep = i
-			break
-		}
-	}
-	if keep < 0 {
-		return agentproto.HydrateResult{}, errors.New("turn not found in Claude session history")
-	}
-	return d.applyClaudeRewind(ctx, sess, hist, keep)
-}
-
-func (d *Driver) applyClaudeRewind(ctx context.Context, sess agentproto.Session, hist agentsvc.PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
-	d.svc.ResetSessionRuntimeForRewind(sess.ID)
-	dropped := append([]agentproto.HydrateTurn(nil), hist.Turns[keep:]...)
-	d.svc.PrunePersistedSchedulerEventsForTurns(sess.ID, dropped)
-
-	kept := make([]agentproto.HydrateTurn, keep)
-	for i := 0; i < keep; i++ {
-		kept[i] = agentsvc.CloneTurnForBudget(hist.Turns[i])
-	}
-	nativeID := sess.ActiveNativeThreadID()
-	instCfgDir := d.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-	resumeAt := ""
-	if keep > 0 && nativeID != "" {
-		resumeAt = ResolveClaudeResumeSessionAt(instCfgDir, nativeID, keep)
-	} else if keep == 0 && strings.TrimSpace(hist.ForkHeadUUID) != "" && nativeID != "" {
-		// Rewinding a forked thread to its start anchors at the fork point instead of discarding inherited history.
-		resumeAt = strings.TrimSpace(hist.ForkHeadUUID)
-	}
-	hist.Turns = kept
-	hist.ResumeSessionAt = resumeAt
-	hist.TurnDiff = ""
-	resetThread := resumeAt == ""
-	var rewindDigest string
-	if resetThread {
-		hist.ThreadID = ""
-		hist.ResumeSessionAt = ""
-		if keep == 0 {
-			hist.TokenUsage = nil
-		} else if hist.PendingNativeFork == nil {
-			// A deferred fork still inherits the kept turns natively when its first turn opens.
-			rewindDigest = agentsvc.BuildPortableHistoryHandoff(
-				"rewind_history",
-				sess.ID,
-				kept,
-				agentsvc.HandoffBudgetInput{
-					TokenCap:           agentsvc.ResolveHandoffTokenCap(),
-					ModelContextWindow: d.svc.ResolveSessionModelContextWindow(sess.ID),
-				},
-			)
-		}
-	}
-	d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID, hist)
-
-	updated, snap, err := d.svc.UpdateSessionWithIndex(sess.ID, func(st *agentproto.Session) {
-		st.Status = "idle"
-		st.TurnStartedAt = nil
-		st.AwaitingInput = false
-		st.ClearErrorState()
-		st.UsageLimitRecovery = nil
-		st.PendingHandoff = nil
-		st.MessageCount = keep
-		if resetThread {
-			st.ClearActiveProviderThread()
-			if strings.TrimSpace(rewindDigest) != "" {
-				sc := st.EnsureSideChatState()
-				sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
-				sc.ContextDigest = rewindDigest
-				sc.ContextDelivered = false
-			} else if st.SideChat != nil {
-				st.SideChat.ContextFraming = ""
-				st.SideChat.ContextDigest = ""
-				st.SideChat.ContextDelivered = false
-			}
-		} else if !st.IsSideChat() && st.SideChat != nil {
-			st.SideChat.ContextFraming = ""
-			st.SideChat.ContextDigest = ""
-			st.SideChat.ContextDelivered = false
-		}
-		agentsvc.SyncSideChatAfterRewind(st, kept, false)
-	})
-	if err == nil {
-		sess = updated
-		d.svc.NotifyIndexChanged(d.svc.WithPendingCounts(snap))
-	}
-	d.svc.EmitSessionEvent(agentproto.SessionEvent{
-		Type:      "thread_reverted",
-		SessionID: sess.ID,
-		ThreadID:  nativeID,
-	})
-	return d.svc.HydrateLocalSession(ctx, sess, agentsvc.LocalHistoryNamespaceClaude)
-}
-
 type externalClaudeScanEntry struct {
 	project agentproto.Project
 	instID  string
@@ -565,12 +447,11 @@ func (d *Driver) refreshExistingImportedClaudeSession(entry externalClaudeScanEn
 	}
 	prev := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, existingSess.ID)
 	d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceClaude, existingSess.ID, agentsvc.PersistedSessionHistory{
-		SessionID:    existingSess.ID,
-		ThreadID:     sid,
-		ForkHeadUUID: prev.ForkHeadUUID,
-		Turns:        importedTurns,
-		TokenUsage:   prev.TokenUsage,
-		TurnDiff:     prev.TurnDiff,
+		SessionID:  existingSess.ID,
+		ThreadID:   sid,
+		Turns:      importedTurns,
+		TokenUsage: prev.TokenUsage,
+		TurnDiff:   prev.TurnDiff,
 	})
 	_, _, _ = d.svc.UpdateSessionWithIndex(existingSess.ID, func(st *agentproto.Session) {
 		st.MessageCount = len(importedTurns)
@@ -644,7 +525,7 @@ func (d *Driver) SyncExternalClaudeThreadsSelected(ctx context.Context, projectI
 			msgCount = 1
 		}
 		_, _, _ = d.svc.UpdateSessionWithIndex(sess.ID, func(st *agentproto.Session) {
-			st.BindProviderThread(agentproto.DriverClaude, entry.instID, "", sid, nowMs)
+			st.BindProviderThread(agentproto.DriverClaude, entry.instID, sid, nowMs)
 			st.MessageCount = msgCount
 			st.UpdatedAt = nowMs
 		})

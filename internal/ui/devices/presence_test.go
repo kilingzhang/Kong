@@ -90,6 +90,37 @@ func TestRenderChatHostOfflineStripCompactStatesAndClicks(t *testing.T) {
 	}
 }
 
+// A chat goes on where its agent is, but not without its files: the strip names
+// the computer that has them.
+func TestOfflineStripOfTheComputerWithTheFiles(t *testing.T) {
+	h := newFakeHost()
+	h.remoteConns = map[string]RemoteConnInfo{"pc": {}, "mac": {Connected: true}}
+	d := New(h)
+	tx := locales.In("en")
+	tt := ui.NewTester(func(c *ui.Context) {
+		d.RenderChatHostOfflineStrip(c, OfflineStripOpts{
+			Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: "mac", FilesServerID: "pc", SidePad: 14, ColMaxW: 700,
+		})
+	}, 760, 160)
+	tt.Frame()
+	if want := tx.ChatFilesOfflineFmt(h.ServerLabel("pc")); !tt.HasText(want) {
+		t.Fatalf("strip = %v, want %q", tt.Texts(), want)
+	}
+	if err := tt.Click(tx.ChatDevicePage()); err != nil || h.subpage != DevicePageSubpage("pc") {
+		t.Fatalf("Device Page opened %q (%v)", h.subpage, err)
+	}
+
+	// A phone shows all of it, on more lines.
+	text := tx.ChatFilesOfflineFmt(h.ServerLabel("pc"))
+	oneLine, _ := tt.Find(text)
+	h.desktop = false
+	tt.SetSize(390, 160)
+	tt.Frame()
+	if got, ok := tt.Find(text); !ok || got.H < 1.5*oneLine.H {
+		t.Fatalf("the text is %v high on a phone and %v on a desktop, want more lines", got.H, oneLine.H)
+	}
+}
+
 func TestRenderChatHostOfflineStripDefersConnectingToComposerBanner(t *testing.T) {
 	h := newFakeHost()
 	h.desktop = false

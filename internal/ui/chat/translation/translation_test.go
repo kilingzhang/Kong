@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,9 +131,7 @@ func (h *fakeTranslationHost) SubmitOrSteer(blockID, prompt string, _ bool, _ bo
 	h.submittedN++
 }
 func (h *fakeTranslationHost) PromptReferenceSpans(string) []TextSpan { return nil }
-func (h *fakeTranslationHost) RegisterBilingualCitationElement(*ui.Context, kit.Palette, string, string, ui.Element) {
-}
-func (h *fakeTranslationHost) NoteStreamReveal(string, ui.Element) {}
+func (h *fakeTranslationHost) KeepFollowing(string)                   {}
 func (h *fakeTranslationHost) TurnFooterActionSize(*ui.Context) (float32, float32) {
 	return 24, 24
 }
@@ -227,10 +226,9 @@ func TestBilingualMarkdownShowsReadableCitationLabels(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		t := c.Theme()
 		opts := &markdown.Options{Theme: markdown.DefaultTheme(t)}
-		ctrl.RenderBilingualMarkdown(c, BilingualOpts{
+		ctrl.RenderReply(c, ReplyOpts{
 			T: t, P: p, Secondary: p.Text, Tertiary: p.Text.Alpha(0.6),
-			CardBg: p.SurfaceRaised, CardBorder: p.Border,
-			KeyPrefix: "bilingual-citation", Item: item, RenderText: english, MdOpts: opts,
+			Key: "bilingual-citation", Text: english, Reading: ctrl.ItemReading(item), MdOpts: opts,
 		})
 	}, 640, 360, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
@@ -482,5 +480,55 @@ func TestRequestTranslationDeduplicatesAndAppliesOverlayEvents(t *testing.T) {
 	ctrl.Mu.Unlock()
 	if inFlightLeft != 0 {
 		t.Fatalf("expected terminal overlay event to clear InFlightRequests, got %d", inFlightLeft)
+	}
+}
+
+func TestTranslateDocumentFallsBackToThisDevice(t *testing.T) {
+	type result struct {
+		translated []string
+		errText    string
+	}
+	h := newFakeTranslationHost()
+	c := NewController(h)
+	ask := func(ctx context.Context, answer func(nodeID string, in kongrpc.MeshTranslateInvokeInput) ([]string, error)) chan result {
+		h.callNodeFn = func(_ context.Context, nodeID, method string, params, out any) error {
+			in := params.(kongrpc.MeshTranslateInvokeInput)
+			if method != "plugin.translation.translate" || !in.Document || in.ContextHint != "# Guide" {
+				t.Errorf("asked %s with %+v", method, in)
+			}
+			translated, err := answer(nodeID, in)
+			out.(*kongrpc.MeshTranslateInvokeOutput).BatchTranslated = translated
+			return err
+		}
+		done := make(chan result, 1)
+		c.TranslateDocument(ctx, DocumentRequest{TargetNodeID: "mac-2", Pieces: []string{"One", "Two"}, Outline: "# Guide"},
+			func(translated []string, errText string) { done <- result{translated, errText} })
+		return done
+	}
+
+	got := <-ask(context.Background(), func(nodeID string, in kongrpc.MeshTranslateInvokeInput) ([]string, error) {
+		if nodeID == "mac-2" {
+			return nil, errors.New("offline")
+		}
+		return []string{"一", ""}, nil
+	})
+	if got.errText != "" || !slices.Equal(got.translated, []string{"一", ""}) {
+		t.Errorf("with the file's computer offline: %+v", got)
+	}
+
+	got = <-ask(context.Background(), func(string, kongrpc.MeshTranslateInvokeInput) ([]string, error) { return []string{"一"}, nil })
+	if got.errText == "" || got.translated != nil {
+		t.Errorf("a miscounted answer was taken: %+v", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := ask(ctx, func(string, kongrpc.MeshTranslateInvokeInput) ([]string, error) {
+		cancel()
+		return []string{"一", "二"}, nil
+	})
+	select {
+	case got := <-done:
+		t.Errorf("a closed document got %+v", got)
+	case <-time.After(50 * time.Millisecond):
 	}
 }

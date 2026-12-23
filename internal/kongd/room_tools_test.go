@@ -384,3 +384,67 @@ func TestDeletingARoomArchivesOnlyWhatKongStarted(t *testing.T) {
 		}
 	}
 }
+
+// TestAHiveOpenedToKeepGoingRunsUnderAGoal is docs/specs/hive.md 4.11
+// through the daemon: the lead's first turn carries the goal and the room,
+// it cannot call the goal done while the hive has work, and ending the hive
+// pauses the goal.
+func TestAHiveOpenedToKeepGoingRunsUnderAGoal(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]string{}
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+		mu.Lock()
+		seen[req.SessionID] += strings.Join(append(append([]string{req.Prompt}, req.AppendContext...), req.UserTurnContext...), "\n")
+		mu.Unlock()
+		ps.CompleteTurn(turnID, "completed", "PASS", "")
+	})
+	srv, projID, _ := newTestSchedulingServer(t, codexDrv, nil, nil)
+	ctx := context.Background()
+	lead, _, err := srv.agent.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
+		ProjectID: projID, Title: "Login bug", Engine: agentproto.EngineCodex, Model: "gpt-5.5",
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Room agentproto.Room `json:"room"`
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.room.open", map[string]any{
+		"project_id": projID, "session_id": lead.ID, "goal": "Stop the login timeout --max-turns 6",
+		"with": []map[string]any{{"agent": "codex"}}, "keep_going": true,
+	}, &out); apiErr != nil {
+		t.Fatalf("agent.room.open: %v", apiErr)
+	}
+	sess, _, _ := srv.agent.FindSession(lead.ID)
+	g := sess.Schedulers.Goal
+	if g == nil || g.Objective != "Stop the login timeout" || g.MaxTurns != 6 {
+		t.Fatalf("lead goal %+v", g)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		got := seen[lead.ID]
+		mu.Unlock()
+		if strings.Contains(got, "goal_contract") && strings.Contains(got, "You are the opener") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the lead's first turn lacks the goal or the room:\n%s", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := srv.sched.Room.AddTasks(ctx, out.Room.ID, "m1", []agentproto.RoomTaskAdd{{Title: "Find it", ChangesNothing: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.sched.Gateway.CallTool(ctx, lead.ID, ctrlmcp.ToolGoalComplete, json.RawMessage(`{"summary":"s","evidence":"e"}`)); err == nil || !strings.Contains(err.Error(), "hive still has work") {
+		t.Fatalf("goal_complete with work left: %v", err)
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.room.end", map[string]any{"room_id": out.Room.ID}, nil); apiErr != nil {
+		t.Fatalf("agent.room.end: %v", apiErr)
+	}
+	sess, _, _ = srv.agent.FindSession(lead.ID)
+	if sess.Schedulers.Goal == nil || sess.Schedulers.Goal.Status != "paused" {
+		t.Fatalf("after ending the hive the goal is %+v", sess.Schedulers.Goal)
+	}
+}

@@ -25,13 +25,8 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 	if state == nil {
 		return
 	}
-	if state.Selected < 0 || state.Selected >= len(data.Files) {
-		state.Selected = 0
-	}
 	services := c.Services()
-	tones := ex.host.ChatTones(t, p)
-	ct := ex.host.CardColors(t, p, tones)
-	ui.Column(c.Key("patch-" + blockID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
+	ui.Column(c.Key("patch-view-" + blockID)).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.FilePreviewPatchLabel()).TextColor(p.Text).FontSize(kit.FontLabel)
 			ui.Text(c, tx.FilePreviewPatchFiles(len(data.Files))).TextColor(p.Muted).FontSize(kit.FontCaption)
@@ -47,6 +42,20 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 			b.Children(func() { kit.WrapLinesIcon.ActionView(c, tone) })
 			b.OnClick(func() { state.SoftWrap = !state.SoftWrap; services.Invalidate() })
 		})
+		ex.renderPatchFiles(c, t, p, tx, blockID, data, state)
+	})
+}
+
+// renderPatchFiles shows a patch one file at a time: which files it touches,
+// and the changes of the one picked.
+func (ex *Controller) renderPatchFiles(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, data *kit.PatchPreviewData, state *patchUIState) {
+	if state.Selected < 0 || state.Selected >= len(data.Files) {
+		state.Selected = 0
+	}
+	services := c.Services()
+	tones := ex.host.ChatTones(t, p)
+	ct := ex.host.CardColors(t, p, tones)
+	ui.Column(c.Key("patch-" + blockID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
 		if len(data.Files) > 1 {
 			ui.Row(c).FillWidth().Wrap().Gap(4).Padding(4, 12).Children(func() {
 				for i, f := range data.Files {

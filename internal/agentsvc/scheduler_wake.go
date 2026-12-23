@@ -59,7 +59,7 @@ func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt str
 	wakeCtx := s.serviceRunCtx()
 	opts := agentproto.TurnOptions{
 		IsSchedulerTurn: true,
-		SkipTranslation: true,
+		Translation:     agentproto.TranslationSkip,
 	}
 	if override != nil {
 		cp := override.Clone()

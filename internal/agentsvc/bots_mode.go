@@ -29,6 +29,7 @@ func (s *Service) shareBotMode(chat agentproto.Session) {
 			s.setBotSessionMode(other.ID, chat.RuntimeMode)
 		}
 	}
+	s.tellWorkComputers(agentproto.BotChanged{BotID: chat.BotID, RuntimeMode: chat.RuntimeMode})
 }
 
 func (s *Service) setBotSessionMode(sessionID, mode string) {
@@ -69,13 +70,12 @@ func (s *Service) leaveReviewedMode(metaJSON string) {
 
 // botMustAsk reports a session of a Bot whose engine has to ask Kong before it
 // acts, because the user does not let Bots use its computer by themselves.
-// Another computer was asked about when the session started, so only a no
-// counts from then on. Read only asks by itself and changes nothing.
+// Read only asks by itself and changes nothing.
 func (s *Service) botMustAsk(ctx context.Context, sess agentproto.Session) bool {
 	if s.bots == nil || sess.BotID == "" || agentproto.NormalizeRuntimeMode(sess.RuntimeMode) == agentproto.RuntimeModeReadOnly {
 		return false
 	}
-	c, err := s.findComputer(sess.UserSelection.ServerID)
+	c, err := s.findComputer("")
 	if err != nil {
 		return false
 	}
@@ -83,8 +83,15 @@ func (s *Service) botMustAsk(ctx context.Context, sess agentproto.Session) bool 
 	switch {
 	case err != nil:
 		return false
-	case c.Here:
-		return access != agentproto.BotsFree
+	case askedWhenStarted(sess):
+		return access == agentproto.BotsNever
 	}
-	return access == agentproto.BotsNever
+	return access != agentproto.BotsFree
+}
+
+// askedWhenStarted reports a session on a computer other than the Bot's own.
+// The user was asked about that computer when the session started, so only a
+// no counts from then on.
+func askedWhenStarted(sess agentproto.Session) bool {
+	return sess.BotHost != ""
 }

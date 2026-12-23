@@ -269,10 +269,9 @@ func (b *explicitMetaBuilder) appendTerminalAndShortcutMeta() {
 
 func (b *explicitMetaBuilder) appendIntegrationsNotificationsAndTailMeta() {
 	// Integrations
-	b.add("integrations.autoUpdateEngines", "Auto-update engines", "Allow Kong to update installed coding-agent binaries.", TypeBool, ApplyLive, RiskSensitive)
-	b.add("integrations.runtimeUpdatePolicy", "CLI runtime updates", "Automatically check, auto-update when idle, or manually check installed CLI runtimes.", TypeEnum, ApplyLive, RiskSensitive, func(m *SettingMeta) {
-		m.Options = []string{"check", "auto", "manual"}
-		m.Default = "check"
+	b.add("integrations.runtimeUpdatePolicy", "CLI runtime updates", "Update installed agents automatically while they are idle, or leave updates to the user.", TypeEnum, ApplyLive, RiskSensitive, func(m *SettingMeta) {
+		m.Options = []string{"auto", "manual"}
+		m.Default = "auto"
 	})
 	b.add("integrations.runtimeCheckIntervalHours", "CLI check interval", "Hours between automatic CLI runtime update checks (1–24).", TypeNumber, ApplyLive, RiskSensitive, func(m *SettingMeta) {
 		m.Min = floatPtr(1)

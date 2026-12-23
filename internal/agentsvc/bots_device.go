@@ -87,7 +87,7 @@ func pickBotDevice(open []botPresence, botID, app, name string, userTurn bool) (
 
 // HandlePersonalApps runs an action of an app on one of the user's devices.
 func (s *Service) HandlePersonalApps(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
-	b, err := s.botOfSession(sessionID, "personal_apps")
+	b, err := s.botOfSession(ctx, sessionID, "personal_apps")
 	if err != nil {
 		return nil, err
 	}

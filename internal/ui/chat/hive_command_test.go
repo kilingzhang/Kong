@@ -4,21 +4,26 @@ import "testing"
 
 func TestParseHiveCommandReadsTheGoal(t *testing.T) {
 	cases := []struct {
-		prompt, goal string
-		ok           bool
+		prompt, goal  string
+		keepGoing, ok bool
 	}{
-		{"/hive", "", true},
-		{"/hive Build the ledger", "Build the ledger", true},
-		{"  /HIVE   fix it \n", "fix it", true},
-		{"/hive\nline one\nline two", "line one\nline two", true},
-		{"/hives go", "", false},
-		{"please /hive", "", false},
-		{"/hiv", "", false},
+		{"/hive", "", false, true},
+		{"/hive Build the ledger", "Build the ledger", false, true},
+		{"  /HIVE   fix it \n", "fix it", false, true},
+		{"/hive\nline one\nline two", "line one\nline two", false, true},
+		{"/goal /hive fix it", "fix it", true, true},
+		{"/hive /goal fix it", "fix it", true, true},
+		{"/Goal\n/Hive", "", true, true},
+		{"/goal fix it /hive", "", false, false},
+		{"/goal /hives go", "", false, false},
+		{"/hives go", "", false, false},
+		{"please /hive", "", false, false},
+		{"/hiv", "", false, false},
 	}
 	for _, tc := range cases {
-		goal, ok := ParseHiveCommand(tc.prompt)
-		if goal != tc.goal || ok != tc.ok {
-			t.Errorf("ParseHiveCommand(%q) = %q, %v; want %q, %v", tc.prompt, goal, ok, tc.goal, tc.ok)
+		goal, keepGoing, ok := ParseHiveCommand(tc.prompt)
+		if goal != tc.goal || keepGoing != tc.keepGoing || ok != tc.ok {
+			t.Errorf("ParseHiveCommand(%q) = %q, %v, %v; want %q, %v, %v", tc.prompt, goal, keepGoing, ok, tc.goal, tc.keepGoing, tc.ok)
 		}
 	}
 }

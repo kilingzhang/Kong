@@ -4,6 +4,9 @@ package agentsvc
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +39,14 @@ type botRoomWake struct {
 	end   bool
 }
 
+// botHive is a hive that a bot here opened on another computer.
+type botHive struct {
+	BotID string `json:"bot_id"`
+	Host  string `json:"host"`
+	// Line says where it stands, as last heard. It is empty once it is done.
+	Line string `json:"line,omitempty"`
+}
+
 // SetBotRooms gives bots the lines of their rooms at work, for their block.
 func (s *Service) SetBotRooms(lines func(botID string) []string) {
 	if s == nil || s.bots == nil {
@@ -50,17 +61,98 @@ func (s *Service) SetBotRooms(lines func(botID string) []string) {
 func (s *Service) botRoomLines(botID string) []string {
 	s.bots.mu.Lock()
 	lines := s.bots.rooms.lines
-	s.bots.mu.Unlock()
-	if lines == nil {
-		return nil
+	var away []botHive
+	for _, id := range slices.Sorted(maps.Keys(s.bots.meta.Hives)) {
+		if h := s.bots.meta.Hives[id]; h.BotID == botID && h.Line != "" {
+			away = append(away, h)
+		}
 	}
-	return lines(botID)
+	s.bots.mu.Unlock()
+	var out []string
+	if lines != nil {
+		out = lines(botID)
+	}
+	for _, h := range away {
+		if !s.computerOnline(h.Host) {
+			h.Line += fmt.Sprintf(" (when %s was last online)", s.computerName(h.Host))
+		}
+		out = append(out, h.Line)
+	}
+	return out
 }
 
-// TellBotAboutRoom wakes the bot that opened a room with news for the person.
-// It never blocks: the wake goes out a moment later, with whatever else the
-// room has by then.
-func (s *Service) TellBotAboutRoom(botID, roomID, text string, end bool) {
+// hivesElsewhere are the hives a bot here opened on other computers.
+func (s *Service) hivesElsewhere(botID string) map[string]botHive {
+	s.bots.mu.Lock()
+	defer s.bots.mu.Unlock()
+	out := map[string]botHive{}
+	for id, h := range s.bots.meta.Hives {
+		if h.BotID == botID {
+			out[id] = h
+		}
+	}
+	return out
+}
+
+// keepHive notes where a hive of a bot here is and how it stands, or forgets
+// one that is over.
+func (s *Service) keepHive(roomID string, h botHive, over bool) {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if was, known := m.meta.Hives[roomID]; m.closed || known && !over && was == h || !known && over {
+		return
+	}
+	if over {
+		delete(m.meta.Hives, roomID)
+	} else {
+		if m.meta.Hives == nil {
+			m.meta.Hives = map[string]botHive{}
+		}
+		m.meta.Hives[roomID] = h
+	}
+	s.saveBotsNoteLocked("hive")
+}
+
+// applyRoomBot hears of a hive that a bot here opened on the computer from.
+func (s *Service) applyRoomBot(_ context.Context, from string, news agentproto.RoomBotNews) error {
+	if _, ok := s.Bot(news.BotID); !ok {
+		return nil
+	}
+	s.keepHive(news.RoomID, botHive{BotID: news.BotID, Host: from, Line: news.Line}, news.Over)
+	if news.Text == "" {
+		return nil
+	}
+	if len(news.Files) == 0 {
+		s.TellBotAboutRoom("", news)
+		return nil
+	}
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return context.Canceled
+	}
+	m.wg.Add(1)
+	go func() { // a large file takes longer than a note may
+		defer m.wg.Done()
+		for at, here := range s.fetchRoomFiles(m.ctx, from, news.Files) {
+			news.Text = strings.ReplaceAll(news.Text, at, here)
+		}
+		s.TellBotAboutRoom("", news)
+	}()
+	return nil
+}
+
+// TellBotAboutRoom wakes the bot that opened a room, on the computer host or
+// on this one, with news for the person. It never blocks: the wake goes out a
+// moment later, with whatever else the room has by then.
+func (s *Service) TellBotAboutRoom(host string, news agentproto.RoomBotNews) {
+	if host != "" {
+		s.noteOwner(host, agentproto.PeerNoteRoomBot, news)
+		return
+	}
+	botID, roomID, text, end := news.BotID, news.RoomID, news.Text, news.End
 	m := s.bots
 	if m == nil || botID == "" || strings.TrimSpace(text) == "" {
 		return
@@ -121,7 +213,7 @@ func (s *Service) deliverRoomNews(roomID string) {
 		Ref:    roomID,
 		Body:   strings.ReplaceAll(strings.Join(w.texts, "\n\n"), "</kong_system_event>", ""),
 	})
-	if _, _, _, _, err := s.deliverSystemEventTurn(ctx, b.ChatSessionID, prompt, agentproto.TurnOptions{SkipTranslation: true}, false, nil); err != nil {
+	if _, _, _, _, err := s.deliverSystemEventTurn(ctx, b.ChatSessionID, prompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip}, false, nil); err != nil {
 		s.diagEvent("agent", "bots.room_wake_failed", map[string]any{"room_id": roomID, "bot_id": w.botID, "error": err.Error()})
 	}
 }

@@ -20,10 +20,13 @@ var (
 
 type sessionWakeTarget struct {
 	parentSessionID string
+	device          string // the parent's computer, empty for this one
 	childTitle      string
 }
 
-func (s *Service) registerSessionWakeOnDone(childSessionID, parentSessionID, childTitle string) {
+// registerSessionWakeOnDone has the parent hear how the child's work ends.
+// device is the parent's computer, empty for this one.
+func (s *Service) registerSessionWakeOnDone(childSessionID, device, parentSessionID, childTitle string) {
 	cid := strings.TrimSpace(childSessionID)
 	pid := strings.TrimSpace(parentSessionID)
 	if cid == "" || pid == "" || cid == pid {
@@ -36,6 +39,7 @@ func (s *Service) registerSessionWakeOnDone(childSessionID, parentSessionID, chi
 	}
 	ps.wakeByChild[cid] = sessionWakeTarget{
 		parentSessionID: pid,
+		device:          device,
 		childTitle:      strings.TrimSpace(childTitle),
 	}
 	delete(ps.wakeInFlight, cid)
@@ -48,8 +52,8 @@ func (s *Service) registerSessionWakeOnDone(childSessionID, parentSessionID, chi
 	if s.store != nil {
 		if _, snap, changed, err := s.store.UpdateSessionAny(cid, false, func(st *agentproto.Session) bool {
 			mod := false
-			if st.Lineage.WakeParentSessionID != pid {
-				st.Lineage.WakeParentSessionID = pid
+			if st.Lineage.WakeParentSessionID != pid || st.Lineage.SpawnedByDevice != device {
+				st.Lineage.WakeParentSessionID, st.Lineage.SpawnedByDevice = pid, device
 				mod = true
 			}
 			if strings.TrimSpace(st.Lineage.SpawnedBySessionID) == "" {
@@ -252,11 +256,14 @@ func (s *Service) hasPendingWakeChildren(parentSessionID string) bool {
 	}
 	snap := s.store.Snapshot()
 	for _, sess := range snap.Sessions {
-		if sess.ArchivedAt == nil && strings.TrimSpace(sess.Lineage.WakeParentSessionID) == pid {
+		if sess.ArchivedAt == nil && sess.Lineage.SpawnedByDevice == "" && strings.TrimSpace(sess.Lineage.WakeParentSessionID) == pid {
 			return true
 		}
 	}
-	return false
+	here := s.thisComputer()
+	return len(sessionsElsewhere(s.otherComputers(), nil, func(_ SessionComputer, sess agentproto.Session) bool {
+		return sess.ArchivedAt == nil && sess.Lineage.SpawnedByDevice == here && sess.Lineage.WakeParentSessionID == pid
+	})) > 0
 }
 
 func (s *Service) wakeSummaryFallback(child agentproto.Session, normStatus string) string {
@@ -355,6 +362,7 @@ func (s *Service) claimSessionWakeTarget(cid string) (sessionWakeTarget, bool) {
 	} else {
 		target = sessionWakeTarget{
 			parentSessionID: persistedParentID,
+			device:          child.Lineage.SpawnedByDevice,
 			childTitle:      strings.TrimSpace(child.Title),
 		}
 	}
@@ -376,7 +384,7 @@ func (s *Service) deliverSessionWakeWithRetry(ctx context.Context, cid, parentID
 			ctx,
 			parentID,
 			wakePrompt,
-			agentproto.TurnOptions{SkipTranslation: true},
+			agentproto.TurnOptions{Translation: agentproto.TranslationSkip},
 			false,
 			func(eventID string) {
 				s.bindQueuedSessionWake(eventID, cid, parentID)
@@ -444,8 +452,7 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 		s.releaseSessionWakeInFlight(cid)
 		return
 	}
-	parent, _, exists := s.store.FindSession(target.parentSessionID)
-	if !exists || parent.ArchivedAt != nil || parent.Status == "archived" {
+	if target.device == "" && !s.canWake(target.parentSessionID) {
 		s.consumeSessionWakeWatcher(cid, target.parentSessionID)
 		return
 	}
@@ -462,19 +469,53 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 			}
 		}
 	}
-	snippet := truncateRunes(summary, 800)
+	ended := agentproto.WorkEnded{
+		Home:      target.parentSessionID,
+		SessionID: cid,
+		Title:     firstNonEmptyString(title, cid),
+		Status:    normStatus,
+		Summary:   truncateRunes(summary, 800),
+	}
+	if target.device == "" {
+		s.wakeWithEndedWork(ended)
+		return
+	}
+	if err := s.sendPeerNote(target.device, agentproto.PeerNoteWorkEnded, ended); err != nil {
+		s.diagEvent("agent", "session_wake.not_sent", map[string]any{"child_session_id": cid, "error": err.Error()})
+		s.releaseSessionWakeInFlight(cid)
+		return
+	}
+	s.consumeSessionWakeWatcher(cid, target.parentSessionID)
+}
+
+// canWake reports whether a chat here can still be told something.
+func (s *Service) canWake(sessionID string) bool {
+	sess, _, ok := s.store.FindSession(sessionID)
+	return ok && sess.ArchivedAt == nil && sess.Status != "archived"
+}
+
+// applyWorkEnded tells a chat here how work it started on another computer
+// ended.
+func (s *Service) applyWorkEnded(_ context.Context, _ string, ended agentproto.WorkEnded) error {
+	if s.canWake(ended.Home) {
+		s.wakeWithEndedWork(ended)
+	}
+	return nil
+}
+
+func (s *Service) wakeWithEndedWork(ended agentproto.WorkEnded) {
 	var b strings.Builder
-	if snippet != "" {
-		b.WriteString(snippet)
+	if ended.Summary != "" {
+		b.WriteString(ended.Summary)
 		b.WriteString("\n\n")
 	}
-	fmt.Fprintf(&b, "Use session_read(session_id=%q) if you need the full transcript.", cid)
+	fmt.Fprintf(&b, "Use session_read(session_id=%q) if you need the full transcript.", ended.SessionID)
 	wakePrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 		Kind:            agentproto.TurnItemSourceSessionWake,
-		Status:          normStatus,
-		Title:           firstNonEmptyString(title, cid),
-		SourceSessionID: cid,
-		Detail:          normStatus,
+		Status:          ended.Status,
+		Title:           ended.Title,
+		SourceSessionID: ended.SessionID,
+		Detail:          ended.Status,
 		Body:            b.String(),
 	})
 
@@ -486,10 +527,10 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 			ctx = context.Background()
 		}
 		if ctx.Err() != nil {
-			s.releaseSessionWakeInFlight(cid)
+			s.releaseSessionWakeInFlight(ended.SessionID)
 			return
 		}
-		s.deliverSessionWakeWithRetry(ctx, cid, target.parentSessionID, wakePrompt)
+		s.deliverSessionWakeWithRetry(ctx, ended.SessionID, ended.Home, wakePrompt)
 	}()
 }
 
@@ -515,8 +556,7 @@ func (s *Service) ReconcilePendingSessionWakes() {
 		if pid == "" || pid == sess.ID {
 			continue
 		}
-		parent, _, exists := s.store.FindSession(pid)
-		if !exists || parent.ArchivedAt != nil || parent.Status == "archived" {
+		if sess.Lineage.SpawnedByDevice == "" && !s.canWake(pid) {
 			s.consumeSessionWakeWatcher(sess.ID, pid)
 			continue
 		}
@@ -527,6 +567,7 @@ func (s *Service) ReconcilePendingSessionWakes() {
 		if _, hasMem := ps.wakeByChild[sess.ID]; !hasMem {
 			ps.wakeByChild[sess.ID] = sessionWakeTarget{
 				parentSessionID: pid,
+				device:          sess.Lineage.SpawnedByDevice,
 				childTitle:      strings.TrimSpace(sess.Title),
 			}
 		}
@@ -675,7 +716,7 @@ func (s *Service) ExportSessionTranscript(ctx context.Context, targetID, format 
 		return json.Marshal(map[string]any{
 			"session_id":    target.ID,
 			"project_id":    target.ProjectID,
-			"project_root":  proj.RootPath,
+			"project_root":  proj.OwnRoot(),
 			"title":         target.Title,
 			"status":        target.Status,
 			"engine":        agentproto.EngineForProfile(selection),
@@ -696,8 +737,8 @@ func (s *Service) ExportSessionTranscript(ctx context.Context, targetID, format 
 	}
 	fmt.Fprintf(&b, "# %s\n\n", title)
 	fmt.Fprintf(&b, "- Session ID: `%s`\n", target.ID)
-	if proj.RootPath != "" {
-		fmt.Fprintf(&b, "- Project: `%s`\n", proj.RootPath)
+	if root := proj.OwnRoot(); root != "" {
+		fmt.Fprintf(&b, "- Project: `%s`\n", root)
 	}
 	selection := target.EffectiveUserSelection()
 	fmt.Fprintf(&b, "- Engine: `%s`", agentproto.EngineForProfile(selection))
@@ -774,7 +815,7 @@ func (s *Service) launchForkedSessionInWorktree(
 	branchName, sourceBranch, initialPrompt string,
 	turnOpts agentproto.TurnOptions,
 ) (agentproto.Session, error) {
-	proj, ok := s.store.FindProject(forked.ProjectID)
+	_, proj, ok := s.store.FindSession(forked.ID)
 	if !ok {
 		return forked, ErrProjectNotFound
 	}
@@ -790,7 +831,7 @@ func (s *Service) launchForkedSessionInWorktree(
 			return forked, err
 		}
 	}
-	launched, _, err := s.beginAsyncWorktreeSetup(forked, snap, proj, agentproto.WorkspaceStrategy{
+	launched, _, err := s.beginAsyncWorktreeSetup(forked, snap, s.workspaceOf(forked, proj), proj.RootPath, agentproto.WorkspaceStrategy{
 		Type:    agentproto.WorkspaceStrategyWorktree,
 		BaseRef: strings.TrimSpace(sourceBranch),
 		Branch:  strings.TrimSpace(branchName),

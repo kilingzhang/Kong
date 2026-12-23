@@ -166,7 +166,7 @@ func (ctl *Controller) say(c *ui.Context, key, text string, after, before bool) 
 	if after {
 		b.Margin(kit.BotBubbleGap, 0, 0, 0)
 	}
-	font := float32(14)
+	font := kit.FontReading
 	if kit.IsPhoneWorkspace(c) {
 		font = kit.FontHeading
 	}

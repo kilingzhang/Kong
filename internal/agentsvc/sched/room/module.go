@@ -5,6 +5,7 @@ package room
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,13 +38,19 @@ type Options struct {
 	// Computers says which of the user's computers are in reach; without
 	// it, every member runs on the project's computer.
 	Computers Computers
+	// Link reaches the user's other computers; without it, every chat is here.
+	Link Link
 	// OnChanged hears every room whose records grew. It is called with the
 	// module's lock held, so it must not block or call back into the module.
 	OnChanged func(roomID string)
-	// TellBot wakes the bot that opened a room with what is for the person
-	// and with the room's end (end true). It is called with the module's
-	// lock held, so it must not block or call back into the module.
-	TellBot func(botID, roomID, text string, end bool)
+	// TellBot tells the bot that opened a room, on the computer host or on
+	// this one, what is for the person and that the room ended. It is called
+	// with the module's lock held, so it must not block or call back into the
+	// module.
+	TellBot func(host string, news agentproto.RoomBotNews)
+	// Goals runs a Goal on a room's lead; without it, a room cannot be
+	// opened with one (docs/specs/hive.md 4.11).
+	Goals Goals
 }
 
 // Module is the organizer: it keeps every room on this computer moving,
@@ -55,8 +62,10 @@ type Module struct {
 	startMember MemberStarter
 	copies      Copies
 	computers   Computers
+	link        Link
+	goals       Goals
 	onChanged   func(roomID string)
-	tellBot     func(botID, roomID, text string, end bool)
+	tellBot     func(host string, news agentproto.RoomBotNews)
 
 	mu        sync.Mutex
 	rooms     map[string]*liveRoom
@@ -66,6 +75,12 @@ type Module struct {
 	// and the Bot that opened it, which keeps it out of the sidebar.
 	ended map[string]agentproto.Room
 	ids   uint64
+	// started says the rooms are loaded, so other computers can speak of them.
+	started bool
+	// stopped is closed when Kong stops.
+	stopped <-chan struct{}
+	// turns are the running turns of chats here whose rooms are elsewhere.
+	turns map[string]*awayTurn
 }
 
 type memberRef struct{ room, member string }
@@ -95,8 +110,10 @@ type liveRoom struct {
 	// and with own copies it still runs where it started; Kong wakes the
 	// member the moment it ends.
 	joining map[string]bool
-	// merging marks finished tasks whose merge is under way.
+	// merging marks finished tasks whose merge is under way. The merges go
+	// into the room branch one after another, each on top of the last.
 	merging map[string]bool
+	branch  sync.Mutex
 	// held is, per member, which task it held from when on, so the checks a
 	// turn ran go to the task they were for.
 	held map[string][]heldFrom
@@ -111,6 +128,12 @@ type liveRoom struct {
 	// behind says why a member's copy could not move up to the room's
 	// newest work before it was woken; its next brief tells it.
 	behind map[string]string
+	// Of members whose chats are on other computers: gone says the chat is,
+	// unsure that this computer has not heard of it since it started, and
+	// cutOff that its last turn was lost.
+	gone, unsure, cutOff map[string]bool
+	// botLine is where the room stands, as its bot on another computer knows.
+	botLine string
 }
 
 // heldFrom says a member held task from atMs on; an empty task, none.
@@ -143,12 +166,15 @@ func newLiveRoom(s *State, reads map[string]int64) *liveRoom {
 		awaySince: map[string]time.Time{},
 		freed:     map[string]bool{},
 		behind:    map[string]string{},
+		gone:      map[string]bool{},
+		unsure:    map[string]bool{},
+		cutOff:    map[string]bool{},
 	}
 }
 
 // New returns the organizer for host.
 func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
-	m := &Module{host: host, now: time.Now, rooms: map[string]*liveRoom{}, bySession: map[string]memberRef{}, ended: map[string]agentproto.Room{}}
+	m := &Module{host: host, now: time.Now, rooms: map[string]*liveRoom{}, bySession: map[string]memberRef{}, ended: map[string]agentproto.Room{}, turns: map[string]*awayTurn{}}
 	for _, o := range opts {
 		if o.DB != nil {
 			m.db = o.DB
@@ -165,11 +191,17 @@ func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
 		if o.Computers != nil {
 			m.computers = o.Computers
 		}
+		if o.Link != nil {
+			m.link = o.Link
+		}
 		if o.OnChanged != nil {
 			m.onChanged = o.OnChanged
 		}
 		if o.TellBot != nil {
 			m.tellBot = o.TellBot
+		}
+		if o.Goals != nil {
+			m.goals = o.Goals
 		}
 	}
 	return m
@@ -199,6 +231,7 @@ func (m *Module) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	m.stopped = ctx.Done()
 	var loaded []string
 	for _, row := range rows {
 		if row.State == agentproto.RoomStateEnded {
@@ -212,12 +245,19 @@ func (m *Module) Start(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
+		lr := newLiveRoom(s, reads)
+		for _, mem := range lr.state.members {
+			lr.unsure[mem.ID] = !mem.Left && m.chatAt(mem.Computer, mem.SessionID) != ""
+		}
 		m.mu.Lock()
-		m.rooms[row.ID] = newLiveRoom(s, reads)
-		m.indexLocked(m.rooms[row.ID])
+		m.rooms[row.ID] = lr
+		m.indexLocked(lr)
 		m.mu.Unlock()
 		loaded = append(loaded, row.ID)
 	}
+	m.mu.Lock()
+	m.started = true
+	m.mu.Unlock()
 	for _, id := range loaded {
 		m.restore(ctx, id)
 	}
@@ -235,13 +275,14 @@ func (m *Module) restore(ctx context.Context, roomID string) {
 		m.mu.Unlock()
 		return
 	}
-	for _, mem := range lr.state.members {
-		if mem.Left {
-			continue
-		}
-		fx.bind = append(fx.bind, bindCall{sessionID: mem.SessionID, binding: &agentproto.RoomBinding{RoomID: roomID, MemberID: mem.ID}})
-	}
+	members := slices.Clone(lr.state.members)
 	m.mu.Unlock()
+	for _, mem := range members {
+		// A chat elsewhere was told when it joined.
+		if !mem.Left && m.chatAt(mem.Computer, mem.SessionID) == "" {
+			fx.bind = append(fx.bind, newsTo(roomID, mem))
+		}
+	}
 	m.apply(ctx, fx)
 	m.organize(ctx, roomID, "")
 }
@@ -256,68 +297,73 @@ func (m *Module) indexLocked(lr *liveRoom) {
 	}
 }
 
-// memberFor returns the live room and member a session is, if any.
-func (m *Module) memberForLocked(s *agentproto.Session) (*liveRoom, string, bool) {
-	if s == nil {
-		return nil, "", false
-	}
-	ref, ok := m.bySession[s.ID]
-	if !ok {
-		return nil, "", false
-	}
-	lr := m.rooms[ref.room]
-	if lr == nil {
-		return nil, "", false
-	}
-	return lr, ref.member, true
-}
-
 // BeforeTurnStart gives a member's turn the room as it is now: its task, the
 // tasks it may take, and what is new since it last looked. Built here, when
 // the turn starts, it is never stale (docs/specs/hive.md 4.3).
 func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *agentsvc.TurnPlan) error {
-	// All under the lock, as every commit is: a record stored while the turn
-	// starts is either in this brief or wakes the member again.
+	if s == nil {
+		return nil
+	}
+	if hive := roomElsewhere(s); hive != "" {
+		return m.joinTurn(ctx, hive, s, plan)
+	}
 	m.mu.Lock()
-	lr, member, ok := m.memberForLocked(s)
+	lr, member, ok := m.seatLocked(s.ID, "")
 	if !ok {
 		m.mu.Unlock()
 		return nil
 	}
-	roomID := lr.state.id
+	where := s.WorktreePath
+	if mem, _ := lr.state.member(member); mem.Computer != "" && where != "" {
+		// Its agent works through a mount of the copy under another path.
+		where = "the folder you work in, which is on the project's computer"
+	}
+	turn := m.memberTurnLocked(lr, member, where)
+	m.mu.Unlock()
+	m.addTurn(s.ID, turn, plan)
+	return nil
+}
+
+// memberTurnLocked starts a member's turn: its brief, with where its copy is.
+// All of it happens under the lock, as every commit does: a record stored
+// while the turn starts is either in this brief or wakes the member again.
+func (m *Module) memberTurnLocked(lr *liveRoom, member, where string) agentproto.RoomTurn {
 	lr.queued[member] = false
 	lr.inTurn[member] = true
 	lr.heard[member] = lr.toHear[member]
 	lr.toHear[member] = false
-	heard := lr.heard[member]
+	delete(lr.unsure, member)
 	startTurnLocked(lr, member)
-	var unread []agentproto.RoomRecord
-	if rows, err := m.db.LoadRoomRecords(roomID, lr.reads[member], 0); err == nil {
-		for _, row := range rows {
-			if rec, err := DecodeRecord(row); err == nil {
-				unread = append(unread, rec)
-			}
+	unread := m.unread(lr.state.id, lr.reads[member])
+	turn := agentproto.RoomTurn{Heard: lr.heard[member], Files: filesNamed(lr.state, member, unread), AtMs: m.now().UnixMilli()}
+	var readTo int64
+	turn.Brief, readTo = brief(lr, member, where, unread)
+	delete(lr.behind, member)
+	m.readLocked(lr, member, readTo)
+	return turn
+}
+
+// unread are the records of a room after seq.
+func (m *Module) unread(roomID string, seq int64) []agentproto.RoomRecord {
+	rows, err := m.db.LoadRoomRecords(roomID, seq, 0)
+	if err != nil {
+		return nil
+	}
+	var recs []agentproto.RoomRecord
+	for _, row := range rows {
+		if rec, err := DecodeRecord(row); err == nil {
+			recs = append(recs, rec)
 		}
 	}
-	text, readTo := brief(lr, member, s.WorktreePath, unread)
-	delete(lr.behind, member)
-	var save map[string]int64
-	if readTo > lr.reads[member] {
-		lr.reads[member] = readTo
-		save = map[string]int64{member: readTo}
+	return recs
+}
+
+// readLocked notes how far a member has read.
+func (m *Module) readLocked(lr *liveRoom, member string, to int64) {
+	if to > lr.reads[member] {
+		lr.reads[member] = to
+		_ = m.db.SaveRoomReads(lr.state.id, map[string]int64{member: to})
 	}
-	m.mu.Unlock()
-	if save != nil {
-		_ = m.db.SaveRoomReads(roomID, save)
-	}
-	// The person spoke: what the member asks now belongs to a new request.
-	if r, ok := m.host.(interface{ RenewAsks(string) }); ok && heard {
-		r.RenewAsks(s.ID)
-	}
-	if plan != nil && text != "" {
-		plan.UserTurnContext = append(plan.UserTurnContext, text)
-	}
-	return nil
 }
 
 // OnApprovalRequest lets every request through: a room never approves anything for the person.
@@ -333,21 +379,21 @@ func (m *Module) OnTurnSettled(context.Context, *agentproto.Session, agentsvc.Tu
 // HasPendingWork reports whether the room s is in still has work, so a Goal
 // running in s sleeps until the room is done (docs/specs/hive.md 4.11).
 func (m *Module) HasPendingWork(s *agentproto.Session) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	lr, _, ok := m.memberForLocked(s)
-	if !ok {
+	if hive := roomElsewhere(s); hive != "" {
+		return m.stateElsewhere(hive, *s).Working
+	}
+	if s == nil {
 		return false
 	}
-	phase := lr.state.phase
-	return phase == phaseWorking || phase == phaseReviewing
+	return m.ChatState("", s.ID).Working
 }
 
 // Room returns a room as it is now.
 func (m *Module) Room(id string) (agentproto.Room, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.roomLocked(id)
+	r, ok := m.roomLocked(id)
+	m.mu.Unlock()
+	return m.shown(r), ok
 }
 
 func (m *Module) roomLocked(id string) (agentproto.Room, bool) {

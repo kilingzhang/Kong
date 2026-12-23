@@ -17,6 +17,9 @@ func (ctrl *Controller) PhoneStatus(roomKey string, tx locales.Messages) string 
 	if !ok {
 		return ""
 	}
+	if e.Starting {
+		return tx.RoomStartCalling()
+	}
 	status := stateLabel(tx, e.State)
 	if n := len(e.Tasks); n > 0 {
 		status += " · " + tx.RoomTasksProgressFmt(strconv.Itoa(e.DoneCount()), strconv.Itoa(n))
@@ -29,26 +32,27 @@ func (ctrl *Controller) ShowDetails(blockID, roomKey string) {
 	ctrl.pane(blockID, roomKey).shown.details = true
 }
 
-// PhoneActions are the room's own actions, for the header's menu.
-func (ctrl *Controller) PhoneActions(blockID, roomKey string, tx locales.Messages) []kit.ActionSheetItem {
+// PhoneActions are the room's own actions, for the header's menu: those at its
+// top, and at its end those that end or delete the room.
+func (ctrl *Controller) PhoneActions(blockID, roomKey string, tx locales.Messages) (items, last []kit.ActionSheetItem) {
 	e, ok := ctrl.host.Rooms().Room(roomKey)
-	if !ok {
-		return nil
+	if !ok || e.Starting {
+		return nil, nil
 	}
 	st := ctrl.pane(blockID, roomKey)
-	var items []kit.ActionSheetItem
 	if e.Live() {
-		label, act := tx.RoomPause(), ctrl.host.Rooms().Pause
+		label, icon, act := tx.RoomPause(), kit.PauseIcon, ctrl.host.Rooms().Pause
 		if e.State == agentproto.RoomStatePaused {
-			label, act = tx.RoomGoOn(), ctrl.host.Rooms().Resume
+			label, icon, act = tx.RoomGoOn(), kit.PlayIcon, ctrl.host.Rooms().Resume
 		}
-		items = append(items, kit.ActionSheetItem{Label: label, Run: func() {
+		items = append(items, kit.ActionSheetItem{Label: label, Icon: &icon, Run: func() {
 			act(e.Key, func(err error) { ctrl.fail(tx, err) })
 		}})
 	}
-	items = append(items, kit.ActionSheetItem{Label: tx.RoomDetails(), Run: func() { st.shown.details = true }})
+	details, chat := kit.AgentCollabIcon, kit.AgentSideChatIcon
+	items = append(items, kit.ActionSheetItem{Label: tx.RoomDetails(), Icon: &details, Run: func() { st.shown.details = true }})
 	if home := e.Home; home != "" {
-		items = append(items, kit.ActionSheetItem{Label: tx.RoomOpenFullChat(), Run: func() { ctrl.host.OpenSession(home) }})
+		items = append(items, kit.ActionSheetItem{Label: tx.RoomOpenFullChat(), Icon: &chat, Run: func() { ctrl.host.OpenSession(home) }})
 	}
-	return append(items, removals(tx, e, st)...)
+	return items, removals(tx, e, st)
 }

@@ -57,35 +57,42 @@ func (h *routingHost) nextCall(t *testing.T) rpcCall {
 	return rpcCall{}
 }
 
-func TestOrphanRemovalTargetsOwningServer(t *testing.T) {
+func TestAWorktreeIsRemovedWhereItsProjectIs(t *testing.T) {
 	host := &routingHost{}
 	ctrl := NewController(host)
 
-	if got := ctrl.orphanRemovalServerID("@peer-a/sess-1"); got != "peer-a" {
-		t.Fatalf("remote session should be removed on its own server, got %q", got)
-	}
-	if got := ctrl.orphanRemovalServerID("sess-local"); got != "local" {
-		t.Fatalf("unqualified session should be removed locally, got %q", got)
+	if got := ctrl.worktreeServerID("proj-local"); got != "local" {
+		t.Fatalf("a project of this computer has its worktrees here, got %q", got)
 	}
 
 	host.orphan = OrphanConfirm{
-		Open:         true,
-		Action:       "delete",
-		SessionID:    "@peer-a/sess-1",
-		ProjectID:    "proj-1",
+		Open:   true,
+		Action: "delete",
+		// The chat lives on another computer than its project.
+		SessionID:    "@peer-b/sess-1",
+		ProjectID:    "@peer-a/proj-1",
 		ProjectRoot:  "/remote/repo",
 		WorktreePath: "/remote/wt/feat-a",
 		Branch:       "feat/a",
 	}
 
 	confirmed := host.OrphanConfirm()
-	ctrl.RemoveWorktree(ctrl.orphanRemovalServerID(confirmed.SessionID), confirmed.WorktreePath, confirmed.ProjectRoot, true)
+	ctrl.RemoveWorktree(ctrl.worktreeServerID(confirmed.ProjectID), confirmed.WorktreePath, confirmed.ProjectRoot, true)
 	call := host.nextCall(t)
 	if call.serverID != "peer-a" || call.method != "worktree.remove" {
 		t.Fatalf("orphan removal went to server=%q method=%q", call.serverID, call.method)
 	}
 	if call.params["worktree_path"] != "/remote/wt/feat-a" || call.params["project_root"] != "/remote/repo" {
 		t.Fatalf("orphan removal sent wrong paths: %+v", call.params)
+	}
+}
+
+func TestAChatChangesItsWorktreeWhereTheChatIs(t *testing.T) {
+	host := &routingHost{}
+	NewController(host).RebindSession("pane", "@peer-b/sess-1", "/remote/wt/feat-a", "feat/a")
+	call := host.nextCall(t)
+	if call.serverID != "peer-b" || call.method != "agent.worktree.rebind" || call.params["session_id"] != "sess-1" || call.params["worktree_path"] != "/remote/wt/feat-a" {
+		t.Fatalf("asked %q with %q %+v", call.serverID, call.method, call.params)
 	}
 }
 

@@ -354,6 +354,9 @@ func requestTimingText(e kongproto.RequestJournalEntry) string {
 	if e.QueuedMs >= 100 {
 		parts = append(parts, "queued "+ms(e.QueuedMs))
 	}
+	if e.StreamWaitMs >= 100 {
+		parts = append(parts, "waited for a stream "+ms(e.StreamWaitMs))
+	}
 	switch {
 	case e.ReplyStartMs > 0:
 		parts = append(parts, "reply at "+ms(e.ReplyStartMs))

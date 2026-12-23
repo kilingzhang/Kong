@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"kong/internal/pathfmt"
@@ -220,17 +221,33 @@ func posixRelIfInside(cleanRoot, cleanTarget string) (string, bool) {
 	return "", false
 }
 
+// sharedMountRoot matches the folder a computer mounts another computer's
+// project in to run a turn on it: <state dir>/ws/<attachment>/<project>. Such
+// a path is translated before it is stored; this reads the ones in text still
+// streaming and in chats stored before that.
+var sharedMountRoot = regexp.MustCompile(`[\\/]ws[\\/]att-[0-9a-f]{16}[\\/][^\\/]+`)
+
 // JoinRemoteOrLocalPath joins rawPath onto baseDir (unless rawPath is already
 // absolute on either Windows or POSIX), preserving the host path convention.
+//
+// An agent working on a mounted project names its files by the mount, which
+// the project's computer does not have, so such a path is read inside baseDir.
 func JoinRemoteOrLocalPath(baseDir, rawPath string) string {
 	p := strings.TrimSpace(rawPath)
 	if p == "" {
 		return ""
 	}
-	if isAnyOSAbsPath(p) {
-		return CleanRemoteOrLocalPath(p)
-	}
 	base := strings.TrimSpace(baseDir)
+	if isAnyOSAbsPath(p) {
+		mount := sharedMountRoot.FindStringIndex(p)
+		if mount == nil || base == "" {
+			return CleanRemoteOrLocalPath(p)
+		}
+		p = strings.TrimLeft(strings.ReplaceAll(p[mount[1]:], `\`, "/"), "/")
+		if p == "" {
+			return CleanRemoteOrLocalPath(base)
+		}
+	}
 	if base == "" {
 		return ""
 	}

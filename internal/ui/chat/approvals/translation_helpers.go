@@ -181,21 +181,23 @@ func (ctrl *Controller) resolveAnsweredChipDisplay(v reqTranslationView, tx loca
 }
 
 type translatedMarkdownBlockOpts struct {
-	Theme       *ui.Theme
-	Palette     kit.Palette
-	Tones       kit.AgentTones
-	BlockID     string
-	Key         string
-	Primary     string
-	RailZh      string
-	Style       AgentMarkdownStyle
-	RailStyle   AgentMarkdownStyle
-	PrimaryTone ui.Color
-	PrimarySize float32
-	PrimaryWt   int
-	MaxLines    int
-	PrimaryGrow bool
-	Streaming   bool
+	Theme        *ui.Theme
+	Palette      kit.Palette
+	Tones        kit.AgentTones
+	BlockID      string
+	Key          string
+	Primary      string
+	RailZh       string
+	// RailGap is the room over the translation.
+	RailGap      float32
+	Style        AgentMarkdownStyle
+	RailStyle    AgentMarkdownStyle
+	PrimaryTone  ui.Color
+	PrimarySize  float32
+	PrimaryWt    int
+	MaxLines     int
+	PrimaryGrow  bool
+	Streaming    bool
 }
 
 func (ctrl *Controller) renderTranslatedTextBlock(c *ui.Context, opts translatedMarkdownBlockOpts) {
@@ -205,7 +207,10 @@ func (ctrl *Controller) renderTranslatedTextBlock(c *ui.Context, opts translated
 	} else {
 		col.FillWidth()
 	}
-	col.MinWidth(0).Gap(2.5).Children(func() {
+	if opts.RailGap == 0 {
+		opts.RailGap = 2.5
+	}
+	col.MinWidth(0).Children(func() {
 		if strings.TrimSpace(opts.Primary) != "" {
 			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
 				BlockID:      opts.BlockID,
@@ -233,16 +238,26 @@ func (ctrl *Controller) renderTranslatedTextBlock(c *ui.Context, opts translated
 				}
 			}
 		}
-		if strings.TrimSpace(opts.RailZh) != "" {
-			ctrl.renderBilingualSubtextRail(c, opts, opts.Key+"-zh")
-		}
+		ctrl.renderBilingualSubtextRail(c, opts, opts.Key+"-zh")
 	})
 }
 
+// renderBilingualSubtextRail draws a translation under its original. Build it
+// before there is one as well: it opens softly when it comes, as it moves what
+// a pointer may be about to press.
 func (ctrl *Controller) renderBilingualSubtextRail(c *ui.Context, opts translatedMarkdownBlockOpts, key string) {
-	if strings.TrimSpace(opts.RailZh) == "" {
-		return
+	var content func()
+	if strings.TrimSpace(opts.RailZh) != "" {
+		content = func() {
+			ui.Column(c.Key("rail")).FillWidth().MinWidth(0).Padding(opts.RailGap, 0, 0, 0).Children(func() {
+				ctrl.renderBilingualSubtext(c, opts, key)
+			})
+		}
 	}
+	kit.Reveal(c, key, kit.MotionContextDisabled(c), content)
+}
+
+func (ctrl *Controller) renderBilingualSubtext(c *ui.Context, opts translatedMarkdownBlockOpts, key string) {
 	if prov, ok := ctrl.host.(requestTranslationProvider); ok && opts.Theme != nil {
 		prov.RenderBilingualRailBlock(c, BilingualRailBlockOpts{
 			Theme:      opts.Theme,
@@ -284,12 +299,12 @@ func (ctrl *Controller) renderBilingualSubtextRail(c *ui.Context, opts translate
 }
 
 type requestTranslationStatusPillOpts struct {
-	Palette kit.Palette
-	Tones   kit.AgentTones
-	Tx      locales.Messages
-	Key     string
-	View    reqTranslationView
-	OnRetry func()
+	Palette   kit.Palette
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	Key       string
+	View      reqTranslationView
+	OnRetry   func()
 }
 
 func (ctrl *Controller) renderRequestTranslationStatusPill(c *ui.Context, opts requestTranslationStatusPillOpts) {
