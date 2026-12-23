@@ -203,7 +203,7 @@ type Host interface {
 	RunOnCodexBinaryMain(fn func())
 	MirrorRemoteExternalCLIBinary(sid string, bin agentproto.ProviderBinaryState)
 	ProfileSync() *ProfileSync
-	ResetUsageForGatewaySwitch()
+	ResetForGatewaySwitch()
 	OnGatewayConnectedFlush()
 	OnRemoteServerOnlineFlush(serverID string)
 }

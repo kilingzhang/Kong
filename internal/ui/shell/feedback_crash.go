@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 type DetectCrashOpts struct {
 	StateDir          string
+	MyGoLogDir        string // where MyGo keeps crash.log
 	CrashDir          string
 	Home              string
 	Projects          []ProjectRedaction
@@ -223,152 +225,96 @@ func isKongIPSCrashFile(path string) bool {
 	return ok && ipsIdentityBelongsToKong(identity)
 }
 
-// detectPendingCrashReport inspects the rotated Go crash log (<stateDir>/diagnostics/go-crash.log.1)
-// and, on macOS, recent Kong crash reports in crashDir. Returns nil if no newer crash
-// exists than lastReportedKey (or if only stale .ips reports from an older app version exist).
+// detectPendingCrashReport returns the newest crash that is newer than the one
+// LastReportedKey names, or nil. A crash of an older app version does not count:
+// the update may have fixed it, and the report would name the wrong version.
 func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
-	type cand struct {
-		path   string
-		source string
-		size   int64
-		mtime  time.Time
-		key    string
-	}
-	cutoff := opts.Now.Add(-maxDiagCrashAge)
-	var candidates []cand
-
-	if strings.TrimSpace(opts.StateDir) != "" {
-		goCrash := filepath.Join(opts.StateDir, "diagnostics", "go-crash.log.1")
-		if info, err := os.Stat(goCrash); err == nil && info.Mode().IsRegular() && info.Size() > 0 && !info.ModTime().Before(cutoff) {
-			candidates = append(candidates, cand{
-				path:   goCrash,
-				source: "go-crash.log.1",
-				size:   info.Size(),
-				mtime:  info.ModTime(),
-				key:    fmt.Sprintf("go-crash.log.1|%d|%d", info.Size(), info.ModTime().Unix()),
-			})
-		}
-	}
-
-	if strings.TrimSpace(opts.CrashDir) != "" {
-		if entries, err := os.ReadDir(opts.CrashDir); err == nil {
-			for _, ent := range entries {
-				if ent.IsDir() {
-					continue
-				}
-				name := ent.Name()
-				if !isKongCrashFileName(name) {
-					continue
-				}
-				info, iErr := ent.Info()
-				if iErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.ModTime().Before(cutoff) {
-					continue
-				}
-				candidates = append(candidates, cand{
-					path:   filepath.Join(opts.CrashDir, name),
-					source: name,
-					size:   info.Size(),
-					mtime:  info.ModTime(),
-					key:    fmt.Sprintf("%s|%d|%d", name, info.Size(), info.ModTime().Unix()),
-				})
-			}
-		}
-	}
-
-	if len(candidates) == 0 {
-		return nil
-	}
-	slices.SortFunc(candidates, func(a, b cand) int {
-		diff := b.mtime.Sub(a.mtime)
-		if diff > -time.Minute && diff < time.Minute {
-			aGo := a.source == "go-crash.log.1"
-			bGo := b.source == "go-crash.log.1"
-			if aGo != bGo {
-				if aGo {
-					return -1
-				}
-				return 1
-			}
-		}
-		return b.mtime.Compare(a.mtime)
-	})
-
+	records := findCrashRecords(opts)
 	lastKey := strings.TrimSpace(opts.LastReportedKey)
-	curVer := strings.TrimSpace(opts.CurrentAppVersion)
-	for _, c := range candidates {
-		if c.key == lastKey {
+	reported := slices.IndexFunc(records, func(r crashRecord) bool { return r.key == lastKey })
+	for i, r := range records {
+		if i == reported {
 			return nil
 		}
-		if strings.HasSuffix(strings.ToLower(c.source), ".ips") {
-			rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes)
-			if err != nil || len(bytes.TrimSpace(rawIPS)) == 0 {
-				continue
-			}
-			hdr, _, ok := splitIPSCrashParts(rawIPS)
-			if !ok {
-				continue
-			}
-			if ipsCrashOlderThan(hdr.AppVersion, curVer) {
-				continue
-			}
-			identity, identityOK := parseIPSProcessIdentity(rawIPS)
-			if !identityOK || !ipsIdentityBelongsToKong(identity) {
-				continue
-			}
-			if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
-				if ipsCrashOlderThan(parsed.appVersion, curVer) {
-					continue
-				}
-				redacted := redact.Secrets(RedactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
-				redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
-				sig := parsed.signature
-				if sig == "" {
-					sig = computeCrashSignature(redacted)
-				}
-				return &PendingCrashReport{
-					Key:        c.key,
-					Source:     c.source,
-					SizeBytes:  c.size,
-					ModTime:    c.mtime,
-					IncidentID: parsed.incidentID,
-					Signature:  sig,
-					Trace:      redacted,
-				}
-			}
-			// The identity is verified, but the report is larger than the read
-			// cap. Preserve a useful incomplete summary instead of dropping the
-			// crash or reinterpreting its JSON tail as a Go crash log.
-			redacted := redact.Secrets(RedactDiagnosticPaths(
-				summarizeIncompleteIPSCrash(hdr, identity),
-				opts.Home,
-				opts.Projects,
-			))
-			redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
-			return &PendingCrashReport{
-				Key:        c.key,
-				Source:     c.source,
-				SizeBytes:  c.size,
-				ModTime:    c.mtime,
-				IncidentID: strings.TrimSpace(hdr.IncidentID),
-				Signature:  computeCrashSignature(redacted),
-				Trace:      redacted,
-			}
-		}
-		raw, err := readRegularTailNoFollow(c.path, maxFeedbackCrashTraceBytes)
-		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		if reported >= 0 && r.sameCrash(records[reported]) {
 			continue
 		}
-		redacted := redact.Secrets(RedactDiagnosticPaths(string(raw), opts.Home, opts.Projects))
-		return &PendingCrashReport{
-			Key:       c.key,
-			Source:    c.source,
-			SizeBytes: c.size,
-			ModTime:   c.mtime,
-			Signature: computeCrashSignature(redacted),
-			Trace:     strings.TrimSpace(redacted),
+		twin := slices.IndexFunc(records, r.sameCrash)
+		var found *PendingCrashReport
+		switch {
+		case r.ips && twin >= 0:
+			continue // the Go text says more, and has its turn
+		case r.ips:
+			found = readIPSCrash(r, opts)
+		case twin >= 0 && ipsRecordOlderThan(records[twin], opts.CurrentAppVersion):
+			continue
+		default:
+			found = readGoCrash(r, opts)
+		}
+		if found != nil {
+			return found
 		}
 	}
 	return nil
+}
+
+func ipsRecordOlderThan(r crashRecord, currentVersion string) bool {
+	raw, err := readRegularHeadNoFollow(r.path, maxIPSReadBytes)
+	if err != nil {
+		return false
+	}
+	hdr, _, ok := splitIPSCrashParts(raw)
+	return ok && ipsCrashOlderThan(hdr.AppVersion, currentVersion)
+}
+
+func readGoCrash(r crashRecord, opts DetectCrashOpts) *PendingCrashReport {
+	raw, err := readRegularTailNoFollow(r.path, maxGoCrashLogBytes)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	return newPendingCrash(r, opts, lastGoCrash(string(raw)))
+}
+
+func readIPSCrash(r crashRecord, opts DetectCrashOpts) *PendingCrashReport {
+	raw, err := readRegularHeadNoFollow(r.path, maxIPSReadBytes)
+	if err != nil {
+		return nil
+	}
+	hdr, _, ok := splitIPSCrashParts(raw)
+	if !ok || ipsCrashOlderThan(hdr.AppVersion, opts.CurrentAppVersion) {
+		return nil
+	}
+	identity, ok := parseIPSProcessIdentity(raw)
+	if !ok || !ipsIdentityBelongsToKong(identity) {
+		return nil
+	}
+	parsed, ok := parseAndSummarizeIPSCrash(raw)
+	if !ok {
+		// The identity is verified, but the report is larger than the read
+		// cap. Preserve a useful incomplete summary instead of dropping the
+		// crash or reinterpreting its JSON tail as a Go crash log.
+		found := newPendingCrash(r, opts, summarizeIncompleteIPSCrash(hdr, identity))
+		found.IncidentID = strings.TrimSpace(hdr.IncidentID)
+		return found
+	}
+	if ipsCrashOlderThan(parsed.appVersion, opts.CurrentAppVersion) {
+		return nil
+	}
+	found := newPendingCrash(r, opts, parsed.summary)
+	found.IncidentID = parsed.incidentID
+	found.Signature = cmp.Or(parsed.signature, found.Signature)
+	return found
+}
+
+// newPendingCrash is the crash of a record with its trace fit to send: without
+// secrets and private paths, and with its start when it is too long.
+func newPendingCrash(r crashRecord, opts DetectCrashOpts, trace string) *PendingCrashReport {
+	trace = redact.Secrets(RedactDiagnosticPaths(trace, opts.Home, opts.Projects))
+	trace = truncateUTF8Bytes(strings.TrimSpace(trace), maxFeedbackCrashTraceBytes)
+	return &PendingCrashReport{
+		Key: r.key, Source: r.source, SizeBytes: r.size, ModTime: r.mtime,
+		Signature: computeCrashSignature(trace), Trace: trace,
+	}
 }
 
 func splitIPSCrashParts(raw []byte) (ipsHeaderJSON, []byte, bool) {

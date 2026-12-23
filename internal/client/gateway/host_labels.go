@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -89,6 +90,54 @@ func (g *Manager) ServerIDForDevice(hostID string) string {
 		return matches[0].key
 	}
 	return sid
+}
+
+// DeviceForServer returns the host ID of a server, which names the same device
+// on every computer, or "" while it is not known.
+func (g *Manager) DeviceForServer(serverID string) string {
+	sid := pathfmt.NormalizeServerID(serverID)
+	hostID := func(st *MeshNodeState) string {
+		if st == nil {
+			return ""
+		}
+		return firstNonEmpty(st.Summary.HostID, st.Status.HostID, st.Record.HostID)
+	}
+	if sid == LocalServerID {
+		if hid := strings.TrimSpace(g.srv.Status.HostID); hid != "" {
+			return hid
+		}
+		if gw := g.Gateway(); gw != nil {
+			if hid := strings.TrimSpace(gw.HostID()); hid != "" {
+				return hid
+			}
+		}
+		g.rt.Mu.RLock()
+		defer g.rt.Mu.RUnlock()
+		for _, st := range g.rt.Nodes {
+			if st != nil && st.Summary.IsIngress && hostID(st) != "" {
+				return hostID(st)
+			}
+		}
+		return ""
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	if hid := hostID(g.rt.Nodes[sid]); hid != "" {
+		return hid
+	}
+	for _, h := range g.rt.Hosts {
+		if h.HostID != "" && (h.ID == sid || strings.EqualFold(h.HostID, sid)) {
+			return strings.TrimSpace(h.HostID)
+		}
+	}
+	for _, st := range g.rt.Nodes {
+		if st != nil && slices.ContainsFunc([]string{st.Summary.HostID, st.Status.HostID, st.Record.HostID}, func(hid string) bool {
+			return strings.EqualFold(strings.TrimSpace(hid), sid)
+		}) {
+			return hostID(st)
+		}
+	}
+	return ""
 }
 
 type meshNodeMatch struct {

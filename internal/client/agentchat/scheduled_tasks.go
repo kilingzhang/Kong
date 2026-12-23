@@ -49,6 +49,10 @@ func NewScheduledTasksController(host ScheduledTasksHost) *ScheduledTasksControl
 	}
 }
 
+// ForgetServers drops the tasks of every server, once a phone goes through
+// another computer (BotsController.ForgetServers).
+func (c *ScheduledTasksController) ForgetServers() { clear(c.servers) }
+
 func (c *ScheduledTasksController) normSID(serverID string) string {
 	if c != nil && c.host != nil {
 		return c.host.NormalizeServerID(serverID)

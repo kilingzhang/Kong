@@ -110,6 +110,13 @@ func (c *RoomsController) Rev() uint64 {
 	return c.rev
 }
 
+// ForgetServers drops the rooms of every computer, once a phone goes through
+// another computer (BotsController.ForgetServers).
+func (c *RoomsController) ForgetServers() {
+	clear(c.servers)
+	c.changed()
+}
+
 func (c *RoomsController) server(sid string) *roomServer {
 	st := c.servers[sid]
 	if st == nil {

@@ -152,6 +152,19 @@ func (c *BotsController) stateFor(serverID string) *BotServerState {
 	return st
 }
 
+// ForgetServers drops the bots of every host. The computer a phone goes
+// through names the user's other computers its own way, so once the phone goes
+// through another one, nothing connects under the old names again: their bots
+// would stay beside the same bots under the new names, as if offline.
+func (c *BotsController) ForgetServers() {
+	for sid := range c.servers {
+		c.forgetScreens(sid)
+	}
+	clear(c.servers)
+	clear(c.notices.sent)
+	c.rev++
+}
+
 // Rev changes whenever any host's bot list changes, for render caches.
 func (c *BotsController) Rev() uint64 { return c.rev }
 

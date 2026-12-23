@@ -1,6 +1,10 @@
 package gateway
 
 import (
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -12,23 +16,48 @@ import (
 )
 
 var (
-	clientIrohKeyOnce sync.Once
-	clientDeviceKey   atomic.Value // string
+	clientIrohKeyMu sync.Mutex
+	clientDeviceKey atomic.Value // string
 )
 
 // EnsureClientIrohIdentity loads or creates this app's device key in
-// stateDir, once per process, and hands it to the app's link owner.
+// stateDir and hands it to the app's link owner. The first key loaded stays
+// for the life of the process; a failed load is tried again by the next call.
 func EnsureClientIrohIdentity(stateDir string) {
-	clientIrohKeyOnce.Do(func() {
-		dir := strings.TrimSpace(stateDir)
-		if dir == "" {
-			return
+	clientIrohKeyMu.Lock()
+	defer clientIrohKeyMu.Unlock()
+	dir := strings.TrimSpace(stateDir)
+	if dir == "" || ClientDeviceKey() != "" {
+		return
+	}
+	secretHex, err := meshconn.LoadOrCreateClientIrohSecretKey(dir)
+	if err != nil {
+		log.Printf("device key: %v", err)
+		return
+	}
+	meshconn.SetClientLinkKey(secretHex)
+	clientDeviceKey.Store(kongproto.DeviceKeyFromSecretHex(secretHex))
+}
+
+// ClientDataLocked reports whether the system still keeps this device's Kong
+// files locked. An iPhone or iPad does so from a restart until it is first
+// unlocked, and iOS may start Kong in the background meanwhile. The files are
+// there, but reading them fails, and what the app would do without them (a
+// new key, no computers, default settings) must not replace them.
+func ClientDataLocked() bool {
+	return !isDesktopOS() && clientFilesLocked(ClientDataDir())
+}
+
+func clientFilesLocked(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, name := range []string{meshconn.ClientIrohSecretKeyFile, BootstrapGatewaysFileName, ClientPreferencesFileName} {
+		if _, err := os.ReadFile(filepath.Join(dir, name)); errors.Is(err, os.ErrPermission) {
+			return true
 		}
-		if secretHex, err := meshconn.LoadOrCreateClientIrohSecretKey(dir); err == nil && secretHex != "" {
-			meshconn.SetClientLinkKey(secretHex)
-			clientDeviceKey.Store(kongproto.DeviceKeyFromSecretHex(secretHex))
-		}
-	})
+	}
+	return false
 }
 
 // ClientDeviceKey is this app's device key; on a phone it is the phone's key

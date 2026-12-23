@@ -30,7 +30,7 @@ func (fakeGatewayHost) FindSession(string) (agentproto.Session, bool) {
 	return agentproto.Session{}, false
 }
 func (fakeGatewayHost) InvalidateAllWindows()            {}
-func (fakeGatewayHost) ResetUsageForGatewaySwitch()      {}
+func (fakeGatewayHost) ResetForGatewaySwitch()           {}
 func (fakeGatewayHost) OnGatewayConnectedFlush()         {}
 func (fakeGatewayHost) OnRemoteServerOnlineFlush(string) {}
 

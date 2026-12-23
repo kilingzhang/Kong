@@ -582,7 +582,16 @@ func (h *gatewayHost) MirrorRemoteExternalCLIBinary(sid string, bin agentproto.P
 	h.a.settingsCtrl().MirrorRemoteExternalCLIBinary(sid, bin)
 }
 func (h *gatewayHost) ProfileSync() *gateway.ProfileSync { return h.a.profileSync() }
-func (h *gatewayHost) ResetUsageForGatewaySwitch()       { h.a.usage.ResetForGatewaySwitch() }
+
+// ResetForGatewaySwitch drops what is kept per computer: another entry computer
+// names the user's computers differently.
+func (h *gatewayHost) ResetForGatewaySwitch() {
+	h.a.usage.ResetForGatewaySwitch()
+	h.a.bots().ForgetServers()
+	h.a.rooms().ForgetServers()
+	h.a.scheduledTasks().ForgetServers()
+}
+
 func (h *gatewayHost) OnGatewayConnectedFlush() {
 	h.a.chatCtrl().FlushComposerDraftsAsync()
 	h.a.outbox().DrainForAllConnected()

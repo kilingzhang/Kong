@@ -319,7 +319,7 @@ func (g *Manager) ConnectServerAsync() {
 				"resumed":     resumed,
 			})
 			g.ApplyServerState(boot.State)
-			g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
+			g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot, sameEpoch), sameEpoch)
 			g.host.OnTerminalsServerConnected(boot.Terminals)
 			if len(boot.Hosts) > 0 {
 				g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
@@ -634,7 +634,7 @@ func (g *Manager) RestartServerAsync() {
 }
 
 // RunningSessionCount counts the busy sessions this computer holds, and those of
-// other computers whose agent runs here.
+// other computers that work in a folder of this one.
 func (g *Manager) RunningSessionCount() int {
 	n := 0
 	for _, s := range g.host.IndexSessions() {

@@ -220,9 +220,6 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 			if !summary.AgentIndexUnchanged && st.AgentIndex.Revision > 0 {
 				g.ScheduleClientCacheSaveNodeIndex(id, nextInstanceID, st.AgentIndex)
 			}
-			if len(summary.Terminals) > 0 {
-				st.Terminals = qualifyTerminalInfos(id, summary.Terminals)
-			}
 		}
 	}
 	var pruned []string

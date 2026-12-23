@@ -582,6 +582,16 @@ func UpsertAgentProject(list []agentproto.Project, proj agentproto.Project) []ag
 }
 
 func QualifyAgentRawPayload(serverID string, raw json.RawMessage) json.RawMessage {
+	return qualifyPayload(serverID, raw, pathfmt.NormalizeServerID)
+}
+
+// qualifyReply is the reply of a server with IDs that name their server. A chat
+// is named after the computer it lives on, and its project after its own.
+func (g *Manager) qualifyReply(serverID string, raw json.RawMessage) json.RawMessage {
+	return qualifyPayload(serverID, raw, g.ServerIDForDevice)
+}
+
+func qualifyPayload(serverID string, raw json.RawMessage, serverOf func(device string) string) json.RawMessage {
 	sid := pathfmt.NormalizeServerID(serverID)
 	if sid == LocalServerID || len(raw) == 0 {
 		return raw

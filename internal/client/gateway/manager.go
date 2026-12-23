@@ -322,7 +322,7 @@ func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput,
 	g.AcceptServerStatus(boot.ServerStatus)
 	g.srv.LastErr = ""
 	g.ApplyServerState(boot.State)
-	g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
+	g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot, sameEpoch), sameEpoch)
 	g.host.OnTerminalsServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
 		g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
@@ -363,7 +363,7 @@ func (g *Manager) ApplyResetBootstrap(boot kongrpc.BootstrapOutput) {
 	g.AcceptServerStatus(boot.ServerStatus)
 	g.srv.LastErr = ""
 	g.ApplyServerState(boot.State)
-	g.host.ReconcileAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
+	g.host.ReconcileAgentServerConnected(g.ResolveBootstrapAgentIndex(boot, sameEpoch), sameEpoch, !sameEpoch)
 	g.host.OnTerminalsServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
 		g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})

@@ -75,7 +75,7 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 				}(oldGW)
 			}
 			g.profileSync().ResetOnGatewaySwitch()
-			g.host.ResetUsageForGatewaySwitch()
+			g.host.ResetForGatewaySwitch()
 			g.host.OnAgentServerDisconnected()
 			g.host.OnTerminalsServerDisconnected()
 			g.RebuildMergedAgentIndex()

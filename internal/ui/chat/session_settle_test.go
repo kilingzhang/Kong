@@ -31,15 +31,15 @@ func (c *settleStubGatewayClient) Connected() bool          { return true }
 func (c *settleStubGatewayClient) RawClient() *kongrpc.Client {
 	return nil
 }
-func (c *settleStubGatewayClient) HostID() string                  { return "host:local" }
-func (c *settleStubGatewayClient) Endpoint() string                { return "" }
-func (c *settleStubGatewayClient) SupportsFeature(string) bool     { return false }
-func (c *settleStubGatewayClient) Close(context.Context) error     { return nil }
+func (c *settleStubGatewayClient) HostID() string              { return "host:local" }
+func (c *settleStubGatewayClient) Endpoint() string            { return "" }
+func (c *settleStubGatewayClient) SupportsFeature(string) bool { return false }
+func (c *settleStubGatewayClient) Close(context.Context) error { return nil }
 func (c *settleStubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil
 }
 func (c *settleStubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
-func (c *settleStubGatewayClient) PrepareNodeHTTPRequest(*http.Request) {}
+func (c *settleStubGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 
 func (c *settleStubGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
 	raw, err := c.CallNodeRaw(ctx, nodeID, method, params)
@@ -68,15 +68,15 @@ type settleGatewayHost struct {
 	indexLoaded bool
 }
 
-func (h *settleGatewayHost) IsTestProcess() bool           { return true }
-func (h *settleGatewayHost) IsDesktopPlatform() bool       { return true }
-func (h *settleGatewayHost) IsRuntimeReady() bool          { return false }
-func (h *settleGatewayHost) IsAllowQuit() bool             { return false }
-func (h *settleGatewayHost) SetAgentIndexLoaded(v bool)    { h.indexLoaded = v }
-func (h *settleGatewayHost) IsAgentIndexLoaded() bool      { return h.indexLoaded }
-func (h *settleGatewayHost) InvalidateAllWindows()         {}
-func (h *settleGatewayHost) ResetUsageForGatewaySwitch()   {}
-func (h *settleGatewayHost) OnGatewayConnectedFlush()      {}
+func (h *settleGatewayHost) IsTestProcess() bool              { return true }
+func (h *settleGatewayHost) IsDesktopPlatform() bool          { return true }
+func (h *settleGatewayHost) IsRuntimeReady() bool             { return false }
+func (h *settleGatewayHost) IsAllowQuit() bool                { return false }
+func (h *settleGatewayHost) SetAgentIndexLoaded(v bool)       { h.indexLoaded = v }
+func (h *settleGatewayHost) IsAgentIndexLoaded() bool         { return h.indexLoaded }
+func (h *settleGatewayHost) InvalidateAllWindows()            {}
+func (h *settleGatewayHost) ResetForGatewaySwitch()           {}
+func (h *settleGatewayHost) OnGatewayConnectedFlush()         {}
 func (h *settleGatewayHost) OnRemoteServerOnlineFlush(string) {}
 func (h *settleGatewayHost) ApplyAgentIndex(s agentproto.IndexSnapshot) {
 	if h.ctrl != nil {
@@ -102,16 +102,18 @@ func newSettleChatHost() *settleChatHost {
 	return &settleChatHost{fakeChatHost: newFakeChatHost()}
 }
 
-func (h *settleChatHost) PostHubUIUpdate(fn func())                              { fn() }
-func (h *settleChatHost) SessionLayouts() map[string]*kit.SessionPaneLayout      { return nil }
-func (h *settleChatHost) PruneStaleRightPanelSideChats()                          {}
-func (h *settleChatHost) QueueErrorToast(err error)                              { h.toasts = append(h.toasts, err) }
-func (h *settleChatHost) QueueToastSpec(t ui.Toast)                              { h.toastSpecs = append(h.toastSpecs, t) }
-func (h *settleChatHost) CloseToastID(id string)                                 { h.closedToasts = append(h.closedToasts, id) }
-func (h *settleChatHost) CloseTerminalsForSession(id string)                     { h.closedTerms = append(h.closedTerms, id) }
-func (h *settleChatHost) Voice() *voiceui.Controller                             { return nil }
-func (h *settleChatHost) ToolCards() *toolcards.Controller                       { return nil }
-func (h *settleChatHost) ResetTDTransientState(string)                           {}
+func (h *settleChatHost) PostHubUIUpdate(fn func())                         { fn() }
+func (h *settleChatHost) SessionLayouts() map[string]*kit.SessionPaneLayout { return nil }
+func (h *settleChatHost) PruneStaleRightPanelSideChats()                    {}
+func (h *settleChatHost) QueueErrorToast(err error)                         { h.toasts = append(h.toasts, err) }
+func (h *settleChatHost) QueueToastSpec(t ui.Toast)                         { h.toastSpecs = append(h.toastSpecs, t) }
+func (h *settleChatHost) CloseToastID(id string)                            { h.closedToasts = append(h.closedToasts, id) }
+func (h *settleChatHost) CloseTerminalsForSession(id string) {
+	h.closedTerms = append(h.closedTerms, id)
+}
+func (h *settleChatHost) Voice() *voiceui.Controller       { return nil }
+func (h *settleChatHost) ToolCards() *toolcards.Controller { return nil }
+func (h *settleChatHost) ResetTDTransientState(string)     {}
 func (h *settleChatHost) StashSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string, string) {
 }
 func (h *settleChatHost) RestoreSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string) {
@@ -119,10 +121,10 @@ func (h *settleChatHost) RestoreSessionPanesForChatBlock(*kit.WorkspaceWindow, *
 func (h *settleChatHost) ParkActiveWorkbenchForSessionSwitch(*kit.WorkspaceWindow) bool {
 	return false
 }
-func (h *settleChatHost) SyncWorkbenchProjectID(string, string)              {}
-func (h *settleChatHost) WorkbenchDockedChatForBlock(string) *kit.UIBlock    { return nil }
-func (h *settleChatHost) CanSummonWorkbenchChatForBlock(string) bool         { return false }
-func (h *settleChatHost) SummonWorkbenchChatForBlock(string) *kit.UIBlock    { return nil }
+func (h *settleChatHost) SyncWorkbenchProjectID(string, string)           {}
+func (h *settleChatHost) WorkbenchDockedChatForBlock(string) *kit.UIBlock { return nil }
+func (h *settleChatHost) CanSummonWorkbenchChatForBlock(string) bool      { return false }
+func (h *settleChatHost) SummonWorkbenchChatForBlock(string) *kit.UIBlock { return nil }
 func (h *settleChatHost) ChatBlockOwnerKey(blk *kit.UIBlock, overrideSessionID, overrideDraftProjID string) string {
 	if overrideSessionID != "" {
 		return "sess:" + overrideSessionID

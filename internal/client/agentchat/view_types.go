@@ -270,6 +270,22 @@ type SessionOlderPullState struct {
 	ActiveItemPulls           int
 	OldestLoadedTurnID        string
 	PendingOlder              *agentproto.OlderTurnsResult
+	// EarlierSteps holds the turns too large for one page whose earlier steps
+	// are not loaded, by turn ID. StepsTurnID names the turn whose steps are
+	// being loaded, and is empty while older turns are.
+	EarlierSteps map[string]*EarlierStepsState
+	StepsTurnID  string
+}
+
+// EarlierStepsState is where the loaded steps of one large turn begin.
+type EarlierStepsState struct {
+	// Failed stops these steps loading by themselves until asked again.
+	Failed bool
+	Before string // the oldest loaded step: the rest come before it
+	// Drawn and ScrollY note where the pane was when the control for loading
+	// them was last drawn, so that only scrolling up to it loads them.
+	Drawn   bool
+	ScrollY float32
 }
 
 // SessionDisclosureCore owns headless expansion, answered-input, and timing maps for a session.

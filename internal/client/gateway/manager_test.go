@@ -244,7 +244,7 @@ func (h *stubGatewayHost) SetExtBinaryLoading(bool)                             
 func (h *stubGatewayHost) RunAntigravityBinaryRPC(string, any, time.Duration)                   {}
 func (h *stubGatewayHost) RunOnCodexBinaryMain(fn func())                                       { fn() }
 func (h *stubGatewayHost) MirrorRemoteExternalCLIBinary(string, agentproto.ProviderBinaryState) {}
-func (h *stubGatewayHost) ResetUsageForGatewaySwitch()                                          {}
+func (h *stubGatewayHost) ResetForGatewaySwitch()                                               {}
 func (h *stubGatewayHost) OnGatewayConnectedFlush()                                             {}
 func (h *stubGatewayHost) OnRemoteServerOnlineFlush(string)                                     {}
 func (h *stubGatewayHost) ProfileSync() *gateway.ProfileSync                                    { return h.profileSync }

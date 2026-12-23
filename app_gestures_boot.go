@@ -504,9 +504,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		log.Printf("Settings: %v", err)
 		a.setSettingsError(errLoadPreferences, err)
 	}
-	if !opts.Canary {
-		a.shell().InstallGoCrashOutput()
-	}
+	a.shell().InstallGoCrashOutput()
 	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	if opts.Canary {
 		a.persistSettings = false
@@ -575,18 +573,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.shell().SetupTray()
 		}
 		if !opts.Canary {
-			a.gwMgr().StartServerRuntime()
-			a.cloudMesh().StartRuntime()
-			a.shell().CheckPendingCrashOnStartup()
-			if kit.PlatformDesktop {
-				a.mobileRuntime().StartDesktopWakeRecovery()
-			} else {
-				a.mobileRuntime().StartKeepAliveRuntime()
-				a.mobileRuntime().StartLiveActivityRuntime()
-				a.startPhoneAlerts()
-			}
-			a.startBotNotices()
-			a.openLastSide()
+			a.whenClientDataReadable(gateway.ClientDataLocked, mygo.App.OnDidBecomeActive, a.startRuntimes)
 		}
 		showWindow := a.prefs.Interface.ShowOnLaunch
 		if kit.PlatformDesktop && !opts.Canary {
@@ -735,6 +722,57 @@ func (a *app) drainPendingOpenFiles() {
 	for _, p := range pending {
 		a.handleOpenFile(p)
 	}
+}
+
+// startRuntimes starts what works from Kong's saved files: the connection to
+// the user's devices first of all.
+func (a *app) startRuntimes() {
+	a.gwMgr().StartServerRuntime()
+	a.cloudMesh().StartRuntime()
+	a.shell().InstallGoCrashOutput()
+	a.shell().StartCrashWatch()
+	if kit.PlatformDesktop {
+		a.mobileRuntime().StartDesktopWakeRecovery()
+	} else {
+		a.mobileRuntime().StartKeepAliveRuntime()
+		a.mobileRuntime().StartLiveActivityRuntime()
+		a.startPhoneAlerts()
+	}
+	a.startBotNotices()
+	a.openLastSide()
+}
+
+// whenClientDataReadable runs start now, or, when iOS started Kong before the
+// phone's first unlock since a restart (gateway.ClientDataLocked), once the
+// user opens Kong. Until then the settings are defaults that must not be
+// saved, and nothing connects: the phone would do so as a stranger.
+func (a *app) whenClientDataReadable(locked func() bool, onActive func(func()) func(), start func()) {
+	if !locked() {
+		start()
+		return
+	}
+	log.Print("Kong was started before the phone's first unlock; waiting for it")
+	a.persistSettings = false
+	var off func()
+	off = onActive(func() {
+		if off == nil || locked() {
+			return
+		}
+		off()
+		off = nil
+		a.clearSettingsError(errLoadPreferences)
+		if err := a.loadPreferences(); err != nil {
+			a.setSettingsError(errLoadPreferences, err)
+		}
+		a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
+		if a.prefs.Interface.Language != "" {
+			mygo.App.SetLocale(a.prefs.Interface.Language)
+		}
+		a.invalidateThemeCache()
+		a.syncNativeAppearance()
+		a.refreshLocalizedChrome()
+		start()
+	})
 }
 
 // loadPreferences initializes pure in-memory preference defaults without reading

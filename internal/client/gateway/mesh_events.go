@@ -224,7 +224,11 @@ func (g *Manager) handleMeshIndexDeltaEvent(sid string, raw json.RawMessage) boo
 	}
 }
 
-func (g *Manager) ResolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agentproto.IndexSnapshot {
+// ResolveBootstrapAgentIndex is the index of the connected server, from what
+// its bootstrap carries. sameServer is whether the index held so far came from
+// the same server process: each server counts its own revisions, so one held
+// from another server says nothing about how new this one is, and is dropped.
+func (g *Manager) ResolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput, sameServer bool) agentproto.IndexSnapshot {
 	if boot.AgentIndexUnchanged {
 		g.rt.Mu.RLock()
 		cached := g.rt.LocalAgentIndex
@@ -251,6 +255,11 @@ func (g *Manager) ResolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agent
 		}
 		g.ResyncAgentIndexAsync(LocalServerID)
 		return cur
+	}
+	if !sameServer {
+		g.rt.Mu.Lock()
+		g.rt.LocalAgentIndex = agentproto.IndexSnapshot{}
+		g.rt.Mu.Unlock()
 	}
 	g.MarkArchivedSessionsStale(LocalServerID, len(boot.AgentIndex.ArchivedSessions) > 0)
 	return boot.AgentIndex

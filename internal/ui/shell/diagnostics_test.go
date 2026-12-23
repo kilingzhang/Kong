@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +181,44 @@ func TestPrepareGoCrashOutputRotatesPreviousTrace(t *testing.T) {
 	}
 	if len(fresh) != 0 {
 		t.Fatalf("expected fresh go-crash.log to be empty, got %d bytes", len(fresh))
+	}
+}
+
+// MyGo takes the runtime's crash output as the app starts to run. The panic has
+// to reach Kong's own log all the same, for the next launch reports from there.
+func TestGoCrashOutputIsTakenBackOnceTheAppIsReady(t *testing.T) {
+	if stateDir := os.Getenv("KONG_TEST_CRASH_STATE_DIR"); stateDir != "" {
+		fh := newFakeHost()
+		fh.serverSnap.StateDir = stateDir
+		ctl := New(fh)
+		ctl.InstallGoCrashOutput()
+		mygoLog, err := os.Create(filepath.Join(stateDir, "mygo-crash.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := debug.SetCrashOutput(mygoLog, debug.CrashOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		ctl.InstallGoCrashOutput()
+		done := make(chan struct{})
+		go func() { panic("simulated UI panic") }()
+		<-done
+	}
+	stateDir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "KONG_TEST_CRASH_STATE_DIR="+stateDir)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("the child did not crash:\n%s", out)
+	}
+	// The next launch rotates the log and finds the crash in it.
+	f, _, err := prepareGoCrashOutputFile(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	found := detectPendingCrashReport(DetectCrashOpts{StateDir: stateDir, Now: time.Now()})
+	if found == nil || !strings.Contains(found.Trace, "simulated UI panic") {
+		t.Fatalf("the next launch did not find the crash: %+v", found)
 	}
 }
 

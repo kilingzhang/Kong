@@ -76,7 +76,7 @@ type FeedbackCapturePromptState struct {
 	CapturingMedia     bool
 	PendingCrash       *PendingCrashReport
 	CrashBannerVisible bool
-	StartupChecked     bool
+	CrashWatchStarted  bool
 	// Mobile (iPhone/iPad) screenshot & screen-recording prompt state:
 	CaptureTrigger         string // "", "screenshot", "screen_recording"
 	CapturePromptVisible   bool
@@ -190,46 +190,6 @@ func feedbackKindString(kind int) string {
 	default:
 		return "feedback"
 	}
-}
-
-// CheckPendingCrashOnStartup performs a single bounded check off the main thread
-// for an unreported crash from the previous session. Zero timers or polling loops.
-func (ctl *Controller) CheckPendingCrashOnStartup() {
-	if ctl == nil || ctl.host.IsCanary() || ctl.Feedback.Capture.StartupChecked {
-		return
-	}
-	ctl.Feedback.Capture.StartupChecked = true
-	crashCtx := ctl.crashEnvContext()
-	if crashCtx.StateDir == "" {
-		return
-	}
-	lastKey := ctl.host.Prefs().Developer.LastReportedCrashKey
-	currentVersion := ctl.AppVersion()
-
-	go func() {
-		found := detectPendingCrashReport(DetectCrashOpts{
-			StateDir:          crashCtx.StateDir,
-			CrashDir:          crashCtx.CrashDir,
-			Home:              crashCtx.Home,
-			Projects:          crashCtx.Projects,
-			LastReportedKey:   lastKey,
-			CurrentAppVersion: currentVersion,
-			Now:               time.Now(),
-		})
-		if found == nil {
-			return
-		}
-		mygo.RunOnMain(func() {
-			if ctl.host.AllowQuit() || ctl.host.Prefs().Developer.LastReportedCrashKey == found.Key {
-				return
-			}
-			ctl.Feedback.Capture.PendingCrash = found
-			ctl.Feedback.Capture.CrashBannerVisible = true
-			tx := ctl.host.Messages(nil)
-			ctl.QueueToast("warning", tx.FeedbackCrashDetectedTitle(), tx.FeedbackCrashDetectedDetail())
-			ctl.host.InvalidateAllWindows()
-		})
-	}()
 }
 
 func (ctl *Controller) OpenFeedbackDialog(crashMode bool, fromSettings bool) {

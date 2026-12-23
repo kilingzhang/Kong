@@ -114,6 +114,7 @@ type crashEnvContext struct {
 var (
 	diagStdLogOnce      sync.Once
 	diagCrashOutputOnce sync.Once
+	diagCrashOutput     *os.File
 	diagActiveSink      atomic.Pointer[DiagnosticsRuntime]
 )
 
@@ -140,6 +141,10 @@ func prepareGoCrashOutputFile(stateDir string) (*os.File, string, error) {
 	return f, crashPath, nil
 }
 
+// InstallGoCrashOutput has the runtime write the panic that ends the app to
+// go-crash.log, where the next launch looks for it. MyGo points the runtime at a
+// log of its own as App.Run starts, so the app calls this before Run, for what
+// fails on the way there, and again once it is ready.
 func (ctl *Controller) InstallGoCrashOutput() {
 	if ctl == nil || ctl.host.IsCanary() {
 		return
@@ -153,9 +158,11 @@ func (ctl *Controller) InstallGoCrashOutput() {
 		if err != nil {
 			return
 		}
-		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
-		_ = f.Close()
+		diagCrashOutput = f
 	})
+	if diagCrashOutput != nil {
+		_ = debug.SetCrashOutput(diagCrashOutput, debug.CrashOptions{})
+	}
 }
 
 type diagStdLogWriter struct {
