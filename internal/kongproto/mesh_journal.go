@@ -71,6 +71,9 @@ type RequestJournalEntry struct {
 	Path    string `json:"path,omitempty"`
 	// QueuedMs is how long the request waited for its lane.
 	QueuedMs int64 `json:"queued_ms,omitempty"`
+	// StreamWaitMs is how long it then waited for a stream on the link. A
+	// request that waited here never reached the other device.
+	StreamWaitMs int64 `json:"stream_wait_ms,omitempty"`
 	// ReplyStartMs is when the reply began, from the start; zero when no
 	// reply came.
 	ReplyStartMs int64 `json:"reply_start_ms,omitempty"`

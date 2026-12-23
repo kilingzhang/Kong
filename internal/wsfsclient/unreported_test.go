@@ -173,7 +173,11 @@ func TestWSFSClientAsksAgainAfterARequestFoundTheFileMissing(t *testing.T) {
 	for name, request := range map[string]func(*Client) error{
 		"truncate": func(cli *Client) error { return cli.Truncate(ctx, "out.txt", 0) },
 		"write": func(cli *Client) error {
-			return cli.StageWrite(ctx, cli.NewWriteBuffer("out.txt", false, false, false, nil), 0, make([]byte, maxCoalesceBufferBytes))
+			wb := cli.NewWriteBuffer("out.txt", false, false, false, nil)
+			if err := cli.StageWrite(ctx, wb, 0, make([]byte, maxCoalesceBufferBytes)); err != nil {
+				return err
+			}
+			return cli.FlushWriteBuffer(ctx, wb)
 		},
 		"setattr": func(cli *Client) error {
 			_, err := cli.SetAttr(ctx, "out.txt", SetAttrRequest{Mode: &mode})
@@ -232,13 +236,17 @@ func TestWSFSClientTellsTheMountOfAMissingFileInAListing(t *testing.T) {
 // of another.
 func TestWSFSClientReadStartsOverWhenTheFileChangesUnderIt(t *testing.T) {
 	cli, tr, _ := newUnreportedClient(t, time.Minute)
-	size := 3 * DefaultPageBytes
+	size := 3 * pieceBytes
 	tr.put("out.txt", bytes.Repeat([]byte("a"), size))
+	// The parts are asked for together, so the hook runs on several goroutines.
+	var mu sync.Mutex
 	reads := 0
 	tr.before = func(method string) {
 		if method != "wsfs.read" {
 			return
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		if reads++; reads == 2 {
 			tr.put("out.txt", bytes.Repeat([]byte("b"), size-5))
 		}
@@ -252,14 +260,16 @@ func TestWSFSClientReadStartsOverWhenTheFileChangesUnderIt(t *testing.T) {
 	version := byte('c')
 	tr.before = func(method string) {
 		if method == "wsfs.read" {
+			mu.Lock()
+			defer mu.Unlock()
 			size++
 			version++
 			tr.put("log.txt", bytes.Repeat([]byte{version}, size))
 		}
 	}
 	tr.put("log.txt", bytes.Repeat([]byte{version}, size))
-	if got := mustRead(t, cli, "log.txt", 2*DefaultPageBytes); len(got) != 2*DefaultPageBytes {
-		t.Fatalf("read %d bytes of a file that keeps changing, want %d", len(got), 2*DefaultPageBytes)
+	if got := mustRead(t, cli, "log.txt", 2*pieceBytes); len(got) != 2*pieceBytes {
+		t.Fatalf("read %d bytes of a file that keeps changing, want %d", len(got), 2*pieceBytes)
 	}
 }
 

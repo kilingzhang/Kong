@@ -61,7 +61,8 @@ func TestLeaseErrorsAreToldApart(t *testing.T) {
 	if IsLeaseExpired(errors.New("open notes/lease expired.md: no such file or directory")) {
 		t.Fatal("a path must not make a request look like an expired lease")
 	}
-	if !isLeaseGone(gone) || isLeaseGone(expired) || isLeaseGone(nil) {
+	replaced := kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "workspace capability token rejected")
+	if !isLeaseGone(gone) || !isLeaseGone(replaced) || isLeaseGone(expired) || isLeaseGone(nil) {
 		t.Fatal("only a lease the host does not have counts as gone")
 	}
 	if !isLeaseGone(errors.New("workspace attachment lease not found")) {

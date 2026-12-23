@@ -35,7 +35,7 @@ func TestUploadAttachmentFileStreamsMultipleChunks(t *testing.T) {
 	defer cli.Close(ctx)
 
 	// Create a >2-chunk payload (~1.2 MiB) so UploadAttachmentFile exercises multi-chunk streaming.
-	payload := make([]byte, kongrpc.MaxUploadChunkBytes*2+12345)
+	payload := make([]byte, (512<<10)*2+12345)
 	for i := range payload {
 		payload[i] = byte((i*31 + 7) & 0xff)
 	}
@@ -89,7 +89,7 @@ func TestDownloadFileStreamOverClientTransport(t *testing.T) {
 	}
 	defer cli.Close(ctx)
 
-	payload := make([]byte, kongrpc.MaxUploadChunkBytes+98765)
+	payload := make([]byte, (512<<10)+98765)
 	for i := range payload {
 		payload[i] = byte((i*17 + 3) & 0xff)
 	}

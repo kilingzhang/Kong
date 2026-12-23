@@ -4,6 +4,7 @@ package wsfsclient
 
 import (
 	"container/list"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -353,6 +354,35 @@ func (c *Cache) PutDir(rootAlias, dirPath string, entries []kongproto.WSFSDirEnt
 	return changed
 }
 
+// Following returns up to limit entries of a cached listing that come after
+// name and that want accepts, or false when no fresh listing is cached.
+func (c *Cache) Following(rootAlias, p, name string, limit int, want func(kongproto.WSFSStat) bool) ([]kongproto.WSFSDirEntry, bool) {
+	k := normCacheKey(rootAlias, p)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, found := c.dirs[k]
+	if !found || time.Now().After(ent.expiresAt) {
+		return nil, false
+	}
+	// Listings are kept in the order of their names.
+	from, exact := slices.BinarySearchFunc(ent.entries, name, func(e kongproto.WSFSDirEntry, name string) int {
+		return strings.Compare(e.Name, name)
+	})
+	if exact {
+		from++
+	}
+	var out []kongproto.WSFSDirEntry
+	for _, e := range ent.entries[from:] {
+		if len(out) == limit {
+			break
+		}
+		if want(e.Stat) {
+			out = append(out, e)
+		}
+	}
+	return out, true
+}
+
 // DirGen identifies the listing snapshot a cached directory read serves. It
 // changes whenever the listing is fetched again, and is 0 while no listing is
 // cached. A file system uses it as the directory version it reports to its
@@ -422,14 +452,13 @@ func (c *Cache) SetTTLs(meta, page time.Duration) {
 	c.mu.Unlock()
 }
 
-// PutPage stores one 64 KiB page and the stat that came with it, evicting the
-// oldest pages. Like ObserveStat it keeps both out when the cache changed
-// since the caller read Clock, and returns whether the host changed the file.
-// The pages of a file over the bypass size are not kept.
+// PutPage stores what one request read from pageIdx on, which may be several
+// 64 KiB pages, and the stat that came with it, evicting the oldest pages. Like
+// ObserveStat it keeps all of it out when the cache changed since the caller
+// read Clock, and returns whether the host changed the file. The pages of a
+// file over the bypass size are not kept.
 func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, stat kongproto.WSFSStat, since uint64) (changed bool) {
 	pk := normCacheKey(rootAlias, p)
-	cp := make([]byte, len(data))
-	copy(cp, data)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -441,32 +470,46 @@ func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, stat ko
 	if int64(len(data)) > c.maxBytes || stat.Size > kongproto.WSFSDefaultCacheBypassBytes {
 		return changed
 	}
-	expiresAt := time.Time{}
-	if c.pageTTL > 0 {
-		expiresAt = time.Now().Add(c.pageTTL)
-	}
-	if existing, ok := c.pages[pk][pageIdx]; ok {
-		old := existing.Value.(*pageCacheEntry)
-		c.curBytes -= int64(len(old.data))
-		old.data = cp
-		old.version = versionOf(stat)
-		old.expiresAt = expiresAt
-		c.curBytes += int64(len(cp))
-		c.pageLRU.MoveToFront(existing)
-	} else {
-		elem := c.pageLRU.PushFront(&pageCacheEntry{path: pk, pageIndex: pageIdx, data: cp, version: versionOf(stat), expiresAt: expiresAt})
-		pages := c.pages[pk]
-		if pages == nil {
-			pages = make(map[int64]*list.Element)
-			c.pages[pk] = pages
+	for {
+		page := data[:min(len(data), DefaultPageBytes)]
+		c.storePageLocked(pk, pageIdx, page, versionOf(stat))
+		data = data[len(page):]
+		pageIdx++
+		if len(data) == 0 {
+			break
 		}
-		pages[pageIdx] = elem
-		c.curBytes += int64(len(cp))
 	}
 	for c.curBytes > c.maxBytes && c.pageLRU.Len() > 0 {
 		c.dropPageLocked(c.pageLRU.Back())
 	}
 	return changed
+}
+
+// storePageLocked keeps a copy of one page. The caller holds the lock.
+func (c *Cache) storePageLocked(pk pathKey, pageIdx int64, data []byte, version fileVersion) {
+	ent := &pageCacheEntry{path: pk, pageIndex: pageIdx, data: append([]byte(nil), data...), version: version}
+	if c.pageTTL > 0 {
+		ent.expiresAt = time.Now().Add(c.pageTTL)
+	}
+	if existing, ok := c.pages[pk][pageIdx]; ok {
+		c.dropPageLocked(existing)
+	}
+	pages := c.pages[pk]
+	if pages == nil {
+		pages = make(map[int64]*list.Element)
+		c.pages[pk] = pages
+	}
+	pages[pageIdx] = c.pageLRU.PushFront(ent)
+	c.curBytes += int64(len(data))
+}
+
+// HasPage tells whether a page is cached and fresh, without using it.
+func (c *Cache) HasPage(rootAlias, p string, pageIdx int64) bool {
+	k := normCacheKey(rootAlias, p)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	elem, ok := c.pages[k][pageIdx]
+	return ok && (c.pageTTL <= 0 || !time.Now().After(elem.Value.(*pageCacheEntry).expiresAt))
 }
 
 // InvalidatePath drops the stat and the listing of p, the listing of the

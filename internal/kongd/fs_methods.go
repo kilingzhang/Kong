@@ -402,7 +402,6 @@ func (s *Server) registerFSMethods() {
 	s.RegisterMethod("fs.git.checkout_pr", s.handleFSGitCheckoutPR)
 	s.RegisterMethod("fs.git_action", s.handleFSGitAction)
 	s.RegisterMethod("fs.git_prs", s.handleFSGitPRs)
-	s.RegisterMethod("fs.upload_attachment", s.handleFSUploadAttachment)
 	s.RegisterMethod("fs.mkdir", s.handleFSMkdir)
 }
 

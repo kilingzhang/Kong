@@ -58,19 +58,39 @@ func IsLeaseExpired(err error) bool {
 
 // isLeaseGone tells that the host answered that it has no such lease for
 // this token, which no renewal brings back: it restarted, or the session
-// let go of the workspace.
+// let go of the workspace. It may share the workspace again since, under the
+// same ID with another token.
 func isLeaseGone(err error) bool {
 	if err == nil {
 		return false
 	}
 	if apiErr, ok := kongproto.AsAPIError(err); ok {
-		return apiErr.Code == kongproto.ErrCodeNotFound
+		return apiErr.Code == kongproto.ErrCodeNotFound ||
+			apiErr.Code == kongproto.ErrCodeRefused && strings.Contains(strings.ToLower(apiErr.Message), "capability token rejected")
 	}
 	msg := strings.ToLower(err.Error())
 	if idx := strings.LastIndex(msg, ": "); idx >= 0 {
 		msg = msg[idx+2:]
 	}
 	return strings.Contains(msg, "lease not found") || strings.Contains(msg, "capability token rejected")
+}
+
+// isLeaseRefused tells that a request failed because the host does not know
+// the lease it was made on. Unlike isLeaseGone it holds for any request: a
+// missing file is "not found" as well.
+func isLeaseRefused(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if apiErr, ok := kongproto.AsAPIError(err); ok {
+		msg = apiErr.Message
+	}
+	msg = strings.ToLower(msg)
+	if idx := strings.LastIndex(msg, ": "); idx >= 0 {
+		msg = msg[idx+2:]
+	}
+	return strings.Contains(msg, "attachment lease not found") || strings.Contains(msg, "capability token rejected")
 }
 
 // ClassifyError names why err failed.

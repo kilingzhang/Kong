@@ -6,13 +6,11 @@ import (
 	"testing"
 )
 
-func TestTryBinaryUploadNodeCanceledNoBase64Fallback(t *testing.T) {
-	payload := bytes.Repeat([]byte("R"), 64*1024)
-	brokenCli := &Client{endpoint: "http://127.0.0.1:1"}
-	cancelCtx, cancelNow := context.WithCancel(context.Background())
-	cancelNow()
-	_, fallback, upErr := brokenCli.tryBinaryUploadNode(cancelCtx, "", "clip.mp4", "video/mp4", bytes.NewReader(payload))
-	if fallback || upErr == nil {
-		t.Fatalf("expected transport/canceled error without Base64 fallback, got fallback=%v err=%v", fallback, upErr)
+func TestUploadThatWasCancelledFails(t *testing.T) {
+	c := &Client{endpoint: "http://127.0.0.1:1"}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if path, err := c.upload(ctx, "", "clip.mp4", "video/mp4", bytes.NewReader([]byte("R"))); err == nil {
+		t.Fatalf("a cancelled upload gave %q", path)
 	}
 }

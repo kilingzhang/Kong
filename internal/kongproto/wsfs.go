@@ -107,6 +107,10 @@ type WSFSAuth struct {
 	CapabilityToken string `json:"capability_token"`
 }
 
+// SetAuth names the lease a request is made on. Every request that embeds
+// WSFSAuth has it.
+func (a *WSFSAuth) SetAuth(auth WSFSAuth) { *a = auth }
+
 type WSFSStatInput struct {
 	WSFSAuth
 	RootAlias string `json:"root_alias,omitempty"`
@@ -259,6 +263,9 @@ type WSFSSyncOutput struct {
 
 type WSFSLeaseRenewInput struct {
 	WSFSAuth
+	// Working tells whether the session has a running turn, which keeps the
+	// computer that lends the folder awake.
+	Working bool `json:"working,omitempty"`
 }
 
 type WSFSLeaseRenewOutput struct {

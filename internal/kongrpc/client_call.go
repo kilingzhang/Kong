@@ -167,7 +167,9 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 		if err == nil {
 			answered = true
 			clock.replyStarted()
+			timing.StreamWait, _ = clock.waitedForStream()
 			timing.replied(started, resp.Header)
+			c.peerTakesZstd.Store(OffersZstd(resp.Header))
 			body := &cancelOnClose{ReadCloser: clock.body(resp.Body), keepHead: resp.StatusCode != http.StatusOK}
 			body.cancel = func() {
 				err := body.err
@@ -185,7 +187,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 			}
 			return ForwardedReply{Status: resp.StatusCode, Header: forwardedHeader(resp.Header), Body: body}, nil
 		}
-		err = transportError(clock.ctx, err)
+		err = clock.exchangeError(err, timing)
 		if attempt > 0 || !c.mayRetry(clock, spec, o, err) {
 			done(err, false)
 			return ForwardedReply{}, err
@@ -300,8 +302,12 @@ func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string
 	if c.life != nil && c.life.Err() != nil {
 		return nil, errClientClosed()
 	}
+	compressed := false
+	if c.peerTakesZstd.Load() && c.usesLink() {
+		body, compressed = compressBody(body)
+	}
 	spec := methodSpec(method)
-	ctx := meshconn.WithLane(clock.ctx, spec.Lane)
+	ctx := clock.openingStream(meshconn.WithLane(clock.ctx, spec.Lane))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+c.endpointHostHeader()+kongproto.RPCPathPrefix+method, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -310,6 +316,9 @@ func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string
 		req.Header[k] = v
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if compressed {
+		req.Header.Set("Content-Encoding", encodingZstd)
+	}
 	req.Header.Set(kongproto.HeaderLane, spec.Lane.String())
 	req.Header.Set(kongproto.HeaderClient, c.id)
 	if left := clock.remaining(); left > 0 {
@@ -328,7 +337,7 @@ func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string
 		req.Header.Set(kongproto.HeaderIdempotencyKey, o.idempotencyKey)
 	}
 	if o.zstd {
-		offerZstd(req.Header)
+		OfferZstd(req.Header)
 	}
 	return req, nil
 }
@@ -450,11 +459,13 @@ func (c *Client) sendOnce(clock *requestClock, o callOptions, method string, bod
 	}
 	resp, err := c.sessionHTTP().Do(req)
 	if err != nil {
-		return nil, "request", transportError(clock.ctx, err)
+		return nil, "request", clock.exchangeError(err, timing)
 	}
 	defer resp.Body.Close()
 	clock.replyStarted()
+	timing.StreamWait, _ = clock.waitedForStream()
 	timing.replied(started, resp.Header)
+	c.peerTakesZstd.Store(OffersZstd(resp.Header))
 	data, err := io.ReadAll(io.LimitReader(clock.body(resp.Body), maxReplyBytes))
 	timing.ReplyBytes = int64(len(data))
 	if err != nil {

@@ -404,6 +404,41 @@ func TestBreakerPausesADeviceThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// A request that never got a stream never reached the device: it is journaled
+// with the wait, and pauses nothing.
+func TestBreakerIgnoresCallsThatGotNoStream(t *testing.T) {
+	var mu sync.Mutex
+	var got []RequestRecord
+	c := &Client{opts: ClientOptions{
+		Link: newRoadLink(),
+		CustomDial: func(ctx context.Context) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		OnRequest: func(r RequestRecord) {
+			mu.Lock()
+			got = append(got, r)
+			mu.Unlock()
+		},
+	}}
+	c.testBudget = map[string]time.Duration{guardInteractiveMethod: 30 * time.Millisecond}
+	for i := range 2 * breakerFailures {
+		err := c.Call(context.Background(), guardInteractiveMethod, nil, nil)
+		apiErr, ok := kongproto.AsAPIError(err)
+		if !ok || apiErr.Code != kongproto.ErrCodeDeadlineExceeded {
+			t.Fatalf("call %d: %v, want the budget to pass", i, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2*breakerFailures {
+		t.Fatalf("%d requests journaled, want %d", len(got), 2*breakerFailures)
+	}
+	if e := got[0].Entry("dev1"); e.StreamWaitMs < 20 || e.ReplyStartMs != 0 {
+		t.Fatalf("journal entry %+v, want the wait for a stream", e)
+	}
+}
+
 // When the link comes up again or takes another road, its breakers close at
 // once; a call that timed out while the link was down never counts.
 func TestBreakerClosesWhenTheLinkTakesAnotherRoad(t *testing.T) {

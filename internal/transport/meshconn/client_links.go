@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -72,15 +73,27 @@ var clientLinks = &clientLinkOwner{
 	swapped: make(chan struct{}),
 }
 
+// ClientIrohSecretKeyFile is the file of this client's device key secret.
+const ClientIrohSecretKeyFile = "iroh-client-secret.key"
+
+// errNoDeviceKey: a link carries the device's identity, so none is dialed
+// before the key is known. A made-up key is a stranger to every device.
+var errNoDeviceKey = errors.New("this device's key is not loaded")
+
 // LoadOrCreateClientIrohSecretKey returns this client's device key secret
-// (64 hex), created once in dir.
+// (64 hex), created once in dir. A key that exists but cannot be read is an
+// error, never a reason to make another one: that would be a new device.
 func LoadOrCreateClientIrohSecretKey(dir string) (string, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return "", fmt.Errorf("iroh client key dir is empty")
 	}
-	target := filepath.Join(dir, "iroh-client-secret.key")
-	if raw, err := os.ReadFile(target); err == nil {
+	target := filepath.Join(dir, ClientIrohSecretKeyFile)
+	raw, err := os.ReadFile(target)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err == nil {
 		trimmed := strings.ToLower(strings.TrimSpace(string(raw)))
 		if decoded, dErr := hex.DecodeString(trimmed); dErr == nil && len(decoded) == 32 {
 			return trimmed, nil
@@ -575,6 +588,9 @@ func (o *clientLinkOwner) manager(ctx context.Context) (*Manager, error) {
 	}
 	cfg, gen := o.cfg, o.gen
 	o.mu.Unlock()
+	if cfg.secretHex == "" {
+		return nil, errNoDeviceKey
+	}
 
 	ep, err := irohp2p.NewEndpoint()
 	if err != nil {

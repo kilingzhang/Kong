@@ -2,8 +2,12 @@ package kongrpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"io"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,7 +122,7 @@ func TestCompressedFramesArriveAtEachFlush(t *testing.T) {
 	}))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodPost, srv.URL, nil)
-	offerZstd(req.Header)
+	OfferZstd(req.Header)
 	resp, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +131,7 @@ func TestCompressedFramesArriveAtEachFlush(t *testing.T) {
 	if !isZstd(resp.Header) {
 		t.Fatalf("stream not compressed: %v", resp.Header)
 	}
-	frames, closeFrames, err := frameReader(resp)
+	frames, closeFrames, err := plainReader(resp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +153,123 @@ func TestCompressedFramesArriveAtEachFlush(t *testing.T) {
 		}
 		if i == 0 {
 			close(next)
+		}
+	}
+}
+
+// Pictures and archives travel as base64 in JSON. Compressed they must not be
+// larger than the file itself, give or take a hundredth.
+func TestBase64CompressesToTheFilesOwnSize(t *testing.T) {
+	file := make([]byte, 256<<10)
+	_, _ = rand.Read(file)
+	body, _ := json.Marshal(map[string]any{"data": file, "eof": true})
+	small, ok := compressBody(body)
+	if !ok || len(small) > len(file)*101/100 {
+		t.Fatalf("a %d byte file crosses the line as %d bytes", len(file), len(small))
+	}
+}
+
+// Requests are compressed only on a link, and only while the server says that
+// it takes them so.
+func TestRequestsAreCompressedOnceTheServerTakesThem(t *testing.T) {
+	want, _ := json.Marshal(bigReply())
+	var takes atomic.Bool
+	var encoding atomic.Value
+	var got atomic.Value
+	c := newGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encoding.Store(r.Header.Get("Content-Encoding"))
+		raw, _ := io.ReadAll(r.Body)
+		plain, err := DecodeRequest(r.Header, raw)
+		if err != nil {
+			t.Error(err)
+		}
+		got.Store(string(plain))
+		if takes.Load() {
+			OfferZstd(w.Header())
+		}
+		WriteReply(w, r, http.StatusOK, []byte(`{"ok":true}`))
+	}), ClientOptions{})
+	send := func(want, wantEncoding string) {
+		t.Helper()
+		if err := c.Call(context.Background(), guardSharedMethod, json.RawMessage(want), nil); err != nil {
+			t.Fatal(err)
+		}
+		if encoding.Load() != wantEncoding || got.Load() != want {
+			t.Fatalf("Content-Encoding %q, want %q; body %d bytes, want %d", encoding.Load(), wantEncoding, len(got.Load().(string)), len(want))
+		}
+	}
+	send(string(want), "")
+	takes.Store(true)
+	send(string(want), "")
+	// Not on a link: this client talks to its own computer.
+	send(string(want), "")
+	c.mu.Lock()
+	c.endpoint = "p2p://peer"
+	c.mu.Unlock()
+	send(string(want), "zstd")
+	send(`{"a":1}`, "")
+	takes.Store(false)
+	send(string(want), "zstd")
+	send(string(want), "")
+}
+
+func TestACompressedRequestCannotExceedTheLimit(t *testing.T) {
+	h := http.Header{"Content-Encoding": {"zstd"}}
+	bomb, _ := compressBody(bytes.Repeat([]byte("a"), kongproto.MaxRequestBytes+1))
+	_, err := DecodeRequest(h, bomb)
+	if apiErr, ok := kongproto.AsAPIError(err); !ok || apiErr.Code != kongproto.ErrCodeTooLarge {
+		t.Fatalf("%d bytes that unpack to more than the limit gave %v", len(bomb), err)
+	}
+	if _, err := DecodeRequest(h, []byte("not zstd")); err == nil {
+		t.Fatal("a broken body was accepted")
+	}
+}
+
+func TestTextFilesAreWrittenCompressed(t *testing.T) {
+	text := bytes.Repeat([]byte("func main() {}\n"), 1000)
+	noise := make([]byte, 5000)
+	_, _ = rand.Read(noise)
+	noise[3] = 0
+	for name, c := range map[string]struct {
+		data       []byte
+		offer      bool
+		rng        string
+		compressed bool
+	}{
+		"text":             {text, true, "", true},
+		"text, no offer":   {text, false, "", false},
+		"part of a text":   {text, true, "bytes=0-9", false},
+		"picture":          {noise, true, "", false},
+		"very little text": {text[:100], true, "", false},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if c.offer {
+			OfferZstd(r.Header)
+		}
+		if c.rng != "" {
+			r.Header.Set("Range", c.rng)
+		}
+		rec := httptest.NewRecorder()
+		file := bytes.NewReader(c.data)
+		done, err := WriteTextFile(rec, r, file, int64(len(c.data)))
+		if err != nil || done != c.compressed {
+			t.Errorf("%s: written %v, %v", name, done, err)
+			continue
+		}
+		if !done {
+			if rest, _ := io.ReadAll(file); !bytes.Equal(rest, c.data) || rec.Body.Len() != 0 {
+				t.Errorf("%s: the file or the reply was used up", name)
+			}
+			continue
+		}
+		body, closeBody, err := plainReader(rec.Result())
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := io.ReadAll(body)
+		closeBody()
+		if err != nil || !bytes.Equal(back, c.data) || rec.Body.Len()*4 > len(c.data) {
+			t.Errorf("%s: %d bytes back of %d, %v", name, len(back), len(c.data), err)
 		}
 	}
 }

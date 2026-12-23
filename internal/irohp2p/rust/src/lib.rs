@@ -36,6 +36,8 @@ use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 const MAX_CONCURRENT_HANDSHAKES: usize = 64;
+/// How many streams the other device may have open on one connection.
+const MAX_LINK_STREAMS: u32 = 4096;
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 const INCOMING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const ACCEPT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -621,11 +623,15 @@ impl Endpoint for NativeEndpoint {
             //   keyframes from overflowing and dropping packets inside QUIC.
             // - 8 MiB stream_receive_window / 32 MiB send_window sustain full wire
             //   speed even across 300-400ms relays.
+            // - The lanes limit how many requests a link carries, so the stream
+            //   limit only has to be out of their way: noq's default of 100 is
+            //   below the lanes' sum. It is a counter and reserves no memory.
             let local_mtu = tun_bypass::detect_local_ipv4_mtu();
             let mtu_discovery = build_adaptive_mtu_discovery_config(local_mtu);
             let transport_cfg = QuicTransportConfig::builder()
                 .congestion_controller_factory(Arc::new(Bbr3Config::default()))
                 .max_concurrent_multipath_paths(16)
+                .max_concurrent_bidi_streams(VarInt::from_u32(MAX_LINK_STREAMS))
                 .initial_mtu(tun_bypass::QUIC_MIN_MTU)
                 .min_mtu(tun_bypass::QUIC_MIN_MTU)
                 .mtu_discovery_config(Some(mtu_discovery))
@@ -932,9 +938,14 @@ fn conn_error(op: &str, e: ConnectionError) -> Error {
     }
 }
 
+/// The halves are empty once the stream is closed. Closing drops them, because
+/// only the drop ends a half in every state: `finish` does nothing on a half the
+/// other device asked to stop, which then holds one of its stream slots. Go
+/// releases this object when its garbage collector runs, which an idle
+/// process does minutes later.
 struct NativeStream {
-    send: Arc<AsyncMutex<SendStream>>,
-    recv: Arc<AsyncMutex<RecvStream>>,
+    send: Arc<AsyncMutex<Option<SendStream>>>,
+    recv: Arc<AsyncMutex<Option<RecvStream>>>,
     read_wake: Arc<Notify>,
     write_wake: Arc<Notify>,
     closed: Arc<AtomicBool>,
@@ -943,8 +954,8 @@ struct NativeStream {
 impl NativeStream {
     fn new(send: SendStream, recv: RecvStream) -> Self {
         Self {
-            send: Arc::new(AsyncMutex::new(send)),
-            recv: Arc::new(AsyncMutex::new(recv)),
+            send: Arc::new(AsyncMutex::new(Some(send))),
+            recv: Arc::new(AsyncMutex::new(Some(recv))),
             read_wake: Arc::new(Notify::new()),
             write_wake: Arc::new(Notify::new()),
             closed: Arc::new(AtomicBool::new(false)),
@@ -968,6 +979,9 @@ impl BiStream for NativeStream {
             if closed.load(Ordering::Acquire) {
                 return Err(Error::Closed);
             }
+            let Some(recv) = recv.as_mut() else {
+                return Err(Error::Closed);
+            };
             let mut buf = vec![0u8; cap];
             if timeout_ms >= 0 {
                 let dur = Duration::from_millis(timeout_ms as u64);
@@ -1042,6 +1056,9 @@ impl BiStream for NativeStream {
             if closed.load(Ordering::Acquire) {
                 return Err(Error::Closed);
             }
+            let Some(send) = send.as_mut() else {
+                return Err(Error::Closed);
+            };
             if timeout_ms >= 0 {
                 let dur = Duration::from_millis(timeout_ms as u64);
                 tokio::select! {
@@ -1107,7 +1124,9 @@ impl BiStream for NativeStream {
         let prio = priority.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
         rt.block_on(async move {
             let send = send_arc.lock().await;
-            send.set_priority(prio)
+            send.as_ref()
+                .ok_or(Error::Closed)?
+                .set_priority(prio)
                 .map_err(|e| Error::other(format!("iroh set_priority: {e}")))
         })
     }
@@ -1119,7 +1138,9 @@ impl BiStream for NativeStream {
         write_wake.notify_waiters();
         rt.block_on(async move {
             let mut send = send_arc.lock().await;
-            send.reset(VarInt::from_u32(code))
+            send.as_mut()
+                .ok_or(Error::Closed)?
+                .reset(VarInt::from_u32(code))
                 .map_err(|e| Error::other(format!("iroh stream reset: {e}")))
         })
     }
@@ -1131,7 +1152,9 @@ impl BiStream for NativeStream {
         read_wake.notify_waiters();
         rt.block_on(async move {
             let mut recv = recv_arc.lock().await;
-            recv.stop(VarInt::from_u32(code))
+            recv.as_mut()
+                .ok_or(Error::Closed)?
+                .stop(VarInt::from_u32(code))
                 .map_err(|e| Error::other(format!("iroh stream stop: {e}")))
         })
     }
@@ -1140,27 +1163,24 @@ impl BiStream for NativeStream {
         let rt = tokio_rt()?;
         let send_arc = self.send.clone();
         rt.block_on(async move {
-            let mut send = send_arc.lock().await;
-            let _ = send.finish();
+            if let Some(send) = send_arc.lock().await.as_mut() {
+                let _ = send.finish();
+            }
         });
         Ok(())
     }
 
     fn close(&self) -> Result<(), Error> {
         self.closed.store(true, Ordering::Release);
-        self.read_wake.notify_waiters();
-        self.write_wake.notify_waiters();
+        // A permit reaches a read or write that is about to wait as well as
+        // one that waits already, so each gives its half back at once.
+        self.read_wake.notify_one();
+        self.write_wake.notify_one();
         if let Ok(rt) = tokio_rt() {
             let send_arc = self.send.clone();
             let recv_arc = self.recv.clone();
-            rt.spawn(async move {
-                if let Ok(mut s) = tokio::time::timeout(Duration::from_millis(200), send_arc.lock()).await {
-                    let _ = s.finish();
-                }
-                if let Ok(mut r) = tokio::time::timeout(Duration::from_millis(200), recv_arc.lock()).await {
-                    let _ = r.stop(0u32.into());
-                }
-            });
+            rt.spawn(async move { drop(send_arc.lock().await.take()) });
+            rt.spawn(async move { drop(recv_arc.lock().await.take()) });
         }
         Ok(())
     }

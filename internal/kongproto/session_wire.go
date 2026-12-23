@@ -19,6 +19,9 @@ const (
 
 	// MaxRequestBytes bounds the params of one request.
 	MaxRequestBytes = 16 << 20
+	// MaxUploadTotalBytes is the largest attachment, which leaves room for
+	// videos taken with a phone.
+	MaxUploadTotalBytes = 128 << 20
 )
 
 // ErrOutdatedServer reports a server on this machine from before this

@@ -290,23 +290,9 @@ type FSGitPullRequestsOutput struct {
 	PullRequests []FSGitPullRequestItem `json:"pull_requests,omitempty"`
 }
 
-type FSUploadAttachmentInput struct {
-	UploadID string `json:"upload_id,omitempty"`
-	Filename string `json:"filename"`
-	Mime     string `json:"mime,omitempty"`
-	DataB64  string `json:"data_base64"`
-	Offset   int64  `json:"offset,omitempty"`
-	EOF      bool   `json:"eof"`
-}
-
 type FSUploadAttachmentOutput struct {
 	UploadID  string `json:"upload_id"`
 	Path      string `json:"path"`
 	Size      int64  `json:"size"`
 	Completed bool   `json:"completed"`
 }
-
-const (
-	MaxUploadChunkBytes = 512 << 10 // 512 KiB decoded per chunk
-	MaxUploadTotalBytes = 128 << 20 // 128 MiB per attachment (accommodates mobile videos)
-)

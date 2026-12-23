@@ -5,6 +5,7 @@ package kongd
 import (
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net/http"
 	"os"
@@ -103,10 +104,10 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	remainingCap := kongrpc.MaxUploadTotalBytes - reqOffset
+	remainingCap := kongproto.MaxUploadTotalBytes - reqOffset
 	if remainingCap < 0 {
 		_ = f.Close()
-		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", kongrpc.MaxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
+		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
 	limited := io.LimitReader(r.Body, remainingCap+1)
@@ -124,9 +125,9 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	totalSize := reqOffset + n
-	if totalSize > kongrpc.MaxUploadTotalBytes {
+	if totalSize > kongproto.MaxUploadTotalBytes {
 		_ = os.Remove(tmpPath)
-		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", kongrpc.MaxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
+		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
 	outPath := tmpPath
@@ -147,7 +148,8 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleFSDownloadBinary streams a workspace file directly as raw binary bytes
-// (with HTTP Range support via http.ServeContent and zero Base64 expansion).
+// (with HTTP Range support via http.ServeContent and zero Base64 expansion). A
+// whole text file goes compressed to a caller that offers it.
 func (s *Server) handleFSDownloadBinary(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -184,5 +186,12 @@ func (s *Server) handleFSDownloadBinary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Type", fsMediaContentType(targetPath))
+	if done, err := kongrpc.WriteTextFile(w, r, f, st.Size()); done {
+		if err != nil {
+			// The reply has begun; ending it here cuts it short.
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }

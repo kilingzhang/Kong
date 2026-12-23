@@ -31,6 +31,9 @@ const (
 	// renewMinGap bounds how often requests that fail while the host is
 	// away may wake the renewal loop.
 	renewMinGap = time.Second
+	// hostAwayLimit is how long a host may stay away before a turn that needs
+	// it is stopped: the life of a lease.
+	hostAwayLimit = time.Duration(kongproto.WSFSDefaultLeaseTTLMs) * time.Millisecond
 	// osMountCacheTTL bounds how long metadata and file pages stay cached
 	// while serving an operating system mount.
 	osMountCacheTTL = 3 * time.Second
@@ -50,6 +53,17 @@ type Options struct {
 	OnWarning     func(msg string)
 	OnInvalidate  func(paths []string)
 	OnRevoked     func()
+	// Reattach asks the workspace host for the workspace again when it no
+	// longer has the lease, for example after a restart. Without it a lost
+	// lease ends the client.
+	Reattach func(ctx context.Context) (kongproto.WorkspaceAttachment, error)
+	// Working tells whether a turn of the session runs, so that the host
+	// stays awake for it.
+	Working func() bool
+	// OnAway is called once when the host has not answered for AwayAfter,
+	// which is as long as a lease lives when it is not set.
+	OnAway    func()
+	AwayAfter time.Duration
 }
 
 // leaseRenewal makes one lease renewal run at a time. lastAt is when the
@@ -63,7 +77,9 @@ type leaseRenewal struct {
 // Client manages cached POSIX I/O, causal write_seq ordering, coalesced
 // write-through, and live invalidation for an attached remote workspace.
 type Client struct {
-	att        kongproto.WorkspaceAttachment
+	// lease is the attachment requests are made on. A host that restarted
+	// gives a new one for the same workspace.
+	lease      atomic.Pointer[kongproto.WorkspaceAttachment]
 	transport  Transport
 	cache      *Cache
 	rpcTimeout atomic.Int64
@@ -72,8 +88,12 @@ type Client struct {
 	onInvalMu sync.RWMutex
 	onInval   func([]string)
 	onRevoked func()
+	reattach  func(ctx context.Context) (kongproto.WorkspaceAttachment, error)
+	working   func() bool
+	onAway    func()
+	awayAfter time.Duration
 
-	maxWriteSeq  atomic.Uint64
+	writes       writeOrder
 	workspaceGen atomic.Uint64
 	// streamGen is the workspace generation up to which the change stream
 	// delivered every change.
@@ -93,6 +113,9 @@ type Client struct {
 	stormOps    int
 	stormWarned bool
 	renewal     leaseRenewal
+	pieces      pieceFetches
+	walk        walkAhead
+	large       largeFiles
 
 	cancelBg context.CancelFunc
 	bgWG     sync.WaitGroup
@@ -106,20 +129,31 @@ func New(opts Options) *Client {
 		timeout = defaultRPCTimeout
 	}
 	c := &Client{
-		att:       opts.Attachment,
 		transport: opts.Transport,
 		cache:     NewCache(opts.CacheMaxBytes),
 		onWarning: opts.OnWarning,
 		onInval:   opts.OnInvalidate,
 		onRevoked: opts.OnRevoked,
+		reattach:  opts.Reattach,
+		working:   opts.Working,
+		onAway:    opts.OnAway,
+		awayAfter: opts.AwayAfter,
 		renewKick: make(chan struct{}, 1),
 	}
+	if c.awayAfter <= 0 {
+		c.awayAfter = hostAwayLimit
+	}
+	c.lease.Store(opts.Attachment.Clone())
+	c.pieces.init()
+	c.walk.init()
+	c.large.init()
 	c.rpcTimeout.Store(int64(timeout))
 	c.workspaceGen.Store(opts.Attachment.InitialGen)
 	c.streamGen.Store(opts.Attachment.InitialGen)
 
 	bgCtx, cancel := context.WithCancel(context.Background())
 	c.cancelBg = cancel
+	c.pieces.ctx = bgCtx
 	if opts.Transport != nil {
 		c.bgWG.Add(2)
 		go func() {
@@ -136,12 +170,12 @@ func New(opts Options) *Client {
 
 // Attachment returns a clone of the bound lease descriptor.
 func (c *Client) Attachment() kongproto.WorkspaceAttachment {
-	return *c.att.Clone()
+	return *c.lease.Load().Clone()
 }
 
 // MaxWriteSeq returns the highest committed write_seq seen by this Runner client.
 func (c *Client) MaxWriteSeq() uint64 {
-	return c.maxWriteSeq.Load()
+	return c.writes.newest.Load()
 }
 
 // WorkspaceGen returns the latest workspace generation seen from Host A.
@@ -158,6 +192,16 @@ func (c *Client) CacheBytes() int64 {
 func (c *Client) IsDown() bool {
 	return c.down.Load() || c.revoked.Load() || c.closed.Load()
 }
+
+// Ended reports whether the client is of no use any more: it was closed, or the
+// host took the workspace back.
+func (c *Client) Ended() bool {
+	return c.closed.Load() || c.revoked.Load()
+}
+
+// RenewSoon renews the lease without waiting for its time, to tell the host
+// that the session began or stopped working.
+func (c *Client) RenewSoon() { c.kickRenew() }
 
 // kickRenew asks the renewal loop to ask the host again. A loop that is
 // already on its way need not be told twice.
@@ -178,7 +222,7 @@ func (c *Client) Close(releaseLease bool) {
 	}
 	if releaseLease && c.transport != nil && !c.down.Load() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = c.transport.Call(ctx, "wsfs.lease.release", kongproto.WSFSLeaseReleaseInput{WSFSAuth: c.auth()}, &kongproto.WSFSLeaseReleaseOutput{})
+		_ = c.transport.Call(ctx, "wsfs.lease.release", &kongproto.WSFSLeaseReleaseInput{WSFSAuth: c.auth()}, &kongproto.WSFSLeaseReleaseOutput{})
 		cancel()
 	}
 	c.cache.Clear()
@@ -186,10 +230,8 @@ func (c *Client) Close(releaseLease bool) {
 }
 
 func (c *Client) auth() kongproto.WSFSAuth {
-	return kongproto.WSFSAuth{
-		AttachmentID:    c.att.AttachmentID,
-		CapabilityToken: c.att.CapabilityToken,
-	}
+	att := c.lease.Load()
+	return kongproto.WSFSAuth{AttachmentID: att.AttachmentID, CapabilityToken: att.CapabilityToken}
 }
 
 func (c *Client) callRPC(ctx context.Context, method string, in, out any) error {
@@ -206,12 +248,12 @@ func (c *Client) callRPC(ctx context.Context, method string, in, out any) error 
 	}
 	startedAt := time.Now()
 	err := c.callTransport(ctx, method, in, out)
-	if err == nil || !IsLeaseExpired(err) {
+	if err == nil || !IsLeaseExpired(err) && !(c.reattach != nil && isLeaseRefused(err)) {
 		return err
 	}
 	// The device slept past the lease's expiration, or the link was down
-	// longer than it. The lease is renewed here and the request is sent
-	// once more.
+	// longer than it, or the host restarted and forgot the lease. It is
+	// renewed or asked for again here and the request is sent once more.
 	if !c.renewLease(ctx, startedAt) {
 		return err
 	}
@@ -227,9 +269,12 @@ func (c *Client) callTransport(ctx context.Context, method string, in, out any) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	callCtx, cancel := context.WithTimeout(ctx, time.Duration(c.rpcTimeout.Load()))
-	defer cancel()
-	err := c.transport.Call(callCtx, method, in, out)
+	err := c.callOnce(ctx, method, in, out)
+	if repeatsAfterStall(method) && ctx.Err() == nil && isUnanswered(err) {
+		// One request got lost while the link stayed up. A program sees an
+		// error of the file for it, so the request goes out once more.
+		err = c.callOnce(ctx, method, in, out)
+	}
 	if err != nil {
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "offline") || strings.Contains(msg, "link_lost") || strings.Contains(msg, "connection refused") || strings.Contains(msg, "closed network connection") {
@@ -238,6 +283,61 @@ func (c *Client) callTransport(ctx context.Context, method string, in, out any) 
 		}
 	}
 	return err
+}
+
+// callOnce sends one request within the client's time limit for one.
+func (c *Client) callOnce(ctx context.Context, method string, in, out any) error {
+	callCtx, cancel := context.WithTimeout(ctx, time.Duration(c.rpcTimeout.Load()))
+	defer cancel()
+	if req, ok := in.(leasedRequest); ok {
+		req.SetAuth(c.auth())
+	}
+	return c.transport.Call(callCtx, method, in, out)
+}
+
+// leasedRequest is a request made on the lease, by embedding WSFSAuth.
+type leasedRequest interface{ SetAuth(kongproto.WSFSAuth) }
+
+// Call sends a workspace request that is not a file operation, such as running
+// a command. request makes it for a lease and the number of the last change
+// made here, which the host has to have seen. It takes as long as ctx allows.
+func (c *Client) Call(ctx context.Context, method string, request func(auth kongproto.WSFSAuth, writeSeq uint64) any, out any) error {
+	return c.With(ctx, func(auth kongproto.WSFSAuth, writeSeq uint64) error {
+		return c.transport.Call(ctx, method, request(auth, writeSeq), out)
+	})
+}
+
+// With gives do the current lease, and once more with a renewed one when the
+// host no longer accepts it.
+func (c *Client) With(ctx context.Context, do func(auth kongproto.WSFSAuth, writeSeq uint64) error) error {
+	if c.Ended() || c.transport == nil {
+		return ErrLinkDown
+	}
+	startedAt := time.Now()
+	err := do(c.auth(), c.MaxWriteSeq())
+	if err != nil && (IsLeaseExpired(err) || c.reattach != nil && isLeaseRefused(err)) && c.renewLease(ctx, startedAt) {
+		return do(c.auth(), c.MaxWriteSeq())
+	}
+	return err
+}
+
+// repeatsAfterStall names the requests that only look at the workspace, which
+// are sent once more when they got no answer.
+func repeatsAfterStall(method string) bool {
+	switch method {
+	case "wsfs.stat", "wsfs.readdir_plus", "wsfs.read", "wsfs.read_bulk":
+		return true
+	}
+	return false
+}
+
+// isUnanswered tells that a request ran out of time without an answer, on a
+// link that was not reported down.
+func isUnanswered(err error) bool {
+	if apiErr, ok := kongproto.AsAPIError(err); ok {
+		return apiErr.Code == kongproto.ErrCodeDeadlineExceeded || apiErr.Code == kongproto.ErrCodeStalled
+	}
+	return errors.Is(err, context.DeadlineExceeded)
 }
 
 // renewLease renews the lease for a request that found it expired and tells
@@ -252,14 +352,54 @@ func (c *Client) renewLease(ctx context.Context, since time.Time) bool {
 	if c.renewal.lastAt.After(since) {
 		return true
 	}
-	return c.renew(ctx) == nil
+	err := c.renew(ctx)
+	if isLeaseGone(err) && c.reattach != nil {
+		err = c.attachAgain(ctx)
+	}
+	return err == nil
+}
+
+// attachAgain gets a new lease from a host that no longer has this one. The
+// caller holds renewal.mu.
+func (c *Client) attachAgain(ctx context.Context) error {
+	att, err := c.reattach(ctx)
+	if err != nil {
+		return err
+	}
+	c.takeLease(att)
+	c.renewal.lastAt = time.Now()
+	return nil
+}
+
+// Reuse lets the client go on with att, a lease of the same workspace that the
+// caller got from the host.
+func (c *Client) Reuse(att kongproto.WorkspaceAttachment) {
+	c.renewal.mu.Lock()
+	defer c.renewal.mu.Unlock()
+	c.takeLease(att)
+	c.renewal.lastAt = time.Now()
+}
+
+func (c *Client) takeLease(att kongproto.WorkspaceAttachment) {
+	if old := c.lease.Load(); old.CapabilityToken != att.CapabilityToken {
+		// A new lease counts its changes from the start, and nobody told
+		// this client what changed in between.
+		c.writes.newest.Store(0)
+		c.workspaceGen.Store(att.InitialGen)
+		c.streamGen.Store(att.InitialGen)
+		c.cache.Clear()
+		c.reportInvalidated(nil)
+	}
+	c.lease.Store(att.Clone())
+	c.down.Store(false)
 }
 
 // renew extends the lease and marks the host as answering again. Both
 // callers hold renewal.mu, which is what keeps lastAt true.
 func (c *Client) renew(ctx context.Context) error {
 	var out kongproto.WSFSLeaseRenewOutput
-	if err := c.callTransport(ctx, "wsfs.lease.renew", kongproto.WSFSLeaseRenewInput{WSFSAuth: c.auth()}, &out); err != nil {
+	in := kongproto.WSFSLeaseRenewInput{Working: c.working != nil && c.working()}
+	if err := c.callTransport(ctx, "wsfs.lease.renew", &in, &out); err != nil {
 		return err
 	}
 	c.observeGen(out.WorkspaceGen)
@@ -306,8 +446,7 @@ func (c *Client) Sync(ctx context.Context, mountRelPath string) error {
 		return nil
 	}
 	var out kongproto.WSFSSyncOutput
-	err := c.callRPC(ctx, "wsfs.sync", kongproto.WSFSSyncInput{
-		WSFSAuth:  c.auth(),
+	err := c.callRPC(ctx, "wsfs.sync", &kongproto.WSFSSyncInput{
 		RootAlias: rootAlias,
 		Path:      relPath,
 	}, &out)
@@ -353,7 +492,7 @@ func (c *Client) Stat(ctx context.Context, mountRelPath string) (kongproto.WSFSS
 	case "no_index":
 		return kongproto.WSFSStat{Name: VirtualNoIndexFile, Kind: kongproto.WSFSKindFile, Size: 0, Mode: 0444, ReadOnly: true}, nil
 	case "extra_dir":
-		if len(c.att.ExtraRoots) == 0 {
+		if len(c.lease.Load().ExtraRoots) == 0 {
 			return kongproto.WSFSStat{}, fmt.Errorf("no extra_roots authorized")
 		}
 		return kongproto.WSFSStat{Name: VirtualExtraDir, Kind: kongproto.WSFSKindDir, Mode: 0555, ReadOnly: true}, nil
@@ -364,16 +503,21 @@ func (c *Client) Stat(ctx context.Context, mountRelPath string) (kongproto.WSFSS
 		}
 		return st, nil
 	}
+	if k := normCacheKey(rootAlias, relPath); k.path != "." && c.awaitListing(ctx, parentKey(k)) {
+		if st, neg, ok := c.cache.GetStat(rootAlias, relPath); ok && !neg {
+			return st, nil
+		}
+	}
 	if err := c.checkScanStorm(relPath); err != nil {
 		return kongproto.WSFSStat{}, err
 	}
+	c.lookedUp(mountRelPath)
 	// The host's answer describes the file when the request reached it. A
 	// write made meanwhile knows better, so the answer is kept out of the
 	// cache in that case.
 	since := c.cache.Clock()
 	var out kongproto.WSFSStatOutput
-	err := c.callRPC(ctx, "wsfs.stat", kongproto.WSFSStatInput{
-		WSFSAuth:  c.auth(),
+	err := c.callRPC(ctx, "wsfs.stat", &kongproto.WSFSStatInput{
 		RootAlias: rootAlias,
 		Path:      relPath,
 	}, &out)
@@ -421,8 +565,8 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 	case "no_index":
 		return nil, fmt.Errorf("not a directory")
 	case "extra_dir":
-		entries := make([]kongproto.WSFSDirEntry, 0, len(c.att.ExtraRoots))
-		for _, er := range c.att.ExtraRoots {
+		entries := make([]kongproto.WSFSDirEntry, 0, len(c.lease.Load().ExtraRoots))
+		for _, er := range c.lease.Load().ExtraRoots {
 			entries = append(entries, kongproto.WSFSDirEntry{
 				Name: er.Alias,
 				Stat: kongproto.WSFSStat{Name: er.Alias, Kind: kongproto.WSFSKindDir, Mode: 0555, ReadOnly: er.ReadOnly},
@@ -430,32 +574,43 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 		}
 		return entries, nil
 	}
+	defer c.folderListed(mountRelPath)
+	c.awaitListing(ctx, normCacheKey(rootAlias, relPath))
 	if cached, ok := c.cache.GetDir(rootAlias, relPath); ok {
 		return cached, nil
 	}
 	if err := c.checkScanStorm(relPath); err != nil {
 		return nil, err
 	}
+	all, _, err := c.fetchListing(ctx, mountRelPath, 0)
+	return all, err
+}
 
+// fetchListing asks the host for the listing of a folder and caches it. One that
+// takes more than maxRequests requests is given up, and whole is then false; 0
+// sets no limit.
+func (c *Client) fetchListing(ctx context.Context, mountRelPath string, maxRequests int) (all []kongproto.WSFSDirEntry, whole bool, err error) {
+	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
 	since := c.cache.Clock()
-	var all []kongproto.WSFSDirEntry
 	cursor := 0
-	for {
+	for requests := 1; ; requests++ {
 		var out kongproto.WSFSReaddirPlusOutput
-		err := c.callRPC(ctx, "wsfs.readdir_plus", kongproto.WSFSReaddirPlusInput{
-			WSFSAuth:  c.auth(),
+		err := c.callRPC(ctx, "wsfs.readdir_plus", &kongproto.WSFSReaddirPlusInput{
 			RootAlias: rootAlias,
 			Path:      relPath,
 			Cursor:    cursor,
 			Limit:     kongproto.WSFSDefaultReaddirLimit,
 		}, &out)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		c.observeGen(out.WorkspaceGen)
 		all = append(all, out.Entries...)
 		if !out.HasMore || out.NextCursor <= cursor {
 			break
+		}
+		if requests == maxRequests {
+			return nil, false, nil
 		}
 		cursor = out.NextCursor
 	}
@@ -464,7 +619,7 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 			Name: VirtualNoIndexFile,
 			Stat: kongproto.WSFSStat{Name: VirtualNoIndexFile, Kind: kongproto.WSFSKindFile, Size: 0, Mode: 0444, ReadOnly: true},
 		})
-		if len(c.att.ExtraRoots) > 0 {
+		if len(c.lease.Load().ExtraRoots) > 0 {
 			all = append(all, kongproto.WSFSDirEntry{
 				Name: VirtualExtraDir,
 				Stat: kongproto.WSFSStat{Name: VirtualExtraDir, Kind: kongproto.WSFSKindDir, Mode: 0555, ReadOnly: true},
@@ -480,7 +635,7 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 		}
 		c.reportInvalidated(changed)
 	}
-	return all, nil
+	return all, true, nil
 }
 
 // maxReadAttempts bounds how often a read starts over because the host changed
@@ -501,88 +656,26 @@ func (c *Client) ReadAt(ctx context.Context, mountRelPath string, offset int64, 
 	for attempt := 1; ; attempt++ {
 		st, statErr := c.Stat(ctx, mountRelPath)
 		if statErr == nil && (st.OnDemandOnly || st.Size > kongproto.WSFSDefaultCacheBypassBytes) {
-			since := c.cache.Clock()
-			var out kongproto.WSFSReadOutput
-			err := c.callRPC(ctx, "wsfs.read_bulk", kongproto.WSFSReadInput{
-				WSFSAuth:  c.auth(),
-				RootAlias: rootAlias,
-				Path:      relPath,
-				Offset:    offset,
-				Length:    length,
-			}, &out)
-			if err != nil {
-				c.recheckMissing(ctx, err, mountRelPath)
-				return nil, false, err
-			}
-			c.observeGen(out.WorkspaceGen)
-			c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, out.Stat, false, since), mountRelPath)
-			return out.Data, out.EOF, nil
+			return c.readLarge(ctx, mountRelPath, offset, length, st)
 		}
 		if statErr == nil && offset >= st.Size {
 			return []byte{}, true, nil
 		}
-		data, eof, mixed, err := c.readPages(ctx, mountRelPath, offset, length)
+		if attempt == 1 && offset == 0 && st.Size <= smallFileBytes {
+			c.smallRead(mountRelPath, c.cache.HasPage(rootAlias, relPath, 0))
+		}
+		data, eof, mixed, err := c.readPages(ctx, mountRelPath, offset, length, st)
 		if err != nil || !mixed || attempt == maxReadAttempts {
 			return data, eof, err
 		}
 	}
 }
 
-// readPages reads a range page by page, from the cache where it can. It
-// returns mixed when the pages came from different versions of the file.
-func (c *Client) readPages(ctx context.Context, mountRelPath string, offset int64, length int) (result []byte, eof, mixed bool, err error) {
-	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
-	var first fileVersion
-	cur := offset
-	remaining := length
-	for remaining > 0 {
-		pageIdx := cur / DefaultPageBytes
-		pageOff := int(cur % DefaultPageBytes)
-		since := c.cache.Clock()
-		pageData, version, ok := c.cache.GetPage(rootAlias, relPath, pageIdx)
-		if !ok {
-			var out kongproto.WSFSReadOutput
-			err := c.callRPC(ctx, "wsfs.read", kongproto.WSFSReadInput{
-				WSFSAuth:  c.auth(),
-				RootAlias: rootAlias,
-				Path:      relPath,
-				Offset:    pageIdx * DefaultPageBytes,
-				Length:    DefaultPageBytes,
-			}, &out)
-			if err != nil {
-				c.recheckMissing(ctx, err, mountRelPath)
-				return nil, false, false, err
-			}
-			c.observeGen(out.WorkspaceGen)
-			c.reportChanged(c.cache.PutPage(rootAlias, relPath, pageIdx, out.Data, out.Stat, since), mountRelPath)
-			pageData, version = out.Data, versionOf(out.Stat)
-			eof = out.EOF
-		}
-		if cur == offset {
-			first = version
-		}
-		mixed = mixed || version != first
-		if pageOff >= len(pageData) {
-			return result, true, mixed, nil
-		}
-		avail := len(pageData) - pageOff
-		take := min(remaining, avail)
-		result = append(result, pageData[pageOff:pageOff+take]...)
-		cur += int64(take)
-		remaining -= take
-		if take < DefaultPageBytes-pageOff || len(pageData) < DefaultPageBytes {
-			return result, true, mixed, nil
-		}
-	}
-	return result, eof, mixed, nil
-}
-
 // Truncate sets file size on Host A synchronously.
 func (c *Client) Truncate(ctx context.Context, mountRelPath string, size int64) error {
 	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
 	var out kongproto.WSFSWriteOutput
-	err := c.callRPC(ctx, "wsfs.write", kongproto.WSFSWriteInput{
-		WSFSAuth:     c.auth(),
+	err := c.callRPC(ctx, "wsfs.write", &kongproto.WSFSWriteInput{
 		RootAlias:    rootAlias,
 		Path:         relPath,
 		Offset:       0,
@@ -593,10 +686,7 @@ func (c *Client) Truncate(ctx context.Context, mountRelPath string, size int64) 
 		c.recheckMissing(ctx, err, mountRelPath)
 		return err
 	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	c.cache.InvalidatePath(rootAlias, relPath)
-	c.cache.PutStat(rootAlias, relPath, out.Stat, false)
+	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return nil
 }
 
@@ -604,8 +694,7 @@ func (c *Client) Truncate(ctx context.Context, mountRelPath string, size int64) 
 func (c *Client) Mkdir(ctx context.Context, mountRelPath string, mode uint32, all bool) error {
 	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
 	var out kongproto.WSFSMkdirOutput
-	err := c.callRPC(ctx, "wsfs.mkdir", kongproto.WSFSMkdirInput{
-		WSFSAuth:  c.auth(),
+	err := c.callRPC(ctx, "wsfs.mkdir", &kongproto.WSFSMkdirInput{
 		RootAlias: rootAlias,
 		Path:      relPath,
 		Mode:      mode,
@@ -615,10 +704,7 @@ func (c *Client) Mkdir(ctx context.Context, mountRelPath string, mode uint32, al
 		c.recheckMissing(ctx, err, mountRelPath)
 		return err
 	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	c.cache.InvalidatePath(rootAlias, relPath)
-	c.cache.PutStat(rootAlias, relPath, out.Stat, false)
+	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return nil
 }
 
@@ -630,8 +716,7 @@ func (c *Client) Rename(ctx context.Context, oldMountRel, newMountRel string, re
 		return fmt.Errorf("cannot rename across different workspace roots")
 	}
 	var out kongproto.WSFSRenameOutput
-	err := c.callRPC(ctx, "wsfs.rename", kongproto.WSFSRenameInput{
-		WSFSAuth:  c.auth(),
+	err := c.callRPC(ctx, "wsfs.rename", &kongproto.WSFSRenameInput{
 		RootAlias: oldAlias,
 		OldPath:   oldRel,
 		NewPath:   newRel,
@@ -653,8 +738,7 @@ func (c *Client) Rename(ctx context.Context, oldMountRel, newMountRel string, re
 func (c *Client) Remove(ctx context.Context, mountRelPath string, recursive bool) error {
 	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
 	var out kongproto.WSFSRemoveOutput
-	err := c.callRPC(ctx, "wsfs.remove", kongproto.WSFSRemoveInput{
-		WSFSAuth:  c.auth(),
+	err := c.callRPC(ctx, "wsfs.remove", &kongproto.WSFSRemoveInput{
 		RootAlias: rootAlias,
 		Path:      relPath,
 		Recursive: recursive,
@@ -676,8 +760,7 @@ func (c *Client) Symlink(ctx context.Context, mountRelPath, target string) (kong
 		return kongproto.WSFSStat{}, fmt.Errorf("cannot create a link at a virtual path")
 	}
 	var out kongproto.WSFSSymlinkOutput
-	err := c.callRPC(ctx, "wsfs.symlink", kongproto.WSFSSymlinkInput{
-		WSFSAuth:  c.auth(),
+	err := c.callRPC(ctx, "wsfs.symlink", &kongproto.WSFSSymlinkInput{
 		RootAlias: rootAlias,
 		Path:      relPath,
 		Target:    target,
@@ -686,10 +769,7 @@ func (c *Client) Symlink(ctx context.Context, mountRelPath, target string) (kong
 		c.recheckMissing(ctx, err, mountRelPath)
 		return kongproto.WSFSStat{}, err
 	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	c.cache.InvalidatePath(rootAlias, relPath)
-	c.cache.PutStat(rootAlias, relPath, out.Stat, false)
+	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return out.Stat, nil
 }
 
@@ -712,8 +792,7 @@ func (c *Client) SetAttr(ctx context.Context, mountRelPath string, req SetAttrRe
 		return c.Stat(ctx, mountRelPath)
 	}
 	var out kongproto.WSFSSetAttrOutput
-	err := c.callRPC(ctx, "wsfs.setattr", kongproto.WSFSSetAttrInput{
-		WSFSAuth:         c.auth(),
+	err := c.callRPC(ctx, "wsfs.setattr", &kongproto.WSFSSetAttrInput{
 		RootAlias:        rootAlias,
 		Path:             relPath,
 		Mode:             req.Mode,
@@ -730,10 +809,7 @@ func (c *Client) SetAttr(ctx context.Context, mountRelPath string, req SetAttrRe
 		c.recheckMissing(ctx, err, mountRelPath)
 		return kongproto.WSFSStat{}, err
 	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	c.cache.InvalidatePath(rootAlias, relPath)
-	c.cache.PutStat(rootAlias, relPath, out.Stat, false)
+	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return out.Stat, nil
 }
 

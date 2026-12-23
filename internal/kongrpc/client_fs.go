@@ -3,7 +3,6 @@ package kongrpc
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,19 +58,11 @@ func (c *Client) FSGitPullRequests(ctx context.Context, path string) (FSGitPullR
 	return out, err
 }
 
-// tryBinaryUpload streams raw binary attachment bytes over POST /api/fs/upload
-// without Base64 inflation or 512 KiB stop-and-wait RPC round trips. Returns
-// fallback=true when the server does not support the binary endpoint yet.
-func (c *Client) tryBinaryUpload(ctx context.Context, filename, mime string, body io.Reader) (remotePath string, fallback bool, err error) {
-	return c.tryBinaryUploadNode(ctx, "", filename, mime, body)
-}
-
-// tryBinaryUploadNode streams raw binary attachment bytes to target nodeID
-// (empty/"local" targets the ingress gateway directly; peer nodes tunnel over
-// `/api/mesh/node/<nodeID>/api/fs/upload`) across any active Client transport.
-func (c *Client) tryBinaryUploadNode(ctx context.Context, nodeID, filename, mime string, body io.Reader) (remotePath string, fallback bool, err error) {
+// upload streams body to POST /api/fs/upload of the target nodeID (empty is the
+// server itself) and returns where that computer put the file.
+func (c *Client) upload(ctx context.Context, nodeID, filename, mime string, body io.Reader) (string, error) {
 	if c == nil {
-		return "", true, nil
+		return "", ErrNotConnected
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -79,32 +70,27 @@ func (c *Client) tryBinaryUploadNode(ctx context.Context, nodeID, filename, mime
 	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/upload?filename=" + url.QueryEscape(filename)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u, body)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	if mime != "" {
-		req.Header.Set("Content-Type", mime)
-	} else {
-		req.Header.Set("Content-Type", "application/octet-stream")
+	if mime == "" {
+		mime = "application/octet-stream"
 	}
+	req.Header.Set("Content-Type", mime)
 	c.attachClientHTTPHeaders(req)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusForbidden {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return "", true, nil
-	}
 	if resp.StatusCode != http.StatusOK {
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", false, fmt.Errorf("binary upload failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
+		return "", fmt.Errorf("upload failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
 	}
 	var out FSUploadAttachmentOutput
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil {
-		return "", false, err
+		return "", err
 	}
-	return out.Path, false, nil
+	return out.Path, nil
 }
 
 // ImagePreviewMeta describes metadata returned by GET /api/fs/image.
@@ -284,6 +270,9 @@ func (c *Client) DownloadNodeFileStream(ctx context.Context, nodeID, remotePath 
 		return 0, err
 	}
 	c.attachClientHTTPHeaders(req)
+	if c.usesLink() || c.nodePathPrefix(nodeID) != "" {
+		OfferZstd(req.Header)
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return 0, err
@@ -297,7 +286,40 @@ func (c *Client) DownloadNodeFileStream(ctx context.Context, nodeID, remotePath 
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return 0, fmt.Errorf("binary download failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
 	}
-	return io.Copy(dst, resp.Body)
+	body, closeBody, err := plainReader(resp)
+	if err != nil {
+		return 0, err
+	}
+	defer closeBody()
+	return io.Copy(dst, body)
+}
+
+// DownloadFileBytes reads a whole file of the server the client is connected
+// to. One larger than limit is refused.
+func (c *Client) DownloadFileBytes(ctx context.Context, remotePath string, limit int64) ([]byte, error) {
+	dst := &limitedBuffer{left: limit}
+	if _, err := c.DownloadFileStream(ctx, remotePath, dst); err != nil {
+		return nil, err
+	}
+	return dst.Bytes(), nil
+}
+
+// limitedBuffer keeps what is written to it and fails once that exceeds left.
+type limitedBuffer struct {
+	bytes.Buffer
+	left int64
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.left -= int64(len(p)); b.left < 0 {
+		return 0, errors.New("file too large")
+	}
+	return b.Buffer.Write(p)
+}
+
+// ReadFrom keeps io.Copy from filling the buffer past the limit.
+func (b *limitedBuffer) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{b}, r)
 }
 
 // QueryResumableUploadOffset queries how many bytes the server has already
@@ -359,8 +381,8 @@ func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath,
 	if err != nil {
 		return FSUploadAttachmentOutput{}, err
 	}
-	if st.Size() > MaxUploadTotalBytes {
-		return FSUploadAttachmentOutput{}, fmt.Errorf("attachment exceeds %d MiB limit", MaxUploadTotalBytes>>20)
+	if st.Size() > kongproto.MaxUploadTotalBytes {
+		return FSUploadAttachmentOutput{}, fmt.Errorf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20)
 	}
 	var offset int64
 	if strings.TrimSpace(uploadID) != "" {
@@ -410,54 +432,17 @@ func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath,
 	return out, nil
 }
 
-// UploadAttachmentBytes streams `data` to `<StateDir>/uploads/` on the target server
-// using raw binary streaming when supported (falling back to chunked Base64 RPC).
+// UploadAttachmentBytes stores data as a file below `<StateDir>/uploads/` of the
+// target server and returns its path there.
 func (c *Client) UploadAttachmentBytes(ctx context.Context, filename, mime string, data []byte) (string, error) {
-	if int64(len(data)) > MaxUploadTotalBytes {
-		return "", fmt.Errorf("attachment exceeds %d MiB limit", MaxUploadTotalBytes>>20)
+	if int64(len(data)) > kongproto.MaxUploadTotalBytes {
+		return "", fmt.Errorf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20)
 	}
-	if len(data) > 0 {
-		if p, fallback, err := c.tryBinaryUpload(ctx, filename, mime, bytes.NewReader(data)); !fallback {
-			return p, err
-		}
-	}
-	if len(data) == 0 {
-		var out FSUploadAttachmentOutput
-		err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
-			Filename: filename,
-			Mime:     mime,
-			Offset:   0,
-			EOF:      true,
-		}, &out)
-		return out.Path, err
-	}
-	var uploadID, remotePath string
-	for off := 0; off < len(data); off += MaxUploadChunkBytes {
-		end := off + MaxUploadChunkBytes
-		if end > len(data) {
-			end = len(data)
-		}
-		eof := end == len(data)
-		var out FSUploadAttachmentOutput
-		err := c.Call(ctx, "fs.upload_attachment", FSUploadAttachmentInput{
-			UploadID: uploadID,
-			Filename: filename,
-			Mime:     mime,
-			Offset:   int64(off),
-			EOF:      eof,
-			DataB64:  base64.StdEncoding.EncodeToString(data[off:end]),
-		}, &out)
-		if err != nil {
-			return "", err
-		}
-		uploadID = out.UploadID
-		remotePath = out.Path
-	}
-	return remotePath, nil
+	return c.upload(ctx, "", filename, mime, bytes.NewReader(data))
 }
 
-// UploadAttachmentFile streams the file at localPath in <=512 KiB chunks to
-// `<StateDir>/uploads/` on the target server without loading the entire file into memory.
+// UploadAttachmentFile streams the file at localPath to `<StateDir>/uploads/`
+// on the target server without loading it into memory.
 func (c *Client) UploadAttachmentFile(ctx context.Context, localPath, filename, mime string) (string, error) {
 	return c.UploadNodeAttachmentFile(ctx, "", localPath, filename, mime)
 }
@@ -478,68 +463,8 @@ func (c *Client) UploadNodeAttachmentFile(ctx context.Context, nodeID, localPath
 	if st.IsDir() {
 		return "", fmt.Errorf("cannot upload directory %q", localPath)
 	}
-	totalSize := st.Size()
-	if totalSize > MaxUploadTotalBytes {
-		return "", fmt.Errorf("attachment exceeds %d MiB limit", MaxUploadTotalBytes>>20)
+	if st.Size() > kongproto.MaxUploadTotalBytes {
+		return "", fmt.Errorf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20)
 	}
-	target := strings.TrimSpace(nodeID)
-	if totalSize == 0 {
-		var out FSUploadAttachmentOutput
-		err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
-			Filename: filename,
-			Mime:     mime,
-			Offset:   0,
-			EOF:      true,
-		}, &out)
-		return out.Path, err
-	}
-
-	if totalSize > 0 {
-		if p, fallback, uErr := c.tryBinaryUploadNode(ctx, target, filename, mime, f); !fallback {
-			return p, uErr
-		}
-		if _, sErr := f.Seek(0, io.SeekStart); sErr != nil {
-			return "", sErr
-		}
-	}
-
-	buf := make([]byte, MaxUploadChunkBytes)
-	var (
-		uploadID   string
-		remotePath string
-		offset     int64
-	)
-	for {
-		n, rErr := io.ReadFull(f, buf)
-		eof := errors.Is(rErr, io.EOF) || errors.Is(rErr, io.ErrUnexpectedEOF)
-		if rErr != nil && !eof {
-			return "", rErr
-		}
-		if n == 0 && eof {
-			break
-		}
-		if offset+int64(n) > MaxUploadTotalBytes {
-			return "", fmt.Errorf("attachment exceeds %d MiB limit", MaxUploadTotalBytes>>20)
-		}
-		isLast := eof || offset+int64(n) >= totalSize
-		var out FSUploadAttachmentOutput
-		err := c.CallNode(ctx, target, "fs.upload_attachment", FSUploadAttachmentInput{
-			UploadID: uploadID,
-			Filename: filename,
-			Mime:     mime,
-			Offset:   offset,
-			EOF:      isLast,
-			DataB64:  base64.StdEncoding.EncodeToString(buf[:n]),
-		}, &out)
-		if err != nil {
-			return "", err
-		}
-		uploadID = out.UploadID
-		remotePath = out.Path
-		offset += int64(n)
-		if isLast {
-			break
-		}
-	}
-	return remotePath, nil
+	return c.upload(ctx, nodeID, filename, mime, f)
 }

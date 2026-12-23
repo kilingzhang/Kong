@@ -218,7 +218,7 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.usesLink() {
-		offerZstd(req.Header)
+		OfferZstd(req.Header)
 	}
 
 	// The welcome must arrive in time; after it the stream lives as long as
@@ -244,7 +244,7 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 		return time.Time{}, decodeAPIError(resp.StatusCode, data)
 	}
 
-	frames, closeFrames, err := frameReader(resp)
+	frames, closeFrames, err := plainReader(resp)
 	if err != nil {
 		openTimer.Stop()
 		return time.Time{}, err

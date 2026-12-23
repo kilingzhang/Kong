@@ -45,6 +45,64 @@ type requestClock struct {
 	// stallNow is the stall time last asked for, and askedAt when.
 	stallNow time.Duration
 	askedAt  time.Time
+	// opening is when the exchange under way asked for its stream, and
+	// streamWait how long it took to get it; opening is zero once it has it.
+	opening    time.Time
+	streamWait time.Duration
+}
+
+type clockKey struct{}
+
+// openingStream notes that an exchange asks for its stream now, and returns
+// the context to ask with: the dial finds the clock in it.
+func (k *requestClock) openingStream(ctx context.Context) context.Context {
+	k.mu.Lock()
+	k.opening, k.streamWait = time.Now(), 0
+	k.mu.Unlock()
+	return context.WithValue(ctx, clockKey{}, k)
+}
+
+// streamOpened notes that the exchange dialing under ctx has its stream.
+func streamOpened(ctx context.Context) {
+	k, _ := ctx.Value(clockKey{}).(*requestClock)
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	if !k.opening.IsZero() {
+		k.streamWait, k.opening = time.Since(k.opening), time.Time{}
+	}
+	k.mu.Unlock()
+}
+
+// waitedForStream is how long the exchange waited for its stream, and
+// whether it got one.
+func (k *requestClock) waitedForStream() (time.Duration, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.opening.IsZero() {
+		return time.Since(k.opening), false
+	}
+	return k.streamWait, true
+}
+
+// noStreamError is the failure of a request whose budget passed before it had
+// a stream. The other device never saw it, so it says nothing about that
+// device.
+type noStreamError struct{ *kongproto.APIError }
+
+func (e noStreamError) Unwrap() error { return e.APIError }
+
+// exchangeError maps a failed exchange on k to a transport error and notes in
+// timing how long it waited for its stream.
+func (k *requestClock) exchangeError(err error, timing *RequestTiming) error {
+	wait, opened := k.waitedForStream()
+	timing.StreamWait = wait
+	err = transportError(k.ctx, err)
+	if apiErr, ok := kongproto.AsAPIError(err); ok && !opened && apiErr.Code == kongproto.ErrCodeDeadlineExceeded {
+		return noStreamError{kongproto.ErrDeadlineExceeded("no stream was free on the link within the budget")}
+	}
+	return err
 }
 
 // newClock starts the clock of a request with budget (zero for none), for a

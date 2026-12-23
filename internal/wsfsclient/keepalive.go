@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/kongproto"
@@ -17,15 +19,39 @@ import (
 // another program wrote on the host does not stay stale here until its
 // cached copy grows old.
 
+// writeOrder tells which of the changes made here is the newest.
+type writeOrder struct {
+	// newest is the highest number the host gave a change.
+	newest atomic.Uint64
+	// mu keeps the newest reply's view of a path from being replaced by an
+	// older one's.
+	mu sync.Mutex
+}
+
 func (c *Client) recordWriteSeq(seq uint64) {
 	for {
-		cur := c.maxWriteSeq.Load()
+		cur := c.writes.newest.Load()
 		if seq <= cur {
 			return
 		}
-		if c.maxWriteSeq.CompareAndSwap(cur, seq) {
+		if c.writes.newest.CompareAndSwap(cur, seq) {
 			return
 		}
+	}
+}
+
+// changed takes in the reply to a change of one path. Several can be under way
+// at once and their replies arrive in any order, so only the newest one says
+// what the path looks like now. After an older one the path is looked up again.
+func (c *Client) changed(rootAlias, relPath string, st kongproto.WSFSStat, writeSeq, gen uint64) {
+	c.observeGen(gen)
+	c.writes.mu.Lock()
+	defer c.writes.mu.Unlock()
+	newest := writeSeq >= c.writes.newest.Load()
+	c.recordWriteSeq(writeSeq)
+	c.cache.InvalidatePath(rootAlias, relPath)
+	if newest {
+		c.cache.PutStat(rootAlias, relPath, st, false)
 	}
 }
 
@@ -42,7 +68,8 @@ func (c *Client) observeGen(gen uint64) {
 }
 
 func (c *Client) runRenewLoop(ctx context.Context) {
-	var lastAttempt time.Time
+	var lastAttempt, awaySince time.Time
+	toldAway := false
 	timer := time.NewTimer(defaultLeaseRenewInterval)
 	defer timer.Stop()
 	for {
@@ -56,23 +83,43 @@ func (c *Client) runRenewLoop(ctx context.Context) {
 			return
 		}
 		// Requests keep failing while the host is away, and each one wakes
-		// this loop. The gap keeps that from becoming a tight loop; the
-		// timer still asks again on its own.
-		if time.Since(lastAttempt) < renewMinGap {
+		// this loop. The gap keeps that from becoming a tight loop. What woke
+		// it waits for the end of the gap: it can be that a turn ended.
+		if gap := renewMinGap - time.Since(lastAttempt); gap > 0 {
+			timer.Reset(gap)
 			continue
 		}
 		lastAttempt = time.Now()
 		c.renewal.mu.Lock()
 		err := c.renew(ctx)
+		if isLeaseGone(err) && c.reattach != nil {
+			// The host restarted. It gives the workspace again unless it no
+			// longer has it for this session.
+			err = c.attachAgain(ctx)
+		}
 		c.renewal.mu.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
 		if isLeaseGone(err) {
-			// The host no longer has this lease: it restarted, or the
-			// session let go of the workspace.
+			// The session let go of the workspace, or the host has it no
+			// more.
 			c.revoke()
 			return
+		}
+		switch {
+		case err == nil:
+			awaySince = time.Time{}
+		case awaySince.IsZero():
+			awaySince = lastAttempt
+		case !toldAway && time.Since(awaySince) > c.awayAfter:
+			toldAway = true
+			if c.onAway != nil {
+				go c.onAway()
+			}
+		}
+		if err == nil {
+			toldAway = false
 		}
 		wait := defaultLeaseRenewInterval
 		if err != nil {
@@ -95,7 +142,8 @@ func (c *Client) runChangesLoop(ctx context.Context) {
 		if c.ended(ctx) {
 			return
 		}
-		rc, err := c.transport.OpenChangesStream(ctx, c.att.AttachmentID, c.att.CapabilityToken)
+		auth := c.auth()
+		rc, err := c.transport.OpenChangesStream(ctx, auth.AttachmentID, auth.CapabilityToken)
 		if err != nil {
 			// The host may be away, or it may have let the lease run out.
 			// Either way a renewal is what reopens the stream.
@@ -153,6 +201,12 @@ func (c *Client) handleChangeEvent(ev kongproto.WSFSChangeEvent) {
 		}
 		c.streamGen.Store(ev.WorkspaceGen)
 	case "revoked":
+		if c.reattach != nil {
+			// The host stops, or took the workspace back. Asking for it again
+			// tells which.
+			c.kickRenew()
+			return
+		}
 		c.revoke()
 	case "changes":
 		c.streamGen.Store(ev.WorkspaceGen)
@@ -166,7 +220,7 @@ func (c *Client) handleChangeEvent(ev kongproto.WSFSChangeEvent) {
 		// arrives before that reply. Taking it for a change of the host
 		// would correct the mount to the size the file had in the middle of
 		// a program's writes.
-		if ev.OriginAttachmentID == c.att.AttachmentID && ev.OriginWriteSeq > 0 {
+		if ev.OriginAttachmentID == c.lease.Load().AttachmentID && ev.OriginWriteSeq > 0 {
 			return
 		}
 		if len(ev.ChangedPaths) > 0 {

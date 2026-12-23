@@ -2,7 +2,6 @@ package kongd
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"kong/internal/daemonctl"
@@ -581,29 +580,5 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 	}
 	if !strings.Contains(gitDiff.Diff, "+Modified line") {
 		t.Fatalf("expected +Modified line in diff, got %q", gitDiff.Diff)
-	}
-
-	// 4. fs.upload_attachment (2 chunks)
-	var up1, up2 kongrpc.FSUploadAttachmentOutput
-	if err := cli.Call(ctx, "fs.upload_attachment", kongrpc.FSUploadAttachmentInput{
-		Filename: "notes.txt",
-		DataB64:  base64.StdEncoding.EncodeToString([]byte("chunk-1-")),
-		Offset:   0,
-		EOF:      false,
-	}, &up1); err != nil {
-		t.Fatalf("upload chunk 1: %v", err)
-	}
-	if err := cli.Call(ctx, "fs.upload_attachment", kongrpc.FSUploadAttachmentInput{
-		UploadID: up1.UploadID,
-		Filename: "notes.txt",
-		DataB64:  base64.StdEncoding.EncodeToString([]byte("chunk-2")),
-		Offset:   int64(len("chunk-1-")),
-		EOF:      true,
-	}, &up2); err != nil {
-		t.Fatalf("upload chunk 2: %v", err)
-	}
-	uploadedBytes, err := os.ReadFile(up2.Path)
-	if err != nil || string(uploadedBytes) != "chunk-1-chunk-2" || !up2.Completed {
-		t.Fatalf("unexpected uploaded attachment content: %q (completed=%v err=%v)", string(uploadedBytes), up2.Completed, err)
 	}
 }

@@ -44,6 +44,8 @@ type RequestRecord struct {
 type RequestTiming struct {
 	// Queued is how long it waited for its lane.
 	Queued time.Duration
+	// StreamWait is how long it then waited for a stream on the link.
+	StreamWait time.Duration
 	// ReplyStart is when the reply began, from the start; zero when no
 	// reply came.
 	ReplyStart time.Duration
@@ -81,6 +83,7 @@ func (r RequestRecord) Entry(device string) kongproto.RequestJournalEntry {
 		Outcome:      r.Outcome,
 		Path:         r.Path,
 		QueuedMs:     r.Timing.Queued.Milliseconds(),
+		StreamWaitMs: r.Timing.StreamWait.Milliseconds(),
 		ReplyStartMs: r.Timing.ReplyStart.Milliseconds(),
 		HandlerMs:    r.Timing.Handler.Milliseconds(),
 		ReplyBytes:   r.Timing.ReplyBytes,
@@ -180,6 +183,9 @@ func (c *Client) requestRoad(node string) (string, int64) {
 // sentence. An error a forwarder passed on keeps the names it came with.
 func (c *Client) describeFailure(node string, err error) error {
 	apiErr, ok := err.(*kongproto.APIError)
+	if none, is := err.(noStreamError); is {
+		apiErr, ok = none.APIError, true
+	}
 	if !ok || apiErr == nil || !kongproto.IsTransportErrorCode(apiErr.Code) || apiErr.Device != "" {
 		return err
 	}

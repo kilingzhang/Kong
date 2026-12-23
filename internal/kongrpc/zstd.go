@@ -1,21 +1,25 @@
 package kongrpc
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"kong/internal/kongproto"
 )
 
 // Replies and events frames to another device travel compressed with zstd
 // when the request offers it (Accept-Encoding). A device that does not know
 // the offer ignores it and replies plainly, so nothing else depends on it.
+// Requests travel compressed once the server has offered the same in a reply.
 
 const (
 	// encodingZstd is the Accept-Encoding and Content-Encoding token.
 	encodingZstd = "zstd"
-	// minCompressBytes is the smallest reply worth compressing.
+	// minCompressBytes is the smallest body worth compressing.
 	minCompressBytes = 1024
 	// frameWindowBytes bounds what an events stream's compressor and
 	// decompressor hold, so each stream costs little memory.
@@ -23,11 +27,27 @@ const (
 )
 
 var (
-	replyEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
-	replyDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(maxReplyBytes))
+	// The default level leaves pictures and archives, which travel as base64
+	// in JSON, a third larger than they are. This one brings them back to
+	// about their own size for 0.2 ms more per 256 KiB.
+	bodyEncoder, _    = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderConcurrency(4))
+	replyDecoder, _   = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(maxReplyBytes))
+	requestDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(kongproto.MaxRequestBytes))
 )
 
-// OffersZstd reports whether a request accepts zstd replies.
+// compressBody returns body compressed, or false when that gains nothing.
+func compressBody(body []byte) ([]byte, bool) {
+	if len(body) < minCompressBytes {
+		return body, false
+	}
+	small := bodyEncoder.EncodeAll(body, make([]byte, 0, len(body)/4))
+	if len(small) >= len(body) {
+		return body, false
+	}
+	return small, true
+}
+
+// OffersZstd reports whether the sender of h accepts zstd.
 func OffersZstd(h http.Header) bool {
 	for _, v := range h.Values("Accept-Encoding") {
 		for tok := range strings.SplitSeq(v, ",") {
@@ -40,12 +60,13 @@ func OffersZstd(h http.Header) bool {
 	return false
 }
 
-// offerZstd marks a request as accepting zstd replies.
-func offerZstd(h http.Header) {
+// OfferZstd marks a request as accepting zstd replies, and a reply as coming
+// from a server that accepts zstd requests.
+func OfferZstd(h http.Header) {
 	h.Set("Accept-Encoding", encodingZstd)
 }
 
-// isZstd reports whether a reply is zstd compressed.
+// isZstd reports whether the body that came with h is zstd compressed.
 func isZstd(h http.Header) bool {
 	return strings.EqualFold(strings.TrimSpace(h.Get("Content-Encoding")), encodingZstd)
 }
@@ -55,9 +76,11 @@ func isZstd(h http.Header) bool {
 func WriteReply(w http.ResponseWriter, r *http.Request, status int, body []byte) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
-	if len(body) >= minCompressBytes && r != nil && OffersZstd(r.Header) {
-		body = replyEncoder.EncodeAll(body, make([]byte, 0, len(body)/4))
-		h.Set("Content-Encoding", encodingZstd)
+	if r != nil && OffersZstd(r.Header) {
+		var smaller bool
+		if body, smaller = compressBody(body); smaller {
+			h.Set("Content-Encoding", encodingZstd)
+		}
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
@@ -70,6 +93,54 @@ func DecodeReply(h http.Header, data []byte) ([]byte, error) {
 		return data, nil
 	}
 	return replyDecoder.DecodeAll(data, nil)
+}
+
+// DecodeRequest returns a request's body as JSON, decompressing it when its
+// header says it is compressed. One that is larger than
+// kongproto.MaxRequestBytes once decompressed is refused as too large.
+func DecodeRequest(h http.Header, data []byte) ([]byte, error) {
+	if !isZstd(h) {
+		return data, nil
+	}
+	plain, err := requestDecoder.DecodeAll(data, nil)
+	if errors.Is(err, zstd.ErrDecoderSizeExceeded) || errors.Is(err, zstd.ErrWindowSizeExceeded) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeTooLarge, http.StatusRequestEntityTooLarge, "request exceeds the size limit")
+	}
+	if err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, "request could not be decompressed: "+err.Error())
+	}
+	return plain, nil
+}
+
+// WriteTextFile writes a whole text file as the reply, compressed on the way.
+// It returns false, having written nothing, when the request did not offer
+// that, asks for a part of the file, or the file is small or not text.
+func WriteTextFile(w http.ResponseWriter, r *http.Request, file io.ReadSeeker, size int64) (bool, error) {
+	if r.Method != http.MethodGet || r.Header.Get("Range") != "" || size < minCompressBytes || !OffersZstd(r.Header) {
+		return false, nil
+	}
+	head := make([]byte, 512)
+	n, err := io.ReadFull(file, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return false, err
+	}
+	if !strings.HasPrefix(http.DetectContentType(head[:n]), "text/") {
+		return false, nil
+	}
+	enc, err := zstd.NewWriter(w, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(frameWindowBytes))
+	if err != nil {
+		return false, err
+	}
+	w.Header().Set("Content-Encoding", encodingZstd)
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(enc, file); err != nil {
+		// Without the end of the frame the receiver knows the file is cut.
+		return true, err
+	}
+	return true, enc.Close()
 }
 
 // FrameWriter compresses an events stream. Each Flush ends a block, so the
@@ -117,8 +188,9 @@ func (fw *FrameWriter) Close() {
 	}
 }
 
-// frameReader returns the events stream's body as plain frames.
-func frameReader(resp *http.Response) (io.Reader, func(), error) {
+// plainReader returns a body that arrives bit by bit, such as the events
+// stream's frames or a file, decompressed when its header says so.
+func plainReader(resp *http.Response) (io.Reader, func(), error) {
 	if !isZstd(resp.Header) {
 		return resp.Body, func() {}, nil
 	}

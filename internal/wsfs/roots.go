@@ -65,8 +65,11 @@ type Lease struct {
 	awake        bool
 	releaseSleep func()
 
-	mu          sync.Mutex
-	writeSeq    uint64
+	mu       sync.Mutex
+	writeSeq uint64
+	// numberMu makes the number of a change follow the order in which the
+	// changed file was looked at.
+	numberMu    sync.Mutex
 	writeWaitCh chan struct{}
 	idempKeys   map[string]kongproto.WSFSWriteOutput
 	idempOrder  []string

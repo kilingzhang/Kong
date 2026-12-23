@@ -395,7 +395,6 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 	if wErr == nil && in.Mode != nil && *in.Mode != 0 {
 		_ = f.Chmod(fs.FileMode(*in.Mode).Perm())
 	}
-	info, statErr := f.Stat()
 	if wErr == nil {
 		// A mount leaves the flush to wsfs.sync: flushing on every small
 		// write costs a disk round trip each, as a local disk does not.
@@ -403,15 +402,22 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 			_ = f.Sync()
 		}
 	}
+	var info fs.FileInfo
+	var seq, gen uint64
+	if wErr == nil {
+		// Several writes to one file can run at once. Looking at the file
+		// and numbering the write together makes the highest number carry
+		// the newest size and date.
+		lease.numberMu.Lock()
+		if info, wErr = f.Stat(); wErr == nil {
+			seq, gen = lease.bumpWrite(t.rel)
+		}
+		lease.numberMu.Unlock()
+	}
 	_ = f.Close()
 	if wErr != nil {
 		return kongproto.WSFSWriteOutput{}, wErr
 	}
-	if statErr != nil {
-		return kongproto.WSFSWriteOutput{}, statErr
-	}
-
-	seq, gen := lease.bumpWrite(t.rel)
 	out := kongproto.WSFSWriteOutput{
 		Written:      written,
 		WriteSeq:     seq,
@@ -643,12 +649,16 @@ func (s *LeaseStore) SetAttr(in kongproto.WSFSSetAttrInput) (kongproto.WSFSSetAt
 			if err != nil {
 				return kongproto.WSFSSetAttrOutput{}, err
 			}
-			info, err = lstatTarget(t)
-			if err != nil {
-				return kongproto.WSFSSetAttrOutput{}, err
-			}
 		}
 	}
+	// As in Write, the look at the file and the number belong together.
+	lease.numberMu.Lock()
+	if info, err = lstatTarget(t); err != nil {
+		lease.numberMu.Unlock()
+		return kongproto.WSFSSetAttrOutput{}, err
+	}
+	seq, gen := lease.bumpWrite(t.rel)
+	lease.numberMu.Unlock()
 	symTarget := ""
 	if info.Mode()&fs.ModeSymlink != 0 {
 		if t.isWildcard {
@@ -657,7 +667,6 @@ func (s *LeaseStore) SetAttr(in kongproto.WSFSSetAttrInput) (kongproto.WSFSSetAt
 			symTarget, _ = t.root.Readlink(t.rel)
 		}
 	}
-	seq, gen := lease.bumpWrite(t.rel)
 	return kongproto.WSFSSetAttrOutput{
 		WriteSeq:     seq,
 		WorkspaceGen: gen,

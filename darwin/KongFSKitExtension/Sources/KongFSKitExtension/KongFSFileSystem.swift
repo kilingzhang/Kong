@@ -169,6 +169,9 @@ final class KongFSItem: FSItem {
 /// the others.
 @available(macOS 15.4, *)
 class KongFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations {
+    /// How many pieces of one write travel at once, half of the bridge's
+    /// connections.
+    private static let writesAtOnce = 4
     fileprivate static let workQueue = DispatchQueue(label: "app.kong.fskit.operations", attributes: .concurrent)
 
     let bridge: SocketBridgeClient
@@ -835,29 +838,68 @@ class KongFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations 
         trace("write", path)
         #endif
         Self.workQueue.async { [self] in
-            var written = 0
-            var start = contents.startIndex
-            while start < contents.endIndex {
-                let end = min(start + SocketBridgeClient.ioChunkBytes, contents.endIndex)
-                do {
-                    try bridge.write(
-                        path,
-                        offset: Int64(offset) + Int64(written),
-                        data: contents.subdata(in: start..<end),
-                        create: false,
-                        truncate: false,
-                        exclusive: false,
-                        mode: nil
-                    )
-                } catch {
-                    reply(written, error)
-                    return
+            let pieces = WritePieces(count: (contents.count + SocketBridgeClient.ioChunkBytes - 1) / SocketBridgeClient.ioChunkBytes)
+            // Several pieces travel at once. The program hears back when all
+            // of them have arrived.
+            DispatchQueue.concurrentPerform(iterations: min(pieces.count, Self.writesAtOnce)) { _ in
+                while let piece = pieces.next() {
+                    let from = piece * SocketBridgeClient.ioChunkBytes
+                    let to = min(from + SocketBridgeClient.ioChunkBytes, contents.count)
+                    do {
+                        try bridge.write(
+                            path,
+                            offset: Int64(offset) + Int64(from),
+                            data: contents.subdata(in: (contents.startIndex + from)..<(contents.startIndex + to)),
+                            create: false,
+                            truncate: false,
+                            exclusive: false,
+                            mode: nil
+                        )
+                    } catch {
+                        pieces.failed(piece, error)
+                    }
                 }
-                written += end - start
-                start = end
             }
-            reply(written, nil)
+            if let (piece, error) = pieces.firstFailure {
+                // Everything before the first piece that failed was written.
+                reply(piece * SocketBridgeClient.ioChunkBytes, error)
+                return
+            }
+            reply(contents.count, nil)
         }
+    }
+}
+
+/// Hands out the pieces of one write in order. After a failure it hands out no
+/// more, so the pieces before the first one that failed all went out.
+private final class WritePieces: @unchecked Sendable {
+    let count: Int
+    private let lock = NSLock()
+    private var taken = 0
+    private var failure: (piece: Int, error: Error)?
+
+    init(count: Int) {
+        self.count = count
+    }
+
+    func next() -> Int? {
+        lock.withLock {
+            guard failure == nil, taken < count else { return nil }
+            taken += 1
+            return taken - 1
+        }
+    }
+
+    func failed(_ piece: Int, _ error: Error) {
+        lock.withLock {
+            if failure == nil || piece < failure!.piece {
+                failure = (piece, error)
+            }
+        }
+    }
+
+    var firstFailure: (Int, Error)? {
+        lock.withLock { failure.map { ($0.piece, $0.error) } }
     }
 }
 

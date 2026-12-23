@@ -3,6 +3,7 @@ package kongrpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -141,7 +142,7 @@ func judge(err error, replied bool) outcome {
 		return outcomeAnswered
 	}
 	apiErr, ok := kongproto.AsAPIError(err)
-	if !ok {
+	if !ok || errors.As(err, new(noStreamError)) {
 		return outcomeUnknown
 	}
 	if replied {

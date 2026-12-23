@@ -66,8 +66,12 @@ type MeshTranslateInvokeInput struct {
 	Text        string                   `json:"text"`
 	Batch       []translate.BatchSegment `json:"batch,omitempty"`
 	ContextHint string                   `json:"context_hint,omitempty"`
-	Learning    bool                     `json:"learning,omitempty"`
-	Force       bool                     `json:"force,omitempty"`
+	// Document says Batch is consecutive pieces of one Markdown document. Each
+	// is cached on its own, and one that could not be translated comes back
+	// "". A server from before it answers the batch as any other.
+	Document bool `json:"document,omitempty"`
+	Learning bool `json:"learning,omitempty"`
+	Force    bool `json:"force,omitempty"`
 }
 
 type MeshTranslateInvokeOutput struct {

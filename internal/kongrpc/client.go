@@ -105,6 +105,9 @@ type Client struct {
 	// id is chosen here and names this client to the server for its whole
 	// life, across reopened events streams.
 	id string
+	// peerTakesZstd is whether the server's last reply offered to take
+	// compressed requests.
+	peerTakesZstd atomic.Bool
 
 	clientLinkState
 	nodeClientState
@@ -427,7 +430,11 @@ func (c *Client) sessionHTTP() *http.Client {
 		c.rpc = &http.Client{
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					return c.dialLane(ctx, meshconn.LaneFrom(ctx))
+					conn, err := c.dialLane(ctx, meshconn.LaneFrom(ctx))
+					if err == nil {
+						streamOpened(ctx)
+					}
+					return conn, err
 				},
 				DisableKeepAlives:   onLink,
 				MaxIdleConnsPerHost: 8,
