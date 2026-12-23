@@ -370,7 +370,7 @@ func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSi
 		return
 	}
 	ui.Row(c.Key(key)).Height(20).Padding(0, 8).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(max(11, m.FontSize-2)).FontWeight(500).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
 	})
 }
 
@@ -384,7 +384,7 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 	group := s.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := kit.Progress(group, "settled-open", s.shelves.SettledExpanded, s.h.Motion(), c)
 	rowsTopY := sec.sectionY + 3 + s.h.TouchControlSize(c, RowHeight) + 1
-	group.Children(func() {
+	kit.HoldSelection(c, group, func() {
 		s.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
 			key: "sidebar-settled-hdr", label: tx.SidebarSettledShelf(), count: len(settled), prog: prog,
 			onToggle: func() { s.shelves.SettledExpanded = !s.shelves.SettledExpanded },
@@ -394,9 +394,9 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 			const rowGap = 1
 			clip := ui.Column(c.Key("sidebar-settled-rows")).MinWidth(0).Shrink(0)
 			var content ui.Element
-			clip.Children(func() {
+			kit.HoldSelection(c, clip, func() {
 				content = ui.Column(c.Key("sidebar-settled-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
-				content.Children(func() {
+				kit.HoldSelection(c, content, func() {
 					if len(settled) == 0 {
 						ui.Row(c.Key("sidebar-settled-empty")).Height(28).Padding(0, 10).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, tx.AgentSettledEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta).SingleLine()

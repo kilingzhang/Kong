@@ -184,19 +184,6 @@ func (ctrl *Controller) AssistantDisplayTextForRender(item ItemSnapshot) string 
 				Example:    p.Example,
 			})
 		}
-		highlighted := translate.HighlightExpressions(item.Text, phrases)
-		ctrl.Mu.Lock()
-		if ctrl.HighlightCache == nil || len(ctrl.HighlightCache) > 256 {
-			ctrl.HighlightCache = make(map[string]HighlightCacheEntry)
-		}
-		ctrl.HighlightCache[cacheKey] = HighlightCacheEntry{
-			TextLen:     len(item.Text),
-			UpdatedAtMs: ov.UpdatedAtMs,
-			PhraseCount: len(ov.Phrases),
-			Highlighted: highlighted,
-		}
-		ctrl.Mu.Unlock()
-		return highlighted
 	}
 	return item.Text
 }

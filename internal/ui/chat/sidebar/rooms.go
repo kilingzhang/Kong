@@ -158,7 +158,7 @@ func (s *Controller) renderRoomRow(c *ui.Context, spec agentSidebarSessionRowSpe
 		s.h.EnterPhoneThreadView()
 		s.h.OpenRoom(key)
 	}
-	row.Children(func() {
+	kit.HoldSelection(c, row, func() {
 		if spec.active && !phoneRoot {
 			sel := ui.Box(c.Key("sidebar-active-glide-" + spec.keyPrefix + r.Key)).Absolute().Fill().ZIndex(-1).Radius(radius).IgnoreInput(true)
 			kit.PaintSidebarSelection(t, p, rc.flags.glass, sel)

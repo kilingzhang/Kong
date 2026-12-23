@@ -209,14 +209,14 @@ func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sideba
 		grpCol := s.agentSidebarDrawer(c, baseSec.p, "sidebar-proj-grp-"+grp.id)
 		prog := kit.Progress(grpCol, "proj-open-"+grp.id, !collapsed, s.h.Motion(), c)
 		rowsTopY := curY + 3 + hdrH + 1
-		grpCol.Children(func() {
+		kit.HoldSelection(c, grpCol, func() {
 			s.renderDesktopProjectGroupHeader(c, baseSec, grp, prog)
 			if !collapsed || prog > 0.005 {
 				clip := ui.Column(c.Key("sidebar-proj-rows-" + grp.id)).MinWidth(0).Shrink(0)
 				var content ui.Element
-				clip.Children(func() {
+				kit.HoldSelection(c, clip, func() {
 					content = ui.Column(c.Key("sidebar-proj-content-" + grp.id)).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
-					content.Children(func() {
+					kit.HoldSelection(c, content, func() {
 						s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 							t:               baseSec.t,
 							p:               baseSec.p,

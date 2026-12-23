@@ -306,14 +306,7 @@ func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales
 		}
 		ui.Video(c, player).Fill().Fit(ui.Contain)
 		if !ready || buffering {
-			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-				kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.86))
-				lbl := tx.FilePreviewVideoLoading()
-				if buffering {
-					lbl = tx.FilePreviewVideoBuffering()
-				}
-				ui.Text(c, lbl).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
-			})
+			kit.RenderVideoWaiting(c, tx, buffering)
 		} else if !playing {
 			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
 				badge := ui.Box(c.Key("kong-video-center-play")).Size(56, 56).Radius(28).Center().

@@ -335,7 +335,7 @@ func (w *Controller) renderNewTaskProjectGroup(
 								row.Background(p.Pressed)
 							}
 							kit.ApplyHoverColorTransition(c, row)
-							row.Children(func() {
+							kit.HoldSelection(c, row, func() {
 								if selected {
 									glide := ui.Box(c.Key("new-task-proj-glide-" + projItem.ID)).
 										Absolute().Fill().ZIndex(-1).Background(rowBg).IgnoreInput(true)

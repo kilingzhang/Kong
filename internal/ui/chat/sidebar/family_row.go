@@ -79,7 +79,7 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 	dropHover := s.attachFamilyCardDropTarget(c, card, fam, cardRadius, p, expanded, spec.drag)
 	prog := kit.Progress(card, "fam-open-"+parent.ID, expanded, s.h.Motion(), c)
 
-	card.Children(func() {
+	kit.HoldSelection(c, card, func() {
 		s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{
 			t:               t,
 			p:               p,
@@ -106,13 +106,13 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 			visibleChildren, foldedQuiet := s.splitFamilyVisibleChildren(fam, spec.activeSessionID)
 			clip := ui.Column(c.Key(keyPrefix + "fam-children-" + parent.ID)).FillWidth().MinWidth(0).Shrink(0)
 			var content ui.Element
-			clip.Children(func() {
+			kit.HoldSelection(c, clip, func() {
 				content = ui.Column(c.Key(keyPrefix+"fam-content-"+parent.ID)).
 					FillWidth().MinWidth(0).
 					Padding(childTopPad, 0, 0, 0).Shrink(0)
-				content.Children(func() {
-					ui.Column(c.Key(keyPrefix + "fam-rows-" + parent.ID)).
-						FillWidth().MinWidth(0).Gap(childGap).Shrink(0).Children(func() {
+				kit.HoldSelection(c, content, func() {
+					kit.HoldSelection(c, ui.Column(c.Key(keyPrefix+"fam-rows-"+parent.ID)).
+						FillWidth().MinWidth(0).Gap(childGap).Shrink(0), func() {
 						for i := range visibleChildren {
 							child := visibleChildren[i]
 							s.renderAgentSessionRow(c, agentSidebarSessionRowSpec{

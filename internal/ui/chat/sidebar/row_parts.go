@@ -218,7 +218,7 @@ func (s *Controller) buildSidebarSessionRowElement(
 		dropHover = s.attachStandaloneRowDropTarget(c, row, sess, rc.sessRadius, p)
 	}
 
-	row.Children(func() {
+	kit.HoldSelection(c, row, func() {
 		if active && !phoneRoot {
 			selBg := ui.Box(c.Key("sidebar-active-glide-" + keyPrefix + sess.ID)).
 				Absolute().Fill().ZIndex(-1).Radius(rc.sessRadius).IgnoreInput(true)

@@ -580,7 +580,7 @@ func (s *Controller) renderDesktopTriageBar(
 				}
 				kit.ApplyHoverColorTransition(c, btn)
 				kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
-				btn.Children(func() {
+				kit.HoldSelection(c, btn, func() {
 					if active {
 						glideBg := ui.Box(c.Key("sidebar-triage-glide-" + spec.key)).
 							Absolute().Fill().ZIndex(-1).Radius(7).Background(activeBg).IgnoreInput(true)
@@ -647,7 +647,7 @@ func (s *Controller) renderDesktopTriageBar(
 func (s *Controller) renderAgentAttentionShelf(c *ui.Context, sec sidebarSectionArgs) {
 	const rowGap = float32(2)
 	rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + rowGap
-	ui.Column(c.Key("sidebar-attention-section")).Gap(rowGap).MinWidth(0).Shrink(0).Children(func() {
+	kit.HoldSelection(c, ui.Column(c.Key("sidebar-attention-section")).Gap(rowGap).MinWidth(0).Shrink(0), func() {
 		s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-attention-hdr", sec.tx.SidebarAttentionShelf(), len(sec.families), nil)
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
@@ -671,7 +671,7 @@ func (s *Controller) renderAgentAttentionShelf(c *ui.Context, sec sidebarSection
 func (s *Controller) renderDesktopRunningShelf(c *ui.Context, sec sidebarSectionArgs, key string) {
 	const shelfGap = float32(2)
 	rowsTopY := sec.sectionY + s.sidebarShelfHeaderHeight() + shelfGap
-	ui.Column(c.Key(key)).Gap(shelfGap).MinWidth(0).Shrink(0).Children(func() {
+	kit.HoldSelection(c, ui.Column(c.Key(key)).Gap(shelfGap).MinWidth(0).Shrink(0), func() {
 		s.renderDesktopShelfHeaderWithCount(c, sec, "sidebar-working-hdr", sec.tx.SidebarWorkingShelf(), len(sec.families), nil)
 		s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 			t:               sec.t,
@@ -702,7 +702,7 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 	if !expanded {
 		alerts = s.summarizeBucketAlerts(pinned)
 	}
-	group.Children(func() {
+	kit.HoldSelection(c, group, func() {
 		s.renderAgentDrawerHeader(c, sec, agentSidebarDrawerHeaderSpec{
 			key:      "sidebar-pinned-hdr",
 			label:    sec.tx.SidebarPinnedShelf(),
@@ -714,9 +714,9 @@ func (s *Controller) renderAgentDesktopPinnedDrawer(c *ui.Context, sec sidebarSe
 		if expanded || prog > 0.005 {
 			clip := ui.Column(c.Key("sidebar-pinned-rows")).MinWidth(0).Shrink(0)
 			var content ui.Element
-			clip.Children(func() {
+			kit.HoldSelection(c, clip, func() {
 				content = ui.Column(c.Key("sidebar-pinned-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
-				content.Children(func() {
+				kit.HoldSelection(c, content, func() {
 					s.renderAgentSidebarFamilyRows(c, agentSidebarFamilyRowsArgs{
 						t:               sec.t,
 						p:               sec.p,

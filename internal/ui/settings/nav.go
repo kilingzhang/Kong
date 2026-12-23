@@ -133,7 +133,7 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 		kit.ApplyHoverColorTransition(c, row)
 		kit.ApplyTouchPressScale(c, row, 0.985, s.host.MotionDisabled(c))
 	}
-	row.Children(func() {
+	kit.HoldSelection(c, row, func() {
 		if useSharedGlide {
 			glide := ui.Box(c.Key("settings-cat-glide-" + category.ID + keySuffix)).
 				Absolute().Fill().ZIndex(-1).Radius(rowRadius).Background(selected).IgnoreInput(true)

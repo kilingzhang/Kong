@@ -450,6 +450,19 @@ func ApplyCollapseTransition(c *ui.Context, el ui.Element) ui.Element {
 	})
 }
 
+// ApplyFadeEnter lets el come in softly where something else stood a moment
+// ago. What is there as its parent first shows stands at once.
+func ApplyFadeEnter(c *ui.Context, el ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return el
+	}
+	return el.Transition(ui.ElementTransition{
+		Duration: 220 * time.Millisecond,
+		Ease:     MotionEaseOut,
+		Enter:    &ui.Motion{Opacity: 0},
+	})
+}
+
 // ApplyHoverColorTransition smoothly interpolates background, border, and
 // shadow changes on interactive surfaces (buttons, rows, chips, inputs) so
 // pointer hover and focus states never snap abruptly, while keeping zero cost
@@ -474,8 +487,14 @@ func ApplyHoverColorTransition(c *ui.Context, el ui.Element) ui.Element {
 // the previously selected element to the newly selected one using MyGo's
 // matched geometry transition, with spring interruptibility and zero idle cost.
 // The backdrop is always ordered below flow siblings via ZIndex(-1).
+//
+// Every element between the gliding ones and their closest common parent
+// takes its children with HoldSelection.
 func ApplySharedSelectionMatch(c *ui.Context, el ui.Element, matchKey any) ui.Element {
 	el.ZIndex(-1)
+	if c != nil {
+		*selectionsBuilt(c)++
+	}
 	if c == nil || matchKey == nil || MotionContextDisabled(c) {
 		return el
 	}
@@ -488,6 +507,63 @@ func ApplySharedSelectionMatch(c *ui.Context, el ui.Element, matchKey any) ui.El
 		Shadows:   true,
 		Animation: &anim,
 	})
+}
+
+// loadingShowsAfter is how long something loads before a sign of it shows. A
+// spinner that comes and goes sooner reads as a flicker, not as progress.
+const loadingShowsAfter = 200 * time.Millisecond
+
+type loadingSinceKey struct{}
+
+// LoadingLasts reports whether loading, told in every frame, has gone on long
+// enough to show. el is an element that stays while the loading comes and goes.
+func LoadingLasts(c *ui.Context, el ui.Element, loading bool) bool {
+	since := ui.Local(el, loadingSinceKey{}, func() time.Time { return time.Time{} })
+	if !loading {
+		*since = time.Time{}
+		return false
+	}
+	now := c.Now()
+	if since.IsZero() {
+		*since = now
+	}
+	if left := loadingShowsAfter - now.Sub(*since); left > 0 {
+		c.After(left)
+		return false
+	}
+	return true
+}
+
+// ShowLoadingLate keeps el, a view shown only while its content loads, unseen
+// at first, so that content arriving at once does not flash a spinner.
+func ShowLoadingLate(c *ui.Context, el ui.Element) ui.Element {
+	if !LoadingLasts(c, el, true) {
+		el.Opacity(0)
+	}
+	return el
+}
+
+type selectionsBuiltKey struct{}
+
+// selectionsBuilt counts the shared highlights built in the window.
+func selectionsBuilt(c *ui.Context) *int {
+	return ui.Local(c.Root(), selectionsBuiltKey{}, func() int { return 0 })
+}
+
+// HoldSelection gives el its children, as el.Children does, for an element
+// that may hold the highlight of ApplySharedSelectionMatch, as a row of a
+// list or a section of rows. The highlight starts its glide over the row it
+// leaves, and a ZIndex orders only siblings: the element holding it paints
+// under its own siblings, so that the highlight passes behind their text
+// instead of wiping it out on the way.
+func HoldSelection(c *ui.Context, el ui.Element, children func()) ui.Element {
+	built := selectionsBuilt(c)
+	before := *built
+	el.Children(children)
+	if *built != before {
+		el.ZIndex(-1)
+	}
+	return el
 }
 
 // ApplySmoothSizeTransition springs an element's width, height, colors, and

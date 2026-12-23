@@ -68,6 +68,15 @@ func RenderChatBubble(c *ui.Context, key any, b ChatBubble) ui.Element {
 	return el.AlignSelf(ui.Start).Radius(above, bubbleRadius, bubbleRadius, below)
 }
 
+// InUserBubble draws what stands in the user's bubble, which is dark in both
+// appearances. p is the dark palette the app shows.
+func InUserBubble(c *ui.Context, p Palette, draw func(t *ui.Theme, p Palette)) {
+	t := *DarkThemeLike(c.Theme(), p)
+	_, p.Text = BubbleColors(true, true)
+	t.Text = p.Text
+	ui.Themed(c, &t).MinWidth(0).Background(ui.Transparent).Children(func() { draw(&t, p) })
+}
+
 // RenderSpeaker puts body next to the place for the picture of who speaks: on
 // the left for the bot, on the right for the user. The place stays empty when
 // picture is nil, so that everything one speaker says lines up.

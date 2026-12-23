@@ -171,10 +171,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				Background: backdrop,
 			}).Fill()
 			if !ready {
-				ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-					kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, .82))
-					ui.Text(c, tx.FilePreviewVideoLoading()).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
-				})
+				kit.RenderVideoWaiting(c, tx, false)
 			} else {
 				stage := ui.ButtonBase(c.Key("fp-video-stage-" + blockID)).Absolute().Fill().Label(playLabel)
 				stage.OnClick(togglePlay)

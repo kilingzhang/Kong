@@ -429,7 +429,7 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 		tabFg = p.Text
 	}
 	disableTabMotion := kit.MotionDisabled(w.host.Motion(), c)
-	tabRow.Children(func() {
+	kit.HoldSelection(c, tabRow, func() {
 		if isActive {
 			glide := ui.Box(c.Key("rp-tab-glide-" + surfItem.ID)).
 				Absolute().Fill().ZIndex(-1).Radius(8).Background(surf.RowSelected).IgnoreInput(true)

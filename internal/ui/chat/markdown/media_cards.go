@@ -263,14 +263,7 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 				ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
 			})
 		} else if !ready || buffering {
-			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-				kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.85))
-				lbl := tx.FilePreviewVideoLoading()
-				if buffering {
-					lbl = tx.FilePreviewVideoBuffering()
-				}
-				ui.Text(c, lbl).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).SingleLine()
-			})
+			kit.RenderVideoWaiting(c, tx, buffering)
 		} else if !playing {
 			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
 				ui.Box(c).Size(44, 44).Radius(22).Center().

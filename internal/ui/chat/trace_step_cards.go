@@ -106,7 +106,7 @@ func (a *Controller) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentS
 			if selected {
 				fg = p.Accent
 			}
-			btn.Children(func() {
+			kit.HoldSelection(c, btn, func() {
 				if selected {
 					glide := ui.Box(c.Key("review-tgt-glide-"+opt.Kind)).Absolute().Fill().ZIndex(-1).Radius(9).
 						Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38)).IgnoreInput(true)

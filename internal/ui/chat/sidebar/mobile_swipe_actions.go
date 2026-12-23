@@ -606,7 +606,7 @@ func (s *Controller) mobileSwipeRowWrap(
 	if scrollGate && !isOpen {
 		if _, active := listSt.ActiveRows[spec.RowKey]; !active {
 			host := ui.Box(c.Key(spec.RowKey + "-swipe-host")).FillWidth().Radius(spec.SessRadius).Shrink(0)
-			host.Children(func() {
+			kit.HoldSelection(c, host, func() {
 				_, _ = buildRow(host, ui.Color{}, func() bool {
 					if listSt.OpenKey != "" && listSt.OpenKey != spec.RowKey {
 						listSt.OpenKey = ""
@@ -683,7 +683,7 @@ func (s *Controller) mobileSwipeRowWrap(
 	}
 
 	opaqueBacking := mobileSwipeOpaqueBacking(t, p)
-	host.Children(func() {
+	kit.HoldSelection(c, host, func() {
 		fgBg := ui.Color{}
 		if rowSt.LastShownX < -0.1 || rowSt.Offset.X < -0.1 || isOpen || rowSt.WasDragging || rowSt.CommitAnim.Committing != "" {
 			fgBg = opaqueBacking

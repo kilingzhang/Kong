@@ -482,14 +482,7 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 					ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
 				})
 			} else if !ready || buffering {
-				ui.Column(c).Fill().Center().Gap(8).Children(func() {
-					kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, .82))
-					label := tx.FilePreviewVideoLoading()
-					if buffering {
-						label = tx.FilePreviewVideoBuffering()
-					}
-					ui.Text(c, label).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
-				})
+				kit.RenderVideoWaiting(c, tx, buffering)
 			}
 		})
 		ex.renderFilePreviewVideoControls(c, args, player, openLightbox)
@@ -537,6 +530,15 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 			Radius:     8,
 			Background: p.Canvas,
 		})
+		if fp.richView.docErr != "" {
+			kit.ProblemOver{
+				Key: "fp-doc-err-" + blockID, Message: pathfmt.ShortenHomeInText(fp.richView.docErr), Inset: 10,
+				Dismiss: tx.AgentDismissNotice(), OnDismiss: func() {
+					fp.richView.docErr = ""
+					ex.host.InvalidateAllWindows()
+				},
+			}.Render(c)
+		}
 	})
 }
 

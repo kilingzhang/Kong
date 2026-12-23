@@ -353,8 +353,9 @@ func (ex *Controller) renderExplorerDesktopActions(c *ui.Context, rc *explorerRe
 			refreshBtn.Background(p.Hover)
 		}
 		kit.ApplyHoverColorTransition(c, refreshBtn)
+		loading := kit.LoadingLasts(c, refreshBtn, len(ep.loading) > 0)
 		refreshBtn.Children(func() {
-			if len(ep.loading) > 0 {
+			if loading {
 				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
 			} else {
 				kit.RefreshIcon.StandardView(c, p.Muted)
