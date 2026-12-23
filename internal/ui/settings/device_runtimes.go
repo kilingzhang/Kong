@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -32,8 +31,9 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 	switch driver {
 	case agentproto.EngineCodex:
 		if sid == kit.LocalServerID {
-			var reqBusy, loading bool
+			var reqBusy, loading, loaded bool
 			if rt.CodexBin != nil {
+				loaded = rt.CodexBin.BinaryLoaded
 				reqBusy = rt.CodexBin.BinaryReqBusy
 				loading = rt.CodexBin.BinaryLoading
 			}
@@ -41,6 +41,7 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 				State:   s.CurrentCodexBinaryState(),
 				ReqBusy: reqBusy,
 				Loading: loading,
+				Loaded:  loaded,
 			}
 		}
 		if r := s.RemoteDeviceSettings(sid); r != nil {
@@ -53,12 +54,14 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 				State:   st,
 				ReqBusy: r.CodexAgyBins.CodexBinaryBusy,
 				Loading: r.CodexAgyBins.CodexBinaryLoading,
+				Loaded:  r.CodexAgyBins.CodexBinaryLoaded,
 			}
 		}
 	case agentproto.EngineAntigravity:
 		if sid == kit.LocalServerID {
-			var reqBusy, loading bool
+			var reqBusy, loading, loaded bool
 			if rt.AgyBin != nil {
+				loaded = rt.AgyBin.AgyBinaryLoaded
 				reqBusy = rt.AgyBin.AgyBinaryReqBusy
 				loading = rt.AgyBin.AgyBinaryLoading
 			}
@@ -66,6 +69,7 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 				State:   s.CurrentAntigravityBinaryState(),
 				ReqBusy: reqBusy,
 				Loading: loading,
+				Loaded:  loaded,
 			}
 		}
 		if r := s.RemoteDeviceSettings(sid); r != nil {
@@ -78,18 +82,22 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 				State:   st,
 				ReqBusy: r.CodexAgyBins.AgyBinaryBusy,
 				Loading: r.CodexAgyBins.AgyBinaryLoading,
+				Loaded:  r.CodexAgyBins.AgyBinaryLoaded,
 			}
 		}
 	default:
 		if sid == kit.LocalServerID {
 			var st agentproto.ProviderBinaryState
-			var reqBusy, loading bool
+			var reqBusy, loading, loaded bool
 			if gw != nil {
 				gw.EnsureExtCLIMaps()
 				st = gw.CurrentExternalCLIBinaryState(driver)
 			}
 			if rt.ExtBin != nil {
 				reqBusy = rt.ExtBin.ExtBinaryReqBusy[driver]
+				if loaded = rt.ExtBin.ExtBinaryLoaded[driver]; loaded {
+					st = rt.ExtBin.ExtBinaries[driver]
+				}
 			}
 			if rt.AgyBin != nil {
 				loading = rt.AgyBin.ExtBinaryLoading
@@ -98,6 +106,7 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 				State:   st,
 				ReqBusy: reqBusy,
 				Loading: loading,
+				Loaded:  loaded,
 			}
 		}
 		if r := s.RemoteDeviceSettings(sid); r != nil {
@@ -110,6 +119,7 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 				State:   st,
 				ReqBusy: r.ExtKongBins.ExtCLIBusy[driver],
 				Loading: r.ExtKongBins.ExtCLILoading,
+				Loaded:  r.ExtKongBins.ExtCLILoaded,
 			}
 		}
 	}
@@ -118,54 +128,15 @@ func (s *Controller) cliRuntimeBinarySnapshotForServer(serverID, driver string) 
 	}
 }
 
-func (s *Controller) cliRuntimeAccountHintsForServer(tx locales.Messages, serverID string) CLIRuntimeAccountHints {
-	sid := kit.NormalizeServerID(serverID)
-	var out CLIRuntimeAccountHints
-	if cst, ok := s.ClaudeStatusForServer(sid); ok {
-		if cst.AuthStatus == agentproto.ClaudeAuthStatusAuthenticated {
-			out.ClaudeHint = strings.TrimSpace(cst.Account.AccountLabel)
-			if out.ClaudeHint == "" {
-				out.ClaudeHint = tx.ClaudeAccountStatusSignedIn()
-			}
-		}
-	}
-	if ast, ok := s.host.AntigravityStatusForServer(sid); ok {
-		if ast.Account.SignedIn {
-			out.AgyHint = strings.TrimSpace(ast.Account.AccountLabel)
-			if out.AgyHint == "" {
-				out.AgyHint = tx.ServerSignedIn()
-			}
-		}
-	}
-	if pi := s.piProviderStateFor(sid); pi.Loaded {
-		if pi.Status.AuthStatus == agentproto.ExternalCLIAuthAuthenticated {
-			if len(pi.Status.AuthProviders) > 0 {
-				out.PiHint = strings.TrimSpace(pi.Status.AuthProviders[0].Provider)
-			}
-			if out.PiHint == "" {
-				out.PiHint = tx.ServerSignedIn()
-			}
-		}
-	}
-	return out
-}
-
 func (s *Controller) cliRuntimeUpdatePolicyForServer(serverID string) (string, float64) {
 	sid := kit.NormalizeServerID(serverID)
-	prefDoc := s.host.Prefs()
-	policyVal := prefDoc.Integrations.RuntimeUpdatePolicy
-	intervalVal := prefDoc.Integrations.RuntimeCheckIntervalHours
 	if sid != kit.LocalServerID {
-		if r := s.RemoteDeviceSettings(sid); r != nil {
-			if r.CodexAgyBins.CodexBinary.Config.UpdatePolicy != "" {
-				policyVal = r.CodexAgyBins.CodexBinary.Config.UpdatePolicy
-			}
-			if r.CodexAgyBins.CodexBinary.Config.CheckIntervalHours > 0 {
-				intervalVal = r.CodexAgyBins.CodexBinary.Config.CheckIntervalHours
-			}
+		if nc, ok := s.host.NodeConfigFor(sid); ok {
+			return nc.Integrations.RuntimeUpdatePolicy, nc.Integrations.RuntimeCheckIntervalHours
 		}
 	}
-	return policyVal, intervalVal
+	integ := s.host.Prefs().Integrations
+	return integ.RuntimeUpdatePolicy, integ.RuntimeCheckIntervalHours
 }
 
 func (s *Controller) RunTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
@@ -330,133 +301,58 @@ func (s *Controller) RunTargetBinaryRPC(driver, method string, payload any, time
 	})
 }
 
+// ConfigureRuntimeUpdatePolicyForTargets changes the one update setting of each
+// computer the settings page edits. Each computer applies it to all its agents.
 func (s *Controller) ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64) {
-	autoUpdate := policy == agentproto.BinaryUpdatePolicyAuto
-	sids := s.SettingsMutationServerIDs()
-	if slices.Contains(sids, kit.LocalServerID) {
-		prefDoc := s.host.Prefs()
-		prefDoc.Integrations.RuntimeUpdatePolicy = policy
-		prefDoc.Integrations.RuntimeCheckIntervalHours = intervalHours
-		prefDoc.Integrations.AutoUpdateEngines = autoUpdate
-		s.CLIRuntimeUpdatePreferencesChanged()
-	}
-	remoteIDs := make([]string, 0, len(sids))
-	for _, sid := range sids {
-		if sid != kit.LocalServerID {
-			remoteIDs = append(remoteIDs, sid)
+	for _, sid := range s.SettingsMutationServerIDs() {
+		if sid == kit.LocalServerID {
+			prefDoc := s.host.Prefs()
+			prefDoc.Integrations.RuntimeUpdatePolicy = policy
+			prefDoc.Integrations.RuntimeCheckIntervalHours = intervalHours
+			prefDoc.Integrations.Normalize()
+			s.host.PreferencesChanged()
+			s.SyncLocalIntegrationsNodeConfig()
+			continue
 		}
+		s.setRemoteUpdatePolicy(sid, policy, intervalHours)
 	}
-	if len(remoteIDs) == 0 {
-		return
-	}
-	s.configureRemoteRuntimePolicies(remoteIDs, policy, intervalHours, false)
 }
 
+func (s *Controller) setRemoteUpdatePolicy(serverID, policy string, intervalHours float64) {
+	s.host.MutateNodeConfigAsync(serverID, func(nc *kongproto.NodeConfig) {
+		nc.Integrations.RuntimeUpdatePolicy = policy
+		nc.Integrations.RuntimeCheckIntervalHours = intervalHours
+	})
+}
+
+// ResetRemoteRuntimePolicies puts another computer's agent CLIs back to the
+// defaults: found automatically, stable channel, updated automatically.
 func (s *Controller) ResetRemoteRuntimePolicies(serverID string) {
 	sid := kit.NormalizeServerID(serverID)
-	if sid == kit.LocalServerID {
-		return
-	}
-	s.configureRemoteRuntimePolicies([]string{sid}, agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours, true)
-}
-
-func (s *Controller) configureRemoteRuntimePolicies(remoteIDs []string, policy string, intervalHours float64, resetBinaryMode bool) {
 	gw := s.host.GWMgr()
-	if gw == nil {
+	if sid == kit.LocalServerID || gw == nil {
 		return
 	}
-	autoUpdate := policy == agentproto.BinaryUpdatePolicyAuto
-	type binCfgSnapshot struct {
-		codex agentproto.ProviderBinaryConfig
-		agy   agentproto.ProviderBinaryConfig
-	}
-	snaps := make(map[string]binCfgSnapshot, len(remoteIDs))
-	for _, sid := range remoteIDs {
-		codexCfg := agentproto.ProviderBinaryConfig{
-			Mode:               agentproto.BinaryModeAuto,
-			Channel:            agentproto.BinaryChannelStable,
-			AutoUpdateEngines:  autoUpdate,
-			UpdatePolicy:       policy,
-			CheckIntervalHours: intervalHours,
-		}
-		agyCfg := codexCfg
-		if !resetBinaryMode {
-			if st := s.RemoteDeviceSettings(sid); st != nil {
-				if st.CodexAgyBins.CodexBinary.Config.Mode != "" {
-					codexCfg.Mode = st.CodexAgyBins.CodexBinary.Config.Mode
-					codexCfg.CustomBinaryPath = st.CodexAgyBins.CodexBinary.Config.CustomBinaryPath
-					if st.CodexAgyBins.CodexBinary.Config.Channel != "" {
-						codexCfg.Channel = st.CodexAgyBins.CodexBinary.Config.Channel
-					}
-				}
-				if st.CodexAgyBins.AgyBinary.Config.Mode != "" {
-					agyCfg.Mode = st.CodexAgyBins.AgyBinary.Config.Mode
-					agyCfg.CustomBinaryPath = st.CodexAgyBins.AgyBinary.Config.CustomBinaryPath
-					if st.CodexAgyBins.AgyBinary.Config.Channel != "" {
-						agyCfg.Channel = st.CodexAgyBins.AgyBinary.Config.Channel
-					}
-				}
-			}
-		}
-		snaps[sid] = binCfgSnapshot{codex: codexCfg, agy: agyCfg}
-	}
-
-	s.FanOutDeviceMutationTimeout(remoteIDs, 20*time.Second, func(ctx context.Context, sid string) error {
-		reportErr := func(err error) error {
-			if err != nil {
-				gw.RunServerMain(func() {
+	s.setRemoteUpdatePolicy(sid, agentproto.BinaryUpdatePolicyAuto, agentproto.DefaultBinaryCheckIntervalHours)
+	s.FanOutDeviceMutationTimeout([]string{sid}, 20*time.Second, func(ctx context.Context, sid string) error {
+		cfg := agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeAuto, Channel: agentproto.BinaryChannelStable}
+		for _, eng := range []string{agentproto.EngineCodex, agentproto.EngineAntigravity} {
+			var out agentproto.ProviderBinaryState
+			err := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": eng, "config": cfg}, &out)
+			gw.RunServerMain(func() {
+				if err != nil {
 					s.host.QueueToast("error", err.Error(), "")
-					s.host.InvalidateAllWindows()
-				})
+				} else if st := s.RemoteDeviceSettings(sid); st != nil && eng == agentproto.EngineCodex {
+					s.ApplyRemoteCodexBinaryState(sid, st, out)
+				} else if st != nil {
+					s.ApplyRemoteAntigravityBinaryState(sid, st, out)
+				}
+				s.host.InvalidateAllWindows()
+			})
+			if err != nil {
+				return err
 			}
-			return err
 		}
-		if !gw.HasControlBackendFor(sid) {
-			return reportErr(fmt.Errorf("offline"))
-		}
-		snap := snaps[sid]
-		var cOut agentproto.ProviderBinaryState
-		if err := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
-			return reportErr(err)
-		}
-		var aOut agentproto.ProviderBinaryState
-		agyErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
-		var extMap map[string]agentproto.ProviderBinaryState
-		extErr := gw.CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{
-			"driver":               "*",
-			"update_policy":        policy,
-			"check_interval_hours": intervalHours,
-		}, &extMap)
-		if agyErr != nil {
-			_ = reportErr(agyErr)
-		} else if extErr != nil {
-			_ = reportErr(extErr)
-		}
-		gw.RunServerMain(func() {
-			if r := s.RemoteDeviceSettings(sid); r != nil {
-				if cOut.Driver != "" {
-					r.CodexAgyBins.CodexBinary = cOut
-					r.CodexAgyBins.CodexBinaryLoaded = true
-				}
-				if aOut.Driver != "" {
-					r.CodexAgyBins.AgyBinary = aOut
-					r.CodexAgyBins.AgyBinaryLoaded = true
-				}
-				if len(extMap) > 0 {
-					r.ExtKongBins.ExtCLIs = extMap
-					r.ExtKongBins.ExtCLILoaded = true
-					for _, b := range extMap {
-						s.MirrorRemoteExternalCLIBinary(sid, b)
-					}
-				}
-				s.host.MutateNodeConfigAsync(sid, func(nc *kongproto.NodeConfig) {
-					nc.Integrations.RuntimeUpdatePolicy = policy
-					nc.Integrations.RuntimeCheckIntervalHours = intervalHours
-					nc.Integrations.AutoUpdateEngines = autoUpdate
-				})
-			}
-			s.host.InvalidateAllWindows()
-		})
 		return nil
 	})
 }

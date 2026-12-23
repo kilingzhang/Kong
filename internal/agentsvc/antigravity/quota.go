@@ -78,6 +78,7 @@ type antigravityQuotaState struct {
 	cachedAt         time.Time
 	latchedModelPath string
 	signedOutPath    string
+	loginCheckedAt   time.Time
 }
 
 type agyACPQuotaBucket struct {

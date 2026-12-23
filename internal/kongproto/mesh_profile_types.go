@@ -229,7 +229,6 @@ type NodeConfig struct {
 }
 
 type NodeIntegrationsConfig struct {
-	AutoUpdateEngines         bool     `json:"auto_update_engines"`
 	RuntimeUpdatePolicy       string   `json:"runtime_update_policy,omitempty"`
 	RuntimeCheckIntervalHours float64  `json:"runtime_check_interval_hours,omitempty"`
 	AgentMode                 string   `json:"codex_mode,omitempty"`
@@ -357,8 +356,7 @@ func DefaultNodeConfig(network ServerSettings) NodeConfig {
 			Mode: ProxyModeSystem,
 		},
 		Integrations: NodeIntegrationsConfig{
-			AutoUpdateEngines:         false,
-			RuntimeUpdatePolicy:       "check",
+			RuntimeUpdatePolicy:       "auto",
 			RuntimeCheckIntervalHours: 1,
 			AgentMode:                 "auto",
 			AgentChannel:              "stable",

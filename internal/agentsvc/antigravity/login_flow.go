@@ -240,6 +240,7 @@ func (d *Driver) finalizeAntigravityLoginSuccess(loginCtx context.Context, flow 
 		d.agy.auth.loginFlow = nil
 	}
 	d.agy.auth.persisted.ExplicitLoggedOut = false
+	d.agy.auth.persisted.RefusedLogin = ""
 	d.agy.auth.persisted.SignedIn = true
 	if tierName := authRes.TierName(); tierName != "" && strings.TrimSpace(d.agy.auth.persisted.AccountLabel) == "" {
 		d.agy.auth.persisted.AccountLabel = tierName
@@ -391,6 +392,7 @@ func (d *Driver) logout(ctx context.Context) (agentproto.AntigravityStatus, erro
 		detachedThreads = append(detachedThreads, tid)
 	}
 	d.agy.auth.persisted.ExplicitLoggedOut = true
+	d.agy.auth.persisted.RefusedLogin = ""
 	d.agy.auth.persisted.SignedIn = false
 	d.agy.auth.persisted.AccountLabel = ""
 	if d.agy.auth.persisted.Method == agentproto.AntigravityAuthGeminiAPIKey || d.agy.auth.persisted.Method == agentproto.AntigravityAuthAgentPlatform {
@@ -574,7 +576,7 @@ func (d *Driver) refreshModels(ctx context.Context) (agentproto.AntigravityStatu
 		var cacheToRemove string
 		d.agy.rt.mu.Lock()
 		if isAntigravityAuthRequiredError(authErr) {
-			cacheToRemove = d.clearAntigravityAccountMetadataLocked()
+			cacheToRemove = d.clearAntigravityAccountMetadataLocked(authErr)
 		}
 		d.agy.auth.lastErr = authErr.Error()
 		d.agy.rt.mu.Unlock()

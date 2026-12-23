@@ -32,6 +32,31 @@ type BinaryOpTracker struct {
 	ErrorKind     string
 	ErrorDetail   string
 	OpCancel      context.CancelFunc
+
+	// failedVersion and failedRuns remember updates that did not work out, so
+	// automatic updates do not repeat a broken one every hour.
+	failedVersion string
+	failedRuns    int
+}
+
+// maxAutoUpdateRuns is how often one version may fail before automatic updates
+// leave it to the user.
+const maxAutoUpdateRuns = 2
+
+// MayAutoUpdate reports whether version may be installed without the user asking.
+// A version that kept failing, or whose update the user cancelled, may not.
+func (t *BinaryOpTracker) MayAutoUpdate(version string) bool {
+	return t.failedVersion != strings.TrimSpace(version) || t.failedRuns < maxAutoUpdateRuns
+}
+
+func (t *BinaryOpTracker) noteUpdateEnded(runs int) {
+	if t.TargetVersion == "" || !t.IsActive() || t.Phase == agentproto.BinaryPhaseChecking || t.Phase == agentproto.BinaryPhaseRemoving {
+		return
+	}
+	if t.failedVersion != t.TargetVersion {
+		t.failedVersion, t.failedRuns = t.TargetVersion, 0
+	}
+	t.failedRuns += runs
 }
 
 // EffectivePhase returns the tracked phase or BinaryPhaseIdle when empty.
@@ -62,9 +87,12 @@ func (t *BinaryOpTracker) Begin(phase, targetVersion, progressLine string, total
 	return opID
 }
 
-// BeginSync enters a synchronous active phase (such as checking or removing) without assigning a new opID.
+// BeginSync enters a synchronous active phase (such as checking or removing).
+// It carries no operation ID, so its failure is not taken for that of an earlier update.
 func (t *BinaryOpTracker) BeginSync(phase, progressLine string) {
 	t.Phase = phase
+	t.OperationID = ""
+	t.TargetVersion = ""
 	t.ProgressLine = progressLine
 	t.ErrorKind = ""
 	t.ErrorDetail = ""
@@ -122,6 +150,7 @@ func (t *BinaryOpTracker) FinishErr(opID string, spec BinaryOpErrSpec) bool {
 	if t.OperationID != opID || t.Phase == agentproto.BinaryPhaseCancelled {
 		return false
 	}
+	t.noteUpdateEnded(1)
 	// A deadline is always a failure, never a user cancellation, even when the
 	// caller has no dedicated timeout display string.
 	if errors.Is(spec.CtxErr, context.DeadlineExceeded) || errors.Is(spec.Err, context.DeadlineExceeded) {
@@ -155,7 +184,7 @@ func (t *BinaryOpTracker) MarkAdoptedSucceeded() {
 	t.ErrorDetail = ""
 }
 
-// CompleteCheck clears a synchronous update-check phase back to idle without discarding op history.
+// CompleteCheck clears a synchronous update-check phase back to idle.
 func (t *BinaryOpTracker) CompleteCheck() {
 	t.Phase = agentproto.BinaryPhaseIdle
 	t.ErrorKind = ""
@@ -164,6 +193,7 @@ func (t *BinaryOpTracker) CompleteCheck() {
 
 // Fail records a terminal failure error kind and detail for a synchronous operation.
 func (t *BinaryOpTracker) Fail(kind, detail string) {
+	t.noteUpdateEnded(1)
 	t.Phase = agentproto.BinaryPhaseFailed
 	t.ProgressLine = ""
 	t.ErrorKind = kind
@@ -197,6 +227,7 @@ func (t *BinaryOpTracker) Cancel(operationID, cancelDetail string) (context.Canc
 		return nil, newBinaryOpError("cancel_stale", "This installation is no longer current.", nil)
 	}
 	cancel := t.TakeCancel()
+	t.noteUpdateEnded(maxAutoUpdateRuns)
 	t.Phase = agentproto.BinaryPhaseCancelled
 	t.ErrorKind = "cancelled"
 	t.ErrorDetail = cancelDetail

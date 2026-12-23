@@ -39,11 +39,11 @@ type extCLIRuntimeState struct {
 	onStateChanged    func(agentproto.ProviderBinaryState)
 	mu                sync.Mutex
 	runtimes          map[string]*extCLIRuntimeEntry
-	updatePolicy     string
-	checkIntervalHrs float64
-	auto             *binmgr.AutoCheckScheduler
-	dedup            *binmgr.BroadcastDedup
-	probes           *binmgr.ProbeCache
+	updatePolicy      string
+	checkIntervalHrs  float64
+	auto              *binmgr.AutoCheckScheduler
+	dedup             *binmgr.BroadcastDedup
+	probes            *binmgr.ProbeCache
 	modelsMu          sync.Mutex
 	modelsCache       map[string]cachedExtEngineModels
 	modelsDiskLoaded  bool

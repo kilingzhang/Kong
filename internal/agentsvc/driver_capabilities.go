@@ -455,21 +455,11 @@ func (s *Service) ProviderBinaryStatus(ctx context.Context, driver string) (agen
 	return s.ExternalCLIBinaryStatus(ctx, eng)
 }
 
-// ProviderBinaryConfigure updates binary configuration for driver (or "*" for shared external CLI policy).
-func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cfg agentproto.ProviderBinaryConfig, sharedPolicy string, sharedHours float64) (any, error) {
-	trimmed := strings.TrimSpace(driver)
-	if trimmed == "" || trimmed == "*" {
-		pol := sharedPolicy
-		if pol == "" {
-			pol = cfg.UpdatePolicy
-		}
-		hrs := sharedHours
-		if hrs <= 0 {
-			hrs = cfg.CheckIntervalHours
-		}
-		return s.ConfigureExternalCLISharedPolicy(ctx, pol, hrs), nil
-	}
-	eng := agentproto.NormalizeEngine(trimmed)
+// ProviderBinaryConfigure updates which binary driver runs.
+// The update setting in cfg is ignored: it belongs to the whole computer, see ConfigureCLIUpdatePolicy.
+func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
+	cfg.UpdatePolicy, cfg.CheckIntervalHours = s.cliUpdatePolicy()
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.ConfigureBinary(ctx, cfg)

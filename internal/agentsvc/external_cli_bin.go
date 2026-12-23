@@ -116,7 +116,7 @@ const externalCLIsConfigKey = "external_clis"
 
 func (s *Service) initExternalCLIManager() {
 	s.extCLI.mu.Lock()
-	s.extCLI.updatePolicy = agentproto.BinaryUpdatePolicyCheck
+	s.extCLI.updatePolicy = agentproto.BinaryUpdatePolicyAuto
 	s.extCLI.checkIntervalHrs = agentproto.DefaultBinaryCheckIntervalHours
 	for _, drv := range agentproto.ExternalCLIDrivers {
 		s.extCLI.runtimes[drv] = &extCLIRuntimeEntry{
@@ -267,13 +267,22 @@ func (s *Service) runScheduledExternalCLIAutoCheck() {
 	}
 	s.extCLI.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), autoCheckTimeout)
 	defer cancel()
-	_ = s.MaybeAutoCheckExternalCLIBinaries(ctx, true)
+	states := s.MaybeAutoCheckExternalCLIBinaries(ctx, false)
 
 	s.extCLI.mu.Lock()
 	if !s.closed.Load() {
 		s.rescheduleExternalCLIAutoCheckLocked(binaryAutoScheduleNextInterval)
+		waiting := false
+		for drv, st := range states {
+			rt := s.extCLI.runtimes[drv]
+			waiting = waiting || rt != nil && AutoUpdateWanted(st, &rt.Op)
+		}
+		if waiting && s.shouldScheduleExternalCLIAutoCheckLocked() {
+			interval := s.effectiveBinaryCheckInterval(agentproto.ProviderBinaryConfig{CheckIntervalHours: s.extCLI.checkIntervalHrs})
+			s.extCLI.auto.Reschedule(AutoUpdateBusyRetry(interval), s.runScheduledExternalCLIAutoCheck)
+		}
 	}
 	s.extCLI.mu.Unlock()
 }
@@ -309,8 +318,8 @@ func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (a
 	return st, nil
 }
 
-// ConfigureExternalCLISharedPolicy updates UpdatePolicy and CheckIntervalHours across all external CLI runtimes.
-func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]agentproto.ProviderBinaryState {
+// configureExternalCLISharedPolicy updates UpdatePolicy and CheckIntervalHours across all external CLI runtimes.
+func (s *Service) configureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]agentproto.ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -327,24 +336,24 @@ func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy s
 	for _, rt := range s.extCLI.runtimes {
 		rt.Config.UpdatePolicy = norm.UpdatePolicy
 		rt.Config.CheckIntervalHours = norm.CheckIntervalHours
-		rt.Config.AutoUpdateEngines = norm.AutoUpdateEngines
 	}
 	_ = s.saveExternalCLIConfigLocked()
 	if scheduleChanged {
 		s.rescheduleExternalCLIAutoCheckLocked(binaryAutoScheduleConfigChange)
 	}
+	promotedToAuto = promotedToAuto && s.shouldScheduleExternalCLIAutoCheckLocked()
 	s.extCLI.mu.Unlock()
 
 	states := s.ExternalCLIRuntimesStatus(ctx)
 	for _, drv := range agentproto.ExternalCLIDrivers {
 		st := states[drv]
-		if promotedToAuto && st.Installed && st.UpdateAvailable && st.CanUpdate && st.ActiveSessionCount == 0 && !isBinaryPhaseActive(st.Phase) {
+		if promotedToAuto && s.externalCLIAutoUpdateReady(st) {
 			if upSt, err := s.StartExternalCLIBinaryUpdate(ctx, drv); err == nil {
 				states[drv] = upSt
 				continue
 			}
 		}
-		s.maybeBroadcastExternalCLIState(st)
+		s.showExternalCLIState(st)
 	}
 	return states
 }
@@ -375,7 +384,6 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 	for _, other := range s.extCLI.runtimes {
 		other.Config.UpdatePolicy = nextCfg.UpdatePolicy
 		other.Config.CheckIntervalHours = nextCfg.CheckIntervalHours
-		other.Config.AutoUpdateEngines = nextCfg.AutoUpdateEngines
 	}
 	if binChanged {
 		rt.Op.ResetFailedToIdle()
@@ -426,7 +434,7 @@ func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force b
 		}
 		overdue := force || cur.LastCheckedAt <= 0 || time.Since(time.UnixMilli(cur.LastCheckedAt)) >= interval
 		if !overdue {
-			if policy == agentproto.BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
+			if s.externalCLIAutoUpdateReady(cur) {
 				if upSt, err := s.StartExternalCLIBinaryUpdate(ctx, drv); err == nil {
 					states[drv] = upSt
 				}
@@ -436,7 +444,7 @@ func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force b
 		checked, err := s.CheckExternalCLIBinaryUpdates(ctx, drv)
 		if err == nil {
 			states[drv] = checked
-			if policy == agentproto.BinaryUpdatePolicyAuto && checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
+			if s.externalCLIAutoUpdateReady(checked) {
 				if upSt, uErr := s.StartExternalCLIBinaryUpdate(ctx, drv); uErr == nil {
 					states[drv] = upSt
 				}
@@ -444,6 +452,13 @@ func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force b
 		}
 	}
 	return states
+}
+
+func (s *Service) externalCLIAutoUpdateReady(st agentproto.ProviderBinaryState) bool {
+	s.extCLI.mu.Lock()
+	defer s.extCLI.mu.Unlock()
+	rt := s.extCLI.runtimes[st.Driver]
+	return rt != nil && st.ActiveSessionCount == 0 && AutoUpdateWanted(st, &rt.Op)
 }
 
 // CheckExternalCLIBinaryUpdates queries the upstream channel or package manager for the newest release of driver.

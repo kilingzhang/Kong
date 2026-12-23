@@ -177,7 +177,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		res, err := s.agent.ProviderBinaryConfigure(ctx, in.Driver, in.Config, in.UpdatePolicy, in.CheckIntervalHours)
+		res, err := s.agent.ProviderBinaryConfigure(ctx, in.Driver, in.Config)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

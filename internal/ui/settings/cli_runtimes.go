@@ -13,7 +13,7 @@ import (
 )
 
 type CLIRuntimesUIState struct {
-	MoreExpanded       bool
+	AddExpanded        bool // the agents that are not installed are listed
 	CodexConfirmOpen   bool
 	CodexConfirmCancel ui.Handle
 	AgyConfirmOpen     bool
@@ -22,6 +22,9 @@ type CLIRuntimesUIState struct {
 	ExtConfirmCancel   ui.Handle
 	ExtConfirmDriver   string
 }
+
+// checkUpdatesTimeout leaves room for a refresh of Homebrew's package lists.
+const checkUpdatesTimeout = 2 * time.Minute
 
 type cliRuntimeRowSpec struct {
 	keyPrefix          string
@@ -43,12 +46,6 @@ type cliRuntimeRowSpec struct {
 	onCheck            func()
 	onCancel           func()
 	onConfirmUninstall func()
-}
-
-type cliRuntimeRowRenderOpts struct {
-	summaryMode bool
-	subpage     string
-	accountHint string
 }
 
 type runtimeUninstallDialogArgs struct {
@@ -252,17 +249,13 @@ func (s *Controller) externalCLIRowSpec(tx locales.Messages, driver string) cliR
 			s.RunTargetBinaryRPC(drv, "provider.binary.update", map[string]any{"driver": drv}, 15*time.Second)
 		},
 		onCheck: func() {
-			s.RunTargetBinaryRPC(drv, "provider.binary.check_updates", map[string]any{"driver": drv}, 25*time.Second)
+			s.RunTargetBinaryRPC(drv, "provider.binary.check_updates", map[string]any{"driver": drv}, checkUpdatesTimeout)
 		},
 		onCancel: func() {
 			s.RunTargetBinaryRPC(drv, "provider.binary.cancel", map[string]any{"driver": drv, "operation_id": opID}, 10*time.Second)
 		},
 		onConfirmUninstall: func() { s.ConfirmExternalCLIUninstall(drv) },
 	}
-}
-
-func shouldAutoShowSecondaryCLI(st agentproto.ProviderBinaryState) bool {
-	return st.Installed || kit.BinaryPhaseActive(st.Phase) || st.ErrorKind != ""
 }
 
 func (s *Controller) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
@@ -290,7 +283,7 @@ func (s *Controller) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 			s.RunTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.update", map[string]any{"driver": agentproto.EngineCodex}, 15*time.Second)
 		},
 		onCheck: func() {
-			s.RunTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineCodex}, 25*time.Second)
+			s.RunTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineCodex}, checkUpdatesTimeout)
 		},
 		onCancel: func() {
 			s.RunTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.cancel", map[string]any{"driver": agentproto.EngineCodex, "operation_id": agentSt.OperationID}, 10*time.Second)
@@ -329,7 +322,7 @@ func (s *Controller) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 			s.RunTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.update", map[string]any{"driver": agentproto.EngineAntigravity}, 15*time.Second)
 		},
 		onCheck: func() {
-			s.RunTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineAntigravity}, 25*time.Second)
+			s.RunTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineAntigravity}, checkUpdatesTimeout)
 		},
 		onCancel: func() {
 			s.RunTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.cancel", map[string]any{"driver": agentproto.EngineAntigravity, "operation_id": agySt.OperationID}, 10*time.Second)
@@ -340,32 +333,25 @@ func (s *Controller) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 
 func (s *Controller) cliRuntimeSingleSubpage(c *ui.Context, p kit.Palette, card ui.Color, driver string) {
 	tx := s.host.Tx(c)
-	var spec cliRuntimeRowSpec
+	kit.SettingsCard(c, card, func() {
+		s.renderCLIRuntimeRow(c, p, s.cliRowSpec(tx, driver))
+	})
+}
+
+func (s *Controller) cliRowSpec(tx locales.Messages, driver string) cliRuntimeRowSpec {
 	switch driver {
 	case agentproto.EngineCodex:
-		spec = s.codexCLIRowSpec(tx)
+		return s.codexCLIRowSpec(tx)
 	case agentproto.EngineAntigravity:
-		spec = s.agyCLIRowSpec(tx)
+		return s.agyCLIRowSpec(tx)
 	default:
-		spec = s.externalCLIRowSpec(tx, driver)
+		return s.externalCLIRowSpec(tx, driver)
 	}
-	kit.SettingsCard(c, card, func() {
-		s.renderCLIRuntimeRow(c, p, spec)
-	})
 }
 
-func (s *Controller) renderCLIRuntimeSummaryRow(
-	c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec,
-	subpage, accountHint string,
-) {
-	s.renderCLIRuntimeRowCore(c, p, spec, cliRuntimeRowRenderOpts{
-		summaryMode: true,
-		subpage:     subpage,
-		accountHint: accountHint,
-	})
-}
-
-func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec, opts cliRuntimeRowRenderOpts) {
+// renderCLIRuntimeRow draws one agent's installation on its own page: where it
+// came from, its version, and updating or removing it.
+func (s *Controller) renderCLIRuntimeRow(c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec) {
 	tx := s.host.Tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
@@ -376,11 +362,6 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 	disableMotion := s.host.MotionDisabled(c)
 	previewSID := s.SettingsPreviewServerID()
 	hasControlBackend := s.host.HasControlBackendFor(previewSID)
-
-	summaryText := spec.statusSummary
-	if opts.summaryMode && st.Installed && strings.TrimSpace(opts.accountHint) != "" {
-		summaryText += " · " + strings.TrimSpace(opts.accountHint)
-	}
 
 	ui.Row(c.Key(spec.keyPrefix+"-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(30, 30).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Shrink(0).Center().Children(func() {
@@ -409,7 +390,7 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 					dotColor := kit.CodexBinStatusDotColor(p, st)
 					kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 				}
-				ui.Text(c, summaryText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)
+				ui.Text(c, spec.statusSummary).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(1)
 			})
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -451,7 +432,7 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 				if spec.updateAriaLabelFn != nil {
 					btn.Label(spec.updateAriaLabelFn(ver))
 				}
-			} else if !opts.summaryMode && hasControlBackend {
+			} else if hasControlBackend {
 				btn := kit.SettingsButton(c, spec.keyPrefix+"-check", p, tx.CodexBinCheckUpdates()).
 					Disabled(busy).
 					OnClick(spec.onCheck)
@@ -460,12 +441,7 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 				}
 			}
 
-			if opts.summaryMode {
-				if opts.subpage != "" {
-					kit.SettingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
-						OnClick(func() { s.NavigateSubpage(opts.subpage) })
-				}
-			} else if st.CanRemoveManaged || st.CanRemove {
+			if st.CanRemoveManaged || st.CanRemove {
 				btn := kit.SettingsDangerButton(c, spec.keyPrefix+"-uninstall", p, tx.CodexBinUninstallAction()).
 					Disabled(busy || st.ActiveSessionCount > 0 || !hasControlBackend).
 					OnClick(spec.onConfirmUninstall)
@@ -505,93 +481,6 @@ func clamp01(v float32) float32 {
 		return 1
 	}
 	return v
-}
-
-func (s *Controller) cliRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := s.host.Tx(c)
-	previewSID := s.SettingsPreviewServerID()
-	s.ensurePiProviderStatusFor(previewSID)
-	hints := s.cliRuntimeAccountHintsForServer(tx, previewSID)
-
-	kit.SettingsHeadingRow(c, p, tx.AgentsMainHeading(), nil, true)
-
-	kit.SettingsCard(c, card, func() {
-		s.renderCLIRuntimeSummaryRow(c, p, s.codexCLIRowSpec(tx), "agent_codex", "")
-		kit.SettingsRule(c, p)
-		s.renderCLIRuntimeSummaryRow(c, p, s.externalCLIRowSpec(tx, agentproto.EngineClaude), "agent_claude", hints.ClaudeHint)
-		kit.SettingsRule(c, p)
-		s.renderCLIRuntimeSummaryRow(c, p, s.agyCLIRowSpec(tx), "agent_antigravity", hints.AgyHint)
-
-		hiddenOptionalCount := 0
-		for _, drv := range []string{agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi} {
-			spec := s.externalCLIRowSpec(tx, drv)
-			if drv == agentproto.EnginePi {
-				hiddenOptionalCount++
-				if s.CLIRuntimes.MoreExpanded {
-					kit.SettingsRule(c, p)
-					s.renderCLIRuntimeSummaryRow(c, p, spec, "agent_pi", hints.PiHint)
-				}
-				continue
-			}
-			if shouldAutoShowSecondaryCLI(spec.state) {
-				kit.SettingsRule(c, p)
-				s.renderCLIRuntimeRow(c, p, spec)
-			} else {
-				hiddenOptionalCount++
-				if s.CLIRuntimes.MoreExpanded {
-					kit.SettingsRule(c, p)
-					s.renderCLIRuntimeRow(c, p, spec)
-				}
-			}
-		}
-
-		if hiddenOptionalCount > 0 {
-			kit.SettingsRule(c, p)
-			toggleLabel := tx.CliRuntimesMoreShowFmt(hiddenOptionalCount)
-			if s.CLIRuntimes.MoreExpanded {
-				toggleLabel = tx.CliRuntimesMoreHide()
-			}
-			moreBtn := ui.ButtonBase(c.Key("cli-runtimes-more-toggle")).
-				AlignSelf(ui.Stretch).MinHeight(30).Margin(3, -10).Padding(5, 10).Radius(8).Gap(6).
-				AlignItems(ui.Center).Justify(ui.Start).
-				Label(toggleLabel).
-				OnClick(func() {
-					s.CLIRuntimes.MoreExpanded = !s.CLIRuntimes.MoreExpanded
-					s.host.InvalidateAllWindows()
-				})
-			if moreBtn.Pressed() {
-				moreBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, moreBtn) {
-				moreBtn.Background(p.Hover)
-			}
-			moreBtn.Children(func() {
-				kit.ChevronUpDown.StandardView(c, p.Muted)
-				ui.Text(c, toggleLabel).FontSize(12).FontWeight(500).TextColor(p.Muted).SingleLine()
-			})
-		}
-	})
-}
-
-func (s *Controller) cliRuntimesUpdatePolicyRow(c *ui.Context, p kit.Palette) {
-	tx := s.host.Tx(c)
-	previewSID := s.SettingsPreviewServerID()
-	policyVal, intervalVal := s.cliRuntimeUpdatePolicyForServer(previewSID)
-	if policyVal == "" {
-		policyVal = agentproto.BinaryUpdatePolicyCheck
-	}
-	if intervalVal <= 0 {
-		intervalVal = agentproto.DefaultBinaryCheckIntervalHours
-	}
-	kit.SettingsRow(c, p, tx.CliRuntimesAutoLabel(), tx.CliRuntimesAutoDesc(), func() {
-		kit.SettingsSelect(c.Key("cli-runtimes-update-policy"), &policyVal, kit.CLIRuntimeUpdatePolicyOptions(tx)).
-			MinWidth(190).Label(tx.CliRuntimesAutoLabel()).OnChange(func() {
-			s.ConfigureRuntimeUpdatePolicyForTargets(policyVal, intervalVal)
-		})
-	})
-}
-
-func (s *Controller) renderCLIRuntimeRow(c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec) {
-	s.renderCLIRuntimeRowCore(c, p, spec, cliRuntimeRowRenderOpts{})
 }
 
 func (s *Controller) codexBinaryConfirmation(c *ui.Context, p kit.Palette) {

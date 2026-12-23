@@ -254,7 +254,7 @@ func TestMembersRunOnlyWhatTheComputerHas(t *testing.T) {
 	}}}
 	srv.agent.RegisterDriver(antigravity)
 	for _, eng := range agentproto.ExternalCLIDrivers {
-		if _, err := srv.agent.ProviderBinaryConfigure(ctx, eng, agentproto.ProviderBinaryConfig{Mode: "custom", CustomBinaryPath: "/usr/bin/false"}, "", 0); err != nil {
+		if _, err := srv.agent.ProviderBinaryConfigure(ctx, eng, agentproto.ProviderBinaryConfig{Mode: "custom", CustomBinaryPath: "/usr/bin/false"}); err != nil {
 			t.Fatal(err)
 		}
 	}

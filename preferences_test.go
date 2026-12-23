@@ -607,9 +607,6 @@ func readPreferences(path string) (prefs.Preferences, error) {
 	if p.Version != 1 {
 		return prefs.Default(), fmt.Errorf("unsupported preferences version %d", p.Version)
 	}
-	if !strings.Contains(string(data), `"runtimeUpdatePolicy"`) && p.Integrations.AutoUpdateEngines {
-		p.Integrations.RuntimeUpdatePolicy = "auto"
-	}
 	p.Interface.Normalize()
 	p.Network.Normalize()
 	p.Integrations.Normalize()

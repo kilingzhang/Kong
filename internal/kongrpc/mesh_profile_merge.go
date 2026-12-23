@@ -202,21 +202,10 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 	}
 	integ := &c.Integrations
 	switch strings.ToLower(strings.TrimSpace(integ.RuntimeUpdatePolicy)) {
-	case "auto":
-		integ.RuntimeUpdatePolicy = "auto"
-		integ.AutoUpdateEngines = true
 	case "manual", "off":
 		integ.RuntimeUpdatePolicy = "manual"
-		integ.AutoUpdateEngines = false
-	case "check", "notify":
-		integ.RuntimeUpdatePolicy = "check"
-		integ.AutoUpdateEngines = false
 	default:
-		if integ.AutoUpdateEngines {
-			integ.RuntimeUpdatePolicy = "auto"
-		} else {
-			integ.RuntimeUpdatePolicy = "check"
-		}
+		integ.RuntimeUpdatePolicy = "auto"
 	}
 	if integ.RuntimeCheckIntervalHours <= 0 {
 		integ.RuntimeCheckIntervalHours = 1

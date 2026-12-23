@@ -358,7 +358,7 @@ func (d *Driver) authenticateAndCommitAntigravityClient(ctx context.Context, cli
 		d.agy.rt.mu.Lock()
 		d.agy.auth.lastErr = authErr.Error()
 		if isAntigravityAuthRequiredError(authErr) {
-			cacheToRemove = d.clearAntigravityAccountMetadataLocked()
+			cacheToRemove = d.clearAntigravityAccountMetadataLocked(authErr)
 		}
 		d.agy.rt.mu.Unlock()
 		if cacheToRemove != "" {

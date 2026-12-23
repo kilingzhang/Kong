@@ -486,13 +486,13 @@ exit 1
 	}
 	defer svc.Close()
 
-	// Default policy must be "check" with 1-hour interval.
+	// Updates are automatic by default, every hour.
 	initSt := mustAgyDriver(t, svc).binaryStatus(context.Background())
-	if initSt.Config.UpdatePolicy != agentproto.BinaryUpdatePolicyCheck || initSt.Config.CheckIntervalHours != 1 {
-		t.Fatalf("expected default UpdatePolicy=check CheckIntervalHours=1, got %+v", initSt.Config)
+	if initSt.Config.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto || initSt.Config.CheckIntervalHours != 1 {
+		t.Fatalf("expected default UpdatePolicy=auto CheckIntervalHours=1, got %+v", initSt.Config)
 	}
 
-	// Install 1.5.10 first, then bump feed to 1.5.11: scheduled "check" must detect 1.5.11 without overwriting 1.5.10.
+	// Install 1.5.10 first, then bump feed to 1.5.11: a scheduled check must find 1.5.11 but leave 1.5.10 alone while a session uses it.
 	if _, err := mustAgyDriver(t, svc).startBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -508,6 +508,10 @@ exit 1
 		time.Sleep(15 * time.Millisecond)
 	}
 
+	_, _, releaseLease, err := mustAgyDriver(t, svc).AcquireAntigravityBinary(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 	curVer, curArc, curSHA = "1.5.11", arc11, sha11
 	mu.Unlock()
@@ -517,7 +521,7 @@ exit 1
 		st := mustAgyDriver(t, svc).binaryStatus(context.Background())
 		if st.UpdateAvailable && st.LatestVersion == "1.5.11" {
 			if st.InstalledVersion != "1.5.10" {
-				t.Fatalf("check policy must not auto-install, got InstalledVersion=%s", st.InstalledVersion)
+				t.Fatalf("a runtime in use must not be replaced, got InstalledVersion=%s", st.InstalledVersion)
 			}
 			break
 		}
@@ -527,19 +531,6 @@ exit 1
 		t.Fatalf("expected scheduled check to surface 1.5.11 while keeping 1.5.10, got %+v", st)
 	}
 
-	// Hold an active lease and switch policy to "auto": must NOT overwrite while lease is active.
-	_, _, releaseLease, err := mustAgyDriver(t, svc).AcquireAntigravityBinary(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mustAgyDriver(t, svc).configureBinary(context.Background(), agentproto.ProviderBinaryConfig{
-		Mode:               agentproto.BinaryModeAuto,
-		Channel:            agentproto.BinaryChannelStable,
-		UpdatePolicy:       agentproto.BinaryUpdatePolicyAuto,
-		CheckIntervalHours: 2,
-	}); err != nil {
-		t.Fatal(err)
-	}
 	time.Sleep(110 * time.Millisecond)
 	if st := mustAgyDriver(t, svc).binaryStatus(context.Background()); st.InstalledVersion != "1.5.10" {
 		t.Fatalf("expected leased runtime 1.5.10 to remain untouched while active, got %+v", st)

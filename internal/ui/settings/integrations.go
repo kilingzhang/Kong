@@ -49,6 +49,9 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EnginePi)
 		s.piAccountSettingsSection(c, p, card)
 		return
+	case "agent_opencode", "agent_grok", "agent_cursor", "agent_kimi":
+		s.cliRuntimeSingleSubpage(c, p, card, strings.TrimPrefix(s.Nav.Subpage, agentPagePrefix))
+		return
 	case "agent_profiles":
 		s.executionProfilesSettingsSection(c, p, card, true)
 		return
@@ -60,7 +63,7 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		return
 	}
 
-	s.cliRuntimesMainSection(c, p, card)
+	s.agentsSection(c, p, card)
 
 	nc, _ := s.host.NodeConfigFor(previewSID)
 	kit.SettingsHeading(c, p, tx.AgentsModelServicesHeading())
@@ -79,8 +82,6 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		kit.SettingsDrillRow(c, "agents-open-profiles", p, tx.SchedProfilesBuiltInHeading(), "", tx.AgentsRoleSlotsCountFmt(len(agentproto.BuiltInProfileSlotIDs)-1), func() {
 			s.NavigateSubpage("agent_profiles")
 		})
-		kit.SettingsRule(c, p)
-		s.cliRuntimesUpdatePolicyRow(c, p)
 	})
 }
 

@@ -152,3 +152,15 @@ func TestBroadcastDedup(t *testing.T) {
 		t.Fatal("unmarshalable payload should return false")
 	}
 }
+
+func TestNoBackgroundUpdatesFromTests(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("KONG_DISABLE_AUTO_UPDATE_CHECK", "")
+	t.Setenv("KONG_FORCE_AUTO_UPDATE_CHECK", "")
+	if ShouldRunBackgroundChecks("auto", "manual", "") {
+		t.Fatal("a test may update the agents installed on this machine")
+	}
+	if !ShouldRunBackgroundChecks("auto", "manual", "http://127.0.0.1/feed") {
+		t.Fatal("a test with its own release feed should run its checks")
+	}
+}

@@ -83,7 +83,6 @@ func (g *Manager) CurrentExternalCLIBinaryState(driver string) agentproto.Provid
 			Mode:               mode,
 			CustomBinaryPath:   customPath,
 			Channel:            agentproto.BinaryChannelStable,
-			AutoUpdateEngines:  g.prefs.Integrations.AutoUpdateEngines,
 			UpdatePolicy:       g.prefs.Integrations.RuntimeUpdatePolicy,
 			CheckIntervalHours: g.prefs.Integrations.RuntimeCheckIntervalHours,
 		},

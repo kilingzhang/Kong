@@ -156,21 +156,10 @@ func normalizeProviderBinaryConfig(cfg agentproto.ProviderBinaryConfig) agentpro
 	}
 	cfg.CustomBinaryPath = strings.TrimSpace(cfg.CustomBinaryPath)
 	switch strings.ToLower(strings.TrimSpace(cfg.UpdatePolicy)) {
-	case agentproto.BinaryUpdatePolicyAuto:
-		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyAuto
-		cfg.AutoUpdateEngines = true
 	case agentproto.BinaryUpdatePolicyManual, "off":
 		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyManual
-		cfg.AutoUpdateEngines = false
-	case agentproto.BinaryUpdatePolicyCheck, "notify":
-		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyCheck
-		cfg.AutoUpdateEngines = false
 	default:
-		if cfg.AutoUpdateEngines {
-			cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyAuto
-		} else {
-			cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyCheck
-		}
+		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyAuto
 	}
 	if cfg.CheckIntervalHours <= 0 {
 		cfg.CheckIntervalHours = agentproto.DefaultBinaryCheckIntervalHours
@@ -305,13 +294,16 @@ func (s *Service) runScheduledCodexAutoCheck() {
 	}
 	s.codex.bin.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), autoCheckTimeout)
 	defer cancel()
-	_, _ = s.MaybeAutoCheckManagedProviderBinary(ctx, true)
+	st, _ := s.MaybeAutoCheckManagedProviderBinary(ctx, false)
 
 	s.codex.bin.mu.Lock()
 	if !s.closed.Load() {
 		s.rescheduleCodexAutoCheckLocked(binaryAutoScheduleNextInterval)
+		if s.shouldScheduleCodexAutoCheckLocked() && AutoUpdateWanted(st, &s.codex.bin.op) {
+			s.codex.bin.auto.Reschedule(AutoUpdateBusyRetry(s.effectiveBinaryCheckInterval(s.codex.bin.cfg)), s.runScheduledCodexAutoCheck)
+		}
 	}
 	s.codex.bin.mu.Unlock()
 }
@@ -335,17 +327,22 @@ func (s *Service) MaybeAutoCheckManagedProviderBinary(ctx context.Context, force
 	}
 	overdue := force || lastChecked <= 0 || time.Since(time.UnixMilli(lastChecked)) >= interval
 	if !overdue {
-		if cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
+		if s.codexAutoUpdateReady(cur) {
 			return s.StartManagedProviderBinaryUpdate(ctx)
 		}
 		return cur, nil
 	}
 	checked, err := s.CheckManagedProviderBinaryUpdates(ctx)
-	if err == nil && cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto &&
-		checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
+	if err == nil && s.codexAutoUpdateReady(checked) {
 		return s.StartManagedProviderBinaryUpdate(ctx)
 	}
 	return checked, err
+}
+
+func (s *Service) codexAutoUpdateReady(st agentproto.ProviderBinaryState) bool {
+	s.codex.bin.mu.Lock()
+	defer s.codex.bin.mu.Unlock()
+	return st.ActiveSessionCount == 0 && AutoUpdateWanted(st, &s.codex.bin.op)
 }
 
 func (s *Service) closeBinaryManager() {
@@ -450,7 +447,7 @@ func (s *Service) ConfigureManagedProviderBinary(ctx context.Context, cfg agentp
 	}
 
 	st := s.buildBinaryState(ctx)
-	if promotedToAuto && st.Installed && st.UpdateAvailable && st.CanUpdate && st.ActiveSessionCount == 0 && !isBinaryPhaseActive(st.Phase) {
+	if promotedToAuto && shouldRunBackgroundBinaryChecks(nextCfg, s.effectiveReleaseFeedURL()) && s.codexAutoUpdateReady(st) {
 		if upSt, upErr := s.StartManagedProviderBinaryUpdate(ctx); upErr == nil {
 			return upSt, nil
 		}

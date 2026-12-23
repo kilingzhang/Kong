@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"hash"
 	"io"
@@ -188,11 +189,15 @@ func ShouldRunBackgroundChecks(updatePolicy, manualPolicyValue, customFeedURL st
 	if os.Getenv("KONG_DISABLE_AUTO_UPDATE_CHECK") == "1" {
 		return false
 	}
-	if os.Getenv("CI") == "true" && strings.TrimSpace(customFeedURL) == "" && os.Getenv("KONG_FORCE_AUTO_UPDATE_CHECK") != "1" {
+	if (os.Getenv("CI") == "true" || inTest()) && strings.TrimSpace(customFeedURL) == "" && os.Getenv("KONG_FORCE_AUTO_UPDATE_CHECK") != "1" {
 		return false
 	}
 	return true
 }
+
+// inTest reports whether a Go test is running. An automatic update there would
+// change the agents installed on the machine itself.
+func inTest() bool { return flag.Lookup("test.v") != nil }
 
 // ComputeAutoCheckDelay computes the next timer duration without waking early when recently checked.
 func ComputeAutoCheckDelay(

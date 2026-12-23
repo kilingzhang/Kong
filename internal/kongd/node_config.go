@@ -245,6 +245,18 @@ func (s *Server) TranslationConfigSnapshot() kongproto.NodeTranslationServiceCon
 	return tr
 }
 
+// followCLIUpdatePolicy makes every agent CLI on this node follow the node
+// config's update setting.
+func (s *Server) followCLIUpdatePolicy(ctx context.Context) {
+	if s.agent == nil {
+		return
+	}
+	s.docs.configMu.Lock()
+	integ := s.loadNodeConfigLocked().Integrations
+	s.docs.configMu.Unlock()
+	s.agent.ConfigureCLIUpdatePolicy(ctx, integ.RuntimeUpdatePolicy, integ.RuntimeCheckIntervalHours)
+}
+
 func (s *Server) saveNodeConfigLocked(cfg kongproto.NodeConfig) error {
 	cfg = kongproto.CloneNodeConfig(cfg)
 	kongrpc.NormalizeNodeConfig(&cfg)
@@ -542,10 +554,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		}
 	}
 
-	// Apply live agent integration policy changes on this node.
-	if s.agent != nil {
-		s.agent.ConfigureExternalCLISharedPolicy(ctx, incoming.Integrations.RuntimeUpdatePolicy, incoming.Integrations.RuntimeCheckIntervalHours)
-	}
+	s.followCLIUpdatePolicy(ctx)
 
 	var probe statusProbe
 	if netChanged || proxyChanged {

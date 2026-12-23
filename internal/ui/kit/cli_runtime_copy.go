@@ -2,6 +2,7 @@ package kit
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -42,6 +43,14 @@ func BinaryPhaseActive(phase string) bool {
 	return agentproto.BinaryPhaseActive(phase)
 }
 
+// BinaryInstallFailed reports whether installing or updating an agent failed.
+// A failed look for new versions or a failed removal leaves the agent as it was.
+func BinaryInstallFailed(st agentproto.ProviderBinaryState) bool {
+	return st.Phase == agentproto.BinaryPhaseFailed &&
+		(st.ErrorKind != "check_failed" || st.OperationID != "") &&
+		!strings.HasPrefix(st.ErrorKind, "remove_")
+}
+
 func IsSecondaryOptionalCLIDriver(driver string) bool {
 	return agentproto.IsSecondaryOptionalCLIDriver(driver)
 }
@@ -66,14 +75,6 @@ func ExternalCLIRuntimeName(tx locales.Messages, driver string) string {
 		return tx.KimiBinTitle()
 	default:
 		return driver
-	}
-}
-
-func CLIRuntimeUpdatePolicyOptions(tx locales.Messages) []SelectOption {
-	return []SelectOption{
-		{Value: agentproto.BinaryUpdatePolicyCheck, Label: tx.CliRuntimesPolicyCheck()},
-		{Value: agentproto.BinaryUpdatePolicyAuto, Label: tx.CliRuntimesPolicyAuto()},
-		{Value: agentproto.BinaryUpdatePolicyManual, Label: tx.CliRuntimesPolicyManual()},
 	}
 }
 

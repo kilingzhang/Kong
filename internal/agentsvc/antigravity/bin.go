@@ -46,25 +46,25 @@ var (
 		"antigravity.exe": true,
 	}
 	scrubbedAntigravityEnvKeys = map[string]bool{
-		"GEMINI_API_KEY":                 true,
-		"GOOGLE_API_KEY":                 true,
-		"GOOGLE_APPLICATION_CREDENTIALS": true,
-		"GOOGLE_CLOUD_PROJECT":           true,
-		"GOOGLE_CLOUD_QUOTA_PROJECT":     true,
-		"GOOGLE_CLOUD_LOCATION":          true,
-		"GOOGLE_GENAI_USE_VERTEXAI":      true,
-		"GCLOUD_PROJECT":                 true,
-		"CLOUDSDK_CORE_PROJECT":          true,
-		"AGY_ACP_CCPA_PROJECT":           true,
-		"AGY_ACP_ENABLE_OAUTH":           true,
-		"GEMINI_HOME":                       true,
-		"AGY_ACP_FORCE_FILE_STORAGE":        true,
-		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE":  true,
-		"ANTIGRAVITY_HARNESS_PATH":          true,
-		"BROWSER":                        true,
-		"PYTHONUNBUFFERED":               true,
-		"ELECTRON_RUN_AS_NODE":           true,
-		"CHROME_CRASHPAD_PIPE_NAME":      true,
+		"GEMINI_API_KEY":                   true,
+		"GOOGLE_API_KEY":                   true,
+		"GOOGLE_APPLICATION_CREDENTIALS":   true,
+		"GOOGLE_CLOUD_PROJECT":             true,
+		"GOOGLE_CLOUD_QUOTA_PROJECT":       true,
+		"GOOGLE_CLOUD_LOCATION":            true,
+		"GOOGLE_GENAI_USE_VERTEXAI":        true,
+		"GCLOUD_PROJECT":                   true,
+		"CLOUDSDK_CORE_PROJECT":            true,
+		"AGY_ACP_CCPA_PROJECT":             true,
+		"AGY_ACP_ENABLE_OAUTH":             true,
+		"GEMINI_HOME":                      true,
+		"AGY_ACP_FORCE_FILE_STORAGE":       true,
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": true,
+		"ANTIGRAVITY_HARNESS_PATH":         true,
+		"BROWSER":                          true,
+		"PYTHONUNBUFFERED":                 true,
+		"ELECTRON_RUN_AS_NODE":             true,
+		"CHROME_CRASHPAD_PIPE_NAME":        true,
 	}
 )
 
@@ -332,13 +332,16 @@ func (d *Driver) runScheduledAntigravityAutoCheck() {
 	}
 	d.agy.bin.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), agentsvc.AutoCheckTimeout())
 	defer cancel()
-	_, _ = d.autoCheckBinary(ctx, true)
+	st, _ := d.autoCheckBinary(ctx, false)
 
 	d.agy.bin.mu.Lock()
 	if !d.svc.Closed() {
 		d.rescheduleAntigravityAutoCheckLocked(agentsvc.BinaryAutoScheduleNextInterval)
+		if d.shouldScheduleAntigravityAutoCheckLocked() && agentsvc.AutoUpdateWanted(st, &d.agy.bin.op) {
+			d.agy.bin.auto.Reschedule(agentsvc.AutoUpdateBusyRetry(d.svc.EffectiveBinaryCheckInterval(d.agy.bin.cfg)), d.runScheduledAntigravityAutoCheck)
+		}
 	}
 	d.agy.bin.mu.Unlock()
 }
@@ -353,7 +356,6 @@ func (d *Driver) autoCheckBinary(ctx context.Context, force bool) (agentproto.Pr
 	cfg := d.agy.bin.cfg
 	lastChecked := d.agy.bin.lastCheckedAt
 	active := d.agy.bin.op.IsActive()
-	leases := d.activeAgyLeaseCountLocked()
 	interval := d.svc.EffectiveBinaryCheckInterval(cfg)
 	d.agy.bin.mu.Unlock()
 
@@ -363,22 +365,22 @@ func (d *Driver) autoCheckBinary(ctx context.Context, force bool) (agentproto.Pr
 	}
 	overdue := force || lastChecked <= 0 || time.Since(time.UnixMilli(lastChecked)) >= interval
 	if !overdue {
-		if cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 && leases == 0 {
+		if d.autoUpdateReady(cur) {
 			return d.startBinaryUpdate(ctx)
 		}
 		return cur, nil
 	}
 	checked, err := d.checkBinaryUpdates(ctx)
-	if err == nil && cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto &&
-		checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
-		d.agy.bin.mu.Lock()
-		curLeases := d.activeAgyLeaseCountLocked()
-		d.agy.bin.mu.Unlock()
-		if curLeases == 0 {
-			return d.startBinaryUpdate(ctx)
-		}
+	if err == nil && d.autoUpdateReady(checked) {
+		return d.startBinaryUpdate(ctx)
 	}
 	return checked, err
+}
+
+func (d *Driver) autoUpdateReady(st agentproto.ProviderBinaryState) bool {
+	d.agy.bin.mu.Lock()
+	defer d.agy.bin.mu.Unlock()
+	return st.ActiveSessionCount == 0 && d.activeAgyLeaseCountLocked() == 0 && agentsvc.AutoUpdateWanted(st, &d.agy.bin.op)
 }
 
 func (d *Driver) closeAntigravityBinaryManager() {
@@ -506,11 +508,11 @@ func (d *Driver) configureBinary(ctx context.Context, cfg agentproto.ProviderBin
 	if err == nil && scheduleChanged {
 		d.rescheduleAntigravityAutoCheckLocked(agentsvc.BinaryAutoScheduleConfigChange)
 	}
-	leases := d.activeAgyLeaseCountLocked()
+	promotedToAuto = promotedToAuto && d.shouldScheduleAntigravityAutoCheckLocked()
 	d.agy.bin.mu.Unlock()
 
 	st := d.buildAntigravityBinaryState(ctx)
-	if err == nil && promotedToAuto && st.Installed && st.UpdateAvailable && st.CanUpdate && st.ActiveSessionCount == 0 && leases == 0 && !agentsvc.IsBinaryPhaseActive(st.Phase) {
+	if err == nil && promotedToAuto && d.autoUpdateReady(st) {
 		if upSt, upErr := d.startBinaryUpdate(ctx); upErr == nil {
 			return upSt, nil
 		}

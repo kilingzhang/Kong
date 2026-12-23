@@ -148,13 +148,7 @@ type CLIRuntimeBinarySnapshot struct {
 	State   agentproto.ProviderBinaryState
 	ReqBusy bool
 	Loading bool
-}
-
-// CLIRuntimeAccountHints carries summary account labels for primary CLI rows.
-type CLIRuntimeAccountHints struct {
-	ClaudeHint string
-	AgyHint    string
-	PiHint     string
+	Loaded  bool // the computer has said what is installed
 }
 
 // ProviderRuntime bundles pointers to client-owned provider, gateway, and binary

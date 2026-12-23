@@ -464,6 +464,8 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.AgyBinTitle()
 	case "agent_pi":
 		return tx.PiBinTitle()
+	case "agent_opencode", "agent_grok", "agent_cursor", "agent_kimi":
+		return kit.ExternalCLIRuntimeName(tx, strings.TrimPrefix(subpage, agentPagePrefix))
 	case "agent_profiles":
 		return tx.SchedProfilesBuiltInHeading()
 	case "agent_ai_providers":

@@ -354,6 +354,9 @@ type AccountStatus struct {
 	PlanType           string `json:"plan_type,omitempty"`
 	WorkspaceName      string `json:"workspace_name,omitempty"`
 	RequiresOpenaiAuth bool   `json:"requires_openai_auth"`
+	// LoginExpired reports that a saved login exists but the provider refused
+	// it, so only signing in again helps.
+	LoginExpired bool `json:"login_expired,omitempty"`
 }
 
 // DaemonStatus summarizes shared Codex app-server health, account info, and available models.

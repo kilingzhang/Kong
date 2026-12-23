@@ -17354,6 +17354,16 @@ func (msgs Messages) CodexBinErrCheckFmt(detail string) string {
 	return Catalog.Format(msgs.locale, "codexBinErrCheckFmt", map[string]any{"detail": detail})
 }
 
+// AgentLoginExpiredHint says "Login expired"
+// in the language the app shows.
+func AgentLoginExpiredHint() string { return In(i18n.Locale()).AgentLoginExpiredHint() }
+
+// AgentLoginExpiredHint says "Login expired"
+// in the language of msgs.
+func (msgs Messages) AgentLoginExpiredHint() string {
+	return Catalog.Format(msgs.locale, "agentLoginExpiredHint", nil)
+}
+
 // CliRuntimesAutoLabel says "Automatic updates"
 // in the language the app shows.
 func CliRuntimesAutoLabel() string { return In(i18n.Locale()).CliRuntimesAutoLabel() }
@@ -37218,11 +37228,11 @@ func (msgs Messages) CatTools() string {
 	return Catalog.Format(msgs.locale, "catTools", nil)
 }
 
-// SearchKeywordsAgents says "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update unin…"
+// SearchKeywordsAgents says "agents add an agent keep agents up to date auto update automatic updates version sign in again login expired coding a…"
 // in the language the app shows.
 func SearchKeywordsAgents() string { return In(i18n.Locale()).SearchKeywordsAgents() }
 
-// SearchKeywordsAgents says "agents coding agents cli runtime binary codex claude antigravity agy cursor opencode grok pi kimi install update unin…"
+// SearchKeywordsAgents says "agents add an agent keep agents up to date auto update automatic updates version sign in again login expired coding a…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsAgents() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsAgents", nil)
@@ -40544,11 +40554,213 @@ func (msgs Messages) AgentsManageAction() string {
 	return Catalog.Format(msgs.locale, "agentsManageAction", nil)
 }
 
-// AgentsOrchestrationHeading says "Orchestration & Updates"
+// AgentsAddTitle says "Add an agent"
+// in the language the app shows.
+func AgentsAddTitle() string { return In(i18n.Locale()).AgentsAddTitle() }
+
+// AgentsAddTitle says "Add an agent"
+// in the language of msgs.
+func (msgs Messages) AgentsAddTitle() string {
+	return Catalog.Format(msgs.locale, "agentsAddTitle", nil)
+}
+
+// AgentsAddMoreFmt says "{count, plural, one {# more available} other {# more available}}"
+// in the language the app shows.
+func AgentsAddMoreFmt(count int) string { return In(i18n.Locale()).AgentsAddMoreFmt(count) }
+
+// AgentsAddMoreFmt says "{count, plural, one {# more available} other {# more available}}"
+// in the language of msgs.
+func (msgs Messages) AgentsAddMoreFmt(count int) string {
+	return Catalog.Format(msgs.locale, "agentsAddMoreFmt", map[string]any{"count": count})
+}
+
+// AgentsAddFirst says "Install one to start"
+// in the language the app shows.
+func AgentsAddFirst() string { return In(i18n.Locale()).AgentsAddFirst() }
+
+// AgentsAddFirst says "Install one to start"
+// in the language of msgs.
+func (msgs Messages) AgentsAddFirst() string {
+	return Catalog.Format(msgs.locale, "agentsAddFirst", nil)
+}
+
+// AgentsKeepUpdated says "Keep agents up to date"
+// in the language the app shows.
+func AgentsKeepUpdated() string { return In(i18n.Locale()).AgentsKeepUpdated() }
+
+// AgentsKeepUpdated says "Keep agents up to date"
+// in the language of msgs.
+func (msgs Messages) AgentsKeepUpdated() string {
+	return Catalog.Format(msgs.locale, "agentsKeepUpdated", nil)
+}
+
+// AgentsKeepUpdatedOn says "New versions install while an agent is idle."
+// in the language the app shows.
+func AgentsKeepUpdatedOn() string { return In(i18n.Locale()).AgentsKeepUpdatedOn() }
+
+// AgentsKeepUpdatedOn says "New versions install while an agent is idle."
+// in the language of msgs.
+func (msgs Messages) AgentsKeepUpdatedOn() string {
+	return Catalog.Format(msgs.locale, "agentsKeepUpdatedOn", nil)
+}
+
+// AgentsKeepUpdatedOff says "You update each agent yourself in Manage."
+// in the language the app shows.
+func AgentsKeepUpdatedOff() string { return In(i18n.Locale()).AgentsKeepUpdatedOff() }
+
+// AgentsKeepUpdatedOff says "You update each agent yourself in Manage."
+// in the language of msgs.
+func (msgs Messages) AgentsKeepUpdatedOff() string {
+	return Catalog.Format(msgs.locale, "agentsKeepUpdatedOff", nil)
+}
+
+// AgentRowChecking says "Checking…"
+// in the language the app shows.
+func AgentRowChecking() string { return In(i18n.Locale()).AgentRowChecking() }
+
+// AgentRowChecking says "Checking…"
+// in the language of msgs.
+func (msgs Messages) AgentRowChecking() string {
+	return Catalog.Format(msgs.locale, "agentRowChecking", nil)
+}
+
+// AgentRowInstall says "Install"
+// in the language the app shows.
+func AgentRowInstall() string { return In(i18n.Locale()).AgentRowInstall() }
+
+// AgentRowInstall says "Install"
+// in the language of msgs.
+func (msgs Messages) AgentRowInstall() string {
+	return Catalog.Format(msgs.locale, "agentRowInstall", nil)
+}
+
+// AgentRowInstalled says "Installed"
+// in the language the app shows.
+func AgentRowInstalled() string { return In(i18n.Locale()).AgentRowInstalled() }
+
+// AgentRowInstalled says "Installed"
+// in the language of msgs.
+func (msgs Messages) AgentRowInstalled() string {
+	return Catalog.Format(msgs.locale, "agentRowInstalled", nil)
+}
+
+// AgentRowInstalling says "Installing"
+// in the language the app shows.
+func AgentRowInstalling() string { return In(i18n.Locale()).AgentRowInstalling() }
+
+// AgentRowInstalling says "Installing"
+// in the language of msgs.
+func (msgs Messages) AgentRowInstalling() string {
+	return Catalog.Format(msgs.locale, "agentRowInstalling", nil)
+}
+
+// AgentRowInstallFailed says "Installation failed"
+// in the language the app shows.
+func AgentRowInstallFailed() string { return In(i18n.Locale()).AgentRowInstallFailed() }
+
+// AgentRowInstallFailed says "Installation failed"
+// in the language of msgs.
+func (msgs Messages) AgentRowInstallFailed() string {
+	return Catalog.Format(msgs.locale, "agentRowInstallFailed", nil)
+}
+
+// AgentRowUpdating says "Updating"
+// in the language the app shows.
+func AgentRowUpdating() string { return In(i18n.Locale()).AgentRowUpdating() }
+
+// AgentRowUpdating says "Updating"
+// in the language of msgs.
+func (msgs Messages) AgentRowUpdating() string {
+	return Catalog.Format(msgs.locale, "agentRowUpdating", nil)
+}
+
+// AgentRowUpdateFailed says "Update failed"
+// in the language the app shows.
+func AgentRowUpdateFailed() string { return In(i18n.Locale()).AgentRowUpdateFailed() }
+
+// AgentRowUpdateFailed says "Update failed"
+// in the language of msgs.
+func (msgs Messages) AgentRowUpdateFailed() string {
+	return Catalog.Format(msgs.locale, "agentRowUpdateFailed", nil)
+}
+
+// AgentRowUpdateAvailable says "Update available"
+// in the language the app shows.
+func AgentRowUpdateAvailable() string { return In(i18n.Locale()).AgentRowUpdateAvailable() }
+
+// AgentRowUpdateAvailable says "Update available"
+// in the language of msgs.
+func (msgs Messages) AgentRowUpdateAvailable() string {
+	return Catalog.Format(msgs.locale, "agentRowUpdateAvailable", nil)
+}
+
+// AgentRowRemoving says "Uninstalling"
+// in the language the app shows.
+func AgentRowRemoving() string { return In(i18n.Locale()).AgentRowRemoving() }
+
+// AgentRowRemoving says "Uninstalling"
+// in the language of msgs.
+func (msgs Messages) AgentRowRemoving() string {
+	return Catalog.Format(msgs.locale, "agentRowRemoving", nil)
+}
+
+// AgentRowWaitingSignIn says "Waiting for you to sign in"
+// in the language the app shows.
+func AgentRowWaitingSignIn() string { return In(i18n.Locale()).AgentRowWaitingSignIn() }
+
+// AgentRowWaitingSignIn says "Waiting for you to sign in"
+// in the language of msgs.
+func (msgs Messages) AgentRowWaitingSignIn() string {
+	return Catalog.Format(msgs.locale, "agentRowWaitingSignIn", nil)
+}
+
+// AgentRowSignInAgain says "Sign in again"
+// in the language the app shows.
+func AgentRowSignInAgain() string { return In(i18n.Locale()).AgentRowSignInAgain() }
+
+// AgentRowSignInAgain says "Sign in again"
+// in the language of msgs.
+func (msgs Messages) AgentRowSignInAgain() string {
+	return Catalog.Format(msgs.locale, "agentRowSignInAgain", nil)
+}
+
+// AgentRowThroughFmt says "Through {name}"
+// in the language the app shows.
+func AgentRowThroughFmt(name string) string { return In(i18n.Locale()).AgentRowThroughFmt(name) }
+
+// AgentRowThroughFmt says "Through {name}"
+// in the language of msgs.
+func (msgs Messages) AgentRowThroughFmt(name string) string {
+	return Catalog.Format(msgs.locale, "agentRowThroughFmt", map[string]any{"name": name})
+}
+
+// AgentRowThroughOnFmt says "Through a service on {device}"
+// in the language the app shows.
+func AgentRowThroughOnFmt(device string) string {
+	return In(i18n.Locale()).AgentRowThroughOnFmt(device)
+}
+
+// AgentRowThroughOnFmt says "Through a service on {device}"
+// in the language of msgs.
+func (msgs Messages) AgentRowThroughOnFmt(device string) string {
+	return Catalog.Format(msgs.locale, "agentRowThroughOnFmt", map[string]any{"device": device})
+}
+
+// AgentRowManageFmt says "Manage {name}"
+// in the language the app shows.
+func AgentRowManageFmt(name string) string { return In(i18n.Locale()).AgentRowManageFmt(name) }
+
+// AgentRowManageFmt says "Manage {name}"
+// in the language of msgs.
+func (msgs Messages) AgentRowManageFmt(name string) string {
+	return Catalog.Format(msgs.locale, "agentRowManageFmt", map[string]any{"name": name})
+}
+
+// AgentsOrchestrationHeading says "Orchestration"
 // in the language the app shows.
 func AgentsOrchestrationHeading() string { return In(i18n.Locale()).AgentsOrchestrationHeading() }
 
-// AgentsOrchestrationHeading says "Orchestration & Updates"
+// AgentsOrchestrationHeading says "Orchestration"
 // in the language of msgs.
 func (msgs Messages) AgentsOrchestrationHeading() string {
 	return Catalog.Format(msgs.locale, "agentsOrchestrationHeading", nil)

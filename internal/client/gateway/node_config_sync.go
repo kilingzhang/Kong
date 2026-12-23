@@ -384,7 +384,6 @@ func ApplyLocalNodeConfigToPrefs(p *prefs.Preferences, nc kongproto.NodeConfig) 
 		return
 	}
 	p.Interface.FavoriteModels = slices.Clone(nc.Integrations.FavoriteModels)
-	p.Integrations.AutoUpdateEngines = nc.Integrations.AutoUpdateEngines
 	p.Integrations.RuntimeUpdatePolicy = nc.Integrations.RuntimeUpdatePolicy
 	p.Integrations.RuntimeCheckIntervalHours = nc.Integrations.RuntimeCheckIntervalHours
 	p.Integrations.AgentMode = nc.Integrations.AgentMode

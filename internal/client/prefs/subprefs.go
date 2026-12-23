@@ -542,7 +542,6 @@ func (p *TerminalPreferences) Normalize() {
 }
 
 type IntegrationPreferences struct {
-	AutoUpdateEngines         bool    `json:"autoUpdateEngines"`
 	RuntimeUpdatePolicy       string  `json:"runtimeUpdatePolicy,omitempty"`
 	RuntimeCheckIntervalHours float64 `json:"runtimeCheckIntervalHours,omitempty"`
 	AgentMode                 string  `json:"codexMode,omitempty"`
@@ -561,8 +560,7 @@ type IntegrationPreferences struct {
 
 func DefaultIntegrationPreferences() IntegrationPreferences {
 	return IntegrationPreferences{
-		AutoUpdateEngines:         false,
-		RuntimeUpdatePolicy:       "check",
+		RuntimeUpdatePolicy:       "auto",
 		RuntimeCheckIntervalHours: 1,
 		AgentMode:                 "auto",
 		AgentChannel:              "stable",
@@ -573,21 +571,10 @@ func DefaultIntegrationPreferences() IntegrationPreferences {
 
 func (p *IntegrationPreferences) Normalize() {
 	switch strings.ToLower(strings.TrimSpace(p.RuntimeUpdatePolicy)) {
-	case "auto":
-		p.RuntimeUpdatePolicy = "auto"
-		p.AutoUpdateEngines = true
 	case "manual", "off":
 		p.RuntimeUpdatePolicy = "manual"
-		p.AutoUpdateEngines = false
-	case "check", "notify":
-		p.RuntimeUpdatePolicy = "check"
-		p.AutoUpdateEngines = false
 	default:
-		if p.AutoUpdateEngines {
-			p.RuntimeUpdatePolicy = "auto"
-		} else {
-			p.RuntimeUpdatePolicy = "check"
-		}
+		p.RuntimeUpdatePolicy = "auto"
 	}
 	if p.RuntimeCheckIntervalHours <= 0 {
 		p.RuntimeCheckIntervalHours = 1

@@ -63,6 +63,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	t.Setenv("KONG_CLI_INSTALL_HOME", homeDir)
 	t.Setenv("KONG_CLI_TARGET_BIN", helperBin)
 	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("KONG_DISABLE_AUTO_UPDATE_CHECK", "1") // the test asks for the check itself
 	t.Setenv("KONG_CLAUDE_RELEASES_URL", feed.URL+"/claude")
 	t.Setenv("KONG_NPM_REGISTRY_URL", feed.URL+"/npm")
 	t.Setenv("SHELL", "/bin/zsh")

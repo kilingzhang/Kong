@@ -436,9 +436,8 @@ const (
 type ProviderBinaryConfig struct {
 	Mode               string  `json:"mode"` // "auto", "managed", "custom"
 	CustomBinaryPath   string  `json:"custom_binary_path,omitempty"`
-	Channel            string  `json:"channel"` // "stable", "beta"
-	AutoUpdateEngines  bool    `json:"auto_update_engines"`
-	UpdatePolicy       string  `json:"update_policy,omitempty"`        // "check", "auto", "manual"
+	Channel            string  `json:"channel"`                        // "stable", "beta"
+	UpdatePolicy       string  `json:"update_policy,omitempty"`        // "auto", "manual"
 	CheckIntervalHours float64 `json:"check_interval_hours,omitempty"` // 1..24, default 1
 }
 

@@ -77,7 +77,7 @@ func (d *Driver) classifyAntigravityTurnOutcome(
 		res.errMsg = promptErr.Error()
 		if isAntigravityAuthRequiredError(promptErr) {
 			d.agy.rt.mu.Lock()
-			cacheToRemove := d.clearAntigravityAccountMetadataLocked()
+			cacheToRemove := d.clearAntigravityAccountMetadataLocked(promptErr)
 			d.agy.auth.lastErr = res.errMsg
 			d.agy.rt.mu.Unlock()
 			if cacheToRemove != "" {
@@ -377,7 +377,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 		"status": turnStatus, "duration_ms": elapsedMs, "items": len(finalItems),
 		"out_of_turn": ts.isOutOfTurn, "detached_tools": len(detachedRefs),
 		"executed_model": NormalizeAntigravityCatalogModelSlug(execModel),
-		"error": redact.Line(errMsg),
+		"error":          redact.Line(errMsg),
 	})
 
 	if superseded || out.restartInterrupted {

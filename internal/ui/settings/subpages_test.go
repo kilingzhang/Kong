@@ -73,9 +73,6 @@ func TestTerminalSettingsRenderAndSummary(t *testing.T) {
 	if got := s.terminalSummaryText(tx); got == "" {
 		t.Fatal("expected non-empty terminal summary")
 	}
-	if got := terminalFontChoiceValueFor("JetBrains Mono"); got != "JetBrains Mono" {
-		t.Fatalf("expected JetBrains Mono, got %q", got)
-	}
 
 	host.nodeOS = "windows"
 	s.Navigate(CategoryIndex("tools"))
@@ -216,8 +213,8 @@ func TestCLIRuntimesAndToolsRender(t *testing.T) {
 	}, 920, 640)
 	tt.Frame()
 	tx := locales.In("en")
-	if !tt.HasText(tx.CodexBinTitle()) || !tt.HasText(tx.CodexBinUninstallConfirmTitle()) {
-		t.Fatalf("expected Codex CLI row and Codex uninstall dialog, texts=%v", tt.Texts())
+	if !tt.HasText(tx.ComposerEngineCodex()) || !tt.HasText(tx.CodexBinUninstallConfirmTitle()) {
+		t.Fatalf("expected Codex row and Codex uninstall dialog, texts=%v", tt.Texts())
 	}
 
 	s.CLIRuntimes.CodexConfirmOpen = false

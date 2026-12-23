@@ -140,7 +140,6 @@ func TestProp_MeshProfileNormalizationIsIdempotent(t *testing.T) {
 
 		cfg := kongproto.NodeConfig{}
 		cfg.Integrations.RuntimeUpdatePolicy = rapid.SampledFrom([]string{"", "auto", "MANUAL", "notify", "weird"}).Draw(t, "policy")
-		cfg.Integrations.AutoUpdateEngines = rapid.Bool().Draw(t, "autoUpdate")
 		cfg.Integrations.RuntimeCheckIntervalHours = rapid.SampledFrom([]float64{-1, 0, 0.4, 6.5, 99}).Draw(t, "interval")
 		cfg.Integrations.AgentChannel = rapid.SampledFrom([]string{"", "beta", "Pre-Release", "stable"}).Draw(t, "channel")
 		cfg.Integrations.FavoriteModels = rapid.SliceOfN(rapid.SampledFrom([]string{"gpt", "GPT", " gpt ", "", "opus"}), 0, 4).Draw(t, "favorites")

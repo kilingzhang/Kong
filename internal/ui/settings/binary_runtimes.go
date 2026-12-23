@@ -46,7 +46,6 @@ func (s *Controller) CurrentCodexBinaryState() agentproto.ProviderBinaryState {
 			Mode:               mode,
 			CustomBinaryPath:   prefDoc.Integrations.CodexBinaryPath,
 			Channel:            ch,
-			AutoUpdateEngines:  prefDoc.Integrations.AutoUpdateEngines,
 			UpdatePolicy:       prefDoc.Integrations.RuntimeUpdatePolicy,
 			CheckIntervalHours: prefDoc.Integrations.RuntimeCheckIntervalHours,
 		},
@@ -78,21 +77,11 @@ func (s *Controller) ApplyCodexBinaryState(st agentproto.ProviderBinaryState) {
 	if st.Config.Mode != "" &&
 		(prefDoc.Integrations.AgentMode != st.Config.Mode ||
 			prefDoc.Integrations.CodexBinaryPath != st.Config.CustomBinaryPath ||
-			prefDoc.Integrations.AgentChannel != st.Config.Channel ||
-			prefDoc.Integrations.AutoUpdateEngines != st.Config.AutoUpdateEngines ||
-			(st.Config.UpdatePolicy != "" && prefDoc.Integrations.RuntimeUpdatePolicy != st.Config.UpdatePolicy) ||
-			(st.Config.CheckIntervalHours > 0 && prefDoc.Integrations.RuntimeCheckIntervalHours != st.Config.CheckIntervalHours)) {
+			prefDoc.Integrations.AgentChannel != st.Config.Channel) {
 		prefDoc.Integrations.AgentMode = st.Config.Mode
 		prefDoc.Integrations.CodexBinaryPath = st.Config.CustomBinaryPath
 		if st.Config.Channel != "" {
 			prefDoc.Integrations.AgentChannel = st.Config.Channel
-		}
-		prefDoc.Integrations.AutoUpdateEngines = st.Config.AutoUpdateEngines
-		if st.Config.UpdatePolicy != "" {
-			prefDoc.Integrations.RuntimeUpdatePolicy = st.Config.UpdatePolicy
-		}
-		if st.Config.CheckIntervalHours > 0 {
-			prefDoc.Integrations.RuntimeCheckIntervalHours = st.Config.CheckIntervalHours
 		}
 	}
 
@@ -200,13 +189,6 @@ func (s *Controller) ConfigureCodexBinaryConfig(cfg agentproto.ProviderBinaryCon
 	if cfg.Channel != "" {
 		prefDoc.Integrations.AgentChannel = cfg.Channel
 	}
-	if cfg.UpdatePolicy != "" {
-		prefDoc.Integrations.RuntimeUpdatePolicy = cfg.UpdatePolicy
-	}
-	if cfg.CheckIntervalHours > 0 {
-		prefDoc.Integrations.RuntimeCheckIntervalHours = cfg.CheckIntervalHours
-	}
-	prefDoc.Integrations.AutoUpdateEngines = cfg.AutoUpdateEngines
 	s.host.PreferencesChanged()
 	s.SyncLocalIntegrationsNodeConfig()
 
@@ -245,7 +227,6 @@ func (s *Controller) CurrentAntigravityBinaryState() agentproto.ProviderBinarySt
 			Mode:               mode,
 			CustomBinaryPath:   prefDoc.Integrations.AntigravityBinaryPath,
 			Channel:            ch,
-			AutoUpdateEngines:  prefDoc.Integrations.AutoUpdateEngines,
 			UpdatePolicy:       prefDoc.Integrations.RuntimeUpdatePolicy,
 			CheckIntervalHours: prefDoc.Integrations.RuntimeCheckIntervalHours,
 		},
@@ -377,7 +358,6 @@ func (s *Controller) SyncLocalIntegrationsNodeConfig() {
 		nc.Integrations.AntigravityMode = ip.AntigravityMode
 		nc.Integrations.AntigravityBinaryPath = ip.AntigravityBinaryPath
 		nc.Integrations.AntigravityChannel = ip.AntigravityChannel
-		nc.Integrations.AutoUpdateEngines = ip.AutoUpdateEngines
 		nc.Integrations.RuntimeUpdatePolicy = ip.RuntimeUpdatePolicy
 		nc.Integrations.RuntimeCheckIntervalHours = ip.RuntimeCheckIntervalHours
 		nc.Integrations.ClaudeBinaryPath = ip.ClaudeBinaryPath
@@ -396,69 +376,10 @@ func (s *Controller) ConfigureAntigravityBinaryConfig(cfg agentproto.ProviderBin
 	if cfg.Channel != "" {
 		prefDoc.Integrations.AntigravityChannel = cfg.Channel
 	}
-	if cfg.UpdatePolicy != "" {
-		prefDoc.Integrations.RuntimeUpdatePolicy = cfg.UpdatePolicy
-	}
-	if cfg.CheckIntervalHours > 0 {
-		prefDoc.Integrations.RuntimeCheckIntervalHours = cfg.CheckIntervalHours
-	}
-	prefDoc.Integrations.AutoUpdateEngines = cfg.AutoUpdateEngines
 	s.host.PreferencesChanged()
 	s.SyncLocalIntegrationsNodeConfig()
 
 	s.RunAntigravityBinaryRPC("provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": cfg}, 10*time.Second)
-}
-
-func (s *Controller) CLIRuntimeUpdatePreferencesChanged() {
-	prefDoc := s.host.Prefs()
-	prefDoc.Integrations.Normalize()
-	s.host.PreferencesChanged()
-	s.SyncLocalIntegrationsNodeConfig()
-
-	ip := prefDoc.Integrations
-	agentMode := ip.AgentMode
-	if agentMode == "" {
-		agentMode = agentproto.BinaryModeAuto
-	}
-	agentCh := ip.AgentChannel
-	if agentCh == "" {
-		agentCh = agentproto.BinaryChannelStable
-	}
-	s.RunCodexBinaryRPC("provider.binary.configure", map[string]any{
-		"driver": agentproto.EngineCodex,
-		"config": agentproto.ProviderBinaryConfig{
-			Mode:               agentMode,
-			CustomBinaryPath:   ip.CodexBinaryPath,
-			Channel:            agentCh,
-			AutoUpdateEngines:  ip.AutoUpdateEngines,
-			UpdatePolicy:       ip.RuntimeUpdatePolicy,
-			CheckIntervalHours: ip.RuntimeCheckIntervalHours,
-		},
-	}, 10*time.Second)
-
-	agyMode := ip.AntigravityMode
-	if agyMode == "" {
-		agyMode = agentproto.BinaryModeAuto
-	}
-	agyCh := ip.AntigravityChannel
-	if agyCh == "" {
-		agyCh = agentproto.BinaryChannelStable
-	}
-	s.RunAntigravityBinaryRPC("provider.binary.configure", map[string]any{
-		"driver": agentproto.EngineAntigravity,
-		"config": agentproto.ProviderBinaryConfig{
-			Mode:               agyMode,
-			CustomBinaryPath:   ip.AntigravityBinaryPath,
-			Channel:            agyCh,
-			AutoUpdateEngines:  ip.AutoUpdateEngines,
-			UpdatePolicy:       ip.RuntimeUpdatePolicy,
-			CheckIntervalHours: ip.RuntimeCheckIntervalHours,
-		},
-	}, 10*time.Second)
-
-	if gw := s.host.GWMgr(); gw != nil {
-		gw.ConfigureExternalCLISharedPolicy(ip.RuntimeUpdatePolicy, ip.RuntimeCheckIntervalHours)
-	}
 }
 
 func (s *Controller) RefreshIntegrationsRuntimesAsync() {

@@ -31,6 +31,8 @@ type persistedAntigravityAuth struct {
 	AccountLabel      string `json:"account_label,omitempty"`
 	SignedIn          bool   `json:"signed_in,omitempty"`
 	ExplicitLoggedOut bool   `json:"explicit_logged_out,omitempty"`
+	// RefusedLogin names the token files Google refused, see loginFilesMark.
+	RefusedLogin string `json:"refused_login,omitempty"`
 }
 
 type persistedAntigravityModelsCache struct {
@@ -97,8 +99,14 @@ func (d *Driver) initAntigravityRuntimeManager() {
 
 // clearAntigravityAccountMetadataLocked mirrors T3 Code AntigravityProvider.clearAccountMetadata:
 // drops cached models, slash commands, and signed-in state on sign-out or auth-required.
-func (d *Driver) clearAntigravityAccountMetadataLocked() string {
+// When cause says Google refused the saved login, the login counts as expired until its
+// files change or the user signs in again.
+func (d *Driver) clearAntigravityAccountMetadataLocked(cause error) string {
 	d.agy.auth.signedInMem = false
+	if isAntigravityLoginRefused(cause) {
+		d.agy.auth.persisted.RefusedLogin = antigravityLoginFilesMark(d.antigravityACPDataDir())
+		_ = d.saveAntigravityAuthLocked()
+	}
 	if d.agy.auth.persisted.SignedIn || d.agy.auth.persisted.AccountLabel != "" {
 		d.agy.auth.persisted.SignedIn = false
 		d.agy.auth.persisted.AccountLabel = ""
@@ -604,7 +612,9 @@ func (d *Driver) computeAntigravityAccountLocked() agentproto.AccountStatus {
 		acpDir := d.antigravityACPDataDir()
 		tokenLabel := ""
 		hasOwnTokenFile := false
-		if acpDir != "" && !d.agy.auth.persisted.ExplicitLoggedOut {
+		refused := d.agy.auth.persisted.RefusedLogin != "" && !d.agy.auth.persisted.ExplicitLoggedOut &&
+			d.agy.auth.persisted.RefusedLogin == antigravityLoginFilesMark(acpDir)
+		if acpDir != "" && !d.agy.auth.persisted.ExplicitLoggedOut && !refused {
 			// Read only Kong's own profile token files; never copy external tokens.
 			tokenPath := filepath.Join(acpDir, "acp_token.json")
 			hasOwnTokenFile, tokenLabel = hasValidAntigravityTokenFile(tokenPath)
@@ -640,6 +650,7 @@ func (d *Driver) computeAntigravityAccountLocked() agentproto.AccountStatus {
 			SignedIn:           false,
 			AuthMode:           method,
 			RequiresOpenaiAuth: true,
+			LoginExpired:       refused,
 		}
 	}
 }
@@ -784,6 +795,7 @@ func (d *Driver) configureAuth(ctx context.Context, cfg agentproto.AntigravityAu
 	d.agy.auth.persisted.AutoCompactWindow = nextWindow
 	if prev.Method != nextMethod {
 		d.agy.auth.persisted.SignedIn = false
+		d.agy.auth.persisted.RefusedLogin = ""
 		d.agy.auth.signedInMem = false
 		d.agy.auth.persisted.AccountLabel = ""
 		d.agy.auth.state = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseIdle}

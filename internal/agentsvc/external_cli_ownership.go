@@ -781,17 +781,21 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 }
 
 func (s *Service) maybeBroadcastExternalCLIState(st agentproto.ProviderBinaryState) {
-	if s.extCLI.onStateChanged == nil || st.Driver == "" {
-		return
+	if s.showExternalCLIState(st) {
+		s.NotifyExternalCLIBinaryStateChanged(st)
 	}
-	if !s.extCLI.dedup.ShouldEmit(st.Driver, st) {
-		return
-	}
+}
+
+// showExternalCLIState sends a changed state to the clients only. The drivers
+// are left out, because one that hears of its binary may start it to read the
+// account.
+func (s *Service) showExternalCLIState(st agentproto.ProviderBinaryState) bool {
 	s.extCLI.mu.Lock()
 	cb := s.extCLI.onStateChanged
 	s.extCLI.mu.Unlock()
-	if cb != nil {
-		cb(st)
+	if cb == nil || st.Driver == "" || !s.extCLI.dedup.ShouldEmit(st.Driver, st) {
+		return false
 	}
-	s.NotifyExternalCLIBinaryStateChanged(st)
+	cb(st)
+	return true
 }
