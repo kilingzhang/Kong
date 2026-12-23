@@ -80,7 +80,7 @@ func (s *Controller) renderAgentProjectFilterPopover(c *ui.Context, args agentPr
 			return true
 		}
 		fc := projectFilterPopoverCtx{
-			t: t, p: p, tones: tones, surf: surf, m: m, tx: tx,
+			t: t, p: p, tones: tones, surf: surf, tx: tx,
 			filtered: filtered, folderActions: folderActions,
 			openFolder: openFolder, sheet: sheet, disableMotion: disableMotion,
 		}
@@ -291,13 +291,14 @@ func (s *Controller) renderAgentSidebarSearchControls(
 			s.h.ToggleSessionSearchSemantic(*s.searchQuery)
 		})
 
-		if q != "" && s.h.SessionSearchBusy() {
-			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, kit.MotionDisabled(s.h.Motion(), c))
-		}
 		if notice := sessionSearchNoticeText(tx, s.h.SessionSearchNotice()); notice != "" {
-			ui.Text(c, notice).FontSize(max(10.5, m.FontSize-2.5)).
+			ui.Text(c, notice).FontSize(kit.FontCaption).
 				TextColor(sideTones.Meta).SingleLine().Ellipsis("…").
 				Grow(1).MinWidth(0)
+		}
+		// After the notice, which stays put when the search starts.
+		if q != "" && s.h.SessionSearchBusy() {
+			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, kit.MotionDisabled(s.h.Motion(), c))
 		}
 	})
 }
@@ -328,10 +329,10 @@ func sessionSearchNoticeText(tx locales.Messages, notice string) string {
 	}
 }
 
-func SessionCardHeight(m kit.UIMetrics) float32 {
-	return max(42, m.FontSize*2+16)
+func SessionCardHeight() float32 {
+	return 42
 }
 
-func agentSettledRowHeight(c *ui.Context, m kit.UIMetrics) float32 {
-	return kit.WorkspaceControlSize(c, max(24, m.FontSize+11))
+func agentSettledRowHeight(c *ui.Context) float32 {
+	return kit.WorkspaceControlSize(c, 24)
 }

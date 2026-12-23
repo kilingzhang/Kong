@@ -1,8 +1,10 @@
 package prefs
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRemoteDesktopPreferencesToolbarAndQuickInputs(t *testing.T) {
@@ -93,5 +95,41 @@ func TestComposerPreferencesProjectSelectionAndMeshFallback(t *testing.T) {
 	}
 	if _, ok := comp.Projects["proj-raw"]; ok {
 		t.Fatal("zeroed project selection should be deleted from map")
+	}
+}
+
+func TestNoteProjectUsed(t *testing.T) {
+	var p ComposerPreferences
+	t0 := time.UnixMilli(1_797_000_000_000)
+	if p.NoteProjectUsed(" ", t0) || !p.NoteProjectUsed("a", t0) || !p.NoteProjectUsed("b", t0) {
+		t.Fatalf("unexpected changes: %v", p.ProjectUsedAt)
+	}
+	if p.ProjectUsedAt["b"] <= p.ProjectUsedAt["a"] {
+		t.Fatalf("the later use must sort first: %v", p.ProjectUsedAt)
+	}
+	if p.NoteProjectUsed("b", t0.Add(time.Minute)) {
+		t.Fatal("another message in the most recent project should not be saved again so soon")
+	}
+	if !p.NoteProjectUsed("b", t0.Add(time.Hour)) || !p.NoteProjectUsed("a", t0.Add(time.Hour)) {
+		t.Fatal("a later use, or a change of order, should be saved")
+	}
+	for i := range maxUsedProjects + 5 {
+		p.NoteProjectUsed(fmt.Sprintf("p%d", i), t0.Add(2*time.Hour+time.Duration(i)*time.Second))
+	}
+	if len(p.ProjectUsedAt) != maxUsedProjects || p.ProjectUsedAt["a"] != 0 {
+		t.Fatalf("kept %d projects, oldest %d", len(p.ProjectUsedAt), p.ProjectUsedAt["a"])
+	}
+
+	// It stays on this device and survives a restart.
+	src := Default()
+	src.Composer = p
+	dst := Default()
+	ApplyDevicePreferences(&dst, DevicePreferencesFrom(src))
+	if len(dst.Composer.ProjectUsedAt) != maxUsedProjects || DifferFromDefaults(dst) {
+		t.Fatal("last use lost in the device document, or taken for a setting")
+	}
+	src.Composer.NoteProjectUsed("later", t0.Add(9*time.Hour))
+	if dst.Composer.ProjectUsedAt["later"] != 0 {
+		t.Fatal("the device document shares its map with the live preferences")
 	}
 }

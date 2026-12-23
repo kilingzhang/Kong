@@ -42610,6 +42610,26 @@ func (msgs Messages) ClaudeEffortLockedByUltrathink() string {
 	return Catalog.Format(msgs.locale, "claudeEffortLockedByUltrathink", nil)
 }
 
+// ProjectPickerRecent says "Recent"
+// in the language the app shows.
+func ProjectPickerRecent() string { return In(i18n.Locale()).ProjectPickerRecent() }
+
+// ProjectPickerRecent says "Recent"
+// in the language of msgs.
+func (msgs Messages) ProjectPickerRecent() string {
+	return Catalog.Format(msgs.locale, "projectPickerRecent", nil)
+}
+
+// ProjectPickerSearchAllDevices says "Search all devices…"
+// in the language the app shows.
+func ProjectPickerSearchAllDevices() string { return In(i18n.Locale()).ProjectPickerSearchAllDevices() }
+
+// ProjectPickerSearchAllDevices says "Search all devices…"
+// in the language of msgs.
+func (msgs Messages) ProjectPickerSearchAllDevices() string {
+	return Catalog.Format(msgs.locale, "projectPickerSearchAllDevices", nil)
+}
+
 // ProjectPickerAll says "All"
 // in the language the app shows.
 func ProjectPickerAll() string { return In(i18n.Locale()).ProjectPickerAll() }

@@ -567,6 +567,7 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	lastCheckedAt := prefDoc.Updates.LastCheckedAt
 	lastProjectID := prefDoc.Composer.LastProjectID
 	projectSelections := prefDoc.Composer.Projects
+	projectUsedAt := prefDoc.Composer.ProjectUsedAt
 	lastReportedCrashKey := prefDoc.Developer.LastReportedCrashKey
 	integrationsChanged := prefDoc.Integrations != prefs.DefaultIntegrationPreferences()
 
@@ -580,6 +581,7 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	prefDoc.Updates.LastCheckedAt = lastCheckedAt
 	prefDoc.Composer.LastProjectID = lastProjectID
 	prefDoc.Composer.Projects = projectSelections
+	prefDoc.Composer.ProjectUsedAt = projectUsedAt
 	prefDoc.Developer.LastReportedCrashKey = lastReportedCrashKey
 
 	mat, dens, pane, mot, motSeg := s.host.AppearanceMirrors()

@@ -10,10 +10,17 @@ import (
 	"kong/locales"
 )
 
-func (s *Controller) renderProjectPickerScrollList(c *ui.Context, fc *projectPickerRenderCtx, scrollMaxH float32, groupByHost bool) {
+// projectPickerDeviceMaxW is the most room a device's name gets in a row.
+const projectPickerDeviceMaxW = 120
+
+// projectPickerPinW is the room at the end of a row for its pin.
+const projectPickerPinW = 14
+
+func (s *Controller) renderProjectPickerScrollList(c *ui.Context, fc *projectPickerRenderCtx, scrollMaxH float32) {
+	s.renderProjectPickerListHeader(c, fc)
 	scrollKey := "proj-picker-scroll-" + fc.props.KeyID + "-" + fc.st.scopeServerID
 	padEnd := float32(12)
-	if (!fc.multiHost && fc.allVisibleMatched <= 6) || fc.allVisibleMatched <= 5 {
+	if (!fc.multiHost && len(fc.rows) <= 6) || len(fc.rows) <= 5 {
 		padEnd = 6
 	}
 	sc := ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).Shrink(1).MinHeight(0).MaxHeight(scrollMaxH).
@@ -26,15 +33,15 @@ func (s *Controller) renderProjectPickerScrollList(c *ui.Context, fc *projectPic
 	fc.listGap = 2
 	sc.Children(func() {
 		ui.Column(c).FillWidth().Padding(5, padEnd, 5, 6).Gap(2).Role(ui.RoleListBox).Children(func() {
-			s.renderProjectPickerListBody(c, fc, groupByHost)
+			s.renderProjectPickerListBody(c, fc)
 		})
 	})
 }
 
-func (s *Controller) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRenderCtx, groupByHost bool) {
+func (s *Controller) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRenderCtx) {
 	t, p, tones, surf, tx, st := fc.t, fc.p, fc.tones, fc.surf, fc.tx, fc.st
 	q := strings.TrimSpace(st.query)
-	if fc.allVisibleMatched == 0 {
+	if len(fc.rows) == 0 {
 		msg := tx.SidebarNoMatchingProjects()
 		if q == "" && st.scopeServerID != "" {
 			for _, h := range fc.hosts {
@@ -50,26 +57,28 @@ func (s *Controller) renderProjectPickerListBody(c *ui.Context, fc *projectPicke
 		return
 	}
 
-	showGroupHeaders := groupByHost && (st.scopeServerID == "" || q != "")
+	// One device's list needs no device names.
+	showDevice := fc.multiHost && (st.scopeServerID == "" || q != "")
 	rowH := kit.WorkspaceControlSize(c, 30)
 	monogramSz := float32(18)
 	monogramRad := float32(4.5)
-	monogramFont := float32(9.5)
-	labelFont := float32(12.5)
+	labelFont := kit.FontBody
+	deviceFont := kit.FontCaption
 	radius := float32(7)
 	padX := float32(8)
 	if fc.sheet {
 		rowH = 44
 		monogramSz = 22
 		monogramRad = 6
-		monogramFont = 10.5
-		labelFont = 14
+		labelFont = kit.FontReading
+		deviceFont = kit.FontLabel
 		radius = 10
 		padX = 12
 	}
 
 	// A project on an offline device shows, dimmed, and cannot be picked.
-	renderProjRow := func(proj agentproto.Project, idx int, offline bool) {
+	renderProjRow := func(r projectPickerRow, idx int) {
+		proj, offline := r.proj, r.offline()
 		isActive := proj.ID == fc.props.CurrentProjID
 		isHighlighted := st.highlightIdx == idx
 		projLabel := kit.ProjectDisplayName(tx, proj)
@@ -82,129 +91,157 @@ func (s *Controller) renderProjectPickerListBody(c *ui.Context, fc *projectPicke
 			rowRole = ui.RoleButton
 		}
 		rowKey := "proj-picker-opt-" + fc.props.KeyID + "-" + proj.ID
-		row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(rowH).Radius(radius).
-			Padding(0, padX).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-			Role(rowRole).Label(projLabel).Tooltip(tip).AccessSelected(isActive).Disabled(offline)
-		if offline {
-			row.Opacity(0.5)
-		}
-		if isHighlighted && st.shownKey != rowKey {
-			st.shownKey = rowKey
-			row.ScrollIntoView()
-		} else if !st.scrolledToActive && isActive && q == "" {
-			st.scrolledToActive = true
-			row.ScrollIntoView()
-		}
-		switch {
-		case row.Pressed():
-			row.Background(p.Pressed)
-		case isActive:
-			row.Background(surf.RowSelected)
-			if fc.sheet {
-				row.Border(0.5, p.Accent.Alpha(0.28))
-			}
-		case !offline && (kit.TouchHover(c, row) || isHighlighted):
-			row.Background(surf.RowHover)
-		}
-		kit.ApplyTouchPressScale(c, row, 0.985, fc.disableMotion)
-		row.Children(func() {
-			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: proj.Name, Size: monogramSz, Radius: monogramRad, FontSize: monogramFont})
-			lbl := ui.Text(c, projLabel).FontSize(labelFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(p.Text)
-			if isActive {
-				lbl.FontWeight(600)
-			}
-			if proj.PinnedAt != nil {
-				kit.AgentPinFillIcon.StandardView(c, tones.Tertiary).Shrink(0)
-			}
-			if isActive {
-				kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
-			}
-		})
-		row.OnClick(func() { s.selectProjectPickerValue(c, fc, proj.ID) })
-	}
-
-	if !showGroupHeaders && fc.allVisibleMatched > 15 && fc.listViewH > 0 {
-		var projs []agentproto.Project
-		offline := false
-		for _, h := range fc.visibleHosts {
-			if len(h.projects) > 0 {
-				projs, offline = h.projects, !h.connected
-				break
-			}
-		}
-		if len(projs) == fc.allVisibleMatched {
-			overscan := max(float32(140), fc.listViewH*0.35)
-			first, last, topH, botH, virtual := kit.VirtualRowRange(st.cache.listScroll.Y, fc.listViewH, 0, rowH, fc.listGap, len(projs), overscan)
-			if virtual && ((st.highlightIdx >= 0 && (st.highlightIdx < first || st.highlightIdx >= last)) || (!st.scrolledToActive && q == "" && fc.props.CurrentProjID != "")) {
-				virtual = false
-			}
-			if virtual {
-				if topH > 0 {
-					ui.Box(c.Key("proj-picker-vpad-top")).FillWidth().Height(topH).Shrink(0)
-				}
-				for i := first; i < last; i++ {
-					renderProjRow(projs[i], i, offline)
-				}
-				if botH > 0 {
-					ui.Box(c.Key("proj-picker-vpad-bot")).FillWidth().Height(botH).Shrink(0)
-				}
-				return
-			}
-		}
-	}
-
-	flatIdx := 0
-	for hi, h := range fc.visibleHosts {
-		if len(h.projects) == 0 {
-			continue
-		}
-		if showGroupHeaders {
-			host := h
-			topPad := float32(2)
-			if hi > 0 {
-				topPad = 6
-			}
-			ui.Row(c.Key("proj-picker-hdr-"+fc.props.KeyID+"-"+host.id)).
-				FillWidth().Padding(topPad, 4, 2, 8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, host.label).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					if status := s.projectPickerOfflineStatus(tx, p, host); status != "" {
-						ui.Text(c, status).FontSize(11).TextColor(tones.Tertiary.Alpha(0.8)).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
-					}
-				})
-				if host.canOpenFolder {
-					tip := tx.ChatOpenFolder()
-					val := "__add_project__"
-					if host.id != kit.LocalServerID {
-						tip = tx.RemoteOpenFolderOnHost(host.label)
-						val = "__add_remote_project__:" + host.id
-					}
-					quickSz := float32(22)
-					if fc.sheet {
-						quickSz = 28
-					}
-					quickBtn := ui.ButtonBase(c.Key("proj-picker-host-add-"+fc.props.KeyID+"-"+host.id)).
-						Size(quickSz, quickSz).Radius(6).Center().Shrink(0).
-						Label(tip).Tooltip(tip)
-					iconCol := tones.Tertiary
-					if quickBtn.Pressed() {
-						quickBtn.Background(p.Pressed)
-						iconCol = p.Accent
-					} else if kit.TouchHover(c, quickBtn) {
-						quickBtn.Background(surf.RowHover)
-						iconCol = p.Accent
-					}
-					kit.ApplyTouchPressScale(c, quickBtn, 0.92, fc.disableMotion)
-					quickBtn.Children(func() { kit.AgentFolderPlusIcon.StandardView(c, iconCol) })
-					quickBtn.OnClick(func() { s.selectProjectPickerValue(c, fc, val) })
-				}
+		canPin := !offline && proj.ID != agentproto.CreationVirtualProjectID
+		line := ui.Row(c.Key(rowKey + "-line")).FillWidth().Height(rowH).AlignItems(ui.Center).MinWidth(0)
+		hovered := kit.TouchHover(c, line)
+		showPin := canPin && hovered && !fc.sheet
+		if canPin {
+			s.h.AttachAdaptiveContextMenuLazy(c, p, line, rowKey+"-actions", projLabel, func() []kit.ActionSheetItem {
+				return []kit.ActionSheetItem{s.projectPickerPinAction(fc, proj)}
 			})
 		}
-		for _, pItem := range h.projects {
-			renderProjRow(pItem, flatIdx, !h.connected)
-			flatIdx++
+		line.Children(func() {
+			row := ui.ButtonBase(c.Key(rowKey)).FillHeight().Grow(1).MinWidth(0).Radius(radius).
+				Padding(0, padX).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+				Role(rowRole).Label(projLabel).Tooltip(tip).AccessSelected(isActive).Disabled(offline)
+			if offline {
+				row.Opacity(0.5)
+			}
+			if isHighlighted && st.shownKey != rowKey {
+				st.shownKey = rowKey
+				row.ScrollIntoView()
+			} else if !st.scrolledToActive && isActive && q == "" {
+				st.scrolledToActive = true
+				row.ScrollIntoView()
+			}
+			switch {
+			case row.Pressed():
+				row.Background(p.Pressed)
+			case isActive:
+				row.Background(surf.RowSelected)
+				if fc.sheet {
+					row.Border(0.5, p.Accent.Alpha(0.28))
+				}
+			case !offline && (hovered || isHighlighted):
+				row.Background(surf.RowHover)
+			}
+			kit.ApplyTouchPressScale(c, row, 0.985, fc.disableMotion)
+			row.Children(func() {
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: proj.Name, Size: monogramSz, Radius: monogramRad})
+				lbl := ui.Text(c, projLabel).FontSize(labelFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(p.Text)
+				if isActive {
+					lbl.FontWeight(kit.WeightStrong)
+				}
+				if showDevice {
+					device := r.host.label
+					if offline {
+						device += " · " + tx.DevicesStatusOffline()
+					}
+					ui.Text(c, device).FontSize(deviceFont).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MaxWidth(projectPickerDeviceMaxW).Shrink(0)
+				}
+				// The pin keeps its room in every row, so device names line up.
+				// The pin button lies over it while the pointer is on the row.
+				ui.Row(c).Width(projectPickerPinW).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+					if proj.PinnedAt != nil && !showPin {
+						kit.AgentPinFillIcon.StandardView(c, tones.Tertiary).Shrink(0)
+					}
+				})
+			})
+			row.OnClick(func() { s.selectProjectPickerValue(c, fc, proj.ID) })
+			if showPin {
+				s.renderProjectPickerPinButton(c, fc, rowKey+"-pin", proj, rowH, padX)
+			}
+		})
+	}
+
+	n := len(fc.rows)
+	if n > 15 && fc.listViewH > 0 {
+		overscan := max(float32(140), fc.listViewH*0.35)
+		first, last, topH, botH, virtual := kit.VirtualRowRange(st.cache.listScroll.Y, fc.listViewH, 0, rowH, fc.listGap, n, overscan)
+		if virtual && ((st.highlightIdx >= 0 && (st.highlightIdx < first || st.highlightIdx >= last)) || (!st.scrolledToActive && q == "" && fc.props.CurrentProjID != "")) {
+			virtual = false
+		}
+		if virtual {
+			if topH > 0 {
+				ui.Box(c.Key("proj-picker-vpad-top")).FillWidth().Height(topH).Shrink(0)
+			}
+			for i := first; i < last; i++ {
+				renderProjRow(fc.rows[i], i)
+			}
+			if botH > 0 {
+				ui.Box(c.Key("proj-picker-vpad-bot")).FillWidth().Height(botH).Shrink(0)
+			}
+			return
 		}
 	}
+	for i, r := range fc.rows {
+		renderProjRow(r, i)
+	}
+}
+
+// projectPickerPinAction pins the project, or unpins a pinned one, which
+// stays listed until the picker closes.
+func (s *Controller) projectPickerPinAction(fc *projectPickerRenderCtx, proj agentproto.Project) kit.ActionSheetItem {
+	label, icon := fc.tx.AgentPinProject(), kit.AgentPinIcon
+	if proj.PinnedAt != nil {
+		label, icon = fc.tx.AgentUnpinProject(), kit.AgentPinSlashIcon
+	}
+	return kit.ActionSheetItem{Label: label, Icon: &icon, Run: func() {
+		if fc.st.kept == nil {
+			fc.st.kept = make(map[string]bool)
+		}
+		fc.st.kept[proj.ID] = true
+		s.h.ToggleProjectPin(proj.ID)
+	}}
+}
+
+// renderProjectPickerPinButton is the pin button at the end of the row under
+// the pointer, centered where a pinned row has its pin.
+func (s *Controller) renderProjectPickerPinButton(c *ui.Context, fc *projectPickerRenderCtx, key string, proj agentproto.Project, rowH, padX float32) {
+	const size = float32(22)
+	action := s.projectPickerPinAction(fc, proj)
+	btn := ui.ButtonBase(c.Key(key)).Absolute().Right(padX+projectPickerPinW/2-size/2).Top((rowH-size)/2).
+		Size(size, size).Radius(6).Center().KeepFocus().Label(action.Label).Tooltip(action.Label)
+	tone := fc.tones.Tertiary
+	if btn.Pressed() {
+		btn.Background(fc.p.Pressed)
+		tone = fc.p.Text
+	} else if kit.TouchHover(c, btn) {
+		btn.Background(fc.p.Hover)
+		tone = fc.p.Text
+	}
+	btn.Children(func() { action.Icon.StandardView(c, tone) })
+	btn.OnClick(func() {
+		s.h.TouchHapticLight(c)
+		action.Run()
+	})
+}
+
+// renderProjectPickerListHeader names what the list shows: the recent
+// projects, one device's, or a search on all devices. A single device has
+// only one list, which needs no name.
+func (s *Controller) renderProjectPickerListHeader(c *ui.Context, fc *projectPickerRenderCtx) {
+	// On a phone the pills above the list say it already.
+	if !fc.multiHost || fc.sheet {
+		return
+	}
+	title, status := fc.tx.ProjectPickerRecent(), ""
+	if strings.TrimSpace(fc.st.query) != "" {
+		title = fc.tx.SidebarAllDevices()
+	} else if fc.st.scopeServerID != "" {
+		for _, h := range fc.hosts {
+			if h.id == fc.st.scopeServerID {
+				title, status = h.label, s.projectPickerOfflineStatus(fc.tx, fc.p, h)
+			}
+		}
+	}
+	ui.Row(c.Key("proj-picker-hdr-"+fc.props.KeyID)).FillWidth().Shrink(0).
+		Padding(8, 14, 2, 14).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if status != "" {
+			ui.Text(c, status).FontSize(kit.FontCaption).TextColor(fc.tones.Tertiary.Alpha(0.8)).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+		}
+	})
 }
 
 // renderProjectPickerFooter is the picker's last rows: Open a Folder… on
@@ -277,7 +314,7 @@ func (s *Controller) runElsewhereFromPicker(c *ui.Context, fc *projectPickerRend
 	c.Invalidate()
 }
 
-// projectPickerOfflineStatus is what a device group's header says when the
+// projectPickerOfflineStatus is what a device's list header says when the
 // device is offline: "Offline · 2 h ago"; empty while it is online.
 func (s *Controller) projectPickerOfflineStatus(tx locales.Messages, p kit.Palette, host agentProjectPickerHost) string {
 	if host.connected {

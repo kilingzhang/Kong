@@ -288,7 +288,7 @@ func (s *Controller) sidebarSessionRowHeightForDensity(c *ui.Context, m kit.UIMe
 	phoneRoot := s.h.UsesPhoneSessionRoot()
 	switch density {
 	case rowDensityCompactSettled:
-		h := agentSettledRowHeight(c, m)
+		h := agentSettledRowHeight(c)
 		if phoneRoot {
 			h = max(48, h)
 		}
@@ -302,7 +302,7 @@ func (s *Controller) sidebarSessionRowHeightForDensity(c *ui.Context, m kit.UIMe
 		if phoneRoot {
 			return max(58, m.FontSize*2+28)
 		}
-		return SessionCardHeight(m)
+		return SessionCardHeight()
 	}
 }
 

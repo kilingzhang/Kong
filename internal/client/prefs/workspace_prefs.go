@@ -2,7 +2,9 @@ package prefs
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 )
 
 // IsToolbarItemHidden reports whether id is present in HiddenToolbar.
@@ -190,5 +192,42 @@ func (p *ComposerPreferences) SetLastProjectID(projectID string, skipProject fun
 		return false
 	}
 	p.LastProjectID = pid
+	return true
+}
+
+const (
+	// maxUsedProjects is how many projects' last use a device remembers.
+	maxUsedProjects = 64
+	// projectUseStep is how much newer a repeated use of the most recent
+	// project must be to be stored again: it changes no order, only the disk.
+	projectUseStep = 10 * time.Minute
+)
+
+// NoteProjectUsed records that the user used projectID at now and reports
+// whether anything worth saving changed.
+func (p *ComposerPreferences) NoteProjectUsed(projectID string, now time.Time) bool {
+	pid := strings.TrimSpace(projectID)
+	if p == nil || pid == "" {
+		return false
+	}
+	at := now.UnixMilli()
+	prev, newest := p.ProjectUsedAt[pid], int64(0)
+	oldestID, oldest := "", int64(math.MaxInt64)
+	for id, used := range p.ProjectUsedAt {
+		newest = max(newest, used)
+		if id != pid && used < oldest {
+			oldestID, oldest = id, used
+		}
+	}
+	if prev > 0 && prev == newest && at-prev < projectUseStep.Milliseconds() {
+		return false
+	}
+	if p.ProjectUsedAt == nil {
+		p.ProjectUsedAt = make(map[string]int64)
+	}
+	if prev == 0 && len(p.ProjectUsedAt) >= maxUsedProjects {
+		delete(p.ProjectUsedAt, oldestID)
+	}
+	p.ProjectUsedAt[pid] = max(at, newest+1)
 	return true
 }

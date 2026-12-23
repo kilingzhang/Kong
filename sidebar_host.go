@@ -566,6 +566,9 @@ func (h *sidebarHost) RemoveProject(projectID string)          { h.a.chatCtrl().
 func (h *sidebarHost) ToggleProjectPin(projectID string) {
 	h.a.chatCtrl().AgentToggleProjectPin(projectID)
 }
+func (h *sidebarHost) ProjectUsedAt() map[string]int64 {
+	return h.a.prefs.Composer.ProjectUsedAt
+}
 func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) {
 	h.a.gwMgr().SetRememberedNewSessionProjectID(p)
 }

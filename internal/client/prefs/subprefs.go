@@ -433,6 +433,9 @@ func (s ComposerProjectSelection) Equal(other ComposerProjectSelection) bool {
 type ComposerPreferences struct {
 	LastProjectID string                              `json:"lastProjectID,omitempty"`
 	Projects      map[string]ComposerProjectSelection `json:"projects,omitempty"`
+	// ProjectUsedAt is when the user last picked each project or sent a
+	// message in it on this device, in Unix milliseconds.
+	ProjectUsedAt map[string]int64 `json:"projectUsedAt,omitempty"`
 }
 
 func (p *ComposerPreferences) Normalize() {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -102,6 +103,9 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 		},
 	})
 
+	for _, id := range []string{"local-keelkit", qualifyServerEntityID("dev-remote", "dr-game"), "local-kong", qualifyServerEntityID("game", "game-dune")} {
+		a.prefs.Composer.NoteProjectUsed(id, time.Now().Add(-time.Hour))
+	}
 	activeID := qualifyServerEntityID("build-pc", "magic-deepface")
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	a.chatCtrl().AgentSelectProjectForPane(blk.ID, activeID)
@@ -161,7 +165,7 @@ func assertPopupContainsAllChildren(t *testing.T, a *app, tt *testpreview.Tester
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleTextField {
 			// Only inspect the popup's own search field, not background inputs behind the overlay.
-			if info.Name != a.msg().SidebarProjectSearchPlaceholder() {
+			if info.Name != a.msg().SidebarProjectSearchPlaceholder() && info.Name != a.msg().ProjectPickerSearchAllDevices() {
 				continue
 			}
 		} else if info.Role != ui.RoleOption && info.Role != ui.RoleButton {
@@ -215,11 +219,25 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	}
 	for _, hostName := range []string{"build-pc", "dev-remote", "game"} {
 		if b, ok := findInPopup(tt, ui.RoleButton, tx.RemoteOpenFolderOnHost(hostName)); ok && b.W > 32 {
-			t.Fatalf("All view should not stack full-width %q row at bottom of popup (bounds=%+v)", tx.RemoteOpenFolderOnHost(hostName), b)
+			t.Fatalf("Recent should not stack full-width %q row at bottom of popup (bounds=%+v)", tx.RemoteOpenFolderOnHost(hostName), b)
 		}
 	}
-	if !tt.HasText(tx.ProjectPickerAll()) {
-		t.Fatalf("expected left rail %q button in multi-host mode", tx.ProjectPickerAll())
+	if _, ok := findInPopup(tt, ui.RoleButton, tx.ProjectPickerRecent()); !ok {
+		t.Fatalf("expected left rail %q button in multi-host mode", tx.ProjectPickerRecent())
+	}
+	// It opens on the projects in use: the current one, then the last used.
+	currentRow, ok := findInPopup(tt, ui.RoleOption, "DeepFace")
+	if !ok {
+		t.Fatalf("Recent should list the current project, texts=%v", tt.Texts())
+	}
+	for _, name := range []string{"dune", "keelkit"} {
+		row, ok := findInPopup(tt, ui.RoleOption, name)
+		if !ok || row.Y <= currentRow.Y {
+			t.Fatalf("Recent should list %s under the current project, ok=%v bounds=%+v", name, ok, row)
+		}
+	}
+	if _, ok := findInPopup(tt, ui.RoleOption, "ComfyUI-aki"); ok {
+		t.Fatal("Recent should leave out a project that was never used")
 	}
 	saveProjectPickerTestPNG(t, tt, "project-picker-multihost-zh-light.png")
 
@@ -239,6 +257,9 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	tt.ClickAt(magicRail.X+magicRail.W/2, magicRail.Y+magicRail.H/2)
 	tt.Frame()
 	pbScoped := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger, background)
+	if pbScoped != pb {
+		t.Fatalf("picking a device moved the picker from %+v to %+v", pb, pbScoped)
+	}
 	if !tt.HasText(tx.RemoteOpenFolderOnHost("build-pc")) {
 		t.Fatalf("expected scoped footer %q, texts=%v", tx.RemoteOpenFolderOnHost("build-pc"), tt.Texts())
 	}
@@ -279,8 +300,14 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
 	pbTight := assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger, background)
-	// Wheel scroll inside the project list must stay scrolled (no ScrollIntoView fight).
-	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); ok && r.H > 1 {
+	// Wheel scroll inside a device's list must stay scrolled (no ScrollIntoView fight).
+	gameRail, ok := findInPopup(tt, ui.RoleButton, "game")
+	if !ok {
+		t.Fatal("missing game host rail button")
+	}
+	tt.ClickAt(gameRail.X+gameRail.W/2, gameRail.Y+gameRail.H/2)
+	tt.Frame()
+	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); ok && r.H > 20 {
 		t.Fatalf("expected dune to start offscreen in tight window, got bounds=%+v", r)
 	}
 	tt.Scroll(pbTight.X+pbTight.W-40, pbTight.Y+pbTight.H/2, 0, 800)
@@ -289,9 +316,6 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	assertPopupContainsAllChildren(t, a, tt, 980, 560, trigger, background)
 	if r, ok := findInPopup(tt, ui.RoleOption, "dune"); !ok || r.H < 20 {
 		t.Fatalf("expected dune visible after wheel scrolling project list, ok=%v bounds=%+v", ok, r)
-	}
-	if r, ok := findInPopup(tt, ui.RoleOption, "Kong"); ok && r.H > 1 {
-		t.Fatalf("expected top project Kong to scroll out of view after scrolling down, bounds=%+v", r)
 	}
 
 	// Search filters across all hosts and Enter picks the first match.
@@ -320,11 +344,121 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	}
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
-	if _, ok := findInPopup(tt, ui.RoleOption, "Kong"); !ok {
-		t.Fatal("reopening project picker should reset query and show all projects")
+	if _, ok := findInPopup(tt, ui.RoleOption, "ComfyUI-aki"); !ok {
+		t.Fatal("reopening project picker should reset query and show the recent projects")
 	}
-	tt.Key(0, ui.KeyEscape)
+	// Nothing but the current project stands out, so Return alone picks nothing.
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("game", "game-dune") {
+		t.Fatalf("Return with no row chosen should keep the project, got ok=%v proj=%+v", ok, proj)
+	}
+	for _, mark := range []string{"↵", "✓"} {
+		if tt.HasText(mark) {
+			t.Fatalf("the picker should show no %s", mark)
+		}
+	}
+	// The arrow keys still reach the one used before it, right below.
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("build-pc", "magic-comfy") {
+		t.Fatalf("arrow keys and Return should pick the row below, got ok=%v proj=%+v", ok, proj)
+	}
+}
+
+// Every row pins and unpins its project at its end, and from its menu,
+// with the picker staying open and the chat's project unchanged.
+func TestComposerProjectPickerPinsAndUnpins(t *testing.T) {
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	current, _, err := svc.AddProject("Alpha", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, snap, err := svc.AddProject("Beta", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	a.prefs.Interface.OnboardingCompleted = true
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(svc)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.Frame()
+	tx := a.msg()
+	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, current.ID)
+	tt.Frame()
+
+	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, current.Name)
+	if !ok {
+		t.Fatalf("missing project trigger, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+
+	hover := func(name string) ui.Rect {
+		t.Helper()
+		row, ok := findInPopup(tt, ui.RoleOption, name)
+		if !ok {
+			t.Fatalf("missing row %s, texts=%v", name, tt.Texts())
+		}
+		tt.Move(row.X+row.W/3, row.Y+row.H/2)
+		tt.Frame()
+		return row
+	}
+	expect := func(when, projectID string, pinned bool) {
+		t.Helper()
+		tt.Frame()
+		if proj, ok := a.chatCtrl().AgentFindProject(projectID); !ok || (proj.PinnedAt != nil) != pinned {
+			t.Fatalf("%s: pinned = %v, want %v", when, proj.PinnedAt != nil, pinned)
+		}
+		if _, ok := findInPopup(tt, ui.RoleOption, other.Name); !ok {
+			t.Fatalf("%s: the picker should stay open with the project listed", when)
+		}
+		if proj, _ := a.chatCtrl().AgentPaneProject(blk); proj.ID != current.ID {
+			t.Fatalf("%s: the chat moved to %s", when, proj.Name)
+		}
+	}
+	press := func(row ui.Rect, label string) {
+		t.Helper()
+		btn, ok := findInPopup(tt, ui.RoleButton, label)
+		if !ok || btn.Y < row.Y || btn.Y+btn.H > row.Y+row.H || btn.X+btn.W > row.X+row.W {
+			t.Fatalf("%q should be inside the row %+v, ok=%v bounds=%+v", label, row, ok, btn)
+		}
+		tt.ClickAt(btn.X+btn.W/2, btn.Y+btn.H/2)
+	}
+
+	for _, proj := range []agentproto.Project{other, current} {
+		press(hover(proj.Name), tx.AgentPinProject())
+		expect("pin button on "+proj.Name, proj.ID, true)
+		press(hover(proj.Name), tx.AgentUnpinProject())
+		expect("unpin button on "+proj.Name, proj.ID, false)
+	}
+
+	for _, step := range []struct {
+		label  string
+		pinned bool
+	}{{tx.AgentPinProject(), true}, {tx.AgentUnpinProject(), false}} {
+		row := hover(other.Name)
+		tt.RightClickAt(row.X+row.W/3, row.Y+row.H/2)
+		tt.Frame()
+		if err := tt.ChooseMenuItem(step.label); err != nil {
+			t.Fatalf("menu item %q: %v", step.label, err)
+		}
+		expect("menu "+step.label, other.ID, step.pinned)
+	}
 }
 
 func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {

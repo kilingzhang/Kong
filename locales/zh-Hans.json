@@ -5189,6 +5189,8 @@
   "agentReqOptionalBadge": "可选",
   "agentVerifyGoogleAccount": "验证 Google 账号",
   "claudeEffortLockedByUltrathink": "提示词中包含 ultrathink，推理强度已锁定为 Ultrathink",
+  "projectPickerRecent": "最近",
+  "projectPickerSearchAllDevices": "搜索所有设备…",
   "projectPickerAll": "全部",
   "projectPickerEmptyHost": "{host} 上暂无项目",
   "composerEngineFake": "Fake Agent",

@@ -213,6 +213,7 @@ func (a *app) captureDiagnosticSnapshot() shellui.DiagnosticAppSnapshot {
 		}
 		prefsCopy.Composer.Projects = cleanMap
 	}
+	prefsCopy.Composer.ProjectUsedAt = nil
 	if len(prefsCopy.Themes.Custom) > 0 {
 		prefsCopy.Themes.Custom = slices.Clone(prefsCopy.Themes.Custom)
 	}

@@ -13,7 +13,7 @@ import (
 // They live in client-preferences.json beside the client cache and are never
 // projected into kongproto.MeshProfile.
 type DevicePreferences struct {
-	Version int    `json:"version"`
+	Version int `json:"version"`
 	// LegacyMeshAdopted records that this installation already migrated the
 	// moved settings out of its last synced MeshProfile, so a later change is
 	// never overwritten by the same legacy snapshot again.
@@ -63,8 +63,8 @@ type DeviceDeveloperPreferences struct {
 	FakeAgentSandbox    bool   `json:"fakeAgentSandbox"`
 	ExpandDetailedSteps bool   `json:"expandDetailedSteps"`
 	LayoutGuides        bool   `json:"layoutGuides"`
-	MetalHUD         bool   `json:"metalHUD"`
-	MetalHUDLayout   string `json:"metalHUDLayout"`
+	MetalHUD            bool   `json:"metalHUD"`
+	MetalHUDLayout      string `json:"metalHUDLayout"`
 }
 
 func (p *DeviceDeveloperPreferences) Normalize() {
@@ -75,7 +75,8 @@ func (p *DeviceDeveloperPreferences) Normalize() {
 }
 
 type DeviceComposerPreferences struct {
-	LastProjectID string `json:"lastProjectID,omitempty"`
+	LastProjectID string           `json:"lastProjectID,omitempty"`
+	ProjectUsedAt map[string]int64 `json:"projectUsedAt,omitempty"`
 }
 
 // DefaultDevicePreferences returns the per-installation defaults shared by the
@@ -139,7 +140,10 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			AutoPiPOnMinimize:     p.RemoteDesktop.AutoPiPOnMinimize,
 			PanelHosts:            append([]string(nil), p.RemoteDesktop.PanelHosts...),
 		},
-		Composer: DeviceComposerPreferences{LastProjectID: p.Composer.LastProjectID},
+		Composer: DeviceComposerPreferences{
+			LastProjectID: p.Composer.LastProjectID,
+			ProjectUsedAt: maps.Clone(p.Composer.ProjectUsedAt),
+		},
 	}
 }
 
@@ -192,6 +196,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 		PanelHosts:            append([]string(nil), d.RemoteDesktop.PanelHosts...),
 	}
 	dst.Composer.LastProjectID = d.Composer.LastProjectID
+	dst.Composer.ProjectUsedAt = maps.Clone(d.Composer.ProjectUsedAt)
 	NormalizeAll(dst)
 }
 
@@ -298,16 +303,16 @@ type legacyMeshStatusNotification struct {
 
 //archlint:allow ARCH-STATE legacy MeshProfile wire schema kept for one-time device migration
 type legacyMeshNotifications struct {
-	Position          int                       `json:"position"`
-	Tabs              bool                      `json:"tabs"`
-	System            bool                      `json:"system"`
-	Dock              bool                      `json:"dock"`
-	Sounds            bool                      `json:"sounds"`
-	Terminal          bool                      `json:"terminal"`
-	TailscaleSignIn   bool                      `json:"tailscale_sign_in"`
-	TailscaleApproval bool                      `json:"tailscale_approval"`
-	TailscaleFailures bool                      `json:"tailscale_failures"`
-	Volume            float64                   `json:"volume"`
+	Position          int                          `json:"position"`
+	Tabs              bool                         `json:"tabs"`
+	System            bool                         `json:"system"`
+	Dock              bool                         `json:"dock"`
+	Sounds            bool                         `json:"sounds"`
+	Terminal          bool                         `json:"terminal"`
+	TailscaleSignIn   bool                         `json:"tailscale_sign_in"`
+	TailscaleApproval bool                         `json:"tailscale_approval"`
+	TailscaleFailures bool                         `json:"tailscale_failures"`
+	Volume            float64                      `json:"volume"`
 	Working           legacyMeshStatusNotification `json:"working"`
 	Blocked           legacyMeshStatusNotification `json:"blocked"`
 	Error             legacyMeshStatusNotification `json:"error"`

@@ -284,7 +284,7 @@ func (s *Controller) renderSidebarHeaderDesktopToggles(c *ui.Context, args sideb
 }
 
 func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
-	t, p, tones, surf, m, tx := args.t, args.p, args.tones, args.surf, args.m, args.tx
+	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
 	scopedProjects, spec := args.scopedProjects, args.spec
 	btnSize, fieldRadius := spec.btnSize, spec.fieldRadius
 	hasProjects := len(s.h.IndexProjects()) > 0 || s.h.HasRemoteHosts()
@@ -365,7 +365,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 					s.search.ProjectFilterOpenedAt = c.Now()
 				}
 			})
-			s.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, m: m, tx: tx}, filterBtn, headerRow)
+			s.renderAgentProjectFilterPopover(c, agentProjectFilterPopoverArgs{t: t, p: p, tones: tones, tx: tx}, filterBtn, headerRow)
 		}
 
 		if !s.h.UseTouchUI(c) {

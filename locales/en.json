@@ -7947,6 +7947,8 @@
   "agentReqOptionalBadge": "Optional",
   "agentVerifyGoogleAccount": "Verify Google account",
   "claudeEffortLockedByUltrathink": "Reasoning effort is locked to Ultrathink by prompt text",
+  "projectPickerRecent": "Recent",
+  "projectPickerSearchAllDevices": "Search all devices…",
   "projectPickerAll": "All",
   "projectPickerEmptyHost": "No projects on {host} yet",
   "@projectPickerEmptyHost": {

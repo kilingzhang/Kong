@@ -1132,6 +1132,25 @@ func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-new-task-sheet", tt)
 
+	// The project used last comes first, on whichever device it is.
+	rowY := func(name string) float32 {
+		y := float32(-1)
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == name {
+				y = max(y, info.Bounds.Y)
+			}
+		}
+		return y
+	}
+	if rowY("Kong Studio") <= rowY("Kong Local") {
+		t.Fatal("projects never used should keep their order")
+	}
+	a.prefs.Composer.NoteProjectUsed("@mac-studio/proj-remote", time.Now())
+	tt.Frame()
+	if rowY("Kong Studio") >= rowY("Kong Local") {
+		t.Fatal("the project used last should come first in New Task")
+	}
+
 	// Select remote project, enable worktree, set branch, then continue into the new session page.
 	clickAccessCenter(t, tt, ui.RoleButton, "Kong Studio")
 	if got := a.wsCtrl().PhoneShell.NewTask.ProjectID; got != "@mac-studio/proj-remote" {

@@ -266,6 +266,9 @@ type Host interface {
 	RemoveProject(projectID string)
 	ToggleProjectPin(projectID string)
 	SetRememberedNewSessionProjectID(projectID string)
+	// ProjectUsedAt is when the user last picked each project or sent a
+	// message in it on this device, in Unix milliseconds. Read only.
+	ProjectUsedAt() map[string]int64
 	BindActivePaneToSession(sessionID string)
 	OpenSessionFromSearch(sessionID string)
 	EnterPhoneThreadView()
@@ -349,7 +352,8 @@ type Controller struct {
 	searchQuery       *string
 	settleReadConfirm SettleReadConfirmState
 	// rooms are the rooms the sidebar shows this frame, by key.
-	rooms map[string]RoomRow
+	rooms          map[string]RoomRow
+	recentProjects recentProjectOrder
 }
 
 // New constructs a Controller sharing search, shelf, and palette state owned by the app.

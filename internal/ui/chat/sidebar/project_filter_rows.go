@@ -22,7 +22,6 @@ type projectFilterPopoverCtx struct {
 	p             kit.Palette
 	tones         kit.AgentTones
 	surf          kit.AgentSurfaceSpec
-	m             kit.UIMetrics
 	tx            locales.Messages
 	filtered      []agentproto.Project
 	folderActions []projectFilterFolderAction
@@ -85,7 +84,7 @@ func (s *Controller) renderProjectFilterSearchInputRow(
 	projectsInScope func(string) []agentproto.Project,
 	runHighlightAction func([]agentproto.Project, int) bool,
 ) {
-	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx
+	t, p, tones, surf, tx := fc.t, fc.p, fc.tones, fc.surf, fc.tx
 	filtered, sheet, disableMotion := fc.filtered, fc.sheet, fc.disableMotion
 	totalActions := 1 + len(filtered) + len(fc.folderActions)
 	searchRowH := s.h.TouchControlSize(c, 30)
@@ -100,7 +99,7 @@ func (s *Controller) renderProjectFilterSearchInputRow(
 		in := ui.TextInputBase(c.Key("project-filter-search-in"), &s.search.ProjectFilterQuery).
 			Bind(&s.search.ProjectFilterSearchHandle).
 			Grow(1).MinWidth(0).
-			FontSize(m.FontSize).FontWeight(500).
+			FontSize(kit.FontBody).FontWeight(kit.WeightMedium).
 			TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 			Placeholder(tx.SidebarProjectSearchPlaceholder()).
 			Label(tx.SidebarProjectSearchPlaceholder())
@@ -183,7 +182,7 @@ func (s *Controller) renderProjectFilterSearchInputRow(
 }
 
 func (s *Controller) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopoverCtx) {
-	p, tones, surf, m, tx := fc.p, fc.tones, fc.surf, fc.m, fc.tx
+	p, tones, surf, tx := fc.p, fc.tones, fc.surf, fc.tx
 	filtered, folderActions, openFolder := fc.filtered, fc.folderActions, fc.openFolder
 	sheet, disableMotion := fc.sheet, fc.disableMotion
 	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
@@ -229,7 +228,7 @@ func (s *Controller) renderProjectFilterScrollList(c *ui.Context, fc projectFilt
 				ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 					kit.AgentFolderIcon.StandardView(c, tones.Secondary)
 				})
-				lbl := ui.Text(c, tx.SidebarAllProjects()).FontSize(max(12, m.FontSize-0.5)).
+				lbl := ui.Text(c, tx.SidebarAllProjects()).FontSize(kit.FontBody).
 					Grow(1).MinWidth(0).SingleLine().TextColor(p.Text)
 				if allSelected {
 					lbl.FontWeight(kit.WeightMedium)
@@ -249,7 +248,7 @@ func (s *Controller) renderProjectFilterScrollList(c *ui.Context, fc projectFilt
 
 			if len(filtered) == 0 {
 				ui.Row(c).Padding(8, 8).Children(func() {
-					ui.Text(c, tx.SidebarNoMatchingProjects()).FontSize(max(12, m.FontSize-1)).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, tx.SidebarNoMatchingProjects()).FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine()
 				})
 			} else {
 				first, last, topPad, botPad, _ := kit.VirtualRowRange(filterScroll.Y, filterViewH, filterRowH+2, filterRowH, 2, len(filtered), max(float32(140), filterViewH*0.5))
@@ -295,7 +294,7 @@ func (s *Controller) renderProjectFilterScrollList(c *ui.Context, fc projectFilt
 					ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 						kit.AgentFolderPlusIcon.StandardView(c, p.Accent)
 					})
-					ui.Text(c, action.label).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(tone).
+					ui.Text(c, action.label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(tone).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 				row.OnClick(func() {
@@ -386,7 +385,7 @@ func (s *Controller) renderProjectFilterSingleProjectRow(
 	c *ui.Context, fc projectFilterPopoverCtx, proj agentproto.Project,
 	rowIdx int, rowH float32, activePill ui.Color,
 ) {
-	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx
+	t, p, tones, surf, tx := fc.t, fc.p, fc.tones, fc.surf, fc.tx
 	sheet, disableMotion := fc.sheet, fc.disableMotion
 	hlIdx := s.search.ProjectFilterHighlight
 	services := c.Services()
@@ -434,9 +433,9 @@ func (s *Controller) renderProjectFilterSingleProjectRow(
 		kit.ApplyTouchPressScale(c, rowBtn, 0.98, disableMotion)
 		rowBtn.Children(func() {
 			ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: proj.Name, Size: 18, Radius: 4.5, FontSize: 9.5})
+				kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: proj.Name, Size: 18, Radius: 4.5})
 			})
-			lbl := ui.Text(c, projLabel).FontSize(max(12, m.FontSize-0.5)).
+			lbl := ui.Text(c, projLabel).FontSize(kit.FontBody).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 			if inScope {
 				lbl.FontWeight(kit.WeightMedium)
