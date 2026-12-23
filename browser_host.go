@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/kongproto"
 	"kong/internal/nodebridge"
 	browserui "kong/internal/ui/browser"
 	"kong/locales"
@@ -150,4 +152,32 @@ func (a *app) navigateFocusedBrowserHistory(delta int) bool {
 		a.subsystems.browser.GoForward(page)
 	}
 	return true
+}
+
+func (h *browserHost) RecordDiag(category, event string, fields map[string]any) {
+	h.a.shell().RecordDiag(category, event, fields)
+}
+
+func (h *browserHost) RemotePages() *browserui.RemotePageManager {
+	if !h.RuntimeReady() {
+		return nil
+	}
+	if h.a.subsystems.remotePages == nil {
+		h.a.subsystems.remotePages = browserui.NewRemotePageManager(&remotePageHost{a: h.a})
+	}
+	return h.a.subsystems.remotePages
+}
+
+// hostBrowserPage runs a paired device's browserhost request on the pages
+// this Mac opens for it to stream. Only the macOS desktop app hosts pages.
+func (a *app) hostBrowserPage(req kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
+	if runtime.GOOS != "darwin" || !a.wsCtrl().IsDesktopPlatform() {
+		return kongproto.BrowserHostPageState{}, errors.New("this device cannot open pages for other devices")
+	}
+	if a.subsystems.pageHost == nil {
+		host := browserui.NewPageHost(browserui.MygoPageHostEnv{Post: a.postHubUIUpdate})
+		a.subsystems.pageHost = host
+		mygo.Screen.OnDisplaysChanged(func() { a.postHubUIUpdate(host.DisplaysChanged) })
+	}
+	return a.subsystems.pageHost.Handle(req)
 }

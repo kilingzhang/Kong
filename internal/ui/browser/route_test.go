@@ -34,6 +34,7 @@ type fakeTunnel struct {
 	ports   []int
 	syncErr error
 	closed  bool
+	failure error
 }
 
 func (t *fakeTunnel) Proxy() (string, string, string) { return "127.0.0.1:1", "kong", "pw" }
@@ -56,6 +57,7 @@ func (t *fakeTunnel) Sync(context.Context) error {
 	defer t.mu.Unlock()
 	return t.syncErr
 }
+func (t *fakeTunnel) TakeFailure(string) error { return t.failure }
 func (t *fakeTunnel) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()

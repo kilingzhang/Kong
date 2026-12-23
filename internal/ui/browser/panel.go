@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
@@ -81,12 +80,7 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		}
 		uc.Services().Invalidate()
 	}
-	var canBack, canForward bool
-	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
-		pg := page.BrowserView.Page()
-		canBack = pg.CanGoBack()
-		canForward = pg.CanGoForward()
-	}
+	canBack, canForward := page.navState()
 	touch := c.host.UseTouchUI(uc)
 	phoneBar := touch && kit.IsPhoneWorkspace(uc)
 	disableMotion := kit.MotionContextDisabled(uc)
@@ -109,24 +103,17 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(opts.HeaderHairline)
 	}
 
+	if page.Remote != nil && page.BrowserURL != "" {
+		c.renderRemoteBody(uc, page, remoteBodyOpts{
+			key: "rp-browser-remote-" + opts.SurfaceID, palette: p, tx: tx,
+			secondary: opts.SecondaryTone, tertiary: opts.TertiaryTone,
+			padding: 8, radius: 8, background: p.Canvas,
+		})
+		return
+	}
 	ui.Box(uc.Key("rp-browser-body-" + opts.SurfaceID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		if page.BrowserView != nil && !page.BrowserView.IsDestroyed() && page.BrowserURL != "" {
-			ui.Column(uc.Key("rp-browser-wv-" + opts.SurfaceID)).Fill().Padding(8).Gap(6).Children(func() {
-				if msg := page.errorText(tx); msg != "" {
-					tip := msg
-					if detail := page.errorDetail(); detail != "" {
-						tip = msg + "\n" + detail
-					}
-					ui.Row(uc.Key("rp-browser-error-" + opts.SurfaceID)).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(uc, msg).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Tooltip(tip).Selectable().Grow(1).MinWidth(0)
-						c.renderInlineRetry(uc, "rp-browser-retry-"+opts.SurfaceID, p, tx, page)
-					})
-				}
-				kit.RenderResizeSmoothWebView(uc, "rp-browser-wv-inner-"+opts.SurfaceID, page.BrowserView, kit.ResizeSmoothWebViewOpts{
-					Radius:     8,
-					Background: p.Canvas,
-				})
-			})
+			c.renderPanelPage(uc, page, opts)
 		} else {
 			c.renderEmpty(uc, page, opts, syncTitle)
 		}
@@ -140,6 +127,17 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		if page.Loading {
 			c.renderLoadingLine(uc, "rp-browser-loading-"+opts.SurfaceID, p, disableMotion)
 		}
+	})
+}
+
+// renderPanelPage draws the page of a tab, and over it what is wrong with it.
+func (c *Controller) renderPanelPage(uc *ui.Context, page *PageSurface, opts PanelOpts) {
+	ui.Column(uc.Key("rp-browser-wv-" + opts.SurfaceID)).Fill().Padding(8).Children(func() {
+		kit.RenderResizeSmoothWebView(uc, "rp-browser-wv-inner-"+opts.SurfaceID, page.BrowserView, kit.ResizeSmoothWebViewOpts{
+			Radius:     8,
+			Background: opts.Palette.Canvas,
+		})
+		c.renderPageProblem(uc, "rp-browser-problem-"+opts.SurfaceID, opts.Tx, page, 8)
 	})
 }
 
@@ -159,7 +157,7 @@ type panelToolbar struct {
 // controls at the top of a browser panel.
 func (c *Controller) renderPanelToolbar(uc *ui.Context, page *PageSurface, opts PanelOpts, bar panelToolbar) {
 	p, tx := opts.Palette, opts.Tx
-	renderNavBtn := func(key, label string, icon kit.IconRef, enabled bool, action func(*mygo.Page)) {
+	renderNavBtn := func(key, label string, icon kit.IconRef, enabled bool, action func()) {
 		b := ui.ButtonBase(uc.Key(key)).Size(bar.btnSz, bar.btnSz).Radius(8).Center().Shrink(0).
 			Label(label).Tooltip(label).Disabled(!enabled)
 		tone := opts.SecondaryTone
@@ -174,19 +172,17 @@ func (c *Controller) renderPanelToolbar(uc *ui.Context, page *PageSurface, opts 
 			kit.ApplyTouchPressScale(uc, b, 0.92, bar.disableMotion)
 		}
 		b.Children(func() { icon.ActionView(uc, tone) })
-		b.OnClick(func() {
-			if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
-				action(page.BrowserView.Page())
-			}
-		})
+		b.OnClick(action)
 	}
 	ui.Row(uc.Key("rp-browser-bar-"+opts.SurfaceID)).FillWidth().Height(bar.barH).Shrink(0).Padding(0, bar.barPad).Gap(6).AlignItems(ui.Center).Children(func() {
-		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, bar.canBack, func(pg *mygo.Page) { pg.GoBack() })
+		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, bar.canBack, page.goBack)
 		if !bar.compactBar && (!bar.phoneBar || bar.canForward) {
-			renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, bar.canForward, func(pg *mygo.Page) { pg.GoForward() })
+			renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, bar.canForward, page.goForward)
 		}
 
-		if host := page.computerLabel(); host != "" {
+		if page.Remote != nil {
+			renderRemoteHostChip(uc, "rp-browser-host-"+opts.SurfaceID, page, p, opts.SecondaryTone, tx, bar.touch)
+		} else if host := page.computerLabel(); host != "" {
 			renderRouteChip(uc, routeChipOpts{
 				key: "rp-browser-route-" + opts.SurfaceID, host: host, palette: p,
 				tone: opts.SecondaryTone, tx: tx, touch: bar.touch, compact: bar.compactBar,
@@ -340,7 +336,7 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 		}
 		if len(opts.DevServerPorts) > 0 {
 			touch := kit.UsesTouchControls(uc)
-			pillH, pillPadX, pillRad, pillFont := float32(24), float32(9), float32(12), float32(11)
+			pillH, pillPadX, pillRad, pillFont := float32(24), float32(9), float32(12), kit.FontCaption
 			if touch {
 				pillH, pillPadX, pillRad, pillFont = 34, 13, 17, kit.FontLabel
 			}
@@ -411,7 +407,7 @@ func renderRouteChip(uc *ui.Context, o routeChipOpts) {
 		return
 	}
 	key, host, p, tone, tx, touch, compact := o.key, o.host, o.palette, o.tone, o.tx, o.touch, o.compact
-	h, font := float32(22), float32(11)
+	h, font := float32(22), kit.FontCaption
 	if touch {
 		h, font = 28, kit.FontLabel
 	}
@@ -438,6 +434,15 @@ func renderRouteChip(uc *ui.Context, o routeChipOpts) {
 // renderPage renders the WebView or retry error surface for s.
 func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, s *PageSurface) {
 	switch {
+	case s.Remote != nil:
+		_, _, bottom, _ := uc.SafeArea()
+		if bottom >= kit.KeyboardIMEThreshold {
+			bottom = 0
+		}
+		c.renderRemoteBody(uc, s, remoteBodyOpts{
+			key: "browser-page-remote", palette: p, tx: tx,
+			secondary: p.Muted, tertiary: p.Muted, background: p.Canvas, safeBottom: bottom,
+		})
 	case s.errorText(tx) != "":
 		ui.Column(uc.Key("browser-page-error")).Grow(1).FillWidth().Center().Padding(7, 12).Gap(6).Children(func() {
 			ui.Text(uc, s.errorText(tx)).FontSize(kit.FontLabel).TextColor(p.Danger).TextAlign(ui.Center).Selectable()

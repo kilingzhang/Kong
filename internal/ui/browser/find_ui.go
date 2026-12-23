@@ -16,7 +16,7 @@ import (
 func (c *Controller) renderFindBar(
 	uc *ui.Context, key string, page *PageSurface, p kit.Palette, tx locales.Messages, touch bool, barW float32,
 ) {
-	barH, btnSz, inputW, font := float32(34), float32(22), float32(132), float32(12)
+	barH, btnSz, inputW, font := float32(34), float32(22), float32(132), kit.FontLabel
 	if touch {
 		barH, btnSz, inputW, font = 38, 28, 116, kit.FontBody
 	}
@@ -138,21 +138,26 @@ func (c *Controller) renderLoadingLine(uc *ui.Context, key string, p kit.Palette
 	})
 }
 
-// renderInlineRetry offers to load page again from an error strip.
-func (c *Controller) renderInlineRetry(uc *ui.Context, key string, p kit.Palette, tx locales.Messages, page *PageSurface) {
-	retry := tx.UpdatesActionRetry()
-	b := ui.ButtonBase(uc.Key(key)).Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
-		Background(p.SurfaceSubtle).Border(0.5, p.Border).Label(retry).Tooltip(retry)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if kit.TouchHover(uc, b) {
-		b.Background(p.Hover)
+// renderPageProblem says what went wrong with a page that still shows, over it.
+// inset lifts it off the bottom of its parent.
+func (c *Controller) renderPageProblem(uc *ui.Context, key string, tx locales.Messages, page *PageSurface, inset float32) {
+	msg := page.errorText(tx)
+	if msg == "" {
+		page.dismissedErr = ""
+		return
 	}
-	b.Children(func() {
-		ui.Text(uc, retry).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-	})
-	b.OnClick(func() {
-		c.Reload(page)
-		uc.Services().Invalidate()
-	})
+	if msg == page.dismissedErr {
+		return
+	}
+	kit.ProblemOver{
+		Key: key, Message: msg, Detail: page.errorDetail(), Inset: inset,
+		Action: tx.UpdatesActionRetry(), OnAction: func() {
+			c.Reload(page)
+			uc.Services().Invalidate()
+		},
+		Dismiss: tx.AgentDismissNotice(), OnDismiss: func() {
+			page.dismissedErr = msg
+			uc.Services().Invalidate()
+		},
+	}.Render(uc)
 }

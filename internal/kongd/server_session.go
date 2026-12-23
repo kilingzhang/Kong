@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -462,6 +463,9 @@ func (s *Server) welcomeFeatures() []string {
 		features = append(features,
 			kongproto.FeatureRemoteHostStreamV1, kongproto.FeatureRemoteHostInputV1,
 			kongproto.FeatureRemoteHostHEVCV1, kongproto.FeatureRemoteHostIrohRTPV1)
+	}
+	if s.remoteHost != nil && s.remoteHost.NativeAvailable() && runtime.GOOS == "darwin" {
+		features = append(features, kongproto.FeatureBrowserHostV1)
 	}
 	return features
 }

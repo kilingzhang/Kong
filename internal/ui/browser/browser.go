@@ -40,6 +40,9 @@ type PageSurface struct {
 	BrowserURL   string
 	BrowserDraft string
 	BrowserErr   string
+	// dismissedErr is the problem the user took off the page; it shows again
+	// once the page has been without one.
+	dismissedErr string
 	BrowserView  *mygo.WebView
 	// BrowserNodeID is the server whose localhost ports the page reaches.
 	BrowserNodeID        string
@@ -66,6 +69,9 @@ type PageSurface struct {
 
 	address pageAddress
 
+	Remote     *RemotePage
+	RemoteHost string
+	LocalOnly  bool
 	// route is set while the page loads through the computer its session runs on.
 	route *RouteLease
 	// routeSeq orders the navigations waiting on the route.
@@ -91,6 +97,12 @@ func (s *PageSurface) computerLabel() string {
 	if s == nil {
 		return ""
 	}
+	if s.LocalOnly {
+		return ""
+	}
+	if s.Remote != nil {
+		return s.RemoteHost
+	}
 	if s.route != nil {
 		if label := s.route.Label(); label != "" {
 			return label
@@ -106,7 +118,7 @@ func (s *PageSurface) OpensElsewhere() bool {
 		return false
 	}
 	_, local := loopbackPort(s.BrowserURL)
-	return !(local && (s.computer.remote || s.computerLabel() != ""))
+	return !(local && (s.Remote != nil || s.computer.remote || s.computerLabel() != ""))
 }
 
 // TabTitle is the title a tab shows: the page's, or the computer's name while
@@ -147,6 +159,9 @@ type Host interface {
 	EnsureLoopbackPortURL(nodeID string, port int, subpath string) (string, error)
 	CloseLoopbackPort(nodeID string, port int)
 
+	RemotePages() *RemotePageManager
+	// RecordDiag adds an event to this device's log.
+	RecordDiag(category, event string, fields map[string]any)
 	// RemoteComputer names the computer serverID's sessions run on, when it is
 	// not this one and web views here can load through it.
 	RemoteComputer(serverID string) (nodeID, label string, ok bool)

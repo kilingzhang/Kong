@@ -11,6 +11,9 @@ const WSFSOpenSettingsBudget = 150 * time.Second
 // retry, sharing, ordering, help output, and the hello method list all read
 // from this table; the server refuses any method that is not listed here.
 var methodTable = []MethodSpec{
+	{Name: "browserhost.open", Lane: LaneNormal, Ordered: true, Description: "Open a web page in the target Mac Kong session for remote streaming."},
+	{Name: "browserhost.command", Lane: LaneNormal, Ordered: true, Description: "Navigate, place or close a hosted web page."},
+	{Name: "browserhost.state", Lane: LaneNormal, Description: "Read a hosted page state and consume pending popup links."},
 	{Name: "agent.archive_policy.configure", Lane: LaneNormal, Description: "Persist and apply automatic archive retention settings for settled sessions."},
 	{Name: "agent.archive_policy.status", Lane: LaneNormal, Idempotent: true, Description: "Inspect automatic archive retention settings for settled sessions."},
 	{Name: "agent.experimental.configure", Lane: LaneNormal, Description: "Persist and apply experimental Codex switches such as opt-in prompt suggestions."},

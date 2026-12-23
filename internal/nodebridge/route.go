@@ -56,6 +56,8 @@ type Route struct {
 	// asked are ports a page asked for by address, forwarded while the
 	// Route lives even when the other computer's list lacks them.
 	asked map[int]bool
+	// failures is why the last connection to an address failed, by failureKey.
+	failures map[string]error
 	// remotePort maps a forwarded port to the other computer's, which is the
 	// same one but in tests, where both computers are this one.
 	remotePort func(int) int
@@ -78,6 +80,7 @@ func NewRoute(gateway GatewayProvider, nodeID string) (*Route, error) {
 		proxyLn:  ln,
 		forwards: map[int][]net.Listener{},
 		asked:    map[int]bool{},
+		failures: map[string]error{},
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.proxy = &http.Server{Handler: http.HandlerFunc(r.serveConnect), ReadHeaderTimeout: 10 * time.Second}
@@ -101,9 +104,10 @@ func (r *Route) target() (*kongrpc.Client, string, error) {
 	return cli, r.nodeID, nil
 }
 
-// pipe carries conn to host:port on the other computer until either closes or
-// the Route does.
-func (r *Route) pipe(conn net.Conn, upstream net.Conn) {
+// pipe carries conn to the address key names on the other computer until
+// either closes or the Route does.
+func (r *Route) pipe(conn, upstream net.Conn, key string) {
+	upstream = &answerConn{Conn: upstream, note: func(err error) { r.noteFailure(key, err) }}
 	stop := context.AfterFunc(r.ctx, func() {
 		_ = conn.Close()
 		_ = upstream.Close()
@@ -140,8 +144,10 @@ func (r *Route) serveConnect(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
 		return
 	}
+	key := failureKey(host, portStr)
 	upstream, err := r.dial(host, port)
 	if err != nil {
+		r.noteFailure(key, err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -162,7 +168,7 @@ func (r *Route) serveConnect(w http.ResponseWriter, req *http.Request) {
 		_ = upstream.Close()
 		return
 	}
-	r.pipe(portfwd.NewBufferedConn(conn, rw.Reader), upstream)
+	r.pipe(portfwd.NewBufferedConn(conn, rw.Reader), upstream, key)
 }
 
 // Forward makes localhost:port here reach the other computer for as long as
@@ -232,12 +238,14 @@ func (r *Route) accept(ln net.Listener, port int) {
 			if r.remotePort != nil {
 				remote = r.remotePort(port)
 			}
+			key := failureKey("localhost", strconv.Itoa(port))
 			upstream, err := r.dial("localhost", remote)
 			if err != nil {
+				r.noteFailure(key, err)
 				_ = conn.Close()
 				return
 			}
-			r.pipe(conn, upstream)
+			r.pipe(conn, upstream, key)
 		}()
 	}
 }

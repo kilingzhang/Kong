@@ -389,6 +389,7 @@ func (p *process) download(method string, params json.RawMessage) {
 		d.screen.note("The download of " + quote(d.name) + " could not be saved: " + err.Error())
 		return
 	}
+	d.screen.keep(to)
 	d.screen.note("Downloaded " + to)
 }
 

@@ -64,6 +64,9 @@ func (s *Server) handleBrowseTunnelHTTP(w http.ResponseWriter, r *http.Request) 
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	deny := func(status int, reason string) {
 		s.auditPortfwd("portfwd.browse", p, "", addr, "denied", reason)
+		if status == http.StatusForbidden {
+			w.Header().Set(portfwd.BrowseReasonHeader, string(portfwd.BrowseBlocked))
+		}
 		http.Error(w, reason, status)
 	}
 	if err := portfwd.ValidateBrowseTarget(host, port); err != nil {
@@ -84,6 +87,7 @@ func (s *Server) handleBrowseTunnelHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err != nil {
+		w.Header().Set(portfwd.BrowseReasonHeader, string(portfwd.BrowseReasonOf(err)))
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -121,7 +125,11 @@ func (s *Server) dialBrowse(ctx context.Context, host string, port int) (net.Con
 		scheme = "http"
 	}
 	if proxy, err := netproxy.ProxyForURL(&url.URL{Scheme: scheme, Host: addr}); err == nil && proxy != nil {
-		return dialThroughProxy(ctx, proxy, addr)
+		conn, err := dialThroughProxy(ctx, proxy, addr)
+		if err != nil {
+			return nil, &portfwd.BrowseError{Reason: portfwd.BrowseProxy, Err: err}
+		}
+		return conn, nil
 	}
 	return d.DialContext(ctx, "tcp", addr)
 }

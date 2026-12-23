@@ -551,6 +551,10 @@ func (s *Server) handleClientPerform(ctx context.Context, caller *clientState, p
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "action is required")
 	}
 
+	if in.Action == kongproto.BrowserHostAction {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Use the browserhost methods to open pages.")
+	}
+
 	s.mu.Lock()
 	var target *clientState
 	if in.ClientID != "" {
@@ -602,6 +606,11 @@ func (s *Server) handleClientPerform(ctx context.Context, caller *clientState, p
 	} else {
 		requester = kongproto.ClientSummary{ClientID: "server", Connected: true, Principal: p}
 	}
+	return s.performOnClientLocked(ctx, target, requester, in.Action, in.Args)
+}
+
+// performOnClientLocked releases s.mu while awaiting the local app response.
+func (s *Server) performOnClientLocked(ctx context.Context, target *clientState, requester kongproto.ClientSummary, action string, args json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	reqID := "perform:" + randomHex(12)
 	replyCh := make(chan kongproto.ClientReplyInput, 1)
 	s.pendingPerforms[reqID] = pendingPerformEntry{
@@ -618,8 +627,8 @@ func (s *Server) handleClientPerform(ctx context.Context, caller *clientState, p
 
 	evBytes, _ := json.Marshal(kongproto.ClientPerformEvent{
 		RequestID: reqID,
-		Action:    in.Action,
-		Args:      in.Args,
+		Action:    action,
+		Args:      args,
 		Requester: requester,
 	})
 	target.enqueueEvent("client_perform_requested", evBytes)

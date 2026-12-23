@@ -129,6 +129,17 @@ func TestBrowseThroughAnotherComputer(t *testing.T) {
 	if got, err := browseEcho(ctx, app, "host:node-b", "localhost", echoPort); err != nil || got != "echo:hi" {
 		t.Fatalf("browse through B = (%q, %v)", got, err)
 	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := closed.Addr().(*net.TCPAddr).Port
+	_ = closed.Close()
+	for node, want := range map[string]portfwd.BrowseReason{"host:node-b": portfwd.BrowseRefused, "host:gone": portfwd.BrowseOffline} {
+		if _, err := browseEcho(ctx, app, node, "127.0.0.1", closedPort); portfwd.BrowseReasonOf(err) != want {
+			t.Fatalf("%s: reason %q (%v), want %q", node, portfwd.BrowseReasonOf(err), err, want)
+		}
+	}
 	ports, err := app.ListeningPorts(ctx, "host:node-b")
 	if err != nil || !slices.Contains(ports, echoPort) {
 		t.Fatalf("listening ports of B = (%v, %v), want %d among them", ports, err, echoPort)

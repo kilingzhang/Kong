@@ -86,6 +86,11 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 		ActiveLabel: "Mac Studio",
 	}
 
+	for _, sid := range []string{kit.LocalServerID, "gw:mac-studio", "host-mac-studio"} {
+		if target, ok := r.HostForServer(sid); !ok || target.HostID != "host-mac-studio" || !slices.Equal(target.Endpoints, []string{deviceEP}) {
+			t.Fatalf("phone browser target for %q = %+v, found %v", sid, target, ok)
+		}
+	}
 	if !r.CanQuickOpen("blk-local") {
 		t.Fatal("expected single-Mac mobile client to allow quick-opening Remote Desktop for ingress gateway")
 	}

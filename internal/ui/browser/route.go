@@ -31,6 +31,9 @@ type RouteTunnel interface {
 	Forwarded() []int
 	// Sync forwards what the other computer serves now.
 	Sync(ctx context.Context) error
+	// TakeFailure returns and forgets why the last connection for rawURL
+	// failed, nil when it did not.
+	TakeFailure(rawURL string) error
 	Close()
 }
 
@@ -289,6 +292,15 @@ func (l *RouteLease) Forward(port int, done func(mygo.PageOptions, error)) {
 // Forwards reports whether localhost:port reaches the other computer.
 func (l *RouteLease) Forwards(port int) bool {
 	return l.r.tunnel != nil && slices.Contains(l.r.tunnel.Forwarded(), port)
+}
+
+// takeFailure is why the page at rawURL could not load through the route, nil
+// when the route is not to blame.
+func (l *RouteLease) takeFailure(rawURL string) error {
+	if l == nil || l.r.tunnel == nil {
+		return nil
+	}
+	return l.r.tunnel.TakeFailure(rawURL)
 }
 
 // Attach implements kit.WebRoute.

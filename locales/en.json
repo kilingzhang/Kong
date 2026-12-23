@@ -5541,6 +5541,19 @@
   "rpBrowserURLPlaceholder": "Enter URL (e.g. http://localhost:3000)…",
   "rpBrowserAddressTooltip": "Page address",
   "rpBrowserGo": "Go",
+  "rpBrowserRemoteOpening": "Opening on {host}…",
+  "rpBrowserRemoteReconnecting": "Reconnecting to {host}…",
+  "rpBrowserRemoteHostTooltip": "Runs on {host} with its sign-ins",
+  "rpBrowserRemoteFailedTitle": "Can't show this page from {host}",
+  "rpBrowserRemoteFailUnreachable": "{host} can't be reached right now.",
+  "rpBrowserRemoteFailNeedsPairing": "This device is not in the Devices list on {host}.",
+  "rpBrowserRemoteFailOutdated": "Update Kong on {host} so it can open pages for this device.",
+  "rpBrowserRemoteFailAppClosed": "Open Kong on {host}, then try again.",
+  "rpBrowserRemoteFailScreenRecording": "Allow Kong Server to record the screen on {host}, then try again.",
+  "rpBrowserRemoteFailControl": "Check that Kong Server has Accessibility access on {host}.",
+  "rpBrowserRemoteFailOther": "Something went wrong on {host}.",
+  "rpBrowserRemoteTryAgain": "Try again",
+  "rpBrowserRemoteOpenHere": "Open on this device",
   "rpBrowserReload": "Reload",
   "rpBrowserStop": "Stop loading",
   "rpBrowserOpenExternal": "Open in external browser",
@@ -5611,6 +5624,80 @@
   "@rpBrowserRouteUnreachable": {
     "placeholders": {
       "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteTimeout": "{host} couldn't reach {site}: it took too long to answer.",
+  "@rpBrowserRouteSiteTimeout": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteRefused": "{host} couldn't reach {site}: the connection was refused.",
+  "@rpBrowserRouteSiteRefused": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteNotFound": "{host} couldn't find {site}. Check the address, or the DNS settings on {host}.",
+  "@rpBrowserRouteSiteNotFound": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteProxy": "{host} couldn't reach {site} through its proxy. Check the proxy on {host}.",
+  "@rpBrowserRouteSiteProxy": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteBlocked": "Kong doesn't open {site} through another computer.",
+  "@rpBrowserRouteSiteBlocked": {
+    "placeholders": {
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteNoAnswer": "{host} connected to {site}, but the connection closed before the site answered.",
+  "@rpBrowserRouteSiteNoAnswer": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRouteSiteFailed": "Couldn't load {site} through {host}.",
+  "@rpBrowserRouteSiteFailed": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "site": {
         "type": "String"
       }
     }

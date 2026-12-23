@@ -29,7 +29,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 		s.BrowserErr = "Only http:// and https:// URLs are supported."
 		return
 	}
-	if c.navigateThroughRoute(s, norm) {
+	if !s.LocalOnly && (c.navigateRemote(s, norm) || c.navigateThroughRoute(s, norm)) {
 		if u.Host != "" {
 			s.Title = u.Host
 		}
@@ -85,6 +85,11 @@ func (c *Controller) Reload(s *PageSurface) {
 		return
 	}
 	s.BrowserCrashRecoveries = 0
+	if s.Remote != nil {
+		s.BrowserErr = ""
+		s.Remote.Reload()
+		return
+	}
 	if s.route != nil && s.route.Err() != nil {
 		// Try the computer again from the start.
 		s.route.Release()
@@ -103,6 +108,10 @@ func (c *Controller) Reload(s *PageSurface) {
 func (c *Controller) Destroy(page *PageSurface) {
 	if c == nil || page == nil {
 		return
+	}
+	if page.Remote != nil {
+		page.Remote.Close()
+		page.Remote = nil
 	}
 	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
 		page.BrowserView.Destroy()
@@ -355,8 +364,7 @@ func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
 	})
 	page.OnDidFailLoad(func(err *mygo.LoadError) {
 		if s.BrowserView == wv && matchesLoadError(s, err) {
-			s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
-			s.Loading = false
+			c.loadFailed(s, err)
 			c.host.InvalidateAllWindows()
 		}
 	})

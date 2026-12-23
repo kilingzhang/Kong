@@ -1550,3 +1550,7 @@ func TestLateEventForRemovedComputerLeavesNoGhostNode(t *testing.T) {
 		t.Fatalf("the ghost node of %s survived the next mesh list", removedID)
 	}
 }
+
+func (h *stubGatewayHost) HostBrowserPage(kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error) {
+	return kongproto.BrowserHostPageState{}, nil
+}

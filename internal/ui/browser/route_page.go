@@ -2,6 +2,7 @@ package browser
 
 import (
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	"kong/internal/transport/portfwd"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -16,6 +19,8 @@ import (
 type routeFailure struct {
 	// port is the localhost port the navigation needed here.
 	port int
+	// site is the address that did not load, "" when the route never started.
+	site string
 	err  error
 }
 
@@ -27,8 +32,52 @@ func (f *routeFailure) text(tx locales.Messages, host string) string {
 		return tx.RpBrowserRoutePortReserved(strconv.Itoa(f.port), host)
 	case errors.Is(f.err, kongrpc.ErrBrowseUnsupported):
 		return tx.RpBrowserRouteOutdated(host)
+	case f.site != "":
+		return f.siteText(tx, host)
 	}
 	return tx.RpBrowserRouteUnreachable(host)
+}
+
+func (f *routeFailure) siteText(tx locales.Messages, host string) string {
+	switch portfwd.BrowseReasonOf(f.err) {
+	case portfwd.BrowseOffline:
+		return tx.RpBrowserRouteUnreachable(host)
+	case portfwd.BrowseTimeout:
+		return tx.RpBrowserRouteSiteTimeout(host, f.site)
+	case portfwd.BrowseRefused:
+		return tx.RpBrowserRouteSiteRefused(host, f.site)
+	case portfwd.BrowseNotFound:
+		return tx.RpBrowserRouteSiteNotFound(host, f.site)
+	case portfwd.BrowseProxy:
+		return tx.RpBrowserRouteSiteProxy(host, f.site)
+	case portfwd.BrowseBlocked:
+		return tx.RpBrowserRouteSiteBlocked(f.site)
+	case portfwd.BrowseNoAnswer:
+		return tx.RpBrowserRouteSiteNoAnswer(host, f.site)
+	}
+	return tx.RpBrowserRouteSiteFailed(host, f.site)
+}
+
+// loadFailed records why s did not load: what the route knows when it is to
+// blame, otherwise what the web engine says.
+func (c *Controller) loadFailed(s *PageSurface, loadErr *mygo.LoadError) {
+	s.Loading = false
+	s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(loadErr.Description), "Failed to load page.")
+	fields := map[string]any{"engine_code": loadErr.Code}
+	if s.route != nil {
+		rawURL := kit.FirstNonEmptyString(strings.TrimSpace(loadErr.URL), s.BrowserURL)
+		fields["through"] = s.route.r.nodeID
+		if err := s.route.takeFailure(rawURL); err != nil {
+			site := rawURL
+			if u, uErr := url.Parse(rawURL); uErr == nil && u.Host != "" {
+				site = u.Host
+			}
+			s.routeFailure = &routeFailure{site: site, err: err}
+			fields["reason"] = string(portfwd.BrowseReasonOf(err))
+		}
+	}
+	// The log leaves the site out: it may be shared in a bug report.
+	c.host.RecordDiag("browser", "page_load_failed", fields)
 }
 
 // errorText is what went wrong with the page, "" if nothing did.

@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+
+	"kong/internal/kongproto"
 )
 
 // FocusAddress focuses and selects the address bar of page on the next render.
@@ -19,6 +21,9 @@ func (c *Controller) FocusAddress(page *PageSurface) {
 func (c *Controller) StopLoading(page *PageSurface) {
 	if c == nil || page == nil {
 		return
+	}
+	if page.Remote != nil {
+		page.Remote.command(kongproto.BrowserHostCommandInput{Command: kongproto.BrowserHostCmdStop})
 	}
 	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
 		page.BrowserView.Page().Stop()
@@ -43,20 +48,23 @@ func (c *Controller) GoBack(page *PageSurface) bool { return c.goHistory(page, -
 func (c *Controller) GoForward(page *PageSurface) bool { return c.goHistory(page, 1) }
 
 func (c *Controller) goHistory(page *PageSurface, delta int) bool {
-	if c == nil || page == nil || page.BrowserView == nil || page.BrowserView.IsDestroyed() {
+	if c == nil || page == nil {
 		return false
 	}
-	pg := page.BrowserView.Page()
+	back, forward := page.navState()
 	if delta < 0 {
-		if !pg.CanGoBack() {
+		if !back {
 			return false
 		}
-		pg.GoBack()
+		page.goBack()
 	} else {
-		if !pg.CanGoForward() {
+		if !forward {
 			return false
 		}
-		pg.GoForward()
+		page.goForward()
+	}
+	if page.Remote != nil {
+		return true
 	}
 	page.Loading = true
 	c.host.InvalidateAllWindows()
@@ -66,6 +74,9 @@ func (c *Controller) goHistory(page *PageSurface, delta int) bool {
 // HandleFindShortcut routes an open, next, or previous find command to page.
 func (c *Controller) HandleFindShortcut(page *PageSurface, op string) bool {
 	if c == nil || page == nil {
+		return false
+	}
+	if page.Remote != nil {
 		return false
 	}
 	switch op {

@@ -160,11 +160,14 @@ func ClientUpgrade(ctx context.Context, conn net.Conn, reqPath, host string, hea
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		_ = resp.Body.Close()
 		_ = conn.Close()
-		msg := strings.TrimSpace(string(body))
-		if msg != "" {
-			return nil, fmt.Errorf("portfwd: tunnel handshake HTTP %d: %s", resp.StatusCode, msg)
+		err := fmt.Errorf("portfwd: tunnel handshake HTTP %d", resp.StatusCode)
+		if msg := strings.TrimSpace(string(body)); msg != "" {
+			err = fmt.Errorf("%w: %s", err, msg)
 		}
-		return nil, fmt.Errorf("portfwd: tunnel handshake HTTP %d", resp.StatusCode)
+		if reason := resp.Header.Get(BrowseReasonHeader); reason != "" {
+			err = &BrowseError{Reason: BrowseReason(reason), Err: err}
+		}
+		return nil, err
 	}
 	if !headerContainsToken(resp.Header, "Upgrade", UpgradeProtocol) {
 		_ = resp.Body.Close()

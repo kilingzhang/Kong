@@ -26,6 +26,7 @@ type loopbackCall struct {
 type fakeHost struct {
 	mu                 sync.Mutex
 	desktop            bool
+	remotePages        *RemotePageManager
 	minimized          bool
 	hasActiveKongd     bool
 	openedBrowserPages []openedBrowserCall
@@ -37,8 +38,13 @@ type fakeHost struct {
 	// computer and openTunnel stand in for sessions on another computer.
 	computer   func(serverID string) (nodeID, label string, ok bool)
 	openTunnel func(nodeID string) (RouteTunnel, error)
+	diags      []map[string]any
 }
 
+func (f *fakeHost) RemotePages() *RemotePageManager { return f.remotePages }
+func (f *fakeHost) RecordDiag(_, event string, fields map[string]any) {
+	f.diags = append(f.diags, fields)
+}
 func newFakeHost() *fakeHost {
 	return &fakeHost{
 		desktop:     true,

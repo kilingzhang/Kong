@@ -74,12 +74,7 @@ func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Pale
 func (c *Controller) renderMobileBrowser(
 	uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, vp kit.ViewportProfile, tab *PageSurface,
 ) {
-	var canBack, canForward bool
-	if tab.BrowserView != nil && !tab.BrowserView.IsDestroyed() {
-		pg := tab.BrowserView.Page()
-		canBack = pg.CanGoBack()
-		canForward = pg.CanGoForward()
-	}
+	canBack, canForward := tab.navState()
 	title := strings.TrimSpace(tab.Title)
 	if title == "" {
 		title = strings.TrimSpace(tab.BrowserURL)
@@ -91,8 +86,8 @@ func (c *Controller) renderMobileBrowser(
 			renderMobileActionButton(uc, p, mobileActionOpts{
 				key: "mobile-browser-back", label: tx.NavBack(), icon: kit.BackIcon, tone: p.Text,
 				click: func() {
-					if canBack && tab.BrowserView != nil && !tab.BrowserView.IsDestroyed() {
-						tab.BrowserView.Page().GoBack()
+					if canBack {
+						tab.goBack()
 						return
 					}
 					c.CloseMobilePreview()
@@ -101,11 +96,7 @@ func (c *Controller) renderMobileBrowser(
 			if canForward {
 				renderMobileActionButton(uc, p, mobileActionOpts{
 					key: "mobile-browser-forward", label: tx.NavForward(), icon: kit.ForwardIcon, tone: p.Text,
-					click: func() {
-						if tab.BrowserView != nil && !tab.BrowserView.IsDestroyed() {
-							tab.BrowserView.Page().GoForward()
-						}
-					},
+					click: tab.goForward,
 				})
 			}
 			if canBack {
@@ -114,13 +105,32 @@ func (c *Controller) renderMobileBrowser(
 					click: c.CloseMobilePreview,
 				})
 			}
-			ui.Text(uc, title).Padding(0, 4).Grow(1).MinWidth(0).FontSize(13).FontWeight(600).
-				TextColor(p.Text).SingleLine().Ellipsis("…")
+			if tab.Remote != nil {
+				ui.Column(uc.Key("mobile-browser-title")).Grow(1).MinWidth(0).Padding(0, 4).Children(func() {
+					ui.Text(uc, title).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(uc, tab.RemoteHost).FontSize(kit.FontCaption).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				})
+			} else {
+				ui.Text(uc, title).Padding(0, 4).Grow(1).MinWidth(0).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).
+					TextColor(p.Text).SingleLine().Ellipsis("…")
+			}
+			if rp := tab.Remote; rp != nil && rp.Phase() == RemoteStreaming && rp.svc != nil {
+				icon, label := kit.RDKeyboardIcon, tx.RemoteDesktopKeyboard()
+				if rp.keyboardVisible {
+					icon, label = kit.RDKeyboardHideIcon, tx.RemoteDesktopHideKeyboard()
+				}
+				renderMobileActionButton(uc, p, mobileActionOpts{key: "mobile-browser-keyboard", label: label, icon: icon, tone: p.Muted, click: func() {
+					if rp.svc != nil && rp.svc.SetKeyboardVisible(!rp.keyboardVisible) == nil {
+						rp.keyboardVisible = !rp.keyboardVisible
+						c.host.InvalidateAllWindows()
+					}
+				}})
+			}
 			renderMobileActionButton(uc, p, mobileActionOpts{
 				key: "mobile-browser-reload", label: tx.RpBrowserReload(), icon: kit.RefreshIcon, tone: p.Muted,
 				click: func() { c.Reload(tab) },
 			})
-			if tab.BrowserURL != "" {
+			if c.CanOpenExternal(tab) {
 				services := uc.Services()
 				renderMobileActionButton(uc, p, mobileActionOpts{
 					key: "mobile-browser-external", label: tx.RpBrowserOpenExternal(), icon: kit.ExternalOpenIcon, tone: p.Muted,

@@ -42,6 +42,7 @@ type Screen struct {
 	away    bool   // they took them in the browser itself, so Kong cannot act
 	used    time.Time
 	notes   []string
+	files   []string // downloaded, until TakeFiles
 	refs    map[string]nodeRef
 	names   map[nodeRef]string
 	count   int
@@ -103,6 +104,21 @@ func (s *Screen) note(text string) {
 	s.notes = append(s.notes, text)
 	s.notes = s.notes[max(0, len(s.notes)-maxNotes):]
 	s.mu.Unlock()
+}
+
+func (s *Screen) keep(file string) {
+	s.mu.Lock()
+	s.files = append(s.files, file)
+	s.mu.Unlock()
+}
+
+// TakeFiles lists what was downloaded since it was last called.
+func (s *Screen) TakeFiles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.files
+	s.files = nil
+	return out
 }
 
 func (s *Screen) takeNotes() []string {

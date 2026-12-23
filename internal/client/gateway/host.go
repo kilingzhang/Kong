@@ -80,6 +80,7 @@ type Host interface {
 	RefreshCreationStatus()
 	HandleCreationEvent(data json.RawMessage)
 	RelaunchForInstall()
+	HostBrowserPage(kongproto.BrowserHostRequest) (kongproto.BrowserHostPageState, error)
 	OpenExternalURL(rawURL string) error
 	ConfirmServerAction(title, detail, confirm string, onConfirm func())
 	PreferencesChanged()

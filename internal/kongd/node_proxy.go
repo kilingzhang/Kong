@@ -284,6 +284,7 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	cli, tr, found := s.transports.peerHub.PeerProxyTransport(nodeID)
 	if !found || cli == nil || tr == nil {
+		w.Header().Set(portfwd.BrowseReasonHeader, string(portfwd.BrowseOffline))
 		http.Error(w, "target mesh node is offline", http.StatusBadGateway)
 		return
 	}
@@ -323,6 +324,12 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 			cli.PrepareNodeHTTPRequest(req)
 			req.Header.Set(meshForwardedHeader, "1")
 		},
+	}
+	if upstreamPath == portfwd.BrowsePath {
+		rp.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+			w.Header().Set(portfwd.BrowseReasonHeader, string(portfwd.BrowseOffline))
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		}
 	}
 	rp.ServeHTTP(w, r)
 }
