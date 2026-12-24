@@ -44,6 +44,19 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 			t.Errorf("%s Info.plist is missing the _kong._tcp Bonjour service", platform)
 		}
 	}
+	requireBackgroundMode := func(platform string, values map[string]any, mode string) {
+		t.Helper()
+		rawModes, _ := values["UIBackgroundModes"].([]any)
+		modes := make([]string, 0, len(rawModes))
+		for _, value := range rawModes {
+			if name, ok := value.(string); ok {
+				modes = append(modes, name)
+			}
+		}
+		if !slices.Contains(modes, mode) {
+			t.Errorf("%s Info.plist is missing the %s background mode", platform, mode)
+		}
+	}
 
 	// The built-in browser opens any http:// page, so web views are exempt
 	// from App Transport Security while the rest of the app is not.
@@ -76,8 +89,10 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 		"NSHealthShareUsageDescription",
 		"NSHealthUpdateUsageDescription", // Apple asks it of every app with HealthKit; Kong never writes
 		"NSLocationWhenInUseUsageDescription",
+		"NSLocationAlwaysAndWhenInUseUsageDescription",
 		"NSAlarmKitUsageDescription",
 		"NSHomeKitUsageDescription",
 	)
 	requireBonjour("iOS", cfg.IOS.InfoPlist)
+	requireBackgroundMode("iOS", cfg.IOS.InfoPlist, "location")
 }

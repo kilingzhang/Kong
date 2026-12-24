@@ -2,6 +2,7 @@
 import AlarmKit
 import CoreLocation
 import Foundation
+import UIKit
 import SwiftUI
 
 /// Where the phone is, once, when a bot asks.
@@ -24,6 +25,7 @@ final class LocationApp: NSObject, DeviceApp, CLLocationManagerDelegate, @unchec
         let m = CLLocationManager()
         m.delegate = self
         m.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        if modes().contains("location") { m.allowsBackgroundLocationUpdates = true }
         manager = m
         return m
     }
@@ -33,7 +35,7 @@ final class LocationApp: NSObject, DeviceApp, CLLocationManagerDelegate, @unchec
         guard m.authorizationStatus == .notDetermined else { return }
         await withCheckedContinuation { next in
             asking.append(next)
-            m.requestWhenInUseAuthorization()
+            m.requestAlwaysAuthorization()
         }
     }
 
@@ -48,11 +50,36 @@ final class LocationApp: NSObject, DeviceApp, CLLocationManagerDelegate, @unchec
 
     @MainActor private func find() async throws -> (CLLocation, Bool) {
         let m = ready()
+        if UIApplication.shared.applicationState == .background, !backgroundReady() {
+            throw backgroundProblem()
+        }
         let place = try await withCheckedThrowingContinuation { next in
             finding.append(next)
             m.requestLocation()
         }
         return (place, m.accuracyAuthorization == .fullAccuracy)
+    }
+
+    /// iOS gives a backgrounded app one location reading only when the build
+    /// has the location background mode and the user allowed location always.
+    private func backgroundReady() -> Bool {
+        modes().contains("location") && CLLocationManager().authorizationStatus == .authorizedAlways
+    }
+
+    /// Which of the two a background reading lacks, so the bot can tell the
+    /// user what to change.
+    private func backgroundProblem() -> Problem {
+        if !modes().contains("location") {
+            return Problem("This build of Kong cannot read its location while Kong is in the background: it has no background location mode. Update Kong on the phone, or ask the user to open Kong there.")
+        }
+        if CLLocationManager().authorizationStatus != .authorizedAlways {
+            return Problem("The phone cannot read its location while Kong is in the background, because the user has not allowed location always for Kong. Ask them to open Settings, then Kong, then Location, and choose Always.")
+        }
+        return Problem("The phone could not get its location while Kong is in the background. Ask the user to open Settings, then Kong, then Location, and make sure Always is selected, then try again.")
+    }
+
+    private func modes() -> [String] {
+        (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [Any])?.compactMap { $0 as? String } ?? []
     }
 
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
@@ -72,6 +99,17 @@ final class LocationApp: NSObject, DeviceApp, CLLocationManagerDelegate, @unchec
     func locationManager(_ m: CLLocationManager, didFailWithError error: any Error) {
         let waiting = finding
         finding = []
+        let failure = error as NSError
+        if failure.domain == kCLErrorDomain, failure.code == CLError.denied.rawValue,
+           UIApplication.shared.applicationState == .background {
+            waiting.forEach { $0.resume(throwing: backgroundProblem()) }
+            return
+        }
+        if failure.domain == kCLErrorDomain, failure.code == CLError.locationUnknown.rawValue,
+           UIApplication.shared.applicationState == .background {
+            waiting.forEach { $0.resume(throwing: backgroundProblem()) }
+            return
+        }
         waiting.forEach { $0.resume(throwing: Problem("The phone could not tell where it is.")) }
     }
 }

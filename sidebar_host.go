@@ -596,6 +596,26 @@ func (h *sidebarHost) SetSessionPinned(sid string, p bool) {
 	h.a.chatCtrl().AgentSetSessionPinned(sid, p)
 }
 func (h *sidebarHost) ToggleSessionPin(sid string) { h.a.chatCtrl().AgentToggleSessionPin(sid) }
+func (h *sidebarHost) BotSourceForSession(sess agentproto.Session) (sidebarui.BotSourceInfo, bool) {
+	if !sess.IsBotWork() {
+		return sidebarui.BotSourceInfo{}, false
+	}
+	bots := h.a.bots()
+	if bots == nil {
+		return sidebarui.BotSourceInfo{}, false
+	}
+	e, ok := bots.Find(kit.AgentSessionServerID(sess), sess.BotID)
+	if !ok {
+		return sidebarui.BotSourceInfo{}, false
+	}
+	return sidebarui.BotSourceInfo{
+		Name: strings.TrimSpace(e.Name),
+		Face: kit.BotFace{BotAvatar: e.Avatar, Picture: bots.Picture(e), ID: e.ID, Still: true},
+	}, true
+}
+func (h *sidebarHost) SetSessionShowInSessions(sid string, show bool) {
+	h.a.chatCtrl().AgentSetSessionShowInSessions(sid, show)
+}
 func (h *sidebarHost) SetSessionSettled(sid string, s bool) {
 	h.a.chatCtrl().AgentSetSessionSettled(sid, s)
 }

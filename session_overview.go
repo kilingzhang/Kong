@@ -136,13 +136,14 @@ func (a *app) sessionOverviewCards(c *ui.Context) []overviewui.SessionCard {
 	now := c.Now()
 	chatCtrl := a.chatCtrl()
 	activeID := chatCtrl.ActiveSidebarSessionID(nil)
+	visible := chatCtrl.AgentVisibleSessions()
 	cards := make([]overviewui.SessionCard, 0)
 	// A room stands for its members: it gets one card while any of their
 	// sessions would get one.
 	rooms := a.roomsByMemberSession()
 	shownRooms := map[string]bool{}
-	for i := range chatCtrl.State.Index.Sessions {
-		sess := chatCtrl.State.Index.Sessions[i]
+	for i := range visible {
+		sess := visible[i]
 		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
 			chat.IsUntouchedEmptySession(sess) {
 			continue

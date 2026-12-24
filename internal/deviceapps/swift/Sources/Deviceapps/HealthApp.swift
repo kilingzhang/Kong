@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import HealthKit
+import os
 
 /// What the user's Health app knows about activity, heart, sleep, body, and
 /// workouts. A bot only reads it.
@@ -49,6 +50,16 @@ final class HealthApp: DeviceApp {
     private static let reads: Set<HKObjectType> =
         Set(measures.map(\.type) as [HKObjectType]).union([sleepType, HKObjectType.workoutType()])
 
+    /// The numbers and the sleep a phone reports on its own, for a health
+    /// brief. No workouts and nothing else.
+    private static let brief = "steps,exercise_minutes,resting_heart_rate_bpm,heart_rate_variability_ms,blood_oxygen_percent,breaths_per_minute"
+    private static let reportTypes: [HKSampleType] = [
+        HKQuantityType(.stepCount), HKQuantityType(.appleExerciseTime), HKQuantityType(.restingHeartRate),
+        HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.oxygenSaturation), HKQuantityType(.respiratoryRate),
+        sleepType,
+    ]
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "app.kong", category: "health")
+
     /// Apple never says what the user refused, so an empty answer may mean that.
     private static let empty: [String: Any] = [
         "note": "There is nothing. Either nothing was recorded, or the user does not share it with Kong. They can change that in the Health app, under their picture, Apps, Kong.",
@@ -96,8 +107,65 @@ final class HealthApp: DeviceApp {
         case "latest": return try await latest(args)
         case "sleep": return try await sleep(args)
         case "workouts": return try await workouts(args)
-        default: throw unknownAction(action, "numbers, latest, sleep, workouts")
+        case "report": return try await report(args)
+        default: throw unknownAction(action, "numbers, latest, sleep, workouts, report")
         }
+    }
+
+    /// One day for the phone's own report to the user's server: the numbers
+    /// a health brief needs and that day's sleep, as numbers and sleep return
+    /// them. It asks for nothing else.
+    private func report(_ args: AppArgs) async throws -> Any {
+        let text = try args.need(args.day, "day")
+        guard let day = try? Moment.read(text, "day"), day.isDay else {
+            throw Problem("args.day must be a day such as 2027-01-31.")
+        }
+        let name = Moment.dayText(day.date())
+        var numbersArgs = AppArgs(from: name, to: name)
+        numbersArgs.what = Self.brief
+        let numberAnswer = try await numbers(numbersArgs) as? [String: Any] ?? [:]
+        let sleepAnswer = try await sleep(AppArgs(from: name, to: name)) as? [String: Any] ?? [:]
+        var out: [String: Any] = ["day": name]
+        if let rows = numberAnswer["numbers"] as? [[String: Any]], let row = rows.first {
+            var own = row
+            own.removeValue(forKey: "day")
+            out["numbers"] = own
+        }
+        if let times = sleepAnswer["sleep"] as? [[String: Any]] { out["sleep"] = times }
+        if let note = numberAnswer["note"] as? String { out["note"] = note }
+        if let note = sleepAnswer["note"] as? String, out["note"] == nil { out["note"] = note }
+        return out
+    }
+
+    /// Asks iOS to wake the app when the Health app has new data for these
+    /// types, and calls woke each time it does. The app must be allowed
+    /// already: this never asks the user.
+    func watch(woke: @escaping @Sendable () -> Void) -> any Closer {
+        guard access() == .allowed else { return NoopCloser() }
+        var queries: [HKObserverQuery] = []
+        for type in Self.reportTypes {
+            let query = HKObserverQuery(sampleType: type, predicate: nil) { _, done, error in
+                if let error {
+                    Self.log.error("health observer for \(type.identifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                } else {
+                    Self.log.info("health observer fired for \(type.identifier, privacy: .public)")
+                    woke()
+                }
+                done()
+            }
+            store.execute(query)
+            queries.append(query)
+        }
+        for type in Self.reportTypes {
+            store.enableBackgroundDelivery(for: type, frequency: .immediate) { ok, error in
+                if let error {
+                    Self.log.error("background delivery for \(type.identifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                } else {
+                    Self.log.info("background delivery for \(type.identifier, privacy: .public) enabled: \(ok)")
+                }
+            }
+        }
+        return HealthWatch(store: store, queries: queries, types: Self.reportTypes)
     }
 
     private func measures(_ args: AppArgs) throws -> [Measure] {
@@ -252,6 +320,30 @@ final class HealthApp: DeviceApp {
         .golf: "golf", .climbing: "climbing", .boxing: "boxing", .kickboxing: "kickboxing", .martialArts: "martial arts", .taiChi: "tai chi",
         .downhillSkiing: "skiing", .crossCountrySkiing: "skiing", .snowboarding: "snowboarding", .skatingSports: "skating",
     ]
+
+    /// What a health watch holds, and what closes it.
+    private final class HealthWatch: Closer, @unchecked Sendable {
+        private let lock = NSLock()
+        private let store: HKHealthStore
+        private let queries: [HKObserverQuery]
+        private let types: [HKObjectType]
+        private var closed = false
+
+        init(store: HKHealthStore, queries: [HKObserverQuery], types: [HKObjectType]) {
+            self.store = store
+            self.queries = queries
+            self.types = types
+        }
+
+        func close() throws {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !closed else { return }
+            closed = true
+            for query in queries { store.stop(query) }
+            for type in types { store.disableBackgroundDelivery(for: type) { _, _ in } }
+        }
+    }
 }
 
 /// Two digits after the point are as much as any of this data is good for. A

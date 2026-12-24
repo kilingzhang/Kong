@@ -113,13 +113,22 @@ func (s *Service) isWorkOf(botID, sessionID string) bool {
 	return ok && botID != "" && sess.BotID == botID && !sess.ActsAsBot()
 }
 
+// isHiddenWorkOf reports a bot's own background session that the user has not
+// moved into the Sessions list. Once moved, the bot no longer gets automatic
+// permission to delete, archive, rename, or stop it without approval.
+func (s *Service) isHiddenWorkOf(botID, sessionID string) bool {
+	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
+	return ok && botID != "" && sess.BotID == botID && sess.IsHiddenBotWork()
+}
+
 // ownWorkMethods are what a bot may do through kong_api with its own sessions.
 var ownWorkMethods = []string{
 	"agent.turn.interrupt", "agent.session.force_stop", "agent.session.delete", "agent.session.archive", "agent.session.settle", "agent.session.rename",
 }
 
-// onlyOwnWork reports a call that only touches sessions the bot started for
-// its work. They are its own to manage, so nobody has to be asked.
+// onlyOwnWork reports a call that only touches background sessions the bot
+// started for its work. They are its own to manage until the user moves one
+// into Sessions, so nobody has to be asked.
 func (s *Service) onlyOwnWork(sess agentproto.Session, tool string, args json.RawMessage) bool {
 	if tool == agentproto.CtrlMCPToolKongAPI {
 		var call struct {
@@ -130,7 +139,7 @@ func (s *Service) onlyOwnWork(sess agentproto.Session, tool string, args json.Ra
 			}
 		}
 		return json.Unmarshal(args, &call) == nil && call.Params.Camel == "" && s.holdsChat(call.Host, call.Params.ID) &&
-			slices.Contains(ownWorkMethods, call.Method) && s.isWorkOf(sess.BotID, call.Params.ID)
+			slices.Contains(ownWorkMethods, call.Method) && s.isHiddenWorkOf(sess.BotID, call.Params.ID)
 	}
 	if !slices.Contains([]string{agentproto.CtrlMCPToolSessionSend, "session_update", "session_delete"}, tool) {
 		return false
@@ -146,7 +155,7 @@ func (s *Service) onlyOwnWork(sess agentproto.Session, tool string, args json.Ra
 	if in.ID != "" {
 		in.IDs = append(in.IDs, in.ID)
 	}
-	return len(in.IDs) > 0 && !slices.ContainsFunc(in.IDs, func(id string) bool { return !s.isWorkOf(sess.BotID, id) })
+	return len(in.IDs) > 0 && !slices.ContainsFunc(in.IDs, func(id string) bool { return !s.isHiddenWorkOf(sess.BotID, id) })
 }
 
 // holdsChat reports whether host, as a call names it, is the computer a

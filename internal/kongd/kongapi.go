@@ -76,6 +76,7 @@ var kongAPIWiring = map[string]bool{
 	"agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
 	"agent.room.say": true, "agent.room.task": true, "agent.room.resume": true, "agent.room.bring": true,
+	"agent.session.show_in_sessions": true,
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed

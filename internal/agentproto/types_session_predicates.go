@@ -30,6 +30,24 @@ func (s Session) ActsAsBot() bool {
 	return s.IsBotChat() || s.IsBotCheckIn()
 }
 
+// IsBotWork reports whether the session is work started by a bot outside its chat.
+func (s Session) IsBotWork() bool {
+	return s.BotID != "" && !s.ActsAsBot()
+}
+
+// IsHiddenBotWork reports whether the session is bot background work that has
+// not been explicitly moved into the user's Sessions list.
+func (s Session) IsHiddenBotWork() bool {
+	return s.IsBotWork() && !s.ShowInSessions
+}
+
+// IsHiddenBotSession reports whether the session is omitted from the user's
+// Sessions lists, search, notices, and Live Activities (either a bot's chat,
+// where it wakes on its own, or unmoved bot background work).
+func (s Session) IsHiddenBotSession() bool {
+	return s.ActsAsBot() || s.IsHiddenBotWork()
+}
+
 // RuntimeModeFor resolves the mode a turn asks for. A Bot's sessions keep the
 // mode the user picked for it, whatever a turn asks for.
 func (s Session) RuntimeModeFor(requested string) string {

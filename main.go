@@ -646,6 +646,11 @@ func (a *app) view(c *ui.Context) {
 	a.shell().ObserveRenderDiagnostics(c, t.Dark)
 	a.noteChatInFront()
 	a.noteSide()
+	if a.subsystems.bots != nil {
+		if blk, shown := a.shownBotBlock(); !shown || blk.SessionID == "" {
+			a.subsystems.bots.ReleaseWorkPreview()
+		}
+	}
 	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
 	vp := a.wsCtrl().UpdateViewportProfile(c)
 	if a.winLifecycle.fullScreen || !desktopPlatform || vp.SafeTop > 0 || vp.SafeRight > 0 || vp.HWBottom > 0 || vp.SafeLeft > 0 {

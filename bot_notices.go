@@ -43,6 +43,7 @@ func (a *app) startBotNotices() {
 	// Bots can use this device's own apps while Kong is open.
 	if service, err := deviceapps.NewService(); err == nil {
 		a.bots().UseDevice(a.gwMgr().LocalDeviceName, service)
+		a.startPhoneReports(service)
 	}
 	report := func() {
 		a.bots().ReadDeviceApps()

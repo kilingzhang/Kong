@@ -46,6 +46,24 @@ final class DeviceAppsService: Service {
 
     func access() -> [String: String] { apps.compactMapValues { $0.access()?.rawValue } }
 
+    func watchHealth(woke: @escaping @Sendable () -> Void) -> any Closer {
+        #if os(iOS)
+        if let health = apps["health"] as? HealthApp { return health.watch(woke: woke) }
+        #endif
+        return NoopCloser()
+    }
+
+    /// Only the device the user carries reports its data on its own. An
+    /// iPad's Health holds what iCloud brought or little, so it would only
+    /// replace the iPhone's report with a thinner one.
+    func reportsData() -> Bool {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        return false
+        #endif
+    }
+
     func ask(app: String) async throws -> String {
         guard let a = apps[app] else { return "" }
         if a.access() == .ask { try await a.ask() }
@@ -79,6 +97,11 @@ final class DeviceAppsService: Service {
     }
 }
 
+/// A closer that does nothing, for a watch this device does not have.
+final class NoopCloser: Closer, @unchecked Sendable {
+    func close() throws {}
+}
+
 /// What a bot gave for an action. Each action reads the ones it knows.
 struct AppArgs: Decodable {
     var from: String?
@@ -105,6 +128,7 @@ struct AppArgs: Decodable {
     var seconds: Int?
     var room: String?
     var what: String?
+    var day: String?
     var by: String?
     var value: Loose?
 
@@ -124,7 +148,7 @@ struct AppArgs: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case from, to, query, calendar, title, start, end, location, notes, url, id, list, due, done, priority, limit, offset, time, seconds, room, what, by, value
+        case from, to, query, calendar, title, start, end, location, notes, url, id, list, due, done, priority, limit, offset, time, seconds, room, what, day, by, value
         case allDay = "all_day"
         case alertMinutes = "alert_minutes"
         case dueBefore = "due_before"

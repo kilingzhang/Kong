@@ -139,6 +139,12 @@ type SessionTitleMarkdownOpts struct {
 	TextColor  ui.Color
 }
 
+// BotSourceInfo describes the Bot that started a work session shown in the Sessions sidebar.
+type BotSourceInfo struct {
+	Name string
+	Face kit.BotFace
+}
+
 // Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.
 type Host interface {
 	Tx(c *ui.Context) locales.Messages
@@ -279,6 +285,8 @@ type Host interface {
 	MovePinnedSession(sessionID string, delta int)
 	SetSessionPinned(sessionID string, pinned bool)
 	ToggleSessionPin(sessionID string)
+	BotSourceForSession(sess agentproto.Session) (BotSourceInfo, bool)
+	SetSessionShowInSessions(sessionID string, show bool)
 	SetSessionSettled(sessionID string, settled bool)
 	ToggleSessionSettled(sessionID string)
 	BatchSettleSessions(sessionIDs []string)

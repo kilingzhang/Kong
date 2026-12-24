@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -27,28 +28,33 @@ func TestPickBotDevice(t *testing.T) {
 	phone := withApps("phone", "ios", "Ann's iPhone", agentproto.DeviceApps{Alarms: "allowed", Health: "ask"})
 	away := phone
 	away.Focused = false
+	awayHealth := withApps("phone-away", "ios", "Ann's iPhone", agentproto.DeviceApps{Health: "allowed", Location: "allowed", Alarms: "allowed"})
+	awayHealth.Focused = false
 	here := withApps("here", "darwin", "Laptop", ask)
 	here.BotID = bot
 	for _, tc := range []struct {
 		name, app, device string
 		open              []botPresence
-		routine           bool
 		want, why         string
 	}{
 		{name: "where it is allowed", app: "calendar", open: []botPresence{open(mac, 0), open(laptop, time.Minute)}, want: "laptop"},
 		{name: "by name", app: "calendar", device: "studio", open: []botPresence{open(mac, 0), open(laptop, 0)}, want: "mac"},
 		{name: "where the chat is", app: "calendar", open: []botPresence{open(mac, 0), open(here, time.Minute)}, want: "here"},
 		{name: "used last", app: "calendar", open: []botPresence{open(mac, time.Minute), open(withApps("pc", "darwin", "Mini", ask), 0)}, want: "pc"},
-		{name: "a Mac in a routine", app: "calendar", routine: true, open: []botPresence{open(mac, 0), open(phone, 0)}, want: "mac"},
-		{name: "a phone in a routine", app: "alarms", routine: true, open: []botPresence{open(mac, 0), open(phone, 0)}, why: "only while the user is talking"},
-		{name: "a phone put away", app: "alarms", open: []botPresence{open(away, 0)}, why: "not in front"},
+		{name: "a Mac and a phone", app: "calendar", open: []botPresence{open(mac, 0), open(phone, 0)}, want: "mac"},
+		{name: "a phone that has the app", app: "alarms", open: []botPresence{open(mac, 0), open(phone, 0)}, want: "phone"},
+		{name: "a phone put away", app: "alarms", open: []botPresence{open(away, 0)}, want: "phone"},
 		{name: "health is on the phone", app: "health", open: []botPresence{open(laptop, 0), open(phone, time.Minute)}, want: "phone"},
+		{name: "health from a phone put away", app: "health", open: []botPresence{open(awayHealth, 0)}, want: "phone-away"},
+		{name: "location from a phone put away", app: "location", open: []botPresence{open(awayHealth, 0)}, want: "phone-away"},
+		{name: "alarms from a phone put away", app: "alarms", open: []botPresence{open(awayHealth, 0)}, want: "phone-away"},
+		{name: "health with no phone", app: "health", why: "needs Kong running"},
 		{name: "a calendar is on a Mac", app: "calendar", open: []botPresence{open(phone, 0)}, why: "open Kong on their Mac"},
-		{name: "an app no device has", app: "home", open: []botPresence{open(mac, 0), open(phone, 0)}, why: "open Kong on their iPhone"},
+		{name: "an app no device has", app: "home", open: []botPresence{open(mac, 0), open(phone, 0)}, why: "on their iPhone or iPad"},
 		{name: "a name nobody has", app: "calendar", device: "ipad", open: []botPresence{open(mac, 0)}, why: "ipad"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, why := pickBotDevice(tc.open, bot, tc.app, tc.device, !tc.routine)
+			p, why := pickBotDevice(tc.open, bot, tc.app, tc.device)
 			if p.ClientID != tc.want && tc.why == "" || (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) {
 				t.Fatalf("picked %q, %q; want %q, %q", p.ClientID, why, tc.want, tc.why)
 			}
@@ -72,8 +78,10 @@ func TestBotUsesAnAppOfADevice(t *testing.T) {
 	}
 	const look = `{"app":"health","action":"sleep","args":{"limit":5}}`
 	end := e.begin(t, "How did I sleep?")
-	if _, err := use(look); err == nil || !strings.Contains(err.Error(), "open Kong") {
-		t.Fatalf("with nothing open: %v", err)
+	// With nothing open, health comes from the phone's last report, which
+	// here says that nothing was reported yet.
+	if out, err := use(look); err != nil || !strings.Contains(out, "phone_report") || !strings.Contains(out, "has not reported any of those days") {
+		t.Fatalf("with nothing open: %s %v", out, err)
 	}
 	if _, err := use(`{"app":"mail","action":"list"}`); err == nil {
 		t.Fatal("an unknown app worked")
@@ -132,4 +140,101 @@ func TestBotUsesAnAppOfADevice(t *testing.T) {
 		t.Fatalf("%d calls still wait", waiting)
 	}
 	e.svc.AnswerDeviceCall(agentproto.BotDeviceAnswerInput{ID: calls[0].ID}) // late, and for nobody
+}
+
+// A routine reads what a report holds from the phone's last report, even
+// with the phone open in the background; what a report cannot hold, such as
+// Health's latest, it reads from the phone there.
+func TestBotReadsPhoneAppsFromABackgroundPhoneInARoutine(t *testing.T) {
+	env := newBotEnv(t, nil)
+	r := env.addRoutine(t, "Hourly check", agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, EveryMinutes: 60})
+	hold := make(chan struct{})
+	env.driver.push(botTurnStep{hold: hold, reply: "Checked."})
+	if err := env.svc.TestBotRoutine(r.ID); err != nil {
+		t.Fatalf("TestBotRoutine: %v", err)
+	}
+	chatID := env.bot.ChatSessionID
+	botWait(t, "the routine's turn", func() bool {
+		return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running"
+	})
+	if env.svc.TurnUserDirected(chatID) {
+		t.Fatal("a routine turn counted as directed by the user")
+	}
+	phone := withApps("phone-1", "ios", "Ann's iPhone", agentproto.DeviceApps{
+		Health: agentproto.DeviceAllowed, Location: agentproto.DeviceAllowed,
+		Alarms: agentproto.DeviceAllowed, Home: agentproto.DeviceAllowed,
+	})
+	phone.Focused = false // Kong is in the background there
+	env.svc.SetBotPresence(phone)
+	var calls []agentproto.BotDeviceCall
+	env.svc.callbacks.onBotDeviceCall = func(c agentproto.BotDeviceCall) {
+		calls = append(calls, c)
+		env.svc.AnswerDeviceCall(agentproto.BotDeviceAnswerInput{
+			ID: c.ID, Result: json.RawMessage(`{"latest":{"steps":{"value":6000}}}`),
+		})
+	}
+	out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(`{"app":"health","action":"latest","args":{"what":"steps"}}`))
+	if err != nil || !strings.Contains(string(out), "6000") || !strings.Contains(string(out), phone.Device) {
+		t.Fatalf("latest read = %s %v", out, err)
+	}
+	for _, tc := range []struct{ app, action string }{{"location", "where"}, {"alarms", "list"}, {"home", "list"}} {
+		out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(
+			`{"app":"`+tc.app+`","action":"`+tc.action+`","args":{}}`))
+		if err != nil || !strings.Contains(string(out), "phone_report") || !strings.Contains(string(out), "has not reported its ") {
+			t.Fatalf("%s read = %s %v", tc.app, out, err)
+		}
+	}
+	if len(calls) != 1 || calls[0].App != "health" || calls[0].ClientID != "phone-1" {
+		t.Fatalf("calls = %+v", calls)
+	}
+	close(hold)
+	env.waitRuns(t, r.ID, 1)
+}
+
+// A routine does not show the card that asks for an app: what a report
+// holds answers from the report with a note that says the user has not
+// allowed it, and what needs the phone reports that as an error.
+func TestBotRoutineReportsPhoneAppThatIsNotAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		app, action string
+		fromReport  bool
+	}{
+		{agentproto.DeviceHealth, "latest", false},
+		{agentproto.DeviceLocation, "where", true},
+		{agentproto.DeviceAlarms, "list", true},
+		{agentproto.DeviceHome, "list", true},
+	} {
+		t.Run(tc.app, func(t *testing.T) {
+			env := newBotEnv(t, nil)
+			r := env.addRoutine(t, "Hourly check", agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, EveryMinutes: 60})
+			hold := make(chan struct{})
+			env.driver.push(botTurnStep{hold: hold, reply: "Checked."})
+			if err := env.svc.TestBotRoutine(r.ID); err != nil {
+				t.Fatalf("TestBotRoutine: %v", err)
+			}
+			chatID := env.bot.ChatSessionID
+			botWait(t, "the routine's turn", func() bool {
+				return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running"
+			})
+			phone := withApps("phone-1", "ios", "Ann's iPhone", agentproto.DeviceAppsOf(map[string]string{tc.app: agentproto.DeviceAsk}))
+			phone.Focused = false
+			env.svc.SetBotPresence(phone)
+			env.svc.callbacks.onBotDeviceCall = func(c agentproto.BotDeviceCall) {
+				t.Errorf("a routine asked the device to use %s", c.App)
+			}
+			out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(`{"app":"`+tc.app+`","action":"`+tc.action+`"}`))
+			if tc.fromReport {
+				if err != nil || !strings.Contains(string(out), "phone_report") || !strings.Contains(string(out), "has not allowed "+tc.app+" on "+phone.Device) {
+					t.Fatalf("out = %s %v", out, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "has not allowed "+tc.app+" on "+phone.Device) {
+				t.Fatalf("err = %v", err)
+			}
+			if got := env.events(agentproto.BotEventDevice); len(got) != 0 {
+				t.Fatalf("a routine showed a card: %+v", got)
+			}
+			close(hold)
+			env.waitRuns(t, r.ID, 1)
+		})
+	}
 }

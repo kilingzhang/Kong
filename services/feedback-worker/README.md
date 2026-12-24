@@ -33,7 +33,7 @@ NODE_EXTRA_CA_CERTS=/etc/ssl/cert.pem npx wrangler deploy
 Verify health:
 
 ```bash
-curl https://kong-feedback-worker.kylecianchi.workers.dev/healthz
+curl https://kong-feedback.518888.best/healthz
 # {"ok":true,"configured":true,"repoConfigured":true}
 ```
 

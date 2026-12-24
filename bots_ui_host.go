@@ -125,6 +125,101 @@ func (h *botsUIHost) ServerLabel(serverID string) string {
 }
 func (h *botsUIHost) OpenSession(sessionID string) { h.a.openBotChat(sessionID) }
 
+func (h *botsUIHost) BotWorkSessions(serverID, botID string) []botsui.WorkSession {
+	if botID == "" {
+		return nil
+	}
+	wantServer := normalizeServerID(serverID)
+	cc := h.a.chatCtrl()
+	tx := h.a.msg()
+	var out []botsui.WorkSession
+	for _, sess := range cc.State.Index.Sessions {
+		if !sess.IsBotWork() || sess.BotID != botID || sess.ArchivedAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		if normalizeServerID(kit.AgentSessionServerID(sess)) != wantServer {
+			continue
+		}
+		projName := ""
+		if proj, ok := cc.AgentFindProject(sess.ProjectID); ok && !proj.IsBotWorkspace() {
+			projName = strings.TrimSpace(kit.ProjectDisplayName(tx, proj))
+		}
+		running := sess.Status == "running" || sess.HasActiveWork()
+		waiting := !running && (sess.PendingCount > 0 || sess.AwaitingInput)
+		failed := !running && sess.Status == "error"
+		out = append(out, botsui.WorkSession{
+			ID:                sess.ID,
+			Title:             strings.TrimSpace(chat.AgentSessionTitleText(sess.Title)),
+			ProjectName:       projName,
+			Running:           running,
+			Waiting:           waiting,
+			Failed:            failed,
+			ShowInSessions:    sess.ShowInSessions,
+			CanMoveToSessions: cc.AgentCanShowBotWorkInSessions(sess),
+			UpdatedAt:         max(sess.UpdatedAt, sess.CreatedAt),
+		})
+	}
+	slices.SortFunc(out, func(a, b botsui.WorkSession) int {
+		rank := func(w botsui.WorkSession) int {
+			switch {
+			case w.Running:
+				return 0
+			case w.Waiting:
+				return 1
+			case w.Failed:
+				return 2
+			default:
+				return 3
+			}
+		}
+		if c := cmp.Compare(rank(a), rank(b)); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.UpdatedAt, a.UpdatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+func (h *botsUIHost) OpenWorkSession(sessionID string) {
+	h.a.chatCtrl().BindActivePaneToSession(sessionID)
+}
+
+func (h *botsUIHost) StopWorkSession(sessionID string) {
+	h.a.chatCtrl().AgentInterruptTurn(sessionID)
+}
+
+func (h *botsUIHost) SetWorkSessionShowInSessions(sessionID string, show bool) {
+	h.a.chatCtrl().AgentSetSessionShowInSessions(sessionID, show)
+}
+
+func (h *botsUIHost) RenderWorkSessionTranscript(c *ui.Context, p kit.Palette, sessionID string, width, height float32) bool {
+	cc := h.a.chatCtrl()
+	sess, ok := cc.AgentFindSessionAny(sessionID)
+	if !ok {
+		return false
+	}
+	cc.RenderWorkSessionTranscriptPreview(c, chat.SessionTranscriptPreviewArgs{
+		Theme:    c.Theme(),
+		Palette:  p,
+		Messages: h.a.tx(c),
+		Session:  sess,
+		Width:    width,
+		Height:   height,
+	})
+	return true
+}
+
+func (h *botsUIHost) SetWorkSessionPreview(sessionID string) {
+	h.a.chatCtrl().SetWorkSessionPreview(sessionID)
+}
+
+func (h *botsUIHost) SendWorkSessionMessage(sessionID, text string) {
+	h.a.chatCtrl().AgentQuickSendTurn(sessionID, text, "", "")
+}
+
 func (h *botsUIHost) RenderMarkdown(c *ui.Context, source string) {
 	style := chat.AgentMarkdownCardStyle
 	if kit.IsPhoneWorkspace(c) {

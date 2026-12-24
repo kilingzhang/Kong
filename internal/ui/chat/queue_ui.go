@@ -258,7 +258,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 		} else {
 			a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 		}
-	} else {
+	} else if blockID != "" {
 		a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 	}
 	a.Host.InvalidateAllWindows()

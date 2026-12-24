@@ -7,7 +7,10 @@
 // neither Contacts on the Mac nor Health, Alarms, and Home on the iPhone.
 package deviceapps
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 // Answer is what came of using an app.
 type Answer struct {
@@ -33,4 +36,12 @@ type Service interface {
 	OpenSettings(app string) error
 	// Run uses an app. args is a JSON object.
 	Run(ctx context.Context, app, action, args string) (Answer, error)
+	// WatchHealth asks iOS to wake the app when the Health app has new data
+	// for a day, and calls woke each time it does. The closer stops it. It
+	// does nothing where Health is not allowed, and never asks the user.
+	WatchHealth(woke func()) io.Closer
+	// ReportsData says whether this device reports its own data on its own
+	// (Health, Location, Alarms, Home): an iPhone does, as the device the
+	// user carries. An iPad keeps its live apps and reports nothing.
+	ReportsData() bool
 }

@@ -95,6 +95,13 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 		s.agent.AnswerDeviceCall(in)
 		return done(nil, nil)
 
+	case "agent.bots.phone.report":
+		var in agentproto.BotPhoneReport
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.SavePhoneReport(in))
+
 	case "agent.bots.avatar.get":
 		var in agentproto.BotIDInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -145,6 +152,30 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 		}
 		return done(nil, nil)
 
+	}
+	if out, apiErr, ok := s.dispatchBotRoutineMethod(ctx, method, payload); ok {
+		return out, apiErr
+	}
+	return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "unknown method "+method)
+}
+
+// dispatchBotRoutineMethod serves the method of a bot's routines, or says it
+// is none of them.
+func (s *Server) dispatchBotRoutineMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError, bool) {
+	bad := func(err error) (json.RawMessage, *kongproto.APIError, bool) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error()), true
+	}
+	done := func(v any, err error) (json.RawMessage, *kongproto.APIError, bool) {
+		if err != nil {
+			return nil, mapBotError(err), true
+		}
+		if v == nil {
+			v = map[string]any{"ok": true}
+		}
+		raw, err := marshalResp(v)
+		return raw, nil, true
+	}
+	switch method {
 	case "agent.bots.routines.get":
 		var in agentproto.BotRoutineIDInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -180,7 +211,7 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 		}
 		return done(nil, s.agent.DeleteBotRoutine(in.ID))
 	}
-	return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "unknown method "+method)
+	return nil, nil, false
 }
 
 // mapBotError maps bot errors to API codes and falls back to the agent error mapping.

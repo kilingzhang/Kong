@@ -571,6 +571,23 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, caller *cli
 	case "agent.session.settle":
 		return s.handleAgentSessionSettle(ctx, payload)
 
+	case "agent.session.show_in_sessions":
+		var in struct {
+			SessionID      string `json:"session_id"`
+			ShowInSessions bool   `json:"show_in_sessions"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.SetSessionShowInSessions(in.SessionID, in.ShowInSessions)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
 	case "agent.session.search":
 		return s.handleAgentSessionSearch(ctx, payload)
 

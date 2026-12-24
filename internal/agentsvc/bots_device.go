@@ -18,8 +18,8 @@ import (
 // A bot uses the apps of the user's own devices, such as Calendar on their
 // Mac or Health on their iPhone, through personal_apps. The Kong app open there does it, under that
 // device's permissions; this computer only picks the device and passes the
-// call on. A phone takes part only while the user is in a chat with the bot
-// and has Kong in front; a Mac whenever Kong is open.
+// call on. A phone takes part whenever Kong is open on it, in routines and
+// while Kong is in the background there; a Mac whenever Kong is open.
 
 const (
 	botDeviceCallWait = 40 * time.Second
@@ -44,34 +44,24 @@ type personalAppsArgs struct {
 // pickBotDevice chooses the open app that answers for one of the user's
 // devices: where the app is allowed already, then where the user is in the
 // bot's chat, then the one used last. why says what is wrong when there is none.
-func pickBotDevice(open []botPresence, botID, app, name string, userTurn bool) (p botPresence, why string) {
+func pickBotDevice(open []botPresence, botID, app, name string) (p botPresence, why string) {
 	var list []botPresence
-	away, otherwise := false, false
 	for _, p := range open {
 		if p.Apps.Access(app) == "" || name != "" && !strings.Contains(strings.ToLower(p.Device), strings.ToLower(name)) {
 			continue
 		}
-		switch {
-		case p.IsPhone() && !userTurn:
-			otherwise = true
-		case p.IsPhone() && !p.Focused:
-			away = true
-		default:
-			list = append(list, p)
-		}
+		list = append(list, p)
 	}
 	switch {
 	case len(list) > 0:
-	case otherwise:
-		return p, "You can use the apps of their phone only while the user is talking with you. Leave this out, or bring it up when they write to you."
-	case away:
-		return p, "Kong is not in front on that device. Ask the user to open Kong there and then write to you again."
 	case name != "":
 		return p, fmt.Sprintf("No open Kong app on a device named %q has %s. Ask the user to open Kong there, or leave device out.", name, app)
+	case app == agentproto.DeviceHealth:
+		return p, "None of the user's devices with Kong open has health. It needs Kong running on their iPhone or iPad; ask them to open Kong there once, and it also answers from the background."
 	case app == agentproto.DeviceCalendar || app == agentproto.DeviceContacts || app == agentproto.DeviceReminders:
 		return p, "None of the user's devices with Kong open has " + app + ". Ask them to open Kong on their Mac and then try again."
 	default:
-		return p, "None of the user's devices with Kong open has " + app + ". Ask them to open Kong on their iPhone or iPad and then write to you again."
+		return p, "None of the user's devices with Kong open has " + app + ". It needs Kong running on their iPhone or iPad; ask them to open Kong there once, and it also answers from the background."
 	}
 	rank := func(p botPresence) int {
 		n := map[string]int{agentproto.DeviceAllowed: 4, agentproto.DeviceAsk: 2}[p.Apps.Access(app)]
@@ -102,14 +92,30 @@ func (s *Service) HandlePersonalApps(ctx context.Context, sessionID string, raw 
 	m.mu.Lock()
 	open := m.presentLocked(s.currentTime())
 	m.mu.Unlock()
-	p, why := pickBotDevice(open, b.ID, in.App, strings.TrimSpace(in.Device), s.TurnUserDirected(sessionID))
+	action := strings.TrimSpace(in.Action)
+	// A read that does not name a device, and does not come in a turn the
+	// user started with the phone in front, comes from the phone's last
+	// report on this computer. It says so in the answer.
+	if phoneCacheAction(in.App, action) && !s.phoneReadIsLive(sessionID, open, in) {
+		return s.answerPhoneFromCache(sessionID, open, in)
+	}
+	userTurn := s.TurnUserDirected(sessionID)
+	p, why := pickBotDevice(open, b.ID, in.App, strings.TrimSpace(in.Device))
 	if why != "" {
+		if _, ok := agentproto.PhoneReportKindOf(in.App); ok {
+			// An action that changes something is never done from a report.
+			return nil, &agentproto.BotInvalidError{Field: "device", Reason: fmt.Sprintf("No Kong app on the user's phone is open, and %s %s needs the phone itself: it is never done from a report. Ask the user to open Kong on their iPhone, then try again. What the phone last reported is what a list or a reading gives.", in.App, action)}
+		}
 		return nil, &agentproto.BotInvalidError{Field: "device", Reason: why}
 	}
 	if p.Apps.Access(in.App) != agentproto.DeviceAllowed {
+		// A routine has nobody to answer a card, so it reports what is missing.
+		if !userTurn && p.IsPhone() {
+			return nil, &agentproto.BotInvalidError{Field: "device", Reason: fmt.Sprintf("The user has not allowed %s on %s. Ask them to open Kong there and allow it; then it also works from a routine.", in.App, firstNonEmptyString(p.Device, "their phone"))}
+		}
 		return s.askForDeviceApp(b, p, in.App)
 	}
-	answer, err := s.callBotDevice(ctx, agentproto.BotDeviceCall{ID: newBotRandomID("call_", 10), ClientID: p.ClientID, App: in.App, Action: strings.TrimSpace(in.Action), Args: in.Args})
+	answer, err := s.callBotDevice(ctx, agentproto.BotDeviceCall{ID: newBotRandomID("call_", 10), ClientID: p.ClientID, App: in.App, Action: action, Args: in.Args})
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +151,11 @@ func (s *Service) callBotDevice(ctx context.Context, call agentproto.BotDeviceCa
 	case a := <-ch:
 		return a, nil
 	case <-ctx.Done():
-		return agentproto.BotDeviceAnswerInput{}, &agentproto.BotInvalidError{Field: "device", Reason: "the device did not answer in time. A change may have been made, so look before you try it again, and ask the user to keep Kong open there"}
+		what := "A change may have been made, so look before you try it again"
+		if agentproto.DeviceActionLooks(call.Action) {
+			what = "Nothing was read"
+		}
+		return agentproto.BotDeviceAnswerInput{}, &agentproto.BotInvalidError{Field: "device", Reason: "the device did not answer in time. " + what + ". Ask the user to keep Kong open there"}
 	}
 }
 
@@ -252,7 +262,7 @@ func botDevicesNote(open []botPresence) []string {
 				apps = append(apps, app+" (turned off)")
 			}
 		}
-		if len(apps) > 0 && (p.Focused || !p.IsPhone()) {
+		if len(apps) > 0 {
 			out = append(out, "- "+firstNonEmptyString(p.Device, p.Platform)+": "+strings.Join(apps, ", "))
 		}
 	}

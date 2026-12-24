@@ -30,7 +30,7 @@ import (
 // via -ldflags "-X main.DefaultFeedbackURL=https://<worker>.workers.dev" or at
 // runtime via KONG_FEEDBACK_URL / KONG_FEEDBACK_TOKEN.
 var (
-	DefaultFeedbackURL   = "https://kong-feedback-worker.kylecianchi.workers.dev"
+	DefaultFeedbackURL   = "https://kong-feedback.518888.best"
 	DefaultFeedbackToken = ""
 )
 
@@ -384,8 +384,8 @@ func (h *shellHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 
 func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
-	// A bot works on its own, so only its messages notify (bot_notices.go).
-	if !ok || sess.IsHiddenChild() || sess.BotID != "" {
+	// Unmoved bot sessions stay in the background; only the bot's messages notify (bot_notices.go).
+	if !ok || sess.IsHiddenChild() || sess.IsHiddenBotSession() {
 		return "", false
 	}
 	// The members of a hive wake each other all the time; the hive's own row

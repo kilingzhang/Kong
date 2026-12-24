@@ -239,7 +239,7 @@ func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
 		userProjects = slices.DeleteFunc(slices.Clone(projects), unlisted)
 	}
 	hides := func(sess agentproto.Session) bool {
-		return sess.BotID != "" || sess.IsCreation() && !a.creationEnabledForProject(sess.ProjectID)
+		return sess.IsHiddenBotSession() || sess.IsCreation() && !a.creationEnabledForProject(sess.ProjectID)
 	}
 	hidden := hiddenCreation || slices.ContainsFunc(sessions, hides) || slices.ContainsFunc(archived, hides)
 
@@ -295,11 +295,12 @@ func (a *Controller) AgentUserProjects() []agentproto.Project {
 	return dc.userProjects
 }
 
-// hiddenSession reports whether lists leave a session out: a bot's, whose chat
-// is on the Bots side and whose work is its own to manage, and one of Creation
-// Mode while the owning node has the feature off. History stays intact.
+// hiddenSession reports whether lists leave a session out: a bot's chat or its
+// unmoved background work (which stay on the Bots side until the user moves a
+// task into Sessions), and one of Creation Mode while the owning node has the
+// feature off. History stays intact.
 func (a *Controller) hiddenSession(sess agentproto.Session) bool {
-	if sess.BotID != "" {
+	if sess.IsHiddenBotSession() {
 		return true
 	}
 	if a.creationEnabledForProject(sess.ProjectID) {

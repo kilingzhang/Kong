@@ -63,6 +63,11 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 				ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
 					Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 			}
+			if rc.work.botSource != nil {
+				ui.Box(c.Key(keyPrefix+"bot-src-"+sess.ID)).Shrink(0).Tooltip(tx.SidebarFromBot(rc.work.botSource.Name)).Children(func() {
+					kit.RenderBotPicture(c, rc.work.botSource.Face, 14)
+				})
+			}
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 				s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
 					Theme: t, Session: sess, Source: title,
@@ -161,6 +166,11 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 			ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5.5, 5.5).Radius(2.75).
 				Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 		}
+		if rc.work.botSource != nil {
+			ui.Box(c.Key(keyPrefix+"bot-src-"+sess.ID)).Shrink(0).Tooltip(rc.tx.SidebarFromBot(rc.work.botSource.Name)).Children(func() {
+				kit.RenderBotPicture(c, rc.work.botSource.Face, 14)
+			})
+		}
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 			lbl := s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
 				Theme: t, Session: sess, Source: title,
@@ -221,13 +231,17 @@ func compactRowTooltip(rc *sidebarRowRenderCtx) string {
 	if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
 		return subtitle
 	}
+	base := rc.projText
+	if rc.work.botSource != nil && rc.work.botSource.Name != "" {
+		base += " · " + rc.tx.SidebarFromBot(rc.work.botSource.Name)
+	}
 	if rc.devices.Sent() {
-		return rc.projText + " · " + rc.devices.Tooltip(rc.tx)
+		return base + " · " + rc.devices.Tooltip(rc.tx)
 	}
 	if rc.devices.Files != "" {
-		return rc.projText + " · " + rc.devices.Files
+		return base + " · " + rc.devices.Files
 	}
-	return rc.projText
+	return base
 }
 
 // renderCompactRowAgentDevice names the computer a session's agent runs on. One

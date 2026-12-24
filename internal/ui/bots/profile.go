@@ -19,8 +19,10 @@ import (
 const (
 	// ProfileWidth is the width of the profile next to a chat.
 	ProfileWidth = float32(290)
-	// routineWidth is its width with a routine, which has more to read and to
-	// write.
+	// sessionListWidth is its width with the Bot's sessions list.
+	sessionListWidth = float32(320)
+	// routineWidth is its width with a routine or a session detail, which has
+	// more to read and to write.
 	routineWidth = float32(400)
 )
 
@@ -37,6 +39,18 @@ type pageState struct {
 	// long instruction.
 	drafts    map[string]*routineEdit
 	wholeText bool
+
+	// profileTab switches between the Bot's profile and its work sessions.
+	profileTab int
+	workQuery  string
+	workSearch ui.Handle
+	workFilter int
+	workScroll ui.ScrollState
+	// workDetailID shows one work session live in the sidebar; workDraft is the
+	// message the user is typing there.
+	workDetailID string
+	workDraft    string
+	workInput    ui.Handle
 
 	detail        agentproto.BotRoutineDetail
 	detailFor     string // what detail was loaded for
@@ -74,6 +88,14 @@ func (ctl *Controller) SetProfileOpen(open bool) {
 		if st.edit != nil && !st.saving {
 			st.edit = nil
 		}
+		if open {
+			st.profileTab = profileTabInfo
+		} else {
+			ctl.closeWorkDetail(st)
+		}
+	}
+	if !open {
+		ctl.syncWorkPreview("")
 	}
 }
 
@@ -100,6 +122,8 @@ func (ctl *Controller) editLook(e agentchat.BotEntry) {
 	ctl.showProfile(e)
 	st := ctl.page(e)
 	st.showRoutine("")
+	st.profileTab = profileTabInfo
+	ctl.closeWorkDetail(st)
 	st.editErr = ""
 	st.edit = &look{name: e.Name, label: e.Label, avatar: e.Avatar, picture: ctl.host.Bots().Picture(e)}
 }
@@ -118,41 +142,83 @@ func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID
 		width, _ = c.Size()
 	}
 	draft := st.drafts[st.routineID]
-	ui.Column(c.Key("bot-profile-" + pageKey(e))).Fill().Children(func() {
-		top := float32(12)
-		if st.routineID != "" {
-			top = 4
-			ctl.renderRoutineBar(c, p, tx, e, st)
+	list := ctl.host.BotWorkSessions(e.ServerID, e.ID)
+	detail, hasDetail := WorkSession{}, false
+	if draft == nil && st.routineID == "" && st.edit == nil && st.profileTab == profileTabSessions && st.workDetailID != "" {
+		detail, hasDetail = findWorkSession(list, st.workDetailID)
+		if !hasDetail {
+			st.workDetailID, st.workDraft, st.workInput = "", "", ui.Handle{}
 		}
-		body := ui.Scroll(c.Key("bot-profile-body-" + st.routineID)).TrackScroll(&st.scroll).FillWidth().Grow(1).MinHeight(0)
-		st.view = body.LayoutBounds()
-		body.Children(func() {
-			ui.Column(c).FillWidth().Padding(top, 16, 24, 16).Children(func() {
-				switch {
-				case draft != nil:
-					ctl.renderRoutineEdit(c, p, tx, e, st, draft)
-				case st.routineID != "":
-					ui.Column(c).FillWidth().Gap(20).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
-				case st.edit != nil:
-					ctl.renderEditLook(c, p, tx, e, st, width-32)
-				default:
-					ctl.renderIdentity(c, p, tx, e)
-					ctl.renderPreview(c, p, tx, e)
-					ctl.renderRoutines(c, p, tx, e, st)
-					ctl.renderFiles(c, p, tx, e)
-					ctl.renderNotifications(c, p, tx, e)
-				}
-			})
-		})
+	}
+	if hasDetail {
+		ctl.syncWorkPreview(detail.ID)
+	} else {
+		ctl.syncWorkPreview("")
+	}
+	ui.Column(c.Key("bot-profile-" + pageKey(e))).Fill().Children(func() {
+		plain := st.edit == nil && draft == nil && st.routineID == ""
+		switch {
+		case plain && !hasDetail:
+			ctl.renderProfileTabsBar(c, p, tx, e, st, workActiveCount(list))
+			if st.profileTab == profileTabSessions {
+				ctl.renderWorkList(c, p, tx, e, st, list)
+			} else {
+				ctl.renderProfileInfo(c, p, tx, e, st)
+			}
+		case plain:
+			ctl.renderWorkDetail(c, p, tx, e, st, detail)
+		default:
+			ctl.renderProfilePage(c, p, tx, e, st, draft, width)
+		}
+
 		if draft != nil {
 			ctl.renderRoutineSave(c, p, tx, e, st, draft)
 		}
-		ctl.renderProfileButtons(c, p, tx, e, st)
+		ctl.renderProfileButtons(c, p, tx, e, st, hasDetail)
+	})
+}
+
+// renderProfileInfo shows what the Bot is: who it is, its screen, its routines,
+// and whether it may notify.
+func (ctl *Controller) renderProfileInfo(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
+	body := ui.Scroll(c.Key("bot-profile-body-")).TrackScroll(&st.scroll).FillWidth().Grow(1).MinHeight(0)
+	st.view = body.LayoutBounds()
+	body.Children(func() {
+		ui.Column(c).FillWidth().Padding(12, 16, 24, 16).Children(func() {
+			ctl.renderIdentity(c, p, tx, e)
+			ctl.renderPreview(c, p, tx, e)
+			ctl.renderRoutines(c, p, tx, e, st)
+			ctl.renderFiles(c, p, tx, e)
+			ctl.renderNotifications(c, p, tx, e)
+		})
+	})
+}
+
+// renderProfilePage draws the routine page, the routine form, or the look editor.
+func (ctl *Controller) renderProfilePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, draft *routineEdit, width float32) {
+	top := float32(12)
+	if st.routineID != "" {
+		top = 4
+		ctl.renderRoutineBar(c, p, tx, e, st)
+	}
+	body := ui.Scroll(c.Key("bot-profile-body-" + st.routineID)).TrackScroll(&st.scroll).FillWidth().Grow(1).MinHeight(0)
+	st.view = body.LayoutBounds()
+	body.Children(func() {
+		ui.Column(c).FillWidth().Padding(top, 16, 24, 16).Children(func() {
+			switch {
+			case draft != nil:
+				ctl.renderRoutineEdit(c, p, tx, e, st, draft)
+			case st.routineID != "":
+				ui.Column(c).FillWidth().Gap(20).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
+			case st.edit != nil:
+				ctl.renderEditLook(c, p, tx, e, st, width-32)
+			}
+		})
 	})
 }
 
 // renderProfileButtons puts the menu and the close button over the corner.
-func (ctl *Controller) renderProfileButtons(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
+func (ctl *Controller) renderProfileButtons(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, compact bool) {
 	ui.Row(c.Key("bot-profile-buttons")).Absolute().Top(10).Right(10).Gap(2).Children(func() {
 		name, items := e.Name, func() []kit.ActionSheetItem { return ctl.MenuItems(tx, e) }
 		i := st.openRoutine(e)
@@ -161,7 +227,7 @@ func (ctl *Controller) renderProfileButtons(c *ui.Context, p kit.Palette, tx loc
 			r := e.Routines[i]
 			name, items = r.Name, func() []kit.ActionSheetItem { return ctl.routineMenuItems(tx, e, r) }
 		}
-		if st.edit == nil && st.drafts[st.routineID] == nil && !gone {
+		if !compact && st.edit == nil && st.drafts[st.routineID] == nil && !gone {
 			more := ctl.quietButton(c, p, "bot-profile-more", tx.BotsMoreActions(name), kit.RDMoreIcon)
 			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, more, "bot-profile-menu-"+pageKey(e)+st.routineID, name, items)
 		}

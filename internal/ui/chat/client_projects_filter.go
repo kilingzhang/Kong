@@ -326,6 +326,73 @@ func (a *Controller) AgentToggleSessionPin(sessionID string) {
 	}
 }
 
+// AgentCanShowBotWorkInSessions reports whether sess is an active bot work
+// session belonging to a real user project (not the hidden Bots workspace).
+func (a *Controller) AgentCanShowBotWorkInSessions(sess agentproto.Session) bool {
+	if !sess.IsBotWork() || sess.ArchivedAt != nil {
+		return false
+	}
+	if proj, ok := a.AgentFindProject(sess.ProjectID); ok && proj.IsBotWorkspace() {
+		return false
+	}
+	return true
+}
+
+// AgentSetSessionShowInSessions moves a bot work session into or back out of
+// the user's Sessions list with optimistic local index update.
+func (a *Controller) AgentSetSessionShowInSessions(sessionID string, show bool) {
+	if sessionID == "" {
+		return
+	}
+	sid, _ := kit.SplitServerEntityID(sessionID)
+	var found bool
+	var prevShow bool
+	var prevPinned *int64
+	var prevPinOrder string
+	a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
+		if !found {
+			found, prevShow, prevPinned, prevPinOrder = true, s.ShowInSessions, s.PinnedAt, s.PinOrderKey
+		}
+		s.ShowInSessions = show
+		if !show {
+			s.PinnedAt, s.PinOrderKey = nil, ""
+		}
+		return true
+	})
+	if found {
+		a.Host.InvalidateAllWindows()
+	}
+	gen := a.gwMgr.ServerGenFor(sid)
+	a.gwMgr.RunAgentRPC(func() {
+		ctx := context.Background()
+		var out struct {
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
+		}
+		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.show_in_sessions", map[string]any{
+			"session_id":       sessionID,
+			"show_in_sessions": show,
+		}, &out)
+		a.AgentRunMain(func() {
+			if a.gwMgr.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				if found {
+					a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
+						s.ShowInSessions, s.PinnedAt, s.PinOrderKey = prevShow, prevPinned, prevPinOrder
+						return true
+					})
+					a.Host.InvalidateAllWindows()
+				}
+				a.Host.QueueErrorToast(err)
+				return
+			}
+			a.gwMgr.RecordMutationAgentIndex(sid, out.Index)
+			a.Host.InvalidateAllWindows()
+		})
+	})
+}
+
 func (a *Controller) AgentMovePinnedSession(sessionID string, delta int) {
 	if sessionID == "" || delta == 0 {
 		return

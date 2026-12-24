@@ -131,6 +131,12 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		actionLabel = tx.AgentReopenSession()
 		actionIcon = kit.AgentResetIcon
 	}
+	var botSource *BotSourceInfo
+	if sess.IsBotWork() {
+		if info, ok := s.h.BotSourceForSession(sess); ok {
+			botSource = &info
+		}
+	}
 	rc := &sidebarRowRenderCtx{
 		t: t, p: p, tx: tx,
 		surf: surf, sideTones: sideTones, statusColors: statusColors,
@@ -156,6 +162,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 			singleProjFiltered: singleProjFiltered, activelyRunning: activelyRunning,
 			waitingBackground: waitingBackground, turnRunning: turnRunning,
 			hasPin: sess.PinnedAt != nil, hasFork: sess.Lineage.ForkedFromID != "",
+			botSource: botSource,
 		},
 	}
 	buildSessionRow := func(fgBacking ui.Color, suppressClick func() bool) (ui.Element, ui.Element) {

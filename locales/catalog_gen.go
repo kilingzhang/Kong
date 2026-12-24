@@ -50296,11 +50296,11 @@ func (msgs Messages) DeviceAppsNote() string {
 	return Catalog.Format(msgs.locale, "deviceAppsNote", nil)
 }
 
-// DeviceAppsNotePhone says "Your Bots can use these while you are talking with them and Kong is open here. Calendar, Contacts, and Reminders come…"
+// DeviceAppsNotePhone says "Your Bots can use these in a routine and while Kong is in the background here. Calendar, Contacts, and Reminders come…"
 // in the language the app shows.
 func DeviceAppsNotePhone() string { return In(i18n.Locale()).DeviceAppsNotePhone() }
 
-// DeviceAppsNotePhone says "Your Bots can use these while you are talking with them and Kong is open here. Calendar, Contacts, and Reminders come…"
+// DeviceAppsNotePhone says "Your Bots can use these in a routine and while Kong is in the background here. Calendar, Contacts, and Reminders come…"
 // in the language of msgs.
 func (msgs Messages) DeviceAppsNotePhone() string {
 	return Catalog.Format(msgs.locale, "deviceAppsNotePhone", nil)
@@ -56330,4 +56330,338 @@ func RoomWhyNoQuota() string { return In(i18n.Locale()).RoomWhyNoQuota() }
 // in the language of msgs.
 func (msgs Messages) RoomWhyNoQuota() string {
 	return Catalog.Format(msgs.locale, "roomWhyNoQuota", nil)
+}
+
+// BotsProfileTabProfile says "Profile"
+// in the language the app shows.
+func BotsProfileTabProfile() string { return In(i18n.Locale()).BotsProfileTabProfile() }
+
+// BotsProfileTabProfile says "Profile"
+// in the language of msgs.
+func (msgs Messages) BotsProfileTabProfile() string {
+	return Catalog.Format(msgs.locale, "botsProfileTabProfile", nil)
+}
+
+// BotsProfileTabSessions says "Sessions"
+// in the language the app shows.
+func BotsProfileTabSessions() string { return In(i18n.Locale()).BotsProfileTabSessions() }
+
+// BotsProfileTabSessions says "Sessions"
+// in the language of msgs.
+func (msgs Messages) BotsProfileTabSessions() string {
+	return Catalog.Format(msgs.locale, "botsProfileTabSessions", nil)
+}
+
+// BotsProfileTabs says "Profile and sessions"
+// in the language the app shows.
+func BotsProfileTabs() string { return In(i18n.Locale()).BotsProfileTabs() }
+
+// BotsProfileTabs says "Profile and sessions"
+// in the language of msgs.
+func (msgs Messages) BotsProfileTabs() string {
+	return Catalog.Format(msgs.locale, "botsProfileTabs", nil)
+}
+
+// BotsSessionsSearch says "Search sessions"
+// in the language the app shows.
+func BotsSessionsSearch() string { return In(i18n.Locale()).BotsSessionsSearch() }
+
+// BotsSessionsSearch says "Search sessions"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsSearch() string {
+	return Catalog.Format(msgs.locale, "botsSessionsSearch", nil)
+}
+
+// BotsSessionsSearchPlaceholder says "Search sessions or projects…"
+// in the language the app shows.
+func BotsSessionsSearchPlaceholder() string { return In(i18n.Locale()).BotsSessionsSearchPlaceholder() }
+
+// BotsSessionsSearchPlaceholder says "Search sessions or projects…"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSessionsSearchPlaceholder", nil)
+}
+
+// BotsSessionsFilterAll says "All {count}"
+// in the language the app shows.
+func BotsSessionsFilterAll(count int) string { return In(i18n.Locale()).BotsSessionsFilterAll(count) }
+
+// BotsSessionsFilterAll says "All {count}"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsFilterAll(count int) string {
+	return Catalog.Format(msgs.locale, "botsSessionsFilterAll", map[string]any{"count": count})
+}
+
+// BotsSessionsFilterActive says "Active {count}"
+// in the language the app shows.
+func BotsSessionsFilterActive(count int) string {
+	return In(i18n.Locale()).BotsSessionsFilterActive(count)
+}
+
+// BotsSessionsFilterActive says "Active {count}"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsFilterActive(count int) string {
+	return Catalog.Format(msgs.locale, "botsSessionsFilterActive", map[string]any{"count": count})
+}
+
+// BotsSessionsFilterMoved says "In Sessions {count}"
+// in the language the app shows.
+func BotsSessionsFilterMoved(count int) string {
+	return In(i18n.Locale()).BotsSessionsFilterMoved(count)
+}
+
+// BotsSessionsFilterMoved says "In Sessions {count}"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsFilterMoved(count int) string {
+	return Catalog.Format(msgs.locale, "botsSessionsFilterMoved", map[string]any{"count": count})
+}
+
+// BotsSessionsEmpty says "No sessions yet"
+// in the language the app shows.
+func BotsSessionsEmpty() string { return In(i18n.Locale()).BotsSessionsEmpty() }
+
+// BotsSessionsEmpty says "No sessions yet"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsEmpty() string {
+	return Catalog.Format(msgs.locale, "botsSessionsEmpty", nil)
+}
+
+// BotsSessionsEmptyNote says "When {name} starts background work, it shows up here."
+// in the language the app shows.
+func BotsSessionsEmptyNote(name string) string { return In(i18n.Locale()).BotsSessionsEmptyNote(name) }
+
+// BotsSessionsEmptyNote says "When {name} starts background work, it shows up here."
+// in the language of msgs.
+func (msgs Messages) BotsSessionsEmptyNote(name string) string {
+	return Catalog.Format(msgs.locale, "botsSessionsEmptyNote", map[string]any{"name": name})
+}
+
+// BotsSessionsNoMatch says "No matching sessions"
+// in the language the app shows.
+func BotsSessionsNoMatch() string { return In(i18n.Locale()).BotsSessionsNoMatch() }
+
+// BotsSessionsNoMatch says "No matching sessions"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsNoMatch() string {
+	return Catalog.Format(msgs.locale, "botsSessionsNoMatch", nil)
+}
+
+// BotsSessionsFilterEmpty says "No sessions here"
+// in the language the app shows.
+func BotsSessionsFilterEmpty() string { return In(i18n.Locale()).BotsSessionsFilterEmpty() }
+
+// BotsSessionsFilterEmpty says "No sessions here"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsFilterEmpty() string {
+	return Catalog.Format(msgs.locale, "botsSessionsFilterEmpty", nil)
+}
+
+// BotsSessionsBack says "Sessions"
+// in the language the app shows.
+func BotsSessionsBack() string { return In(i18n.Locale()).BotsSessionsBack() }
+
+// BotsSessionsBack says "Sessions"
+// in the language of msgs.
+func (msgs Messages) BotsSessionsBack() string {
+	return Catalog.Format(msgs.locale, "botsSessionsBack", nil)
+}
+
+// BotsWorkBackToSessions says "Back to sessions"
+// in the language the app shows.
+func BotsWorkBackToSessions() string { return In(i18n.Locale()).BotsWorkBackToSessions() }
+
+// BotsWorkBackToSessions says "Back to sessions"
+// in the language of msgs.
+func (msgs Messages) BotsWorkBackToSessions() string {
+	return Catalog.Format(msgs.locale, "botsWorkBackToSessions", nil)
+}
+
+// BotsWorkInSessions says "In Sessions"
+// in the language the app shows.
+func BotsWorkInSessions() string { return In(i18n.Locale()).BotsWorkInSessions() }
+
+// BotsWorkInSessions says "In Sessions"
+// in the language of msgs.
+func (msgs Messages) BotsWorkInSessions() string {
+	return Catalog.Format(msgs.locale, "botsWorkInSessions", nil)
+}
+
+// BotsWorkMoveToSessions says "Move to Sessions"
+// in the language the app shows.
+func BotsWorkMoveToSessions() string { return In(i18n.Locale()).BotsWorkMoveToSessions() }
+
+// BotsWorkMoveToSessions says "Move to Sessions"
+// in the language of msgs.
+func (msgs Messages) BotsWorkMoveToSessions() string {
+	return Catalog.Format(msgs.locale, "botsWorkMoveToSessions", nil)
+}
+
+// BotsWorkMoveToBot says "Move back to Bot"
+// in the language the app shows.
+func BotsWorkMoveToBot() string { return In(i18n.Locale()).BotsWorkMoveToBot() }
+
+// BotsWorkMoveToBot says "Move back to Bot"
+// in the language of msgs.
+func (msgs Messages) BotsWorkMoveToBot() string {
+	return Catalog.Format(msgs.locale, "botsWorkMoveToBot", nil)
+}
+
+// BotsWorkOpen says "Open session"
+// in the language the app shows.
+func BotsWorkOpen() string { return In(i18n.Locale()).BotsWorkOpen() }
+
+// BotsWorkOpen says "Open session"
+// in the language of msgs.
+func (msgs Messages) BotsWorkOpen() string {
+	return Catalog.Format(msgs.locale, "botsWorkOpen", nil)
+}
+
+// BotsWorkOpenWide says "Open in Sessions"
+// in the language the app shows.
+func BotsWorkOpenWide() string { return In(i18n.Locale()).BotsWorkOpenWide() }
+
+// BotsWorkOpenWide says "Open in Sessions"
+// in the language of msgs.
+func (msgs Messages) BotsWorkOpenWide() string {
+	return Catalog.Format(msgs.locale, "botsWorkOpenWide", nil)
+}
+
+// BotsWorkViewHere says "View here"
+// in the language the app shows.
+func BotsWorkViewHere() string { return In(i18n.Locale()).BotsWorkViewHere() }
+
+// BotsWorkViewHere says "View here"
+// in the language of msgs.
+func (msgs Messages) BotsWorkViewHere() string {
+	return Catalog.Format(msgs.locale, "botsWorkViewHere", nil)
+}
+
+// BotsWorkSayPlaceholder says "Message here without moving it…"
+// in the language the app shows.
+func BotsWorkSayPlaceholder() string { return In(i18n.Locale()).BotsWorkSayPlaceholder() }
+
+// BotsWorkSayPlaceholder says "Message here without moving it…"
+// in the language of msgs.
+func (msgs Messages) BotsWorkSayPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsWorkSayPlaceholder", nil)
+}
+
+// BotsWorkGone says "This session is no longer available."
+// in the language the app shows.
+func BotsWorkGone() string { return In(i18n.Locale()).BotsWorkGone() }
+
+// BotsWorkGone says "This session is no longer available."
+// in the language of msgs.
+func (msgs Messages) BotsWorkGone() string {
+	return Catalog.Format(msgs.locale, "botsWorkGone", nil)
+}
+
+// BotsWorkStop says "Stop"
+// in the language the app shows.
+func BotsWorkStop() string { return In(i18n.Locale()).BotsWorkStop() }
+
+// BotsWorkStop says "Stop"
+// in the language of msgs.
+func (msgs Messages) BotsWorkStop() string {
+	return Catalog.Format(msgs.locale, "botsWorkStop", nil)
+}
+
+// BotsWorkStatusRunning says "Running"
+// in the language the app shows.
+func BotsWorkStatusRunning() string { return In(i18n.Locale()).BotsWorkStatusRunning() }
+
+// BotsWorkStatusRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) BotsWorkStatusRunning() string {
+	return Catalog.Format(msgs.locale, "botsWorkStatusRunning", nil)
+}
+
+// BotsWorkStatusWaiting says "Needs you"
+// in the language the app shows.
+func BotsWorkStatusWaiting() string { return In(i18n.Locale()).BotsWorkStatusWaiting() }
+
+// BotsWorkStatusWaiting says "Needs you"
+// in the language of msgs.
+func (msgs Messages) BotsWorkStatusWaiting() string {
+	return Catalog.Format(msgs.locale, "botsWorkStatusWaiting", nil)
+}
+
+// BotsWorkStatusFailed says "Failed"
+// in the language the app shows.
+func BotsWorkStatusFailed() string { return In(i18n.Locale()).BotsWorkStatusFailed() }
+
+// BotsWorkStatusFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) BotsWorkStatusFailed() string {
+	return Catalog.Format(msgs.locale, "botsWorkStatusFailed", nil)
+}
+
+// BotsWorkStatusDone says "Done"
+// in the language the app shows.
+func BotsWorkStatusDone() string { return In(i18n.Locale()).BotsWorkStatusDone() }
+
+// BotsWorkStatusDone says "Done"
+// in the language of msgs.
+func (msgs Messages) BotsWorkStatusDone() string {
+	return Catalog.Format(msgs.locale, "botsWorkStatusDone", nil)
+}
+
+// BotWorkBannerFrom says "Background task from {bot}"
+// in the language the app shows.
+func BotWorkBannerFrom(bot string) string { return In(i18n.Locale()).BotWorkBannerFrom(bot) }
+
+// BotWorkBannerFrom says "Background task from {bot}"
+// in the language of msgs.
+func (msgs Messages) BotWorkBannerFrom(bot string) string {
+	return Catalog.Format(msgs.locale, "botWorkBannerFrom", map[string]any{"bot": bot})
+}
+
+// BotWorkBannerFromFallback says "Background task from a Bot"
+// in the language the app shows.
+func BotWorkBannerFromFallback() string { return In(i18n.Locale()).BotWorkBannerFromFallback() }
+
+// BotWorkBannerFromFallback says "Background task from a Bot"
+// in the language of msgs.
+func (msgs Messages) BotWorkBannerFromFallback() string {
+	return Catalog.Format(msgs.locale, "botWorkBannerFromFallback", nil)
+}
+
+// BotWorkBannerBack says "Back to {bot}"
+// in the language the app shows.
+func BotWorkBannerBack(bot string) string { return In(i18n.Locale()).BotWorkBannerBack(bot) }
+
+// BotWorkBannerBack says "Back to {bot}"
+// in the language of msgs.
+func (msgs Messages) BotWorkBannerBack(bot string) string {
+	return Catalog.Format(msgs.locale, "botWorkBannerBack", map[string]any{"bot": bot})
+}
+
+// BotWorkBannerBackFallback says "Back to Bots"
+// in the language the app shows.
+func BotWorkBannerBackFallback() string { return In(i18n.Locale()).BotWorkBannerBackFallback() }
+
+// BotWorkBannerBackFallback says "Back to Bots"
+// in the language of msgs.
+func (msgs Messages) BotWorkBannerBackFallback() string {
+	return Catalog.Format(msgs.locale, "botWorkBannerBackFallback", nil)
+}
+
+// BotWorkBannerInBotWorkspace says "Stays in Bots"
+// in the language the app shows.
+func BotWorkBannerInBotWorkspace() string { return In(i18n.Locale()).BotWorkBannerInBotWorkspace() }
+
+// BotWorkBannerInBotWorkspace says "Stays in Bots"
+// in the language of msgs.
+func (msgs Messages) BotWorkBannerInBotWorkspace() string {
+	return Catalog.Format(msgs.locale, "botWorkBannerInBotWorkspace", nil)
+}
+
+// SidebarFromBot says "Started by {bot}"
+// in the language the app shows.
+func SidebarFromBot(bot string) string { return In(i18n.Locale()).SidebarFromBot(bot) }
+
+// SidebarFromBot says "Started by {bot}"
+// in the language of msgs.
+func (msgs Messages) SidebarFromBot(bot string) string {
+	return Catalog.Format(msgs.locale, "sidebarFromBot", map[string]any{"bot": bot})
 }

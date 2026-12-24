@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,6 +34,9 @@ func (d *cardDevice) OpenSettings(app string) error { d.opened = app; return nil
 func (d *cardDevice) Run(context.Context, string, string, string) (deviceapps.Answer, error) {
 	return deviceapps.Answer{}, nil
 }
+func (d *cardDevice) WatchHealth(func()) io.Closer { return io.NopCloser(nil) }
+
+func (d *cardDevice) ReportsData() bool { return true }
 
 func TestDeviceCard(t *testing.T) {
 	tx := locales.In("en")

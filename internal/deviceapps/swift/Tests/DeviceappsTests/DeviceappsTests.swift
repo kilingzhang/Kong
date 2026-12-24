@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import Deviceapps
 
 final class DeviceappsTests: XCTestCase {
@@ -63,12 +66,15 @@ final class DeviceappsTests: XCTestCase {
         XCTAssertEqual(SleepTime.all([phone[0]]), [], "time in bed alone is no sleep")
     }
 
-    /// A phone has only what a Mac does not, so nobody is asked twice.
+    /// A phone has only what a Mac does not, so nobody is asked twice, and
+    /// only the device the user carries reports its data on its own.
     func testAppsOfThisDevice() {
         #if os(macOS)
         XCTAssertEqual(Set(DeviceAppsService().access().keys), ["calendar", "contacts", "reminders"])
+        XCTAssertFalse(DeviceAppsService().reportsData())
         #else
         XCTAssertTrue(Set(DeviceAppsService().access().keys).isDisjoint(with: ["calendar", "contacts", "reminders"]))
+        XCTAssertEqual(DeviceAppsService().reportsData(), UIDevice.current.userInterfaceIdiom == .phone)
         #endif
     }
 

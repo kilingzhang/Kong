@@ -34,6 +34,10 @@ func (c *BotsController) UseDevice(name func() string, service deviceapps.Servic
 // DeviceApps says where this device's own apps stand.
 func (c *BotsController) DeviceApps() agentproto.DeviceApps { return c.device.apps }
 
+// ClientID is this launch's ID, which a health report carries so the server
+// knows which phone sent it.
+func (c *BotsController) ClientID() string { return c.notices.clientID }
+
 // AskingDeviceApp returns the app the system asks the user about now.
 func (c *BotsController) AskingDeviceApp() string { return c.device.asking }
 

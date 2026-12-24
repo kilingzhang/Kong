@@ -232,6 +232,14 @@ func (a *Controller) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCt
 	p, tones, tx := rc.P, rc.Tones, rc.Tx
 	blk, sv, sess, lane := rc.Blk, rc.Sv, rc.Sess, rc.lane
 	sidePad, colMaxW := rc.sidePad, rc.ColMaxW
+	if sess.IsHiddenBotWork() {
+		ui.Row(c.Key("chat-bot-work-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
+			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
+			ui.Box(c.Key("chat-bot-work-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
+				a.renderBotWorkPeekBanner(c, p, tones, tx, blk, sess)
+			})
+		})
+	}
 	if sess.Lineage.ForkedFromID != "" {
 		ui.Row(c.Key("chat-fork-context-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {

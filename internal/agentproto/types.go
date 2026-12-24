@@ -606,8 +606,9 @@ type Session struct {
 	AttachedWorkspace     *AttachedWorkspaceState  `json:"attached_workspace,omitempty"`
 	TaskFolderRoot        string                   `json:"task_folder_root,omitempty"`
 	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
-	BotID                 string                   `json:"bot_id,omitempty"`   // the bot's chat and its work
-	BotHost               string                   `json:"bot_host,omitempty"` // the computer that Bot lives on, empty for this one
+	BotID                 string                   `json:"bot_id,omitempty"`           // the bot's chat and its work
+	BotHost               string                   `json:"bot_host,omitempty"`         // the computer that Bot lives on, empty for this one
+	ShowInSessions        bool                     `json:"show_in_sessions,omitempty"` // user moved a bot work session into the Sessions list
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
 	ActiveThreadRef       string                   `json:"active_thread_ref"`
 	EarlierThreads        []ProviderThreadBinding  `json:"earlier_threads,omitempty"`       // threads a bot chat's New chat set aside, oldest first; their turns stay in its timeline

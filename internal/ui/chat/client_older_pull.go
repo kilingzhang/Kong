@@ -454,11 +454,13 @@ func (a *Controller) markAgentPanesPrependAnchor(sessionID string) {
 		pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
 		pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
 	}
-	if preview := a.sessionOverviewPanes[sessionID]; preview != nil && preview.pane != nil {
-		pv := preview.pane
-		pv.ScrollAnchor.prependAnchor = true
-		pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
-		pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
+	for _, panes := range []map[string]*sessionTranscriptPreviewPane{a.sessionOverviewPanes, a.workPreviewPanes} {
+		if preview := panes[sessionID]; preview != nil && preview.pane != nil {
+			pv := preview.pane
+			pv.ScrollAnchor.prependAnchor = true
+			pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
+			pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
+		}
 	}
 }
 

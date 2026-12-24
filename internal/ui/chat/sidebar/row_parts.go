@@ -46,6 +46,7 @@ type sidebarRowWorkFlags struct {
 	turnRunning        bool
 	hasPin             bool
 	hasFork            bool
+	botSource          *BotSourceInfo
 }
 
 type sidebarRowFrameFlags struct {
@@ -355,10 +356,6 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 	}
 	filterIc := kit.AgentListFilterIcon
 	copyMenuIc := kit.CopyIcon
-	renameIc := kit.WSEditIcon
-	regenIc := kit.AgentSparkIcon
-	forkIc := kit.AgentForkIcon
-	archiveIc := kit.AgentArchiveIcon
 	sessionMenuItems := s.buildSidebarSessionPinMenuItems(sess, tx)
 	var unreadIDs []string
 	if rc.rowRole == rowFamilyParent {
@@ -466,25 +463,34 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 			},
 		})
 	}
-	sessionMenuItems = append(sessionMenuItems, kit.ActionSheetItem{
-		Label: tx.AgentRenameSession(),
-		Icon:  &renameIc,
-		Run: func() {
-			s.search.RenamingSessionID = sess.ID
-			s.search.RenamingSessionSource = keyPrefix
-			// The field edits the title the user reads. It keeps the stored
-			// value as the unchanged baseline, so confirming a legacy title
-			// that still carries wire text stores the readable form.
-			s.search.RenameOriginalTitle = sess.Title
-			s.search.RenameDraft = s.h.SessionTitleText(sess.Title)
-		},
-	})
+	sessionMenuItems = append(sessionMenuItems, s.buildSidebarSessionTailMenuItems(sess, tx, keyPrefix, turnRunning)...)
+	return sessionMenuItems
+}
+
+func (s *Controller) buildSidebarSessionTailMenuItems(sess agentproto.Session, tx locales.Messages, keyPrefix string, turnRunning bool) []kit.ActionSheetItem {
+	renameIc := kit.WSEditIcon
+	regenIc := kit.AgentSparkIcon
+	forkIc := kit.AgentForkIcon
+	archiveIc := kit.AgentArchiveIcon
 	regenLbl := tx.AgentRegenerateTitle()
 	if sess.TitlePending {
 		regenLbl = tx.AgentRegeneratingTitle()
 	}
-	sessionMenuItems = append(sessionMenuItems,
-		kit.ActionSheetItem{
+	items := []kit.ActionSheetItem{
+		{
+			Label: tx.AgentRenameSession(),
+			Icon:  &renameIc,
+			Run: func() {
+				s.search.RenamingSessionID = sess.ID
+				s.search.RenamingSessionSource = keyPrefix
+				// The field edits the title the user reads. It keeps the stored
+				// value as the unchanged baseline, so confirming a legacy title
+				// that still carries wire text stores the readable form.
+				s.search.RenameOriginalTitle = sess.Title
+				s.search.RenameDraft = s.h.SessionTitleText(sess.Title)
+			},
+		},
+		{
 			Label: regenLbl,
 			Icon:  &regenIc,
 			Run: func() {
@@ -495,16 +501,26 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 				}
 			},
 		},
-		kit.ActionSheetItem{
+		{
 			Label: tx.AgentTurnForkAction(),
 			Icon:  &forkIc,
 			Run: func() {
 				s.h.ForkSession(sess.ID, "")
 			},
 		},
-	)
+	}
+	if sess.IsBotWork() && sess.ShowInSessions {
+		botIc := kit.BotIcon
+		items = append(items, kit.ActionSheetItem{
+			Label: tx.BotsWorkMoveToBot(),
+			Icon:  &botIc,
+			Run: func() {
+				s.h.SetSessionShowInSessions(sess.ID, false)
+			},
+		})
+	}
 	if !turnRunning {
-		sessionMenuItems = append(sessionMenuItems,
+		items = append(items,
 			kit.ActionSheetItem{Separator: true},
 			kit.ActionSheetItem{
 				Label:       tx.AgentArchiveSession(),
@@ -516,7 +532,7 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 			},
 		)
 	}
-	return sessionMenuItems
+	return items
 }
 
 func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRowRenderCtx, pressed bool) {
@@ -769,6 +785,21 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			})
 	}
 
+	botSourceTag := func() {
+		if rc.work.botSource == nil {
+			return
+		}
+		tip := tx.SidebarFromBot(rc.work.botSource.Name)
+		ui.Row(c.Key(keyPrefix + "bot-src-" + sess.ID)).AlignItems(ui.Center).Gap(3.5).
+			MaxWidth(96).MinWidth(0).Shrink(1).Tooltip(tip).Children(func() {
+			kit.RenderBotPicture(c, rc.work.botSource.Face, max(13, metaFontSize+2))
+			if rc.work.botSource.Name != "" {
+				ui.Text(c, rc.work.botSource.Name).FontSize(kit.Smaller(metaFontSize)).FontWeight(kit.WeightMedium).
+					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Translate(0, -0.5)
+			}
+		})
+	}
+
 	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
 		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
 	// Two computers take up much of a narrow row. The branch gives way first,
@@ -782,10 +813,12 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
 				monogram(rc.monogramSize, rc.monogramRadius)
 				semanticTag()
+				botSourceTag()
 				ui.Text(c, subtitle).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).
 					Tooltip(subtitle).Translate(0, -0.75)
 			} else if rc.flags.meta == rowMetaBranch {
+				botSourceTag()
 				if checkout.Label != "" || checkout.IsWorktree {
 					checkoutTag(1)
 				}
@@ -796,9 +829,12 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(kit.WeightRegular).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 					Translate(0, -0.75)
-				if hasCheckout {
+				if hasCheckout || rc.work.botSource != nil {
 					projTxt.MaxWidth(116).Shrink(projShrink)
-					checkoutTag(checkoutShrink)
+					botSourceTag()
+					if hasCheckout {
+						checkoutTag(checkoutShrink)
+					}
 				} else {
 					projTxt.Shrink(1)
 				}

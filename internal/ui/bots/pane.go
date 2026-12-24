@@ -79,11 +79,25 @@ func (ctl *Controller) RenderPane(c *ui.Context, p kit.Palette, args PaneArgs) {
 	})
 }
 
-// profileWidth is how wide the profile is: wider with a routine, as far as the
-// window has the room.
+// profileWidth is how wide the profile is: wider with a routine or a session
+// detail, and a little wider with the sessions list, as far as the window has
+// the room.
 func (ctl *Controller) profileWidth(args PaneArgs, beside bool) float32 {
 	e, ok := ctl.host.Bots().FindByChat(args.Chat)
-	if !ok || ctl.page(e).routineID == "" {
+	if !ok {
+		return ProfileWidth
+	}
+	st := ctl.page(e)
+	want := float32(ProfileWidth)
+	switch {
+	case st.routineID != "":
+		want = routineWidth
+	case st.edit == nil && st.profileTab == profileTabSessions && st.workDetailID != "":
+		want = routineWidth
+	case st.edit == nil && st.profileTab == profileTabSessions:
+		want = sessionListWidth
+	}
+	if want == ProfileWidth {
 		return ProfileWidth
 	}
 	room := args.Width - 48
@@ -91,9 +105,9 @@ func (ctl *Controller) profileWidth(args PaneArgs, beside bool) float32 {
 		room = args.Width - chatBeside
 	}
 	if args.Width <= 0 {
-		room = routineWidth
+		room = want
 	}
-	return min(routineWidth, max(ProfileWidth, room))
+	return min(want, max(ProfileWidth, room))
 }
 
 func (ctl *Controller) renderHeader(c *ui.Context, p kit.Palette, args PaneArgs) {

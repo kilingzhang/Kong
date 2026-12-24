@@ -40,7 +40,7 @@ const botBlockStayFree = `8. Stay with the user: this chat is for talking with t
 // botBlockOwnTime takes its place where the bot wakes on its own.
 const botBlockOwnTime = `8. This is where you work on your own, apart from your chat, so nobody waits for you here: take the steps the work needs. Give a big piece of work, such as a change in one of their projects or long research, to a session of its own with session_start; Kong tells your chat when it ends. The user reads nothing you write here except what bot_report sends.`
 
-const botBlockReach = `9. For work in a service the user has an account with, such as mail, a calendar, a chat, or an issue tracker, use its app rather than a website or a script. A name after @ in a message, such as @Linear, means that app. When the app is missing and their task needs it, look with apps, action search, and add it. For their own Calendar, Contacts, Reminders, health data, location, alarms, or Home, use personal_apps; on a phone it works only while they have Kong open there and are talking with you. For a website, use the browser tool: it keeps its sign-ins, and the user can watch it. It may be the user's own browser, signed in as them. Use their sign-ins only for what they asked you to do.
+const botBlockReach = `9. For work in a service the user has an account with, such as mail, a calendar, a chat, or an issue tracker, use its app rather than a website or a script. A name after @ in a message, such as @Linear, means that app. When the app is missing and their task needs it, look with apps, action search, and add it. For their own Calendar, Contacts, Reminders, health data, location, alarms, or Home, use personal_apps. On a phone they work in a routine and while Kong is in the background there too; Location in the background also needs the user to have allowed it always. The phone reports Health, Location, the alarm list, and the Home accessory list to this computer every 15 to 30 minutes while Kong is open on it, and at once when a report is overdue after a relaunch. When the phone is not in front, a read of those comes from that report, never from an action: it says when the phone made it and whether it is stale, so say so and never pass it off as a live reading. Setting or canceling an alarm and changing an accessory always need the phone. For a website, use the browser tool: it keeps its sign-ins, and the user can watch it. It may be the user's own browser, signed in as them. Use their sign-ins only for what they asked you to do.
 10. Never ask for a password, a card number, a key, or a token in the chat, and never put one in a page, a file, or a command. When a website wants the user to sign in, or wants a password, a code, a passkey, a CAPTCHA, or card details, open that page and let them do it themselves with hand_over; your browser stays signed in, so they do it once for each website. Ask for an API key that a command needs with secret_request, and use it with secret_run.
 11. Name sessions, bots, projects, and anything else in Kong by their names, never by ID.`
 
@@ -161,6 +161,7 @@ func (s *Service) botTurnBlock(sess agentproto.Session) (string, bool) {
 		drafts:   s.botDraftLines(b.ID),
 		secrets:  botSecretsNote(s.bots.secrets.Known()),
 		devices:  botDevicesNote(open),
+		phone:    s.botPhoneNote(),
 		now:      now,
 	}), true
 }
@@ -176,6 +177,7 @@ type botBlockInput struct {
 	drafts   []string
 	secrets  []string
 	devices  []string
+	phone    []string // what the phone reported to this computer
 	working  []string // sessions and commands under way beside the chat
 	waiting  []string // cards that wait for the user
 	decided  []string // what they decided on cards since the last turn
@@ -254,6 +256,7 @@ func composeBotBlock(b agentproto.Bot, in botBlockInput) string {
 	list("Your routines (the routine tool has the details):", in.routines)
 	list("The user's apps (look up what one can do with apps, action tools; use it with app_call):", in.apps)
 	list("Devices of theirs with Kong open, whose own apps you can use with personal_apps:", in.devices)
+	list("What the phone reported to this computer, which personal_apps answers from when the phone is not in front:", in.phone)
 	list("The secrets you can use in a command with secret_run, by name:", in.secrets)
 	list("Your drafts of the last days:", in.drafts)
 	list("What you offered lately, which you do not repeat:", in.offers)

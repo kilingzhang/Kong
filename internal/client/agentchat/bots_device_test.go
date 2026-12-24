@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"runtime"
 	"slices"
 	"strings"
@@ -33,6 +34,9 @@ func (d *testDevice) Run(_ context.Context, app, action, args string) (deviceapp
 	d.ran = append(d.ran, app+" "+action+" "+args)
 	return d.answer, d.err
 }
+func (d *testDevice) WatchHealth(func()) io.Closer { return io.NopCloser(nil) }
+
+func (d *testDevice) ReportsData() bool { return true }
 
 func TestBotsUseThisDevicesApps(t *testing.T) {
 	h := &botsTestHost{t: t, hosts: []string{"game"}, lists: map[string]agentproto.BotListResult{"game": {Bots: []agentproto.BotView{testBot("g", 2, nil)}}}}

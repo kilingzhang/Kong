@@ -95,6 +95,36 @@
   },
   "type": "object"
  },
+ "agent.bots.phone.report": {
+  "properties": {
+   "access": {
+    "type": "string"
+   },
+   "client_id": {
+    "type": "string"
+   },
+   "data": {},
+   "day": {
+    "type": "string"
+   },
+   "device": {
+    "type": "string"
+   },
+   "kind": {
+    "type": "string"
+   },
+   "platform": {
+    "type": "string"
+   },
+   "problem": {
+    "type": "string"
+   },
+   "reported_at_ms": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.routines.delete": {
   "properties": {
    "id": {

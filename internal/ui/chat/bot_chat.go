@@ -431,8 +431,11 @@ func (a *Controller) bubbleTime(c *ui.Context, rc *chatPaneRenderCtx, it *AgentR
 }
 
 // renderBotAct draws a short line in the middle of the chat. A line with steps
-// opens them.
+// opens them. A line for a started session draws a compact task entry instead.
 func (a *Controller) renderBotAct(c *ui.Context, rc *chatPaneRenderCtx, key string, act botAct) {
+	if act.sessionID != "" && a.renderBotWorkAct(c, rc, key, act) {
+		return
+	}
 	if act.text == "" {
 		return
 	}

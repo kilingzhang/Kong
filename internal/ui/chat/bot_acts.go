@@ -25,6 +25,8 @@ type botAct struct {
 	steps []string
 	// quiet is true for work that changed nothing.
 	quiet bool
+	// sessionID links to a session this step started or messaged.
+	sessionID string
 }
 
 // opens reports whether a click shows more than the line says.
@@ -172,7 +174,15 @@ func botChange(tx locales.Messages, it *AgentRenderItem) (botAct, bool) {
 	case agentproto.CtrlMCPToolPersonalApps:
 		return botDeviceChange(tx, args, action)
 	case "session_start", "session_send":
-		return label(kit.MessageIcon)
+		act, ok := label(kit.MessageIcon)
+		if !ok {
+			return botAct{}, false
+		}
+		act.sessionID, _ = ControlMCPStepActions(it)
+		if act.sessionID == "" {
+			act.sessionID = jsonMapString(args, "session_id")
+		}
+		return act, true
 	case "kong_api":
 		if method := jsonMapString(args, "method"); action == "call" && kongproto.MethodChanges(method) {
 			return botAct{icon: kit.SettingsIcon, text: tx.BotsDidSetting()}, true

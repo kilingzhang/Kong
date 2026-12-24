@@ -36,19 +36,28 @@ type fakeApp struct {
 	signing  agentproto.BotAppSignInInput
 	redirect string
 
-	shown    string // the chat next to the list
-	meeting  bool   // the chat without a Bot shows
-	opened   []string
-	marked   []string
-	toasts   []string
-	asked    int
-	refused  bool
-	step     string // what a working Bot does
-	thinking bool
-	picture  []byte   // what the user picks
-	files    []string // the Bot files opened, as "folder name"
-	menus    map[string]func() []kit.ActionSheetItem
-	agent    kit.ModelRuntimeFieldsOpts // the field in the Agent and model dialog
+	shown          string // the chat next to the list
+	offline        bool   // the Bot's computer is disconnected
+	meeting        bool   // the chat without a Bot shows
+	opened         []string
+	work           []WorkSession
+	workOpens      []string
+	workStops      []string
+	workMoves      []string
+	workPreview    string
+	workPreviews   []string
+	workSent       []string
+	workTranscript func(c *ui.Context, id string, w, h float32) bool
+	marked         []string
+	toasts         []string
+	asked          int
+	refused        bool
+	step           string // what a working Bot does
+	thinking       bool
+	picture        []byte   // what the user picks
+	files          []string // the Bot files opened, as "folder name"
+	menus          map[string]func() []kit.ActionSheetItem
+	agent          kit.ModelRuntimeFieldsOpts // the field in the Agent and model dialog
 }
 
 func newFakeApp(bots ...agentproto.BotView) *fakeApp {
@@ -61,12 +70,17 @@ func newFakeApp(bots ...agentproto.BotView) *fakeApp {
 func (a *fakeApp) NormalizeServerID(string) string            { return kit.LocalServerID }
 func (a *fakeApp) QualifyServerEntityID(_, raw string) string { return raw }
 func (a *fakeApp) HasControlBackendFor(string) bool           { return true }
-func (a *fakeApp) ServerIDs() []string                        { return []string{kit.LocalServerID} }
-func (a *fakeApp) ConnectedServerIDs() []string               { return a.ServerIDs() }
-func (a *fakeApp) ServerLabel(string) string                  { return "Studio" }
-func (a *fakeApp) RunAgentRPC(fn func())                      { fn() }
-func (a *fakeApp) PostUIUpdate(fn func())                     { fn() }
-func (a *fakeApp) InvalidateAllWindows()                      {}
+func (a *fakeApp) ServerIDs() []string {
+	if a.offline {
+		return nil
+	}
+	return []string{kit.LocalServerID}
+}
+func (a *fakeApp) ConnectedServerIDs() []string { return a.ServerIDs() }
+func (a *fakeApp) ServerLabel(string) string    { return "Studio" }
+func (a *fakeApp) RunAgentRPC(fn func())        { fn() }
+func (a *fakeApp) PostUIUpdate(fn func())       { fn() }
+func (a *fakeApp) InvalidateAllWindows()        {}
 func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, out any) error {
 	method = strings.TrimPrefix(method, "agent.bots.")
 	if strings.HasPrefix(method, "agent.apps.") {
@@ -159,6 +173,30 @@ func (a *fakeApp) MonoFontFamily() string { return "Menlo" }
 func (a *fakeApp) UILanguage() string     { return "en" }
 func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
+}
+func (a *fakeApp) BotWorkSessions(_, _ string) []WorkSession { return slices.Clone(a.work) }
+func (a *fakeApp) OpenWorkSession(id string)                 { a.workOpens = append(a.workOpens, id) }
+func (a *fakeApp) StopWorkSession(id string)                 { a.workStops = append(a.workStops, id) }
+func (a *fakeApp) SetWorkSessionShowInSessions(id string, show bool) {
+	a.workMoves = append(a.workMoves, fmt.Sprint(id, " ", show))
+	for i := range a.work {
+		if a.work[i].ID == id {
+			a.work[i].ShowInSessions = show
+		}
+	}
+}
+func (a *fakeApp) RenderWorkSessionTranscript(c *ui.Context, _ kit.Palette, id string, w, h float32) bool {
+	if a.workTranscript == nil {
+		return false
+	}
+	return a.workTranscript(c, id, w, h)
+}
+func (a *fakeApp) SetWorkSessionPreview(id string) {
+	a.workPreview = id
+	a.workPreviews = append(a.workPreviews, id)
+}
+func (a *fakeApp) SendWorkSessionMessage(id, text string) {
+	a.workSent = append(a.workSent, id+": "+text)
 }
 func (a *fakeApp) OpenMeeting() { a.shown, a.meeting, a.opened = "", true, append(a.opened, "meeting") }
 func (a *fakeApp) OpenFile(_, folder, name string) {

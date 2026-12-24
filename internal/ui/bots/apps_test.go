@@ -3,6 +3,7 @@ package bots
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -264,6 +265,9 @@ func (d *ownDevice) OpenSettings(app string) error { d.opened = app; return nil 
 func (d *ownDevice) Run(context.Context, string, string, string) (deviceapps.Answer, error) {
 	return deviceapps.Answer{}, nil
 }
+func (d *ownDevice) WatchHealth(func()) io.Closer { return io.NopCloser(nil) }
+
+func (d *ownDevice) ReportsData() bool { return true }
 
 func TestConnectAppsAllowsThisDevicesApps(t *testing.T) {
 	a := newFakeApp(bot("a1", "Assistant", primary))

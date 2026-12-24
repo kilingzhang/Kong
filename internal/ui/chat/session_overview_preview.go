@@ -10,7 +10,7 @@ import (
 	"kong/locales"
 )
 
-type sessionOverviewPreviewPane struct {
+type sessionTranscriptPreviewPane struct {
 	block *kit.UIBlock
 	pane  *PaneView
 	// timelineGroups and toolScrolls hold this card's own render state.
@@ -24,8 +24,7 @@ type sessionOverviewPreviewPane struct {
 	lastMaxY       float32
 }
 
-// SessionTranscriptPreviewArgs supplies one overview card's live transcript
-// render inputs.
+// SessionTranscriptPreviewArgs supplies one sidebar transcript render's inputs.
 type SessionTranscriptPreviewArgs struct {
 	Theme    *ui.Theme
 	Palette  kit.Palette
@@ -36,15 +35,18 @@ type SessionTranscriptPreviewArgs struct {
 }
 
 // SessionOverviewPreviewBlock resolves the transient chat block used by one
-// overview transcript. Host lookups use it to keep remote file and media links
-// on the owning server even though the block is not in the workspace layout.
+// live transcript preview. Host lookups use it to keep remote file and media
+// links on the owning server even though the block is not in the workspace
+// layout.
 func (a *Controller) SessionOverviewPreviewBlock(blockID string) *kit.UIBlock {
 	if a == nil || blockID == "" {
 		return nil
 	}
-	for _, preview := range a.sessionOverviewPanes {
-		if preview != nil && preview.block != nil && preview.block.ID == blockID {
-			return preview.block
+	for _, panes := range []map[string]*sessionTranscriptPreviewPane{a.sessionOverviewPanes, a.workPreviewPanes} {
+		for _, preview := range panes {
+			if preview != nil && preview.block != nil && preview.block.ID == blockID {
+				return preview.block
+			}
 		}
 	}
 	return nil
@@ -68,20 +70,20 @@ func SessionOverviewPreviewHasActivity(sess agentproto.Session, sv *SessionView)
 	return sess.IsSubagent() || sess.IsSideChat() || companionui.IsWorkflowSession(sess)
 }
 
-func (a *Controller) ensureSessionOverviewPreviewPane(sess agentproto.Session) *sessionOverviewPreviewPane {
-	if a.sessionOverviewPanes == nil {
-		a.sessionOverviewPanes = make(map[string]*sessionOverviewPreviewPane)
+func (a *Controller) ensureTranscriptPreviewPane(panes *map[string]*sessionTranscriptPreviewPane, prefix string, sess agentproto.Session) *sessionTranscriptPreviewPane {
+	if *panes == nil {
+		*panes = make(map[string]*sessionTranscriptPreviewPane)
 	}
-	preview := a.sessionOverviewPanes[sess.ID]
+	preview := (*panes)[sess.ID]
 	if preview != nil {
 		preview.block.SessionID = sess.ID
 		preview.block.ProjectID = sess.ProjectID
 		return preview
 	}
 	ownerSID, _ := kit.SplitServerEntityID(sess.ID)
-	preview = &sessionOverviewPreviewPane{
+	preview = &sessionTranscriptPreviewPane{
 		block: &kit.UIBlock{
-			ID:        "session-overview:" + sess.ID,
+			ID:        prefix + ":" + sess.ID,
 			Kind:      kit.BlockKindAgentChat,
 			ServerID:  ownerSID,
 			SessionID: sess.ID,
@@ -93,7 +95,7 @@ func (a *Controller) ensureSessionOverviewPreviewPane(sess agentproto.Session) *
 		},
 		followBottom: true,
 	}
-	a.sessionOverviewPanes[sess.ID] = preview
+	(*panes)[sess.ID] = preview
 	return preview
 }
 
@@ -102,12 +104,23 @@ func (a *Controller) ensureSessionOverviewPreviewPane(sess agentproto.Session) *
 // same turn renderer as the main chat pane, follows the newest event while the
 // card is at the bottom, and pauses that follow while the user browses history.
 func (a *Controller) RenderSessionTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs) {
+	a.renderTranscriptPreview(c, args, &a.sessionOverviewPanes, "session-overview", "session-overview-transcript-", true)
+}
+
+// RenderWorkSessionTranscriptPreview renders the live chat timeline for a Bot
+// work session shown inside the Bot's profile sidebar. It keeps its own preview
+// state so the overview cards and the sidebar detail can show the same session.
+func (a *Controller) RenderWorkSessionTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs) {
+	a.renderTranscriptPreview(c, args, &a.workPreviewPanes, "bot-work-preview", "bot-work-transcript-", false)
+}
+
+func (a *Controller) renderTranscriptPreview(c *ui.Context, args SessionTranscriptPreviewArgs, panes *map[string]*sessionTranscriptPreviewPane, idPrefix, keyPrefix string, hideAccess bool) {
 	t, p, tx, sess := args.Theme, args.Palette, args.Messages, args.Session
 	paneW, paneH := args.Width, args.Height
 	if a == nil || c == nil || t == nil || paneW <= 1 || paneH <= 1 {
 		return
 	}
-	preview := a.ensureSessionOverviewPreviewPane(sess)
+	preview := a.ensureTranscriptPreviewPane(panes, idPrefix, sess)
 	pv := preview.pane
 	sv := a.State.Sessions[sess.ID]
 	if sv == nil {
@@ -154,9 +167,11 @@ func (a *Controller) RenderSessionTranscriptPreview(c *ui.Context, args SessionT
 		rc.flags.hasMobileOutbox = len(a.Host.Outbox().EntriesForSession(sess.ID)) > 0
 	}
 
-	key := "session-overview-transcript-" + sess.ID
-	root := ui.Column(c.Key(key)).Fill().MinWidth(0).MinHeight(0).Clip().
-		AccessHidden(true)
+	key := keyPrefix + sess.ID
+	root := ui.Column(c.Key(key)).Fill().MinWidth(0).MinHeight(0).Clip()
+	if hideAccess {
+		root.AccessHidden(true)
+	}
 	root.Children(func() {
 		scroll := ui.Scroll(c.Key(key+"-scroll")).Fill().
 			TrackScroll(&pv.Scroll).

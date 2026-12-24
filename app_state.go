@@ -7,6 +7,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
 	mobileclient "kong/internal/client/mobile"
+	"kong/internal/healthreport"
 	botsui "kong/internal/ui/bots"
 	browserui "kong/internal/ui/browser"
 	chat "kong/internal/ui/chat"
@@ -169,6 +170,7 @@ type appFeatureSubsystems struct {
 	room             *roomui.Controller
 	botNotices       botNoticeState
 	phoneAlerts      phoneAlertState
+	healthReports    *healthreport.Reporter
 	gwMgr            *gateway.Manager
 	launchOpts       LaunchOptions
 }

@@ -243,6 +243,51 @@ func (s *Store) SetSessionPinned(sessionID string, pinned bool) (agentproto.Sess
 	return agentproto.CloneSession(next), s.snapshotLocked(), nil
 }
 
+// SetSessionShowInSessions moves a bot's background work session into or back
+// out of the user's Sessions list. Only bot work sessions inside a user project
+// can be moved into Sessions.
+func (s *Store) SetSessionShowInSessions(sessionID string, show bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.sessions {
+		if s.sessions[i].ID == sessionID && s.sessions[i].ArchivedAt == nil {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	}
+
+	next := agentproto.CloneSession(s.sessions[idx])
+	if !next.IsBotWork() {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("only bot work sessions can change Sessions list visibility")
+	}
+	if show {
+		for i := range s.projects {
+			if s.projects[i].ID == next.ProjectID && s.projects[i].IsBotWorkspace() {
+				return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("sessions in the Bots workspace stay in the Bot's background")
+			}
+		}
+	}
+	if next.ShowInSessions == show {
+		return agentproto.CloneSession(next), s.snapshotLocked(), nil
+	}
+	next.ShowInSessions = show
+	if !show {
+		next.PinnedAt = nil
+		next.PinOrderKey = ""
+	}
+	next.UpdatedAt = s.now().UnixMilli()
+
+	if err := s.replaceSessionLocked(idx, next); err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	return agentproto.CloneSession(next), s.snapshotLocked(), nil
+}
+
 func (s *Store) savePinnedSessionLocked(idx int, next agentproto.Session, prevSessions []agentproto.Session) error {
 	if prevSessions == nil {
 		return s.replaceSessionLocked(idx, next)

@@ -551,6 +551,17 @@ func (s *Service) SetSessionPinned(sessionID string, pinned bool) (agentproto.Se
 	return sess, snap, nil
 }
 
+// SetSessionShowInSessions moves a bot work session into or out of the user's
+// Sessions list and broadcasts the updated snapshot.
+func (s *Service) SetSessionShowInSessions(sessionID string, show bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	sess, snap, err := s.store.SetSessionShowInSessions(sessionID, show)
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	s.notifyIndexChanged(snap)
+	return sess, snap, nil
+}
+
 // SetSessionsSettled marks or clears settled state across sessionIDs atomically and broadcasts one snapshot.
 func (s *Service) SetSessionsSettled(sessionIDs []string, settled bool) ([]agentproto.Session, agentproto.IndexSnapshot, error) {
 	sessions, snap, err := s.store.SetSessionsSettled(sessionIDs, settled)

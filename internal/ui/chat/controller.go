@@ -28,7 +28,9 @@ type Controller struct {
 	lastResyncAt         map[string]time.Time
 	lastLateGitRefreshAt map[string]time.Time
 	sessionOverviewOpen  bool
-	sessionOverviewPanes map[string]*sessionOverviewPreviewPane
+	sessionOverviewPanes map[string]*sessionTranscriptPreviewPane
+	workPreviewSession   string
+	workPreviewPanes     map[string]*sessionTranscriptPreviewPane
 	sessionSearch        sessionSearchRuntime
 	cardMu               sync.Mutex
 	fullscreenCard       *agentCardFullscreen

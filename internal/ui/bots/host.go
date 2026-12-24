@@ -13,6 +13,19 @@ import (
 	"kong/locales"
 )
 
+// WorkSession describes one session a Bot started for its work.
+type WorkSession struct {
+	ID                string
+	Title             string
+	ProjectName       string
+	Running           bool
+	Waiting           bool
+	Failed            bool
+	ShowInSessions    bool
+	CanMoveToSessions bool
+	UpdatedAt         int64
+}
+
 // Host gives the bots UI what it needs from the app.
 type Host interface {
 	Tx(c *ui.Context) locales.Messages
@@ -44,6 +57,22 @@ type Host interface {
 	UILanguage() string
 	// OpenSession shows a Bot's chat, full screen on the phone.
 	OpenSession(qualifiedSessionID string)
+	// BotWorkSessions lists active and recent sessions started by botID on serverID.
+	BotWorkSessions(serverID, botID string) []WorkSession
+	// OpenWorkSession opens one of a Bot's work sessions in the Sessions workbench.
+	OpenWorkSession(qualifiedSessionID string)
+	// StopWorkSession interrupts the running turn of a Bot's work session.
+	StopWorkSession(qualifiedSessionID string)
+	// SetWorkSessionShowInSessions moves a Bot's work session into or back out of Sessions.
+	SetWorkSessionShowInSessions(qualifiedSessionID string, show bool)
+	// RenderWorkSessionTranscript draws the live transcript of a work session at
+	// the given size. It reports false when the session is no longer available.
+	RenderWorkSessionTranscript(c *ui.Context, p kit.Palette, qualifiedSessionID string, width, height float32) bool
+	// SetWorkSessionPreview keeps a work session live while its detail shows, or
+	// releases it when empty.
+	SetWorkSessionPreview(qualifiedSessionID string)
+	// SendWorkSessionMessage sends a message into a work session without moving it.
+	SendWorkSessionMessage(qualifiedSessionID, text string)
 	// OpenMeeting shows the chat without a Bot, where a Bot to be says hello.
 	OpenMeeting()
 	// InMeeting reports whether that shows now.
@@ -83,9 +112,10 @@ type Controller struct {
 	meet       *meeting
 	meetScroll ui.ScrollState
 	// profileOpen shows the profile beside the chats. pages keep what each
-	// Bot's shows.
+	// Bot's shows, and workPreview is the work session kept live there.
 	profileOpen bool
 	pages       map[string]*pageState
+	workPreview string
 	// screen is the full view of a Bot's screen, previewBox the small one it
 	// grows out of, and bitmaps the pictures in both.
 	screen     screenView

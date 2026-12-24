@@ -598,6 +598,8 @@ func (h *gatewayHost) OnGatewayConnectedFlush() {
 	h.a.outbox().DrainForAllConnected()
 	h.a.drainPendingOpenFiles()
 	h.a.explorer().RetryDisconnectedExplorers(localServerID)
+	// The phone's reports that could not be delivered go out now.
+	h.a.subsystems.healthReports.LinkUp()
 }
 func (h *gatewayHost) OnRemoteServerOnlineFlush(serverID string) {
 	h.a.chatCtrl().FlushPendingComposerDraftsForServer(serverID)

@@ -41,7 +41,12 @@ type testHost struct {
 	pending         map[string]int
 	groups          map[string]string
 	unpinnedIDs     []string
-	unreadCalls     []struct {
+	showInSess      []struct {
+		id   string
+		show bool
+	}
+	botSources  map[string]BotSourceInfo
+	unreadCalls []struct {
 		id     string
 		unread bool
 	}
@@ -268,6 +273,20 @@ func (h *testHost) BindActivePaneToSession(id string) {
 }
 func (h *testHost) OpenSessionFromSearch(id string) {
 	h.BindActivePaneToSession(id)
+}
+func (h *testHost) BotSourceForSession(sess agentproto.Session) (BotSourceInfo, bool) {
+	if h.botSources != nil {
+		if info, ok := h.botSources[sess.BotID]; ok {
+			return info, true
+		}
+	}
+	return BotSourceInfo{}, false
+}
+func (h *testHost) SetSessionShowInSessions(id string, show bool) {
+	h.showInSess = append(h.showInSess, struct {
+		id   string
+		show bool
+	}{id: id, show: show})
 }
 func (h *testHost) SessionSearchScope() agentproto.SessionSearchScope {
 	return agentproto.NormalizeSessionSearchScope(string(h.searchScope))
