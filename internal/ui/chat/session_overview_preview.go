@@ -11,11 +11,17 @@ import (
 )
 
 type sessionOverviewPreviewPane struct {
-	block        *kit.UIBlock
-	pane         *PaneView
-	followBottom bool
-	lastScrollY  float32
-	lastMaxY     float32
+	block *kit.UIBlock
+	pane  *PaneView
+	// timelineGroups and toolScrolls hold this card's own render state.
+	// During the overview transition the workspace chat pane renders the same
+	// session in the same frame, and a scroll handle can bind to only one
+	// control per build.
+	timelineGroups map[string]*AgentTimelineGroupState
+	toolScrolls    map[string]*ui.ScrollState
+	followBottom   bool
+	lastScrollY    float32
+	lastMaxY       float32
 }
 
 // SessionTranscriptPreviewArgs supplies one overview card's live transcript
@@ -107,6 +113,22 @@ func (a *Controller) RenderSessionTranscriptPreview(c *ui.Context, args SessionT
 	if sv == nil {
 		sv = a.State.EnsureSessionView(sess.ID)
 	}
+	if preview.timelineGroups == nil {
+		preview.timelineGroups = make(map[string]*AgentTimelineGroupState)
+	}
+	if preview.toolScrolls == nil {
+		preview.toolScrolls = make(map[string]*ui.ScrollState)
+	}
+	// The workspace chat pane can render the same session in the same frame
+	// during the overview transition. Scroll handles may bind to only one
+	// control per build, so the card renders with its own timeline group and
+	// tool scroll state while sharing the session's transcript data.
+	workspaceGroups, workspaceToolScrolls := sv.TimelineGroups, sv.ToolScrolls
+	sv.TimelineGroups, sv.ToolScrolls = preview.timelineGroups, preview.toolScrolls
+	defer func() {
+		preview.timelineGroups, preview.toolScrolls = sv.TimelineGroups, sv.ToolScrolls
+		sv.TimelineGroups, sv.ToolScrolls = workspaceGroups, workspaceToolScrolls
+	}()
 	proj, _ := a.AgentFindProject(sess.ProjectID)
 
 	tones := a.Host.AgentChatTones(t, p)
