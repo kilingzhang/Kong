@@ -44,9 +44,6 @@ func (l *peerLink) adopt(qc *quicConn) {
 		return
 	}
 	l.conn = qc
-	l.attempts = 0
-	l.lastErr = ""
-	l.restartUntil = time.Time{}
 	l.path = irohp2p.ConnInfo{}
 	l.road = nextRoad()
 	l.setStateLocked(LinkUp)
@@ -60,17 +57,34 @@ func (l *peerLink) adopt(qc *quicConn) {
 		// deadlines.
 		old.replace()
 	}
+	if qc.peer.Load() != nil {
+		l.met(qc)
+	}
+	go l.acceptLoop(qc)
+	go l.controlLoop(qc)
+}
+
+// met notes that the other device said hello on the connection in use.
+func (l *peerLink) met(qc *quicConn) {
+	l.mu.Lock()
+	current := l.conn == qc
+	if current {
+		l.attempts = 0
+		l.lastErr = ""
+		l.restartUntil = time.Time{}
+	}
+	l.mu.Unlock()
+	if !current {
+		return
+	}
 	info, _ := qc.conn.Info()
+	peer := qc.peer.Load()
 	l.m.emit(LinkEvent{
 		Peer: l.key, Event: "up", State: LinkUp, Reason: "dialed by " + shortKey(qc.initiator),
 		Path: PathClass(info.PathKind, info.SelectedAddr), Addr: info.SelectedAddr, RTTMs: info.RTTMs,
-		PeerBuild: qc.peer.Build, PeerKind: qc.peer.Kind,
+		PeerBuild: peer.Build, PeerKind: peer.Kind,
 	})
-	go l.acceptLoop(qc)
 	go l.watchPath(qc)
-	if qc.controlR != nil {
-		go l.controlLoop(qc)
-	}
 }
 
 // retire closes a connection that lost a simultaneous dial once the
@@ -141,6 +155,9 @@ func (l *peerLink) connEnded(qc *quicConn, err error) {
 	quiet := false
 	if current {
 		l.conn = nil
+		if qc.peer.Load() == nil {
+			l.attempts++
+		}
 		switch {
 		case l.state == LinkRestarting && time.Now().Before(l.restartUntil):
 			// The device restarts as it said: wait for it.

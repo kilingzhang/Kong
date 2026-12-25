@@ -1762,7 +1762,7 @@ dependencies = [
 [[package]]
 name = "noq-proto"
 version = "1.6.0"
-source = "git+https://github.com/kilingzhang/noq?rev=533986b49ccd0d8f61e2cdd5567eb4c520b58fd3#533986b49ccd0d8f61e2cdd5567eb4c520b58fd3"
+source = "git+https://github.com/kilingzhang/noq?rev=fe00340f9d285407ba25b8b950243ed3920da123#fe00340f9d285407ba25b8b950243ed3920da123"
 dependencies = [
  "aes-gcm",
  "bytes",

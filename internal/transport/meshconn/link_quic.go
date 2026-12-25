@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/irohp2p"
@@ -22,10 +23,10 @@ type quicConn struct {
 	createdAt time.Time
 
 	// control is the connection's control stream, controlR reads it, and
-	// peer is the hello the other device sent on it.
+	// peer is the hello the other device sent on it, once it came.
 	control  Stream
 	controlR *bufio.Reader
-	peer     kongproto.Hello
+	peer     atomic.Pointer[kongproto.Hello]
 	// sendMu orders the frames written on the control stream.
 	sendMu sync.Mutex
 

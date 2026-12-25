@@ -398,7 +398,7 @@ func (m *Manager) acceptLoop() {
 		m.mu.Unlock()
 		qc := newQUICConn(conn, m.cfg.LocalKey, remote, remote)
 		go func() {
-			if _, err := m.handshake(m.ctx, qc); err != nil {
+			if err := m.greet(m.ctx, qc); err != nil {
 				l.handshakeFailed(qc, err)
 				return
 			}
@@ -515,6 +515,26 @@ func (l *peerLink) connStats() (irohp2p.ConnStats, bool) {
 	return st, err == nil
 }
 
+// fillRoad keeps the link's road busy for d, so that bps leave in all.
+func (l *peerLink) fillRoad(d time.Duration, bps int64) {
+	l.mu.Lock()
+	c := l.conn
+	l.mu.Unlock()
+	if c != nil && !c.closed() {
+		_ = c.conn.FillRoad(d.Milliseconds(), bps)
+	}
+}
+
+// carryScreen has the link take a road that carries bps, if there is one.
+func (l *peerLink) carryScreen(bps, carries int64) {
+	l.mu.Lock()
+	c := l.conn
+	l.mu.Unlock()
+	if c != nil && !c.closed() {
+		_ = c.conn.CarryScreen(bps, carries)
+	}
+}
+
 func (l *peerLink) isRegistered() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -591,6 +611,12 @@ func (l *peerLink) unregister(reason string) {
 }
 
 func (l *peerLink) kickNow() {
+	l.mu.Lock()
+	if l.dialing && l.conn == nil && l.state == LinkDown && !l.m.Leaving() {
+		// The dial starts at once; nobody should read this as down.
+		l.setStateLocked(LinkConnecting)
+	}
+	l.mu.Unlock()
 	select {
 	case l.kick <- struct{}{}:
 	default:
@@ -688,6 +714,7 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 	}
 	d := l.device
 	restarting := l.state == LinkRestarting
+	wary := restarting || l.state == LinkUpdateRequired
 	if !restarting && l.state != LinkConnecting {
 		l.setStateLocked(LinkConnecting)
 	}
@@ -718,7 +745,13 @@ func (l *peerLink) dialOnce(ctx context.Context) {
 		return
 	}
 	qc := newQUICConn(conn, l.m.cfg.LocalKey, l.key, l.m.cfg.LocalKey)
-	if _, err := l.m.handshake(ctx, qc); err != nil {
+	err = l.m.greet(ctx, qc)
+	if err == nil && wary {
+		// It may still be on its way out, or need an update as before: here
+		// requests wait until it answered.
+		err = l.m.meet(ctx, qc)
+	}
+	if err != nil {
 		l.handshakeFailed(qc, err)
 		return
 	}
@@ -741,7 +774,9 @@ func (l *peerLink) status() LinkStatus {
 		LastError:  l.lastErr,
 	}
 	if l.conn != nil {
-		st.PeerProtocol, st.PeerBuild, st.PeerKind = l.conn.peer.Protocol, l.conn.peer.Build, l.conn.peer.Kind
+		if h := l.conn.peer.Load(); h != nil {
+			st.PeerProtocol, st.PeerBuild, st.PeerKind = h.Protocol, h.Build, h.Kind
+		}
 	}
 	st.LossPermille = selectedLoss(l.path)
 	return st

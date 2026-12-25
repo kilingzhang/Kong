@@ -55,6 +55,71 @@ func TestLinkHelloExchanged(t *testing.T) {
 	echo(t, lb, "and back")
 }
 
+// TestLinkRequestsFollowTheGreeting: the device that dialed uses the link
+// before the other one answered its hello, a round trip earlier.
+func TestLinkRequestsFollowTheGreeting(t *testing.T) {
+	setFaults(t)
+	answer := make(chan struct{})
+	a := newTestDevice(t)
+	b := newTestDevice(t, withHello(func() kongproto.Hello {
+		<-answer
+		return kongproto.NewHello("b-build", kongproto.DeviceKindComputer, nil)
+	}))
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 10*time.Second)
+	if h, ok := HelloOf(la); ok || len(a.eventsOf("up")) != 0 {
+		t.Fatalf("a knows b as %+v (known %v) and told of %d links before b said a word", h, ok, len(a.eventsOf("up")))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := la.OpenStream(ctx, kongproto.LaneNormal)
+	if err != nil {
+		t.Fatalf("a request before the answer: %v", err)
+	}
+	defer s.Close()
+	_, _ = s.Write([]byte("early"))
+	_ = s.CloseWrite()
+	close(answer)
+	if got, err := io.ReadAll(s); err != nil || string(got) != "early" {
+		t.Fatalf("the early request got %q, %v", got, err)
+	}
+	waitHello(t, la, "b-build")
+	if n := len(a.eventsOf("up")); n != 1 {
+		t.Fatalf("a told of %d links, want 1", n)
+	}
+}
+
+func waitHello(t *testing.T, l Link, build string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if h, ok := HelloOf(l); ok && h.Build == build {
+			return
+		}
+	}
+	h, ok := HelloOf(l)
+	t.Fatalf("hello of %s is %+v (known %v), want build %s", shortKey(l.Peer()), h, ok, build)
+}
+
+// TestLinkDialsSlowerWhileNobodyAnswers: a device that takes the connection
+// and hangs up before its hello is not dialed over and over.
+func TestLinkDialsSlowerWhileNobodyAnswers(t *testing.T) {
+	setFaults(t)
+	a, b := newTestDevice(t), newTestDevice(t)
+	b.mgr.Leave(GoingAwayShutdown, 0)
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	time.Sleep(reconnectSchedule[0] + reconnectSchedule[1] + reconnectSchedule[2] + 500*time.Millisecond)
+	st, _ := a.mgr.Status(b.info.EndpointID)
+	if dials := len(a.eventsOf("connecting")); dials > 4 || st.Attempts < 3 {
+		t.Fatalf("%d dials, counted as %d attempts", dials, st.Attempts)
+	}
+	b.mgr.Return()
+	a.mgr.Kick(b.info.EndpointID)
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 10*time.Second)
+	echo(t, la, "answered")
+}
+
 func TestLinkProtocolMismatchNeedsUpdate(t *testing.T) {
 	setFaults(t)
 	var bProtocol atomic.Int32
@@ -218,9 +283,11 @@ func TestLinkSuspendNoticeTakesLinkDown(t *testing.T) {
 	if len(downs) != 1 || !strings.Contains(downs[0].Reason, "suspend") {
 		t.Fatalf("down events = %+v, want one naming the suspend", downs)
 	}
-	// When it wakes it dials back at once.
+	// When it wakes it dials back at once, and what it asks for right away
+	// waits for the link.
 	b.mgr.Disconnect()
 	b.mgr.Return()
+	echo(t, b.mgr.Link(a.info.EndpointID), "first words")
 	waitUp(t, la, 10*time.Second)
 	echo(t, la, "awake")
 }

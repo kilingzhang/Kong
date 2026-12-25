@@ -7,7 +7,9 @@
 //! (`ifaces`).
 
 mod faults;
+mod filler;
 mod ifaces;
+mod large_data;
 mod mygo;
 mod path_select;
 mod tailnet;
@@ -26,6 +28,8 @@ use mygo::*;
 use noq_proto::congestion::Bbr3Config;
 use noq_proto::MtuDiscoveryConfig;
 use iroh::endpoint::transports::FourTuple;
+use filler::Filler;
+use large_data::{LargeStreams, Outgoing};
 use path_select::KongPathSelector;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -39,6 +43,12 @@ const MAX_CONCURRENT_HANDSHAKES: usize = 64;
 /// How many streams the other device may have open on one connection.
 const MAX_LINK_STREAMS: u32 = 4096;
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
+/// Bytes a road gets at once before anything is known of it. The usual ten
+/// packets make the first page of a chat, or the first picture of a screen, wait
+/// two more round trips. 32 packets take a fifth of a second at 1.5 Mbit/s.
+const FIRST_WINDOW: u64 = 32 * 1200;
+/// Bytes of datagrams the link holds, each way.
+const DATAGRAM_BUFFER: usize = 4 * 1024 * 1024;
 const INCOMING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const ACCEPT_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -74,6 +84,12 @@ fn tokio_rt() -> Result<&'static Runtime, Error> {
         Ok(rt) => Ok(rt),
         Err(msg) => Err(Error::other(msg)),
     }
+}
+
+fn speed_control() -> Bbr3Config {
+    let mut config = Bbr3Config::default();
+    config.initial_window(FIRST_WINDOW);
+    config
 }
 
 /// Runs an async future on the shared Tokio runtime, returning immediately when
@@ -357,8 +373,10 @@ impl Faults for NativeFaults {
                 ip,
                 port: u16::try_from(r.port).map_err(|_| Error::other("port out of range"))?,
                 loss_permille: r.loss_permille.clamp(0, 1000) as u32,
+                loss_burst: r.loss_burst.clamp(0, 1000) as u32,
                 blocked: r.blocked,
                 delay: Duration::from_millis(r.delay_ms.max(0) as u64),
+                jitter: Duration::from_millis(r.jitter_ms.max(0) as u64),
                 rate_kbps: u32::try_from(r.rate_kbps.max(0)).unwrap_or(u32::MAX),
                 queue: Duration::from_millis(r.queue_ms.max(0) as u64),
                 replies_only: r.replies_only,
@@ -629,7 +647,7 @@ impl Endpoint for NativeEndpoint {
             let local_mtu = tun_bypass::detect_local_ipv4_mtu();
             let mtu_discovery = build_adaptive_mtu_discovery_config(local_mtu);
             let transport_cfg = QuicTransportConfig::builder()
-                .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+                .congestion_controller_factory(Arc::new(speed_control()))
                 .max_concurrent_multipath_paths(16)
                 .max_concurrent_bidi_streams(VarInt::from_u32(MAX_LINK_STREAMS))
                 .initial_mtu(tun_bypass::QUIC_MIN_MTU)
@@ -643,8 +661,8 @@ impl Endpoint for NativeEndpoint {
                         .try_into()
                         .expect("valid idle timeout"),
                 ))
-                .datagram_receive_buffer_size(Some(4 * 1024 * 1024))
-                .datagram_send_buffer_size(4 * 1024 * 1024)
+                .datagram_receive_buffer_size(Some(DATAGRAM_BUFFER))
+                .datagram_send_buffer_size(DATAGRAM_BUFFER)
                 .stream_receive_window(VarInt::from_u32(8 * 1024 * 1024))
                 .send_window(32 * 1024 * 1024)
                 .build();
@@ -710,10 +728,7 @@ impl Endpoint for NativeEndpoint {
             }
         })?;
         spawn_tailnet_knocker(tokio_rt()?, self.tailnet()?, &conn);
-        Ok(Arc::new(NativeConn {
-            conn,
-            selector: self.selector()?,
-        }))
+        Ok(Arc::new(NativeConn::new(conn, self.selector()?)))
     }
 
     fn connect(&self, ctx: &Context, peer: PeerAddr, alpn: String) -> Result<Arc<dyn Conn>, Error> {
@@ -727,7 +742,7 @@ impl Endpoint for NativeEndpoint {
                 .await
                 .map_err(|e| Error::other(format!("iroh connect: {e}")))
         })?;
-        Ok(Arc::new(NativeConn { conn, selector }))
+        Ok(Arc::new(NativeConn::new(conn, selector)))
     }
 
     fn add_peer_addr(&self, peer: PeerAddr) -> Result<(), Error> {
@@ -785,6 +800,16 @@ impl Endpoint for NativeEndpoint {
 struct NativeConn {
     conn: Connection,
     selector: Arc<KongPathSelector>,
+    large: Arc<LargeStreams>,
+    filler: Arc<Filler>,
+}
+
+impl NativeConn {
+    fn new(conn: Connection, selector: Arc<KongPathSelector>) -> Self {
+        let large = LargeStreams::new(conn.clone(), selector.clone());
+        let filler = Filler::new(conn.clone(), large.clone(), DATAGRAM_BUFFER);
+        Self { conn, selector, large, filler }
+    }
 }
 
 /// Kind and printable address of a path's remote end, or None for a path
@@ -858,10 +883,14 @@ impl Conn for NativeConn {
         let cs = self.conn.stats();
         let mut current_mtu: i64 = 0;
         let mut black_holes: u64 = 0;
+        let (mut bandwidth_bps, mut window_bytes, mut rtt_sample_us) = (0, 0, 0);
         if let Some(sel) = self.conn.paths().iter().find(|p| p.is_selected()) {
             let ps = sel.stats();
             current_mtu = ps.current_mtu as i64;
             black_holes = ps.black_holes_detected;
+            bandwidth_bps = ps.bandwidth_estimate.unwrap_or(0);
+            window_bytes = ps.cwnd;
+            rtt_sample_us = ps.rtt_sample.as_micros() as i64;
         }
         Ok(ConnStats {
             path_kind: info.path_kind,
@@ -875,6 +904,10 @@ impl Conn for NativeConn {
             udp_bytes_rx: cs.udp_rx.bytes,
             current_mtu,
             black_holes_detected: black_holes,
+            bandwidth_bps,
+            window_bytes,
+            rtt_sample_us,
+            datagram_backlog_bytes: self.filler.others_wait() as i64,
         })
     }
 
@@ -883,7 +916,7 @@ impl Conn for NativeConn {
         let (send, recv) = block_with_ctx(ctx, async move {
             conn.open_bi().await.map_err(|e| conn_error("open_bi", e))
         })?;
-        Ok(Arc::new(NativeStream::new(send, recv)))
+        Ok(Arc::new(NativeStream::new(send, recv, self.large.clone())))
     }
 
     fn accept_stream(&self, ctx: &Context) -> Result<Arc<dyn BiStream>, Error> {
@@ -891,10 +924,11 @@ impl Conn for NativeConn {
         let (send, recv) = block_with_ctx(ctx, async move {
             conn.accept_bi().await.map_err(|e| conn_error("accept_bi", e))
         })?;
-        Ok(Arc::new(NativeStream::new(send, recv)))
+        Ok(Arc::new(NativeStream::new(send, recv, self.large.clone())))
     }
 
     fn send_datagram(&self, data: Vec<u8>) -> Result<(), Error> {
+        self.large.others(data.len() as i64);
         self.conn
             .send_datagram(bytes::Bytes::from(data))
             .map_err(|e| Error::other(format!("iroh send_datagram: {e}")))
@@ -903,15 +937,28 @@ impl Conn for NativeConn {
     fn read_datagram(&self, ctx: &Context) -> Result<Vec<u8>, Error> {
         let conn = self.conn.clone();
         block_with_ctx(ctx, async move {
-            conn.read_datagram()
-                .await
-                .map(|b| b.to_vec())
-                .map_err(|e| Error::other(format!("iroh read_datagram: {e}")))
+            loop {
+                match conn.read_datagram().await {
+                    Ok(datagram) if filler::is_nothing(&datagram) => continue,
+                    Ok(datagram) => return Ok(datagram.to_vec()),
+                    Err(e) => return Err(Error::other(format!("iroh read_datagram: {e}"))),
+                }
+            }
         })
     }
 
     fn max_datagram_size(&self) -> Result<i64, Error> {
         Ok(self.conn.max_datagram_size().map(|n| n as i64).unwrap_or(0))
+    }
+
+    fn fill_road(&self, ms: i64, bps: i64) -> Result<(), Error> {
+        self.filler.fill(Duration::from_millis(ms.max(0) as u64), bps as f64 / 8.0);
+        Ok(())
+    }
+
+    fn carry_screen(&self, bps: i64, carries: i64) -> Result<(), Error> {
+        self.large.carry_screen(bps as f64 / 8.0, (carries > 0).then_some(carries as f64 / 8.0));
+        Ok(())
     }
 
     fn close_replaced(&self) -> Result<(), Error> {
@@ -938,28 +985,41 @@ fn conn_error(op: &str, e: ConnectionError) -> Error {
     }
 }
 
-/// The halves are empty once the stream is closed. Closing drops them, because
-/// only the drop ends a half in every state: `finish` does nothing on a half the
-/// other device asked to stop, which then holds one of its stream slots. Go
-/// releases this object when its garbage collector runs, which an idle
-/// process does minutes later.
+/// The halves are empty once the stream is closed. Go releases this object when
+/// its garbage collector runs, which an idle process does minutes later, and
+/// until then a half would hold one of its stream slots.
 struct NativeStream {
     send: Arc<AsyncMutex<Option<SendStream>>>,
     recv: Arc<AsyncMutex<Option<RecvStream>>>,
     read_wake: Arc<Notify>,
     write_wake: Arc<Notify>,
     closed: Arc<AtomicBool>,
+    out: Arc<Outgoing>,
 }
 
 impl NativeStream {
-    fn new(send: SendStream, recv: RecvStream) -> Self {
+    fn new(send: SendStream, recv: RecvStream, link: Arc<LargeStreams>) -> Self {
         Self {
+            out: Outgoing::new(link, send.clone()),
             send: Arc::new(AsyncMutex::new(Some(send))),
             recv: Arc::new(AsyncMutex::new(Some(recv))),
             read_wake: Arc::new(Notify::new()),
             write_wake: Arc::new(Notify::new()),
             closed: Arc::new(AtomicBool::new(false)),
         }
+    }
+}
+
+/// Ends a half that is closed on this side, and stays with it until the other
+/// device has all of it. What was written may still wait here for seconds, and
+/// a device that no longer wants it can only say so: noq leaves the rest to
+/// whoever holds the half. A picture somebody had left long ago was sent to its
+/// end, and the next one waited behind it.
+async fn deliver(mut send: SendStream) {
+    let _ = send.finish();
+    let delivered = send.stopped().await;
+    if let Ok(Some(code)) = delivered {
+        let _ = send.reset(code);
     }
 }
 
@@ -1051,7 +1111,11 @@ impl BiStream for NativeStream {
         let wake = self.write_wake.clone();
         let closed = self.closed.clone();
 
-        rt.block_on(async move {
+        // Counted before any of it can be sent. What the stream does not take
+        // yet waits as well, in the caller.
+        let bytes = data.len() as i64;
+        self.out.count(bytes);
+        let took = rt.block_on(async move {
             let mut send = send_arc.lock().await;
             if closed.load(Ordering::Acquire) {
                 return Err(Error::Closed);
@@ -1104,7 +1168,9 @@ impl BiStream for NativeStream {
                     }
                 }
             }
-        })
+        });
+        self.out.count(took.as_ref().map_or(0, |n| *n) - bytes);
+        took
     }
 
     fn wake_read(&self) {
@@ -1135,12 +1201,13 @@ impl BiStream for NativeStream {
         let rt = tokio_rt()?;
         let send_arc = self.send.clone();
         let write_wake = self.write_wake.clone();
+        let out = self.out.clone();
         write_wake.notify_waiters();
         rt.block_on(async move {
-            let mut send = send_arc.lock().await;
-            send.as_mut()
-                .ok_or(Error::Closed)?
-                .reset(VarInt::from_u32(code))
+            // Nothing is left of the half, so there is nothing for `deliver` to wait for.
+            let mut send = send_arc.lock().await.take().ok_or(Error::Closed)?;
+            out.over(false);
+            send.reset(VarInt::from_u32(code))
                 .map_err(|e| Error::other(format!("iroh stream reset: {e}")))
         })
     }
@@ -1162,9 +1229,11 @@ impl BiStream for NativeStream {
     fn close_write(&self) -> Result<(), Error> {
         let rt = tokio_rt()?;
         let send_arc = self.send.clone();
+        let out = self.out.clone();
         rt.block_on(async move {
             if let Some(send) = send_arc.lock().await.as_mut() {
                 let _ = send.finish();
+                out.ends();
             }
         });
         Ok(())
@@ -1179,7 +1248,14 @@ impl BiStream for NativeStream {
         if let Ok(rt) = tokio_rt() {
             let send_arc = self.send.clone();
             let recv_arc = self.recv.clone();
-            rt.spawn(async move { drop(send_arc.lock().await.take()) });
+            let out = self.out.clone();
+            rt.spawn(async move {
+                let send = send_arc.lock().await.take();
+                if let Some(send) = send {
+                    out.ends();
+                    deliver(send).await;
+                }
+            });
             rt.spawn(async move { drop(recv_arc.lock().await.take()) });
         }
         Ok(())

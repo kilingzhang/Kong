@@ -2,6 +2,7 @@ package meshconn
 
 import (
 	"context"
+	"errors"
 	"io"
 	"runtime"
 	"runtime/debug"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 )
 
@@ -41,6 +43,59 @@ func TestLinkStreamsAreFreeOnceClosed(t *testing.T) {
 		}},
 	} {
 		t.Run(end.name, func(t *testing.T) { useMoreStreamsThanTheLimit(t, end.end) })
+	}
+}
+
+// TestLinkSendsNothingNobodyWants: a device writes a whole picture and closes
+// the stream while most of it still waits for the road. Once the other device
+// closes the stream as well, the rest is not sent: the next picture would wait
+// behind it. Read to its end, all of it arrives.
+func TestLinkSendsNothingNobodyWants(t *testing.T) {
+	const size = 1 << 20
+	setFaults(t, irohp2p.FaultRule{Road: "direct", DelayMs: 20, RateKbps: 8000, QueueMs: 200})
+	a := newTestDevice(t)
+	b := newTestDevice(t, func(c *ManagerConfig) {
+		c.OnStream = func(_ Link, s Stream) {
+			if _, err := s.Read(make([]byte, 64)); err == nil {
+				_, _ = s.Write(make([]byte, size))
+			}
+			_ = s.Close()
+		}
+	})
+	a.mgr.SetDevices([]Device{b.device(true, false)})
+	b.mgr.SetDevices([]Device{a.device(true, false)})
+	la, lb := a.mgr.Link(b.info.EndpointID), b.mgr.Link(a.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	sent := func() int64 {
+		st, ok := LinkConnStats(lb)
+		if !ok {
+			t.Fatal("the link has no connection")
+		}
+		return int64(st.SentBytes)
+	}
+
+	if err := oneRequest(la, func(s Stream) error {
+		got, err := io.Copy(io.Discard, s)
+		if got != size {
+			t.Errorf("read to its end: %d of %d bytes", got, size)
+		}
+		return errors.Join(err, s.Close())
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := oneRequest(la, func(s Stream) error {
+		_, err := io.ReadFull(s, make([]byte, 10_000))
+		return errors.Join(err, s.Close())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// What was on its way already, and what left until the other side knew.
+	time.Sleep(300 * time.Millisecond)
+	before := sent()
+	time.Sleep(700 * time.Millisecond)
+	if after := sent() - before; after > 50_000 {
+		t.Errorf("%d bytes were sent after nobody wanted them", after)
 	}
 }
 

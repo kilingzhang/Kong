@@ -45,7 +45,7 @@ iroh = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782c
 iroh-base = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
 iroh-dns = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
 iroh-relay = { git = "https://github.com/kilingzhang/iroh", rev = "b4c278e683aa4b2782cbfeab11d2f6820ccce3c0" } # kong-1.6.1
-noq-proto = { git = "https://github.com/kilingzhang/noq", rev = "533986b49ccd0d8f61e2cdd5567eb4c520b58fd3" } # kong-1.6.1
+noq-proto = { git = "https://github.com/kilingzhang/noq", rev = "fe00340f9d285407ba25b8b950243ed3920da123" } # kong-1.6.3
 
 # macOS ld_prime + strip=debuginfo strips proc-macro metadata when MACOSX_DEPLOYMENT_TARGET != 11.0.
 [profile.release]

@@ -31,6 +31,9 @@ type DatagramHub struct {
 	handlers   map[uint32]func(kind byte, payload []byte)
 	readCancel context.CancelFunc
 	closed     bool
+	full       int64 // see RoadWasFull
+	fullAt     time.Time
+	fullRoad   string
 	txBytes    atomic.Uint64
 	rxBytes    atomic.Uint64
 }
@@ -71,14 +74,76 @@ func (h *DatagramHub) PathInfo() (irohp2p.ConnInfo, bool) {
 	return LinkPath(h.link)
 }
 
-// DatagramPathInfo reports the round trip and kind of the path in use, for
-// the media pacing of remote desktop.
-func (h *DatagramHub) DatagramPathInfo() (rttMs int64, pathKind string, ok bool) {
-	info, ok := h.PathInfo()
-	if !ok {
-		return 0, "", false
+// DatagramLink reports how the link does, for media that sets its own rate.
+func (h *DatagramHub) DatagramLink() (kongproto.LinkReading, bool) {
+	if h == nil {
+		return kongproto.LinkReading{}, false
 	}
-	return info.RTTMs, info.PathKind, true
+	handed := h.txBytes.Load()
+	st, ok := LinkConnStats(h.link)
+	if !ok {
+		return kongproto.LinkReading{}, false
+	}
+	h.mu.Lock()
+	full, fullAt := h.full, h.fullAt
+	if h.fullRoad != st.SelectedAddr {
+		full, fullAt = 0, time.Time{}
+	}
+	h.mu.Unlock()
+	return kongproto.LinkReading{
+		Bandwidth: int64(st.BandwidthBps),
+		Full:      full,
+		FullAt:    fullAt,
+		Window:    int64(st.WindowBytes),
+		RTT:       time.Duration(st.RTTSampleUs) * time.Microsecond,
+		Handed:    handed,
+		Waiting:   st.DatagramBacklogBytes,
+		Sent:      st.SentPackets,
+		Lost:      st.LostPackets,
+		SentBytes: st.SentBytes,
+		LostBytes: st.LostBytes,
+		Relay:     st.PathKind == "relay",
+		Road:      st.SelectedAddr,
+	}, true
+}
+
+// FillRoad keeps the link's road busy for d, with packets of nothing while
+// there is nothing else to send, so that bps leave in all. A link that had
+// little to send does not know what its road carries, and this is how it finds
+// out.
+func (h *DatagramHub) FillRoad(d time.Duration, bps int64) {
+	if h == nil {
+		return
+	}
+	if l, ok := h.link.(interface{ fillRoad(time.Duration, int64) }); ok {
+		l.fillRoad(d, bps)
+	}
+}
+
+// CarryScreen has the link take a road that carries bps, if there is one, for
+// the next 10 s: what goes as datagrams takes the link's road, and that is the
+// one answered soonest, often a thin one. carries is what the road it is on
+// turned out to carry when that is less, else zero.
+func (h *DatagramHub) CarryScreen(bps, carries int64) {
+	if h == nil {
+		return
+	}
+	if l, ok := h.link.(interface{ carryScreen(int64, int64) }); ok {
+		l.carryScreen(bps, carries)
+	}
+}
+
+// RoadWasFull remembers what the link knows of its road now as what the road
+// carries when it is full.
+func (h *DatagramHub) RoadWasFull() {
+	if h == nil {
+		return
+	}
+	if st, ok := LinkConnStats(h.link); ok {
+		h.mu.Lock()
+		h.full, h.fullAt, h.fullRoad = int64(st.BandwidthBps), time.Now(), st.SelectedAddr
+		h.mu.Unlock()
+	}
 }
 
 // Register subscribes a media session tag to the link's datagrams and starts

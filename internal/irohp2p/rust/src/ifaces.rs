@@ -611,20 +611,10 @@ mod tests {
         }
     }
 
-    fn ip_paths(conn: &iroh::endpoint::Connection) -> Vec<std::net::SocketAddr> {
-        conn.paths()
-            .iter()
-            .filter_map(|p| match p.remote_addr() {
-                iroh::TransportAddr::Ip(sa) => Some(*sa),
-                _ => None,
-            })
-            .collect()
-    }
-
     #[test]
     fn a_second_interface_socket_carries_its_network() {
         use iroh::endpoint::presets;
-        use iroh::{Endpoint, EndpointAddr, RelayMode};
+        use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr};
         use std::sync::Arc;
         use std::time::Duration;
         const ALPN: &[u8] = b"kong/ifaces-test";
@@ -639,12 +629,10 @@ mod tests {
                     .bind()
                     .await
                     .unwrap();
-                let b = Endpoint::builder(presets::Minimal)
-                    .relay_mode(RelayMode::Disabled)
-                    .alpns(vec![ALPN.to_vec()])
-                    .bind()
-                    .await
-                    .unwrap();
+                let plain = async || {
+                    let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+                    builder.alpns(vec![ALPN.to_vec()]).bind().await.unwrap()
+                };
 
                 // A offers loopback with its second socket's port only.
                 let a_addr = loop {
@@ -656,16 +644,10 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 };
                 assert_eq!(a_addr.ip(), ip("127.0.0.1"));
-                let b_port = loop {
-                    if let Some(sa) = b.addr().ip_addrs().find(|sa| sa.is_ipv4()) {
-                        break sa.port();
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                };
-                let b_addr = std::net::SocketAddr::new(ip("127.0.0.1"), b_port);
 
-                // B dials A: A reads the second socket and answers from it,
-                // so B only ever hears A at that address.
+                // B dials A: A reads the second socket and answers from it. The two
+                // soon find each other's other addresses, so more paths may open.
+                let b = plain().await;
                 let a_accept = a.clone();
                 let echo = tokio::spawn(async move {
                     let conn = a_accept.accept().await.unwrap().await.unwrap();
@@ -683,33 +665,41 @@ mod tests {
                 send.write_all(b"ping").await.unwrap();
                 send.finish().unwrap();
                 assert_eq!(recv.read_to_end(64).await.unwrap(), b"ping");
-                let paths = ip_paths(&conn);
-                assert!(!paths.is_empty() && paths.iter().all(|p| *p == a_addr), "{paths:?}");
+                assert!(conn.paths().iter().any(|p| *p.remote_addr() == TransportAddr::Ip(a_addr)));
                 conn.close(0u32.into(), b"done");
                 let _ = echo.await;
 
-                // A dials B on loopback: the packets leave on A's second
-                // socket, so B hears A at the address A offers.
-                let b_accept = b.clone();
+                // A dials C on loopback: the packets leave on A's second socket, so C
+                // hears A at the address A offers.
+                let c = plain().await;
+                let c_port = loop {
+                    if let Some(sa) = c.addr().ip_addrs().find(|sa| sa.is_ipv4()) {
+                        break sa.port();
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                };
+                let c_addr = std::net::SocketAddr::new(ip("127.0.0.1"), c_port);
+                let c_accept = c.clone();
                 let heard = tokio::spawn(async move {
-                    let conn = b_accept.accept().await.unwrap().await.unwrap();
+                    let incoming = c_accept.accept().await.unwrap();
+                    let from = TransportAddr::from(incoming.remote_addr());
+                    let conn = incoming.await.unwrap();
                     let (_send, mut recv) = conn.accept_bi().await.unwrap();
                     let _ = recv.read_to_end(64).await;
-                    let paths = ip_paths(&conn);
                     conn.close(0u32.into(), b"done");
-                    paths
+                    from
                 });
                 let conn = a
-                    .connect(EndpointAddr::new(b.id()).with_ip_addr(b_addr), ALPN)
+                    .connect(EndpointAddr::new(c.id()).with_ip_addr(c_addr), ALPN)
                     .await
                     .unwrap();
                 let (mut send, _recv) = conn.open_bi().await.unwrap();
                 send.write_all(b"hello").await.unwrap();
                 send.finish().unwrap();
-                let paths = heard.await.unwrap();
-                assert!(!paths.is_empty() && paths.iter().all(|p| *p == a_addr), "{paths:?}");
+                assert_eq!(heard.await.unwrap(), TransportAddr::Ip(a_addr));
                 a.close().await;
                 b.close().await;
+                c.close().await;
             })
             .await
             .expect("timed out");

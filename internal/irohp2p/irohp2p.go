@@ -78,7 +78,7 @@ type PathInfo struct {
 	RTTMs        int64
 	LossPermille int64 // packets lost per thousand over the last 10 s
 	Selected     bool  // carries the traffic
-	Alive        bool  // received a packet within the last 5 s
+	Alive        bool  // received a packet within the last 3 s
 }
 
 // EndpointInfo summarizes an active Iroh endpoint's identity and observed coordinates.
@@ -117,7 +117,8 @@ type ConnInfo struct {
 	Paths        []PathInfo
 	// The selector's last change of path for this device: why, and what the
 	// path left and the path taken measured when it decided. MoveReason is
-	// empty before the first, else "first", "dead", "lan" or "cheaper".
+	// empty before the first, else "first", "dead", "lan", "screen", "cheaper"
+	// or "worse".
 	MoveReason           string
 	MoveAgoMs            int64 // milliseconds since the move
 	MoveFromKind         string
@@ -147,6 +148,14 @@ type ConnStats struct {
 	UDPBytesRx         uint64
 	CurrentMTU         int64
 	BlackHolesDetected uint64
+	// What the selected path carries now, for media that sets its own rate:
+	// the congestion control's estimate of the path's rate in bit/s and the
+	// bytes it lets be in flight, the last round trip before smoothing, and
+	// the bytes of datagrams handed to the link that it has not sent yet.
+	BandwidthBps         uint64
+	WindowBytes          uint64
+	RTTSampleUs          int64
+	DatagramBacklogBytes int64
 }
 
 // Endpoint manages a single Iroh hybrid P2P QUIC endpoint.
@@ -175,11 +184,24 @@ type Conn interface {
 	OpenStream(ctx context.Context) (BiStream, error)
 	AcceptStream(ctx context.Context) (BiStream, error)
 	// SendDatagram sends one unreliable, unordered QUIC datagram (RFC 9221) with zero head-of-line blocking.
+	// One that begins with a zero byte is taken for one of FillRoad's and never read.
 	SendDatagram(data []byte) error
 	// ReadDatagram waits for the next unreliable QUIC datagram on this connection.
 	ReadDatagram(ctx context.Context) ([]byte, error)
 	// MaxDatagramSize returns the current maximum datagram payload size in bytes, or 0 if unsupported.
 	MaxDatagramSize() (int, error)
+	// FillRoad keeps the road that carries the connection busy for ms
+	// milliseconds, with datagrams of nothing while there is too little else to
+	// send, so that bps leave in all and BandwidthBps shows what the road
+	// carries. A few milliseconds' worth of them wait here at most, and the
+	// other device drops them. Zero ends it.
+	FillRoad(ms, bps int64) error
+	// CarryScreen has the connection take a road that carries bps bit/s for the
+	// next 10 s, if there is one. The pictures of a screen go as datagrams, and
+	// those take the road that carries the connection, the one answered soonest
+	// and often a thin one. carries is what that road turned out to carry when
+	// that is less, else zero.
+	CarryScreen(bps, carries int64) error
 	// CloseReplaced closes the connection and tells the other device that
 	// another connection between the two takes its place: its stream opens
 	// and accepts end with ErrReplaced.
@@ -194,8 +216,10 @@ type FaultRule struct {
 	IP           string // destination IP the rule applies to; "" for every IP
 	Port         int    // destination port the rule applies to; 0 for every port
 	LossPermille int    // packets dropped per thousand, spread evenly
+	LossBurst    int    // drop them at random in runs of this mean length instead; 0 for evenly
 	Blocked      bool   // drop every packet
 	DelayMs      int64  // added one-way delay
+	JitterMs     int64  // up to this much more delay per packet, at random; packets keep their order
 	RateKbps     int64  // bottleneck rate in kbit/s, each destination with its own queue; 0 for none
 	QueueMs      int64  // longest wait in the bottleneck queue before a packet is dropped; 0 for no limit
 	// RepliesOnly passes a packet only on a flow its destination opened,
