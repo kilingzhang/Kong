@@ -37,7 +37,7 @@ require (
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 	pgregory.net/rapid v1.3.0
 	tailscale.com v1.104.6
 )
