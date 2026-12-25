@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -403,6 +402,8 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 		idempKeys:     make(map[string]kongproto.WSFSWriteOutput),
 		expiresAt:     expiresAt,
 	}
+	// The watcher reports what the runner would see, which the lease knows.
+	watcher.describeWith(lease.describe)
 
 	var replaced *Lease
 	s.mu.Lock()
@@ -504,6 +505,7 @@ func (s *LeaseStore) Renew(attachmentID, token string, working bool) (int64, uin
 	} else {
 		lease.letSleep()
 	}
+	lease.watcher.setWorking(working)
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
 	if lease.released {
@@ -777,56 +779,6 @@ func resolveWildcardHostPath(rel string) (string, error) {
 		return `C:\` + filepath.FromSlash(rel), nil
 	}
 	return filepath.Clean("/" + filepath.FromSlash(rel)), nil
-}
-
-// resolveActualGitDir finds the real git directory on Host A, supporting both
-// normal `.git` directories and worktree `.git` pointer files (`gitdir: ...`).
-func (l *Lease) resolveActualGitDir() (string, bool) {
-	dotGit := filepath.Join(l.RootPath, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
-		return "", false
-	}
-	if info.IsDir() {
-		return dotGit, true
-	}
-	raw, err := os.ReadFile(dotGit)
-	if err != nil {
-		return "", false
-	}
-	line := strings.TrimSpace(string(raw))
-	const prefix = "gitdir:"
-	if !strings.HasPrefix(strings.ToLower(line), prefix) {
-		return "", false
-	}
-	target := strings.TrimSpace(line[len(prefix):])
-	if target == "" {
-		return "", false
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(l.RootPath, target)
-	}
-	return filepath.Clean(target), true
-}
-
-func sanitizeGitConfig(raw []byte) []byte {
-	lines := strings.Split(string(raw), "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(strings.ToLower(trimmed), "url =") || strings.HasPrefix(strings.ToLower(trimmed), "url=") {
-			k, v, ok := strings.Cut(line, "=")
-			if ok {
-				val := strings.TrimSpace(v)
-				if u, err := url.Parse(val); err == nil && u.User != nil {
-					u.User = nil
-					line = k + "= " + u.String()
-				}
-			}
-		}
-		out = append(out, line)
-	}
-	return []byte(strings.Join(out, "\n"))
 }
 
 // ResolveHostPath maps a Runner workspace-relative or alias path back to a validated Host path

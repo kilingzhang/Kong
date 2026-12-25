@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,13 @@ type writeOrder struct {
 	// mu keeps the newest reply's view of a path from being replaced by an
 	// older one's.
 	mu sync.Mutex
+	// unsure holds the paths of changes that failed here, for as long as
+	// the host may still carry them out.
+	unsure map[pathKey]time.Time
 }
+
+// unsureFor is longer than a request can be on its way.
+const unsureFor = 2 * time.Minute
 
 func (c *Client) recordWriteSeq(seq uint64) {
 	for {
@@ -40,19 +47,59 @@ func (c *Client) recordWriteSeq(seq uint64) {
 	}
 }
 
-// changed takes in the reply to a change of one path. Several can be under way
-// at once and their replies arrive in any order, so only the newest one says
-// what the path looks like now. After an older one the path is looked up again.
-func (c *Client) changed(rootAlias, relPath string, st kongproto.WSFSStat, writeSeq, gen uint64) {
+// changed takes in the reply to a change of one path: what the change left there,
+// or nil when it took it away. Several can be under way at once and their replies
+// arrive in any order, so only the newest one says what the path looks like now.
+// After an older one the path is looked up again.
+func (c *Client) changed(rootAlias, relPath string, st *kongproto.WSFSStat, writeSeq, gen uint64) {
 	c.observeGen(gen)
 	c.writes.mu.Lock()
 	defer c.writes.mu.Unlock()
 	newest := writeSeq >= c.writes.newest.Load()
 	c.recordWriteSeq(writeSeq)
-	c.cache.InvalidatePath(rootAlias, relPath)
-	if newest {
-		c.cache.PutStat(rootAlias, relPath, st, false)
+	switch {
+	case !newest:
+		c.cache.Forget(rootAlias, relPath)
+	case st == nil:
+		c.cache.Removed(rootAlias, relPath, gen)
+	default:
+		c.cache.Wrote(rootAlias, relPath, *st, gen)
 	}
+}
+
+// changeFailed takes in that a change of some paths did not succeed as far as
+// this side knows. A request that got no answer may still have been carried out,
+// or be carried out later, and nobody will say what it left behind.
+func (c *Client) changeFailed(ctx context.Context, err error, mountRelPaths ...string) {
+	if ClassifyError(err) == ErrorKindNotFound {
+		c.recheckMissing(ctx, err, mountRelPaths[0])
+		return
+	}
+	c.writes.mu.Lock()
+	defer c.writes.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(c.writes.unsure, func(_ pathKey, until time.Time) bool { return now.After(until) })
+	if c.writes.unsure == nil {
+		c.writes.unsure = make(map[pathKey]time.Time)
+	}
+	for _, p := range mountRelPaths {
+		k := mountKey(p)
+		c.writes.unsure[k] = now.Add(unsureFor)
+		c.cache.Forget(k.rootAlias, k.path)
+	}
+}
+
+// unsureOf returns those of the paths of a report of an own change whose reply
+// may never have arrived.
+func (c *Client) unsureOf(paths []string) (unsure []string) {
+	c.writes.mu.Lock()
+	defer c.writes.mu.Unlock()
+	for _, p := range paths {
+		if until, ok := c.writes.unsure[normCacheKey("", p)]; ok && time.Now().Before(until) {
+			unsure = append(unsure, p)
+		}
+	}
+	return unsure
 }
 
 func (c *Client) observeGen(gen uint64) {
@@ -68,8 +115,7 @@ func (c *Client) observeGen(gen uint64) {
 }
 
 func (c *Client) runRenewLoop(ctx context.Context) {
-	var lastAttempt, awaySince time.Time
-	toldAway := false
+	var lastAttempt time.Time
 	timer := time.NewTimer(defaultLeaseRenewInterval)
 	defer timer.Stop()
 	for {
@@ -106,20 +152,6 @@ func (c *Client) runRenewLoop(ctx context.Context) {
 			// more.
 			c.revoke()
 			return
-		}
-		switch {
-		case err == nil:
-			awaySince = time.Time{}
-		case awaySince.IsZero():
-			awaySince = lastAttempt
-		case !toldAway && time.Since(awaySince) > c.awayAfter:
-			toldAway = true
-			if c.onAway != nil {
-				go c.onAway()
-			}
-		}
-		if err == nil {
-			toldAway = false
 		}
 		wait := defaultLeaseRenewInterval
 		if err != nil {
@@ -185,6 +217,16 @@ func (c *Client) ended(ctx context.Context) bool {
 	return ctx.Err() != nil || c.closed.Load() || c.revoked.Load()
 }
 
+// streamReached notes that the stream delivered every change up to gen.
+func (c *Client) streamReached(gen uint64) {
+	for {
+		cur := c.streamGen.Load()
+		if gen <= cur || c.streamGen.CompareAndSwap(cur, gen) {
+			return
+		}
+	}
+}
+
 func (c *Client) handleChangeEvent(ev kongproto.WSFSChangeEvent) {
 	c.observeGen(ev.WorkspaceGen)
 	switch ev.Type {
@@ -194,12 +236,14 @@ func (c *Client) handleChangeEvent(ev kongproto.WSFSChangeEvent) {
 		// while the workspace changed, and the changes in that gap were
 		// not delivered: nothing cached can be trusted. The generation a
 		// read or a renewal reported does not count: it says the host
-		// moved on, not that this client saw each change.
+		// moved on, not that this client saw each change. A host of an
+		// earlier version also sends pings without a generation, which say
+		// nothing about changes.
 		if ev.WorkspaceGen > c.streamGen.Load() {
-			c.cache.Clear()
-			c.reportInvalidated(nil)
+			c.forgetAll()
+			c.streamReached(ev.WorkspaceGen)
 		}
-		c.streamGen.Store(ev.WorkspaceGen)
+		c.cache.HeardReports()
 	case "revoked":
 		if c.reattach != nil {
 			// The host stops, or took the workspace back. Asking for it again
@@ -209,22 +253,28 @@ func (c *Client) handleChangeEvent(ev kongproto.WSFSChangeEvent) {
 		}
 		c.revoke()
 	case "changes":
-		c.streamGen.Store(ev.WorkspaceGen)
+		defer c.streamReached(ev.WorkspaceGen)
+		c.cache.HeardReports()
 		if ev.Reset {
-			c.cache.Clear()
-			c.reportInvalidated(nil)
+			c.forgetAll()
 			return
 		}
-		// This client's own change, which the mount made itself. The reply
-		// to the request updates the cache, and on a slow link the report
-		// arrives before that reply. Taking it for a change of the host
-		// would correct the mount to the size the file had in the middle of
-		// a program's writes.
 		if ev.OriginAttachmentID == c.lease.Load().AttachmentID && ev.OriginWriteSeq > 0 {
+			// This client's own change, which the mount made itself. The
+			// reply to the request updates the cache, and on a slow link the
+			// report arrives before that reply. Taking it for a change of the
+			// host would correct the mount to the size the file had in the
+			// middle of a program's writes.
+			c.cache.Reported(nil, ev.Stats, ev.WorkspaceGen)
+			c.InvalidatePaths(c.unsureOf(ev.ChangedPaths))
 			return
 		}
+		if len(ev.Stats) == 0 && len(ev.ChangedPaths) > treeUnknownPaths {
+			c.tree.want()
+		}
+		c.cache.Reported(ev.ChangedPaths, ev.Stats, ev.WorkspaceGen)
 		if len(ev.ChangedPaths) > 0 {
-			c.InvalidatePaths(ev.ChangedPaths)
+			c.reportInvalidated(ev.ChangedPaths)
 		}
 	}
 }

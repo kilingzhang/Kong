@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"time"
 
 	"kong/internal/kongproto"
 )
@@ -24,6 +25,56 @@ type fskitKinds struct {
 	mu      sync.Mutex
 	byPath  map[string]string
 	dropped bool
+	// corrected holds the state of the host each file was last brought in step
+	// with. A file that is not here has to be corrected on the next report.
+	corrected map[string]fskitCorrected
+}
+
+// fskitCorrected is what the kernel holds of a file since it was corrected.
+type fskitCorrected struct {
+	size          int64
+	modTimeUnixMs int64
+	at            time.Time
+}
+
+// fskitSameTimeSpan is how long after a correction a second change of the file
+// may still carry the same date. Some file systems count in steps of 2 seconds.
+const fskitSameTimeSpan = 3 * time.Second
+
+// inStep reports whether the kernel already holds this state of a file, so
+// that a report about it asks for nothing. A host reports every missed change
+// at once after a break in the connection, and most files are as they were.
+func (k *fskitKinds) inStep(virtualPath string, st kongproto.WSFSStat) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	was, ok := k.corrected[virtualPath]
+	return ok && was.size == st.Size && was.modTimeUnixMs == st.ModTimeUnixMs && time.Since(was.at) > fskitSameTimeSpan
+}
+
+// setInStep remembers the state a file was corrected to.
+func (k *fskitKinds) setInStep(virtualPath string, st kongproto.WSFSStat) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.corrected == nil || len(k.corrected) >= fskitKindLimit {
+		k.corrected = make(map[string]fskitCorrected)
+	}
+	k.corrected[virtualPath] = fskitCorrected{st.Size, st.ModTimeUnixMs, time.Now()}
+}
+
+// outOfStep makes sure that the next report about a file corrects it.
+func (k *fskitKinds) outOfStep(virtualPath string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.corrected, virtualPath)
+}
+
+// told takes note of a state of a file the kernel heard of outside a correction.
+func (k *fskitKinds) told(virtualPath string, st kongproto.WSFSStat) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if was, ok := k.corrected[virtualPath]; ok && (was.size != st.Size || was.modTimeUnixMs != st.ModTimeUnixMs) {
+		delete(k.corrected, virtualPath)
+	}
 }
 
 // of returns what the kernel takes a path for, or nothing for a path it never
@@ -101,8 +152,10 @@ func (k *fskitKinds) drop(virtualPath string) {
 func (k *fskitKinds) dropLocked(virtualPath string) {
 	kind := k.byPath[virtualPath]
 	delete(k.byPath, virtualPath)
+	delete(k.corrected, virtualPath)
 	if kind == kongproto.WSFSKindDir {
 		maps.DeleteFunc(k.byPath, func(path, _ string) bool { return strings.HasPrefix(path, virtualPath+"/") })
+		maps.DeleteFunc(k.corrected, func(path string, _ fskitCorrected) bool { return strings.HasPrefix(path, virtualPath+"/") })
 	}
 }
 

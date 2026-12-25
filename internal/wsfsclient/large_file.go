@@ -109,7 +109,7 @@ func (c *Client) readLarge(ctx context.Context, mountRelPath string, offset int6
 		return nil, false, err
 	}
 	c.observeGen(out.WorkspaceGen)
-	c.reportChanged(c.cache.ObserveStat(file.rootAlias, file.path, out.Stat, false, since), mountRelPath)
+	c.reportChanged(c.cache.ObserveStat(file.rootAlias, file.path, out.Stat, false, answer{asked: since, gen: out.WorkspaceGen}), mountRelPath)
 	c.large.readUpTo(file, offset+int64(len(out.Data)), out.EOF)
 	return out.Data, out.EOF, nil
 }

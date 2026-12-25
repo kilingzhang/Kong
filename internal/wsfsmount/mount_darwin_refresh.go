@@ -7,7 +7,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -67,8 +66,8 @@ func fskitMountPath(mountRoot, virtualPath string) string {
 // fskitRefreshProtocol is the version of the refresh the shipped extension
 // answers, and 0 for an extension that would pass its requests to the host.
 func fskitRefreshProtocol(appex string) int {
-	out, err := exec.Command("/usr/bin/plutil", "-extract", "KongRefreshProtocol", "raw", "-o", "-",
-		filepath.Join(appex, "Contents", "Info.plist")).Output()
+	out, err := askSystemProgram("/usr/bin/plutil", "-extract", "KongRefreshProtocol", "raw", "-o", "-",
+		filepath.Join(appex, "Contents", "Info.plist"))
 	protocol, convErr := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || convErr != nil {
 		return 0
@@ -309,8 +308,11 @@ func (r *fskitKernelRefresh) refreshOne(ctx context.Context, virtualPath string)
 		_ = r.dropName(virtualPath, known, fskitCorrection{replaced: true})
 		return true
 	}
+	if r.kinds.inStep(virtualPath, st) {
+		return true
+	}
 	target := fskitMountPath(r.mountRoot, virtualPath)
-	_ = r.correct(virtualPath, fskitCorrection{stat: st}, func() error {
+	err = r.correct(virtualPath, fskitCorrection{stat: st}, func() error {
 		atime, marker := fskitRefreshTimes(st.Size)
 		if err := os.Chtimes(target, atime, marker); err != nil {
 			return err
@@ -322,6 +324,11 @@ func (r *fskitKernelRefresh) refreshOne(ctx context.Context, virtualPath string)
 		// on doing so until it asks again. The real date replaces it.
 		return os.Chtimes(target, atime, time.UnixMilli(st.ModTimeUnixMs))
 	})
+	if err != nil {
+		r.kinds.outOfStep(virtualPath)
+		return true
+	}
+	r.kinds.setInStep(virtualPath, st)
 	return true
 }
 
@@ -482,11 +489,13 @@ func (b *fskitSocketBridge) readsOldSize(ctx context.Context, req fskitBridgeReq
 	if err != nil || st.Kind != kongproto.WSFSKindFile {
 		return false
 	}
+	b.kinds.told(req.Path, st)
 	old := req.Offset > st.Size
 	if macOSRoundsReadsToBlocks() {
 		old = req.Offset+int64(req.Length)-st.Size >= fskitReadRounding
 	}
 	if refresh := b.refresh.Load(); old && refresh != nil {
+		b.kinds.outOfStep(req.Path)
 		refresh.hostChanged([]string{req.Path})
 	}
 	return old

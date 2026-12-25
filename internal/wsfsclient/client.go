@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,9 +30,6 @@ const (
 	// renewMinGap bounds how often requests that fail while the host is
 	// away may wake the renewal loop.
 	renewMinGap = time.Second
-	// hostAwayLimit is how long a host may stay away before a turn that needs
-	// it is stopped: the life of a lease.
-	hostAwayLimit = time.Duration(kongproto.WSFSDefaultLeaseTTLMs) * time.Millisecond
 	// osMountCacheTTL bounds how long metadata and file pages stay cached
 	// while serving an operating system mount.
 	osMountCacheTTL = 3 * time.Second
@@ -60,10 +56,6 @@ type Options struct {
 	// Working tells whether a turn of the session runs, so that the host
 	// stays awake for it.
 	Working func() bool
-	// OnAway is called once when the host has not answered for AwayAfter,
-	// which is as long as a lease lives when it is not set.
-	OnAway    func()
-	AwayAfter time.Duration
 }
 
 // leaseRenewal makes one lease renewal run at a time. lastAt is when the
@@ -90,8 +82,6 @@ type Client struct {
 	onRevoked func()
 	reattach  func(ctx context.Context) (kongproto.WorkspaceAttachment, error)
 	working   func() bool
-	onAway    func()
-	awayAfter time.Duration
 
 	writes       writeOrder
 	workspaceGen atomic.Uint64
@@ -101,6 +91,9 @@ type Client struct {
 	// down means the host did not answer the last request. The next
 	// successful lease renewal clears it.
 	down atomic.Bool
+	// answeredAt is when the host last gave or renewed the lease, in Unix
+	// nanoseconds.
+	answeredAt atomic.Int64
 	// revoked means the host ended the lease. Nothing brings it back.
 	revoked atomic.Bool
 	closed  atomic.Bool
@@ -115,6 +108,8 @@ type Client struct {
 	renewal     leaseRenewal
 	pieces      pieceFetches
 	walk        walkAhead
+	tree        aheadFetch
+	startTexts  aheadFetch
 	large       largeFiles
 
 	cancelBg context.CancelFunc
@@ -136,17 +131,17 @@ func New(opts Options) *Client {
 		onRevoked: opts.OnRevoked,
 		reattach:  opts.Reattach,
 		working:   opts.Working,
-		onAway:    opts.OnAway,
-		awayAfter: opts.AwayAfter,
 		renewKick: make(chan struct{}, 1),
 	}
-	if c.awayAfter <= 0 {
-		c.awayAfter = hostAwayLimit
-	}
 	c.lease.Store(opts.Attachment.Clone())
+	c.answeredAt.Store(time.Now().UnixNano())
 	c.pieces.init()
 	c.walk.init()
 	c.large.init()
+	c.tree.want()
+	c.startTexts.want()
+	sharedPages.join(c.cache)
+	c.cache.SetExactNames(opts.Attachment.HostOS == "linux")
 	c.rpcTimeout.Store(int64(timeout))
 	c.workspaceGen.Store(opts.Attachment.InitialGen)
 	c.streamGen.Store(opts.Attachment.InitialGen)
@@ -193,6 +188,12 @@ func (c *Client) IsDown() bool {
 	return c.down.Load() || c.revoked.Load() || c.closed.Load()
 }
 
+// InTouch reports whether the host was heard a moment ago, and no request has
+// gone unanswered since.
+func (c *Client) InTouch() bool {
+	return !c.IsDown() && (time.Since(time.Unix(0, c.answeredAt.Load())) < reportSilence || c.cache.reportsHeard())
+}
+
 // Ended reports whether the client is of no use any more: it was closed, or the
 // host took the workspace back.
 func (c *Client) Ended() bool {
@@ -225,8 +226,9 @@ func (c *Client) Close(releaseLease bool) {
 		_ = c.transport.Call(ctx, "wsfs.lease.release", &kongproto.WSFSLeaseReleaseInput{WSFSAuth: c.auth()}, &kongproto.WSFSLeaseReleaseOutput{})
 		cancel()
 	}
-	c.cache.Clear()
 	c.bgWG.Wait()
+	sharedPages.leave(c.cache)
+	c.cache.Clear()
 }
 
 func (c *Client) auth() kongproto.WSFSAuth {
@@ -325,7 +327,7 @@ func (c *Client) With(ctx context.Context, do func(auth kongproto.WSFSAuth, writ
 // are sent once more when they got no answer.
 func repeatsAfterStall(method string) bool {
 	switch method {
-	case "wsfs.stat", "wsfs.readdir_plus", "wsfs.read", "wsfs.read_bulk":
+	case "wsfs.stat", "wsfs.readdir_plus", "wsfs.tree", "wsfs.read", "wsfs.read_files", "wsfs.read_bulk":
 		return true
 	}
 	return false
@@ -387,10 +389,10 @@ func (c *Client) takeLease(att kongproto.WorkspaceAttachment) {
 		c.writes.newest.Store(0)
 		c.workspaceGen.Store(att.InitialGen)
 		c.streamGen.Store(att.InitialGen)
-		c.cache.Clear()
-		c.reportInvalidated(nil)
+		c.forgetAll()
 	}
 	c.lease.Store(att.Clone())
+	c.answeredAt.Store(time.Now().UnixNano())
 	c.down.Store(false)
 }
 
@@ -404,6 +406,7 @@ func (c *Client) renew(ctx context.Context) error {
 	}
 	c.observeGen(out.WorkspaceGen)
 	c.renewal.lastAt = time.Now()
+	c.answeredAt.Store(time.Now().UnixNano())
 	c.down.Store(false)
 	return nil
 }
@@ -425,8 +428,8 @@ func (c *Client) revoke() {
 // programs browse and build the tree as if it were a local disk.
 //
 // A mount cannot refuse a directory walk, so the scan-rate limit is off.
-// Cached metadata and file pages are read again after a short time, which
-// bounds how long a change the change stream did not report stays visible.
+// Cached metadata and file pages the host does not report on are read again
+// after a short time, which bounds how long an earlier version stays visible.
 // Writes are no longer flushed to disk on the workspace host one by one:
 // they land in the host's page cache, as on a local disk, and a flush the
 // operating system passes on reaches the host through Sync.
@@ -504,31 +507,37 @@ func (c *Client) Stat(ctx context.Context, mountRelPath string) (kongproto.WSFSS
 		return st, nil
 	}
 	if k := normCacheKey(rootAlias, relPath); k.path != "." && c.awaitListing(ctx, parentKey(k)) {
-		if st, neg, ok := c.cache.GetStat(rootAlias, relPath); ok && !neg {
+		if st, neg, ok := c.cache.GetStat(rootAlias, relPath); ok {
+			if neg {
+				return kongproto.WSFSStat{}, fmt.Errorf("not found (cached)")
+			}
 			return st, nil
 		}
 	}
 	if err := c.checkScanStorm(relPath); err != nil {
 		return kongproto.WSFSStat{}, err
 	}
+	c.notCached()
 	c.lookedUp(mountRelPath)
 	// The host's answer describes the file when the request reached it. A
 	// write made meanwhile knows better, so the answer is kept out of the
 	// cache in that case.
-	since := c.cache.Clock()
+	from := answer{asked: c.cache.Clock()}
 	var out kongproto.WSFSStatOutput
 	err := c.callRPC(ctx, "wsfs.stat", &kongproto.WSFSStatInput{
 		RootAlias: rootAlias,
 		Path:      relPath,
 	}, &out)
+	c.walk.answered(&c.walk.lookups)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "not_found") || strings.Contains(strings.ToLower(err.Error()), "no such file") {
-			c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, kongproto.WSFSStat{}, true, since), mountRelPath)
+			c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, kongproto.WSFSStat{}, true, from), mountRelPath)
 		}
 		return kongproto.WSFSStat{}, err
 	}
 	c.observeGen(out.WorkspaceGen)
-	c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, out.Stat, false, since), mountRelPath)
+	from.gen = out.WorkspaceGen
+	c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, out.Stat, false, from), mountRelPath)
 	return out.Stat, nil
 }
 
@@ -582,7 +591,9 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 	if err := c.checkScanStorm(relPath); err != nil {
 		return nil, err
 	}
+	c.notCached()
 	all, _, err := c.fetchListing(ctx, mountRelPath, 0)
+	c.walk.answered(&c.walk.lists)
 	return all, err
 }
 
@@ -591,7 +602,7 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 // sets no limit.
 func (c *Client) fetchListing(ctx context.Context, mountRelPath string, maxRequests int) (all []kongproto.WSFSDirEntry, whole bool, err error) {
 	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
-	since := c.cache.Clock()
+	from := answer{asked: c.cache.Clock(), reported: true}
 	cursor := 0
 	for requests := 1; ; requests++ {
 		var out kongproto.WSFSReaddirPlusOutput
@@ -605,6 +616,10 @@ func (c *Client) fetchListing(ctx context.Context, mountRelPath string, maxReque
 			return nil, false, err
 		}
 		c.observeGen(out.WorkspaceGen)
+		if requests == 1 {
+			from.gen = out.WorkspaceGen
+		}
+		from.reported = from.reported && out.Reported
 		all = append(all, out.Entries...)
 		if !out.HasMore || out.NextCursor <= cursor {
 			break
@@ -614,28 +629,7 @@ func (c *Client) fetchListing(ctx context.Context, mountRelPath string, maxReque
 		}
 		cursor = out.NextCursor
 	}
-	if rootAlias == "" && relPath == "." {
-		all = append(all, kongproto.WSFSDirEntry{
-			Name: VirtualNoIndexFile,
-			Stat: kongproto.WSFSStat{Name: VirtualNoIndexFile, Kind: kongproto.WSFSKindFile, Size: 0, Mode: 0444, ReadOnly: true},
-		})
-		if len(c.lease.Load().ExtraRoots) > 0 {
-			all = append(all, kongproto.WSFSDirEntry{
-				Name: VirtualExtraDir,
-				Stat: kongproto.WSFSStat{Name: VirtualExtraDir, Kind: kongproto.WSFSKindDir, Mode: 0555, ReadOnly: true},
-			})
-		}
-	}
-	slices.SortFunc(all, func(a, b kongproto.WSFSDirEntry) int {
-		return strings.Compare(a.Name, b.Name)
-	})
-	if changed := c.cache.PutDir(rootAlias, relPath, all, since); len(changed) > 0 {
-		for i, name := range changed {
-			changed[i] = path.Join(mountRelPath, name)
-		}
-		c.reportInvalidated(changed)
-	}
-	return all, true, nil
+	return c.keepListing(mountRelPath, all, from), true, nil
 }
 
 // maxReadAttempts bounds how often a read starts over because the host changed
@@ -661,10 +655,14 @@ func (c *Client) ReadAt(ctx context.Context, mountRelPath string, offset int64, 
 		if statErr == nil && offset >= st.Size {
 			return []byte{}, true, nil
 		}
-		if attempt == 1 && offset == 0 && st.Size <= smallFileBytes {
+		small := attempt == 1 && offset == 0 && st.Size <= smallFileBytes
+		if small {
 			c.smallRead(mountRelPath, c.cache.HasPage(rootAlias, relPath, 0))
 		}
 		data, eof, mixed, err := c.readPages(ctx, mountRelPath, offset, length, st)
+		if small {
+			c.walk.answered(&c.walk.reads)
+		}
 		if err != nil || !mixed || attempt == maxReadAttempts {
 			return data, eof, err
 		}
@@ -683,10 +681,10 @@ func (c *Client) Truncate(ctx context.Context, mountRelPath string, size int64) 
 		DeferSync:    c.osMount.Load(),
 	}, &out)
 	if err != nil {
-		c.recheckMissing(ctx, err, mountRelPath)
+		c.changeFailed(ctx, err, mountRelPath)
 		return err
 	}
-	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
+	c.changed(rootAlias, relPath, &out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return nil
 }
 
@@ -701,10 +699,10 @@ func (c *Client) Mkdir(ctx context.Context, mountRelPath string, mode uint32, al
 		All:       all,
 	}, &out)
 	if err != nil {
-		c.recheckMissing(ctx, err, mountRelPath)
+		c.changeFailed(ctx, err, mountRelPath)
 		return err
 	}
-	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
+	c.changed(rootAlias, relPath, &out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return nil
 }
 
@@ -723,14 +721,15 @@ func (c *Client) Rename(ctx context.Context, oldMountRel, newMountRel string, re
 		Replace:   replace,
 	}, &out)
 	if err != nil {
-		c.recheckMissing(ctx, err, oldMountRel)
+		c.changeFailed(ctx, err, oldMountRel, newMountRel)
 		return err
 	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	// A moved or replaced path takes everything below it along.
-	c.cache.InvalidateTree(oldAlias, oldRel)
-	c.cache.InvalidateTree(newAlias, newRel)
+	c.changed(oldAlias, oldRel, nil, out.WriteSeq, out.WorkspaceGen)
+	if out.Stat != nil {
+		c.changed(newAlias, newRel, out.Stat, out.WriteSeq, out.WorkspaceGen)
+	} else {
+		c.cache.Forget(newAlias, newRel)
+	}
 	return nil
 }
 
@@ -744,12 +743,10 @@ func (c *Client) Remove(ctx context.Context, mountRelPath string, recursive bool
 		Recursive: recursive,
 	}, &out)
 	if err != nil {
-		c.recheckMissing(ctx, err, mountRelPath)
+		c.changeFailed(ctx, err, mountRelPath)
 		return err
 	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	c.cache.InvalidateTree(rootAlias, relPath)
+	c.changed(rootAlias, relPath, nil, out.WriteSeq, out.WorkspaceGen)
 	return nil
 }
 
@@ -766,10 +763,10 @@ func (c *Client) Symlink(ctx context.Context, mountRelPath, target string) (kong
 		Target:    target,
 	}, &out)
 	if err != nil {
-		c.recheckMissing(ctx, err, mountRelPath)
+		c.changeFailed(ctx, err, mountRelPath)
 		return kongproto.WSFSStat{}, err
 	}
-	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
+	c.changed(rootAlias, relPath, &out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return out.Stat, nil
 }
 
@@ -806,10 +803,10 @@ func (c *Client) SetAttr(ctx context.Context, mountRelPath string, req SetAttrRe
 		return st, statErr
 	}
 	if err != nil {
-		c.recheckMissing(ctx, err, mountRelPath)
+		c.changeFailed(ctx, err, mountRelPath)
 		return kongproto.WSFSStat{}, err
 	}
-	c.changed(rootAlias, relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
+	c.changed(rootAlias, relPath, &out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return out.Stat, nil
 }
 
@@ -829,7 +826,15 @@ func (c *Client) SetOnInvalidate(fn func(paths []string)) {
 	c.onInvalMu.Unlock()
 }
 
-// InvalidatePaths drops cache entries for external host mutations (e.g. from workspace_exec).
+// CommandChanged takes in the paths a command on the host changed. What the
+// host reported by itself up to that generation is known already.
+func (c *Client) CommandChanged(paths []string, gen uint64) {
+	if gen == 0 || c.streamGen.Load() < gen {
+		c.InvalidatePaths(paths)
+	}
+}
+
+// InvalidatePaths drops the cached copies of paths that changed on the host.
 func (c *Client) InvalidatePaths(paths []string) {
 	if len(paths) == 0 {
 		return
@@ -842,7 +847,7 @@ func (c *Client) InvalidatePaths(paths []string) {
 // for a mount whose system has forgotten them as well.
 func (c *Client) ForgetBelow(mountRelPath string) {
 	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
-	c.cache.InvalidateTree(rootAlias, relPath)
+	c.cache.Forget(rootAlias, relPath)
 }
 
 // reportInvalidated tells the mount of changed paths. No paths means every

@@ -129,6 +129,53 @@ type WSFSReaddirPlusOutput struct {
 	NextCursor   int            `json:"next_cursor,omitempty"`
 	HasMore      bool           `json:"has_more,omitempty"`
 	WorkspaceGen uint64         `json:"workspace_gen"`
+	// Reported means the host reports every change in this folder, so the
+	// listing stays true until a report says otherwise.
+	Reported bool `json:"reported,omitempty"`
+}
+
+// WSFSTreeInput asks for the listings of the folders the host reports on, from
+// the top down. After is the last folder of the reply before, or empty.
+type WSFSTreeInput struct {
+	WSFSAuth
+	After string `json:"after,omitempty"`
+}
+
+// WSFSTreeFolder is one folder of a `wsfs.tree` reply. Self is only set for the
+// top folder: every other one is an entry of the folder above it.
+type WSFSTreeFolder struct {
+	Path    string         `json:"path"`
+	Self    *WSFSStat      `json:"self,omitempty"`
+	Entries []WSFSDirEntry `json:"entries"`
+}
+
+type WSFSTreeOutput struct {
+	Folders      []WSFSTreeFolder `json:"folders"`
+	HasMore      bool             `json:"has_more,omitempty"`
+	WorkspaceGen uint64           `json:"workspace_gen"`
+}
+
+// WSFSReadFilesInput asks for several small files of the workspace at once.
+// AtStart asks for those that agents read when they start: the host knows which
+// ones the project has.
+type WSFSReadFilesInput struct {
+	WSFSAuth
+	Paths   []string `json:"paths,omitempty"`
+	AtStart bool     `json:"at_start,omitempty"`
+}
+
+// WSFSFileContent is one whole file.
+type WSFSFileContent struct {
+	Path string   `json:"path"`
+	Data []byte   `json:"data"`
+	Stat WSFSStat `json:"stat"`
+}
+
+// WSFSReadFilesOutput leaves out the files that could not be read, that are not
+// small, and those there was no more room for.
+type WSFSReadFilesOutput struct {
+	Files        []WSFSFileContent `json:"files"`
+	WorkspaceGen uint64            `json:"workspace_gen"`
 }
 
 type WSFSReadInput struct {
@@ -195,8 +242,10 @@ type WSFSRenameInput struct {
 }
 
 type WSFSRenameOutput struct {
-	WriteSeq     uint64 `json:"write_seq"`
-	WorkspaceGen uint64 `json:"workspace_gen"`
+	// Stat is what is at the new path now.
+	Stat         *WSFSStat `json:"stat,omitempty"`
+	WriteSeq     uint64    `json:"write_seq"`
+	WorkspaceGen uint64    `json:"workspace_gen"`
 }
 
 type WSFSRemoveInput struct {
@@ -284,6 +333,19 @@ type WSFSChangeEvent struct {
 	OriginAttachmentID string   `json:"origin_attachment_id,omitempty"`
 	OriginWriteSeq     uint64   `json:"origin_write_seq,omitempty"`
 	Reset              bool     `json:"reset,omitempty"`
+	// Stats says what the changed paths look like now, so that nobody has to
+	// ask. A changed path without one has to be asked for again.
+	Stats []WSFSChangedStat `json:"stats,omitempty"`
+}
+
+// WSFSChangedStat is what a path looks like after a change.
+type WSFSChangedStat struct {
+	Path string `json:"path"`
+	// Stat is nil when nothing is there any more.
+	Stat *WSFSStat `json:"stat,omitempty"`
+	// Folder means only the folder's own date changed, because of what
+	// happened in it. The path is then not one of ChangedPaths.
+	Folder bool `json:"folder,omitempty"`
 }
 
 // WorkspaceExecInput executes a command on the Workspace Host after the causal write_seq barrier.

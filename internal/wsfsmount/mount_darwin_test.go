@@ -109,7 +109,9 @@ func TestParsePluginkitElection(t *testing.T) {
 // report it as off while the report came from the pluginkit tag alone: on
 // macOS 26 a file system module is listed without any tag, so the user's
 // own record has to be read. On macOS 27 the tag says "+" for a module that
-// is off too, so a device reported ready while every mount failed.
+// is off too, so a device reported ready while every mount failed. Another Mac
+// with macOS 27 prints no tag and keeps the record from Kong: it reported off
+// for a module that was on.
 func TestFSKitReportedStateAsksWhatThePluginkitLineLeavesOpen(t *testing.T) {
 	const listed = "     app.kong.fskit((null))\t7B9C1C30\t2026-12-11 02:21:17 +0000\t" + testFSKitAppex + "\n"
 	const electedLine = "+    app.kong.fskit(1.0)\t7B9C1C30\t2026-12-11 02:21:17 +0000\t" + testFSKitAppex + "\n"
@@ -125,7 +127,8 @@ func TestFSKitReportedStateAsksWhatThePluginkitLineLeavesOpen(t *testing.T) {
 	}{
 		{name: "turned on", out: listed, choice: fskitModuleReady, asked: "record", registered: true, want: fskitModuleReady},
 		{name: "turned off", out: listed, choice: fskitModuleOff, asked: "record", registered: true, want: fskitModuleOff},
-		{name: "record unreadable", out: listed, choice: fskitModuleUnknown, asked: "record", registered: true, want: fskitModuleUnknown},
+		{name: "record unreadable and on", out: listed, choice: fskitModuleUnknown, mount: fskitModuleReady, asked: "record, mount", registered: true, want: fskitModuleReady},
+		{name: "record unreadable and off", out: listed, choice: fskitModuleUnknown, mount: fskitModuleOff, asked: "record, mount", registered: true, want: fskitModuleOff},
 		{name: "elected and on", out: electedLine, choice: fskitModuleOff, mount: fskitModuleReady, asked: "mount", registered: true, want: fskitModuleReady},
 		{name: "elected and off", out: electedLine, choice: fskitModuleReady, mount: fskitModuleOff, asked: "mount", registered: true, want: fskitModuleOff},
 		{name: "not elected", out: ignoredLine, choice: fskitModuleReady, mount: fskitModuleReady, registered: true, want: fskitModuleOff},
@@ -141,7 +144,7 @@ func TestFSKitReportedStateAsksWhatThePluginkitLineLeavesOpen(t *testing.T) {
 				}
 				return tc.choice
 			}, func() fskitModuleState {
-				asked = "mount"
+				asked = strings.TrimPrefix(asked+", mount", ", ")
 				return tc.mount
 			})
 			if registered != tc.registered || state != tc.want || asked != tc.asked {

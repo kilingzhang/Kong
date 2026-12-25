@@ -342,7 +342,6 @@ func (m *runnerMountManager) borrow(ctx context.Context, device, sessionID strin
 			return out.Attachment, err
 		},
 		Working:   func() bool { return srv.agent.LoanState(sessionID).Working },
-		OnAway:    func() { srv.agent.ProjectHostAway(sessionID, srv.deviceName(device)) },
 		OnRevoked: func() { srv.folderWithdrawn(device, sessionID, att.AttachmentID) },
 	})
 	handle, err := m.mounter.Mount(ctx, client, att.RepoName)

@@ -119,31 +119,50 @@ func StartingTexts(root string) []string {
 
 func eachText(root string, visit func(rel string, head map[string]any)) {
 	for _, folder := range []string{"skills", "commands", "agents"} {
-		base := filepath.Join(root, ".claude", folder)
-		_ = filepath.WalkDir(base, func(file string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
+		textsIn(root, ".claude/"+folder, nil, func(rel string) {
+			if !strings.EqualFold(path.Ext(rel), ".md") {
+				return
 			}
-			rel, relErr := filepath.Rel(root, file)
-			if relErr != nil {
-				return nil
+			if head := readHead(filepath.Join(root, filepath.FromSlash(rel))); head != nil {
+				visit(rel, head)
 			}
-			depth := strings.Count(filepath.ToSlash(rel), "/")
-			if entry.IsDir() {
-				if strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" || depth > 6 {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if folder == "skills" && !strings.EqualFold(entry.Name(), "SKILL.md") || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
-				return nil
-			}
-			if head := readHead(file); head != nil {
-				visit(filepath.ToSlash(rel), head)
-			}
-			return nil
 		})
 	}
+}
+
+// textsIn visits the files below a folder where agents look for texts, except
+// what hidden names. Of a skill that is its head file, or the link to a skill that
+// is somewhere else: the rest is only read once the skill is used.
+func textsIn(root, folder string, hidden func(rel string) bool, visit func(rel string)) {
+	_ = filepath.WalkDir(filepath.Join(root, filepath.FromSlash(folder)), func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, file)
+		if relErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if hidden != nil && hidden(rel) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		names := strings.Split(rel, "/")
+		if entry.IsDir() {
+			if len(names) > 1 && strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" || len(names) > 7 {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		linked := len(names) == 3 && entry.Type()&fs.ModeSymlink != 0
+		if len(names) > 1 && names[1] == "skills" && !strings.EqualFold(entry.Name(), "SKILL.md") && !linked {
+			return nil
+		}
+		visit(rel)
+		return nil
+	})
 }
 
 func readHead(file string) map[string]any {

@@ -326,9 +326,9 @@ func (c *Client) writeChunkWithIdem(ctx context.Context, req writeChunkRequest) 
 		DeferSync:      c.osMount.Load(),
 	}, &out)
 	if err != nil {
-		c.recheckMissing(ctx, err, req.mountPath)
+		c.changeFailed(ctx, err, req.mountPath)
 		return err
 	}
-	c.changed(req.rootAlias, req.relPath, out.Stat, out.WriteSeq, out.WorkspaceGen)
+	c.changed(req.rootAlias, req.relPath, &out.Stat, out.WriteSeq, out.WorkspaceGen)
 	return nil
 }

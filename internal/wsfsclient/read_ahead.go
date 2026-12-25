@@ -65,7 +65,7 @@ func (c *Client) fetchPiece(mountRelPath string, index int64, slots chan struct{
 	since := c.cache.Clock()
 	c.pieces.mu.Lock()
 	defer c.pieces.mu.Unlock()
-	if f := c.pieces.underWay[key]; f != nil && f.since == since {
+	if f := c.pieces.underWay[key]; f != nil && !c.cache.Outdated(key.file.rootAlias, key.file.path, f.since) {
 		return f
 	}
 	holds := false
@@ -83,27 +83,117 @@ func (c *Client) fetchPiece(mountRelPath string, index int64, slots chan struct{
 		if !holds {
 			slots <- struct{}{}
 		}
-		f.err = c.callRPC(c.pieces.ctx, "wsfs.read", &kongproto.WSFSReadInput{
-			RootAlias: rootAlias,
-			Path:      relPath,
-			Offset:    index * pieceBytes,
-			Length:    pieceBytes,
-		}, &f.out)
+		c.readPiece(key, f)
 		<-slots
-		changed := false
-		if f.err == nil {
-			c.observeGen(f.out.WorkspaceGen)
-			changed = c.cache.PutPage(rootAlias, relPath, index*piecePages, f.out.Data, f.out.Stat, since)
-		}
-		c.pieces.mu.Lock()
-		if c.pieces.underWay[key] == f {
-			delete(c.pieces.underWay, key)
-		}
-		c.pieces.mu.Unlock()
-		close(f.done)
-		c.reportChanged(changed, mountRelPath)
+		c.arrived(mountRelPath, key, f)
 	}()
 	return f
+}
+
+func (c *Client) readPiece(key pieceKey, f *pieceFetch) {
+	f.err = c.callRPC(c.pieces.ctx, "wsfs.read", &kongproto.WSFSReadInput{
+		RootAlias: key.file.rootAlias,
+		Path:      key.file.path,
+		Offset:    key.index * pieceBytes,
+		Length:    pieceBytes,
+	}, &f.out)
+}
+
+// arrived caches a piece and gives it to everyone who waits for it.
+func (c *Client) arrived(mountRelPath string, key pieceKey, f *pieceFetch) {
+	changed := false
+	if f.err == nil {
+		c.observeGen(f.out.WorkspaceGen)
+		changed = c.keepPages(key.file.rootAlias, key.file.path, key.index*piecePages, f.out.Data, f.out.Stat, answer{asked: f.since, gen: f.out.WorkspaceGen})
+	}
+	c.pieces.mu.Lock()
+	if c.pieces.underWay[key] == f {
+		delete(c.pieces.underWay, key)
+	}
+	c.pieces.mu.Unlock()
+	close(f.done)
+	c.reportChanged(changed, mountRelPath)
+}
+
+// fetchFiles fetches whole small files that a program is about to read, all in
+// one request. A program that comes to one of them meanwhile waits for it.
+func (c *Client) fetchFiles(files []string) {
+	c.walk.mu.Lock()
+	oneByOne := c.walk.oneByOne
+	c.walk.mu.Unlock()
+	if oneByOne || len(files) == 1 {
+		for i, file := range files {
+			if c.fetchPiece(file, 0, c.walk.slots, true) == nil {
+				for _, left := range files[i:] {
+					c.walk.release(mountKey(left))
+				}
+				return
+			}
+		}
+		return
+	}
+	select {
+	case c.walk.slots <- struct{}{}:
+	default:
+		for _, file := range files {
+			c.walk.release(mountKey(file))
+		}
+		return
+	}
+	in := &kongproto.WSFSReadFilesInput{}
+	fetches := make(map[string]*pieceFetch, len(files))
+	since := c.cache.Clock()
+	c.pieces.mu.Lock()
+	for _, file := range files {
+		k := mountKey(file)
+		// An extra root is not part of the workspace such a request reads.
+		if key := (pieceKey{file: k}); k.rootAlias == "" && c.pieces.underWay[key] == nil {
+			f := &pieceFetch{done: make(chan struct{}), since: since}
+			c.pieces.underWay[key] = f
+			fetches[k.path] = f
+			in.Paths = append(in.Paths, k.path)
+		}
+	}
+	c.pieces.mu.Unlock()
+	if len(in.Paths) == 0 {
+		<-c.walk.slots
+		return
+	}
+	go func() {
+		var out kongproto.WSFSReadFilesOutput
+		err := c.callRPC(c.pieces.ctx, "wsfs.read_files", in, &out)
+		<-c.walk.slots
+		if ClassifyError(err) == ErrorKindUnsupported {
+			c.walk.mu.Lock()
+			c.walk.oneByOne = true
+			c.walk.mu.Unlock()
+			err = nil
+		}
+		for _, file := range out.Files {
+			if f := fetches[file.Path]; f != nil {
+				delete(fetches, file.Path)
+				f.out = kongproto.WSFSReadOutput{Data: file.Data, EOF: true, Stat: file.Stat, WorkspaceGen: out.WorkspaceGen}
+				c.arrived(file.Path, pieceKey{file: pathKey{path: file.Path}}, f)
+			}
+		}
+		// What the reply left out is asked for by itself: a program may be
+		// waiting for it.
+		for p, f := range fetches {
+			key := pieceKey{file: pathKey{path: p}}
+			if err != nil {
+				f.err = err
+				c.walk.release(key.file)
+				c.arrived(p, key, f)
+				continue
+			}
+			go func() {
+				c.pieces.slots <- struct{}{}
+				c.readPiece(key, f)
+				<-c.pieces.slots
+				c.arrived(p, key, f)
+			}()
+		}
+	}()
 }
 
 // readPages reads a range, from the cache where it can, and otherwise in pieces

@@ -19,14 +19,15 @@ import (
 // for itself, so nothing gets older here than it could before.
 
 const (
-	// walkWindow is how close together two requests of the same sort must be
-	// to count as a program going through files.
+	// walkWindow is how soon after an answer the next request of the same sort
+	// must come to count as a program going through files.
 	walkWindow = 2 * time.Second
 	// smallFileBytes is the largest file fetched ahead: one page.
 	smallFileBytes = DefaultPageBytes
-	// aheadFiles and aheadBytes bound what is fetched past the file a
-	// program reads.
-	aheadFiles = 32
+	// The first files fetched past the one a program reads are firstAhead,
+	// and twice as many each time after, up to aheadFiles and aheadBytes.
+	firstAhead = 16
+	aheadFiles = 192
 	aheadBytes = 512 << 10
 	// aheadFolders bounds the listings fetched below a folder, and next to it.
 	aheadFolders = 16
@@ -45,6 +46,8 @@ type pace struct {
 	last  time.Time
 	of    pathKey
 	until time.Time
+	// going tells whether the last request found a program under way.
+	going bool
 }
 
 // step notes a request for k and tells whether a program is under way. A
@@ -54,7 +57,20 @@ func (p *pace) step(k pathKey, now time.Time) bool {
 		p.until = now.Add(walkWindow)
 	}
 	p.last, p.of = now, k
-	return now.Before(p.until)
+	p.going = now.Before(p.until)
+	return p.going
+}
+
+// answered notes that a program got its answer. It could not ask for the next
+// file before that, however long the road is.
+func (w *walkAhead) answered(p *pace) {
+	now := time.Now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p.last = now
+	if p.going {
+		p.until = now.Add(walkWindow)
+	}
 }
 
 type walkAhead struct {
@@ -64,6 +80,12 @@ type walkAhead struct {
 	// reads is the pace of small files that had to be fetched, and lists of
 	// the folders a program listed.
 	reads, lists pace
+	// ahead is how many files are fetched past the one a program reads.
+	// readIn is the folder it read in last, and crossing tells that it goes
+	// from one folder to the next.
+	ahead    int
+	readIn   pathKey
+	crossing bool
 	// lookups is the pace of files looked up one by one, by folder.
 	lookupIn pathKey
 	lookups  pace
@@ -72,6 +94,8 @@ type walkAhead struct {
 	// asked holds what was fetched ahead and when, so that nothing is
 	// fetched twice while its copy could still be good.
 	asked map[pathKey]time.Time
+	// oneByOne is set when the host cannot send several files in one reply.
+	oneByOne bool
 	// long holds the folders that take several requests to list.
 	long map[pathKey]time.Time
 }
@@ -117,12 +141,19 @@ func (c *Client) smallRead(mountRelPath string, cached bool) {
 	k := mountKey(mountRelPath)
 	now := time.Now()
 	c.walk.mu.Lock()
-	walking := now.Before(c.walk.reads.until)
+	before := now.Before(c.walk.reads.until)
+	walking := before
 	if !cached {
 		walking = c.walk.reads.step(k, now)
 	} else if walking {
 		c.walk.reads.until = now.Add(walkWindow)
 	}
+	if !before {
+		c.walk.ahead, c.walk.crossing = firstAhead, false
+	} else if c.walk.readIn != parentKey(k) {
+		c.walk.crossing = true
+	}
+	c.walk.readIn = parentKey(k)
 	c.walk.mu.Unlock()
 	if walking {
 		c.filesAhead(path.Dir(mountRelPath), path.Base(mountRelPath))
@@ -130,34 +161,79 @@ func (c *Client) smallRead(mountRelPath string, cached bool) {
 }
 
 // filesAhead fetches the small files that follow name in a folder, and first
-// the listing of the folder when there is none.
+// the listing of the folder when there is none. It waits until half of those it
+// fetched before are used up, so that they travel many at a time.
 func (c *Client) filesAhead(dir, name string) {
-	rootAlias, relPath, _ := ParseVirtualPath(dir)
-	next, listed := c.cache.Following(rootAlias, relPath, name, aheadFiles, func(st kongproto.WSFSStat) bool {
-		return st.Kind == kongproto.WSFSKindFile && st.Size > 0 && st.Size <= smallFileBytes && !st.OnDemandOnly
-	})
+	c.walk.mu.Lock()
+	limit := max(c.walk.ahead, firstAhead)
+	crossing := c.walk.crossing
+	c.walk.mu.Unlock()
+	next, listed := c.smallFilesAfter(dir, name, limit)
 	if !listed {
 		c.listAhead(dir, func() { c.filesAhead(dir, name) })
 		return
 	}
+	if crossing && len(next) < limit {
+		parent := path.Dir(path.Clean(dir))
+		rootAlias, relPath, _ := ParseVirtualPath(parent)
+		folders, _ := c.cache.Following(rootAlias, relPath, path.Base(dir), aheadFolders, isFolder)
+		for _, folder := range folders {
+			if len(next) >= limit {
+				break
+			}
+			more, _ := c.smallFilesAfter(path.Join(parent, folder.Name), "", limit-len(next))
+			next = append(next, more...)
+		}
+	}
+	missing := make([]string, 0, len(next))
 	left := int64(aheadBytes)
-	for _, entry := range next {
-		if left -= entry.Stat.Size; left < 0 {
-			return
-		}
-		file := path.Join(dir, entry.Name)
-		if _, _, special := ParseVirtualPath(file); special != "" {
-			continue
-		}
-		k := mountKey(file)
+	for i, file := range next {
+		k := mountKey(file.path)
 		if c.cache.HasPage(k.rootAlias, k.path, 0) || !c.walk.claim(k) {
 			continue
 		}
-		if c.fetchPiece(file, 0, c.walk.slots, true) == nil {
+		if len(missing) == 0 && i >= limit/2 {
 			c.walk.release(k)
 			return
 		}
+		if left -= file.size; left < 0 {
+			c.walk.release(k)
+			break
+		}
+		missing = append(missing, file.path)
 	}
+	if len(missing) == 0 {
+		return
+	}
+	c.walk.mu.Lock()
+	c.walk.ahead = min(2*limit, aheadFiles)
+	c.walk.mu.Unlock()
+	c.fetchFiles(missing)
+}
+
+type smallFile struct {
+	path string
+	size int64
+}
+
+func isFolder(st kongproto.WSFSStat) bool {
+	return st.Kind == kongproto.WSFSKindDir && !st.OnDemandOnly
+}
+
+// smallFilesAfter lists the small files of a folder after name, or returns false
+// when its listing is not cached.
+func (c *Client) smallFilesAfter(dir, name string, limit int) (files []smallFile, listed bool) {
+	rootAlias, relPath, _ := ParseVirtualPath(dir)
+	entries, listed := c.cache.Following(rootAlias, relPath, name, limit, func(st kongproto.WSFSStat) bool {
+		return st.Kind == kongproto.WSFSKindFile && st.Size > 0 && st.Size <= smallFileBytes && !st.OnDemandOnly
+	})
+	for _, entry := range entries {
+		file := path.Join(dir, entry.Name)
+		if _, _, special := ParseVirtualPath(file); special == "" {
+			files = append(files, smallFile{file, entry.Stat.Size})
+		}
+	}
+	return files, listed
 }
 
 // lookedUp notes that a file had to be looked up by itself. The second one in
@@ -203,9 +279,7 @@ func (c *Client) folderListed(mountRelPath string) {
 
 func (c *Client) foldersAhead(dir, name string) {
 	rootAlias, relPath, _ := ParseVirtualPath(dir)
-	next, _ := c.cache.Following(rootAlias, relPath, name, aheadFolders, func(st kongproto.WSFSStat) bool {
-		return st.Kind == kongproto.WSFSKindDir && !st.OnDemandOnly
-	})
+	next, _ := c.cache.Following(rootAlias, relPath, name, aheadFolders, isFolder)
 	for _, entry := range next {
 		folder := path.Join(dir, entry.Name)
 		if _, _, special := ParseVirtualPath(folder); special != "" {

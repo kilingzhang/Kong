@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/projectsetup"
 	"kong/internal/wsfs"
 	"kong/internal/wsfsclient"
 	"kong/internal/wsfsmount"
@@ -47,6 +48,25 @@ func (t *leaseTransport) Call(_ context.Context, method string, in any, out any)
 			return err
 		}
 		result, err = t.store.ReaddirPlus(req)
+	case "wsfs.tree":
+		var req kongproto.WSFSTreeInput
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return err
+		}
+		result, err = t.store.Tree(req)
+	case "wsfs.read_files":
+		var req kongproto.WSFSReadFilesInput
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return err
+		}
+		if req.AtStart {
+			lease, err := t.store.Authorize(req.AttachmentID, req.CapabilityToken)
+			if err != nil {
+				return err
+			}
+			req.Paths = projectsetup.ReadAtStart(lease.RootPath)
+		}
+		result, err = t.store.ReadFiles(req)
 	case "wsfs.read", "wsfs.read_bulk":
 		var req kongproto.WSFSReadInput
 		if err := json.Unmarshal(raw, &req); err != nil {

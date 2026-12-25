@@ -130,7 +130,7 @@ func TestReadAfterAWriteDoesNotJoinAnOlderPiece(t *testing.T) {
 	c, tr, _ := newRoadClient(t, pieceBytes)
 	old := c.fetchPiece("pic.png", 0, c.pieces.slots, false)
 	time.Sleep(tr.roundTrip / 4)
-	c.cache.InvalidatePath("", "pic.png")
+	c.cache.Forget("", "pic.png")
 	if c.fetchPiece("pic.png", 0, c.pieces.slots, false) == old {
 		t.Fatal("joined a request that left before the change")
 	}

@@ -297,6 +297,61 @@ func TestFSKitBridgeRemembersServedFilesWithinItsLimit(t *testing.T) {
 	}
 }
 
+// After a break in the connection the host reports every file at once, and the
+// kernel is only bothered with those that changed.
+func TestFSKitKernelRefreshLeavesFilesThatAreAsTheKernelHoldsThem(t *testing.T) {
+	const name = "a.txt"
+	_, r := newAnsweringRefresh(t, nil)
+	host := kongproto.WSFSStat{Kind: kongproto.WSFSKindFile, Size: 5, ModTimeUnixMs: 1_700_000_000_000}
+	r.stat = func(context.Context, string) (kongproto.WSFSStat, error) { return host, nil }
+	r.kinds.note(name, kongproto.WSFSKindFile)
+	file := filepath.Join(r.mountRoot, name)
+	if err := os.WriteFile(file, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	untouched := time.Unix(1_600_000_000, 0)
+	corrects := func(when string, want bool) {
+		t.Helper()
+		if err := os.Chtimes(file, untouched, untouched); err != nil {
+			t.Fatal(err)
+		}
+		r.refreshOne(context.Background(), name)
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := !info.ModTime().Equal(untouched); got != want {
+			t.Fatalf("%s: corrected %v, want %v", when, got, want)
+		}
+	}
+	// settle puts the last correction far enough back.
+	settle := func() {
+		was := r.kinds.corrected[name]
+		was.at = was.at.Add(-2 * fskitSameTimeSpan)
+		r.kinds.corrected[name] = was
+	}
+	corrects("the first report", true)
+	corrects("a second report at once, which may be a change with the same date", true)
+	settle()
+	corrects("the same state again", false)
+	host.ModTimeUnixMs++
+	corrects("another date", true)
+	settle()
+	host.Size++
+	corrects("another size", true)
+	settle()
+	r.kinds.outOfStep(name)
+	corrects("after a program wrote to the file", true)
+	settle()
+	other := host
+	other.Size += 10
+	r.kinds.told(name, other)
+	corrects("after the kernel heard of another state", true)
+	settle()
+	r.kinds.created(name, kongproto.WSFSKindFile)
+	corrects("after the file was made anew", true)
+}
+
 // fskitRefreshSize reads the size back the way the extension does. The
 // extension has its own copy; this one is what the test checks against.
 func fskitRefreshSize(atime time.Time) int64 {

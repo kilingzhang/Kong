@@ -442,6 +442,7 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 			return fskitFailure(err)
 		}
 		b.kinds.note(req.Path, st.Kind)
+		b.kinds.told(req.Path, st)
 		return fskitBridgeResp{OK: true, Stat: &st}
 	case "readdir":
 		return b.readdirPage(ctx, req)
@@ -459,6 +460,7 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		return fskitReadResp(data)
 	case "write":
 		b.noteServed(req.Path)
+		b.kinds.outOfStep(req.Path)
 		raw, err := base64.StdEncoding.DecodeString(req.DataB64)
 		if err != nil {
 			return fskitBridgeResp{OK: false, Error: err.Error(), Errno: "EINVAL"}
@@ -478,6 +480,7 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		if req.Size < 0 {
 			return fskitBridgeResp{OK: false, Error: "negative file size", Errno: "EINVAL"}
 		}
+		b.kinds.outOfStep(req.Path)
 		if err := b.client.Truncate(ctx, req.Path, req.Size); err != nil {
 			return fskitFailure(err)
 		}
@@ -499,6 +502,7 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		b.kinds.created(req.Path, kongproto.WSFSKindSymlink)
 		return fskitBridgeResp{OK: true}
 	case "setattr":
+		b.kinds.outOfStep(req.Path)
 		if _, err := b.client.SetAttr(ctx, req.Path, wsfsclient.SetAttrRequest{
 			Mode:             req.Mode,
 			AccessTimeUnixMs: req.AtimeMs,
@@ -727,17 +731,25 @@ func bundledFSKitAppexPath() (string, bool) {
 // builds derive it from the host app's bundle identifier, so the constant is
 // only the default for a bundle whose Info.plist cannot be read.
 func fskitBundleIdentifier(appex string) string {
-	out, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-",
-		filepath.Join(appex, "Contents", "Info.plist")).Output()
+	out, err := askSystemProgram("/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-",
+		filepath.Join(appex, "Contents", "Info.plist"))
 	if id := strings.TrimSpace(string(out)); err == nil && id != "" {
 		return id
 	}
 	return fskitBundleID
 }
 
+// askSystemProgram returns what a program of the system prints. A program that
+// does not answer must not keep Kong waiting for ever.
+func askSystemProgram(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), fskitAnswerTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
 // pluginkitLines returns what pluginkit prints for the module.
 func pluginkitLines(bundleID string) (string, error) {
-	out, err := exec.Command("/usr/bin/pluginkit", "-m", "-v", "-D", "-i", bundleID).Output()
+	out, err := askSystemProgram("/usr/bin/pluginkit", "-m", "-v", "-D", "-i", bundleID)
 	if err != nil {
 		return "", fmt.Errorf("query %s: %w", bundleID, err)
 	}
@@ -785,20 +797,22 @@ func parsePluginkitElection(out, appex string) (registered, elected, tagged bool
 // extension pluginkit does not list is not registered, and one it lists as
 // not elected is off. Neither of the other lines says that the module is on.
 // macOS 26 prints no choice for file system modules, so the user's own record
-// is read. macOS 27 prints "+" for a module whose switch is off as well, and
-// keeps that record from other programs, so the system is asked to mount.
+// is read. macOS 27 keeps that record from other programs, prints no choice on
+// some Macs, and prints "+" on others for a module whose switch is off as well,
+// so the system is asked to mount.
 func fskitReportedState(out, appex string, userChoice func(id string) fskitModuleState, mountAnswer func() fskitModuleState) (registered bool, state fskitModuleState) {
 	registered, elected, tagged := parsePluginkitElection(out, appex)
 	switch {
 	case !registered:
 		return false, fskitModuleUnknown
-	case !tagged:
-		return true, userChoice(fskitBundleIdentifier(appex))
-	case elected:
-		return true, mountAnswer()
-	default:
+	case tagged && !elected:
 		return true, fskitModuleOff
+	case !tagged:
+		if choice := userChoice(fskitBundleIdentifier(appex)); choice != fskitModuleUnknown {
+			return true, choice
+		}
 	}
+	return true, mountAnswer()
 }
 
 const (
@@ -873,7 +887,7 @@ func fskitUserChoice(bundleID, listPath string) fskitModuleState {
 	if listPath == "" {
 		return fskitModuleUnknown
 	}
-	out, err := exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", listPath).Output()
+	out, err := askSystemProgram("/usr/bin/plutil", "-convert", "json", "-o", "-", listPath)
 	if err != nil {
 		return fskitModuleUnknown
 	}

@@ -123,28 +123,3 @@ func TestAMountEndsWhenTheHostDoesNotLendTheFolderAgain(t *testing.T) {
 		t.Fatal("the client goes on")
 	}
 }
-
-// A turn cannot wait for ever for the computer that has its files.
-func TestAHostThatStaysAwayIsReportedOnce(t *testing.T) {
-	var away atomic.Int32
-	cli, tr := newReattachingClient(t, Options{
-		AwayAfter: 2 * time.Second,
-		OnAway:    func() { away.Add(1) },
-		Reattach: func(context.Context) (kongproto.WorkspaceAttachment, error) {
-			return kongproto.WorkspaceAttachment{}, ErrLinkDown
-		},
-	})
-	tr.mu.Lock()
-	tr.offline = true
-	tr.mu.Unlock()
-	_, _ = cli.Stat(context.Background(), "a.txt")
-	for deadline := time.Now().Add(10 * time.Second); away.Load() == 0; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("nobody was told that the host stays away")
-		}
-	}
-	time.Sleep(renewRetryInterval + time.Second)
-	if away.Load() != 1 || cli.Ended() {
-		t.Fatalf("told %d times, ended %v: the mount has to wait for the host", away.Load(), cli.Ended())
-	}
-}

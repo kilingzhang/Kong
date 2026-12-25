@@ -4,13 +4,11 @@ package wsfs
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -89,156 +87,19 @@ func (s *LeaseStore) Stat(in kongproto.WSFSStatInput) (kongproto.WSFSStatOutput,
 			symTarget, _ = os.Readlink(t.absHostPath)
 		}
 	} else {
-		info, err = t.root.Lstat(t.rel)
-		if err == nil && lease.watchHanded(t, info) || errors.Is(err, fs.ErrNotExist) && lease.watchAsked(t) {
-			info, err = t.root.Lstat(t.rel)
+		st, err := lease.statTarget(t)
+		if err != nil {
+			return kongproto.WSFSStatOutput{}, err
 		}
-		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
-			symTarget, _ = t.root.Readlink(t.rel)
-		}
+		return kongproto.WSFSStatOutput{Stat: st, WorkspaceGen: lease.watcher.currentGen()}, nil
 	}
 	if err != nil {
 		return kongproto.WSFSStatOutput{}, err
 	}
-	name := filepath.Base(t.rel)
-	if t.rel == "." {
-		name = lease.Attachment.RepoName
-	}
 	return kongproto.WSFSStatOutput{
-		Stat:         fileInfoToStat(name, info, t.readOnly, symTarget),
+		Stat:         fileInfoToStat(filepath.Base(t.rel), info, t.readOnly, symTarget),
 		WorkspaceGen: lease.watcher.currentGen(),
 	}, nil
-}
-
-// ReaddirPlus implements `wsfs.readdir_plus`.
-func (s *LeaseStore) ReaddirPlus(in kongproto.WSFSReaddirPlusInput) (kongproto.WSFSReaddirPlusOutput, error) {
-	lease, err := s.Authorize(in.AttachmentID, in.CapabilityToken)
-	if err != nil {
-		return kongproto.WSFSReaddirPlusOutput{}, err
-	}
-	t, err := lease.resolveTarget(in.RootAlias, in.Path, false)
-	if err != nil {
-		return kongproto.WSFSReaddirPlusOutput{}, err
-	}
-	limit := in.Limit
-	if limit <= 0 || limit > kongproto.WSFSDefaultReaddirLimit {
-		limit = kongproto.WSFSDefaultReaddirLimit
-	}
-	cursor := max(in.Cursor, 0)
-
-	if t.virtualGitSub != "" {
-		entries, err := lease.virtualGitReaddir(t.virtualGitSub)
-		if err != nil {
-			return kongproto.WSFSReaddirPlusOutput{}, err
-		}
-		return paginateDirEntries(entries, cursor, limit, lease.watcher.currentGen()), nil
-	}
-
-	var dirEntries []fs.DirEntry
-	if t.isWildcard {
-		if t.absHostPath == "" {
-			entries := windowsDriveEntries()
-			return paginateDirEntries(entries, cursor, limit, lease.watcher.currentGen()), nil
-		}
-		dirEntries, err = os.ReadDir(t.absHostPath)
-	} else {
-		f, openErr := t.root.Open(t.rel)
-		if openErr != nil {
-			return kongproto.WSFSReaddirPlusOutput{}, openErr
-		}
-		dirEntries, err = f.ReadDir(-1)
-		_ = f.Close()
-	}
-	if err != nil {
-		return kongproto.WSFSReaddirPlusOutput{}, err
-	}
-
-	entries := make([]kongproto.WSFSDirEntry, 0, len(dirEntries)+1)
-	for _, de := range dirEntries {
-		name := de.Name()
-		if t.rootAlias == "" && t.rel == "." && name == ".git" {
-			gitStat, gErr := lease.virtualGitStat(".")
-			if gErr == nil {
-				entries = append(entries, kongproto.WSFSDirEntry{Name: ".git", Stat: gitStat})
-			}
-			continue
-		}
-		entryRel := name
-		if t.rel != "." {
-			entryRel = t.rel + "/" + name
-		}
-		if t.rootAlias == "" && lease.withholds(entryRel) {
-			continue
-		}
-		var info fs.FileInfo
-		var symTarget string
-		if t.isWildcard {
-			full := filepath.Join(t.absHostPath, name)
-			info, err = os.Lstat(full)
-			if err == nil && info.Mode()&fs.ModeSymlink != 0 {
-				symTarget, _ = os.Readlink(full)
-			}
-		} else {
-			info, err = t.root.Lstat(entryRel)
-			if err == nil && len(dirEntries) <= maxWatchedListing {
-				entry := t
-				entry.rel = entryRel
-				if lease.watchHanded(entry, info) {
-					info, err = t.root.Lstat(entryRel)
-				}
-			}
-			if err == nil && info.Mode()&fs.ModeSymlink != 0 {
-				symTarget, _ = t.root.Readlink(entryRel)
-			}
-		}
-		if err != nil {
-			continue
-		}
-		entries = append(entries, kongproto.WSFSDirEntry{
-			Name: name,
-			Stat: fileInfoToStat(name, info, t.readOnly, symTarget),
-		})
-	}
-	slices.SortFunc(entries, func(a, b kongproto.WSFSDirEntry) int {
-		return strings.Compare(a.Name, b.Name)
-	})
-	return paginateDirEntries(entries, cursor, limit, lease.watcher.currentGen()), nil
-}
-
-func paginateDirEntries(entries []kongproto.WSFSDirEntry, cursor, limit int, gen uint64) kongproto.WSFSReaddirPlusOutput {
-	if cursor >= len(entries) {
-		return kongproto.WSFSReaddirPlusOutput{
-			Entries:      []kongproto.WSFSDirEntry{},
-			WorkspaceGen: gen,
-		}
-	}
-	end := min(cursor+limit, len(entries))
-	hasMore := end < len(entries)
-	nextCursor := 0
-	if hasMore {
-		nextCursor = end
-	}
-	return kongproto.WSFSReaddirPlusOutput{
-		Entries:      entries[cursor:end],
-		NextCursor:   nextCursor,
-		HasMore:      hasMore,
-		WorkspaceGen: gen,
-	}
-}
-
-func windowsDriveEntries() []kongproto.WSFSDirEntry {
-	var entries []kongproto.WSFSDirEntry
-	for ch := byte('A'); ch <= 'Z'; ch++ {
-		driveRoot := string(ch) + `:\`
-		if info, err := os.Stat(driveRoot); err == nil && info.IsDir() {
-			name := string(ch)
-			entries = append(entries, kongproto.WSFSDirEntry{
-				Name: name,
-				Stat: fileInfoToStat(name, info, true, ""),
-			})
-		}
-	}
-	return entries
 }
 
 // Read implements `wsfs.read` and `wsfs.read_bulk`.
@@ -521,10 +382,13 @@ func (s *LeaseStore) Rename(in kongproto.WSFSRenameInput) (kongproto.WSFSRenameO
 	lease.readOnly.moved(oldT.absHostPath, newT.absHostPath)
 	_, _ = lease.bumpWrite(oldT.rel)
 	seq, gen := lease.bumpWrite(newT.rel)
-	return kongproto.WSFSRenameOutput{
-		WriteSeq:     seq,
-		WorkspaceGen: gen,
-	}, nil
+	out := kongproto.WSFSRenameOutput{WriteSeq: seq, WorkspaceGen: gen}
+	if !newT.isWildcard {
+		if st, err := lease.statTarget(newT); err == nil {
+			out.Stat = &st
+		}
+	}
+	return out, nil
 }
 
 // Remove implements `wsfs.remove`.
@@ -791,14 +655,24 @@ func (s *LeaseStore) Subscribe(attachmentID, token string) (<-chan kongproto.WSF
 func (l *Lease) CaptureChangesDuring(fn func() error) ([]string, uint64, error) {
 	l.watcher.startCapture()
 	err := fn()
+	// What runs next may look for the branch this command switched to.
+	l.watcher.noteChanges(l.watcher.git.look())
 	changed := l.watcher.stopCapture()
 	if len(changed) > 0 {
+		l.watcher.flushMu.Lock()
+		defer l.watcher.flushMu.Unlock()
 		gen := l.watcher.bumpGen()
+		folders := make(map[string]struct{})
+		for _, p := range changed {
+			folder, _ := splitRel(p)
+			folders[folder] = struct{}{}
+		}
 		l.watcher.broadcast(kongproto.WSFSChangeEvent{
 			Type:         "changes",
 			AttachmentID: l.Attachment.AttachmentID,
 			WorkspaceGen: gen,
 			ChangedPaths: changed,
+			Stats:        l.watcher.statesAfter(changed, folders),
 		})
 		return changed, gen, err
 	}
@@ -832,105 +706,4 @@ func (l *Lease) recordIdempotency(key string, out kongproto.WSFSWriteOutput) {
 	}
 	l.idempKeys[key] = out
 	l.idempOrder = append(l.idempOrder, key)
-}
-
-func (l *Lease) virtualGitStat(sub string) (kongproto.WSFSStat, error) {
-	gitDir, ok := l.resolveActualGitDir()
-	if !ok {
-		return kongproto.WSFSStat{}, os.ErrNotExist
-	}
-	switch sub {
-	case ".":
-		info, err := os.Stat(gitDir)
-		if err != nil {
-			return kongproto.WSFSStat{}, os.ErrNotExist
-		}
-		return kongproto.WSFSStat{
-			Name:          ".git",
-			Kind:          kongproto.WSFSKindDir,
-			Mode:          0555,
-			ModTimeUnixMs: info.ModTime().UnixMilli(),
-			ReadOnly:      true,
-		}, nil
-	case "HEAD", "config":
-		raw, st, err := l.virtualGitRead(sub)
-		if err != nil {
-			return kongproto.WSFSStat{}, err
-		}
-		st.Size = int64(len(raw))
-		return st, nil
-	default:
-		return kongproto.WSFSStat{}, os.ErrNotExist
-	}
-}
-
-func (l *Lease) virtualGitReaddir(sub string) ([]kongproto.WSFSDirEntry, error) {
-	if sub != "." {
-		return nil, os.ErrNotExist
-	}
-	var out []kongproto.WSFSDirEntry
-	for _, name := range []string{"HEAD", "config"} {
-		if st, err := l.virtualGitStat(name); err == nil {
-			out = append(out, kongproto.WSFSDirEntry{Name: name, Stat: st})
-		}
-	}
-	return out, nil
-}
-
-func (l *Lease) virtualGitRead(sub string) ([]byte, kongproto.WSFSStat, error) {
-	gitDir, ok := l.resolveActualGitDir()
-	if !ok {
-		return nil, kongproto.WSFSStat{}, os.ErrNotExist
-	}
-	switch sub {
-	case "HEAD":
-		target := filepath.Join(gitDir, "HEAD")
-		raw, err := os.ReadFile(target)
-		if err != nil {
-			return nil, kongproto.WSFSStat{}, os.ErrNotExist
-		}
-		info, _ := os.Stat(target)
-		mod := time.Now()
-		if info != nil {
-			mod = info.ModTime()
-		}
-		return raw, kongproto.WSFSStat{
-			Name:          "HEAD",
-			Kind:          kongproto.WSFSKindFile,
-			Size:          int64(len(raw)),
-			Mode:          0444,
-			ModTimeUnixMs: mod.UnixMilli(),
-			ReadOnly:      true,
-		}, nil
-	case "config":
-		cfgPath := filepath.Join(gitDir, "config")
-		raw, err := os.ReadFile(cfgPath)
-		if err != nil {
-			// Worktree gitdir stores shared config under commondir/config.
-			if commonRaw, cErr := os.ReadFile(filepath.Join(gitDir, "commondir")); cErr == nil {
-				commonDir := filepath.Join(gitDir, strings.TrimSpace(string(commonRaw)))
-				cfgPath = filepath.Join(commonDir, "config")
-				raw, err = os.ReadFile(cfgPath)
-			}
-		}
-		if err != nil {
-			return nil, kongproto.WSFSStat{}, os.ErrNotExist
-		}
-		sanitized := sanitizeGitConfig(raw)
-		info, _ := os.Stat(cfgPath)
-		mod := time.Now()
-		if info != nil {
-			mod = info.ModTime()
-		}
-		return sanitized, kongproto.WSFSStat{
-			Name:          "config",
-			Kind:          kongproto.WSFSKindFile,
-			Size:          int64(len(sanitized)),
-			Mode:          0444,
-			ModTimeUnixMs: mod.UnixMilli(),
-			ReadOnly:      true,
-		}, nil
-	default:
-		return nil, kongproto.WSFSStat{}, os.ErrNotExist
-	}
 }

@@ -5,6 +5,7 @@ package wsfsclient
 import (
 	"container/list"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,22 @@ func checkCacheIndexes(t *testing.T, c *Cache) {
 	if dirEntries != c.dirEntries {
 		t.Fatalf("directory entries = %d, counted %d", c.dirEntries, dirEntries)
 	}
+	below := make(map[pathKey]int)
+	count := func(k pathKey) {
+		for k.path != "." {
+			k = parentKey(k)
+			below[k]++
+		}
+	}
+	for k := range c.stats {
+		count(k)
+	}
+	for k := range c.dirs {
+		count(k)
+	}
+	if !maps.Equal(below, c.below) {
+		t.Fatalf("below the folders are %v, counted %v", below, c.below)
+	}
 }
 
 func TestCacheStatLRUEvictsTheLeastRecentlyUsed(t *testing.T) {
@@ -131,7 +148,7 @@ func TestCacheDirLRUAndSharedEntryCap(t *testing.T) {
 	}
 	const total = maxDirEntries + 300
 	for i := 0; i < total; i++ {
-		c.PutDir("", fmt.Sprintf("dir-%d", i), entry, 0)
+		c.PutDir("", fmt.Sprintf("dir-%d", i), entry, answer{})
 	}
 	if len(c.dirs) != maxDirEntries {
 		t.Fatalf("listings = %d, want the cap %d", len(c.dirs), maxDirEntries)
@@ -153,16 +170,16 @@ func TestCacheDirLRUAndSharedEntryCap(t *testing.T) {
 		names[i] = kongproto.WSFSDirEntry{Name: fmt.Sprintf("f%d", i), Stat: fileStat("f", 1)}
 	}
 	for i := 0; i < 6; i++ {
-		big.PutDir("", fmt.Sprintf("big-%d", i), names, 0)
+		big.PutDir("", fmt.Sprintf("big-%d", i), names, answer{})
 	}
 	if big.dirEntries != 6*perListing {
 		t.Fatalf("directory entries = %d, want %d", big.dirEntries, 6*perListing)
 	}
-	big.PutDir("", "big-0", names, 0)
+	big.PutDir("", "big-0", names, answer{})
 	if big.dirEntries != 6*perListing {
 		t.Fatalf("storing a listing again changed the count to %d, want %d", big.dirEntries, 6*perListing)
 	}
-	big.PutDir("", "big-6", names, 0)
+	big.PutDir("", "big-6", names, answer{})
 	if big.dirEntries > maxCachedDirEntries || big.dirEntries != 6*perListing {
 		t.Fatalf("directory entries = %d, want the oldest listing gone and %d left", big.dirEntries, 6*perListing)
 	}
@@ -179,7 +196,7 @@ func TestCacheDirLRUAndSharedEntryCap(t *testing.T) {
 
 	// A listing above the entry limit is not kept at all.
 	over := make([]kongproto.WSFSDirEntry, maxCachedDirListing+1)
-	big.PutDir("", "over", over, 0)
+	big.PutDir("", "over", over, answer{})
 	if _, ok := big.GetDir("", "over"); ok {
 		t.Fatal("a listing above the limit must not be cached")
 	}
@@ -193,8 +210,8 @@ func TestCacheKeepsOutWhatArrivedAfterAnInvalidation(t *testing.T) {
 	// The listing was requested, a write landed, then the listing came
 	// back: it is older than the write and must not hide the new file.
 	since := c.Clock()
-	c.InvalidatePath("", "a")
-	c.PutDir("", "a", entries, since)
+	c.Forget("", "a")
+	c.PutDir("", "a", entries, answer{asked: since})
 	if _, ok := c.GetDir("", "a"); ok {
 		t.Fatal("a listing that predates an invalidation must not be stored")
 	}
@@ -203,7 +220,7 @@ func TestCacheKeepsOutWhatArrivedAfterAnInvalidation(t *testing.T) {
 	}
 
 	fresh := c.Clock()
-	c.PutDir("", "a", entries, fresh)
+	c.PutDir("", "a", entries, answer{asked: fresh})
 	if _, ok := c.GetDir("", "a"); !ok {
 		t.Fatal("a listing fetched after the last invalidation must be stored")
 	}
@@ -215,14 +232,14 @@ func TestCacheKeepsOutWhatArrivedAfterAnInvalidation(t *testing.T) {
 func TestCacheInvalidatePathsDropsThePagesBelowAReportedDirectory(t *testing.T) {
 	t.Parallel()
 	c := NewCache(1 << 20)
-	c.PutPage("", "src/lib/a.go", 0, []byte("a"), kongproto.WSFSStat{}, 0)
-	c.PutPage("", "src/lib/b.go", 0, []byte("b"), kongproto.WSFSStat{}, 0)
-	c.PutPage("", "src/main.go", 0, []byte("m"), kongproto.WSFSStat{}, 0)
-	c.PutPage("", "doc/readme.md", 0, []byte("r"), kongproto.WSFSStat{}, 0)
+	c.PutPage("", "src/lib/a.go", 0, []byte("a"), kongproto.WSFSStat{}, answer{})
+	c.PutPage("", "src/lib/b.go", 0, []byte("b"), kongproto.WSFSStat{}, answer{})
+	c.PutPage("", "src/main.go", 0, []byte("m"), kongproto.WSFSStat{}, answer{})
+	c.PutPage("", "doc/readme.md", 0, []byte("r"), kongproto.WSFSStat{}, answer{})
 	c.PutDir("", "src", []kongproto.WSFSDirEntry{
 		{Name: "lib", Stat: dirStat("lib")},
 		{Name: "main.go", Stat: fileStat("main.go", 1)},
-	}, 0)
+	}, answer{})
 
 	c.InvalidatePaths([]string{"src/lib", "src/main.go"})
 	if _, _, ok := c.GetPage("", "src/lib/a.go", 0); ok {
@@ -252,17 +269,18 @@ func TestCacheIndexesSurviveMixedOperations(t *testing.T) {
 		if round%3 == 0 {
 			c.PutDir("", fmt.Sprintf("d%d", round%7), []kongproto.WSFSDirEntry{
 				{Name: fmt.Sprintf("file-%d", round), Stat: fileStat("f", 1)},
-			}, 0)
+			}, answer{})
+			c.PutDir("", fmt.Sprintf("d%d/deep/er", round%7), []kongproto.WSFSDirEntry{{Name: "f", Stat: fileStat("f", 1)}}, answer{})
 		}
 		for page := 0; page < 3; page++ {
-			c.PutPage("", name, int64(page), []byte(strings.Repeat("x", 1000)), kongproto.WSFSStat{}, 0)
+			c.PutPage("", name, int64(page), []byte(strings.Repeat("x", 1000)), kongproto.WSFSStat{}, answer{})
 		}
 		c.GetStat("", name)
 		switch round % 4 {
 		case 0:
-			c.InvalidatePath("", name)
+			c.Forget("", name)
 		case 1:
-			c.InvalidateTree("", fmt.Sprintf("d%d", round%7))
+			c.Forget("", fmt.Sprintf("d%d", round%7))
 		case 2:
 			c.InvalidatePaths([]string{name, ".", fmt.Sprintf("d%d", round%7)})
 		case 3:
@@ -278,7 +296,7 @@ func TestCacheIndexesSurviveMixedOperations(t *testing.T) {
 func TestCacheClearKeepsNothingAndCountsOn(t *testing.T) {
 	t.Parallel()
 	c := NewCache(1 << 20)
-	c.PutPage("", "a", 0, []byte("a"), kongproto.WSFSStat{}, 0)
+	c.PutPage("", "a", 0, []byte("a"), kongproto.WSFSStat{}, answer{})
 	before := c.Clock()
 	c.Clear()
 	if got := c.BytesUsed(); got != 0 {
@@ -286,7 +304,7 @@ func TestCacheClearKeepsNothingAndCountsOn(t *testing.T) {
 	}
 	// Clear is an invalidation too: what was requested before it does
 	// not belong in the cache afterwards.
-	c.PutPage("", "a", 0, []byte("b"), kongproto.WSFSStat{}, before)
+	c.PutPage("", "a", 0, []byte("b"), kongproto.WSFSStat{}, answer{asked: before})
 	if _, _, ok := c.GetPage("", "a", 0); ok {
 		t.Fatal("a page requested before Clear must not be stored")
 	}
@@ -297,7 +315,7 @@ func TestCacheEntriesExpire(t *testing.T) {
 	c := NewCache(1 << 20)
 	c.SetTTLs(20*time.Millisecond, 20*time.Millisecond)
 	c.PutStat("", "gone", fileStat("g", 1), false)
-	c.PutPage("", "gone", 0, []byte("a"), kongproto.WSFSStat{}, 0)
+	c.PutPage("", "gone", 0, []byte("a"), kongproto.WSFSStat{}, answer{})
 	if _, _, ok := c.GetStat("", "gone"); !ok {
 		t.Fatal("stat must be fresh right after it was stored")
 	}

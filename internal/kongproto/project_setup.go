@@ -95,6 +95,7 @@ type ProjectHookOutput struct {
 	// (CLAUDE_ENV_FILE). They go into WorkspaceExecInput.Before.
 	Before       string   `json:"before,omitempty"`
 	ChangedPaths []string `json:"changed_paths,omitempty"`
+	WorkspaceGen uint64   `json:"workspace_gen,omitempty"`
 }
 
 // ProjectServerPath is where the computer with the project connects a chat to

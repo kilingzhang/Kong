@@ -132,7 +132,7 @@ func TestLargeFileThatChangedIsReadAgain(t *testing.T) {
 	tr.mu.Lock()
 	tr.files["big.bin"] = changed
 	tr.mu.Unlock()
-	c.cache.InvalidatePath("", "big.bin")
+	c.cache.Forget("", "big.bin")
 	got, _, err := c.ReadAt(ctx, "big.bin", 2<<20, 1<<20)
 	if err != nil || !bytes.Equal(got, changed[:1<<20]) {
 		t.Fatalf("a piece from before the change was served (%v)", err)
@@ -222,8 +222,8 @@ func TestWritesToTheSamePlaceKeepTheirOrder(t *testing.T) {
 func TestAnOlderReplyDoesNotSetTheSize(t *testing.T) {
 	c, tr := newCountingClient(t, "none")
 	tr.files["out.bin"] = make([]byte, 20)
-	c.changed("", "out.bin", kongproto.WSFSStat{Kind: kongproto.WSFSKindFile, Size: 20}, 2, 2)
-	c.changed("", "out.bin", kongproto.WSFSStat{Kind: kongproto.WSFSKindFile, Size: 10}, 1, 1)
+	c.changed("", "out.bin", &kongproto.WSFSStat{Kind: kongproto.WSFSKindFile, Size: 20}, 2, 2)
+	c.changed("", "out.bin", &kongproto.WSFSStat{Kind: kongproto.WSFSKindFile, Size: 10}, 1, 1)
 	if st, err := c.Stat(context.Background(), "out.bin"); err != nil || st.Size != 20 {
 		t.Fatalf("size %d, %v, want 20", st.Size, err)
 	}

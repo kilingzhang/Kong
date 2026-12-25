@@ -215,7 +215,7 @@ func TestFilesFetchedAheadFollowChanges(t *testing.T) {
 		t.Fatal("the last file was not fetched ahead")
 	}
 	h.write(last, "b new content")
-	c.cache.InvalidatePath("", last)
+	c.cache.Forget("", last)
 	readSmall(t, c, last, "b new content")
 
 	// A change that lands while a piece is on its way must win over it.
@@ -227,7 +227,7 @@ func TestFilesFetchedAheadFollowChanges(t *testing.T) {
 	c.filesAhead("src/d00", "f008.go")
 	time.Sleep(h.roundTrip * 3 / 4)
 	h.write(last, "c newer content")
-	c.cache.InvalidatePath("", last)
+	c.cache.Forget("", last)
 	time.Sleep(h.roundTrip)
 	readSmall(t, c, last, "c newer content")
 }

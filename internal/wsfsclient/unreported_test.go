@@ -156,7 +156,7 @@ func TestWSFSClientTellsTheMountOfAFileDeletedOnTheHost(t *testing.T) {
 	}
 	// A file that appears was never handed out, so there is nothing to correct.
 	tr.put("out.txt", []byte("again\n"))
-	cli.cache.InvalidatePath("", "out.txt")
+	cli.cache.Forget("", "out.txt")
 	if got := mustRead(t, cli, "out.txt", 16); string(got) != "again\n" {
 		t.Fatalf("read %q", got)
 	}
