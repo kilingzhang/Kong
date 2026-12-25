@@ -88,17 +88,69 @@ func (db *DB) LoadRoomRecords(_ string, _ int64, _ int) ([]RoomRecordRow, error)
 }
 func (db *DB) LoadRoomReads(_ string) (map[string]int64, error) { return nil, ErrUnsupported }
 func (db *DB) SaveRoomReads(_ string, _ map[string]int64) error { return ErrUnsupported }
-func (db *DB) OldBotMemory() ([]BotMemoryRow, error)            { return nil, ErrUnsupported }
-func (db *DB) DropOldBotMemory() error                          { return ErrUnsupported }
+func (db *DB) AppendIssueRecords(_ IssueRow, _ []IssueRecordRow, _ []IssueLinkRow, _ ...PeerNoteRow) error {
+	return ErrUnsupported
+}
+func (db *DB) TakeIssueNumber() (int64, error)              { return 0, ErrUnsupported }
+func (db *DB) NextIssueNumber() (int64, error)              { return 0, ErrUnsupported }
+func (db *DB) ListIssues() ([]IssueRow, error)              { return nil, ErrUnsupported }
+func (db *DB) GetIssue(_ string) (IssueRow, bool, error)    { return IssueRow{}, false, ErrUnsupported }
+func (db *DB) IssueOfChange(_ string) (string, bool, error) { return "", false, ErrUnsupported }
+func (db *DB) LoadIssueRecords(_ string, _ int64) ([]IssueRecordRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) IssuesWithText(_ string) ([]string, error)        { return nil, ErrUnsupported }
+func (db *DB) IssueLinksTo(_, _ string) ([]IssueLinkRow, error) { return nil, ErrUnsupported }
+func (db *DB) RemoveIssue(_ string) error                       { return ErrUnsupported }
+func (db *DB) AddIssueChanges(_ []IssueChangeRow) error         { return ErrUnsupported }
+func (db *DB) IssueChanges(_ IssueChangeQuery) ([]IssueChangeRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) IssueChangeRepos() ([]string, error)             { return nil, ErrUnsupported }
+func (db *DB) ForgetIssueChanges(_ int64) error                { return ErrUnsupported }
+func (db *DB) SetIssueChangesCommit(_ []int64, _ string) error { return ErrUnsupported }
+func (db *DB) ReleaseIssueChanges(_, _, _ string) error        { return ErrUnsupported }
+func (db *DB) ClaimIssueChanges(_, _ string, _, _ int64, _, _ string, _ []string) error {
+	return ErrUnsupported
+}
+func (db *DB) OldBotMemory() ([]BotMemoryRow, error) { return nil, ErrUnsupported }
+func (db *DB) DropOldBotMemory() error               { return ErrUnsupported }
 
 func (db *DB) ListBotRoutines() ([]BotRoutineRow, error)                   { return nil, ErrUnsupported }
 func (db *DB) PutBotRoutine(_ BotRoutineRow) error                         { return ErrUnsupported }
 func (db *DB) DeleteBotRoutine(_ string) error                             { return ErrUnsupported }
 func (db *DB) ListBotSessionMarks() ([]BotSessionMarkRow, error)           { return nil, ErrUnsupported }
 func (db *DB) SaveBotSessionMarks(_ []BotSessionMarkRow, _ []string) error { return ErrUnsupported }
-func (db *DB) ListWorktreeLeases() ([]WorktreeLeaseRow, error)             { return nil, ErrUnsupported }
-func (db *DB) ReplaceWorktreeLeases(_ []WorktreeLeaseRow) error            { return ErrUnsupported }
-func (db *DB) ListLiveActivityDevices() ([]LiveActivityDeviceRow, error)   { return nil, ErrUnsupported }
+func (db *DB) AddBotLog(BotLogRow, int64) error                            { return ErrUnsupported }
+func (db *DB) ListBotLog(string, int64, int64) ([]BotLogRow, error)        { return nil, ErrUnsupported }
+func (db *DB) DeleteBotLog(string) error                                   { return ErrUnsupported }
+func (db *DB) ListBotMemories(string) ([]BotMemoryEntry, error)            { return nil, ErrUnsupported }
+func (db *DB) ChangeBotMemories(string, []BotMemoryEntry, []BotMemoryArchive, int64) error {
+	return ErrUnsupported
+}
+func (db *DB) CountBotMemoryUses(string, []string) error    { return ErrUnsupported }
+func (db *DB) ForgetBotMemory(string, string) (bool, error) { return false, ErrUnsupported }
+func (db *DB) DropBotMemoryArchive(string, int64) error     { return ErrUnsupported }
+func (db *DB) DeleteBotMemories(string) error               { return ErrUnsupported }
+func (db *DB) AddBotTalk(string, BotTalkRow, int64) error   { return ErrUnsupported }
+func (db *DB) ListBotTalk(string, int64, int64, int) ([]BotTalkRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) SaveBotActivity(BotActivityRow, ...string) error { return ErrUnsupported }
+func (db *DB) ListBotActivity(int64, int64, string, int) ([]BotActivityRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) GetBotActivity(string) (BotActivityRow, bool, error) {
+	return BotActivityRow{}, false, ErrUnsupported
+}
+func (db *DB) DropBotActivityWords(int64) error                          { return ErrUnsupported }
+func (db *DB) DeleteBotActivity(string) error                            { return ErrUnsupported }
+func (db *DB) SaveBotActivityReport(string, string, int64) error         { return ErrUnsupported }
+func (db *DB) GetBotActivityReport(string) (string, int64, error)        { return "", 0, ErrUnsupported }
+func (db *DB) DeleteBotTalk(string) error                                { return ErrUnsupported }
+func (db *DB) ListWorktreeLeases() ([]WorktreeLeaseRow, error)           { return nil, ErrUnsupported }
+func (db *DB) ReplaceWorktreeLeases(_ []WorktreeLeaseRow) error          { return ErrUnsupported }
+func (db *DB) ListLiveActivityDevices() ([]LiveActivityDeviceRow, error) { return nil, ErrUnsupported }
 func (db *DB) ReplaceLiveActivityDevices(_ []LiveActivityDeviceRow) error {
 	return ErrUnsupported
 }

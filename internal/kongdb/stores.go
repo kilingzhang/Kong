@@ -642,7 +642,7 @@ func (db *DB) GetEngineSessionStateMeta(engine, sessionID string) (int64, int64,
 	var updatedAt int64
 	var sizeBytes int64
 	err := db.core.sqlDB.QueryRow(`
-		SELECT updated_at_ms, COALESCE(LENGTH(CAST(data_json AS BLOB)), 0)
+		SELECT updated_at_ms, COALESCE(octet_length(data_json), 0)
 		FROM engine_session_states WHERE engine = ? AND session_id = ?
 	`, strings.TrimSpace(engine), strings.TrimSpace(sessionID)).Scan(&updatedAt, &sizeBytes)
 	if errors.Is(err, sql.ErrNoRows) {

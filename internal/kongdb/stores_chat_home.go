@@ -67,20 +67,24 @@ func (db *DB) DeleteLentWorkspace(sessionID string) error {
 // AddPeerNote stores a note for a computer and returns its number. Numbers
 // only grow, also when notes were deleted.
 func (db *DB) AddPeerNote(note PeerNoteRow) (int64, error) {
-	if strings.TrimSpace(note.Device) == "" || strings.TrimSpace(note.Kind) == "" {
-		return 0, errors.New("kongdb: note without a computer or a kind")
-	}
 	var seq int64
-	err := db.withWriteTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT INTO peer_notes (device, kind, body_json, created_at_ms) VALUES (?, ?, ?, ?)`,
-			note.Device, note.Kind, note.BodyJSON, note.CreatedAtMs)
-		if err != nil {
-			return err
-		}
-		seq, err = res.LastInsertId()
+	err := db.withWriteTx(func(tx *sql.Tx) (err error) {
+		seq, err = insertPeerNote(tx, note)
 		return err
 	})
 	return seq, err
+}
+
+func insertPeerNote(tx *sql.Tx, note PeerNoteRow) (int64, error) {
+	if strings.TrimSpace(note.Device) == "" || strings.TrimSpace(note.Kind) == "" {
+		return 0, errors.New("kongdb: note without a computer or a kind")
+	}
+	res, err := tx.Exec(`INSERT INTO peer_notes (device, kind, body_json, created_at_ms) VALUES (?, ?, ?, ?)`,
+		note.Device, note.Kind, note.BodyJSON, note.CreatedAtMs)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 // ListPeerNotes returns the oldest notes for a computer, at most limit.

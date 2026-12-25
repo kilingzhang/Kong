@@ -24,6 +24,9 @@ func (b *RoomBinding) Clone() *RoomBinding {
 	return &cp
 }
 
+// RoomHomeMember is the member whose chat a room lives in.
+const RoomHomeMember = "m1"
+
 // Room record kinds (docs/specs/hive.md 8.1).
 const (
 	RoomRecordOpen       = "open"
@@ -447,7 +450,7 @@ func (r *Room) FilesToBring() []string {
 	return files
 }
 
-// RoomDelta carries a room's records after a position, at most 32 KiB per frame.
+// RoomDelta carries a room's records after a position, at most 512 KiB per frame.
 type RoomDelta struct {
 	RoomID   string       `json:"room_id"`
 	AfterSeq int64        `json:"after_seq"`

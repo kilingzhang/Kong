@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 11
+const CurrentSchemaVersion = 16
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -181,6 +181,45 @@ type BotSessionMarkRow struct {
 	UpdatedMs int64
 }
 
+// BotLogRow mirrors one row in bot_log: one thing a bot did on its own.
+type BotLogRow struct {
+	ID        int64
+	BotID     string
+	AtMs      int64
+	Kind      string
+	Status    string
+	Title     string
+	Text      string
+	TurnID    string
+	RoutineID string
+}
+
+// BotTalkRow mirrors one row in bot_talk: one message of a bot's chat.
+type BotTalkRow struct {
+	AtMs int64
+	Who  string // BotTalkUser, or empty for the bot
+	Text string
+}
+
+// BotTalkUser is who a message of the user is from.
+const BotTalkUser = "user"
+
+// BotMemoryEntry mirrors one row in bot_memories: one thing a bot remembers.
+type BotMemoryEntry struct {
+	ID        string
+	BotID     string
+	Content   string
+	Temporary bool
+	Source    string
+	SaidAtMs  int64
+	SavedAtMs int64
+	Uses      int
+}
+
+// BotMemoryArchive says why a memory goes to the archive, and which one took
+// its place.
+type BotMemoryArchive struct{ ID, Reason, Into string }
+
 // WorktreeLeaseRow mirrors one row in worktree_leases.
 type WorktreeLeaseRow struct {
 	ID          string
@@ -217,6 +256,77 @@ type RoomRecordRow struct {
 	BodyJSON string
 }
 
+// IssueRow mirrors one row in issues: a summary of the issue its records make.
+type IssueRow struct {
+	ID            string
+	Number        int64
+	ProjectDevice string
+	ProjectID     string
+	Title         string
+	State         string
+	MovedTo       string
+	SummaryJSON   string
+	LastSeq       int64
+	CreatedAtMs   int64
+	UpdatedAtMs   int64
+	ClosedAtMs    int64
+	DeletedAtMs   int64
+}
+
+// IssueRecordRow mirrors one row in issue_records.
+type IssueRecordRow struct {
+	Seq      int64
+	AtMs     int64
+	Author   string
+	ChangeID string
+	Kind     string
+	BodyJSON string
+}
+
+// IssueLinkRow mirrors one row in issue_links: what an issue links, for
+// finding the issues of a resource.
+type IssueLinkRow struct {
+	IssueID  string
+	LinkID   string
+	Kind     string
+	Device   string
+	Resource string
+	Relation string
+}
+
+// IssueChangeRow mirrors one row in issue_changes: one file a session changed,
+// and what it held then. Repo is the folder that all working folders of the
+// repository share, Folder the one the session worked in, and Path the file's
+// place in it. A commit that names an issue without any such change has a row
+// without a path.
+type IssueChangeRow struct {
+	ID            int64
+	Repo          string
+	Folder        string
+	Path          string
+	Blob          string
+	SessionDevice string
+	SessionID     string
+	TurnID        string
+	AtMs          int64
+	IssueDevice   string
+	IssueID       string
+	CommitID      string
+}
+
+// IssueChangeQuery picks rows of the ledger by what is set in it.
+type IssueChangeQuery struct {
+	Repo          string
+	Folder        string
+	Path          string
+	SessionDevice string
+	SessionID     string
+	IssueID       string
+	CommitID      string
+	// Open picks only what is in no commit yet.
+	Open bool
+}
+
 // LentWorkspaceRow is one chat on another computer that works on a project of
 // this one.
 type LentWorkspaceRow struct {
@@ -235,4 +345,17 @@ type PeerNoteRow struct {
 	Kind        string
 	BodyJSON    string
 	CreatedAtMs int64
+}
+
+// BotActivityRow is a span of what the user did on a screen.
+type BotActivityRow struct {
+	ID        string
+	Device    string
+	StartMs   int64
+	EndMs     int64
+	Status    string
+	Attempts  int
+	RetryMs   int64
+	DataJSON  string
+	WordsJSON string // empty in a list
 }

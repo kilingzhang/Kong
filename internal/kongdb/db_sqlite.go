@@ -135,7 +135,12 @@ func buildSQLiteDSN(absPath string) string {
 	u := url.URL{
 		Scheme: "file",
 		Path:   p,
+		// Every transaction here writes. An immediate one waits its turn when
+		// another Kong process is writing (busy_timeout). A deferred one that
+		// reads first takes the write lock later and fails at once if another
+		// process wrote in between.
 		RawQuery: strings.Join([]string{
+			"_txlock=immediate",
 			"_pragma=busy_timeout(5000)",
 			"_pragma=journal_mode(WAL)",
 			"_pragma=synchronous(NORMAL)",
@@ -146,6 +151,12 @@ func buildSQLiteDSN(absPath string) string {
 }
 
 func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
+	// A database that is up to date needs no write, so opening it never waits
+	// for a process that is writing. A new one has no table to read yet.
+	var current sql.NullInt64
+	if err := sqlDB.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&current); err == nil && current.Int64 >= CurrentSchemaVersion {
+		return nil
+	}
 	tx, err := sqlDB.Begin()
 	if err != nil {
 		return fmt.Errorf("kongdb: begin schema tx: %w", err)
@@ -284,20 +295,16 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v9: %w", err)
 		}
 	}
-	if version < 10 {
-		if _, err := tx.Exec(schemaV10RoomsDDL); err != nil {
-			return fmt.Errorf("kongdb: apply schema v10: %w", err)
+	for i, ddl := range []string{schemaV10RoomsDDL, schemaV11ChatHomeDDL, schemaV12IssuesDDL, schemaV13BotLogDDL, schemaV14BotMemoryDDL, schemaV15BotTalkDDL, schemaV16BotActivityDDL} {
+		v := 10 + i // these only add tables
+		if version >= v {
+			continue
 		}
-		if _, err := tx.Exec(recordMigration, 10, now); err != nil {
-			return fmt.Errorf("kongdb: record schema v10: %w", err)
+		if _, err := tx.Exec(ddl); err != nil {
+			return fmt.Errorf("kongdb: apply schema v%d: %w", v, err)
 		}
-	}
-	if version < 11 {
-		if _, err := tx.Exec(schemaV11ChatHomeDDL); err != nil {
-			return fmt.Errorf("kongdb: apply schema v11: %w", err)
-		}
-		if _, err := tx.Exec(recordMigration, 11, now); err != nil {
-			return fmt.Errorf("kongdb: record schema v11: %w", err)
+		if _, err := tx.Exec(recordMigration, v, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v%d: %w", v, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

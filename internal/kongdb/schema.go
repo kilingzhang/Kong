@@ -250,3 +250,144 @@ CREATE TABLE IF NOT EXISTS peer_notes_applied (
     seq    INTEGER NOT NULL
 );
 `
+
+// schemaV12IssuesDDL adds issues, which the app calls tasks
+// (docs/specs/tasks.md 9.2): their records, in order, with a summary of each
+// and an index of what they link; the last number given out on this device; and
+// the ledger of the changes sessions made to files here.
+const schemaV12IssuesDDL = `
+CREATE TABLE IF NOT EXISTS issues (
+    id             TEXT PRIMARY KEY,
+    number         INTEGER NOT NULL UNIQUE,
+    project_device TEXT NOT NULL DEFAULT '',
+    project_id     TEXT NOT NULL DEFAULT '',
+    title          TEXT NOT NULL DEFAULT '',
+    state          TEXT NOT NULL,
+    moved_to       TEXT NOT NULL DEFAULT '',
+    summary_json   TEXT NOT NULL,
+    last_seq       INTEGER NOT NULL,
+    created_at_ms  INTEGER NOT NULL,
+    updated_at_ms  INTEGER NOT NULL,
+    closed_at_ms   INTEGER NOT NULL DEFAULT 0,
+    deleted_at_ms  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_issues_updated ON issues(updated_at_ms);
+CREATE TABLE IF NOT EXISTS issue_records (
+    issue_id  TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    seq       INTEGER NOT NULL,
+    at_ms     INTEGER NOT NULL,
+    author    TEXT NOT NULL,
+    change_id TEXT NOT NULL DEFAULT '',
+    kind      TEXT NOT NULL,
+    body_json TEXT NOT NULL,
+    PRIMARY KEY (issue_id, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_issue_records_change ON issue_records(change_id) WHERE change_id != '';
+CREATE TABLE IF NOT EXISTS issue_links (
+    issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    link_id  TEXT NOT NULL,
+    kind     TEXT NOT NULL,
+    device   TEXT NOT NULL DEFAULT '',
+    resource TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    PRIMARY KEY (issue_id, link_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_issue_links_resource ON issue_links(resource, kind, device);
+CREATE TABLE IF NOT EXISTS issue_numbers (
+    only_row INTEGER PRIMARY KEY CHECK (only_row = 1),
+    last     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS issue_changes (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo           TEXT NOT NULL,
+    folder         TEXT NOT NULL,
+    path           TEXT NOT NULL,
+    blob           TEXT NOT NULL,
+    session_device TEXT NOT NULL,
+    session_id     TEXT NOT NULL,
+    turn_id        TEXT NOT NULL,
+    at_ms          INTEGER NOT NULL,
+    issue_device   TEXT NOT NULL DEFAULT '',
+    issue_id       TEXT NOT NULL DEFAULT '',
+    commit_id      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_issue_changes_path ON issue_changes(repo, path, blob);
+CREATE INDEX IF NOT EXISTS idx_issue_changes_session ON issue_changes(session_id, turn_id);
+CREATE INDEX IF NOT EXISTS idx_issue_changes_issue ON issue_changes(issue_id) WHERE issue_id != '';
+CREATE INDEX IF NOT EXISTS idx_issue_changes_commit ON issue_changes(commit_id);
+`
+
+// schemaV13BotLogDDL adds what each bot did on its own, for its Today page
+// (docs/specs/bot-companion.md 4.4).
+const schemaV13BotLogDDL = `
+CREATE TABLE IF NOT EXISTS bot_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id     TEXT NOT NULL,
+    at_ms      INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    text       TEXT NOT NULL DEFAULT '',
+    turn_id    TEXT NOT NULL DEFAULT '',
+    routine_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bot_log_bot ON bot_log(bot_id, at_ms);
+`
+
+// schemaV14BotMemoryDDL adds what each bot remembers about its user
+// (docs/specs/bot-companion.md 4.7). An archived row has archived_ms.
+const schemaV14BotMemoryDDL = `
+CREATE TABLE IF NOT EXISTS bot_memories (
+    id              TEXT PRIMARY KEY,
+    bot_id          TEXT NOT NULL,
+    content         TEXT NOT NULL,
+    temporary       INTEGER NOT NULL DEFAULT 0,
+    source          TEXT NOT NULL DEFAULT '',
+    said_ms         INTEGER NOT NULL DEFAULT 0,
+    saved_ms        INTEGER NOT NULL,
+    uses            INTEGER NOT NULL DEFAULT 0,
+    archived_ms     INTEGER NOT NULL DEFAULT 0,
+    archived_reason TEXT NOT NULL DEFAULT '',
+    archived_into   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bot_memories_bot ON bot_memories(bot_id, archived_ms, saved_ms);
+`
+
+// schemaV15BotTalkDDL adds what was said in each bot's chat lately, from which
+// its diary is written and its character grows (docs/specs/bot-companion.md
+// 4.5). It outlasts Start over, and does not depend on the engine.
+const schemaV15BotTalkDDL = `
+CREATE TABLE IF NOT EXISTS bot_talk (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id TEXT NOT NULL,
+    at_ms  INTEGER NOT NULL,
+    who    TEXT NOT NULL DEFAULT '',
+    text   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_talk_bot ON bot_talk(bot_id, at_ms);
+`
+
+// schemaV16BotActivityDDL adds what the user did on the screens of their Macs,
+// a row for each span, with what the primary bot made of it, and its report of
+// a day (docs/specs/bot-companion.md 4.10). The words that were on the screen
+// go after a month.
+const schemaV16BotActivityDDL = `
+CREATE TABLE IF NOT EXISTS bot_activity (
+    id         TEXT PRIMARY KEY,
+    device     TEXT NOT NULL DEFAULT '',
+    start_ms   INTEGER NOT NULL,
+    end_ms     INTEGER NOT NULL,
+    status     TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    retry_ms   INTEGER NOT NULL DEFAULT 0,
+    data_json  TEXT NOT NULL,
+    words_json TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bot_activity_start ON bot_activity(start_ms);
+CREATE INDEX IF NOT EXISTS idx_bot_activity_status ON bot_activity(status, start_ms);
+CREATE TABLE IF NOT EXISTS bot_activity_reports (
+    day     TEXT PRIMARY KEY,
+    made_ms INTEGER NOT NULL,
+    text    TEXT NOT NULL
+);
+`

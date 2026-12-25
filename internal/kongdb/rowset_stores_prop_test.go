@@ -359,3 +359,85 @@ func TestBotRoutineAndMarkStores(t *testing.T) {
 		t.Fatalf("ListBotSessionMarks = %+v, %v", marks, err)
 	}
 }
+
+func TestBotLogKeepsTheLastDays(t *testing.T) {
+	db := openPropDB(t)
+	for _, r := range []BotLogRow{
+		{BotID: "a", AtMs: 10, Kind: "check_in", Status: "quiet"},
+		{BotID: "b", AtMs: 30, Kind: "routine", Status: "message", RoutineID: "r1"},
+		{BotID: "a", AtMs: 50, Kind: "news", Status: "needs_you", Title: "T", Text: "Hi", TurnID: "t1"},
+	} {
+		if err := db.AddBotLog(r, 20); err != nil {
+			t.Fatalf("AddBotLog: %v", err)
+		}
+	}
+	rows, err := db.ListBotLog("a", 0, 100)
+	if err != nil || len(rows) != 1 || rows[0].Text != "Hi" || rows[0].TurnID != "t1" {
+		t.Fatalf("ListBotLog(a) = %+v, %v", rows, err)
+	}
+	if rows, _ := db.ListBotLog("a", 0, 50); len(rows) != 0 {
+		t.Fatalf("the end of the window is not in it: %+v", rows)
+	}
+	if err := db.DeleteBotLog("a"); err != nil {
+		t.Fatalf("DeleteBotLog: %v", err)
+	}
+	if rows, _ := db.ListBotLog("a", 0, 100); len(rows) != 0 {
+		t.Fatalf("rows left: %+v", rows)
+	}
+	if rows, _ := db.ListBotLog("b", 0, 100); len(rows) != 1 {
+		t.Fatalf("another bot's rows = %+v", rows)
+	}
+}
+
+func TestBotMemories(t *testing.T) {
+	db := openPropDB(t)
+	add := []BotMemoryEntry{{ID: "1", Content: "tea", SavedAtMs: 1}, {ID: "2", Content: "coffee", SavedAtMs: 2, Temporary: true}, {ID: "3", Content: "both", SavedAtMs: 3}}
+	if err := db.ChangeBotMemories("a", add, nil, 5); err != nil {
+		t.Fatal(err)
+	}
+	// A failure in the middle changes nothing.
+	if err := db.ChangeBotMemories("a", []BotMemoryEntry{{ID: "4", Content: "x"}, {ID: "1", Content: "again"}}, []BotMemoryArchive{{ID: "2"}}, 6); err == nil {
+		t.Fatal("the same ID twice")
+	}
+	if err := db.ChangeBotMemories("b", nil, []BotMemoryArchive{{ID: "1"}}, 6); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ChangeBotMemories("a", nil, []BotMemoryArchive{{ID: "2", Reason: "merged", Into: "3"}}, 6); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CountBotMemoryUses("a", []string{"3", "3"}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func() (out string) {
+		rows, err := db.ListBotMemories("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			out += r.ID
+			if r.ID == "3" && r.Uses != 2 {
+				t.Errorf("uses = %d", r.Uses)
+			}
+		}
+		return out
+	}
+	if got := ids(); got != "31" {
+		t.Fatalf("remembers %s", got)
+	}
+	if found, err := db.ForgetBotMemory("b", "3"); err != nil || found {
+		t.Fatalf("another bot's: %v, %v", found, err)
+	}
+	if found, err := db.ForgetBotMemory("a", "3"); err != nil || !found {
+		t.Fatalf("forget: %v, %v", found, err)
+	}
+	var left int
+	if err := db.core.sqlDB.QueryRow(`SELECT COUNT(*) FROM bot_memories`).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("%d rows left, %v", left, err) // with what had become part of it
+	}
+	if err := db.DropOldBotMemory(); err != nil { // the table of 2026-11 is another one
+		t.Fatal(err)
+	}
+	if got := ids(); got != "1" {
+		t.Fatalf("remembers %s", got)
+	}
+}

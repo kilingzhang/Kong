@@ -5,6 +5,7 @@ package kongdb
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -196,5 +197,183 @@ func (db *DB) SaveBotSessionMarks(put []BotSessionMarkRow, gone []string) error 
 			}
 		}
 		return nil
+	})
+}
+
+// AddBotLog records one thing a bot did on its own, and drops the bot's rows
+// from before keepFromMs.
+func (db *DB) AddBotLog(r BotLogRow, keepFromMs int64) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`
+			INSERT INTO bot_log (bot_id, at_ms, kind, status, title, text, turn_id, routine_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, r.BotID, r.AtMs, r.Kind, r.Status, r.Title, r.Text, r.TurnID, r.RoutineID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM bot_log WHERE bot_id = ? AND at_ms < ?`, r.BotID, keepFromMs)
+		return err
+	})
+}
+
+// ListBotLog returns what a bot did on its own from fromMs up to toMs, newest first.
+func (db *DB) ListBotLog(botID string, fromMs, toMs int64) ([]BotLogRow, error) {
+	if db == nil || db.core == nil {
+		return nil, errors.New("kongdb: nil database handle")
+	}
+	rows, err := db.core.sqlDB.Query(`
+		SELECT id, bot_id, at_ms, kind, status, title, text, turn_id, routine_id FROM bot_log
+		WHERE bot_id = ? AND at_ms >= ? AND at_ms < ? ORDER BY at_ms DESC, id DESC
+	`, botID, fromMs, toMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BotLogRow
+	for rows.Next() {
+		var r BotLogRow
+		if err := rows.Scan(&r.ID, &r.BotID, &r.AtMs, &r.Kind, &r.Status, &r.Title, &r.Text, &r.TurnID, &r.RoutineID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DeleteBotLog removes everything recorded of a bot.
+func (db *DB) DeleteBotLog(botID string) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM bot_log WHERE bot_id = ?`, botID)
+		return err
+	})
+}
+
+// ListBotMemories returns what a bot remembers, newest first, without the archive.
+func (db *DB) ListBotMemories(botID string) ([]BotMemoryEntry, error) {
+	if db == nil || db.core == nil {
+		return nil, errors.New("kongdb: nil database handle")
+	}
+	rows, err := db.core.sqlDB.Query(`
+		SELECT id, bot_id, content, temporary, source, said_ms, saved_ms, uses FROM bot_memories
+		WHERE bot_id = ? AND archived_ms = 0 ORDER BY saved_ms DESC, rowid DESC
+	`, botID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BotMemoryEntry
+	for rows.Next() {
+		var r BotMemoryEntry
+		if err := rows.Scan(&r.ID, &r.BotID, &r.Content, &r.Temporary, &r.Source, &r.SaidAtMs, &r.SavedAtMs, &r.Uses); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ChangeBotMemories adds memories to a bot's and archives others, all or nothing.
+func (db *DB) ChangeBotMemories(botID string, add []BotMemoryEntry, archive []BotMemoryArchive, nowMs int64) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		for _, r := range add {
+			if _, err := tx.Exec(`
+				INSERT INTO bot_memories (id, bot_id, content, temporary, source, said_ms, saved_ms, uses) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, r.ID, botID, r.Content, r.Temporary, r.Source, r.SaidAtMs, r.SavedAtMs, r.Uses); err != nil {
+				return err
+			}
+		}
+		for _, a := range archive {
+			if _, err := tx.Exec(`
+				UPDATE bot_memories SET archived_ms = ?, archived_reason = ?, archived_into = ? WHERE id = ? AND bot_id = ? AND archived_ms = 0
+			`, nowMs, a.Reason, a.Into, a.ID, botID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// CountBotMemoryUses counts that memories were given to a turn.
+func (db *DB) CountBotMemoryUses(botID string, ids []string) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.Exec(`UPDATE bot_memories SET uses = uses + 1 WHERE id = ? AND bot_id = ?`, id, botID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ForgetBotMemory removes a memory, and whatever became part of it, for good.
+func (db *DB) ForgetBotMemory(botID, id string) (found bool, err error) {
+	err = db.withWriteTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM bot_memories WHERE bot_id = ? AND (id = ? OR archived_into = ?)`, botID, id, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		found = n > 0
+		return err
+	})
+	return found, err
+}
+
+// DropBotMemoryArchive removes what a bot archived before beforeMs.
+func (db *DB) DropBotMemoryArchive(botID string, beforeMs int64) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM bot_memories WHERE bot_id = ? AND archived_ms > 0 AND archived_ms < ?`, botID, beforeMs)
+		return err
+	})
+}
+
+// DeleteBotMemories removes everything a bot remembers.
+func (db *DB) DeleteBotMemories(botID string) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM bot_memories WHERE bot_id = ?`, botID)
+		return err
+	})
+}
+
+// AddBotTalk keeps a message of a bot's chat, and drops those from before
+// keepFromMs.
+func (db *DB) AddBotTalk(botID string, r BotTalkRow, keepFromMs int64) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO bot_talk (bot_id, at_ms, who, text) VALUES (?, ?, ?, ?)`, botID, r.AtMs, r.Who, r.Text); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM bot_talk WHERE bot_id = ? AND at_ms < ?`, botID, keepFromMs)
+		return err
+	})
+}
+
+// ListBotTalk returns the last messages of a bot's chat from fromMs up to
+// toMs, at most limit of them, oldest first.
+func (db *DB) ListBotTalk(botID string, fromMs, toMs int64, limit int) ([]BotTalkRow, error) {
+	if db == nil || db.core == nil {
+		return nil, errors.New("kongdb: nil database handle")
+	}
+	rows, err := db.core.sqlDB.Query(`
+		SELECT at_ms, who, text FROM bot_talk WHERE bot_id = ? AND at_ms >= ? AND at_ms < ? ORDER BY at_ms DESC, id DESC LIMIT ?
+	`, botID, fromMs, toMs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BotTalkRow
+	for rows.Next() {
+		var r BotTalkRow
+		if err := rows.Scan(&r.AtMs, &r.Who, &r.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	slices.Reverse(out)
+	return out, rows.Err()
+}
+
+// DeleteBotTalk removes what was said in a bot's chat.
+func (db *DB) DeleteBotTalk(botID string) error {
+	return db.withWriteTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM bot_talk WHERE bot_id = ?`, botID)
+		return err
 	})
 }
