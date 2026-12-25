@@ -71,8 +71,14 @@ func TestOldBotsMoveToTodaysShape(t *testing.T) {
 		row(bots[1], "Scout", `"own_project":true,"enabled":false`),
 		row(bots[2], "Helper", `"enabled":true`),
 	}
+	// A service that still runs would save its own state over the old one.
+	_ = svc.Close()
+	db, err := kongdb.OpenStateDir(stateDir)
+	if err != nil {
+		t.Fatalf("OpenStateDir: %v", err)
+	}
 	meta := fmt.Sprintf(`{"heartbeats":{%q:{"watch":[{"id":"w1","text":"CI on main"},{"id":"w2","text":"The bike shop page","every_minutes":45}]}},"reports":{%q:[{"headline":"Old"}]}}`, bots[0].id, bots[0].id)
-	if err := svc.db.SaveBotsState(rows, meta, 1); err != nil {
+	if err := db.SaveBotsState(rows, meta, 1); err != nil {
 		t.Fatalf("SaveBotsState: %v", err)
 	}
 	task := func(id, botID, schedule, extra string) kongdb.ScheduledTaskRow {
@@ -89,15 +95,10 @@ func TestOldBotsMoveToTodaysShape(t *testing.T) {
 		task("task_scout", bots[1].id, `{"type":"interval","every_ms":3600000}`, ""),
 		task("task_mine", "", `{"type":"fixed_time","time_of_day":"08:30"}`, `,"thread_mode":"new_thread"`),
 	}
-	if err := svc.db.SaveScheduledTasksState(tasks, "", 1); err != nil {
+	if err := db.SaveScheduledTasksState(tasks, "", 1); err != nil {
 		t.Fatalf("SaveScheduledTasksState: %v", err)
 	}
-	// The running service must not write its own state over the old one.
-	svc.bots.mu.Lock()
-	svc.bots.bots = map[string]*agentproto.Bot{}
-	svc.bots.mu.Unlock()
-	_ = svc.db.Close()
-	_ = svc.Close()
+	_ = db.Close()
 
 	check := func(env *botEnv) {
 		t.Helper()
