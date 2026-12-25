@@ -25,7 +25,40 @@ const (
 	BotDone
 	// BotAsleep is faded with its eyes closed: its computer is offline.
 	BotAsleep
+
+	// What follows are expressions (bot_feelings.go).
+
+	// BotListening looks at what the user writes.
+	BotListening
+	// BotSpeaking moves its mouth.
+	BotSpeaking
+	BotHappy
+	BotShy
+	BotAngry
+	BotRelaxed
+	BotEmbarrassed
+	BotNervous
+	BotScared
+	BotTired
+	BotExhausted
+	BotCrying
+	BotWronged
+	BotHurt
+	BotFond
+	BotSmitten
+	BotLoving
+	// BotSleeping sleeps in its bed, and wakes for a message.
+	BotSleeping
 )
+
+// BotFeelings are the expressions, in order.
+func BotFeelings() []BotMood {
+	var out []BotMood
+	for m := BotListening; m <= BotSleeping; m++ {
+		out = append(out, m)
+	}
+	return out
+}
 
 // BotCharacter is what RenderBotCharacter draws.
 type BotCharacter struct {
@@ -45,6 +78,9 @@ type BotCharacter struct {
 	Dark   bool
 	// Still draws the mood without motion.
 	Still bool
+	// RestAt is when it stops moving, so a figure nobody looks at draws
+	// nothing. Zero keeps it going.
+	RestAt time.Time
 	// MarksOnly leaves out the character, which something else draws.
 	MarksOnly bool
 }
@@ -81,10 +117,14 @@ type botPose struct {
 	mark            bool
 	spark           float32 // 0 to 1 while sparks fly, -1 otherwise
 	next            time.Duration
+	feel            botFeel
 }
 
 // stillBotPose shows a mood without motion.
 func stillBotPose(mood BotMood) botPose {
+	if mood.IsFeeling() {
+		return stillFeeling(mood)
+	}
 	pose := botPose{spark: -1}
 	switch mood {
 	case BotThinking:
@@ -100,6 +140,9 @@ func stillBotPose(mood BotMood) botPose {
 // poseBot is the pose of a mood at a moment. at is any steady clock, age how
 // long the mood has lasted.
 func poseBot(mood BotMood, at, age time.Duration) botPose {
+	if mood.IsFeeling() {
+		return poseFeeling(mood, at)
+	}
 	pose := stillBotPose(mood)
 	if mood == BotDone && age >= BotDoneFor {
 		mood = BotAtRest
@@ -145,6 +188,7 @@ func poseBot(mood BotMood, at, age time.Duration) botPose {
 			}
 		}
 	case BotDone:
+		pose.feel = botFeel{eyes: eyesSmile, mouth: mouthSmile}
 		if age < botJumpFor {
 			pose.y = -float32(math.Abs(math.Sin(2*math.Pi*float64(age)/float64(botJumpFor)))) * 1.6
 		}
@@ -182,8 +226,7 @@ func RenderBotCharacter(c *ui.Context, s BotCharacter) ui.Element {
 		}
 		stage.Draw(func(pt *ui.Painter, r ui.Rect) {
 			pose := stillBotPose(s.Mood)
-			if !still {
-				now := pt.Now()
+			if now := pt.Now(); !still && (s.RestAt.IsZero() || now.Before(s.RestAt)) {
 				pose = poseBot(s.Mood, time.Duration(now.UnixNano())+offset, now.Sub(s.Since))
 				if pose.next > 0 {
 					pt.After(pose.next)
@@ -218,7 +261,10 @@ func (s BotCharacter) draw(pt *ui.Painter, r ui.Rect, pose botPose) {
 		face := ui.Rect{X: r.X + 2*cell, Y: r.Y + (3+pose.y)*cell, W: 9 * cell, H: 9 * cell}
 		pt.Clip(face, 2.5*cell, func() { pt.Image(s.Picture, face, ui.Cover) })
 	default:
-		drawBotShape(s.Shape, pose, inks, put)
+		drawBotShape(s.Shape, pose, inks, s.Dark, put)
+	}
+	if s.Mood != BotAsleep {
+		drawMarks(s.Shape, pose, inks, s.Dark, put)
 	}
 	for i := range pose.dots {
 		put(4.5+float32(i)*1.75, .6, 1, 1, inks.body)
@@ -267,22 +313,21 @@ func (k botCellInks) faded(dark bool) botCellInks {
 // drawBotShape paints a built-in shape in a pose. Cells of one color that
 // touch in a row are one rectangle, and rows overlap a hair, so no seam shows
 // at any size.
-func drawBotShape(shape string, pose botPose, inks botCellInks, put func(x, y, w, h float32, fill ui.Color)) {
+func drawBotShape(shape string, pose botPose, inks botCellInks, dark bool, put func(x, y, w, h float32, fill ui.Color)) {
 	if !HasBotShape(shape) {
 		shape = "robot"
 	}
 	grid := botShapes[shape]
-	eyeRows := botEyeRows[shape]
-	if eyeRows == nil {
-		eyeRows = []int{3}
-	}
+	eyeRows := eyeRowsOf(shape)
+	// Another mouth takes the place of its own.
+	ownMouth := pose.feel.mouth == mouthOwn || feltShapes[shape].keeps
 	// The body runs on under the eyes, which move on their own.
 	fill := func(row int, cell byte) (ui.Color, bool) {
 		eyes := slices.Contains(eyeRows, row)
 		switch {
-		case cell == '#', cell == 'o' && eyes:
+		case cell == '#', cell == 'o' && (eyes || !ownMouth):
 			return inks.body, true
-		case cell == '+', cell == 'O' && eyes:
+		case cell == '+', cell == 'O' && (eyes || !ownMouth):
 			return inks.lighter, true
 		case cell == '-':
 			return inks.darker, true
@@ -306,7 +351,7 @@ func drawBotShape(shape string, pose botPose, inks botCellInks, put func(x, y, w
 				end++
 			}
 			if drawn {
-				put(2+float32(col), 3+float32(row)+pose.y, float32(end-col), 1+seam, color)
+				put(2+float32(col)+pose.feel.x, 3+float32(row)+pose.y, float32(end-col), 1+seam, color)
 			}
 			col = end
 		}
@@ -321,7 +366,10 @@ func drawBotShape(shape string, pose botPose, inks botCellInks, put func(x, y, w
 			if cell == 'O' {
 				color = inks.onLight
 			}
-			x, top := 2+float32(col), 3+float32(row)+pose.y
+			if e := pose.feel.eyes; e != eyesOpen && (e != eyesWink || col > 4) {
+				continue // drawn with the rest of the face
+			}
+			x, top := 2+float32(col)+pose.feel.x, 3+float32(row)+pose.y
 			switch {
 			case !pose.shut:
 				put(x+pose.lookX, top+pose.lookY, 1, 1+seam, color)
@@ -330,4 +378,13 @@ func drawBotShape(shape string, pose botPose, inks botCellInks, put func(x, y, w
 			}
 		}
 	}
+	drawFeltFace(shape, grid, eyeRows, pose, inks, dark, put)
+}
+
+// eyeRowsOf are the rows of a shape that hold its eyes.
+func eyeRowsOf(shape string) []int {
+	if rows := botEyeRows[shape]; rows != nil {
+		return rows
+	}
+	return []int{3}
 }

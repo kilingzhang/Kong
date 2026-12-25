@@ -1,0 +1,14 @@
+{
+  "libraries": [
+    {
+      "name": "Screenwatch",
+      "files": {
+        "darwin-universal": {
+          "name": "Screenwatch-darwin-universal.tar.gz",
+          "sha256": "81e99597717a91f18082373d9e0a74aa7fe812f0f0fa15824fcd4cef0f83b646",
+          "sourceHash": "a4061dfdebd8d6b8007c33cfebe5aa53f759b269705d9650574747fda8f2748c"
+        }
+      }
+    }
+  ]
+}

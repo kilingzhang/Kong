@@ -1,4 +1,5 @@
-// Package mobilevoice provides iOS native 16kHz mono PCM16 WAV voice capture
+// Package mobilevoice writes down recorded voice files on iOS and macOS, and
+// provides iOS native 16kHz mono PCM16 WAV voice capture
 // with perceptual dBFS metering, clean AVAudioSession & keep-awake lifecycle,
 // interruption reporting, built-in microphone preference, and file-based
 // on-device speech transcription with domain vocabulary biasing

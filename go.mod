@@ -14,6 +14,9 @@ require (
 	github.com/dominicnunez/codex-sdk-go v0.0.0-20261210154317-7c68a4ced1d5
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.10.0
+	github.com/emersion/go-imap/v2 v2.0.0-beta.8
+	github.com/emersion/go-message v0.18.2
+	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/kilingzhang/acp-sdk-go v0.0.0
