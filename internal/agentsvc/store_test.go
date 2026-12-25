@@ -100,14 +100,7 @@ func TestStoreSessionUpdatePersistence(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := NewStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	if got := reopened.Snapshot(); !reflect.DeepEqual(got, snap) {
-		t.Fatalf("reopened index did not match the committed index: %+v", got)
-	}
+	assertSessionStoreTestReopens(t, stateDir, snap)
 }
 
 func TestStoreSessionLifecyclePersistence(t *testing.T) {
@@ -175,14 +168,7 @@ func TestStorePinRebalanceRollback(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := NewStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	if got := reopened.Snapshot(); !reflect.DeepEqual(got, after) {
-		t.Fatalf("rebalance did not persist both changes in one revision: %+v", got)
-	}
+	assertSessionStoreTestReopens(t, stateDir, after)
 }
 
 func TestStoreRetriesBulkSessionWrite(t *testing.T) {
@@ -273,6 +259,29 @@ func newSessionStoreTest(t *testing.T, stateDir string) (*Store, string) {
 		t.Fatal(err)
 	}
 	return s, p.ID
+}
+
+// assertSessionStoreTestReopens opens the store again and wants what it held.
+// The revision in the file must be the one of want; the reopened store may count
+// on from the clock, which has passed that revision on a slow computer.
+func assertSessionStoreTestReopens(t *testing.T, stateDir string, want agentproto.IndexSnapshot) {
+	t.Helper()
+	reopened, err := NewStore(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if saved := loadSessionStoreTestRows(t, reopened).Meta.Revision; saved != want.Revision {
+		t.Fatalf("saved revision = %d, want %d", saved, want.Revision)
+	}
+	got := reopened.Snapshot()
+	if got.Revision < want.Revision {
+		t.Fatalf("reopened revision = %d, want at least %d", got.Revision, want.Revision)
+	}
+	got.Revision = want.Revision
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reopened index = %+v\nwant %+v", got, want)
+	}
 }
 
 func createSessionStoreTestSession(t *testing.T, s *Store, projectID, title string) agentproto.Session {
@@ -383,14 +392,7 @@ func TestStoreSetSessionsSettledAtomic(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := NewStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	if got := reopened.Snapshot(); !reflect.DeepEqual(got, after) {
-		t.Fatalf("reopened index did not preserve atomic settle: %+v", got)
-	}
+	assertSessionStoreTestReopens(t, stateDir, after)
 }
 
 func TestStoreClearSessionsUnreadAtomic(t *testing.T) {
