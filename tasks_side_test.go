@@ -446,7 +446,8 @@ func TestTaskInTheMessageBox(t *testing.T) {
 	shotTasks(tt, "root-task-mention")
 	tt.Key(0, ui.KeyEnter)
 	settleTasks(tt)
-	if want := "Go on with T-1 · dev-remote "; pane.Draft != want {
+	name := agentproto.TaskName(1, (&issuesUIHost{a: a}).DeviceLabel(taskTestDevice))
+	if want := "Go on with " + name + " "; name == "" || pane.Draft != want {
 		t.Fatalf("draft = %q, want %q", pane.Draft, want)
 	}
 }

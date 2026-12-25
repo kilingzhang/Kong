@@ -328,6 +328,9 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 	joined := enc.started && sess.codec.IsVideo()
 	if !enc.started {
 		enc.started = true
+		// The capture begins with these, so a viewer that joins before it runs
+		// has nothing to tell the encoder.
+		enc.applied = enc.limitsLocked()
 		ctx, cancel := context.WithCancel(context.Background())
 		enc.cancel = cancel
 		go m.runCapture(ctx, enc)

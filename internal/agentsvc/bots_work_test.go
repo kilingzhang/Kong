@@ -90,8 +90,13 @@ func TestBotWorkReportsBack(t *testing.T) {
 	e := newCardEnv(t)
 	endTurn := e.begin(t, "Build the app")
 	work, endWork := e.startWork(t, "Build the app")
+	// The list has the bot's words a moment after its turn ended.
 	endTurn()
+	botWait(t, "the first answer in the list", func() bool { return e.view(t, e.bot.ID).LatestText == "Done." })
+	e.clock.Advance(time.Millisecond)
+	second := e.clock.Now().UnixMilli()
 	e.say(t, "How is it going?")
+	botWait(t, "the second answer in the list", func() bool { return e.view(t, e.bot.ID).LatestAtMs >= second })
 	if told := e.driver.told(); !strings.Contains(told, `- session "Build the app" (`+work+`): working for `) {
 		t.Fatalf("the bot was not told what is under way:\n%s", told)
 	}
@@ -100,9 +105,10 @@ func TestBotWorkReportsBack(t *testing.T) {
 	if got := e.posted(t, "Build the app is ready."); got.Quote != "Build the app" {
 		t.Fatalf("the report quotes %q", got.Quote)
 	}
-	if v := e.view(t, e.bot.ID); v.LatestText != "Build the app is ready." || v.UnreadCount != 1 {
-		t.Fatalf("the list shows %q with %d unread", v.LatestText, v.UnreadCount)
-	}
+	botWait(t, "the report in the list, unread", func() bool {
+		v := e.view(t, e.bot.ID)
+		return v.LatestText == "Build the app is ready." && v.UnreadCount == 1
+	})
 	if today, err := e.svc.BotToday(agentproto.BotTodayInput{ID: e.bot.ID}); err != nil || len(today.Done) != 1 || today.Done[0].Title != "Build the app" {
 		t.Fatalf("today = %+v, %v", today, err)
 	}
