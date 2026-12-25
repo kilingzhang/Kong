@@ -22,7 +22,7 @@ require (
 	github.com/kilingzhang/acp-sdk-go v0.0.0
 	github.com/kilingzhang/claude-sdk-go v0.0.0
 	github.com/kilingzhang/fake-agent-sdk-go v0.0.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/mitchellh/go-ps v1.0.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pion/interceptor v0.1.53
