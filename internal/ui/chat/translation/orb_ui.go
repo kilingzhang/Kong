@@ -159,7 +159,7 @@ func (ctrl *Controller) renderSideOrbPopover(
 		})
 		setBtn.OnClick(func() {
 			opts.Pane.ScopeMenuOpen = false
-			ctrl.host.OpenSettingsCategory("tools")
+			ctrl.host.OpenDeviceSettingsSubpage(sessionServerID(opts.SessionID), "tools", "translation")
 		})
 	})
 }

@@ -42,7 +42,7 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 				curLocal = a.gw.LocalAgentIndex
 				a.gw.Mu.RUnlock()
 			}
-			if delta.Revision > 0 && (delta.Revision < curLocal.Revision || (delta.Revision == curLocal.Revision && !agentproto.IndexDeltaHasChanges(delta))) {
+			if agentproto.IndexDeltaKnown(curLocal.Revision, delta) {
 				return false
 			}
 			next, ok := agentproto.ApplyIndexDelta(curLocal, delta)
@@ -125,6 +125,8 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		return a.Host.Bots().HandleServerEvent(gateway.LocalServerID, evType, raw)
 	case "agent_room_changed":
 		return a.Host.Rooms().HandleServerEvent(gateway.LocalServerID, raw)
+	case "agent_issue_changed":
+		return a.Host.Issues().HandleServerEvent(gateway.LocalServerID, raw)
 	}
 	return false
 }
@@ -491,6 +493,9 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	blk.SessionID = sessionID
+	if sessionID != "" {
+		pv.Issue, pv.ApartDraft = nil, false
+	}
 	if prevSessionID != sessionID {
 		a.Host.ToolCards().ReleaseColdImagePixels()
 	}
@@ -522,13 +527,15 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		}
 		a.saveComposerSelectionIfChanged(pv)
 		pv.ComposerSelProject = ""
+		pv.Creating.Failure = nil
 		pv.ResetComposerTransientState()
 		a.Host.ResetTDTransientState(blk.ID)
 		pv.ClearDraftAll()
 		openAtNewestTurn(pv)
 		pv.ScrollAnchor.DisclosureAnimating = false
-		targetProjID := a.agentDraftProjectIDForPane(blk, pv, draftProjectID)
-		a.restorePersistedUnboundDraftToPane(targetProjID, pv)
+		if !pv.ApartDraft {
+			a.restorePersistedUnboundDraftToPane(a.agentDraftProjectIDForPane(blk, pv, draftProjectID), pv)
+		}
 		if !isCompanion && prevOwnerKey != nextOwnerKey {
 			if win := a.Host.EnsureLayout().WindowContainingBlock(blk.ID); win != nil {
 				a.Host.RestoreSessionPanesForChatBlock(win, blk, nextOwnerKey)

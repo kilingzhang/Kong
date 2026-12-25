@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
 const (
@@ -178,8 +177,8 @@ func (k *idempotencyKeys) dropOldestLocked() {
 // request with key runs reply and its reply is kept; a retry with the same
 // key waits for that first one and gets the same reply. A first request
 // that ended by its own cancel or deadline keeps nothing (keep is false), so
-// a retry waiting for it runs the request itself.
-func (a *rpcAdmission) replyOnce(ctx context.Context, w http.ResponseWriter, r *http.Request, key string, reply func() (status int, body []byte, keep bool)) {
+// a retry waiting for it runs the request itself. write sends a reply.
+func (a *rpcAdmission) replyOnce(ctx context.Context, key string, reply func() (status int, body []byte, keep bool), write func(status int, body []byte)) {
 	for {
 		e, first := a.keys.begin(key, time.Now())
 		if first {
@@ -189,20 +188,20 @@ func (a *rpcAdmission) replyOnce(ctx context.Context, w http.ResponseWriter, r *
 			} else {
 				a.keys.forget(key, e)
 			}
-			kongrpc.WriteReply(w, r, status, body)
+			write(status, body)
 			return
 		}
 		select {
 		case <-e.done:
 		case <-ctx.Done():
-			writeAPIError(w, sessionErrorFor(ctx, kongproto.ErrDeadlineExceeded("waiting for the first request with this idempotency key")))
+			write(apiErrorReply(sessionErrorFor(ctx, kongproto.ErrDeadlineExceeded("waiting for the first request with this idempotency key"))))
 			return
 		}
 		a.keys.mu.Lock()
 		status, body := e.status, e.body
 		a.keys.mu.Unlock()
 		if status != 0 {
-			kongrpc.WriteReply(w, r, status, body)
+			write(status, body)
 			return
 		}
 	}

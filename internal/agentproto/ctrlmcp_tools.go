@@ -5,6 +5,12 @@ const (
 	CtrlMCPToolGoalComplete    = "goal_complete"
 	CtrlMCPToolBotReport       = "bot_report"
 	CtrlMCPToolBotOffer        = "bot_offer"
+	CtrlMCPToolBotReact        = "bot_react"
+	CtrlMCPToolBotProgress     = "bot_progress"
+	CtrlMCPToolBotMemory       = "bot_memory"
+	CtrlMCPToolBotLife         = "bot_life"
+	CtrlMCPToolBotPhoto        = "bot_photo"
+	CtrlMCPToolBotVoice        = "bot_voice"
 	CtrlMCPToolBotApps         = "apps"
 	CtrlMCPToolBotAppCall      = "app_call"
 	CtrlMCPToolSecretRequest   = "secret_request"
@@ -39,6 +45,7 @@ const (
 	CtrlMCPToolRoomSay         = "room_say"
 	CtrlMCPToolRoomTask        = "room_task"
 	CtrlMCPToolRoomRead        = "room_read"
+	CtrlMCPToolTask            = "task"
 )
 
 // CtrlMCPDirectToolNames returns the sorted slice of long-blocking / delegation tools,
@@ -48,8 +55,14 @@ func CtrlMCPDirectToolNames() []string {
 	return []string{
 		CtrlMCPToolBotAppCall,
 		CtrlMCPToolBotApps,
+		CtrlMCPToolBotLife,
+		CtrlMCPToolBotPhoto,
+		CtrlMCPToolBotMemory,
 		CtrlMCPToolBotOffer,
+		CtrlMCPToolBotProgress,
+		CtrlMCPToolBotReact,
 		CtrlMCPToolBotReport,
+		CtrlMCPToolBotVoice,
 		CtrlMCPToolBrowser,
 		CtrlMCPToolGoalComplete,
 		CtrlMCPToolHandOver,

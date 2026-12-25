@@ -441,7 +441,7 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 
 func (h *sidebarHost) SplitFocusedBlock(blockID, direction string) {
 	wl := h.a.wsCtrl().EnsureLayout()
-	if wl.InBots() {
+	if wl.Side() != "" {
 		return
 	}
 	newID := wl.SplitBlock(blockID, direction, blockKindAgentChat)
@@ -645,7 +645,7 @@ func (h *sidebarHost) OpenSettings()                       { h.a.openSettings() 
 func (h *sidebarHost) OpenAppearanceTypographySettings() {
 	h.a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	h.a.settings.NavigateSubpage("appearance_advanced")
-	h.a.openSettings()
+	h.a.settingsCtrl().OpenOnPage()
 }
 func (h *sidebarHost) OpenUsageModal() { h.a.usage.OpenModal() }
 func (h *sidebarHost) UsageOpen() bool { return h.a.usage.IsVisible() }
@@ -674,7 +674,7 @@ func (h *sidebarHost) ConnectionsMonitorIndicator() sidebarui.ConnectionsIndicat
 func (h *sidebarHost) RenderDevicesStatusPopover(c *ui.Context, p kit.Palette, anchor ui.Element, open *bool) {
 	h.a.subsystems.devices.RenderStatusPopover(c, p, anchor, open)
 }
-func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().OpenSettings(localServerID, "") }
+func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().Open(localServerID, "") }
 func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
 func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }
 func (h *sidebarHost) DrainCreationMain()                { h.a.creation.DrainMain() }
@@ -862,8 +862,9 @@ func (a *app) triggerSidebarPullRefresh() {
 	}
 
 	type refreshTarget struct {
-		sid string
-		gen uint64
+		sid   string
+		gen   uint64
+		known kongproto.PeerIndexCursor
 	}
 	var targets []refreshTarget
 	if a.gwMgr().HasControlBackendFor(localServerID) {
@@ -884,21 +885,22 @@ func (a *app) triggerSidebarPullRefresh() {
 		a.invalidateAllWindows()
 		return
 	}
-	for _, t := range targets {
-		a.bots().RefreshForServerAsync(t.sid)
+	for i := range targets {
+		targets[i].known = a.gwMgr().AgentIndexCursor(targets[i].sid)
+		a.bots().RefreshForServerAsync(targets[i].sid)
 	}
 
 	a.gwMgr().RunAgentRPC(func() {
 		// Each device's list shows as soon as it arrives, so a slow device
 		// holds back only the spinner.
 		fetchOne := func(t refreshTarget) {
-			var snap agentproto.IndexSnapshot
-			if _, err := a.gwMgr().CallAgentRPC(context.Background(), t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+			take, err := a.gwMgr().FetchAgentIndex(context.Background(), t.sid, t.known)
+			if err != nil {
 				return
 			}
 			a.chatCtrl().AgentRunMain(func() {
 				if a.gwMgr().ServerGenFor(t.sid) == t.gen {
-					a.gwMgr().RecordServerAgentIndex(t.sid, snap)
+					take()
 					a.chatCtrl().SyncAgentAttachments()
 				}
 				a.invalidateAllWindows()

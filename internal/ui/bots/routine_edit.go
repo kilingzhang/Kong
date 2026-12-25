@@ -44,6 +44,9 @@ type triggerEdit struct {
 	mode        int
 	clock, once time.Time
 	days        map[int]bool
+	// repeat is the type of a schedule at a time of day, and on its date.
+	repeat string
+	on     kit.ScheduleDate
 	// pace counts minutes, or hours with unit 1.
 	pace string
 	unit int
@@ -71,8 +74,15 @@ func (ed *routineEdit) add(t agentproto.BotTrigger, now time.Time) {
 	te := &triggerEdit{
 		was: t, key: strconv.Itoa(n), days: map[int]bool{}, events: slices.Clone(t.Events),
 		url: t.URL, command: t.Command, filter: t.Filter,
-		clock: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
-		once:  now.Truncate(time.Hour).Add(time.Hour),
+		clock:  time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
+		once:   now.Truncate(time.Hour).Add(time.Hour),
+		repeat: agentproto.ScheduleTypeFixedTime, on: kit.ScheduleDateOf(now),
+	}
+	if t.Day > 0 {
+		te.repeat, te.on.Day = t.Schedule().Type, strconv.Itoa(t.Day)
+	}
+	if t.Month > 0 {
+		te.on.Month = strconv.Itoa(t.Month)
 	}
 	days := t.Weekdays
 	if len(days) == 0 {
@@ -119,10 +129,15 @@ func (te *triggerEdit) trigger() agentproto.BotTrigger {
 	switch t.Type {
 	case agentproto.BotTriggerSchedule:
 		t.TimeOfDay, t.Weekdays, t.RunAt, t.EveryMinutes = "", nil, "", 0
+		t.Day, t.Month = 0, 0
 		switch te.mode {
 		case scheduleAt:
 			t.TimeOfDay = te.clock.Format("15:04")
-			if len(te.days) < 7 {
+			if _, month, day := te.on.Numbers(); te.repeat != agentproto.ScheduleTypeFixedTime {
+				if t.Day = day; te.repeat == agentproto.ScheduleTypeYearly {
+					t.Month = int(month)
+				}
+			} else if len(te.days) < 7 {
 				for d := range te.days {
 					t.Weekdays = append(t.Weekdays, d)
 				}

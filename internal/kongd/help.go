@@ -15,7 +15,7 @@ func (s *Server) allMethodDocs() []kongproto.MethodDoc {
 		docs = append(docs, kongproto.MethodDoc{
 			Name:        m.Name,
 			Description: m.Description,
-			Ordered:     m.Ordered,
+			Ordered:     m.Order != "",
 		})
 	}
 	return docs

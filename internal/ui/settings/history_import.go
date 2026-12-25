@@ -324,7 +324,7 @@ func (s *Controller) historyImportCandidateList(
 		return
 	}
 
-	scrollY := s.Nav.DetailScroll.Y
+	scrollY := s.PageScroll().Y
 	viewH := float32(680)
 	if wh := s.host.Viewport().WindowH; wh > 0 {
 		viewH = wh

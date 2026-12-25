@@ -556,7 +556,7 @@ func (ctrl *Controller) OpenHive(tx locales.Messages, at kit.HivePlace, goal str
 		With: ctrl.with(tx, s), KeepGoing: s.keepGoing,
 	}
 	if s.at.SessionID == "" {
-		req.RuntimeMode = s.at.RuntimeMode
+		req.RuntimeMode, req.Issue = s.at.RuntimeMode, s.at.Issue
 	} else {
 		req.Opener = s.team[0].asked()
 		if sess, ok := ctrl.host.FindSession(s.at.SessionID); ok {

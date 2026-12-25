@@ -61,10 +61,10 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
 			c, b, cErr := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-				Config:          resolved,
-				AutoStart:       false,
-				AgentIndexDelta: true,
-				Bootstrap:       kongrpc.ClientBootstrapOptions{OmitMutationIndex: omitMutation},
+				Config:            resolved,
+				AutoStart:         false,
+				AgentIndexDelta:   true,
+				OmitMutationIndex: omitMutation,
 				OnEvent: func(ev kongrpc.SequencedEvent) {
 					mu.Lock()
 					defer mu.Unlock()

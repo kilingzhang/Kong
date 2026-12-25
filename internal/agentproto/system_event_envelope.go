@@ -20,11 +20,15 @@ const (
 	TurnItemSourceScriptEnded = "script_ended"
 	// TurnItemSourceBotRoutine identifies a bot routine run in the bot chat.
 	TurnItemSourceBotRoutine = "bot_routine"
-	// TurnItemSourceBotCheckIn identifies the primary bot's own look for work worth offering.
+	// TurnItemSourceBotCheckIn identifies the hidden turn in which a bot looks after its user.
 	TurnItemSourceBotCheckIn = "bot_check_in"
+	// TurnItemSourceBotFollowup identifies a hidden turn in which a bot does what it told the user it would.
+	TurnItemSourceBotFollowup = "bot_followup"
 	// TurnItemSourceRoomWake identifies a turn a room woke: the person or another
 	// member spoke to the member, or the room has work for it (docs/specs/hive.md 4.3).
 	TurnItemSourceRoomWake = "room_wake"
+	// TurnItemSourceBotAside marks a message of the user that a bot answered beside its turn, which never saw it.
+	TurnItemSourceBotAside = "bot_aside"
 	// TurnItemSourceBotHello identifies the hidden first turn in which a new primary bot introduces itself.
 	TurnItemSourceBotHello = "bot_hello"
 )

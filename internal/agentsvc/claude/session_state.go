@@ -11,19 +11,23 @@ import (
 )
 
 type claudeProcLifecycle struct {
-	idleExited                bool
-	idle                      *agentsvc.IdleServiceReaper
-	procEnv                   []string
-	cliMarker                 string
-	cliSpawnedAt              time.Time
-	resumedProcess            bool
-	pendingSelection          *agentproto.ExecutionProfile
-	startedBinaryRealPath     string
-	startedWithModel          string
-	startedPinnedAlias        string
-	startedContextWindow      string
-	startedClaudeVersion      string
-	startedPluginDirs         []string
+	idleExited            bool
+	idle                  *agentsvc.IdleServiceReaper
+	procEnv               []string
+	cliMarker             string
+	cliSpawnedAt          time.Time
+	resumedProcess        bool
+	pendingSelection      *agentproto.ExecutionProfile
+	startedBinaryRealPath string
+	startedWithModel      string
+	startedPinnedAlias    string
+	startedContextWindow  string
+	startedClaudeVersion  string
+	startedPluginDirs     []string
+	// wantedPluginDirs are the plugin folders found when the project was last
+	// looked through, and findingPlugins tells that it is right now.
+	wantedPluginDirs          []string
+	findingPlugins            bool
 	recycleForExtensionChange bool
 	servicePinned             bool
 }

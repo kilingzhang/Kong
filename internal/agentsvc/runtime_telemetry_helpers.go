@@ -187,12 +187,12 @@ func (s *Service) checkpointBackgroundWork(shuttingDown bool) {
 	if s.db == nil {
 		return
 	}
-	s.bgSearch.backgroundRecoveryMu.Lock()
-	defer s.bgSearch.backgroundRecoveryMu.Unlock()
-	if s.bgSearch.backgroundRecoveryFrozen {
+	s.recovery.mu.Lock()
+	defer s.recovery.mu.Unlock()
+	if s.recovery.frozen {
 		return
 	}
-	s.bgSearch.backgroundRecoveryFrozen = shuttingDown
+	s.recovery.frozen = shuttingDown
 	states := s.backgroundTaskStatesBySession()
 	if err := s.store.setBackgroundSessionIDs(slices.Sorted(maps.Keys(states))); err != nil {
 		s.diagEvent("agent", "background_recovery.persist_failed", map[string]any{"error": err.Error()})

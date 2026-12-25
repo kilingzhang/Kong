@@ -34,7 +34,7 @@ func (d *Driver) HydrateSession(
 	ctx context.Context,
 	sess agentproto.Session,
 	proj agentproto.Project,
-	known []agentproto.KnownTurnFingerprint,
+	page agentsvc.HydratePage,
 ) (agentproto.HydrateResult, error) {
 	if d.svc == nil {
 		snap, err := d.LoadPersistedTurns(ctx, sess, proj, agentsvc.HistoryLoadOptions{AllowSpawn: true})
@@ -76,11 +76,11 @@ func (d *Driver) HydrateSession(
 	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	fetched, err := d.fetchThreadTurnsForHydrate(rpcCtx, sess, proj, threadID, known, true, turnPageLimit{
-		bytes: agentsvc.HydratePageBytes(),
-		size:  openedTurnBytes,
-		until: started.Add(pageLoadBudget),
-	})
+	limit := turnPageLimit{end: agentsvc.FullPage(), until: started.Add(pageLoadBudget)}
+	if page.Opening {
+		limit.end = agentsvc.OpeningPage()
+	}
+	fetched, err := d.fetchThreadTurnsForHydrate(rpcCtx, sess, proj, threadID, page.Known, true, limit)
 	if err != nil {
 		fields := map[string]any{
 			"session_id": sess.ID,
@@ -175,7 +175,7 @@ func (d *Driver) HydrateSession(
 		// A page ends at its size, whatever the provider's own paging gave.
 		agentsvc.PageHydrateResult(&res)
 	} else {
-		res.Turns = agentsvc.FitTurns(res.Turns)
+		res.Turns = agentsvc.FoldTurns(res.Turns)
 	}
 	res.Session.PendingCount = d.svc.PendingCountForSession(sessionID)
 	res.PendingRequests = d.svc.PendingRequests(sessionID)
@@ -194,15 +194,6 @@ func (d *Driver) HydrateSession(
 		d.svc.DiagEvent("agent", "thread.hydrate", agentsvc.DiagHydrateFields(sess, res, string(fetched.historyMode), fetched.ephemeral, fetched.rolloutPath, time.Since(started).Milliseconds()))
 	}
 	return res, nil
-}
-
-// openedTurnBytes is what a turn counts towards the page a session opens with.
-func openedTurnBytes(t protocol.Turn) int {
-	n := 0
-	for _, turn := range agentsvc.DeferLargeOutputs(convertTurns([]protocol.Turn{t})) {
-		n += agentsvc.TurnWireBytes(turn)
-	}
-	return n
 }
 
 // LoadPersistedTurns reads converted turns from Codex app-server (best effort for multi-engine history).
@@ -324,6 +315,7 @@ func (d *Driver) fetchThreadTurnsForHydrate(
 			Sandbox:        &sandbox,
 		}
 		if d.svc != nil {
+			resumeParams.BaseInstructions = d.baseInstructions(sess)
 			if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
 				resumeParams.DeveloperInstructions = &instr
 			}
@@ -500,6 +492,13 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 		seen[len(seen)-1-i] = t.ID
 	}
 	truncated := !exhausted || stopped
+	if len(known) > 0 {
+		// What is older than the client's turns loads as it is asked for.
+		oldest := slices.IndexFunc(newestFirst, func(t protocol.Turn) bool { return t.ID == known[0].TurnID })
+		if oldest >= 0 && oldest < len(newestFirst)-1 {
+			newestFirst, truncated = newestFirst[:oldest+1], true
+		}
+	}
 	matchedKnown := matchPaginatedKnownTurnPrefix(newestFirst, known)
 	if matchedKnown > 0 {
 		// An event after the newest turn the client holds, such as an answered
@@ -517,6 +516,9 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 
 	turns := slices.Clone(newestFirst[:loadLimit])
 	slices.Reverse(turns)
+	if matchedKnown > 0 {
+		page.end = page.end.Joining()
+	}
 	start, err := loadPageItems(ctx, proc, threadID, turns, page)
 	if err != nil {
 		return nil, false, "", 0, err

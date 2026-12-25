@@ -5,6 +5,7 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -51,6 +52,9 @@ type Options struct {
 	// Goals runs a Goal on a room's lead; without it, a room cannot be
 	// opened with one (docs/specs/hive.md 4.11).
 	Goals Goals
+	// IssueOf is the person's task that the chat a room lives in works on, or
+	// nil. It is called with the module's lock held, so it must not wait.
+	IssueOf func(home string) *agentproto.IssueRef
 }
 
 // Module is the organizer: it keeps every room on this computer moving,
@@ -64,6 +68,7 @@ type Module struct {
 	computers   Computers
 	link        Link
 	goals       Goals
+	issueOf     func(home string) *agentproto.IssueRef
 	onChanged   func(roomID string)
 	tellBot     func(host string, news agentproto.RoomBotNews)
 
@@ -203,6 +208,9 @@ func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
 		if o.Goals != nil {
 			m.goals = o.Goals
 		}
+		if o.IssueOf != nil {
+			m.issueOf = o.IssueOf
+		}
 	}
 	return m
 }
@@ -337,10 +345,24 @@ func (m *Module) memberTurnLocked(lr *liveRoom, member, where string) agentproto
 	unread := m.unread(lr.state.id, lr.reads[member])
 	turn := agentproto.RoomTurn{Heard: lr.heard[member], Files: filesNamed(lr.state, member, unread), AtMs: m.now().UnixMilli()}
 	var readTo int64
-	turn.Brief, readTo = brief(lr, member, where, unread)
+	turn.Brief, readTo = brief(lr, member, where, m.issueLocked(lr, member), unread)
 	delete(lr.behind, member)
 	m.readLocked(lr, member, readTo)
 	return turn
+}
+
+// issueLocked tells a member which of the person's tasks its room works on. The
+// lead knows from its own chat.
+func (m *Module) issueLocked(lr *liveRoom, member string) string {
+	home := lr.state.home()
+	if mem, ok := lr.state.member(member); m.issueOf == nil || home == "" || !ok || mem.SessionID == home {
+		return ""
+	}
+	ref := m.issueOf(home)
+	if ref == nil {
+		return ""
+	}
+	return fmt.Sprintf("The room works on the person's task %q, %s. When your part needs more of its background, read it with the task tool; the lead writes to it.\n", ref.Title, agentproto.IssueURI(*ref))
 }
 
 // unread are the records of a room after seq.

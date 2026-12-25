@@ -567,10 +567,6 @@ func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 		st.viewportHUD.resetTelemetry()
 		st.cursorClip.touch.reset()
 		st.localLeaseClear()
-		var apiErr *kongproto.APIError
-		if errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeTargetNotFound {
-			st.leaseInput.lastSessionID = ""
-		}
 		if h.snapshot && st.decoder.jpeg != nil {
 			st.phase = remoteDesktopReady
 			st.detail = ""

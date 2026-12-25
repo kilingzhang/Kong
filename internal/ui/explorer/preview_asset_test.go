@@ -47,7 +47,7 @@ func TestAssetPreviewSwitchesToSourceOnlyForTextFormats(t *testing.T) {
 	ex, _ := newTestController()
 	fp := newFilePreviewPane()
 	fp.path = "/p/cube.obj"
-	fp.applyLoadResult(ex, fileLoadResult{kind: fileKindAsset, text: "v 0 0 0\n"})
+	fp.showResult(ex, fileLoadResult{kind: fileKindAsset, text: "v 0 0 0\n"})
 	if !fp.supportsPreviewMode() || !fp.previewModeActive() || fp.showingSourceText() {
 		t.Fatal("a text model should open rendered, with its source one switch away")
 	}
@@ -56,7 +56,7 @@ func TestAssetPreviewSwitchesToSourceOnlyForTextFormats(t *testing.T) {
 		t.Fatal("source mode should show the text")
 	}
 	fp.path = "/p/head.glb"
-	fp.applyLoadResult(ex, fileLoadResult{kind: fileKindAsset})
+	fp.showResult(ex, fileLoadResult{kind: fileKindAsset})
 	if fp.supportsPreviewMode() || fp.showingSourceText() || fp.edState.Buffer != nil {
 		t.Fatal("a binary model has no source view")
 	}

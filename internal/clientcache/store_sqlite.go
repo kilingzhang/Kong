@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"kong/internal/agentproto"
 )
 
 type sqliteStore struct {
@@ -25,10 +27,12 @@ type sqliteStore struct {
 
 // Open opens (creating if absent) the single-file SQLite client mirror cache.
 func Open(path string) (Store, error) {
-	return openWithLimits(path, MaxCachedSessions, MaxCachedBytes)
+	return OpenWithLimits(path, MaxCachedSessions, MaxCachedBytes)
 }
 
-func openWithLimits(path string, maxSessions int, maxBytes int64) (Store, error) {
+// OpenWithLimits opens the cache with limits of its own, so that a test
+// reaches them.
+func OpenWithLimits(path string, maxSessions int, maxBytes int64) (Store, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {
 		return nil, errors.New("clientcache: path is empty")
@@ -113,7 +117,47 @@ func (s *sqliteStore) DeleteNodeIndex(nodeID string) error {
 	if _, err := s.db.Exec(sqlDeleteNodeIndex, id); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(sqlDeleteNodeIssues, id); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(sqlDeleteNodeSessions, id)
+	return err
+}
+
+func (s *sqliteStore) LoadNodeIssues() (map[string][]agentproto.IssueSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.db == nil {
+		return nil, nil
+	}
+	rows, err := s.db.Query(sqlSelectNodeIssues)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]agentproto.IssueSummary{}
+	for rows.Next() {
+		var id string
+		var blob []byte
+		var all []agentproto.IssueSummary
+		if rows.Scan(&id, &blob) == nil && unmarshalZstd(blob, &all) == nil {
+			out[id] = all
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *sqliteStore) SaveNodeIssues(nodeID string, all []agentproto.IssueSummary) error {
+	id, blob, ok, err := prepareNodeIssuesSave(nodeID, all)
+	if !ok || err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.db == nil {
+		return nil
+	}
+	_, err = s.db.Exec(sqlUpsertNodeIssues, id, blob)
 	return err
 }
 
@@ -203,6 +247,34 @@ func (s *sqliteStore) DeleteSession(sessionID string) error {
 	}
 	_, err := s.db.Exec(sqlDeleteSessionHydrate, sid)
 	return err
+}
+
+func (s *sqliteStore) KeepSessions(serverID string, keep map[string]bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.db == nil {
+		return nil
+	}
+	rows, err := s.db.Query(sqlSelectNodeSessions, strings.TrimSpace(serverID))
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err == nil && !keep[sid] {
+			gone = append(gone, sid)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, sid := range gone {
+		if _, err := s.db.Exec(sqlDeleteSessionHydrate, sid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *sqliteStore) Close() error {

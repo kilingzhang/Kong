@@ -25,6 +25,7 @@ type elsewhereState struct {
 	selectTaskDevice func(context.Context, kongproto.DeviceRequirements, string) (string, error)
 	directory        sessionDirectory
 	notes            peerNotes
+	folders          borrowedFolders
 	borrowed         borrowedProjects
 	mountPaths       mountPathTable
 	files            lentFiles
@@ -113,6 +114,7 @@ type schedCoordinatorState struct {
 	turnTrackBySess             map[string]*activeTurnTracking
 	turnEpochBySess             map[string]uint64
 	turnActiveBySess            map[string]bool
+	approvalGrantsBySess        map[string]map[string]bool
 	cycleStartedAtBySess        map[string]int64
 	heldCompletionBySess        map[string]heldTurnCompletion
 	missingReplyContinuesBySess map[string]int
@@ -120,7 +122,7 @@ type schedCoordinatorState struct {
 	crossEngineSteerBySess      map[string]*crossEngineSteerHandoff
 	schedCtx                    context.Context
 	schedCancel                 context.CancelFunc
-	schedWG                     sync.WaitGroup
+	schedWG                     workCount
 	schedEventsMu               sync.Mutex
 	schedEventsBySess           map[string][]persistedSchedulerEvent
 	proposals                   *sessionProposalStore
@@ -158,7 +160,9 @@ type turnQueueState struct {
 	queuedMetaByID    map[string]agentproto.TurnOptions
 	pendingSysEvents  map[string][]pendingSystemEventRecord
 	drainingBySession map[string]bool
+	folders           folderWaits
 	beforeSend        TurnPromptTransform
+	translating       translationsAhead
 }
 
 type subagentRuntimeState struct {
@@ -187,11 +191,9 @@ type serviceProbeState struct {
 	purePATHOnly                    bool
 }
 
-type bgSearchRecoveryState struct {
-	backgroundRecoveryMu     sync.Mutex
-	backgroundRecoveryFrozen bool
-	searchMu                 sync.Mutex
-	searchInFlight           map[string]*inFlightFileSearch
+type backgroundRecoveryState struct {
+	mu     sync.Mutex
+	frozen bool
 }
 
 type archiveSweepState struct {

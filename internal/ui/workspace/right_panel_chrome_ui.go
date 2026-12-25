@@ -23,7 +23,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 	var sum kongrpc.FSGitSummaryOutput
 	if root != "" && !w.PhoneShell.NavAnimating {
 		sum, _, _ = w.host.GitSummary(sid, root, "HEAD", false)
-		if sum.IsRepo && sum.HasGH {
+		if sum.IsRepo && sum.CodeHost != "" {
 			rp := w.EnsureRightPanelPane(blk.ID)
 			w.ensureRightPanelPRs(blk.ID, rp, sid, root, false)
 		}
@@ -92,7 +92,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 			reserveLeft:       opts.ReserveTitleBarLft,
 			reserveRight:      reserveTitleBarRight,
 			showSidebarToggle: opts.ShowSidebarToggle,
-			sidebarShown:      opts.SidebarShown,
+			titleRoom:         opts.TitleRoom,
 		},
 		flags: rightPanelRenderFlags{
 			fadeContent:         fadeContent,

@@ -23,6 +23,8 @@ type Preferences struct {
 	Usage         UsagePreferences         `json:"usage,omitempty"`
 	RemoteDesktop RemoteDesktopPreferences `json:"remoteDesktop,omitempty"`
 	Archive       ArchivePreferences       `json:"archive,omitempty"`
+	Tasks         TaskPreferences          `json:"tasks,omitzero"`
+	Files         FilePreferences          `json:"files"`
 }
 
 // Default returns a normalized Preferences document initialized with platform defaults.
@@ -47,6 +49,7 @@ func Default() Preferences {
 		Developer:     DeveloperPreferences{Enabled: true, MetalHUDLayout: MetalHUDLayoutStandard},
 		Usage:         DefaultUsagePreferences(),
 		Archive:       DefaultArchivePreferences(),
+		Files:         FilePreferences{KeepGB: DefaultKeepGB},
 	}
 }
 
@@ -68,6 +71,7 @@ func NormalizeAll(p *Preferences) {
 	p.Developer.Normalize()
 	p.RemoteDesktop.Normalize()
 	p.Archive.Normalize()
+	p.Files.Normalize()
 }
 
 // DifferFromDefaults reports whether any user-configurable setting in p differs
@@ -79,6 +83,8 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Interface.OnboardingCompleted = false
 	p.Interface.SidebarSessionGroups = nil
 	p.Interface.StartSide = ""
+	p.Interface.SideColumnHidden = false
+	p.Tasks = TaskPreferences{}
 	p.Updates.SkippedVersion = ""
 	p.Updates.LastCheckedAt = ""
 	p.Composer.LastProjectID = ""

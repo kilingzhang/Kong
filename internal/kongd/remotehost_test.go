@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -610,7 +611,8 @@ func TestRemoteHostViewerKeyframeRequestDedupe(t *testing.T) {
 		t.Fatalf("pli=%d ws=%d suppressed=%d pending=%v", pli, ws, suppressed, pending)
 	}
 	// Once the keyframe has been sent, a later request is honored again.
-	v.keyframeLeftQueue(kongproto.RemoteHostFrame{Keyframe: true})
+	v.SendFrame(kongproto.RemoteHostFrame{Data: []byte{1}, Codec: kongproto.RemoteHostCodecH264, Keyframe: true})
+	v.keyframeLeftQueue(<-v.q)
 	v.mu.Lock()
 	v.lastKeyframeReq = time.Now().Add(-time.Second)
 	v.mu.Unlock()
@@ -631,6 +633,67 @@ func TestRemoteHostViewerKeyframeRequestDedupe(t *testing.T) {
 	v.mu.Unlock()
 	if qdrop != 1 {
 		t.Fatalf("expired pending request must be honored: qdrop=%d", qdrop)
+	}
+}
+
+// A viewer that asks for a full picture when one has just left cannot know of it
+// yet, and another one would begin the wait again. What was thrown away here is
+// missing for certain.
+func TestRemoteHostViewerCannotKnowOfAFullPictureOnItsWay(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	v := newViewer(env.mgr, "rhs_test", env.localUI(env.mgr))
+	sender, err := remotertp.NewRemoteHostRTPSender(remotertp.RemoteHostRTPSenderConfig{Hub: slowRoadHub{}, FPS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	v.rtp = sender
+	for _, c := range []struct {
+		source string
+		ago    time.Duration
+		want   bool
+	}{
+		{"pli", 0, false},
+		{"pli", 150 * time.Millisecond, false}, // a round trip takes 90 ms
+		{"pli", 250 * time.Millisecond, true},
+		{"qdrop", 0, true},
+	} {
+		v.keyframeLeftQueue(kongproto.RemoteHostFrame{Keyframe: true})
+		v.mu.Lock()
+		v.kfLeftAt, v.lastKeyframeReq, v.waitIDR = time.Now().Add(-c.ago), time.Time{}, false
+		v.mu.Unlock()
+		v.requestKeyframe(c.source)
+		v.mu.Lock()
+		asked := v.kfPending
+		v.mu.Unlock()
+		if asked != c.want {
+			t.Errorf("%s %v after a full picture has left: another one is made: %v, want %v", c.source, c.ago, asked, c.want)
+		}
+	}
+}
+
+// A viewer that asks for a full picture can show none of those before it, so
+// they do not take up the road.
+func TestRemoteHostViewerRequestEmptiesTheQueue(t *testing.T) {
+	env := newRemoteHostTestEnv(t, true)
+	v := newViewer(env.mgr, "rhs_test", env.localUI(env.mgr))
+	picture := func(n byte, full bool) kongproto.RemoteHostFrame {
+		return kongproto.RemoteHostFrame{Data: []byte{n}, Codec: kongproto.RemoteHostCodecHEVC, Keyframe: full}
+	}
+	v.SendFrame(picture(0, true))
+	v.keyframeLeftQueue(<-v.q)
+	v.SendFrame(picture(1, false))
+	v.SendFrame(picture(2, false))
+	v.requestKeyframe("pli")
+	v.SendFrame(picture(3, false))
+	v.SendFrame(picture(4, true))
+	v.SendFrame(picture(5, false))
+	var sent []byte
+	for len(v.q) > 0 {
+		sent = append(sent, (<-v.q).Data[0])
+	}
+	if !bytes.Equal(sent, []byte{4, 5}) {
+		t.Fatalf("pictures %v go out after the request, want 4 and 5", sent)
 	}
 }
 
@@ -1416,19 +1479,25 @@ func TestRemoteHostChroma444KeyAndVirtualDisplayLifecycle(t *testing.T) {
 	// After grace window expires with no session attached, orphan cleanup must destroy it.
 	env.clock.Advance(20 * time.Second)
 	env.mgr.postStateChange()
-	if vb.destroyed != 1 {
-		t.Fatalf("orphan virtual display was not cleaned up: destroyed=%d", vb.destroyed)
-	}
+	waitCond(t, 5*time.Second, "the orphan virtual display to go", func() bool {
+		vb.mu.Lock()
+		defer vb.mu.Unlock()
+		return vb.destroyed == 1
+	})
 
 	// Recreate and verify explicit DestroyVirtualDisplay works.
 	if _, err := env.mgr.EnsureVirtualDisplay(context.Background(), ctrl, 1200, 800, true); err != nil {
 		t.Fatalf("recreate EnsureVirtualDisplay: %v", err)
 	}
-	if err := env.mgr.DestroyVirtualDisplay(context.Background(), ctrl); err != nil {
+	displays, err := env.mgr.DestroyVirtualDisplay(context.Background(), ctrl)
+	if err != nil {
 		t.Fatalf("DestroyVirtualDisplay: %v", err)
 	}
 	if vb.destroyed != 2 {
 		t.Fatalf("explicit DestroyVirtualDisplay count = %d, want 2", vb.destroyed)
+	}
+	if len(displays) == 0 {
+		t.Fatal("removing the virtual display did not say which displays are left")
 	}
 }
 
@@ -1438,7 +1507,7 @@ type flakyCaptureBackend struct {
 	attempts int
 }
 
-func (b *flakyCaptureBackend) Capture(ctx context.Context, encoderID string, opts kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+func (b *flakyCaptureBackend) Capture(ctx context.Context, encoderID string, opts kongproto.RemoteHostCaptureOptions, _ kongproto.RemoteHostStreamLimits) iter.Seq2[kongproto.RemoteHostFrame, error] {
 	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
 		b.mu.Lock()
 		b.attempts++
@@ -1499,7 +1568,7 @@ type alwaysNotFoundCaptureBackend struct {
 	attempts int
 }
 
-func (b *alwaysNotFoundCaptureBackend) Capture(_ context.Context, _ string, _ kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+func (b *alwaysNotFoundCaptureBackend) Capture(context.Context, string, kongproto.RemoteHostCaptureOptions, kongproto.RemoteHostStreamLimits) iter.Seq2[kongproto.RemoteHostFrame, error] {
 	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
 		b.mu.Lock()
 		b.attempts++

@@ -418,7 +418,9 @@ func (a *Controller) renderRunningTurnTrace(
 	col.Jump("worked-open-"+traceKey, 1)
 	col.Children(func() {
 		a.renderTraceEarlierSteps(c, tc, sessionID, seg)
-		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, true, 0)
+		tcRows := tc
+		tcRows.rowGap = 5
+		a.renderAgentTimelineGroups(c, tcRows, groups, forceGroupsOpen, true, 0)
 		if !slices.ContainsFunc(groups, func(g AgentTimelineGroup) bool { return g.Running }) {
 			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
@@ -664,12 +666,13 @@ func (a *Controller) renderWorkedForDisclosure(
 					inner.Children(func() {
 						tcBody := tc
 						tcBody.CompactSubagents = true
+						tcBody.rowGap = 2
 						a.renderTraceEarlierSteps(c, tcBody, a.agentBlockSessionID(tcBody.BlockID), seg)
 						a.renderAgentTimelineGroups(c, tcBody, workedGroups, forceGroupsOpen, true, 0)
 					})
 				})
 				if bodyProg < 0.999 {
-					clip.ClipY().Height(max(0, bodyProg) * inner.LayoutBounds().H).IgnoreInput(!workedExpanded)
+					pv.clipDisclosure(clip, inner, bodyProg).IgnoreInput(!workedExpanded)
 				}
 			}
 		})
@@ -720,7 +723,7 @@ func (a *Controller) renderSettledEmptyReplyFallbackNote(
 		}
 		switch it.Kind {
 		case "thought":
-			if strings.TrimSpace(it.ThoughtSummary) != "" || strings.TrimSpace(it.ThoughtText) != "" || it.DetailMeta.DetailTruncated {
+			if agentThoughtHasRenderableContent(it) {
 				trailing = it
 			}
 		case "commentary", "assistant":

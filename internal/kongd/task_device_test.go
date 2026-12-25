@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -83,6 +84,53 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 	none("a computer that cannot open files", labeled)
 	if got, err := local.selectTaskDevice(ctx, labeled, workerCard.HostID); err != nil || got != workerCard.HostID {
 		t.Fatalf("a project of the worker itself: picked %q, %v", got, err)
+	}
+}
+
+// A computer with nothing to do is taken as soon as it says so: the choice
+// used to wait for the slowest one, up to 3 s.
+func TestFirstIdleComputerIsTaken(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	local, _, _ := startLinkedTestServer(t, daemonctl.Config{})
+	slow, _, _ := startLinkedTestServer(t, daemonctl.Config{})
+	quick, _, _ := startLinkedTestServer(t, daemonctl.Config{})
+	slow.RegisterMethod("mesh.device.resources", func(ctx context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+		<-ctx.Done()
+		return nil, kongproto.ErrDeadlineExceeded("no answer")
+	})
+	makeTestDevices(t, local, slow, quick)
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: local.cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close(context.Background())
+	for id, worker := range map[string]*Server{"host:slow": slow, "host:quick": quick} {
+		// Only the two workers have the label, so this computer is not taken.
+		if _, err := worker.setDeviceLabels([]string{"worker"}); err != nil {
+			t.Fatal(err)
+		}
+		card := waitLinkedCard(t, worker)
+		if _, err := cli.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
+			ID: id, Label: id, Endpoints: []string{deviceEndpoint(card)}, Card: &card,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		waitForMeshNodeOnline(t, ctx, cli, id)
+	}
+	setPeerMounts(local, kongproto.AttachedWorkspaceStatusReady)
+	labeled := kongproto.DeviceRequirements{Labels: []string{"worker"}}
+	if n := len(local.transports.peerHub.taskDevicePeers(labeled, local.hostID)); n != 2 {
+		t.Fatalf("%d computers to choose from, want 2", n)
+	}
+	begin := time.Now()
+	got, err := local.selectTaskDevice(ctx, labeled, "")
+	if err != nil || got != quick.hostID {
+		t.Fatalf("picked %q, %v; want the one that answered, %q", got, err, quick.hostID)
+	}
+	if took := time.Since(begin); took > 1500*time.Millisecond {
+		t.Fatalf("the choice took %v", took)
 	}
 }
 

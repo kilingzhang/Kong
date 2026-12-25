@@ -225,6 +225,7 @@ type NodeConfig struct {
 	Terminal            NodeTerminalConfig           `json:"terminal"`
 	Translation         NodeTranslationServiceConfig `json:"translation"`
 	AI                  NodeAIConfig                 `json:"ai"`
+	Usage               NodeUsageConfig              `json:"usage"`
 	ClientState         NodeClientStateConfig        `json:"client_state,omitempty"`
 }
 
@@ -245,6 +246,20 @@ type NodeIntegrationsConfig struct {
 	KimiBinaryPath            string   `json:"kimi_binary_path,omitempty"`
 	FavoriteModels            []string `json:"favorite_models,omitempty"`
 }
+
+// NodeUsageConfig holds how this node watches its providers' quotas.
+type NodeUsageConfig struct {
+	// LimitsRefreshMinutes is the pause between two background quota checks,
+	// 1 to 1440 and 5 by default. Leaving it out of an update keeps what is
+	// stored.
+	LimitsRefreshMinutes int `json:"limits_refresh_minutes,omitempty"`
+}
+
+// Default and upper bound for NodeUsageConfig.LimitsRefreshMinutes.
+const (
+	DefaultLimitsRefreshMinutes = 5
+	MaxLimitsRefreshMinutes     = 24 * 60
+)
 
 type NodeTerminalConfig struct {
 	ShellMode   string `json:"shell_mode"`
@@ -384,6 +399,9 @@ func DefaultNodeConfig(network ServerSettings) NodeConfig {
 				Model:     DefaultSystemOneModel,
 				TimeoutMs: DefaultSystemOneTimeoutMs,
 			},
+		},
+		Usage: NodeUsageConfig{
+			LimitsRefreshMinutes: DefaultLimitsRefreshMinutes,
 		},
 	}
 }

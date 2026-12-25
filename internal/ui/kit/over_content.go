@@ -70,6 +70,32 @@ func (o ProblemOver) Render(c *ui.Context) {
 	})
 }
 
+// UndoOver says at the bottom of its parent what was just done, with one step
+// back.
+type UndoOver struct {
+	Key      string
+	Message  string
+	Action   string
+	OnAction func()
+	// Inset lifts the notice further off the bottom.
+	Inset float32
+}
+
+// Render draws the notice.
+func (o UndoOver) Render(c *ui.Context) {
+	ui.Row(c.Key(o.Key)).Absolute().Left(12).Right(12).Bottom(12 + o.Inset).Justify(ui.Center).PassThrough().Children(func() {
+		ui.Row(c.Key("undo")).MinWidth(0).MaxWidth(560).MinHeight(36).Padding(6, 7, 6, 14).Radius(18).Gap(10).
+			AlignItems(ui.Center).Background(overContentBacking).Border(1, overContentEdge).
+			Shadow(0, 1, 8, 0, ui.RGBA(0, 0, 0, 0.3)).Children(func() {
+			ui.Text(c, o.Message).FontSize(FontLabel).TextColor(overContentText).MaxLines(3).MinWidth(0).Shrink(1)
+			NoticeActionButton(c, NoticeActionButtonOpts{
+				Palette: Colors(true), CardBorder: overContentEdge, Key: "undo-action", Label: o.Action,
+				DisableMotion: MotionContextDisabled(c), OnClick: o.OnAction,
+			})
+		})
+	})
+}
+
 // SpinnerOverLabel shows that a button is busy without making it wider: the
 // spinner turns where label, the button's text, stands.
 func SpinnerOverLabel(c *ui.Context, label ui.Element, size float32, p Palette, disableMotion bool) {

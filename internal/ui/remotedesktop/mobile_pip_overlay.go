@@ -21,10 +21,10 @@ type rdMobilePiPDragState struct {
 }
 
 type rdMobilePiPBoundsArgs struct {
-	viewW, viewH            float32
+	viewW, viewH             float32
 	top, right, bottom, left float32
-	anchorRight             float32
-	anchorBottom            float32
+	anchorRight              float32
+	anchorBottom             float32
 }
 
 func rdMobilePiPDragBounds(a rdMobilePiPBoundsArgs) (ui.Rect, float32, float32, float32, float32) {
@@ -77,7 +77,7 @@ func (r *Controller) renderMobilePiPPreviewCanvas(c *ui.Context, ch rdChromePale
 			ui.Image(c, st.appShot.appShotBmp).Fill().Fit(ui.Contain)
 		default:
 			ui.Column(c).Fill().Center().Gap(4).Padding(6).Children(func() {
-				kit.MobileNodesIcon.StandardView(c, ch.fgMuted)
+				kit.WSRemoteDesktopIcon.StandardView(c, ch.fgMuted)
 				if st.residency.reconnecting {
 					ui.Text(c, tx.RemoteDesktopStatusReconnecting()).FontSize(kit.FontMicro).TextColor(ch.amber).SingleLine().Ellipsis("…")
 				}

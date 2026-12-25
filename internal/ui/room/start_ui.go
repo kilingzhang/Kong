@@ -100,7 +100,7 @@ func (ctrl *Controller) joins(c *ui.Context, s *starter, el ui.Element, i int) {
 func (ctrl *Controller) personChip(c *ui.Context, box kit.HiveBox, s *starter, i int, look agentproto.BotAvatar) {
 	p, tx, d := box.Palette, box.Tx, s.team[i]
 	name := ctrl.nameOf(d)
-	runs := engineName(d.Engine)
+	runs := kit.EngineName(d.Engine)
 	if d.Computer != "" && d.Computer != ctrl.starterServer(s) {
 		runs += " · " + ctrl.host.ServerLabel(d.Computer)
 	}
@@ -222,7 +222,7 @@ func leadTag(c *ui.Context, p kit.Palette, tx locales.Messages, here bool) ui.El
 // nameOf is what a member is called: a hive that gave all its names away calls
 // the next one by its agent until its computer names it.
 func (ctrl *Controller) nameOf(d *memberDraft) string {
-	return kit.FirstNonEmptyString(d.name, engineName(d.Engine))
+	return kit.FirstNonEmptyString(d.name, kit.EngineName(d.Engine))
 }
 
 // addChip brings one more person in.
@@ -309,11 +309,11 @@ func (ctrl *Controller) addCard(c *ui.Context, box kit.HiveBox, s *starter) {
 		if ctrl.host.SignedOut(server, eng) {
 			why = tx.RoomStartSignedOut()
 		}
-		cardRow{key: "add-" + eng, icon: kit.EngineBrandIcon(eng), label: engineName(eng), sub: why, off: why != "", run: func() { add(kit.HiveAgent{Engine: eng}) }}.draw(c, box)
+		cardRow{key: "add-" + eng, icon: kit.EngineBrandIcon(eng), label: kit.EngineName(eng), sub: why, off: why != "", run: func() { add(kit.HiveAgent{Engine: eng}) }}.draw(c, box)
 	}
 	if !some {
 		eng := ctrl.host.DefaultEngine(server)
-		cardRow{key: "add-" + eng, icon: kit.EngineBrandIcon(eng), label: engineName(eng), run: func() { add(kit.HiveAgent{Engine: eng}) }}.draw(c, box)
+		cardRow{key: "add-" + eng, icon: kit.EngineBrandIcon(eng), label: kit.EngineName(eng), run: func() { add(kit.HiveAgent{Engine: eng}) }}.draw(c, box)
 	}
 	for _, pc := range ctrl.host.Computers(tx, server) {
 		if pc.ServerID == server {
@@ -441,7 +441,7 @@ func (ctrl *Controller) personCard(c *ui.Context, box kit.HiveBox, s *starter, d
 			if has, _ := ctrl.host.Installed(server, eng); !has && eng != d.Engine {
 				continue
 			}
-			label, out := engineName(eng), ctrl.host.SignedOut(server, eng)
+			label, out := kit.EngineName(eng), ctrl.host.SignedOut(server, eng)
 			if out {
 				label += " · " + tx.RoomStartSignedOut()
 			}

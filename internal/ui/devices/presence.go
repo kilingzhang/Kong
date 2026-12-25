@@ -50,7 +50,6 @@ func remoteOfflineStatusLabel(tx locales.Messages, now time.Time, pres PresenceV
 // offlineHost is a device that a chat needs and that does not answer.
 type offlineHost struct {
 	serverID string
-	label    string
 	pres     PresenceView
 	refused  bool
 }
@@ -73,7 +72,6 @@ func (d *Controller) offlineHost(serverID string) (offlineHost, bool) {
 		}
 		connecting, host.refused, host.pres = conn.Connecting, conn.Refused, conn.Presence
 	}
-	host.label = kit.DisplayHostLabel(d.host.ServerLabel(host.serverID))
 	return host, !connecting || host.refused || host.pres.State == kongproto.NodePresenceRestarting
 }
 
@@ -91,10 +89,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	if filesOnly {
 		host, offline = d.offlineHost(opts.FilesServerID)
 	}
-	if !offline {
+	slow := !offline && filesOnly && opts.FilesWait
+	if !offline && !slow {
 		return false
 	}
-	hostLabel, pres, refused := host.label, host.pres, host.refused
+	hostLabel, pres, refused := kit.DisplayHostLabel(d.host.ServerLabel(host.serverID)), host.pres, host.refused
 	if hostLabel == "" {
 		hostLabel = opts.Tx.DevicesUnnamed()
 	}
@@ -108,9 +107,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	switch {
 	case refused:
 		bannerText = tx.DevicesNotYoursFmt(hostLabel)
+	case slow:
+		bannerText = tx.ChatFilesSlowFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceRestarting:
 		bannerText = tx.ChatHostRestartingBannerFmt(hostLabel)
-	case filesOnly:
+	case filesOnly && !opts.FilesWait:
 		bannerText = tx.ChatFilesOfflineFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceStopped:
 		bannerText = tx.ChatHostStoppedBannerFmt(hostLabel)

@@ -432,7 +432,7 @@ func (ctrl *Controller) renderCommitModal(c *ui.Context, args commitModalArgs) {
 	ui.DialogBase(c.Key("td-commit-modal-bg-"+blk.ID), &st.Layout.CommitDialogOpen, func(backdrop, panel ui.Element) {
 		dialogTitle := tx.TdCommitDialogTitle()
 		if mode == "create_pr" {
-			dialogTitle = tx.WorkspaceGitActionCreatePR()
+			dialogTitle = tx.WorkspaceGitActionCreatePR(sum.CodeHost)
 		}
 		scrimAlpha := float32(0.36)
 		backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha))

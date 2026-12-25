@@ -196,8 +196,7 @@ private struct ResolvedCapture {
     }
 }
 
-private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    typealias CapturedSample = (CVPixelBuffer, CMTime, Int64)
+private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, PictureSource, @unchecked Sendable {
     typealias VideoContinuation = AsyncThrowingStream<CapturedSample, Error>.Continuation
     typealias AudioHandler = @Sendable (CMSampleBuffer) -> Void
 
@@ -217,7 +216,12 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var currentLimitMaxFPS: Int = 0
     private var currentLimitScale: Double = 1.0
     private var currentCurtainWindowID: UInt32 = 0
-    private var limitGeneration: UInt64 = 0
+    // Every change of the size or the limits gets a number: the newest, and the
+    // one the stream has been told.
+    private var wanted = 0
+    private var configured = 0
+    private var configuring = false
+    private var running = false
     // Delivery counters shared by every encoder subscribed to this source.
     private var sckFrames: Int64 = 0
     private var sckStatic: Int64 = 0
@@ -261,6 +265,13 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
     }
 
+    func newest(than sample: CapturedSample) -> CapturedSample {
+        lock.withLock {
+            guard let last = lastFrame, CMTimeCompare(last.1, sample.1) > 0 else { return sample }
+            return last
+        }
+    }
+
     private func nextMonotonicPTS(after prev: CMTime) -> CMTime {
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         if now.isNumeric && (!prev.isNumeric || CMTimeCompare(now, prev) > 0) {
@@ -295,7 +306,8 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
         Task { [self] in
             let initialCfg = lock.withLock {
-                resolved.configuration(maxFPS: currentLimitMaxFPS, scale: currentLimitScale)
+                configured = wanted
+                return resolved.configuration(maxFPS: currentLimitMaxFPS, scale: currentLimitScale)
             }
             let stream = SCStream(filter: resolved.filter, configuration: initialCfg, delegate: self)
             lock.withLock { activeStream = stream }
@@ -306,6 +318,8 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
                     try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
                 }
                 try await stream.startCapture()
+                lock.withLock { running = true }
+                await reconfigure()
                 await untilStopped()
                 lock.withLock { activeStream = nil }
                 try await stream.stopCapture()
@@ -331,54 +345,59 @@ private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// virtual-display resize so viewers receive the new resolution
     /// without tearing down the capture stream or losing their control lease.
     func reconfigureIfMatchingDisplay(_ displayID: CGDirectDisplayID) async {
-        let snapshot: (SCStream, CaptureOptions, Int, Double, UInt32)? = lock.withLock {
-            guard failure == nil,
-                  targetDisplayID == displayID,
-                  let stream = activeStream,
-                  let opts = activeOpts else { return nil }
-            return (stream, opts, currentLimitMaxFPS, currentLimitScale, currentCurtainWindowID)
+        let snapshot: (CaptureOptions, UInt32)? = lock.withLock {
+            guard failure == nil, targetDisplayID == displayID, activeStream != nil, let opts = activeOpts else { return nil }
+            return (opts, currentCurtainWindowID)
         }
-        guard let (stream, opts, limitFPS, limitScale, curtainID) = snapshot else { return }
-        guard let next = try? await ResolvedCapture.resolve(opts, curtainWindowID: curtainID) else { return }
-        lock.withLock { baseResolved = next }
-        let applied = try? await stream.updateConfiguration(next.configuration(maxFPS: limitFPS, scale: limitScale))
-        if applied != nil {
-            lock.withLock { sckReconfigs += 1 }
+        guard let (opts, curtainID) = snapshot,
+              let next = try? await ResolvedCapture.resolve(opts, curtainWindowID: curtainID) else { return }
+        lock.withLock {
+            baseResolved = next
+            wanted += 1
+        }
+        await reconfigure()
+    }
+
+    /// Brings the stream to the newest size and limits, one change after the
+    /// other. It takes them only while it runs.
+    private func reconfigure() async {
+        while true {
+            let next = lock.withLock { () -> (SCStream, SCStreamConfiguration)? in
+                guard failure == nil, running, !configuring, configured != wanted,
+                      let stream = activeStream, let resolved = baseResolved else { return nil }
+                configuring = true
+                configured = wanted
+                return (stream, resolved.configuration(maxFPS: currentLimitMaxFPS, scale: currentLimitScale))
+            }
+            guard let (stream, configuration) = next else { return }
+            let applied = try? await stream.updateConfiguration(configuration)
+            lock.withLock {
+                configuring = false
+                if applied != nil { sckReconfigs += 1 }
+            }
         }
     }
 
     /// Hot-updates FPS cap and resolution scale via SCStream.updateConfiguration
     /// without tearing down the running capture stream. Scale changes trigger
     /// reconfiguration only on >= 0.1 delta to avoid churn.
-    @discardableResult
     func updateStreamLimits(maxFPS: Int, scale: Double) -> Int? {
         let clampedScale = scale > 0 ? min(1.0, max(0.25, scale)) : 1.0
-        var resolvedFPS: Int?
-        let update: (SCStream, SCStreamConfiguration, UInt64)? = lock.withLock {
-            guard failure == nil, let resolved = baseResolved else { return nil }
+        let (fps, changed): (Int?, Bool) = lock.withLock {
+            guard failure == nil, let resolved = baseResolved else { return (nil, false) }
             let baseFPS = max(1, resolved.key.fps)
             let clampedFPS = min(max(maxFPS > 0 ? maxFPS : baseFPS, 5), baseFPS)
-            resolvedFPS = clampedFPS
             let nextScale = abs(clampedScale - currentLimitScale) >= 0.1 ? clampedScale : currentLimitScale
-            if clampedFPS == currentLimitMaxFPS && nextScale == currentLimitScale {
-                return nil
-            }
+            if clampedFPS == currentLimitMaxFPS && nextScale == currentLimitScale { return (clampedFPS, false) }
             currentLimitMaxFPS = clampedFPS
             currentLimitScale = nextScale
-            limitGeneration += 1
-            guard let stream = activeStream else { return nil }
-            return (stream, resolved.configuration(maxFPS: clampedFPS, scale: nextScale), limitGeneration)
+            wanted += 1
+            return (clampedFPS, true)
         }
-        if let (stream, cfg, gen) = update {
-            Task { [weak self] in
-                guard let self, self.lock.withLock({ self.failure == nil && self.limitGeneration == gen }) else { return }
-                let applied = try? await stream.updateConfiguration(cfg)
-                if applied != nil {
-                    self.lock.withLock { self.sckReconfigs += 1 }
-                }
-            }
+        if changed {
+            Task { [weak self] in await self?.reconfigure() }
         }
-        return resolvedFPS
+        return fps
     }
 
     func updatePrivacyCurtain(windowID: UInt32) async {
@@ -552,8 +571,8 @@ final class CaptureSources: @unchecked Sendable {
         _ resolved: ResolvedCapture,
         opts: CaptureOptions,
         onAudio: ScreenSource.AudioHandler? = nil
-    ) throws -> (stream: AsyncThrowingStream<ScreenSource.CapturedSample, Error>, source: ScreenSource, subscriber: UUID, replay: @Sendable () -> Void, detach: () -> Void) {
-        let (samples, continuation) = AsyncThrowingStream<ScreenSource.CapturedSample, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    ) throws -> (stream: AsyncThrowingStream<CapturedSample, Error>, source: ScreenSource, subscriber: UUID, replay: @Sendable () -> Void, detach: () -> Void) {
+        let (samples, continuation) = AsyncThrowingStream<CapturedSample, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let key = resolved.key
         let id = UUID()
         let source = try lock.withLock {
@@ -638,19 +657,25 @@ final class CaptureSources: @unchecked Sendable {
         return diag
     }
 
-    func setBitrate(_ id: String, bps: Int) {
-        lock.withLock { encoders[id]?.setBitrate(bps) }
+    func hold(_ id: String, ms: Int) {
+        lock.withLock { encoders[id] }?.hold(ms: ms)
     }
 
-    func setStreamLimits(_ id: String, bps: Int, maxFPS: Int, scale: Double) {
-        let (control, source) = lock.withLock { (encoders[id], encoderSources[id]?.source) }
-        let effectiveFPS = source?.updateStreamLimits(maxFPS: maxFPS, scale: scale)
-        if let fps = effectiveFPS ?? (maxFPS > 0 ? maxFPS : nil) {
-            control?.setExpectedFrameRate(fps)
+    func setStreamLimits(_ id: String, _ limits: StreamLimits) {
+        lock.withLock { encoders[id] }?.setLimits(limits)
+        limitScreen(of: id)
+    }
+
+    /// Has the screen of an encoder give as much as any encoder that reads it needs.
+    fileprivate func limitScreen(of id: String) {
+        let (controls, source) = lock.withLock { () -> ([EncoderControl], ScreenSource?) in
+            guard let source = encoderSources[id]?.source else { return ([], nil) }
+            return (encoderSources.compactMap { $0.value.source === source ? encoders[$0.key] : nil }, source)
         }
-        if bps > 0 {
-            control?.setBitrate(bps)
-        }
+        let limits = controls.map(\.screenLimits)
+        guard let source, let most = limits.map(\.maxFPS).max(), let scale = limits.map(\.scale).max(),
+              let fps = source.updateStreamLimits(maxFPS: most, scale: scale) else { return }
+        for control in controls { control.setExpectedFrameRate(fps) }
     }
 
     func close() {
@@ -671,95 +696,13 @@ final class CaptureSources: @unchecked Sendable {
     }
 }
 
-private final class VideoPipelineEmitter: @unchecked Sendable {
-    private let lock = NSLock()
-    private let continuation: AsyncThrowingStream<Frame, Error>.Continuation
-    private let control: EncoderControl
-    private var pendingForceKeyframe: Bool
-    private var awaitingKeyframeOutput: Bool
-    private var terminated = false
-    private var failure: Error?
-
-    init(
-        continuation: AsyncThrowingStream<Frame, Error>.Continuation,
-        control: EncoderControl,
-        initialNeedsKeyframe: Bool
-    ) {
-        self.continuation = continuation
-        self.control = control
-        self.pendingForceKeyframe = initialNeedsKeyframe
-        self.awaitingKeyframeOutput = initialNeedsKeyframe
-    }
-
-    func markNeedsKeyframe() {
-        lock.withLock {
-            pendingForceKeyframe = true
-            awaitingKeyframeOutput = true
-        }
-    }
-
-    func consumeForceKeyframe() -> Bool {
-        lock.withLock {
-            let force = pendingForceKeyframe
-            pendingForceKeyframe = false
-            return force
-        }
-    }
-
-    func checkState() throws -> Bool {
-        try lock.withLock {
-            if let failure { throw failure }
-            return !terminated
-        }
-    }
-
-    func handleEncoded(_ result: Result<Frame?, Error>, wasForcedKeyframe: Bool) {
-        lock.withLock {
-            guard !terminated, failure == nil else { return }
-            switch result {
-            case .failure(let err):
-                failure = err
-            case .success(let maybeFrame):
-                guard let encoded = maybeFrame else {
-                    if wasForcedKeyframe {
-                        pendingForceKeyframe = true
-                        awaitingKeyframeOutput = true
-                    }
-                    return
-                }
-                if awaitingKeyframeOutput && !encoded.keyframe {
-                    control.record { diag in diag.preIDRDropped += 1 }
-                    return
-                }
-                let yieldResult = continuation.yield(encoded)
-                switch yieldResult {
-                case .terminated:
-                    terminated = true
-                case .dropped:
-                    control.record { diag in diag.yieldDropped += 1 }
-                    pendingForceKeyframe = true
-                    awaitingKeyframeOutput = true
-                case .enqueued:
-                    if encoded.keyframe {
-                        awaitingKeyframeOutput = false
-                    }
-                @unknown default:
-                    if encoded.keyframe {
-                        awaitingKeyframeOutput = false
-                    }
-                }
-            }
-        }
-    }
-}
-
 extension HostService {
-    func capture(encoderID: String, opts: CaptureOptions) -> AsyncThrowingStream<Frame, Error> {
+    func capture(encoderID: String, opts: CaptureOptions, limits: StreamLimits) -> AsyncThrowingStream<Frame, Error> {
         // Generous output buffer so 47Hz AAC audio packets never collide with or
         // evict 60-144fps video frames (which previously caused keyframe storms).
         AsyncThrowingStream(bufferingPolicy: .bufferingOldest(64)) { continuation in
             let task = Task {
-                let control = EncoderControl()
+                let control = EncoderControl(limits)
                 do {
                     try captures.register(encoderID, control)
                     defer {
@@ -788,67 +731,25 @@ extension HostService {
                         }
                         let (samples, source, subscriberID, replay, detach) = try captures.samples(resolved, opts: opts, onAudio: onAudio)
                         captures.bindSource(encoderID, source, subscriberID)
+                        captures.limitScreen(of: encoderID)
                         defer {
                             captures.unbindSource(encoderID, source)
-                            control.setKeyframeWake(nil)
                             detach()
                         }
                         let isVideo = (opts.codec == .codecH264 || opts.codec == .codecHEVC) && opts.mode == .captureLive
-                        var encoderWidth = resolved.key.width
-                        var encoderHeight = resolved.key.height
-                        var encoderRebuilt = false
-                        var lastLoopUs: Int64 = 0
-                        var encoder: VideoEncoder? = isVideo
-                            ? try VideoEncoder(codec: opts.codec, width: encoderWidth, height: encoderHeight,
-                                               fps: resolved.key.fps, preset: opts.preset, hdr: resolved.key.hdr,
-                                               chroma444: resolved.key.chroma444) : nil
-                        control.attach(encoder)
-                        if encoder != nil {
-                            control.setKeyframeWake(replay)
-                        }
-                        let emitter = VideoPipelineEmitter(continuation: continuation, control: control, initialNeedsKeyframe: encoder != nil)
-                        defer { encoder?.cancelPipeline() }
-                        for try await (pixelBuffer, time, capturedAtUs) in samples {
-                            try Task.checkCancellation()
-                            try source.checkActive()
-                            guard try emitter.checkState() else { break }
-                            let nowUs = Int64(DispatchTime.now().uptimeNanoseconds / 1000)
-                            if isVideo {
-                                control.recordConsumed(gapUs: lastLoopUs == 0 ? 0 : max(0, nowUs - lastLoopUs))
-                            }
-                            lastLoopUs = nowUs
-                            let captureDelayUs = capturedAtUs > 0 ? max(1, nowUs - capturedAtUs) : 0
-                            if isVideo {
-                                let pw = CVPixelBufferGetWidth(pixelBuffer) & ~1
-                                let ph = CVPixelBufferGetHeight(pixelBuffer) & ~1
-                                if pw >= 2, ph >= 2, (pw != encoderWidth || ph != encoderHeight) {
-                                    await encoder?.waitIdle()
-                                    if let rebuilt = try? VideoEncoder(
-                                        codec: opts.codec, width: pw, height: ph,
-                                        fps: resolved.key.fps, preset: opts.preset,
-                                        hdr: resolved.key.hdr, chroma444: resolved.key.chroma444
-                                    ) {
-                                        encoder?.cancelPipeline()
-                                        encoder = rebuilt
-                                        encoderWidth = pw
-                                        encoderHeight = ph
-                                        control.attach(rebuilt)
-                                        emitter.markNeedsKeyframe()
-                                        encoderRebuilt = true
-                                        control.record { diag in diag.encRebuilds += 1 }
-                                    }
-                                }
-                                guard let activeEnc = encoder else { continue }
-                                let forceKF = control.takeKeyframe(
-                                    requested: emitter.consumeForceKeyframe(), urgent: encoderRebuilt
-                                )
-                                encoderRebuilt = false
-                                await activeEnc.submitPipelined(
-                                    pixelBuffer, time: time, forceKeyframe: forceKF, captureDelayUs: captureDelayUs, control: control
-                                ) { result in
-                                    emitter.handleEncoded(result, wasForcedKeyframe: forceKF)
-                                }
-                            } else {
+                        if isVideo {
+                            let format = VideoFormat(
+                                codec: opts.codec, width: resolved.key.width, height: resolved.key.height,
+                                fps: resolved.key.fps, preset: opts.preset, hdr: resolved.key.hdr, chroma444: resolved.key.chroma444)
+                            let pipeline = try VideoPipeline(format, source: source, control: control, into: continuation, replay: replay)
+                            // Now it is known whether the road's limits are for the screen too.
+                            captures.limitScreen(of: encoderID)
+                            try await pipeline.run(samples)
+                        } else {
+                            for try await (pixelBuffer, time, capturedAtUs) in samples {
+                                try Task.checkCancellation()
+                                try source.checkActive()
+                                let captureDelayUs = capturedAtUs > 0 ? max(1, diagNowUs() - capturedAtUs) : 0
                                 let frame = try jpeg.encode(pixelBuffer, time: time, captureDelayUs: captureDelayUs)
                                 try Task.checkCancellation()
                                 try source.checkActive()
@@ -857,8 +758,6 @@ extension HostService {
                                 if opts.mode == .captureSnapshot { break }
                             }
                         }
-                        await encoder?.waitIdle()
-                        _ = try emitter.checkState()
                     }
                     continuation.finish()
                 } catch {

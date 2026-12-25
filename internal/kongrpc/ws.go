@@ -9,6 +9,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +57,15 @@ func (e *wsHandshakeError) Error() string {
 }
 
 func (e *wsHandshakeError) HTTPStatus() int { return e.status }
+
+// Unwrap returns the server's own error, when it answered with one.
+func (e *wsHandshakeError) Unwrap() error {
+	var apiErr kongproto.APIError
+	if json.Unmarshal([]byte(e.body), &apiErr) != nil || apiErr.Code == "" {
+		return nil
+	}
+	return &apiErr
+}
 
 func (e *WSCloseError) Error() string {
 	if e.Reason != "" {

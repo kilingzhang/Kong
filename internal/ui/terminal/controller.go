@@ -46,6 +46,7 @@ type BlockView struct {
 	lastBellSeq  uint64
 	PendingFocus bool
 	exitApplied  bool
+	built        bool // in the window's build that runs
 	Staging      InputFindState
 	chrome       appliedChromeState
 }
@@ -181,6 +182,22 @@ func (c *Controller) MarkPendingFocus(blockID string, clearBell bool) {
 		v.PendingFocus = true
 	}
 	c.mu.Unlock()
+}
+
+// NoteInView tells the servers which terminals somebody can see, once the main
+// window is built: those it showed, unless the window itself is out of sight.
+func (c *Controller) NoteInView(windowHidden bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, v := range c.views {
+		if v.Conn != nil {
+			v.Conn.SetInView(v.built && !windowHidden)
+		}
+		v.built = false
+	}
 }
 
 // BlurAllViews drops keyboard focus across every tracked terminal view.
@@ -490,35 +507,7 @@ func (c *Controller) AttachClient(meta BlockMeta, v *BlockView) {
 	params.ID = existingRawID
 	blockID := meta.BlockID
 
-	go func(tryGet bool, rawID string) {
-		ctx := context.Background()
-
-		var info kongproto.SessionInfo
-		var err error
-		if tryGet {
-			err = c.host.CallServerNode(ctx, targetSID, "terminal.get", map[string]string{"terminal_id": rawID}, &info)
-			if err != nil {
-				tryGet = false
-			}
-		}
-		if !tryGet {
-			err = c.host.CallServerNode(ctx, targetSID, "terminal.create", params, &info)
-			if err != nil {
-				c.host.RunOnMain(func() {
-					c.finishAttachError(targetSID, blockID, gen, serverGen, err)
-				})
-				return
-			}
-		}
-
-		rawTermID := info.ID
-		qualifiedInfo := c.host.QualifyTerminalInfo(targetSID, info)
-		onMeta := func(meta kongproto.SessionInfo) {
-			qMeta := c.host.QualifyTerminalInfo(targetSID, meta)
-			c.host.RunOnMain(func() {
-				c.applyMeta(blockID, qMeta)
-			})
-		}
+	go func() {
 		streamCli := c.host.ActiveKongdClient()
 		if streamCli == nil {
 			c.host.RunOnMain(func() {
@@ -526,25 +515,33 @@ func (c *Controller) AttachClient(meta BlockMeta, v *BlockView) {
 			})
 			return
 		}
-		conn, err := streamCli.DialNodeTerminalStream(context.Background(), c.host.TargetNodeID(targetSID), rawTermID, onMeta)
-		if err != nil {
-			c.host.RunOnMain(func() {
+		conn, info, err := streamCli.OpenNodeTerminal(context.Background(), c.host.TargetNodeID(targetSID), params, func(info kongproto.SessionInfo) {
+			qualified := c.host.QualifyTerminalInfo(targetSID, info)
+			c.host.RunOnMain(func() { c.applyMeta(blockID, qualified) })
+		})
+		if apiErr, ok := kongproto.AsAPIError(err); ok {
+			err = apiErr
+		}
+		c.host.RunOnMain(func() {
+			if err != nil {
 				if _, _, ok := c.host.FindTerminalBlock(blockID); !ok {
-					c.closeBackendSession(qualifiedInfo.ID)
+					c.closeBackendSession(meta.TerminalID)
 					return
 				}
 				c.finishAttachError(targetSID, blockID, gen, serverGen, err)
-			})
-			return
-		}
-		c.host.RunOnMain(func() {
+				return
+			}
 			if c.host.ServerGenFor(targetSID) != serverGen {
 				_ = conn.Close()
 				return
 			}
-			c.bindConn(blockID, gen, conn, qualifiedInfo, true)
+			c.bindConn(blockID, gen, conn, c.host.QualifyTerminalInfo(targetSID, info), true)
+			if info.Exited && !hadExistingID {
+				// Its command was done before the stream was there.
+				c.maybeApplyExitBehavior(blockID, info.ExitCode)
+			}
 		})
-	}(hadExistingID, existingRawID)
+	}()
 }
 
 func (c *Controller) finishAttachError(serverID, blockID string, gen, serverGen uint64, err error) {

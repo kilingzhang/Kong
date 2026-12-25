@@ -20,7 +20,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// appEnv is a bot with a mail app that stands in for Gmail, and the calls it got.
+// appEnv is a bot with Gmail as somebody connected it with a client ID, not
+// signed in yet, and the calls it got.
 type appEnv struct {
 	*cardEnv
 	mu    sync.Mutex
@@ -72,8 +73,16 @@ func newAppEnv(t *testing.T) *appEnv {
 	})
 	base, _ := url.Parse(web.URL)
 	e.svc.bots.apps.Close()
+	file := sealedfile.Open(filepath.Join(t.TempDir(), "apps.sealed"), sealedfile.NewKeys(t.TempDir()))
+	mail := agentproto.BotApp{
+		ID: "app_mail", CatalogID: "gmail", Name: "Gmail", Type: agentproto.BotAppRemote, URL: "https://gmailmcp.googleapis.com/mcp/v1", Auth: agentproto.BotAppAuthClientID,
+		Accounts: []agentproto.BotAppAccount{{ID: "acc_mail", State: agentproto.BotAppNeedsAuth}},
+	}
+	if err := file.Save(map[string]any{"apps": []any{map[string]any{"app": mail}}}); err != nil {
+		t.Fatal(err)
+	}
 	e.svc.bots.apps = apphub.New(apphub.Options{
-		File:     sealedfile.Open(filepath.Join(t.TempDir(), "apps.sealed"), sealedfile.NewKeys(t.TempDir())),
+		File:     file,
 		FilesDir: func() (string, error) { return t.TempDir(), nil },
 		Client:   &http.Client{Transport: toServer{base}}, Now: e.svc.currentTime, Changed: e.svc.notifyBotsChanged, Version: "1",
 	})
@@ -102,7 +111,7 @@ func (e *appEnv) call(tool, args string) (string, error) {
 
 func (e *appEnv) addMail(t *testing.T) agentproto.BotApp {
 	t.Helper()
-	if _, err := e.call("apps", `{"action":"add","app":"gmail"}`); err != nil {
+	if _, err := e.call("apps", `{"action":"connect","app":"gmail"}`); err != nil {
 		t.Fatal(err)
 	}
 	apps, _ := e.svc.BotApps().List()
@@ -127,7 +136,7 @@ func TestBotUsesApps(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"catalog_id":"gmail"`) {
 		t.Fatalf("search = %s %v", out, err)
 	}
-	if out, err = e.call("apps", `{"action":"add","app":"gmail"}`); err != nil || !strings.Contains(out, `"needs_auth"`) {
+	if out, err = e.call("apps", `{"action":"connect","app":"gmail"}`); err != nil || !strings.Contains(out, `"needs_auth"`) {
 		t.Fatalf("add = %s %v", out, err)
 	}
 	cards := e.events(agentproto.BotEventConnect)

@@ -102,7 +102,13 @@ func (ctl *Controller) renderWorkList(c *ui.Context, p kit.Palette, tx locales.M
 				renderWorkEmpty(c, p, tx.BotsSessionsEmpty(), tx.BotsSessionsEmptyNote(e.Name))
 				return
 			}
-			ctl.renderWorkSearch(c, p, tx, st, list)
+			ctl.renderPageSearch(c, p, tx, pageSearch{key: "bot-work-search", label: tx.BotsSessionsSearch(), placeholder: tx.BotsSessionsSearchPlaceholder(), query: &st.workQuery, field: &st.workSearch, enter: func() bool {
+				shown := st.filteredWork(tx, list)
+				if len(shown) > 0 {
+					ctl.openWorkDetail(st, shown[0].ID)
+				}
+				return len(shown) > 0
+			}})
 			ctl.renderWorkFilters(c, p, tx, st, list)
 			shown := st.filteredWork(tx, list)
 			if len(shown) == 0 {
@@ -120,13 +126,23 @@ func (ctl *Controller) renderWorkList(c *ui.Context, p kit.Palette, tx locales.M
 	})
 }
 
-func (ctl *Controller) renderWorkSearch(c *ui.Context, p kit.Palette, tx locales.Messages, st *pageState, list []WorkSession) {
+// pageSearch is a search field on a page of the profile.
+type pageSearch struct {
+	key, label, placeholder string
+
+	query *string
+	field *ui.Handle
+	enter func() bool // handles Return, or nil
+}
+
+func (ctl *Controller) renderPageSearch(c *ui.Context, p kit.Palette, tx locales.Messages, s pageSearch) {
+	key, query := s.key, s.query
 	h, font := float32(32), kit.FontBody
 	if kit.IsPhoneWorkspace(c) {
 		h, font = 42, kit.FontHeading
 	}
-	focused := st.workSearch.Focused(c)
-	box := ui.Row(c.Key("bot-work-search")).FillWidth().MinWidth(0).Height(h).Radius(9).Padding(0, 10).Gap(7).AlignItems(ui.Center)
+	focused := s.field.Focused(c)
+	box := ui.Row(c.Key(key)).FillWidth().MinWidth(0).Height(h).Radius(9).Padding(0, 10).Gap(7).AlignItems(ui.Center)
 	switch {
 	case focused:
 		box.Background(p.SurfaceSubtle).Border(1, p.Accent.Alpha(.55))
@@ -138,31 +154,25 @@ func (ctl *Controller) renderWorkSearch(c *ui.Context, p kit.Palette, tx locales
 	kit.ApplyHoverColorTransition(c, box)
 	box.Children(func() {
 		kit.AgentSearchIcon.DrawView(c, font, p.Tertiary, 0, true).Shrink(0)
-		in := ui.TextInputBase(c.Key("bot-work-search-in"), &st.workQuery).Bind(&st.workSearch).Grow(1).FillHeight().MinWidth(0).FontSize(font).
-			TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(tx.BotsSessionsSearchPlaceholder()).Label(tx.BotsSessionsSearch())
+		in := ui.TextInputBase(c.Key(key+"-in"), query).Bind(s.field).Grow(1).FillHeight().MinWidth(0).FontSize(font).
+			TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(s.placeholder).Label(s.label)
 		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape && st.workQuery != "" {
-				st.workQuery = ""
+			if k.Key == ui.KeyEscape && *query != "" {
+				*query = ""
 				c.Invalidate()
 				return true
 			}
-			if k.Key == ui.KeyEnter && k.Mods == 0 {
-				if shown := st.filteredWork(tx, list); len(shown) > 0 {
-					ctl.openWorkDetail(st, shown[0].ID)
-					return true
-				}
-			}
-			return false
+			return k.Key == ui.KeyEnter && k.Mods == 0 && s.enter != nil && s.enter()
 		})
-		if st.workQuery != "" {
-			clean := ui.ButtonBase(c.Key("bot-work-search-clear")).Size(h-12, h-12).Radius(7).Center().Shrink(0).TabStop(false).Label(tx.BotsSearchClear())
+		if *query != "" {
+			clean := ui.ButtonBase(c.Key(key+"-clear")).Size(h-12, h-12).Radius(7).Center().Shrink(0).TabStop(false).Label(tx.BotsSearchClear())
 			tone := p.Tertiary
 			if kit.TouchHover(c, clean) {
 				tone = p.Text
 			}
 			clean.Children(func() { kit.CloseIcon.DrawView(c, 10, tone, 0, true) })
 			clean.OnClick(func() {
-				st.workQuery = ""
+				*query = ""
 				c.Invalidate()
 			})
 		}

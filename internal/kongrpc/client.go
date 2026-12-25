@@ -33,14 +33,22 @@ type SequencedEvent struct {
 }
 
 type ClientOptions struct {
-	RemoteControl   bool
-	WantDataTickets bool
-	LiteBootstrap   bool
+	RemoteControl bool
 	// AgentIndexDelta opts into incremental `agent_index_delta` events
 	// instead of full `agent_index_changed` snapshots.
 	AgentIndexDelta bool
-	// Bootstrap configures optional slimming and conditional cache-hit skipping.
-	Bootstrap      ClientBootstrapOptions
+	// OmitMutationIndex leaves the agent index out of the replies to requests
+	// that change it: the changes arrive as events.
+	OmitMutationIndex bool
+	// Bootstrap makes the client fetch the server's state whenever its events
+	// stream opens without the events before it: when it connects, and when
+	// events were lost. It returns the request, which says what the client's
+	// owner has already, and is called from the client's goroutines.
+	Bootstrap func() BootstrapInput
+	// OnBootstrap receives that state, on the goroutine of OnEvent and before
+	// every event that follows it. The stream counts as open once the client
+	// has it.
+	OnBootstrap    func(*Client, BootstrapOutput)
 	Config         daemonctl.Config
 	Endpoint       string // unix://, tcp://, ws://, wss://, http://, https://, ssh://, p2p://<device key>
 	HostLabel      string
@@ -73,7 +81,8 @@ type ClientOptions struct {
 	// events were lost meanwhile (the server restarted, or this client was
 	// away longer than its grace period, or did not keep up): the owner must
 	// fetch its state again. It is also called with reset=true when events
-	// had to be dropped while the stream stayed up.
+	// had to be dropped while the stream stayed up. A client with Bootstrap
+	// fetches the state itself: it gets OnBootstrap in place of a reset.
 	OnReconnect func(reset bool)
 	// OnReopenError reports a failed reopen of the events stream; the client
 	// tries again on its schedule.
@@ -125,28 +134,27 @@ type Client struct {
 	// this package's tests.
 	testBudget map[string]time.Duration
 	testStall  time.Duration
-	// ordered holds one token: methods declared ordered run one at a time,
-	// in the order this client sent them.
-	ordered chan struct{}
+	// turns keeps requests in the order they were sent, per device and Order.
+	turns kongproto.Turns
 
-	mu             sync.Mutex
-	adopted        bool
-	resumed        bool
-	epoch          string
-	cursor         uint64
-	welcomed       bool
-	connected      bool
-	closed         bool
-	closing        bool // Close said goodbye; the events stream ending then is no disconnect
-	stopEvents     context.CancelFunc
-	dropStream     context.CancelFunc
-	status         kongproto.ServerStatus
-	state          kongproto.StateSnapshot
-	lastInstanceID string
-	lastIndexRev   uint64
-	lastPeerRevs   map[string]kongproto.PeerIndexCursor
-	dataTickets    map[string]cachedDataTicket
-	features       []string
+	mu      sync.Mutex
+	adopted bool
+	resumed bool
+	// epoch and cursor are where the events stream resumes. They move on once
+	// the client has everything that belongs to them, the server's state
+	// included; an empty epoch starts over.
+	epoch       string
+	cursor      uint64
+	welcomed    bool
+	connected   bool
+	closed      bool
+	closing     bool // Close said goodbye; the events stream ending then is no disconnect
+	stopEvents  context.CancelFunc
+	dropStream  context.CancelFunc
+	status      kongproto.ServerStatus
+	state       kongproto.StateSnapshot
+	dataTickets map[string]cachedDataTicket
+	features    []string
 	// hello is the server's, from the latest welcome.
 	hello     *kongproto.Hello
 	mediaHTTP *http.Client
@@ -155,9 +163,6 @@ type Client struct {
 	txBytes         atomic.Uint64
 	rxBytes         atomic.Uint64
 	connectedAtUnix atomic.Int64
-	// needLegacyDevicePrefs asks for the one-time per-device settings migration
-	// snapshot until the client has adopted it locally.
-	needLegacyDevicePrefs atomic.Bool
 }
 
 // SupportsFeature reports whether the server advertised a capability in its
@@ -181,8 +186,9 @@ func (c *Client) SupportsFeature(name string) bool {
 	return false
 }
 
-// ConnectControl opens the client's events stream and returns once the
-// server welcomed it, without running `server.bootstrap`.
+// ConnectControl opens the client's events stream and returns once it is open:
+// when the server welcomed the client and, with opts.Bootstrap, when the
+// client has the server's state.
 func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 	endpoint, adopted, err := prepareClientConnection(ctx, opts)
 	if err != nil {
@@ -198,11 +204,8 @@ func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 		id:          "client:" + rand.Text(),
 		adopted:     adopted,
 		dataTickets: make(map[string]cachedDataTicket),
-		ordered:     make(chan struct{}, 1),
 	}
 	c.life, c.endLife = context.WithCancel(context.Background())
-	c.ordered <- struct{}{}
-	c.needLegacyDevicePrefs.Store(opts.Bootstrap.NeedLegacyDevicePreferences)
 	if c.Node() != "" && !strings.HasPrefix(endpoint, "unix://") {
 		return nil, errNodeClientNeedsLocal
 	}
@@ -219,17 +222,29 @@ func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 	return c, nil
 }
 
-// Connect opens the client's events stream AND runs `server.bootstrap`.
+// Connect is ConnectControl for a client that has the server's state. It
+// returns that state once opts.OnBootstrap has it too.
 func Connect(ctx context.Context, opts ClientOptions) (*Client, BootstrapOutput, error) {
+	var boot BootstrapOutput
+	taken := make(chan struct{})
+	if opts.Bootstrap == nil {
+		opts.Bootstrap = func() BootstrapInput { return BootstrapInput{} }
+	}
+	owner, first := opts.OnBootstrap, true
+	opts.OnBootstrap = func(c *Client, out BootstrapOutput) {
+		if owner != nil {
+			owner(c, out)
+		}
+		if first {
+			first, boot = false, out
+			close(taken)
+		}
+	}
 	c, err := ConnectControl(ctx, opts)
 	if err != nil {
 		return nil, BootstrapOutput{}, err
 	}
-	boot, err := c.Bootstrap(ctx)
-	if err != nil {
-		c.Close(ctx)
-		return nil, BootstrapOutput{}, err
-	}
+	<-taken
 	return c, boot, nil
 }
 
@@ -440,6 +455,9 @@ func (c *Client) sessionHTTP() *http.Client {
 				MaxIdleConnsPerHost: 8,
 				IdleConnTimeout:     30 * time.Second,
 				DisableCompression:  true,
+				// Replies are read a little at a time (replyReadBytes);
+				// this takes what has arrived off the stream at once.
+				ReadBufferSize: 32 << 10,
 			},
 		}
 	})
@@ -465,7 +483,8 @@ func (c *Client) HTTPClient(timeout time.Duration) (*http.Client, string) {
 
 // pooledMediaHTTPClient returns a shared keep-alive *http.Client routed through
 // this Client's active transport so multiple image/media downloads reuse warm
-// streams instead of paying TLS/SSH/QUIC handshake latency on every file.
+// streams instead of paying TLS/SSH/QUIC handshake latency on every file. It
+// carries whole files, so its streams go at bulk priority.
 func (c *Client) pooledMediaHTTPClient() (*http.Client, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -473,11 +492,11 @@ func (c *Client) pooledMediaHTTPClient() (*http.Client, string) {
 		c.mediaHTTP = &http.Client{
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					conn, err := c.dialTransport(ctx)
-					if err != nil {
-						return nil, err
-					}
-					return c.wrapCountingConn(conn), nil
+					// The dial outlives the request that asked for it, so it
+					// needs an end of its own on a link that is down.
+					ctx, cancel := context.WithTimeout(ctx, kongproto.FileReplyBudget)
+					defer cancel()
+					return c.dialLane(ctx, kongproto.LaneBulk)
 				},
 				MaxIdleConns:        4,
 				MaxIdleConnsPerHost: 4,
@@ -486,6 +505,13 @@ func (c *Client) pooledMediaHTTPClient() (*http.Client, string) {
 		}
 	}
 	return c.mediaHTTP, "http://localhost"
+}
+
+// FileTransport carries a request for a whole file that another client made
+// on to this client's computer.
+func (c *Client) FileTransport() http.RoundTripper {
+	hc, _ := c.pooledMediaHTTPClient()
+	return hc.Transport
 }
 
 // HTTPClientForOptions returns an *http.Client and base URL suitable for plain HTTP

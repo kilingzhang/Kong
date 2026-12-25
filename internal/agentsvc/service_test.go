@@ -67,7 +67,7 @@ func TestStorePersistenceAndDeduplication(t *testing.T) {
 func TestDeltaBatcherOrderingAndUTF8Chunking(t *testing.T) {
 	var mu sync.Mutex
 	var events []agentproto.SessionEvent
-	b := newDeltaBatcherWithConfig(25*time.Millisecond, 10, func(ev agentproto.SessionEvent) {
+	b := newDeltaBatcherWithConfig(25*time.Millisecond, 25*time.Millisecond, 10, func(ev agentproto.SessionEvent) {
 		mu.Lock()
 		events = append(events, ev)
 		mu.Unlock()

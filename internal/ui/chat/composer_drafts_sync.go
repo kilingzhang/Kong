@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"slices"
 	"strings"
 	"time"
 )
@@ -72,34 +73,31 @@ func draftKeyOwnerNodeID(key string, entry agentchat.PersistedDraft) string {
 	return gateway.LocalServerID
 }
 
-func (a *Controller) drainComposerDraftRPCMutationsLocked(st *composerDraftsState) []composerDraftRPCMutation {
-	ensureComposerDraftsLoadedLocked(st)
-	if !st.Dirty && len(st.PendingKeys) == 0 {
-		return nil
-	}
-	st.Dirty = false
-	if len(st.PendingKeys) == 0 {
-		return nil
-	}
-	if st.InFlightKeys == nil {
-		st.InFlightKeys = make(map[string]int, len(st.PendingKeys))
-	}
-	ops := make([]composerDraftRPCMutation, 0, len(st.PendingKeys))
+// takeDraftChanges takes the changed drafts that live on serverID, to be sent
+// there. The caller holds st.WriteMu.
+func takeDraftChanges(st *composerDraftsState, serverID string) []composerDraftRPCMutation {
+	var ops []composerDraftRPCMutation
 	for key, isPut := range st.PendingKeys {
 		entry := st.Entries[key]
+		if draftKeyOwnerNodeID(key, entry) != serverID {
+			continue
+		}
 		op := composerDraftRPCMutation{
 			qualifiedKey: key,
-			nodeID:       draftKeyOwnerNodeID(key, entry),
+			nodeID:       serverID,
 			Key:          agentchat.UnqualifyComposerDraftKey(key),
 			put:          isPut,
 		}
 		if isPut {
 			op.Draft = persistedToAgentsvcDraft(entry)
 		}
+		delete(st.PendingKeys, key)
+		if st.InFlightKeys == nil {
+			st.InFlightKeys = make(map[string]int)
+		}
 		st.InFlightKeys[key]++
 		ops = append(ops, op)
 	}
-	clear(st.PendingKeys)
 	return ops
 }
 
@@ -121,80 +119,89 @@ func (a *Controller) finishComposerDraftRPCMutation(qualifiedKey string, wasPut,
 		if _, alreadyPending := st.PendingKeys[qualifiedKey]; !alreadyPending {
 			st.PendingKeys[qualifiedKey] = wasPut
 		}
-		st.Dirty = true
 	}
 	st.WriteMu.Unlock()
 }
 
-func (a *Controller) sendComposerDraftRPCMutations(ctx context.Context, ops []composerDraftRPCMutation) {
-	if len(ops) == 0 {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	gw := a.gwMgr.Gateway()
+func (a *Controller) sendDraftChanges(ops []composerDraftRPCMutation) {
 	for _, op := range ops {
-		if gw == nil || !a.gwMgr.HasControlBackendFor(op.nodeID) {
+		if a.gwMgr.Gateway() == nil || !a.gwMgr.HasControlBackendFor(op.nodeID) {
 			a.finishComposerDraftRPCMutation(op.qualifiedKey, op.put, true)
 			continue
 		}
 		var err error
 		if op.put {
-			_, err = a.gwMgr.CallAgentRPC(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.Draft}, nil)
+			_, err = a.gwMgr.CallAgentRPC(context.Background(), op.nodeID, "draft.put", map[string]any{"draft": op.Draft}, nil)
 		} else {
-			_, err = a.gwMgr.CallAgentRPC(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.Key}, nil)
+			_, err = a.gwMgr.CallAgentRPC(context.Background(), op.nodeID, "draft.delete", map[string]any{"key": op.Key}, nil)
 		}
 		a.finishComposerDraftRPCMutation(op.qualifiedKey, op.put, err != nil)
 	}
 }
 
-func (a *Controller) drainComposerDraftRPCMutationsIfRequested() []composerDraftRPCMutation {
-	st := &a.State.ComposerDrafts
-	st.WriteMu.Lock()
-	defer st.WriteMu.Unlock()
-	if !st.FlushRequested {
-		st.RpcRunning = false
-		return nil
-	}
-	st.FlushRequested = false
-	ops := a.drainComposerDraftRPCMutationsLocked(st)
-	if len(ops) == 0 {
-		st.RpcRunning = false
-		return nil
-	}
-	return ops
-}
-
-func (a *Controller) startComposerDraftFlushWorker() {
+// saveDrafts sends the changed drafts to the computers they live on, all at
+// the same time: one that does not answer holds up only its own drafts.
+func (a *Controller) saveDrafts() {
 	if a == nil {
 		return
 	}
 	st := &a.State.ComposerDrafts
 	st.WriteMu.Lock()
-	st.FlushRequested = true
-	if st.RpcRunning {
-		st.WriteMu.Unlock()
-		return
-	}
-	if !a.Host.RuntimeReady() || a.gwMgr.IsInlineTestGateway() {
-		st.FlushRequested = false
-		ops := a.drainComposerDraftRPCMutationsLocked(st)
-		st.WriteMu.Unlock()
-		a.sendComposerDraftRPCMutations(context.Background(), ops)
-		return
-	}
-	st.RpcRunning = true
-	st.WriteMu.Unlock()
-	a.gwMgr.RunAgentRPC(func() {
-		for {
-			ops := a.drainComposerDraftRPCMutationsIfRequested()
-			if len(ops) == 0 {
-				return
-			}
-			a.sendComposerDraftRPCMutations(context.Background(), ops)
+	var start []string
+	for key := range st.PendingKeys {
+		serverID := draftKeyOwnerNodeID(key, st.Entries[key])
+		if _, saving := st.Saving[serverID]; saving {
+			st.Saving[serverID] = true
+			continue
 		}
-	})
+		if slices.Contains(start, serverID) {
+			continue
+		}
+		start = append(start, serverID)
+	}
+	if st.Saving == nil {
+		st.Saving = make(map[string]bool)
+	}
+	for _, serverID := range start {
+		st.Saving[serverID] = false
+	}
+	if len(st.PendingKeys) > 0 {
+		st.SavedAt = time.Now()
+	}
+	st.WriteMu.Unlock()
+	for _, serverID := range start {
+		if !a.Host.RuntimeReady() || a.gwMgr.IsInlineTestGateway() {
+			a.saveDraftsOf(serverID)
+		} else {
+			go a.saveDraftsOf(serverID)
+		}
+	}
+}
+
+// saveDraftsOf sends the changed drafts of one computer in turn, and once
+// more when a save was asked for meanwhile. What failed waits for the next
+// change or for the computer to come back.
+func (a *Controller) saveDraftsOf(serverID string) {
+	st := &a.State.ComposerDrafts
+	for again := true; again; {
+		st.WriteMu.Lock()
+		st.Saving[serverID] = false
+		ops := takeDraftChanges(st, serverID)
+		st.WriteMu.Unlock()
+		a.sendDraftChanges(ops)
+		st.WriteMu.Lock()
+		if again = st.Saving[serverID]; !again {
+			delete(st.Saving, serverID)
+		}
+		st.WriteMu.Unlock()
+	}
+}
+
+func (a *Controller) savingDrafts() bool {
+	st := &a.State.ComposerDrafts
+	st.WriteMu.Lock()
+	defer st.WriteMu.Unlock()
+	return len(st.Saving) > 0
 }
 
 func (a *Controller) FlushComposerDraftsAsync() {
@@ -208,7 +215,7 @@ func (a *Controller) FlushComposerDraftsAsync() {
 		st.Timer = nil
 	}
 	st.WriteMu.Unlock()
-	a.startComposerDraftFlushWorker()
+	a.saveDrafts()
 }
 
 // FlushPendingComposerDraftsForServer flushes queued draft mutations owned by serverID once it comes online.
@@ -232,29 +239,16 @@ func (a *Controller) FlushPendingComposerDraftsForServer(serverID string) {
 	}
 }
 
-// FlushComposerDraftsSync synchronously flushes open pane drafts before shutdown or relaunch.
+// FlushComposerDraftsSync saves the open drafts before the app ends, and
+// waits for it, those on their way included, but never longer than timeout.
 func (a *Controller) FlushComposerDraftsSync(timeout time.Duration) {
 	if a == nil {
 		return
 	}
-	a.syncAllOpenPanesToComposerDrafts()
-	st := &a.State.ComposerDrafts
-	st.WriteMu.Lock()
-	if st.Timer != nil {
-		st.Timer.Stop()
-		st.Timer = nil
+	a.FlushComposerDraftsNow()
+	for until := time.Now().Add(timeout); a.savingDrafts() && time.Now().Before(until); {
+		time.Sleep(5 * time.Millisecond)
 	}
-	ops := a.drainComposerDraftRPCMutationsLocked(st)
-	st.WriteMu.Unlock()
-	if len(ops) == 0 {
-		return
-	}
-	if timeout <= 0 {
-		timeout = 1500 * time.Millisecond
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	a.sendComposerDraftRPCMutations(ctx, ops)
 }
 
 func (a *Controller) hasPendingComposerDraftMutation(key string) bool {

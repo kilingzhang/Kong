@@ -11,6 +11,17 @@ import (
 	"time"
 )
 
+// keepMessage has a message that arrived go on to its agent when the device
+// that sent it goes away, such as a phone that is put in a pocket: the sender
+// asks again under the same client message ID and gets what came of the first
+// time. One without an ID would be sent twice, so it ends with its request.
+func keepMessage(ctx context.Context, clientMessageID string) (context.Context, context.CancelFunc) {
+	if strings.TrimSpace(clientMessageID) == "" {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), kongproto.AgentStartBudget)
+}
+
 func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.turn.start":
@@ -18,6 +29,8 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
+		ctx, done := keepMessage(ctx, in.ClientMessageID)
+		defer done()
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
@@ -33,6 +46,8 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
+		ctx, done := keepMessage(ctx, in.ClientMessageID)
+		defer done()
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}

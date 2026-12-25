@@ -11,28 +11,73 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
-
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"kong/internal/kongproto"
 )
 
-// DialTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
-// terminalID and adapts it into a *StreamConn.
-func (c *Client) DialTerminalStream(ctx context.Context, terminalID string, onMeta func(kongproto.SessionInfo)) (*StreamConn, error) {
-	return c.DialNodeTerminalStream(ctx, "", terminalID, onMeta)
+// terminalStartLimit is how long a terminal may take to begin: the worktree it
+// opens in may have to be made again first.
+const terminalStartLimit = time.Minute
+
+// OpenNodeTerminal opens a binary `kong.terminal.v1` WebSocket stream for the
+// terminal start.ID on target nodeID (empty or ingress hostID targets this
+// server directly; any other nodeID tunnels transparently through
+// `/api/mesh/node/<nodeID>/api/data`), and returns it with what the terminal is.
+// The same request begins the terminal as start describes if it does not exist.
+func (c *Client) OpenNodeTerminal(ctx context.Context, nodeID string, start kongproto.CreateParams, onMeta func(kongproto.SessionInfo)) (*StreamConn, kongproto.SessionInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, terminalStartLimit)
+	defer cancel()
+	create, err := json.Marshal(start)
+	if err != nil {
+		return nil, kongproto.SessionInfo{}, err
+	}
+	open := func() (*StreamConn, kongproto.SessionInfo, error) {
+		conn, err := c.dialTerminal(ctx, nodeID, start.ID, string(create), onMeta)
+		if err != nil {
+			return nil, kongproto.SessionInfo{}, err
+		}
+		info, err := conn.begin(ctx)
+		if err != nil {
+			_ = conn.Close()
+			return nil, kongproto.SessionInfo{}, err
+		}
+		return conn, info, nil
+	}
+	conn, info, err := open()
+	if !withoutTerminalCreate(err) {
+		return conn, info, err
+	}
+	if err := c.CallNode(ctx, nodeID, "terminal.create", start, nil); err != nil {
+		return nil, kongproto.SessionInfo{}, err
+	}
+	return open()
 }
 
-// DialNodeTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
-// terminalID on target nodeID (empty or ingress hostID targets this server directly;
-// any other nodeID tunnels transparently through `/api/mesh/node/<nodeID>/api/data`).
-func (c *Client) DialNodeTerminalStream(ctx context.Context, nodeID, terminalID string, onMeta func(kongproto.SessionInfo)) (*StreamConn, error) {
+// withoutTerminalCreate reports whether err is the answer of a server of version
+// 0.2.69-beta.6 or older, whose streams only attach to terminals that exist.
+func withoutTerminalCreate(err error) bool {
+	var closed *WSCloseError
+	return errors.As(err, &closed) && closed.Code == kongproto.WSCloseBlockClosed
+}
+
+// DialTerminalStream opens the stream of a terminal that exists on this server.
+func (c *Client) DialTerminalStream(ctx context.Context, terminalID string, onMeta func(kongproto.SessionInfo)) (*StreamConn, error) {
+	return c.dialTerminal(ctx, "", terminalID, "", onMeta)
+}
+
+func (c *Client) dialTerminal(ctx context.Context, nodeID, terminalID, create string, onMeta func(kongproto.SessionInfo)) (*StreamConn, error) {
 	terminalID = strings.TrimSpace(terminalID)
 	if terminalID == "" {
 		return nil, errors.New("terminal_id is required")
 	}
 	nodeID = strings.TrimSpace(nodeID)
 	path := "/api/data?terminal_id=" + url.QueryEscape(terminalID)
+	if create != "" {
+		path += "&create=" + url.QueryEscape(create)
+	}
 	if nodeID == "" || strings.EqualFold(nodeID, "local") || strings.EqualFold(nodeID, "self") || (c.ServerHostID() != "" && strings.EqualFold(nodeID, c.ServerHostID())) {
 		if tok := c.takeDataTicket(terminalID); tok != "" {
 			path += "&ticket=" + url.QueryEscape(tok)
@@ -107,6 +152,15 @@ type StreamConn struct {
 	frameBeforeBind bool
 	lastCols        int
 	lastRows        int
+
+	seen viewerSight
+}
+
+// viewerSight is whether anybody can see the terminal of a stream.
+type viewerSight struct {
+	unseen atomic.Bool // as the app has it
+	mu     sync.Mutex
+	told   bool // unseen, as the server has it
 }
 
 func NewClientStreamConn(rwc kongproto.FrameReadWriteCloser, onMeta func(kongproto.SessionInfo)) *StreamConn {
@@ -114,6 +168,24 @@ func NewClientStreamConn(rwc kongproto.FrameReadWriteCloser, onMeta func(kongpro
 		rwc:    rwc,
 		onMeta: onMeta,
 	}
+}
+
+// begin returns what the server says of the terminal before anything else.
+func (c *StreamConn) begin(ctx context.Context) (kongproto.SessionInfo, error) {
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	var info kongproto.SessionInfo
+	frame, err := c.rwc.ReadFrame()
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return info, err
+	}
+	if len(frame) == 0 || frame[0] != kongproto.OpMeta {
+		return info, errors.New("the terminal's stream does not begin with what it is")
+	}
+	return info, json.Unmarshal(frame[1:], &info)
 }
 
 func (c *StreamConn) BindTerminal(t terminalGrid) {
@@ -232,6 +304,23 @@ func (c *StreamConn) Write(p []byte) (int, error) {
 
 func (c *StreamConn) ResizePixels(cols, rows, cellW, cellH int) error {
 	return c.writeFrame(kongproto.EncodeResizeMsg(cols, rows, cellW, cellH))
+}
+
+// SetInView tells the server whether anybody can see the terminal here, which
+// then sends far fewer pictures of it until somebody can. It does not wait for
+// the network.
+func (c *StreamConn) SetInView(inView bool) {
+	s := &c.seen
+	if s.unseen.Swap(!inView) == !inView {
+		return
+	}
+	go func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if unseen := s.unseen.Load(); unseen != s.told && c.writeFrame(kongproto.EncodeInViewMsg(!unseen)) == nil {
+			s.told = unseen
+		}
+	}()
 }
 
 func (c *StreamConn) ClearScreen() error {

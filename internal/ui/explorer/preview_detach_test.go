@@ -42,8 +42,8 @@ func TestHTMLPreviewKeepsRenderedModeWhenTheSameFileChanges(t *testing.T) {
 	ex := New(docProbeHost{fakeHost: newFakeHost(), onDocLoad: func() {}})
 
 	fp.path = "/remote/page.html"
-	fp.applyLoadResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>one</p>"), false))
-	fp.applyLoadResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>two</p>"), false))
+	fp.showResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>one</p>"), false))
+	fp.showResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>two</p>"), false))
 
 	if !fp.richView.htmlPreviewMode {
 		t.Fatal("same-path reload left the rendered HTML mode")

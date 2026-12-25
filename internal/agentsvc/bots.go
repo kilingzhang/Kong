@@ -9,7 +9,9 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/apphub"
 	"kong/internal/agentsvc/botsecrets"
+	"kong/internal/agentsvc/botvoice"
 	"kong/internal/kongdb"
+	"kong/internal/mailbox"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -43,16 +45,21 @@ type botManager struct {
 	browser           *botBrowserState
 	presence          map[string]botPresence // open apps by client ID
 	told              map[string]botTold     // by chat
+	talks             map[string]*botTalk    // by chat
 	deviceCalls       map[string]chan agentproto.BotDeviceAnswerInput
 	lastBroadcastJSON string
 	notifyTimer       *time.Timer
 	devices           func() []BotDevice
 	computers         BotComputers
 	rooms             botRooms
+	inbox             botInbox
+	screen            screenMemory
 	closed            bool
 	ctx               context.Context // ends when Kong closes, and everything bots do with it
 	cancel            context.CancelFunc
-	wg                sync.WaitGroup // runs, checks, and the engine loop
+	wg                workCount // runs, checks, and the engine loop
+	// record reads words out into a recording, nil on a computer without a voice.
+	record func(ctx context.Context, words string) (botvoice.Recording, error)
 }
 
 // botsMetaDoc is persisted as the bots_meta config value.
@@ -76,8 +83,25 @@ type botsMetaDoc struct {
 	Usage map[string]map[string]map[string]int64 `json:"usage_by_source,omitempty"`
 	// CheckIns is each bot's check-ins, by bot ID.
 	CheckIns map[string]*botCheckInState `json:"check_ins,omitempty"`
+	// Memory is where each bot's memory stands, by bot ID.
+	Memory map[string]*botMemoryState `json:"memory,omitempty"`
+	// Life is where each bot's inner life stands, by bot ID.
+	Life map[string]*botLifeState `json:"life,omitempty"`
+	// Pats are when the user patted each bot, by bot ID.
+	Pats map[string][]int64 `json:"pats,omitempty"`
+	// Reactions are the emoji the user put on messages, by bot ID.
+	Reactions map[string][]agentproto.BotReaction `json:"reactions,omitempty"`
 	// OwnTurns are the turns under way that bots started themselves, by chat.
 	OwnTurns map[string]*botOwnTurn `json:"own_turns,omitempty"`
+	// Held are the messages being sorted while a bot works, oldest first.
+	Held []*botHeld `json:"held,omitempty"`
+	// Asides is the talk beside a turn that the next one reads about, by chat.
+	Asides map[string][]botAside `json:"asides,omitempty"`
+	// Jobs is what each bot's chat knows of the work it waits for, by session.
+	Jobs map[string]*botJob `json:"jobs,omitempty"`
+	// Posts are the messages of jobs that wait for the end of a turn, by chat,
+	// oldest first.
+	Posts map[string][]botPost `json:"posts,omitempty"`
 	// Access is how bots may use this computer, empty until the user chose.
 	Access string `json:"access,omitempty"`
 	// Guests are the Bots of other computers whose work runs here, by bot ID.
@@ -85,18 +109,36 @@ type botsMetaDoc struct {
 	// Hives are the hives that bots of this computer opened on others, by
 	// their ID.
 	Hives map[string]botHive `json:"hives,omitempty"`
+	// Inbox says what of this computer goes to the bot, NoticeApps which apps
+	// showed notifications, and MailCursors the newest mail seen, by mailbox.
+	Inbox       agentproto.InboxSettings  `json:"inbox,omitzero"`
+	NoticeApps  []agentproto.NoticeApp    `json:"notice_apps,omitempty"`
+	MailCursors map[string]mailbox.Cursor `json:"mail_cursors,omitempty"`
+	// Screen says what this Mac remembers of its screen, ScreenApps which apps
+	// were in front.
+	Screen     *agentproto.ActivitySettings `json:"screen,omitempty"`
+	ScreenApps []agentproto.ActivityApp     `json:"screen_apps,omitempty"`
+	// PrimaryHome is the computer of the primary bot when it is another one.
+	PrimaryHome string `json:"primary_home,omitempty"`
+	// Routes are the jobs that messages from outside go to, oldest first.
+	Routes []botRoute `json:"routes,omitempty"`
 }
 
 func newBotManager(stateDir string) *botManager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &botManager{
+	m := &botManager{
 		ctx:      ctx,
 		cancel:   cancel,
 		bots:     make(map[string]*agentproto.Bot),
 		routines: make(map[string]*botRoutineRecord),
 		told:     make(map[string]botTold),
+		talks:    make(map[string]*botTalk),
 		files:    newBotFiles(stateDir),
 	}
+	if botvoice.CanSpeak() {
+		m.record = botvoice.Record
+	}
+	return m
 }
 
 // initBots loads bots and their routines, moves what an older Kong saved to
@@ -137,6 +179,8 @@ func (s *Service) initBots() {
 	s.leaveReviewedMode(metaJSON)
 	s.restoreBotAsks()
 	s.startBotEngine()
+	s.openBotInbox()
+	s.openBotActivity()
 }
 
 func (s *Service) closeBots() {
@@ -338,9 +382,10 @@ func (s *Service) applyBotInput(b *agentproto.Bot, in agentproto.BotUpsertInput)
 	}
 	if in.Avatar != nil {
 		// The picture itself changes only through agent.bots.avatar.set.
-		next := agentproto.NormalizeBotAvatar(*in.Avatar)
+		next, was := agentproto.NormalizeBotAvatar(*in.Avatar), b.Avatar
 		b.Avatar.Shape = firstNonEmptyString(next.Shape, b.Avatar.Shape)
 		b.Avatar.Color = firstNonEmptyString(next.Color, b.Avatar.Color)
+		s.relookBot(b.ID, was, b.Avatar)
 	}
 	if in.Language != nil {
 		if lang := agentproto.NormalizeBotLanguage(*in.Language); lang != "" {
@@ -353,6 +398,15 @@ func (s *Service) applyBotInput(b *agentproto.Bot, in agentproto.BotUpsertInput)
 			return err
 		}
 		b.CheckIn = c
+	}
+	if in.Companion != nil {
+		b.Companion = in.Companion
+	}
+	if in.Voice != nil {
+		if !slices.Contains(agentproto.BotVoiceSettings, *in.Voice) {
+			return &agentproto.BotInvalidError{Field: "voice", Reason: "use one of " + strings.Join(agentproto.BotVoiceSettings, ", ")}
+		}
+		b.Voice = *in.Voice
 	}
 	if in.Pinned != nil {
 		b.Pinned = *in.Pinned
@@ -543,7 +597,7 @@ func (s *Service) SetPrimaryBot(botID string) error {
 	}
 	// A new primary bot starts by taking stock, not with what its predecessor had coming.
 	for _, st := range m.meta.CheckIns {
-		st.Events, st.UrgentMs, st.NewsMs = nil, 0, 0
+		st.Inbox, st.InboxMs, st.Events = nil, 0, nil
 	}
 	var primary agentproto.Bot
 	if b := m.bots[botID]; b != nil {
@@ -586,85 +640,6 @@ func (s *Service) ArrangeBots(in agentproto.BotArrangeInput) error {
 	return err
 }
 
-// DuplicateBot copies a bot's label, picture, engine, and routines into a new
-// bot under name. Its chat, memory, and files start empty, and the copied
-// routines start paused until the user has said what the copy is for.
-func (s *Service) DuplicateBot(ctx context.Context, botID, name string) (agentproto.BotView, error) {
-	src, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.BotView{}, agentproto.ErrBotNotFound
-	}
-	in := agentproto.BotUpsertInput{Name: &name, Label: &src.Label, Avatar: &src.Avatar, Language: &src.Language, Section: &src.Section, Pinned: &src.Pinned}
-	if chat, _, found := s.store.FindSession(src.ChatSessionID); found {
-		p := chat.EffectiveUserSelection()
-		mode := agentproto.NormalizeRuntimeMode(chat.RuntimeMode)
-		in.Profile, in.RuntimeMode = &p, &mode
-	}
-	view, err := s.UpsertBot(ctx, in)
-	if err != nil {
-		return view, err
-	}
-	if src.Avatar.Image != "" {
-		if data, err := s.bots.files.loadAvatar(src.ID); err == nil {
-			_, _ = s.SetBotAvatarImage(view.ID, data)
-		}
-	}
-	for _, r := range s.botRoutines(src.ID) {
-		off := false
-		if _, err := s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: view.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers, Enabled: &off}); err != nil {
-			s.diagEvent("agent", "bots.duplicate_routine_failed", map[string]any{"bot_id": view.ID, "error": err.Error()})
-		}
-	}
-	return s.botView(view.ID)
-}
-
-// SetBotAvatarImage stores an uploaded picture; empty data goes back to the shape.
-func (s *Service) SetBotAvatarImage(botID string, data []byte) (agentproto.BotView, error) {
-	m := s.bots
-	m.lifeMu.Lock()
-	defer m.lifeMu.Unlock()
-	b, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.BotView{}, agentproto.ErrBotNotFound
-	}
-	if len(data) == 0 {
-		if err := m.files.removeAvatar(b.ID); err != nil {
-			return agentproto.BotView{}, err
-		}
-		b.Avatar.Image = ""
-	} else {
-		hash, err := m.files.saveAvatar(b.ID, data)
-		if err != nil {
-			return agentproto.BotView{}, err
-		}
-		b.Avatar.Image = hash
-	}
-	b.UpdatedAt = s.currentTime().UnixMilli()
-	if err := s.storeBot(b); err != nil {
-		return agentproto.BotView{}, err
-	}
-	s.notifyBotsChanged()
-	return s.botView(b.ID)
-}
-
-// BotAvatarImage returns a bot's uploaded picture.
-func (s *Service) BotAvatarImage(botID string) (agentproto.BotAvatarImage, error) {
-	b, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.BotAvatarImage{}, agentproto.ErrBotNotFound
-	}
-	out := agentproto.BotAvatarImage{ID: b.ID, Hash: b.Avatar.Image}
-	if b.Avatar.Image == "" {
-		return out, nil
-	}
-	data, err := s.bots.files.loadAvatar(b.ID)
-	if err != nil {
-		return out, err
-	}
-	out.Data = data
-	return out, nil
-}
-
 // DeleteBot removes a bot completely, with its files and its routines. Its
 // chat is archived and its work stays as ordinary sessions.
 func (s *Service) DeleteBot(ctx context.Context, botID string) error {
@@ -683,7 +658,6 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 			return err
 		}
 	}
-	s.deleteCheckInSessions(ctx, b.ID)
 	s.clearBotIDOnSessions(b.ID)
 	s.tellWorkComputers(agentproto.BotChanged{BotID: b.ID, Deleted: true})
 	if err := m.files.remove(b.ID); err != nil {
@@ -704,6 +678,17 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.meta.Usage, b.ID)
 	delete(m.meta.Notices, b.ID)
 	delete(m.meta.CheckIns, b.ID)
+	delete(m.meta.Memory, b.ID)
+	delete(m.meta.Life, b.ID)
+	delete(m.meta.Pats, b.ID)
+	delete(m.meta.Reactions, b.ID)
+	delete(m.meta.Posts, b.ChatSessionID)
+	maps.DeleteFunc(m.meta.Jobs, func(_ string, j *botJob) bool { return j.BotID == b.ID })
+	if s.db != nil {
+		if err := errors.Join(s.db.DeleteBotLog(b.ID), s.db.DeleteBotMemories(b.ID), s.db.DeleteBotTalk(b.ID)); err != nil {
+			s.diagEvent("agent", "bots.log_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
+		}
+	}
 	maps.DeleteFunc(m.meta.Hives, func(_ string, h botHive) bool { return h.BotID == b.ID })
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
@@ -890,11 +875,16 @@ func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot
 	s.fillBotActivityLocked(&v, chat)
 	v.Routines = s.botRoutineViewsLocked(b.ID)
 	v.Offers = slices.Clone(s.bots.meta.Offers[b.ID])
+	v.Pats = slices.Clone(s.bots.meta.Pats[b.ID])
+	v.Reactions = slices.Clone(s.bots.meta.Reactions[b.ID])
 	waits := s.botWaitsForUserLocked(b.ID)
 	if st := s.bots.meta.CheckIns[b.ID]; st != nil {
 		v.CheckedInAtMs = st.LastWokeMs
 	}
 	s.bots.mu.Unlock()
+	if b.HasLife() {
+		v.Mood, v.Awake = s.botIs(b.ID)
+	}
 	v.Folder, v.Files = s.bots.files.list(b.ID)
 	switch {
 	case v.AttentionCount > 0:

@@ -20,7 +20,7 @@ func (ex *Controller) renderStructuredPreviewFooter(c *ui.Context, p kit.Palette
 	switch fp.kind {
 	case fileKindJSONL:
 		label = "JSONL"
-		if fp.richView.jsonlData != nil {
+		if fp.richView.jsonlData != nil && !fp.partly() {
 			count = tx.FilePreviewJSONLEvents(len(fp.richView.jsonlData.Events))
 		}
 	case fileKindNotebook:

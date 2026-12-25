@@ -63,6 +63,7 @@ func (s *Server) buildAgentServiceOptions(
 			}
 		},
 		OnSessionEvent: func(ev agentproto.SessionEvent) {
+			s.quotas.used.Store(true)
 			if s.overlays != nil {
 				if ev.Type == "request_opened" && ev.Request != nil {
 					s.overlays.HydratePendingRequest(ev.SessionID, ev.Request)
@@ -267,7 +268,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	if s.agent != nil {
 		s.agent.SetSessionDirectory(s.sessionDirectory())
 		s.agent.SetBotDevices(s.transports.peerHub.botDevices)
-		s.agent.SetBotComputers(agentsvc.BotComputers{Find: s.findBotComputer, Access: s.botAccessElsewhere})
+		s.agent.SetBotComputers(agentsvc.BotComputers{Find: s.findBotComputer, Access: s.botAccessElsewhere, HasPrimary: s.primaryBotElsewhere})
 		s.agent.SetTurnPromptTransform(func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (string, bool, error) {
 			if s.translator == nil {
 				return prompt, false, nil

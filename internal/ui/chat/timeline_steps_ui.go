@@ -346,7 +346,7 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 		Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: disableMotion,
 	}
 	footRow.Children(func() {
-		ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Margin(0, -turnActionInset(c), 0, -turnActionInset(c)).Children(func() {
 			renderTurnCopyButton(c, agentTurnCopyOpts{
 				Tones: tones, P: p,
 				btnKey: "msg-copy-" + itemKey, swapKey: "copy-swap-" + itemKey,
@@ -533,10 +533,11 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
+			a.renderSendFailure(c, p, tx, blk, pv, sv)
 			// Only a sent chat's messages wait in the outbox for its device.
 			offline := sess.ID != "" && a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
 				Palette: p, Tx: tx, CardBorder: tones.CardBorder, TextSecondary: tones.Secondary,
-				BlockID: blk.ID, ServerID: chatOwnerServerID(blk, sess), FilesServerID: kit.SessionFilesServerID(sess), ColMaxW: colMaxW,
+				BlockID: blk.ID, ServerID: chatOwnerServerID(blk, sess), FilesServerID: kit.SessionFilesServerID(sess), FilesWait: sess.FolderWait != nil, ColMaxW: colMaxW,
 			})
 			a.renderAgentConnectionNotice(c, p, tx, a.paneChatServerID(blk), sv, offline)
 			if sess.ID != "" {

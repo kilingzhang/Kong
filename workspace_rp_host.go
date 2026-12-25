@@ -378,10 +378,8 @@ func (h *workspaceHost) SimDevSetTarget(devViewPtr *any, targetAny any, presenta
 func (h *workspaceHost) RDOpenHostEmbedded(hostID string, ownerChat *kit.UIBlock, anchorBlockID string) string {
 	rd := h.a.remoteDesktop()
 	if hostID != "" {
-		for _, rec := range rd.EnabledHosts() {
-			if strings.EqualFold(rec.ID, hostID) {
-				return rd.OpenHostEmbedded(rec, anchorBlockID)
-			}
+		if rec, ok := rd.HostForServer(hostID); ok {
+			return rd.OpenHostEmbedded(rec, anchorBlockID)
 		}
 	} else if ownerChat != nil {
 		if rec, ok := rd.SessionHost(ownerChat.ID); ok {
@@ -397,13 +395,8 @@ func (h *workspaceHost) RDCanQuickOpen(chatBlockID string) bool {
 	return h.a.remoteDesktop().CanQuickOpen(chatBlockID)
 }
 func (h *workspaceHost) RDCanOpenHost(hostID string) bool {
-	sid := kit.NormalizeServerID(hostID)
-	for _, rec := range h.a.remoteDesktop().EnabledHosts() {
-		if strings.EqualFold(rec.ID, sid) || kit.NormalizeServerID(rec.ID) == sid {
-			return true
-		}
-	}
-	return false
+	_, ok := h.a.remoteDesktop().HostForServer(hostID)
+	return ok
 }
 func (h *workspaceHost) RDTooltipForBlock(tx locales.Messages, chatBlockID string) string {
 	return h.a.remoteDesktop().TooltipForBlock(tx, chatBlockID)

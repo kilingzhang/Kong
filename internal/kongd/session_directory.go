@@ -55,6 +55,13 @@ func (s *Server) sessionDirectory() agentsvc.SessionDirectory {
 			err = cli.Call(ctx, "session.room_state", in, &out)
 			return out, err
 		},
+		Issues: func(ctx context.Context, device, method string, in, out any) error {
+			cli, ok := s.peerClientForAttachedHost(device)
+			if !ok {
+				return agentsvc.ErrPeerOffline
+			}
+			return cli.Call(ctx, method, in, out)
+		},
 		ScheduledRun: func(ctx context.Context, device string, in agentproto.ScheduledRun) (out agentproto.ScheduledRunStarted, err error) {
 			cli, ok := s.peerClientForAttachedHost(device)
 			if !ok {
@@ -64,6 +71,7 @@ func (s *Server) sessionDirectory() agentsvc.SessionDirectory {
 			return out, err
 		},
 		Device: s.deviceNamed,
+		Agents: roomComputers{s},
 		ReadFile: func(ctx context.Context, device, path string, offset int64) ([]byte, int64, error) {
 			cli, ok := s.peerClientForAttachedHost(device)
 			if !ok {

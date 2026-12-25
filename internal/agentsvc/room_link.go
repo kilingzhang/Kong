@@ -34,6 +34,10 @@ type Rooms interface {
 	ChatGone(ctx context.Context, from, sessionID string)
 	// ReportRestart tells the hives of chats here that this computer started.
 	ReportRestart(chats []agentproto.Session)
+	// Room finds a hive of this computer.
+	Room(id string) (agentproto.Room, bool)
+	// RoomOf finds the hive of this computer that a chat is in.
+	RoomOf(sessionID string) (roomID, memberID string, ok bool)
 }
 
 // SetRooms installs the module that runs the hives of this computer.
@@ -118,6 +122,7 @@ func (s *Service) StartRoomMember(ctx context.Context, in agentproto.RoomMemberS
 		UserSelection: &in.Selection,
 		BotID:         in.BotID,
 		BotHost:       elsewhere(in.BotHost),
+		Issue:         in.Issue,
 		Lineage: &agentproto.SessionLineage{
 			Kind:               agentproto.LineageKindRoomMember,
 			SpawnedBySessionID: in.SpawnedBy.SessionID,

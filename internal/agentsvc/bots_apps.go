@@ -188,6 +188,7 @@ func (s *Service) HandleBotApps(ctx context.Context, sessionID string, raw json.
 	if err != nil {
 		return nil, err
 	}
+	apps = s.knownApps(apps)
 	switch strings.TrimSpace(args.Action) {
 	case "list":
 		lines := make([]botAppLine, 0, len(apps))
@@ -257,7 +258,7 @@ func (s *Service) HandleBotApps(ctx context.Context, sessionID string, raw json.
 			}
 			return json.RawMessage(`{"removed":true}`), nil
 		}
-		tools, err := hub.Tools(ctx, a.ID, acc)
+		tools, err := s.appTools(ctx, a.ID, acc)
 		if err != nil {
 			return nil, err
 		}
@@ -366,19 +367,18 @@ func (s *Service) resolveBotAppCall(ctx context.Context, raw json.RawMessage) (b
 	if err := json.Unmarshal(raw, &c.botAppCallArgs); err != nil {
 		return c, &agentproto.BotInvalidError{Field: "args", Reason: err.Error()}
 	}
-	hub := s.bots.apps
-	apps, err := hub.List()
+	apps, err := s.bots.apps.List()
 	if err != nil {
 		return c, err
 	}
-	a, ok := agentproto.FindBotApp(apps, c.App)
+	a, ok := agentproto.FindBotApp(s.knownApps(apps), c.App)
 	if !ok {
 		return c, &agentproto.BotInvalidError{Field: "app", Reason: "no app of this name is added. See the apps tool"}
 	}
 	if c.accountID, err = accountByLabel(a, c.Account); err != nil {
 		return c, err
 	}
-	c.info, err = hub.Tool(ctx, a.ID, c.accountID, strings.TrimSpace(c.Tool))
+	c.info, err = s.appTool(ctx, a, c.accountID, strings.TrimSpace(c.Tool))
 	return c, err
 }
 
@@ -407,7 +407,7 @@ func (s *Service) HandleBotAppCall(ctx context.Context, sessionID string, raw js
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.bots.apps.Call(ctx, sessionID, c.info.App.ID, c.accountID, c.Tool, inputs)
+	out, err := s.callApp(ctx, sessionID, c.info.App.ID, c.accountID, c.Tool, inputs)
 	if err != nil {
 		return nil, err
 	}

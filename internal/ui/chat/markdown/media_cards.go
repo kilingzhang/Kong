@@ -46,6 +46,10 @@ type inlineMediaCardArgs struct {
 	item     mediaItem
 	// document is the whole document the card is in.
 	document func() *parser.Document
+	// serverOf returns the computer that has the file of an item in document.
+	serverOf func(item mediaItem) (serverID string, pending bool)
+	// searching says that serverID may still turn out to be another computer.
+	searching bool
 }
 
 func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCardArgs) {
@@ -84,11 +88,12 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 		return
 	}
 	label := imageLabel(item)
-	if thumb != nil && !thumb.Loading && thumb.Failure != kit.ImageFailureNone {
+	searching := args.searching && thumb != nil && thumb.Failure == kit.ImageFailureMissing
+	if thumb != nil && !thumb.Loading && !searching && thumb.Failure != kit.ImageFailureNone {
 		ctl.renderFailedImageCard(mc, args, label, thumb.Failure)
 		return
 	}
-	isLoading := thumb != nil && thumb.Loading
+	isLoading := searching || thumb != nil && thumb.Loading
 	ph := ui.Row(mc.Key("md-img-ph-"+cardKey)).Padding(6, 10).Radius(6).Gap(6).AlignItems(ui.Center).
 		Background(tones.CardBg).Border(0.5, tones.CardBorder)
 	ph.Role(ui.RoleImage).Label(item.alt)
@@ -125,7 +130,8 @@ func (ctl *Controller) openDocumentImage(args inlineMediaCardArgs) {
 				index = len(images)
 			}
 			images = append(images, PreviewImage{Label: imageLabel(item), Load: func() *ImageThumb {
-				return ctl.host.LoadMarkdownImage(args.serverID, args.baseDir, item.rawDest)
+				server, _ := args.serverOf(item)
+				return ctl.host.LoadMarkdownImage(server, args.baseDir, item.rawDest)
 			}})
 		}
 	}
@@ -293,7 +299,7 @@ func (ctl *Controller) renderActiveVideoCard(c *ui.Context, m inlineVideoCardMet
 				ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
 			})
 		} else if !ready || buffering {
-			kit.RenderVideoWaiting(c, tx, buffering)
+			kit.RenderVideoWaiting(c, tx, buffering, "")
 		} else if !playing {
 			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
 				ui.Box(c).Size(44, 44).Radius(22).Center().

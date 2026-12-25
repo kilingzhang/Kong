@@ -9,9 +9,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/projectsetup"
+	"kong/internal/transport/meshconn"
 	"kong/internal/wsfs"
 	"kong/internal/wsfsmount"
 )
@@ -149,6 +150,18 @@ func (s *Server) registerWSFSReadMethods() {
 		}
 		return out, nil
 	})
+
+	s.RegisterMethod("wsfs.tree", wsfsMethod(s, (*wsfs.LeaseStore).Tree))
+	s.RegisterMethod("wsfs.read_files", wsfsMethod(s, func(store *wsfs.LeaseStore, in kongproto.WSFSReadFilesInput) (kongproto.WSFSReadFilesOutput, error) {
+		if in.AtStart {
+			lease, err := store.Authorize(in.AttachmentID, in.CapabilityToken)
+			if err != nil {
+				return kongproto.WSFSReadFilesOutput{}, err
+			}
+			in.Paths = projectsetup.ReadAtStart(lease.RootPath)
+		}
+		return store.ReadFiles(in)
+	}))
 
 	s.RegisterMethod("wsfs.read", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
@@ -343,19 +356,15 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 				openErr = err.Error()
 			}
 		}
-		mounter := wsfsmount.NewMounter(s.cfg.StateDir)
-		if s.transports.wsfsMounts != nil && s.transports.wsfsMounts.mounter != nil {
-			mounter = s.transports.wsfsMounts.mounter
-		}
-		ok, status := mounter.CheckAvailable()
-		if opened {
-			s.transports.mountSetup.start(s, func() bool { ok, _ := mounter.CheckAvailable(); return ok }, mountSetupCheckEvery, mountSetupCheckFor)
+		access := s.findSystemAccess()
+		if opened && !access.files {
+			s.awaitFileAccess(fileAccessSetupEvery, fileAccessSetupFor)
 		}
 		return kongproto.WSFSOpenSettingsOutput{
 			Opened:                    opened,
 			OpenError:                 openErr,
-			SupportsAttachedWorkspace: ok,
-			AttachedWorkspaceStatus:   status,
+			SupportsAttachedWorkspace: access.files,
+			AttachedWorkspaceStatus:   access.filesStatus,
 		}, nil
 	})
 }
@@ -393,6 +402,9 @@ func (s *Server) handleWSFSChangesHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unsub()
 
+	// Notices of changed files are small and must not wait behind the files
+	// themselves: until one arrives, the other side reads what it kept.
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneNormal)
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -416,20 +428,11 @@ func (s *Server) handleWSFSChangesHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctxDone := r.Context().Done()
-	keepalive := time.NewTicker(25 * time.Second)
-	defer keepalive.Stop()
 
 	for {
 		select {
 		case <-ctxDone:
 			return
-		case <-keepalive.C:
-			if !writeFrame(kongproto.WSFSChangeEvent{
-				Type:         "ping",
-				AttachmentID: attID,
-			}) {
-				return
-			}
 		case ev, ok := <-ch:
 			if !ok {
 				_ = writeFrame(kongproto.WSFSChangeEvent{

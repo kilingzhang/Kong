@@ -23,6 +23,23 @@ type FSListOutput struct {
 	Truncated bool      `json:"truncated,omitempty"`
 }
 
+// FSListAheadInput asks for folders which a file tree shows, before anyone
+// opens them.
+type FSListAheadInput struct {
+	Folders []string `json:"folders"`
+}
+
+type FSListAheadOutput struct {
+	Folders []FSFolder `json:"folders"`
+}
+
+// FSFolder is all that a folder holds, hidden files included. Path is the one
+// it was asked for with.
+type FSFolder struct {
+	Path    string    `json:"path"`
+	Entries []FSEntry `json:"entries"`
+}
+
 type FSMkdirInput struct {
 	Path string `json:"path"`
 }
@@ -60,6 +77,8 @@ type FSWriteOutput struct {
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
 	ModTime string `json:"mod_time,omitempty"`
+	// Tag names the version written, as reading the file does.
+	Tag string `json:"tag,omitempty"`
 }
 
 type FSRenameInput struct {
@@ -84,6 +103,14 @@ type FSDeleteOutput struct {
 
 type FSStatInput struct {
 	Path string `json:"path"`
+	// Paths asks in the same request what further paths name.
+	Paths []string `json:"paths,omitempty"`
+}
+
+// FSPathKind says what one of the further paths of an fs.stat request names.
+type FSPathKind struct {
+	Path string `json:"path,omitempty"` // as the computer reads it
+	Kind string `json:"kind"`           // "file", "directory", or "missing"
 }
 
 type FSStatOutput struct {
@@ -99,6 +126,9 @@ type FSStatOutput struct {
 	ModTime       string `json:"mod_time,omitempty"`
 	Kind          string `json:"kind"` // "directory", "text", "image", "sqlite", "pdf", "binary", "missing"
 	Mime          string `json:"mime,omitempty"`
+	// Paths answers for the further paths of the request, in their order. An
+	// older Kong leaves it out.
+	Paths []FSPathKind `json:"paths,omitempty"`
 }
 
 type FSReadInput struct {
@@ -171,23 +201,27 @@ type FSFileScriptItem struct {
 }
 
 type FSGitSummaryOutput struct {
-	IsRepo         bool               `json:"is_repo"`
-	Root           string             `json:"root,omitempty"`
-	Branch         string             `json:"branch,omitempty"`
-	Detached       bool               `json:"detached,omitempty"`
-	Upstream       string             `json:"upstream,omitempty"`
-	Ahead          int                `json:"ahead,omitempty"`
-	Behind         int                `json:"behind,omitempty"`
-	DefaultBranch  string             `json:"default_branch,omitempty"`
-	EffectiveBase  string             `json:"effective_base,omitempty"`
-	TotalAdditions int                `json:"total_additions"`
-	TotalDeletions int                `json:"total_deletions"`
-	ChangedFiles   int                `json:"changed_files"`
-	HasStaged      bool               `json:"has_staged,omitempty"`
-	HasRemote      bool               `json:"has_remote,omitempty"`
-	HasGH          bool               `json:"has_gh,omitempty"`
-	Files          []FSGitFileChange  `json:"files,omitempty"`
-	FileScripts    []FSFileScriptItem `json:"file_scripts,omitempty"`
+	IsRepo         bool   `json:"is_repo"`
+	Root           string `json:"root,omitempty"`
+	Branch         string `json:"branch,omitempty"`
+	Detached       bool   `json:"detached,omitempty"`
+	Upstream       string `json:"upstream,omitempty"`
+	Ahead          int    `json:"ahead,omitempty"`
+	Behind         int    `json:"behind,omitempty"`
+	DefaultBranch  string `json:"default_branch,omitempty"`
+	EffectiveBase  string `json:"effective_base,omitempty"`
+	TotalAdditions int    `json:"total_additions"`
+	TotalDeletions int    `json:"total_deletions"`
+	ChangedFiles   int    `json:"changed_files"`
+	HasStaged      bool   `json:"has_staged,omitempty"`
+	HasRemote      bool   `json:"has_remote,omitempty"`
+	// CodeHost is what the code host of the repository runs, "github" or
+	// "gitlab", empty for an address Kong does not know. HasHostTool tells that
+	// gh or glab is there to open requests on it.
+	CodeHost    string             `json:"code_host,omitempty"`
+	HasHostTool bool               `json:"has_host_tool,omitempty"`
+	Files       []FSGitFileChange  `json:"files,omitempty"`
+	FileScripts []FSFileScriptItem `json:"file_scripts,omitempty"`
 }
 
 type FSGitBranchesInput struct {
@@ -260,6 +294,7 @@ type FSGitActionOutput struct {
 	Summary          string   `json:"summary,omitempty"`
 	Output           string   `json:"output,omitempty"`
 	PRURL            string   `json:"pr_url,omitempty"`
+	CodeHost         string   `json:"code_host,omitempty"`
 	GeneratedMessage string   `json:"generated_message,omitempty"`
 	PushHooks        []string `json:"push_hooks,omitempty"`
 }
@@ -286,6 +321,7 @@ type FSGitPullRequestItem struct {
 type FSGitPullRequestsOutput struct {
 	IsRepo       bool                   `json:"is_repo"`
 	Available    bool                   `json:"available"`
+	CodeHost     string                 `json:"code_host,omitempty"`
 	CurrentPR    *FSGitPullRequestItem  `json:"current_pr,omitempty"`
 	PullRequests []FSGitPullRequestItem `json:"pull_requests,omitempty"`
 }

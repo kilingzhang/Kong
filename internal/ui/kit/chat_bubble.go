@@ -2,6 +2,7 @@ package kit
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -178,6 +179,24 @@ func RiseIn(c *ui.Context, el ui.Element, below float32, wait time.Duration, sti
 	}
 }
 
+// PopIn lets a message that has just come grow out of its lower left corner.
+// Only the first drawing decides whether it is new.
+func PopIn(c *ui.Context, el ui.Element, fresh, still bool) {
+	pops := ui.Local(el, "pops", func() bool { return fresh && !still && !c.Instant() })
+	if !*pops {
+		return
+	}
+	if begun := ui.Local(el, "pop-begun", func() bool { return false }); !*begun {
+		*begun = true
+		el.Jump("pop", 0)
+	}
+	at := el.AnimateTo("pop", 1, ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.CubicBezier(.23, 1, .32, 1)})
+	el.Opacity(max(0, min(at, 1)))
+	if at != 1 {
+		el.TransformOrigin(0, 1).Scale(.85+.15*at, .85+.15*at)
+	}
+}
+
 // ChatPill is something to say with one click, under a message.
 func ChatPill(c *ui.Context, key any, label string) ui.Element {
 	p := Colors(c.Theme().Dark)
@@ -231,4 +250,101 @@ func RenderTypingDots(c *ui.Context, tone ui.Color, still bool) ui.Element {
 		}
 	})
 	return box
+}
+
+// ReactionDrop is how far a reaction hangs below its bubble.
+const ReactionDrop = float32(12)
+
+// RenderBubbleQuote is the message a bubble answers, one line above its text.
+func RenderBubbleQuote(c *ui.Context, text string, tone ui.Color) {
+	if text == "" {
+		return
+	}
+	ui.Row(c.Key("bubble-quote")).MinWidth(0).Gap(7).Margin(0, 0, 5, 0).AlignItems(ui.Stretch).Children(func() {
+		ui.Box(c).Width(2.5).Radius(2).Shrink(0).Background(tone.Alpha(.45))
+		ui.Text(c, text).FontSize(FontLabel).LineHeight(1.4).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+	})
+}
+
+// Reactions are the emoji on a bubble: the one the other side put there, which
+// nobody here can change, and the user's own, which a click takes back.
+type Reactions struct {
+	Theirs string
+	Mine   []string
+	// Right hangs them on the right corner, for a bubble on the left.
+	Right  bool
+	Remove func(emoji string)
+	// RemoveLabel says what a click on one of the user's own does.
+	RemoveLabel func(emoji string) string
+}
+
+func (r Reactions) Empty() bool { return r.Theirs == "" && len(r.Mine) == 0 }
+
+// RenderReactions puts the emoji on the corner of the bubble it is drawn in.
+func RenderReactions(c *ui.Context, p Palette, r Reactions) {
+	if r.Empty() {
+		return
+	}
+	_, _, _, _, _, _, _, raised := SettingsSurfacesFor(c.Theme())
+	row := ui.Row(c.Key("reaction")).Absolute().Bottom(-ReactionDrop).Height(24).Padding(0, 5).Radius(12).AlignItems(ui.Center).
+		Background(raised).Border(1, p.Border)
+	if r.Right {
+		row.Right(-8)
+	} else {
+		row.Left(-8)
+	}
+	row.Children(func() {
+		if r.Theirs != "" {
+			ui.Row(c.Key("theirs")).Height(20).Padding(0, 2).Center().Children(func() { ui.Text(c, r.Theirs).FontSize(FontCaption).SingleLine() })
+		}
+		for _, e := range r.Mine {
+			b := ui.ButtonBase(c.Key("mine-"+e)).Height(20).Padding(0, 2).Radius(10).Center().Label(r.RemoveLabel(e)).Tooltip(r.RemoveLabel(e))
+			if TouchHover(c, b) || b.Pressed() {
+				b.Background(p.Hover)
+			}
+			b.Children(func() { ui.Text(c, e).FontSize(FontCaption).SingleLine() })
+			BindTouchClick(c, b, func() { r.Remove(e) })
+		}
+	})
+}
+
+// ReactionPicker is a row of emoji to put on a message. On marks those that are
+// there already.
+type ReactionPicker struct {
+	Emoji []string
+	On    []string
+	Side  float32
+	Label func(emoji string, on bool) string
+	Pick  func(emoji string, on bool)
+}
+
+func (r ReactionPicker) Render(c *ui.Context, p Palette, still bool) {
+	ui.Row(c.Key("reaction-picker")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		for _, e := range r.Emoji {
+			on := slices.Contains(r.On, e)
+			b := ui.ButtonBase(c.Key("pick-"+e)).Size(r.Side, r.Side).Radius(r.Side / 2).Center().Label(r.Label(e, on)).AccessSelected(on)
+			hovered := TouchHover(c, b)
+			if hovered || on {
+				b.Background(p.Hover)
+			}
+			scale := float32(1)
+			switch {
+			case b.Pressed():
+				scale = .95
+			case hovered:
+				scale = 1.2
+			}
+			b.Children(func() {
+				face := ui.Box(c).Center()
+				if !still {
+					scale = face.AnimateTo("scale", scale, MotionMicroAnim(MotionContextMode(c)))
+				}
+				if scale != 1 {
+					face.TransformOrigin(.5, .5).Scale(scale, scale)
+				}
+				face.Children(func() { ui.Text(c, e).FontSize(FontHeading).SingleLine() })
+			})
+			BindTouchClick(c, b, func() { r.Pick(e, on) })
+		}
+	})
 }

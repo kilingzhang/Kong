@@ -1,7 +1,6 @@
 package remotedesktop
 
 import (
-	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -237,32 +236,18 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 	}
 	oldClient := st.client
 	oldSession := st.sessionID
-	oldLease := st.leaseID
 	releaseOld := func() {
-		if oldClient == nil {
-			return
+		if oldClient != nil {
+			leaveRemoteHost(oldClient, oldSession, false, false)
 		}
-		cCtx := context.Background()
-		if oldLease != "" && oldSession != "" {
-			_ = oldClient.Call(cCtx, "remotehost.control.release", map[string]any{
-				"session_id": oldSession, "lease_id": oldLease,
-			}, nil)
-		}
-		if oldSession != "" {
-			_ = oldClient.Call(cCtx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
-		}
-		oldClient.Close(context.Background())
 	}
 	st.client = nil
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
 	st.teardownLocal()
 	st.gen = r.allocateGen()
-	gen := st.gen
 	if pref == kongproto.RemoteDesktopModeAppleShare {
-		if oldClient != nil {
-			go releaseOld()
-		}
+		go releaseOld()
 		as := st.ensureApple()
 		as.preferredMode = kongproto.RemoteDesktopModeAppleShare
 		as.mode = kongproto.RemoteDesktopModeAppleShare
@@ -299,27 +284,17 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 	st.viewportHUD.resetTelemetry()
 	st.cursorClip.touch.reset()
 	st.closeMenus()
-	stateDir := r.host.StateDir()
-	clientLabel := r.host.ClientLabelLookup()
 	if r.isActiveSession(st) {
 		r.syncRemoteDesktopNativeInteraction()
 	}
 	r.host.InvalidateAllWindows()
+	// The old connection may be dead: nothing waits for its goodbye.
+	go releaseOld()
 	if pref == kongproto.RemoteDesktopModeAuto {
-		if oldClient != nil {
-			go releaseOld()
-		}
 		r.startRemoteDesktopAutoConnectWithEndpoint(st, rec, preferredEndpoint)
 		return
 	}
-	ep := strings.TrimSpace(preferredEndpoint)
-	if ep == "" {
-		ep = r.desktopEndpointFor(rec)
-	}
-	go func() {
-		releaseOld()
-		r.remoteDesktopConnectAsync(gen, ep, rec, stateDir, clientLabel)
-	}()
+	go r.connectSession(r.planConnect(st, strings.TrimSpace(preferredEndpoint), rec))
 }
 
 // ---------------------------------------------------------------------------

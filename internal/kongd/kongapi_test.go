@@ -72,9 +72,9 @@ func kongAPICallJSON(t *testing.T, srv *Server, ctx context.Context, sessionID, 
 	return out, nil
 }
 
-// TestKongAPIOnlyInABotsChat checks that kong_api belongs to the bots' own
-// chats: every bot's, but no ordinary session and not the work a bot starts.
-func TestKongAPIOnlyInABotsChat(t *testing.T) {
+// TestWhoHasKongAPI checks that kong_api belongs to the bots' own chats and to
+// the user's chats with full access, not to the work a bot starts.
+func TestWhoHasKongAPI(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
 	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
 	other := kongAPITestBot(t, srv, ctx, "Scout", false)
@@ -86,6 +86,13 @@ func TestKongAPIOnlyInABotsChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	chat := func(mode string) string {
+		sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "Chat", Engine: agentproto.EngineFake, RuntimeMode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
 	for _, tc := range []struct {
 		name string
 		sid  string
@@ -94,6 +101,9 @@ func TestKongAPIOnlyInABotsChat(t *testing.T) {
 		{"the primary bot", primary.ChatSessionID, true},
 		{"another bot", other.ChatSessionID, true},
 		{"work a bot started", work.ID, false},
+		{"a chat with full access", chat(agentproto.RuntimeModeFullAccess), true},
+		{"a chat in auto mode", chat(agentproto.RuntimeModeAuto), false},
+		{"a chat that only reads", chat(agentproto.RuntimeModeReadOnly), false},
 	} {
 		_, err := kongAPICallJSON(t, srv, ctx, tc.sid, `{"action":"find","query":"bot"}`)
 		if (err == nil) != tc.want {

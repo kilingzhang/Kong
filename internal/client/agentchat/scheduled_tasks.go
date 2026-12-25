@@ -33,7 +33,9 @@ type ScheduledTasksHost interface {
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 	PostUIUpdate(fn func())
 	InvalidateAllWindows()
-	OpenScheduledTasksSettingsUI(serverID string, editTask *agentproto.ScheduledTask)
+	// OpenScheduledTasksUI shows the tasks of serverID, and editTaskID
+	// in the editor, once the list has it.
+	OpenScheduledTasksUI(serverID, editTaskID string)
 	IndexSnapshot() agentproto.IndexSnapshot
 	EnsureModelCatalogsAsync(serverID string)
 }
@@ -132,6 +134,14 @@ func (c *ScheduledTasksController) RefreshForServerAsync(serverID string) {
 			c.host.InvalidateAllWindows()
 		})
 	})
+}
+
+// Reconnected reads a list the app has again once its computer is back: what
+// changed there meanwhile was not told.
+func (c *ScheduledTasksController) Reconnected(serverID string) {
+	if st := c.servers[c.normSID(serverID)]; st != nil && (st.Loaded || st.Err != "") {
+		c.RefreshForServerAsync(serverID)
+	}
 }
 
 func (c *ScheduledTasksController) callTaskNodeRPC(
@@ -331,25 +341,15 @@ func (c *ScheduledTasksController) EntityOf(serverID, device, rawID string) stri
 	return c.host.QualifyServerEntityID(serverID, rawID)
 }
 
-// OpenSettings navigates Settings to scheduled tasks on serverID, optionally editing editTaskID.
-func (c *ScheduledTasksController) OpenSettings(serverID, editTaskID string) {
+// Open shows the scheduled tasks of serverID, and editTaskID in the editor when
+// it is set.
+func (c *ScheduledTasksController) Open(serverID, editTaskID string) {
 	if c == nil || c.host == nil {
 		return
 	}
 	sid := c.normSID(serverID)
-	var edit *agentproto.ScheduledTask
-	if tid := strings.TrimSpace(editTaskID); tid != "" {
-		st := c.StateForServer(sid)
-		for i := range st.Tasks {
-			if st.Tasks[i].ID == tid {
-				cp := st.Tasks[i]
-				edit = &cp
-				break
-			}
-		}
-	}
 	c.RefreshForServerAsync(sid)
-	c.host.OpenScheduledTasksSettingsUI(sid, edit)
+	c.host.OpenScheduledTasksUI(sid, strings.TrimSpace(editTaskID))
 }
 
 // ProjectsOnServer returns active non-creation projects hosted on serverID.

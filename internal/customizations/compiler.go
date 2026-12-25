@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // SkillEntry describes a discovered skill across universal `.agents/` and vendor directories.
@@ -200,10 +203,27 @@ func SyncAntigravitySkillsJSON(profileDir, homeDir string, purePATHOnly bool, en
 
 // EnsureClaudeAgentsPluginView synthesizes a read-only `--plugin-dir` directory exposing
 // universal `.agents/skills` (repo + user) not shadowed by native `.claude/skills`.
-func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string, purePATHOnly bool) string {
+// An error tells that something could not be read, as when the project is on a
+// computer that does not answer. The view then has what could be read, and
+// keeps what it had.
+func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string, purePATHOnly bool) (string, error) {
 	cleanState := strings.TrimSpace(stateDir)
 	if cleanState == "" {
-		return ""
+		return "", nil
+	}
+	var unread error
+	noteUnread := func(err error) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			unread = err
+		}
+	}
+	readSkill := func(dir string, ent fs.DirEntry) (string, bool) {
+		if ent.Type().IsRegular() {
+			return "", false
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, ent.Name(), "SKILL.md"))
+		noteUnread(err)
+		return string(raw), err == nil
 	}
 	cleanCwd := strings.TrimSpace(cwd)
 	if cleanCwd != "" {
@@ -215,17 +235,15 @@ func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string
 	shadowed := make(map[string]bool)
 	markShadowed := func(dir string) {
 		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
+		noteUnread(err)
 		for _, ent := range entries {
 			name := ent.Name()
 			if strings.HasPrefix(name, ".") {
 				continue
 			}
 			shadowed[strings.ToLower(name)] = true
-			if raw, rErr := os.ReadFile(filepath.Join(dir, name, "SKILL.md")); rErr == nil {
-				skName, _ := ParseSkillFrontmatter(string(raw), name)
+			if text, ok := readSkill(dir, ent); ok {
+				skName, _ := ParseSkillFrontmatter(text, name)
 				if skName != "" {
 					shadowed[strings.ToLower(skName)] = true
 				}
@@ -242,24 +260,21 @@ func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string
 	wantSkills := make(map[string]string)
 	addFromDir := func(dir string) {
 		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
+		noteUnread(err)
 		for _, ent := range entries {
 			name := ent.Name()
 			if strings.HasPrefix(name, ".") {
 				continue
 			}
-			target := filepath.Join(dir, name)
-			raw, rErr := os.ReadFile(filepath.Join(target, "SKILL.md"))
-			if rErr != nil {
+			text, ok := readSkill(dir, ent)
+			if !ok {
 				continue
 			}
-			skName, _ := ParseSkillFrontmatter(string(raw), name)
+			skName, _ := ParseSkillFrontmatter(text, name)
 			if shadowed[strings.ToLower(name)] || (skName != "" && shadowed[strings.ToLower(skName)]) {
 				continue
 			}
-			wantSkills[name] = target
+			wantSkills[name] = filepath.Join(dir, name)
 		}
 	}
 
@@ -269,14 +284,16 @@ func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string
 	}
 	if cleanCwd != "" {
 		for _, sub := range []string{filepath.Join(cleanCwd, ".agent", "skills"), filepath.Join(cleanCwd, ".agents", "skills")} {
-			if st, err := os.Stat(sub); err == nil && st.IsDir() {
+			st, err := os.Stat(sub)
+			noteUnread(err)
+			if err == nil && st.IsDir() {
 				hasRepoAgents = true
 				addFromDir(sub)
 			}
 		}
 	}
 	if len(wantSkills) == 0 {
-		return ""
+		return "", unread
 	}
 
 	viewKey := "global"
@@ -288,10 +305,10 @@ func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string
 	skillsDir := filepath.Join(viewDir, "skills")
 	manifestDir := filepath.Join(viewDir, ".claude-plugin")
 	if err := os.MkdirAll(manifestDir, 0o755); err != nil {
-		return ""
+		return "", err
 	}
 	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		return ""
+		return "", err
 	}
 	manifestBytes := []byte(`{"name":"agents","version":"1.0.0","description":"Universal .agents/skills projected by Kong"}` + "\n")
 	manifestPath := filepath.Join(manifestDir, "plugin.json")
@@ -299,7 +316,7 @@ func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string
 		_ = writeAtomicFile(manifestPath, manifestBytes, 0o644)
 	}
 
-	if existing, err := os.ReadDir(skillsDir); err == nil {
+	if existing, err := os.ReadDir(skillsDir); err == nil && unread == nil {
 		for _, ent := range existing {
 			if _, keep := wantSkills[ent.Name()]; !keep {
 				_ = os.RemoveAll(filepath.Join(skillsDir, ent.Name()))
@@ -314,7 +331,7 @@ func EnsureClaudeAgentsPluginView(stateDir, cwd, homeDir, claudeConfigDir string
 		_ = os.RemoveAll(linkPath)
 		_ = os.Symlink(target, linkPath)
 	}
-	return viewDir
+	return viewDir, unread
 }
 
 func writeAtomicFile(path string, data []byte, perm os.FileMode) error {

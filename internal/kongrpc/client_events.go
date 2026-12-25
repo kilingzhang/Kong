@@ -26,19 +26,22 @@ import (
 var appInstanceID = sync.OnceValue(rand.Text)
 
 // eventsOpenTimeout bounds opening the events stream until its welcome.
+// Everything else that belongs to the opening takes as long as it takes, as
+// long as it keeps arriving.
 const eventsOpenTimeout = 10 * time.Second
 
 // linkWaitSafety bounds a wait for a down link to come back.
 const linkWaitSafety = 60 * time.Second
 
-// startEvents opens the events stream, waits for its welcome, and then keeps
+// startEvents opens the events stream, waits until it is open, and then keeps
 // it open for the client's life.
 func (c *Client) startEvents(ctx context.Context) error {
 	evCtx, stop := context.WithCancel(context.Background())
 	c.mu.Lock()
 	c.stopEvents = stop
 	c.mu.Unlock()
-	first := make(chan error, 1)
+	// Unbuffered, so the stream goes on only when this call reports it open.
+	first := make(chan error)
 	go c.runEvents(evCtx, first)
 	select {
 	case err := <-first:
@@ -58,7 +61,10 @@ func (c *Client) runEvents(ctx context.Context, first chan<- error) {
 		upAt, err := c.streamEvents(ctx, first)
 		if first != nil {
 			if upAt.IsZero() {
-				first <- err
+				select {
+				case first <- err:
+				case <-ctx.Done():
+				}
 				return
 			}
 			first = nil
@@ -67,14 +73,13 @@ func (c *Client) runEvents(ctx context.Context, first chan<- error) {
 			return
 		}
 		c.mu.Lock()
-		wasUp := c.connected
 		closing := c.closing
 		c.connected = false
 		c.mu.Unlock()
 		if closing {
 			return
 		}
-		if wasUp {
+		if !upAt.IsZero() {
 			c.observeFailure(ClientFailure{Stage: "events", ClientID: c.id, Err: err})
 			if c.opts.OnDisconnect != nil {
 				c.opts.OnDisconnect(err)
@@ -173,7 +178,7 @@ func (c *Client) eventsOpenBody() ([]byte, error) {
 	if opts.AgentIndexDelta {
 		features = append(features, kongproto.FeatureAgentIndexDelta)
 	}
-	if opts.Bootstrap.OmitMutationIndex {
+	if opts.OmitMutationIndex {
 		features = append(features, kongproto.FeatureOmitMutationIndex)
 	}
 	open := kongproto.EventsOpen{
@@ -194,24 +199,54 @@ func (c *Client) eventsOpenBody() ([]byte, error) {
 	if kind == "app" {
 		open.Info.AppInstanceID = appInstanceID()
 	}
+	if opts.Bootstrap != nil {
+		request, err := json.Marshal(c.bootstrapInput())
+		if err != nil {
+			return nil, err
+		}
+		open.Bootstrap = request
+	}
 	return json.Marshal(open)
 }
 
-// streamEvents opens one events stream and reads it until it ends. upAt is
-// when the welcome arrived, or zero when the stream never came up.
-func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt time.Time, err error) {
+// eventsReader reads the frames of one events stream.
+type eventsReader struct {
+	frames io.Reader
+	dec    *json.Decoder
+	clock  *requestClock
+	close  func()
+}
+
+// failure says why reading the stream ended with err.
+func (r *eventsReader) failure(err error) error {
+	if r.clock.ctx.Err() != nil {
+		return contextError(r.clock.ctx)
+	}
+	if errors.Is(err, io.EOF) {
+		err = io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("events stream: %w", err)
+}
+
+// openEvents sends the open and returns the stream with its welcome.
+func (c *Client) openEvents(ctx context.Context) (_ *eventsReader, welcome kongproto.EventsWelcome, err error) {
 	body, err := c.eventsOpenBody()
 	if err != nil {
-		return time.Time{}, err
+		return nil, welcome, err
 	}
-	streamCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	r := &eventsReader{clock: c.newClock(ctx, eventsOpenTimeout, "")}
+	r.close = r.clock.end
+	defer func() {
+		if err != nil {
+			r.close()
+		}
+	}()
 	c.mu.Lock()
-	c.dropStream = cancel
+	c.dropStream = r.close
 	c.mu.Unlock()
-	req, err := http.NewRequestWithContext(meshconn.WithLane(streamCtx, kongproto.LaneNormal), http.MethodPost, "http://"+c.endpointHostHeader()+kongproto.EventsPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(meshconn.WithLane(r.clock.ctx, kongproto.LaneNormal), http.MethodPost, "http://"+c.endpointHostHeader()+kongproto.EventsPath, bytes.NewReader(body))
 	if err != nil {
-		return time.Time{}, err
+		return nil, welcome, err
 	}
 	for k, v := range c.authHeaders() {
 		req.Header[k] = v
@@ -220,87 +255,125 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 	if c.usesLink() {
 		OfferZstd(req.Header)
 	}
-
-	// The welcome must arrive in time; after it the stream lives as long as
-	// the link carries it.
-	openTimer := time.AfterFunc(eventsOpenTimeout, cancel)
 	resp, err := c.sessionHTTP().Do(req)
 	if err != nil {
-		openTimer.Stop()
-		if streamCtx.Err() != nil && ctx.Err() == nil {
-			return time.Time{}, errors.New("events stream: no welcome in time")
+		if r.clock.ctx.Err() != nil {
+			err = contextError(r.clock.ctx)
 		}
-		return time.Time{}, err
+		return nil, welcome, err
 	}
-	defer resp.Body.Close()
+	r.clock.replyStarted()
+	r.close = func() {
+		r.clock.end()
+		_ = resp.Body.Close()
+	}
 	if resp.StatusCode != http.StatusOK {
-		openTimer.Stop()
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode == http.StatusNotFound && c.ownServer() && !json.Valid(bytes.TrimSpace(data)) {
 			// Every server of this protocol has an events stream; only an
 			// older one answers its path with a plain not-found page.
-			return time.Time{}, kongproto.ErrOutdatedServer
+			return nil, welcome, kongproto.ErrOutdatedServer
 		}
-		return time.Time{}, decodeAPIError(resp.StatusCode, data)
+		return nil, welcome, decodeAPIError(resp.StatusCode, data)
 	}
-
+	resp.Body = r.clock.body(resp.Body)
 	frames, closeFrames, err := plainReader(resp)
 	if err != nil {
-		openTimer.Stop()
+		return nil, welcome, err
+	}
+	r.close = func() {
+		r.clock.end()
+		closeFrames()
+		_ = resp.Body.Close()
+	}
+	r.frames = bufio.NewReaderSize(frames, 64<<10)
+	r.dec = json.NewDecoder(r.frames)
+	if err := r.dec.Decode(&welcome); err != nil {
+		return nil, welcome, r.failure(err)
+	}
+	if welcome.Type != kongproto.EventsFrameWelcome || welcome.ClientID != c.id {
+		return nil, welcome, errors.New("events stream: invalid welcome")
+	}
+	return r, welcome, nil
+}
+
+// streamEvents opens one events stream and reads it until it ends. upAt is
+// when it was open, or zero when it never was.
+func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt time.Time, err error) {
+	started := time.Now()
+	r, welcome, err := c.openEvents(ctx)
+	if err != nil {
 		return time.Time{}, err
 	}
-	defer closeFrames()
-	dec := json.NewDecoder(bufio.NewReaderSize(frames, 64<<10))
-	var welcome kongproto.EventsWelcome
-	if err := dec.Decode(&welcome); err != nil || welcome.Type != kongproto.EventsFrameWelcome || welcome.ClientID != c.id {
-		openTimer.Stop()
-		if err == nil {
-			err = errors.New("events stream: invalid welcome")
-		}
-		return time.Time{}, err
-	}
-	openTimer.Stop()
-	upAt = time.Now()
+	defer r.close()
 
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return upAt, net.ErrClosed
+		return time.Time{}, net.ErrClosed
 	}
-	reset := c.welcomed && (welcome.Epoch != c.epoch || !welcome.Resumed)
-	wasWelcomed := c.welcomed
+	lost := welcome.Epoch != c.epoch || !welcome.Resumed
 	c.welcomed = true
-	c.epoch = welcome.Epoch
-	c.cursor = welcome.Seq
-	c.resumed = welcome.Resumed
 	c.features = append(c.features[:0], welcome.Features...)
 	c.hello = welcome.Hello
 	c.connected = true
-	c.connectedAtUnix.Store(upAt.UnixMilli())
+	c.connectedAtUnix.Store(time.Now().UnixMilli())
 	c.mu.Unlock()
 
-	if first != nil {
-		first <- nil
-	} else if wasWelcomed {
-		if reset {
-			c.afterEventsLost()
+	var boot BootstrapOutput
+	bring := lost && c.opts.Bootstrap != nil
+	if bring {
+		if welcome.Bootstrap {
+			spec := methodSpec("server.bootstrap")
+			timing := &RequestTiming{ReplyStart: time.Since(started)}
+			boot, err = r.readBootstrap()
+			timing.ReplyBytes = r.clock.received()
+			c.observeRequest("", spec, started, c.budgetOf(spec), timing, err)
+			r.clock.mayRest()
+		} else {
+			r.clock.mayRest()
+			boot, err = c.askBootstrap(ctx)
 		}
-		if c.opts.OnReconnect != nil {
-			c.opts.OnReconnect(reset)
+		if err != nil {
+			return time.Time{}, err
 		}
+	} else {
+		r.clock.mayRest()
 	}
 
+	c.mu.Lock()
+	c.epoch, c.cursor, c.resumed = welcome.Epoch, welcome.Seq, welcome.Resumed
+	c.mu.Unlock()
+	reopened := first == nil
+	if !reopened {
+		select {
+		case first <- nil:
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		}
+	}
+	upAt = time.Now()
+	if reopened && lost {
+		c.afterEventsLost()
+	}
+	if bring {
+		c.takeBootstrap(boot)
+	} else if reopened && c.opts.OnReconnect != nil {
+		c.opts.OnReconnect(lost)
+	}
+	return upAt, c.readEvents(ctx, r)
+}
+
+// readEvents hands on the stream's events until it ends.
+func (c *Client) readEvents(ctx context.Context, r *eventsReader) error {
 	for {
 		var frame struct {
 			Type    string                 `json:"type"`
 			Seq     uint64                 `json:"seq"`
 			Payload kongproto.ControlEvent `json:"payload"`
 		}
-		if err := dec.Decode(&frame); err != nil {
-			if errors.Is(err, io.EOF) {
-				err = io.ErrUnexpectedEOF
-			}
-			return upAt, fmt.Errorf("events stream: %w", err)
+		if err := r.dec.Decode(&frame); err != nil {
+			return r.failure(err)
 		}
 		switch frame.Type {
 		case kongproto.EventsFrameEvent:
@@ -318,12 +391,33 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 				Data:   frame.Payload.Payload,
 			})
 		case kongproto.EventsFrameReset:
-			c.afterEventsLost()
-			if c.opts.OnReconnect != nil {
-				c.opts.OnReconnect(true)
+			if err := c.recoverLostEvents(ctx); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+// recoverLostEvents makes up for events the server dropped while the stream
+// stayed up. If the state cannot be had, the stream is given up and the next
+// one starts over.
+func (c *Client) recoverLostEvents(ctx context.Context) error {
+	c.afterEventsLost()
+	if c.opts.Bootstrap == nil {
+		if c.opts.OnReconnect != nil {
+			c.opts.OnReconnect(true)
+		}
+		return nil
+	}
+	boot, err := c.askBootstrap(ctx)
+	if err != nil {
+		c.mu.Lock()
+		c.epoch = ""
+		c.mu.Unlock()
+		return err
+	}
+	c.takeBootstrap(boot)
+	return nil
 }
 
 // DropEventsStream breaks the current events stream the way a lost link

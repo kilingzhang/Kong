@@ -115,6 +115,14 @@ func TestBotsAskBeforeAnotherComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// So does having a schedule work there, or keep its clock there.
+	laptop.set("laptop", agentproto.BotsNever)
+	for _, args := range []string{`{"server_id":"laptop","prompt":"p"}`, `{"keep_on":"laptop","prompt":"p"}`} {
+		if err := <-e.tool("schedule_save", agentproto.CapabilityRiskWrite, args); err == nil || !strings.Contains(err.Error(), "does not let Bots use Sam's laptop") {
+			t.Fatalf("%s: heard %v", args, err)
+		}
+	}
+
 	// Never closes it, without another card.
 	laptop.set("laptop", agentproto.BotsAsk)
 	if err := asks(agentproto.RequestDecision{Action: "decline", NeverAllow: true}, "remote_exec", agentproto.CapabilityRiskWrite, `{"host":"laptop","command":["uptime"]}`); err == nil || laptop.saved() != "laptop=free laptop=never" {

@@ -46,12 +46,20 @@ type BotScreenFrameInput struct {
 	SessionID string `json:"session_id"`
 	After     uint64 `json:"after,omitempty"`
 	WaitMs    int    `json:"wait_ms,omitempty"`
+	// Viewer names a view that asks several times at once. Each of its
+	// answers brings something the others did not.
+	Viewer string `json:"viewer,omitempty"`
 }
 
 // BotScreenFrame is a picture of a screen.
 type BotScreenFrame struct {
-	JPEG   []byte    `json:"jpeg,omitempty"` // empty when nothing changed
-	Seq    uint64    `json:"seq"`
+	JPEG []byte `json:"jpeg,omitempty"` // empty when nothing changed
+	Seq  uint64 `json:"seq"`
+	// Turn numbers the answers to one viewer from 1 on, as they can overtake
+	// each other. It is 0 when the computer takes one request at a time.
+	Turn uint64 `json:"turn,omitempty"`
+	// HeldMs is how long the computer waited for something new.
+	HeldMs int       `json:"held_ms,omitempty"`
 	Width  int       `json:"width"`
 	Height int       `json:"height"`
 	Screen BotScreen `json:"screen"`
@@ -96,8 +104,13 @@ type BotScreenEvent struct {
 type BotScreenInput struct {
 	SessionID string           `json:"session_id"`
 	Events    []BotScreenEvent `json:"events"`
-	// Copy asks for the selected text.
+	// Copy asks for the text that is selected after the events.
 	Copy bool `json:"copy,omitempty"`
+	// Series names inputs that are on their way at the same time. They are
+	// done in the order of their Turn, from 1 on. After one that does not
+	// work, the rest of its series is not done.
+	Series string `json:"series,omitempty"`
+	Turn   uint64 `json:"turn,omitempty"`
 }
 
 // BotScreenInputResult answers with what was selected, and whether the page

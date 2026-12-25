@@ -46,7 +46,7 @@ func formatTokenCount(n int) string {
 // filePreviewContextText copies a file as a path and a fenced block, the
 // shape an agent prompt usually wants.
 func filePreviewCanCopyContext(fp *filePreviewPane) bool {
-	if fp == nil {
+	if fp == nil || fp.partly() {
 		return false
 	}
 	switch fp.kind {
@@ -108,9 +108,9 @@ func (ex *Controller) openFilePreviewGitDiff(fp *filePreviewPane) {
 	info := fp.git
 	path := fp.path
 	sid := kit.NormalizeServerID(fp.serverID)
-	gen, revision := fp.loadGen, fp.diffView.revision
+	revision := fp.diffView.revision
 	apply := func(diff, kind string, err error) {
-		if fp.loadGen != gen {
+		if fp.path != path || kit.NormalizeServerID(fp.serverID) != sid {
 			return
 		}
 		fp.gitDiffLoading = false

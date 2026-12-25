@@ -24,7 +24,7 @@ const (
 	feedbackThumbDecodeMaxBytes = 32 << 20 // decode UI thumbnails for images <= 32 MiB; larger images still upload intact
 	feedbackTextRedactMaxBytes  = 4 << 20  // redact secrets/paths in text/log attachments <= 4 MiB before upload
 	feedbackHTTPTimeout         = 45 * time.Second
-	feedbackUploadTimeout       = 10 * time.Minute // generous per-attachment streaming timeout for large recordings
+	feedbackUploadSilence       = 2 * time.Minute // how long an attachment may go without progress; its size sets how long all of it takes
 	mobileCapturePromptTTL      = 6 * time.Second
 )
 

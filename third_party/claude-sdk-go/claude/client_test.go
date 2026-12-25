@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -273,8 +272,6 @@ func TestSessionExtendedControlsAndInboundCallbacks(t *testing.T) {
 						switch sub {
 						case protocol.ControlSubtypeInitialize:
 							_, _ = io.WriteString(outW, `{"type":"control_response","response":{"subtype":"success","request_id":"`+env.RequestID+`","response":{"session_id":"nat-ext"}}}`+"\n")
-						case protocol.ControlSubtypeGetSettings:
-							_, _ = io.WriteString(outW, `{"type":"control_response","response":{"subtype":"success","request_id":"`+env.RequestID+`","response":{"effective":{"model":"claude-sonnet-4-6","effortLevel":"high"}}}}`+"\n")
 						case protocol.ControlSubtypeGetUsage:
 							_, _ = io.WriteString(outW, `{"type":"control_response","response":{"subtype":"success","request_id":"`+env.RequestID+`","response":{"remaining_pct":82}}}`+"\n")
 						case protocol.ControlSubtypeMCPAuthenticate:
@@ -339,14 +336,6 @@ func TestSessionExtendedControlsAndInboundCallbacks(t *testing.T) {
 
 	if sess.PID() != 4242 {
 		t.Fatalf("PID() = %d, want 4242", sess.PID())
-	}
-
-	if err := sess.VerifySettingsReadback(ctx, []string{"claude-sonnet-4-6"}, "high"); err != nil {
-		t.Fatalf("VerifySettingsReadback valid: %v", err)
-	}
-	var mismatchErr *protocol.SettingsReadbackMismatchError
-	if err := sess.VerifySettingsReadback(ctx, []string{"claude-opus-4-7"}, "high"); !errors.As(err, &mismatchErr) {
-		t.Fatalf("expected SettingsReadbackMismatchError, got %v", err)
 	}
 
 	if raw, err := sess.GetUsage(ctx); err != nil || !strings.Contains(string(raw), "82") {

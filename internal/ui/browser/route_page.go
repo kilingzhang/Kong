@@ -142,7 +142,7 @@ func (c *Controller) navigateThroughRoute(s *PageSurface, norm string) bool {
 		}
 		c.host.InvalidateAllWindows()
 	}
-	lease.WhenReady(func(opts mygo.PageOptions, err error) {
+	lease.when(local, func(opts mygo.PageOptions, err error) {
 		if superseded() {
 			return
 		}

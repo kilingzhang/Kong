@@ -20,9 +20,6 @@ func (stubDevicesGatewayClient) CallNode(context.Context, string, string, any, a
 func (stubDevicesGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
 	return nil, nil
 }
-func (stubDevicesGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
-	return kongrpc.BootstrapOutput{}, nil
-}
 func (stubDevicesGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
 func (stubDevicesGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 func (stubDevicesGatewayClient) RawClient() *kongrpc.Client                { return nil }

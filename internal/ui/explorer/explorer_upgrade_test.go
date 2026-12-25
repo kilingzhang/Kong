@@ -185,7 +185,7 @@ func TestExplorerSearchFallbackSortAndGitFilter(t *testing.T) {
 	ep := ex.ensureExplorerPane(blk.ID)
 	ep.reset(root)
 	// Test sort modes on cached tree rows.
-	ep.ensureDir(ex, root, true)
+	ep.ensureDir(ex, root)
 	ep.sortMode = sortNameDesc
 	rows := ex.explorerRows(&blk, ep)
 	var firstFile string
@@ -200,7 +200,7 @@ func TestExplorerSearchFallbackSortAndGitFilter(t *testing.T) {
 	}
 
 	// Test Git Changed-only filter keeps dirty dir/files and drops clean files.
-	ep.ensureGitInfo(ex, root, true)
+	ep.ensureGitInfo(ex, root)
 	ep.git.onlyChanged = true
 	changedRows := ex.explorerRows(&blk, ep)
 	foundSrc := false
@@ -222,7 +222,7 @@ func TestExplorerSearchFallbackSortAndGitFilter(t *testing.T) {
 	if len(ep.search.entries) == 0 || ep.search.entries[0].Name != "app.go" {
 		t.Fatalf("expected fs.search to find app.go, got %+v", ep.search.entries)
 	}
-	ep.ensureDir(ex, filepath.Join(root, "nested"), true)
+	ep.ensureDir(ex, filepath.Join(root, "nested"))
 	h.failSearch = true
 	ep.search.lastQuery = ""
 	ep.triggerSearch(ex, &blk, root, kit.LocalServerID, "guide")
@@ -299,10 +299,13 @@ func TestFilePreviewEditSaveConflictAndOutlineAndImageZoom(t *testing.T) {
 
 	// External file change while dirty must mark externalModified instead of overwriting user's buffer!
 	ex.SyncFilePreviewAfterFileChange("s1", []agentproto.FileChangeMeta{{Path: mainPath, Kind: "edit"}}, true)
-	if !fp.edit.externalModified {
-		h.sessions["s1"] = agentproto.Session{ID: "s1", ProjectID: "p1"}
+	if fp.edit.externalModified {
+		t.Fatal("a file that holds the same as before counts as changed")
 	}
-	ex.notifyExplorerWorkspaceChange(root, kit.LocalServerID, mainPath)
+	if err := os.WriteFile(mainPath, []byte("package main\n// by an agent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ex.SyncFilePreviewAfterFileChange("s1", []agentproto.FileChangeMeta{{Path: mainPath, Kind: "edit"}}, true)
 	if !fp.edit.externalModified || !strings.Contains(fp.edState.Buffer.String(), "// edited") {
 		t.Fatalf("expected externalModified guard preserving unsaved edits, got extMod=%v buf=%q", fp.edit.externalModified, fp.edState.Buffer.String())
 	}

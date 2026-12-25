@@ -6,14 +6,25 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"kong/internal/transport/portfwd"
 )
 
-// routeMaxFailures caps the addresses a Route remembers failures of.
-const routeMaxFailures = 256
+const (
+	// routeMaxFailures caps the addresses a Route remembers failures of.
+	routeMaxFailures = 256
+	// repeatWindow is how long after a failure a connection to the same
+	// address counts as the web engine's own repeat.
+	repeatWindow = 500 * time.Millisecond
+)
 
 var errNoAnswer = &portfwd.BrowseError{Reason: portfwd.BrowseNoAnswer, Err: errors.New("the connection closed before the site answered")}
+
+type routeFailure struct {
+	err error
+	at  time.Time
+}
 
 // failureKey names host:port, with one name for every spelling of localhost.
 func failureKey(host, port string) string {
@@ -34,7 +45,20 @@ func (r *Route) noteFailure(key string, err error) {
 	if len(r.failures) >= routeMaxFailures {
 		clear(r.failures)
 	}
-	r.failures[key] = err
+	r.failures[key] = routeFailure{err: err, at: time.Now()}
+}
+
+// failedJustNow reports whether an address could not be connected to a moment
+// ago. The web engine tries eight times in a row before it says that a page
+// did not load, and each try waited as long as the first: a site that never
+// answers was reported after more than a minute.
+func (r *Route) failedJustNow(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	last, ok := r.failures[key]
+	// A connection that closed without an answer had been made; the next one
+	// may well be answered.
+	return ok && last.err != errNoAnswer && time.Since(last.at) < repeatWindow
 }
 
 // TakeFailure returns and forgets why the last connection for rawURL failed,
@@ -54,7 +78,7 @@ func (r *Route) TakeFailure(rawURL string) error {
 	key := failureKey(u.Hostname(), port)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	failure := r.failures[key]
+	failure := r.failures[key].err
 	delete(r.failures, key)
 	return failure
 }

@@ -24,7 +24,7 @@ func (sv *SessionCore) EstimateDetachedHistoryBytes() int64 {
 		if item.Optimistic || !item.Completed || item.Status == "running" || ItemBackgroundRunning(item) {
 			return 0
 		}
-		n += renderHistoryItemBytes(item)
+		n += HistoryItemBytes(item)
 	}
 	n += historyMapSlotBytes * (len(sv.ItemByID) + len(sv.ItemByTurnAndID) + len(sv.TurnStatus) +
 		len(sv.TurnServerItemCount) +
@@ -44,7 +44,8 @@ func historyStringBytes(values ...string) int {
 	return n
 }
 
-func renderHistoryItemBytes(it *RenderItem) int {
+// HistoryItemBytes weighs one step the same way.
+func HistoryItemBytes(it *RenderItem) int {
 	n := int(unsafe.Sizeof(*it)) + historyStringBytes(it.ID, it.TurnID, it.Text, it.ThoughtSummary, it.ThoughtText,
 		it.Command, it.Cwd, it.Output, it.Query, it.ToolName, it.ToolServer, it.ProcessID, it.UIKey)
 	if it.McpApp != nil {

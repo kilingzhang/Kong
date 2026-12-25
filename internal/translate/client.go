@@ -20,12 +20,13 @@ const (
 	// DefaultBaseURL matches local Magpie's OpenAI-compatible gateway endpoint.
 	DefaultBaseURL = kongproto.DefaultTranslateBaseURL
 
-	translateTimeout   = 45 * time.Second
-	analyzeTimeout     = 90 * time.Second
-	streamIdleTimeout  = 30 * time.Second
-	streamTotalTimeout = 180 * time.Second
-	listModelsTimeout  = 10 * time.Second
-	maxLogBytes        = 5 << 20 // 5 MiB per file (2-file rotation)
+	translateTimeout = 45 * time.Second
+	analyzeTimeout   = 90 * time.Second
+	// streamIdleTimeout is how long a streamed translation may go without a
+	// word. A long text takes as long as the model needs.
+	streamIdleTimeout = 30 * time.Second
+	listModelsTimeout = 10 * time.Second
+	maxLogBytes       = 5 << 20 // 5 MiB per file (2-file rotation)
 )
 
 // Config configures an OpenAI-compatible translation client.
@@ -463,7 +464,7 @@ func (c *Client) analyzeToChinese(ctx context.Context, text string, includePhras
 		var lastEmitted string
 		content, err = c.chatStream(ctx, chatCallParams{
 			Op: "analyze", System: system, User: wrappedUser,
-			IdleTimeout: streamIdleTimeout, TotalTimeout: streamTotalTimeout, Secrets: []string{text, masked.Text},
+			Secrets: []string{text, masked.Text},
 			OnAccumulated: func(raw string) {
 				if onPartial == nil {
 					return
@@ -530,7 +531,7 @@ func (c *Client) TranslateToEnglishStream(ctx context.Context, text string, onPa
 	var lastEmitted string
 	content, err := c.chatStream(ctx, chatCallParams{
 		Op: "translate", System: system, User: wrappedUser,
-		IdleTimeout: streamIdleTimeout, TotalTimeout: streamTotalTimeout, Secrets: []string{text, masked.Text},
+		Secrets: []string{text, masked.Text},
 		OnAccumulated: func(raw string) {
 			if onPartial == nil {
 				return
@@ -675,7 +676,6 @@ func (c *Client) translateArray(ctx context.Context, op string, texts []string, 
 	)
 	content, err := c.chatStream(ctx, chatCallParams{
 		Op: op, System: strings.Join(lines, "\n"), User: user,
-		IdleTimeout: streamIdleTimeout, TotalTimeout: streamTotalTimeout,
 		Secrets: append(append([]string(nil), texts...), inputs...),
 	})
 	if err != nil {

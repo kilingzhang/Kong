@@ -73,6 +73,8 @@ type Host interface {
 	SideChatsFor(sessionID string) []agentproto.Session
 	SideChatDisabledReason(tx locales.Messages, blockID string) string
 	SideChatAttentionKind(sessionID string) string
+	// RenderChatTasks draws the tasks of a chat, width wide.
+	RenderChatTasks(c *ui.Context, t *ui.Theme, p kit.Palette, blockID string, sess agentproto.Session, width float32)
 	CanShowThreadDetails(blockID string) bool
 	CanOpenInLocalHostShell(sid string) bool
 	HasRemoteHosts() bool

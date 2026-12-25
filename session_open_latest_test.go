@@ -66,7 +66,7 @@ func (r *openLatestRig) settle() {
 func (r *openLatestRig) open(title string) {
 	r.t.Helper()
 	if r.phone {
-		r.a.wsCtrl().ReturnToPhoneSessionList(nil)
+		r.a.wsCtrl().ShowPhoneSessions()
 		r.settle()
 	}
 	click(r.t, r.tt, title)

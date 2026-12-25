@@ -336,7 +336,8 @@ func decodeCSVText(raw []byte) string {
 
 func (ex *Controller) destroyFilePreviewPane(blockID string) {
 	if fp := ex.previews[blockID]; fp != nil {
-		fp.cancelPendingLoad()
+		fp.stopLoading()
+		fp.releasePicture()
 		fp.translation.forget()
 		fp.closeVideoPlayer(ex)
 		fp.closeDocView()

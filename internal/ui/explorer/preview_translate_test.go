@@ -52,7 +52,7 @@ func (r *docReader) show(path, doc string) {
 		r.ex.OpenFilePreviewFromBlock("chat-1", filepath.Dir(path), kit.FilePreviewTarget{Path: path})
 	}
 	r.fp = r.ex.previews["fp-1"]
-	r.fp.applyLoadResult(r.ex, loadFilePreviewData(path, 0))
+	r.fp.refresh(r.ex)
 	r.frames(6)
 }
 
@@ -407,8 +407,8 @@ func TestDocTranslationStopsOnAnErrorUntilRetried(t *testing.T) {
 		t.Fatalf("after an error: %d more requests, screen %q", len(r.h.translations), r.tt.Texts())
 	}
 	r.click("Settings")
-	if r.h.translationSettings != 1 {
-		t.Error("Settings did not open")
+	if len(r.h.translationSettings) != 1 || r.h.translationSettings[0] != kit.LocalServerID {
+		t.Errorf("Settings opened for %q", r.h.translationSettings)
 	}
 	r.click("Retry")
 	req := r.h.translations[0]

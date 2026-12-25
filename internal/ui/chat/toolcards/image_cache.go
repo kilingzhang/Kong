@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"image"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -92,190 +90,62 @@ func decodeThumbBytes(ext string, data []byte, totalSize int64, hash [32]byte, m
 	}
 }
 
-func (ctrl *Controller) remoteImageDiskCacheDir() string {
-	if ctrl == nil || ctrl.host == nil {
-		return ""
-	}
-	root := ctrl.host.RemoteMediaCacheRoot()
-	if root == "" {
-		return ""
-	}
-	return filepath.Join(root, "images")
+// smallPicture asks for a picture as large as a chat shows it.
+func smallPicture(path string) kongrpc.ImageAsk {
+	return kongrpc.ImageAsk{Path: path, MaxSide: kit.SmallPictureMaxSide, Quality: kit.SmallPictureQuality}
 }
 
-func (ctrl *Controller) remoteImageDiskCachePath(sid, remotePath string) string {
-	dir := ctrl.remoteImageDiskCacheDir()
-	if dir == "" || sid == "" || remotePath == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(kit.NormalizeServerID(sid) + "\x00" + remotePath))
-	return filepath.Join(dir, fmt.Sprintf("%x.img", sum[:16]))
-}
-
-func (ctrl *Controller) readRemoteImageDiskCache(sid, remotePath string) ([]byte, bool) {
-	p := ctrl.remoteImageDiskCachePath(sid, remotePath)
-	if p == "" {
-		return nil, false
-	}
-	info, err := os.Stat(p)
-	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > kit.FilePreviewMaxImageSize {
-		return nil, false
-	}
-	data, err := os.ReadFile(p)
-	if err != nil || len(data) == 0 {
-		return nil, false
-	}
-	now := time.Now()
-	_ = os.Chtimes(p, now, now)
-	return data, true
-}
-
-func (ctrl *Controller) writeRemoteImageDiskCache(sid, remotePath string, data []byte) {
-	if len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
-		return
-	}
-	dir := ctrl.remoteImageDiskCacheDir()
-	p := ctrl.remoteImageDiskCachePath(sid, remotePath)
-	if dir == "" || p == "" {
-		return
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(dir, "img-*.part")
-	if err != nil {
-		return
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := os.Rename(tmpPath, p); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	kit.PruneRemoteMediaCache(dir, p, remoteImageDiskCacheMaxBytes, remoteImageDiskCacheMaxFiles)
-}
-
-func isKongdNotFoundErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	var apiErr *kongproto.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.Status == 404 || apiErr.Code == kongproto.ErrCodeNotFound
-	}
-	return false
-}
-
-// isKongdBadRequestErr reports that the computer answered and cannot read the
-// path as written, such as a POSIX path on Windows.
-func isKongdBadRequestErr(err error) bool {
-	var apiErr *kongproto.APIError
-	return errors.As(err, &apiErr) && apiErr.Status == 400
-}
-
-// isKongdRefusedErr reports an answer that asking again will not change.
+// isKongdRefusedErr reports whether the computer keeps the picture to itself.
 func isKongdRefusedErr(err error) bool {
-	var apiErr *kongproto.APIError
-	return errors.As(err, &apiErr) && apiErr.Status == 403
+	apiErr, ok := kongproto.AsAPIError(err)
+	return ok && apiErr.Status == 403
 }
 
-// ReadNodeImageBytes fetches an image from serverID via gateway preview, direct download, or fs.read RPC.
-func (ctrl *Controller) ReadNodeImageBytes(serverID, path string, maxBytes int64) (data []byte, totalSize int64, truncated bool, transientErr bool, err error) {
-	res, err := ctrl.ReadNodeImagePreviewBytes(context.Background(), serverID, path, maxBytes, true)
-	return res.Data, res.TotalSize, res.Truncated, res.TransientErr, err
+// isKongdAnswer reports whether the computer answered that it has no such
+// picture to give, such as for a POSIX path on Windows. Asking again will not
+// change that soon.
+func isKongdAnswer(err error) bool {
+	apiErr, ok := kongproto.AsAPIError(err)
+	return ok && (apiErr.Status == 400 || apiErr.Status == 403 || apiErr.Status == 404 || apiErr.Code == kongproto.ErrCodeNotFound)
 }
 
-// ReadNodeImagePreviewBytes fetches either an adaptive preview or full-resolution image from serverID.
-func (ctrl *Controller) ReadNodeImagePreviewBytes(ctx context.Context, serverID, path string, maxBytes int64, preferPreview bool) (RemoteImageFetchResult, error) {
+// ReadNodeImage reads a picture on serverID, made smaller there when it has more
+// pixels than a chat shows. known is the tag of the version the caller has,
+// which is not sent again.
+func (ctrl *Controller) ReadNodeImage(ctx context.Context, serverID, path, known string) (RemoteImage, error) {
 	if ctrl == nil || ctrl.host == nil || !ctrl.host.HasControlBackendFor(serverID) {
-		return RemoteImageFetchResult{TransientErr: true}, kongrpc.ErrNotConnected
+		return RemoteImage{}, kongrpc.ErrNotConnected
 	}
 	select {
 	case remoteImageFetchSem <- struct{}{}:
 	case <-ctx.Done():
-		return RemoteImageFetchResult{TransientErr: true}, ctx.Err()
+		return RemoteImage{}, ctx.Err()
 	}
 	defer func() { <-remoteImageFetchSem }()
 	if err := ctx.Err(); err != nil {
-		return RemoteImageFetchResult{TransientErr: true}, err
+		return RemoteImage{}, err
 	}
 
-	gwCli := ctrl.host.ActiveGatewayClient()
-	nodeID := ctrl.host.TargetNodeID(serverID)
-
-	if preferPreview && gwCli != nil {
-		prevCtx, prevCancel := context.WithTimeout(ctx, 25*time.Second)
-		var prevBuf bytes.Buffer
-		cw := &kit.CappedMediaWriter{Dst: &prevBuf, Limit: maxBytes}
-		meta, unsupported, prevErr := gwCli.DownloadNodeImagePreview(prevCtx, nodeID, path, remoteImagePreviewMaxDim, remoteImagePreviewQuality, cw)
-		prevCancel()
-		if prevErr == nil && prevBuf.Len() > 0 {
-			totalSize := meta.OriginalSize
-			if totalSize <= 0 {
-				totalSize = int64(prevBuf.Len())
-			}
-			return RemoteImageFetchResult{
-				Data:      prevBuf.Bytes(),
-				TotalSize: totalSize,
-				OrigW:     meta.OrigWidth,
-				OrigH:     meta.OrigHeight,
-				IsPreview: meta.IsPreview,
-			}, nil
-		}
-		// The computer's own answer about this file stands: the download and
-		// fs.read below would only be told the same.
-		if prevErr != nil && !unsupported && (isKongdNotFoundErr(prevErr) || isKongdRefusedErr(prevErr)) {
-			return RemoteImageFetchResult{TransientErr: false}, prevErr
-		}
+	head := kongrpc.FileHead{Limit: kit.FilePreviewMaxImageSize}
+	ask := smallPicture(path)
+	ask.Known = known
+	meta, unsupported, err := ctrl.host.ReadNodeImage(ctx, serverID, ask, &head)
+	if unsupported {
+		raw, size, truncated, err := ctrl.host.ReadNodeFileBytes(ctx, serverID, path, kit.FilePreviewMaxImageSize)
+		return RemoteImage{Data: raw, TotalSize: size, TooLarge: truncated}, err
 	}
-
-	if err := ctx.Err(); err != nil {
-		return RemoteImageFetchResult{TransientErr: true}, err
+	if apiErr, ok := kongproto.AsAPIError(err); head.More() || ok && apiErr.Code == kongproto.ErrCodeTooLarge {
+		return RemoteImage{TooLarge: true}, nil
 	}
-	if gwCli != nil {
-		dlCtx, dlCancel := context.WithTimeout(ctx, 25*time.Second)
-		var dlBuf bytes.Buffer
-		dlCW := &kit.CappedMediaWriter{Dst: &dlBuf, Limit: maxBytes}
-		n, dlErr := gwCli.DownloadNodeFileStream(dlCtx, nodeID, path, dlCW)
-		dlCancel()
-		if dlErr == nil && n > 0 {
-			return RemoteImageFetchResult{
-				Data:      dlBuf.Bytes(),
-				TotalSize: n,
-			}, nil
-		}
-		if dlErr != nil && isKongdNotFoundErr(dlErr) {
-			return RemoteImageFetchResult{TransientErr: false}, dlErr
-		}
-	}
-
-	if err := ctx.Err(); err != nil {
-		return RemoteImageFetchResult{TransientErr: true}, err
-	}
-	raw, totalSize, truncated, rpcErr := ctrl.host.ReadNodeFileBytes(ctx, serverID, path, maxBytes)
-	if rpcErr == nil {
-		return RemoteImageFetchResult{
-			Data:      raw,
-			TotalSize: totalSize,
-			Truncated: truncated,
-		}, nil
-	}
-	if isKongdNotFoundErr(rpcErr) || isKongdRefusedErr(rpcErr) || isKongdBadRequestErr(rpcErr) {
-		return RemoteImageFetchResult{TransientErr: false}, rpcErr
-	}
-	return RemoteImageFetchResult{TransientErr: true}, rpcErr
+	return RemoteImage{
+		Data: head.Bytes(), TotalSize: meta.OriginalSize, OrigW: meta.OrigWidth, OrigH: meta.OrigHeight,
+		IsPreview: meta.IsPreview, Tag: meta.Tag, Unchanged: meta.Unchanged,
+	}, err
 }
 
 type thumbReadResult struct {
 	found        bool
+	unchanged    bool
 	tooLarge     bool
 	transientErr bool
 	refused      bool
@@ -287,18 +157,21 @@ type thumbReadResult struct {
 	origW        int
 	origH        int
 	hash         [32]byte
+	tag          string
 }
 
 func (ctrl *Controller) readCachedThumbCandidates(sid string, candidates []string) thumbReadResult {
 	for _, pth := range candidates {
-		if cached, ok := ctrl.readRemoteImageDiskCache(sid, pth); ok {
+		if cached, meta, ok := ctrl.host.KeptNodeImage(sid, smallPicture(pth)); ok && len(cached) > 0 {
 			return thumbReadResult{
 				found:      true,
 				isPreview:  true,
 				remotePath: pth,
 				ext:        kit.RemotePathExt(pth),
 				data:       cached,
-				totalSize:  int64(len(cached)),
+				totalSize:  max(meta.OriginalSize, int64(len(cached))),
+				origW:      meta.OrigWidth,
+				origH:      meta.OrigHeight,
 				hash:       sha256.Sum256(cached),
 			}
 		}
@@ -306,23 +179,29 @@ func (ctrl *Controller) readCachedThumbCandidates(sid string, candidates []strin
 	return thumbReadResult{}
 }
 
-func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFallback, hasBackend, preferDiskCache bool, candidates []string) thumbReadResult {
+// readThumbCandidates reads the first of candidates that is there. known is what
+// shows of one of them, or nil while nothing does.
+func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFallback, hasBackend bool, known *ThumbEntry, candidates []string) thumbReadResult {
 	runtimeReady := ctrl.host.RuntimeReady()
 	var sawTransient, sawRefused bool
 	if remoteFS && hasBackend {
-		if preferDiskCache && runtimeReady {
+		if known == nil && runtimeReady {
 			if cached := ctrl.readCachedThumbCandidates(sid, candidates); cached.found {
 				return cached
 			}
 		}
 		for _, pth := range candidates {
-			res, err := ctrl.ReadNodeImagePreviewBytes(context.Background(), sid, pth, kit.FilePreviewMaxImageSize, true)
+			tag := ""
+			if known != nil && known.RemotePath == pth {
+				tag = known.Tag
+			}
+			res, err := ctrl.ReadNodeImage(context.Background(), sid, pth, tag)
 			if err == nil {
-				if res.Truncated || len(res.Data) == 0 || (!res.IsPreview && res.TotalSize > kit.FilePreviewMaxImageSize) {
-					return thumbReadResult{found: true, tooLarge: true, totalSize: res.TotalSize}
+				if res.Unchanged {
+					return thumbReadResult{found: true, unchanged: true}
 				}
-				if runtimeReady {
-					ctrl.writeRemoteImageDiskCache(sid, pth, res.Data)
+				if res.TooLarge || len(res.Data) == 0 {
+					return thumbReadResult{found: true, tooLarge: true, totalSize: res.TotalSize}
 				}
 				return thumbReadResult{
 					found:      true,
@@ -334,9 +213,10 @@ func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFall
 					origW:      res.OrigW,
 					origH:      res.OrigH,
 					hash:       sha256.Sum256(res.Data),
+					tag:        res.Tag,
 				}
 			}
-			sawTransient = sawTransient || res.TransientErr
+			sawTransient = sawTransient || !isKongdAnswer(err)
 			sawRefused = sawRefused || isKongdRefusedErr(err)
 		}
 	}
@@ -553,6 +433,7 @@ func (ctrl *Controller) RetryMarkdownImage(serverID, baseDir, rawDest string) {
 	if !ok || isDataURI || ctrl == nil {
 		return
 	}
+	delete(ctrl.noCopyAt, cacheKey)
 	entry := ctrl.thumbs[cacheKey]
 	if entry != nil {
 		entry.CheckedAt, entry.Failures = time.Time{}, 0
@@ -588,6 +469,18 @@ func (ctrl *Controller) LoadImageThumbForServer(serverID, absPath string) *Thumb
 	return ctrl.loadImageCandidatesForServer(sid, cacheKey, isDataURI, true, []string{trimmed})
 }
 
+// OpenPictures previews pictures of serverID, beginning with the one at index.
+func (ctrl *Controller) OpenPictures(serverID string, paths []string, index int) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	images := make([]PreviewImage, len(paths))
+	for i, path := range paths {
+		images[i] = PreviewImage{Label: kit.RemotePathBase(path), Load: func() *ThumbEntry { return ctrl.LoadImageThumbForServer(serverID, path) }}
+	}
+	ctrl.host.OpenImagePreviewSet(images, index)
+}
+
 // RevalidateImageThumbForServer refreshes a previously loaded ThumbEntry when stale.
 func (ctrl *Controller) RevalidateImageThumbForServer(serverID, absPath string, entry *ThumbEntry) {
 	trimmed := strings.TrimSpace(absPath)
@@ -621,6 +514,9 @@ func (ctrl *Controller) loadImageCandidatesForServer(sid, cacheKey string, isDat
 	hasBackend := ctrl.host.HasControlBackendFor(sid)
 	runtimeReady := ctrl.host.RuntimeReady()
 	if remoteFS && !isDataURI && !hasBackend {
+		if now.Sub(ctrl.noCopyAt[cacheKey]) < imageNoCopyRecheck {
+			return nil
+		}
 		localExists := false
 		if allowLocalFallback {
 			for _, pth := range candidates {
@@ -631,19 +527,17 @@ func (ctrl *Controller) loadImageCandidatesForServer(sid, cacheKey string, isDat
 			}
 		}
 		if !localExists && runtimeReady {
-			for _, pth := range candidates {
-				if cp := ctrl.remoteImageDiskCachePath(sid, pth); cp != "" {
-					if info, err := os.Stat(cp); err == nil && !info.IsDir() && info.Size() > 0 {
-						localExists = true
-						break
-					}
-				}
-			}
+			localExists = ctrl.readCachedThumbCandidates(sid, candidates).found
 		}
 		if !localExists {
+			if ctrl.noCopyAt == nil || len(ctrl.noCopyAt) >= maxThumbCacheEntries {
+				ctrl.noCopyAt = make(map[string]time.Time)
+			}
+			ctrl.noCopyAt[cacheKey] = now
 			return nil
 		}
 	}
+	delete(ctrl.noCopyAt, cacheKey)
 
 	ctrl.evictImageThumbCacheIfNeeded()
 	entry := &ThumbEntry{LastUsedAt: now}
@@ -717,9 +611,16 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 	prevHasHash := entry.HasHash
 	prevHash := entry.ContentHash
 	candsCopy := append([]string(nil), candidates...)
+	var known *ThumbEntry
+	if prevLoaded {
+		known = &ThumbEntry{RemotePath: entry.RemotePath, Tag: entry.Tag}
+	}
 
 	eval := func() (next ThumbEntry, unchanged bool, transient bool) {
-		rd := ctrl.readThumbCandidates(sid, remoteFS, allowLocalFallback, hasBackend, !prevLoaded, candsCopy)
+		rd := ctrl.readThumbCandidates(sid, remoteFS, allowLocalFallback, hasBackend, known, candsCopy)
+		if rd.unchanged {
+			return ThumbEntry{}, true, false
+		}
 		if !rd.found || rd.tooLarge || len(rd.data) == 0 {
 			if rd.transientErr && prevLoaded && prevOK {
 				return ThumbEntry{}, true, true
@@ -736,7 +637,7 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 		}
 		maxSide := 0
 		if rd.remotePath != "" {
-			maxSide = remoteImagePreviewMaxDim
+			maxSide = kit.SmallPictureMaxSide
 		}
 		decoded := decodeThumbBytes(rd.ext, rd.data, rd.totalSize, rd.hash, maxSide)
 		decoded.IsPreview = decoded.IsPreview || rd.isPreview
@@ -745,7 +646,7 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 		}
 		if rd.remotePath != "" {
 			decoded.RemoteSID = sid
-			decoded.RemotePath = rd.remotePath
+			decoded.RemotePath, decoded.Tag = rd.remotePath, rd.tag
 		}
 		return decoded, false, false
 	}

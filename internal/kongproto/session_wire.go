@@ -2,6 +2,7 @@ package kongproto
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 )
@@ -47,8 +48,9 @@ const (
 	// clients. A forwarded request runs as an external caller and is never
 	// forwarded again.
 	HeaderForwarded = "Kong-Forwarded"
-	// HeaderOmitIndex carries a forwarded caller's opt-in to mutation replies
-	// without the full agent index.
+	// HeaderOmitIndex leaves the agent index out of the reply to a request
+	// that changes it. Every forwarded request carries it: the changes reach
+	// the forwarding server's clients as events.
 	HeaderOmitIndex = "Kong-Omit-Index"
 )
 
@@ -129,6 +131,11 @@ type EventsOpen struct {
 	Epoch    string          `json:"epoch,omitempty"`
 	Info     *ClientSelfInfo `json:"info,omitempty"`
 	Features []string        `json:"features,omitempty"`
+	// Bootstrap is the `server.bootstrap` request of a client that wants the
+	// server's state with its events. It goes with every open, because only
+	// the server knows whether the stream resumes; when it does not, the
+	// reply follows the welcome as an EventsBootstrap.
+	Bootstrap json.RawMessage `json:"bootstrap,omitempty"`
 }
 
 // EventsWelcome is the first frame of an events stream.
@@ -145,12 +152,23 @@ type EventsWelcome struct {
 	// Seq is the seq the stream continues after: the cursor when resumed,
 	// otherwise the newest seq the server had. The client takes it as its
 	// cursor.
-	Seq        uint64   `json:"seq"`
+	Seq uint64 `json:"seq"`
+	// Bootstrap is true when an EventsBootstrap comes next.
+	Bootstrap  bool     `json:"bootstrap,omitempty"`
 	InstanceID string   `json:"instance_id,omitempty"`
 	Features   []string `json:"features,omitempty"`
 	// Hello states the server's build and the methods it serves. A client
 	// fails a call to any other method itself, without sending it.
 	Hello *Hello `json:"hello,omitempty"`
+}
+
+// EventsBootstrap brings a client that has no state, or lost events, the
+// server's state: the reply to the `server.bootstrap` request its open
+// carried. Asked for this way it costs no round trip of its own, and the
+// client has it before every event that follows.
+type EventsBootstrap struct {
+	Type  string          `json:"type"` // "bootstrap"
+	Reply json.RawMessage `json:"reply"`
 }
 
 // EventsReset is sent in place of events that had to be dropped for a client
@@ -161,9 +179,10 @@ type EventsReset struct {
 
 // Frame types on an events stream.
 const (
-	EventsFrameWelcome = "welcome"
-	EventsFrameEvent   = "event"
-	EventsFrameReset   = "reset"
+	EventsFrameWelcome   = "welcome"
+	EventsFrameBootstrap = "bootstrap"
+	EventsFrameEvent     = "event"
+	EventsFrameReset     = "reset"
 )
 
 // Is lets errors.Is match a deadline or cancel the session layer reported
@@ -213,7 +232,7 @@ const (
 const EventMeshLinkChanged = "mesh_link_changed"
 
 // MeshLinkStatus is the server's link to one device, the payload of
-// EventMeshLinkChanged and the reply of mesh.link.status.
+// EventMeshLinkChanged.
 type MeshLinkStatus struct {
 	NodeID    string `json:"node_id,omitempty"`
 	DeviceKey string `json:"device_key"`
@@ -223,6 +242,15 @@ type MeshLinkStatus struct {
 	Path         string `json:"path,omitempty"`
 	RTTMs        int64  `json:"rtt_ms,omitempty"`
 	LossPermille int64  `json:"loss_permille,omitempty"`
+}
+
+// MeshNodeStatus is the reply of mesh.link.status: the server's link to the
+// device, and while the device is there how it introduced itself. An app that
+// is about to use the device knows it from this without asking over the link.
+type MeshNodeStatus struct {
+	MeshLinkStatus
+	Hello    *Hello   `json:"hello,omitempty"`
+	Features []string `json:"features,omitempty"`
 }
 
 // MeshLinkStatusInput names the device of mesh.link.status.

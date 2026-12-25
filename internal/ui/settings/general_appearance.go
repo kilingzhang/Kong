@@ -90,6 +90,7 @@ func (s *Controller) generalSettings(c *ui.Context, p kit.Palette, card ui.Color
 	s.generalNotificationsMainSection(c, p, card)
 	s.generalPermissionsSummaryCard(c, p, card)
 	s.defaultOpenerSummaryCard(c, p, card)
+	s.keptFilesSection(c, p, card)
 
 	if !s.host.PlatformDesktop() {
 		// iPhone and iPad update through TestFlight or the App Store; the
@@ -239,7 +240,7 @@ func (s *Controller) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Co
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.InterfaceTextSize(), "", func() {
-			ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1).Width(sliderW).Label(tx.InterfaceTextSize()).OnChange(onChange)
+			kit.KeepSidewaysDrag(ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1)).Width(sliderW).Label(tx.InterfaceTextSize()).OnChange(onChange)
 			ui.Text(c, fmt.Sprintf("%.0f", s.host.ContentFontSizeFloat())).Width(48).TextAlign(ui.End).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted)
 		})
 	})
@@ -352,7 +353,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 	kit.SettingsHeading(c, p, tx.TypographyFontsHeading())
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.InterfaceScale(), "", func() {
-			ui.StepSlider(c.Key("interface-ui-scale"), &f.UIScale, 80, 150, 5).Width(160).Label(tx.InterfaceScale()).OnChange(onChange)
+			kit.KeepSidewaysDrag(ui.StepSlider(c.Key("interface-ui-scale"), &f.UIScale, 80, 150, 5)).Width(160).Label(tx.InterfaceScale()).OnChange(onChange)
 			ui.Text(c, fmt.Sprintf("%.0f%%", s.host.ResolvedUIZoom()*100)).Width(48).TextAlign(ui.End).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted)
 		})
 		kit.SettingsRule(c, p)
@@ -360,7 +361,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 			f.ContentMaxWidth = s.host.ContentMaxWidthSetting()
 		}
 		kit.SettingsRow(c, p, tx.InterfaceContentWidth(), "", func() {
-			ui.StepSlider(c.Key("interface-content-width"), &f.ContentMaxWidth, minW, maxW, stepW).
+			kit.KeepSidewaysDrag(ui.StepSlider(c.Key("interface-content-width"), &f.ContentMaxWidth, minW, maxW, stepW)).
 				Width(160).Label(tx.InterfaceContentWidth()).OnChange(onChange)
 			ui.Text(c, s.host.ContentWidthDisplay(tx)).Width(48).TextAlign(ui.End).FontSize(kit.FontBody).FontFeatures("tnum").TextColor(p.Muted)
 		})

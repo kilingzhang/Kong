@@ -97,6 +97,9 @@ func (h *devicesHost) ClearDevicesNotice(id string) { h.a.shell().ClearActivityI
 func (h *devicesHost) SettingsSubpage() string            { return h.a.settings.Nav.Subpage }
 func (h *devicesHost) NavigateSettingsSubpage(sub string) { h.a.settings.NavigateSubpage(sub) }
 func (h *devicesHost) ShowDevicesSettings()               { h.a.showDevicesSettings() }
+func (h *devicesHost) OpenScheduledTasks(serverID string) {
+	h.a.scheduledTasks().Open(serverID, "")
+}
 func (h *devicesHost) OpenDeviceSettingsForHost(serverID, categoryID string) {
 	h.a.settingsCtrl().OpenDeviceSettingsForHost(serverID, categoryID)
 }
@@ -426,6 +429,7 @@ func (h *devicesHost) RemoteServerLogoutTailscale(serverID string, confirmed boo
 func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
 }
+func (h *devicesHost) OpenIngressRemoteDesktop() { h.a.openRemoteDesktopOn(localServerID) }
 func (h *devicesHost) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
 	h.a.settingsCtrl().RenderRemoteNodeSharedDesktopSubpage(c, p, card, serverID)
 }

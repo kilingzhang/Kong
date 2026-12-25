@@ -48,7 +48,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		if picked != rawBase {
 			c.host.SetBlockBaseRef(blockID, picked)
 			gp.BaseRef = picked
-			gp.FileDiffs = make(map[string]*FileDiffCache)
+			gp.dropDiffs()
 			gp.SplitDrag.DiffScroll = ui.ScrollState{}
 			c.RefreshPane(blockID, true)
 		}
@@ -445,7 +445,7 @@ func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *r
 				gp.refresh.Refreshing = false
 			}
 		}
-		scViewH := sc.LayoutBounds().H
+		scViewH := kit.ScrollViewH(ctx, sc)
 		if !sideBySide {
 			scViewH = max(scViewH, stackedListH)
 		}
@@ -517,7 +517,7 @@ func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *r
 						if !sideBySide && touchUI && len(gp.Summary.Files) > 1 {
 							gp.SplitDrag.FilesCollapsed = true
 						}
-						c.ensureFileDiff(blockID, gp, fileItem.Path, fileItem.Status == "U")
+						c.ensureFileDiff(blockID, gp, fileItem)
 					})
 				}
 				if botPadH > 0 {

@@ -42,6 +42,7 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 	sv.Hydration.HydrateError = false
 	if force {
 		sv.OlderPull.OlderPullSeq++
+		sv.OlderPull.Refreshes++
 		sv.OlderPull.OlderBusy = false
 		sv.OlderPull.OlderError = false
 		sv.OlderPull.OlderDeferredActiveTurnID = ""
@@ -297,15 +298,7 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 	}
 	// What a step held while still running is not all of it.
 	if ri.DetailMeta.DetailTruncated && !prev.DetailMeta.DetailTruncated && prev.Status != "running" {
-		ri.Text = prev.Text
-		ri.ThoughtSummary = prev.ThoughtSummary
-		ri.ThoughtText = prev.ThoughtText
-		ri.Output = prev.Output
-		if len(prev.Changes) > 0 {
-			ri.Changes = append([]agentproto.FileChangeMeta(nil), prev.Changes...)
-		}
-		ri.DetailMeta.DetailTruncated = false
-		ri.DetailMeta.HasDetail = ri.DetailMeta.HasDetail || prev.DetailMeta.HasDetail
+		ri.KeepLoaded(prev)
 	} else {
 		if ri.DetailMeta.DetailTruncated && prev.DetailMeta.DetailLoading {
 			ri.DetailMeta.DetailLoading = true
@@ -533,7 +526,12 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 			sv.historyRetention.source = sessionHistoryDiskOnly
 		}
 	} else {
-		defer a.pruneHistoryAfterSessionWork(res.Session.ID)
+		defer func() {
+			if a.agentSessionVisible(res.Session.ID) {
+				a.loadRestOfLatestTurn(res.Session.ID, sv)
+			}
+			a.pruneHistoryAfterSessionWork(res.Session.ID)
+		}()
 	}
 	beforeItems := len(sv.Items)
 	wasHydrated := sv.Hydration.Hydrated && sv.historyRetention.source != sessionHistoryEvicted
@@ -614,7 +612,6 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 	}
 	agentchat.FinalizeStaleTurnItemsForSession(sv.core(), res.Session)
 	if force {
-		sv.historyRetention.paged = false
 		sv.resetRenderCaches()
 		a.resetSessionPaneRenderCaches(res.Session.ID)
 	}
@@ -730,6 +727,7 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 			FreshContext:        it.FreshContext,
 			DetailTruncated:     it.DetailTruncated,
 			HasDetail:           it.HasDetail,
+			FoundCount:          it.FoundCount,
 		},
 	}
 	if agentproto.IsRestrictedAnswer(it) {

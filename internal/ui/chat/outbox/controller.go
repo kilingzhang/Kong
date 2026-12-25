@@ -573,6 +573,19 @@ func (c *Controller) hasQueuedOnlineEntry() bool {
 	return false
 }
 
+// Pending reports whether a message still has to go out.
+func (c *Controller) Pending() bool {
+	if c == nil {
+		return false
+	}
+	for _, e := range c.entries {
+		if e.State != StateFailed {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Controller) runOnMain(fn func()) {
 	if c.TestRunOnMain != nil {
 		c.TestRunOnMain(fn)

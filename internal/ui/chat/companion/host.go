@@ -174,6 +174,9 @@ type Host interface {
 	RestoreDraftSideChatFailed(opts RestoreDraftOpts)
 	BindCreatedDraftSideChat(blockID, sessionID, sessionTitle string) (stillOpen bool)
 	UnbindDraftSideChatIfMatching(blockID, sessionID string)
+	// ShowDraftSendFailure says, above its message box, why the first message
+	// of a side chat did not go out.
+	ShowDraftSendFailure(blockID, serverID string, err error)
 
 	DiagEnabled() bool
 	RecordDiag(category, event string, fields map[string]any)

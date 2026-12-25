@@ -9,47 +9,32 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
-// The paces the lists offer, in minutes. A pace set another way, such as by
-// asking the Bot, is listed beside them.
-var (
-	checkInPaces = []int{15, 30, 60, 120, 240}
-	checkInIdles = []int{60, 120, 240, 480}
-)
-
-const (
-	checkInNever  = "off"
-	checkInAlways = "" // no sleeping: it wakes at every look
-)
-
-// checkInState changes how often a Bot wakes on its own.
+// checkInState changes when a Bot checks in on the user.
 type checkInState struct {
-	open bool
-	busy bool
-	err  string
-	bot  agentchat.BotEntry
-	// What the two lists hold: minutes, or one of the words above. Only the
-	// main Bot hears what happens in sessions, so only it has the second.
-	every, idle string
+	open  bool
+	busy  bool
+	err   string
+	bot   agentchat.BotEntry
+	on    bool
+	times []time.Time // only the time of day counts
 }
 
-// OpenCheckIn shows how often a Bot wakes on its own.
+// OpenCheckIn shows when a Bot checks in.
 func (ctl *Controller) OpenCheckIn(e agentchat.BotEntry) {
+	st := checkInState{open: true, bot: e, on: !e.CheckIn.Off}
 	c := e.CheckIn
-	pace := c.Every()
-	if !e.Primary {
-		pace = c.Idle() // nothing happening wakes it early
-	}
-	st := checkInState{open: true, bot: e, every: strconv.Itoa(int(pace / time.Minute)), idle: checkInAlways}
-	if c.Off {
-		st.every = checkInNever
-	}
-	if e.Primary && c.Idle() > c.Every() {
-		st.idle = strconv.Itoa(int(c.Idle() / time.Minute))
+	c.Off = false
+	for _, at := range c.At() {
+		st.times = append(st.times, clockOf(at))
 	}
 	ctl.checkIn = st
+}
+
+func clockOf(at string) time.Time {
+	h, m, _ := agentproto.ParseTimeOfDay(at)
+	return time.Date(2000, 1, 1, h, m, 0, 0, time.UTC)
 }
 
 func (ctl *Controller) closeCheckIn() {
@@ -58,21 +43,27 @@ func (ctl *Controller) closeCheckIn() {
 	}
 }
 
-// setting is what the lists make of the Bot's pace.
+// setting is what the dialog makes of the Bot's check-ins. The usual times are
+// saved as none, so they follow Kong's own.
 func (st *checkInState) setting() agentproto.BotCheckIn {
-	next := st.bot.CheckIn
-	next.Off = st.every == checkInNever
-	if n, err := strconv.Atoi(st.every); err == nil {
-		next.EveryMinutes = n
+	c := agentproto.BotCheckIn{Off: !st.on || len(st.times) == 0}
+	for _, at := range st.times {
+		c.Times = append(c.Times, at.Format("15:04"))
 	}
-	next.IdleMinutes = agentproto.MinBotCheckInMinutes // never longer than the pace itself
-	if n, err := strconv.Atoi(st.idle); err == nil {
-		next.IdleMinutes = n
+	slices.Sort(c.Times)
+	if c.Times = slices.Compact(c.Times); slices.Equal(c.Times, agentproto.DefaultBotCheckInTimes) {
+		c.Times = nil
 	}
-	if !st.bot.Primary && !next.Off {
-		next.IdleMinutes = next.EveryMinutes
+	return c
+}
+
+// addTime puts a new time two hours after the last one.
+func (st *checkInState) addTime() {
+	next := clockOf("09:00")
+	if n := len(st.times); n > 0 {
+		next = clockOf(st.times[n-1].Add(2 * time.Hour).Format("15:04"))
 	}
-	return next
+	st.times = append(st.times, next)
 }
 
 func (ctl *Controller) saveCheckIn() {
@@ -92,43 +83,31 @@ func (ctl *Controller) saveCheckIn() {
 	})
 }
 
-// paceOptions lists the paces over least, and the chosen one when it is another.
-func paceOptions(tx locales.Messages, paces []int, chosen string, least int) []kit.SelectOption {
-	if n, err := strconv.Atoi(chosen); err == nil && n > least && !slices.Contains(paces, n) {
-		paces = append(slices.Clone(paces), n)
-		slices.Sort(paces)
-	}
-	var out []kit.SelectOption
-	for _, n := range paces {
-		if n <= least {
-			continue
-		}
-		label := tx.BotsEveryMinutes(n)
-		if n%60 == 0 {
-			label = tx.BotsEveryHours(n / 60)
-		}
-		out = append(out, kit.SelectOption{Value: strconv.Itoa(n), Label: label})
-	}
-	return out
-}
-
 func (ctl *Controller) renderCheckIn(c *ui.Context, p kit.Palette) {
 	tx := ctl.host.Tx(c)
 	st := &ctl.checkIn
 	ctl.dialog(c, dialogSpec{key: "bots-checkin", open: &st.open, width: 380, close: ctl.closeCheckIn, body: func(float32) {
 		dialogTitle(c, p, tx.BotsCheckIns(), tx.BotsCheckInsDesc(st.bot.Name))
-		formField(c, p, tx.BotsCheckInsEvery(), func() {
-			options := append(paceOptions(tx, checkInPaces, st.every, 0), kit.SelectOption{Value: checkInNever, Label: tx.BotsCheckInsNever()})
-			kit.SettingsSelect(c.Key("bots-checkin-every"), &st.every, options).Label(tx.BotsCheckInsEvery())
+		ui.Row(c.Key("bots-checkin-on")).FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 32)).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tx.BotsCheckInsOn()).FontSize(kit.FontBody).TextColor(p.Text).Grow(1).MinWidth(0)
+			kit.SettingsSwitchKeyed(c.Key("bots-checkin-switch"), &st.on).Label(tx.BotsCheckInsOn()).Disabled(st.busy)
 		})
-		if every, err := strconv.Atoi(st.every); err == nil && st.bot.Primary {
-			// A sleep no longer than the pace is no sleep at all.
-			if idle, err := strconv.Atoi(st.idle); err == nil && idle <= every {
-				st.idle = checkInAlways
-			}
-			formField(c, p, tx.BotsCheckInsIdle(), func() {
-				options := append([]kit.SelectOption{{Value: checkInAlways, Label: tx.BotsCheckInsIdleAlways()}}, paceOptions(tx, checkInIdles, st.idle, every)...)
-				kit.SettingsSelect(c.Key("bots-checkin-idle"), &st.idle, options).Label(tx.BotsCheckInsIdle())
+		if st.on {
+			formField(c, p, tx.BotsCheckInsTimes(), func() {
+				ui.Row(c.Key("bots-checkin-times")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+					for i := range st.times {
+						key := "bots-checkin-" + strconv.Itoa(i)
+						ui.Row(c.Key(key)).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+							timeLook(c, p, ui.TimeInput(c.Key(key+"-at"), &st.times[i])).Label(tx.BotsCheckInsTime(i + 1)).Disabled(st.busy)
+							if len(st.times) > 1 {
+								ctl.quietButton(c, p, key+"-remove", tx.BotsCheckInsRemove(st.times[i].Format("15:04")), kit.CloseIcon).Disabled(st.busy).OnClick(func() { st.times = slices.Delete(slices.Clone(st.times), i, i+1) })
+							}
+						})
+					}
+					if len(st.times) < agentproto.MaxBotCheckInTimes {
+						kit.SettingsButton(c, "bots-checkin-add", p, tx.BotsCheckInsAdd()).Disabled(st.busy).OnClick(st.addTime)
+					}
+				})
 			})
 		}
 		dialogError(c, p, "bots-checkin-err", st.err)

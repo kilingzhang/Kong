@@ -1,6 +1,7 @@
 package gitpanel
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,16 @@ type FileDiffCache struct {
 	maxLineComputed bool
 	maxLine         int
 	Data            *kit.PatchPreviewData
+	before          *FileDiffCache // the outdated one that stays on screen until this one is loaded
+}
+
+// shown returns what the pane shows of a diff: itself once it is loaded, and
+// until then the one before it, or nil when there is none.
+func (d *FileDiffCache) shown() *FileDiffCache {
+	if d != nil && d.loading {
+		return d.before
+	}
+	return d
 }
 
 // SplitState holds split geometry handles, scroll state, and drag tracking for a git changes pane.
@@ -62,6 +73,7 @@ type Pane struct {
 	HasLoaded       bool
 	SelectedPath    string
 	FileDiffs       map[string]*FileDiffCache
+	outdatedDiffs   map[string]*FileDiffCache // shown until their successors are loaded
 	Branches        []kongrpc.FSGitBranchItem
 	branchesLoading bool
 	branchesRoot    string
@@ -70,6 +82,10 @@ type Pane struct {
 	refresh         ui.RefreshState
 	SoftWrap        bool
 	gen             uint64
+}
+
+func (gp *Pane) dropDiffs() {
+	gp.FileDiffs, gp.outdatedDiffs = make(map[string]*FileDiffCache), nil
 }
 
 // Controller manages git changes pane lifecycles, refreshes, and rendering.
@@ -152,7 +168,7 @@ func (c *Controller) RefreshPane(blockID string, force bool) {
 		gp.ServerID = normSID
 		gp.RootPath = root
 		gp.BaseRef = base
-		gp.FileDiffs = make(map[string]*FileDiffCache)
+		gp.dropDiffs()
 		gp.HasLoaded = false
 		gp.SummaryErr = ""
 		// The old root's branch fetch is now stale; clear the flags so the new
@@ -216,6 +232,7 @@ func (c *Controller) InvalidateRepo(serverID, rootPath string) {
 			continue
 		}
 		if c.host.NormalizeServerID(gp.ServerID) == normSID && (clean == "" || kit.CleanRemoteOrLocalPath(gp.RootPath) == clean) {
+			gp.outdatedDiffs = gp.FileDiffs
 			gp.FileDiffs = make(map[string]*FileDiffCache)
 			c.RefreshPane(blockID, true)
 		}
@@ -231,18 +248,33 @@ func (c *Controller) syncSelection(blockID string, gp *Pane) {
 	}
 	for _, f := range gp.Summary.Files {
 		if f.Path == gp.SelectedPath {
-			c.ensureFileDiff(blockID, gp, f.Path, f.Status == "U")
+			c.ensureFileDiff(blockID, gp, f)
 			return
 		}
 	}
 	first := gp.Summary.Files[0]
 	gp.SelectedPath = first.Path
 	gp.SplitDrag.DiffScroll = ui.ScrollState{}
-	c.ensureFileDiff(blockID, gp, first.Path, first.Status == "U")
+	c.ensureFileDiff(blockID, gp, first)
 }
 
-func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, isUntracked bool) {
-	if gp == nil || gp.RootPath == "" || relPath == "" {
+// loadNeighbourDiffs loads the diffs of the files beside the selected one, so
+// that stepping through the changes does not wait for each of them.
+func (c *Controller) loadNeighbourDiffs(blockID string, gp *Pane) {
+	at := slices.IndexFunc(gp.Summary.Files, func(f kongrpc.FSGitFileChange) bool { return f.Path == gp.SelectedPath })
+	if at < 0 {
+		return
+	}
+	for _, i := range []int{at + 1, at + 2, at - 1} {
+		if i >= 0 && i < len(gp.Summary.Files) {
+			c.ensureFileDiff(blockID, gp, gp.Summary.Files[i])
+		}
+	}
+}
+
+func (c *Controller) ensureFileDiff(blockID string, gp *Pane, file kongrpc.FSGitFileChange) {
+	relPath := file.Path
+	if gp == nil || gp.RootPath == "" || relPath == "" || file.Binary {
 		return
 	}
 	if gp.FileDiffs == nil {
@@ -251,7 +283,8 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 	if existing := gp.FileDiffs[relPath]; existing != nil && (existing.loading || existing.Data != nil || existing.Binary || existing.err != "") {
 		return
 	}
-	entry := &FileDiffCache{loading: true}
+	entry := &FileDiffCache{loading: true, before: gp.outdatedDiffs[relPath].shown()}
+	delete(gp.outdatedDiffs, relPath)
 	gp.FileDiffs[relPath] = entry
 	targetRoot := gp.RootPath
 	targetSID := gp.ServerID
@@ -265,7 +298,7 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 		Path:             targetRoot,
 		File:             relPath,
 		BaseRef:          baseRef,
-		IncludeUntracked: isUntracked,
+		IncludeUntracked: file.Status == "U",
 	}, func(out kongrpc.FSGitDiffOutput, err error) {
 		cur := c.panes[blockID]
 		// The entry identity check drops a fetch whose cache map was replaced
@@ -276,7 +309,7 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 		}
 		curEntry := entry
 		if err != nil {
-			curEntry.loading = false
+			curEntry.loading, curEntry.before = false, nil
 			curEntry.err = err.Error()
 			c.host.InvalidateAllWindows()
 			return
@@ -284,7 +317,7 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 		curEntry.err = ""
 		curEntry.truncated = out.Truncated
 		applyParsed := func(target *FileDiffCache, parsed *kit.PatchPreviewData, maxLine int) {
-			target.loading = false
+			target.loading, target.before = false, nil
 			if len(parsed.Files) > 0 && parsed.Files[0].Status == "binary" {
 				target.Binary = true
 			}

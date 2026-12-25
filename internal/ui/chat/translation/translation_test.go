@@ -1,6 +1,7 @@
 package translation
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,8 @@ func normalizeServerID(id string) string {
 }
 
 type fakeTranslationHost struct {
+	opened     []string // settings pages
+	target     string   // the device whose settings show, "" for this one
 	prefs      prefs.TranslationPluginPreferences
 	nodeCfg    map[string]kongproto.NodeConfig
 	prefSaves  int
@@ -82,7 +85,7 @@ func (h *fakeTranslationHost) MutateNodeConfigAsync(target string, mutate func(*
 }
 func (h *fakeTranslationHost) FetchNodeConfigAsync(string, func(kongproto.NodeConfig, error)) {}
 func (h *fakeTranslationHost) RuntimeReady() bool                                             { return false }
-func (h *fakeTranslationHost) EffectiveSettingsTarget() string                                { return "local" }
+func (h *fakeTranslationHost) EffectiveSettingsTarget() string                                { return cmp.Or(h.target, "local") }
 func (h *fakeTranslationHost) SettingsTargetLabel(_ locales.Messages, targetID string) string {
 	return targetID
 }
@@ -94,8 +97,10 @@ func (h *fakeTranslationHost) CallNode(ctx context.Context, nodeID, method strin
 	}
 	return nil
 }
-func (h *fakeTranslationHost) NavigateSubpage(string)          {}
-func (h *fakeTranslationHost) OpenSettingsCategory(string)     {}
+func (h *fakeTranslationHost) NavigateSubpage(string) {}
+func (h *fakeTranslationHost) OpenDeviceSettingsSubpage(serverID, categoryID, subpage string) {
+	h.opened = append(h.opened, serverID+" "+categoryID+" "+subpage)
+}
 func (h *fakeTranslationHost) PostHubUIUpdate(fn func())       { fn() }
 func (h *fakeTranslationHost) InvalidateAllWindows()           { h.invals++ }
 func (h *fakeTranslationHost) InvalidateSettingsViews()        {}
@@ -531,4 +536,46 @@ func TestTranslateDocumentFallsBackToThisDevice(t *testing.T) {
 		t.Errorf("a closed document got %+v", got)
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+// TestTranslationLinksOpenTheRightComputer checks that a chat's translation
+// menu opens the plugin's page of the chat's computer, and that managing the
+// providers from another computer's page stays on that computer.
+func TestTranslationLinksOpenTheRightComputer(t *testing.T) {
+	tx := locales.In("en")
+	click := func(host *fakeTranslationHost, label, want string, w, h int, view func(c *ui.Context)) {
+		t.Helper()
+		tt := ui.NewTesterWith(view, w, h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tt.Frame()
+		tt.Frame()
+		btn, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("no %q button: %q", label, tt.Texts())
+		}
+		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.Frame()
+		if !slices.Equal(host.opened, []string{want}) {
+			t.Fatalf("%q opened %q, want %q", label, host.opened, want)
+		}
+	}
+
+	host := newFakeTranslationHost()
+	ctrl := NewController(host)
+	pane := &PaneState{ScopeMenuOpen: true}
+	click(host, tx.ChatTransSettings(), "studio tools translation", 800, 700, func(c *ui.Context) {
+		p := kit.Colors(false)
+		orb := ui.Box(c.Key("orb")).Absolute().Right(20).Bottom(20).Size(34, 34)
+		ctrl.renderSideOrbPopover(c, orb, SideOrbOpts{T: c.Theme(), P: p, Tx: tx, BlockID: "b", SessionID: "@studio/s1", Pane: pane}, true, "Codex", "")
+	})
+
+	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
+	nc.Translation.Plugin.Enabled, nc.Translation.Enabled = true, true
+	host = newFakeTranslationHost()
+	host.target, host.nodeCfg["studio"] = "studio", nc
+	ctrl = NewController(host)
+	click(host, tx.ExtTransBackendManageAction(), "studio agents agent_ai_providers", 860, 560, func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+		ctrl.RenderSettingsMainCard(c, p, card)
+	})
 }

@@ -18,6 +18,12 @@ import (
 // retry carrying the same key with that first result, for IdempotencyKeyTTL.
 const HeaderIdempotencyKey = "Kong-Idempotency-Key"
 
+// HeaderFirstSentMs says, on a retry after a broken stream, how many
+// milliseconds ago the request was first sent. The receiver keeps the keys it
+// has seen in memory, so one that started after that cannot tell whether the
+// request already ran: it refuses a RefuseRetry method instead of running it again.
+const HeaderFirstSentMs = "Kong-First-Sent-Ms"
+
 // IdempotencyKeyTTL is how long a receiver remembers an idempotency key.
 const IdempotencyKeyTTL = 10 * time.Minute
 
@@ -31,6 +37,10 @@ const (
 	// concurrencyRetryAfter is what an overloaded caller is told to wait
 	// when a lane is full: a request in flight usually ends sooner.
 	concurrencyRetryAfter = 250 * time.Millisecond
+	// rateWindow is the time a lane's start rate counts over. A device that
+	// comes back asks for a dozen small things at once, which go out
+	// together; only a caller that keeps asking is slowed to the rate.
+	rateWindow = 5 * time.Second
 )
 
 // ErrOverloaded is the APIError of a request refused by a lane limit or an
@@ -43,7 +53,7 @@ func ErrOverloaded(msg string, retryAfter time.Duration) *APIError {
 }
 
 // LaneGate enforces the lane limits of one link: the requests in flight in
-// each lane and, for a lane that has one, the requests started per second.
+// each lane and, for a lane that has one, the rate at which they start.
 // The zero value is ready to use.
 type LaneGate struct {
 	// Scale multiplies every limit; zero is 1.
@@ -58,7 +68,8 @@ type laneCount struct {
 	waiting  int
 	// freed is closed, and replaced, whenever a request ends.
 	freed chan struct{}
-	// starts holds the latest start times, oldest at next.
+	// starts holds the start times of the latest requests, as many as may
+	// start within rateWindow, the oldest at next.
 	starts []time.Time
 	next   int
 	last   time.Time
@@ -74,7 +85,7 @@ func (g *LaneGate) laneLocked(lane Lane) (*laneCount, int) {
 	if c == nil {
 		c = &laneCount{freed: make(chan struct{})}
 		if p.NewPerSecond > 0 {
-			c.starts = make([]time.Time, p.NewPerSecond*scale)
+			c.starts = make([]time.Time, p.NewPerSecond*scale*int(rateWindow/time.Second))
 		}
 		g.lanes[lane] = c
 	}
@@ -88,8 +99,8 @@ func (g *LaneGate) tryLocked(c *laneCount, concurrent int, now time.Time) (relea
 		return nil, concurrencyRetryAfter
 	}
 	if len(c.starts) > 0 {
-		if oldest := c.starts[c.next]; !oldest.IsZero() && now.Sub(oldest) < time.Second {
-			return nil, oldest.Add(time.Second).Sub(now)
+		if oldest := c.starts[c.next]; !oldest.IsZero() && now.Sub(oldest) < rateWindow {
+			return nil, oldest.Add(rateWindow).Sub(now)
 		}
 		c.starts[c.next] = now
 		c.next = (c.next + 1) % len(c.starts)
@@ -160,12 +171,12 @@ func (g *LaneGate) Acquire(ctx context.Context, lane Lane) (release func(), err 
 }
 
 // Idle reports whether nothing is in flight or waiting, and nothing started
-// within the last second, so the gate holds no state worth keeping.
+// within the last rateWindow, so the gate holds no state worth keeping.
 func (g *LaneGate) Idle(now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, c := range g.lanes {
-		if c.inFlight > 0 || c.waiting > 0 || now.Sub(c.last) < time.Second {
+		if c.inFlight > 0 || c.waiting > 0 || now.Sub(c.last) < rateWindow {
 			return false
 		}
 	}

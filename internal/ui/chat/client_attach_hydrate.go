@@ -704,7 +704,7 @@ func (a *Controller) resetSessionPaneRenderCaches(sessionID string) {
 		if !matches {
 			continue
 		}
-		pv.MdLayout.clearTurnHeightCache()
+		pv.MdLayout.showOtherChat()
 		clear(pv.MdLayout.CodeLinkCache)
 		pv.MdLayout.mdOptsKeyLight = AgentMdOptsKey{}
 		pv.MdLayout.mdOptsKeyDark = AgentMdOptsKey{}

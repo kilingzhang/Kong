@@ -266,3 +266,48 @@ func TestInvalidateRepoDropsInFlightDiff(t *testing.T) {
 		t.Fatal("fresh diff response was not applied")
 	}
 }
+
+// A diff stays on screen while it is loaded again, and the ones beside it are
+// there before the user steps to them.
+func TestDiffStaysUntilTheNextIsLoaded(t *testing.T) {
+	fh := newFakeHost()
+	fh.targets["b1"] = &fakeTarget{serverID: localServerID, rootPath: "/repo", baseRef: "HEAD"}
+	files := []kongrpc.FSGitFileChange{{Path: "a.go", Status: "M"}, {Path: "b.go", Status: "M"}, {Path: "c.bin", Status: "M", Binary: true}, {Path: "d.go", Status: "M"}, {Path: "e.go", Status: "M"}}
+	fh.summaryFn = func(_, root, _ string, _ bool) (kongrpc.FSGitSummaryOutput, bool, string) {
+		return kongrpc.FSGitSummaryOutput{IsRepo: true, Root: root, Files: files}, false, ""
+	}
+	fh.holdDiffs = true
+	ctrl := New(fh)
+	answer := func(line string) {
+		t.Helper()
+		fh.flushDiff(kongrpc.FSGitDiffOutput{IsRepo: true, Diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -0,0 +1 @@\n+" + line + "\n"}, nil)
+	}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		ctrl.RenderBlock(c, c.Theme(), kit.Colors(c.Theme().Dark), kit.Metrics(false), "b1", false, 900)
+	}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+	gp := ctrl.Pane("b1")
+	if len(gp.FileDiffs) != 1 {
+		t.Fatalf("%d diffs are asked for before the selected one is there", len(gp.FileDiffs))
+	}
+	answer("first version")
+	tt.Frame()
+	if !tt.HasText("first version") {
+		t.Fatal("the diff is not on screen")
+	}
+	if gp.FileDiffs["b.go"] == nil || gp.FileDiffs["c.bin"] != nil || gp.FileDiffs["d.go"] != nil {
+		t.Fatalf("loaded ahead: %v", gp.FileDiffs)
+	}
+	answer("b")
+
+	ctrl.InvalidateRepo(localServerID, "/repo")
+	tt.Frame()
+	if !tt.HasText("first version") {
+		t.Fatal("the diff left the screen while it is loaded again")
+	}
+	answer("second version")
+	tt.Frame()
+	if !tt.HasText("second version") || tt.HasText("first version") {
+		t.Fatal("the new diff did not take the place of the old one")
+	}
+}

@@ -12,7 +12,7 @@ import (
 // lateHistoryDriver is an engine whose history does not arrive in time.
 type lateHistoryDriver struct{ *crossEngineSteerMockDriver }
 
-func (lateHistoryDriver) HydrateSession(context.Context, agentproto.Session, agentproto.Project, []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (lateHistoryDriver) HydrateSession(context.Context, agentproto.Session, agentproto.Project, HydratePage) (agentproto.HydrateResult, error) {
 	return agentproto.HydrateResult{}, ErrUnsupportedCapability
 }
 

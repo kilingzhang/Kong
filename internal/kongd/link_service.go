@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,6 +217,7 @@ func (l *linkService) startLocked(overrideProxy string, forceProxy bool) {
 	}
 	if !disableDefault || cfg.relayCSV != "" {
 		go l.publishWhenOnline(ep)
+		go l.watchRelays(ep)
 	}
 }
 
@@ -234,6 +236,29 @@ func (l *linkService) publishWhenOnline(ep irohp2p.Endpoint) {
 	l.mu.Unlock()
 	if same {
 		l.owner.applyIrohEndpointInfo(info)
+	}
+}
+
+// relayStatusEvery is how often the connections to the relays are read for
+// the Network page.
+const relayStatusEvery = 15 * time.Second
+
+// watchRelays keeps the shown state of the relay connections current for as
+// long as ep is the endpoint. The state read when the first relay answered
+// has the others still connecting.
+func (l *linkService) watchRelays(ep irohp2p.Endpoint) {
+	tick := time.NewTicker(relayStatusEvery)
+	defer tick.Stop()
+	for range tick.C {
+		l.mu.Lock()
+		same := l.ep == ep
+		l.mu.Unlock()
+		if !same {
+			return
+		}
+		if info, err := ep.Info(); err == nil {
+			l.owner.applyRelayStates(meshconn.RelayStatuses(info))
+		}
 	}
 }
 
@@ -725,6 +750,32 @@ func relaysChanged(a, b []kongproto.IrohRelayStatus) bool {
 		}
 	}
 	return false
+}
+
+// withRelayStates returns relays with the states of now. Which relays there
+// are and their order stay: the device's card lists them, and it does not
+// change with a connection.
+func withRelayStates(relays, now []kongproto.IrohRelayStatus) []kongproto.IrohRelayStatus {
+	out := slices.Clone(relays)
+	for i := range out {
+		for _, r := range now {
+			if r.URL == out[i].URL {
+				out[i] = r
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) applyRelayStates(now []kongproto.IrohRelayStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := withRelayStates(s.network.IrohRelays, now)
+	changed := relaysChanged(next, s.network.IrohRelays)
+	s.network.IrohRelays = next
+	if changed {
+		s.broadcastAllLocked("network_changed", nil)
+	}
 }
 
 // applyIrohEndpointInfo publishes the endpoint's key and observed addresses

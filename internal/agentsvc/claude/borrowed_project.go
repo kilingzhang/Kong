@@ -31,6 +31,15 @@ const (
 	projectServersWait = 15 * time.Second
 )
 
+// settingsDir is the folder whose `.claude` settings count for the agent. The
+// folder of a borrowed project does not show them: they came with the project.
+func (s *Session) settingsDir() string {
+	if s.attachedWorkspace {
+		return ""
+	}
+	return s.cwd
+}
+
 // borrowedSettings are the project's settings for `--settings`.
 func (s *Session) borrowedSettings() map[string]any {
 	if s.project == nil {

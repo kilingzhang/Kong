@@ -177,12 +177,16 @@ func (a *Controller) applyAgentQueueSessionEvent(sv *SessionView, ev agentproto.
 		if ev.ItemID != "" {
 			removeUnacceptedOptimisticAgentItem(sv, ev.ItemID)
 		}
-		if ev.Error != "" {
-			sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+		sv.ContentSeq++
+		if ev.Error == "" {
+			// The message waits in the queue again.
+			sv.Status = "idle"
+			a.SetAgentSessionStatus(ev.SessionID, "idle", "")
+			return true
 		}
+		sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
 		sv.Status = "error"
 		a.SetAgentSessionStatus(ev.SessionID, "error", ev.Error)
-		sv.ContentSeq++
 		return true
 	case "goal_command_completed":
 		a.finishAgentGoalCommand(ev.SessionID, ev.Text, sv)
@@ -219,6 +223,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	}
 	sv := a.State.EnsureSessionView(sessionID)
 	sv.PromptSuggestion = nil
+	sv.SendFailure = nil
 
 	a.State.LocalOptimistic++
 	optQueueID := fmt.Sprintf("opt-queue-%d", a.State.LocalOptimistic)
@@ -301,7 +306,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 			if pendingAction != "remove" && pendingAction != "edit" {
 				a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 			}
-			a.Host.RecordFollowUpSendError(sv, blockID, prompt, false, err)
+			a.recordSendFailure(sv, sessionID, blockID, prompt, false, err)
 			a.Host.InvalidateAllWindows()
 			return
 		}
@@ -330,8 +335,6 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	a.SyncAgentAttachments()
 	a.gwMgr.RunAgentRPC(func() {
 		turn, err := a.stageTurn(sessionID, opts.Prompt, atts, cleanMedia)
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
 		var res agentproto.EnqueueTurnResult
 		if err == nil {
 			wireOpts := opts
@@ -339,7 +342,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 			wireOpts.Attachments = turn.Attachments
 			wireOpts.Media = turn.Media
 			var sentGen uint64
-			res, sentGen, err = a.chatPort().EnqueueOrSteerTurn(ctx, turn.ServerID, wireOpts)
+			res, sentGen, err = a.chatPort().EnqueueOrSteerTurn(context.Background(), turn.ServerID, wireOpts)
 			if turn.ServerID != gateway.LocalServerID {
 				turn.Gen = sentGen
 			}
@@ -456,7 +459,7 @@ func (a *Controller) agentRemoveQueuedTurn(sessionID, queueID string) {
 			}
 			if err != nil {
 				sv.Sched.QueuedTurns = append([]agentproto.QueuedTurn{removed}, sv.Sched.QueuedTurns...)
-				sv.SetTurnError(a.gwMgr.FormatAppError(err), "", "")
+				a.Host.QueueErrorToast(err)
 			} else {
 				sv.reconcileQueuedTurnSnapshot(queueEventSeq, out.QueuedTurns)
 			}
@@ -591,6 +594,7 @@ func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		a.SetAgentSessionStatus(sessionID, "running", "")
 	}
 	sv.ClearTurnError()
+	sv.SendFailure = nil
 	if !agentproto.IsSystemEventPrompt(qt.Prompt) {
 		optText := qt.Prompt
 		if strings.TrimSpace(qt.Prompt) == "" {
@@ -656,12 +660,11 @@ func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 			if !hasAlready {
 				sv.Sched.QueuedTurns = slices.Insert(slices.Clone(sv.Sched.QueuedTurns), insertAt, qt)
 			}
-			sv.SetTurnError(a.gwMgr.FormatAppError(err), "", "")
+			a.recordSendFailure(sv, sessionID, blockID, qt.Prompt, true, err)
 			if !wasRunning {
-				sv.Status = "error"
-				a.SetAgentSessionStatus(sessionID, "error", sv.TurnError)
+				sv.Status = "idle"
+				a.SetAgentSessionStatus(sessionID, "idle", "")
 			}
-			sv.ContentSeq++
 			a.Host.InvalidateAllWindows()
 			return
 		}

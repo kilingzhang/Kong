@@ -102,6 +102,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"kong/internal/agentproto"
 )
 
 const iosCacheDDL = clientCachePragmas + clientCacheDDL
@@ -273,10 +275,57 @@ func (s *iosSQLiteStore) DeleteNodeIndex(nodeID string) error {
 	C.kc_step(stmt)
 	C.kc_finalize(stmt)
 
-	if sStmt, err := s.prepare(sqlDeleteNodeSessions); err == nil {
-		bindText(sStmt, 1, id)
-		C.kc_step(sStmt)
-		C.kc_finalize(sStmt)
+	for _, query := range []string{sqlDeleteNodeIssues, sqlDeleteNodeSessions} {
+		if stmt, err := s.prepare(query); err == nil {
+			bindText(stmt, 1, id)
+			C.kc_step(stmt)
+			C.kc_finalize(stmt)
+		}
+	}
+	return nil
+}
+
+func (s *iosSQLiteStore) LoadNodeIssues() (map[string][]agentproto.IssueSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.db == nil {
+		return nil, nil
+	}
+	stmt, err := s.prepare(sqlSelectNodeIssues)
+	if err != nil {
+		return nil, err
+	}
+	defer C.kc_finalize(stmt)
+	out := map[string][]agentproto.IssueSummary{}
+	for C.kc_step(stmt) == C.SQLITE_ROW {
+		var all []agentproto.IssueSummary
+		id := colText(stmt, 0)
+		if unmarshalZstd(colBlob(stmt, 1), &all) == nil {
+			out[id] = all
+		}
+	}
+	return out, nil
+}
+
+func (s *iosSQLiteStore) SaveNodeIssues(nodeID string, all []agentproto.IssueSummary) error {
+	id, blob, ok, err := prepareNodeIssuesSave(nodeID, all)
+	if !ok || err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.db == nil {
+		return nil
+	}
+	stmt, err := s.prepare(sqlUpsertNodeIssues)
+	if err != nil {
+		return err
+	}
+	defer C.kc_finalize(stmt)
+	bindText(stmt, 1, id)
+	bindBlob(stmt, 2, blob)
+	if rc := C.kc_step(stmt); rc != C.SQLITE_DONE {
+		return fmt.Errorf("clientcache: save node issues rc=%d", int(rc))
 	}
 	return nil
 }
@@ -406,6 +455,30 @@ func (s *iosSQLiteStore) DeleteSession(sessionID string) error {
 		return nil
 	}
 	s.deleteSessionLocked(sid)
+	return nil
+}
+
+func (s *iosSQLiteStore) KeepSessions(serverID string, keep map[string]bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.db == nil {
+		return nil
+	}
+	stmt, err := s.prepare(sqlSelectNodeSessions)
+	if err != nil {
+		return err
+	}
+	bindText(stmt, 1, strings.TrimSpace(serverID))
+	var gone []string
+	for C.kc_step(stmt) == C.SQLITE_ROW {
+		if sid := colText(stmt, 0); !keep[sid] {
+			gone = append(gone, sid)
+		}
+	}
+	C.kc_finalize(stmt)
+	for _, sid := range gone {
+		s.deleteSessionLocked(sid)
+	}
 	return nil
 }
 

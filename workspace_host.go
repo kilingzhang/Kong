@@ -141,8 +141,13 @@ func (h *workspaceHost) SplitDividerColor(dark bool, p kit.Palette) ui.Color {
 	return kit.SplitDividerColor(h.a.material, dark, p)
 }
 
-func (h *workspaceHost) Window() *mygo.Window        { return h.a.win }
-func (h *workspaceHost) SetWindow(w *mygo.Window)    { h.a.win = w }
+func (h *workspaceHost) Window() *mygo.Window { return h.a.win }
+func (h *workspaceHost) SetWindow(w *mygo.Window) {
+	h.a.win = w
+	if w == nil {
+		h.a.term.NoteInView(true)
+	}
+}
 func (h *workspaceHost) RuntimeReady() bool          { return h.a.winLifecycle.runtimeReady }
 func (h *workspaceHost) FullScreen() bool            { return h.a.winLifecycle.fullScreen }
 func (h *workspaceHost) SetFullScreen(fs bool)       { h.a.winLifecycle.fullScreen = fs }
@@ -294,7 +299,7 @@ func (h *workspaceHost) AnySessionRunning() bool { return h.a.sidebarUI().AnySes
 
 func (h *workspaceHost) RenderSidebarBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPad float32) {
 	if !h.a.wsCtrl().UsesPhoneSessionRoot() && h.a.wsCtrl().EnsureLayout().InBots() {
-		h.a.renderBotsSidebar(c, t, p)
+		h.a.renderBotsSidebar(c, p)
 		return
 	}
 	h.a.sidebarUI().RenderBody(c, t, p, m, topPad)
@@ -648,6 +653,9 @@ func (h *workspaceHost) TerminalHasUnreadBell(blockID string) bool {
 func (h *workspaceHost) TerminalClearIcon() kit.IconRef { return h.a.termClearIcon() }
 func (h *workspaceHost) InitTerminalBlockDefaults(dst, src *kit.UIBlock) {
 	h.a.initTerminalBlockDefaults(dst, src)
+}
+func (h *workspaceHost) InitTerminalBlockOn(blk *kit.UIBlock, serverID string) {
+	h.a.initTerminalBlockOn(blk, serverID)
 }
 func (h *workspaceHost) TerminalMarkPendingFocus(blockID string, userInitiated bool) {
 	h.a.term.MarkPendingFocus(blockID, userInitiated)

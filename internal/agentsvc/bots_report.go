@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/botpersona"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,6 +30,8 @@ type botActivity struct {
 	// WroteAtMs is when the user last wrote to the bot. What it asked before
 	// that keeps its card, but the bot no longer waits for it.
 	WroteAtMs int64 `json:"wrote_at_ms,omitempty"`
+	// SpokeAtMs is when it last wrote of its own accord.
+	SpokeAtMs int64 `json:"spoke_at_ms,omitempty"`
 }
 
 // RecordBotReport validates a bot_report call and records it on the caller's
@@ -88,10 +91,6 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 		return
 	}
 	s.addBotUsage(b.ID, botUsageSource(sess, outcome.Origin), outcome.TokensUsed)
-	if sess.IsBotCheckIn() {
-		s.sayFromCheckIn(b, outcome)
-		return
-	}
 	if !sess.IsBotChat() {
 		return
 	}
@@ -106,9 +105,26 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 		}
 		s.finishBotRuns(outcome.Refs, status, errText, outcome.TurnID)
 	}
-	said := firstNonEmptyString(outcome.AssistantItemText, outcome.AssistantText)
+	aloud := s.takeBotAloud(sess.ID)
+	said := firstNonEmptyString(outcome.AssistantItemText, outcome.AssistantText, aloud)
+	speak := func(text string) {
+		if aloud == "" && outcome.Status == "completed" {
+			s.speakBotMessage(b, sess, outcome.TurnID, text)
+		}
+	}
+	s.dropBotAsides(sess.ID)
+	if outcome.Status == "interrupted" {
+		s.noteHeldTurnStopped(sess.ID, outcome.TurnID)
+	}
+	again := s.repeatsItself(sess.ID, said)
+	s.noteBotTalk(sess.ID, b.Name, said)
 	switch outcome.Origin {
 	case "", TurnOriginUser:
+		if !again {
+			speak(said)
+		}
+		s.keepBotTalk(b.ID, "", said)
+		s.keepBotPromise(b, sess, outcome, said)
 		s.noteBotMessage(b, botMessageNote{
 			text: firstNonEmptyString(said, firstLine(outcome.ErrorText)),
 			// The user stopped the turn, so they know.
@@ -116,13 +132,19 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 		})
 		return
 	case TurnOriginHello:
+		speak(said)
+		s.keepBotTalk(b.ID, "", said)
 		s.noteBotMessage(b, botMessageNote{text: said, tell: true})
 		if outcome.Status == "completed" && s.countBotOffers(b.ID) == 0 && len(s.botRoutines(b.ID)) == 0 {
 			s.suggestMorningBrief(b)
 		}
 		return
 	}
-	r := botReportFromOutcome(outcome, false)
+	r := botReportFromOutcome(outcome, said)
+	if again && r.Status == agentproto.BotReportMessage && r.Text == "" {
+		r.Status = agentproto.BotReportQuiet
+	}
+	s.logBotTurn(b.ID, outcome, r, routineID, routineName, said)
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
 		Module:       agentproto.SchedulerModuleBot,
 		EventKind:    agentproto.BotEventReport,
@@ -135,29 +157,36 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 		s.notifyBotsChanged()
 		return
 	}
+	speak(firstNonEmptyString(r.Text, said))
+	s.keepBotTalk(b.ID, "", firstNonEmptyString(r.Text, said))
 	s.noteBotMessage(b, botMessageNote{
 		text: firstNonEmptyString(r.Text, said, firstLine(outcome.ErrorText)),
 		// A run the user stopped needs no unread mark to tell them.
 		unread:   outcome.Status != "interrupted",
 		tell:     outcome.Status != "interrupted",
 		needsYou: r.Status == agentproto.BotReportNeedsYou,
+		own:      outcome.Origin == TurnOriginCheckIn || outcome.Origin == TurnOriginFollowUp,
 	})
 }
 
 // botReportFromOutcome reads the turn's bot_report call. A turn that ended
-// without one shows its last message, except a check-in that failed or said
-// nothing, which the user never asked for.
-func botReportFromOutcome(outcome TurnOutcome, checkIn bool) agentproto.BotReport {
+// without one shows its last message, said. One that only says that there is
+// nothing to say is quiet, and so is a check-in that failed, which the user
+// never asked for.
+func botReportFromOutcome(outcome TurnOutcome, said string) agentproto.BotReport {
 	if strings.TrimSpace(outcome.ControlSignal) == agentproto.CtrlMCPToolBotReport {
 		var r agentproto.BotReport
 		if json.Unmarshal(outcome.ControlPayload, &r) == nil {
 			if norm, err := agentproto.NormalizeBotReport(r); err == nil {
+				if norm.Text == "" && norm.Status == agentproto.BotReportMessage && botpersona.IsQuietReply(said) {
+					norm.Status = agentproto.BotReportQuiet
+				}
 				return norm
 			}
 		}
 	}
-	silent := strings.TrimSpace(outcome.AssistantItemText+outcome.AssistantText) == ""
-	if checkIn && (outcome.Status != "completed" || silent) {
+	completed := outcome.Status == "completed"
+	if completed && botpersona.IsQuietReply(said) || !completed && outcome.Origin == TurnOriginCheckIn {
 		return agentproto.BotReport{Status: agentproto.BotReportQuiet}
 	}
 	return agentproto.BotReport{Status: agentproto.BotReportMessage}
@@ -169,6 +198,7 @@ type botMessageNote struct {
 	unread   bool // mark the chat unread, when the turn's end does not
 	tell     bool // notify the user
 	needsYou bool
+	own      bool // the bot thought of it, not the user
 }
 
 // noteBotMessage records the bot's latest message for the roster, marks the
@@ -196,6 +226,9 @@ func (s *Service) noteBotMessage(b agentproto.Bot, n botMessageNote) {
 	}
 	if line := firstLine(n.text); line != "" {
 		a.Text, a.AtMs = agentproto.TruncateRunes(line, maxBotLatestTextRunes), nowMs
+	}
+	if n.own {
+		a.SpokeAtMs = nowMs
 	}
 	if n.unread {
 		a.Unread++
@@ -266,10 +299,10 @@ func (s *Service) countBotOffers(botID string) int {
 // botUsageSource says what a bot's turn counts under.
 func botUsageSource(sess agentproto.Session, origin string) string {
 	switch {
-	case sess.IsBotCheckIn():
-		return agentproto.BotUsageCheckIn
 	case !sess.IsBotChat():
 		return agentproto.BotUsageWork
+	case origin == TurnOriginCheckIn:
+		return agentproto.BotUsageCheckIn
 	case origin == TurnOriginRoutine:
 		return agentproto.BotUsageRoutine
 	}

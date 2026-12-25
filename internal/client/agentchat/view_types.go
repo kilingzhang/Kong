@@ -49,8 +49,10 @@ type RenderDetailMeta struct {
 	FreshContext        bool
 	DetailTruncated     bool
 	HasDetail           bool
+	FoundCount          int
 	DetailLoading       bool
 	DetailError         bool
+	AskedAhead          bool // it was asked for before anyone opened it
 }
 
 // RenderItem represents a single normalized timeline entry in client view state.
@@ -62,6 +64,7 @@ type RenderItem struct {
 	Source             string
 	ProcessID          string
 	Text               string
+	Quote              string // the message a message of a bot answers
 	ThoughtSummary     string
 	ThoughtText        string
 	Command            string
@@ -207,17 +210,18 @@ type CreatedSessionBind struct {
 
 // ComposerDraftsState tracks locally edited and synced persisted composer drafts.
 type ComposerDraftsState struct {
-	Loaded         bool
-	Entries        map[string]PersistedDraft
-	PendingKeys    map[string]bool
-	InFlightKeys   map[string]int
-	LastLocalAtMs  map[string]int64
-	RpcRunning     bool
-	FlushRequested bool
-	Dirty          bool
-	Timer          *time.Timer
-	WriteMu        sync.Mutex
-	NowFn          func() time.Time
+	Loaded        bool
+	Entries       map[string]PersistedDraft
+	PendingKeys   map[string]bool
+	InFlightKeys  map[string]int
+	LastLocalAtMs map[string]int64
+	// Saving has the computers whose drafts are being saved, and whether to
+	// look for changes again after that. SavedAt is when a save last began.
+	Saving  map[string]bool
+	SavedAt time.Time
+	Timer   *time.Timer
+	WriteMu sync.Mutex
+	NowFn   func() time.Time
 }
 
 // SkillToken identifies a valid "$skill" reference span inside a composer draft.
@@ -262,12 +266,15 @@ type SessionHydrateState struct {
 
 // SessionOlderPullState tracks incremental loading of older turns and item details.
 type SessionOlderPullState struct {
-	OlderBusy                 bool
-	OlderError                bool
+	OlderBusy  bool
+	OlderError bool
+	// AheadAfter is when history may load ahead again after it failed to.
+	AheadAfter                time.Time
 	OlderDeferredActiveTurnID string
 	OlderUnsupportedGen       uint64
 	PullUnsupportedGen        uint64
 	OlderPullSeq              uint64
+	Refreshes                 uint64 // counts the refreshes that replaced every step
 	ActiveItemPulls           int
 	OldestLoadedTurnID        string
 	PendingOlder              *agentproto.OlderTurnsResult
@@ -281,8 +288,11 @@ type SessionOlderPullState struct {
 // EarlierStepsState is where the loaded steps of one large turn begin.
 type EarlierStepsState struct {
 	// Failed stops these steps loading by themselves until asked again.
-	Failed  bool
+	Failed bool
 	Before string // the oldest loaded step: the rest come before it
+	// Ahead is set once a page of these steps loaded without being asked for.
+	// The rest wait until someone scrolls up to them.
+	Ahead bool
 	// Drawn and ScrollY note where the pane was when the control for loading
 	// them was last drawn, so that only scrolling up to it loads them.
 	Drawn   bool
@@ -444,6 +454,6 @@ type SessionCore struct {
 	PromptSuggestion          *agentproto.PromptSuggestion
 	LatestTurnID              string
 	RewindInFlight            int
-	RolledBackDraft string // what the last rollback put in the composer
+	RolledBackDraft           string // what the last rollback put in the composer
 	Diag                      SessionDiagState
 }

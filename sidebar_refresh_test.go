@@ -61,7 +61,6 @@ func seedSidebarRefreshSessions(a *app) {
 		Sessions: sessions,
 	})
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.wsCtrl().PhoneShell.TabAutoSeeded = false
 }
 
 func settleSidebarRefreshFrame(tt *ui.Tester) {

@@ -6,10 +6,90 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
+
+// stepWait is how long a step waits for the one before it to arrive.
+const stepWait = 5 * time.Second
+
+// userSteps puts what the user does into its order: what they do quickly after
+// each other is on its way at the same time.
+type userSteps struct {
+	mu     sync.Mutex
+	series map[string]*series
+}
+
+type series struct {
+	done   uint64        // the last turn that is over
+	busy   bool          // the next one goes on now
+	failed bool          // one did not work, so the rest would land somewhere else
+	moved  chan struct{} // closed when one of these changes
+	used   time.Time
+}
+
+func (r *series) move() {
+	close(r.moved)
+	r.moved = make(chan struct{})
+}
+
+// InTurn runs do once the turns of a series before this one are over. They
+// count from 1. Without a name it runs do at once.
+func (s *Screen) InTurn(ctx context.Context, name string, turn uint64, do func() error) error {
+	if name == "" {
+		return do()
+	}
+	u := &s.steps
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	now := time.Now()
+	r := u.series[name]
+	if r == nil {
+		maps.DeleteFunc(u.series, func(_ string, r *series) bool { return !r.busy && now.Sub(r.used) > time.Minute })
+		if u.series == nil {
+			u.series = map[string]*series{}
+		}
+		r = &series{moved: make(chan struct{})}
+		u.series[name] = r
+	}
+	r.used = now
+	for r.busy || r.done+1 < turn {
+		if r.failed {
+			break
+		}
+		moved, late := r.moved, (<-chan time.Time)(nil)
+		if !r.busy {
+			late = time.After(stepWait)
+		}
+		u.mu.Unlock()
+		var err error
+		select {
+		case <-moved:
+		case <-late:
+			err = errors.New("the step before did not arrive")
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+		u.mu.Lock()
+		if err != nil {
+			return err
+		}
+	}
+	if r.failed || r.done >= turn {
+		return errors.New("a step before did not work")
+	}
+	r.busy = true
+	r.move() // those behind it wait for as long as it takes
+	u.mu.Unlock()
+	err := do()
+	u.mu.Lock()
+	r.busy, r.done, r.failed, r.used = false, turn, err != nil, time.Now()
+	r.move()
+	return err
+}
 
 // focusTakesText looks at what has the keyboard, also inside a shadow tree or a
 // frame of the same website.

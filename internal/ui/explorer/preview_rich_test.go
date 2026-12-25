@@ -211,8 +211,9 @@ func TestRemoteFilePreviewFallsBackToLocalUnsentAttachment(t *testing.T) {
 
 	fp := newFilePreviewPane()
 	fp.serverID = "remote-mac"
+	fp.elsewhere.attached = true
 	fp.path = localVideo
-	fp.reloadDiskData(ex)
+	fp.reload(ex)
 
 	if fp.kind != fileKindVideo {
 		t.Fatalf("expected local unsent video fallback to fileKindVideo when remote host unavailable, got kind=%v err=%q", fp.kind, fp.errText)

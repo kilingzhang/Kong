@@ -280,7 +280,7 @@ func (d *Controller) renderRemotePickerDirectoryList(c *ui.Context, st *RemoteFo
 			return
 		}
 		sc := ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.Scroll)
-		scViewH := sc.LayoutBounds().H
+		scViewH := kit.ScrollViewH(c, sc)
 		rowH := kit.WorkspaceControlSize(c, 28)
 		sc.Children(func() {
 			ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {

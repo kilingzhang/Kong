@@ -33,6 +33,7 @@ type Session struct {
 	project               *agentsvc.BorrowedProject
 	kongTools             []string
 	developerInstr        string
+	systemPrompt          string // in place of Claude's own, "" for its own
 	delegatedTaskWillWake func() bool
 	resourceEvent         func(resourcediag.Event)
 	onEvent               func(agentproto.SessionEvent)
@@ -263,22 +264,19 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 	if s.cwd != "" {
 		env = append(env, "KONG_PROJECT_ROOT="+s.cwd)
 	}
-	var pluginDirs []string
-	if s.driver.pluginDirs != nil {
-		pluginDirs = s.driver.pluginDirs(s.cwd)
-	}
+	pluginDirs := s.driver.runtimePluginDirs(s.cwd)
 	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), env)
 	if strings.TrimSpace(resumeID) != "" && s.sessionID != "" {
 		settings.AdoptSessionTaskList(cfgDir, resumeID, s.sessionID)
 	}
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
 	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, s.cwd)
-	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.SettingsMap)
+	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.settingsDir(), parsedExtra.SettingsMap)
 	openedPerm, _ := settings.RuntimeModeToPermissionModeWithPolicy(s.runtimeMode, bypassAvail)
 
 	exePath := s.driver.executablePath()
 	binRealPath := settings.ResolveBinaryRealPath(exePath)
-	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.SettingsMap, startCfg.model)
+	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.settingsDir(), parsedExtra.SettingsMap, startCfg.model)
 	pinnedAlias := settings.PinnedCustomModelAlias(routedModel, cfg.CustomModels)
 
 	if startCfg.mcpURL != "" && openedPerm != "bypassPermissions" {
@@ -286,7 +284,7 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 	}
 	autoCompactWin := cfg.AutoCompactWindow
 	if autoCompactWin <= 0 {
-		if settingsWin := settings.ResolveSettingsAutoCompactWindow(cfgDir, s.cwd, routedModel, env, parsedExtra.SettingsMap); settingsWin > 0 {
+		if settingsWin := settings.ResolveSettingsAutoCompactWindow(cfgDir, s.settingsDir(), routedModel, env, parsedExtra.SettingsMap); settingsWin > 0 {
 			autoCompactWin = settingsWin
 		}
 	}
@@ -351,6 +349,7 @@ func (s *Session) bootProcessAttempt(
 		DisallowedTools:       disallowed,
 		SettingSources:        settingSources,
 		ProjectSettings:       s.borrowedSettings(),
+		SettingsWithheld:      s.attachedWorkspace,
 		PluginDirs:            rt.pluginDirs,
 		RuntimeMode:           s.runtimeMode,
 		BypassAvailability:    rt.bypassAvail,
@@ -359,6 +358,7 @@ func (s *Session) bootProcessAttempt(
 		ResumeSessionAt:       resumeAt,
 		ForkSession:           forkSession,
 		DeveloperInstructions: s.developerInstr,
+		SystemPrompt:          s.systemPrompt,
 	})
 	proc, err := claudeSDK.StartSessionWithSpec(ctx, claudeSDK.SpecSessionOptions{
 		Spec:                 spec,
@@ -561,6 +561,7 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	s.procState.startedPinnedAlias = info.pinnedAlias
 	s.procState.startedContextWindow = info.contextWindow
 	s.procState.startedPluginDirs = slices.Clone(info.pluginDirs)
+	s.procState.wantedPluginDirs = s.procState.startedPluginDirs
 	s.procState.recycleForExtensionChange = false
 	if prevLedger != nil {
 		s.usage.modelLedger = prevLedger
@@ -579,7 +580,7 @@ func (s *Session) maybeAnnounceAutoFallback(turnID string) {
 	openedPerm := s.mcp.openedPermissionMode
 	nativeID := s.nativeThreadID
 	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
-	cwd := s.cwd
+	cwd := s.settingsDir()
 	s.mu.Unlock()
 	if !receivedInit || reqPerm != "auto" || openedPerm == "auto" {
 		return

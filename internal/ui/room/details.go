@@ -28,6 +28,12 @@ func (v *view) details(c *ui.Context) {
 			v.selectable(c, ui.Column(c.Key("text")).FillWidth().Padding(4, 16, 20, 16).Gap(18)).Children(func() {
 				v.waitsSection(c)
 				v.section(c, "goal", tx.RoomGoal(), func() { v.markdown(c, keepLines(v.e.Goal, true), p.Text, kit.FontBody, 0) })
+				if v.e.Home != "" && v.e.Bot == "" {
+					// Its lines have more room around them than those here.
+					ui.Column(c.Key("sec-issue")).AlignSelf(ui.Stretch).Margin(-6, -8).Children(func() {
+						v.ctrl.host.RenderChatTasks(c, v.args, v.e.Home, detailsWidth-16)
+					})
+				}
 				v.tasksSection(c, "details")
 				v.membersSection(c, "details")
 				v.checksSection(c)
@@ -180,34 +186,11 @@ func (v *view) memberRow(c *ui.Context, m agentproto.RoomMember) {
 
 // agentLabel names a member's agent and model.
 func agentLabel(m agentproto.RoomMember) string {
-	name := engineName(m.Agent)
+	name := kit.EngineName(m.Agent)
 	if m.Model != "" {
 		return name + " · " + m.Model
 	}
 	return name
-}
-
-// engineName is an agent's product name.
-func engineName(engine string) string {
-	switch agentproto.NormalizeEngine(engine) {
-	case agentproto.EngineClaude:
-		return "Claude"
-	case agentproto.EngineCodex:
-		return "Codex"
-	case agentproto.EngineAntigravity:
-		return "Antigravity"
-	case agentproto.EngineOpenCode:
-		return "OpenCode"
-	case agentproto.EnginePi:
-		return "Pi"
-	case agentproto.EngineGrok:
-		return "Grok"
-	case agentproto.EngineKimi:
-		return "Kimi"
-	case agentproto.EngineCursor:
-		return "Cursor"
-	}
-	return engine
 }
 
 // allChecks are the room's checks and every task's, each once.

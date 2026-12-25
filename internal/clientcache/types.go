@@ -17,9 +17,12 @@ import (
 )
 
 const (
-	FileName           = "client-cache.db"
-	MaxCachedSessions  = 64
-	MaxCachedBytes     = 32 << 20 // 32 MiB compressed payloads
+	FileName = "client-cache.db"
+	// MaxCachedSessions and MaxCachedBytes are how many chats keep a copy on
+	// this device, and how large all copies are together, compressed. The ones
+	// opened longest ago go first.
+	MaxCachedSessions  = 1000
+	MaxCachedBytes     = 128 << 20
 	MaxSingleEntryByte = 4 << 20
 )
 
@@ -50,9 +53,17 @@ type Store interface {
 	LoadNodeIndexes() ([]CachedNodeIndex, error)
 	SaveNodeIndex(entry CachedNodeIndex) error
 	DeleteNodeIndex(nodeID string) error
+	// SaveNodeIssues replaces the copy of a computer's tasks, which
+	// LoadNodeIssues reads for every computer by its ID. The copy goes along
+	// with the computer's index.
+	LoadNodeIssues() (map[string][]agentproto.IssueSummary, error)
+	SaveNodeIssues(nodeID string, all []agentproto.IssueSummary) error
 	LoadSession(sessionID string) (CachedSessionHydrate, bool, error)
 	SaveSession(entry CachedSessionHydrate) error
 	DeleteSession(sessionID string) error
+	// KeepSessions removes the copies of a computer's chats that keep does
+	// not name, such as chats that were deleted from another device.
+	KeepSessions(serverID string, keep map[string]bool) error
 	Close() error
 }
 

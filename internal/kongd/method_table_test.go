@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log"
 	"strings"
@@ -57,6 +58,26 @@ func TestEveryDeclaredMethodIsServed(t *testing.T) {
 		}
 		if !conditional {
 			t.Errorf("%q is declared but no handler or router serves it; delete the entry or bind a handler", m.Name)
+		}
+	}
+
+	// A prefix router answers for every method under its prefix, so being
+	// served does not prove that a case handles the method. The payload is a
+	// JSON string, which no handler accepts, and the context is already over:
+	// nothing gets to do its work.
+	over, stop := context.WithCancel(ctx)
+	stop()
+	local := kongproto.Principal{Transport: "internal"}
+	caller := newTestConn("method-table", local, nil).cl
+	for _, m := range srv.servedMethods() {
+		srv.mu.Lock()
+		_, registered := srv.goMethods[m.Name]
+		srv.mu.Unlock()
+		if registered || builtinMethods[m.Name] {
+			continue
+		}
+		if _, apiErr := srv.dispatchMethod(over, caller, local, m.Name, json.RawMessage(`"no handler takes this"`)); apiErr != nil && apiErr.Code == kongproto.ErrCodeMethodNotFound {
+			t.Errorf("%q reaches its router but no case handles it: %s", m.Name, apiErr.Message)
 		}
 	}
 

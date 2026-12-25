@@ -57,7 +57,7 @@ type Driver struct {
 	closed             bool
 	sessions           map[*Session]struct{}
 	discoveredModel    map[string][]agentproto.ModelOption
-	discoveredCommands map[string][]string
+	discoveredCommands map[string][]agentproto.ProviderSlashCommand
 }
 
 // NewDriver constructs an ACP ProviderDriver.
@@ -104,7 +104,7 @@ func NewDriver(opts Options) *Driver {
 		idleTimeout:        idleTimeout,
 		sessions:           make(map[*Session]struct{}),
 		discoveredModel:    make(map[string][]agentproto.ModelOption),
-		discoveredCommands: make(map[string][]string),
+		discoveredCommands: make(map[string][]agentproto.ProviderSlashCommand),
 	}
 }
 
@@ -719,8 +719,11 @@ func (s *Session) setServicePinned(pinned bool) {
 	}
 }
 
-// ListSlashCommands returns cached slash commands advertised via `available_commands_update`.
-func (d *Driver) ListSlashCommands(providerInstanceID string) []string {
+var _ agentsvc.SlashCommandLister = (*Driver)(nil)
+
+// ListSlashCommands returns the commands the agent last announced. An agent
+// announces them once a session is open, so there are none before that.
+func (d *Driver) ListSlashCommands(providerInstanceID string) []agentproto.ProviderSlashCommand {
 	key := strings.TrimSpace(providerInstanceID)
 	d.mu.RLock()
 	cmds := d.discoveredCommands[key]
@@ -731,6 +734,28 @@ func (d *Driver) ListSlashCommands(providerInstanceID string) []string {
 	}
 	d.mu.RUnlock()
 	return slices.Clone(cmds)
+}
+
+// noteCommands keeps the commands an agent announced and tells the apps when
+// they changed.
+func (d *Driver) noteCommands(providerInstanceID, backend string, announced []protocol.AvailableCommand) {
+	cmds := make([]agentproto.ProviderSlashCommand, 0, len(announced))
+	for _, cmd := range announced {
+		cmds = append(cmds, agentproto.ProviderSlashCommand{
+			Name:         cmd.Name,
+			Description:  cmd.Description,
+			ArgumentHint: cmd.InputHint,
+		})
+	}
+	key := "acp:" + backend
+	d.mu.Lock()
+	changed := !slices.Equal(d.discoveredCommands[key], cmds)
+	d.discoveredCommands[providerInstanceID] = cmds
+	d.discoveredCommands[key] = cmds
+	d.mu.Unlock()
+	if changed && d.svc != nil {
+		d.svc.PublishExternalProviderStatus(backend)
+	}
 }
 
 func (s *Session) currentMCPServersLocked() []any {

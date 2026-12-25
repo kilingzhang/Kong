@@ -146,9 +146,11 @@ func (s *Server) takeClientHandover() {
 	}
 	s.lifecycle.sawClient = true
 	s.lifecycle.emptySince = time.Time{}
-	// What the clients hold of the session list may differ from what this
-	// process loaded: the next index goes to them whole.
-	s.agentSubState.hasLastWireIndex = false
+	clients := make([]*clientState, len(restored))
+	for i, r := range restored {
+		clients[i] = r.cl
+	}
+	s.catchUpHandedClientsLocked(clients)
 	s.mu.Unlock()
 
 	s.agentSubState.agentSubMu.Lock()
@@ -164,8 +166,8 @@ func (s *Server) takeClientHandover() {
 		}
 	}
 
-	// The session list and terminals as this process has them, with a
-	// revision above anything the clients saw.
+	// The clients have the session list; what is made from it, such as the
+	// list of Bots, follows.
 	if s.agent != nil {
 		s.agent.NotifyRuntimeRevisionIndexChanged()
 	}

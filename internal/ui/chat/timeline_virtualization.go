@@ -28,8 +28,35 @@ type displayTurnLoopState struct {
 	estYValid             bool
 }
 
-func estimateDisplayTurnHeight(turn []AgentTurnSegment, colW float32) float32 {
-	charsPerLine := max(float32(28), (max(colW, 240)-44)/8.2)
+// estimateDisplayTurnHeight guesses the height of a turn from what is known of
+// its parts, so that the turn and its parts agree on where things stand.
+func (m *paneMarkdownLayoutCache) estimateDisplayTurnHeight(key string, turn []AgentTurnSegment, colW, segmentGap float32) float32 {
+	var h float32
+	turnParts(0, len(turn), func(from, to int) {
+		if from > 0 {
+			h += segmentGap
+		}
+		partKey := turnPartKey(key, from)
+		if known := m.TurnHeights[partKey]; known > 0 && m.turnHeightSegCounts[partKey] == to-from {
+			h += known
+		} else {
+			h += estimateSegmentsHeight(turn[from:to], colW)
+		}
+	})
+	return h
+}
+
+func estimateCharsPerLine(colW float32) float32 {
+	return max(float32(28), (max(colW, 240)-44)/8.2)
+}
+
+func estimateTextHeight(text string, colW float32) float32 {
+	lines := float32(1+strings.Count(text, "\n")) + float32(len(text))/estimateCharsPerLine(colW)
+	return max(float32(56), 24+lines*21)
+}
+
+func estimateSegmentsHeight(turn []AgentTurnSegment, colW float32) float32 {
+	charsPerLine := estimateCharsPerLine(colW)
 	var h float32
 	for i, seg := range turn {
 		if i > 0 {
@@ -52,9 +79,7 @@ func estimateDisplayTurnHeight(turn []AgentTurnSegment, colW float32) float32 {
 			h += 28
 		}
 		if seg.AnswerItem != nil {
-			txt := seg.AnswerItem.Text
-			lines := float32(1+strings.Count(txt, "\n")) + float32(len(txt))/charsPerLine
-			h += max(float32(56), 24+lines*21)
+			h += estimateTextHeight(seg.AnswerItem.Text, colW)
 		}
 	}
 	return max(float32(56), min(h, 2400))
@@ -71,6 +96,7 @@ type seedTurnHeightOpts struct {
 	keepEdges    int
 	seenKeys     map[string]int
 	gap          float32
+	segmentGap   float32
 }
 
 func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY float32) {
@@ -91,7 +117,7 @@ func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY 
 	clear(o.seenKeys)
 	keys := make([]string, n)
 	estHeights := make([]float32, n)
-	var totalH float32 = 18
+	var totalH float32 = turnsTop
 	for i, turn := range displayTurns {
 		k := agentDisplayTurnKey(turn, i)
 		if count := o.seenKeys[k]; count > 0 {
@@ -103,7 +129,7 @@ func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY 
 		keys[i] = k
 		eh := pv.MdLayout.TurnHeights[k]
 		if eh <= 0 || pv.MdLayout.turnHeightSegCounts[k] != len(turn) {
-			eh = estimateDisplayTurnHeight(turn, o.colW)
+			eh = pv.MdLayout.estimateDisplayTurnHeight(k, turn, o.colW, o.segmentGap)
 			pv.MdLayout.TurnHeights[k] = eh
 			pv.MdLayout.turnHeightSegCounts[k] = len(turn)
 		}
@@ -125,7 +151,7 @@ func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY 
 	if pv.Creating.PinnedBottom && tailKeep < 3 {
 		tailKeep = 3
 	}
-	var curY float32 = 18
+	var curY float32 = turnsTop
 	for i, turn := range displayTurns {
 		eh := estHeights[i]
 		k := keys[i]

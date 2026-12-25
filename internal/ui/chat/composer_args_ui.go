@@ -153,6 +153,7 @@ type agentUserMsgBodyArgs struct {
 	// hideSteerBadge drops the Steered badge where every message steers,
 	// as in a bot chat.
 	hideSteerBadge bool
+	toBot          bool // it was said to a bot
 }
 
 type agentRunningClusterArgs struct {

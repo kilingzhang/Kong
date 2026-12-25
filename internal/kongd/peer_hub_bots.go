@@ -47,7 +47,7 @@ func (h *peerHub) otherComputers() []otherComputer {
 	for _, p := range peers {
 		p.mu.RLock()
 		hid := strings.ToLower(strings.TrimSpace(p.hostID))
-		if p.caps.selfLoop || !p.idx.hasIndex || (hid != "" && seen[hid]) {
+		if p.caps.selfLoop || !p.idx.log.has || (hid != "" && seen[hid]) {
 			p.mu.RUnlock()
 			continue
 		}
@@ -55,8 +55,8 @@ func (h *peerHub) otherComputers() []otherComputer {
 		c := otherComputer{
 			hostID:   firstNonEmptyString(p.hostID, p.record.ID),
 			name:     pathfmt.DisplayHostLabel(firstNonEmptyString(p.label, p.record.Label)),
-			sessions: slices.Clone(p.idx.agentIndex.Sessions),
-			projects: slices.Clone(p.idx.agentIndex.Projects),
+			sessions: slices.Clone(p.idx.log.Index.Sessions),
+			projects: slices.Clone(p.idx.log.Index.Projects),
 		}
 		if p.online {
 			c.cli = p.client

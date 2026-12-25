@@ -4,150 +4,19 @@ package room
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"kong/internal/kongproto"
+	"kong/internal/agentsvc/turnfacts"
 )
 
 // Evidence over word (docs/specs/hive.md 4.6, 12): which checks passed, what
 // a task changed, and its steps come from what Kong observes in member turns,
 // not from what the member says.
-
-// maxCheckOutput is how much of a failing check's output Kong keeps.
-const maxCheckOutput = 1500
-
-// checkPatterns are the commands that count as checks: tests, builds,
-// linters, and the project's scripts.
-var checkPatterns = regexp.MustCompile(`^(?:` + strings.Join([]string{
-	`go\s+(?:test|vet|build)\b`,
-	`go\s+tool\s+\S+\s+(?:test|vet|build|lint)\b`,
-	`(?:gotestsum|golangci-lint|staticcheck)\b`,
-	`(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|build|check|typecheck|tsc)[\w:-]*`,
-	`(?:npx|bunx|pnpm\s+exec|yarn\s+exec)\s+(?:jest|vitest|eslint|tsc|playwright|mocha|biome|prettier\s+--check)\b`,
-	`(?:jest|vitest|eslint|tsc|mocha|playwright|biome)\b`,
-	`(?:python3?\s+-m\s+)?(?:pytest|unittest|mypy|ruff|flake8|pylint|tox|nox|black\s+--check)\b`,
-	`(?:uv|poetry)\s+run\s+(?:pytest|mypy|ruff)\b`,
-	`cargo\s+(?:test|build|check|clippy|nextest|fmt\s+--check)\b`,
-	`swift\s+(?:test|build)\b`,
-	`xcodebuild\b`,
-	`(?:make|gmake|just|ninja)\b`,
-	`(?:\./)?(?:script|scripts|bin|tools)/\S+`,
-	`(?:gradle|\./gradlew|mvn|\./mvnw)\b`,
-	`dotnet\s+(?:test|build)\b`,
-	`(?:ctest|cmake\s+--build)\b`,
-	`deno\s+(?:test|lint|check)\b`,
-	`(?:bundle\s+exec\s+)?(?:rspec|rake|rubocop)\b`,
-	`(?:vendor/bin/)?phpunit\b`,
-	`(?:shellcheck|hadolint)\b`,
-}, "|") + `)`)
-
-var (
-	shellWrapRE = regexp.MustCompile(`^(?:\S*/)?(?:ba|z|da|fi|k)?sh\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+(.+)$`)
-	envPrefixRE = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+`)
-	// wrapperRE is a command that runs the rest of the line: an output
-	// filter such as rtk, or env, time, nice, and timeout.
-	wrapperRE = regexp.MustCompile(`^(?:(?:rtk|time|nice|command|exec|noglob)\s+|g?timeout\s+(?:-\S+\s+)*\S+\s+|env\s+(?:-\S+\s+)*)`)
-)
-
-// checkCommand returns the check in a command a member ran, empty when it
-// ran none, as checks are compared and shown: its check commands, after the
-// folder it changed into, without the shell, settings, wrappers, and other
-// commands around them, so "gofmt -w . && rtk go test ./..." and
-// "go test ./..." are the same check. clear is false when the command's exit
-// code may hide a failing check: a check piped into another command without
-// pipefail, or followed by ; or || and more commands.
-func checkCommand(raw string) (check string, clear bool) {
-	cmd := strings.TrimSpace(raw)
-	if m := shellWrapRE.FindStringSubmatch(cmd); m != nil {
-		cmd = strings.TrimSpace(m[1])
-		if len(cmd) >= 2 && (cmd[0] == '\'' || cmd[0] == '"') && cmd[len(cmd)-1] == cmd[0] {
-			cmd = cmd[1 : len(cmd)-1]
-		}
-	}
-	pipefail := strings.Contains(cmd, "pipefail")
-	segs := splitChain(cmd)
-	var checks []string
-	dir := ""
-	clear = true
-	for i, seg := range segs {
-		part := seg.text
-		for {
-			next := strings.TrimSpace(wrapperRE.ReplaceAllString(envPrefixRE.ReplaceAllString(part, ""), ""))
-			if next == part {
-				break
-			}
-			part = next
-		}
-		if strings.HasPrefix(part, "cd ") {
-			dir = part
-			continue
-		}
-		if !checkPatterns.MatchString(part) {
-			continue
-		}
-		last := i == len(segs)-1
-		if !last && (seg.op == ";" || seg.op == "||" || seg.op == "|" && !pipefail) {
-			clear = false
-		}
-		if dir != "" {
-			part = dir + " && " + part
-			dir = ""
-		}
-		checks = append(checks, part)
-	}
-	return agentproto.TruncateRunes(strings.Join(checks, " && "), 300), clear
-}
-
-// chainSegment is one command of a command line and the operator after it.
-type chainSegment struct {
-	text string
-	op   string
-}
-
-// splitChain splits a command line at &&, ||, ;, |, and new lines outside
-// quotes, leaving out empty commands.
-func splitChain(cmd string) []chainSegment {
-	var out []chainSegment
-	var quote rune
-	start := 0
-	rs := []rune(cmd)
-	cut := func(end, next int, op string) {
-		if text := strings.TrimSpace(string(rs[start:end])); text != "" {
-			out = append(out, chainSegment{text: text, op: op})
-		} else if len(out) > 0 && op != "" {
-			out[len(out)-1].op = op
-		}
-		start = next
-	}
-	for i := 0; i < len(rs); i++ {
-		r := rs[i]
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			}
-		case r == '\'' || r == '"':
-			quote = r
-		case r == ';' || r == '\n':
-			cut(i, i+1, ";")
-		case (r == '&' || r == '|') && i+1 < len(rs) && rs[i+1] == r:
-			cut(i, i+2, string([]rune{r, r}))
-			i++
-		case r == '|' && (i == 0 || rs[i-1] != '>'):
-			cut(i, i+1, "|")
-		}
-	}
-	cut(len(rs), len(rs), "")
-	return out
-}
 
 // holdLocked notes that member holds task from now on (empty: none).
 func (m *Module) holdLocked(lr *liveRoom, member, task string) {
@@ -228,52 +97,6 @@ func startTurnLocked(lr *liveRoom, member string) {
 	}
 }
 
-// commandRun is a command a turn ran, with how it ended.
-type commandRun struct {
-	command, output string
-	exit            int
-}
-
-// exitCodeRE finds the exit code at the head of a workspace_exec result, which
-// stays when the item's text was cut in the middle.
-var exitCodeRE = regexp.MustCompile(`^\s*\{\s*"exit_code"\s*:\s*(-?\d+)`)
-
-// ranCommand reads a command and its exit code from a turn item: a shell
-// command, or a workspace_exec call, with which a member on another computer
-// runs commands on the project's computer (docs/specs/hive.md 4.9).
-func ranCommand(it agentproto.TurnItem) (commandRun, bool) {
-	switch {
-	case it.Kind == "command" && it.ExitCode != nil:
-		return commandRun{command: it.Command, output: it.Output, exit: int(*it.ExitCode)}, true
-	case it.Kind != "mcp_tool" || it.Status != "completed":
-		return commandRun{}, false
-	case it.ToolName != agentproto.CtrlMCPToolWorkspaceExec && !strings.HasSuffix(it.ToolName, "__"+agentproto.CtrlMCPToolWorkspaceExec):
-		return commandRun{}, false
-	}
-	var in struct {
-		Command string   `json:"command"`
-		Argv    []string `json:"argv"`
-	}
-	if json.Unmarshal([]byte(it.Query), &in) != nil {
-		return commandRun{}, false
-	}
-	run := commandRun{command: strings.TrimSpace(in.Command)}
-	if run.command == "" {
-		run.command = strings.Join(in.Argv, " ")
-	}
-	var out kongproto.WorkspaceExecOutput
-	if err := json.Unmarshal([]byte(it.Text), &out); err == nil {
-		run.exit = out.ExitCode
-		run.output = strings.TrimSpace(strings.Join([]string{out.Output, out.Stdout, out.Stderr}, "\n"))
-	} else if m := exitCodeRE.FindStringSubmatch(it.Text); m != nil {
-		run.exit, _ = strconv.Atoi(m[1])
-		run.output = it.Text
-	} else {
-		return commandRun{}, false
-	}
-	return run, run.command != ""
-}
-
 // turnEnd is what a room goes by of a settled turn. root is the folder the
 // member worked in, on the computer of the project.
 func turnEnd(root string, outcome agentsvc.TurnOutcome) agentproto.RoomTurnEnd {
@@ -285,35 +108,7 @@ func turnEnd(root string, outcome agentsvc.TurnOutcome) agentproto.RoomTurnEnd {
 	if outcome.IsRateLimited {
 		end.Error = agentproto.RoomWhyNoQuota.Text(firstNonEmpty(end.Error, "its usage limit is reached"))
 	}
-	for _, it := range outcome.TurnItems {
-		at := it.CompletedAtMs
-		if at == 0 {
-			at = it.StartedAtMs
-		}
-		if it.Kind == "file_change" {
-			var paths []string
-			for _, ch := range it.Changes {
-				paths = append(paths, ch.Path, ch.MovePath)
-			}
-			if files := relativeFiles(root, paths); len(files) > 0 {
-				end.Changes = append(end.Changes, agentproto.RoomChanges{Files: files, AtMs: at})
-			}
-			continue
-		}
-		run, ok := ranCommand(it)
-		if !ok {
-			continue
-		}
-		cmd, clear := checkCommand(run.command)
-		if cmd == "" {
-			continue
-		}
-		check := agentproto.RoomRun{Command: cmd, Passed: clear && run.exit == 0, Unclear: !clear, AtMs: at}
-		if clear && !check.Passed {
-			check.Output = tailRunes(strings.TrimSpace(run.output), maxCheckOutput)
-		}
-		end.Checks = append(end.Checks, check)
-	}
+	end.Checks, end.Changes = turnfacts.Checks(outcome.TurnItems), turnfacts.Changes(root, outcome.TurnItems)
 	return end
 }
 
@@ -367,7 +162,7 @@ func (m *Module) evidenceLocked(lr *liveRoom, member string, end agentproto.Room
 // held when it made each edit, in the order the tasks first come up. The
 // outcome's TouchedFiles cover the whole session, so an earlier task's files
 // would come along.
-func changedFiles(lr *liveRoom, member string, changes []agentproto.RoomChanges) ([]string, map[string][]string) {
+func changedFiles(lr *liveRoom, member string, changes []agentproto.FileChanges) ([]string, map[string][]string) {
 	var order []string
 	byTask := map[string][]string{}
 	for _, ch := range changes {
@@ -381,42 +176,6 @@ func changedFiles(lr *liveRoom, member string, changes []agentproto.RoomChanges)
 		byTask[task] = mergePaths(byTask[task], ch.Files)
 	}
 	return order, byTask
-}
-
-// driveRE is the start of a full path on Windows, where case does not count.
-var driveRE = regexp.MustCompile(`^(?:[A-Za-z]:|//)`)
-
-// relativeFiles are paths relative to the project folder; paths outside it
-// are left out. The project can be on a computer with another system.
-func relativeFiles(root string, paths []string) []string {
-	root = strings.TrimSuffix(slashed(root), "/")
-	var out []string
-	for _, p := range paths {
-		if p = slashed(p); p == "" {
-			continue
-		}
-		if drive := driveRE.MatchString(p); drive || path.IsAbs(p) {
-			if root == "" || len(p) <= len(root) || p[len(root)] != '/' {
-				continue
-			}
-			if at := p[:len(root)]; at != root && !(drive && strings.EqualFold(at, root)) {
-				continue
-			}
-			p = p[len(root)+1:]
-		}
-		if clean, err := cleanPaths([]string{p}); err == nil {
-			out = append(out, clean...)
-		}
-	}
-	return mergePaths(nil, out)
-}
-
-func slashed(p string) string {
-	p = strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")
-	if p == "" || strings.HasPrefix(p, "//") {
-		return p
-	}
-	return path.Clean(p)
 }
 
 // secondLookLocked asks another member, on another engine where there is
@@ -485,14 +244,6 @@ func failedTwice(checks []agentproto.RoomCheck) (string, string) {
 		}
 	}
 	return "", ""
-}
-
-func tailRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return "…" + string(r[len(r)-n:])
 }
 
 var checklistRE = regexp.MustCompile(`^\s*[-*]\s*\[([ xX~>-])\]\s*(.+?)\s*$`)

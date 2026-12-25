@@ -37,7 +37,9 @@ type botNotices struct {
 	clientID string
 	seq      uint64
 	sent     map[string]sentBotPresence // by host
-	shown    map[string]shownBotNotice  // by bot ID
+	// sending ends the report on its way to a host, once a newer one replaces it.
+	sending map[string]context.CancelFunc
+	shown   map[string]shownBotNotice // by bot ID
 }
 
 type shownBotNotice struct {
@@ -48,11 +50,15 @@ type shownBotNotice struct {
 func newBotNotices() botNotices {
 	var id [8]byte
 	_, _ = rand.Read(id[:])
-	return botNotices{clientID: hex.EncodeToString(id[:]), sent: map[string]sentBotPresence{}, shown: map[string]shownBotNotice{}}
+	return botNotices{
+		clientID: hex.EncodeToString(id[:]), sent: map[string]sentBotPresence{},
+		sending: map[string]context.CancelFunc{}, shown: map[string]shownBotNotice{},
+	}
 }
 
 // ReportPresence tells every connected host with bots where the user is, when
-// that changed and otherwise often enough for them to keep trusting it.
+// that changed and otherwise often enough for them to keep trusting it. Only
+// the newest report counts, so on a bad line they do not pile up.
 func (c *BotsController) ReportPresence(now time.Time, p BotPresence) {
 	c.syncConnections()
 	watched, _ := c.FindByChat(p.ChatSessionID)
@@ -75,13 +81,19 @@ func (c *BotsController) ReportPresence(now time.Time, p BotPresence) {
 		c.notices.sent[sid] = sentBotPresence{in, now}
 		c.notices.seq++
 		in.Seq, in.IdleSeconds = c.notices.seq, int64(p.Idle.Seconds())
-		c.host.RunAgentRPC(func() { c.sendPresence(context.Background(), sid, in) })
+		if outdated := c.notices.sending[sid]; outdated != nil {
+			outdated()
+		}
+		ctx, done := context.WithCancel(context.Background())
+		c.notices.sending[sid] = done
+		c.host.RunAgentRPC(func() {
+			defer done()
+			c.sendPresence(ctx, sid, in)
+		})
 	}
 }
 
 func (c *BotsController) sendPresence(ctx context.Context, serverID string, in agentproto.BotPresenceInput) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	// A host that does not hear it trusts the last one for a while, and the next comes soon.
 	_ = c.host.CallServerNode(ctx, serverID, "agent.bots.presence", in, nil)
 }

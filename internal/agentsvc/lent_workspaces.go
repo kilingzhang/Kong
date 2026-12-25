@@ -26,8 +26,7 @@ import (
 var ErrLentSessionIsLocal = errors.New("that chat lives on the computer that holds its project")
 
 // lentHeardFor is how long a loan that said it works counts as working without
-// being heard of again. The chat's computer stops the turn after the same time
-// without this one.
+// being heard of again.
 const lentHeardFor = time.Duration(kongproto.WSFSDefaultLeaseTTLMs) * time.Millisecond
 
 func (s *Store) loadLentLocked() error {

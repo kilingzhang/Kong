@@ -63,14 +63,17 @@ func BuildPermissionOutcome(dec PermissionDecision, options []PermissionOption) 
 		return res
 	}
 	switch action {
-	case "allow", "accept", "approve", "allow_once", "answered":
+	case "allow", "accept", "approve", "allow_once", "answered",
+		"acceptforsession", "accept_for_session", "accept_session", "allow_session":
+		// The host remembers a session's answer: an agent may keep its own
+		// "always" for the whole project, or for good.
 		if optID := PickOptionByKind(options, "allow_once", "allow_always"); optID != "" {
 			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
 		}
 		if len(dec.Answers) > 0 && len(options) > 0 && strings.TrimSpace(options[0].OptionID) != "" {
 			return wrap(map[string]any{"outcome": "selected", "optionId": strings.TrimSpace(options[0].OptionID)})
 		}
-	case "allow_session", "accept_session", "allow_always":
+	case "allow_always":
 		if optID := PickOptionByKind(options, "allow_always", "allow_once"); optID != "" {
 			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
 		}

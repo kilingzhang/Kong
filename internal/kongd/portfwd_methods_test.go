@@ -176,7 +176,7 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	tunnelPath := "/api/portfwd/tunnel?ticket=" + tkt.Ticket + "&target_host=127.0.0.1&target_port=" + strconv.Itoa(targetPort)
-	tunConn, err := portfwd.ClientUpgrade(ctx, rawConn, tunnelPath, "localhost", hdr)
+	tunConn, err := portfwd.ClientUpgrade(ctx, rawConn, tunnelPath, "localhost", hdr, nil)
 	if err != nil {
 		t.Fatalf("ClientUpgrade: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := portfwd.ClientUpgrade(ctx, rawConn2, "/api/portfwd/tunnel?ticket="+tktCap.Ticket, "localhost", hdr); err == nil || !strings.Contains(err.Error(), "429") {
+	if _, err := portfwd.ClientUpgrade(ctx, rawConn2, "/api/portfwd/tunnel?ticket="+tktCap.Ticket, "localhost", hdr, nil); err == nil || !strings.Contains(err.Error(), "429") {
 		pm.activeStreams.Store(0)
 		t.Fatalf("expected HTTP 429 at stream cap, got %v", err)
 	}
@@ -265,7 +265,7 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idleConn, err := portfwd.ClientUpgrade(ctx, rawConn3, "/api/portfwd/tunnel?ticket="+idleTkt.Ticket, "localhost", hdr)
+	idleConn, err := portfwd.ClientUpgrade(ctx, rawConn3, "/api/portfwd/tunnel?ticket="+idleTkt.Ticket, "localhost", hdr, nil)
 	if err != nil {
 		t.Fatalf("idle tunnel upgrade: %v", err)
 	}

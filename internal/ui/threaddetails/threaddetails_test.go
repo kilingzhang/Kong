@@ -96,7 +96,7 @@ func TestCollectBranchListsAndPaneMenus(t *testing.T) {
 	}
 
 	tx := locales.In("en")
-	if GitActionLabel(tx, "commit") == "" || ProjectScriptIconRef("test") != kit.ScriptTestIcon {
+	if GitActionLabel(tx, "commit", "") == "" || ProjectScriptIconRef("test") != kit.ScriptTestIcon {
 		t.Fatal("unexpected helper outputs")
 	}
 }

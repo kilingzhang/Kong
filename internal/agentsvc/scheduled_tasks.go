@@ -123,7 +123,7 @@ type scheduledTaskManager struct {
 	dueHintVersion    uint64
 	lastBroadcastJSON string
 	closed            bool
-	wg                sync.WaitGroup
+	wg                workCount
 }
 
 func newScheduledTaskManager() *scheduledTaskManager {
@@ -492,8 +492,13 @@ func (s *Service) isNonGitOrSystemProject(projectID string) bool {
 	return false
 }
 
-// UpsertScheduledTask creates or updates a scheduled task and persists it atomically.
+// UpsertScheduledTask creates or updates a scheduled task for the user and persists it atomically.
 func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.ScheduledTaskUpsertInput) (agentproto.ScheduledTask, error) {
+	return s.saveScheduledTask(ctx, input, agentproto.IssueAuthor{Kind: agentproto.IssueByPerson})
+}
+
+// saveScheduledTask does so for by, who links the issue it works on.
+func (s *Service) saveScheduledTask(ctx context.Context, input agentproto.ScheduledTaskUpsertInput, by agentproto.IssueAuthor) (agentproto.ScheduledTask, error) {
 	if s == nil || s.schedTasks == nil {
 		return agentproto.ScheduledTask{}, errors.New("scheduled task service unavailable")
 	}
@@ -534,6 +539,13 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 		}
 	}
 
+	before, _ := s.findScheduledTask(taskID)
+	issue, err := s.pickedScheduleIssue(ctx, input.Issue, before.Issue)
+	if err != nil {
+		return agentproto.ScheduledTask{}, err
+	}
+	input.Issue = issue
+
 	out, err := s.applyScheduledTaskUpsertLocked(now, scheduledTaskBuildOpts{
 		taskID:    taskID,
 		title:     title,
@@ -547,6 +559,7 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 	}
 
 	s.notifyScheduledTasksChanged()
+	s.scheduleSaved(before, out, by)
 	return out, nil
 }
 
@@ -667,7 +680,8 @@ func (s *Service) chatToBind(ctx context.Context, sessionID string) *boundChat {
 	if sess, _, ok := s.store.FindSession(sessionID); ok {
 		return &boundChat{Session: sess}
 	}
-	if at, sess, ok := s.chatElsewhere(ctx, sessionID); ok {
+	// Looking a chat up asks no other computer, so a call from one may too.
+	if at, sess, ok := s.chatElsewhere(context.Background(), sessionID); ok {
 		return &boundChat{Session: sess, host: at.HostID}
 	}
 	return nil
@@ -752,6 +766,11 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		NextRunAt:          opts.nextRunISO,
 		LastRunStatus:      agentproto.ScheduledRunStatusNever,
 	}
+	var before *agentproto.ScheduledIssue
+	if opts.existing != nil {
+		before = opts.existing.Issue
+	}
+	task.Issue = nextScheduleIssue(opts.input.Issue, before)
 	if opts.existing != nil {
 		if task.DeviceRequirements == nil {
 			task.DeviceRequirements = agentproto.CloneDeviceRequirements(opts.existing.DeviceRequirements)
@@ -806,6 +825,20 @@ func buildScheduleForUpsert(in agentproto.ScheduledTaskUpsertSchedule, existing 
 			TimeOfDay: agentproto.FormatTimeOfDay(h, min),
 			Weekdays:  agentproto.NormalizeWeekdays(in.Weekdays),
 		}, "", "", nil
+
+	case agentproto.ScheduleTypeMonthly, agentproto.ScheduleTypeYearly:
+		h, min, ok := agentproto.ParseTimeOfDay(in.TimeOfDay)
+		if !ok {
+			return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("time_of_day must be HH:MM")
+		}
+		out := agentproto.ScheduledTaskSchedule{Type: strings.TrimSpace(in.Type), TimeOfDay: agentproto.FormatTimeOfDay(h, min), Day: in.Day}
+		if out.Type == agentproto.ScheduleTypeYearly {
+			out.Month = in.Month
+		}
+		if err := agentproto.ValidateScheduleDate(out.Type, out.Month, out.Day); err != nil {
+			return agentproto.ScheduledTaskSchedule{}, "", "", err
+		}
+		return out, "", "", nil
 
 	case agentproto.ScheduleTypeOnce:
 		parsed, ok := agentproto.ParseScheduledISO(in.RunAt)

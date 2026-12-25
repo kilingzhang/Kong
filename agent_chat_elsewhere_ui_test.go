@@ -1,14 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 )
 
@@ -138,5 +146,99 @@ func TestUnknownProjectsAreNotOffered(t *testing.T) {
 	d.a.gwMgr().SetRememberedNewSessionProjectID(sess.ProjectID)
 	if proj, _ := chat.AgentDefaultProject(); proj.Name == "Far" {
 		t.Fatal("a new chat starts in it")
+	}
+}
+
+// A message that waits for the computer with the files stays above the message
+// box, with the computer it waits for.
+func TestAMessageWaitingForTheFilesSaysWhichComputer(t *testing.T) {
+	d := newDeviceTrio(t)
+	const prompt = "What does the art style look like?"
+	queue := []agentproto.QueuedTurn{{ID: "q1", Prompt: prompt, CreatedAtMs: 1}}
+	c := d.a.chatCtrl()
+	for i := range c.State.Index.Sessions {
+		if c.State.Index.Sessions[i].ID == "sess-in" {
+			c.State.Index.Sessions[i].FolderWait = &agentproto.FolderWait{SinceMs: 1, Queue: queue}
+		}
+	}
+	c.SwitchBlockSession(d.blk, "sess-in")
+	c.ApplyAgentSessionEvent(agentproto.SessionEvent{SessionID: "sess-in", Type: "queue_updated", QueuedTurns: queue})
+	want := d.a.msg().ChatFilesSlowFmt("laptop")
+	for _, size := range []struct {
+		name string
+		w, h int
+	}{{"desktop", 1280, 800}, {"narrow", 560, 800}} {
+		d.tt.SetSize(size.w, size.h)
+		for range 4 {
+			d.tt.Frame()
+		}
+		d.snapshot("folder-wait-" + size.name)
+		if !d.tt.HasText(want) {
+			t.Errorf("%s: no notice %q in %q", size.name, want, d.tt.Texts())
+		}
+		if !d.tt.HasText(prompt) {
+			t.Errorf("%s: the waiting message is not shown", size.name)
+		}
+	}
+}
+
+// A reply shows pictures from both computers of a chat: one of the project,
+// and one the agent left outside it on its own computer. The project's
+// computer runs Windows and cannot even read the second path.
+func TestReplyShowsPicturesOfBothComputers(t *testing.T) {
+	const inProject, besideAgent = "/Users/someone/Site/docs/original.png", "/tmp/trial/realistic.png"
+	var picture bytes.Buffer
+	pixels := image.NewRGBA(image.Rect(0, 0, 240, 160))
+	draw.Draw(pixels, pixels.Bounds(), image.NewUniform(color.RGBA{R: 70, G: 120, B: 200, A: 255}), image.Point{}, draw.Src)
+	if err := png.Encode(&picture, pixels); err != nil {
+		t.Fatal(err)
+	}
+	d := newDeviceTrio(t)
+	has := func(node, path string) (bool, error) {
+		if node == devicesLaptopNodeID && strings.HasPrefix(path, "/tmp/") {
+			return false, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path must be absolute or start with ~")
+		}
+		return node == devicesLaptopNodeID && path == inProject || node == deviceTestNodeID && path == besideAgent, nil
+	}
+	d.gw.Handle("fs.stat", func(_ context.Context, node string, raw json.RawMessage) (any, error) {
+		var in kongrpc.FSStatInput
+		_ = json.Unmarshal(raw, &in)
+		ok, err := has(node, in.Path)
+		return kongrpc.FSStatOutput{Exists: ok, Path: in.Path}, err
+	})
+	d.gw.Handle("fs.read", func(_ context.Context, node string, raw json.RawMessage) (any, error) {
+		var in kongrpc.FSReadInput
+		_ = json.Unmarshal(raw, &in)
+		ok, err := has(node, in.Path)
+		if err == nil && !ok {
+			err = kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "no such file")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return kongrpc.FSReadOutput{Path: in.Path, Content: base64.StdEncoding.EncodeToString(picture.Bytes()), Encoding: "base64", Size: int64(picture.Len()), EOF: true}, nil
+	})
+
+	id := "@" + deviceTestNodeID + "/sess-both"
+	sv := d.a.chatCtrl().State.EnsureSessionView(id)
+	sv.Hydration.Hydrated = true
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Make it realistic"},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Trial:\n\n![The trial](" + besideAgent + ")\n\nOriginal:\n\n![The original](docs/original.png)\n"},
+	}
+	sv.ContentSeq++
+	d.a.chatCtrl().SwitchBlockSession(d.blk, id)
+	for range 6 {
+		d.tt.Frame()
+	}
+	d.snapshot("pictures-of-both-computers")
+	for _, name := range []string{"The trial", "The original"} {
+		if _, ok := d.tt.AccessByRole(ui.RoleImage, name); !ok {
+			t.Errorf("%q is not shown: %q", name, d.tt.Texts())
+		}
+	}
+	if missing := d.a.msg().FilePreviewNotFoundTitle(); d.tt.HasText(missing) {
+		t.Errorf("a picture reads %q", missing)
 	}
 }

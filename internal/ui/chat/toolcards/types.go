@@ -22,14 +22,11 @@ const (
 
 	maxThumbCacheEntries              = 64
 	imageThumbRevalidateLocalTTL      = 1 * time.Second
+	imageNoCopyRecheck                = 2 * time.Second
 	imageThumbRevalidateRemoteOKTTL   = 5 * time.Minute
 	imageThumbRevalidateRemoteFailTTL = 10 * time.Second
 	imageThumbRevalidateRemoteMaxTTL  = 5 * time.Minute
-	remoteImagePreviewMaxDim          = 1440
-	remoteImagePreviewQuality         = 82
-	remoteImageDiskCacheMaxBytes      = 128 * 1024 * 1024
-	remoteImageDiskCacheMaxFiles      = 256
-	remoteImageFetchMaxConcurrent     = 3
+	remoteImageFetchMaxConcurrent     = 6
 )
 
 // Item carries the tool-card projection of a timeline render item.
@@ -55,6 +52,7 @@ type Item struct {
 	ApprovalOutcome    string
 	HandlerAttribution string
 	DetailTruncated    bool
+	FoundCount         int
 }
 
 // CardAction describes a floating open or copy button on a tool card.
@@ -157,16 +155,19 @@ type ThumbEntry struct {
 	OK           bool
 	IsPreview    bool
 	HasHash      bool
-	RemoteSID    string
-	RemotePath   string
-	Src          ui.ImageSource
-	GIFData      []byte
-	W            int
-	H            int
-	OrigW        int
-	OrigH        int
-	Size         int64
-	ContentHash  [32]byte
+	// RemoteSID and RemotePath are where the picture came from, and Tag is the
+	// version of it, when it came from another computer just now.
+	RemoteSID   string
+	RemotePath  string
+	Tag         string
+	Src         ui.ImageSource
+	GIFData     []byte
+	W           int
+	H           int
+	OrigW       int
+	OrigH       int
+	Size        int64
+	ContentHash [32]byte
 	// Failure says why the last load failed; Failures counts the loads that
 	// failed in a row, which spaces out the next ones.
 	Failure    kit.ImageFailure
@@ -188,15 +189,21 @@ func (v *ImageView) HasThumbnail() bool {
 	return v != nil && v.LastGood.Src != nil
 }
 
-// RemoteImageFetchResult captures a remote preview or full image read.
-type RemoteImageFetchResult struct {
-	Data         []byte
-	TotalSize    int64
-	OrigW        int
-	OrigH        int
-	IsPreview    bool
-	Truncated    bool
-	TransientErr bool
+// RemoteImage is a picture as another computer sent it.
+type RemoteImage struct {
+	Data []byte
+	// TotalSize, OrigW and OrigH are those of the file. IsPreview says that Data
+	// is a smaller version of it.
+	TotalSize int64
+	OrigW     int
+	OrigH     int
+	IsPreview bool
+	// TooLarge pictures are not sent.
+	TooLarge bool
+	// Tag names the version, and Unchanged says that it still is the one asked
+	// with, and that nothing was sent.
+	Tag       string
+	Unchanged bool
 }
 
 type cardPrepArgs struct {

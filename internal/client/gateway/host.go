@@ -150,6 +150,10 @@ type Host interface {
 	HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool
 	HandleBotsServerEvent(sid, event string, data json.RawMessage) bool
 	HandleRoomServerEvent(sid string, data json.RawMessage) bool
+	HandleIssueServerEvent(sid string, data json.RawMessage) bool
+	// ApplyCachedIssues shows a computer's tasks as they were last seen, until
+	// the computer answers.
+	ApplyCachedIssues(sid string, all []agentproto.IssueSummary)
 	SetWorktreeSetupSnapshot(qualifiedSessionID string, snap *agentproto.WorktreeSetupSnapshot)
 	InvalidateThumbFreshnessForServer(sid string)
 	HandleServerOverlayUpdatedRaw(sid string, raw json.RawMessage)
@@ -226,6 +230,8 @@ type Manager struct {
 	srv                *ServerRuntime
 	extB               *ExtCLIBinState
 	fsCache            *FSCacheState
+	pathAsks           pathAsks
+	files              messageFiles
 	prefs              *prefs.Preferences
 	nodeBridge         *nodebridge.Bridge
 	host               Host
@@ -235,6 +241,7 @@ type Manager struct {
 	// journalOnce starts journal, the phone's link and request journal.
 	journalOnce sync.Once
 	journal     *meshjournal.Journal
+	kept        keptFiles
 }
 
 // NewManager constructs a gateway Manager from cfg.
@@ -253,7 +260,13 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if cfg.FSCache == nil {
 		cfg.FSCache = &FSCacheState{}
 	}
+	var files prefs.FilePreferences
+	if cfg.Prefs != nil {
+		files = cfg.Prefs.Files
+	}
+	files.Normalize()
 	return &Manager{
+		kept:       keptFiles{keep: keptLimits(files.KeepGB)},
 		rt:         cfg.RT,
 		srv:        cfg.Srv,
 		extB:       cfg.ExtB,
@@ -261,6 +274,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		prefs:      cfg.Prefs,
 		nodeBridge: cfg.NodeBridge,
 		host:       cfg.Host,
+		files:      messageFiles{ahead: make(chan struct{}, filesAheadAtOnce)},
 	}
 }
 

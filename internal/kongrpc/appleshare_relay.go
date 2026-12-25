@@ -21,5 +21,5 @@ func (c *Client) OpenAppleShareRelay(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 	opts := c.buildWSDialOptions("")
-	return portfwd.ClientUpgrade(ctx, conn, c.nodePathPrefix("")+kongproto.AppleShareRelayPath, opts.Host, opts.Headers)
+	return portfwd.ClientUpgrade(ctx, conn, c.nodePathPrefix("")+kongproto.AppleShareRelayPath, opts.Host, opts.Headers, nil)
 }

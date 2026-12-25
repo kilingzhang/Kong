@@ -12,14 +12,23 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 )
 
 func TestRPCAdmissionEnforcesLaneLimitsWithMargin(t *testing.T) {
 	var a rpcAdmission
 	spec := kongproto.MethodSpec{Name: "agent.session.mark_read", Lane: kongproto.LaneBackground}
 	now := time.Unix(1000, 0)
-	limit := kongproto.LaneBackground.Policy().NewPerSecond * kongproto.ReceiverLimitScale
-	for i := 0; i < limit; i++ {
+	// What the caller lets through at once, times the margin.
+	var caller kongproto.LaneGate
+	limit := 0
+	for {
+		if _, _, ok := caller.Admit(spec.Lane, now); !ok {
+			break
+		}
+		limit += kongproto.ReceiverLimitScale
+	}
+	for i := range limit {
 		release, err, _ := a.admit("p2p://dev1", "", spec, now)
 		if err != nil {
 			t.Fatalf("request %d under the scaled limit refused: %v", i, err)
@@ -43,8 +52,9 @@ func TestRPCAdmissionEnforcesLaneLimitsWithMargin(t *testing.T) {
 	if _, err, _ := a.admit("p2p://dev1", "node-b", spec, now); err != nil {
 		t.Fatalf("the same caller to another node refused: %v", err)
 	}
-	if _, err, _ := a.admit("p2p://dev1", "", spec, now.Add(time.Second)); err != nil {
-		t.Fatalf("request a second later refused: %v", err)
+	later := now.Add(time.Duration(err.RetryAfterMs) * time.Millisecond)
+	if _, err, _ := a.admit("p2p://dev1", "", spec, later); err != nil {
+		t.Fatalf("request at the time it was told refused: %v", err)
 	}
 }
 
@@ -59,6 +69,10 @@ func TestRPCCallerKey(t *testing.T) {
 	}
 }
 
+func writeTo(w http.ResponseWriter) func(int, []byte) {
+	return func(status int, body []byte) { kongrpc.WriteReply(w, nil, status, body) }
+}
+
 func TestReplyOnceAnswersARetryWithTheFirstResult(t *testing.T) {
 	var a rpcAdmission
 	var runs atomic.Int32
@@ -67,9 +81,9 @@ func TestReplyOnceAnswersARetryWithTheFirstResult(t *testing.T) {
 		return http.StatusOK, []byte(`{"run":` + string(rune('0'+n)) + `}`), true
 	}
 	first := httptest.NewRecorder()
-	a.replyOnce(context.Background(), first, nil, "dev1\x00key-1", reply)
+	a.replyOnce(context.Background(), "dev1\x00key-1", reply, writeTo(first))
 	retry := httptest.NewRecorder()
-	a.replyOnce(context.Background(), retry, nil, "dev1\x00key-1", reply)
+	a.replyOnce(context.Background(), "dev1\x00key-1", reply, writeTo(retry))
 	if runs.Load() != 1 {
 		t.Fatalf("request ran %d times, want once", runs.Load())
 	}
@@ -77,7 +91,7 @@ func TestReplyOnceAnswersARetryWithTheFirstResult(t *testing.T) {
 		t.Fatalf("retry got %d %q, want the first reply %q", retry.Code, retry.Body.String(), first.Body.String())
 	}
 	// Another key runs again.
-	a.replyOnce(context.Background(), httptest.NewRecorder(), nil, "dev1\x00key-2", reply)
+	a.replyOnce(context.Background(), "dev1\x00key-2", reply, writeTo(httptest.NewRecorder()))
 	if runs.Load() != 2 {
 		t.Fatal("a request with another key did not run")
 	}
@@ -99,13 +113,13 @@ func TestReplyOnceRetryWaitsForTheFirst(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		a.replyOnce(context.Background(), httptest.NewRecorder(), nil, "k", reply)
+		a.replyOnce(context.Background(), "k", reply, writeTo(httptest.NewRecorder()))
 	}()
 	<-started
 	retry := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
-		a.replyOnce(context.Background(), retry, nil, "k", reply)
+		a.replyOnce(context.Background(), "k", reply, writeTo(retry))
 		close(done)
 	}()
 	select {
@@ -131,9 +145,9 @@ func TestReplyOnceRerunsWhenTheFirstKeptNothing(t *testing.T) {
 		}
 		return http.StatusOK, []byte(`{"ok":true}`), true
 	}
-	a.replyOnce(context.Background(), httptest.NewRecorder(), nil, "k", reply)
+	a.replyOnce(context.Background(), "k", reply, writeTo(httptest.NewRecorder()))
 	retry := httptest.NewRecorder()
-	a.replyOnce(context.Background(), retry, nil, "k", reply)
+	a.replyOnce(context.Background(), "k", reply, writeTo(retry))
 	if runs.Load() != 2 || retry.Code != http.StatusOK {
 		t.Fatalf("runs=%d code=%d, want the retry to run the request", runs.Load(), retry.Code)
 	}

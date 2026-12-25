@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +173,6 @@ func TestDetachedSessionHistoryPinsWorkspaceAndNonRecoverableViews(t *testing.T)
 	pulling.OlderPull.ActiveItemPulls = 1
 	diskOnly.historyRetention.source = sessionHistoryDiskOnly // pin even if a live event already cleared DiskCacheOnly
 	unconfirmed.historyRetention.unconfirmedDetach = a.gwMgr.ServerGenFor(gateway.LocalServerID) + 1
-	// Run the real page merge rather than setting the retention flag directly.
 	a.ApplyAgentOlderTurns("paged", agentproto.OlderTurnsResult{Turns: []agentproto.HydrateTurn{{TurnID: "earlier", Status: "completed", Items: []agentproto.TurnItem{{
 		ID: "first", Kind: "user", Text: "previously loaded beginning", Status: "completed",
 	}}}}})
@@ -180,13 +180,13 @@ func TestDetachedSessionHistoryPinsWorkspaceAndNonRecoverableViews(t *testing.T)
 		t.Fatal("fixture did not page in the older turn")
 	}
 	a.pruneDetachedSessionHistory(0)
-	for _, view := range []*SessionView{visible, companion, selected, attached, busy, background, optimistic, pulling, offline, diskOnly, paged, unconfirmed} {
+	for _, view := range []*SessionView{visible, companion, selected, attached, busy, background, optimistic, pulling, offline, diskOnly, unconfirmed} {
 		if len(view.Items) == 0 || !view.Hydration.Hydrated {
 			t.Fatal("evicted a pinned, active, in-flight, or offline history")
 		}
 	}
-	if len(eligible.Items) != 0 || paged.Items[0].ID != "first" {
-		t.Fatal("expected eligible history to evict without dropping older turns")
+	if len(eligible.Items) != 0 || len(paged.Items) != 0 {
+		t.Fatal("history that can load again should leave, with its older pages")
 	}
 }
 
@@ -764,14 +764,10 @@ func TestHydrateRunningSessionSettlesStaleHistoricalFailedTurnCommands(t *testin
 	}
 }
 
-// A step opened while older history loads is asked for again, and what it
-// held while running never stands in for its whole output.
-func TestDeferredStepOutputIsNotLost(t *testing.T) {
-	a, host, backend := newHistoryTestController(t)
-	host.runtimeReady = false
+// What a step held while running never stands in for its whole output.
+func TestRunningStepOutputIsNotTakenForAllOfIt(t *testing.T) {
+	a, _, _ := newHistoryTestController(t)
 	a.State.Index.Sessions = []agentproto.Session{{ID: "steps", Status: "running"}}
-	sv := a.State.EnsureSessionView("steps")
-	sv.Hydration.Hydrated = true
 	turn := func(status string, output string, truncated bool) agentproto.HydrateResult {
 		return agentproto.HydrateResult{
 			Session:      agentproto.Session{ID: "steps", Status: "running"},
@@ -783,20 +779,46 @@ func TestDeferredStepOutputIsNotLost(t *testing.T) {
 	}
 	a.ApplyAgentHydrateResultWithOptions(turn("running", "first line", false), false, false)
 	a.ApplyAgentHydrateResultWithOptions(turn("completed", "", true), false, false)
-	cur := sv.LookupRenderItem("t", "cmd")
+	cur := a.State.EnsureSessionView("steps").LookupRenderItem("t", "cmd")
 	if cur == nil || !cur.DetailMeta.DetailTruncated {
 		t.Fatalf("partial output taken for all of it: %+v", cur)
 	}
+}
 
-	backend.call = func(method string, _ any, out any) error {
-		sv.OlderPull.OlderPullSeq++ // older history started loading
-		*out.(*agentproto.ItemDetailResult) = agentproto.ItemDetailResult{Item: agentproto.TurnItem{ID: "cmd", Kind: "command", Output: "all of it"}}
-		return nil
+// A chat reopened from its copy knows as much about itself as before: which
+// steps are still to load, and how many a turn has in all.
+func TestAPartlyHeldTurnSurvivesTheCopyOnDisk(t *testing.T) {
+	a, _, _ := newHistoryTestController(t)
+	a.gwMgr.InitClientCacheAt(filepath.Join(t.TempDir(), clientcache.FileName))
+	sess := agentproto.Session{ID: "long", Status: "idle"}
+	a.State.Index.Sessions = []agentproto.Session{sess}
+	closed := agentproto.TurnItem{ID: "s31", Kind: "command", Command: "make", Status: "completed", HasDetail: true, DetailTruncated: true}
+	a.ApplyAgentHydrateResult(agentproto.HydrateResult{Session: sess, Truncated: true, Turns: []agentproto.HydrateTurn{
+		{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{{ID: "u1", Kind: "user", Text: "Hello", Status: "completed"}}},
+		{TurnID: "t2", Status: "completed", ItemCount: 40, EarlierStepsBefore: "s31", Items: []agentproto.TurnItem{closed, {ID: "a", Kind: "assistant", Text: "Done", Status: "completed"}}},
+	}})
+	store := a.gw.Cache.Store
+	a.gwMgr.FlushClientCacheSaveSessionOnMain(sess.ID)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, ok, err := store.LoadSession(sess.ID); err != nil || time.Now().After(deadline) {
+			t.Fatalf("no copy was saved: %v", err)
+		} else if ok {
+			break
+		}
 	}
-	a.AgentPullItemDetail("steps", "t", "cmd")
-	awaitHistoryUIUpdate(t, host)
-	cur = sv.LookupRenderItem("t", "cmd")
-	if cur.DetailMeta.DetailLoading || !cur.DetailMeta.DetailTruncated {
-		t.Fatalf("overtaken pull left the step loading=%v truncated=%v", cur.DetailMeta.DetailLoading, cur.DetailMeta.DetailTruncated)
+
+	a.State.EnsureSessionView(sess.ID).evictDetachedHistory()
+	if !a.gwMgr.HydrateSessionFromClientCache(sess.ID) {
+		t.Fatal("the chat did not open from its copy")
+	}
+	sv := a.State.EnsureSessionView(sess.ID)
+	if state := sv.OlderPull.EarlierSteps["t2"]; state == nil || state.Before != "s31" || sv.TurnServerItemCount["t2"] != 40 {
+		t.Errorf("steps still to load: %+v, of %d steps, want those before s31 of 40", state, sv.TurnServerItemCount["t2"])
+	}
+	if step := sv.LookupRenderItem("t2", "s31"); step == nil || !step.DetailMeta.DetailTruncated || !step.DetailMeta.HasDetail {
+		t.Errorf("a closed step came back as %+v, want one whose contents load", step)
+	}
+	if !sv.Truncated || sv.OlderPull.OldestLoadedTurnID != "t1" {
+		t.Errorf("older turns: more %v before %q, want more before t1", sv.Truncated, sv.OlderPull.OldestLoadedTurnID)
 	}
 }

@@ -161,8 +161,6 @@ func TestRemoteHostPointerCausalSeqWithoutHoldFreeze(t *testing.T) {
 	defer unreg()
 
 	recv, err := remotertp.NewRemoteHostRTPReceiver(remotertp.RemoteHostRTPReceiverConfig{
-		SessionID:  "sess-seq",
-		Codec:      kongproto.RemoteHostCodecHEVC,
 		Hub:        cliHub,
 		SessionTag: 0x7777,
 		SSRC:       1111,
@@ -300,6 +298,30 @@ func TestRemoteHostStreamBuffersEarlyVideoFrameUntilAVCCConfigArrives(t *testing
 	}
 	if s.Config().AVCC != "AQIDBA==" {
 		t.Fatalf("expected Config().AVCC populated when ReadFrame returns, got %q", s.Config().AVCC)
+	}
+}
+
+// A picture that is left out would spoil all those after it.
+func TestRemoteHostStreamWithTooManyEarlyPicturesWaitsForAFullOne(t *testing.T) {
+	s := &RemoteHostStream{frames: make(chan kongproto.RemoteHostFrame, 3), done: make(chan struct{})}
+	defer s.finish(ErrRemoteHostStreamEnded)
+	picture := func(n int, full bool) kongproto.RemoteHostFrame {
+		return kongproto.RemoteHostFrame{Data: []byte{byte(n)}, Codec: kongproto.RemoteHostCodecHEVC, Keyframe: full, PTSMicros: int64(n)}
+	}
+	config := remotertp.RemoteHostStreamConfigMessage{Codec: string(kongproto.RemoteHostCodecHEVC), Transport: "ws_frames", AVCC: "AQIDBA=="}
+
+	for n := range 6 {
+		s.deliverFrame(picture(n, n == 0))
+	}
+	s.applyConfig(config)
+	s.deliverFrame(picture(6, false))
+	if n := len(s.frames); n != 0 {
+		t.Fatalf("%d pictures shown that build on one that was left out", n)
+	}
+	s.deliverFrame(picture(7, true))
+	s.deliverFrame(picture(8, false))
+	if first, second := <-s.frames, <-s.frames; first.PTSMicros != 7 || second.PTSMicros != 8 {
+		t.Fatalf("pictures %d and %d shown, want 7 and 8", first.PTSMicros, second.PTSMicros)
 	}
 }
 
@@ -571,6 +593,11 @@ func TestRemoteHostStreamProbeAndAbortStalled(t *testing.T) {
 			pingReadCh <- errors.New("unexpected ping payload: " + string(rawPing))
 			return
 		}
+		// Once the answer is out, it may clear the probe at any moment.
+		if stream.ResumeProbeAt().IsZero() {
+			pingReadCh <- errors.New("expected ResumeProbeAt to be armed when the ping goes out")
+			return
+		}
 		pongRaw, _ := json.Marshal(map[string]any{
 			"type":       "stream.pong",
 			"session_id": "sess-probe",
@@ -581,9 +608,6 @@ func TestRemoteHostStreamProbeAndAbortStalled(t *testing.T) {
 
 	if err := stream.ProbeLiveness(); err != nil {
 		t.Fatalf("ProbeLiveness: %v", err)
-	}
-	if stream.ResumeProbeAt().IsZero() {
-		t.Fatal("expected ResumeProbeAt to be armed after ProbeLiveness")
 	}
 	if rErr := <-pingReadCh; rErr != nil {
 		t.Fatalf("server ping/pong exchange: %v", rErr)

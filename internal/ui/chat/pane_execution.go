@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"slices"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
@@ -58,6 +60,9 @@ func (a *Controller) serversOf(blk *kit.UIBlock) (files, chat string) {
 			sid, _ = kit.SplitServerEntityID(proj.ID)
 		}
 	}
+	if target := a.paneTargetServerID(blk, a.State.Panes[blk.ID]); target != "" {
+		return sid, target
+	}
 	return sid, sid
 }
 
@@ -76,6 +81,13 @@ func (a *Controller) sessionFilesServerID(sessionID string) string {
 	return sid
 }
 
+// sessionServers returns the computers a session's files can be on, the one
+// with the folder first.
+func (a *Controller) sessionServers(sessionID string) []string {
+	chat, _ := kit.SplitServerEntityID(sessionID)
+	return slices.Compact([]string{a.sessionFilesServerID(sessionID), chat})
+}
+
 // FilesServerID returns the computer with the folder of a pane.
 func (a *Controller) FilesServerID(blockID string) string {
 	files, _ := a.blockServers(blockID)
@@ -86,12 +98,35 @@ func (a *Controller) FilesServerID(blockID string) string {
 // names. It is the one with the folder, or the chat's own for what the agent
 // and Kong keep there.
 func (a *Controller) FileServerID(blockID, path string) string {
+	serverID, _ := a.FileServers(blockID, path)
+	return serverID
+}
+
+// FileServers returns the computer FileServerID does, and the one to ask when
+// that turns out not to have path, or "".
+func (a *Controller) FileServers(blockID, path string) (serverID, other string) {
 	files, chat := a.blockServers(blockID)
 	if files == chat || path == "" {
-		return files
+		return files, ""
 	}
-	serverID, _, _ := a.gwMgr.PathOnEither(files, chat, path)
-	return serverID
+	root := a.agentBlockProjectRoot(blockID, "")
+	if kit.PathInFolder(root, path) {
+		return files, ""
+	}
+	if serverID, _, _ = a.pathServer(files, chat, root, path); serverID == chat {
+		return chat, files
+	}
+	return files, chat
+}
+
+// pathServer finds path on the computer with the folder at root, or else among
+// what the chat's computer keeps. What is in the folder is only ever on the
+// first: the other can have a copy of the same project in the same place.
+func (a *Controller) pathServer(files, chat, root, path string) (serverID string, stat pathfmt.PathStat, pending bool) {
+	if kit.PathInFolder(root, path) {
+		chat = files
+	}
+	return a.gwMgr.PathOnEither(files, chat, path)
 }
 
 // paneExecutionServerID returns the computer that runs the pane's agent. Its

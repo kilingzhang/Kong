@@ -306,13 +306,19 @@ func rewriteUnbracketedMarkdownFileDest(inner string) (destPart, titlePart strin
 		}
 	}
 
+	// Codex at times writes a file as sandbox:/path, which no app opens.
+	const sandbox = "sandbox:"
+	bare := len(dest) > len(sandbox) && strings.EqualFold(dest[:len(sandbox)], sandbox)
+	if bare {
+		dest = dest[len(sandbox):]
+	}
 	if dest == "" || strings.ContainsAny(dest, "<>\r\n") || !isMarkdownFilePathDestination(dest) {
 		return "", "", false, false
 	}
 	hasSpace := strings.ContainsAny(dest, " \t")
 	slashableWin := isWindowsSlashablePath(dest)
 	needsPunctProtect := strings.ContainsRune(dest, '\\') && (slashableWin || strings.HasPrefix(dest, `\\`)) && hasEscapedMarkdownPunct(dest)
-	if !hasSpace && !needsPunctProtect {
+	if !hasSpace && !needsPunctProtect && !bare {
 		return "", "", false, false
 	}
 	out := dest

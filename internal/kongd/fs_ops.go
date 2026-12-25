@@ -96,9 +96,6 @@ func isSubsequenceMatch(haystack, needle string) bool {
 }
 
 func (s *Server) handleFSSearch(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := yourDeviceRequired(p); apiErr != nil {
-		return nil, apiErr
-	}
 	var in kongrpc.FSSearchInput
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid fs.search payload")
@@ -107,7 +104,7 @@ func (s *Server) handleFSSearch(ctx context.Context, p kongproto.Principal, payl
 	if query == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "query is required")
 	}
-	rootPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	rootPath, _, apiErr := resolveFSPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -133,10 +130,6 @@ func (s *Server) handleFSSearch(ctx context.Context, p kongproto.Principal, payl
 	walkCtx, cancel := context.WithTimeout(ctx, maxFSSearchTimeout)
 	defer cancel()
 
-	// A search that starts above the state directory does not list the names
-	// of Kong's own files to another device. Its shared folders can still be
-	// searched by naming one of them as the root.
-	local := isPrincipalLocal(p)
 	queryLower := strings.ToLower(query)
 	visited := 0
 	truncated := false
@@ -151,9 +144,6 @@ func (s *Server) handleFSSearch(ctx context.Context, p kongproto.Principal, payl
 		}
 		if p == rootPath {
 			return nil
-		}
-		if !local && d.IsDir() && s.fsDirIsStateDir(p) {
-			return filepath.SkipDir
 		}
 		if walkCtx.Err() != nil {
 			truncated = true
@@ -263,7 +253,7 @@ func (s *Server) handleFSWrite(_ context.Context, p kongproto.Principal, payload
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	targetPath, _, apiErr := resolveFSPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -323,7 +313,8 @@ func (s *Server) handleFSWrite(_ context.Context, p kongproto.Principal, payload
 	return kongrpc.FSWriteOutput{
 		Path:    targetPath,
 		Size:    st.Size(),
-		ModTime: st.ModTime().UTC().Format(time.RFC3339),
+		ModTime: st.ModTime().UTC().Format(time.RFC3339Nano),
+		Tag:     fileTag(st),
 	}, nil
 }
 
@@ -373,11 +364,11 @@ func (s *Server) handleFSRename(_ context.Context, p kongproto.Principal, payloa
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.OldPath) == "" || strings.TrimSpace(in.NewPath) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "old_path and new_path are required")
 	}
-	oldPath, home, apiErr := s.resolveFSPathForCaller(p, in.OldPath)
+	oldPath, home, apiErr := resolveFSPathForCaller(p, in.OldPath)
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	newPath, _, apiErr := s.resolveFSPathForCaller(p, in.NewPath)
+	newPath, _, apiErr := resolveFSPathForCaller(p, in.NewPath)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -414,7 +405,7 @@ func (s *Server) handleFSDelete(_ context.Context, p kongproto.Principal, payloa
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, home, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	targetPath, home, apiErr := resolveFSPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}

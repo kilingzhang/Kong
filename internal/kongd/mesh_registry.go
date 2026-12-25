@@ -44,7 +44,6 @@ type meshRegistrar struct {
 	retryBackoff     func(int) time.Duration
 
 	wake       chan struct{}
-	syncReq    chan chan error
 	publishReq chan chan error
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -99,7 +98,6 @@ func newMeshRegistrar(
 		opTimeout:        defaultMeshOpTimeout,
 		retryBackoff:     defaultMeshRetryBackoff,
 		wake:             make(chan struct{}, 1),
-		syncReq:          make(chan chan error, 4),
 		publishReq:       make(chan chan error, 2),
 		done:             make(chan struct{}),
 	}
@@ -200,28 +198,6 @@ func (r *meshRegistrar) wakeNow() {
 	}
 }
 
-func (r *meshRegistrar) syncNow(ctx context.Context) error {
-	if r == nil {
-		return nil
-	}
-	reply := make(chan error, 1)
-	select {
-	case <-r.done:
-		return errors.New("iCloud mesh registrar stopped")
-	case <-ctx.Done():
-		return ctx.Err()
-	case r.syncReq <- reply:
-	}
-	select {
-	case err := <-reply:
-		return err
-	case <-r.done:
-		return errors.New("iCloud mesh registrar stopped")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 func (r *meshRegistrar) opContext(parent context.Context) (context.Context, context.CancelFunc) {
 	timeout := r.opTimeout
 	if timeout <= 0 {
@@ -267,51 +243,35 @@ func (r *meshRegistrar) run(ctx context.Context) {
 	ticker := time.NewTicker(r.heartbeat)
 	defer ticker.Stop()
 
-	runCycle := func(forceFetch bool) error {
+	runCycle := func(forceFetch bool) {
 		opCtx, cancel := r.opContext(ctx)
-		err, retryable := r.syncOnce(opCtx, forceFetch)
+		_, retryable := r.syncOnce(opCtx, forceFetch)
 		cancel()
 		if retryable && ctx.Err() == nil {
 			r.scheduleRetryLocked()
 		} else {
 			r.clearRetryLocked()
 		}
-		return err
 	}
 
-	_ = runCycle(true)
+	runCycle(true)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = runCycle(false)
+			runCycle(false)
 		case <-r.retryC:
 			r.retryTimer = nil
 			r.retryC = nil
-			_ = runCycle(true)
+			runCycle(true)
 		case <-r.wake:
-			_ = runCycle(true)
+			runCycle(true)
 		case reply := <-r.publishReq:
 			opCtx, cancel := r.opContext(ctx)
 			err := r.publishOnly(opCtx)
 			cancel()
 			reply <- err
-		case reply := <-r.syncReq:
-			waiters := []chan error{reply}
-			for {
-				select {
-				case extra := <-r.syncReq:
-					waiters = append(waiters, extra)
-				default:
-					goto executeSync
-				}
-			}
-		executeSync:
-			err := runCycle(true)
-			for _, ch := range waiters {
-				ch <- err
-			}
 		}
 	}
 }

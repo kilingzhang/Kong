@@ -2,6 +2,7 @@ package kongrpc
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -88,6 +89,78 @@ func TestStartedReplyIsNotCutAtTheBudget(t *testing.T) {
 	}
 }
 
+// dripBody writes a reply as one chunk whose bytes arrive a few at a time, the
+// way a slow road delivers a reply its sender wrote in one go.
+func dripBody(t *testing.T, size, piece int, gap time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		defer conn.Close()
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", size)
+		body := `"` + strings.Repeat("x", size-2) + `"`
+		for len(body) > 0 {
+			n := min(piece, len(body))
+			if _, err := io.WriteString(conn, body[:n]); err != nil {
+				return
+			}
+			body = body[n:]
+			time.Sleep(gap)
+		}
+		_, _ = io.WriteString(conn, "\r\n0\r\n\r\n")
+	})
+}
+
+// A slow reply whose bytes keep arriving is alive, however large the buffer
+// its reader fills: Go's reader of a chunked reply returns only once that
+// buffer is full, so a large one hid the bytes from the clock and a slow road
+// lost its downloads. A forwarded reply passes on what arrived, or the next
+// hop would take it for dead.
+func TestSlowReplyThatKeepsArrivingIsNotStalled(t *testing.T) {
+	const size = 64 << 10
+	c := newGuardTestClient(t, dripBody(t, size, 1<<10, 20*time.Millisecond), ClientOptions{})
+	c.testStall = 250 * time.Millisecond
+	t.Run("call", func(t *testing.T) {
+		t.Parallel()
+		var out string
+		if err := c.CallNode(context.Background(), "dev1", guardSharedMethod, nil, &out); err != nil {
+			t.Fatalf("slow reply: %v", err)
+		}
+		if len(out) != size-2 {
+			t.Fatalf("reply has %d bytes of %d", len(out), size-2)
+		}
+	})
+	t.Run("forward", func(t *testing.T) {
+		t.Parallel()
+		reply, err := c.Forward(context.Background(), guardSharedMethod, nil, "", false)
+		if err != nil {
+			t.Fatalf("forward: %v", err)
+		}
+		defer reply.Body.Close()
+		buf := make([]byte, 32<<10)
+		total, last := 0, time.Now()
+		for {
+			n, err := reply.Body.Read(buf)
+			total += n
+			if gap := time.Since(last); gap > c.testStall {
+				t.Fatalf("nothing passed on for %v after %d bytes", gap, total)
+			}
+			last = time.Now()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("after %d bytes: %v", total, err)
+			}
+		}
+		if total != size {
+			t.Fatalf("forwarded %d bytes of %d", total, size)
+		}
+	})
+}
+
 // A started reply that stops arriving fails with stalled, at the stall time
 // after its last byte; a forwarded one too.
 func TestStoppedReplyFailsAsStalled(t *testing.T) {
@@ -104,7 +177,7 @@ func TestStoppedReplyFailsAsStalled(t *testing.T) {
 
 	var got []RequestRecord
 	c.opts.OnRequest = func(r RequestRecord) { got = append(got, r) }
-	reply, err := c.Forward(context.Background(), guardSharedMethod, nil, false, "", false)
+	reply, err := c.Forward(context.Background(), guardSharedMethod, nil, "", false)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -125,7 +198,7 @@ func TestForwardKeepsTheArrivingBudget(t *testing.T) {
 	c := newGuardTestClient(t, slowBody(5, 100*time.Millisecond), ClientOptions{})
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	reply, err := c.Forward(ctx, guardSharedMethod, nil, false, "", false)
+	reply, err := c.Forward(ctx, guardSharedMethod, nil, "", false)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -140,7 +213,7 @@ func TestForwardKeepsTheArrivingBudget(t *testing.T) {
 	}), ClientOptions{})
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel2()
-	_, err = quiet.Forward(ctx2, guardSharedMethod, nil, false, "", false)
+	_, err = quiet.Forward(ctx2, guardSharedMethod, nil, "", false)
 	if apiErr, ok := kongproto.AsAPIError(err); !ok || apiErr.Code != kongproto.ErrCodeDeadlineExceeded {
 		t.Fatalf("got %v, want deadline_exceeded", err)
 	}

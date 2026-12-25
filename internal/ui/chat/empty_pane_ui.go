@@ -124,6 +124,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
+			a.renderSendFailure(c, p, tx, blk, pv, nil)
 			a.RenderAgentUnifiedComposer(c, AgentUnifiedComposerArgs{
 				T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, HasProj: true,
 				EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,

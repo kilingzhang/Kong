@@ -3,7 +3,6 @@ package remotedesktop
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -804,23 +803,24 @@ func TestRemoteDesktopModeSwitching(t *testing.T) {
 		st.appLib.appModeHome = false
 		st.appLib.activeAppWindow = &win
 
-		// Enter PiP, then resume with OpenHostWithViewMode(rec, ""): exits PiP and preserves App mode.
+		// Enter PiP, then resume: exits PiP and preserves App mode.
 		r.enterRDFloatingPiP(st)
 		if !st.appLib.miniMonitor.active || !st.decoder.userViewOnly {
 			t.Fatalf("expected PiP active & userViewOnly; mini=%+v userView=%v", st.appLib.miniMonitor, st.decoder.userViewOnly)
 		}
-		r.OpenHostWithViewMode(rec, "")
+		r.ResumeHost(rec)
 		if st.appLib.miniMonitor.active || st.decoder.userViewOnly || st.appLib.viewMode != rdViewModeApp {
-			t.Fatalf("resume with empty viewMode should exit PiP and preserve App mode; mini=%v userView=%v mode=%q",
+			t.Fatalf("resuming should exit PiP and preserve App mode; mini=%v userView=%v mode=%q",
 				st.appLib.miniMonitor.active, st.decoder.userViewOnly, st.appLib.viewMode)
 		}
 
-		// Re-enter PiP, then reopen explicitly as Desktop mode -> exits PiP, forces virtual display off, restores trackpad.
+		// Re-enter PiP, then resume and switch to Desktop mode -> exits PiP, forces virtual display off, restores trackpad.
 		r.enterRDFloatingPiP(st)
 		st.busy = true
-		r.OpenHostWithViewMode(rec, rdViewModeDesktop)
+		r.ResumeHost(rec)
+		r.remoteDesktopSetViewMode(rdViewModeDesktop)
 		if st.appLib.miniMonitor.active || st.appLib.viewMode != rdViewModeDesktop || st.appLib.appModeHome || !st.cursorClip.trackpadMode {
-			t.Fatalf("OpenHostWithViewMode(desktop) mismatch: mini=%v mode=%q home=%v trackpad=%v",
+			t.Fatalf("Desktop mode after resuming mismatch: mini=%v mode=%q home=%v trackpad=%v",
 				st.appLib.miniMonitor.active, st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
 		}
 		if st.avDisplay.virtualDisplayOn || st.target.DisplayID != 1 {
@@ -866,11 +866,6 @@ func TestRemoteDesktopDisplaySelection(t *testing.T) {
 		{ID: 26, Name: "Kong Virtual Display", Width: 540, Height: 950, IsMain: true},
 		{ID: 2, Name: "Studio Display", Width: 2560, Height: 1440, IsMain: false},
 	}
-	pref, ok := pickPreferredPhysicalDisplay(displays, 0)
-	if !ok || pref.ID != 2 {
-		t.Fatalf("pickPreferredPhysicalDisplay picked %+v ok=%v, want ID 2", pref, ok)
-	}
-
 	addr, methods := startMockControlWSServer(t)
 	cli := dialAppModeTestControlClient(t, addr)
 	r, ah := newAsyncTestController(t)
@@ -893,6 +888,7 @@ func TestRemoteDesktopDisplaySelection(t *testing.T) {
 		displays,
 		nil,
 		kongproto.RemoteHostTarget{Kind: "display", DisplayID: 26},
+		nil,
 	)
 	waitUntilOnAsyncUI(t, ah, func() bool {
 		return st.target.Kind == "display" && st.target.DisplayID == 2 && !hasKongVirtualDisplay(st.displays)
@@ -930,14 +926,15 @@ func TestRemoteDesktopVirtualDisplayTeardownRefreshesRenumberedDisplay(t *testin
 						},
 					}
 				}
-			case "remotehost.capture.start":
-				var in kongproto.RemoteHostCaptureOptions
-				_ = json.Unmarshal(req.Params, &in)
-				startDisplays = append(startDisplays, in.Target.DisplayID)
 			}
 			mu.Unlock()
 			return payload, nil
 		},
+		Other: fakeHostStreams(func(opts kongproto.RemoteHostCaptureOptions) {
+			mu.Lock()
+			startDisplays = append(startDisplays, opts.Target.DisplayID)
+			mu.Unlock()
+		}, nil),
 	})
 	t.Cleanup(srv.Close)
 
@@ -994,6 +991,72 @@ func TestRemoteDesktopVirtualDisplayTeardownRefreshesRenumberedDisplay(t *testin
 	}
 }
 
+// The session ends and the virtual display goes in one round trip, whose
+// answer names the display to show next.
+func TestLeavingTheVirtualDisplayTakesOneRoundTrip(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	started := make(chan uint32, 4)
+	stopArrived, destroyArrived := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(&testrpc.Server{
+		Features: []string{kongproto.FeatureRemoteHostV1},
+		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
+			mu.Lock()
+			calls = append(calls, req.Method)
+			mu.Unlock()
+			switch req.Method {
+			case "remotehost.capture.stop":
+				close(stopArrived)
+				<-destroyArrived
+			case "remotehost.display.virtual.destroy":
+				close(destroyArrived)
+				<-stopArrived
+				return map[string]any{"ok": true, "displays": []kongproto.RemoteHostDisplay{
+					{ID: 146, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
+				}}, nil
+			}
+			return map[string]any{}, nil
+		},
+		Other: fakeHostStreams(func(opts kongproto.RemoteHostCaptureOptions) { started <- opts.Target.DisplayID }, nil),
+	})
+	t.Cleanup(srv.Close)
+
+	cli := dialAppModeTestControlClient(t, strings.TrimPrefix(srv.URL, "http://"))
+	r, ah := newAsyncTestController(t)
+	t.Cleanup(func() { ah.syncUI(t, func() { r.Close(false) }) })
+	ah.syncUI(t, func() {
+		ah.desktop = false
+		ah.phone = true
+		st := r.remoteDesktopState()
+		st.open = true
+		st.gen = 1
+		st.client = cli
+		st.sessionID, st.leaseID = "session", "lease"
+		st.phase = remoteDesktopStreaming
+		st.displays = []kongproto.RemoteHostDisplay{{ID: 145, Name: "Kong Virtual Display", Width: 540, Height: 992}}
+		st.avDisplay.virtualDisplayOn = true
+		st.avDisplay.virtualDisplayID = 145
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 145}
+		st.appLib.viewMode = rdViewModeApp
+		r.remoteDesktopSetViewMode(rdViewModeDesktop)
+	})
+	select {
+	case id := <-started:
+		if id != 146 {
+			t.Fatalf("shows display %d, want the one that came back", id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the other display is not shown")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, method := range calls {
+		if method == "remotehost.displays" || method == "remotehost.control.release" {
+			t.Fatalf("asked for more than needed: %v", calls)
+		}
+	}
+}
+
 func TestRemoteDesktopVirtualDisplayTeardownPollsUntilLiveDisplay(t *testing.T) {
 	var mu sync.Mutex
 	var displayCalls int
@@ -1020,14 +1083,15 @@ func TestRemoteDesktopVirtualDisplayTeardownPollsUntilLiveDisplay(t *testing.T) 
 						},
 					}
 				}
-			case "remotehost.capture.start":
-				var in kongproto.RemoteHostCaptureOptions
-				_ = json.Unmarshal(req.Params, &in)
-				startDisplays = append(startDisplays, in.Target.DisplayID)
 			}
 			mu.Unlock()
 			return payload, nil
 		},
+		Other: fakeHostStreams(func(opts kongproto.RemoteHostCaptureOptions) {
+			mu.Lock()
+			startDisplays = append(startDisplays, opts.Target.DisplayID)
+			mu.Unlock()
+		}, nil),
 	})
 	t.Cleanup(srv.Close)
 
@@ -1079,7 +1143,6 @@ func TestRemoteDesktopVirtualDisplayTeardownPollsUntilLiveDisplay(t *testing.T) 
 
 func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 	var mu sync.Mutex
-	var calls []string
 	var startDisplays []uint32
 
 	srv := httptest.NewServer(&testrpc.Server{
@@ -1087,7 +1150,6 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
 			var payload any = map[string]any{}
 			mu.Lock()
-			calls = append(calls, req.Method)
 			switch req.Method {
 			case "remotehost.status":
 				payload = kongproto.RemoteHostStatus{
@@ -1101,14 +1163,15 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 						{ID: 150, Name: "Built-in", Width: 1920, Height: 1080, IsMain: true},
 					},
 				}
-			case "remotehost.capture.start":
-				var in kongproto.RemoteHostCaptureOptions
-				_ = json.Unmarshal(req.Params, &in)
-				startDisplays = append(startDisplays, in.Target.DisplayID)
 			}
 			mu.Unlock()
 			return payload, nil
 		},
+		Other: fakeHostStreams(func(opts kongproto.RemoteHostCaptureOptions) {
+			mu.Lock()
+			startDisplays = append(startDisplays, opts.Target.DisplayID)
+			mu.Unlock()
+		}, nil),
 	})
 	t.Cleanup(srv.Close)
 
@@ -1138,13 +1201,6 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 		kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "The desktop target is no longer available."),
 	)
 	waitUntilOnAsyncUI(t, ah, func() bool {
-		return st.leaseInput.lastSessionID == "" && st.residency.reconnecting
-	})
-	ah.syncUI(t, func() {
-		r.NotifyNetworkOrHostReady("")
-	})
-
-	waitUntilOnAsyncUI(t, ah, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return st.target.Kind == "display" && st.target.DisplayID == 150 && len(startDisplays) > 0
@@ -1152,11 +1208,6 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	for _, m := range calls {
-		if m == "remotehost.ticket" {
-			t.Fatalf("expected target_not_found recovery to skip remotehost.ticket on dead session, calls=%v", calls)
-		}
-	}
 	for _, did := range startDisplays {
 		if did != 150 {
 			t.Fatalf("expected recovery capture.start on remapped live display 150, got starts=%v", startDisplays)

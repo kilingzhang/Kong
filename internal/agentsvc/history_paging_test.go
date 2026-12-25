@@ -252,7 +252,7 @@ func TestLoadOlderTurnsPageEndsAtItsSize(t *testing.T) {
 	for i := range ids {
 		ids[i] = fmt.Sprintf("turn-%02d", i)
 	}
-	svc, sessionID := newSizedHistoryPagingService(t, ids, 200<<10)
+	svc, sessionID := newSizedHistoryPagingService(t, ids, 50<<10)
 
 	res, err := svc.LoadOlderTurns(context.Background(), sessionID, "turn-29")
 	if err != nil {
@@ -260,7 +260,7 @@ func TestLoadOlderTurnsPageEndsAtItsSize(t *testing.T) {
 	}
 	n := len(res.Turns)
 	if n < 8 || n > 12 {
-		t.Fatalf("page of 200 KiB turns holds %d turns, want about 10 (2 MiB)", n)
+		t.Fatalf("page of 50 KiB turns holds %d turns, want about 10 (512 KiB)", n)
 	}
 	if !res.HasMore || res.Turns[n-1].TurnID != "turn-28" || res.Turns[0].TurnID != fmt.Sprintf("turn-%02d", 29-n) {
 		t.Fatalf("expected the %d turns right before turn-29 with more remaining, got %v hasMore=%v", n, turnIDs(res.Turns), res.HasMore)
@@ -412,18 +412,18 @@ func TestItemDetailPullRecoversWholeItems(t *testing.T) {
 	}
 
 	// 2. One item detail request returns every byte of the answer.
-	pulled, err := svc.LoadItemDetail(context.Background(), sess.ID, "turn-pull", "a-1")
+	pulled, err := svc.LoadItemDetails(context.Background(), sess.ID, "turn-pull", "a-1")
 	if err != nil {
-		t.Fatalf("LoadItemDetail(a-1): %v", err)
+		t.Fatalf("LoadItemDetails(a-1): %v", err)
 	}
 	if pulled.Item.DetailTruncated || pulled.Item.Text != fullAnswer {
 		t.Fatalf("pulled answer mismatch: truncated=%v len=%d want=%d", pulled.Item.DetailTruncated, len(pulled.Item.Text), len(fullAnswer))
 	}
 
 	// 3. It also returns command output past the per-item output cap.
-	pulledCmd, err := svc.LoadItemDetail(context.Background(), sess.ID, "turn-pull", "cmd-00")
+	pulledCmd, err := svc.LoadItemDetails(context.Background(), sess.ID, "turn-pull", "cmd-00")
 	if err != nil {
-		t.Fatalf("LoadItemDetail(cmd-00): %v", err)
+		t.Fatalf("LoadItemDetails(cmd-00): %v", err)
 	}
 	if pulledCmd.Item.Output != fullCmdOutput {
 		t.Fatalf("command output = %d bytes, want the full %d", len(pulledCmd.Item.Output), len(fullCmdOutput))
@@ -623,7 +623,7 @@ func TestLoadOlderTurnsCompactsHistoricalTraceInOnePass(t *testing.T) {
 	}
 
 	// The 10 older turns fit one page: one TurnsList pass, every turn's
-	// items, command outputs compacted, rollout compaction tokens hydrated.
+	// items, commands closed, rollout compaction tokens hydrated.
 	res, err := svc.LoadOlderTurns(context.Background(), sess.ID, "turn-10")
 	if err != nil {
 		t.Fatalf("LoadOlderTurns: %v", err)
@@ -642,7 +642,7 @@ func TestLoadOlderTurnsCompactsHistoricalTraceInOnePass(t *testing.T) {
 		for _, it := range turn.Items {
 			if it.Kind == "command" {
 				if !it.HasDetail || !it.DetailTruncated || it.Output != "" {
-					t.Fatalf("expected historical command output compacted with HasDetail: %+v", it)
+					t.Fatalf("expected a closed command that can be opened: %+v", it)
 				}
 			}
 			if it.Kind == "compaction" && it.ID == "cmp-08" {
@@ -658,9 +658,10 @@ func TestLoadOlderTurnsCompactsHistoricalTraceInOnePass(t *testing.T) {
 	}
 }
 
-// Opening a session sends its latest 50 turns whole and marks where the
-// earlier ones continue; a shorter session goes whole with nothing marked.
-func TestPageHydrateResultKeepsTheLatestTurnsWhole(t *testing.T) {
+// A session's latest page holds its latest 50 turns, with their steps closed,
+// and marks where the earlier ones continue; a shorter session is all there
+// with nothing marked.
+func TestPageHydrateResultKeepsTheLatestTurns(t *testing.T) {
 	turns := make([]agentproto.HydrateTurn, 60)
 	for i := range turns {
 		turns[i] = agentproto.HydrateTurn{TurnID: fmt.Sprintf("turn-%02d", i), Status: "completed", Items: []agentproto.TurnItem{
@@ -688,28 +689,6 @@ func TestPageHydrateResultKeepsTheLatestTurnsWhole(t *testing.T) {
 	agentsvc.TestPageHydrateResult(&short)
 	if len(short.Turns) != 3 || short.Truncated || short.HasEarlierTurns != nil {
 		t.Fatalf("short session changed: %d turns, truncated=%v", len(short.Turns), short.Truncated)
-	}
-}
-
-// Outputs a step shows without opening it, or is still writing, travel with
-// it, as short ones do.
-func TestDeferLargeOutputsKeepsWhatShows(t *testing.T) {
-	long := strings.Repeat("x", 8<<10)
-	turns := []agentproto.HydrateTurn{{TurnID: "t", Items: []agentproto.TurnItem{
-		{ID: "short", Kind: "command", Status: "completed", Output: "ok"},
-		{ID: "running", Kind: "command", Status: "running", Output: long},
-		{ID: "typed", Kind: "command", Status: "completed", Source: "user_shell", Output: long},
-		{ID: "tool", Kind: "mcp_tool", Status: "completed", Output: long},
-		{ID: "long", Kind: "command", Status: "completed", Output: long},
-	}}}
-	got := agentsvc.DeferLargeOutputs(turns)[0].Items
-	for _, it := range got[:4] {
-		if it.Output == "" || it.DetailTruncated {
-			t.Fatalf("%s lost its output", it.ID)
-		}
-	}
-	if got[4].Output != "" || !got[4].DetailTruncated {
-		t.Fatalf("long output travelled: %d bytes", len(got[4].Output))
 	}
 }
 
@@ -784,7 +763,7 @@ func TestPageStartWalksEverySessionTurnOnce(t *testing.T) {
 	turns[40].TurnID = "turn-40"
 	end, pages, seen := len(turns), 0, 0
 	for end > 0 {
-		start := agentsvc.TestPageStart(turns[:end], 24)
+		start := agentsvc.TestPageStart(turns[:end], 24, agentsvc.FullPage())
 		if start >= end {
 			t.Fatalf("page %d from %d does not move back", pages, end)
 		}

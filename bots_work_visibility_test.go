@@ -240,14 +240,14 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if !a.chatCtrl().AgentSessionEventRequiresRedraw(delta) {
 		t.Fatal("open sidebar detail should keep its session live")
 	}
-	a.showSide(false)
+	a.showSide("")
 	for range 4 {
 		tt.Frame()
 	}
 	if a.chatCtrl().AgentSessionEventRequiresRedraw(delta) {
 		t.Fatal("leaving the Bots side should release the sidebar live preview")
 	}
-	a.showSide(true)
+	a.showSide(kit.WindowKindBots)
 	for range 6 {
 		tt.Frame()
 	}
@@ -395,7 +395,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 		t.Fatal("phone detail should keep its session live")
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-work-phone-detail", ttPhone)
-	a.showSide(false)
+	a.showSide("")
 	for range 4 {
 		ttPhone.Frame()
 	}

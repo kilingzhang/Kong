@@ -76,10 +76,10 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 		ex.renderPatchFiles(c, t, p, tx, blockID, fp.diffView.patch, &fp.diffView.patchUI)
 	case fp.isShowingDiff():
 		ex.renderFilePreviewDiffView(c, args, services)
-	case fp.loading:
+	case fp.load.waiting:
 		kit.ShowLoadingLate(c, ui.Column(c.Key("fp-loading-"+blockID)).Fill().Center().Gap(8)).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
-			ui.Text(c, tx.FilePreviewLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
+			ui.Text(c, fp.loadingText(c, tx)).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Muted)
 		})
 	case fp.kind == fileKindNotFound:
 		ex.renderEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), ex.retryLoadAction(c, p, tx, blockID, fp))
@@ -248,12 +248,45 @@ func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePre
 			ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
 			ex.renderFilePreviewStatusFooter(c, p, tx, previewKey, fp)
 		}
+		ex.renderFilePreviewProblem(c, tx, previewKey, fp)
 	})
 }
 
+const (
+	// loadingCounted is how large a file is of which it shows how much has come.
+	loadingCounted = 1 << 20
+	loadingCounts  = 200 * time.Millisecond
+)
+
+// loadingText tells how much of a large file has come.
+func (fp *filePreviewPane) loadingText(c *ui.Context, tx locales.Messages) string {
+	if on := fp.load.arrived; on != nil {
+		c.After(loadingCounts)
+		if size := on.size.Load(); size >= loadingCounted {
+			return tx.FilePreviewLoadingProgress(kit.FormatByteSize(min(on.arrived.Load(), size)), kit.FormatByteSize(size))
+		}
+	}
+	return tx.FilePreviewLoading()
+}
+
+// renderFilePreviewProblem says that no computer could tell whether the file on
+// screen is as it was.
+func (ex *Controller) renderFilePreviewProblem(c *ui.Context, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	l := &fp.load
+	if l.missed == "" || l.hushed || l.shown == nil || fp.isShowingDiff() {
+		return
+	}
+	kit.ProblemOver{
+		Key: "fp-problem-" + blockID, Message: tx.AgentSessionRefreshFailed(), Detail: pathfmt.ShortenHomeInText(l.missed), Inset: 24,
+		Action: tx.ExplorerRefresh(), OnAction: func() { fp.reload(ex) },
+		Dismiss: tx.AgentDismissNotice(), OnDismiss: func() { l.hushed = true },
+	}.Render(c)
+}
+
 type filePreviewOverflowItem struct {
-	label string
-	run   func()
+	label   string
+	checked bool
+	run     func()
 }
 
 type filePreviewStandardActionOptions struct {
@@ -357,27 +390,36 @@ func (ex *Controller) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx
 	}
 	kit.ApplyTouchPressScale(c, moreBtn, 0.92, ex.host.MotionDisabled(c))
 	moreBtn.Children(func() { (kit.IconRef{Symbol: "ellipsis"}).StandardView(c, p.Muted) })
+	ex.attachPreviewMenu(c, p, moreBtn, "fp-more-"+blockID, tx.FilePreviewMoreActions(), overflowItems)
+}
+
+// attachPreviewMenu opens items from button: as a menu, or on a phone as a
+// sheet named title.
+func (ex *Controller) attachPreviewMenu(c *ui.Context, p kit.Palette, button ui.Element, key, title string, items []filePreviewOverflowItem) {
 	if kit.IsPhoneWorkspace(c) {
-		sheetOpen := ui.Local(c.Root(), "fp-more-sheet-"+blockID, func() bool { return false })
-		moreBtn.OnClick(func() {
+		sheetOpen := ui.Local(c.Root(), key+"-sheet", func() bool { return false })
+		button.OnClick(func() {
 			ex.host.TouchHapticSelection(c)
 			*sheetOpen = !*sheetOpen
 		})
 		surf := ex.host.AgentSurfaces(c.Theme(), p)
-		kit.PhonePopoverOrSheet(c, moreBtn, kit.PhonePopoverSheetOpts{Key: "fp-more-actions-" + blockID, Open: sheetOpen, Title: tx.FilePreviewMoreActions(), SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, button, kit.PhonePopoverSheetOpts{Key: key, Open: sheetOpen, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
 			ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(5).Children(func() {
-				for idx, item := range overflowItems {
+				for idx, item := range items {
 					item := item
-					row := ui.ButtonBase(c.Key("fp-more-row-"+blockID+"-"+strconv.Itoa(idx))).
+					row := ui.ButtonBase(c.Key(key+"-row-"+strconv.Itoa(idx))).
 						FillWidth().MinHeight(46).Padding(8, 14).Radius(11).
 						Background(p.SurfaceSubtle).Border(0.5, p.Border).
-						AlignItems(ui.Center).Justify(ui.Start).Label(item.label)
+						AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(item.label)
 					if row.Pressed() {
 						row.Background(p.Pressed)
 					}
 					kit.ApplyTouchPressScale(c, row, 0.98, ex.host.MotionDisabled(c))
 					row.Children(func() {
 						ui.Text(c, item.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+						if item.checked {
+							kit.CheckIcon.StandardView(c, p.Accent)
+						}
 					})
 					row.OnClick(func() {
 						ex.host.TouchHapticSelection(c)
@@ -388,9 +430,9 @@ func (ex *Controller) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx
 			})
 		})
 	} else {
-		moreBtn.Menu(func(menu *ui.Menu) {
-			for _, item := range overflowItems {
-				if menu.Item(item.label).Chosen() {
+		button.Menu(func(menu *ui.Menu) {
+			for _, item := range items {
+				if menu.Item(item.label).Checked(item.checked).Chosen() {
 					item.run()
 				}
 			}
@@ -402,9 +444,7 @@ func (ex *Controller) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx
 func (ex *Controller) retryLoadAction(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) func() {
 	return func() {
 		ex.renderShellBtn(c, p, "fp-retry-"+blockID, kit.RefreshIcon, tx.AgentRetryAction(), func() {
-			// A retry shows its spinner, also after a load that kept the page.
-			fp.arrival = arriveAtTarget
-			fp.reloadDiskData(ex)
+			fp.reload(ex)
 		})
 	}
 }

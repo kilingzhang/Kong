@@ -158,7 +158,7 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 			return row
 		}
 		sc := ui.ScrollBoth(c.Key("sqlite-scroll-" + blockID + "-" + strconv.Itoa(state.Selected))).FillWidth().Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll)
-		scViewH := sc.LayoutBounds().H
+		scViewH := kit.ScrollViewH(c, sc)
 		rowH := colCache.rowH
 		if rowH < 20 {
 			rowH = max(float32(25), ex.host.ScaledCardMonoFont(kit.FontLabel)*1.4+10)
@@ -171,7 +171,7 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 					ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 					firstRow, lastRow := 0, len(table.Rows)
 					var topPadH, botPadH float32
-					if len(table.Rows) > 40 && scViewH > 0 {
+					if len(table.Rows) > 40 {
 						var active bool
 						firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 34, rowH, 0, len(table.Rows), max(float32(220), scViewH*0.5))
 						if active && firstRow == lastRow && topPadH > 0 {

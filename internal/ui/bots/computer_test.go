@@ -55,6 +55,10 @@ func (a *screenApp) PostUIUpdate(fn func())          { a.queue <- fn }
 func (a *screenApp) CallServerNode(_ context.Context, _, method string, params, out any) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if life, ok := out.(*agentproto.BotLife); ok {
+		*life = a.life
+		return nil
+	}
 	switch in := params.(type) {
 	case agentproto.BotIDInput:
 		*out.(*agentproto.BotScreensResult) = agentproto.BotScreensResult{Screens: slices.Clone(a.screens)}
@@ -268,7 +272,7 @@ func TestComputerViewElsewhere(t *testing.T) {
 	ctl := New(a)
 	tt := showScreen(t, a, ctl, 720, 560)
 	a.pump(t, tt, "the picture", func() bool { return len(ctl.bitmaps) == 1 })
-	if !hasLabel(tt, tx.BotsComputerElsewhere("Keel")+". "+tx.BotsComputerElsewhereNote()) {
+	if !hasLabel(tt, tx.BotsComputerElsewhere(tx.BotsScreenPlace("Keel", "Studio"))+". "+tx.BotsComputerElsewhereNote()) {
 		t.Fatalf("texts = %v", tt.Texts())
 	}
 	shot(tt, "bot-computer-elsewhere.png")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	companionui "kong/internal/ui/chat/companion"
 	mediaui "kong/internal/ui/chat/media"
@@ -97,20 +100,33 @@ func (h *explorerHost) PreviewNodeFS(ctx context.Context, serverID string) previ
 	}
 }
 
-func (h *explorerHost) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error) {
-	return h.a.gwMgr().ReadNodeFileBytes(ctx, serverID, path, maxBytes)
+func (h *explorerHost) ReadNodeFile(ctx context.Context, serverID string, ask kongrpc.FileAsk, dst io.Writer) (kongrpc.FileSent, error) {
+	return h.a.gwMgr().ReadNodeFile(ctx, serverID, ask, dst)
 }
 
-func (h *explorerHost) ReadNodeFileBytesFast(ctx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error) {
-	return h.a.gwMgr().ReadNodeFileBytesFast(ctx, serverID, path, size, maxBytes)
+func (h *explorerHost) ReadNodeImage(ctx context.Context, serverID string, ask kongrpc.ImageAsk, dst io.Writer) (kongrpc.ImagePreviewMeta, bool, error) {
+	return h.a.gwMgr().ReadNodeImage(ctx, serverID, ask, dst)
 }
 
-func (h *explorerHost) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
-	return h.a.gwMgr().FetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
+func (h *explorerHost) FetchNodeMediaToCache(ctx context.Context, file pathfmt.MediaFile) (string, error) {
+	return h.a.gwMgr().FetchNodeMediaToCache(ctx, file)
 }
 
 func (h *explorerHost) RemoteMediaStreamURL(serverID, path string) string {
 	return h.a.gwMgr().RemoteMediaStreamURL(serverID, path)
+}
+
+func (h *explorerHost) RemoteVideoLook(ctx context.Context, serverID, path string) (kongproto.VideoLook, bool, error) {
+	return h.a.gwMgr().RemoteVideoLook(ctx, serverID, path)
+}
+
+func (h *explorerHost) RemoteLightVideoURL(serverID, path string) string {
+	return h.a.gwMgr().RemoteLightVideoURL(serverID, path)
+}
+
+func (h *explorerHost) RemoteVideoProgress(serverID, path string) explorer.VideoProgress {
+	bps, here := h.a.gwMgr().RemoteMediaProgress(serverID, path)
+	return explorer.VideoProgress{Bps: bps, Here: here}
 }
 
 func (h *explorerHost) ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error {
@@ -156,8 +172,9 @@ func (h *explorerHost) ExplorerBlocks() []explorer.BlockRef {
 	return out
 }
 
-func (h *explorerHost) FileServerID(blockID, path string) string {
-	return h.a.chatCtrl().FileServerID(blockID, path)
+func (h *explorerHost) ServerLabel(serverID string) string { return h.a.gwMgr().ServerLabel(serverID) }
+func (h *explorerHost) FileServers(blockID, path string) (serverID, other string) {
+	return h.a.chatCtrl().FileServers(blockID, path)
 }
 
 func (h *explorerHost) SelectedProjectID() string {
@@ -381,7 +398,7 @@ func (h *explorerHost) RevealFileInExplorer(sourceBlockID, projectRoot, targetPa
 		return
 	}
 	if serverID == "" {
-		serverID = h.FileServerID(sourceID, targetClean)
+		serverID, _ = h.FileServers(sourceID, targetClean)
 	}
 	var existingRoot string
 	if rp := ws.EnsureRightPanelPane(rpID); rp != nil {
@@ -443,15 +460,21 @@ func (h *explorerHost) MainWindow() *mygo.Window {
 	return h.a.win
 }
 
-func (h *explorerHost) OpenImagePreview(label string, src ui.ImageSource, w, hPx int, size int64, gifData []byte) {
-	h.a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
-		Label:   label,
-		Src:     src,
-		Width:   w,
-		Height:  hPx,
-		Size:    size,
-		GIFData: gifData,
-	})
+func (h *explorerHost) OpenImagePreview(view explorer.PictureView) {
+	opts := mediaui.ImagePreviewOpenOpts{
+		Label:   view.Label,
+		Src:     view.Src,
+		Width:   view.Width,
+		Height:  view.Height,
+		Size:    view.Size,
+		GIFData: view.GIFData,
+	}
+	if view.Small {
+		opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {
+			return h.a.originalImage(ctx, view.ServerID, view.Path)
+		}
+	}
+	h.a.media().OpenImagePreview(opts)
 }
 
 func (h *explorerHost) OpenVideoLightbox(opts explorer.VideoLightboxOpts) {
@@ -463,6 +486,8 @@ func (h *explorerHost) OpenVideoLightbox(opts explorer.VideoLightboxOpts) {
 		BaseDir:        opts.BaseDir,
 		Borrowed:       opts.Borrowed,
 		BorrowedReturn: opts.OnReturn,
+		WaitDetail:     opts.WaitDetail,
+		Loaded:         opts.Loaded,
 	})
 }
 
@@ -472,6 +497,10 @@ func (h *explorerHost) IsVideoLightboxPlayer(player *ui.VideoPlayer) bool {
 
 func (h *explorerHost) ReleaseBorrowedVideoPlayer(player *ui.VideoPlayer) {
 	h.a.media().ReleaseBorrowedExplorerPlayer(player)
+}
+
+func (h *explorerHost) SwapVideoLightboxPlayer(old, player *ui.VideoPlayer) {
+	h.a.media().SwapBorrowedPlayer(old, player)
 }
 
 func (h *explorerHost) PauseInlineMarkdownVideo() {

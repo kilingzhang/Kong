@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
@@ -126,8 +127,11 @@ func (h *mediaHost) SyncInlineVideoState(muted, loop bool) {
 	h.a.markdown().InlineVideo.Muted = muted
 	h.a.markdown().InlineVideo.Loop = loop
 }
+
+// OpenFilePreviewInSplit opens the file of the video viewer, which only plays
+// files of this device.
 func (h *mediaHost) OpenFilePreviewInSplit(blockID, baseDir, path string) {
-	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: path})
+	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: path, ServerID: localServerID, Attached: true})
 }
 
 func (a *app) isClientLocalAttachmentPath(pth string) bool {
@@ -346,21 +350,37 @@ func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, edi
 				}
 			}
 		} else if a.winLifecycle.runtimeReady && sid != "" && remotePath != "" && a.gwMgr().HasControlBackendFor(sid) {
-			cards := a.toolCards()
 			opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {
-				res, err := cards.ReadNodeImagePreviewBytes(ctx, sid, remotePath, kit.FilePreviewMaxImageSize, false)
-				if err != nil || ctx.Err() != nil || len(res.Data) == 0 || res.Truncated || res.TotalSize > kit.FilePreviewMaxImageSize {
-					return nil, 0, nil
-				}
-				src, err := decodeMarkdownImageBytes(kit.RemotePathExt(remotePath), res.Data)
-				if err != nil {
-					return nil, 0, nil
-				}
-				return src, res.TotalSize, kit.ImagePreviewGIFData(res.Data)
+				return a.originalImage(ctx, sid, remotePath)
 			}
 		}
 	}
 	return opts, mediaui.PictureReady
+}
+
+// originalImage loads the whole of a picture on another computer, from the copy
+// on this device's disk when it has one of that version.
+func (a *app) originalImage(ctx context.Context, serverID, path string) (src ui.ImageSource, size int64, gifData []byte) {
+	var st kongrpc.FSStatOutput
+	err := a.gwMgr().CallServerNode(ctx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
+	if err != nil || !st.Exists || st.IsDir || st.Size > kit.FilePreviewMaxImageSize {
+		return nil, 0, nil
+	}
+	modTime, _ := time.Parse(time.RFC3339, st.ModTime)
+	copied, err := a.gwMgr().FetchNodeMediaToCache(ctx, pathfmt.MediaFile{
+		ServerID: serverID, Path: path, Size: st.Size, ModTime: modTime, MaxBytes: kit.FilePreviewMaxImageSize, FallbackExt: ".img",
+	})
+	if err != nil {
+		return nil, 0, nil
+	}
+	data, err := os.ReadFile(copied)
+	if err != nil {
+		return nil, 0, nil
+	}
+	if src, err = decodeMarkdownImageBytes(kit.RemotePathExt(path), data); err != nil {
+		return nil, 0, nil
+	}
+	return src, int64(len(data)), kit.ImagePreviewGIFData(data)
 }
 
 // agentPreviewMedia opens the preview that fits an attachment.
@@ -551,14 +571,17 @@ func (a *app) newMarkdownImageLoader(serverIDs []string, baseDir string, remoteF
 			return nil, os.ErrNotExist
 		}
 		if remoteFS {
-			for _, sid := range serverIDs {
+			for i, sid := range serverIDs {
 				if !a.gwMgr().HasControlBackendFor(sid) {
 					continue
 				}
 				for _, pth := range candidates {
-					data, totalSize, truncated, _, err := a.toolCards().ReadNodeImageBytes(sid, pth, kit.FilePreviewMaxImageSize)
-					if err == nil && !truncated && totalSize <= kit.FilePreviewMaxImageSize && len(data) > 0 {
-						return decodeMarkdownImageBytes(kit.RemotePathExt(pth), data)
+					if i > 0 && kit.PathInFolder(baseDir, pth) {
+						continue // the folder is on the first computer only
+					}
+					img, err := a.toolCards().ReadNodeImage(context.Background(), sid, pth, "")
+					if err == nil && !img.TooLarge && len(img.Data) > 0 {
+						return decodeMarkdownImageBytes(kit.RemotePathExt(pth), img.Data)
 					}
 				}
 			}
@@ -627,8 +650,8 @@ func (h *voiceHost) HasControlBackendFor(serverID string) bool {
 func (h *voiceHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) error {
 	return h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 }
-func (h *voiceHost) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
-	return h.a.gwMgr().FetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
+func (h *voiceHost) FetchNodeMediaToCache(ctx context.Context, file pathfmt.MediaFile) (string, error) {
+	return h.a.gwMgr().FetchNodeMediaToCache(ctx, file)
 }
 func (h *voiceHost) VoiceOwnerKey(blockID string) string {
 	return h.a.voiceHostOwnerKey(blockID)
@@ -771,6 +794,9 @@ func (h *voiceHost) AttachRecordedAudio(blockID, path string, durMs int64) {
 		DurationMs: durMs,
 		MimeType:   "audio/wav",
 	})
+}
+func (h *voiceHost) WritesDownNotes(blockID string) (string, bool) {
+	return h.a.chatCtrl().BotNoteLocale(h.a.wsCtrl().EnsureLayout().Blocks[blockID])
 }
 func (h *voiceHost) ClearMicDenied(blockID string) {
 	if blockID == "" {

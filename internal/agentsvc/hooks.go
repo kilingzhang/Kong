@@ -67,6 +67,9 @@ type ApprovalRequest struct {
 	DecisionReason          string                        `json:"decision_reason,omitempty"`
 	SuppressAlwaysAllowRule bool                          `json:"suppress_always_allow_rule,omitempty"`
 	PushHooks               []string                      `json:"push_hooks,omitempty"`
+	// SessionGrantKey names what "Allow for session" covers. Kong remembers the
+	// answer itself, for agents whose own "always" may outlive the session.
+	SessionGrantKey string `json:"session_grant_key,omitempty"`
 }
 
 // ApprovalDecision reports whether a SchedulerModule intercepted or allowed an ApprovalRequest.

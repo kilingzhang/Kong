@@ -3,6 +3,7 @@ package workspace
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"slices"
 	"strconv"
 )
 
@@ -10,6 +11,15 @@ func PopulateUIMenuFromActions(menu *ui.Menu, items []kit.ActionSheetItem) {
 	for _, item := range items {
 		if item.Separator {
 			menu.Separator()
+			continue
+		}
+		if r := item.Reactions; r != nil {
+			for _, e := range r.Emoji {
+				on := slices.Contains(r.On, e)
+				if menu.Item(r.Label(e, on)).Checked(on).Chosen() {
+					r.Pick(e, on)
+				}
+			}
 			continue
 		}
 		mi := menu.Item(item.Label)
@@ -188,6 +198,17 @@ func (w *Controller) RenderPhoneActionSheet(
 					item := raw
 					if item.Separator {
 						ui.Box(c).FillWidth().Height(0.5).Margin(3, 8).Background(p.Border).Shrink(0)
+						continue
+					}
+					if item.Reactions != nil {
+						picker := *item.Reactions
+						picker.Side = 48
+						picker.Pick = func(e string, on bool) {
+							w.TouchHapticSelection(c)
+							*open = false
+							item.Reactions.Pick(e, on)
+						}
+						ui.Box(c.Key(key+"-reactions")).FillWidth().Padding(2, 2, 6, 2).Children(func() { picker.Render(c, p, disableMotion) })
 						continue
 					}
 					rowBg := ui.RGBA(255, 255, 255, 0.56)

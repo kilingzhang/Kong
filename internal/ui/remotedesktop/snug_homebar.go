@@ -37,7 +37,7 @@ func (r *Controller) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePal
 	iconSize := min(float32(56), max(float32(44), tileW*0.66))
 
 	sc := ui.Scroll(c.Key("rd-app-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0)
-	scViewH := sc.LayoutBounds().H
+	scViewH := kit.ScrollViewH(c, sc)
 	sc.Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Padding(2, 0, 16, 0).Children(func() {
 			// Compact Grid / A–Z toggle row at top of All Apps.
@@ -137,14 +137,14 @@ func (r *Controller) renderSnugAllAppsAZList(c *ui.Context, sp rdAppModePalette,
 			}
 		})
 	}
-	if len(filtered) > 40 && scViewH > 0 {
+	if len(filtered) > 40 {
 		kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
 			CacheKey:  "rd-az-vchunk",
 			KeySig:    st.appLib.appSearch + "-" + strconv.Itoa(len(filtered)),
 			Total:     len(letterGroups),
 			ChunkSize: 1,
-			ScrollY:   st.appStage.appAllScroll.Y,
-			SectionY:  38,
+			Scroll:    &st.appStage.appAllScroll,
+			ListY:     38,
 			ViewH:     scViewH,
 			Gap:       12,
 			FillWidth: true,
@@ -180,7 +180,7 @@ func (r *Controller) renderSnugAllAppsGrid(c *ui.Context, sp rdAppModePalette, s
 	}
 	firstRow, lastRow := 0, numRows
 	var topPadH, botPadH float32
-	if numRows > 10 && scViewH > 0 {
+	if numRows > 10 {
 		var active bool
 		firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(st.appStage.appAllScroll.Y, scViewH, 38, gridRowH, 12, numRows, max(float32(260), scViewH*0.6))
 		if active && firstRow == lastRow && topPadH > 0 {

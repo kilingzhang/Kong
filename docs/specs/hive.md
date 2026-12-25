@@ -83,6 +83,7 @@ Visual design stays Kong's (T3 Code surfaces and [DESIGN.md](../../DESIGN.md)). 
 - **Title**: a room is named after the goal's first phrase, about 32 characters at most, with no model call. An agent that opens one gives it a title.
 - **How the job is done**: **Split the work** (the default) or **Each on their own** (4.7).
 - **Who starts**: the opener alone, by default. An agent that opens a room may name more starters. They are woken together: the opener splits the job and puts the parts on the list; the others read up meanwhile, take a part as soon as there is one for them, and change no files before they have taken one.
+- **The person's task**: a room works on the task ([tasks.md](tasks.md) 8) of the chat it lives in, and a new hive can be started with one. Members are told the task's title and address with the goal. A room a Bot opens works on the task its goal names.
 - **What the opener is told**: if the job splits into parts, put them on the list and take one, and the others are woken for the rest. If it does not split, do it alone, and before finishing have another member look over the result.
 - **When an agent opens one**: `room_open` tells agents to open a room rather than use their own subagents when the person asks for several agents to work together, or when the job needs different agents or another computer. Quick lookups inside an agent's own work stay with its own subagents, since a room starts sessions and costs more.
 - **An agent opening a room**: an agent gets a room's tools only when a turn starts, so the turn in which it calls `room_open` has none of them. `room_open` tells it to end that turn at once, and Kong wakes it as soon as the turn ends, with the tools and the room's brief.
@@ -157,7 +158,7 @@ Rooms that change no files, such as Each on their own, work in the project folde
 - **Two failures**: when the same check fails twice in a row on one task, the organizer asks another member, preferring one on a different engine and with nothing to do, to look at the approach with fresh eyes: a wake with the task and the failing output, asking it to tell the holder what it sees and not to take the task over. Kong notes this on the task. It happens once per task. This replaces Swarm's promotion to plan review.
 - **The final review**: when every task is done (and, with own copies, merged), one member checks the whole, in its own copy moved up to the room branch (in a shared folder, in the project folder): it puts right what does not hold together, runs the project's checks, and finishes with `room_task done` and no task, its conclusion as the result: the point in one sentence on a line of its own, then what the person needs to know. With own copies, what the reviewer put right is merged into the room branch first.
 - **Who reviews**: the reachable member that did the fewest tasks, preferring one on a different engine from the member that did the most. A reviewer that stops without finishing is reminded once; when it stops again, the review is handed to the next member. A reviewer that cannot go on, goes out of reach, or whose session is gone hands it on too. With nobody left to review, the room pauses for the person, and the review starts again when they let it go on. A task added, or a merge that conflicts, during the review takes the room back to work, and the review starts over once everything is done again.
-- **Finished**: once the review is done the room is finished. It shows its conclusion, its checks, and its diff, and waits for the person.
+- **Finished**: once the review is done the room is finished. It shows its conclusion, its checks, and its diff, and waits for the person. The task it works on gets the conclusion as a comment, and the checks.
 
 ### 4.7 Each on their own
 
@@ -200,6 +201,7 @@ Rooms and their member sessions survive a Kong restart. Stopping Kong leaves the
   - Ending or deleting the room pauses the Goal. A Goal the person paused stays paused when the room wakes its lead.
   - The room view shows the Goal above its composer with Pause, Resume, and Clear, and `/goal` typed there goes to the lead's chat.
 - Orchestrator is unchanged.
+- **Tasks**: the room's list is for its members; the person's task ([tasks.md](tasks.md)) has the room as a link, with how it stands. The details panel shows the task under Works on.
 - A scheduled task or a Bot routine opens a room through the tools; rooms have no scheduling of their own.
 - Finished rooms follow the normal retention of their member sessions. Nothing is deleted on its own.
 
@@ -340,7 +342,7 @@ A room is its records, in order. Its state is worked out from them by fixed rule
 ### 8.3 Wire
 
 - `agentproto`: `Room`, `RoomRecord` (with one body per kind), `RoomTask`, `RoomMember`, `RoomDelta`, `RoomDiff`, and the lineage kind `room_member` in place of `swarm_child`.
-- `kongd`: `agent.room.list`, `agent.room.open`, `agent.room.say`, `agent.room.task` (add, assign, answer), `agent.room.members` (invite, remove), `agent.room.pause`, `agent.room.resume`, `agent.room.end`, `agent.room.delete` (7.3; every client hears it as `agent_room_changed` with the state `deleted`), `agent.room.delta` (records after a position, at most 32 KiB per frame), `agent.room.diff` (4.5), and `agent.room.bring` (4.5, the person only, never through `kong_api`); `agent.session.check` (Have another agent check: the session, and optionally the agent and model to check with).
+- `kongd`: `agent.room.list`, `agent.room.open`, `agent.room.say`, `agent.room.task` (add, assign, answer), `agent.room.members` (invite, remove), `agent.room.pause`, `agent.room.resume`, `agent.room.end`, `agent.room.delete` (7.3; every client hears it as `agent_room_changed` with the state `deleted`), `agent.room.delta` (records after a position, at most 512 KiB per frame), `agent.room.diff` (4.5), and `agent.room.bring` (4.5, the person only, never through `kong_api`); `agent.session.check` (Have another agent check: the session, and optionally the agent and model to check with).
 
 ## 9. Code ownership
 

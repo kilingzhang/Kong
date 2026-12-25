@@ -53,6 +53,10 @@ func (s *Server) lentProject(ctx context.Context, p kongproto.Principal, auth ko
 	if apiErr != nil {
 		return lentProject{}, apiErr
 	}
+	return s.projectOfLease(ctx, lease, mountRoot), nil
+}
+
+func (s *Server) projectOfLease(ctx context.Context, lease *wsfs.Lease, mountRoot string) lentProject {
 	home, _ := os.UserHomeDir()
 	extras := lease.SharedRoots()
 	return lentProject{
@@ -60,7 +64,19 @@ func (s *Server) lentProject(ctx context.Context, p kongproto.Principal, auth ko
 		lease:   lease,
 		toHost:  mountpath.ToHost(mountRoot, lease.RootPath, extras),
 		toMount: mountpath.ToMount(mountRoot, lease.RootPath, extras),
-	}, nil
+	}
+}
+
+// setup is what the project asks of an agent of engine that works in the mount.
+func (p lentProject) setup(engine string) kongproto.ProjectSetup {
+	out := p.Read(engine).Wire()
+	// These are for commands that run here.
+	env := out.Env
+	out = mountpath.Value(p.toMount, out)
+	out.Env = env
+	out.Rules = p.toMount.Text(p.Rules(engine))
+	out.Withheld = projectsetup.HeldBack(p.Root)
+	return out
 }
 
 func (s *Server) handleProjectSetup(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -72,14 +88,7 @@ func (s *Server) handleProjectSetup(ctx context.Context, p kongproto.Principal, 
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	out := project.Read(in.Engine).Wire()
-	// These are for commands that run here.
-	env := out.Env
-	out = mountpath.Value(project.toMount, out)
-	out.Env = env
-	out.Rules = project.toMount.Text(project.Rules(in.Engine))
-	out.Withheld = projectsetup.HeldBack(project.Root)
-	return out, nil
+	return project.setup(in.Engine), nil
 }
 
 func (s *Server) handleProjectHook(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -116,12 +125,12 @@ func (s *Server) handleProjectHook(ctx context.Context, p kongproto.Principal, p
 		})
 		return nil
 	}
-	changed, _, _ := project.lease.CaptureChangesDuring(run)
+	changed, gen, _ := project.lease.CaptureChangesDuring(run)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	out.Stdout, out.Stderr = project.toMount.Text(out.Stdout), project.toMount.Text(out.Stderr)
-	out.ChangedPaths = changed
+	out.ChangedPaths, out.WorkspaceGen = changed, gen
 	return out, nil
 }
 

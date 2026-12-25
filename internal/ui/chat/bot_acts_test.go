@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 
 	"kong/internal/agentproto"
@@ -50,5 +51,30 @@ func TestBotActsNoteTheBotsOwnFiles(t *testing.T) {
 	got = lines("/state/bots/b1", ran("1", "ls /state/bots/b1/memory"), ran("2", "go test ./..."))
 	if len(got) != 1 || got[0] != tx.BotsDidWork() {
 		t.Fatalf("its own files and real work: %q", got)
+	}
+}
+
+// What the bot does with Kong's tools never shows as the name of one.
+func TestBotActsNeverNameATool(t *testing.T) {
+	tx := locales.In("en")
+	step := func(name, args, status string) *AgentRenderItem {
+		return &AgentRenderItem{ID: name + args, Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: name, Query: args, Status: status, Completed: true}
+	}
+	for _, name := range agentproto.CtrlMCPDirectToolNames() {
+		for _, args := range []string{`{}`, `{"action":"add","content":"likes tea"}`, `{"action":"search"}`, `{"action":"save"}`, `{"action":"set","when":"always"}`} {
+			for _, status := range []string{"completed", "failed"} {
+				for _, act := range botActs(tx, "", "/state/bots/b1", []*AgentRenderItem{step(name, args, status)}, true) {
+					for _, line := range append(act.steps, act.text) {
+						if strings.Contains(line, "ctrlmcp") || strings.Contains(line, "_") {
+							t.Errorf("%s %s %s reads %q", name, args, status, line)
+						}
+					}
+				}
+			}
+		}
+	}
+	kept := botActs(tx, "", "/state/bots/b1", []*AgentRenderItem{step("bot_memory", `{"action":"add","content":"likes tea"}`, "completed")}, true)
+	if len(kept) != 1 || kept[0].text != tx.BotsDidNote() {
+		t.Errorf("remembering reads %+v", kept)
 	}
 }

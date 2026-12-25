@@ -18,7 +18,7 @@ func (s *Service) createScheduledTaskSession(ctx context.Context, task agentprot
 		UserSelection: task.UserSelection,
 		ProjectID:     task.ProjectID, ProjectHost: task.ProjectHost, Title: task.Title, Engine: task.Engine, Model: task.Model,
 		ReasoningEffort: task.ReasoningEffort, ServiceTier: task.ServiceTier,
-		RuntimeMode: task.RuntimeMode, ScheduledTaskID: task.ID,
+		RuntimeMode: task.RuntimeMode, ScheduledTaskID: task.ID, Issue: issueOfRun(task),
 	}
 	workspace := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
 	if workspace.Type == agentproto.ScheduledWorkspaceExistingWorktree {

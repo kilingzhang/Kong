@@ -32,7 +32,10 @@ type LaunchParams struct {
 	LaunchArgs        string
 	// ProjectSettings are settings of the project that the CLI does not find by
 	// itself. Those of LaunchArgs win over them, and lists of both count.
-	ProjectSettings       map[string]any
+	ProjectSettings map[string]any
+	// SettingsWithheld tells that Cwd does not show the project's settings
+	// files, so nobody has to look for them there.
+	SettingsWithheld      bool
 	CustomModels          []string
 	RuntimeMode           string
 	BypassAvailability    BypassAvailability
@@ -45,8 +48,10 @@ type LaunchParams struct {
 	ResumeSessionAt       string
 	ForkSession           bool
 	DeveloperInstructions string
-	NoSessionPersistence  bool
-	SettingSources        string
+	// SystemPrompt takes the place of the CLI's own system prompt.
+	SystemPrompt         string
+	NoSessionPersistence bool
+	SettingSources       string
 }
 
 // RuntimeModeToPermissionMode maps a canonical runtime mode to Claude CLI
@@ -188,7 +193,11 @@ func BuildLaunchSpec(p LaunchParams) transport.LaunchSpec {
 	if alias := PinnedCustomModelAlias(p.Model, p.CustomModels); alias != "" {
 		settingsEnv["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = alias
 	}
-	if shouldOverrideToolSearch(p.Env, settingsEnv, p.ConfigDir, p.Cwd) {
+	settingsDir := p.Cwd
+	if p.SettingsWithheld {
+		settingsDir = ""
+	}
+	if shouldOverrideToolSearch(p.Env, settingsEnv, p.ConfigDir, settingsDir) {
 		settingsEnv["ENABLE_TOOL_SEARCH"] = "true"
 	}
 	if len(settingsEnv) > 0 {
@@ -245,6 +254,9 @@ func BuildLaunchSpec(p LaunchParams) transport.LaunchSpec {
 		if d := strings.TrimSpace(pdir); d != "" {
 			args = append(args, "--plugin-dir", d)
 		}
+	}
+	if system := strings.TrimSpace(p.SystemPrompt); system != "" {
+		args = append(args, "--system-prompt", system)
 	}
 	var appendParts []string
 	if devInstr := strings.TrimSpace(p.DeveloperInstructions); devInstr != "" {
@@ -391,7 +403,9 @@ type ParsedLaunchArgs struct {
 	appendSystemPrompt         string
 	appendSystemPromptFileText string
 	SettingsMap                map[string]any
-	passthroughArgs            []string
+	// Model is what `--model` names. The flag is passed on as well.
+	Model           string
+	passthroughArgs []string
 }
 
 func splitShellArgs(raw string) []string {
@@ -541,6 +555,14 @@ func ParseLaunchArgs(raw, cwd string) ParsedLaunchArgs {
 					for sk, sv := range m {
 						res.SettingsMap[sk] = sv
 					}
+				}
+			}
+		case "--model":
+			res.passthroughArgs = append(res.passthroughArgs, tok)
+			if v, ok := nextVal(); ok {
+				res.Model = strings.TrimSpace(v)
+				if !hasInline {
+					res.passthroughArgs = append(res.passthroughArgs, v)
 				}
 			}
 		default:

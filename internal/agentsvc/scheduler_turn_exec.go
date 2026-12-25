@@ -89,6 +89,9 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	// A bot's chat carries who the bot is and its files on every turn, and a
 	// session it started carries its AGENTS.md.
 	if blk, ok := s.botTurnBlock(sess); ok {
+		if character := s.botCharacterApart(sess); character != "" {
+			plan.AppendContext = append(plan.AppendContext, character)
+		}
 		plan.AppendContext = append(plan.AppendContext, blk)
 	} else if blk, ok := s.botWorkBlock(ctx, sess); ok {
 		plan.AppendContext = append(plan.AppendContext, blk)
@@ -301,6 +304,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			clearPendingWake()
 		}
 		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
+		s.issueTurnBegan(sessionID, started)
 		if !started {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
 			retErr = s.noteMemberTurnNotStarted(ctx, sessionID, retErr)
@@ -362,15 +366,17 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 
 	var err error
 	if sess.ProjectHost != "" {
-		if sess, proj, err = s.takeProjectFolder(ctx, sess, sess.RuntimeModeFor(opts.RuntimeMode)); err != nil {
+		if sess, proj, err = s.lendFolder(ctx, sess, sess.RuntimeModeFor(opts.RuntimeMode)); err != nil {
 			s.diagOperationFailure("turn.start_failed", "project_folder", sess, err)
 			return agentproto.Session{}, "", err
 		}
 	}
 	cwd := s.resolveSessionCwd(sess, proj)
-	if _, err := os.Stat(cwd); err != nil {
-		s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
-		return agentproto.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
+	if !sess.BorrowsProject() { // Its computer has just lent the folder.
+		if _, err := os.Stat(cwd); err != nil {
+			s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
+			return agentproto.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
+		}
 	}
 	if !opts.IsSchedulerTurn {
 		opts.Skills = s.ResolveInlinePromptSkills(cwd, prompt, opts.Skills)
@@ -384,7 +390,11 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return setup.abortedSess, "", nil
 	}
 	sess, proj, cwd = setup.sess, setup.proj, setup.cwd
+	setup.plan.UserTurnContext = append(setup.plan.UserTurnContext, s.issueForTurn(ctx, sess, prompt, agentproto.EngineForProfile(setup.effProfile), opts)...)
 	if sess, err = s.attachSessionWorkspace(ctx, sess, setup.effRuntime); err != nil {
+		if isFolderSilent(err) && waitsForFolder(sess) {
+			return sess, "", err
+		}
 		if tErr := translation.apply(&prompt, &opts); tErr != nil {
 			return sess, "", tErr
 		}
@@ -579,9 +589,18 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 	lower := strings.ToLower(name)
 	canonical := func(s string) (string, bool) {
 		switch s {
+		case agentproto.CtrlMCPToolTask:
+			// Bare, it is an agent's own tool for its subagents.
+			return s, s != lower
 		case "goal_complete",
 			"bot_report",
 			"bot_offer",
+			"bot_react",
+			"bot_progress",
+			"bot_memory",
+			"bot_life",
+			"bot_photo",
+			"bot_voice",
 			"routine",
 			"apps",
 			"app_call",

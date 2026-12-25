@@ -24,8 +24,9 @@ func zzStep(i int) agentproto.TurnItem {
 	return agentproto.TurnItem{ID: fmt.Sprintf("s-%03d", i), Kind: "command", Command: fmt.Sprintf("go test ./mod%03d", i), Output: "ok", Status: "completed"}
 }
 
-// A turn too large for one page shows its newest steps. The earlier ones
-// load only when the person scrolls up to them with the turn open.
+// A turn too large for one page shows its newest steps, and the page before
+// them follows by itself. The rest load only when the person scrolls up to
+// them with the turn open.
 func TestEarlierStepsLoadAsThePersonScrollsUp(t *testing.T) {
 	const total, batch = 120, 40
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
@@ -96,46 +97,44 @@ func TestEarlierStepsLoadAsThePersonScrollsUp(t *testing.T) {
 		}
 	}
 	settle()
-	if calls.Load() != 0 {
-		t.Fatalf("a closed turn loaded %d times", calls.Load())
+	if calls.Load() != 1 {
+		t.Fatalf("a closed turn loaded %d more pages, want the one before it", calls.Load())
 	}
 
 	sv.Disclosures.WorkedFor = map[string]bool{"t1": true}
 	sv.Disclosures.DisclosureExpandSeq++
 	sv.ContentSeq++
 	settle()
-	if calls.Load() != 0 {
-		t.Fatalf("opening the steps loaded %d times before scrolling", calls.Load())
+	if calls.Load() != 1 {
+		t.Fatalf("opening the steps loaded %d times before scrolling", calls.Load()-1)
 	}
 	vp := pv.MdLayout.ChatViewportBounds
 	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 	pv.Creating.PinnedBottom, pv.Scroll.Y = true, 1e9
 	settle()
-	if calls.Load() != 0 {
-		t.Fatalf("at the bottom it loaded %d times", calls.Load())
+	if calls.Load() != 1 {
+		t.Fatalf("at the bottom it loaded %d times", calls.Load()-1)
 	}
-	for i := 0; i < 80 && calls.Load() == 0; i++ {
+
+	// A refresh carries the newest batch again; what was loaded stays, and
+	// what was not still waits.
+	before := len(sv.Items)
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(hydrate, false, false)
+	settle()
+	if len(sv.Items) != before || calls.Load() != 1 {
+		t.Fatalf("a refresh changed %d rows into %d and loaded %d times", before, len(sv.Items), calls.Load()-1)
+	}
+
+	for i := 0; i < 160 && calls.Load() == 1; i++ {
 		tt.Wheel(cx, cy, 0, -200)
 		settle()
 	}
-	if calls.Load() != 1 {
-		t.Fatalf("scrolling up to the row loaded %d times, want 1", calls.Load())
+	if calls.Load() != 2 {
+		t.Fatalf("scrolling up to the row loaded %d times, want 1", calls.Load()-1)
 	}
 	settle()
 	if pv.Scroll.Y < 200 {
 		t.Errorf("the view did not hold its place: y=%.0f", pv.Scroll.Y)
-	}
-	settle()
-	if calls.Load() != 1 {
-		t.Fatalf("loaded %d times without scrolling", calls.Load())
-	}
-
-	// A refresh carries the newest batch again; what was loaded stays.
-	before := len(sv.Items)
-	a.chatCtrl().ApplyAgentHydrateResultWithOptions(hydrate, false, false)
-	settle()
-	if len(sv.Items) != before {
-		t.Fatalf("a refresh changed %d rows into %d", before, len(sv.Items))
 	}
 
 	for i := 0; i < 400 && sv.OlderPull.EarlierSteps["t1"] != nil; i++ {

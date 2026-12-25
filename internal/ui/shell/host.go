@@ -314,7 +314,7 @@ type Host interface {
 	SetLanguage(lang string)
 	RefreshMain()
 	OpenMainWindow()
-	OpenSettings()
+	OpenSettingsOnPage()
 	UnhideForSettings()
 	InvalidateSettingsWindow()
 	InvalidateAllWindows()

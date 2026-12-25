@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"math"
 	"os"
@@ -107,10 +106,14 @@ func TestFilePreviewImageHashReload(t *testing.T) {
 	}
 	fp := &filePreviewPane{}
 	fp.openTarget(ex, kit.FilePreviewTarget{Path: imgPath}, dir)
-	if fp.kind != fileKindImage || !fp.mediaView.hasImgHash || fp.mediaView.imgHash != sha256.Sum256(svgRed) {
-		t.Fatalf("expected filePreviewPane image loaded with red hash, got kind=%v hasHash=%v", fp.kind, fp.mediaView.hasImgHash)
+	if fp.kind != fileKindImage || fp.mediaView.imgSrc == nil {
+		t.Fatalf("expected filePreviewPane image loaded, got kind=%v", fp.kind)
 	}
 	fpFirstSrc := fp.mediaView.imgSrc
+	fp.openTarget(ex, kit.FilePreviewTarget{Path: imgPath}, dir)
+	if fp.mediaView.imgSrc != fpFirstSrc {
+		t.Fatal("an unchanged picture was shown anew")
+	}
 	if err := os.WriteFile(imgPath, svgBlue, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +121,7 @@ func TestFilePreviewImageHashReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp.openTarget(ex, kit.FilePreviewTarget{Path: imgPath}, dir)
-	if fp.mediaView.imgHash != sha256.Sum256(svgBlue) || fp.mediaView.imgSrc == fpFirstSrc {
+	if fp.mediaView.imgSrc == fpFirstSrc {
 		t.Fatalf("expected filePreviewPane.openTarget to reload image when content hash changes despite identical size/mtime")
 	}
 }

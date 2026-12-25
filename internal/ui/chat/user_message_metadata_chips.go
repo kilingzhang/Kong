@@ -51,7 +51,6 @@ func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessa
 				if !ok {
 					return
 				}
-				tgt.ServerID = location.ServerID
 				a.Host.TouchHapticSelection(c)
 				a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, tgt)
 				c.Services().Invalidate()

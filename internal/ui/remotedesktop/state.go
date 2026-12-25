@@ -417,6 +417,7 @@ type rdResidencyState struct {
 	reconnectSeq       uint64
 	reconnectNextAt    time.Time
 	reconnectWake      chan struct{}
+	attachedAt         time.Time // when the stream began that is shown now
 	lastDisconnectErr  string
 }
 

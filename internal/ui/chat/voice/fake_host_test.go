@@ -2,10 +2,10 @@ package voice
 
 import (
 	"context"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -13,33 +13,39 @@ import (
 type fakeHost struct {
 	stateDir string
 	drafts   map[string]DraftSnapshot
+	// writesDown is the locale audio notes are written down in, nil for not at all.
+	writesDown *string
+	attached   []string
+	commits    []DraftCommit
 }
 
-func (f *fakeHost) RuntimeReady() bool                                    { return false }
-func (f *fakeHost) RunOnMain(fn func())                                   { fn() }
-func (f *fakeHost) InvalidateAllWindows()                                 {}
-func (f *fakeHost) StateDir() string                                      { return f.stateDir }
-func (f *fakeHost) Window() *mygo.Window                                  { return nil }
-func (f *fakeHost) IsDesktopPlatform() bool                               { return false }
-func (f *fakeHost) GlassMaterial() bool                                   { return true }
-func (f *fakeHost) BottomInset() float32                                  { return 0 }
-func (f *fakeHost) PreferBuiltInMic() bool                                { return false }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool                           { return false }
-func (f *fakeHost) MotionDisabled(*ui.Context) bool                       { return true }
-func (f *fakeHost) Tx(*ui.Context) locales.Messages                       { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                                 { return locales.In("en") }
-func (f *fakeHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones  { return kit.AgentChatTones(0, t, p) }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)                      {}
-func (f *fakeHost) TouchHapticLight(*ui.Context)                          {}
-func (f *fakeHost) TouchHapticMedium(*ui.Context)                         {}
-func (f *fakeHost) PauseAllVideoPreviews()                                {}
-func (f *fakeHost) UsesGatewayFS(string) bool                             { return false }
-func (f *fakeHost) CanOpenInLocalHostShell(string) bool                   { return false }
-func (f *fakeHost) HasControlBackendFor(string) bool                      { return false }
+func (f *fakeHost) RuntimeReady() bool              { return false }
+func (f *fakeHost) RunOnMain(fn func())             { fn() }
+func (f *fakeHost) InvalidateAllWindows()           {}
+func (f *fakeHost) StateDir() string                { return f.stateDir }
+func (f *fakeHost) Window() *mygo.Window            { return nil }
+func (f *fakeHost) IsDesktopPlatform() bool         { return false }
+func (f *fakeHost) GlassMaterial() bool             { return true }
+func (f *fakeHost) BottomInset() float32            { return 0 }
+func (f *fakeHost) PreferBuiltInMic() bool          { return false }
+func (f *fakeHost) UseTouchUI(*ui.Context) bool     { return false }
+func (f *fakeHost) MotionDisabled(*ui.Context) bool { return true }
+func (f *fakeHost) Tx(*ui.Context) locales.Messages { return locales.In("en") }
+func (f *fakeHost) Msg() locales.Messages           { return locales.In("en") }
+func (f *fakeHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
+	return kit.AgentChatTones(0, t, p)
+}
+func (f *fakeHost) TouchHapticSelection(*ui.Context)    {}
+func (f *fakeHost) TouchHapticLight(*ui.Context)        {}
+func (f *fakeHost) TouchHapticMedium(*ui.Context)       {}
+func (f *fakeHost) PauseAllVideoPreviews()              {}
+func (f *fakeHost) UsesGatewayFS(string) bool           { return false }
+func (f *fakeHost) CanOpenInLocalHostShell(string) bool { return false }
+func (f *fakeHost) HasControlBackendFor(string) bool    { return false }
 func (f *fakeHost) CallServerNode(context.Context, string, string, any, any) error {
 	return nil
 }
-func (f *fakeHost) FetchNodeMediaToCache(context.Context, string, string, int64, time.Time, int64, string) (string, error) {
+func (f *fakeHost) FetchNodeMediaToCache(context.Context, pathfmt.MediaFile) (string, error) {
 	return "", nil
 }
 func (f *fakeHost) VoiceOwnerKey(blockID string) string      { return kit.SanitizeOwnerKey(blockID) }
@@ -50,13 +56,23 @@ func (f *fakeHost) VoiceDraftSnapshot(blockID string) DraftSnapshot {
 	}
 	return DraftSnapshot{BlockID: blockID, OwnerKey: blockID + ":s1"}
 }
-func (f *fakeHost) CollectContextualTerms(string) []string               { return nil }
-func (f *fakeHost) ApplyTranscribedDraft(DraftCommit)                    {}
-func (f *fakeHost) AttachRecordedAudio(string, string, int64)            {}
-func (f *fakeHost) ClearMicDenied(string)                                {}
-func (f *fakeHost) SetMicDenied(string, bool, string)                    {}
-func (f *fakeHost) VoiceThreadTitle(tx locales.Messages, _ string) string { return tx.MobileVoiceReturnToThread() }
-func (f *fakeHost) IsComposerBlockVisibleOnScreen(string) bool           { return false }
-func (f *fakeHost) NavigateToVoiceBlock(string)                          {}
+func (f *fakeHost) CollectContextualTerms(string) []string { return nil }
+func (f *fakeHost) ApplyTranscribedDraft(d DraftCommit)    { f.commits = append(f.commits, d) }
+func (f *fakeHost) AttachRecordedAudio(_, path string, _ int64) {
+	f.attached = append(f.attached, path)
+}
+func (f *fakeHost) WritesDownNotes(string) (string, bool) {
+	if f.writesDown == nil {
+		return "", false
+	}
+	return *f.writesDown, true
+}
+func (f *fakeHost) ClearMicDenied(string)             {}
+func (f *fakeHost) SetMicDenied(string, bool, string) {}
+func (f *fakeHost) VoiceThreadTitle(tx locales.Messages, _ string) string {
+	return tx.MobileVoiceReturnToThread()
+}
+func (f *fakeHost) IsComposerBlockVisibleOnScreen(string) bool { return false }
+func (f *fakeHost) NavigateToVoiceBlock(string)                {}
 
 var _ Host = (*fakeHost)(nil)

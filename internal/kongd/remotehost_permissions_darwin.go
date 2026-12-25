@@ -20,8 +20,11 @@ func remoteHostDefaultPermissions() kongproto.RemoteHostPermissionChecker {
 }
 
 func remoteHostPermissionflow(p kongproto.RemoteHostPermission) permissionflow.Permission {
-	if p == kongproto.RemoteHostPermissionScreenRecording {
+	switch p {
+	case kongproto.RemoteHostPermissionScreenRecording:
 		return permissionflow.ScreenRecording
+	case permissionFullDisk:
+		return permissionflow.FullDiskAccess
 	}
 	return permissionflow.Accessibility
 }

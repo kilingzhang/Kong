@@ -460,6 +460,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	incoming = kongproto.CloneNodeConfig(incoming)
 	pluginAbsent := nodeTranslationPluginZero(incoming.Translation.Plugin)
 	aiAbsent := nodeAIConfigZero(incoming.AI)
+	limitsRefreshAbsent := incoming.Usage.LimitsRefreshMinutes == 0
 	secIn, apiErr := extractAndValidateNodeConfigInputs(&incoming)
 	if apiErr != nil {
 		return kongproto.NodeConfig{}, apiErr
@@ -500,6 +501,9 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	if aiAbsent {
 		incoming.AI = kongproto.CloneNodeConfig(cur).AI
 	}
+	if limitsRefreshAbsent {
+		incoming.Usage.LimitsRefreshMinutes = cur.Usage.LimitsRefreshMinutes
+	}
 	// Keep local onboarding completion monotonic across partial or older-client updates.
 	if cur.OnboardingCompleted {
 		incoming.OnboardingCompleted = true
@@ -519,6 +523,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		return cur, nil
 	}
 	proxyChanged := cur.Proxy != incoming.Proxy
+	limitsRefreshChanged := cur.Usage != incoming.Usage
 	incoming.Revision = cur.Revision + 1
 	incoming.UpdatedAtUnixMs = time.Now().UnixMilli()
 	if err := s.saveNodeConfigLocked(incoming); err != nil {
@@ -556,6 +561,9 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 	}
 
 	s.followCLIUpdatePolicy(ctx)
+	if limitsRefreshChanged {
+		s.retimeUsageLimitsRefresh()
+	}
 
 	var probe statusProbe
 	if netChanged || proxyChanged {

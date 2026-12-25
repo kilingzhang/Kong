@@ -13,10 +13,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	mobileclient "kong/internal/client/mobile"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
@@ -363,7 +361,7 @@ func (h *shellHost) UnhideForSettings() {
 	h.a.backgrounded = false
 	h.a.shell().UpdateDockVisibility()
 }
-func (h *shellHost) OpenSettings()              { h.a.openSettings() }
+func (h *shellHost) OpenSettingsOnPage()        { h.a.settingsCtrl().OpenOnPage() }
 func (h *shellHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
 func (h *shellHost) RunOnMain(fn func())        { h.a.agentRunOnMain(fn) }
 func (h *shellHost) RunHubUIUpdate(fn func())   { h.a.gwMgr().RunHubUIUpdate(fn) }
@@ -446,7 +444,7 @@ func (a *app) showDevicesSettings() {
 	a.auxScrolls.serverScroll.ScrollTo(0, 0, ui.Animation{})
 	a.backgrounded = false
 	a.shell().UpdateDockVisibility()
-	a.openSettings()
+	a.settingsCtrl().OpenOnPage()
 	a.subsystems.devices.DiscoverRemoteHostsAsync()
 }
 
@@ -796,187 +794,6 @@ func (h *shellHost) UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) shellui.Mar
 
 func (h *shellHost) DefaultOpenInApp() string {
 	return h.a.prefs.Interface.DefaultOpenInApp
-}
-
-func (a *app) mobileRuntime() *mobileclient.Controller {
-	if a.subsystems.mobile == nil {
-		a.subsystems.mobile = mobileclient.NewController(&mobileRuntimeHost{a: a})
-	}
-	return a.subsystems.mobile
-}
-
-type mobileRuntimeHost struct {
-	a *app
-}
-
-func (h *mobileRuntimeHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *mobileRuntimeHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
-func (h *mobileRuntimeHost) AllowQuit() bool         { return h.a.allowQuit }
-func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.Gen }
-func (h *mobileRuntimeHost) AgentStateDir() string   { return h.a.chatCtrl().AgentStateDir() }
-func (h *mobileRuntimeHost) CurrentLocale() string   { return h.a.currentLocale() }
-func (h *mobileRuntimeHost) Msg() locales.Messages   { return h.a.msg() }
-func (h *mobileRuntimeHost) BackgroundKeepAliveEnabled() bool {
-	return h.a.prefs.Network.BackgroundKeepAlive
-}
-func (h *mobileRuntimeHost) RecordDiag(category, event string, fields map[string]any) {
-	h.a.shell().RecordDiag(category, event, fields)
-}
-func (h *mobileRuntimeHost) RunUI(fn func())       { h.a.gwMgr().RunHubUIUpdate(fn) }
-func (h *mobileRuntimeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
-func (h *mobileRuntimeHost) MarkVisibleActiveSessionRead() {
-	h.a.chatCtrl().MarkVisibleActiveSessionRead()
-}
-func (h *mobileRuntimeHost) OnMobileCaptureEvent(event string, at time.Time) {
-	h.a.shell().OnMobileCaptureEvent(event, at)
-}
-func (h *mobileRuntimeHost) ActiveRemoteHostConnectionCount() int {
-	if h.a.server.Connected || h.a.server.Connecting {
-		return 1
-	}
-	if gw := h.a.gateway(); gw != nil && gw.Connected() {
-		return 1
-	}
-	return 0
-}
-func (h *mobileRuntimeHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
-func (h *mobileRuntimeHost) TriggerCloudMeshSync()              { h.a.cloudMesh().TriggerSync() }
-func (h *mobileRuntimeHost) NotifyNetworkPathChanged() {
-	h.a.gwMgr().NotifyNetworkPathChanged()
-	h.a.remoteDesktop().NotifyNetworkOrHostReady("")
-}
-func (h *mobileRuntimeHost) ProbeMobileIngressIfOffline() {
-	h.a.gwMgr().ProbeMobileIngressIfOffline()
-}
-func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
-	h.a.outbox().DrainForAllConnected()
-}
-func (h *mobileRuntimeHost) ConnectServerAsync() { h.a.gwMgr().ConnectServerAsync() }
-func (h *mobileRuntimeHost) IsLocalMachineNode(serverID string) bool {
-	return h.a.gwMgr().IsLocalMachineNode(serverID)
-}
-func (h *mobileRuntimeHost) ServerLabel(serverID string) string {
-	return h.a.gwMgr().ServerLabel(serverID)
-}
-func (h *mobileRuntimeHost) HasControlBackendFor(serverID string) bool {
-	return h.a.gwMgr().HasControlBackendFor(serverID)
-}
-func (h *mobileRuntimeHost) ServerClientFor(serverID string) *kongrpc.Client {
-	return h.a.gwMgr().ServerClientFor(serverID)
-}
-func (h *mobileRuntimeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) error {
-	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
-}
-
-func (h *mobileRuntimeHost) LiveActivityMeshSnapshot() mobileclient.MeshSnapshot {
-	snap := mobileclient.MeshSnapshot{
-		IsInlineTestGateway: h.a.gwMgr().IsInlineTestGateway(),
-		ServerConnected:     h.a.server.Connected,
-		ServerStatusHostID:  strings.TrimSpace(h.a.server.Status.HostID),
-	}
-	if gw := h.a.gateway(); gw != nil {
-		snap.GatewayConnected = gw.Connected()
-		snap.GatewayHostID = strings.TrimSpace(gw.HostID())
-	}
-	h.a.gw.Mu.RLock()
-	defer h.a.gw.Mu.RUnlock()
-	snap.ActiveGatewayID = strings.TrimSpace(h.a.gw.ActiveGatewayID)
-	snap.Nodes = make([]mobileclient.MeshNodeSnapshot, 0, len(h.a.gw.Nodes))
-	for sid, st := range h.a.gw.Nodes {
-		if st == nil {
-			continue
-		}
-		snap.Nodes = append(snap.Nodes, mobileclient.MeshNodeSnapshot{
-			ServerID:  sid,
-			HostID:    firstNonEmptyString(st.Summary.HostID, st.Record.HostID),
-			IsIngress: st.Summary.IsIngress,
-			Online:    st.Summary.Online,
-			Connected: st.Connected,
-			HasClient: st.Client != nil,
-		})
-	}
-	snap.Hosts = make([]mobileclient.MeshHostSnapshot, 0, len(h.a.gw.Hosts))
-	for _, host := range h.a.gw.Hosts {
-		snap.Hosts = append(snap.Hosts, mobileclient.MeshHostSnapshot{
-			ServerID: host.ID,
-			HostID:   host.HostID,
-			Disabled: host.Disabled,
-		})
-	}
-	return snap
-}
-
-func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.SessionActivityInfo {
-	sessions := h.a.chatCtrl().State.Index.Sessions
-	out := make([]mobileclient.SessionActivityInfo, 0, len(sessions))
-	for _, sess := range sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
-			continue
-		}
-		sv := h.a.chatCtrl().State.Sessions[sess.ID]
-		pendingApprovals, pendingInputs := 0, 0
-		if sv != nil && len(sv.PendingRequests) > 0 {
-			for _, req := range sv.PendingRequests {
-				if req.Kind == "user_input" || req.Kind == "ask_user" {
-					pendingInputs++
-				} else {
-					pendingApprovals++
-				}
-			}
-		} else if cnt := h.a.sidebarUI().SessionPendingCount(sess); cnt > 0 {
-			pendingApprovals = cnt
-		}
-		effStatus := sess.Status
-		if sv != nil && (sv.Status == "running" || (effStatus != "running" && sv.Status == "error")) {
-			effStatus = sv.Status
-		}
-		var turnStartedAtMs int64
-		if sess.TurnStartedAt != nil {
-			turnStartedAtMs = *sess.TurnStartedAt
-		}
-		projName := ""
-		if proj, ok := h.a.chatCtrl().AgentFindProject(sess.ProjectID); ok {
-			projName = proj.Name
-		}
-		out = append(out, mobileclient.SessionActivityInfo{
-			ID:                sess.ID,
-			Title:             strings.TrimSpace(agentproto.CleanSubagentResultPreview(chat.AgentSessionTitleText(sess.Title), 0)),
-			ProjectName:       projName,
-			Status:            effStatus,
-			HasActiveWork:     sess.HasActiveWork(),
-			SettledAtPresent:  sess.SettledAt != nil,
-			HasUnread:         sess.HasUnread,
-			TurnStartedAtMs:   turnStartedAtMs,
-			UpdatedAtMs:       sess.UpdatedAt,
-			PendingApprovals:  pendingApprovals,
-			PendingUserInputs: pendingInputs,
-		})
-	}
-	return out
-}
-
-func (h *mobileRuntimeHost) ResolveSessionID(rawID string) (string, bool) {
-	if rawID == "" {
-		return "", false
-	}
-	if _, exists := h.a.chatCtrl().AgentFindSession(rawID); exists {
-		return rawID, true
-	}
-	if !strings.HasPrefix(rawID, "@") {
-		suffix := "/" + rawID
-		for _, s := range h.a.chatCtrl().State.Index.Sessions {
-			if strings.HasSuffix(s.ID, suffix) {
-				return s.ID, true
-			}
-		}
-	}
-	return "", false
-}
-
-func (h *mobileRuntimeHost) OpenSessionDeepLink(resolved string) {
-	h.a.wsCtrl().EnterPhoneThreadView()
-	h.a.chatCtrl().BindActivePaneToSession(resolved)
-	h.a.invalidateAllWindows()
 }
 
 // leaveSettingsForMain brings the main window forward for what a Settings

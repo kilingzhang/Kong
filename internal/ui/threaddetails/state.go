@@ -338,7 +338,7 @@ func ProjectScriptIconRef(icon string) kit.IconRef {
 }
 
 // GitActionLabel returns the localized action button title for a git operation mode.
-func GitActionLabel(tx locales.Messages, mode string) string {
+func GitActionLabel(tx locales.Messages, mode, site string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "commit":
 		return tx.WorkspaceGitActionCommit()
@@ -347,7 +347,7 @@ func GitActionLabel(tx locales.Messages, mode string) string {
 	case "pull":
 		return tx.WorkspaceGitActionPull()
 	case "create_pr":
-		return tx.WorkspaceGitActionCreatePR()
+		return tx.WorkspaceGitActionCreatePR(site)
 	default:
 		return tx.WorkspaceGitActionCommitPush()
 	}
@@ -380,6 +380,8 @@ func ItemLabel(tx locales.Messages, id string) string {
 		return tx.TdItemGitActions()
 	case "diff":
 		return tx.TdItemDiff()
+	case "tasks":
+		return tx.IssuesTitle()
 	case "servers":
 		return tx.TdItemServers()
 	case "automations":

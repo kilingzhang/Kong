@@ -2,6 +2,7 @@ package cloudmesh
 
 import (
 	"context"
+	"flag"
 	"iter"
 	"os"
 	"path/filepath"
@@ -67,6 +68,9 @@ type Host interface {
 
 // IsGoTestProcess reports whether the current process is running under `go test`.
 func IsGoTestProcess() bool {
+	if flag.Lookup("test.v") != nil {
+		return true
+	}
 	if len(os.Args) == 0 {
 		return false
 	}

@@ -75,6 +75,12 @@ func PathWithinBase(baseDir, target string) bool {
 	return ok
 }
 
+// PathInFolder reports whether path, which is absolute or from the home
+// folder, names something in folder.
+func PathInFolder(folder, path string) bool {
+	return !strings.HasPrefix(strings.TrimSpace(path), "~") && PathWithinBase(folder, path)
+}
+
 func cleanWindowsPath(p string) string {
 	trimmed := strings.TrimSpace(p)
 	if trimmed == "" {

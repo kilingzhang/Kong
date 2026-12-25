@@ -140,7 +140,7 @@ func TestThreadDetailsServiceBadgeAndPinnedNotice(t *testing.T) {
 	a.chatCtrl().ApplyAgentIndex(snap)
 	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	for _, id := range []string{
-		"runContext", "openIn", "scripts", "branch", "gitActions", "diff", "servers",
+		"runContext", "openIn", "scripts", "branch", "gitActions", "diff", "tasks", "servers",
 		"automations", "lineage", "sideChats", "usageLimits", "contextWindow",
 	} {
 		a.gwMgr().SetThreadDetailsItemVisible(id, false)

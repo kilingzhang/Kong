@@ -5,7 +5,6 @@ package kongd
 import (
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
-	"kong/internal/wsfsmount"
 	"net"
 	"os"
 	"runtime"
@@ -14,39 +13,32 @@ import (
 	"time"
 )
 
-// nodeCapabilities asks the screen sharing subsystem what this machine can do.
-// It reads nothing guarded by s.mu.
+// nodeCapabilities is what this computer can do. It reads nothing guarded by
+// s.mu.
 func (s *Server) nodeCapabilities() *kongproto.NodeCapabilities {
 	hostname, _ := os.Hostname()
 	features := []string{"agent", "terminal", "fs", "p2p", kongproto.FeatureChatHome}
-	var screenOK, axOK, remoteOK bool
-	if s.remoteHost != nil {
-		st := s.remoteHost.Status(remoteHostSubject{})
-		screenOK = st.ScreenCaptureReady
-		axOK = st.AccessibilityReady
-		remoteOK = st.Available
-		if remoteOK {
-			features = append(features, "remote_view")
-		}
+	access := s.systemAccess()
+	if access.remoteDesktop {
+		features = append(features, "remote_view")
 	}
 	isDarwin := runtime.GOOS == "darwin"
 	isUnixHost := isDarwin || runtime.GOOS == "linux"
-	attachOK, attachStatus := wsfsmount.NewMounter(s.cfg.StateDir).CheckAvailable()
 	return &kongproto.NodeCapabilities{
 		OS:                         runtime.GOOS,
 		Arch:                       runtime.GOARCH,
 		Hostname:                   strings.TrimSpace(hostname),
 		SupportsSSHOutbound:        true,
 		SupportsTailscale:          tailscaleSupportedOnBuild(),
-		SupportsRemoteDesktop:      remoteOK,
-		RemoteDesktopEnabled:       remoteOK,
-		ScreenCaptureReady:         screenOK,
-		AccessibilityReady:         axOK,
+		SupportsRemoteDesktop:      access.remoteDesktop,
+		RemoteDesktopEnabled:       access.remoteDesktop,
+		ScreenCaptureReady:         access.screen,
+		AccessibilityReady:         access.input,
 		SupportsResourceProtection: s.protection != nil || isUnixHost,
 		SupportsKongCLI:            isUnixHost,
 		SupportsCreationMode:       isDarwin,
-		SupportsAttachedWorkspace:  attachOK,
-		AttachedWorkspaceStatus:    attachStatus,
+		SupportsAttachedWorkspace:  access.files,
+		AttachedWorkspaceStatus:    access.filesStatus,
 		Features:                   features,
 	}
 }

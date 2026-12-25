@@ -35,7 +35,11 @@ type providerDriverTurnInput struct {
 
 func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriverTurnInput) (agentproto.Session, string, error) {
 	sessionID := in.sess.ID
-	providerModel, forceModel, resolveErr := s.resolveProviderTurnModel(ctx, in.drv, in.effProfile, in.opts.ForceModel)
+	settingsDir := in.cwd
+	if in.sess.BorrowsProject() {
+		settingsDir = "" // The folder leaves the project's settings files out.
+	}
+	providerModel, forceModel, resolveErr := s.resolveProviderTurnModel(ctx, in.drv, in.effProfile, settingsDir, in.opts.ForceModel)
 	if resolveErr != nil {
 		if err := in.translation.apply(&in.prompt, &in.opts); err != nil {
 			return in.sess, "", err
@@ -60,6 +64,15 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	opening := time.Now()
 	managed, err := s.acquireManagedProviderSession(ctx, in, caps, toolsSig, existing)
 	in.times.open, in.times.reused = time.Since(opening), managed != nil && managed == existing
+	if silent := noteFolderSilent(in.sess, err); isFolderSilent(silent) && waitsForFolder(in.sess) {
+		// The agent never got the message, so the chat has no error to show:
+		// whoever sent the message decides whether it waits.
+		return in.sess, "", silent
+	}
+	if err == nil && managed != existing && folderWaitStopped(ctx) {
+		_ = managed.ps.Close()
+		return in.sess, "", errFolderWaitStopped
+	}
 	if err != nil {
 		if tErr := in.translation.apply(&in.prompt, &in.opts); tErr != nil {
 			return in.sess, "", tErr
@@ -376,6 +389,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		return agentproto.RequestDecision{Action: "decline"}, nil
 	}
 	cwd, command := req.Cwd, req.Command
+	grant := req.SessionGrantKey
 	req = shown(s, sessionID, req)
 	isUserInput := req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")
 	if !isUserInput {
@@ -411,6 +425,13 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		}
 		if effRuntimeMode == agentproto.RuntimeModeFullAccess && !req.BypassOverride {
 			return agentproto.RequestDecision{Action: "accept"}, nil
+		}
+		if grant != "" {
+			// An answer given in one mode does not carry over to a stricter one.
+			grant = effRuntimeMode + "\x00" + grant
+			if s.approvalGranted(sessionID, grant) {
+				return agentproto.RequestDecision{Action: "accept"}, nil
+			}
 		}
 	}
 
@@ -504,6 +525,9 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		return defaultResp, err
 	}
 	if dec, ok := rawResp.(agentproto.RequestDecision); ok {
+		if !isUserInput && grant != "" && grantsSession(dec) {
+			s.rememberApprovalGrant(sessionID, grant)
+		}
 		return given(s, sessionID, dec), nil
 	}
 	return defaultResp, nil

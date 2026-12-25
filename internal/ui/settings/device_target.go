@@ -185,7 +185,7 @@ func (s *Controller) setSettingsTarget(target string) {
 // pathDevice is the device the current page's path goes through: the one
 // whose page opened it, or the one picked on the path since.
 func (s *Controller) pathDevice() (string, bool) {
-	if s.Scope.TargetServerID == "" || s.Nav.Subpage == botsComputerPage {
+	if s.Scope.TargetServerID == "" || oneComputersPage(s.Nav.Subpage) {
 		return "", false
 	}
 	target := s.EffectiveSettingsTarget()
@@ -205,7 +205,7 @@ func (s *Controller) shownDevice() (string, bool) {
 	if target, ok := s.pathDevice(); ok {
 		return target, true
 	}
-	if s.host.PlatformDesktop() || s.Nav.Subpage == botsComputerPage ||
+	if s.host.PlatformDesktop() || oneComputersPage(s.Nav.Subpage) ||
 		!s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) {
 		return "", false
 	}
@@ -269,8 +269,9 @@ func (s *Controller) OpenDeviceSettingsForHost(serverID, categoryID string) {
 // category.
 func (s *Controller) OpenDeviceSettingsSubpage(serverID, categoryID, subpage string) {
 	s.host.OpenSettings()
-	// A link to this device's own settings has no path.
-	if strings.EqualFold(strings.TrimSpace(serverID), kit.LocalServerID) {
+	// A link to this device's own settings has no path. The computer a phone
+	// goes through is not this device.
+	if s.host.PlatformDesktop() && strings.EqualFold(strings.TrimSpace(serverID), kit.LocalServerID) {
 		serverID = ""
 	}
 	if categoryID != "" {

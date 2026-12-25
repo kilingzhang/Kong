@@ -22,6 +22,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/workspace"
 )
 
 type sidebarTestEnv struct {
@@ -124,7 +125,7 @@ func findInPopup(tt *testpreview.Tester, role ui.Role, name string) (ui.Rect, bo
 }
 
 func findSidebarButton(tt *testpreview.Tester, name string) (ui.Rect, bool) {
-	maxX := kit.Metrics(false).SidebarWidth + 2
+	maxX := workspace.SideColumnWidth + kit.Metrics(false).SidebarWidth + 2
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == name && info.Bounds.X+info.Bounds.W <= maxX && info.Bounds.Y >= 36 {
 			return info.Bounds, true
@@ -246,7 +247,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 		t.Fatalf("expected active filter button tooltip/label for Beta Docs")
 	}
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == "Alpha Repo" && info.Bounds.X+info.Bounds.W < 280 {
+		if info.Role == ui.RoleButton && info.Name == "Alpha Repo" && info.Bounds.X+info.Bounds.W < workspace.SideColumnWidth+280 {
 			t.Fatalf("expected Alpha Repo hidden from sidebar when filtered, found %+v", info.Bounds)
 		}
 	}
@@ -398,7 +399,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	if !okRec {
 		t.Fatal("missing Recents shelf header")
 	}
-	maxX := kit.Metrics(false).SidebarWidth + 2
+	maxX := workspace.SideColumnWidth + kit.Metrics(false).SidebarWidth + 2
 	unpinBtns := make([]ui.AccessInfo, 0)
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == m.AgentUnpinSession() && info.Bounds.X+info.Bounds.W <= maxX && info.Bounds.Y < recentsHdr.Y {

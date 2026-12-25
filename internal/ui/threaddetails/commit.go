@@ -237,13 +237,13 @@ func (ctrl *Controller) renderCommitMessageAndPR(
 		return
 	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, tx.WorkspaceGitPRTitleLabel()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
+		ui.Text(c, tx.WorkspaceGitPRTitleLabel(sum.CodeHost)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(tones.Secondary)
 		prTitleBox := ui.Row(c.Key("ws-pr-title-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center)
 		kit.AgentTrayFieldSurface(prTitleBox, t.Dark, p, tones, false, false)
 		prTitleBox.Children(func() {
 			in := ui.TextInputBase(c.Key("ws-pr-title-in-"+blk.ID), &st.Commit.PRTitle).FillWidth().MinWidth(0).
-				FontSize(kit.FontBody).TextColor(p.Text).Placeholder(tx.WorkspaceGitPRTitlePlaceholder()).
-				PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceGitPRTitleLabel())
+				FontSize(kit.FontBody).TextColor(p.Text).Placeholder(tx.WorkspaceGitPRTitlePlaceholder(sum.CodeHost)).
+				PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceGitPRTitleLabel(sum.CodeHost))
 			if in.Focused() {
 				prTitleBox.Border(1, surf.ComposerFocusEdge)
 			}
@@ -300,7 +300,7 @@ func (ctrl *Controller) renderCommitFooter(
 	case "commit_push":
 		canRun = canRun && (selCount > 0 || (totalFiles == 0 && (sum.Ahead > 0 || sum.Upstream == "")))
 	case "create_pr":
-		canRun = canRun && sum.HasGH
+		canRun = canRun && sum.HasHostTool
 	}
 
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -329,7 +329,7 @@ func (ctrl *Controller) renderCommitFooter(
 			})
 		}
 
-		submitLbl := GitActionLabel(tx, mode)
+		submitLbl := GitActionLabel(tx, mode, sum.CodeHost)
 		if st.Commit.GitBusy {
 			submitLbl = tx.WorkspaceGitRunning()
 		}

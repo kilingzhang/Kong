@@ -723,7 +723,7 @@ func (a *Controller) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, 
 			Variant:       kit.NoticeActionNeutral,
 			DisableMotion: disableMotion,
 			OnClick: func() {
-				a.Host.OpenSettingsCategory("agents")
+				a.Host.OpenDeviceSettingsForHost(serverID, "agents")
 			},
 		})
 	})
@@ -818,7 +818,7 @@ func (a *Controller) renderAntigravitySignInBanner(c *ui.Context, p kit.Palette,
 			Variant:       kit.NoticeActionNeutral,
 			DisableMotion: disableMotion,
 			OnClick: func() {
-				a.Host.OpenSettingsCategory("agents")
+				a.Host.OpenDeviceSettingsForHost(serverID, "agents")
 			},
 		})
 	})

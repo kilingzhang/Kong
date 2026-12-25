@@ -25,6 +25,7 @@ func (s *Server) buildAttachedWorkspaceHooks() agentsvc.AttachedWorkspaceHooks {
 		},
 		MountPath:   s.borrowedFolderPath,
 		Borrow:      s.borrowFolder,
+		FolderThere: s.folderThere,
 		GiveBack:    func(sessionID string) { s.transports.wsfsMounts.unmountBySession(sessionID) },
 		ProjectOn:   s.projectOnPeer,
 		Checkout:    s.checkoutOn,
@@ -54,7 +55,7 @@ func (s *Server) buildAttachedWorkspaceHooks() agentsvc.AttachedWorkspaceHooks {
 			}, &out); err != nil {
 				return out, err
 			}
-			client.InvalidatePaths(out.ChangedPaths)
+			client.CommandChanged(out.ChangedPaths, out.WorkspaceGen)
 			return out, nil
 		},
 	}
@@ -75,6 +76,18 @@ func (s *Server) runnerWorkspace(sessionID string) (mountRoot string, client *ws
 		return "", nil, fmt.Errorf("the project's folder is not mounted")
 	}
 	return sess.MountRoot(), client, nil
+}
+
+// projectCallError says what an agent has to know when the computer that has
+// its project cannot be reached. Its turn goes on meanwhile, so it is the agent
+// that waits and tries again. Other errors stay as they are.
+func (s *Server) projectCallError(sessionID string, err error) error {
+	if wsfsclient.ClassifyError(err) != wsfsclient.ErrorKindLinkDown {
+		return err
+	}
+	sess, _, _ := s.agent.FindSessionAny(sessionID)
+	return fmt.Errorf("%s has the project's files and does not answer right now. Kong keeps trying, and the files come back by themselves. "+
+		"Wait a little, look at what is there, and try again. Do not make the files anew somewhere else: %w", s.deviceName(sess.ProjectHost), err)
 }
 
 func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
@@ -122,9 +135,9 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 				MountRoot:   mountRoot,
 			}
 		}, &out); err != nil {
-			return nil, err
+			return nil, s.projectCallError(caller.SessionID, err)
 		}
-		client.InvalidatePaths(out.ChangedPaths)
+		client.CommandChanged(out.ChangedPaths, out.WorkspaceGen)
 		return json.Marshal(out)
 	})
 
@@ -165,7 +178,7 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 				MountRoot:   mountRoot,
 			}
 		}, &out); err != nil {
-			return nil, err
+			return nil, s.projectCallError(caller.SessionID, err)
 		}
 		return json.Marshal(out)
 	})
@@ -207,9 +220,9 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 				MountRoot:   mountRoot,
 			}
 		}, &out); err != nil {
-			return nil, err
+			return nil, s.projectCallError(caller.SessionID, err)
 		}
-		client.InvalidatePaths(out.ChangedPaths)
+		client.CommandChanged(out.ChangedPaths, out.WorkspaceGen)
 		return json.Marshal(out)
 	})
 
@@ -232,7 +245,7 @@ func (s *Server) registerAttachedWorkspaceControlHandlers(gw *ctrlmcp.Gateway) {
 				MountRoot:   mountRoot,
 			}
 		}, &res); err != nil {
-			return nil, err
+			return nil, s.projectCallError(caller.SessionID, err)
 		}
 		return res, nil
 	})

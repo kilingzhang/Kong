@@ -19,13 +19,10 @@ import (
 // a turn, keeps it while there is work, and gives it back when the chat is
 // settled, archived or deleted.
 
-// turnStopProjectAway is the reason kind of a turn that was stopped because
-// the project's computer stayed away.
+// turnStopProjectAway is the reason kind of a turn that did not start because
+// the project's computer is away, or was stopped because that computer does not
+// lend the folder any more. A computer that goes silent stops no turn.
 const turnStopProjectAway = "project_away"
-
-// projectFolderWait is how long a turn waits for the project's computer to
-// lend the folder and for the mount.
-const projectFolderWait = 45 * time.Second
 
 // ensureProjectReference makes sure this computer knows the project that
 // device holds, so that a session can be created in it.
@@ -45,42 +42,6 @@ func (s *Service) ensureProjectReference(ctx context.Context, device, projectID 
 		return agentproto.Project{}, err
 	}
 	return proj, nil
-}
-
-// takeProjectFolder asks the project's computer for the folder of sess and
-// waits until it is mounted, so that the agent can work in it. It is called
-// before every turn; a folder that is mounted already is kept.
-func (s *Service) takeProjectFolder(ctx context.Context, sess agentproto.Session, runtimeMode string) (agentproto.Session, agentproto.Project, error) {
-	h := s.attachedHooks()
-	if h.Borrow == nil {
-		return sess, agentproto.Project{}, fmt.Errorf("%s: this computer cannot open folders of other computers", kongproto.ErrCodeMountUnavailable)
-	}
-	ctx, cancel := context.WithTimeout(ctx, projectFolderWait)
-	defer cancel()
-	got, err := h.Borrow(ctx, sess.ProjectHost, s.loanRequest(sess, runtimeMode))
-	if err != nil {
-		return sess, agentproto.Project{}, err
-	}
-	ref := agentproto.NewProjectReference(got.Project, sess.ProjectHost, got.Attachment.HostOS)
-	if _, changed, err := s.store.PutProjectReference(ref); err == nil && changed {
-		s.notifyIndexChanged(s.store.Snapshot())
-	}
-	att := got.Attachment
-	att.CapabilityToken = "" // Only the mount needs it, and it has it.
-	s.setMountPaths(sess.ID, got.MountRoot, got.Checkout, att.ExtraRoots)
-	updated, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-		st.AttachedWorkspace = &agentproto.AttachedWorkspaceState{MountRoot: got.MountRoot, Attachment: &att, Git: got.Git}
-		st.Branch = got.Branch
-		st.ActiveServiceCount = got.Services
-		return true
-	})
-	if err != nil {
-		return sess, agentproto.Project{}, err
-	}
-	if changed && (updated.Branch != sess.Branch || updated.ActiveServiceCount != sess.ActiveServiceCount) {
-		s.notifyIndexChanged(snap)
-	}
-	return updated, projectSeenBy(&updated, ref), nil
 }
 
 // checkProjectFolder reports a project whose folder is gone. A folder on
@@ -170,6 +131,7 @@ func (s *Service) sessionNeedsFolder(sessionID string) bool {
 
 func (s *Service) giveBackProjectFolder(sess agentproto.Session) {
 	s.forgetBorrowedProject(sess.ID)
+	s.forgetProjectFolder(sess.ID)
 	if h := s.attachedHooks(); h.GiveBack != nil && borrowsItself(sess) {
 		h.GiveBack(sess.ID)
 	}
@@ -209,23 +171,11 @@ func (s *Service) LoanState(sessionID string) agentproto.LentStateInput {
 	return out
 }
 
-// ProjectHostAway stops the turn of a session here whose project is on a
-// computer that has not answered for as long as it lends a folder. device is
-// that computer's name.
-func (s *Service) ProjectHostAway(sessionID, device string) {
-	turnID := s.activeTurn(sessionID)
-	if turnID == "" {
-		return
-	}
-	s.diagEvent("lent_workspace", "host_away", map[string]any{"session_id": sessionID, "turn_id": turnID})
-	s.stopTurnBecause(sessionID, turnID, turnStopProjectAway,
-		fmt.Sprintf("Stopped because %s has not answered for %d minutes. The project's files are on that computer.", device, int(lentHeardFor.Minutes())), nil)
-}
-
 // ProjectFolderWithdrawn is called when the project's computer does not lend
 // the folder of a session here any more. The chat stays, and its next message
 // asks again.
 func (s *Service) ProjectFolderWithdrawn(sessionID, device string) {
+	s.forgetProjectFolder(sessionID)
 	if turnID := s.activeTurn(sessionID); turnID != "" {
 		s.stopTurnBecause(sessionID, turnID, turnStopProjectAway,
 			fmt.Sprintf("Stopped because %s does not share the project's folder any more.", device), nil)

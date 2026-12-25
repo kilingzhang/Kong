@@ -24,6 +24,7 @@ type fakeHost struct {
 	blocks          map[string]BlockMeta
 	invalidations   int
 	remote          map[string]bool
+	fileOpens       []kit.FilePreviewTarget
 	browserOpens    [][3]string
 }
 
@@ -108,7 +109,8 @@ func (f *fakeHost) CloseBlock(string) bool                                  { re
 func (f *fakeHost) CanCloseAnyBlock() bool                                  { return false }
 func (f *fakeHost) RemoveStashedPane(string)                                {}
 func (f *fakeHost) ReconcileServerSessionTerminals([]kongproto.SessionInfo) {}
-func (f *fakeHost) OpenFilePreviewFromBlock(string, string, kit.FilePreviewTarget) {
+func (f *fakeHost) OpenFilePreviewFromBlock(_, _ string, target kit.FilePreviewTarget) {
+	f.fileOpens = append(f.fileOpens, target)
 }
 func (f *fakeHost) IsRemoteBlock(blockID string) bool { return f.remote[blockID] }
 func (f *fakeHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {

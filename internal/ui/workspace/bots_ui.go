@@ -5,14 +5,11 @@ import (
 	"kong/internal/ui/kit"
 )
 
-// The Bots side of the app has its own window in the layout. This file puts it
-// into the frame: the switch above the sidebar, and the pane of a Bot's chat,
-// whose content the bots UI draws.
+// The Bots side of the app has its own window in the layout. This file puts the
+// pane of a Bot's chat into the frame, whose content the bots UI draws.
 
 // BotsHost draws the Bots side inside the frame.
 type BotsHost interface {
-	// ShowSide turns the app to its Bots side, or back to the sessions.
-	ShowSide(bots bool)
 	// BotsWaiting reports that a Bot needs the user or has something new.
 	BotsWaiting() bool
 	// RenderBotPane draws a Bot's chat with its header and profile.
@@ -41,29 +38,6 @@ type BotPaneArgs struct {
 	Body func(width float32)
 }
 
-// renderSideSwitch turns the app between Bots and Sessions.
-func (w *Controller) renderSideSwitch(c *ui.Context, p kit.Palette) {
-	tx := w.host.Tx(c)
-	side := 1
-	if w.EnsureLayout().InBots() {
-		side = 0
-	}
-	was := side
-	ui.Box(c.Key("sidebar-sides")).FillWidth().Padding(2, 8, 6, 8).Shrink(0).Children(func() {
-		kit.SegmentedControlBase(c, "sidebar-side", kit.MotionSelectionGlideAnim(kit.MotionMode(w.host.Motion())), 8, true, &side,
-			tx.BotsTitle(), tx.BotsSideSessions()).FillWidth().Label(tx.BotsSideLabel())
-		if was == 1 && w.host.BotsWaiting() {
-			ui.Row(c).Absolute().PassThrough().Top(0).Bottom(4).Left(8).WidthPercent(50).Justify(ui.End).AlignItems(ui.Center).Padding(0, 22, 0, 0).Children(func() {
-				ui.Box(c.Key("sidebar-bots-dot")).Size(7, 7).Radius(3.5).Background(p.Accent).IgnoreInput(true).Label(tx.BotsSideNew())
-			})
-		}
-	})
-	if side != was {
-		w.TouchHapticSelection(c)
-		w.host.ShowSide(side == 0)
-	}
-}
-
 // isBotPane reports whether blk is the chat on the Bots side.
 func isBotPane(win *kit.WorkspaceWindow, blk *kit.UIBlock) bool {
 	return win.IsBots() && blk.Kind == kit.BlockKindAgentChat && !blk.Companion
@@ -83,36 +57,27 @@ func (w *Controller) renderBotLeaf(c *ui.Context, spec leafPaneRenderSpec, blk *
 		return
 	}
 	args := BotPaneArgs{Block: blk, Width: width, Body: body}
-	bar := c.TitleBar()
-	if spec.isTopLeft {
-		args.Left = max(0, 1-spec.shown) * w.titleBarInset(c)
-	}
-	if spec.isTopRight && w.IsDesktopPlatform() {
-		args.Right = float32(bar.Right)
-	}
-	if blk.ID == w.NavA.CompactTogglePane {
-		args.Left = 4
-		if w.IsDesktopPlatform() && bar.Left > 0 {
-			args.Left = float32(bar.Left) + 8
-		}
-		args.Lead = func() { w.CompactSidebarToggle(c, spec.p, false) }
-	}
+	args.Left, args.Right, args.Lead = w.paneHeaderRoom(c, spec, blk)
 	w.host.RenderBotPane(c, spec.p, args)
 }
 
-// titleBarInset is the room the window's buttons and the sidebar button take
-// at the start of a pane's header while the sidebar is hidden.
-func (w *Controller) titleBarInset(c *ui.Context) float32 {
-	bar, inset := c.TitleBar(), float32(116)
-	switch {
-	case !w.IsDesktopPlatform():
-		return w.TouchControlSize(c, 28) + 8
-	case w.host.FullScreen():
-		return 40
-	case bar.Left > 0:
-		return max(inset, max(float32(bar.Left)+8, 84)+36)
-	case bar.Right > 0:
-		return 88
+// paneHeaderRoom is the room the window's buttons take at the left and the right
+// of a pane's header, and the button that opens the sidebar of a narrow window,
+// if the pane has it.
+func (w *Controller) paneHeaderRoom(c *ui.Context, spec leafPaneRenderSpec, blk *kit.UIBlock) (left, right float32, lead func()) {
+	bar := c.TitleBar()
+	if spec.isTopLeft {
+		left = spec.titleRoom
 	}
-	return inset
+	if spec.isTopRight && w.IsDesktopPlatform() {
+		right = float32(bar.Right)
+	}
+	if blk.ID == w.NavA.CompactTogglePane {
+		left = 4
+		if w.IsDesktopPlatform() && bar.Left > 0 {
+			left = float32(bar.Left) + 8
+		}
+		lead = func() { w.CompactSidebarToggle(c, spec.p, false) }
+	}
+	return left, right, lead
 }

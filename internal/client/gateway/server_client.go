@@ -211,12 +211,6 @@ func (g *Manager) ConnectServerAsync() {
 	g.host.InvalidateAllWindows()
 	g.host.SyncTrayMenu()
 
-	g.rt.Mu.RLock()
-	knownRev := g.rt.LocalAgentIndex.Revision
-	g.rt.Mu.RUnlock()
-	knownInst := strings.TrimSpace(g.srv.Status.InstanceID)
-	knownPeers := g.CurrentKnownPeerRevisions()
-
 	go func() {
 		// Allow enough budget for helper bundle staging, trial verification,
 		// permanent launchd startup (up to 20s), and initial bootstrap on a
@@ -224,18 +218,15 @@ func (g *Manager) ConnectServerAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
-		client, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-			Config:          cfg,
-			ClientLabel:     label,
-			RemoteControl:   remoteControl,
-			AgentIndexDelta: true,
-			Bootstrap: kongrpc.ClientBootstrapOptions{
-				OmitArchived:                true,
-				OmitMutationIndex:           true,
-				KnownIndexRevision:          knownRev,
-				KnownInstanceID:             knownInst,
-				KnownPeerRevisions:          knownPeers,
-				NeedLegacyDevicePreferences: g.rt.NeedLegacyDevicePreferences,
+		_, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+			Config:            cfg,
+			ClientLabel:       label,
+			RemoteControl:     remoteControl,
+			AgentIndexDelta:   true,
+			OmitMutationIndex: true,
+			Bootstrap:         g.bootstrapInput,
+			OnBootstrap: func(client *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+				g.host.PostHubUIUpdate(func() { g.onServerBootstrap(gen, client, boot) })
 			},
 			AutoStart:  true,
 			ClientKind: "app",
@@ -258,90 +249,100 @@ func (g *Manager) ConnectServerAsync() {
 					g.onServerStreamDown(dErr)
 				})
 			},
-			OnReconnect: func(reset bool) {
+			OnReconnect: func(bool) {
 				g.host.PostHubUIUpdate(func() {
 					if g.srv.Gen != gen {
 						return
 					}
-					g.onServerStreamUp(gen, reset)
+					g.onServerStreamUp()
 				})
 			},
 		})
+		if err == nil {
+			return
+		}
 		outdated := errors.Is(err, kongproto.ErrOutdatedServer)
 		var outdatedStatus kongproto.ServerStatus
 		if outdated {
 			outdatedStatus, _ = daemonctl.Status(ctx, cfg)
 		}
-
 		g.host.PostHubUIUpdate(func() {
 			if g.srv.Gen != gen {
-				if client != nil {
-					go client.Close(context.Background())
-				}
 				return
 			}
 			g.srv.Connecting = false
-			if err != nil {
-				g.srv.Connected = false
-				g.srv.LastErr = err.Error()
-				g.FinishLocalConnectWait(nil)
-				g.host.RecordDiag("server", "connect_failed", map[string]any{"server_id": LocalServerID, "outdated": outdated})
-				g.SuperviseLocalServer()
-				if outdated {
-					g.noteOutdatedServer(outdatedStatus)
-				}
-				g.host.InvalidateAllWindows()
-				g.host.SyncTrayMenu()
-				return
+			g.srv.Connected = false
+			g.srv.LastErr = err.Error()
+			g.FinishLocalConnectWait(nil)
+			g.host.RecordDiag("server", "connect_failed", map[string]any{"server_id": LocalServerID, "outdated": outdated})
+			g.SuperviseLocalServer()
+			if outdated {
+				g.noteOutdatedServer(outdatedStatus)
 			}
-			g.srv.Outdated = false
-			_, adopted, resumed, _ := client.Info()
-			sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
-			g.srv.Client = client
-			g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.ConnectServerLabel(), "local", 0)
-			g.srv.Connected = true
-			g.srv.ConnLife.Lost = false
-			g.StopLocalServerSupervisor()
-			g.srv.ConnLife.Adopted = adopted
-			g.srv.ConnLife.Resumed = resumed
-			g.srv.ClientID = boot.ClientID
-			g.ApplyBootstrapSnapshot(boot)
-			g.AcceptServerStatus(boot.ServerStatus)
-			g.srv.LastErr = ""
-			g.FinishLocalConnectWait(client)
-			g.host.NotifyRemoteDesktopNetworkOrHostReady("")
-			g.host.RecordDiag("server", "connected", map[string]any{
-				"server_id":   LocalServerID,
-				"client_id":   boot.ClientID,
-				"instance_id": boot.ServerStatus.InstanceID,
-				"version":     boot.ServerStatus.Version,
-				"adopted":     adopted,
-				"resumed":     resumed,
-			})
-			g.ApplyServerState(boot.State)
-			g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot, sameEpoch), sameEpoch)
-			g.host.OnTerminalsServerConnected(boot.Terminals)
-			if len(boot.Hosts) > 0 {
-				g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
-			} else if len(boot.MeshNodes) == 0 {
-				g.SyncRemoteHostsFromLocalServer()
-			}
-			g.host.RefreshCreationStatus()
-			if resolved, resolveErr := daemonctl.ResolveConfig(daemonctl.Config{StateDir: g.srv.Cfg.StateDir}); resolveErr == nil {
-				go func(stateDir string) {
-					if metaErr := prefs.DefaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
-						g.host.RecordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
-					}
-				}(resolved.StateDir)
-			}
-			g.PollServerStatus(gen)
-			g.FlushServerEdits()
-			g.profileSync().FlushPending()
-			g.host.OnGatewayConnectedFlush()
 			g.host.InvalidateAllWindows()
 			g.host.SyncTrayMenu()
 		})
 	}()
+}
+
+// onServerBootstrap takes the local server's state over from client: when it
+// connects, and when its events stream came back without the events before it.
+func (g *Manager) onServerBootstrap(gen uint64, client *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+	if g.srv.Gen != gen {
+		go client.Close(context.Background())
+		return
+	}
+	if g.srv.Client == client {
+		g.onServerEventsLost(gen, boot)
+		return
+	}
+	g.srv.Connecting = false
+	g.srv.Outdated = false
+	_, adopted, resumed, _ := client.Info()
+	sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
+	g.srv.Client = client
+	g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.ConnectServerLabel(), "local", 0)
+	g.srv.Connected = true
+	g.srv.ConnLife.Lost = false
+	g.StopLocalServerSupervisor()
+	g.srv.ConnLife.Adopted = adopted
+	g.srv.ConnLife.Resumed = resumed
+	g.srv.ClientID = boot.ClientID
+	g.ApplyBootstrapSnapshot(boot)
+	g.AcceptServerStatus(boot.ServerStatus)
+	g.srv.LastErr = ""
+	g.FinishLocalConnectWait(client)
+	g.host.NotifyRemoteDesktopNetworkOrHostReady("")
+	g.host.RecordDiag("server", "connected", map[string]any{
+		"server_id":   LocalServerID,
+		"client_id":   boot.ClientID,
+		"instance_id": boot.ServerStatus.InstanceID,
+		"version":     boot.ServerStatus.Version,
+		"adopted":     adopted,
+		"resumed":     resumed,
+	})
+	g.ApplyServerState(boot.State)
+	g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot, sameEpoch), sameEpoch)
+	g.host.OnTerminalsServerConnected(boot.Terminals)
+	if len(boot.Hosts) > 0 {
+		g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
+	} else if len(boot.MeshNodes) == 0 {
+		g.SyncRemoteHostsFromLocalServer()
+	}
+	g.host.RefreshCreationStatus()
+	if resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: g.srv.Cfg.StateDir}); err == nil {
+		go func() {
+			if err := prefs.DefaultConfigMetaRegistry.WriteSnapshot(resolved.StateDir); err != nil {
+				g.host.RecordDiag("config", "metadata_snapshot_failed", map[string]any{"error": err.Error()})
+			}
+		}()
+	}
+	g.PollServerStatus(gen)
+	g.FlushServerEdits()
+	g.profileSync().FlushPending()
+	g.host.OnGatewayConnectedFlush()
+	g.host.InvalidateAllWindows()
+	g.host.SyncTrayMenu()
 }
 
 // HandleGatewayClientEvent routes an incoming gateway event only while cli
@@ -398,7 +399,7 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 	}
 	needRedraw := true
 	switch ev.Type {
-	case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen", "agent_room_changed", "worktree_setup_changed", "worktree_settings_changed":
+	case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen", "agent_room_changed", "agent_issue_changed", "worktree_setup_changed", "worktree_settings_changed":
 		needRedraw = g.host.HandleAgentServerEvent(ev.Type, ev.Data)
 	case "terminal_index_changed", "terminal_event":
 		g.host.HandleTerminalServerEvent(ev.Type, ev.Data)

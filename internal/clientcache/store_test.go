@@ -12,7 +12,7 @@ import (
 
 func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), FileName)
-	st, err := openWithLimits(dbPath, 2, 1<<20)
+	st, err := OpenWithLimits(dbPath, 2, 1<<20)
 	if err != nil {
 		t.Fatalf("open client cache: %v", err)
 	}
@@ -82,6 +82,57 @@ func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
 	}
 	if _, ok, _ := st.LoadSession("s3"); !ok {
 		t.Fatal("expected newly saved s3 to remain cached")
+	}
+}
+
+func TestCopiesOfChatsThatAreGoneAreRemoved(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for id, server := range map[string]string{"@host:a/kept": "host:a", "@host:a/gone": "host:a", "@host:b/other": "host:b", "here": "local"} {
+		if err := st.SaveSession(CachedSessionHydrate{SessionID: id, ServerID: server, Hydrate: agentproto.HydrateResult{Session: agentproto.Session{ID: id}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.KeepSessions("host:a", map[string]bool{"@host:a/kept": true}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"@host:a/kept": true, "@host:a/gone": false, "@host:b/other": true, "here": true} {
+		if _, ok, err := st.LoadSession(id); err != nil || ok != want {
+			t.Errorf("%s: has a copy %v, want %v (%v)", id, ok, want, err)
+		}
+	}
+}
+
+func TestTasksOfAComputerStayWithIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"host:a", "host:b"} {
+		if err := st.SaveNodeIssues(id, []agentproto.IssueSummary{{ID: "old"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveNodeIssues(id, []agentproto.IssueSummary{{ID: "i1", Number: 7, Title: "Of " + id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.DeleteNodeIndex("host:b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := st.LoadNodeIssues()
+	if err != nil || len(got) != 1 || len(got["host:a"]) != 1 || got["host:a"][0].Title != "Of host:a" {
+		t.Fatalf("read back %+v (%v), want the last copy of host:a's tasks only", got, err)
 	}
 }
 

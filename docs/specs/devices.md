@@ -42,7 +42,7 @@ The confusion is structural. Who a device is, which road it took, and what it ma
 
 ### 2.2 One list on every device
 
-- When a device in the list adds or removes a device, it sends the change to every device in the list it can reach. Whenever a link between two of your devices comes up, they exchange their lists, so a device that was off catches up.
+- When a device in the list adds or removes a device, it sends the change to every device in the list it can reach. Whenever a link between two of your devices comes up, they exchange their lists, so a device that was off catches up. At most one exchange with a device is under way, and it carries the list as it is when it starts: changes made meanwhile go together in the next one, instead of each waiting in line for the one before.
 - The list travels with the cards of the computers in it that the sender keeps, and a device keeps the card of any computer in its list it has none for. So a computer that joined through one device is reachable from all of them, not only from the one it joined. A device that adds a newcomer sends the list again once it keeps the newcomer's card.
 - Each entry carries its device key, name, kind, how it was added, and its latest change: added or removed, the time, and the key of the device that made it. Two copies merge entry by entry, and the newest change wins; equal times are broken by the larger device key. The merge gives the same list in any order, any number of times.
 - A removal stays in the list as a removed entry, so a device that missed the removal does not bring the device back when it next syncs.
@@ -82,7 +82,7 @@ When a device joins anywhere, every one of your devices shows one notice: "{devi
 - Every request between devices arrives over the link (mesh-network.md: QUIC is the only device-to-device transport), and the link has already verified the caller's device key. Access is one question: is that key in this device's list. No bearer token travels between devices, there is nothing to refresh, and the "re-pair required" state is gone.
 - A request forwarded through one of your devices runs on the target as the forwarding device. The forwarding device admitted the original caller under the same rule and against the same list, forwards one hop only, and never forwards a method that needs the person at that computer; the target checks the forwarding device's key.
 - A browser reaching Kong through Tailscale Serve has no device key. It is admitted when its Tailscale login is the login of this device's node, or the one person on a tailnet whose only person is the user (the rule of 2.3), and refused otherwise.
-- The local user on the same computer is admitted as today. Joining (`devices.join`) and asking (`devices.ask.start`) start only from the person at that device; making a link (`devices.link`) and answering a question (`devices.ask.answer`) are for the person at that device and your devices. A Bot's `kong_api` offers none of them.
+- The local user on the same computer is admitted as today. Joining (`devices.join`) and asking (`devices.ask.start`) start only from the person at that device; making a link (`devices.link`) and answering a question (`devices.ask.answer`) are for the person at that device and your devices. `kong_api` offers none of them, to a Bot or a chat.
 - The peer hub dials only devices in the list. A refusal is not remembered: a device that was refused tries again on its normal schedule, so adding it anywhere takes effect without a restart.
 - The command line on a computer reaches another of your devices through this computer's own server and link (`-S <device>`), so its requests carry this computer's device key.
 - A device never connects without its own key, and never replaces a key it cannot read. iOS may start Kong in the background after a restart, before the phone's first unlock, when none of Kong's files can be read; Kong then connects nothing and saves nothing until the person opens it (`gateway.ClientDataLocked`). Until 2026-12-23 it went on with a made-up key, and every device refused the phone until Kong was closed and opened again.
@@ -194,6 +194,9 @@ Settings opened from the sidebar are this device's; a device page opens a catego
 - Choosing a device there shows the same page for it. This device can be chosen too and keeps the path, so the step stays to switch back with. A device that is offline is dimmed.
 - Back and forward remember whose page each step was. Up from the category, on the phone's back button too, is the device's page; a category picked in the sidebar is this device's.
 - Settings opened again, from the sidebar, the menu, or the shortcut, show the device's page instead of its category.
+- On a phone, and wherever one column fits, the Settings button always opens the list of settings. A link that names a page (Network, a device's page) opens that page, and does not change what the Settings button opens.
+- On a phone, the settings of the computer it goes through have the path like any other device's, so Back leads to that computer's page.
+- A button about an agent, a translation, or a simulator on another device opens that device's page for it, never this device's.
 - A device page's settings open only while the device is online, since they are read from it; offline, they are dimmed with "These open when {device} is online."
 - A phone has no agents or tools of its own: those pages are the computer it goes through, under the same path. The phone's header names the device under the page title, or on the back button at the category.
 - Bots › Computer is one computer's page; its title is that computer's name.
@@ -204,9 +207,9 @@ Settings opened from the sidebar are this device's; a device page opens a catego
 The same structure: the Connect panel in onboarding and when the phone has no devices yet, This iPhone badge, the same list and statuses, the device page, the same chip as a sheet. The phone goes through whichever of your computers is online (the one it used last first); it is not a choice on the main screens. Network › This iPhone names the computer it goes through and lets the user pin one.
 
 - **Which computer**: the pinned one; else the one it went through last, or was just added to; else the one it last had a session with.
-- **Moving on**: once the computer has been out of reach for 10 s (its link down, not a session error), the phone dials the user's other computers in turn, those whose card says online first, then the ones it used most recently, and moves to the first that answers within 8 s. A computer that said it stopped, sleeps, or went offline, and other phones, are not dialed. It moves only to a computer it reached, so a phone with no network keeps the one it has and what it shows. While none answers it looks again on a wait that doubles up to 5 minutes; the app coming to the front or the network changing starts the wait afresh. It does not move back when the first computer returns.
+- **Moving on**: once the computer has been out of reach for 10 s (its link down, not a session error), the phone dials the user's other computers half a second apart, those whose card says online first, then the ones it used most recently, and moves to the first that answers within 8 s. A computer that said it stopped, sleeps, or went offline, and other phones, are not dialed. It moves only to a computer it reached, so a phone with no network keeps the one it has and what it shows. While none answers it looks again on a wait that doubles up to 5 minutes; the app coming to the front or the network changing starts the wait afresh. It does not move back when the first computer returns.
 - **Pinning**: **Goes Through** on Network › This iPhone reads Automatic or the pinned computer, with the computer it goes through and its status under it, and Retry while that one is out of reach. A pinned computer is used even while it is offline, and the chat banner then offers only its Device Page. Picking Automatic again looks for another computer at once when the pinned one is out of reach. Removing a computer from the phone's list unpins it.
-- **Main screens**: the Devices page has no Connected Computer section, the list a phone shows before it reaches any computer has no Switch, and the offline banner no "Switch to {computer}". The Devices tab's top button opens Network and a computer's menu offers its Device Page, in place of the connection monitor.
+- **Main screens**: the Devices page has no Connected Computer section, the list a phone shows before it reaches any computer has no Switch, and the offline banner no "Switch to {computer}". The phone's home has no tab for the computers: the list, Network, and each computer's page are in Settings › Devices, and that page offers New Chat Here, Open Desktop, and Browse Files, also for the computer the phone goes through.
 
 ### 3.11 Command line
 
@@ -350,7 +353,6 @@ As in mesh-network.md section 8: the release is pushed to every device over the 
 
 - Access for other people. Kong is for the user's own devices (PRODUCT.md); a device of another person is not supported, and there is no guest mode.
 - Roads, relays, link selection, and evidence: mesh-network.md.
-- The rule that other devices reach only the folders of Kong's state directory that hold the user's work (remote-desktop-and-permissions.md section 5): it keeps keys out of file browsing and is not a permission.
 - **Bots on this computer** (bots.md 10.3): a setting about bots, not devices.
 - macOS and phone privacy permissions: the operating system's.
 

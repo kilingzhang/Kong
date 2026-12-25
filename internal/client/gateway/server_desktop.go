@@ -137,9 +137,7 @@ func (g *Manager) InstallRemoteServerOverSSH(serverID string, onDone func(error)
 	g.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		_, err := sshtunnel.Install(ctx, sshtunnel.InstallOptions{
+		_, err := sshtunnel.Install(context.Background(), sshtunnel.InstallOptions{
 			Endpoint:       sshEndpoint,
 			Version:        kongproto.Version,
 			SSHAgent:       rec.SSHAgent,

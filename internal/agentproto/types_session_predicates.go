@@ -19,20 +19,20 @@ func (s Session) IsBotChat() bool {
 	return s.Lineage.Kind == LineageKindBot
 }
 
-// IsBotCheckIn reports whether the session is where a primary bot wakes on its own.
-func (s Session) IsBotCheckIn() bool {
-	return s.Lineage.Kind == LineageKindBotCheckIn
-}
-
-// ActsAsBot reports whether the bot itself runs in the session: its chat, or
-// where it wakes on its own. The work it starts does not.
-func (s Session) ActsAsBot() bool {
-	return s.IsBotChat() || s.IsBotCheckIn()
+// MayUseKongAPI reports whether the session's agent can do in Kong what the
+// user can: a bot in its own chat, and the user's own chats with full access.
+// Side chats, subagents, members of a hive, and the work of a bot cannot.
+func (s Session) MayUseKongAPI() bool {
+	if s.IsBotChat() {
+		return true
+	}
+	return s.BotID == "" && !s.IsHiddenChild() && !s.IsCreation() && strings.TrimSpace(s.Lineage.ParentSessionID) == "" &&
+		(s.Lineage.Kind != LineageKindRoomMember || s.LeadsHive()) && NormalizeRuntimeMode(s.RuntimeMode) == RuntimeModeFullAccess
 }
 
 // IsBotWork reports whether the session is work started by a bot outside its chat.
 func (s Session) IsBotWork() bool {
-	return s.BotID != "" && !s.ActsAsBot()
+	return s.BotID != "" && !s.IsBotChat()
 }
 
 // IsHiddenBotWork reports whether the session is bot background work that has
@@ -42,10 +42,10 @@ func (s Session) IsHiddenBotWork() bool {
 }
 
 // IsHiddenBotSession reports whether the session is omitted from the user's
-// Sessions lists, search, notices, and Live Activities (either a bot's chat,
-// where it wakes on its own, or unmoved bot background work).
+// Sessions lists, search, notices, and Live Activities: a bot's chat, or unmoved
+// bot background work.
 func (s Session) IsHiddenBotSession() bool {
-	return s.ActsAsBot() || s.IsHiddenBotWork()
+	return s.IsBotChat() || s.IsHiddenBotWork()
 }
 
 // RuntimeModeFor resolves the mode a turn asks for. A Bot's sessions keep the

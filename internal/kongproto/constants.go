@@ -114,8 +114,8 @@ const (
 	IrohDgramKindRTP    = byte(1)
 	IrohDgramKindRTCP   = byte(2)
 	IrohDgramKindInput  = byte(3)
-	IrohDgramKindFEC    = byte(4)
 	IrohDgramKindAudio  = byte(5)
+	IrohDgramKindParity = byte(6) // 4 was the parity of versions up to 0.2.69-beta.6
 	IrohDgramHeaderSize = 6
 
 	DefaultAutoArchiveSettledAfter = "3d"

@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"net"
@@ -306,6 +309,45 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 		return nil, err
 	}
 	return json.RawMessage(b), nil
+}
+
+// ReadNodeFile sends what the fs.read handler of the computer says is in the
+// file. An fs.read call therefore stands for a file sent.
+func (f *FakeGateway) ReadNodeFile(ctx context.Context, ask kongrpc.FileAsk, dst io.Writer) (kongrpc.FileSent, error) {
+	var out kongrpc.FSReadOutput
+	if err := f.CallNode(ctx, ask.Node, "fs.read", kongrpc.FSReadInput{Path: ask.Path}, &out); err != nil {
+		return kongrpc.FileSent{}, err
+	}
+	data := []byte(out.Content)
+	if out.Encoding == "base64" {
+		var err error
+		if data, err = base64.StdEncoding.DecodeString(out.Content); err != nil {
+			return kongrpc.FileSent{}, err
+		}
+	}
+	sent := kongrpc.FileSent{Tag: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))}
+	if ask.Known == sent.Tag {
+		sent.Unchanged = true
+		return sent, nil
+	}
+	part := data[min(ask.From, sent.Size):]
+	if ask.First > 0 {
+		part = part[:min(ask.First, int64(len(part)))]
+	}
+	if ask.Begin != nil {
+		if err := ask.Begin(sent); err != nil {
+			return sent, err
+		}
+	}
+	n, err := dst.Write(part)
+	sent.Written = int64(n)
+	return sent, err
+}
+
+// DownloadImagePreview sends pictures as they are.
+func (f *FakeGateway) DownloadImagePreview(ctx context.Context, ask kongrpc.ImageAsk, dst io.Writer) (kongrpc.ImagePreviewMeta, bool, error) {
+	sent, err := f.ReadNodeFile(ctx, kongrpc.FileAsk{Node: ask.Node, Path: ask.Path, Known: ask.Known}, dst)
+	return kongrpc.ImagePreviewMeta{OriginalSize: sent.Size, BytesWritten: sent.Written, Tag: sent.Tag, Unchanged: sent.Unchanged}, false, err
 }
 
 func (f *FakeGateway) Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error) {

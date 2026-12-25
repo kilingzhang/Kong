@@ -323,7 +323,7 @@ func TestBotChatItemDetailReadsEarlierThreads(t *testing.T) {
 	startNewChat(t, svc, sessionID, "thr-1")
 	tr.addThread("thr-1", "new", 1)
 
-	item, err := svc.LoadItemDetail(context.Background(), sessionID, "old-01", "a-old-01")
+	item, err := svc.LoadItemDetails(context.Background(), sessionID, "old-01", "a-old-01")
 	if err != nil {
 		t.Fatal(err)
 	}

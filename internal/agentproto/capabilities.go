@@ -48,8 +48,11 @@ type ProviderCapabilities struct {
 	SupportsFastMode                bool `json:"supports_fast_mode,omitempty"`
 	SupportsPromptUltrathink        bool `json:"supports_prompt_ultrathink,omitempty"`
 	SupportsDeveloperInstructions   bool `json:"supports_developer_instructions,omitempty"`
-	SupportsHooks                   bool `json:"supports_hooks,omitempty"`
-	PreserveBackgroundOnIdle        bool `json:"preserve_background_on_idle,omitempty"`
+	// SupportsBaseInstructions tells that a conversation can run on a system
+	// prompt of Kong's in place of the engine's own.
+	SupportsBaseInstructions bool `json:"supports_base_instructions,omitempty"`
+	SupportsHooks            bool `json:"supports_hooks,omitempty"`
+	PreserveBackgroundOnIdle bool `json:"preserve_background_on_idle,omitempty"`
 }
 
 // ParseEngine maps a canonical engine slug or supported alias to its canonical runtime identifier.
@@ -106,6 +109,7 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 			SupportsMCPOAuth:                true,
 			SupportsFastMode:                true,
 			SupportsPromptUltrathink:        true,
+			SupportsBaseInstructions:        true,
 		}
 	case EngineAntigravity:
 		return ProviderCapabilities{
@@ -153,6 +157,7 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 			SupportsExternalHistoryImport: true,
 			SupportsFastMode:              true,
 			SupportsDeveloperInstructions: true,
+			SupportsBaseInstructions:      true,
 			SupportsHooks:                 true,
 			PreserveBackgroundOnIdle:      true,
 		}

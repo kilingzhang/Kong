@@ -3,12 +3,16 @@
 package kongd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -75,12 +79,6 @@ func TestHostStreamMediaBridgesAppAndPeerLink(t *testing.T) {
 		r.Header.Set(kongproto.HeaderClient, clientID)
 		return r
 	}
-	waitCond(t, 3*time.Second, "the server to hold the app's channel", func() bool {
-		q, end := srv.hostStreamMedia(hostStream("client:viewer"), serverSide)
-		end()
-		return q != withoutDatagrams(hostStream("").URL.Query())
-	})
-
 	query, end := srv.hostStreamMedia(hostStream("client:viewer"), serverSide)
 	if v, _ := url.ParseQuery(query); v.Get("media") != "iroh_rtp" || v.Get("tag") != "abc" {
 		t.Fatalf("bridged host stream lost its media request: %q", query)
@@ -108,11 +106,73 @@ func TestHostStreamMediaBridgesAppAndPeerLink(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
+	// A link that is being made anew says of no datagram how large it may be.
+	remade := newFakeAlignDgramConn(toPeer, fromPeer)
+	remade.maxMTU = 0
+	hub := meshconn.NewDatagramHub(remade)
+	defer hub.Close()
+	query, end = srv.hostStreamMedia(hostStream("client:viewer"), hub)
+	end()
+	if v, _ := url.ParseQuery(query); v.Get("media") != "iroh_rtp" {
+		t.Fatalf("host stream over a link that is being made anew lost its media request: %q", query)
+	}
+
 	// An app without a channel gets its media on the stream itself.
 	query, end = srv.hostStreamMedia(hostStream("client:other"), serverSide)
 	end()
 	if v, _ := url.ParseQuery(query); v.Has("media") || v.Has("tag") {
 		t.Fatalf("host stream of an app without a channel still asks for datagrams: %q", query)
+	}
+}
+
+// hijackedConn is an answer whose connection is a pipe.
+type hijackedConn struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
+}
+
+func (h hijackedConn) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return h.conn, bufio.NewReadWriter(bufio.NewReader(h.conn), bufio.NewWriter(h.conn)), nil
+}
+
+// The app asks for media as soon as it hears that its channel is open, and the
+// server has to know of the channel by then.
+func TestDatagramChannelCountsBeforeTheAppHearsOfIt(t *testing.T) {
+	s := &Server{}
+	server, app := net.Pipe()
+	defer app.Close()
+	r := httptest.NewRequest(http.MethodPost, kongproto.LinkDatagramsPath, nil)
+	r.Header.Set("Upgrade", kongproto.LinkDatagramsProtocol)
+	r.Header.Set(kongproto.HeaderClient, "client:viewer")
+	uid := os.Getuid()
+	r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, kongproto.Principal{Kind: kongproto.PrincipalKindLocal, Transport: "unix", UID: &uid}))
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		s.handleLinkDatagrams(hijackedConn{httptest.NewRecorder(), server}, r)
+	}()
+	held := func() bool {
+		ports := s.datagramPorts()
+		ports.mu.Lock()
+		defer ports.mu.Unlock()
+		return ports.ports["client:viewer"] != nil
+	}
+	// The server is still busy with its answer when the first byte is read.
+	_ = app.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(app, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if !held() {
+		t.Fatal("the app hears of a channel the server does not know of yet")
+	}
+	_ = app.Close()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the channel outlives its app")
+	}
+	if held() {
+		t.Fatal("the server still holds the channel of an app that is gone")
 	}
 }
 
@@ -182,8 +242,8 @@ func TestNodeClientTalksThroughItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Its host stream goes out through the server's mesh proxy to the
-	// node's host stream, which only refuses the made-up ticket.
-	if _, err := cli.DialHostStream(ctx, "no-session", "no-ticket"); err == nil || !strings.Contains(err.Error(), kongproto.ErrCodeInvalidTicket) {
+	// node's host stream, which refuses who is not among its devices.
+	if _, err := cli.StartHostStream(ctx, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display"}}); err == nil || !strings.Contains(err.Error(), kongproto.ErrCodeNotInDevices) {
 		t.Fatalf("host stream did not reach the node: %v", err)
 	}
 	for _, f := range srv.welcomeFeatures() {

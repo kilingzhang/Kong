@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
@@ -24,9 +23,44 @@ func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched 
 	a.agentLoadOlder(sessionID, "", prefetched)
 }
 
+const (
+	// screensAhead is how much history a chat keeps loaded above what it
+	// shows, so that scrolling up seldom reaches the end of it.
+	screensAhead = 3
+	// aheadRetryWait is how long history does not load ahead after a failure.
+	aheadRetryWait = 5 * time.Second
+)
+
+// keepHistoryAhead loads older turns while less than screensAhead screens of
+// them are above what a chat shows. A chat opens with its newest turns only,
+// so this also brings in the ones right before them.
+func (a *Controller) keepHistoryAhead(sessionID string, sv *SessionView, scrollY, viewH float32) {
+	if sv.Truncated && viewH > 0 && scrollY < screensAhead*viewH && a.historyLoadsAhead(sessionID, sv) {
+		a.agentLoadOlderSessionWithMode(sessionID, true)
+	}
+}
+
+// loadRestOfLatestTurn loads the steps right before the ones the newest turn
+// opened with. Its summary counts them, whether or not anyone opens it.
+func (a *Controller) loadRestOfLatestTurn(sessionID string, sv *SessionView) {
+	state := sv.OlderPull.EarlierSteps[sv.LatestTurnID]
+	if state != nil && !state.Ahead && a.historyLoadsAhead(sessionID, sv) {
+		a.agentLoadOlder(sessionID, sv.LatestTurnID, true)
+	}
+}
+
+// historyLoadsAhead reports whether more of a chat's history may load without
+// anyone asking for it.
+func (a *Controller) historyLoadsAhead(sessionID string, sv *SessionView) bool {
+	return !sv.OlderPull.OlderBusy && !sv.OlderPull.OlderError && sv.OlderPull.PendingOlder == nil &&
+		!sv.Hydration.DiskCacheOnly && !sv.Hydration.Hydrating && !sv.OlderAutoDeferred() &&
+		!a.AgentOlderUnsupported(sessionID, sv) && time.Now().After(sv.OlderPull.AheadAfter)
+}
+
 // agentLoadOlder fetches the page before what the view holds: the turns before
 // its oldest one, or with stepsTurnID the steps before the oldest one loaded
-// of that turn.
+// of that turn. prefetched marks a page nobody waits for, whose failure stays
+// quiet.
 func (a *Controller) agentLoadOlder(sessionID, stepsTurnID string, prefetched bool) {
 	if sessionID == "" {
 		return
@@ -92,15 +126,21 @@ func (a *Controller) agentLoadOlder(sessionID, stepsTurnID string, prefetched bo
 					a.Host.QueueToast("info", a.Host.Msg().AgentHistoryNeedsServerUpdate(), "")
 					return
 				}
-				if state := view.OlderPull.EarlierSteps[stepsTurnID]; state != nil {
+				view.OlderPull.AheadAfter = time.Now().Add(aheadRetryWait)
+				state := view.OlderPull.EarlierSteps[stepsTurnID]
+				switch {
+				case prefetched:
+				case state != nil:
 					state.Failed = true
-					view.OlderPull.StepsTurnID = ""
-				} else {
+				default:
 					view.OlderPull.OlderError = true
 				}
+				view.OlderPull.StepsTurnID = ""
 				view.ContentSeq++
 				a.Host.InvalidateAllWindows()
-				a.Host.QueueErrorToast(err)
+				if !prefetched {
+					a.Host.QueueErrorToast(err)
+				}
 				return
 			}
 			if a.hasActiveScrollPaneForSession(sessionID) {
@@ -162,7 +202,6 @@ func (a *Controller) ApplyAgentOlderTurns(sessionID string, res agentproto.Older
 	}
 	sv.Truncated = res.HasMore
 	sv.OlderPull.OlderDeferredActiveTurnID = ""
-	sv.historyRetention.paged = true
 	sv.Items = append(added, sv.Items...)
 	sv.RebuildItemIndexes()
 	if !sessFound || agentchat.SessionUsesModelStepBackgroundPromotion(sess) {
@@ -243,204 +282,6 @@ func (a *Controller) agentPullUnsupported(sessionID string, sv *SessionView) boo
 	}
 	ownerSID, _ := kit.SplitServerEntityID(sessionID)
 	return a.gwMgr.ServerGenFor(ownerSID) == sv.OlderPull.PullUnsupportedGen
-}
-
-// codexPullItemDetailDeferred starts an item detail pull without mutating
-// contentSeq synchronously inside a UI build pass.
-func (a *Controller) agentPullItemDetailDeferred(sessionID, turnID, itemID string) {
-	a.agentStartItemDetailPull(sessionID, turnID, itemID, false)
-}
-
-// AgentPullItemDetail pulls the full TurnItem of one the session opened
-// with in short.
-func (a *Controller) AgentPullItemDetail(sessionID, turnID, itemID string) {
-	a.agentStartItemDetailPull(sessionID, turnID, itemID, true)
-}
-
-func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyImmediate bool) {
-	if sessionID == "" || itemID == "" {
-		return
-	}
-	sv := a.State.EnsureSessionView(sessionID)
-	if a.agentPullUnsupported(sessionID, sv) {
-		return
-	}
-	target := sv.LookupRenderItem(turnID, itemID)
-	if target == nil || !target.DetailMeta.DetailTruncated || target.DetailMeta.DetailLoading {
-		return
-	}
-	ownerSID, _ := kit.SplitServerEntityID(sessionID)
-	if !a.gwMgr.HasControlBackendFor(ownerSID) {
-		return
-	}
-	pullSeq := sv.OlderPull.OlderPullSeq
-	target.DetailMeta.DetailLoading = true
-	target.DetailMeta.DetailError = false
-	sv.OlderPull.ActiveItemPulls++
-	if notifyImmediate {
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-	}
-	gen := a.gwMgr.ServerGenFor(ownerSID)
-	effTurnID := kit.FirstNonEmptyString(turnID, target.TurnID)
-	started := time.Now()
-	run := func() {
-		var res agentproto.ItemDetailResult
-		_, pullErr := a.gwMgr.CallAgentRPC(context.Background(), ownerSID, "agent.session.item_detail", map[string]any{
-			"session_id": sessionID,
-			"turn_id":    effTurnID,
-			"item_id":    itemID,
-		}, &res)
-		fullItem := res.Item
-		finish := func() {
-			view := a.State.EnsureSessionView(sessionID)
-			defer a.pruneHistoryAfterSessionWork(sessionID)
-			view.OlderPull.ActiveItemPulls = max(0, view.OlderPull.ActiveItemPulls-1)
-			stalePull := a.gwMgr.ServerGenFor(ownerSID) != gen || view.OlderPull.OlderPullSeq != pullSeq
-			cur := view.LookupRenderItem(effTurnID, itemID)
-			if cur != nil {
-				cur.DetailMeta.DetailLoading = false
-			}
-			if stalePull {
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			elapsed := time.Since(started)
-			if pullErr != nil || elapsed >= 500*time.Millisecond {
-				size := 0
-				if b, err := json.Marshal(fullItem); err == nil && pullErr == nil {
-					size = len(b)
-				}
-				a.recordAgentPullDiag("item_detail", sessionID, effTurnID, itemID, size, elapsed, pullErr)
-			}
-			if pullErr != nil {
-				if kongproto.IsUnsupportedByPeer(pullErr) {
-					view.OlderPull.PullUnsupportedGen = a.gwMgr.ServerGenFor(ownerSID)
-					if cur != nil {
-						cur.DetailMeta.DetailError = true
-					}
-					view.ContentSeq++
-					a.Host.InvalidateAllWindows()
-					return
-				}
-				if cur != nil {
-					cur.DetailMeta.DetailError = true
-				}
-				view.ContentSeq++
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			if cur != nil {
-				sess, _ := a.AgentFindSession(sessionID)
-				applyPulledTurnItemDetail(cur, fullItem, sess)
-			}
-			view.ContentSeq++
-			a.agentScheduleAutoItemPulls(sessionID, view)
-			a.Host.InvalidateAllWindows()
-		}
-		a.Host.PostHubUIUpdate(finish)
-	}
-	if a.Host.RuntimeReady() {
-		go run()
-	} else {
-		run()
-	}
-}
-
-func applyPulledTurnItemDetail(dst *AgentRenderItem, full agentproto.TurnItem, sess agentproto.Session) {
-	if dst == nil {
-		return
-	}
-	text := full.Text
-	if dst.Kind == "user" {
-		text = AgentUserMessageText(text, sess)
-	}
-	if text != "" || full.Text == "" {
-		dst.Text = text
-	}
-	if full.ThoughtSummary != "" || dst.ThoughtSummary == "" || agentchat.TextLooksTruncated(dst.ThoughtSummary) {
-		dst.ThoughtSummary = full.ThoughtSummary
-	}
-	if full.ThoughtText != "" || dst.ThoughtText == "" || agentchat.TextLooksTruncated(dst.ThoughtText) {
-		dst.ThoughtText = full.ThoughtText
-	}
-	if full.Command != "" {
-		dst.Command = agentproto.UnwrapShellCommand(full.Command)
-	}
-	if full.Cwd != "" {
-		dst.Cwd = full.Cwd
-	}
-	if full.Output != "" || agentchat.TextLooksTruncated(dst.Output) {
-		dst.Output = full.Output
-	}
-	if full.Query != "" {
-		dst.Query = full.Query
-	}
-	if len(full.Actions) > 0 {
-		acts := append([]agentproto.CommandActionMeta(nil), full.Actions...)
-		for i := range acts {
-			if acts[i].Command != "" {
-				acts[i].Command = agentproto.UnwrapShellCommand(acts[i].Command)
-			}
-		}
-		dst.Actions = acts
-	}
-	if len(full.Changes) > 0 {
-		dst.Changes = append([]agentproto.FileChangeMeta(nil), full.Changes...)
-	}
-	if len(full.Attachments) > 0 {
-		dst.Attachments = agentchat.CloneStrings(full.Attachments)
-	}
-	if len(full.Media) > 0 {
-		dst.Media = agentchat.CloneMedia(full.Media)
-	}
-	if len(full.Skills) > 0 {
-		dst.Skills = agentchat.CloneSkills(full.Skills)
-	}
-	if len(full.Mentions) > 0 {
-		dst.Mentions = agentchat.CloneMentions(full.Mentions)
-	}
-	if full.Citations != nil {
-		dst.Citations = agentchat.CloneCitations(full.Citations)
-	}
-	if len(full.Subagents) > 0 {
-		dst.Subagents = agentchat.CloneSubagents(full.Subagents)
-	}
-	if len(full.SystemEvents) > 0 {
-		dst.SystemEvents = agentproto.ClonePendingSystemEventSlice(full.SystemEvents)
-	}
-	dst.DetailMeta.HasDetail = dst.DetailMeta.HasDetail || full.HasDetail
-	dst.DetailMeta.DetailTruncated = false
-	dst.DetailMeta.DetailError = false
-}
-
-func agentIsAutoPullProseKind(kind string) bool {
-	switch kind {
-	case "user", "assistant", "commentary", "plan":
-		return true
-	default:
-		return false
-	}
-}
-
-func (a *Controller) agentScheduleAutoItemPulls(sessionID string, sv *SessionView) {
-	if sessionID == "" || sv == nil || a.agentPullUnsupported(sessionID, sv) {
-		return
-	}
-	const maxConcurrentAutoPulls = 2
-	for i := len(sv.Items) - 1; i >= 0 && sv.OlderPull.ActiveItemPulls < maxConcurrentAutoPulls; i-- {
-		it := sv.Items[i]
-		if it == nil || it.ID == "" || !it.Completed || it.Status == "running" {
-			continue
-		}
-		if !agentIsAutoPullProseKind(it.Kind) {
-			continue
-		}
-		if !it.DetailMeta.DetailTruncated || it.DetailMeta.DetailLoading || it.DetailMeta.DetailError {
-			continue
-		}
-		a.agentStartItemDetailPull(sessionID, it.TurnID, it.ID, false)
-	}
 }
 
 // markCodexPanesPrependAnchor remembers where each pane showing sessionID was

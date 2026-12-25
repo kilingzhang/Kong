@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -328,5 +329,28 @@ func TestFloatingMiniPlayerShieldsBackgroundWebViewAndFreezesResize(t *testing.T
 	tt.Release(gripX+40, gripY+50)
 	if ctrl.Floating.dragMode != floatingDragNone || tt.FramePending() {
 		t.Fatalf("expected floating drag cleared and zero pending frames after resize release")
+	}
+}
+
+// TestPickerSettingsOpenTheirComputersMobileDevices checks the gear above the
+// simulators of another computer.
+func TestPickerSettingsOpenTheirComputersMobileDevices(t *testing.T) {
+	host := newFakeHost()
+	ctrl := New(host)
+	st := ctrl.ensureServerState("studio")
+	st.loaded = true
+	tx := host.Msg()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ctrl.renderPicker(c, panelArgs{t: c.Theme(), p: kit.Colors(false), tx: tx, surfID: "s", sid: "studio", st: st, view: &SurfaceViewerState{}, menus: &SurfaceToolsDraftState{}})
+	}, 420, 600)
+	tt.Frame()
+	btn, ok := tt.AccessByRole(ui.RoleButton, tx.DevOpenSettings())
+	if !ok {
+		t.Fatalf("no settings button: %q", tt.Texts())
+	}
+	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.Frame()
+	if !slices.Equal(host.devicesOn, []string{"studio"}) {
+		t.Fatalf("Settings opened for %q", host.devicesOn)
 	}
 }

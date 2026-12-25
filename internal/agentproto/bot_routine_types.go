@@ -62,6 +62,8 @@ type BotTrigger struct {
 	EveryMinutes int    `json:"every_minutes,omitempty"`
 	TimeOfDay    string `json:"time_of_day,omitempty"` // "HH:MM" in the bots' time zone
 	Weekdays     []int  `json:"weekdays,omitempty"`    // 0=Sunday..6=Saturday; empty is every day
+	Day          int    `json:"day,omitempty"`         // 1..31, instead of weekdays: once a month, or a year with Month
+	Month        int    `json:"month,omitempty"`       // 1..12
 	RunAt        string `json:"run_at,omitempty"`      // RFC3339, once
 
 	// Kong event: which events, narrowed by session, project, or device name.
@@ -94,6 +96,10 @@ func (t BotTrigger) Schedule() ScheduledTaskSchedule {
 	switch {
 	case t.RunAt != "":
 		return ScheduledTaskSchedule{Type: ScheduleTypeOnce, RunAt: t.RunAt}
+	case t.TimeOfDay != "" && t.Month > 0:
+		return ScheduledTaskSchedule{Type: ScheduleTypeYearly, TimeOfDay: t.TimeOfDay, Month: t.Month, Day: t.Day}
+	case t.TimeOfDay != "" && t.Day > 0:
+		return ScheduledTaskSchedule{Type: ScheduleTypeMonthly, TimeOfDay: t.TimeOfDay, Day: t.Day}
 	case t.TimeOfDay != "":
 		return ScheduledTaskSchedule{Type: ScheduleTypeFixedTime, TimeOfDay: t.TimeOfDay, Weekdays: t.Weekdays}
 	default:
@@ -234,53 +240,65 @@ type BotOfferAnswerInput struct {
 	Accept  bool   `json:"accept"`
 }
 
-// Check-in pace.
-const (
-	DefaultBotCheckInMinutes     = 30
-	DefaultBotCheckInIdleMinutes = 120
-	MinBotCheckInMinutes         = 5
-	MaxBotCheckInMinutes         = 24 * 60
-)
+// MaxBotCheckInTimes caps how often a bot checks in a day.
+const MaxBotCheckInTimes = 12
 
-// BotCheckIn is how often a bot wakes on its own to go through its
-// HEARTBEAT.md. Zero values mean the defaults.
+// DefaultBotCheckInTimes is when a bot checks in on its user.
+var DefaultBotCheckInTimes = []string{"09:30", "13:30", "17:30", "21:30"}
+
+// BotCheckIn is when a bot looks after its user on its own.
 type BotCheckIn struct {
-	Off          bool `json:"off,omitempty"`
-	EveryMinutes int  `json:"every_minutes,omitempty"` // how often it looks by day whether to wake
-	// IdleMinutes is how long it may stay asleep while nothing new happened in
-	// the user's sessions. At or under EveryMinutes it wakes at every look.
-	// Only the primary bot hears about sessions, so for any other this is how
-	// often it wakes.
-	IdleMinutes int `json:"idle_minutes,omitempty"`
+	Off bool `json:"off,omitempty"`
+	// Times are times of day as "HH:MM", in order; none means the default ones.
+	Times []string `json:"times,omitempty"`
 }
 
-// Every is the time between looks.
-func (c BotCheckIn) Every() time.Duration {
-	if c.EveryMinutes > 0 {
-		return time.Duration(c.EveryMinutes) * time.Minute
+// At lists the times of day the bot checks in.
+func (c BotCheckIn) At() []string {
+	switch {
+	case c.Off:
+		return nil
+	case len(c.Times) == 0:
+		return slices.Clone(DefaultBotCheckInTimes)
 	}
-	return DefaultBotCheckInMinutes * time.Minute
+	return slices.Clone(c.Times)
 }
 
-// Idle is the longest the bot sleeps between two wake-ups by day.
-func (c BotCheckIn) Idle() time.Duration {
-	idle := time.Duration(DefaultBotCheckInIdleMinutes) * time.Minute
-	if c.IdleMinutes > 0 {
-		idle = time.Duration(c.IdleMinutes) * time.Minute
-	}
-	return max(idle, c.Every())
-}
-
-// ValidateBotCheckIn checks the pace.
-func ValidateBotCheckIn(c BotCheckIn) (BotCheckIn, error) {
-	for _, f := range []struct {
-		name    string
-		minutes int
-	}{{"check_in.every_minutes", c.EveryMinutes}, {"check_in.idle_minutes", c.IdleMinutes}} {
-		if f.minutes != 0 && (f.minutes < MinBotCheckInMinutes || f.minutes > MaxBotCheckInMinutes) {
-			return c, &BotInvalidError{Field: f.name, Reason: fmt.Sprintf("use %d to %d, or 0 for the default", MinBotCheckInMinutes, MaxBotCheckInMinutes)}
+// LastBefore is the latest check-in time that has come at now, in now's zone,
+// and the zero time without one.
+func (c BotCheckIn) LastBefore(now time.Time) time.Time {
+	var last time.Time
+	for _, day := range []int{-1, 0} {
+		for _, at := range c.At() {
+			t, err := time.Parse("15:04", at)
+			if err != nil {
+				continue
+			}
+			when := time.Date(now.Year(), now.Month(), now.Day()+day, t.Hour(), t.Minute(), 0, 0, now.Location())
+			if !when.After(now) && when.After(last) {
+				last = when
+			}
 		}
 	}
+	return last
+}
+
+// ValidateBotCheckIn checks the times and puts them in order.
+func ValidateBotCheckIn(c BotCheckIn) (BotCheckIn, error) {
+	var times []string
+	for _, at := range c.Times {
+		t, err := time.Parse("15:04", strings.TrimSpace(at))
+		if err != nil {
+			return c, &BotInvalidError{Field: "check_in.times", Reason: fmt.Sprintf("%q is no time of day; write it like 09:30", at)}
+		}
+		times = append(times, t.Format("15:04"))
+	}
+	slices.Sort(times)
+	times = slices.Compact(times)
+	if len(times) > MaxBotCheckInTimes {
+		return c, &BotInvalidError{Field: "check_in.times", Reason: fmt.Sprintf("give at most %d", MaxBotCheckInTimes)}
+	}
+	c.Times = times
 	return c, nil
 }
 
@@ -355,6 +373,21 @@ func validateBotTrigger(t BotTrigger) (BotTrigger, error) {
 				return bad("time_of_day", "use HH:MM")
 			}
 			clean.TimeOfDay, clean.Weekdays = FormatTimeOfDay(h, m), NormalizeWeekdays(t.Weekdays)
+			if t.Day != 0 || t.Month != 0 {
+				kind := ScheduleTypeMonthly
+				if t.Month != 0 {
+					kind = ScheduleTypeYearly
+				}
+				if err := ValidateScheduleDate(kind, t.Month, t.Day); err != nil {
+					return bad("day", err.Error())
+				}
+				if len(t.Weekdays) > 0 {
+					return bad("day", "use day or weekdays, not both")
+				}
+				clean.Day, clean.Month = t.Day, t.Month
+			}
+		} else if t.Day != 0 || t.Month != 0 {
+			return bad("day", "set time_of_day too")
 		}
 		if t.RunAt != "" {
 			set++

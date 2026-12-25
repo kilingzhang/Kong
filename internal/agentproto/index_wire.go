@@ -61,6 +61,18 @@ type IndexDelta struct {
 	RemovedArchivedSessionIDs []string           `json:"removed_archived_session_ids,omitempty"`
 }
 
+// IndexReply answers agent.index.list: the whole index, or, for a client that
+// said which revision it knows, only what is newer.
+type IndexReply struct {
+	IndexSnapshot
+	// InstanceID is the server process the revisions come from.
+	InstanceID string `json:"instance_id,omitempty"`
+	// Unchanged is set when the client has everything.
+	Unchanged bool `json:"unchanged,omitempty"`
+	// Delta leads from the revision the client knows to the newest one.
+	Delta *IndexDelta `json:"delta,omitempty"`
+}
+
 func TruncateWireUTF8Bytes(s string, maxBytes int) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
@@ -343,6 +355,16 @@ func diffSessionSlices(prev, next []Session) (upserted []Session, removed []stri
 	return upserted, removed
 }
 
+// IndexDeltaKnown reports whether an index held at a revision already has what
+// delta brings: delta is older, or led to that very revision before the index
+// was fetched.
+func IndexDeltaKnown(held uint64, delta IndexDelta) bool {
+	if delta.Revision != held {
+		return delta.Revision < held
+	}
+	return !IndexDeltaHasChanges(delta) || held > max(delta.BaseRevision, delta.BaseMaxRevision)
+}
+
 // ApplyIndexDelta applies delta onto cur when cur.Revision falls within
 // [delta.BaseRevision, max(delta.BaseRevision, delta.BaseMaxRevision)].
 // Returns (cur, false) on a revision mismatch so the caller can resync via
@@ -378,7 +400,25 @@ func ApplyIndexDelta(cur IndexSnapshot, delta IndexDelta) (IndexSnapshot, bool) 
 		out.ArchivedSessions = applySessionSliceDelta(cur.ArchivedSessions, delta.UpsertedArchivedSessions, delta.RemovedArchivedSessionIDs)
 		sortArchivedSessions(out.ArchivedSessions)
 	}
+	out.ArchivedSessions = withoutSessions(out.ArchivedSessions, delta.UpsertedSessions)
 	return out, true
+}
+
+// withoutSessions is archived without the sessions that are active again: a
+// delta for a client that asked to omit the archive does not say they left it.
+func withoutSessions(archived, active []Session) []Session {
+	if len(archived) == 0 || len(active) == 0 {
+		return archived
+	}
+	back := make(map[string]bool, len(active))
+	for i := range active {
+		back[active[i].ID] = true
+	}
+	isBack := func(s Session) bool { return back[s.ID] }
+	if !slices.ContainsFunc(archived, isBack) {
+		return archived
+	}
+	return slices.DeleteFunc(slices.Clone(archived), isBack)
 }
 
 func applySessionSliceDelta(cur []Session, upserted []Session, removed []string) []Session {

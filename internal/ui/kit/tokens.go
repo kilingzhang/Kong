@@ -371,6 +371,14 @@ func SidebarAnimation(mode MotionMode) ui.Animation {
 	}
 }
 
+// SideColumnProgress moves the column of sides like the session list.
+func SideColumnProgress(e ui.Element, target float32, mode MotionMode, reduced bool) float32 {
+	if mode == MotionOff || reduced {
+		return e.Jump("side-column", target)
+	}
+	return e.AnimateTo("side-column", target, SidebarAnimation(mode))
+}
+
 func SidebarProgress(e ui.Element, target float32, mode MotionMode, reduced bool) float32 {
 	if mode == MotionOff || reduced {
 		return e.Jump("sidebar", target)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -38,10 +39,16 @@ func (d *Controller) ensureRemoteSSHProbeLoaded(force bool) {
 	gen := d.host.ServerGenFor(targetSID)
 	go func() {
 		ctx := context.Background()
+		var asked sync.WaitGroup
 		var caps sshconfig.ClientCapabilities
-		_ = d.host.CallServerNode(ctx, targetSID, "ssh.config.capabilities", kongrpc.SSHConfigCapabilitiesInput{}, &caps)
+		asked.Go(func() {
+			_ = d.host.CallServerNode(ctx, targetSID, "ssh.config.capabilities", kongrpc.SSHConfigCapabilitiesInput{}, &caps)
+		})
 		var agOut kongrpc.SSHAgentsListOutput
-		_ = d.host.CallServerNode(ctx, targetSID, "ssh.agents.list", kongrpc.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
+		asked.Go(func() {
+			_ = d.host.CallServerNode(ctx, targetSID, "ssh.agents.list", kongrpc.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
+		})
+		asked.Wait()
 		apply := func() {
 			if d.host.ServerGenFor(targetSID) != gen {
 				st.ProbeLoading = false

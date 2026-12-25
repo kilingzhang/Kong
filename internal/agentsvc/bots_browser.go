@@ -400,7 +400,7 @@ func (s *Service) BotScreenFrame(ctx context.Context, in agentproto.BotScreenFra
 		return out, err
 	}
 	wait := min(time.Duration(max(in.WaitMs, 0))*time.Millisecond, maxBotFrameWait)
-	picture, seq, err := scr.Frame(ctx, in.After, wait)
+	f, err := scr.Frame(ctx, botbrowser.Watch{Who: in.Viewer, After: in.After, Wait: wait})
 	out.Screen, _ = s.botScreen(in.SessionID)
 	if at := scr.Pointer(); at.On {
 		out.Pointer = &agentproto.BotPointer{X: at.X, Y: at.Y, Clicks: at.Clicks}
@@ -409,9 +409,7 @@ func (s *Service) BotScreenFrame(ctx context.Context, in agentproto.BotScreenFra
 		// Without a page there is no picture, and the state says so.
 		return out, ctx.Err()
 	}
-	if out.Seq = seq; seq != in.After {
-		out.JPEG = picture
-	}
+	out.JPEG, out.Seq, out.Turn, out.HeldMs = f.JPEG, f.Seq, f.Turn, int(f.Held.Milliseconds())
 	return out, nil
 }
 
@@ -448,26 +446,32 @@ func (s *Service) UseBotScreen(ctx context.Context, in agentproto.BotScreenInput
 	if len(in.Events) > maxBotScreenEvents {
 		return out, &agentproto.BotInvalidError{Field: "events", Reason: "too many at once"}
 	}
-	for _, e := range in.Events {
-		do := e.Do
-		if do == "answer" {
-			do = "dialog"
+	err = scr.InTurn(ctx, in.Series, in.Turn, func() error {
+		for _, e := range in.Events {
+			do := e.Do
+			if do == "answer" {
+				do = "dialog"
+			}
+			err := scr.User(ctx, botbrowser.Input{
+				Do: do, X: e.X, Y: e.Y, DX: e.DX, DY: e.DY, Button: e.Button, Clicks: e.Clicks, Text: e.Text, Tab: e.Tab, Yes: e.Yes,
+				Mods: botbrowser.Mods(e.Alt, e.Ctrl, e.Meta, e.Shift),
+			})
+			if err != nil {
+				return err
+			}
 		}
-		err := scr.User(ctx, botbrowser.Input{
-			Do: do, X: e.X, Y: e.Y, DX: e.DX, DY: e.DY, Button: e.Button, Clicks: e.Clicks, Text: e.Text, Tab: e.Tab, Yes: e.Yes,
-			Mods: botbrowser.Mods(e.Alt, e.Ctrl, e.Meta, e.Shift),
-		})
-		if err != nil {
-			return out, &agentproto.BotInvalidError{Field: "events", Reason: err.Error()}
+		if slices.ContainsFunc(in.Events, func(e agentproto.BotScreenEvent) bool { return e.Do == "up" }) {
+			out.Typing, _ = scr.Typing(ctx)
 		}
+		if in.Copy {
+			out.Copied, _ = scr.Selected(ctx)
+		}
+		return nil
+	})
+	if err != nil {
+		return out, &agentproto.BotInvalidError{Field: "events", Reason: err.Error()}
 	}
-	if slices.ContainsFunc(in.Events, func(e agentproto.BotScreenEvent) bool { return e.Do == "up" }) {
-		out.Typing, _ = scr.Typing(ctx)
-	}
-	if in.Copy {
-		out.Copied, err = scr.Selected(ctx)
-	}
-	return out, err
+	return out, nil
 }
 
 // botScreenChanged tells the apps about a screen, a moment later and once.

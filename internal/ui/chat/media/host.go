@@ -48,6 +48,11 @@ type VideoPreviewOpenOpts struct {
 	Borrowed       *ui.VideoPlayer
 	FromInline     bool
 	BorrowedReturn func(muted, loop bool)
+	// WaitDetail is what to say beside a wait for the video, nil for nothing.
+	WaitDetail func(tx locales.Messages) string
+	// Loaded is which parts of the video are on this device, nil where that is
+	// not worth telling.
+	Loaded func() []kit.LoadedPart
 }
 
 // Host supplies localization, viewport metrics, storage access, and external actions to Controller.

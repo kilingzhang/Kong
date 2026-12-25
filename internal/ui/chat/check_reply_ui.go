@@ -66,7 +66,7 @@ func (a *Controller) renderCheckReplyButton(c *ui.Context, o checkReplyButton) {
 // tells the person what came back, so the pane stays where it is.
 func (a *Controller) CheckReply(sessionID, engine string) {
 	opKey := AgentPendingOpKey(AgentPendingCheckReply, sessionID)
-	if sessionID == "" || !a.BeginAgentPendingOp(opKey, agentCheckReplyOpTimeout, "") {
+	if sessionID == "" || !a.BeginAgentPendingOp(opKey, agentStartOpTimeout, "") {
 		return
 	}
 	sid, _ := kit.SplitServerEntityID(sessionID)

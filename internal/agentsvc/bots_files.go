@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Bot files live under <StateDir>/bots/. All bots share one working folder,
@@ -25,6 +26,9 @@ const botAvatarFile = "avatar.png"
 // botFiles resolves and manages the bots folder.
 type botFiles struct {
 	root string // <StateDir>/bots
+	// mu keeps changes to a bot's trip, photos, and recordings from
+	// interleaving. Taken before the manager's.
+	mu sync.Mutex
 }
 
 func newBotFiles(stateDir string) *botFiles {
@@ -135,4 +139,51 @@ func (f *botFiles) removeAvatar(botID string) error {
 		return err
 	}
 	return nil
+}
+
+// SetBotAvatarImage stores an uploaded picture; empty data goes back to the shape.
+func (s *Service) SetBotAvatarImage(botID string, data []byte) (agentproto.BotView, error) {
+	m := s.bots
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	b, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotView{}, agentproto.ErrBotNotFound
+	}
+	if len(data) == 0 {
+		if err := m.files.removeAvatar(b.ID); err != nil {
+			return agentproto.BotView{}, err
+		}
+		b.Avatar.Image = ""
+	} else {
+		hash, err := m.files.saveAvatar(b.ID, data)
+		if err != nil {
+			return agentproto.BotView{}, err
+		}
+		b.Avatar.Image = hash
+	}
+	b.UpdatedAt = s.currentTime().UnixMilli()
+	if err := s.storeBot(b); err != nil {
+		return agentproto.BotView{}, err
+	}
+	s.notifyBotsChanged()
+	return s.botView(b.ID)
+}
+
+// BotAvatarImage returns a bot's uploaded picture.
+func (s *Service) BotAvatarImage(botID string) (agentproto.BotAvatarImage, error) {
+	b, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotAvatarImage{}, agentproto.ErrBotNotFound
+	}
+	out := agentproto.BotAvatarImage{ID: b.ID, Hash: b.Avatar.Image}
+	if b.Avatar.Image == "" {
+		return out, nil
+	}
+	data, err := s.bots.files.loadAvatar(b.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Data = data
+	return out, nil
 }

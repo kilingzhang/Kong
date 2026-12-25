@@ -326,24 +326,42 @@ func TestForksAndSideChatsOfAChatElsewhere(t *testing.T) {
 	eventually(t, "the first chat's folder to stay given back", func() bool { return !p.mounted(sess.ID) })
 }
 
-// A turn does not wait for ever for a computer that stays away. The chat says
-// why it stopped and goes on when that computer is back.
-func TestATurnStopsWhenTheProjectsComputerStaysAway(t *testing.T) {
+// A turn goes on while the computer that has its files is away. The agent hears
+// which one it is, and works with the files again once that computer is back.
+func TestATurnGoesOnWhileTheProjectsComputerIsAway(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	p := newChatHomePair(t, ctx)
 	sess := p.create(t, ctx, nil)
 	p.chat.engine.setHold(true)
 	callInto(t, ctx, p.chat.rpc, "agent.turn.start", map[string]any{"session_id": sess.ID, "prompt": "first", "skip_translation": true}, nil)
-	p.chat.agent.ProjectHostAway(sess.ID, "Studio")
-	p.chat.engine.setHold(false)
-	eventually(t, "the turn to stop", func() bool { return !p.chat.agent.HasActiveTurn(sess.ID) })
-	if got := p.session(t, sess.ID); got.Status != "error" || !strings.Contains(got.LastError, "Studio has not answered for 5 minutes") {
-		t.Fatalf("after the stop the chat is %q: %q", got.Status, got.LastError)
+	if out := p.exec(t, ctx, sess.ID, "cat main.txt"); !strings.Contains(out, "project") {
+		t.Fatalf("before: %s", out)
 	}
-	p.send(t, ctx, sess.ID, "second")
+
+	p.project.stop()
+	eventually(t, "a command to fail", func() bool {
+		_, err := p.tool(t, ctx, sess.ID, ctrlmcp.ToolWorkspaceExec, map[string]any{"command": "cat main.txt"})
+		return err != nil && strings.Contains(err.Error(), "does not answer right now")
+	})
+	if !p.chat.agent.HasActiveTurn(sess.ID) {
+		t.Fatal("the turn was stopped")
+	}
+
+	p.project = startHomeServer(t, ctx, p.project.dir, p.project.mounts, p.project.before...)
+	p.linkUp(t, ctx)
+	eventually(t, "the files to come back", func() bool {
+		out, err := p.tool(t, ctx, sess.ID, ctrlmcp.ToolWorkspaceExec, map[string]any{"command": "cat main.txt"})
+		return err == nil && strings.Contains(out, "project")
+	})
+	if !p.chat.agent.HasActiveTurn(sess.ID) {
+		t.Fatal("the turn was stopped when the computer came back")
+	}
+	p.chat.engine.setHold(false)
+	p.chat.engine.endHeldTurn("completed")
+	eventually(t, "the turn to end", func() bool { return !p.chat.agent.HasActiveTurn(sess.ID) })
 	if got := p.session(t, sess.ID); got.Status == "error" || got.LastError != "" {
-		t.Fatalf("the chat did not go on: %q %q", got.Status, got.LastError)
+		t.Fatalf("after the turn the chat is %q: %q", got.Status, got.LastError)
 	}
 }
 

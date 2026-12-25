@@ -640,6 +640,7 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	}
 
 	a, proj, _, blk, _ := seed16ProLongContentApp(t)
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	tx := a.msg()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
@@ -723,15 +724,15 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tt.Frame()
 	drag(tt, 196, 680, 196, 240)
 	drag(tt, 196, 680, 196, 240)
-	if a.settings.Nav.DetailScroll.Y <= 100 {
-		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.Nav.DetailScroll.Y, a.settings.Nav.DetailScroll.MaxY)
+	if a.settings.PageScroll().Y <= 100 {
+		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.PageScroll().Y, a.settings.PageScroll().MaxY)
 	}
 	if err := tt.Click(tx.CatShortcuts()); err != nil {
 		t.Fatalf("tap Shortcuts title to scroll to top: %v", err)
 	}
 	tt.Frame()
-	if a.settings.Nav.DetailScroll.Y > 1 {
-		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.Nav.DetailScroll.Y)
+	if a.settings.PageScroll().Y > 1 {
+		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.PageScroll().Y)
 	}
 	a.settings.Window.InWindowOpen = false
 }

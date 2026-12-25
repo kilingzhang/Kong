@@ -1,19 +1,11 @@
 package explorer
 
 import (
-	"context"
-	"crypto/sha256"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
-	"kong/internal/assetviewer"
-	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"os"
 	"strings"
-	"time"
 )
 
 func (ex *Controller) ensureFilePreviewPane(blockID string) *filePreviewPane {
@@ -38,7 +30,7 @@ func (ex *Controller) followPreviewLink(blockID string, fp *filePreviewPane, tar
 		target.ServerID = fp.serverID
 	}
 	if target.IsDir {
-		ex.openExplorerInWorkspaceForServer(previewHostBlockID(blockID), target.Path, target.ServerID)
+		ex.openExplorerInWorkspaceForServer(previewHostBlockID(blockID), target.Path, target.ServerID, target.OtherServerID)
 		return
 	}
 	if !strings.HasSuffix(blockID, "#preview") && ex.host.ShowOpenFileTab(previewHostBlockID(blockID), fp.projectRoot, target) {
@@ -77,13 +69,18 @@ func (fp *filePreviewPane) displayPath(tx locales.Messages) string {
 	return fp.path
 }
 
+// onDisk reports whether there is a file at the path, as far as is known.
+func (fp *filePreviewPane) onDisk() bool {
+	return !fp.load.waiting && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
+}
+
 func (fp *filePreviewPane) diskHasReadableText() bool {
 	switch fp.kind {
 	case fileKindCode, fileKindMarkdown, fileKindCSV, fileKindHTML,
 		fileKindJSONL, fileKindNotebook, fileKindPatch, fileKindConfig:
-		return !fp.loading
+		return !fp.load.waiting
 	case fileKindAsset:
-		return !fp.loading && fp.textContent != ""
+		return !fp.load.waiting && fp.textContent != ""
 	}
 	return false
 }
@@ -114,6 +111,17 @@ func (fp *filePreviewPane) previewModeActive() bool {
 		return fp.richView.asset.previewMode
 	}
 	return false
+}
+
+// showRendered goes to the rendered view, which shows an edit that is not saved
+// yet as well.
+func (fp *filePreviewPane) showRendered() {
+	if fp.isDirty() {
+		fp.showUnsaved()
+	} else if fp.edit.editing && !fp.edit.saving {
+		fp.endEdit()
+	}
+	fp.setPreviewMode(true)
 }
 
 func (fp *filePreviewPane) setPreviewMode(on bool) {
@@ -194,14 +202,6 @@ func (fp *filePreviewPane) applyTargetDiff(target kit.FilePreviewTarget, resetSc
 	v.diffViewMode = true
 }
 
-func (fp *filePreviewPane) cancelPendingLoad() {
-	if fp == nil || fp.loadCancel == nil {
-		return
-	}
-	fp.loadCancel()
-	fp.loadCancel = nil
-}
-
 func (fp *filePreviewPane) mediaSourcePath() string {
 	if fp == nil {
 		return ""
@@ -216,83 +216,28 @@ func (fp *filePreviewPane) videoSourcePath() string {
 	return fp.mediaSourcePath()
 }
 
-func (fp *filePreviewPane) reloadDiskData(ex *Controller) {
-	fp.cancelPendingLoad()
-	fp.closeVideoPlayer(ex)
-	if fp.kind == fileKindAudio {
-		// The player still holds the old file; stop it before loading the new one.
-		if active, _, _, _, _ := ex.host.AudioPlaybackState(fp.mediaSourcePath()); active {
-			ex.host.StopAudioPlayback()
+// changedFiles tells where the files a session changes are.
+type changedFiles struct {
+	filesServer, chatServer string
+	root                    string
+}
+
+func (ex *Controller) changedFilesOf(sessionID string) changedFiles {
+	chat, _ := kit.SplitServerEntityID(sessionID)
+	at := changedFiles{filesServer: chat, chatServer: chat}
+	if sess, ok := ex.host.FindSession(sessionID); ok {
+		at.filesServer = kit.SessionFilesServerID(sess)
+		if proj, ok := ex.host.FindProject(sess.ProjectID); ok {
+			at.root = proj.RootPath
 		}
 	}
-	fp.loadGen++
-	gen := fp.loadGen
-	wantLine := fp.targetLine
-	pth := fp.path
-	sid := kit.NormalizeServerID(fp.serverID)
-	loadCtx, loadCancel := context.WithCancel(context.Background())
-	fp.loadCancel = loadCancel
+	return at
+}
 
-	loadOne := func() fileLoadResult {
-		if ex.host.HasControlBackendFor(sid) {
-			res := ex.loadFilePreviewContentRemote(loadCtx, sid, pth, wantLine)
-			// Unsent composer attachments picked on this device exist locally before upload.
-			if (res.kind == fileKindNotFound || res.kind == fileKindError) && loadCtx.Err() == nil && kit.FileExistsOnDisk(pth) {
-				return loadFilePreviewData(pth, wantLine)
-			}
-			return res
-		}
-		return loadFilePreviewData(pth, wantLine)
-	}
-
-	if !ex.host.RuntimeReady() {
-		res := loadOne()
-		fp.applyLoadResult(ex, res)
-		if res.detailsPending {
-			fp.applyLoadDetails(ex.loadFilePreviewDetailsRemote(loadCtx, sid, pth, res))
-		}
-		loadCancel()
-		if fp.loadGen == gen {
-			fp.loadCancel = nil
-		}
-		return
-	}
-
-	// Reading in place leaves the current content on screen until it lands.
-	fp.loading = fp.arrival != arriveInPlace
-	go func(p string, g uint64) {
-		current := func() bool { return fp.loadGen == g && fp.path == p }
-		finish := func() {
-			loadCancel()
-			if current() {
-				fp.loadCancel = nil
-			}
-		}
-		res := loadOne()
-		mygo.RunOnMain(func() {
-			if !current() {
-				loadCancel()
-				return
-			}
-			if !res.detailsPending {
-				finish()
-			}
-			fp.applyLoadResult(ex, res)
-			ex.host.InvalidateAllWindows()
-		})
-		if !res.detailsPending || loadCtx.Err() != nil {
-			return
-		}
-		details := ex.loadFilePreviewDetailsRemote(loadCtx, sid, p, res)
-		mygo.RunOnMain(func() {
-			defer finish()
-			if !current() {
-				return
-			}
-			fp.applyLoadDetails(details)
-			ex.host.InvalidateAllWindows()
-		})
-	}(pth, gen)
+// on reports whether a change of path is one on serverID: in the folder on the
+// computer that has it, elsewhere also on the one that runs the agent.
+func (at changedFiles) on(serverID, path string) bool {
+	return serverID == at.filesServer || serverID == at.chatServer && !kit.PathInFolder(at.root, path)
 }
 
 // syncTurnDiffPreviewPanes refreshes every open turn-diff preview for a
@@ -332,44 +277,40 @@ func (ex *Controller) syncFilePreviewAfterFileChange(sessionID string, changes [
 	if len(changes) == 0 {
 		return
 	}
-	sessSID, _ := kit.SplitServerEntityID(sessionID)
-	var sessionRoot string
-	if sess, ok := ex.host.FindSession(sessionID); ok {
-		sessSID = kit.SessionFilesServerID(sess)
-		if proj, ok := ex.host.FindProject(sess.ProjectID); ok {
-			sessionRoot = proj.RootPath
+	at := ex.changedFilesOf(sessionID)
+	evicted := false
+	evict := func(raw, root string) {
+		tgt, ok := kit.ParseFilePreviewTarget(raw, root)
+		if !ok {
+			return
+		}
+		for _, sid := range []string{at.filesServer, at.chatServer} {
+			if at.on(sid, tgt.Path) && ex.host.EvictCodeLinkStatCache(sid, tgt.Path) {
+				evicted = true
+			}
 		}
 	}
-	evicted := false
 	for _, ch := range changes {
 		for _, raw := range []string{ch.Path, ch.MovePath} {
 			if raw == "" {
 				continue
 			}
-			if tgt, ok := kit.ParseFilePreviewTarget(raw, sessionRoot); ok {
-				if ex.host.EvictCodeLinkStatCache(sessSID, tgt.Path) {
-					evicted = true
-				}
-			}
+			evict(raw, at.root)
 			for _, fp := range ex.previews {
-				if fp != nil && kit.NormalizeServerID(fp.serverID) == sessSID && fp.projectRoot != "" && fp.projectRoot != sessionRoot {
-					if tgt, ok := kit.ParseFilePreviewTarget(raw, fp.projectRoot); ok {
-						if ex.host.EvictCodeLinkStatCache(sessSID, tgt.Path) {
-							evicted = true
-						}
-					}
+				if fp != nil && kit.NormalizeServerID(fp.serverID) == at.filesServer && fp.projectRoot != "" && fp.projectRoot != at.root {
+					evict(raw, fp.projectRoot)
 				}
 			}
 		}
 	}
 	if evicted {
-		ex.host.InvalidateCodeLinkCachesForServer(sessSID)
+		ex.host.InvalidateCodeLinkCachesForServer(at.filesServer)
 	}
 	for _, fp := range ex.previews {
-		if fp == nil || fp.path == "" || kit.NormalizeServerID(fp.serverID) != sessSID {
+		if fp == nil || fp.path == "" || !at.on(kit.NormalizeServerID(fp.serverID), fp.path) {
 			continue
 		}
-		root := kit.FirstNonEmptyString(fp.projectRoot, sessionRoot)
+		root := kit.FirstNonEmptyString(fp.projectRoot, at.root)
 		for _, ch := range changes {
 			tgt, ok := kit.MakeFileChangePreviewTarget(ch, root)
 			if !ok || tgt.Path != fp.path {
@@ -381,86 +322,11 @@ func (ex *Controller) syncFilePreviewAfterFileChange(sessionID string, changes [
 				fp.applyTargetDiff(tgt, false)
 				fp.diffView.diffViewMode = showingDiff
 			}
-			if completed || fp.kind == fileKindNotFound || !fp.loading {
-				if fp.isDirty() {
-					fp.edit.externalModified = true
-				} else {
-					fp.reloadDiskData(ex)
-				}
-			}
+			fp.changed(ex)
 			break
 		}
 	}
 	ex.syncExplorersAfterFileChange(sessionID, changes, completed)
-}
-
-func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarget, projectRoot string) {
-	prevShowingDiff := fp.isShowingDiff()
-	sid := kit.NormalizeServerID(kit.FirstNonEmptyString(target.ServerID, fp.serverID))
-	sameFile := fp.path == target.Path && kit.NormalizeServerID(fp.serverID) == sid
-	fp.serverID = sid
-	sameDiff := fp.diffView.diffRaw == target.Diff && fp.diffView.diffKind == target.DiffKind && fp.diffView.diffMovePath == target.DiffMovePath
-	fp.turnDiffSessionID = target.TurnDiffSessionID
-	// Asking again for the file on screen, with nowhere in it to go, keeps the
-	// reader's place.
-	inPlace := sameFile && !fp.loading && fp.kind != fileKindEmpty && target.Line == 0 && target.Diff == "" && !target.PreferSource
-	fp.applyTargetDiff(target, !sameFile || !sameDiff)
-
-	if !ex.host.UsesGatewayFS(fp.serverID) {
-		samePath := sameFile && !fp.loading && fp.kind != fileKindEmpty && fp.kind != fileKindNotFound && fp.kind != fileKindError
-		if samePath {
-			if info, err := os.Stat(target.Path); err == nil && info.Size() == fp.fileSize && info.ModTime().Equal(fp.modTime) {
-				imageHashMatches := true
-				if fp.kind == fileKindImage && fp.mediaView.hasImgHash && info.Size() <= kit.FilePreviewMaxImageSize {
-					if data, rErr := os.ReadFile(target.Path); rErr != nil || sha256.Sum256(data) != fp.mediaView.imgHash {
-						imageHashMatches = false
-					}
-				}
-				if imageHashMatches {
-					fp.projectRoot = projectRoot
-					fp.setTargetRange(target.Line, target.EndLine, target.Col)
-					if target.PreferSource {
-						fp.setPreviewMode(false)
-					}
-					if !fp.isShowingDiff() && !inPlace {
-						fp.triggerJump()
-					}
-					if prevShowingDiff != fp.isShowingDiff() {
-						fp.mediaView.entrancePending = true
-						fp.mediaView.entranceAt = time.Time{}
-					}
-					return
-				}
-			}
-		}
-	}
-
-	if !sameFile {
-		fp.crumbExpanded = false
-		fp.git = previewfs.GitFileInfo{}
-		fp.agentContext = nil
-		fp.frontMatter = nil
-		fp.edit = fpEditState{}
-		fp.outline = fpOutlineState{}
-		fp.siblings = fpSiblingState{}
-		fp.mediaView.imgZoom = 0
-		fp.mediaView.imgBackdrop = 0
-		fp.mediaView.imgScroll = ui.ScrollState{}
-		fp.edState.ReadOnly = true
-		fp.edState.OnInput = nil
-	}
-	fp.path = target.Path
-	fp.projectRoot = projectRoot
-	fp.setTargetRange(target.Line, target.EndLine, target.Col)
-	fp.arrival = arriveAtTarget
-	if target.PreferSource {
-		fp.arrival = arriveAsSource
-	} else if inPlace {
-		fp.arrival = arriveInPlace
-	}
-	fp.mediaView.entrancePending = !inPlace
-	fp.mediaView.entranceAt = time.Time{}
-	fp.reloadDiskData(ex)
 }
 
 func (fp *filePreviewPane) setTargetRange(line, endLine, col int) {
@@ -499,42 +365,4 @@ func (fp *filePreviewPane) clampedTargetPos() editor.Pos {
 		col0 = len(lineText)
 	}
 	return editor.Pos{Line: line0, Col: col0}
-}
-
-type fileLoadResult struct {
-	// assetKind is the viewer of a fileKindAsset result.
-	assetKind      assetviewer.Kind
-	readOnly       bool
-	kind           fileContentKind
-	errText        string
-	size           int64
-	modTime        time.Time
-	localMediaPath string
-	truncated      bool
-	text           string
-	csv            *csvPreviewData
-	frontMatter    *markdownFrontMatter
-	agentContext   *agentContextPreview
-	imgSrc         ui.ImageSource
-	imgGIF         []byte
-	imgW           int
-	imgH           int
-	imgHash        [32]byte
-	hasImgHash     bool
-	tokens         int
-	detailsPending bool
-	jsonl          *jsonlPreviewData
-	notebook       *notebookPreviewData
-	patch          *kit.PatchPreviewData
-	sqlite         *sqlitePreviewData
-	config         *configPreviewData
-	env            *envPreviewData
-}
-
-func loadFilePreviewData(path string, targetLine int) fileLoadResult {
-	res := loadFilePreviewDataBase(path, targetLine)
-	if res.text != "" {
-		res.tokens = estimateTextTokens(res.text)
-	}
-	return res
 }

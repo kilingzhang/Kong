@@ -16,6 +16,7 @@ type agentRuntimeRestartUIState struct {
 	ConfirmOpen bool
 	Cancel      ui.Handle
 	Message     string
+	Kept        bool // a process stayed because it owns a running service
 	Err         string
 }
 
@@ -36,6 +37,10 @@ func runtimeRestartFeedback(tx locales.Messages, restarted, deferred, force bool
 	switch {
 	case deferred && !force:
 		return ""
+	case deferred:
+		// Even a confirmed restart leaves a process alone that owns a service,
+		// such as a dev server the agent started.
+		return tx.AgentRuntimeRestartKept()
 	case restarted:
 		return tx.AgentRuntimeRestartDone()
 	default:
@@ -52,6 +57,7 @@ func (s *Controller) runProviderRuntimeRestart(driver string, force bool) {
 	st := s.runtimeRestartStateFor(driver)
 	st.Busy = true
 	st.Message = ""
+	st.Kept = false
 	st.Err = ""
 	s.host.InvalidateAllWindows()
 
@@ -78,6 +84,7 @@ func (s *Controller) runProviderRuntimeRestart(driver string, force bool) {
 				st.Err = err.Error()
 			} else {
 				st.ConfirmOpen = resp.Result.Deferred && !force
+				st.Kept = resp.Result.Deferred && force
 				st.Message = runtimeRestartFeedback(s.host.Msg(), resp.Result.Restarted, resp.Result.Deferred, force)
 			}
 			s.host.InvalidateAllWindows()
@@ -103,9 +110,13 @@ func (s *Controller) renderAgentRuntimeRestartRow(c *ui.Context, p kit.Palette, 
 			OnClick(func() { s.runProviderRuntimeRestart(driver, false) })
 	})
 	if st.Err != "" {
-		ui.Text(c, st.Err).FontSize(kit.FontLabel).TextColor(p.Danger).SingleLine().Ellipsis("…").FillWidth().Padding(0, 0, 8, 0)
+		ui.Text(c, st.Err).FontSize(kit.FontLabel).TextColor(p.Danger).FillWidth().Padding(0, 0, 8, 0)
 	} else if st.Message != "" {
-		ui.Text(c, st.Message).FontSize(kit.FontLabel).TextColor(p.Success).SingleLine().Ellipsis("…").FillWidth().Padding(0, 0, 8, 0)
+		color := p.Success
+		if st.Kept {
+			color = p.Warning
+		}
+		ui.Text(c, st.Message).FontSize(kit.FontLabel).TextColor(color).FillWidth().Padding(0, 0, 8, 0)
 	}
 
 	if st.ConfirmOpen {

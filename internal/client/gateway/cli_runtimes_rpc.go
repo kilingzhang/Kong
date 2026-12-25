@@ -260,6 +260,22 @@ func (g *Manager) RefreshExternalEngineModelsAsync(serverID, engine string, refr
 	}
 	gen := g.ServerGenFor(sid)
 	g.extB.ExtModelsLoading[key] = true
+	// The status holds the commands the agent announced earlier; later changes
+	// arrive as events. The list of models does not wait for it.
+	go func() {
+		var status agentproto.ProviderStatusSnapshot
+		err := g.CallServerNode(context.Background(), sid, "provider.status", map[string]any{"driver": eng}, &status)
+		if err != nil || status.Driver == "" {
+			return
+		}
+		g.host.RunOnCodexBinaryMain(func() {
+			if g.ServerGenFor(sid) != gen {
+				return
+			}
+			g.host.ApplyProviderStatusSnapshot(sid, status)
+			g.host.InvalidateAllWindows()
+		})
+	}()
 	go func() {
 		ctx := context.Background()
 		var resp struct {

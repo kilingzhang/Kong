@@ -19,13 +19,12 @@ import (
 
 // testCatalog is a part of Kong's own list.
 var testCatalog = []agentproto.BotAppEntry{
-	{ID: "gmail", Name: "Gmail", Description: "Search and read mail, draft and send, and apply labels.", SetupURL: "https://example.com/setup", Auth: agentproto.BotAppAuthClientID, Official: true},
-	{ID: "slack", Name: "Slack", Description: "Read channels and threads, search, and post as you.", Auth: agentproto.BotAppAuthClientID, Official: true},
-	{ID: "github", Name: "GitHub", Description: "Work with repositories, issues, pull requests, and checks.", Auth: agentproto.BotAppAuthToken, Official: true},
+	{ID: "gmail", Name: "Gmail", Description: "Find mail and read whole conversations.", Auth: agentproto.BotAppAuthBrowser, Official: true},
+	{ID: "google-calendar", Name: "Google Calendar", Description: "See events and guests, and find a time that suits all.", Auth: agentproto.BotAppAuthBrowser, Official: true},
 	{ID: "notion", Name: "Notion", Description: "Search, read, and write pages and databases.", Auth: agentproto.BotAppAuthAuto, Official: true},
 	{ID: "linear", Name: "Linear", Description: "Find and manage issues, projects, and documents.", Website: "https://linear.app", Auth: agentproto.BotAppAuthAuto, Official: true},
 	{ID: "sentry", Name: "Sentry", Description: "Look into errors, issues, and releases.", Auth: agentproto.BotAppAuthAuto, Official: true},
-	{ID: "granola", Name: "Granola", Description: "Search your meeting notes.", Auth: agentproto.BotAppAuthAuto, Official: true},
+	{ID: "todoist", Name: "Todoist", Description: "Add, find, and finish tasks.", Auth: agentproto.BotAppAuthAuto, Official: true},
 }
 
 // callApps keeps apps the way the home computer does.
@@ -184,33 +183,56 @@ func TestConnectAppsAddsAndSignsIn(t *testing.T) {
 	mustShow(t, tt, "Installed")
 }
 
+// Gmail works in the browser of the bots, so its page asks for nothing.
+func TestConnectAppsInTheBrowser(t *testing.T) {
+	a := newFakeApp(bot("a1", "Assistant", primary))
+	ctl := New(a)
+	ctl.OpenApps()
+	tt := appsTester(t, a, ctl, false)
+	mustShow(t, tt, tx.BotsAppsBrowser()+" · Find mail and read whole conversations.")
+	click(t, tt, ui.RoleButton, "Gmail")
+	mustShow(t, tt, tx.BotsAppsBrowserNote("Gmail"))
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsAppsConnect()); ok {
+		t.Fatal("there is something to connect")
+	}
+	shot(tt, "bots-apps-browser.png")
+}
+
+// No app of the list asks for a key. One connected before that wants its own
+// client or a token still does, on its page.
 func TestConnectAppsAsksForKeys(t *testing.T) {
 	a := newFakeApp(bot("a1", "Assistant", primary))
 	ctl := New(a)
 	opened := a.browser(t)
+	needs := []agentproto.BotAppAccount{{ID: "1", State: agentproto.BotAppNeedsAuth}}
+	a.list.Apps = append(a.list.Apps,
+		agentproto.BotApp{ID: "sl", CatalogID: "slack", Name: "Slack", Type: agentproto.BotAppRemote, Auth: agentproto.BotAppAuthClientID, Accounts: needs},
+		agentproto.BotApp{ID: "gh", CatalogID: "github", Name: "GitHub", Type: agentproto.BotAppRemote, Auth: agentproto.BotAppAuthToken, Accounts: slices.Clone(needs)})
+	a.bots.ApplyList("", a.list)
 	ctl.OpenApps()
 	tt := appsTester(t, a, ctl, true)
-	click(t, tt, ui.RoleButton, "Gmail")
+	ctl.ConnectApp(tx, kit.LocalServerID, "sl", "1")
+	frames(tt)
 	mustShow(t, tt, agentproto.BotAppRedirectURL)
+	if tt.HasText(tx.BotsAppsPublisher("slack")) {
+		t.Fatal("Slack is taken for an app of the public registry")
+	}
 	shot(tt, "bots-apps-client.png")
 	typeInto(t, tt, "Client ID", " id1 ")
 	typeInto(t, tt, "Client secret", "shh")
 	click(t, tt, ui.RoleButton, "Connect")
-	if got := a.takeCalls(); *opened != 1 || !strings.HasPrefix(got[0], `apps.add {"catalog_id":"gmail","name":"Gmail","client_id":"id1","client_secret":"shh"}`) {
-		t.Fatalf("opened %d, calls = %q", *opened, got)
+	if got := a.takeCalls(); len(got) == 0 || !strings.Contains(got[0], `"client_id":"id1","client_secret":"shh"`) {
+		t.Fatalf("calls = %q", got)
 	}
-	click(t, tt, ui.RoleButton, "Back")
-
-	// GitHub takes a token, also later for an app a bot added.
-	a.list.Apps = append(a.list.Apps, agentproto.BotApp{ID: "gh", CatalogID: "github", Name: "GitHub", Type: agentproto.BotAppRemote, Auth: agentproto.BotAppAuthToken, Accounts: []agentproto.BotAppAccount{{ID: "1", State: agentproto.BotAppNeedsAuth}}})
-	a.bots.ApplyList("", a.list)
 	ctl.closeApps()
+	a.takeCalls()
+	before := *opened
 	ctl.ConnectApp(tx, kit.LocalServerID, "gh", "1")
 	frames(tt)
 	typeInto(t, tt, "Access token", "ghp_1")
 	shot(tt, "bots-apps-token.png")
 	click(t, tt, ui.RoleButton, "Connect")
-	if got := a.takeCalls(); *opened != 1 || len(got) != 1 || got[0] != `apps.sign_in.start {"app_id":"gh","account_id":"1","token":"ghp_1"}` {
+	if got := a.takeCalls(); *opened != before || len(got) != 1 || got[0] != `apps.sign_in.start {"app_id":"gh","account_id":"1","token":"ghp_1"}` {
 		t.Fatalf("opened %d, calls = %q", *opened, got)
 	}
 	mustShow(t, tt, "Connected")

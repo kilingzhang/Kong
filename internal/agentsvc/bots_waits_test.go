@@ -15,8 +15,9 @@ import (
 // A bot that showed a Connect card goes on once the app works, unless that was long ago.
 func TestBotGoesOnAfterTheSignIn(t *testing.T) {
 	e := newAppEnv(t)
+	e.noCheckIns(t)
 	end := e.begin(t, "Look at my mail")
-	if _, err := e.call("apps", `{"action":"add","app":"gmail"}`); err != nil {
+	if _, err := e.call("apps", `{"action":"connect","app":"gmail"}`); err != nil {
 		t.Fatal(err)
 	}
 	end()
@@ -57,12 +58,13 @@ func TestCardsNeverStopABot(t *testing.T) {
 		out, err := e.svc.HandlePersonalApps(t.Context(), e.bot.ChatSessionID, json.RawMessage(`{"app":"`+app+`","action":"list"}`))
 		return string(out), err
 	}
+	e.noCheckIns(t)
 	end := e.begin(t, "Plan my day")
 	for _, card := range []struct {
 		what string
 		show func() (string, error)
 	}{
-		{"an app to connect", func() (string, error) { return e.call("apps", `{"action":"add","app":"gmail"}`) }},
+		{"an app to connect", func() (string, error) { return e.call("apps", `{"action":"connect","app":"gmail"}`) }},
 		{"a secret", func() (string, error) {
 			out, err := e.svc.HandleSecretRequest(context.Background(), e.bot.ChatSessionID, json.RawMessage(`{"name":"LINEAR_API_KEY","description":"Your Linear key"}`))
 			return string(out), err

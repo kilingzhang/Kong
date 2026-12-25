@@ -15,6 +15,11 @@ type Controller struct {
 	host      Host
 	explorers map[string]*explorerPane
 	previews  map[string]*filePreviewPane
+	known     seen[knownFolder]
+	knownGit  map[pathAt]explorerGitMarks
+	// noAhead are the servers that cannot list folders ahead yet.
+	noAhead map[string]bool
+	files   seen[*fileCopy]
 	// docTranslationOnly is how the reader last chose to read translated
 	// documents, nil until they did.
 	docTranslationOnly *bool
@@ -25,6 +30,10 @@ func New(host Host) *Controller {
 		host:      host,
 		explorers: make(map[string]*explorerPane),
 		previews:  make(map[string]*filePreviewPane),
+		known:     newSeen[knownFolder](knownEntries),
+		knownGit:  make(map[pathAt]explorerGitMarks),
+		noAhead:   make(map[string]bool),
+		files:     newKnownFiles(),
 	}
 }
 
@@ -69,16 +78,27 @@ func (ex *Controller) OpenExplorerInWorkspace(sourceBlockID, rootOverride string
 	ex.openExplorerInWorkspace(sourceBlockID, rootOverride)
 }
 
-func (ex *Controller) OpenExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID string) {
-	ex.openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID)
-}
-
 func (ex *Controller) OpenSystemPath(targetPath string, isDir bool) {
 	ex.openSystemPath(targetPath, isDir)
 }
 
 func (ex *Controller) RetryDisconnectedExplorers(serverID string) {
 	ex.retryDisconnectedExplorers(serverID)
+}
+
+// RetryAllDisconnectedExplorers is for this app's own connection being back,
+// and with it every computer it reaches.
+func (ex *Controller) RetryAllDisconnectedExplorers() {
+	servers := map[string]bool{kit.LocalServerID: true}
+	for _, blk := range ex.host.ExplorerBlocks() {
+		servers[kit.NormalizeServerID(ex.explorerServerID(&blk))] = true
+	}
+	for _, fp := range ex.previews {
+		servers[kit.NormalizeServerID(fp.serverID)] = true
+	}
+	for server := range servers {
+		ex.retryDisconnectedExplorers(server)
+	}
 }
 
 func (ex *Controller) SyncExplorersAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
@@ -189,7 +209,7 @@ func (ex *Controller) PreviewSnapshot(blockID string) (PreviewSnapshot, bool) {
 		LineCount:           fp.lineCount,
 		TokenEstimate:       fp.tokenEstimate,
 		FileSize:            fp.fileSize,
-		Loading:             fp.loading,
+		Loading:             fp.load.waiting || fp.partly(),
 		HasDiff:             fp.diffView.diffHasPayload,
 		ShowingDiff:         fp.isShowingDiff(),
 		SoftWrap:            fp.softWrap,

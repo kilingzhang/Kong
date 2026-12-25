@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -78,7 +77,8 @@ func FormatScheduledTaskScheduleLabel(tx locales.Messages, sched agentproto.Sche
 		return tx.SchedTaskLabelOnWebhook()
 	case agentproto.ScheduleTypeOnce:
 		if parsed, ok := agentproto.ParseScheduledISO(sched.RunAt); ok {
-			return tx.SchedTaskLabelOnceFmt(parsed.Local().Format("2006-01-02 15:04"))
+			// A moment, so the clock of this device tells it.
+			return tx.SchedTaskLabelOnceFmt(parsed.Local().Format("2006-01-02 15:04 MST"))
 		}
 		return tx.SchedTaskLabelOnceFmt(sched.RunAt)
 	case agentproto.ScheduleTypeInterval:
@@ -98,6 +98,13 @@ func FormatScheduledTaskScheduleLabel(tx locales.Messages, sched agentproto.Sche
 		if shortZ := ScheduledTaskShortZone(tz); shortZ != "" {
 			timeStr = timeStr + " " + shortZ
 		}
+		switch sched.Type {
+		case agentproto.ScheduleTypeMonthly:
+			return tx.SchedTaskLabelMonthlyAtFmt(MonthDayName(tx, sched.Day), timeStr)
+		case agentproto.ScheduleTypeYearly:
+			date := time.Date(2024, time.Month(sched.Month), sched.Day, 0, 0, 0, 0, time.UTC)
+			return tx.SchedTaskLabelYearlyAtFmt(i18n.FormatDate(dateLanguage(tx), date, i18n.DateOptions{Skeleton: "MMMd"}), timeStr)
+		}
 		days := agentproto.NormalizeWeekdays(sched.Weekdays)
 		if len(days) == 0 {
 			return tx.SchedTaskLabelDailyAtFmt(timeStr)
@@ -116,30 +123,79 @@ func FormatScheduledTaskScheduleLabel(tx locales.Messages, sched agentproto.Sche
 	}
 }
 
+// YearName, MonthName, and MonthDayName are the parts of a date as the language
+// writes each on its own, such as 24日.
+func YearName(tx locales.Messages, year int) string {
+	return i18n.FormatDate(dateLanguage(tx), time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), i18n.DateOptions{Skeleton: "y"})
+}
+
+func MonthName(tx locales.Messages, month int) string {
+	return i18n.Months(dateLanguage(tx), i18n.Abbreviated, true)[month-1]
+}
+
+func MonthDayName(tx locales.Messages, day int) string {
+	return i18n.FormatDate(dateLanguage(tx), time.Date(2024, 1, day, 0, 0, 0, 0, time.UTC), i18n.DateOptions{Skeleton: "d"})
+}
+
+// ScheduledTaskOver reports whether the time of a task that runs once has
+// passed, so nothing runs it any more.
+func ScheduledTaskOver(task agentproto.ScheduledTask, now time.Time) bool {
+	if task.Schedule.Type != agentproto.ScheduleTypeOnce || task.NextRunAt != "" || task.LastRunStatus == agentproto.ScheduledRunStatusRunning {
+		return false
+	}
+	at, ok := agentproto.ParseScheduledISO(task.Schedule.RunAt)
+	return ok && !at.After(now)
+}
+
+// ScheduledTaskState says what a task waits for. A run more than a day away
+// has its date too, in the time zone tz of the task's computer.
+func ScheduledTaskState(tx locales.Messages, task agentproto.ScheduledTask, tz string, now time.Time) string {
+	switch {
+	case ScheduledTaskOver(task, now):
+		return tx.SchedTaskStatusFinished()
+	case !task.Enabled:
+		return tx.SchedTaskStatusPaused()
+	case task.Schedule.Type == agentproto.ScheduleTypeWebhook:
+		return tx.SchedTaskStatusListening()
+	}
+	next, ok := agentproto.ParseScheduledISO(task.NextRunAt)
+	if !ok {
+		return tx.SchedTaskStatusNotScheduled()
+	}
+	when := relativeTime(tx, max(0, next.Sub(now)))
+	if next.Sub(now) < 24*time.Hour || task.Schedule.Type == agentproto.ScheduleTypeOnce {
+		return tx.SchedTaskNextRunFmt(when)
+	}
+	if loc, err := time.LoadLocation(tz); err == nil && tz != "" {
+		next, now = next.In(loc), now.In(loc)
+	}
+	skeleton := "MMMd"
+	if next.Year() != now.Year() {
+		skeleton = "yMMMd"
+	}
+	return tx.SchedTaskNextRunOnFmt(i18n.FormatDate(dateLanguage(tx), next, i18n.DateOptions{Skeleton: skeleton}), when)
+}
+
 // FormatScheduledRelativeTime formats an ISO-8601 timestamp relative to now.
 func FormatScheduledRelativeTime(tx locales.Messages, isoStr string, now time.Time) string {
 	t, ok := agentproto.ParseScheduledISO(isoStr)
 	if !ok {
 		return isoStr
 	}
-	diff := t.Sub(now)
-	abs := diff
-	if abs < 0 {
-		abs = -abs
-	}
-	var unit string
-	switch {
+	return relativeTime(tx, t.Sub(now))
+}
+
+func relativeTime(tx locales.Messages, diff time.Duration) string {
+	value, unit, o := 0.0, i18n.RelativeSecond, i18n.RelativeTimeOptions{Style: i18n.RelativeNarrow}
+	switch abs := diff.Abs(); {
 	case abs < time.Minute:
-		unit = "<1m"
+		o.Auto = true // "now"
 	case abs < time.Hour:
-		unit = fmt.Sprintf("%dm", int(math.Round(abs.Minutes())))
+		value, unit = math.Round(diff.Minutes()), i18n.RelativeMinute
 	case abs < 24*time.Hour:
-		unit = fmt.Sprintf("%dh", int(math.Round(abs.Hours())))
+		value, unit = math.Round(diff.Hours()), i18n.RelativeHour
 	default:
-		unit = fmt.Sprintf("%dd", int(math.Round(abs.Hours()/24)))
+		value, unit = math.Round(diff.Hours()/24), i18n.RelativeDay
 	}
-	if diff >= 0 {
-		return tx.SchedTaskRelativeIn(unit)
-	}
-	return tx.SchedTaskRelativeAgo(unit)
+	return i18n.FormatRelativeTime(dateLanguage(tx), value, unit, o)
 }

@@ -36,6 +36,7 @@ func (f *fakeHost) IsShortcutsSubpageActive() bool         { return f.shortcutsA
 func (f *fakeHost) OpenSettings()                          {}
 func (f *fakeHost) OpenDiagnosticsSettings()               {}
 func (f *fakeHost) OpenShortcutsSettings()                 {}
+func (f *fakeHost) ToggleSideColumn()                      {}
 func (f *fakeHost) ToggleSidebar()                         { f.sidebarToggled++ }
 func (f *fakeHost) FocusSidebarSearch() bool               { return true }
 func (f *fakeHost) NavigateHistory(_ int) bool             { return true }
@@ -46,6 +47,10 @@ func (f *fakeHost) JumpNextAttentionSession() bool         { return true }
 func (f *fakeHost) ToggleDecisionDeck() bool               { return true }
 func (f *fakeHost) ToggleSessionOverview()                 {}
 func (f *fakeHost) OpenBotApps()                           {}
+func (f *fakeHost) ShowTasks()                             {}
+func (f *fakeHost) TaskAtHand() bool                       { return false }
+func (f *fakeHost) CopyTaskName() bool                     { return false }
+func (f *fakeHost) DeleteTask() bool                       { return false }
 func (f *fakeHost) ToggleQuickPalette(_ bool)              {}
 func (f *fakeHost) ToggleScreensaver()                     {}
 func (f *fakeHost) ToggleLayoutGuides()                    {}
@@ -91,8 +96,8 @@ func (f *fakeHost) HandleFindShortcut(_ string) bool      { return false }
 
 func TestActionsCatalogAndResolution(t *testing.T) {
 	t.Parallel()
-	if len(Actions) != 67 {
-		t.Fatalf("expected 67 bundled actions, got %d", len(Actions))
+	if len(Actions) != 71 {
+		t.Fatalf("expected 71 bundled actions, got %d", len(Actions))
 	}
 	if !Supported("session.decision_deck") {
 		t.Fatal("expected session.decision_deck supported")

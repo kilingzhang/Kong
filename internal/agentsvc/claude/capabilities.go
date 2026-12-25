@@ -142,7 +142,7 @@ func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, incl
 	return d.SyncExternalClaudeThreadsSelected(ctx, projectID, includeArchived, threadIDs)
 }
 
-func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ agentsvc.HydratePage) (agentproto.HydrateResult, error) {
 	if d == nil || d.rt == nil {
 		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}

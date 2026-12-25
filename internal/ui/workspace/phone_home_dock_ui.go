@@ -8,9 +8,38 @@ import (
 
 // phoneDockTabLayout is how every dock tab lays out at the current width.
 type phoneDockTabLayout struct {
-	minW     float32
+	width    float32
 	compact  bool
 	iconOnly bool
+}
+
+const phoneDockTabGap = float32(2)
+
+// phoneDockTabWidths shares the pill among the tabs, whose names need that much
+// each: equal widths as long as every name fits one, else a long name takes from
+// the others what they have above a finger's width. Without room for that all
+// tabs show their icon alone, instead of names cut short.
+func phoneDockTabWidths(pillW float32, needs []float32) (widths []float32, named bool) {
+	n := float32(len(needs))
+	avail := pillW - 8 - (n-1)*phoneDockTabGap
+	share := max(0, avail/n)
+	widths = make([]float32, len(needs))
+	widest, sum := float32(0), float32(0)
+	for i, need := range needs {
+		widths[i] = share
+		widest = max(widest, need)
+		sum += max(kit.MinTouchTarget, need)
+	}
+	if widest <= share {
+		return widths, true
+	}
+	if sum > avail {
+		return widths, false
+	}
+	for i, need := range needs {
+		widths[i] = max(kit.MinTouchTarget, need) + (avail-sum)/n
+	}
+	return widths, true
 }
 
 type phoneDockTabSpec struct {
@@ -29,12 +58,6 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 
 	pending := w.host.MobileTotalPendingCount()
-	if !w.PhoneShell.TabAutoSeeded {
-		w.PhoneShell.TabAutoSeeded = true
-		if w.PhoneShell.Tab == kit.PhoneTabSessions && pending > 0 {
-			w.PhoneShell.Tab = kit.PhoneTabPulse
-		}
-	}
 
 	bg := kit.PhonePageCanvas(t.Dark, p)
 
@@ -68,12 +91,12 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabPulse:
 				w.RenderPhonePulseTab(c, t, p, headerH, pending)
-			case kit.PhoneTabNodes:
-				w.RenderPhoneNodesTab(c, t, p, m, headerH)
 			case kit.PhoneTabUsage:
 				w.host.MobileRenderUsageTab(c, t, p, m, headerH)
 			case kit.PhoneTabBots:
 				w.RenderPhoneBotsTab(c, t, p, headerH)
+			case kit.PhoneTabTasks:
+				w.renderPhoneTasksTab(c, t, p, headerH)
 			default:
 				w.Sidebar(c, t, p, m, headerH)
 			}
@@ -126,16 +149,10 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
+		// Pulse, which the home opens on, stands in the middle.
 		// The Bots tab counts what waits for the user, as the sidebar rows do.
 		_, botsAttention := w.host.MobileWaitingBots()
 		tabs := []phoneDockTabSpec{
-			{
-				key:   "phone-dock-tab-pulse",
-				tab:   kit.PhoneTabPulse,
-				label: tx.MobileTabPulse(),
-				icon:  kit.MobilePulseIcon,
-				badge: kit.MobileBadgeCountText(pending),
-			},
 			{
 				key:   "phone-dock-tab-sessions",
 				tab:   kit.PhoneTabSessions,
@@ -150,10 +167,17 @@ func (w *Controller) renderPhoneHomeDock(
 				badge: kit.MobileBadgeCountText(botsAttention),
 			},
 			{
-				key:   "phone-dock-tab-nodes",
-				tab:   kit.PhoneTabNodes,
-				label: tx.MobileTabNodes(),
-				icon:  kit.MobileNodesIcon,
+				key:   "phone-dock-tab-pulse",
+				tab:   kit.PhoneTabPulse,
+				label: tx.MobileTabPulse(),
+				icon:  kit.MobilePulseIcon,
+				badge: kit.MobileBadgeCountText(pending),
+			},
+			{
+				key:   "phone-dock-tab-tasks",
+				tab:   kit.PhoneTabTasks,
+				label: tx.IssuesTitle(),
+				icon:  kit.TaskIcon,
 			},
 			{
 				key:   "phone-dock-tab-usage",
@@ -163,62 +187,56 @@ func (w *Controller) renderPhoneHomeDock(
 			},
 		}
 
-		// Drop every label together when the widest one cannot fit its tab
-		// (large text on a small phone) instead of showing truncated "…".
 		pillW := vp.WindowW - 28 - vp.SafeLeft - vp.SafeRight - 8 - dockH
 		if compact {
 			pillW = min(pillW, kit.PhoneDockCompactMaxWidth)
 		}
-		n := float32(len(tabs))
-		gaps := (n - 1) * 2
-		tabW := (pillW - 8 - gaps) / n
-		labelSize, labelNeed := kit.FontMicro, float32(0)
+		labelSize := kit.FontMicro
 		if compact {
 			labelSize = kit.FontLabel
 		}
-		for _, spec := range tabs {
+		needs := make([]float32, len(tabs))
+		for i, spec := range tabs {
 			lw, _ := c.MeasureText(0, ui.Span{Text: spec.label, Size: labelSize, Weight: kit.WeightStrong})
 			if compact {
 				lw += 22 + 5 + 6 // icon beside the label
 			}
-			labelNeed = max(labelNeed, lw+4)
+			needs[i] = lw + 4
 		}
-		iconOnly := vp.WindowW > 0 && tabW < labelNeed
-		// At a large interface scale on a small phone five 44pt tabs no
-		// longer fit, so they share the pill instead of overflowing it.
-		tabMinW := float32(kit.MinTouchTarget)
-		if vp.WindowW > 0 && tabW < tabMinW {
-			tabMinW = max(float32(28), tabW)
-		}
+		widths, named := phoneDockTabWidths(pillW, needs)
+		iconOnly := vp.WindowW > 0 && !named
 
 		pill.Children(func() {
-			activeIdx := 1
+			activeIdx := 0
 			for i, spec := range tabs {
 				if w.PhoneShell.Tab == spec.tab {
 					activeIdx = i
 					break
 				}
 			}
-			measuredPillW := pill.LayoutBounds().W
-			if measuredPillW <= 40 {
-				measuredPillW = pillW
+			if measured := pill.LayoutBounds().W; measured > 40 {
+				widths, _ = phoneDockTabWidths(measured, needs)
 			}
-			slotW := max(float32(0), (measuredPillW-8-gaps)/n)
 			btnH := float32(44)
 			if compact {
 				btnH = kit.PhoneDockCompactHeight - 8
 			}
-			if slotW > 1 {
-				targetX := float32(activeIdx) * (slotW + 2)
+			if targetW := widths[activeIdx]; targetW > 1 {
+				targetX := float32(0)
+				for _, tabW := range widths[:activeIdx] {
+					targetX += tabW + phoneDockTabGap
+				}
 				inited := ui.Local(pill, "phone-dock-ind-init", func() bool { return false })
-				var indX float32
+				var indX, indW float32
 				if disableMotion || c.Instant() || !*inited {
 					*inited = true
 					indX = pill.Jump("phone-dock-ind-x", targetX)
+					indW = pill.Jump("phone-dock-ind-w", targetW)
 				} else {
 					anim := kit.MotionSelectionGlideAnim(kit.MotionMode(w.host.Motion()))
 					anim.Spring.Precision = 0.2
 					indX = pill.AnimateTo("phone-dock-ind-x", targetX, anim)
+					indW = pill.AnimateTo("phone-dock-ind-w", targetW, anim)
 				}
 				selBg := ui.RGBA(255, 255, 255, 0.72).Mix(p.Accent, 0.07)
 				selBorder := ui.RGBA(255, 255, 255, 0.90)
@@ -229,21 +247,24 @@ func (w *Controller) renderPhoneHomeDock(
 					selShadow = ui.RGBA(0, 0, 0, 0.28)
 				}
 				ui.Box(c.Key("phone-dock-active-indicator")).
-					Absolute().Top(4).Bottom(4).Left(4+indX).Width(slotW).
+					Absolute().Top(4).Bottom(4).Left(4+indX).Width(indW).
 					Radius(btnH/2).Background(selBg).Border(0.5, selBorder).
 					Shadow(0, 2, 8, 0, selShadow).
 					ZIndex(0).PassThrough().IgnoreInput(true).AccessHidden(true)
 			}
-			for _, spec := range tabs {
-				w.renderPhoneHomeDockTab(c, t, p, spec, phoneDockTabLayout{minW: tabMinW, compact: compact, iconOnly: iconOnly}, disableMotion)
+			for i, spec := range tabs {
+				w.renderPhoneHomeDockTab(c, t, p, spec, phoneDockTabLayout{width: widths[i], compact: compact, iconOnly: iconOnly}, disableMotion)
 			}
 		})
 
 		// Every tab has the orb, so the dock stays as it is from tab to tab.
-		// On Bots it makes a bot, elsewhere a task.
-		if w.PhoneShell.Tab == kit.PhoneTabBots {
+		// On Bots it makes a Bot, on Tasks a task, elsewhere a session.
+		switch w.PhoneShell.Tab {
+		case kit.PhoneTabBots:
 			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.BotsNewBot(), w.host.MobileMeetBot)
-		} else {
+		case kit.PhoneTabTasks:
+			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.IssuesNew(), w.host.MobileNewTask)
+		default:
 			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.MobileNewTaskOrb(), w.openPhoneNewTask)
 		}
 	})
@@ -268,13 +289,13 @@ func (w *Controller) renderPhoneHomeDockTab(
 	layout phoneDockTabLayout,
 	disableMotion bool,
 ) {
-	minW, compact, iconOnly := layout.minW, layout.compact, layout.iconOnly
+	compact, iconOnly := layout.compact, layout.iconOnly
 	active := w.PhoneShell.Tab == spec.tab
 	btnH := float32(44)
 	if compact {
 		btnH = kit.PhoneDockCompactHeight - 8
 	}
-	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(minW).Height(btnH).
+	btn := ui.ButtonBase(c.Key(spec.key)).Width(layout.width).Shrink(0).Height(btnH).
 		Radius(btnH / 2).Center().ZIndex(1).Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
 
 	fg := p.Text.Mix(p.Muted, 0.42)
@@ -303,7 +324,15 @@ func (w *Controller) renderPhoneHomeDockTab(
 					if badgeBg.A == 0 {
 						badgeBg = ui.Hex("#ef4444")
 					}
-					badgeBox := kit.ApplySmoothWidthTransition(c, ui.Box(c.Key(spec.key+"-badge")).Absolute().Top(-3).Right(-10).
+					// The label stands beside the icon in the short dock, so the
+					// badge goes to the icon's other side there.
+					badgeAt := ui.Box(c.Key(spec.key + "-badge")).Absolute().Top(-3)
+					if compact && !iconOnly {
+						badgeAt.Right(14)
+					} else {
+						badgeAt.Right(-10)
+					}
+					badgeBox := kit.ApplySmoothWidthTransition(c, badgeAt.
 						MinWidth(16).Height(15).Padding(0, 4).Radius(7.5).Center().
 						Background(badgeBg).IgnoreInput(true))
 					badgeBox.Children(func() {
@@ -332,10 +361,10 @@ func (w *Controller) renderPhoneHomeDockTab(
 				w.scrollPhoneStateToTop(&w.PhoneShell.PulseScroll, disableMotion)
 			case kit.PhoneTabSessions:
 				w.host.ScrollSidebarListToTop(disableMotion)
-			case kit.PhoneTabNodes:
-				w.scrollPhoneStateToTop(&w.PhoneShell.NodesScroll, disableMotion)
 			case kit.PhoneTabBots:
 				w.scrollPhoneStateToTop(&w.PhoneShell.BotsScroll, disableMotion)
+			case kit.PhoneTabTasks:
+				w.scrollPhoneStateToTop(&w.PhoneShell.TasksScroll, disableMotion)
 			case kit.PhoneTabUsage:
 				w.host.MobileScrollUsageTabToTop(disableMotion)
 			}

@@ -39,52 +39,41 @@ func (g *Manager) onServerStreamDown(err error) {
 }
 
 // onServerStreamUp takes the local server back after its events stream
-// reopened. Resumed, every missed event was replayed and nothing else is
-// needed; reset, the client fetches the server's state again.
-func (g *Manager) onServerStreamUp(gen uint64, reset bool) {
-	client := g.ActiveKongdClient()
-	if client == nil || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
+// reopened with every event it missed.
+func (g *Manager) onServerStreamUp() {
+	if g.srv.Client == nil || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
 		return
 	}
 	g.StopLocalServerSupervisor()
-	if !reset {
-		g.srv.Connected = true
-		g.srv.ConnLife.Lost = false
-		g.srv.ConnLife.Resumed = true
-		g.srv.LastErr = ""
-		g.host.RecordDiag("server", "reconnected", map[string]any{"server_id": LocalServerID, "resumed": true})
-		g.FlushServerEdits()
-		g.profileSync().FlushPending()
-		g.host.InvalidateAllWindows()
-		g.host.SyncTrayMenu()
+	g.srv.Connected = true
+	g.srv.ConnLife.Lost = false
+	g.srv.ConnLife.Resumed = true
+	g.srv.LastErr = ""
+	g.host.RecordDiag("server", "reconnected", map[string]any{"server_id": LocalServerID, "resumed": true})
+	g.FlushServerEdits()
+	g.profileSync().FlushPending()
+	g.host.InvalidateAllWindows()
+	g.host.SyncTrayMenu()
+}
+
+// onServerEventsLost takes the local server back after its events stream
+// came back without the events it missed: what hangs on them starts over from
+// boot, the server's state now.
+func (g *Manager) onServerEventsLost(gen uint64, boot kongrpc.BootstrapOutput) {
+	if g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
 		return
 	}
+	g.StopLocalServerSupervisor()
 	g.host.OnAgentServerDisconnected()
 	g.host.OnTerminalsServerDisconnected()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		boot, err := client.Bootstrap(ctx)
-		g.host.PostHubUIUpdate(func() {
-			if g.srv.Gen != gen || g.ActiveKongdClient() != client || g.srv.ConnLife.StopRequested || g.host.IsAllowQuit() {
-				return
-			}
-			if err != nil {
-				// Without the server's state the session is no use; start over.
-				g.srv.LastErr = err.Error()
-				g.ConnectServerAsync()
-				return
-			}
-			g.host.RecordDiag("server", "reconnected", map[string]any{
-				"server_id":   LocalServerID,
-				"client_id":   boot.ClientID,
-				"instance_id": boot.ServerStatus.InstanceID,
-				"resumed":     false,
-			})
-			g.ApplyResetBootstrap(boot)
-			g.PollServerStatus(gen)
-		})
-	}()
+	g.host.RecordDiag("server", "reconnected", map[string]any{
+		"server_id":   LocalServerID,
+		"client_id":   boot.ClientID,
+		"instance_id": boot.ServerStatus.InstanceID,
+		"resumed":     false,
+	})
+	g.ApplyResetBootstrap(boot)
+	g.PollServerStatus(gen)
 }
 
 func (g *Manager) StopServerAsync() {

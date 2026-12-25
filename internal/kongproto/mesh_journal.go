@@ -16,9 +16,9 @@ type LinkJournalEntry struct {
 	// "update_required", "paused" or "flood_detected".
 	Event string `json:"event"`
 	State string `json:"state,omitempty"`
-	// Reason says why: for "path_changed" "dead", "cheaper", "lan" or
-	// "first" (see PathMove); for "paused" the error code of the failure
-	// that paused the calls.
+	// Reason says why: for "path_changed" "dead", "cheaper", "worse", "lan",
+	// "screen" or "first" (see PathMove); for "paused" the error code of the
+	// failure that paused the calls.
 	Reason       string `json:"reason,omitempty"`
 	Path         string `json:"path,omitempty"`
 	RTTMs        int64  `json:"rtt_ms,omitempty"`
@@ -41,7 +41,7 @@ type PathMove struct {
 	From PathRoad `json:"from,omitzero"`
 	To   PathRoad `json:"to"`
 	// HoldMs is how long the road taken had to stay cheaper first; zero
-	// for a move that is not held (dead, lan, first).
+	// for a move that is not held (dead, worse, lan, screen, first).
 	HoldMs int64 `json:"hold_ms,omitempty"`
 }
 

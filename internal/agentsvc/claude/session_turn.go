@@ -18,7 +18,7 @@ import (
 )
 
 // SwitchModelInSession performs a zero-restart hot switch inside the live Claude process
-// via `set_model`, `apply_flag_settings({effortLevel})`, and `get_settings` readback verification.
+// via `set_model` and `apply_flag_settings({effortLevel})`.
 func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, serviceTier string) error {
 	s.mu.Lock()
 	cw := s.contextWindow
@@ -57,7 +57,7 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	reqModel := strings.TrimSpace(model)
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
 	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, s.cwd)
-	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.SettingsMap, reqModel)
+	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.settingsDir(), parsedExtra.SettingsMap, reqModel)
 	reqCW := strings.TrimSpace(contextWindow)
 	wireModel := agentproto.ApplyClaudeContextWindowSuffix(routedModel, reqCW)
 	reqEffort := strings.TrimSpace(effort)
@@ -88,7 +88,7 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	s.mu.Unlock()
 
 	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnv)
-	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.SettingsMap)
+	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.settingsDir(), parsedExtra.SettingsMap)
 	wantPerm, _ := settings.RuntimeModeToPermissionModeWithPolicy(s.runtimeMode, bypassAvail)
 
 	nextPinnedAlias := settings.PinnedCustomModelAlias(routedModel, cfg.CustomModels)
@@ -114,15 +114,6 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 
 	if err := s.applyClaudeLiveSelectionControls(ctlCtx, proc, sel); err != nil {
 		return s.fallbackClaudeSelectionControl(ctx, err, activeTurn, hasBg, sel)
-	}
-	if err := s.verifyClaudeSettingsReadback(ctlCtx, proc, sel); err != nil {
-		// A readback mismatch means the CLI accepted the controls but reports
-		// different settings. Restarting would not prove which side is wrong,
-		// so surface the mismatch instead of masking it with a restart.
-		if activeTurn != "" {
-			return fmt.Errorf("%w: %v", agentsvc.ErrSelectionSwitchRequiresRestart, err)
-		}
-		return err
 	}
 
 	s.commitClaudeSelectionState(sel, false)
@@ -257,22 +248,6 @@ func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc 
 	return nil
 }
 
-func (s *Session) verifyClaudeSettingsReadback(ctlCtx context.Context, proc *claudeSDK.Session, sel claudeSelectionSwitchSpec) error {
-	if sel.reqModel == "" && sel.cliEffort == "" {
-		return nil
-	}
-	err := proc.VerifySettingsReadback(ctlCtx, []string{sel.reqModel, sel.routedModel, sel.wireModel}, sel.cliEffort)
-	if err == nil {
-		return nil
-	}
-	s.invalidateStartedModel()
-	var mismatchErr *protocol.SettingsReadbackMismatchError
-	if errors.As(err, &mismatchErr) {
-		return err
-	}
-	return fmt.Errorf("claude get_settings readback failed: %w", err)
-}
-
 // AttachMCP sends a `set_mcp_servers` control frame with `Authorization: Bearer <token>` over stdin.
 func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string) error {
 	if ctx == nil {
@@ -310,7 +285,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		ctx = context.Background()
 	}
 	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID, s.settingsDir())
 		if resolveErr != nil {
 			return "", resolveErr
 		}
@@ -339,7 +314,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.armIdleTimer()
 	}()
 
-	s.recycleStaleClaudeProcBeforeTurn(req.AllowedTools, req.DisallowedTools)
+	s.recycleStaleClaudeProcBeforeTurn(req)
 
 	proc, err := s.ensureWarmProcess(ctx)
 	if err != nil {
@@ -390,8 +365,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.driver.descendantTracker().MarkWorking(proc.PID())
 	}
 
-	skillTargets := s.resolveSkillTargets(ctx)
-	content := buildClaudeUserContentWithBudget(req, skillTargets, budget, promptUUID)
+	content := buildClaudeUserContentWithBudget(req, s.skillTargetsFor(ctx, req), budget, promptUUID)
 	if err := proc.SendUserMessage(promptUUID, nativeID, "", content); err != nil {
 		if budget != nil {
 			budget.Refund(promptUUID)
@@ -418,7 +392,8 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	return turnID, nil
 }
 
-func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools []string) {
+func (s *Session) recycleStaleClaudeProcBeforeTurn(req agentsvc.ProviderTurnRequest) {
+	allowedTools, disallowedTools := req.AllowedTools, req.DisallowedTools
 	s.mu.Lock()
 	hasLiveProc := s.proc != nil && s.proc.Alive()
 	liveProcPID := 0
@@ -469,10 +444,7 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 	}
 
 	if hasLiveProc && !hasBgWork {
-		var wantPluginDirs []string
-		if s.driver.pluginDirs != nil {
-			wantPluginDirs = s.driver.pluginDirs(s.cwd)
-		}
+		wantPluginDirs := s.pluginDirsWanted(namesSkill(req))
 		s.mu.Lock()
 		pluginDirsDiffer := s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
 			!s.hasActiveClaudeCronLocked() && !s.procState.servicePinned &&
@@ -505,6 +477,36 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 			_ = staleProc.Close()
 		}
 	}
+}
+
+// pluginDirsWanted are the plugin folders the agent should have now. Finding
+// them means looking through the project's skills, which takes many trips over
+// the line when the project is on another computer. That goes on beside the
+// message then and counts for the next one, unless this message names a skill.
+func (s *Session) pluginDirsWanted(now bool) []string {
+	if s.driver.pluginDirs == nil {
+		return nil
+	}
+	look := func() {
+		found, err := s.driver.pluginDirs(s.cwd)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.procState.findingPlugins = false
+		if err == nil { // A folder that gives no answer has not lost its skills.
+			s.procState.wantedPluginDirs = found
+		}
+	}
+	beside := s.attachedWorkspace && !now
+	if !beside {
+		look()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if beside && !s.procState.findingPlugins {
+		s.procState.findingPlugins = true
+		go look()
+	}
+	return s.procState.wantedPluginDirs
 }
 
 func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *claudeSDK.Session, req agentsvc.ProviderTurnRequest, wantModel, wantEffort string) (*claudeSDK.Session, string, string, error) {
@@ -679,7 +681,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return turnID, false, err
 	}
 
-	skillTargets := s.resolveSkillTargets(ctx)
+	skillTargets := s.skillTargetsFor(ctx, req)
 	if claudePromptNeedsOwnTurn(req, skillTargets) {
 		return "", false, agentsvc.ErrSteerNeedsOwnTurn
 	}
@@ -775,7 +777,21 @@ func (s *Session) SteerNeedsOwnTurn(ctx context.Context, req agentsvc.ProviderTu
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return claudePromptNeedsOwnTurn(req, s.resolveSkillTargets(ctx))
+	return claudePromptNeedsOwnTurn(req, s.skillTargetsFor(ctx, req))
+}
+
+// namesSkill reports whether a message names a skill, in its text or beside it.
+func namesSkill(req agentsvc.ProviderTurnRequest) bool {
+	return len(req.Skills) > 0 || protocol.MentionsSkill(req.Prompt)
+}
+
+// skillTargetsFor returns the skills that req can mean. Looking them up reads
+// every skill of the project, so a message that names none goes without.
+func (s *Session) skillTargetsFor(ctx context.Context, req agentsvc.ProviderTurnRequest) map[string]protocol.SkillTarget {
+	if !namesSkill(req) {
+		return nil
+	}
+	return s.resolveSkillTargets(ctx)
 }
 
 func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.SkillTarget {

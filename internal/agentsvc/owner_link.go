@@ -41,6 +41,11 @@ func (s *Service) OwnerTurn(_ context.Context, in agentproto.OwnerTurnInput) (ag
 	if in.Session == nil {
 		return out, ErrSessionNotFound
 	}
+	if in.Issue != "" {
+		var err error
+		out.Issue, err = s.issueTurn(in.Device, in)
+		return out, err
+	}
 	if in.Room != "" {
 		var err error
 		out.Room, err = s.memberTurn(in.Device, in.Session.ID)

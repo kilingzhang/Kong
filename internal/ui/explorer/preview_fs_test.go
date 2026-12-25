@@ -111,8 +111,9 @@ func TestSkillPreviewScansThePreviewFileSystem(t *testing.T) {
 	}
 	fp := newFilePreviewPane()
 	fp.path = skillPath
-	fp.applyLoadResult(ex, remoteDetailsPending(res))
-	fp.applyLoadDetails(ex.loadFilePreviewDetailsRemote(context.Background(), "host-a", skillPath, res))
+	res.serverID = "host-a"
+	fp.showResult(ex, res)
+	fp.takeDetails(ex.loadFilePreviewDetails(context.Background(), skillPath, res))
 	fm := fp.frontMatter
 	if fm == nil || !fm.IsSkill {
 		t.Fatalf("front matter = %+v", fm)

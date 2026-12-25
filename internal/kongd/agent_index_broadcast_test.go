@@ -13,7 +13,7 @@ import (
 )
 
 func TestAgentSessionIndexBroadcast(t *testing.T) {
-	server := &Server{}
+	server := &Server{instanceID: "one"}
 	stamp := int64(1)
 	initial := agentproto.IndexSnapshot{
 		Revision: 10,
@@ -63,13 +63,13 @@ func TestAgentSessionIndexBroadcast(t *testing.T) {
 		t.Fatalf("wrong legacy snapshot: %+v", full)
 	}
 	for _, revision := range []uint64{10, 11} {
-		catchUp, unchanged, ok := server.agentSubState.deltaRing.catchUp(revision, 12, false)
+		catchUp, ok := server.agentSubState.index.catchUp(kongproto.PeerIndexCursor{InstanceID: "one", Revision: revision}, false)
 		base := initial
 		base.Revision = revision
-		if !ok || unchanged || len(catchUp) != 1 {
+		if !ok || len(catchUp.UpsertedSessions) != 1 {
 			t.Fatalf("reconnect at %d: %+v", revision, catchUp)
 		}
-		got, applied := agentproto.ApplyIndexDelta(agentproto.ProjectIndexForWire(base), catchUp[0])
+		got, applied := agentproto.ApplyIndexDelta(agentproto.ProjectIndexForWire(base), catchUp)
 		if !applied || !reflect.DeepEqual(got, want) {
 			t.Fatalf("wrong replay from revision %d: %+v", revision, got)
 		}

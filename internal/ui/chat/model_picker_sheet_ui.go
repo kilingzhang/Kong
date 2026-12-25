@@ -217,7 +217,7 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 	})
 }
 
-func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx, scrollY, viewH float32) {
+func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx, scroll *ui.ScrollState, viewH float32) {
 	scope, q := fc.Scope, fc.q
 	scopeLoading := q == "" && scope != ComposerScopeFavorites && scope != ComposerScopeOrchestration && a.Host.ModelCatalogLoadingForEngine(fc.popSID, scope)
 	if len(fc.visibleRows) == 0 {
@@ -255,8 +255,7 @@ func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCt
 		KeySig:    fc.KeyID + "|" + scope + "|" + q + "|" + strconv.Itoa(len(fc.visibleRows)),
 		Total:     len(fc.visibleRows),
 		ChunkSize: 8,
-		ScrollY:   scrollY,
-		SectionY:  0,
+		Scroll:    scroll,
 		ViewH:     viewH,
 		Gap:       rowGap,
 		Overscan:  max(float32(200), viewH*0.5),
@@ -387,7 +386,7 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 					viewH = 280
 				}
 				rowsScroll.Children(func() {
-					ui.Column(c).FillWidth().Gap(3).Padding(6, 0, 8, 0).Children(func() { a.renderModelPickerRows(c, fc, sheetScrollSt.Y, viewH) })
+					ui.Column(c).FillWidth().Gap(3).Padding(6, 0, 8, 0).Children(func() { a.renderModelPickerRows(c, fc, sheetScrollSt, viewH) })
 				})
 				a.renderModelPickerRefreshFooter(c, fc, "landscape")
 			})
@@ -409,7 +408,7 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 		viewH = 380
 	}
 	rowsScroll.Children(func() {
-		ui.Column(c).FillWidth().Gap(4).Padding(6, 0, 14, 0).Children(func() { a.renderModelPickerRows(c, fc, sheetScrollSt.Y, viewH) })
+		ui.Column(c).FillWidth().Gap(4).Padding(6, 0, 14, 0).Children(func() { a.renderModelPickerRows(c, fc, sheetScrollSt, viewH) })
 	})
 	a.renderModelPickerRefreshFooter(c, fc, "sheet")
 }

@@ -4,10 +4,8 @@ package kongd
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"kong/internal/kongproto"
@@ -41,9 +39,9 @@ func recordLinkDevice(rec kongproto.HostRecord) (meshconn.Device, bool) {
 	return d, true
 }
 
-// dialPeerSession opens the session to a peer on its link and bootstraps
-// it. The session's events stream reopens by itself after a drop; a reopen
-// the peer refuses ends the session through sess.ended.
+// dialPeerSession opens the session to a peer on its link. The session's
+// events stream reopens by itself after a drop, with the peer's state when it
+// lost events; a reopen the peer refuses ends the session through sess.ended.
 func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshconn.Link) (*peerConnectedSession, error) {
 	p.mu.RLock()
 	curRec := p.record
@@ -53,17 +51,27 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 	if key := recordDeviceKey(curRec); key != "" && link.Kind() == "quic" {
 		endpoint = kongproto.FormatIrohP2PEndpoint(key)
 	}
-	sess := &peerConnectedSession{ctx: ctx, ended: make(chan error, 1)}
+	sess := &peerConnectedSession{ended: make(chan error, 1)}
 	device := peerDeviceID(curRec)
-	var cliRef atomic.Pointer[kongrpc.Client]
+	// installed is the client once the hub took the session over, which it
+	// does before it hears of anything else the client reports.
+	var installed *kongrpc.Client
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Endpoint:        endpoint,
-		Link:            link,
-		HostLabel:       curRec.Label,
-		SSHAgent:        curRec.SSHAgent,
-		ClientLabel:     "kongd-peer:" + h.server.hostID,
-		ClientKind:      "mesh_peer",
-		AgentIndexDelta: true,
+		Endpoint:          endpoint,
+		Link:              link,
+		HostLabel:         curRec.Label,
+		SSHAgent:          curRec.SSHAgent,
+		ClientLabel:       "kongd-peer:" + h.server.hostID,
+		ClientKind:        "mesh_peer",
+		AgentIndexDelta:   true,
+		OmitMutationIndex: true,
+		Bootstrap:         p.bootstrapInput,
+		OnBootstrap: func(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+			installed = cli
+			if !h.handlePeerConnected(ctx, p, cli, boot) {
+				sess.end(errPeerSessionOver)
+			}
+		},
 		OnFlood: func(rec kongrpc.FloodRecord) {
 			h.server.recordFlood(device, rec)
 		},
@@ -76,80 +84,32 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			h.handlePeerEvent(p, ev)
 		},
-		OnDisconnect: func(dErr error) {
-			if c := cliRef.Load(); c != nil {
-				h.setPeerStreamDown(p, c, dErr)
-			}
-		},
-		OnReconnect: func(reset bool) {
-			c := cliRef.Load()
-			if c == nil {
-				return
-			}
-			if reset {
-				// The peer lost this session's state: fetch it again and
-				// attach the sessions its clients watch.
-				go h.refreshPeerSession(p, sess, c)
-				return
-			}
-			h.setPeerStreamUp(p, c)
-		},
-		OnReopenError: func(rErr error) {
-			if kongrpc.IsAuthRejection(rErr) {
-				select {
-				case sess.ended <- rErr:
-				default:
-				}
+		OnDisconnect: func(err error) { h.setPeerStreamDown(p, installed, err) },
+		OnReconnect:  func(bool) { h.setPeerStreamUp(p, installed) },
+		OnReopenError: func(err error) {
+			if kongrpc.IsAuthRejection(err) {
+				sess.end(err)
 			}
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	cliRef.Store(cli)
 	sess.cli = cli
-	boot, err := h.bootstrapPeer(ctx, p, cli)
-	if err != nil {
-		cli.Close(context.Background())
-		return nil, fmt.Errorf("peer bootstrap %s: %w", curRec.Label, err)
-	}
-	sess.boot = boot
 	return sess, nil
 }
 
-// bootstrapPeer fetches what this server mirrors of a peer.
-func (h *peerHub) bootstrapPeer(ctx context.Context, p *peerEntry, cli *kongrpc.Client) (kongrpc.BootstrapOutput, error) {
+// bootstrapInput asks a peer for what this server mirrors of it.
+func (p *peerEntry) bootstrapInput() kongrpc.BootstrapInput {
 	p.mu.RLock()
-	var knownRev uint64
-	var knownInst string
-	if p.idx.hasIndex && p.idx.lastInstanceID != "" {
-		knownRev = p.idx.agentIndex.Revision
-		knownInst = p.idx.lastInstanceID
-	}
-	p.mu.RUnlock()
-	var boot kongrpc.BootstrapOutput
-	err := cli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
-		WantDataTickets:    false,
+	defer p.mu.RUnlock()
+	known := p.idx.log.cursor()
+	return kongrpc.BootstrapInput{
 		PeerOnly:           true,
 		OmitArchived:       true,
-		KnownIndexRevision: knownRev,
-		KnownInstanceID:    knownInst,
-	}, &boot)
-	return boot, err
-}
-
-// refreshPeerSession bootstraps a session again after its events stream came
-// back without the events it missed.
-func (h *peerHub) refreshPeerSession(p *peerEntry, sess *peerConnectedSession, cli *kongrpc.Client) {
-	boot, err := h.bootstrapPeer(sess.ctx, p, cli)
-	if err != nil {
-		select {
-		case sess.ended <- fmt.Errorf("peer bootstrap: %w", err):
-		default:
-		}
-		return
+		KnownIndexRevision: known.Revision,
+		KnownInstanceID:    known.InstanceID,
 	}
-	h.handlePeerConnected(sess.ctx, p, &peerConnectedSession{ctx: sess.ctx, cli: cli, boot: boot, ended: sess.ended})
 }
 
 // setPeerStreamDown records that a session's events stream dropped; the

@@ -35,6 +35,8 @@ var (
 	TestCleanSessionMediaKey              = cleanSessionMediaKey
 	TestPageHydrateResult                 = pageHydrateResult
 	TestPageStart                         = pageStart
+	TestFitTurns                          = fitTurns
+	TestTurnWireBytes                     = turnWireBytes
 	TestCloneHydrateTurn                  = cloneHydrateTurn
 	TestNewDeltaBatcherWithConfig         = newDeltaBatcherWithConfig
 	TestAgentHostTarget                   = agentHostTarget

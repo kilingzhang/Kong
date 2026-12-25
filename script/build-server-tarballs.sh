@@ -243,9 +243,7 @@ build_server_target() {
       cp -L "$irohp2p_source" "$helper_contents/Frameworks/libIrohp2p.dylib"
       chmod 0755 "$helper_contents/Frameworks/libIrohp2p.dylib"
     fi
-    if [ -n "$REMOTEHOST_DYLIB" ]; then
-      install -m 755 "$REMOTEHOST_DYLIB" "$helper_contents/Frameworks/libRemotehost.dylib"
-    fi
+    install -m 755 "$SERVER_LIBS"/*.dylib "$helper_contents/Frameworks/"
     python3 - "$helper_contents/Info.plist" "$CFG_VERSION" <<'PY'
 import plistlib
 import sys
@@ -319,13 +317,9 @@ PY
       done
       cp "$APP_PROFILE" "$helper_contents/embedded.provisionprofile"
       codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Resources/$lib_name"
-      if [ -f "$helper_contents/Frameworks/libRemotehost.dylib" ]; then
-        codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libRemotehost.dylib"
-      fi
-      codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libApplecloud.dylib"
-      if [ -f "$helper_contents/Frameworks/libIrohp2p.dylib" ]; then
-        codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libIrohp2p.dylib"
-      fi
+      for dylib in "$helper_contents"/Frameworks/*.dylib; do
+        codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$dylib"
+      done
       codesign_with_retry --force --options runtime --timestamp --entitlements "$helper_entitlements" \
         --identifier app.kong.server --sign "$SIGN_ID" "$helper_contents/MacOS/kong"
       codesign_with_retry --force --options runtime --timestamp --entitlements "$helper_entitlements" \
@@ -444,14 +438,12 @@ fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-server-build.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT INT HUP TERM
-REMOTEHOST_DYLIB=""
+SERVER_LIBS=""
 if [ "$(uname -s)" = "Darwin" ] && [[ " ${TARGET_LIST[*]} " == *" darwin-"* ]]; then
-  if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
-    REMOTEHOST_DYLIB="${KONG_PREPARED_REMOTEHOST_DYLIB:-}"
-    if [ -z "$REMOTEHOST_DYLIB" ]; then
-      REMOTEHOST_DYLIB="$WORK_DIR/libRemotehost.dylib"
-      python3 "$SCRIPT_DIR/prepare-remotehost.py" "$REMOTEHOST_DYLIB"
-    fi
+  SERVER_LIBS="${KONG_PREPARED_SERVER_LIBS:-}"
+  if [ -z "$SERVER_LIBS" ]; then
+    SERVER_LIBS="$WORK_DIR/server-libs"
+    python3 "$SCRIPT_DIR/prepare-server-libs.py" "$SERVER_LIBS"
   fi
 
   # Two Darwin workers cannot rebuild Applecloud into MyGo's shared native directory.

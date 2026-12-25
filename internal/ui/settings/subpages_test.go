@@ -163,6 +163,7 @@ func TestScheduledTasksDraftConversionDeliveriesAndRender(t *testing.T) {
 	host.schedTasks = map[string]ScheduledTasksServerSnapshot{
 		kit.LocalServerID: {Loaded: true, TimeZone: "UTC", Tasks: []agentproto.ScheduledTask{task}},
 	}
+	host.viewport.PhoneLayout = true
 	s.Navigate(CategoryIndex("scheduled_tasks"))
 	s.OpenNewScheduledTaskEditor(kit.LocalServerID)
 	tt := ui.NewTester(func(c *ui.Context) {

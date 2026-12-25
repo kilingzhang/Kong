@@ -140,7 +140,7 @@ func TestUpgradeHandshakeAndPipelinedBytes(t *testing.T) {
 	// Pipeline the request AND early payload? Test normal upgrade + immediate server banner.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	tunnelConn, err := ClientUpgrade(ctx, rawConn, "/api/portfwd/tunnel?ticket=t1", "localhost", http.Header{"X-Test": []string{"ok"}})
+	tunnelConn, err := ClientUpgrade(ctx, rawConn, "/api/portfwd/tunnel?ticket=t1", "localhost", http.Header{"X-Test": []string{"ok"}}, nil)
 	if err != nil {
 		t.Fatalf("ClientUpgrade: %v", err)
 	}

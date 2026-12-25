@@ -104,23 +104,26 @@ func TestRetryDisconnectedExplorers(t *testing.T) {
 	}
 	ex, h := newTestController()
 	h.hasBackend = false
-	h.blocks["exp-1"] = BlockRef{
+	blk := BlockRef{
 		ID:               "exp-1",
 		Kind:             "explorer",
 		ServerID:         kit.LocalServerID,
 		ExplorerRoot:     dir,
 		ExplorerExpanded: make(map[string]bool),
 	}
+	h.blocks["exp-1"] = blk
 	ep := ex.ensureExplorerPane("exp-1")
 	ep.reset(dir)
-	ep.ensureDir(ex, dir, false)
-	if d := ep.dirs[dir]; d == nil || d.Err != "gateway disconnected" {
+	ep.ensureDir(ex, dir)
+	if d := ep.dir(dir); d == nil || d.Err != "gateway disconnected" {
 		t.Fatalf("expected gateway disconnected error before connect, got %+v", d)
 	}
 
+	// The next frame that shows the tree asks again.
 	h.hasBackend = true
 	ex.RetryDisconnectedExplorers(kit.LocalServerID)
-	if d := ep.dirs[dir]; d == nil || d.Err != "" || len(d.Entries) != 1 || d.Entries[0].Name != "main.go" {
+	ex.loadShown(&blk, ep, dir)
+	if d := ep.dir(dir); d == nil || d.Err != "" || len(d.Entries) != 1 || d.Entries[0].Name != "main.go" {
 		t.Fatalf("expected explorer entries loaded after RetryDisconnectedExplorers, got %+v", d)
 	}
 }

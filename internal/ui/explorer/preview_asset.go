@@ -119,8 +119,7 @@ func (ex *Controller) renderFilePreviewAssetView(c *ui.Context, t *ui.Theme, p k
 	a.query = assetViewerConfig(t.Dark, p, tx)
 	a.background = fmt.Sprintf("#%02x%02x%02x", p.Canvas.R, p.Canvas.G, p.Canvas.B)
 	want := strings.Join([]string{
-		fp.serverID, fp.path, fp.modTime.Format(time.RFC3339Nano), strconv.FormatInt(fp.fileSize, 10),
-		fp.edit.savedAt.Format(time.RFC3339Nano), a.query,
+		fp.serverID, fp.path, fp.modTime.Format(time.RFC3339Nano), strconv.FormatInt(fp.fileSize, 10), a.query,
 	}, "\x00")
 	if a.loaded != want {
 		a.loaded = want

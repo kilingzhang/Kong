@@ -18,6 +18,10 @@ const (
 	clientCacheIndexSaveDebounce     = 1500 * time.Millisecond
 	clientCacheSessionSaveDebounce   = 800 * time.Millisecond
 	clientCacheStreamingSaveDebounce = 4 * time.Second
+	// cachedHistoryBytes is how much of a chat its copy on this device holds:
+	// the newest turns, up to this much. Older ones load again as the person
+	// scrolls up, and a chat opened from its copy shows at once.
+	cachedHistoryBytes = 4 << 20
 )
 
 type ClientCacheRuntime struct {
@@ -72,6 +76,7 @@ func (g *Manager) initClientCacheAsync(dbPath string) {
 	g.rt.Cache.Store = st
 	g.rt.Cache.Mu.Unlock()
 
+	g.loadCachedIssues(st, g.host.PostHubUIUpdate)
 	entries, err := st.LoadNodeIndexes()
 	if err != nil || len(entries) == 0 || g.host.IsAllowQuit() {
 		return
@@ -103,6 +108,7 @@ func (g *Manager) InitClientCacheAt(dbPath string) {
 	g.rt.Cache.Store = st
 	g.rt.Cache.Mu.Unlock()
 
+	g.loadCachedIssues(st, func(apply func()) { apply() })
 	entries, err := st.LoadNodeIndexes()
 	if err != nil || len(entries) == 0 {
 		return
@@ -138,6 +144,7 @@ func (g *Manager) applyLoadedNodeIndexes(entries []clientcache.CachedNodeIndex) 
 		if id == LocalServerID {
 			if g.rt.LocalAgentIndex.Revision == 0 && len(g.rt.LocalAgentIndex.Projects) == 0 && len(g.rt.LocalAgentIndex.Sessions) == 0 {
 				g.rt.LocalAgentIndex = entry.AgentIndex
+				g.rt.LocalAgentInstance = strings.TrimSpace(entry.InstanceID)
 				if strings.TrimSpace(g.srv.Status.InstanceID) == "" && strings.TrimSpace(entry.InstanceID) != "" {
 					g.srv.Status.InstanceID = strings.TrimSpace(entry.InstanceID)
 				}
@@ -193,9 +200,11 @@ func (g *Manager) DeleteClientCacheNodes(nodeIDs ...string) {
 	}
 	g.rt.Cache.Mu.Lock()
 	for _, sid := range ids {
-		if t := g.rt.Cache.IndexTimers[sid]; t != nil {
-			t.Stop()
-			delete(g.rt.Cache.IndexTimers, sid)
+		for _, key := range []string{sid, issuesTimerKey(sid)} {
+			if t := g.rt.Cache.IndexTimers[key]; t != nil {
+				t.Stop()
+				delete(g.rt.Cache.IndexTimers, key)
+			}
 		}
 	}
 	for sessID, t := range g.rt.Cache.SessionTimers {
@@ -304,6 +313,16 @@ func (g *Manager) ScheduleClientCacheSaveNodeIndex(serverID, instanceID string, 
 			AgentIndex:  wire,
 			UpdatedAtMs: time.Now().UnixMilli(),
 		})
+		// The list names every chat of that computer but the archived ones.
+		// Copies of chats it no longer names go: most were deleted from
+		// another device.
+		listed := make(map[string]bool, len(wire.Sessions))
+		for _, s := range wire.Sessions {
+			listed[pathfmt.QualifyServerEntityID(sid, s.ID)] = true
+		}
+		if wire.Revision > 0 {
+			_ = curStore.KeepSessions(sid, listed)
+		}
 	})
 	g.rt.Cache.Mu.Unlock()
 }
@@ -629,11 +648,32 @@ func (g *Manager) DeleteSessionFromClientCache(sessionID string) {
 	}
 }
 
+// firstCachedItem is where the copy of a chat begins: with the oldest turn that
+// is still among its newest cachedHistoryBytes. Turns stay whole.
+func firstCachedItem(items []*agentchat.RenderItem) int {
+	first, turnID, size := 0, "", 0
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it == nil {
+			continue
+		}
+		if it.TurnID != "" {
+			if it.TurnID != turnID && size > cachedHistoryBytes {
+				return first
+			}
+			first, turnID = i, it.TurnID
+		}
+		size += agentchat.HistoryItemBytes(it)
+	}
+	return 0
+}
+
 func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto.Session) agentproto.HydrateResult {
 	var turns []agentproto.HydrateTurn
 	byTurn := make(map[string]int)
 	var early []agentproto.TurnItem // events before the first turn
-	for _, ri := range sv.Items {
+	first := firstCachedItem(sv.Items)
+	for _, ri := range sv.Items[first:] {
 		if ri == nil || ri.Optimistic {
 			continue
 		}
@@ -670,7 +710,7 @@ func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto
 				DurationMs:    sv.Disclosures.TurnDurationMs[ri.TurnID],
 			}
 			if state := sv.OlderPull.EarlierSteps[ri.TurnID]; state != nil {
-				t.EarlierStepsBefore = state.Before
+				t.EarlierStepsBefore, t.ItemCount = state.Before, sv.TurnServerItemCount[ri.TurnID]
 			}
 			t.Items, early = early, nil
 			idx = len(turns)
@@ -681,11 +721,11 @@ func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto
 		stripTransientOverlaysFromTurnItem(&item)
 		turns[idx].Items = append(turns[idx].Items, item)
 	}
-	hasEarlier := sv.Truncated
+	hasEarlier := sv.Truncated || first > 0
 	return agentproto.HydrateResult{
 		Session:         sess,
 		Turns:           turns,
-		Truncated:       sv.Truncated,
+		Truncated:       hasEarlier,
 		HasEarlierTurns: &hasEarlier,
 		ActiveTurnID:    sv.ActiveTurnID,
 		LastSeq:         sv.LastSeq,
@@ -791,6 +831,7 @@ func turnItemFromRenderItem(ri *agentchat.RenderItem) agentproto.TurnItem {
 		FreshContext:        ri.DetailMeta.FreshContext,
 		DetailTruncated:     ri.DetailMeta.DetailTruncated,
 		HasDetail:           ri.DetailMeta.HasDetail,
+		FoundCount:          ri.DetailMeta.FoundCount,
 		SchedulerEvent:      agentchat.CloneSchedulerEventMeta(ri.SchedulerEvent),
 		AnsweredInput:       agentchat.CloneAnsweredInputRecord(ri.AnsweredInput),
 		ExtensionOverlays:   agentproto.CloneOverlayMap(ri.ExtensionOverlays),

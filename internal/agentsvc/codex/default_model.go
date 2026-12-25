@@ -14,7 +14,7 @@ import (
 // configuration when a thread or turn does not pin one. This can differ from
 // the model catalog's recommended default, which may be a display alias that
 // the configured provider route cannot serve.
-func (d *Driver) ConfiguredDefaultModel(ctx context.Context) (string, error) {
+func (d *Driver) ConfiguredDefaultModel(ctx context.Context, _, _ string) (string, error) {
 	if d == nil {
 		return "", errors.New("codex driver is nil")
 	}

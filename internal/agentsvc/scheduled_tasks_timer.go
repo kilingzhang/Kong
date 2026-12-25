@@ -97,6 +97,15 @@ func (m *scheduledTaskManager) forgetTaskLocked(id string) {
 	m.replayKeys = filtered
 }
 
+// forgetScheduledTaskLocked drops a scheduled task, and lets its issue know.
+func (s *Service) forgetScheduledTaskLocked(id string) {
+	m := s.schedTasks
+	if rec := m.tasks[id]; rec != nil {
+		s.scheduleGone(rec.Task)
+	}
+	m.forgetTaskLocked(id)
+}
+
 // DeleteScheduledTask deletes a scheduled task and its webhook state.
 func (s *Service) DeleteScheduledTask(id string) error {
 	if s == nil || s.schedTasks == nil {
@@ -109,7 +118,7 @@ func (s *Service) DeleteScheduledTask(id string) error {
 		m.mu.Unlock()
 		return ErrScheduledTaskNotFound
 	}
-	m.forgetTaskLocked(id)
+	s.forgetScheduledTaskLocked(id)
 	err := s.saveScheduledTasksLocked()
 	m.mu.Unlock()
 	if err != nil {
@@ -130,7 +139,7 @@ func (s *Service) DeleteScheduledTasksForSession(sessionID string) {
 	removed := false
 	for id, rec := range m.tasks {
 		if rec.Task.SessionID == sid {
-			m.forgetTaskLocked(id)
+			s.forgetScheduledTaskLocked(id)
 			removed = true
 		}
 	}
@@ -154,7 +163,7 @@ func (s *Service) DeleteScheduledTasksForProject(projectID string) {
 	removed := false
 	for id, rec := range m.tasks {
 		if rec.Task.ProjectID == pid {
-			m.forgetTaskLocked(id)
+			s.forgetScheduledTaskLocked(id)
 			removed = true
 		}
 	}

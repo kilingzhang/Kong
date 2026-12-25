@@ -296,7 +296,7 @@ func (s *Service) CallGatewayTool(ctx context.Context, sessionID, callID, tool s
 	if gw == nil || sessionID == "" {
 		return false, "", false, nil
 	}
-	if _, isCtrl := BuiltInControlToolBaseName(name); !isCtrl {
+	if _, isCtrl := BuiltInControlToolBaseName(name); !isCtrl && name != agentproto.CtrlMCPToolTask {
 		return false, "", false, nil
 	}
 	if gated, reason := gw.IsToolGated(sessionID, name); gated {

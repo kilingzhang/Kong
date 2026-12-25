@@ -12,13 +12,16 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/prefs"
+	"kong/internal/silence"
 )
 
 const (
 	UpdatePillID            = "kong-app-update"
 	updateInitialCheckDelay = 8 * time.Second
 	updateCheckTimeout      = 30 * time.Second
-	updateInstallTimeout    = 10 * time.Minute
+	// updateInstallSilence is how long an update may go without data before
+	// it fails. It also covers unpacking and checking what was downloaded.
+	updateInstallSilence = 5 * time.Minute
 )
 
 type UpdatePhase int
@@ -270,7 +273,7 @@ func (ctl *Controller) OpenUpdateSettings() {
 	ctl.host.UnhideForSettings()
 	ctl.host.NavigateToUpdateSettings()
 	if ctl.host.RuntimeReady() {
-		ctl.host.OpenSettings()
+		ctl.host.OpenSettingsOnPage()
 	}
 	ctl.host.InvalidateAllWindows()
 }
@@ -442,7 +445,7 @@ func (ctl *Controller) downloadAndStageUpdate() {
 	}
 	ctl.Updater.Gen++
 	gen := ctl.Updater.Gen
-	ctx, cancel := context.WithTimeout(context.Background(), updateInstallTimeout)
+	ctx, heard, cancel := silence.Watch(context.Background(), updateInstallSilence)
 	ctl.Updater.OpCancel = cancel
 
 	ctl.Updater.Phase = UpdatePhaseDownloading
@@ -459,6 +462,7 @@ func (ctl *Controller) downloadAndStageUpdate() {
 	go func() {
 		defer cancel()
 		err := b.Install(ctx, cand, func(downloaded, total int64) {
+			heard()
 			pct := 0
 			if total > 0 {
 				pct = int(math.Round(float64(downloaded) * 100 / float64(total)))

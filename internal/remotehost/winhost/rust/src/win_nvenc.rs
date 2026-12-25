@@ -18,7 +18,6 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 pub const NVENCAPI_MAJOR_VERSION: u32 = 12;
 pub const NVENCAPI_MINOR_VERSION: u32 = 1;
-#[allow(dead_code)]
 pub const NVENC_INFINITE_GOPLENGTH: u32 = 0xffff_ffff;
 
 pub const fn nvenc_api_version(major: u32, minor: u32) -> u32 {
@@ -56,6 +55,7 @@ pub const NV_ENC_PRESET_P4_GUID: GUID =
     GUID::from_values(0x90a7_b826, 0xdf06, 0x4862, [0xb9, 0xd2, 0xcd, 0x6d, 0x73, 0xa0, 0x86, 0x81]);
 
 pub const NV_ENC_SUCCESS: u32 = 0;
+const NV_ENC_ERR_INVALID_VERSION: u32 = 15;
 #[allow(dead_code)]
 pub const NV_ENC_PIC_FLAG_FORCEINTRA: u32 = 0x1;
 pub const NV_ENC_PIC_FLAG_FORCEIDR: u32 = 0x2;
@@ -501,6 +501,7 @@ pub struct NvEncodeApiFunctionList {
 struct NvencLibrary {
     _module: HMODULE,
     api_version: u32,
+    create: PfnCreateInstance,
     fns: NvEncodeApiFunctionList,
 }
 
@@ -522,7 +523,7 @@ fn load_nvenc_library() -> Option<&'static NvencLibrary> {
                 return None;
             };
             let get_max: PfnGetMaxSupportedVersion = std::mem::transmute(get_max);
-            let create_inst: PfnCreateInstance = std::mem::transmute(create_inst);
+            let create: PfnCreateInstance = std::mem::transmute(create_inst);
 
             let mut max_ver = 0u32;
             if get_max(&mut max_ver) != NV_ENC_SUCCESS {
@@ -539,18 +540,37 @@ fn load_nvenc_library() -> Option<&'static NvencLibrary> {
                 nvenc_api_version(NVENCAPI_MAJOR_VERSION, 0)
             };
 
-            let mut fns: NvEncodeApiFunctionList = std::mem::zeroed();
-            fns.version = nvenc_struct_version(api_version, 2);
-            if create_inst(&mut fns) != NV_ENC_SUCCESS {
-                return None;
-            }
+            let fns = nvenc_functions(create, api_version).ok()?;
             Some(NvencLibrary {
                 _module: module,
                 api_version,
+                create,
                 fns,
             })
         })
         .as_ref()
+}
+
+/// Asks the driver for its functions, which also tells it the version that this
+/// program means. It keeps one version for the whole process, the last one told.
+fn nvenc_functions(create: PfnCreateInstance, api_version: u32) -> Result<NvEncodeApiFunctionList, Error> {
+    let mut fns: NvEncodeApiFunctionList = unsafe { std::mem::zeroed() };
+    fns.version = nvenc_struct_version(api_version, 2);
+    match unsafe { create(&mut fns) } {
+        NV_ENC_SUCCESS => Ok(fns),
+        st => Err(Error::other(format!("NvEncodeAPICreateInstance failed: {st}"))),
+    }
+}
+
+/// Reports whether this computer has a driver that could make pictures.
+pub fn has_nvenc() -> bool {
+    load_nvenc_library().is_some()
+}
+
+/// Returns what a single picture may take at most: the time of two pictures, so
+/// that none holds up those behind it, and never less than a coarse one needs.
+pub fn largest_picture_bits(bps: u32, fps: u32) -> u32 {
+    (bps / fps.max(1)).saturating_mul(2).max(120_000)
 }
 
 pub fn vpp_to_nvenc_format(fmt: VppOutputFormat) -> u32 {
@@ -566,7 +586,9 @@ pub struct NvencEncoder {
     lib: &'static NvencLibrary,
     encoder: *mut c_void,
     bitstream_buf: *mut c_void,
-    registered: Option<(*mut c_void, *mut c_void, u32, u32, u32)>,
+    /// The texture it reads and what NVENC calls it. Kept, so that no other
+    /// texture gets the same address meanwhile.
+    registered: Option<(ID3D11Texture2D, *mut c_void, u32, u32, u32)>,
     codec: Codec,
     width: u32,
     height: u32,
@@ -576,6 +598,7 @@ pub struct NvencEncoder {
     init_params: NvEncInitializeParams,
     converter: AnnexBConverter,
     frame_idx: u32,
+    last_qp: Option<u32>,
 }
 
 unsafe impl Send for NvencEncoder {}
@@ -632,7 +655,16 @@ impl NvencEncoder {
         open_params.api_version = lib.api_version;
 
         let mut encoder: *mut c_void = std::ptr::null_mut();
-        let st = unsafe { open_ex(&mut open_params, &mut encoder) };
+        let mut st = NV_ENC_ERR_INVALID_VERSION;
+        for _ in 0..3 {
+            // Windows' own encoder, which makes light videos in this process,
+            // tells the driver another version, and may do so in between.
+            nvenc_functions(lib.create, lib.api_version)?;
+            st = unsafe { open_ex(&mut open_params, &mut encoder) };
+            if st != NV_ENC_ERR_INVALID_VERSION {
+                break;
+            }
+        }
         if st != NV_ENC_SUCCESS || encoder.is_null() {
             return Err(Error::other(format!("nvEncOpenEncodeSessionEx failed: {st}")));
         }
@@ -651,12 +683,13 @@ impl NvencEncoder {
         }
 
         let mut config = guard.load_preset_config(codec_guid)?;
-        let gop = fps.clamp(1, 144) * 2;
         let clamped_bps = bitrate_bps.clamp(600_000, 60_000_000);
-        let vbv = (clamped_bps / fps.max(1)).saturating_mul(2).max(120_000);
+        let vbv = largest_picture_bits(clamped_bps, fps);
 
         config.version = nvenc_struct_version(lib.api_version, 8) | (1u32 << 31);
-        config.gop_length = gop;
+        // Nothing on the way to a viewer is lost for good, so only the first
+        // picture and one a viewer asks for are full ones.
+        config.gop_length = NVENC_INFINITE_GOPLENGTH;
         config.frame_interval_p = 1; // IPP zero-B-frame structure
         config.frame_field_mode = NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
         config.rc_params.version = nvenc_struct_version(lib.api_version, 1);
@@ -685,7 +718,7 @@ impl NvencEncoder {
                     | (1 << 7) // repeatSPSPPS
                     | (chroma_idc << 9)
                     | (bit_depth_m8 << 11);
-                hevc.idr_period = gop;
+                hevc.idr_period = NVENC_INFINITE_GOPLENGTH;
                 hevc.hevc_vui_parameters = vui;
             }
         } else {
@@ -697,7 +730,7 @@ impl NvencEncoder {
             unsafe {
                 let h264 = &mut config.encode_codec_config.h264_config;
                 h264.bit_fields = (h264.bit_fields & !(1 << 7)) | (1 << 12); // repeatSPSPPS
-                h264.idr_period = gop;
+                h264.idr_period = NVENC_INFINITE_GOPLENGTH;
                 h264.chroma_format_idc = if chroma444 { 3 } else { 1 };
                 h264.h264_vui_parameters = vui;
             }
@@ -759,9 +792,15 @@ impl NvencEncoder {
             init_params,
             converter: AnnexBConverter::default(),
             frame_idx: 0,
+            last_qp: None,
         };
         std::mem::forget(guard);
         Ok(enc)
+    }
+
+    /// Returns the average quantizer of the last picture.
+    pub fn last_qp(&self) -> Option<u32> {
+        self.last_qp
     }
 
     pub fn reconfigure_bitrate(&mut self, new_bps: u32) -> Result<(), Error> {
@@ -772,7 +811,7 @@ impl NvencEncoder {
         let Some(reconf_fn) = self.lib.fns.nv_enc_reconfigure_encoder else {
             return Err(Error::other("nvEncReconfigureEncoder missing"));
         };
-        let vbv = (clamped / self.fps.max(1)).saturating_mul(2).max(120_000);
+        let vbv = largest_picture_bits(clamped, self.fps);
         self.config.rc_params.average_bit_rate = clamped;
         self.config.rc_params.max_bit_rate = clamped;
         self.config.rc_params.vbv_buffer_size = vbv;
@@ -799,13 +838,13 @@ impl NvencEncoder {
         nv_fmt: u32,
     ) -> Result<*mut c_void, Error> {
         let raw_tex = tex.as_raw();
-        if let Some((cached_raw, reg_ptr, w, h, fmt)) = self.registered {
-            if cached_raw == raw_tex && w == self.width && h == self.height && fmt == nv_fmt {
-                return Ok(reg_ptr);
+        if let Some((cached, reg_ptr, w, h, fmt)) = &self.registered {
+            if cached.as_raw() == raw_tex && *w == self.width && *h == self.height && *fmt == nv_fmt {
+                return Ok(*reg_ptr);
             }
             if let Some(unreg) = self.lib.fns.nv_enc_unregister_resource {
                 unsafe {
-                    let _ = unreg(self.encoder, reg_ptr);
+                    let _ = unreg(self.encoder, *reg_ptr);
                 }
             }
             self.registered = None;
@@ -831,7 +870,7 @@ impl NvencEncoder {
         if st != NV_ENC_SUCCESS || reg.registered_resource.is_null() {
             return Err(Error::other(format!("nvEncRegisterResource failed: {st}")));
         }
-        self.registered = Some((raw_tex, reg.registered_resource, self.width, self.height, nv_fmt));
+        self.registered = Some((tex.clone(), reg.registered_resource, self.width, self.height, nv_fmt));
         Ok(reg.registered_resource)
     }
 
@@ -923,6 +962,7 @@ impl NvencEncoder {
                 Vec::new()
             };
             let is_idr = lock.picture_type == NV_ENC_PIC_TYPE_IDR;
+            self.last_qp = Some(lock.frame_avg_qp);
             unsafe {
                 let _ = unlock_fn(self.encoder, self.bitstream_buf);
             }
@@ -991,6 +1031,8 @@ impl NvencGuard {
     fn load_preset_config(&self, codec_guid: GUID) -> Result<NvEncConfig, Error> {
         let mut preset: NvEncPresetConfig = unsafe { std::mem::zeroed() };
         preset.version = nvenc_struct_version(self.lib.api_version, 4) | (1u32 << 31);
+        // Without the version inside, the driver refuses every request.
+        preset.preset_cfg.version = nvenc_struct_version(self.lib.api_version, 8) | (1u32 << 31);
         if let Some(ex) = self.lib.fns.nv_enc_get_encode_preset_config_ex {
             let st = unsafe {
                 ex(
@@ -1082,6 +1124,13 @@ mod tests {
         assert_eq!(offset_of!(NvEncodeApiFunctionList, nv_enc_reconfigure_encoder), 264);
         assert_eq!(offset_of!(NvEncodeApiFunctionList, nv_enc_get_encode_preset_config_ex), 320);
         assert_eq!(offset_of!(NvEncodeApiFunctionList, nv_enc_lookahead_picture), 344);
+    }
+
+    #[test]
+    fn a_picture_takes_the_time_of_two_at_most() {
+        assert_eq!(largest_picture_bits(12_000_000, 60), 400_000);
+        assert_eq!(largest_picture_bits(1_500_000, 60), 120_000);
+        assert_eq!(largest_picture_bits(12_000_000, 0), 24_000_000);
     }
 
     #[test]

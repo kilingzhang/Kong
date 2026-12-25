@@ -564,10 +564,9 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 	if idx <= 0 {
 		return agentproto.OlderTurnsResult{}, true
 	}
-	olderAll := allTurns[:idx]
-	start := pageStart(olderAll, olderTurnsTargetTurns)
-	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
-	for i, t := range olderAll[start:] {
+	from := max(0, idx-olderTurnsTargetTurns)
+	slice := make([]agentproto.HydrateTurn, idx-from)
+	for i, t := range allTurns[from:idx] {
 		slice[i] = cloneHydrateTurn(t)
 	}
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
@@ -576,11 +575,8 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 		}
 	}
 	stripConversationContextFromTurns(slice, sess)
-	CompactHistoricalTurnTraces(slice)
-	return agentproto.OlderTurnsResult{
-		Turns:   FitTurns(slice),
-		HasMore: start > 0,
-	}, true
+	page, more := olderPage(slice, olderTurnsTargetTurns)
+	return agentproto.OlderTurnsResult{Turns: page, HasMore: more || from > 0}, true
 }
 
 // extractInlineTranscriptAttachments recovers media/file attachments from flattened

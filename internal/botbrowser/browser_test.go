@@ -282,11 +282,11 @@ func testUserTakesOverAndWatches(t *testing.T, b *Browser, _ Options) {
 	if _, err := s.Open(ctx, site+"/login", false); err != nil {
 		t.Fatal(err)
 	}
-	raw, seq, err := s.Frame(ctx, 0, 5*time.Second)
+	first, err := s.Frame(ctx, Watch{Wait: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := jpeg.Decode(bytes.NewReader(raw)); err != nil {
+	if _, err := jpeg.Decode(bytes.NewReader(first.JPEG)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.User(ctx, Input{Do: "text", Text: "x"}); err == nil {
@@ -310,8 +310,8 @@ func testUserTakesOverAndWatches(t *testing.T, b *Browser, _ Options) {
 			t.Fatal(err)
 		}
 	}
-	if _, next, err := s.Frame(ctx, seq, 5*time.Second); err != nil || next <= seq {
-		t.Fatalf("the picture should move on: %d after %d, %v", next, seq, err)
+	if next, err := s.Frame(ctx, Watch{After: first.Seq, Wait: 5 * time.Second}); err != nil || next.Seq <= first.Seq {
+		t.Fatalf("the picture should move on: %d after %d, %v", next.Seq, first.Seq, err)
 	}
 	if err := s.Take(ctx, false); err != nil {
 		t.Fatal(err)
@@ -326,8 +326,7 @@ func testUserTakesOverAndWatches(t *testing.T, b *Browser, _ Options) {
 	if s.Pointer().On {
 		t.Fatal("the bot pointed at nothing yet")
 	}
-	_, seq, err = s.Frame(ctx, 0, time.Second)
-	if err != nil {
+	if _, err = s.Frame(ctx, Watch{Wait: time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	x, y := 900.0, 700.0

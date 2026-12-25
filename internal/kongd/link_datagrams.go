@@ -76,31 +76,41 @@ func (s *Server) handleLinkDatagrams(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if _, err := rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + kongproto.LinkDatagramsProtocol + "\r\n\r\n"); err != nil || rw.Flush() != nil {
-		_ = conn.Close()
-		return
-	}
 	port := &datagramPort{
 		conn:   conn,
 		out:    make(chan []byte, localDatagramOutQueue),
 		done:   make(chan struct{}),
 		routes: make(map[uint32]*meshconn.DatagramHub),
 	}
-	ports := s.datagramPorts()
-	ports.mu.Lock()
-	old := ports.ports[clientID]
-	ports.ports[clientID] = port
-	ports.mu.Unlock()
-	if old != nil {
-		_ = old.conn.Close()
+	// The app asks for its first media stream as soon as it hears that the
+	// channel is open. Without a channel here that stream would carry its
+	// pictures itself for as long as it lasts, and they would pile up in it.
+	defer s.datagramPorts().add(clientID, port)()
+	if _, err := rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + kongproto.LinkDatagramsProtocol + "\r\n\r\n"); err != nil || rw.Flush() != nil {
+		_ = conn.Close()
+		return
 	}
 	go port.writeLoop()
 	port.readLoop(rw.Reader)
-	ports.mu.Lock()
-	if ports.ports[clientID] == port {
-		delete(ports.ports, clientID)
+}
+
+// add makes port the channel of the app clientID, in place of an older one. The
+// returned function takes it back.
+func (ps *datagramPorts) add(clientID string, port *datagramPort) func() {
+	ps.mu.Lock()
+	old := ps.ports[clientID]
+	ps.ports[clientID] = port
+	ps.mu.Unlock()
+	if old != nil {
+		_ = old.conn.Close()
 	}
-	ports.mu.Unlock()
+	return func() {
+		ps.mu.Lock()
+		if ps.ports[clientID] == port {
+			delete(ps.ports, clientID)
+		}
+		ps.mu.Unlock()
+	}
 }
 
 func (p *datagramPort) writeLoop() {
@@ -177,11 +187,13 @@ func (p *datagramPort) bridge(tag uint32, hub *meshconn.DatagramHub) func() {
 
 // hostStreamMedia readies the media of a host stream an app opens to
 // another device through this server: with the app's datagram channel and
-// a link that carries datagrams, the session's datagrams are bridged
-// between them. Otherwise the request no longer asks for datagrams, and the
-// device sends its media on the stream itself. hub carries the datagrams of
-// the link to the device. It returns the query to send on and the function
-// that ends the bridge.
+// a link of the kind that carries datagrams, the session's datagrams are
+// bridged between them. The link may just be being made anew, as it is when a
+// viewer comes back after a break: the request waits for it, and the device
+// has the last word on datagrams. Otherwise the request no longer asks for
+// them, and the device sends its media on the stream itself. hub carries the
+// datagrams of the link to the device, and is nil for a link without any. It
+// returns the query to send on and the function that ends the bridge.
 func (s *Server) hostStreamMedia(r *http.Request, hub *meshconn.DatagramHub) (rawQuery string, end func()) {
 	q := r.URL.Query()
 	end = func() {}
@@ -194,7 +206,7 @@ func (s *Server) hostStreamMedia(r *http.Request, hub *meshconn.DatagramHub) (ra
 	ports.mu.Lock()
 	port := ports.ports[clientID]
 	ports.mu.Unlock()
-	if err != nil || tag == 0 || clientID == "" || port == nil || hub == nil || hub.MaxPayloadSize() <= 0 {
+	if err != nil || tag == 0 || clientID == "" || port == nil || hub == nil {
 		return withoutDatagrams(q), end
 	}
 	return r.URL.RawQuery, port.bridge(uint32(tag), hub)
@@ -233,6 +245,27 @@ func (s *Server) meshLinkStatus(nodeID string) (kongproto.MeshLinkStatus, bool) 
 		out.State = link.State().String()
 		if link.State() == meshconn.LinkUp {
 			out.Path = link.Kind()
+		}
+	}
+	return out, true
+}
+
+// meshNodeStatus is this server's link to the device nodeID names, and how the
+// device introduced itself on it.
+func (s *Server) meshNodeStatus(nodeID string) (kongproto.MeshNodeStatus, bool) {
+	link, ok := s.meshLinkStatus(nodeID)
+	if !ok {
+		return kongproto.MeshNodeStatus{}, false
+	}
+	out := kongproto.MeshNodeStatus{MeshLinkStatus: link}
+	if peer := s.transports.peerHub.resolveDirectPeer(nodeID); peer != nil {
+		peer.mu.RLock()
+		client, online := peer.client, peer.online
+		peer.mu.RUnlock()
+		if online && client != nil {
+			if hello, features, known := client.Introduction(); known {
+				out.Hello, out.Features = &hello, features
+			}
 		}
 	}
 	return out, true

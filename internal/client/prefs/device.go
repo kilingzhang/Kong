@@ -13,7 +13,7 @@ import (
 // They live in client-preferences.json beside the client cache and are never
 // projected into kongproto.MeshProfile.
 type DevicePreferences struct {
-	Version int    `json:"version"`
+	Version int `json:"version"`
 	// LegacyMeshAdopted records that this installation already migrated the
 	// moved settings out of its last synced MeshProfile, so a later change is
 	// never overwritten by the same legacy snapshot again.
@@ -26,6 +26,8 @@ type DevicePreferences struct {
 	Developer         DeviceDeveloperPreferences `json:"developer"`
 	RemoteDesktop     RemoteDesktopPreferences   `json:"remoteDesktop,omitempty"`
 	Composer          DeviceComposerPreferences  `json:"composer,omitempty"`
+	Tasks             TaskPreferences            `json:"tasks,omitzero"`
+	Files             FilePreferences            `json:"files"`
 }
 
 //archlint:allow ARCH-STATE flat device preferences JSON persistence schema
@@ -43,6 +45,7 @@ type DeviceInterfacePreferences struct {
 	VoicePreferBuiltInMic         bool    `json:"voicePreferBuiltInMic"`
 	DefaultOpenInApp              string  `json:"defaultOpenInApp"`
 	StartSide                     string  `json:"startSide,omitempty"`
+	SideColumnHidden              bool    `json:"sideColumnHidden,omitempty"`
 }
 
 type DeviceUpdatePreferences struct {
@@ -63,8 +66,8 @@ type DeviceDeveloperPreferences struct {
 	FakeAgentSandbox    bool   `json:"fakeAgentSandbox"`
 	ExpandDetailedSteps bool   `json:"expandDetailedSteps"`
 	LayoutGuides        bool   `json:"layoutGuides"`
-	MetalHUD         bool   `json:"metalHUD"`
-	MetalHUDLayout   string `json:"metalHUDLayout"`
+	MetalHUD            bool   `json:"metalHUD"`
+	MetalHUDLayout      string `json:"metalHUDLayout"`
 }
 
 func (p *DeviceDeveloperPreferences) Normalize() {
@@ -106,6 +109,7 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			VoicePreferBuiltInMic:         p.Interface.VoicePreferBuiltInMic,
 			DefaultOpenInApp:              p.Interface.DefaultOpenInApp,
 			StartSide:                     p.Interface.StartSide,
+			SideColumnHidden:              p.Interface.SideColumnHidden,
 		},
 		Notifications: p.Notifications,
 		Shortcuts: ShortcutPreferences{
@@ -144,6 +148,8 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			LastProjectID: p.Composer.LastProjectID,
 			ProjectUsedAt: maps.Clone(p.Composer.ProjectUsedAt),
 		},
+		Tasks: p.Tasks.Clone(),
+		Files: p.Files,
 	}
 }
 
@@ -167,6 +173,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 	dst.Interface.VoicePreferBuiltInMic = d.Interface.VoicePreferBuiltInMic
 	dst.Interface.DefaultOpenInApp = d.Interface.DefaultOpenInApp
 	dst.Interface.StartSide = d.Interface.StartSide
+	dst.Interface.SideColumnHidden = d.Interface.SideColumnHidden
 
 	dst.Notifications = d.Notifications
 	dst.Shortcuts = ShortcutPreferences{
@@ -197,6 +204,8 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 	}
 	dst.Composer.LastProjectID = d.Composer.LastProjectID
 	dst.Composer.ProjectUsedAt = maps.Clone(d.Composer.ProjectUsedAt)
+	dst.Tasks = d.Tasks.Clone()
+	dst.Files = d.Files
 	NormalizeAll(dst)
 }
 
@@ -237,6 +246,7 @@ func (d *DevicePreferences) Normalize() {
 
 	d.RemoteDesktop.Normalize()
 	d.Developer.Normalize()
+	d.Files.Normalize()
 	up := UpdatePreferences{
 		Automation:    d.Updates.Automation,
 		Channel:       d.Updates.Channel,
@@ -303,16 +313,16 @@ type legacyMeshStatusNotification struct {
 
 //archlint:allow ARCH-STATE legacy MeshProfile wire schema kept for one-time device migration
 type legacyMeshNotifications struct {
-	Position          int                       `json:"position"`
-	Tabs              bool                      `json:"tabs"`
-	System            bool                      `json:"system"`
-	Dock              bool                      `json:"dock"`
-	Sounds            bool                      `json:"sounds"`
-	Terminal          bool                      `json:"terminal"`
-	TailscaleSignIn   bool                      `json:"tailscale_sign_in"`
-	TailscaleApproval bool                      `json:"tailscale_approval"`
-	TailscaleFailures bool                      `json:"tailscale_failures"`
-	Volume            float64                   `json:"volume"`
+	Position          int                          `json:"position"`
+	Tabs              bool                         `json:"tabs"`
+	System            bool                         `json:"system"`
+	Dock              bool                         `json:"dock"`
+	Sounds            bool                         `json:"sounds"`
+	Terminal          bool                         `json:"terminal"`
+	TailscaleSignIn   bool                         `json:"tailscale_sign_in"`
+	TailscaleApproval bool                         `json:"tailscale_approval"`
+	TailscaleFailures bool                         `json:"tailscale_failures"`
+	Volume            float64                      `json:"volume"`
 	Working           legacyMeshStatusNotification `json:"working"`
 	Blocked           legacyMeshStatusNotification `json:"blocked"`
 	Error             legacyMeshStatusNotification `json:"error"`
@@ -391,7 +401,7 @@ func ApplyLegacyDeviceMeshProfile(dst *Preferences, raw json.RawMessage) bool {
 		legacy.RemoteDesktop == nil && legacy.Composer == nil {
 		return false
 	}
-	var d DevicePreferences
+	d := DevicePreferences{Files: dst.Files}
 	if legacy.Interface != nil {
 		src := legacy.Interface
 		d.Interface = DeviceInterfacePreferences{

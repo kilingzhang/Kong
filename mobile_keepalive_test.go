@@ -7,11 +7,15 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/mobilekeepalive"
 	"kong/internal/testpreview"
 
+	"kong/internal/ui/chat"
+	outboxui "kong/internal/ui/chat/outbox"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 )
@@ -181,6 +185,42 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	}
 }
 
+// TestWhatKeepsAPhoneAwake checks what counts as a task when the app leaves
+// the screen.
+func TestWhatKeepsAPhoneAwake(t *testing.T) {
+	quiet := func() *app {
+		a := newApp()
+		a.chatCtrl().ApplyAgentIndex(scaleBenchIndex(3))
+		for i := range a.chatCtrl().State.Index.Sessions {
+			sess := &a.chatCtrl().State.Index.Sessions[i]
+			sess.Status, sess.TurnStartedAt = "idle", nil
+		}
+		return a
+	}
+	if host := (&mobileRuntimeHost{a: quiet()}); host.HasTasks() {
+		t.Fatal("a phone with nothing to do says it has a task")
+	}
+	for name, begin := range map[string]func(a *app){
+		"an agent works": func(a *app) { a.chatCtrl().State.Index.Sessions[2].Status = "running" },
+		"an agent waits for an answer": func(a *app) {
+			id := a.chatCtrl().State.Index.Sessions[1].ID
+			a.chatCtrl().State.Sessions[id] = &chat.SessionView{PendingRequests: []agentproto.PendingRequest{{}}}
+		},
+		"a message waits for its computer": func(a *app) {
+			a.outbox().TestRetryDelay = time.Hour
+			a.outbox().Enqueue(outboxui.EnqueueRequest{SessionID: "s1", Prompt: "hello"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := quiet()
+			begin(a)
+			if !(&mobileRuntimeHost{a: a}).HasTasks() {
+				t.Fatal("the phone would sleep over it")
+			}
+		})
+	}
+}
+
 func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -202,13 +242,13 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	}, 390, 960)
 	tt.Frame()
 
-	if !tt.HasText("Background Keep-Alive") {
-		t.Fatal("expected English settings row for Background Keep-Alive")
+	if !tt.HasText("Stay Connected in Background") {
+		t.Fatal("expected English settings row for Stay Connected in Background")
 	}
 
-	sw, ok := tt.AccessByRole(ui.RoleSwitch, "Background Keep-Alive")
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, "Stay Connected in Background")
 	if !ok {
-		t.Fatal("expected accessible Background Keep-Alive switch")
+		t.Fatal("expected accessible Stay Connected in Background switch")
 	}
 	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
 	tt.Frame()
@@ -232,7 +272,7 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	// Verify Chinese localization switches live.
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
-	if !tt.HasText("后台连接保活") {
-		t.Fatal("expected Simplified Chinese settings row for 后台连接保活")
+	if !tt.HasText("后台保持连接") {
+		t.Fatal("expected Simplified Chinese settings row for 后台保持连接")
 	}
 }

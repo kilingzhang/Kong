@@ -50,7 +50,7 @@ func TestClientUpgradeKeepsTheReason(t *testing.T) {
 			_, _ = io.WriteString(server, "HTTP/1.1 502 Bad Gateway\r\n"+header+"Content-Length: 4\r\n\r\nboom")
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err := ClientUpgrade(ctx, client, BrowsePath, "", nil)
+		_, err := ClientUpgrade(ctx, client, BrowsePath, "", nil, nil)
 		cancel()
 		want := reason
 		if want == "" {

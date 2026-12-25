@@ -6,15 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
-	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"kong/internal/kongproto"
 )
@@ -87,27 +82,77 @@ func qualifyAgentIndexDelta(serverID string, delta agentproto.IndexDelta) agentp
 	return out
 }
 
-func (g *Manager) ResyncAgentIndexAsync(serverID string) {
+// AgentIndexCursor is how much of a server's index is held here.
+func (g *Manager) AgentIndexCursor(serverID string) kongproto.PeerIndexCursor {
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	return g.agentIndexCursorLocked(pathfmt.NormalizeServerID(serverID))
+}
+
+func (g *Manager) agentIndexCursorLocked(sid string) kongproto.PeerIndexCursor {
+	if sid == LocalServerID {
+		return kongproto.PeerIndexCursor{InstanceID: g.rt.LocalAgentInstance, Revision: g.rt.LocalAgentIndex.Revision}
+	}
+	st := g.rt.Nodes[sid]
+	if st == nil {
+		return kongproto.PeerIndexCursor{}
+	}
+	return kongproto.PeerIndexCursor{InstanceID: strings.TrimSpace(st.Summary.InstanceID), Revision: st.AgentIndex.Revision}
+}
+
+func (g *Manager) heldAgentIndex(sid string) agentproto.IndexSnapshot {
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	if sid == LocalServerID {
+		return g.rt.LocalAgentIndex
+	}
+	if st := g.rt.Nodes[sid]; st != nil {
+		return st.AgentIndex
+	}
+	return agentproto.IndexSnapshot{}
+}
+
+// FetchAgentIndex asks a server what its index has beyond known. take, to be
+// called on the UI thread, takes the answer over.
+func (g *Manager) FetchAgentIndex(ctx context.Context, serverID string, known kongproto.PeerIndexCursor) (take func(), err error) {
 	sid := pathfmt.NormalizeServerID(serverID)
+	var reply agentproto.IndexReply
+	if _, err := g.CallAgentRPC(ctx, sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true, Known: known}, &reply); err != nil {
+		return nil, err
+	}
+	return func() {
+		if reply.Unchanged {
+			return
+		}
+		next := reply.IndexSnapshot
+		if reply.Delta != nil {
+			var ok bool
+			if next, ok = agentproto.ApplyIndexDelta(g.heldAgentIndex(sid), qualifyAgentIndexDelta(sid, *reply.Delta)); !ok {
+				// Newer changes arrived while the answer was on its way.
+				return
+			}
+			g.MarkArchivedSessionsStale(sid, false)
+		}
+		g.RecordServerAgentIndex(sid, next)
+		if sid == LocalServerID {
+			g.SyncLocalServerActiveTurnsFromIndex()
+			g.host.MaybeApplyUpdateWhenIdle()
+			g.host.MaybeAdvanceServerUpdate()
+		}
+		g.host.PruneStaleBlockSessions()
+	}, nil
+}
+
+func (g *Manager) ResyncAgentIndexAsync(serverID string) {
+	known := g.AgentIndexCursor(serverID)
 	go func() {
-		ctx := context.Background()
-		var snap agentproto.IndexSnapshot
-		if _, err := g.CallAgentRPC(ctx, sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+		take, err := g.FetchAgentIndex(context.Background(), serverID, known)
+		if err != nil {
 			return
 		}
 		g.host.PostHubUIUpdate(func() {
-			if sid == LocalServerID {
-				g.RecordLocalAgentIndex(snap)
-				g.SyncLocalServerActiveTurnsFromIndex()
-				g.host.MaybeApplyUpdateWhenIdle()
-				g.host.MaybeAdvanceServerUpdate()
-				g.host.PruneStaleBlockSessions()
-				g.host.SyncAgentAttachments()
-			} else {
-				g.RecordServerAgentIndex(sid, snap)
-				g.host.PruneStaleBlockSessions()
-				g.host.SyncAgentAttachments()
-			}
+			take()
+			g.host.SyncAgentAttachments()
 			g.host.InvalidateAllWindows()
 		})
 	}()
@@ -311,6 +356,9 @@ func (g *Manager) FormatAppError(err error) string {
 			return g.host.Msg().ChatFilesOfflineFmt(device)
 		}
 	}
+	if apiErr, ok := kongproto.AsAPIError(err); ok {
+		return strings.TrimSpace(apiErr.Text())
+	}
 	return strings.TrimSpace(err.Error())
 }
 
@@ -374,149 +422,11 @@ func (g *Manager) CanApplyAgentRPCResult(sid, sessionID string, sv *agentchat.Se
 	return true
 }
 
-func (g *Manager) CanApplyAgentCreateResult(sid string, gen uint64, err error) bool {
+func (g *Manager) CanApplyAgentCreateResult(sid string, gen uint64) bool {
 	if sid == LocalServerID {
 		return g.ServerGenFor(sid) == gen
 	}
 	return true
-}
-
-func (g *Manager) RemoteAttachmentStageTimeout(serverID string, atts []string, media []agentproto.MediaInput) time.Duration {
-	if g.IsLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
-		return 35 * time.Second
-	}
-	seen := make(map[string]struct{}, len(atts)+len(media))
-	var totalBytes int64
-	addPath := func(raw string) {
-		clean := strings.TrimSpace(raw)
-		if clean == "" {
-			return
-		}
-		if _, dup := seen[clean]; dup {
-			return
-		}
-		seen[clean] = struct{}{}
-		if st, err := os.Stat(clean); err == nil && !st.IsDir() {
-			totalBytes += st.Size()
-		}
-	}
-	for _, m := range media {
-		localPath := strings.TrimSpace(m.Path)
-		if localPath == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "file://") {
-			if u, uErr := url.Parse(strings.TrimSpace(m.URL)); uErr == nil && u.Path != "" {
-				localPath = u.Path
-			}
-		}
-		if localPath != "" {
-			addPath(localPath)
-		}
-	}
-	for _, p := range atts {
-		addPath(p)
-	}
-	const (
-		minStageTimeout  = 60 * time.Second
-		maxStageTimeout  = 5 * time.Minute
-		floorBytesPerSec = 256 << 10
-	)
-	extra := time.Duration((totalBytes+floorBytesPerSec-1)/floorBytesPerSec) * time.Second
-	timeout := 30*time.Second + extra
-	if timeout < minStageTimeout {
-		return minStageTimeout
-	}
-	if timeout > maxStageTimeout {
-		return maxStageTimeout
-	}
-	return timeout
-}
-
-// StageRemoteTurnAttachments uploads client-picked local files to the target
-// mesh node before starting or steering a remote turn, rewriting both structured
-// media/attachment paths and inline citation paths to their uploaded destinations.
-func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID, prompt string, atts []string, media []agentproto.MediaInput) (string, []string, []agentproto.MediaInput, error) {
-	if g.IsLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
-		return prompt, atts, media, nil
-	}
-	client := g.ActiveKongdClient()
-	targetNode := g.TargetNodeID(serverID)
-	if client == nil {
-		client = g.ServerClientFor(serverID)
-		targetNode = ""
-	}
-	if client == nil {
-		return prompt, atts, media, nil
-	}
-	uploaded := make(map[string]string, len(atts)+len(media))
-	uploadOnce := func(localPath, name, mimeType string) (string, bool, error) {
-		clean := strings.TrimSpace(localPath)
-		if clean == "" {
-			return localPath, false, nil
-		}
-		if remotePath, ok := uploaded[clean]; ok {
-			return remotePath, true, nil
-		}
-		st, err := os.Stat(clean)
-		if err != nil || st.IsDir() {
-			return localPath, false, nil
-		}
-		if strings.TrimSpace(name) == "" {
-			name = filepath.Base(clean)
-		}
-		remotePath, uErr := client.UploadNodeAttachmentFile(ctx, targetNode, clean, name, mimeType)
-		if uErr != nil {
-			return "", false, uErr
-		}
-		uploaded[clean] = remotePath
-		if cleaned := filepath.Clean(clean); cleaned != clean {
-			uploaded[cleaned] = remotePath
-		}
-		return remotePath, true, nil
-	}
-
-	var outMedia []agentproto.MediaInput
-	if len(media) > 0 {
-		outMedia = make([]agentproto.MediaInput, len(media))
-		for i, m := range media {
-			localPath := strings.TrimSpace(m.Path)
-			fromFileURL := false
-			if localPath == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "file://") {
-				if u, uErr := url.Parse(strings.TrimSpace(m.URL)); uErr == nil && u.Path != "" {
-					localPath = u.Path
-					fromFileURL = true
-				}
-			}
-			if localPath != "" && (m.URL == "" || fromFileURL) {
-				remotePath, ok, uErr := uploadOnce(localPath, m.Name, m.MimeType)
-				if uErr != nil {
-					return "", nil, nil, uErr
-				}
-				if ok {
-					m.Path = remotePath
-					if fromFileURL {
-						m.URL = ""
-					}
-				}
-			}
-			outMedia[i] = m
-		}
-	}
-
-	var outAtts []string
-	if len(atts) > 0 {
-		outAtts = make([]string, len(atts))
-		for i, p := range atts {
-			remotePath, ok, uErr := uploadOnce(p, filepath.Base(p), "")
-			if uErr != nil {
-				return "", nil, nil, uErr
-			}
-			if ok {
-				outAtts[i] = remotePath
-			} else {
-				outAtts[i] = p
-			}
-		}
-	}
-	return citation.RewriteFilePaths(prompt, uploaded), outAtts, outMedia, nil
 }
 
 func (g *Manager) OnRemoteProjectAddedForBlock(serverID string, qualifiedRaw json.RawMessage, bindBlockID string) {
@@ -713,9 +623,7 @@ func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexS
 	}
 	if sid == LocalServerID {
 		g.rt.LocalAgentIndex = snap
-		if g.srv.Client != nil && snap.Revision > 0 {
-			g.srv.Client.RecordAgentIndexRevision(snap.Revision)
-		}
+		g.rt.LocalAgentInstance = strings.TrimSpace(g.srv.Status.InstanceID)
 	} else {
 		st := g.rt.Nodes[sid]
 		if st == nil {
@@ -723,9 +631,6 @@ func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexS
 			g.rt.Nodes[sid] = st
 		}
 		st.AgentIndex = QualifyAgentIndex(sid, snap)
-		if g.srv.Client != nil && snap.Revision > 0 && strings.TrimSpace(st.Summary.InstanceID) != "" {
-			g.srv.Client.RecordPeerAgentIndexRevision(sid, st.Summary.InstanceID, snap.Revision)
-		}
 	}
 	if len(snap.ArchivedSessions) > 0 {
 		if g.rt.ArchivedLoaded == nil {

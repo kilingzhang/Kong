@@ -224,7 +224,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 
 	tones := ex.host.ChatTones(t, p)
 	ct := ex.host.CardColors(t, p, tones)
-	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
+	onDisk := fp.onDisk()
 
 	digits := max(2, len(strconv.Itoa(fp.diffView.diffMaxLine)))
 	gutterColW := float32(digits)*7.4 + 6
@@ -283,10 +283,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			} else {
 				kit.FillScrollViewWidth(listCol, sc)
 			}
-			scViewH := sc.LayoutBounds().H
-			if scViewH <= 0 {
-				_, scViewH = c.Size()
-			}
+			scViewH := kit.ScrollViewH(c, sc)
 			rowH := fp.diffView.diffRowH
 			if rowH < 16 {
 				rowH = max(float32(20), diffTextFont*1.45+3)
@@ -316,9 +313,25 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 					sectionY += 28
 				}
 
+				if fp.softWrap && len(fp.diffView.diffRows) > 60 {
+					revision := strconv.FormatUint(fp.diffView.revision, 10)
+					kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
+						CacheKey:  "fp-diff-vchunk-" + blockID,
+						KeySig:    revision,
+						KeepAll:   kit.TextInUse(listCol, "diff-"+revision),
+						Total:     len(fp.diffView.diffRows),
+						Scroll:    &fp.diffView.diffScroll,
+						ListY:     sectionY,
+						ViewH:     scViewH,
+						FillWidth: true,
+						EstRowH:   func(int) float32 { return rowH },
+						RenderRow: func(i int) { renderFilePreviewDiffRow(c, spec, i) },
+					})
+					return
+				}
 				firstRow, lastRow := 0, len(fp.diffView.diffRows)
 				var topPadH, botPadH float32
-				if !fp.softWrap && len(fp.diffView.diffRows) > 60 && scViewH > 0 {
+				if !fp.softWrap && len(fp.diffView.diffRows) > 60 {
 					var active bool
 					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(fp.diffView.diffScroll.Y, scViewH, sectionY, rowH, 0, len(fp.diffView.diffRows), max(300, scViewH*0.6))
 					if active && firstRow == lastRow {
@@ -404,7 +417,7 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 			if menu.Item(tx.FilePreviewGoToLine()).Chosen() {
 				fp.edState.Run(editor.GoToLine)
 			}
-			if fp.edState.Buffer != nil && menu.Item(tx.FilePreviewCopyContent()).Chosen() {
+			if fp.edState.Buffer != nil && !fp.partly() && menu.Item(tx.FilePreviewCopyContent()).Chosen() {
 				services.WriteClipboard(fp.edState.Buffer.String())
 				ex.host.QueueToast("success", tx.FilePreviewCopiedContent(), "")
 			}
@@ -590,6 +603,11 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 }
 
 func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	if fp.load.waiting && !fp.isShowingDiff() {
+		// What it says comes with the file.
+		ui.Row(c.Key("fp-footer-" + blockID)).MinHeight(24).Shrink(0)
+		return
+	}
 	if ex.renderStructuredPreviewFooter(c, p, tx, blockID, fp) {
 		return
 	}
@@ -683,7 +701,11 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 		if fp.kind == fileKindImage && fp.mediaView.imgW > 0 && fp.mediaView.imgH > 0 {
 			ui.Text(c, fmt.Sprintf("%d × %d px", fp.mediaView.imgW, fp.mediaView.imgH)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		} else {
-			ui.Text(c, tx.FilePreviewStatusLines(strconv.Itoa(fp.lineCount))).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			lines := strconv.Itoa(fp.lineCount)
+			if fp.partly() {
+				lines = "…"
+			}
+			ui.Text(c, tx.FilePreviewStatusLines(lines)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
 		ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()
 		ui.Text(c, kit.FormatByteSize(fp.fileSize)).FontSize(kit.FontCaption).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
@@ -737,7 +759,7 @@ func (ex *Controller) renderFilePreviewDiffFooter(c *ui.Context, p kit.Palette, 
 			langText = tx.FilePreviewPlainText()
 		}
 	}
-	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
+	onDisk := fp.onDisk()
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
 		ui.Text(c, langText).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Muted).SingleLine()
@@ -814,6 +836,10 @@ func (ex *Controller) renderFilePreviewVideoFooter(c *ui.Context, p kit.Palette,
 		if fp.mediaView.videoPlayer != nil {
 			vw, vh = fp.mediaView.videoPlayer.Size()
 			vd = fp.mediaView.videoPlayer.Duration()
+		}
+		if look := fp.mediaView.stream.look; look.Width > 0 {
+			// The file's own size, also while a smaller version plays.
+			vw, vh = look.Width, look.Height
 		}
 		if vw > 0 && vh > 0 {
 			ui.Text(c, "·").FontSize(kit.FontCaption).TextColor(p.Tertiary).SingleLine()

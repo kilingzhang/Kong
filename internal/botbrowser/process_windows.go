@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 )
 
@@ -42,6 +43,16 @@ func startPiped(exe string, args []string) (cmd *exec.Cmd, r io.ReadCloser, w io
 	}
 	_, _ = inR.Close(), outW.Close()
 	return cmd, outR, inW, nil
+}
+
+// ownGroup has nothing to do: killTree ends the browser by its own process.
+func ownGroup(*exec.Cmd) {}
+
+// askToQuit has the browser save its state and end, as closing its windows does.
+func askToQuit(cmd *exec.Cmd) {
+	quit := exec.Command("taskkill", "/PID", strconv.Itoa(cmd.Process.Pid))
+	quit.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	_ = quit.Run()
 }
 
 // killTree ends the browser. Its own processes follow when it is gone.

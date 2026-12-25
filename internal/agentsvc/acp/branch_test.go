@@ -27,6 +27,7 @@ type memoryGrok struct {
 	ignoreTarget bool
 	noRewind     bool
 	wrongMode    bool // a rewind that would have touched files
+	commands     []map[string]any
 }
 
 func (m *memoryGrok) handle(method string, params map[string]any) (any, bool) {
@@ -106,6 +107,12 @@ func (m *memoryGrok) factory(_ context.Context, _ acp.SpawnSpec) (acp.StdioPipes
 			if !ok {
 				_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
 				continue
+			}
+			if msg.Method == "session/prompt" && len(m.commands) > 0 {
+				_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": msg.Params["sessionId"],
+					"update":    map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": m.commands},
+				}})
 			}
 			if msg.Method == "session/prompt" {
 				_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{

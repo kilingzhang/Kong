@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
@@ -18,7 +17,6 @@ import (
 )
 
 const (
-	explorerDirMaxEntries    = 2000
 	explorerRowHeight        = 28
 	explorerTouchRowHeight   = 44
 	explorerSplitMinPaneW    = 600
@@ -57,36 +55,6 @@ const (
 	explorerActionDeleteConfirm
 )
 
-// explorerEntry is one direct child of a directory the Explorer shows.
-type explorerEntry struct {
-	Name    string
-	Path    string
-	IsDir   bool
-	Hidden  bool
-	Size    int64
-	ModTime time.Time
-}
-
-type explorerDirData struct {
-	Entries      []explorerEntry
-	ResolvedPath string
-	Err          string
-	Truncated    bool
-}
-
-type explorerGitState struct {
-	loading     bool
-	loaded      bool
-	onlyChanged bool
-	root        string
-	repoRoot    string
-	branch      string
-	gen         uint64
-	rev         uint64
-	files       map[string]string
-	dirDirty    map[string]bool
-}
-
 type explorerSearchState struct {
 	focused        bool
 	searching      bool
@@ -97,9 +65,9 @@ type explorerSearchState struct {
 	lastQuery      string
 	root           string
 	serverID       string
-	seq            uint64
 	gen            uint64
 	timer          *time.Timer
+	cancel         context.CancelFunc
 	entries        []kongrpc.FSSearchEntry
 	selected       int
 	errText        string
@@ -149,16 +117,20 @@ type explorerCacheMeta struct {
 type explorerPane struct {
 	blockID    string
 	serverID   string
+	elsewhere  string // asked for the root when serverID does not have it, or ""
 	root       string
 	gen        uint64
 	dataRev    uint64
-	dirs       map[string]*explorerDirData
-	loading    map[string]bool
+	folders    map[string]*shownFolder
+	asking     int // folders being asked about
 	selected   int
 	list       ui.ListState
 	searchList ui.ListState
 	refresh    ui.RefreshState
-	refreshSeq uint64
+
+	// ahead are the closed folders on screen of which nothing is known.
+	ahead         map[string]bool
+	fetchingAhead bool
 
 	sortMode          explorerSortMode
 	git               explorerGitState
@@ -169,7 +141,9 @@ type explorerPane struct {
 	pendingRevealPath string
 	openTabOnNarrow   string
 	ensureSplitFrames int
-	lastPreviewSelIdx int
+	// previewSelPath is the selected file the split view was last asked to show.
+	previewSelPath string
+	passing        passingSelection
 
 	cachedRows []explorerRow
 	cacheMeta  explorerCacheMeta
@@ -194,10 +168,8 @@ type explorerRow struct {
 
 func newExplorerPane() *explorerPane {
 	return &explorerPane{
-		dirs:              make(map[string]*explorerDirData),
-		loading:           make(map[string]bool),
-		selected:          -1,
-		lastPreviewSelIdx: -1,
+		folders:  make(map[string]*shownFolder),
+		selected: -1,
 		split: explorerSplitState{
 			treeWidth: explorerSplitDefaultTree,
 		},
@@ -220,9 +192,8 @@ func (ex *Controller) ensureExplorerPane(blockID string) *explorerPane {
 }
 
 func (ex *Controller) destroyExplorerPane(blockID string) {
-	if ep := ex.explorers[blockID]; ep != nil && ep.search.timer != nil {
-		ep.search.timer.Stop()
-		ep.search.timer = nil
+	if ep := ex.explorers[blockID]; ep != nil {
+		ep.search.stop()
 	}
 	delete(ex.explorers, blockID)
 }
@@ -231,259 +202,23 @@ func (ep *explorerPane) reset(root string) {
 	ep.gen++
 	ep.dataRev++
 	ep.root = root
-	ep.dirs = make(map[string]*explorerDirData)
-	ep.loading = make(map[string]bool)
+	ep.elsewhere = ""
+	ep.folders = make(map[string]*shownFolder)
+	ep.asking = 0
+	ep.ahead, ep.fetchingAhead = nil, false
 	ep.cachedRows = nil
 	ep.selected = -1
-	ep.lastPreviewSelIdx = -1
+	ep.previewSelPath = ""
 	ep.pendingRevealPath = ""
 	ep.openTabOnNarrow = ""
 	ep.ensureSplitFrames = 0
 	ep.list = ui.ListState{}
 	ep.searchList = ui.ListState{}
-	if ep.search.timer != nil {
-		ep.search.timer.Stop()
-		ep.search.timer = nil
-	}
+	ep.search.stop()
 	ep.search = explorerSearchState{}
 	ep.action = explorerActionState{}
 	ep.menus = explorerMenusState{}
-	ep.git.gen++
-	ep.git.rev++
-	ep.git.loading = false
-	ep.git.loaded = false
-	ep.git.onlyChanged = false
-	ep.git.root = ""
-	ep.git.repoRoot = ""
-	ep.git.branch = ""
-	ep.git.files = nil
-	ep.git.dirDirty = nil
-}
-
-func (ep *explorerPane) ensureDir(ex *Controller, dir string, force bool) {
-	dir = explorerCleanPath(dir)
-	if dir == "" {
-		return
-	}
-	if !force && (ep.dirs[dir] != nil || ep.loading[dir]) {
-		return
-	}
-	gen := ep.gen
-	sid := kit.NormalizeServerID(ep.serverID)
-	ep.loading[dir] = true
-	ep.dataRev++
-	readAndApply := func() {
-		var data *explorerDirData
-		if ex.host.HasControlBackendFor(sid) {
-			data = ex.readExplorerDirRemote(sid, dir)
-		} else {
-			data = &explorerDirData{Err: "gateway disconnected"}
-		}
-		apply := func() {
-			if ep.gen != gen || ep.root == "" {
-				return
-			}
-			appliedDir := dir
-			if dir == "~" && data.ResolvedPath != "" && data.Err == "" {
-				if resolved := explorerCleanPath(data.ResolvedPath); resolved != "" {
-					ep.root = resolved
-					appliedDir = resolved
-					ex.host.SetExplorerRoot(ep.blockID, resolved)
-					ex.host.SetExplorerExpanded(ep.blockID, map[string]bool{resolved: true})
-				}
-			}
-			ep.dirs[appliedDir] = data
-			delete(ep.loading, dir)
-			ep.dataRev++
-			if len(ep.loading) == 0 {
-				ep.refresh.Refreshing = false
-			}
-			ex.host.InvalidateAllWindows()
-		}
-		if ex.host.RuntimeReady() {
-			mygo.RunOnMain(apply)
-			return
-		}
-		apply()
-	}
-	if !ex.host.RuntimeReady() {
-		readAndApply()
-		return
-	}
-	go readAndApply()
-}
-
-func (ex *Controller) readExplorerDirRemote(serverID, dir string) *explorerDirData {
-	data := &explorerDirData{}
-	ctx := context.Background()
-	in := kongrpc.FSListInput{
-		Path:          dir,
-		IncludeHidden: true,
-		DirsOnly:      false,
-	}
-	var out kongrpc.FSListOutput
-	if err := ex.host.CallServerNode(ctx, serverID, "fs.list", in, &out); err != nil {
-		data.Err = err.Error()
-		return data
-	}
-	data.ResolvedPath = out.Path
-	data.Truncated = out.Truncated
-	for _, entry := range out.Entries {
-		if len(data.Entries) >= explorerDirMaxEntries {
-			data.Truncated = true
-			break
-		}
-		var modTime time.Time
-		if entry.ModTime != "" {
-			if parsed, pErr := time.Parse(time.RFC3339, entry.ModTime); pErr == nil {
-				modTime = parsed
-			}
-		}
-		entryPath := entry.Path
-		if entryPath == "" {
-			entryPath = previewfs.JoinRemotePath(dir, entry.Name)
-		}
-		data.Entries = append(data.Entries, explorerEntry{
-			Name:    entry.Name,
-			Path:    entryPath,
-			IsDir:   entry.IsDir,
-			Hidden:  strings.HasPrefix(entry.Name, "."),
-			Size:    entry.Size,
-			ModTime: modTime,
-		})
-	}
-	sort.SliceStable(data.Entries, func(i, j int) bool {
-		if data.Entries[i].IsDir != data.Entries[j].IsDir {
-			return data.Entries[i].IsDir
-		}
-		return strings.ToLower(data.Entries[i].Name) < strings.ToLower(data.Entries[j].Name)
-	})
-	return data
-}
-
-func normalizeExplorerGitStatus(raw string) string {
-	s := strings.TrimSpace(raw)
-	switch s {
-	case "?", "??", "U":
-		return "U"
-	case "A":
-		return "A"
-	case "D":
-		return "D"
-	case "R":
-		return "R"
-	case "M", "T", "MM":
-		return "M"
-	}
-	if strings.Contains(s, "U") {
-		return "U"
-	}
-	if strings.Contains(s, "A") {
-		return "A"
-	}
-	if strings.Contains(s, "D") {
-		return "D"
-	}
-	if strings.Contains(s, "R") {
-		return "R"
-	}
-	if s != "" {
-		return "M"
-	}
-	return ""
-}
-
-func (ep *explorerPane) ensureGitInfo(ex *Controller, root string, force bool) {
-	if root == "" {
-		return
-	}
-	sid := kit.NormalizeServerID(ep.serverID)
-	if !ex.host.HasControlBackendFor(sid) {
-		return
-	}
-	if !force && ep.git.root == root && (ep.git.loaded || ep.git.loading) {
-		return
-	}
-	gen := ep.gen
-	gitGen := ep.git.gen + 1
-	ep.git.gen = gitGen
-	ep.git.root = root
-	ep.git.loading = true
-
-	fetchAndApply := func() {
-		var out kongrpc.FSGitInfoOutput
-		err := ex.host.CallServerNode(context.Background(), sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: root}, &out)
-		apply := func() {
-			if ep.gen != gen || ep.git.gen != gitGen {
-				return
-			}
-			ep.git.loading = false
-			ep.git.loaded = true
-			if err != nil || !out.IsRepo || out.Root == "" {
-				ep.git.repoRoot = ""
-				ep.git.branch = ""
-				ep.git.files = nil
-				ep.git.dirDirty = nil
-				ep.git.onlyChanged = false
-				ep.git.rev++
-				ex.host.InvalidateAllWindows()
-				return
-			}
-			files := make(map[string]string, len(out.Files))
-			dirtyDirs := make(map[string]bool, len(out.Files)*2)
-			for rel, rawSt := range out.Files {
-				normRel := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "./")
-				st := normalizeExplorerGitStatus(rawSt)
-				if normRel == "" || st == "" {
-					continue
-				}
-				files[normRel] = st
-				cur := normRel
-				for {
-					idx := strings.LastIndexByte(cur, '/')
-					if idx <= 0 {
-						dirtyDirs[""] = true
-						break
-					}
-					cur = cur[:idx]
-					dirtyDirs[cur] = true
-				}
-			}
-			ep.git.repoRoot = out.Root
-			ep.git.branch = strings.TrimSpace(out.Branch)
-			ep.git.files = files
-			ep.git.dirDirty = dirtyDirs
-			if len(files) == 0 {
-				ep.git.onlyChanged = false
-			}
-			ep.git.rev++
-			ex.host.InvalidateAllWindows()
-		}
-		if ex.host.RuntimeReady() {
-			mygo.RunOnMain(apply)
-			return
-		}
-		apply()
-	}
-	if !ex.host.RuntimeReady() {
-		fetchAndApply()
-		return
-	}
-	go fetchAndApply()
-}
-
-func (ep *explorerPane) gitEntryStatus(entryPath string, isDir bool) (status string, dirDirty bool) {
-	if ep == nil || ep.git.repoRoot == "" {
-		return "", false
-	}
-	slashRel, ok := previewfs.RemoteRelativeSlashPath(ep.git.repoRoot, entryPath)
-	if !ok {
-		return "", false
-	}
-	if isDir {
-		return "", ep.git.dirDirty[slashRel]
-	}
-	return ep.git.files[slashRel], false
+	ep.git = explorerGitState{gen: ep.git.gen + 1, rev: ep.git.rev + 1}
 }
 
 func explorerVisibleEntryCount(data *explorerDirData, showHidden bool) int {
@@ -580,15 +315,14 @@ func (ex *Controller) explorerRows(blk *BlockRef, ep *explorerPane) []explorerRo
 	if ep.cachedRows != nil && ep.cacheMeta == meta {
 		return ep.cachedRows
 	}
-	dirs := ep.dirs
 	expanded := blk.ExplorerExpanded
 	var rows []explorerRow
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
 		dir = explorerCleanPath(dir)
-		data := dirs[dir]
+		data := ep.dir(dir)
 		if data == nil {
-			if ep.loading[dir] {
+			if ep.dirLoading(dir) {
 				rows = append(rows, explorerRow{
 					Key: "l:" + dir, Kind: rowLoading, Name: tx.ExplorerLoading(), Depth: depth,
 				})
@@ -614,7 +348,7 @@ func (ex *Controller) explorerRows(blk *BlockRef, ep *explorerPane) []explorerRo
 			visible++
 			childCount := -1
 			if entry.IsDir {
-				if sub := dirs[entry.Path]; sub != nil {
+				if sub := ep.dir(entry.Path); sub != nil {
 					childCount = explorerVisibleEntryCount(sub, showHidden)
 				}
 			}
@@ -736,47 +470,29 @@ func (ex *Controller) syncExplorersAfterFileChange(sessionID string, changes []a
 	if len(blocks) == 0 {
 		return
 	}
-	sessSID, _ := kit.SplitServerEntityID(sessionID)
-	var sessionRoot string
-	if sess, ok := ex.host.FindSession(sessionID); ok {
-		sessSID = kit.SessionFilesServerID(sess)
-		if proj, ok := ex.host.FindProject(sess.ProjectID); ok {
-			sessionRoot = proj.RootPath
-		}
-	}
+	at := ex.changedFilesOf(sessionID)
 	changed := false
 	for i := range blocks {
 		blk := &blocks[i]
-		if ex.explorerServerID(blk) != sessSID {
-			continue
-		}
-		root := ex.explorerRoot(blk)
-		if root == "" {
+		sid := ex.explorerServerID(blk)
+		if sid != at.filesServer && sid != at.chatServer {
 			continue
 		}
 		ep := ex.ensureExplorerPane(blk.ID)
-		paneChanged := false
 		for _, ch := range changes {
 			for _, raw := range []string{ch.Path, ch.MovePath} {
 				if raw == "" {
 					continue
 				}
 				p := raw
-				if !kit.IsAnyOSAbsPath(p) && sessionRoot != "" {
-					p = previewfs.JoinRemotePath(sessionRoot, p)
+				if !kit.IsAnyOSAbsPath(p) && at.root != "" {
+					p = previewfs.JoinRemotePath(at.root, p)
 				}
-				if _, ok := previewfs.RemoteRelativeSlashPath(root, p); !ok {
-					continue
+				if at.on(sid, p) && ep.outdateAround(p) {
+					ep.git.outdated = true
+					changed = true
 				}
-				ex.invalidateExplorerAncestors(ep, root, p)
-				paneChanged = true
-				changed = true
 			}
-		}
-		if paneChanged {
-			ep.git.loaded = false
-			ep.git.rev++
-			ep.dataRev++
 		}
 	}
 	if changed {
@@ -784,23 +500,8 @@ func (ex *Controller) syncExplorersAfterFileChange(sessionID string, changes []a
 	}
 }
 
-func (ex *Controller) invalidateExplorerAncestors(ep *explorerPane, root, targetPath string) {
-	cleanRoot := explorerCleanPath(root)
-	cur := explorerParentDir(targetPath)
-	for cur != "" {
-		delete(ep.dirs, cur)
-		if cur == cleanRoot {
-			break
-		}
-		if _, ok := previewfs.RemoteRelativeSlashPath(cleanRoot, cur); !ok {
-			break
-		}
-		cur = explorerParentDir(cur)
-	}
-	delete(ep.dirs, cleanRoot)
-}
-
-func (ex *Controller) notifyExplorerWorkspaceChange(root, serverID string, targetPaths ...string) {
+// notifyExplorerWorkspaceChange tells every tab that the user changed paths.
+func (ex *Controller) notifyExplorerWorkspaceChange(serverID string, targetPaths ...string) {
 	sid := kit.NormalizeServerID(serverID)
 	for _, p := range targetPaths {
 		if strings.TrimSpace(p) == "" {
@@ -813,23 +514,10 @@ func (ex *Controller) notifyExplorerWorkspaceChange(root, serverID string, targe
 			continue
 		}
 		ep := ex.ensureExplorerPane(blk.ID)
-		bRoot := ex.explorerRoot(&blk)
-		if bRoot == "" {
-			bRoot = root
-		}
 		for _, p := range targetPaths {
-			if p == "" {
-				continue
-			}
-			ex.invalidateExplorerAncestors(ep, bRoot, p)
+			ep.outdateAround(p)
 		}
-		ep.ensureDir(ex, bRoot, true)
-		for dir := range blk.ExplorerExpanded {
-			ep.ensureDir(ex, dir, true)
-		}
-		ep.git.loaded = false
-		ep.git.rev++
-		ep.dataRev++
+		ep.git.outdated = true
 		ep.search.lastQuery = ""
 	}
 	for _, fp := range ex.previews {
@@ -838,11 +526,7 @@ func (ex *Controller) notifyExplorerWorkspaceChange(root, serverID string, targe
 		}
 		for _, p := range targetPaths {
 			if p != "" && p == fp.path {
-				if !fp.isDirty() {
-					fp.reloadDiskData(ex)
-				} else {
-					fp.edit.externalModified = true
-				}
+				fp.changed(ex)
 				break
 			}
 		}
@@ -850,6 +534,8 @@ func (ex *Controller) notifyExplorerWorkspaceChange(root, serverID string, targe
 	ex.host.InvalidateAllWindows()
 }
 
+// refreshExplorerPane asks for all that shows once more. It stays on screen
+// until the answers are there, as do the scroll position and the selection.
 func (ex *Controller) refreshExplorerPane(blockID string) {
 	ep := ex.ensureExplorerPane(blockID)
 	blk, ok := ex.host.Block(blockID)
@@ -863,17 +549,52 @@ func (ex *Controller) refreshExplorerPane(blockID string) {
 	if ep.root != root || ep.serverID != sid {
 		blk.ExplorerExpanded = make(map[string]bool)
 		ex.host.SetExplorerExpanded(blockID, blk.ExplorerExpanded)
+		ep.serverID = sid
+		ep.reset(root)
 	}
-	ep.serverID = sid
-	ep.reset(root)
-	if root != "" {
-		ep.ensureDir(ex, root, true)
-		ep.ensureGitInfo(ex, root, true)
-		for dir := range blk.ExplorerExpanded {
-			ep.ensureDir(ex, dir, true)
+	ex.forgetBelow(kit.NormalizeServerID(sid), root)
+	delete(ex.noAhead, kit.NormalizeServerID(sid))
+	for _, f := range ep.folders {
+		f.outdated, f.missed = true, ""
+		if f.data != nil && f.data.Err != "" {
+			f.data = nil
 		}
 	}
+	ep.git.outdated = true
+	ep.search.lastQuery = ""
+	ep.dataRev++
+	ex.loadShown(&blk, ep, root)
 	ex.host.InvalidateAllWindows()
+}
+
+// loadShown asks for what is open in the tree and not known, or outdated.
+func (ex *Controller) loadShown(blk *BlockRef, ep *explorerPane, root string) {
+	if root == "" {
+		return
+	}
+	ep.ensureDir(ex, root)
+	for dir, open := range blk.ExplorerExpanded {
+		if open && explorerDirShows(blk, root, dir) {
+			ep.ensureDir(ex, dir)
+		}
+	}
+	ep.ensureGitInfo(ex, root)
+}
+
+// explorerDirShows reports whether every folder above dir is open.
+func explorerDirShows(blk *BlockRef, root, dir string) bool {
+	rel, ok := previewfs.RemoteRelativeSlashPath(root, dir)
+	if !ok {
+		return false
+	}
+	above := root
+	for name := range strings.SplitSeq(rel, "/") {
+		if above != root && !blk.ExplorerExpanded[above] {
+			return false
+		}
+		above = previewfs.JoinRemotePath(above, name)
+	}
+	return true
 }
 
 func (ex *Controller) revealPathInExplorer(blockID, targetPath string) {
@@ -903,14 +624,13 @@ func (ex *Controller) revealPathInExplorer(blockID, targetPath string) {
 	if blk.ExplorerExpanded == nil {
 		blk.ExplorerExpanded = make(map[string]bool)
 	}
-	ep.ensureDir(ex, root, false)
 	parts := strings.Split(relSlash, "/")
 	cur := explorerCleanPath(root)
 	for i := 0; i < len(parts)-1; i++ {
 		cur = previewfs.JoinRemotePath(cur, parts[i])
 		blk.ExplorerExpanded[cur] = true
-		ep.ensureDir(ex, cur, false)
 	}
+	ex.loadShown(&blk, ep, root)
 	ex.host.SetExplorerExpanded(blockID, blk.ExplorerExpanded)
 	blk.ExplorerSelectedPath = cleanTarget
 	ex.host.SetExplorerSelectedPath(blockID, cleanTarget)
@@ -920,10 +640,12 @@ func (ex *Controller) revealPathInExplorer(blockID, targetPath string) {
 }
 
 func (ex *Controller) openExplorerInWorkspace(sourceBlockID, rootOverride string) {
-	ex.openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, kit.LocalServerID)
+	ex.openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, kit.LocalServerID, "")
 }
 
-func (ex *Controller) openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID string) {
+// openExplorerInWorkspaceForServer shows a folder of serverID in the Files tab,
+// or of otherServerID when that one turns out to have it instead.
+func (ex *Controller) openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID, otherServerID string) {
 	blockID, ok := ex.host.OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID)
 	if !ok {
 		return
@@ -941,10 +663,12 @@ func (ex *Controller) openExplorerInWorkspaceForServer(sourceBlockID, rootOverri
 		ep.reset(root)
 		ex.destroyFilePreviewPane(inlinePreviewBlockID(blockID))
 	}
-	if root != "" {
-		ep.ensureDir(ex, root, true)
-		ep.ensureGitInfo(ex, root, false)
+	ep.elsewhere = ""
+	if otherServerID != "" {
+		ep.elsewhere = kit.NormalizeServerID(otherServerID)
 	}
+	ep.outdateOlder(time.Now().Add(-folderFresh))
+	ex.loadShown(&blk, ep, root)
 	ex.host.RecordWorkspaceNav()
 	ex.host.InvalidateAllWindows()
 }

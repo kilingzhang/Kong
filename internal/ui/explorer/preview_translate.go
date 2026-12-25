@@ -575,7 +575,7 @@ func (ex *Controller) continueDocTranslation(c *ui.Context, fp *filePreviewPane,
 // docTranslationOffered reports whether the file fp shows can be read in
 // translation here.
 func (ex *Controller) docTranslationOffered(fp *filePreviewPane) bool {
-	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode || fp.loading || fp.edit.editing || fp.isShowingDiff() {
+	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode || fp.load.waiting || fp.edit.editing || fp.isShowingDiff() {
 		return false
 	}
 	if on, _ := ex.host.DocumentTranslationMode(kit.NormalizeServerID(fp.serverID)); !on {

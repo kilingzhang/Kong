@@ -217,6 +217,16 @@ func (h *roomUIHost) RunGoalCommand(blockID, sessionID, text string) bool {
 	return h.a.chatCtrl().RunRoomGoalCommand(blockID, sessionID, text)
 }
 
+// RenderChatTasks draws the tasks of the chat a hive lives in, apart from the
+// hive's own list.
+func (h *roomUIHost) RenderChatTasks(c *ui.Context, args roomui.Args, sessionID string, width float32) {
+	if sess, ok := h.FindSession(sessionID); ok {
+		at := (&issuesUIHost{a: h.a}).chatArgs(c, args.Theme, args.Palette, sess)
+		at.Place, at.Block, at.W, at.Head = "room:"+args.BlockID, args.BlockID, width, args.Tx.IssueOfHive()
+		h.a.issuesUI().RenderChatTasks(c, at)
+	}
+}
+
 // HiveStart is the hive being put together in a chat's message box.
 func (h *chatHost) HiveStart() chat.HiveStart { return h.a.roomUI() }
 func (h *chatHost) OpenRoom(roomKey string)   { h.a.openRoom(roomKey) }

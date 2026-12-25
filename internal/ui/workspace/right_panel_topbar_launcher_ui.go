@@ -76,6 +76,7 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 							fg = tones.Tertiary.Alpha(0.52)
 							icTone = tones.Tertiary.Alpha(0.45)
 						}
+						var targetSlot ui.Element
 						btn.Children(func() {
 							if touch && item.available {
 								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
@@ -91,6 +92,7 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 								})
 								ui.Text(c, item.label).FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
+							targetSlot = w.launcherTargetSlot(c, rc, item)
 							if touch || rc.flags.fullScreenPhonePage {
 								w.renderRightPanelOptionTrailing(c, rc, item, false)
 							} else if item.shortcut != "" {
@@ -103,6 +105,7 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 								item.run()
 							}
 						})
+						w.renderLauncherTarget(c, rc, item, targetSlot, nil)
 					})
 				}
 				w.renderRightPanelExistingSideChatsSection(c, rc, false)

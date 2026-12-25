@@ -80,7 +80,30 @@ func (w *Controller) syncBrowserTitle(s *RightPanelSurface) {
 
 func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *RightPanelPane, ownerChat *kit.UIBlock, args rightPanelOpenArgs) (string, bool) {
 	tx := w.host.Msg()
+	reuse := func(s *RightPanelSurface) (string, bool) {
+		rp.ActiveSurfaceID, rp.RevealSurfaceID = s.ID, s.ID
+		w.host.InvalidateAllWindows()
+		return s.ID, true
+	}
 	switch args.kind {
+	case RPKindChat:
+		for _, s := range rp.Surfaces {
+			if sub := wl.Blocks[s.SubBlockID]; s.Kind == RPKindChat && sub != nil && sub.SessionID == args.arg {
+				return reuse(s)
+			}
+		}
+	case RPKindTask:
+		for _, s := range rp.Surfaces {
+			if s.Kind == RPKindTask && s.IssueID == args.arg {
+				return reuse(s)
+			}
+		}
+	case RPKindLinkTasks:
+		for _, s := range rp.Surfaces {
+			if s.Kind == RPKindLinkTasks {
+				return reuse(s)
+			}
+		}
 	case RPKindFiles, RPKindDiff, RPKindPRs, RPKindWire:
 		for _, existing := range rp.Surfaces {
 			if existing.Kind == args.kind {
@@ -217,7 +240,11 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 	case RPKindTerminal:
 		surf.Title = tx.RpSurfaceTerminal()
 		subBlk := w.RegisterRightPanelSubBlock(args.rpID, kit.BlockKindTerminal, ownerChat)
-		w.host.InitTerminalBlockDefaults(subBlk, ownerChat)
+		if args.arg != "" {
+			w.host.InitTerminalBlockOn(subBlk, args.arg)
+		} else {
+			w.host.InitTerminalBlockDefaults(subBlk, ownerChat)
+		}
 		w.host.TerminalMarkPendingFocus(subBlk.ID, true)
 		surf.SubBlockID = subBlk.ID
 	case RPKindFiles:
@@ -251,15 +278,15 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		}
 		surf.PRNumber = num
 		if num > 0 {
-			surf.Title = fmt.Sprintf("PR #%d", num)
+			surf.Title = tx.RequestName(rp.PROut.CodeHost, strconv.Itoa(num))
 		} else {
-			surf.Title = tx.RpSurfacePR()
+			surf.Title = tx.RpSurfacePR(rp.PROut.CodeHost)
 		}
 		wl := w.EnsureLayout()
 		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.ensureRightPanelPRs(args.rpID, rp, sid, root, false)
 	case RPKindPRs:
-		surf.Title = tx.RpSurfaceLinkedPRs()
+		surf.Title = tx.RpSurfaceLinkedPRs(rp.PROut.CodeHost)
 		wl := w.EnsureLayout()
 		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.ensureRightPanelPRs(args.rpID, rp, sid, root, true)
@@ -283,6 +310,17 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		} else if ownerChat != nil {
 			w.initDraftSideChatSubBlock(ownerChat, subBlk)
 		}
+	case RPKindChat:
+		surf.Title = tx.MobileTabSessions()
+		subBlk := w.RegisterRightPanelSubBlock(args.rpID, kit.BlockKindAgentChat, nil)
+		surf.SubBlockID = subBlk.ID
+		w.host.SwitchBlockSession(subBlk, args.arg)
+		w.host.SyncAgentAttachments()
+		w.host.MarkVisibleActiveSessionRead()
+	case RPKindTask:
+		surf.IssueID, surf.Title = args.arg, tx.IssuesTitle()
+	case RPKindLinkTasks:
+		surf.Title = tx.IssueLinkAutomatically()
 	case RPKindWire:
 		surf.Title = tx.RpSurfaceWireInspector()
 		subBlk := w.RegisterRightPanelSubBlock(args.rpID, kit.BlockKindWireInspector, ownerChat)
@@ -490,7 +528,7 @@ func (w *Controller) FocusActiveRightPanelSurface(rpID string) {
 	}
 	wl := w.host.Layout()
 	switch active.Kind {
-	case RPKindSideChat:
+	case RPKindSideChat, RPKindChat:
 		if active.SubBlockID != "" {
 			w.host.FocusChatComposer(active.SubBlockID)
 		}
@@ -537,7 +575,7 @@ func (w *Controller) ActivateRightPanelSurface(rpID string, rp *RightPanelPane, 
 		w.host.RDOnTabDeactivated(rpID, prevActive)
 	}
 	w.FocusActiveRightPanelSurface(rpID)
-	if matched.Kind == RPKindSideChat {
+	if matched.Kind == RPKindSideChat || matched.Kind == RPKindChat {
 		w.host.SyncAgentAttachments()
 	}
 	w.host.RecordWorkspaceNav()
@@ -703,7 +741,22 @@ func (w *Controller) recordClosedRightPanelTab(rpID string, s *RightPanelSurface
 		} else {
 			return
 		}
-	case RPKindTerminal, RPKindFiles, RPKindPRs:
+	case RPKindChat:
+		if subBlk == nil || subBlk.SessionID == "" {
+			return
+		}
+		entry.Arg = subBlk.SessionID
+	case RPKindTask:
+		entry.Arg = s.IssueID
+	case RPKindTerminal:
+		if subBlk != nil && w.host.Layout() != nil {
+			owner := w.ResolveRightPanelOwnerChat(w.host.Layout(), w.FindBlockIncludingHidden(rpID))
+			if owner != nil {
+				sid, _, _, _ := w.AgentBlockEffectiveServerAndRoot(owner)
+				entry.Arg = w.terminalElsewhere(w.host.Layout(), s, sid)
+			}
+		}
+	case RPKindFiles, RPKindPRs, RPKindLinkTasks:
 		// Reopen directly by kind.
 	default:
 		return
@@ -811,6 +864,11 @@ func (w *Controller) ReopenLastClosedRightPanelTab(anchorBlockID string) bool {
 				}
 				reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindSideChat, entry.Arg)
 			}
+		case RPKindChat:
+			if sess, ok := w.host.FindSession(entry.Arg); !ok || sess.ArchivedAt != nil {
+				continue
+			}
+			reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, RPKindChat, entry.Arg)
 		default:
 			reopenedID = w.OpenRightPanelSurface(anchorBlk.ID, entry.Kind, entry.Arg)
 		}

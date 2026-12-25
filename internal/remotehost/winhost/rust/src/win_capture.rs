@@ -1,8 +1,11 @@
 use crate::mygo::{
-    stream_of, CaptureMode, CaptureOptions, Codec, Error, Frame, Stream, WinhostError,
+    stream_of, CaptureMode, CaptureOptions, Codec, Error, Frame, Stream, StreamLimits,
+    WinhostError,
 };
 use crate::win_audio::AudioCaptureHandle;
-use crate::win_d3d_vpp::{enable_multithread_protection, input_color_space_for_format};
+use crate::win_d3d_vpp::{
+    converts, enable_multithread_protection, input_color_space_for_format, select_vpp_output_format,
+};
 use crate::win_displays::{find_monitor, MonitorRecord};
 use crate::win_encoder::{EncoderControl, EncoderParams, EncoderRegistry, VideoEncoder};
 use crate::win_system::check_not_own_server_window;
@@ -79,8 +82,8 @@ pub(crate) fn frame_interval_for_fps(fps: u64) -> Duration {
     Duration::from_micros(1_000_000 / clamped)
 }
 
-pub(crate) fn should_skip_idle_frame(got_new: bool, need_kf: bool, emitted_first: bool) -> bool {
-    !got_new && !need_kf && emitted_first
+pub(crate) fn should_skip_idle_frame(got_new: bool, need_kf: bool, emitted_first: bool, coarse: bool) -> bool {
+    !got_new && !need_kf && emitted_first && !coarse
 }
 
 pub(crate) fn is_dxgi_frame_active(
@@ -244,7 +247,9 @@ struct DxgiDuplicator {
 unsafe impl Send for DxgiDuplicator {}
 
 impl DxgiDuplicator {
-    fn open(mon: &MonitorRecord) -> Result<Self, Error> {
+    /// Opens the picture of a display. `hdr` asks for its full brightness, if it
+    /// has one and the card can pass it on.
+    fn open(mon: &MonitorRecord, hdr: bool) -> Result<Self, Error> {
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()
                 .map_err(|e| Error::other(format!("CreateDXGIFactory1: {e}")))?;
@@ -273,7 +278,7 @@ impl DxgiDuplicator {
                         continue;
                     }
 
-                    let source_is_hdr = output
+                    let hdr_desktop = output
                         .cast::<IDXGIOutput6>()
                         .ok()
                         .and_then(|o6| o6.GetDesc1().ok())
@@ -286,12 +291,14 @@ impl DxgiDuplicator {
                     let (dev, ctx) = Self::create_adapter_device(&dxgi_adapter)?;
                     enable_multithread_protection(&dev);
 
+                    // Windows turns a desktop in any other format into one of these.
+                    let to = select_vpp_output_format(false, hdr, hdr_desktop, true);
+                    let mut formats = vec![DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R10G10B10A2_UNORM];
+                    formats.retain(|f| converts(&dev, (*f, input_color_space_for_format(*f, hdr_desktop)), to));
+                    let source_is_hdr = hdr_desktop && !formats.is_empty();
+                    formats.push(DXGI_FORMAT_B8G8R8A8_UNORM);
+
                     let dupl = if let Ok(out5) = output.cast::<IDXGIOutput5>() {
-                        let formats = [
-                            DXGI_FORMAT_R16G16B16A16_FLOAT,
-                            DXGI_FORMAT_R10G10B10A2_UNORM,
-                            DXGI_FORMAT_B8G8R8A8_UNORM,
-                        ];
                         out5.DuplicateOutput1(&dev, 0, &formats).or_else(|_| {
                             let out1 = output.cast::<IDXGIOutput1>()?;
                             out1.DuplicateOutput(&dev)
@@ -576,6 +583,7 @@ pub fn start_capture_stream(
     service_closed: Arc<AtomicBool>,
     encoder_id: String,
     opts: CaptureOptions,
+    limits: StreamLimits,
     registry: Arc<EncoderRegistry>,
 ) -> Stream<Result<Frame, Error>> {
     let kind = opts.target.kind.to_ascii_lowercase();
@@ -583,7 +591,7 @@ pub fn start_capture_stream(
         return stream_of(std::iter::once(run_snapshot(&kind, &opts)));
     }
 
-    let ctrl = registry.register(encoder_id.clone());
+    let ctrl = registry.register(encoder_id.clone(), &limits);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let start_time = Instant::now();
     let audio_pair: Option<(AudioCaptureHandle, Receiver<Frame>)> = if opts.capture_audio {
@@ -617,7 +625,8 @@ pub fn start_capture_stream(
         last_bgra: Vec::new(),
         last_w: 0,
         last_h: 0,
-        last_emit: None,
+        last_start: None,
+        last_new: start_time,
         emitted_first: false,
         initialized: false,
         failed: false,
@@ -685,7 +694,11 @@ struct LiveCaptureIter {
     last_bgra: Vec<u8>,
     last_w: u32,
     last_h: u32,
-    last_emit: Option<Instant>,
+    /// When the last picture was begun. Counted from its end, the time an encoder
+    /// needs would come on top of every interval.
+    last_start: Option<Instant>,
+    /// When the screen last showed something new.
+    last_new: Instant,
     emitted_first: bool,
     initialized: bool,
     failed: bool,
@@ -716,7 +729,7 @@ impl LiveCaptureIter {
         match self.opts.target.kind.to_ascii_lowercase().as_str() {
             "display" => {
                 let mon = find_monitor(self.opts.target.display_id)?;
-                self.duplicator = DxgiDuplicator::open(&mon).ok();
+                self.duplicator = DxgiDuplicator::open(&mon, self.opts.hdr).ok();
                 if self.duplicator.is_none() {
                     self.dupl_failed = true;
                 }
@@ -759,7 +772,7 @@ impl LiveCaptureIter {
                 self.monitor = Some(m);
             }
             if let Some(ref mon) = self.monitor {
-                if let Ok(d) = DxgiDuplicator::open(mon) {
+                if let Ok(d) = DxgiDuplicator::open(mon, self.opts.hdr) {
                     self.duplicator = Some(d);
                     // Bind encoder cleanly to the newly opened D3D11 device.
                     self.encoder = None;
@@ -856,9 +869,16 @@ impl Iterator for LiveCaptureIter {
                 }
             }
 
+            // The screen goes on changing meanwhile, and the picture after a hold
+            // shows its newest state.
+            if let Some(rest) = self.ctrl.held() {
+                std::thread::sleep(rest.min(Duration::from_millis(4)));
+                continue;
+            }
+
             let eff_fps = self.ctrl.effective_fps(self.opts.fps);
             let frame_interval = frame_interval_for_fps(eff_fps);
-            if let Some(prev) = self.last_emit {
+            if let Some(prev) = self.last_start {
                 let elapsed = prev.elapsed();
                 if elapsed < frame_interval {
                     let wait = (frame_interval - elapsed).min(Duration::from_millis(8));
@@ -879,7 +899,12 @@ impl Iterator for LiveCaptureIter {
             let capture_delay_us = cap_start.elapsed().as_micros() as i64;
 
             let need_kf = self.ctrl.take_keyframe();
-            if should_skip_idle_frame(got_new, need_kf, self.emitted_first) {
+            if got_new {
+                self.last_new = cap_start;
+            }
+            let still = self.last_new.elapsed();
+            let coarse = self.encoder.as_ref().is_some_and(|enc| enc.needs_sharpening(still));
+            if should_skip_idle_frame(got_new, need_kf, self.emitted_first, coarse) {
                 continue;
             }
             if !self.has_cached_source() {
@@ -921,7 +946,7 @@ impl Iterator for LiveCaptureIter {
                 };
                 let encode_delay_us = enc_start.elapsed().as_micros() as i64;
                 self.emitted_first = true;
-                self.last_emit = Some(Instant::now());
+                self.last_start = Some(cap_start);
                 let pts = self.start_time.elapsed().as_micros() as i64;
                 return Some(Ok(Frame {
                     data: jpeg,
@@ -1008,12 +1033,13 @@ impl Iterator for LiveCaptureIter {
                 Ok(Some(mut frame)) => {
                     frame.capture_delay_us = capture_delay_us;
                     frame.encode_delay_us = encode_delay_us;
+                    self.ctrl.count_picture();
                     self.emitted_first = true;
-                    self.last_emit = Some(Instant::now());
+                    self.last_start = Some(cap_start);
                     return Some(Ok(frame));
                 }
                 Ok(None) => {
-                    self.last_emit = Some(Instant::now());
+                    self.last_start = Some(cap_start);
                     continue;
                 }
                 Err(e) => {
@@ -1048,10 +1074,11 @@ mod tests {
 
     #[test]
     fn idle_skip_respects_first_frame_and_force_keyframe() {
-        assert!(!should_skip_idle_frame(false, false, false));
-        assert!(should_skip_idle_frame(false, false, true));
-        assert!(!should_skip_idle_frame(false, true, true));
-        assert!(!should_skip_idle_frame(true, false, true));
+        assert!(!should_skip_idle_frame(false, false, false, false));
+        assert!(should_skip_idle_frame(false, false, true, false));
+        assert!(!should_skip_idle_frame(false, true, true, false));
+        assert!(!should_skip_idle_frame(true, false, true, false));
+        assert!(!should_skip_idle_frame(false, false, true, true));
     }
 
     #[test]

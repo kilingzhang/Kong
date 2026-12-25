@@ -1272,7 +1272,7 @@ func (d *multiEngineCodexMockDriver) ListSkills(context.Context, string) ([]agen
 	return nil, nil
 }
 func (d *multiEngineCodexMockDriver) Close() error { return nil }
-func (d *multiEngineCodexMockDriver) HydrateSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (d *multiEngineCodexMockDriver) HydrateSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ HydratePage) (agentproto.HydrateResult, error) {
 	return agentproto.HydrateResult{Session: sess}, nil
 }
 func (d *multiEngineCodexMockDriver) LoadPersistedTurns(context.Context, agentproto.Session, agentproto.Project, HistoryLoadOptions) (HistorySnapshot, error) {

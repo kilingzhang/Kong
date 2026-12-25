@@ -514,25 +514,6 @@ func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarC
 	disableMotion := u.host.MotionDisabled(c)
 	if uc.embedded {
 		btnSize := u.host.TouchControlSize(c, 44)
-		kit.PhoneTopBarIconButton(c, kit.PhoneTopBarIconButtonOpts{
-			Key:           "usage-refresh-btn",
-			Label:         tx.UsageRefresh(),
-			Size:          btnSize,
-			Palette:       p,
-			DisableMotion: disableMotion,
-			Disabled:      u.Refreshing,
-			RenderIcon: func(fg ui.Color) {
-				if u.Refreshing {
-					kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
-				} else {
-					kit.RefreshIcon.StandardView(c, fg)
-				}
-			},
-			OnClick: func() {
-				u.host.TouchHapticSelection(c)
-				u.refreshUsageActive()
-			},
-		})
 		kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
 			Theme:         t,
 			Palette:       p,
@@ -540,6 +521,13 @@ func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarC
 			KeyPrefix:     "phone-usage",
 			ButtonSize:    btnSize,
 			DisableMotion: disableMotion,
+			LeadingItems: []kit.PhoneTopBarUtilityItem{{
+				Key: "usage-refresh-btn", Label: tx.UsageRefresh(), Icon: kit.RefreshIcon, Busy: u.Refreshing,
+				OnClick: func() {
+					u.host.TouchHapticSelection(c)
+					u.refreshUsageActive()
+				},
+			}},
 			OnToggleTheme: func() {
 				u.host.TouchHapticSelection(c)
 				u.host.MobileToggleAppearance(c)

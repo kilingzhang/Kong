@@ -40,10 +40,6 @@ func CategoryIndex(id string) int {
 	return 0
 }
 
-func categoryHasSliders(id string) bool {
-	return id == "appearance"
-}
-
 func categoryTitle(tx locales.Messages, id string) string {
 	switch id {
 	case "devices":
@@ -94,8 +90,10 @@ func categoryKeywords(tx locales.Messages, id string) string {
 	}
 }
 
-func categoryAvailable(_ Category) bool {
-	return true
+// categoryAvailable reports whether Settings has a category here. The scheduled
+// tasks have a page of their own in the main window, except on a phone.
+func (s *Controller) categoryAvailable(category Category) bool {
+	return category.ID != "scheduled_tasks" || s.schedulesInSettings()
 }
 
 func categoryIcon(c *ui.Context, category Category, size float32) {
@@ -122,7 +120,7 @@ func (s *Controller) isNodeScopedPage(catID, subpage string) bool {
 		// its "local" target is the computer it is connected to.
 		return subpage == "permissions" && s.host.PlatformDesktop()
 	case "bots":
-		return subpage == botsComputerPage
+		return oneComputersPage(subpage)
 	case "sessions":
 		return subpage == ResourceProtectionPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
 	default:
@@ -171,10 +169,28 @@ type NavState struct {
 	// page.
 	HistoryTargets []string
 	SearchHandle   ui.Handle
-	DetailScroll   ui.ScrollState
+	ListScroll     ui.ScrollState
 	ShowCategories bool
 	WasStacked     bool
 	Unavailable    bool
+	// scrolls is how far down each page is.
+	scrolls map[pageRef]*ui.ScrollState
+	// swipedBack is set once a swipe has taken the page away; the next
+	// frame goes back.
+	swipedBack bool
+	// peeking is set while the page Back goes to is drawn beneath the
+	// current one. What a page does when the user comes to it waits for
+	// the page itself.
+	peeking bool
+}
+
+// pageRef names a page of Settings: the list of settings, or a category or
+// one of its subpages, for a device as setSettingsTarget takes it.
+type pageRef struct {
+	list    bool
+	index   int
+	subpage string
+	target  string
 }
 
 type WindowState struct {
@@ -213,8 +229,7 @@ type ArchiveFilterState struct {
 
 type StackNavState struct {
 	primed       bool
-	lastShowCat  bool
-	lastSubpage  string
+	lastDepth    int
 	dir          int // +1 push (slide in from right), -1 pop (slide out to right)
 	animating    bool
 	skipNextAnim bool
@@ -246,7 +261,6 @@ type Controller struct {
 	CodexHooks             map[string]*agentchat.HooksTargetState
 	AIProviders            AIProvidersUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
-	BinarySettingsScroll   ui.ScrollState
 	DefaultOpener          DefaultOpenerState
 	searchIndex            map[string]string
 	fonts                  fontsState
@@ -287,20 +301,9 @@ func (s *Controller) ClearTransientDialogs() {
 	s.ResetConfirm.Open = false
 	s.ResetConfirm.Target = ""
 	s.Profiles.ClosePicker()
-	s.SchedTasks.FilterProjectID = ""
-	s.SchedTasks.EditorUI.Picker.Close()
-	s.SchedTasks.EditorUI.EditorOpen = false
-	s.SchedTasks.EditorUI.EditorSaving = false
-	s.SchedTasks.EditorUI.EditorSaveSeq++
-	s.SchedTasks.DelivUI.DeliveriesOpen = false
-	s.SchedTasks.DelivUI.DeliveriesLoading = false
-	s.SchedTasks.DelivUI.DeliveriesDeleting = false
-	s.SchedTasks.DelivUI.DeliveriesConfirmClear = false
-	s.SchedTasks.DelivUI.DeliveriesConfirmDeleteID = ""
-	s.SchedTasks.DelivUI.DeliveriesActionErr = ""
-	s.SchedTasks.DelivUI.DeliveriesReqSeq++
-	s.SchedTasks.DeleteOpen = false
-	s.SchedTasks.RotateOpen = false
+	if s.schedulesInSettings() {
+		s.SchedTasks.clearTransient()
+	}
 	s.CLIRuntimes.CodexConfirmOpen = false
 	s.CLIRuntimes.AgyConfirmOpen = false
 	s.CLIRuntimes.ExtConfirmOpen = false
@@ -332,12 +335,16 @@ func (s *Controller) Navigate(index int) {
 // navigateTo pushes a page onto the history. target is the device whose
 // settings it shows, as setSettingsTarget takes it.
 func (s *Controller) navigateTo(index int, subpage, target string) {
-	if index < 0 || index >= len(Categories) || !categoryAvailable(Categories[index]) {
+	if index < 0 || index >= len(Categories) || !s.categoryAvailable(Categories[index]) {
 		return
 	}
 	target = strings.TrimSpace(target)
 	if index == s.Nav.Selected && subpage == s.Nav.Subpage && target == s.Scope.TargetServerID {
 		return
+	}
+	s.SchedTasks.EditorUI.WaitingFor = ""
+	if to := (pageRef{index: index, subpage: subpage, target: target}); !s.leadsHere(to) {
+		delete(s.Nav.scrolls, to) // opened anew, from its top
 	}
 	next := s.Nav.Position + 1
 	s.Nav.History = append(s.Nav.History[:next], index)
@@ -367,6 +374,7 @@ func (s *Controller) moveHistory(delta int) {
 	if next < 0 || next >= len(s.Nav.History) {
 		return
 	}
+	s.SchedTasks.EditorUI.WaitingFor = ""
 	s.Nav.Position = next
 	s.Nav.Selected = s.Nav.History[next]
 	s.Nav.Subpage = s.Nav.HistorySubpages[next]
@@ -375,20 +383,72 @@ func (s *Controller) moveHistory(delta int) {
 }
 
 func (s *Controller) navigateUp() {
-	if s.Nav.Subpage == "" {
-		if target, ok := s.pathDevice(); ok {
-			// Up from a device path's category is that device's page.
-			s.openDevicePage(target)
-			return
-		}
+	s.SchedTasks.EditorUI.WaitingFor = ""
+	up := s.pageAbove()
+	if up.list {
 		s.Nav.ShowCategories = true
 		return
 	}
-	if parent := subpageParent(s.Nav.Subpage); parent != "" {
-		s.NavigateSubpage(parent)
-		return
+	left := s.Scope.TargetServerID
+	s.navigateTo(up.index, up.subpage, up.target)
+	if up.target != left {
+		s.RefreshActiveSettingsTargetData(false)
 	}
-	s.navigateTo(s.Nav.Selected, "", s.Scope.TargetServerID)
+}
+
+func (s *Controller) currentPage() pageRef {
+	return pageRef{index: s.Nav.Selected, subpage: s.Nav.Subpage, target: s.Scope.TargetServerID}
+}
+
+// pageAbove is where Back goes from the current page.
+func (s *Controller) pageAbove() pageRef {
+	if s.Nav.Subpage != "" {
+		return pageRef{index: s.Nav.Selected, subpage: subpageParent(s.Nav.Subpage), target: s.Scope.TargetServerID}
+	}
+	if target, ok := s.pathDevice(); ok {
+		// Up from a device path's category is that device's page.
+		return pageRef{index: CategoryIndex("devices"), subpage: devicePagePrefix + kit.NormalizeServerID(target)}
+	}
+	return pageRef{list: true}
+}
+
+// leadsHere reports whether the path to the current page goes through to.
+func (s *Controller) leadsHere(to pageRef) bool {
+	return to == s.pageAbove() ||
+		to.index == s.Nav.Selected && to.target == s.Scope.TargetServerID && to.subpage == "" && s.Nav.Subpage != ""
+}
+
+// pageDepth is how many steps the current page is from the list of
+// settings.
+func (s *Controller) pageDepth() int {
+	if s.Nav.ShowCategories {
+		return 0
+	}
+	depth := 1 + subpageDepth(s.Nav.Subpage)
+	if _, ok := s.pathDevice(); ok {
+		depth += 2 // Devices and the device's page
+	}
+	return depth
+}
+
+// PageScroll is how far down the current page is. Each page keeps its own
+// place, so going back shows the page as it was left.
+func (s *Controller) PageScroll() *ui.ScrollState {
+	page := s.currentPage()
+	if page.subpage == "" {
+		if own := s.host.CategoryScrollState(Categories[page.index].ID); own != nil {
+			return own
+		}
+	}
+	st := s.Nav.scrolls[page]
+	if st == nil {
+		if s.Nav.scrolls == nil {
+			s.Nav.scrolls = map[pageRef]*ui.ScrollState{}
+		}
+		st = &ui.ScrollState{}
+		s.Nav.scrolls[page] = st
+	}
+	return st
 }
 
 // NavigateSubpage opens a page of the current category, for the same
@@ -425,6 +485,9 @@ func (s *Controller) indexedCategorySearchText(catID string) string {
 }
 
 func (s *Controller) Matches(category Category, tx locales.Messages) bool {
+	if !s.categoryAvailable(category) {
+		return false
+	}
 	q := strings.ToLower(strings.TrimSpace(s.Nav.Query))
 	if q == "" {
 		return true
@@ -476,7 +539,7 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.AiProvidersTitle()
 	case "agent_systemone":
 		return tx.SystemOneTitle()
-	case botsComputerPage:
+	case botsComputerPage, botsInboxPage, botsScreenPage:
 		// The page is one computer's: its name says whose.
 		return s.SettingsTargetLabel(tx, s.EffectiveSettingsTarget())
 	case "archive":
@@ -509,12 +572,12 @@ func (s *Controller) RenderView(c *ui.Context) {
 	t, p, m := s.host.ApplyTheme(c)
 	_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(t.Dark, p)
 	c.Root().Background(content).Radius(m.WindowRadius)
-	s.renderContent(c, p, m, false, false)
+	s.renderContent(c, p, m, false, false, pageSwipe{})
 	s.renderOverlays(c, p)
 	s.host.RenderStandaloneChromeOverlays(c, t, p)
 }
 
-func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics, inWindow, stacked bool) {
+func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics, inWindow, stacked bool, swipe pageSwipe) {
 	tx := s.host.Tx(c)
 	sidebar, contentBg, card, search, selected, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
 	c.OnShortcut(ui.Cmd, ui.KeyF, func() { s.Nav.SearchHandle.Focus(c) })
@@ -537,11 +600,14 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 		rootRow.Clip()
 	}
 	availBackW := max(float32(280), s.host.Viewport().UsableW)
+	if swipe.width > 0 {
+		availBackW = swipe.width
+	}
 	nav, navProgress := s.computeStackNav(c, rootRow, stacked)
 	sc := &navRenderCtx{
 		p: p, m: m, tx: tx, s: s, nav: nav,
 		sidebar: sidebar, contentBg: contentBg, card: card, search: search, selected: selected,
-		availBackW: availBackW, navProgress: navProgress,
+		availBackW: availBackW, navProgress: navProgress, swipeX: swipe.x,
 		inWindow: inWindow, stacked: stacked,
 	}
 
@@ -569,12 +635,11 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 			}
 			ui.Box(c).Width(1).FillHeight().Shrink(0).Background(sepColor)
 		}
-		var underlayWrap ui.Element
-		hasUnderlay := stacked && s.Nav.Subpage == ""
-		if hasUnderlay {
-			underlayWrap = ui.Column(c.Key("settings-stack-underlay")).Absolute().Fill().ZIndex(0).IgnoreInput(true)
+		var underlay ui.Element
+		if stacked {
+			underlay = ui.Column(c.Key("settings-stack-underlay")).Absolute().Fill().ZIndex(0).IgnoreInput(true)
 		}
-		s.renderDetailColumn(c, sc, underlayWrap, hasUnderlay)
+		s.renderDetailColumn(c, sc, underlay)
 	})
 	if stacked {
 		kit.ApplyCupertinoUnderlayTransform(c, rootRow, kit.MaxPhoneModalUnderlayProgress(c))
@@ -587,7 +652,9 @@ func (s *Controller) renderOverlays(c *ui.Context, p kit.Palette) {
 	s.antigravityBinaryConfirmation(c, p)
 	s.externalCLIUninstallConfirmation(c, p)
 	s.renderThemeEditorDialog(c)
-	s.scheduledTasksOverlays(c, p)
+	if s.schedulesInSettings() {
+		s.scheduledTasksOverlays(c, p)
+	}
 	s.resetConfirmation(c, p)
 	s.archiveDeleteConfirmation(c, p)
 	s.archiveRestoreConfirmation(c, p)
@@ -602,13 +669,6 @@ func (s *Controller) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card
 			s.NavigateSubpage(subpage)
 		})
 	})
-}
-
-func (s *Controller) categoryScrollState(catID string) *ui.ScrollState {
-	if catID == "agents" {
-		return &s.BinarySettingsScroll
-	}
-	return s.host.CategoryScrollState(catID)
 }
 
 func (s *Controller) RenderBody(c *ui.Context, p kit.Palette, card ui.Color) {

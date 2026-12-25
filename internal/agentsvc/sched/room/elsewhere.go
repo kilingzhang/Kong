@@ -168,6 +168,9 @@ func (m *Module) bind(cur agentproto.Session, binding *agentproto.RoomBinding, t
 	if gw := m.host.Gateway(); gw != nil {
 		gw.NotifyToolsChanged(cur.ID)
 	}
+	if h, ok := m.host.(interface{ ChatJoinedHive(string) }); ok && binding != nil {
+		h.ChatJoinedHive(cur.ID)
+	}
 }
 
 // The part of a chat here whose room is elsewhere.
@@ -506,7 +509,7 @@ func (m *Module) toolElsewhere(s agentproto.Session, tool string, args json.RawM
 	if m.link == nil {
 		return ""
 	}
-	if s.ActsAsBot() {
+	if s.IsBotChat() {
 		return m.botToolElsewhere(s.BotID, tool, args)
 	}
 	if tool == ToolOpen {
@@ -529,7 +532,7 @@ func (m *Module) callElsewhere(ctx context.Context, hive string, s agentproto.Se
 	if roomID == "" {
 		return out, nil
 	}
-	if s.ActsAsBot() {
+	if s.IsBotChat() {
 		m.link.KeepBotRoom(s.BotID, agentproto.RoomOfBot{ID: roomID, Computer: hive, AtWork: true})
 		// The room's card in the bot's chat goes by it.
 		opened["room_host"] = hive
@@ -538,7 +541,7 @@ func (m *Module) callElsewhere(ctx context.Context, hive string, s agentproto.Se
 	// The news that the chat is a member may come after its turn has ended,
 	// and the room waits to hear of that end.
 	if cur, _, ok := m.host.FindSession(s.ID); ok {
-		m.bind(cur, &agentproto.RoomBinding{RoomID: roomID, MemberID: "m1"}, "")
+		m.bind(cur, &agentproto.RoomBinding{RoomID: roomID, MemberID: agentproto.RoomHomeMember}, "")
 	}
 	return out, nil
 }

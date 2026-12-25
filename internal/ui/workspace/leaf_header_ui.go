@@ -50,7 +50,7 @@ type leafHeaderCtx struct {
 	hdrTextColor       ui.Color
 	headerActionTone   ui.Color
 	h                  float32
-	shown              float32
+	titleRoom          float32
 	availW             float32
 	leafW              float32
 	creationW          float32
@@ -79,17 +79,16 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	fadeContent := hc.vis.fadeContent
 	showHeaderActions, isCreationPane, isSideChatPane := hc.vis.showHeaderActions, hc.vis.isCreationPane, hc.vis.isSideChatPane
 	companionSess := hc.companionSess
-	h, shown, availW, leafW := hc.h, hc.shown, hc.availW, hc.leafW
+	h, titleRoom, availW, leafW := hc.h, hc.titleRoom, hc.availW, hc.leafW
 
 	includesSidebarToggle := blk.ID == w.NavA.CompactTogglePane
 	bar := c.TitleBar()
-	controlInset := w.titleBarInset(c)
 	left := float32(14)
 	if !isTiled {
 		left = 10
 	}
 	if isTiled && isTopLeft {
-		left = 16 + max(float32(0), 1-shown)*controlInset
+		left = 16 + titleRoom
 	}
 	if includesSidebarToggle {
 		left = 4
@@ -413,6 +412,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				w.host.OpenQuickPalette(false)
 				c.Services().Invalidate()
 			})
+			w.host.RenderTaskChip(c, t, p, blk, leafW, kit.WorkspaceControlSize(c, 22))
 		} else if blk.Kind == kit.BlockKindGitChanges || blk.SessionID != "" {
 			hdrIcon := w.BlockIcon(blk)
 			hdrIcon.StandardView(c, hdrIconColor).Shrink(0)

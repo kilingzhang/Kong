@@ -9,7 +9,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
-	"time"
 )
 
 func (s *Server) registerPeerMethods() {
@@ -37,7 +36,7 @@ func (s *Server) registerPeerMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.NodeID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "node_id is required")
 		}
-		st, ok := s.meshLinkStatus(in.NodeID)
+		st, ok := s.meshNodeStatus(in.NodeID)
 		if !ok {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", in.NodeID))
 		}
@@ -87,21 +86,16 @@ func (s *Server) registerPeerMethods() {
 				Nodes:         s.transports.peerHub.meshNodesSnapshot(sameUserManagement(p), false, false, nil, false),
 			}, nil
 		}
-		if in.Retry || target != "" {
-			s.mu.Lock()
-			reg := s.meshSync.meshRegistrar
-			s.mu.Unlock()
-			if reg != nil {
-				syncCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				_ = reg.syncNow(syncCtx)
-				cancel()
-			}
-		}
 		if s.transports.peerHub != nil {
 			s.transports.peerHub.Reconcile()
 			if in.Retry || target != "" {
 				s.transports.peerHub.RetryPeer(target)
 			}
+		}
+		if in.Retry || target != "" {
+			// iCloud may know a newer address, which is tried as soon as it
+			// is here. The try with what is known waits for nothing.
+			s.wakeICloudMesh()
 		}
 		return kongrpc.MeshNodesListOutput{
 			IngressHostID: s.hostID,

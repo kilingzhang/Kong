@@ -549,64 +549,22 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 	t.Fatalf("expected stale self-loop record to be pruned; nodes=%+v hosts=%+v", finalNodes.Nodes, finalHosts.Hosts)
 }
 
-func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
+// A change on another computer never brings that computer's chat list back in
+// its reply, whoever asks: the change arrives as an event.
+func TestReplyOfAnotherComputerLeavesItsListOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-
-	cliB, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: daemonctl.Config{
-			StateDir:   dirB,
-			SocketPath: filepath.Join(dirB, "s.sock"),
-			Endpoint:   "unix://" + filepath.Join(dirB, "s.sock"),
-		},
-	})
-	if err != nil {
-		t.Fatalf("connect B: %v", err)
-	}
-	t.Cleanup(func() { cliB.Close(context.Background()) })
-
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{})
 	makeTestDevices(t, srvA, srvB)
 
-	sockA := filepath.Join(dirA, "s.sock")
-	cliLegacyDelta, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: daemonctl.Config{
-			StateDir:   dirA,
-			SocketPath: sockA,
-			Endpoint:   "unix://" + sockA,
-		},
-		AgentIndexDelta: true,
-		Bootstrap:       kongrpc.ClientBootstrapOptions{OmitMutationIndex: false},
-	})
-	if err != nil {
-		t.Fatalf("connect legacy-delta client to A: %v", err)
-	}
-	t.Cleanup(func() { cliLegacyDelta.Close(context.Background()) })
-
 	const peerID = "host:node-b"
-	if _, err := cliLegacyDelta.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{
-			ID:        peerID,
-			Label:     "Peer B",
-			Endpoints: []string{deviceEndpoint(cardB)},
-			Card:      &cardB,
-		},
-	}); err != nil {
-		t.Fatalf("hosts.put B: %v", err)
-	}
-	waitForMeshNodeOnline(t, ctx, cliLegacyDelta, peerID)
-
 	peerDeltas := make(chan kongrpc.SequencedEvent, 16)
-	cliSlimDelta, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: daemonctl.Config{
-			StateDir:   dirA,
-			SocketPath: sockA,
-			Endpoint:   "unix://" + sockA,
-		},
+	sockA := filepath.Join(dirA, "s.sock")
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:          daemonctl.Config{StateDir: dirA, SocketPath: sockA, Endpoint: "unix://" + sockA},
 		AgentIndexDelta: true,
-		Bootstrap:       kongrpc.ClientBootstrapOptions{OmitMutationIndex: true},
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.NodeID == peerID && ev.Type == "agent_index_delta" {
 				select {
@@ -617,46 +575,53 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("connect slim-delta client to A: %v", err)
+		t.Fatalf("connect A: %v", err)
 	}
-	t.Cleanup(func() { cliSlimDelta.Close(context.Background()) })
-	if !cliSlimDelta.SupportsFeature(kongproto.FeatureOmitMutationIndex) {
-		t.Fatalf("expected server A welcome to advertise %q", kongproto.FeatureOmitMutationIndex)
+	t.Cleanup(func() { cli.Close(context.Background()) })
+	if _, err := cli.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{ID: peerID, Label: "Peer B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB},
+	}); err != nil {
+		t.Fatalf("hosts.put B: %v", err)
 	}
+	waitForMeshNodeOnline(t, ctx, cli, peerID)
 
-	// Forwarded mutation from a legacy delta client without FeatureOmitMutationIndex
-	// must preserve "index" in the response from B.
-	var legacyOut struct {
+	type added struct {
 		Project agentproto.Project        `json:"project"`
 		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
-	if err := cliLegacyDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
-		"name":      "ForwardedLegacy",
-		"root_path": t.TempDir(),
-	}, &legacyOut); err != nil {
-		t.Fatalf("forwarded agent.project.add (legacy): %v", err)
+	project := func(name string) map[string]any {
+		return map[string]any{"name": name, "root_path": t.TempDir()}
 	}
-	if legacyOut.Index == nil || legacyOut.Index.Revision == 0 || len(legacyOut.Index.Projects) == 0 {
-		t.Fatalf("expected non-empty forwarded index for legacy delta caller, got %+v", legacyOut.Index)
+	// The client's own server answers with the list: it did not decline it.
+	var own added
+	if err := cli.Call(ctx, "agent.project.add", project("Own"), &own); err != nil {
+		t.Fatal(err)
+	}
+	if own.Index == nil || len(own.Index.Projects) != 1 {
+		t.Fatalf("the reply of the client's own server has the list %+v", own.Index)
 	}
 
-	// Forwarded mutation from an opt-in client (FeatureOmitMutationIndex) must omit "index"
-	// from B's reply while A forwards B's incremental agent_index_delta event.
-	var slimOut struct {
-		Project agentproto.Project        `json:"project"`
-		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
+	var forwarded added
+	if err := cli.CallNode(ctx, peerID, "agent.project.add", project("Forwarded"), &forwarded); err != nil {
+		t.Fatal(err)
 	}
-	if err := cliSlimDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
-		"name":      "ForwardedSlim",
-		"root_path": t.TempDir(),
-	}, &slimOut); err != nil {
-		t.Fatalf("forwarded agent.project.add (slim): %v", err)
-	}
-	if slimOut.Index != nil {
-		t.Fatalf("expected omitted index for opt-in forwarded mutation, got %+v", slimOut.Index)
+	if forwarded.Project.Name != "Forwarded" || forwarded.Index != nil {
+		t.Fatalf("the reply passed on is %+v", forwarded)
 	}
 	_ = waitForNodeEvent(t, peerDeltas, peerID, "agent_index_delta")
-	_ = srvA
+
+	// A request of the server itself.
+	peer, ok := srvA.transports.peerHub.PeerClient(peerID)
+	if !ok {
+		t.Fatal("A has no session to B")
+	}
+	var direct added
+	if err := peer.Call(ctx, "agent.project.add", project("Direct"), &direct); err != nil {
+		t.Fatal(err)
+	}
+	if direct.Project.Name != "Direct" || direct.Index != nil {
+		t.Fatalf("the reply to the server is %+v", direct)
+	}
 }
 
 func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {

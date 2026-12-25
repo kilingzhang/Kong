@@ -822,7 +822,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		ctx = context.Background()
 	}
 	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID, s.cwd)
 		if resolveErr != nil {
 			return "", resolveErr
 		}

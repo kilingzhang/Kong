@@ -75,7 +75,9 @@ func (s *Controller) Register(c *ui.Context) {
 	s.EnsureCompiled()
 	cc := s.CacheForContext(c.Services())
 	for _, entry := range cc.entries {
-		c.OnWindowShortcut(entry.mods, entry.key, entry.fn)
+		if entry.when == nil || entry.when() && !c.FocusTakesText() {
+			c.OnWindowShortcut(entry.mods, entry.key, entry.fn)
+		}
 	}
 	if cc.extraFn != nil {
 		c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, cc.extraFn)

@@ -4,10 +4,13 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"kong/internal/kongproto"
 	"kong/internal/transport/remotertp"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -47,7 +50,15 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 		return kongproto.RemoteHostStartResult{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "target.kind must be display or window")
 	}
 	if req.Target.Kind == "display" && req.Target.DisplayID == 0 {
-		return kongproto.RemoteHostStartResult{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "target.display_id is required")
+		displays, err := m.env.Backend.Displays(ctx)
+		if err != nil {
+			return kongproto.RemoteHostStartResult{}, err
+		}
+		display, ok := kongproto.MainRemoteHostDisplay(displays, 0)
+		if !ok {
+			return kongproto.RemoteHostStartResult{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "This computer has no display.")
+		}
+		req.Target.DisplayID = display.ID
 	}
 	if req.Target.Kind == "window" && req.Target.WindowID == 0 {
 		return kongproto.RemoteHostStartResult{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "target.window_id is required")
@@ -61,11 +72,12 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 	countSessions := func() (int, int) {
 		total, owned := 0, 0
 		for _, s := range m.sessions {
-			if s.state == remoteHostStateClosed {
+			mine := s.owner.key == subj.key
+			if s.state == remoteHostStateClosed || mine && s.id == req.Replaces {
 				continue
 			}
 			total++
-			if s.owner.key == subj.key {
+			if mine {
 				owned++
 			}
 		}
@@ -247,6 +259,25 @@ func (m *RemoteHostManager) ConsumeTicket(sessionID, ticket string, subj remoteH
 	return nil
 }
 
+// sessionForStream returns the session a media stream asks for: a new one that
+// the request itself describes, so that the first picture needs one round trip,
+// or one with a ticket.
+func (m *RemoteHostManager) sessionForStream(ctx context.Context, q url.Values, subj remoteHostSubject) (sessionID, replaces string, err error) {
+	if start := q.Get("start"); start != "" {
+		var opts kongproto.RemoteHostCaptureOptions
+		if err := json.Unmarshal([]byte(start), &opts); err != nil {
+			return "", "", kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+		}
+		res, err := m.StartCapture(ctx, subj, opts)
+		if err != nil {
+			return "", opts.Replaces, err
+		}
+		return res.SessionID, opts.Replaces, m.ConsumeTicket(res.SessionID, res.Ticket, subj)
+	}
+	sessionID = strings.TrimSpace(q.Get("session_id"))
+	return sessionID, "", m.ConsumeTicket(sessionID, strings.TrimSpace(q.Get("ticket")), subj)
+}
+
 // AttachViewer connects one authenticated viewer to a session. It starts the
 // shared capture pipeline when this is the first viewer for that encoder.
 func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
@@ -273,36 +304,6 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 		m.postStateChange()
 		return err
 	}
-	if sess.owner.isDevice() && !m.indState.indicatorShown {
-		ownerLabel := sess.owner.label
-		m.mu.Unlock()
-		// Menu bar indicator is best-effort; never drop a remote viewer if the
-		// local menu bar UI is unavailable or busy.
-		_ = m.ensureIndicatorShown(kongproto.RemoteHostIndicatorSummary{Viewers: []string{ownerLabel}})
-		m.mu.Lock()
-		sess = m.sessions[s.sessionID]
-		if sess == nil || sess.state == remoteHostStateClosed {
-			m.mu.Unlock()
-			m.syncIndicator()
-			return kongproto.RemoteHostAPIError(kongproto.ErrCodeSessionExpired, "This session has ended.")
-		}
-		if sess.viewer != nil {
-			m.mu.Unlock()
-			return kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseConflict, "This session already has a media connection.")
-		}
-		if !sess.expiresAt.IsZero() && !m.now().Before(sess.expiresAt) {
-			m.closeSessionLocked(sess, "expired")
-			m.mu.Unlock()
-			m.postStateChange()
-			return kongproto.RemoteHostAPIError(kongproto.ErrCodeSessionExpired, "This session has ended.")
-		}
-		if err := m.env.SecurityBlock(); err != nil {
-			m.closeSessionLocked(sess, "security")
-			m.mu.Unlock()
-			m.postStateChange()
-			return err
-		}
-	}
 	sess.viewer = s
 	sess.state = remoteHostStateConnected
 	sess.lastActivity = now
@@ -311,37 +312,38 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 	enc := m.encoders[sess.encoderKey]
 	if enc == nil {
 		enc = &remoteHostEncoder{
-			key:            sess.encoderKey,
-			opts:           sess.opts,
-			width:          sess.width,
-			height:         sess.height,
-			subs:           make(map[*remoteHostViewer]struct{}),
-			viewerBitrates: make(map[*remoteHostViewer]int),
+			key:    sess.encoderKey,
+			opts:   sess.opts,
+			width:  sess.width,
+			height: sess.height,
+			subs:   make(map[*remoteHostViewer]struct{}),
 		}
 		m.encoders[sess.encoderKey] = enc
 	}
 	enc.refs++
 	enc.subs[s] = struct{}{}
-	needKeyframe := false
+	if s.rtp != nil {
+		enc.setRoadLocked(s, s.rtp.Limits())
+	}
+	joined := enc.started && sess.codec.IsVideo()
 	if !enc.started {
 		enc.started = true
 		ctx, cancel := context.WithCancel(context.Background())
 		enc.cancel = cancel
 		go m.runCapture(ctx, enc)
-	} else if sess.codec.IsVideo() {
-		needKeyframe = true
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
 		Event: "stream.attach", PrincipalKind: sess.owner.kind, DeviceKey: sess.owner.deviceKey,
 		SessionID: sess.id, Target: sess.target.Key(), Result: "ok",
 	})
 	m.mu.Unlock()
-	m.syncIndicator()
+	m.updateIndicator()
 	m.reconcilePrivacyOnSessionChange()
-	if needKeyframe {
+	if joined {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			_ = m.pushLimits(ctx, enc)
 			_ = m.RequestKeyframe(ctx, s.sessionID)
 		}()
 	}
@@ -386,9 +388,9 @@ func (m *RemoteHostManager) dropViewerEncoderLocked(sess *remoteHostSession, vie
 	}
 	if viewer != nil {
 		delete(enc.subs, viewer)
-		delete(enc.viewerBitrates, viewer)
 		delete(enc.viewerLimits, viewer)
 		delete(enc.viewerPrefLimits, viewer)
+		delete(enc.holds, viewer)
 	}
 	enc.refs--
 	if enc.refs <= 0 {
@@ -398,48 +400,12 @@ func (m *RemoteHostManager) dropViewerEncoderLocked(sess *remoteHostSession, vie
 		delete(m.encoders, sess.encoderKey)
 		return
 	}
-	targetBps, targetFPS, targetScale := remoteHostAggregateLimitsLocked(enc)
-	if targetBps == 0 && enc.lastBitrate > 0 {
-		targetBps = remoteHostDefaultRecoveryBitrateLocked(enc)
-	}
-	changedBps := targetBps > 0 && targetBps != enc.lastBitrate
-	changedLimit := (targetFPS > 0 && targetFPS != enc.lastMaxFPS) || (targetScale > 0 && targetScale != enc.lastScale)
-	if !changedBps && !changedLimit {
-		return
-	}
-	if targetBps > 0 {
-		enc.lastBitrate = targetBps
-	}
-	if changedLimit {
-		if targetFPS > 0 {
-			enc.lastMaxFPS = targetFPS
-		}
-		if targetScale > 0 {
-			enc.lastScale = targetScale
-		}
-		enc.lastLimitAt = m.now()
-	}
-	key := sess.encoderKey
-	backend := m.env.Backend
-	if targetFPS > 0 && targetScale > 0 {
-		if setter, ok := backend.(kongproto.RemoteHostStreamLimitsSetter); ok {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = setter.SetStreamLimits(ctx, key, targetBps, targetFPS, targetScale)
-			}()
-			return
-		}
-	}
-	if targetBps > 0 {
-		if setter, ok := backend.(remoteHostBitrateSetter); ok {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = setter.SetBitrate(ctx, key, targetBps)
-			}()
-		}
-	}
+	// A slow viewer that leaves gives the others their quality back.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = m.pushLimits(ctx, enc)
+	}()
 }
 
 func (m *RemoteHostManager) detachAndRemoveSessionLocked(sess *remoteHostSession, reason string) *remoteHostViewer {
@@ -500,13 +466,12 @@ func (m *RemoteHostManager) Reap() {
 	}
 	m.mu.Lock()
 	changed := m.pruneSessionsLocked()
-	checkOrphanVD := m.virtualDisplayID != 0 && len(m.sessions) == 0
 	m.mu.Unlock()
 	if changed {
 		m.postStateChange()
 		m.reconcilePrivacyOnSessionChange()
-	} else if checkOrphanVD {
-		m.cleanupOrphanVirtualDisplay(false)
+	} else {
+		m.dropOrphanVirtualDisplay()
 	}
 }
 
@@ -577,15 +542,16 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 	backoff := 250 * time.Millisecond
 	notFoundStreak := 0
 	for {
-		// Every attempt creates a fresh host encoder that starts from its own
-		// defaults, so limits recorded before this moment must be pushed again.
-		limitsApplied := false
 		if ctx.Err() != nil {
 			return
 		}
 		gotFrame := false
 		var captureErr error
-		for frame, err := range m.env.Backend.Capture(ctx, enc.key, enc.opts) {
+		m.mu.Lock()
+		limits := enc.limitsLocked()
+		enc.applied = limits
+		m.mu.Unlock()
+		for frame, err := range m.env.Backend.Capture(ctx, enc.key, enc.opts, limits) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -593,6 +559,7 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 				captureErr = err
 				break
 			}
+			first := !gotFrame
 			gotFrame = true
 			notFoundStreak = 0
 			backoff = 250 * time.Millisecond
@@ -601,8 +568,10 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 				m.mu.Unlock()
 				return
 			}
-			applyLimits := !limitsApplied
-			limitsApplied = true
+			if first {
+				// What it was told while it was being made may have come too early.
+				enc.missed = enc.applied != limits
+			}
 			if len(frame.AVCC) > 0 {
 				enc.avcc = append([]byte(nil), frame.AVCC...)
 			} else if frame.Codec.IsVideo() && frame.Keyframe && len(enc.avcc) > 0 {
@@ -611,17 +580,14 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 			if frame.Width > 0 && frame.Height > 0 {
 				enc.width, enc.height = frame.Width, frame.Height
 			}
-			pendingBps, pendingFPS, pendingScale := enc.lastBitrate, enc.lastMaxFPS, enc.lastScale
-			key := enc.key
-			backend := m.env.Backend
 			subs := make([]*remoteHostViewer, 0, len(enc.subs))
 			for v := range enc.subs {
 				subs = append(subs, v)
 			}
 			m.mu.Unlock()
-			if applyLimits {
+			if first {
 				limitsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = pushRemoteHostEncoderLimits(limitsCtx, backend, key, pendingBps, pendingFPS, pendingScale)
+				_ = m.pushLimits(limitsCtx, enc)
 				cancel()
 			}
 			for _, v := range subs {
@@ -710,6 +676,7 @@ func (m *RemoteHostManager) EncoderConfig(sessionID string) (remotertp.RemoteHos
 		}
 	}
 	cfg := remotertp.NewRemoteHostStreamConfig(sessionID, sess.codec, width, height, sess.fps, avcc, "")
+	cfg.DisplayID = sess.target.DisplayID
 	return cfg, true
 }
 

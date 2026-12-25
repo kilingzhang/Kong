@@ -290,7 +290,7 @@ func (d *singleflightMockCodexDriver) Close() error { return nil }
 func (d *singleflightMockCodexDriver) LoadPersistedTurns(context.Context, agentproto.Session, agentproto.Project, HistoryLoadOptions) (HistorySnapshot, error) {
 	return HistorySnapshot{}, nil
 }
-func (d *singleflightMockCodexDriver) HydrateSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (d *singleflightMockCodexDriver) HydrateSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ HydratePage) (agentproto.HydrateResult, error) {
 	if d.calls.Add(1) == 1 {
 		close(d.entered)
 	}

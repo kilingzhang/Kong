@@ -38,6 +38,10 @@ const (
 	// routeMaxForwards caps the localhost ports a Route listens on.
 	routeMaxForwards = 100
 	routeDialTimeout = 15 * time.Second
+	// The web engine speaks within a millisecond of being connected, unless it
+	// opened the connection ahead of need.
+	firstWordsWait = 30 * time.Millisecond
+	firstWordsMax  = 16 << 10
 )
 
 // Route is the live path to one computer. Close releases every listener.
@@ -57,7 +61,7 @@ type Route struct {
 	// Route lives even when the other computer's list lacks them.
 	asked map[int]bool
 	// failures is why the last connection to an address failed, by failureKey.
-	failures map[string]error
+	failures map[string]routeFailure
 	// remotePort maps a forwarded port to the other computer's, which is the
 	// same one but in tests, where both computers are this one.
 	remotePort func(int) int
@@ -80,7 +84,7 @@ func NewRoute(gateway GatewayProvider, nodeID string) (*Route, error) {
 		proxyLn:  ln,
 		forwards: map[int][]net.Listener{},
 		asked:    map[int]bool{},
-		failures: map[string]error{},
+		failures: map[string]routeFailure{},
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.proxy = &http.Server{Handler: http.HandlerFunc(r.serveConnect), ReadHeaderTimeout: 10 * time.Second}
@@ -104,9 +108,26 @@ func (r *Route) target() (*kongrpc.Client, string, error) {
 	return cli, r.nodeID, nil
 }
 
-// pipe carries conn to the address key names on the other computer until
-// either closes or the Route does.
-func (r *Route) pipe(conn, upstream net.Conn, key string) {
+// carry connects a page's conn to host:port on the other computer, until
+// either closes or the Route does. What the page says first goes along with the
+// request for the connection: sent once that stands, it cost every connection
+// another trip.
+func (r *Route) carry(conn net.Conn, key, host string, port int) {
+	if r.failedJustNow(key) {
+		_ = conn.Close()
+		return
+	}
+	first, err := firstWords(conn)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	upstream, err := r.dial(host, port, first)
+	if err != nil {
+		r.noteFailure(key, err)
+		_ = conn.Close()
+		return
+	}
 	upstream = &answerConn{Conn: upstream, note: func(err error) { r.noteFailure(key, err) }}
 	stop := context.AfterFunc(r.ctx, func() {
 		_ = conn.Close()
@@ -116,14 +137,27 @@ func (r *Route) pipe(conn, upstream net.Conn, key string) {
 	_ = portfwd.PipeHalfClose(conn, upstream, portfwd.BrowseIdleTimeout)
 }
 
-func (r *Route) dial(host string, port int) (net.Conn, error) {
+// firstWords returns what the page says at once, nothing when it stays silent
+// for now, and an error when it is gone already.
+func firstWords(conn net.Conn) ([]byte, error) {
+	buf := make([]byte, firstWordsMax)
+	_ = conn.SetReadDeadline(time.Now().Add(firstWordsWait))
+	n, err := conn.Read(buf)
+	_ = conn.SetReadDeadline(time.Time{})
+	if n > 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+		return buf[:n], nil
+	}
+	return nil, err
+}
+
+func (r *Route) dial(host string, port int, first []byte) (net.Conn, error) {
 	cli, node, err := r.target()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(r.ctx, routeDialTimeout)
 	defer cancel()
-	return cli.DialBrowse(ctx, node, host, port)
+	return cli.DialBrowse(ctx, node, host, port, first)
 }
 
 // serveConnect answers the web engine's CONNECT requests.
@@ -144,31 +178,23 @@ func (r *Route) serveConnect(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
 		return
 	}
-	key := failureKey(host, portStr)
-	upstream, err := r.dial(host, port)
-	if err != nil {
-		r.noteFailure(key, err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		_ = upstream.Close()
 		http.Error(w, "proxy unavailable", http.StatusInternalServerError)
 		return
 	}
 	conn, rw, err := hj.Hijack()
 	if err != nil {
-		_ = upstream.Close()
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+	// The page speaks only once it is told that the connection stands. One that
+	// does not come about closes; TakeFailure then says why.
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		_ = conn.Close()
-		_ = upstream.Close()
 		return
 	}
-	r.pipe(portfwd.NewBufferedConn(conn, rw.Reader), upstream, key)
+	r.carry(portfwd.NewBufferedConn(conn, rw.Reader), failureKey(host, portStr), host, port)
 }
 
 // Forward makes localhost:port here reach the other computer for as long as
@@ -238,14 +264,7 @@ func (r *Route) accept(ln net.Listener, port int) {
 			if r.remotePort != nil {
 				remote = r.remotePort(port)
 			}
-			key := failureKey("localhost", strconv.Itoa(port))
-			upstream, err := r.dial("localhost", remote)
-			if err != nil {
-				r.noteFailure(key, err)
-				_ = conn.Close()
-				return
-			}
-			r.pipe(conn, upstream, key)
+			r.carry(conn, failureKey("localhost", strconv.Itoa(port)), "localhost", remote)
 		}()
 	}
 }

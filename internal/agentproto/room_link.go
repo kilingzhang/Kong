@@ -25,6 +25,8 @@ type RoomMemberStart struct {
 	BotHost     string           `json:"bot_host,omitempty"`
 	// SpawnedBy is the chat that asked for the member.
 	SpawnedBy SessionRef `json:"spawned_by,omitzero"`
+	// Issue is the task the hive works on, for the chat it will live in.
+	Issue *IssueBinding `json:"issue,omitempty"`
 }
 
 // RoomTurn is the hive's part of a turn of one of its members.
@@ -84,12 +86,12 @@ type RoomTurnEnd struct {
 	// Heard is what the hive said when the turn began. A hive that restarted
 	// since does not remember it.
 	Heard   bool          `json:"heard,omitempty"`
-	Checks  []RoomRun     `json:"checks,omitempty"`
-	Changes []RoomChanges `json:"changes,omitempty"`
+	Checks  []CheckRun    `json:"checks,omitempty"`
+	Changes []FileChanges `json:"changes,omitempty"`
 }
 
-// RoomRun is a check command that a member ran.
-type RoomRun struct {
+// CheckRun is a check command that a turn ran.
+type CheckRun struct {
 	Command string `json:"command"`
 	Passed  bool   `json:"passed"`
 	// Unclear says that the command line hides how the check came out, as
@@ -100,9 +102,9 @@ type RoomRun struct {
 	AtMs   int64  `json:"at_ms,omitempty"`
 }
 
-// RoomChanges are the files, relative to the project, that a member changed at
+// FileChanges are the files, relative to the project, that a turn changed at
 // one time.
-type RoomChanges struct {
+type FileChanges struct {
 	Files []string `json:"files"`
 	AtMs  int64    `json:"at_ms,omitempty"`
 }

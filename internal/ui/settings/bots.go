@@ -20,6 +20,8 @@ type BotsSettingsState struct {
 	Usage        botsUsageState
 	Computer     botComputerState
 	Keys         botKeysState
+	Inbox        botInboxState
+	Screen       botScreenState
 }
 
 // botsSettings is the Bots page: the time zone routines run in, what each
@@ -29,10 +31,18 @@ func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	case botsComputerPage:
 		s.botComputerSettings(c, p, card)
 		return
+	case botsInboxPage:
+		s.botInboxSettings(c, p, card)
+		return
+	case botsScreenPage:
+		s.botScreenSettings(c, p, card)
+		return
 	}
 	tx := s.host.Tx(c)
 	st := &s.Bots
-	st.Keys = botKeysState{} // what was typed on the Computer page does not stay
+	if !s.Nav.peeking {
+		st.Keys, st.Inbox.form = botKeysState{}, nil // what was typed on a computer's page does not stay
+	}
 	b := s.host.Bots()
 	setting, zone := b.TimeZone()
 	kit.SettingsHeading(c, p, tx.BotsSettingsHeading(), true)
@@ -52,6 +62,10 @@ func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		})
 		kit.SettingsRule(c, p)
 		kit.SettingsDrillRow(c, "bots-open-computer", p, tx.BotsComputer(), tx.BotsComputerDesc(), "", s.openBotComputer)
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "bots-open-inbox", p, tx.BotsInbox(), tx.BotsInboxDesc(), "", s.openBotInbox)
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "bots-open-screen", p, tx.BotsWatch(), tx.BotsWatchDesc(), "", s.openBotScreen)
 	})
 	s.renderBotsUsage(c, p, card, tx)
 

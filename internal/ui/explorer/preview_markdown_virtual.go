@@ -106,6 +106,7 @@ func (v *mdVirtualDoc) ensure(rawBody string) {
 	if v.source == rawBody && v.normalized != "" {
 		return
 	}
+	before := *v
 	v.source = rawBody
 	v.normalized = withoutMarkdownComments(workbench.NormalizeMarkdownText(rawBody))
 	v.hasMedia = chunkNeedsMediaBlock(v.normalized)
@@ -114,6 +115,7 @@ func (v *mdVirtualDoc) ensure(rawBody string) {
 	v.measured = nil
 	v.handles = nil
 	v.layoutKey = mdVirtualLayoutKey{}
+	v.mountedFirst, v.mountedLast = 0, 0
 	v.appliedAnchor = ""
 	v.appliedAnchorVer = 0
 	v.virtualize = false
@@ -154,6 +156,32 @@ func (v *mdVirtualDoc) ensure(rawBody string) {
 	v.heights = make([]float32, len(chunks))
 	v.measured = make([]bool, len(chunks))
 	v.handles = make([]ui.Handle, len(chunks))
+	v.keepHeights(&before)
+}
+
+// keepHeights takes over how tall the chunks before and after a change are, so
+// that what is on screen stays where it is.
+func (v *mdVirtualDoc) keepHeights(before *mdVirtualDoc) {
+	key := before.layoutKey
+	if key == (mdVirtualLayoutKey{}) || len(before.heights) != len(before.chunks) {
+		return
+	}
+	v.layoutKey = key
+	now, was := len(v.chunks), len(before.chunks)
+	head, tail := 0, 0
+	for head < min(now, was) && v.chunks[head].text == before.chunks[head].text {
+		head++
+	}
+	for tail < min(now, was)-head && v.chunks[now-1-tail].text == before.chunks[was-1-tail].text {
+		tail++
+	}
+	copy(v.heights[:head], before.heights)
+	copy(v.measured[:head], before.measured)
+	copy(v.heights[now-tail:], before.heights[was-tail:])
+	copy(v.measured[now-tail:], before.measured[was-tail:])
+	for i := head; i < now-tail; i++ {
+		v.heights[i] = v.chunks[i].estimateHeight(float32(key.widthBucket), key.fontSize, key.lineHeight)
+	}
 }
 
 var markdownCommentBlock = regexp.MustCompile(`(?s)\A\s*(?:<!--.*?-->\s*)+\z`)

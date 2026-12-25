@@ -71,12 +71,24 @@ type SessionDirectory struct {
 	// RoomState asks the computer of a hive about a chat here.
 	RoomStart func(ctx context.Context, device string, in agentproto.RoomMemberStart) (agentproto.Session, error)
 	RoomState func(ctx context.Context, device string, in agentproto.RoomChat) (agentproto.RoomChatState, error)
+	// Issues makes a call about tasks, agent.issue.*, on one of them.
+	Issues func(ctx context.Context, device, method string, in, out any) error
 	// ScheduledRun has one of them start a run of a scheduled task here.
 	ScheduledRun func(ctx context.Context, device string, in agentproto.ScheduledRun) (agentproto.ScheduledRunStarted, error)
 	// Device is the ID of the computer that some other name of it means.
 	Device func(name string) string
+	// Agents tells the agents and models of each computer, this one included.
+	Agents ComputerAgents
 	// ReadFile reads part of a file on one of them and tells its size.
 	ReadFile func(ctx context.Context, device, path string, offset int64) (data []byte, size int64, err error)
+}
+
+// ComputerAgents finds a computer by its ID or name, "" for this one, and
+// tells which agents and models it has.
+type ComputerAgents interface {
+	Resolve(ref string) (id, name string, local bool, err error)
+	Agents(ctx context.Context, id string) ([]string, error)
+	Models(ctx context.Context, id, agent string) ([]agentproto.ModelOption, error)
 }
 
 type sessionDirectory struct {
@@ -90,6 +102,7 @@ func (s *Service) SetSessionDirectory(d SessionDirectory) {
 	s.elsewhere.directory.mu.Lock()
 	s.elsewhere.directory.SessionDirectory = d
 	s.elsewhere.directory.mu.Unlock()
+	s.followCode()
 }
 
 // thisComputer is the ID other computers know this one by.
@@ -185,7 +198,8 @@ func (s *Service) askComputerTo(ctx context.Context, c SessionComputer, in agent
 func (s *Service) asCaller(caller *agentproto.Session) agentproto.SessionCaller {
 	out := agentproto.SessionCaller{Device: s.thisComputer()}
 	if caller != nil {
-		out.Session, out.Home = agentproto.CallerRecord(*caller), s.wakeHome(*caller)
+		out.Session, out.Home = agentproto.CallerRecord(*caller), caller.ID
+		out.Session.Issue = s.issueHolder(*caller).Issue.Clone()
 		out.ForUser = s.TurnUserDirected(caller.ID)
 	}
 	return out

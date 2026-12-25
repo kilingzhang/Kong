@@ -27,6 +27,9 @@ type AttachedWorkspaceHooks struct {
 	// Borrow asks device for the folder of a session here and mounts it. It
 	// returns once the agent can work in it. Asking again keeps the mount.
 	Borrow func(ctx context.Context, device string, in agentproto.AttachWorkspaceInput) (BorrowedFolder, error)
+	// FolderThere tells that the folder device lends to a session here is
+	// mounted, and that device was heard a moment ago.
+	FolderThere func(device, sessionID string) bool
 	// GiveBack takes the mount of a session here away.
 	GiveBack func(sessionID string)
 	// ProjectOn returns the project that device holds.
@@ -60,6 +63,9 @@ func (s *Service) SetAttachedWorkspaceHooks(h AttachedWorkspaceHooks) {
 	s.hooks.attachedHooks = h
 	s.hooks.hookMu.Unlock()
 	s.store.setMountPath(h.MountPath)
+	if h.Borrow != nil {
+		s.resumeFolderWaits()
+	}
 }
 
 func (s *Service) attachedHooks() AttachedWorkspaceHooks {
@@ -81,7 +87,7 @@ func (s *Service) attachSessionWorkspace(ctx context.Context, sess agentproto.Se
 	if att := sess.AttachedWorkspace; att != nil && att.Attachment != nil && att.Attachment.RuntimeMode == agentproto.NormalizeRuntimeMode(runtimeMode) {
 		return sess, nil
 	}
-	sess, _, err := s.takeProjectFolder(ctx, sess, runtimeMode)
+	sess, _, err := s.lendFolder(ctx, sess, runtimeMode)
 	return sess, err
 }
 
@@ -94,6 +100,7 @@ func (s *Service) attachedTurnEnded(sessionID string) {
 // letGoOfFolder unmounts the folder of a session that is gone.
 func (s *Service) letGoOfFolder(sessionID string) {
 	s.forgetBorrowedProject(sessionID)
+	s.forgetProjectFolder(sessionID)
 	if h := s.attachedHooks(); h.GiveBack != nil {
 		h.GiveBack(sessionID)
 	}

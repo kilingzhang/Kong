@@ -34,9 +34,9 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 		for _, sid := range serverIDs {
 			srvOpts = append(srvOpts, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(tx, sid)})
 		}
-		s.schedEditorField(c, p, tx.SchedTaskFieldServer(), func() {
+		s.schedEditorField(c, p, tx.SchedTaskFieldSavedOn(), func() {
 			sel := kit.SettingsSelect(c.Key("sched-ed-server"), &d.ServerID, srvOpts).
-				Label(tx.SchedTaskFieldServer()).FillWidth().Disabled(d.EditingID != "" || st.EditorUI.EditorSaving)
+				Label(tx.SchedTaskFieldSavedOn()).FillWidth().Disabled(d.EditingID != "" || st.EditorUI.EditorSaving)
 			sel.OnChange(func() {
 				d.DevicePlacement.SelectHost(d.ServerID)
 				projs := s.host.ProjectsOnServer(d.ServerID)
@@ -124,6 +124,12 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 	})
 
 	s.renderSchedEditorWorkspaceDetails(c, p, tx)
+	s.schedEditorField(c, p, tx.SchedTaskFieldIssue(), func() {
+		s.host.RenderScheduleIssueField(c, t, p, ScheduleIssueField{
+			Issue: d.Issue, ProjectID: s.scheduledTaskProjectID(d), Disabled: st.EditorUI.EditorSaving,
+			Set: func(i *agentproto.ScheduledIssue) { d.Issue = i },
+		})
+	})
 	s.renderSchedEditorPromptField(c, t, p, tx)
 	return projs
 }
@@ -215,10 +221,10 @@ func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette
 				tx.SchedTaskModeWebhook(),
 			).Label(tx.SchedTaskFieldSchedule()).FillWidth()
 			seg.OnChange(func() {
-				if d.ScheduleModeIdx == 1 && strings.TrimSpace(d.OnceRunAtLocal) == "" {
+				if d.ScheduleModeIdx == 1 && d.OnceTime == "" {
 					suggested := time.Now().Truncate(time.Hour).Add(time.Hour)
-					d.OnceRunAtLocal = suggested.Format("2006-01-02 15:04")
-					d.SavedOnceRunAtISO = agentproto.FormatScheduledISO(suggested)
+					d.Once, d.OnceTime = kit.ScheduleDateOf(suggested), suggested.Format("15:04")
+					d.saved.runAtISO = agentproto.FormatScheduledISO(suggested)
 				}
 				if d.ScheduleModeIdx == 3 && strings.TrimSpace(d.Prompt) == "" && prevMode != 3 {
 					d.Prompt = agentproto.DefaultWebhookPrompt
@@ -230,20 +236,33 @@ func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette
 		case 0:
 			tzLabel := kit.ScheduledTaskShortZone(s.host.ScheduledTasksSnapshot(d.ServerID).TimeZone)
 			ui.Row(c).FillWidth().Wrap().GapX(10).GapY(8).AlignItems(ui.Center).Children(func() {
+				kit.ScheduleRepeatPicker(c, "sched-ed-repeat", tx, &d.Repeat, st.EditorUI.EditorSaving)
+				if d.Repeat == agentproto.ScheduleTypeFixedTime {
+					kit.WeekdayPicker(c, "sched-ed-days", p, tx, d.Weekdays, st.EditorUI.EditorSaving)
+				} else {
+					kit.ScheduleDatePicker(c, "sched-ed-on", tx, &d.On, d.Repeat, st.EditorUI.EditorSaving)
+				}
+			})
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.SchedTaskFieldRunAt()).FontSize(kit.FontLabel).TextColor(p.Muted)
 				kit.SettingsTextField(c, "sched-ed-time", &d.TimeOfDay, tx.SchedTaskFieldRunAt(), "09:00", 88).
 					Disabled(st.EditorUI.EditorSaving)
 				if tzLabel != "" {
 					ui.Text(c, tzLabel).FontSize(kit.FontLabel).TextColor(p.Muted)
 				}
-				kit.WeekdayPicker(c, "sched-ed-days", p, tx, d.Weekdays, st.EditorUI.EditorSaving)
 			})
+			if hint := kit.ScheduleDateHint(tx, d.Repeat, d.On); hint != "" {
+				ui.Text(c, hint).FontSize(kit.FontLabel).TextColor(p.Muted)
+			}
 
 		case 1:
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Wrap().GapX(10).GapY(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.SchedTaskFieldRunOn()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				kit.SettingsTextField(c, "sched-ed-once-at", &d.OnceRunAtLocal, tx.SchedTaskFieldRunOn(), tx.SchedTaskFieldRunOnPlaceholder(), 200).
+				kit.ScheduleDatePicker(c, "sched-ed-once", tx, &d.Once, agentproto.ScheduleTypeOnce, st.EditorUI.EditorSaving)
+				kit.SettingsTextField(c, "sched-ed-once-time", &d.OnceTime, tx.SchedTaskFieldRunAt(), "09:00", 88).
 					Disabled(st.EditorUI.EditorSaving)
+				// The clock of this device, while a repeat follows the task's computer.
+				ui.Text(c, time.Now().Format("MST")).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 
 		case 2:

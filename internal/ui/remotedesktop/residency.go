@@ -3,6 +3,7 @@ package remotedesktop
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -264,10 +265,12 @@ func (r *Controller) HandleDedicatedWindowMinimize() {
 	r.host.InvalidateAllWindows()
 }
 
+// rdReconnectBackoff is the wait before the given attempt to get a lost stream
+// back. The first one is made at once.
 func rdReconnectBackoff(attempt int) time.Duration {
 	switch {
 	case attempt <= 1:
-		return 300 * time.Millisecond
+		return 0
 	case attempt == 2:
 		return 800 * time.Millisecond
 	case attempt == 3:
@@ -283,15 +286,20 @@ func rdReconnectBackoff(attempt int) time.Duration {
 	}
 }
 
+// rdSteadyStream is how long a stream has to last to count as one that worked.
+// The attempts after one that ended sooner go on being counted, so that a host
+// whose streams all break at once is asked less and less often.
+const rdSteadyStream = 5 * time.Second
+
 type rdReconnectWaitArgs struct {
-	key         string
-	gen         uint64
-	seq         uint64
-	delay       time.Duration
-	wakeCh      <-chan struct{}
-	rec         kongproto.HostRecord
-	stateDir    string
-	clientLabel func(context.Context) string
+	key    string
+	gen    uint64
+	seq    uint64
+	delay  time.Duration
+	wakeCh <-chan struct{}
+	rec    kongproto.HostRecord
+	// targetGone is set when the host no longer has what was shown.
+	targetGone bool
 }
 
 func (r *Controller) scheduleSessionReconnect(st *remoteDesktopState, err error) {
@@ -313,6 +321,10 @@ func (r *Controller) scheduleSessionReconnect(st *remoteDesktopState, err error)
 		st.detail = detail
 		return
 	}
+	if at := st.residency.attachedAt; !at.IsZero() && time.Since(at) >= rdSteadyStream {
+		st.residency.reconnectAttempt = 0
+	}
+	st.residency.attachedAt = time.Time{}
 	st.residency.reconnecting = true
 	st.residency.reconnectAttempt++
 	st.residency.reconnectSeq++
@@ -330,35 +342,32 @@ func (r *Controller) scheduleSessionReconnect(st *remoteDesktopState, err error)
 	delay := rdReconnectBackoff(st.residency.reconnectAttempt)
 	st.residency.reconnectNextAt = time.Now().Add(delay)
 	rec := r.remoteHostRecord(st.recordID)
-	args := rdReconnectWaitArgs{
-		key:         st.connMeta.sessionKey,
-		gen:         st.gen,
-		seq:         st.residency.reconnectSeq,
-		delay:       delay,
-		wakeCh:      st.residency.reconnectWake,
-		rec:         rec,
-		stateDir:    r.host.StateDir(),
-		clientLabel: r.host.ClientLabelLookup(),
-	}
-	go r.runSessionReconnectWait(args)
+	apiErr, _ := kongproto.AsAPIError(err)
+	go r.runSessionReconnectWait(rdReconnectWaitArgs{
+		key:        st.connMeta.sessionKey,
+		gen:        st.gen,
+		seq:        st.residency.reconnectSeq,
+		delay:      delay,
+		wakeCh:     st.residency.reconnectWake,
+		rec:        rec,
+		targetGone: apiErr != nil && apiErr.Code == kongproto.ErrCodeTargetNotFound,
+	})
 }
 
 func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
-	delay := args.delay
-	if delay <= 0 {
-		delay = 300 * time.Millisecond
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-args.wakeCh:
+	if args.delay > 0 {
+		timer := time.NewTimer(args.delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-args.wakeCh:
+		}
 	}
 
 	var (
 		existingClient *kongrpc.Client
+		early          *begunStream
 		proceed        bool
-		latestRec      kongproto.HostRecord
 	)
 	checkDone := make(chan struct{})
 	r.host.RunHubUIUpdate(func() {
@@ -367,12 +376,10 @@ func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
 		if st == nil || !st.open || st.gen != args.gen || st.residency.reconnectSeq != args.seq || st.stream != nil || st.busy {
 			return
 		}
-		existingClient = st.client
-		latestRec = r.remoteHostRecord(kit.FirstNonEmptyString(st.recordID, st.hostID))
-		if latestRec.ID == "" && latestRec.HostID == "" {
-			latestRec = args.rec
-		}
 		proceed = true
+		if existingClient = st.client; existingClient != nil && st.targetValid() && !args.targetGone {
+			early = beginStream(existingClient, st.captureWish(st.target, false).options(existingClient))
+		}
 	})
 	<-checkDone
 	if !proceed {
@@ -380,7 +387,7 @@ func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
 	}
 
 	if existingClient != nil {
-		if r.tryFastStreamRecover(args.gen, args.seq, existingClient) {
+		if r.reopenStream(args.gen, args.seq, existingClient, early) {
 			return
 		}
 		r.host.RunHubUIUpdate(func() {
@@ -392,9 +399,8 @@ func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
 	}
 
 	var (
-		canDial   bool
-		dialRec   kongproto.HostRecord
-		primaryEP string
+		canDial bool
+		plan    connectPlan
 	)
 	dialDone := make(chan struct{})
 	r.host.RunHubUIUpdate(func() {
@@ -403,144 +409,57 @@ func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
 		if st == nil || !st.open || st.gen != args.gen || st.residency.reconnectSeq != args.seq || st.stream != nil {
 			return
 		}
-		dialRec = r.remoteHostRecord(kit.FirstNonEmptyString(st.recordID, st.hostID))
+		dialRec := r.remoteHostRecord(kit.FirstNonEmptyString(st.recordID, st.hostID))
 		if dialRec.ID == "" && dialRec.HostID == "" {
 			dialRec = args.rec
 		}
-		primaryEP = r.desktopEndpointFor(dialRec)
+		plan = r.planConnect(st, "", dialRec)
 		canDial = true
 	})
 	<-dialDone
 	if canDial {
-		r.remoteDesktopConnectAsync(args.gen, primaryEP, dialRec, args.stateDir, args.clientLabel)
+		r.connectSession(plan)
 	}
 }
 
-func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Client) bool {
-	pCtx := context.Background()
-	var probe kongproto.RemoteHostStatus
-	pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
-	if pErr != nil {
+// reopenStream shows a session again whose stream was lost, over the client that
+// is still there. early is its stream, asked for a moment ago. It reports false
+// when the host does not answer.
+func (r *Controller) reopenStream(gen, seq uint64, client *kongrpc.Client, early *begunStream) bool {
+	status, displays, _, _, ok := remoteDesktopProbeHostCapabilities(context.Background(), client)
+	if !ok {
+		early.discard()
 		return false
 	}
-
-	var (
-		prevSessionID string
-		prevCodec     kongproto.RemoteHostCodec
-		prevFPS       int
-		target        kongproto.RemoteHostTarget
-		params        remoteHostStreamAttachParams
-		canReattach   bool
-		stillValid    bool
-	)
-	doneCh := make(chan struct{})
-	r.host.RunHubUIUpdate(func() {
-		defer close(doneCh)
-		st := r.sessionByGen(gen)
-		if st == nil || !st.open || st.gen != gen || st.residency.reconnectSeq != seq || st.stream != nil || st.busy || st.client != client || !st.targetValid() {
-			return
-		}
-		stillValid = true
-		target = st.target
-		if st.leaseInput.lastSessionID != "" && !st.decoder.preferJPEG {
-			canReattach = true
-			prevSessionID = st.leaseInput.lastSessionID
-			prevCodec = st.codec
-			prevFPS = st.decoder.streamFPS
-			st.streamGen++
-			params = remoteHostStreamAttachParams{
-				gen:            gen,
-				streamGen:      st.streamGen,
-				client:         client,
-				sessionID:      prevSessionID,
-				codec:          prevCodec,
-				streamFPS:      prevFPS,
-				audioSvcPtr:    st.ensureAudioSvcPtr(),
-				telemetryFlags: st.ensureTelemetryFlags(),
-				target:         target,
-			}
-		}
-	})
-	<-doneCh
-	if !stillValid {
-		return true
-	}
-
-	if canReattach {
-		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
-		var tRes struct {
-			Ticket string `json:"ticket"`
-		}
-		tErr := client.Call(rCtx, "remotehost.ticket", map[string]any{"session_id": prevSessionID}, &tRes)
-		if tErr == nil && tRes.Ticket != "" {
-			if stream, dErr := client.DialHostStream(rCtx, prevSessionID, tRes.Ticket); dErr == nil {
-				rCancel()
-				params.stream = stream
-				r.attachRemoteHostStream(params)
-				return true
-			}
-		}
-		rCancel()
-	}
-
-	var refreshedDisplays []kongproto.RemoteHostDisplay
-	if target.Kind == "display" {
-		dCtx := context.Background()
-		var dOut struct {
-			Displays []kongproto.RemoteHostDisplay `json:"displays"`
-		}
-		if dErr := client.Call(dCtx, "remotehost.displays", map[string]any{}, &dOut); dErr == nil && len(dOut.Displays) > 0 {
-			refreshedDisplays = dOut.Displays
-		}
-	}
-
 	resCh := make(chan bool, 1)
 	r.host.PostHubUIUpdate(func() {
+		defer early.discard()
 		st := r.sessionByGen(gen)
 		if st == nil || !st.open || st.gen != gen || st.residency.reconnectSeq != seq || st.stream != nil || st.client != client {
 			resCh <- true
 			return
 		}
-		if canReattach {
-			st.leaseInput.lastSessionID = ""
-		}
-		if len(refreshedDisplays) > 0 {
+		if len(displays) > 0 {
+			st.displays = displays
 			if !r.remoteDesktopIsAppMode(st) && !st.avDisplay.virtualDisplayOn {
-				filtered := make([]kongproto.RemoteHostDisplay, 0, len(refreshedDisplays))
-				for _, d := range refreshedDisplays {
-					if !isKongVirtualDisplay(d) {
-						filtered = append(filtered, d)
-					}
-				}
-				if len(filtered) > 0 {
-					st.displays = filtered
-				} else {
-					st.displays = refreshedDisplays
-				}
-			} else {
-				st.displays = refreshedDisplays
-			}
-		}
-		if st.target.Kind == "display" && len(st.displays) > 0 {
-			found := false
-			for _, d := range st.displays {
-				if d.ID == st.target.DisplayID {
-					found = true
-					break
+				real := slices.DeleteFunc(slices.Clone(displays), kongproto.RemoteHostDisplay.MadeByKong)
+				if len(real) > 0 {
+					st.displays = real
 				}
 			}
-			if !found {
-				if phys, ok := pickPreferredPhysicalDisplay(st.displays, 0); ok {
-					st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: phys.ID}
-				}
+			gone := st.target.Kind == "display" && !slices.ContainsFunc(st.displays, func(d kongproto.RemoteHostDisplay) bool {
+				return d.ID == st.target.DisplayID
+			})
+			if main, ok := kongproto.MainRemoteHostDisplay(st.displays, 0); gone && ok {
+				st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: main.ID}
 			}
 		}
 		if st.busy || !st.targetValid() {
 			resCh <- false
 			return
 		}
-		st.status = probe
-		r.startRemoteDesktopTargetSession(st, st.target, false)
+		st.status = status
+		r.startSessionStream(st, st.target, false, early)
 		resCh <- true
 	})
 	return <-resCh

@@ -21,6 +21,6 @@ func (h *explorerHost) TranslateDocument(ctx context.Context, req explorer.Docum
 	}, done)
 }
 
-func (h *explorerHost) OpenTranslationSettings() {
-	h.a.settingsCtrl().OpenSettingsCategory("tools")
+func (h *explorerHost) OpenTranslationSettings(serverID string) {
+	h.a.settingsCtrl().OpenDeviceSettingsSubpage(serverID, "tools", "translation")
 }

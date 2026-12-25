@@ -102,7 +102,7 @@ func TestFSImagePreviewAndRangeDownload(t *testing.T) {
 	}
 
 	var prevBuf bytes.Buffer
-	meta, unsupported, err := client.DownloadImagePreview(ctx, largePath, 1000, 80, &prevBuf)
+	meta, unsupported, err := client.DownloadImagePreview(ctx, kongrpc.ImageAsk{Path: largePath, MaxSide: 1000, Quality: 80}, &prevBuf)
 	if err != nil || unsupported {
 		t.Fatalf("DownloadImagePreview(large): meta=%+v unsupported=%v err=%v", meta, unsupported, err)
 	}
@@ -125,12 +125,12 @@ func TestFSImagePreviewAndRangeDownload(t *testing.T) {
 
 	// 2. Missing file returns definitive 404 (not unsupported).
 	var missingBuf bytes.Buffer
-	_, unsupported, err = client.DownloadImagePreview(ctx, filepath.Join(stateDir, "does-not-exist.png"), 1000, 80, &missingBuf)
+	_, unsupported, err = client.DownloadImagePreview(ctx, kongrpc.ImageAsk{Path: filepath.Join(stateDir, "does-not-exist.png"), MaxSide: 1000, Quality: 80}, &missingBuf)
 	if unsupported || err == nil {
 		t.Fatalf("expected definitive 404 error for missing file, got unsupported=%v err=%v", unsupported, err)
 	}
 
-	// 3. ProxyMediaDownload forwards HTTP Range requests with proper video/mp4 Content-Type.
+	// 3. ProxyNodeFileDownload forwards HTTP Range requests with proper video/mp4 Content-Type.
 	videoPayload := bytes.Repeat([]byte("0123456789abcdef"), 1024)
 	videoPath := filepath.Join(stateDir, "demo.mp4")
 	if err := os.WriteFile(videoPath, videoPayload, 0o600); err != nil {
@@ -139,8 +139,8 @@ func TestFSImagePreviewAndRangeDownload(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/media/demo.mp4", nil)
 	req.Header.Set("Range", "bytes=16-47")
 	rec := httptest.NewRecorder()
-	if err := client.ProxyMediaDownload(ctx, rec, req, videoPath); err != nil {
-		t.Fatalf("ProxyMediaDownload: %v", err)
+	if err := client.ProxyNodeFileDownload(ctx, rec, req, "", videoPath); err != nil {
+		t.Fatalf("ProxyNodeFileDownload: %v", err)
 	}
 	resp := rec.Result()
 	defer resp.Body.Close()

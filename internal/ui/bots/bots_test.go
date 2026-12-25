@@ -31,9 +31,9 @@ func TestMenuItems(t *testing.T) {
 		e, _ := app.bots.Find(kit.LocalServerID, id)
 		return e
 	}
-	const always = "Edit name and picture | Agent and model | Check-ins | Start over | Duplicate"
+	const always = "Edit name and picture | Agent and model | Check in now | Check-ins | Voice | Start over | Duplicate"
 	for id, want := range map[string]string{
-		"b1": "Edit name and picture | Agent and model | Check-ins | Start over | Duplicate | - | Choose another main Bot | Delete",
+		"b1": "Edit name and picture | Agent and model | Check in now | Check-ins | Voice | Start over | Duplicate | - | Choose another main Bot | Delete",
 		"b2": "Pin to top | - | " + always + " | Move out of Work | Move to new section | - | Hide | Delete",
 		"b3": "Unpin | - | " + always + " | Move to Work | Move to new section | - | Hide | Delete",
 		"b4": always + " | - | Unhide | Delete",
@@ -75,7 +75,7 @@ func TestRosterListsAndOpensBots(t *testing.T) {
 		bot("b4", "Scout", func(v *agentproto.BotView) { v.State = agentproto.BotStateWorking }),
 		bot("b5", "Archivist", func(v *agentproto.BotView) { v.Hidden, v.LatestText = true, "Nothing to file." }),
 	)
-	app.step = "Reads the news"
+	app.now = kit.BotNow{Does: kit.BotLooks, Step: "Reads the news"}
 	ctl := New(app)
 	tt := show(t, app, ctl, "chat-b1")
 	for _, want := range []string{"Two findings in the login page.", "Reads the news", tx.BotsStateNeedsYou()} {
@@ -216,6 +216,8 @@ func TestProfileEditsTheLook(t *testing.T) {
 		t.Fatalf("calls = %q", calls)
 	}
 	click(t, tt, ui.RoleButton, tx.BotsEditLook())
+	tt.Advance(doubleTapTime)
+	frames(tt)
 	retype(t, tt, tx.BotsFieldName(), " assistant ")
 	click(t, tt, ui.RoleButton, tx.BotsSave())
 	if !tt.HasText(tx.BotsNameTaken()) || len(app.calls) != 0 {
@@ -232,6 +234,8 @@ func TestProfileEditsTheLook(t *testing.T) {
 	}
 
 	click(t, tt, ui.RoleButton, tx.BotsEditLook())
+	tt.Advance(doubleTapTime)
+	frames(tt)
 	app.picture = []byte("not a picture")
 	click(t, tt, ui.RoleButton, tx.BotsPictureUpload())
 	if len(app.toasts) != 1 || !strings.Contains(app.toasts[0], tx.BotsPictureUnreadable()) {
@@ -245,6 +249,25 @@ func TestProfileEditsTheLook(t *testing.T) {
 	}
 	if ctl.page(app.bots.All()[1]).edit != nil {
 		t.Fatal("the fields stay open after saving")
+	}
+}
+
+// TestDoubleTapOnTheFace: twice on the face pats the Bot,
+// once changes how it looks.
+func TestDoubleTapOnTheFace(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	click(t, tt, ui.RoleButton, tx.BotsEditLook())
+	click(t, tt, ui.RoleButton, tx.BotsEditLook())
+	tt.Advance(2 * doubleTapTime)
+	frames(tt)
+	if calls := app.takeCalls(); len(calls) != 1 || !strings.HasPrefix(calls[0], `pat {"id":"b1","at_ms":`) || ctl.pages[kit.LocalServerID+"/b1"].edit != nil {
+		t.Fatalf("calls = %q", calls)
+	}
+	if e := app.bots.All()[0]; len(e.Pats) != 1 || ctl.moods[pageKey(e)].flash != pixelart.BotShy {
+		t.Fatalf("after a pat: %v, face %d", e.Pats, ctl.moods[pageKey(e)].flash)
 	}
 }
 
@@ -425,34 +448,7 @@ func TestProfileOpensTheFiles(t *testing.T) {
 	}
 }
 
-// A Bot that hears nothing of the sessions has only its pace to set.
-func TestChangeCheckInsOfAnotherBot(t *testing.T) {
-	app := newFakeApp(bot("b1", "Assistant", primary), bot("b2", "Reviewer", nil))
-	ctl := New(app)
-	ctl.SetProfileOpen(true)
-	tt := show(t, app, ctl, "chat-b2")
-	run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b2"](), tx.BotsCheckIns())
-	frames(tt)
-	if ctl.checkIn.every != "120" || !tt.HasText(tx.BotsCheckInsDesc("Reviewer")) || tt.HasText(tx.BotsCheckInsIdle()) {
-		t.Fatalf("state = %+v, texts=%v", ctl.checkIn, tt.Texts())
-	}
-	ctl.checkIn.every = "240"
-	frames(tt)
-	click(t, tt, ui.RoleButton, tx.BotsSave())
-	calls := app.takeCalls()
-	if len(calls) != 1 || !strings.HasPrefix(calls[0], "upsert ") {
-		t.Fatalf("calls = %q", calls)
-	}
-	var in agentproto.BotUpsertInput
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(calls[0], "upsert ")), &in); err != nil || in.ID != "b2" || in.CheckIn == nil {
-		t.Fatalf("input = %+v, %v", in, err)
-	}
-	if c := *in.CheckIn; c.Off || c.EveryMinutes != 240 || c.IdleMinutes != 240 {
-		t.Fatalf("saved %+v", c)
-	}
-}
-
-// The menu changes what a Bot runs on. The profile does not show it.
+// The menu sets when a Bot checks in on the user.
 func TestChangeCheckIns(t *testing.T) {
 	app := newFakeApp(bot("b1", "Assistant", primary))
 	ctl := New(app)
@@ -480,30 +476,87 @@ func TestChangeCheckIns(t *testing.T) {
 		return *in.CheckIn
 	}
 
-	// The defaults: a look every half hour, two hours at most without one.
+	// The usual times are saved as such, so they follow Kong's own.
 	open()
-	if ctl.checkIn.every != "30" || ctl.checkIn.idle != "120" || !tt.HasText(tx.BotsEveryMinutes(30)) || !tt.HasText(tx.BotsEveryHours(2)) {
-		t.Fatalf("state = %+v, texts=%v", ctl.checkIn, tt.Texts())
+	if n := len(ctl.checkIn.times); !ctl.checkIn.on || n != len(agentproto.DefaultBotCheckInTimes) {
+		t.Fatalf("state = %+v", ctl.checkIn)
 	}
-	ctl.checkIn.every, ctl.checkIn.idle = "60", checkInAlways
-	if c := saved(); c.Off || c.EveryMinutes != 60 || c.IdleMinutes != agentproto.MinBotCheckInMinutes {
+	if c := saved(); c.Off || c.Times != nil {
 		t.Fatalf("saved %+v", c)
 	}
 
-	// A sleep no longer than the pace is every time.
 	open()
-	ctl.checkIn.every = "240"
-	frames(tt)
-	if ctl.checkIn.idle != checkInAlways {
-		t.Fatalf("idle = %q", ctl.checkIn.idle)
+	click(t, tt, ui.RoleButton, tx.BotsCheckInsRemove("13:30"))
+	click(t, tt, ui.RoleButton, tx.BotsCheckInsRemove("17:30"))
+	click(t, tt, ui.RoleButton, tx.BotsCheckInsAdd())
+	ctl.checkIn.times[0] = clockOf("10:15")
+	if c := saved(); c.Off || !slices.Equal(c.Times, []string{"10:15", "21:30", "23:30"}) {
+		t.Fatalf("saved %+v", c)
 	}
-	ctl.checkIn.every = checkInNever
+
+	open()
+	ctl.checkIn.on = false
 	frames(tt)
-	if tt.HasText(tx.BotsCheckInsIdle()) {
-		t.Fatal("a Bot that never looks has no sleep to set")
+	if tt.HasText(tx.BotsCheckInsTimes()) {
+		t.Fatal("a Bot that does not check in has no times to set")
 	}
 	if c := saved(); !c.Off {
 		t.Fatalf("saved %+v", c)
+	}
+}
+
+// The profile has the gist of the day, and opens the whole of it.
+func TestToday(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) {
+		v.Primary = true
+		v.Routines = []agentproto.BotRoutineView{{BotRoutine: agentproto.BotRoutine{ID: "r1", Name: "Morning brief", Enabled: true}}}
+	}))
+	now := time.Now()
+	at := func(h int) int64 {
+		return time.Date(now.Year(), now.Month(), now.Day(), h, 5, 0, 0, time.Local).UnixMilli()
+	}
+	app.today = agentproto.BotTodayResult{
+		Waiting: []agentproto.BotTodayRow{{Kind: agentproto.BotTodaySession, Status: agentproto.BotReportNeedsYou, Title: "Fix release script", Text: "rm -r build", AtMs: at(9), SessionID: "s1"}},
+		Done: []agentproto.BotTodayRow{
+			{Kind: agentproto.BotTodayCheckIn, Status: agentproto.BotReportMessage, Text: "Your train leaves at five.", AtMs: at(13)},
+			{Kind: agentproto.BotTodayRoutine, Status: agentproto.BotReportMessage, Title: "Morning brief", Text: "Two reviews wait.", AtMs: at(8), RoutineID: "r1"},
+		},
+		Quiet: []agentproto.BotTodayRow{{Kind: agentproto.BotTodayCheckIn, Status: agentproto.BotReportQuiet, AtMs: at(9)}},
+	}
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	if !tt.HasText(tx.BotsTodayWaiting(1)) {
+		t.Fatalf("no gist in the profile: %v", tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, tx.BotsToday())
+	for _, want := range []string{tx.BotsTodayWaitingTitle(), "rm -r build", tx.BotsTodayMorning(), "Two reviews wait.", tx.BotsTodayAfternoon(), "Your train leaves at five.", tx.BotsTodayQuiet(1)} {
+		if !tt.HasText(want) {
+			t.Errorf("the page misses %q: %v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(tx.BotsTodayEvening()) {
+		t.Error("an empty part of the day shows")
+	}
+	click(t, tt, ui.RoleButton, "Fix release script")
+	if !slices.Equal(app.workOpens, []string{"s1"}) {
+		t.Fatalf("opened %q", app.workOpens)
+	}
+	click(t, tt, ui.RoleButton, tx.BotsCheckInNow())
+	if calls := app.takeCalls(); !slices.Equal(calls, []string{`check_in {"id":"b1"}`}) {
+		t.Fatalf("calls = %q", calls)
+	}
+	click(t, tt, ui.RoleButton, "Morning brief")
+	if !tt.HasText(tx.BotsRoutineInstruction()) {
+		t.Fatalf("the routine did not open: %v", tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, tx.BotsBack())
+	if !tt.HasText(tx.BotsTodayWaitingTitle()) {
+		t.Fatalf("back goes to the day: %v", tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, tx.BotsBack())
+	if tt.HasText(tx.BotsTodayWaitingTitle()) || !tt.HasText(tx.BotsRoutines()) {
+		t.Fatalf("back again goes to the Bot: %v", tt.Texts())
 	}
 }
 

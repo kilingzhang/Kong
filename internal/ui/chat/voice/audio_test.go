@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 )
 
 type remoteAudioTestHost struct {
@@ -29,7 +30,7 @@ func (h *remoteAudioTestHost) CallServerNode(_ context.Context, _ string, method
 	}
 	return nil
 }
-func (h *remoteAudioTestHost) FetchNodeMediaToCache(_ context.Context, _ string, _ string, _ int64, _ time.Time, _ int64, _ string) (string, error) {
+func (h *remoteAudioTestHost) FetchNodeMediaToCache(context.Context, pathfmt.MediaFile) (string, error) {
 	h.fetchCalls.Add(1)
 	if h.fetched != nil {
 		select {
@@ -107,5 +108,27 @@ func TestPlaybackErrorDoesNotClobberActiveClip(t *testing.T) {
 	active, playing, _, _, errMsg = ctrl.AudioPlaybackState("broken.wav")
 	if active || playing || errMsg != "audio file not found" {
 		t.Fatalf("failed clip state = active=%v playing=%v err=%q", active, playing, errMsg)
+	}
+}
+
+// Drawing asks for the length of a recording on every frame. The file is only
+// looked at now and then, and a change still shows.
+func TestAudioMetaIsNotReadFromDiskOnEveryFrame(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "memo.wav")
+	if err := os.WriteFile(path, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := New(&fakeHost{stateDir: t.TempDir()})
+	first := ctrl.ProbeAudioMeta(path)
+	ctrl.ProbeAudioMeta(path)
+	if err := os.WriteFile(path, []byte("longer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctrl.ProbeAudioMeta(path); got != first {
+		t.Fatalf("the file was read again at once: %+v", got)
+	}
+	ctrl.AudioCache.checkedAt[path] = time.Now().Add(-audioMetaFreshFor)
+	if got := ctrl.ProbeAudioMeta(path); got.SizeBytes != 6 {
+		t.Fatalf("the change does not show: %+v", got)
 	}
 }

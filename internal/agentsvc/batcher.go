@@ -11,7 +11,14 @@ import (
 )
 
 const (
-	defaultBatchWindow    = 16 * time.Millisecond
+	// defaultFirstWindow is how long the first text of an item waits for more,
+	// and defaultBatchWindow how long text that keeps coming does. Each batch
+	// is encoded, sent to every device that shows the chat, and drawn there
+	// with the whole window, so its rate is most of what a streaming reply
+	// costs in energy. The devices type the text in at an even pace of their
+	// own (streamreveal), which hides how it was cut.
+	defaultFirstWindow    = 16 * time.Millisecond
+	defaultBatchWindow    = 100 * time.Millisecond
 	defaultDeltaChunkSize = 64 * 1024
 )
 
@@ -31,9 +38,11 @@ type batchEntry struct {
 	buf      strings.Builder
 }
 
-// DeltaBatcher coalesces high-frequency text deltas over a 16ms window while
-// supporting synchronous ordered flushes and 64 KiB UTF-8 safe chunk splitting.
+// DeltaBatcher coalesces high-frequency text deltas while supporting synchronous
+// ordered flushes and 64 KiB UTF-8 safe chunk splitting. The first text of an
+// item goes out almost at once, and what follows about ten times a second.
 type DeltaBatcher struct {
+	first     time.Duration
 	window    time.Duration
 	chunkSize int
 	emit      func(agentproto.SessionEvent)
@@ -42,27 +51,35 @@ type DeltaBatcher struct {
 	mu     sync.Mutex
 	closed bool
 	timer  *time.Timer
+	due    time.Time // when timer fires
 	order  []batchKey
 	items  map[batchKey]*batchEntry
+	// sent is when each item that streams last had text sent.
+	sent map[batchKey]time.Time
 }
 
-// NewDeltaBatcher constructs a batcher with default 16ms window and 64 KiB chunking.
+// NewDeltaBatcher constructs a batcher with the default windows and 64 KiB chunking.
 func NewDeltaBatcher(emit func(agentproto.SessionEvent)) *DeltaBatcher {
-	return newDeltaBatcherWithConfig(defaultBatchWindow, defaultDeltaChunkSize, emit)
+	return newDeltaBatcherWithConfig(defaultFirstWindow, defaultBatchWindow, defaultDeltaChunkSize, emit)
 }
 
-func newDeltaBatcherWithConfig(window time.Duration, chunkSize int, emit func(agentproto.SessionEvent)) *DeltaBatcher {
+func newDeltaBatcherWithConfig(first, window time.Duration, chunkSize int, emit func(agentproto.SessionEvent)) *DeltaBatcher {
 	if window <= 0 {
 		window = defaultBatchWindow
+	}
+	if first <= 0 || first > window {
+		first = min(defaultFirstWindow, window)
 	}
 	if chunkSize <= 0 {
 		chunkSize = defaultDeltaChunkSize
 	}
 	return &DeltaBatcher{
+		first:     first,
 		window:    window,
 		chunkSize: chunkSize,
 		emit:      emit,
 		items:     make(map[batchKey]*batchEntry),
+		sent:      make(map[batchKey]time.Time),
 	}
 }
 
@@ -102,9 +119,23 @@ func (b *DeltaBatcher) Add(ev agentproto.SessionEvent) {
 	}
 	entry.buf.WriteString(ev.Delta)
 
-	if b.timer == nil {
-		b.timer = time.AfterFunc(b.window, b.flushAll)
+	now, wait := time.Now(), b.window
+	if last, ok := b.sent[k]; !ok || now.Sub(last) > 2*b.window {
+		wait = b.first // it starts, or starts again after a pause
 	}
+	b.armLocked(now.Add(wait))
+}
+
+// armLocked has the buffered text sent at due, or earlier when that is set.
+func (b *DeltaBatcher) armLocked(due time.Time) {
+	if b.timer != nil {
+		if !due.Before(b.due) {
+			return
+		}
+		b.timer.Stop()
+	}
+	b.due = due
+	b.timer = time.AfterFunc(time.Until(due), b.flushAll)
 }
 
 // FlushItem synchronously drains and emits buffered deltas for a session/turn up to itemID,
@@ -180,7 +211,7 @@ func (b *DeltaBatcher) EmitOrdered(ev agentproto.SessionEvent) {
 			b.timer.Stop()
 			b.timer = nil
 		} else if len(b.order) > 0 && b.timer == nil {
-			b.timer = time.AfterFunc(b.window, b.flushAll)
+			b.armLocked(time.Now().Add(b.window))
 		}
 	}
 	b.mu.Unlock()
@@ -226,7 +257,7 @@ func (b *DeltaBatcher) flushWhere(match func(batchKey) bool) {
 		b.timer.Stop()
 		b.timer = nil
 	} else if len(b.order) > 0 && b.timer == nil {
-		b.timer = time.AfterFunc(b.window, b.flushAll)
+		b.armLocked(time.Now().Add(b.window))
 	}
 	b.mu.Unlock()
 
@@ -237,6 +268,12 @@ func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []agentproto.Sessi
 	if len(b.order) == 0 {
 		return nil
 	}
+	now := time.Now()
+	for k, last := range b.sent {
+		if now.Sub(last) > 2*b.window {
+			delete(b.sent, k)
+		}
+	}
 	var out []agentproto.SessionEvent
 	kept := b.order[:0]
 	for _, k := range b.order {
@@ -246,6 +283,7 @@ func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []agentproto.Sessi
 		}
 		if match(k) {
 			delete(b.items, k)
+			b.sent[k] = now
 			if entry.buf.Len() > 0 {
 				out = append(out, agentproto.SessionEvent{
 					SessionID:    k.sessionID,

@@ -218,12 +218,11 @@ func (ex *Controller) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 		previewTitle = "Mermaid · " + typeLabel
 	}
 	openLightbox := func() {
-		ex.host.OpenImagePreview(
-			previewTitle, res.SVG,
-			max(1, int(math.Ceil(float64(res.Width)))),
-			max(1, int(math.Ceil(float64(res.Height)))),
-			0, nil,
-		)
+		ex.host.OpenImagePreview(PictureView{
+			Label: previewTitle, Src: res.SVG,
+			Width:  max(1, int(math.Ceil(float64(res.Width)))),
+			Height: max(1, int(math.Ceil(float64(res.Height)))),
+		})
 	}
 
 	card.Children(func() {

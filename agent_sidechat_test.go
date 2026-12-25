@@ -1542,6 +1542,9 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	if subPV.Draft != "Why is this slow?" {
 		t.Fatalf("rejected first turn did not restore draft, got %q", subPV.Draft)
 	}
+	if said, _, _ := strings.Cut(a.msg().ChatSendFailedFmt("|"), "|"); !strings.Contains(strings.Join(tt.Texts(), "\n"), said) {
+		t.Fatalf("the side chat does not say why its first message did not go out; texts=%v", tt.Texts())
+	}
 
 	// 5. Submitting a message creates the real fleeting side chat session, binds it to the tab, and starts the turn.
 	rejectNext = false

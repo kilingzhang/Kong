@@ -4,24 +4,25 @@ package kongd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
-	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
 	_ "golang.org/x/image/bmp"
-	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
+	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
+	"kong/internal/transport/meshconn"
 )
 
 const (
@@ -35,8 +36,11 @@ const (
 	// decode/re-encode overhead and serve the original bytes directly.
 	fsImagePreviewPassThroughBytes = 160 << 10
 	fsImagePreviewMaxSourceBytes   = 32 << 20
+	// No view takes a larger original: one that cannot be made smaller would
+	// be sent in vain.
+	fsImagePreviewMaxOriginalBytes = 16 << 20
 	fsImagePreviewCacheMaxBytes    = 16 << 20
-	fsImagePreviewCacheMaxEntries  = 32
+	fsImagePreviewCacheMaxEntries  = 160
 )
 
 type fsImagePreviewCacheKey struct {
@@ -102,44 +106,6 @@ func (c *fsImagePreviewCache) put(k fsImagePreviewCacheKey, v *fsImagePreviewCac
 
 var globalFSImagePreviewCache fsImagePreviewCache
 
-func fsMediaContentType(path string) string {
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
-	switch ext {
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".webm":
-		return "video/webm"
-	case ".mp3":
-		return "audio/mpeg"
-	case ".m4a":
-		return "audio/mp4"
-	case ".wav":
-		return "audio/wav"
-	case ".ogg":
-		return "audio/ogg"
-	case ".flac":
-		return "audio/flac"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	case ".svg":
-		return "image/svg+xml"
-	case ".pdf":
-		return "application/pdf"
-	}
-	if ct := mime.TypeByExtension(ext); ct != "" {
-		return ct
-	}
-	return "application/octet-stream"
-}
-
 func clampInt(v, lo, hi int) int {
 	if v < lo {
 		return lo
@@ -194,18 +160,14 @@ func encodeResizedImagePreview(raw []byte, ext string, maxDim, quality int) (*fs
 		return nil, false
 	}
 	dstImg := src
-	dstW, dstH := origW, origH
-	if origW > maxDim || origH > maxDim {
-		if origW >= origH {
-			dstW = maxDim
-			dstH = max(1, int(int64(origH)*int64(maxDim)/int64(origW)))
-		} else {
-			dstH = maxDim
-			dstW = max(1, int(int64(origW)*int64(maxDim)/int64(origH)))
-		}
-		rgba := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-		xdraw.BiLinear.Scale(rgba, rgba.Bounds(), src, b, xdraw.Over, nil)
-		dstImg = rgba
+	if longer := max(origW, origH); longer > maxDim {
+		dstImg = smallerImage(src, max(1, origW*maxDim/longer), max(1, origH*maxDim/longer))
+	}
+	// What is encoded here has no EXIF data to say how the camera was held.
+	turn := photoTurn(raw)
+	dstImg = upright(dstImg, turn)
+	if turn >= 5 {
+		origW, origH = origH, origW
 	}
 
 	var buf bytes.Buffer
@@ -234,7 +196,7 @@ func encodeResizedImagePreview(raw []byte, ext string, maxDim, quality int) (*fs
 	if buf.Len() == 0 || buf.Len() >= len(raw) {
 		return &fsImagePreviewCached{
 			data:        raw,
-			contentType: fsMediaContentType("x" + ext),
+			contentType: pathfmt.ContentType("x" + ext),
 			origWidth:   origW,
 			origHeight:  origH,
 			isPreview:   false,
@@ -260,34 +222,12 @@ func (s *Server) handleFSImagePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if rawPath == "" {
-		http.Error(w, "path is required", http.StatusBadRequest)
+	f, st, ok := openForReply(w, r)
+	if !ok {
 		return
 	}
-	p := principalFromContext(r.Context())
-	if apiErr := yourDeviceRequired(p); apiErr != nil {
-		http.Error(w, apiErr.Message, apiErr.Status)
-		return
-	}
-	targetPath, apiErr := s.resolveFSReadPathForCaller(p, rawPath)
-	if apiErr != nil {
-		http.Error(w, apiErr.Message, apiErr.Status)
-		return
-	}
-	st, err := os.Stat(targetPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			http.Error(w, "file not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if st.IsDir() {
-		http.Error(w, "not a regular file", http.StatusBadRequest)
-		return
-	}
+	defer f.Close()
+	targetPath := f.Name()
 	if st.Size() > fsImagePreviewMaxSourceBytes {
 		http.Error(w, "image exceeds preview source limit", http.StatusRequestEntityTooLarge)
 		return
@@ -317,14 +257,9 @@ func (s *Server) handleFSImagePreview(w http.ResponseWriter, r *http.Request) {
 
 	ext := strings.ToLower(filepath.Ext(targetPath))
 	if ext == ".svg" || ext == ".ico" || st.Size() <= fsImagePreviewPassThroughBytes {
-		f, oErr := os.Open(targetPath)
-		if oErr != nil {
-			http.Error(w, oErr.Error(), http.StatusBadRequest)
-			return
-		}
-		defer f.Close()
+		meshconn.SetRequestLane(r.Context(), kongproto.FileLane(st.Size()))
 		w.Header().Set("X-Kong-Image-Preview", "0")
-		w.Header().Set("Content-Type", fsMediaContentType(targetPath))
+		w.Header().Set("Content-Type", pathfmt.ContentType(targetPath))
 		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 		return
 	}
@@ -338,29 +273,29 @@ func (s *Server) handleFSImagePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	cached, hit := globalFSImagePreviewCache.get(cacheKey)
 	if !hit {
-		f, oErr := os.Open(targetPath)
-		if oErr != nil {
-			http.Error(w, oErr.Error(), http.StatusBadRequest)
-			return
-		}
-		raw, rErr := io.ReadAll(io.LimitReader(f, fsImagePreviewMaxSourceBytes+1))
-		_ = f.Close()
-		if rErr != nil {
+		raw := make([]byte, st.Size())
+		n, rErr := io.ReadFull(f, raw)
+		if rErr != nil && !errors.Is(rErr, io.ErrUnexpectedEOF) {
 			http.Error(w, rErr.Error(), http.StatusInternalServerError)
 			return
 		}
+		raw = raw[:n]
 		if res, ok := encodeResizedImagePreview(raw, ext, maxDim, quality); ok {
 			cached = res
 			globalFSImagePreviewCache.put(cacheKey, res)
 		} else {
 			cached = &fsImagePreviewCached{
 				data:        raw,
-				contentType: fsMediaContentType(targetPath),
+				contentType: pathfmt.ContentType(targetPath),
 				isPreview:   false,
 			}
 		}
 	}
 
+	if !cached.isPreview && len(cached.data) > fsImagePreviewMaxOriginalBytes {
+		http.Error(w, "image cannot be made smaller", http.StatusRequestEntityTooLarge)
+		return
+	}
 	if cached.origWidth > 0 && cached.origHeight > 0 {
 		w.Header().Set("X-Kong-Image-Original-Width", strconv.Itoa(cached.origWidth))
 		w.Header().Set("X-Kong-Image-Original-Height", strconv.Itoa(cached.origHeight))
@@ -370,6 +305,7 @@ func (s *Server) handleFSImagePreview(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("X-Kong-Image-Preview", "0")
 	}
+	meshconn.SetRequestLane(r.Context(), kongproto.FileLane(int64(len(cached.data))))
 	w.Header().Set("Content-Type", cached.contentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(cached.data)))
 	w.WriteHeader(http.StatusOK)

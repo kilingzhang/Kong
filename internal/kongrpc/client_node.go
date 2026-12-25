@@ -1,6 +1,7 @@
 package kongrpc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,8 +29,8 @@ type nodeClientState struct {
 	localDG meshconn.Link
 }
 
-// nodeRefreshTimeout bounds fetching the server's link to the node again
-// after the client's events were lost.
+// nodeRefreshTimeout bounds asking the server about the node again after the
+// client's events were lost.
 const nodeRefreshTimeout = 5 * time.Second
 
 // Node is the device a node client talks to, or "".
@@ -40,36 +41,48 @@ func (c *Client) Node() string {
 	return strings.TrimSpace(c.opts.Node)
 }
 
-// joinNode learns the node's hello and features and where the server's link
-// to it stands.
+// joinNode learns what the node is and can do, and where the server's link to
+// it stands. The server knows all of that while the device is there. If it does
+// not, the device is asked, which also tells whether it can be reached.
 func (c *Client) joinNode(ctx context.Context) error {
-	var hello kongproto.Hello
-	if err := c.CallNode(ctx, c.Node(), "server.hello", nil, &hello); err != nil {
-		return err
+	if c.refreshNode(ctx) {
+		return nil
 	}
-	var st kongproto.ServerStatus
-	if err := c.CallNode(ctx, c.Node(), "server.status", nil, &st); err != nil {
+	var (
+		hello          kongproto.Hello
+		st             kongproto.ServerStatus
+		helloErr, sErr error
+		both           sync.WaitGroup
+	)
+	both.Go(func() { helloErr = c.CallNode(ctx, c.Node(), "server.hello", nil, &hello) })
+	both.Go(func() { sErr = c.CallNode(ctx, c.Node(), "server.status", nil, &st) })
+	both.Wait()
+	if err := cmp.Or(helloErr, sErr); err != nil {
 		return err
 	}
 	c.nodeMu.Lock()
-	c.nodeHello = &hello
-	c.nodeFeatures = st.Features
+	c.nodeHello, c.nodeFeatures = &hello, st.Features
 	c.nodeMu.Unlock()
-	c.refreshNodeLink(ctx)
 	return nil
 }
 
-// refreshNodeLink asks the server where its link to the node stands.
-func (c *Client) refreshNodeLink(ctx context.Context) {
-	var st kongproto.MeshLinkStatus
+// refreshNode asks the server what it knows of the node, and reports whether
+// that includes what the node is and can do.
+func (c *Client) refreshNode(ctx context.Context) bool {
+	var st kongproto.MeshNodeStatus
 	if _, err := c.call(ctx, callOptions{local: true}, "mesh.link.status", kongproto.MeshLinkStatusInput{NodeID: c.Node()}, func(raw json.RawMessage) error {
 		return json.Unmarshal(raw, &st)
 	}); err != nil {
-		return
+		return false
 	}
 	c.nodeMu.Lock()
-	c.nodeLink = st
-	c.nodeMu.Unlock()
+	defer c.nodeMu.Unlock()
+	c.nodeLink = st.MeshLinkStatus
+	if st.Hello == nil {
+		return false
+	}
+	c.nodeHello, c.nodeFeatures = st.Hello, st.Features
+	return true
 }
 
 // noteMeshLink takes a mesh_link_changed event that concerns the node.
@@ -95,7 +108,7 @@ func (c *Client) afterEventsLost() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), nodeRefreshTimeout)
 		defer cancel()
-		c.refreshNodeLink(ctx)
+		c.refreshNode(ctx)
 	}()
 }
 

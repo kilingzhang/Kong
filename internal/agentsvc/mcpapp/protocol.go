@@ -53,7 +53,7 @@ const (
 
 // Errors ReadDocument and the snapshot readers report.
 var (
-	ErrDocumentMissing = errors.New("mcpapp: resource has no MCP App document")
+	ErrDocumentMissing  = errors.New("mcpapp: resource has no MCP App document")
 	ErrDocumentTooLarge = errors.New("mcpapp: app document exceeds the size limit")
 )
 
@@ -272,9 +272,15 @@ func ContentSecurityPolicy(csp *CSP) string {
 	}, "; ")
 }
 
-func (c *CSP) connectDomains() []string  { return safeDomains(c, func(v *CSP) []string { return v.ConnectDomains }) }
-func (c *CSP) frameDomains() []string    { return safeDomains(c, func(v *CSP) []string { return v.FrameDomains }) }
-func (c *CSP) baseURIDomains() []string  { return safeDomains(c, func(v *CSP) []string { return v.BaseURIDomains }) }
+func (c *CSP) connectDomains() []string {
+	return safeDomains(c, func(v *CSP) []string { return v.ConnectDomains })
+}
+func (c *CSP) frameDomains() []string {
+	return safeDomains(c, func(v *CSP) []string { return v.FrameDomains })
+}
+func (c *CSP) baseURIDomains() []string {
+	return safeDomains(c, func(v *CSP) []string { return v.BaseURIDomains })
+}
 
 func safeDomains(c *CSP, pick func(*CSP) []string) []string {
 	if c == nil {

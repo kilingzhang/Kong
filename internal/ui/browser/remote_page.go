@@ -111,6 +111,8 @@ const (
 	RemoteFailScreenRecording
 	// RemoteFailControl means the Mac does not let this device control it.
 	RemoteFailControl
+	// RemoteFailEndedThere means the person at that computer ended control.
+	RemoteFailEndedThere
 	// RemoteFailOther is any other error; Detail has the message.
 	RemoteFailOther
 )
@@ -307,7 +309,7 @@ func (p *RemotePage) Close() {
 	if p.pauseTimer != nil {
 		p.pauseTimer.Stop()
 	}
-	client, pageID, sessionID, leaseID, stream := p.client, p.pageID, p.sessionID, p.leaseID, p.stream
+	client, pageID, sessionID, stream := p.client, p.pageID, p.sessionID, p.stream
 	p.client, p.stream, p.sessionID, p.leaseID, p.pageID = nil, nil, "", "", ""
 	if p.svc != nil {
 		_ = p.svc.SetVisible(false)
@@ -326,7 +328,7 @@ func (p *RemotePage) Close() {
 		if pageID != "" {
 			_ = client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: pageID, Command: kongproto.BrowserHostCmdClose}, nil)
 		}
-		stopCapture(ctx, client, sessionID, leaseID)
+		stopCapture(ctx, client, sessionID)
 		client.Close(ctx)
 	}()
 }
@@ -471,7 +473,7 @@ type connectResult struct {
 	client    *kongrpc.Client
 	page      kongproto.BrowserHostPageState
 	display   kongproto.RemoteHostDisplay
-	start     kongproto.RemoteHostStartResult
+	sessionID string
 	stream    *kongrpc.RemoteHostStream
 	failure   RemoteFailure
 	detail    string
@@ -512,7 +514,7 @@ func (p *RemotePage) connect(job connectJob) {
 		p.applyState(res.page)
 		p.displayID = res.display.ID
 		p.displayW, p.displayH = res.display.Width, res.display.Height
-		p.sessionID = res.start.SessionID
+		p.sessionID = res.sessionID
 		p.stream = res.stream
 		p.phase = RemoteStreaming
 		p.streamed = true
@@ -540,7 +542,7 @@ func (r connectResult) release(keepPageID string) {
 		if r.client == nil {
 			return
 		}
-		stopCapture(ctx, r.client, r.start.SessionID, "")
+		stopCapture(ctx, r.client, r.sessionID)
 		if id := r.page.PageID; id != "" && id != keepPageID {
 			_ = r.client.Call(ctx, "browserhost.command", kongproto.BrowserHostCommandInput{PageID: id, Command: kongproto.BrowserHostCmdClose}, nil)
 		}
@@ -612,18 +614,12 @@ func runConnect(job connectJob, host RemotePageHost) connectResult {
 		}
 	}
 	opts := captureOptions(vd.Display, job.hevc && client.SupportsFeature(kongproto.FeatureRemoteHostHEVCV1), client.ResolvedTransport() == "relay")
-	if err := client.Call(ctx, "remotehost.capture.start", opts, &res.start); err != nil {
+	stream, err := client.StartHostStream(ctx, opts)
+	if err != nil {
 		res.failure, res.detail, res.retryable = callFailure(err)
 		return res
 	}
-	stream, err := client.DialHostStream(ctx, res.start.SessionID, res.start.Ticket)
-	if err != nil {
-		stopCapture(ctx, client, res.start.SessionID, "")
-		res.start = kongproto.RemoteHostStartResult{}
-		res.failure, res.detail, res.retryable = RemoteFailOther, err.Error(), true
-		return res
-	}
-	res.stream = stream
+	res.stream, res.sessionID = stream, stream.Config().SessionID
 	return res
 }
 
@@ -651,12 +647,11 @@ func captureOptions(d kongproto.RemoteHostDisplay, hevc, relay bool) kongproto.R
 	return opts
 }
 
-func stopCapture(ctx context.Context, client *kongrpc.Client, sessionID, leaseID string) {
+// stopCapture ends a session on its computer, which gives back the control it
+// had too.
+func stopCapture(ctx context.Context, client *kongrpc.Client, sessionID string) {
 	if client == nil || sessionID == "" {
 		return
-	}
-	if leaseID != "" {
-		_ = client.Call(ctx, "remotehost.control.release", map[string]any{"session_id": sessionID, "lease_id": leaseID}, nil)
 	}
 	_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
 }
@@ -664,7 +659,7 @@ func stopCapture(ctx context.Context, client *kongrpc.Client, sessionID, leaseID
 // dropCapture forgets the current stream and stops it on the Mac. The page
 // and the client stay.
 func (p *RemotePage) dropCapture() {
-	client, stream, sessionID, leaseID := p.client, p.stream, p.sessionID, p.leaseID
+	client, stream, sessionID := p.client, p.stream, p.sessionID
 	p.stream, p.sessionID, p.leaseID, p.acquiring = nil, "", "", false
 	p.pendingInput = nil
 	p.clipboardRequested = false
@@ -678,7 +673,7 @@ func (p *RemotePage) dropCapture() {
 		if stream != nil {
 			_ = stream.Close()
 		}
-		stopCapture(ctx, client, sessionID, leaseID)
+		stopCapture(ctx, client, sessionID)
 	}()
 }
 

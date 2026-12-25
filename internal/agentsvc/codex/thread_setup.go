@@ -28,6 +28,18 @@ type codexThreadEnsureParams struct {
 	keepExistingDevInstr bool
 }
 
+// baseInstructions is what a session runs on in place of Codex's own
+// instructions, nil for one that keeps them.
+func (d *Driver) baseInstructions(sess agentproto.Session) *string {
+	if d.svc == nil {
+		return nil
+	}
+	if character := d.svc.BotCharacter(sess); character != "" {
+		return protocol.Ptr(character)
+	}
+	return nil
+}
+
 func (d *Driver) recordDevInstr(sessionID, threadID, text string) {
 	sid := strings.TrimSpace(sessionID)
 	tid := strings.TrimSpace(threadID)
@@ -267,6 +279,7 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 	}
 	params := protocol.ThreadStartParams{
 		Cwd:                   protocol.Ptr(p.proj.RootPath),
+		BaseInstructions:      d.baseInstructions(sess),
 		DeveloperInstructions: developerInstructions,
 		ApprovalPolicy:        &approval,
 		Sandbox:               &sandbox,
@@ -399,6 +412,7 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 	resumeParams := protocol.ThreadResumeParams{
 		ThreadID:              curThreadID,
 		Cwd:                   protocol.Ptr(p.proj.RootPath),
+		BaseInstructions:      d.baseInstructions(sess),
 		DeveloperInstructions: resumeDevInstr,
 		ApprovalPolicy:        &approval,
 		Sandbox:               &sandbox,

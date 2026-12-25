@@ -87,10 +87,19 @@ type HistorySnapshot struct {
 	TurnDiff   string
 }
 
+// HydratePage says which part of a session's history HydrateSession returns.
+type HydratePage struct {
+	// Known are the turns the client holds, which need not go out again.
+	Known []agentproto.KnownTurnFingerprint
+	// Opening is set when the chat is being opened. The page then ends early,
+	// where OpeningPage does.
+	Opening bool
+}
+
 // HistoryProvider is optionally implemented by a ProviderDriver that supplies native
 // session history hydration and persisted turn loading.
 type HistoryProvider interface {
-	HydrateSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error)
+	HydrateSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, page HydratePage) (agentproto.HydrateResult, error)
 	LoadPersistedTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, error)
 }
 
@@ -160,6 +169,16 @@ type BackgroundTaskController interface {
 // stateless text generation.
 type TextGeneratorProvider interface {
 	GenerateText(ctx context.Context, req agentproto.ProviderTextGenRequest) (agentproto.ProviderTextGenResult, error)
+}
+
+// PictureMaker is optionally implemented by a ProviderDriver that can draw a
+// picture from words and other pictures.
+type PictureMaker interface {
+	// CanMakePictures reports whether it is set up for that right now.
+	CanMakePictures(ctx context.Context) bool
+	// MakePicture returns the bytes of a PNG, JPEG, or WebP file. like are the
+	// paths of pictures to go by.
+	MakePicture(ctx context.Context, prompt string, like []string) ([]byte, error)
 }
 
 // SkillsForInstanceProvider is optionally implemented by a ProviderDriver whose skill catalog
@@ -326,7 +345,57 @@ func (s *Service) externalProviderStatus(ctx context.Context, eng string, refres
 		return agentproto.ProviderStatusSnapshot{}, err
 	}
 	models, _ := s.ExternalEngineModels(ctx, eng, refresh)
-	return agentproto.BuildExternalProviderStatusSnapshot(eng, bin, models), nil
+	snap := agentproto.BuildExternalProviderStatusSnapshot(eng, bin, models)
+	snap.SlashCommands = s.externalSlashCommands(eng, snap.Capabilities)
+	return snap, nil
+}
+
+// SlashCommandLister is a driver whose agents announce their own commands.
+type SlashCommandLister interface {
+	ListSlashCommands(providerInstanceID string) []agentproto.ProviderSlashCommand
+}
+
+// externalSlashCommands returns the commands eng announced. "compact" is left
+// out when Kong cannot compact eng: the apps read that name as the Compact
+// button, which the server would refuse.
+func (s *Service) externalSlashCommands(eng string, caps agentproto.ProviderCapabilities) []agentproto.ProviderSlashCommand {
+	drv, ok := s.DriverForEngine(eng)
+	if !ok {
+		return nil
+	}
+	lister, ok := drv.(SlashCommandLister)
+	if !ok {
+		return nil
+	}
+	_, instanceID := agentproto.DriverAndInstanceForEngine(eng)
+	cmds := lister.ListSlashCommands(instanceID)
+	if caps.SupportsManualCompact {
+		return cmds
+	}
+	return slices.DeleteFunc(cmds, func(cmd agentproto.ProviderSlashCommand) bool {
+		return strings.EqualFold(strings.TrimPrefix(cmd.Name, "/"), "compact")
+	})
+}
+
+// PublishExternalProviderStatus sends the apps the status of an agent that has
+// no status of its own, after something in it changed. It returns at once.
+func (s *Service) PublishExternalProviderStatus(engine string) {
+	if s == nil || s.callbacks.onProviderStatusChanged == nil {
+		return
+	}
+	eng := agentproto.NormalizeEngine(engine)
+	drv, ok := s.DriverForEngine(eng)
+	if !ok {
+		return
+	}
+	if _, own := drv.(StatusProvider); own {
+		return
+	}
+	go func() {
+		if snap, err := s.externalProviderStatus(s.SchedulerContext(), eng, false); err == nil {
+			s.NotifyProviderStatusChanged(snap)
+		}
+	}()
 }
 
 // ProviderModels lists or refreshes available models for driver/instanceID.
@@ -580,7 +649,6 @@ func (s *Service) ProviderBinaryUninstall(ctx context.Context, driver string) (a
 	return s.UninstallCLIRuntime(ctx, eng)
 }
 
-// ProviderAuthConfigure updates authentication configuration for driver.
 // ProviderRestartRuntime restarts driver's long-lived child processes so saved settings
 // apply on the next turn, then returns a fresh status snapshot.
 func (s *Service) ProviderRestartRuntime(ctx context.Context, driver string, force bool) (agentproto.ProviderRuntimeRestartResponse, error) {
@@ -602,6 +670,7 @@ func (s *Service) ProviderRestartRuntime(ctx context.Context, driver string, for
 	return agentproto.ProviderRuntimeRestartResponse{Result: result, Status: st}, nil
 }
 
+// ProviderAuthConfigure updates authentication configuration for driver.
 func (s *Service) ProviderAuthConfigure(ctx context.Context, driver string, rawCfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {

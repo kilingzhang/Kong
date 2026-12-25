@@ -29,6 +29,9 @@ type fakeApp struct {
 	Host
 	list   agentproto.BotListResult
 	detail agentproto.BotRoutineDetail
+	today  agentproto.BotTodayResult
+	memory agentproto.BotMemoriesResult
+	life   agentproto.BotLife
 	fail   map[string]error
 	calls  []string // method and parameters, without the lists and details it loads
 	bots   *agentchat.BotsController
@@ -53,9 +56,10 @@ type fakeApp struct {
 	asked          int
 	refused        bool
 	step           string // what a working Bot does
-	thinking       bool
+	now            kit.BotNow
 	picture        []byte   // what the user picks
 	files          []string // the Bot files opened, as "folder name"
+	photos         []string // the photos opened, beginning with the clicked one
 	menus          map[string]func() []kit.ActionSheetItem
 	agent          kit.ModelRuntimeFieldsOpts // the field in the Agent and model dialog
 }
@@ -76,6 +80,10 @@ func (a *fakeApp) ServerIDs() []string {
 	}
 	return []string{kit.LocalServerID}
 }
+func (a *fakeApp) Photo(string, string) ui.ImageSource { return nil }
+func (a *fakeApp) OpenPhotos(_ string, paths []string, index int) {
+	a.photos = append([]string{paths[index]}, paths...)
+}
 func (a *fakeApp) ConnectedServerIDs() []string { return a.ServerIDs() }
 func (a *fakeApp) ServerLabel(string) string    { return "Studio" }
 func (a *fakeApp) RunAgentRPC(fn func())        { fn() }
@@ -92,6 +100,15 @@ func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, ou
 	switch out := out.(type) {
 	case *agentproto.BotListResult:
 		*out = a.list
+		return nil
+	case *agentproto.BotTodayResult:
+		*out = a.today
+		return nil
+	case *agentproto.BotMemoriesResult:
+		*out = a.memory
+		return nil
+	case *agentproto.BotLife:
+		*out = a.life
 		return nil
 	case *agentproto.BotRoutineDetail:
 		*out = a.detail
@@ -176,6 +193,7 @@ func (a *fakeApp) OpenSession(id string) {
 }
 func (a *fakeApp) BotWorkSessions(_, _ string) []WorkSession { return slices.Clone(a.work) }
 func (a *fakeApp) OpenWorkSession(id string)                 { a.workOpens = append(a.workOpens, id) }
+func (a *fakeApp) OpenSessionAnywhere(id string)             { a.workOpens = append(a.workOpens, id) }
 func (a *fakeApp) StopWorkSession(id string)                 { a.workStops = append(a.workStops, id) }
 func (a *fakeApp) SetWorkSessionShowInSessions(id string, show bool) {
 	a.workMoves = append(a.workMoves, fmt.Sprint(id, " ", show))
@@ -202,9 +220,9 @@ func (a *fakeApp) OpenMeeting() { a.shown, a.meeting, a.opened = "", true, appen
 func (a *fakeApp) OpenFile(_, folder, name string) {
 	a.files = append(a.files, folder+" "+name)
 }
-func (a *fakeApp) InMeeting() bool             { return a.meeting }
-func (a *fakeApp) ShownChat() string           { return a.shown }
-func (a *fakeApp) Doing(string) (string, bool) { return a.step, a.thinking }
+func (a *fakeApp) InMeeting() bool          { return a.meeting }
+func (a *fakeApp) ShownChat() string        { return a.shown }
+func (a *fakeApp) BotNow(string) kit.BotNow { return a.now }
 func (a *fakeApp) RenderMarkdown(c *ui.Context, text string) {
 	ui.Text(c, text).FontSize(13).LineHeight(1.5)
 }
@@ -263,7 +281,7 @@ func show(t *testing.T, app *fakeApp, ctl *Controller, chatID string) *ui.Tester
 			})
 		})
 		ctl.RenderOverlays(c, p)
-	}, 1080, 720)
+	}, 1080, 960)
 	frames(tt)
 	return tt
 }
@@ -284,7 +302,7 @@ func showPhone(app *fakeApp, ctl *Controller) *ui.Tester {
 			}
 		})
 		ctl.RenderOverlays(c, p)
-	}, 375, 780)
+	}, 375, 900)
 	frames(tt)
 	return tt
 }

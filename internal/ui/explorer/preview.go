@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"context"
 	"strings"
 	"time"
 
@@ -32,10 +31,10 @@ func (ex *Controller) openFilePreviewFromBlock(sourceBlockID, projectRoot string
 		return
 	}
 	if target.ServerID == "" {
-		target.ServerID = ex.host.FileServerID(sourceID, target.Path)
+		target.ServerID, target.OtherServerID = ex.host.FileServers(sourceID, target.Path)
 	}
 	if target.IsDir {
-		ex.openExplorerInWorkspaceForServer(sourceBlockID, target.Path, target.ServerID)
+		ex.openExplorerInWorkspaceForServer(sourceBlockID, target.Path, target.ServerID, target.OtherServerID)
 		return
 	}
 	if ex.host.OpenFileInRightPanel(rpID, projectRoot, target) {
@@ -72,18 +71,20 @@ const (
 	fileKindError
 )
 
-// loadArrival says how freshly read content takes over the pane.
-type loadArrival uint8
-
-const (
-	arriveAtTarget loadArrival = iota // at the requested line, or the top
-	arriveAsSource                    // the same, in source view
-	arriveInPlace                     // the file already on screen: keep the reader's place
-)
+// filePreviewElsewhere is where a pane's file can be when its computer does not
+// have it, see kit.FilePreviewTarget.
+type filePreviewElsewhere struct {
+	serverID string
+	attached bool
+	// first says that the pane was opened for serverID, and shows the file of
+	// the other computer because that one has it.
+	first bool
+}
 
 type filePreviewPane struct {
 	blockID           string
 	serverID          string
+	elsewhere         filePreviewElsewhere
 	path              string
 	projectRoot       string
 	turnDiffSessionID string
@@ -91,12 +92,9 @@ type filePreviewPane struct {
 	targetLine        int
 	targetEndLine     int
 	targetCol         int
-	arrival           loadArrival
 	pendingJumpSeq    uint64
 	appliedJumpSeq    uint64
-	loadGen           uint64
-	loadCancel        context.CancelFunc
-	loading           bool
+	load              fpLoadState
 	kind              fileContentKind
 	errText           string
 	fileSize          int64

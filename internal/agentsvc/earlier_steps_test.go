@@ -63,11 +63,10 @@ func (h *hugeTurnTransport) handle(_ context.Context, req agentsvc.MockJSONRPCRe
 	return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 }
 
-// A turn too large for one page arrives as its prompt and newest steps, and
-// the pages before them reach every other step once.
-func TestAHugeTurnLoadsNewestStepsFirst(t *testing.T) {
-	const steps = 3000
-	tr := &hugeTurnTransport{steps: steps, answerBytes: 4096}
+// hugeTurnChat opens a chat with one turn of that many steps.
+func hugeTurnChat(t *testing.T, steps, answerBytes int) (svc *agentsvc.Service, sessionID string) {
+	t.Helper()
+	tr := &hugeTurnTransport{steps: steps, answerBytes: answerBytes}
 	tr.codexMockTransport.onSend = tr.handle
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "repo")
@@ -98,9 +97,50 @@ func TestAHugeTurnLoadsNewestStepsFirst(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return svc, sess.ID
+}
+
+// Steps asked for together come in one reply that stays small: those that do
+// not fit wait until someone opens them, and then come whole.
+func TestSeveralStepsComeInOneReply(t *testing.T) {
+	ctx := context.Background()
+	ids := make([]string, 200)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("step-%05d", i+1)
+	}
+	for _, tc := range []struct{ bytes, asked, want int }{
+		{4 << 10, 3, 3},
+		{4 << 10, 200, 125},
+		{100 << 10, 2, 0},
+	} {
+		svc, sessionID := hugeTurnChat(t, len(ids), tc.bytes)
+		got, err := svc.LoadItemDetails(ctx, sessionID, "turn-huge", ids[:tc.asked]...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Items) != tc.want {
+			t.Errorf("%d of %d steps of %d KB came, want %d", len(got.Items), tc.asked, tc.bytes>>10, tc.want)
+		}
+		for i, it := range got.Items {
+			if it.ID != ids[i] || len(it.Text) != tc.bytes || it.DetailTruncated {
+				t.Fatalf("step %d is %s with %d bytes, closed %v", i, it.ID, len(it.Text), it.DetailTruncated)
+			}
+		}
+		one, err := svc.LoadItemDetails(ctx, sessionID, "turn-huge", ids[0])
+		if err != nil || one.ItemID != ids[0] || len(one.Item.Text) != tc.bytes || len(one.Items) != 0 {
+			t.Errorf("one step came as %q with %d bytes and %d others: %v", one.ItemID, len(one.Item.Text), len(one.Items), err)
+		}
+	}
+}
+
+// A turn too large for one page arrives as its prompt and newest steps, and
+// the pages before them reach every other step once.
+func TestAHugeTurnLoadsNewestStepsFirst(t *testing.T) {
+	const steps = 3000
+	svc, sessionID := hugeTurnChat(t, steps, 4096)
 	ctx := context.Background()
 
-	opened, err := svc.HydrateSession(ctx, sess.ID)
+	opened, err := svc.HydrateSession(ctx, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +151,7 @@ func TestAHugeTurnLoadsNewestStepsFirst(t *testing.T) {
 	if turn.Items[0].ID != "prompt" || turn.Items[len(turn.Items)-1].ID != fmt.Sprintf("step-%05d", steps) {
 		t.Fatalf("opened from %s to %s, want the prompt and the newest steps", turn.Items[0].ID, turn.Items[len(turn.Items)-1].ID)
 	}
-	if size := agentsvc.TurnWireBytes(turn); size > agentsvc.HydratePageBytes()+64<<10 {
+	if size := agentsvc.TestTurnWireBytes(turn); size > agentsvc.TestPageBytes+64<<10 {
 		t.Fatalf("opened turn is %d bytes", size)
 	}
 
@@ -121,14 +161,14 @@ func TestAHugeTurnLoadsNewestStepsFirst(t *testing.T) {
 	}
 	before, pages := turn.EarlierStepsBefore, 0
 	for before != "" {
-		page, err := svc.LoadEarlierSteps(ctx, sess.ID, "turn-huge", before)
+		page, err := svc.LoadEarlierSteps(ctx, sessionID, "turn-huge", before)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if page.BeforeItemID != before || len(page.Turns) != 1 || len(page.Turns[0].Items) == 0 {
 			t.Fatalf("page before %s = %+v", before, page.BeforeItemID)
 		}
-		if size := agentsvc.TurnWireBytes(page.Turns[0]); size > agentsvc.HydratePageBytes()+64<<10 {
+		if size := agentsvc.TestTurnWireBytes(page.Turns[0]); size > agentsvc.TestPageBytes+64<<10 {
 			t.Fatalf("page before %s is %d bytes", before, size)
 		}
 		var ids []string
@@ -161,9 +201,9 @@ func TestFitTurnsKeepsStepsToShow(t *testing.T) {
 		items = append(items, agentproto.TurnItem{ID: fmt.Sprintf("s%d", i), Kind: "assistant", Text: strings.Repeat("z", 256<<10)})
 	}
 	turns := []agentproto.HydrateTurn{{TurnID: "t", Items: items}}
-	fitted := agentsvc.FitTurns(turns)
-	if len(fitted[0].Items) != 21 || fitted[0].EarlierStepsBefore != "s20" {
-		t.Fatalf("items=%d before=%q, want the prompt and 20 steps from s20", len(fitted[0].Items), fitted[0].EarlierStepsBefore)
+	fitted := agentsvc.TestFitTurns(turns, agentsvc.TestPageBytes)
+	if len(fitted[0].Items) != 21 || fitted[0].EarlierStepsBefore != "s20" || fitted[0].ItemCount != 41 {
+		t.Fatalf("items=%d of %d before=%q, want the prompt and 20 steps from s20 of 41", len(fitted[0].Items), fitted[0].ItemCount, fitted[0].EarlierStepsBefore)
 	}
 	if len(turns[0].Items) != 41 || turns[0].EarlierStepsBefore != "" {
 		t.Fatal("the turns given must be left as they are")
@@ -181,31 +221,8 @@ func TestFitTurnsBoundsTheStepsOfAPage(t *testing.T) {
 		}
 		items = append(items, agentproto.TurnItem{ID: fmt.Sprintf("s%d", i), Kind: kind})
 	}
-	fitted := agentsvc.FitTurns([]agentproto.HydrateTurn{{TurnID: "t", Items: items}})
+	fitted := agentsvc.TestFitTurns([]agentproto.HydrateTurn{{TurnID: "t", Items: items}}, agentsvc.TestPageBytes)
 	if len(fitted[0].Items) != 1+501 || fitted[0].EarlierStepsBefore != "s699" {
 		t.Fatalf("items=%d before=%q, want the prompt and 501 steps from s699", len(fitted[0].Items), fitted[0].EarlierStepsBefore)
-	}
-}
-
-// Scrolled-back history is shortened, except what the view draws from it and
-// what is still running.
-func TestCompactHistoryKeepsCardsAndRunningSteps(t *testing.T) {
-	ref := `{"kong_ui":1,"title":"Sales","html":"` + strings.Repeat("a", 600) + `"}`
-	long := strings.Repeat("x", 8<<10)
-	turns := []agentproto.HydrateTurn{{TurnID: "t", Items: []agentproto.TurnItem{
-		{ID: "card", Kind: "mcp_tool", Status: "completed", Output: ref},
-		{ID: "bulk", Kind: "mcp_tool", Status: "completed", Output: long},
-		{ID: "running", Kind: "command", Status: "running", Output: long},
-	}}}
-	agentsvc.CompactHistoricalTurnTraces(turns)
-	got := turns[0].Items
-	if got[0].Output != ref || got[0].DetailTruncated {
-		t.Fatalf("card ref cut to %d bytes", len(got[0].Output))
-	}
-	if got[1].Output != "" || !got[1].DetailTruncated {
-		t.Fatalf("long tool result kept: %d bytes", len(got[1].Output))
-	}
-	if got[2].Output != long {
-		t.Fatalf("running output cut to %d bytes", len(got[2].Output))
 	}
 }

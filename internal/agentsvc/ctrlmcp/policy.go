@@ -17,6 +17,12 @@ const (
 	ToolGoalComplete     = agentproto.CtrlMCPToolGoalComplete
 	ToolBotReport        = agentproto.CtrlMCPToolBotReport
 	ToolBotOffer         = agentproto.CtrlMCPToolBotOffer
+	ToolBotReact         = agentproto.CtrlMCPToolBotReact
+	ToolBotProgress      = agentproto.CtrlMCPToolBotProgress
+	ToolBotMemory        = agentproto.CtrlMCPToolBotMemory
+	ToolBotLife          = agentproto.CtrlMCPToolBotLife
+	ToolBotPhoto         = agentproto.CtrlMCPToolBotPhoto
+	ToolBotVoice         = agentproto.CtrlMCPToolBotVoice
 	ToolBotRoutine       = agentproto.CtrlMCPToolBotRoutine
 	ToolBotApps          = agentproto.CtrlMCPToolBotApps
 	ToolBotAppCall       = agentproto.CtrlMCPToolBotAppCall
@@ -349,6 +355,7 @@ func allBuiltInToolDecls() []ToolDecl {
 	base = append(base, builtInBotToolDecls()...)
 	base = append(base, browserToolDecls()...)
 	base = append(base, roomToolDecls()...)
+	base = append(base, issueToolDecls()...)
 	base = append(base, builtInSessionToolDecls()...)
 	base = append(base, builtInServiceToolDecls()...)
 	base = append(base, builtInUIToolDecls()...)

@@ -14,12 +14,11 @@ import (
 type viewerDiagState struct {
 	attachedAt       time.Time
 	lastSummaryAt    time.Time
-	lastAdaptAt      time.Time
+	lastLimitsAt     time.Time
 	lastQueueDropLog time.Time
 	lastCapDiagAt    time.Time
-	lastDec          remotertp.StreamProtectionDecision
+	lastLimits       remotertp.StreamLimits
 	lastRelay        bool
-	hasAdapt         bool
 	detachedOnce     bool
 	// capDiag holds the previous native counter snapshot so each summary logs
 	// what changed in this interval instead of lifetime totals.
@@ -48,6 +47,7 @@ type viewerDiagState struct {
 	sumKFReqQDrop       uint64
 	sumKFReqSuppressed  uint64
 	sumQPurged          uint64
+	sumSender           remotertp.SenderStats
 	prevQMaxLen         int
 	prevKFWaitUsMax     int64
 	prevInputQueueUsMax int64
@@ -64,97 +64,90 @@ func (v *remoteHostViewer) noteKeyframeReqLocked(source string) {
 	}
 }
 
-func (v *remoteHostViewer) logStreamAttached(
-	cfg remotertp.RemoteHostStreamConfigMessage,
-	isRelay bool,
-	rttMs int64,
-	initialBps int,
-) {
-	if v == nil || v.mgr == nil || v.mgr.logger == nil {
+func (v *remoteHostViewer) logStreamAttached(cfg remotertp.RemoteHostStreamConfigMessage) {
+	if v.mgr.logger == nil {
 		return
 	}
 	now := time.Now()
 	v.mu.Lock()
 	v.diag.attachedAt = now
 	v.diag.lastSummaryAt = now
+	sender := v.rtp
 	v.mu.Unlock()
-	transport := cfg.Transport
-	if transport == "" {
-		transport = "ws_frames"
+	fields := map[string]any{
+		"session_id": v.sessionID,
+		"transport":  cfg.Transport,
+		"codec":      cfg.Codec,
+		"width":      cfg.Width,
+		"height":     cfg.Height,
+		"fps":        cfg.FPS,
 	}
-	logServerDiagnostic(v.mgr.logger, "remotehost", "stream_attached", map[string]any{
-		"session_id":  v.sessionID,
-		"transport":   transport,
-		"codec":       cfg.Codec,
-		"width":       cfg.Width,
-		"height":      cfg.Height,
-		"fps":         cfg.FPS,
-		"is_relay":    isRelay,
-		"rtt_ms":      rttMs,
-		"initial_bps": initialBps,
-	})
+	if cfg.Transport == "" {
+		fields["transport"] = "ws_frames"
+	}
+	if sender != nil {
+		st := sender.Stats()
+		fields["is_relay"] = st.Relay
+		fields["rtt_ms"] = tenthMs(st.RoundTrip)
+		fields["initial_bps"] = st.Limits.BitrateBps
+		fields["link_bps"] = st.LinkBps
+	}
+	logServerDiagnostic(v.mgr.logger, "remotehost", "stream_attached", fields)
 }
 
-func (v *remoteHostViewer) logAdaptDecision(dec remotertp.StreamProtectionDecision) {
-	if v == nil || v.mgr == nil || v.mgr.logger == nil || v.rtp == nil {
+func tenthMs(d time.Duration) float64 { return math.Round(float64(d)/1e5) / 10 }
+
+// logLimits records what the encoder is told when it differs clearly from the
+// last record.
+func (v *remoteHostViewer) logLimits(limits remotertp.StreamLimits) {
+	if v.mgr.logger == nil {
 		return
 	}
-	snap := v.rtp.DiagSnapshot(dec)
-	now := time.Now()
-
 	v.mu.Lock()
-	prev := v.diag.lastDec
-	prevRelay := v.diag.lastRelay
-	hasPrev := v.diag.hasAdapt
-	lastAt := v.diag.lastAdaptAt
-
-	structuralChange := !hasPrev ||
-		dec.CongestionState != prev.CongestionState ||
-		snap.IsRelay != prevRelay ||
-		dec.TargetMaxFPS != prev.TargetMaxFPS ||
-		math.Abs(dec.TargetScale-prev.TargetScale) >= 0.01
-
-	bitrateDelta := false
-	if prev.VideoBitrateBps > 0 && now.Sub(lastAt) >= time.Second {
-		diff := dec.VideoBitrateBps - prev.VideoBitrateBps
-		if diff < 0 {
-			diff = -diff
-		}
-		bitrateDelta = diff*100 >= prev.VideoBitrateBps*15
+	sender := v.rtp
+	v.mu.Unlock()
+	if sender == nil {
+		return
 	}
-	if !structuralChange && !bitrateDelta {
+	st := sender.Stats()
+	now := time.Now()
+	v.mu.Lock()
+	prev := v.diag.lastLimits
+	moved := prev.BitrateBps == 0 || (now.Sub(v.diag.lastLimitsAt) >= time.Second &&
+		math.Abs(float64(limits.BitrateBps-prev.BitrateBps)) >= 0.15*float64(prev.BitrateBps))
+	if !moved && limits.State == prev.State && limits.MaxFPS == prev.MaxFPS && limits.Scale == prev.Scale && st.Relay == v.diag.lastRelay {
 		v.mu.Unlock()
 		return
 	}
-	v.diag.hasAdapt = true
-	v.diag.lastDec = dec
-	v.diag.lastRelay = snap.IsRelay
-	v.diag.lastAdaptAt = now
+	v.diag.lastLimits = limits
+	v.diag.lastRelay = st.Relay
+	v.diag.lastLimitsAt = now
 	v.mu.Unlock()
-
-	logServerDiagnostic(v.mgr.logger, "remotehost", "adapt_changed", map[string]any{
-		"session_id":  v.sessionID,
-		"rtt_ms":      snap.RTTMs,
-		"min_rtt_ms":  math.Round(snap.MinRTTMs*10) / 10,
-		"loss_pct":    math.Round(snap.LossPct*100) / 100,
-		"sent_pkts":   snap.SentPackets,
-		"nacks":       snap.NACKs,
-		"send_kbps":   snap.SendKbps,
-		"gcc_bps":     snap.RawGCCBps,
-		"guarded_bps": snap.GuardedBps,
-		"video_bps":   dec.VideoBitrateBps,
-		"broken_bps":  snap.BrokenBps,
-		"r":           math.Round(dec.PearsonR*100) / 100,
-		"state":       snap.CongestionState,
-		"fec_rows":    snap.FECRows,
-		"scale":       dec.TargetScale,
-		"max_fps":     dec.TargetMaxFPS,
-		"is_relay":    snap.IsRelay,
-	})
+	fields := senderFields(st)
+	fields["session_id"] = v.sessionID
+	logServerDiagnostic(v.mgr.logger, "remotehost", "limits_changed", fields)
 }
 
-func (v *remoteHostViewer) noteQueueDropLocked(now time.Time) (bool, uint64) {
-	v.diag.qDrops++
+// senderFields names what a sender knows about its road and its rate.
+func senderFields(st remotertp.SenderStats) map[string]any {
+	return map[string]any{
+		"rtt_ms":      tenthMs(st.RoundTrip),
+		"is_relay":    st.Relay,
+		"loss_pct":    math.Round(st.Loss*1e4) / 100,
+		"link_kbps":   st.LinkBps / 1000,
+		"road_kbps":   st.KneeBps / 1000,
+		"rate_kbps":   st.RateBps / 1000,
+		"target_kbps": st.Limits.BitrateBps / 1000,
+		"max_fps":     st.Limits.MaxFPS,
+		"scale":       st.Limits.Scale,
+		"state":       st.Limits.State,
+	}
+}
+
+// noteQueueDropLocked counts pictures that never reached the road and reports
+// whether to record it now.
+func (v *remoteHostViewer) noteQueueDropLocked(now time.Time, pictures int) (bool, uint64) {
+	v.diag.qDrops += uint64(pictures)
 	if !v.diag.lastQueueDropLog.IsZero() && now.Sub(v.diag.lastQueueDropLog) < 2*time.Second {
 		return false, v.diag.qDrops
 	}
@@ -162,16 +155,13 @@ func (v *remoteHostViewer) noteQueueDropLocked(now time.Time) (bool, uint64) {
 	return true, v.diag.qDrops
 }
 
-func (v *remoteHostViewer) emitQueueDrop(qLen int, qBytes int64, waitIDR bool, totalDrops uint64, purged int) {
-	if v == nil || v.mgr == nil || v.mgr.logger == nil {
+func (v *remoteHostViewer) emitQueueDrop(purged int, totalDrops uint64) {
+	if v.mgr.logger == nil {
 		return
 	}
 	logServerDiagnostic(v.mgr.logger, "remotehost", "queue_drop", map[string]any{
 		"session_id":  v.sessionID,
-		"q_len":       qLen,
-		"q_bytes":     qBytes,
 		"purged":      purged,
-		"wait_idr":    waitIDR,
 		"total_drops": totalDrops,
 	})
 }
@@ -217,8 +207,6 @@ func (v *remoteHostViewer) logStreamSummary() {
 	v.diag.sumKFReqSuppressed = v.diag.kfReqSuppressed
 	v.diag.sumQPurged = v.diag.qPurged
 	v.diag.lastSummaryAt = now
-	dec := v.diag.lastDec
-	lastDec := v.lastDec
 	capUs := v.lastCaptureUs
 	encUs := v.lastEncodeUs
 	qLen := len(v.q)
@@ -238,13 +226,9 @@ func (v *remoteHostViewer) logStreamSummary() {
 		inputQueueMs = math.Round(float64(v.diag.inputQueueUsMax)/100.0) / 10
 		v.diag.prevInputQueueUsMax = v.diag.inputQueueUsMax
 	}
-	rtpSender := v.rtp
-	mgr := v.mgr
+	sender := v.rtp
 	v.mu.Unlock()
 
-	if lastDec.VideoBitrateBps > 0 {
-		dec = lastDec
-	}
 	var sentFPS, sendKbps float64
 	if elapsed > 0.1 {
 		sentFPS = math.Round((float64(dFrames)/elapsed)*10) / 10
@@ -269,28 +253,28 @@ func (v *remoteHostViewer) logStreamSummary() {
 		"kf_dedup":    dKFDedup,
 		"q_purged":    dQPurged,
 	}
-	if rtpSender != nil {
-		snap := rtpSender.DiagSnapshot(dec)
-		fields["rtt_ms"] = snap.RTTMs
-		fields["min_rtt_ms"] = math.Round(snap.MinRTTMs*10) / 10
-		fields["is_relay"] = snap.IsRelay
-		fields["pace_ms"] = math.Round(float64(snap.PacerUs)/100.0) / 10
-		fields["target_kbps"] = snap.VideoBps / 1000
-		fields["broken_kbps"] = snap.BrokenBps / 1000
-		fields["loss_pct"] = math.Round(snap.LossPct*100) / 100
-		fields["nacks"] = snap.NACKs
-		fields["fec_rows"] = snap.FECRows
-		fields["state"] = snap.CongestionState
-		fields["scale"] = dec.TargetScale
-		fields["max_fps"] = dec.TargetMaxFPS
-	}
-	if mgr != nil {
-		effBps, effFPS, effScale := mgr.EffectiveLimits(v.sessionID)
-		if effBps > 0 || effFPS > 0 || effScale > 0 {
-			fields["eff_kbps"] = effBps / 1000
-			fields["eff_fps"] = effFPS
-			fields["eff_scale"] = effScale
+	if sender != nil {
+		st := sender.Stats()
+		v.mu.Lock()
+		was := v.diag.sumSender
+		v.diag.sumSender = st
+		v.mu.Unlock()
+		for k, val := range senderFields(st) {
+			fields[k] = val
 		}
+		fields["wait_ms"] = math.Round(float64(st.WaitUs)/100) / 10
+		fields["packets"] = st.Packets - was.Packets
+		fields["parity"] = st.Parity - was.Parity
+		fields["asked_again"] = st.Asked - was.Asked
+		fields["holds"] = st.Holds - was.Holds
+		fields["held_ms"] = (st.Held - was.Held).Milliseconds()
+	}
+	if limits := v.mgr.EffectiveLimits(v.sessionID); limits.BitrateBps > 0 {
+		fields["eff_kbps"] = limits.BitrateBps / 1000
+		fields["eff_fps"] = limits.MaxFPS
+		fields["eff_scale"] = limits.Scale
+		fields["road_fps"] = limits.RoadFPS
+		fields["road_scale"] = limits.RoadScale
 	}
 	logServerDiagnostic(v.mgr.logger, "remotehost", "stream_summary", fields)
 }

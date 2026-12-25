@@ -92,21 +92,10 @@ func isSameAppleCloudAccount(storedScope, currentScope, legacyScope string) bool
 	return false
 }
 
-func (s *Server) handleICloudSync(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	s.mu.Lock()
-	reg := s.meshSync.meshRegistrar
-	s.mu.Unlock()
-	if reg == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "published": false})
-		return
-	}
-	if err := reg.syncNow(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "published": true})
+// handleICloudSync has the registrar look at iCloud again. It answers at once:
+// iCloud can take half a minute, and what is new there reaches everyone by the
+// events of the devices list.
+func (s *Server) handleICloudSync(w http.ResponseWriter, _ *http.Request) {
+	s.wakeICloudMesh()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/kongproto"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,34 +84,41 @@ func (m *RemoteHostManager) EnsureVirtualDisplay(ctx context.Context, subj remot
 	if !ok {
 		return kongproto.RemoteHostDisplay{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, "Virtual displays are unavailable on this host.")
 	}
+	m.virtualDisplay.calls.Lock()
+	defer m.virtualDisplay.calls.Unlock()
 	disp, err := vb.EnsureVirtualDisplay(ctx, width, height, hidpi)
 	if err != nil {
 		return kongproto.RemoteHostDisplay{}, err
 	}
 	m.mu.Lock()
-	m.virtualDisplayID = disp.ID
-	m.virtualDisplayOwner = subj.key
-	m.virtualDisplayCreatedAt = m.now()
+	m.virtualDisplay.id, m.virtualDisplay.madeAt = disp.ID, m.now()
 	m.mu.Unlock()
 	return disp, nil
 }
 
-// DestroyVirtualDisplay tears down Kong's session-scoped virtual display.
-func (m *RemoteHostManager) DestroyVirtualDisplay(ctx context.Context, subj remoteHostSubject) error {
+// DestroyVirtualDisplay removes the display that Kong made and returns those
+// that are there then. The system takes a moment to bring a real one back.
+func (m *RemoteHostManager) DestroyVirtualDisplay(ctx context.Context, subj remoteHostSubject) ([]kongproto.RemoteHostDisplay, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
-		return err
+		return nil, err
 	}
-	m.mu.Lock()
-	backend := m.env.Backend
-	m.virtualDisplayID = 0
-	m.virtualDisplayOwner = ""
-	m.virtualDisplayCreatedAt = time.Time{}
-	m.mu.Unlock()
-	vb, ok := backend.(remoteHostVirtualDisplayBackend)
-	if !ok {
-		return nil
+	if err := m.removeVirtualDisplay(ctx); err != nil {
+		return nil, err
 	}
-	return vb.DestroyVirtualDisplay(ctx)
+	for until := time.Now().Add(displaysReturnWait); ; {
+		displays, err := m.Displays(ctx, subj)
+		if err != nil {
+			return nil, nil // the viewer asks for them itself
+		}
+		if slices.ContainsFunc(displays, func(d kongproto.RemoteHostDisplay) bool { return !d.MadeByKong() }) || !time.Now().Before(until) {
+			return displays, nil
+		}
+		select {
+		case <-ctx.Done():
+			return displays, nil
+		case <-time.After(displaysReturnEvery):
+		}
+	}
 }
 
 func (m *RemoteHostManager) Apps(ctx context.Context, subj remoteHostSubject) ([]kongproto.RemoteHostApp, error) {
@@ -209,37 +217,71 @@ func (m *RemoteHostManager) RestoreWindows(ctx context.Context, subj remoteHostS
 	return wb.RestoreWindows(ctx)
 }
 
-func (m *RemoteHostManager) cleanupOrphanVirtualDisplay(force bool) {
+// removeVirtualDisplay removes the display that Kong made, if there is one.
+func (m *RemoteHostManager) removeVirtualDisplay(ctx context.Context) error {
+	m.virtualDisplay.calls.Lock()
+	defer m.virtualDisplay.calls.Unlock()
 	m.mu.Lock()
-	vdID := m.virtualDisplayID
-	if vdID == 0 {
-		m.mu.Unlock()
+	m.virtualDisplay.id = 0
+	vb, ok := m.env.Backend.(remoteHostVirtualDisplayBackend)
+	m.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	return vb.DestroyVirtualDisplay(ctx)
+}
+
+// dropOrphanVirtualDisplay removes the display that Kong made once nobody looks
+// at it. The system takes seconds for that, which no request waits for.
+func (m *RemoteHostManager) dropOrphanVirtualDisplay() {
+	m.mu.Lock()
+	orphan := m.virtualDisplayOrphanedLocked()
+	m.mu.Unlock()
+	if !orphan {
 		return
 	}
-	backend := m.env.Backend
-	if !force {
-		for _, s := range m.sessions {
-			if s.state != remoteHostStateClosed && s.target.Kind == "display" && s.target.DisplayID == vdID {
-				m.mu.Unlock()
-				return
-			}
+	go func() {
+		m.virtualDisplay.calls.Lock()
+		defer m.virtualDisplay.calls.Unlock()
+		m.mu.Lock()
+		// It may have been removed, or made anew, since.
+		orphan := m.virtualDisplayOrphanedLocked()
+		if orphan {
+			m.virtualDisplay.id = 0
 		}
-		// Keep a short grace window right after ensure so the client's
-		// immediate remoteHost.capture.start RPC can attach to the new display.
-		if !m.virtualDisplayCreatedAt.IsZero() && m.now().Sub(m.virtualDisplayCreatedAt) < 15*time.Second {
-			m.mu.Unlock()
+		vb, ok := m.env.Backend.(remoteHostVirtualDisplayBackend)
+		m.mu.Unlock()
+		if !orphan || !ok {
 			return
 		}
-	}
-	m.virtualDisplayID = 0
-	m.virtualDisplayOwner = ""
-	m.virtualDisplayCreatedAt = time.Time{}
-	m.mu.Unlock()
-	if vb, ok := backend.(remoteHostVirtualDisplayBackend); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), virtualDisplayRemovalLimit)
+		defer cancel()
 		_ = vb.DestroyVirtualDisplay(ctx)
-		cancel()
+	}()
+}
+
+const (
+	virtualDisplayRemovalLimit = 3 * time.Second
+	// displaysReturnWait is how long a real display may take to come back once
+	// Kong's own is gone, looked at every displaysReturnEvery.
+	displaysReturnWait  = 2 * time.Second
+	displaysReturnEvery = 50 * time.Millisecond
+	// virtualDisplayGrace is how long a viewer has to begin showing the display
+	// it asked for.
+	virtualDisplayGrace = 15 * time.Second
+)
+
+func (m *RemoteHostManager) virtualDisplayOrphanedLocked() bool {
+	vd := &m.virtualDisplay
+	if vd.id == 0 || m.now().Sub(vd.madeAt) < virtualDisplayGrace {
+		return false
 	}
+	for _, s := range m.sessions {
+		if s.state != remoteHostStateClosed && s.target.Kind == "display" && s.target.DisplayID == vd.id {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateControlLease checks that the caller holds an active control lease
@@ -312,33 +354,6 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 			m.mu.Unlock()
 			m.postStateChange()
 			return "", 0, kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
-		}
-	}
-	if !m.indState.indicatorShown {
-		m.mu.Unlock()
-		// Menu bar indicator is best-effort; never block control if unavailable.
-		_ = m.ensureIndicatorShown(kongproto.RemoteHostIndicatorSummary{Controllers: []string{subj.label}})
-		m.mu.Lock()
-		now = m.now()
-		m.pruneSessionsLocked()
-		sess = m.sessions[sessionID]
-		if sess == nil || sess.state != remoteHostStateConnected || sess.viewer == nil {
-			m.mu.Unlock()
-			m.postStateChange()
-			return "", 0, kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseRequired, "Open a connected display session first.")
-		}
-		if sess.owner.key != subj.key {
-			m.mu.Unlock()
-			m.postStateChange()
-			return "", 0, kongproto.RemoteHostAPIError(kongproto.ErrCodeInvalidTicket, "This session belongs to another device.")
-		}
-		m.supersedeSameSubjectLeasesLocked(subj, sessionID)
-		for _, other := range m.leases {
-			if other.sessionID != sessionID {
-				m.mu.Unlock()
-				m.postStateChange()
-				return "", 0, kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
-			}
 		}
 	}
 	if m.leaseFile != nil {
@@ -512,8 +527,8 @@ func (m *RemoteHostManager) flushInputReleases() {
 
 func (m *RemoteHostManager) postStateChange() {
 	m.flushInputReleases()
-	m.cleanupOrphanVirtualDisplay(false)
-	m.syncIndicator()
+	m.dropOrphanVirtualDisplay()
+	m.updateIndicator()
 }
 
 func (m *RemoteHostManager) activeLeaseLocked(sessionID, leaseID string) *remoteHostLease {
@@ -543,76 +558,63 @@ func (m *RemoteHostManager) TouchLease(sessionID, leaseID string) {
 
 // --- indicator ---
 
-func (m *RemoteHostManager) ensureIndicatorShown(fallback kongproto.RemoteHostIndicatorSummary) error {
-	m.indState.indicatorMu.Lock()
-	defer m.indState.indicatorMu.Unlock()
-	m.mu.Lock()
-	ind := m.env.Indicator
-	shown := m.indState.indicatorShown
-	summary := m.indicatorSummaryLocked()
-	m.mu.Unlock()
-	if ind == nil {
-		return kongproto.RemoteHostAPIError(kongproto.ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
-	}
-	if shown {
-		return nil
-	}
-	if len(summary.Viewers) == 0 && len(summary.Controllers) == 0 {
-		summary = fallback
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	err := ind.Show(ctx, summary)
-	cancel()
-	m.mu.Lock()
-	if err != nil {
-		m.indState.indicatorReady = false
-		m.indState.indicatorShown = false
-		m.mu.Unlock()
-		return kongproto.RemoteHostAPIError(kongproto.ErrCodeIndicatorUnavailable, "The sharing indicator could not be shown.")
-	}
-	m.indState.indicatorReady = true
-	m.indState.indicatorShown = true
-	m.indState.indicatorKey = remoteHostIndicatorKey(summary)
-	m.mu.Unlock()
-	return nil
-}
-
-func (m *RemoteHostManager) syncIndicator() {
-	m.indState.indicatorMu.Lock()
-	defer m.indState.indicatorMu.Unlock()
-	m.mu.Lock()
-	ind := m.env.Indicator
-	if ind == nil {
-		m.mu.Unlock()
+// updateIndicator brings the menu bar item in line with who looks at this
+// computer and who controls it. Drawing it may take a while, or fail, so it
+// happens on its own: no picture, click or key waits for it.
+func (m *RemoteHostManager) updateIndicator() {
+	if m.indState.indicatorDue.Swap(true) {
 		return
 	}
+	go func() {
+		m.indState.indicatorMu.Lock()
+		defer m.indState.indicatorMu.Unlock()
+		m.indState.indicatorDue.Store(false)
+		m.drawIndicator()
+	}()
+}
+
+// drawIndicator runs with indicatorMu held.
+func (m *RemoteHostManager) drawIndicator() {
+	m.mu.Lock()
+	ind := m.env.Indicator
 	shown := m.indState.indicatorShown
-	summary := m.indicatorSummaryLocked()
-	if len(summary.Viewers) == 0 && len(summary.Controllers) == 0 {
+	summary, needed := m.indicatorSummaryLocked()
+	key := remoteHostIndicatorKey(summary)
+	idle := len(summary.Viewers) == 0 && len(summary.Controllers) == 0
+	current := key == m.indState.indicatorKey
+	if idle {
 		// Hiding the menu-bar item when nothing is shared says nothing about
 		// whether the local stop entry can be created. indicatorReady is owned
 		// by the UI layer through SetIndicatorReady/InvalidateIndicator.
 		m.indState.indicatorShown = false
 		m.indState.indicatorKey = ""
-		m.mu.Unlock()
+	}
+	m.mu.Unlock()
+	switch {
+	case ind == nil:
+	case idle:
 		if shown {
 			ind.Hide()
 		}
-		return
-	}
-	if !shown {
+	case !shown:
+		if !needed {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := ind.Show(ctx, summary)
+		cancel()
+		m.mu.Lock()
+		m.indState.indicatorReady = err == nil
+		m.indState.indicatorShown = err == nil
+		m.indState.indicatorKey = key
 		m.mu.Unlock()
-		return
-	}
-	key := remoteHostIndicatorKey(summary)
-	if key == m.indState.indicatorKey {
+	case !current:
+		m.mu.Lock()
+		m.indState.indicatorReady = true
+		m.indState.indicatorKey = key
 		m.mu.Unlock()
-		return
+		ind.Update(summary)
 	}
-	m.indState.indicatorReady = true
-	m.indState.indicatorKey = key
-	m.mu.Unlock()
-	ind.Update(summary)
 }
 
 // remoteHostIndicatorKey builds a stable key for one indicator summary so equal
@@ -622,21 +624,24 @@ func remoteHostIndicatorKey(summary kongproto.RemoteHostIndicatorSummary) string
 	controllers := append([]string(nil), summary.Controllers...)
 	sort.Strings(viewers)
 	sort.Strings(controllers)
-	return strings.Join(viewers, "\x00") + "\x01" + strings.Join(controllers, "\x00")
+	return fmt.Sprintf("%q %q", viewers, controllers)
 }
 
-func (m *RemoteHostManager) indicatorSummaryLocked() kongproto.RemoteHostIndicatorSummary {
-	var summary kongproto.RemoteHostIndicatorSummary
+// indicatorSummaryLocked names who looks at this computer and who controls it.
+// This computer's own app, which may look at it too, needs no menu bar item.
+func (m *RemoteHostManager) indicatorSummaryLocked() (summary kongproto.RemoteHostIndicatorSummary, needed bool) {
 	for _, s := range m.sessions {
 		if s.viewer == nil {
 			continue
 		}
 		summary.Viewers = append(summary.Viewers, s.owner.label)
+		needed = needed || s.owner.isDevice()
 	}
 	for _, l := range m.leases {
 		summary.Controllers = append(summary.Controllers, l.subject.label)
+		needed = true
 	}
-	return summary
+	return summary, needed
 }
 
 // InvalidateIndicator records that the local menu-bar indicator became
@@ -704,7 +709,11 @@ func (m *RemoteHostManager) StopAll(subj remoteHostSubject) error {
 		m.tickets.invalidateAll()
 	}
 	m.mu.Unlock()
-	m.cleanupOrphanVirtualDisplay(isGlobal)
+	if isGlobal {
+		ctx, cancel := context.WithTimeout(context.Background(), virtualDisplayRemovalLimit)
+		defer cancel()
+		_ = m.removeVirtualDisplay(ctx)
+	}
 	m.postStateChange()
 	return nil
 }
@@ -721,8 +730,11 @@ func (m *RemoteHostManager) Close() {
 	}
 	m.mu.Unlock()
 	m.syncKeepAwake()
-	m.cleanupOrphanVirtualDisplay(true)
+	ctx, cancel := context.WithTimeout(context.Background(), virtualDisplayRemovalLimit)
+	defer cancel()
+	_ = m.removeVirtualDisplay(ctx)
 	m.postStateChange()
+	m.audit.writeOut()
 	if m.env.Backend != nil {
 		_ = m.env.Backend.Close()
 	}

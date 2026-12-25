@@ -26,6 +26,8 @@ mod win_service;
 #[cfg(target_os = "windows")]
 mod win_system;
 #[cfg(target_os = "windows")]
+mod win_video_maker;
+#[cfg(target_os = "windows")]
 mod win_virtual_display;
 #[cfg(target_os = "windows")]
 mod win_wic;
@@ -39,6 +41,17 @@ pub fn make_service() -> Result<Arc<dyn Service>, Error> {
     #[cfg(target_os = "windows")]
     {
         win_service::WinHostService::new()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(Error::Unsupported)
+    }
+}
+
+pub fn make_video_maker() -> Result<Arc<dyn VideoMaker>, Error> {
+    #[cfg(target_os = "windows")]
+    {
+        Ok(Arc::new(win_video_maker::FileVideoMaker))
     }
     #[cfg(not(target_os = "windows"))]
     {

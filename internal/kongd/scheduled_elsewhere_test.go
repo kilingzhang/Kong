@@ -170,7 +170,7 @@ func TestAgentsUseScheduledTasksOnOtherComputers(t *testing.T) {
 	}
 
 	// One it makes for its project runs with it, on the project's files.
-	raw, err := p.tool(t, ctx, agent.ID, ctrlmcp.ToolScheduleSave, map[string]any{"title": "Mine", "prompt": "check", "bind_to_current_session": false,
+	raw, err := p.tool(t, ctx, agent.ID, ctrlmcp.ToolScheduleSave, map[string]any{"title": "Mine", "prompt": "check", "run_in": "none",
 		"schedule": map[string]any{"type": "interval", "every_ms": 3600000}})
 	if err != nil {
 		t.Fatal(err)

@@ -362,8 +362,6 @@ func serveComplianceClaudeNDJSON(in io.ReadCloser, out io.WriteCloser) {
 	var (
 		mu              sync.Mutex
 		firstPromptUUID string
-		curModel        = "claude-sonnet-4-6"
-		curEffort       = "medium"
 		steerCh         chan struct {
 			uuid   string
 			prompt string
@@ -399,36 +397,6 @@ func serveComplianceClaudeNDJSON(in io.ReadCloser, out io.WriteCloser) {
 					},
 				})
 				send(map[string]any{"type": "system", "subtype": "init", "session_id": "claude-comp-1"})
-			case "set_model":
-				if m, _ := reqObj["model"].(string); m != "" {
-					mu.Lock()
-					curModel = m
-					mu.Unlock()
-				}
-				send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": reqID, "response": map[string]any{}}})
-			case "apply_flag_settings":
-				if st, ok := reqObj["settings"].(map[string]any); ok {
-					if eff, _ := st["effortLevel"].(string); eff != "" {
-						mu.Lock()
-						curEffort = eff
-						mu.Unlock()
-					}
-				}
-				send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": reqID, "response": map[string]any{}}})
-			case "get_settings":
-				mu.Lock()
-				m, eff := curModel, curEffort
-				mu.Unlock()
-				send(map[string]any{
-					"type": "control_response",
-					"response": map[string]any{
-						"subtype":    "success",
-						"request_id": reqID,
-						"response": map[string]any{
-							"effective": map[string]any{"model": m, "effortLevel": eff, "showThinkingSummaries": true},
-						},
-					},
-				})
 			case "interrupt":
 				send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": reqID, "response": map[string]any{}}})
 				mu.Lock()

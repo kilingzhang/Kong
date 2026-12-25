@@ -178,6 +178,14 @@ const (
 	GestureMouseEdgeWidth = float32(20)
 )
 
+// KeepSidewaysDrag has a control that a finger drags sideways, as a slider,
+// keep those drags on a page that a sideways swipe goes back from. The
+// control itself stays where it is. A strip that scrolls sideways keeps its
+// own without this.
+func KeepSidewaysDrag(control ui.Element) ui.Element {
+	return control.Draggable(nil, ui.DraggableOptions{Axis: ui.Horizontal, Bounds: &ui.Rect{}, Rigid: true})
+}
+
 func PlayTouchHapticSelection(c *ui.Context) {
 	if !PlatformDesktop && HasTouchPointer(c) {
 		mygo.Haptics.Selection()
@@ -242,8 +250,14 @@ func ApplyTouchPressScale(c *ui.Context, el ui.Element, pressedScale float32, di
 
 // ApplyTouchPressScaleTarget drives tactile press-scale compression from
 // pressEl's pressed state while scaling visualEl across both iOS touch and
-// desktop pointers without shrinking pressEl's hit-test bounds.
+// desktop pointers without shrinking pressEl's hit-test bounds. The visual lets
+// the pointer through to pressEl: the engine helps a finger that lands on
+// something that takes no press to the nearest thing that does, and a visual
+// that fills its button would send the finger to what lies around the button.
 func ApplyTouchPressScaleTarget(c *ui.Context, pressEl, visualEl ui.Element, pressedScale float32, disableMotion bool) {
+	if visualEl.Valid() && visualEl != pressEl {
+		visualEl.PassThrough()
+	}
 	if c == nil || disableMotion || !pressEl.Valid() || !visualEl.Valid() {
 		return
 	}

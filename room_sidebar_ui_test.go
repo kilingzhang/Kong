@@ -152,6 +152,7 @@ func TestAHiveRowEndsLikeAnyChatRow(t *testing.T) {
 	if err := d.tt.Click(d.a.msg().NavBack()); err != nil {
 		t.Fatal(err)
 	}
+	d.a.wsCtrl().ShowPhoneSessions()
 	put()
 	shot("phone")
 	same("phone")

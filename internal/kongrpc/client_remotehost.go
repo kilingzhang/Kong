@@ -8,9 +8,6 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/remotertp"
-	"net"
-	"net/url"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,11 +28,10 @@ type recentVideoKeyframe struct {
 }
 
 // RemoteHostStream is one authenticated media connection from a client to a host
-// session. Over Iroh QUIC connections, live video frames arrive over unreliable
-// QUIC datagrams via Pion RTP/NACK/TWCC while this WebSocket BiStream carries
-// control messages and low-latency mouse/keyboard input with zero head-of-line
-// blocking. On non-Iroh routes (LAN/Tailscale/Relay) or JPEG snapshots, it
-// transparently falls back to WebSocket frame delivery.
+// session. Over a device link the pictures and the sound arrive as datagrams
+// (remotertp.RemoteHostRTPReceiver), and this WebSocket carries control
+// messages, clicks and keys. Without a link, and for snapshots, the WebSocket
+// carries the pictures too.
 type RemoteHostStream struct {
 	ws                *WSConn
 	wsWriteMu         sync.Mutex
@@ -71,148 +67,13 @@ type RemoteHostStream struct {
 	background        atomic.Bool
 	lastTelemetry     kongproto.RemoteHostStreamTelemetry
 	done              chan struct{}
+	configured        chan struct{} // closed when the host has described the stream
+	configuredOnce    sync.Once
 	once              sync.Once
 	lastWSReadUnix    atomic.Int64
 	lastPongUnix      atomic.Int64
 	resumeProbeUnix   atomic.Int64
 	inputSender       RemoteHostInputSender
-}
-
-// DialHostStream opens /api/host/stream with the client's own credential, its
-// name (by which a node client's server bridges its media), and a fresh
-// one-time ticket.
-func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (*RemoteHostStream, error) {
-	if sessionID == "" || ticket == "" {
-		return nil, errors.New("remotehost: session id and ticket are required")
-	}
-	opts := c.buildWSDialOptions(kongproto.RemoteHostProtocol)
-	opts.DisableCompression = true
-	opts.Headers.Set(kongproto.HeaderClient, c.id)
-	q := url.Values{}
-	q.Set("session_id", sessionID)
-	q.Set("ticket", ticket)
-
-	hub := c.mediaDatagrams(ctx)
-	var (
-		preTag   uint32
-		preUnreg func()
-		preMu    sync.Mutex
-		preBuf   []remotertp.RemoteHostBufferedDatagram
-	)
-	if hub != nil && hub.MaxPayloadSize() >= remotertp.RemoteHostRTPMinDatagramMTU {
-		preTag = remotertp.RandomUint32NonZero()
-		// Register before the HTTP upgrade completes so the very first RTP + FEC
-		// keyframe datagrams cannot race ahead of stream.config and get dropped.
-		preUnreg = hub.Register(preTag, func(kind byte, payload []byte) {
-			if (kind != kongproto.IrohDgramKindRTP && kind != kongproto.IrohDgramKindFEC && kind != kongproto.IrohDgramKindAudio) || len(payload) == 0 {
-				return
-			}
-			preMu.Lock()
-			if len(preBuf) < 640 {
-				preBuf = append(preBuf, remotertp.RemoteHostBufferedDatagram{
-					Kind:    kind,
-					Payload: append([]byte(nil), payload...),
-				})
-			}
-			preMu.Unlock()
-		})
-		q.Set("media", "iroh_rtp")
-		q.Set("tag", strconv.FormatUint(uint64(preTag), 16))
-	}
-
-	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
-		return c.dialLane(dCtx, kongproto.LaneInteractive)
-	}, c.nodePathPrefix("")+"/api/host/stream?"+q.Encode(), opts)
-	if err != nil {
-		if preUnreg != nil {
-			preUnreg()
-		}
-		return nil, err
-	}
-	if ws.Subprotocol() != kongproto.RemoteHostProtocol {
-		if preUnreg != nil {
-			preUnreg()
-		}
-		_ = ws.CloseWithStatus(kongproto.WSCloseProtocolError, "remotehost subprotocol required")
-		return nil, errors.New("remotehost: server did not negotiate kong.remotehost.v1")
-	}
-	// Clear dial handshake deadline so static screens never time out waiting
-	// for frames; connection ping keepalive proves liveness instead.
-	_ = ws.SetReadDeadline(time.Time{})
-
-	// Re-read the hub after the dial in case the client's link was replaced
-	// meanwhile and the earlier hub closed with it.
-	liveHub := c.currentMediaDatagrams()
-	needsKF := false
-	if liveHub != hub {
-		if preUnreg != nil {
-			preUnreg()
-			preUnreg = nil
-		}
-		preMu.Lock()
-		preBuf = nil
-		preMu.Unlock()
-		hub = liveHub
-		if hub != nil && preTag != 0 && hub.MaxPayloadSize() >= remotertp.RemoteHostRTPMinDatagramMTU {
-			needsKF = true
-		} else {
-			preTag = 0
-		}
-	}
-
-	var hubBaseTx, hubBaseRx uint64
-	if hub != nil {
-		hubBaseTx, hubBaseRx = hub.WireBytes()
-	}
-	s := &RemoteHostStream{
-		ws:            ws,
-		hub:           hub,
-		hubBaseTx:     hubBaseTx,
-		hubBaseRx:     hubBaseRx,
-		sessionID:     sessionID,
-		preTag:        preTag,
-		needsKeyframe: needsKF,
-		reasm:         remotertp.NewRemoteHostFrameReassembler(sessionID),
-		frames:        make(chan kongproto.RemoteHostFrame, 32),
-		done:          make(chan struct{}),
-		inputSender: RemoteHostInputSender{
-			inputWake: make(chan struct{}, 1),
-		},
-	}
-	nowUnix := time.Now().UnixNano()
-	s.lastWSReadUnix.Store(nowUnix)
-	s.lastPongUnix.Store(nowUnix)
-	if preTag != 0 && hub != nil {
-		// Rebind the pre-registered tag directly to s so applyConfig can drain
-		// every buffered RTP and FEC datagram atomically into remoteHostRTPReceiver.
-		s.preUnreg = hub.Register(preTag, func(kind byte, payload []byte) {
-			if (kind != kongproto.IrohDgramKindRTP && kind != kongproto.IrohDgramKindFEC && kind != kongproto.IrohDgramKindAudio) || len(payload) == 0 {
-				return
-			}
-			s.mu.Lock()
-			rtpRecv := s.rtp
-			if rtpRecv == nil && len(s.preDgrams) < 640 {
-				s.preDgrams = append(s.preDgrams, remotertp.RemoteHostBufferedDatagram{
-					Kind:    kind,
-					Payload: append([]byte(nil), payload...),
-				})
-			}
-			s.mu.Unlock()
-			if rtpRecv != nil {
-				rtpRecv.IngestDatagram(kind, payload)
-			}
-		})
-		preMu.Lock()
-		if len(preBuf) > 0 {
-			s.mu.Lock()
-			s.preDgrams = append(preBuf, s.preDgrams...)
-			s.mu.Unlock()
-		}
-		preMu.Unlock()
-	}
-	go s.wsReadLoop()
-	go s.inputLoop()
-	return s, nil
 }
 
 // Config is the latest stream configuration announced by the host.
@@ -419,6 +280,16 @@ func (s *RemoteHostStream) finish(err error) {
 	})
 }
 
+// endError returns why the stream ended.
+func (s *RemoteHostStream) endError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.termErr == nil {
+		return ErrRemoteHostStreamEnded
+	}
+	return s.termErr
+}
+
 func (s *RemoteHostStream) wsReadLoop() {
 	for {
 		op, payload, err := s.ws.ReadMessage()
@@ -437,6 +308,7 @@ func (s *RemoteHostStream) wsReadLoop() {
 				var cfg remotertp.RemoteHostStreamConfigMessage
 				if json.Unmarshal(payload, &cfg) == nil {
 					s.applyConfig(cfg)
+					s.configuredOnce.Do(func() { close(s.configured) })
 				}
 			case "cursor.shape":
 				shape, _ := msg["shape"].(string)
@@ -466,11 +338,7 @@ func (s *RemoteHostStream) wsReadLoop() {
 					if json.Unmarshal(payload, &env) == nil && env.Telemetry != nil {
 						s.mu.Lock()
 						s.lastTelemetry = *env.Telemetry
-						rtpRecv := s.rtp
 						s.mu.Unlock()
-						if rtpRecv != nil && env.Telemetry.TargetBitrateBps > 0 {
-							rtpRecv.SetBitrate(int(env.Telemetry.TargetBitrateBps))
-						}
 					}
 				}
 				if tf, ok := msg["t"].(float64); ok && tf > 0 {
@@ -563,6 +431,9 @@ func (s *RemoteHostStream) wsReadLoop() {
 
 func (s *RemoteHostStream) applyConfig(cfg remotertp.RemoteHostStreamConfigMessage) {
 	s.mu.Lock()
+	if s.sessionID == "" {
+		s.sessionID = cfg.SessionID
+	}
 	prevCfg := s.config
 	s.config = cfg
 	s.configGen.Add(1)
@@ -600,7 +471,7 @@ func (s *RemoteHostStream) applyConfig(cfg remotertp.RemoteHostStreamConfigMessa
 	}
 
 	if existing != nil {
-		existing.UpdateDimensions(kongproto.RemoteHostCodec(cfg.Codec), cfg.Width, cfg.Height)
+		existing.SetSize(cfg.Width, cfg.Height)
 		if replayKF != nil {
 			s.dropWaitIDR.Store(false)
 			s.enqueueFrame(*replayKF)
@@ -624,12 +495,9 @@ func (s *RemoteHostStream) applyConfig(cfg remotertp.RemoteHostStreamConfigMessa
 		return
 	}
 	recv, err := remotertp.NewRemoteHostRTPReceiver(remotertp.RemoteHostRTPReceiverConfig{
-		SessionID:     s.sessionID,
-		Codec:         kongproto.RemoteHostCodec(cfg.Codec),
 		Hub:           hub,
 		SessionTag:    cfg.SessionTag,
 		SSRC:          cfg.SSRC,
-		PayloadType:   cfg.PayloadType,
 		Width:         cfg.Width,
 		Height:        cfg.Height,
 		DeferRegister: true,
@@ -679,9 +547,8 @@ func (s *RemoteHostStream) applyConfig(cfg remotertp.RemoteHostStreamConfigMessa
 		recv.Close()
 		return
 	}
-	// Drain pre-buffered startup datagrams and publish s.rtp under the same
-	// lock held by the pre-registration handler so no startup packet is lost or
-	// reordered while switching to the live SessionTag subscription.
+	// The datagrams that came before go first, under the lock that the handler
+	// registered early takes too, so none is lost or overtaken.
 	for _, dg := range s.preDgrams {
 		recv.IngestDatagram(dg.Kind, dg.Payload)
 	}
@@ -732,18 +599,25 @@ func (s *RemoteHostStream) deliverFrame(frame kongproto.RemoteHostFrame) {
 			}
 		}
 		if s.config.AVCC == "" {
-			// Over Iroh QUIC, initial RTP keyframe datagrams can arrive before
-			// the WebSocket stream.config carrying AVCC/HVCC parameter sets.
-			// Buffer from the newest keyframe so applyConfig delivers Frame 1
-			// as soon as AVCC arrives instead of dropping it before decode.
-			if frame.Keyframe {
+			// The first pictures can overtake the message that tells how to
+			// decode them, so they wait for it, from the newest full one on.
+			tooMany := false
+			switch {
+			case frame.Keyframe:
 				s.pendingPreConfig = []kongproto.RemoteHostFrame{frame}
-			} else if len(s.pendingPreConfig) == 0 {
-				s.pendingPreConfig = []kongproto.RemoteHostFrame{frame}
-			} else if len(s.pendingPreConfig) < 4 {
+			case len(s.pendingPreConfig) == 0:
+			case len(s.pendingPreConfig) < cap(s.frames):
 				s.pendingPreConfig = append(s.pendingPreConfig, frame)
+			default:
+				// Those after a picture that is left out are of no use.
+				s.pendingPreConfig = nil
+				s.dropWaitIDR.Store(true)
+				tooMany = true
 			}
 			s.mu.Unlock()
+			if tooMany {
+				go func() { _ = s.RequestKeyframe() }()
+			}
 			return
 		}
 		if frame.Width <= 0 && s.config.Width > 0 {
@@ -827,21 +701,14 @@ func (s *RemoteHostStream) ReadFrame(ctx context.Context) (kongproto.RemoteHostF
 			return frame, nil
 		default:
 		}
-		s.mu.Lock()
-		err := s.termErr
-		s.mu.Unlock()
-		if err == nil {
-			return kongproto.RemoteHostFrame{}, ErrRemoteHostStreamEnded
-		}
-		return kongproto.RemoteHostFrame{}, err
+		return kongproto.RemoteHostFrame{}, s.endError()
 	case <-ctx.Done():
 		return kongproto.RemoteHostFrame{}, ctx.Err()
 	}
 }
 
-// RequestKeyframe asks the server to send a fresh IDR frame. Over Iroh RTP it
-// sends an RTCP PLI datagram directly (zero head-of-line blocking) and falls
-// back to the WebSocket control message otherwise.
+// RequestKeyframe asks the host for a full picture, by a datagram if the
+// pictures come that way.
 func (s *RemoteHostStream) RequestKeyframe() error {
 	if s == nil {
 		return ErrRemoteHostStreamEnded
@@ -857,9 +724,8 @@ func (s *RemoteHostStream) RequestKeyframe() error {
 	return s.sendWSKeyframeRequest()
 }
 
-// RequestKeyframeReliable sends a reliable WebSocket keyframe request
-// (throttled to 500ms) for recovery when unreliable RTCP PLI datagrams are lost
-// over high-RTT or congested relay links.
+// RequestKeyframeReliable asks for a full picture over the WebSocket, where the
+// request cannot get lost, at most twice a second.
 func (s *RemoteHostStream) RequestKeyframeReliable() error {
 	if s == nil || s.ws == nil {
 		return ErrRemoteHostStreamEnded
@@ -909,7 +775,7 @@ func (s *RemoteHostStream) ServerTelemetry() kongproto.RemoteHostStreamTelemetry
 	return s.lastTelemetry
 }
 
-// NetworkStats returns the 2-second sliding-window receiver RTP loss and recovery stats.
+// NetworkStats says what became of the packets of the last two seconds.
 func (s *RemoteHostStream) NetworkStats() kongproto.RemoteHostReceiverNetStats {
 	if s == nil {
 		return kongproto.RemoteHostReceiverNetStats{}
@@ -923,8 +789,8 @@ func (s *RemoteHostStream) NetworkStats() kongproto.RemoteHostReceiverNetStats {
 	return kongproto.RemoteHostReceiverNetStats{}
 }
 
-// SetBackground forwards viewer background state to the RTP receiver so
-// backgrounded streams stop generating automatic PLI keyframe requests.
+// SetBackground tells whether anyone sees the stream. While nobody does, it
+// asks for no full pictures by itself.
 func (s *RemoteHostStream) SetBackground(bg bool) {
 	if s == nil {
 		return
@@ -938,7 +804,7 @@ func (s *RemoteHostStream) SetBackground(bg bool) {
 	}
 }
 
-// PLISentCount returns the total number of RTCP PLIs sent by the RTP receiver.
+// PLISentCount returns how often a full picture was asked for by datagram.
 func (s *RemoteHostStream) PLISentCount() uint64 {
 	if s == nil {
 		return 0
@@ -952,8 +818,8 @@ func (s *RemoteHostStream) PLISentCount() uint64 {
 	return 0
 }
 
-// UpdateRTT informs the RTP reassembler of the latest measured network RTT so
-// NACK wait budgets adapt automatically across LAN and high-latency relays.
+// UpdateRTT takes in the newest round trip of the road, which decides how long
+// the viewer waits before it asks for a missing packet again.
 func (s *RemoteHostStream) UpdateRTT(rtt time.Duration) {
 	if s == nil || rtt <= 0 {
 		return
@@ -987,7 +853,7 @@ func (s *RemoteHostStream) WireBytes() (tx, rx uint64) {
 	return tx, rx
 }
 
-// Close releases the media connection and stops any RTP/NACK/TWCC receiver.
+// Close ends the stream.
 func (s *RemoteHostStream) Close() error {
 	if s == nil {
 		return nil

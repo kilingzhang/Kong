@@ -470,11 +470,16 @@ func (d *Controller) renderDevicePageHeader(c *ui.Context, p kit.Palette, card u
 			kit.SettingsButton(c, "device-new-chat-"+item.id, p, tx.DevicesNewChatHere()).
 				Disabled(!usable).
 				OnClick(func() { d.host.NewChatOnDevice(item.server) })
-			if item.rec != nil && d.deviceCanOpenDesktop(*item.rec) {
-				rec := *item.rec
+			if d.deviceCanOpenDesktop(item) {
 				kit.SettingsButton(c, "device-open-desktop-"+item.id, p, tx.DevicesOpenDesktop()).
 					Disabled(!usable).
-					OnClick(func() { d.host.OpenRemoteDesktopForHost(rec) })
+					OnClick(func() {
+						if item.rec == nil {
+							d.host.OpenIngressRemoteDesktop()
+							return
+						}
+						d.host.OpenRemoteDesktopForHost(*item.rec)
+					})
 			}
 			kit.SettingsButton(c, "device-browse-files-"+item.id, p, tx.DevicesBrowseFiles()).
 				Disabled(!usable).
@@ -483,7 +488,14 @@ func (d *Controller) renderDevicePageHeader(c *ui.Context, p kit.Palette, card u
 	})
 }
 
-func (d *Controller) deviceCanOpenDesktop(rec kongproto.HostRecord) bool {
+// deviceCanOpenDesktop reports whether the page offers the device's screen:
+// never this device's own, and the computer a phone goes through, which has no
+// saved record, like any other.
+func (d *Controller) deviceCanOpenDesktop(item deviceItem) bool {
+	if item.rec == nil {
+		return !item.self && item.server == localServerID && d.host.TargetSupportsRemoteDesktop(localServerID)
+	}
+	rec := *item.rec
 	conn, _ := d.host.RemoteConnSnapshot(rec.ID)
 	return (!conn.StatusFlags.HasCapabilities && rec.Card == nil) || d.host.TargetSupportsRemoteDesktop(rec.ID)
 }

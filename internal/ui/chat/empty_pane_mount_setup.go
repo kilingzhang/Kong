@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -42,5 +43,17 @@ func (a *Controller) SetUpFileAccess(tx locales.Messages, serverID string, done 
 			done(problem)
 			a.Host.InvalidateAllWindows()
 		})
+	}()
+}
+
+// checkFileAccess asks serverID itself whether it can open another computer's
+// project files by now. What the others know of it is only what it last said,
+// and asking makes it say so again when that changed.
+func (a *Controller) checkFileAccess(serverID string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = a.gwMgr.CallServerNode(ctx, serverID, "server.status", nil, nil)
+		a.Host.AgentRunOnMain(a.gwMgr.RefreshServerStatus)
 	}()
 }

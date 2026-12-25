@@ -464,8 +464,8 @@ func (ctrl *Controller) renderGitActionsPopover(
 					runDirectGitOp("push")
 				})
 
-			addMenuAction("ws-gm-pr-"+blk.ID, kit.WSPullRequestIcon, tx.WorkspaceGitActionCreatePR(),
-				sum.HasRemote && sum.HasGH, tx.WorkspaceGitGHMissing(), curDef == "create_pr", func() {
+			addMenuAction("ws-gm-pr-"+blk.ID, kit.WSPullRequestIcon, tx.WorkspaceGitActionCreatePR(sum.CodeHost),
+				sum.HasRemote && sum.HasHostTool, tx.WorkspaceGitHostToolMissing(sum.CodeHost), curDef == "create_pr", func() {
 					ctrl.host.SetDefaultGitAction("create_pr")
 					ctrl.openCommitModal(blk.ID, st, "create_pr", sid, root, sum)
 				})
@@ -500,7 +500,7 @@ func (ctrl *Controller) renderGitActionsRow(c *ui.Context, args ctrlArgs) {
 	switch {
 	case sum.ChangedFiles > 0:
 		primaryMode = prefMode
-		if primaryMode == "create_pr" && !sum.HasGH {
+		if primaryMode == "create_pr" && !sum.HasHostTool {
 			primaryMode = "commit"
 		}
 	case sum.Ahead > 0 && sum.HasRemote:
@@ -536,7 +536,7 @@ func (ctrl *Controller) renderGitActionsRow(c *ui.Context, args ctrlArgs) {
 		})
 	}
 
-	actLbl := GitActionLabel(tx, primaryMode)
+	actLbl := GitActionLabel(tx, primaryMode, sum.CodeHost)
 	actIcon := GitActionIcon(primaryMode)
 	menuOpen := st.MenusA.GitActionsMenuOpen
 

@@ -42,6 +42,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 		location: location, Item: item, itemKey: itemKey,
 		sidebarPreview: sidebarPreview,
 		hideSteerBadge: args.hideSteerBadge,
+		toBot:          args.toBot,
 	}
 
 	var measureEl ui.Element
@@ -51,7 +52,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 		ui.Column(c).MinWidth(0).Gap(7).Children(func() {
 			a.renderUserMessagePhaseBadges(c, mc)
 			a.renderUserMessageImageGallery(c, mc, imageItems)
-			a.renderUserMessageAudioList(c, mc, audioItems)
+			a.renderUserMessageAudioList(c, mc, a.renderUserVoiceNotes(c, mc, audioItems))
 			a.renderUserMessageFileChips(c, mc, fileItems)
 			if !hideText {
 				measureEl, hasMeasure, recordOverflow = a.renderUserMessageTextAndClamp(c, mc)
@@ -92,7 +93,7 @@ func (a *Controller) agentUserMediaWithoutMentionFiles(
 		var fileExists func(string) bool
 		if location.ProjectRoot != "" && a != nil && a.gwMgr != nil {
 			fileExists = func(absPath string) bool {
-				exists, _ := a.gwMgr.AgentCachedFileExistsForServer(location.ServerID, absPath)
+				exists, _ := a.gwMgr.AgentCachedFileExistsForServer(a.FileServerID(location.BlockID, absPath), absPath)
 				return exists
 			}
 		}

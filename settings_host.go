@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -13,6 +14,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	chat "kong/internal/ui/chat"
+	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -55,6 +57,10 @@ type settingsHost struct {
 }
 
 func (h *settingsHost) GWMgr() *gateway.Manager { return h.a.gwMgr() }
+func (h *settingsHost) KeptFilesUse() (bytes int64, known bool) {
+	return h.a.gwMgr().KeptFilesUse()
+}
+func (h *settingsHost) ClearKeptFiles() { h.a.gwMgr().ClearKeptFiles() }
 func (h *settingsHost) ProviderRuntime() settingsui.ProviderRuntime {
 	a := h.a
 	return settingsui.ProviderRuntime{
@@ -639,6 +645,17 @@ func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
 	h.a.scheduledTasks().StateForServer(serverID).Err = errMsg
 }
 func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasks().ServerIDs() }
+func (h *settingsHost) ScheduledTasksAway() []string {
+	var out []string
+	here := h.a.scheduledTasks().ServerIDs()
+	for _, d := range (&issuesUIHost{a: h.a}).Devices() {
+		if !slices.Contains(here, d.ServerID) {
+			out = append(out, d.Label)
+		}
+	}
+	return out
+}
+func (h *settingsHost) ScheduledTasksPageShows() bool { return h.a.schedulesPageShows() }
 func (h *settingsHost) DestinationSessionsForProject(projectID string) []agentproto.Session {
 	return h.a.scheduledTasks().DestinationSessionsForProject(projectID)
 }
@@ -671,6 +688,28 @@ func (h *settingsHost) GetScheduledTaskWebhookDeliveryAsync(serverID, taskID, de
 }
 func (h *settingsHost) DeleteScheduledTaskWebhookDeliveriesAsync(serverID string, input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error)) {
 	h.a.scheduledTasks().DeleteWebhookDeliveriesAsync(serverID, input, onDone)
+}
+
+func (h *settingsHost) RenderScheduleIssueField(c *ui.Context, t *ui.Theme, p kit.Palette, f settingsui.ScheduleIssueField) {
+	h.a.issuesUI().RenderScheduleField(c, issuesui.ScheduleArgs{
+		Args: issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, Place: "editor",
+		Issue: f.Issue, Project: (&issuesUIHost{a: h.a}).project(f.ProjectID), Disabled: f.Disabled, Set: f.Set,
+	})
+}
+func (h *settingsHost) RenderScheduleIssueTag(c *ui.Context, t *ui.Theme, p kit.Palette, ref agentproto.IssueRef) {
+	h.a.issuesUI().RenderScheduleTag(c, issuesui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, ref, func() {
+		h.LeaveSettings()
+		h.a.showTasks(ref.ID)
+		h.InvalidateAllWindows()
+	})
+}
+
+// LeaveSettings puts Settings away, if it is open, for what a link in it shows
+// in the main window.
+func (h *settingsHost) LeaveSettings() {
+	h.a.settingsCtrl().Window.InWindowOpen = false
+	h.CloseSettingsWindow()
+	h.ShowMainWindow()
 }
 
 // CLI Runtimes & Kong CLI

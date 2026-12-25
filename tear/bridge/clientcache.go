@@ -70,6 +70,10 @@ type ccReply struct {
 	Error   string         `json:"error,omitempty"`
 }
 
+// ccMaxSessions keeps the store small enough for the model to fill it. It must
+// match MAX_SESSIONS in clientcache.tear.ts.
+const ccMaxSessions = 64
+
 type clientCacheServer struct {
 	mu    sync.Mutex
 	store clientcache.Store
@@ -88,7 +92,7 @@ func newClientCacheServer() *clientCacheServer {
 }
 
 func (s *clientCacheServer) openLocked() {
-	st, err := clientcache.Open(s.path)
+	st, err := clientcache.OpenWithLimits(s.path, ccMaxSessions, clientcache.MaxCachedBytes)
 	if err != nil {
 		s.store = nil
 		s.err = err

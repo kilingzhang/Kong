@@ -23,7 +23,7 @@ func startPiped(exe string, args []string) (cmd *exec.Cmd, r io.ReadCloser, w io
 	}
 	cmd = exec.Command(exe, append([]string{"--remote-debugging-pipe"}, args...)...)
 	cmd.ExtraFiles = []*os.File{inR, outW}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownGroup(cmd)
 	err = cmd.Start()
 	_, _ = inR.Close(), outW.Close()
 	if err != nil {
@@ -32,5 +32,11 @@ func startPiped(exe string, args []string) (cmd *exec.Cmd, r io.ReadCloser, w io
 	}
 	return cmd, outR, inW, nil
 }
+
+// ownGroup lets killTree reach every process of the browser.
+func ownGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+
+// askToQuit has the browser save its state and end.
+func askToQuit(cmd *exec.Cmd) { _ = cmd.Process.Signal(syscall.SIGTERM) }
 
 func killTree(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

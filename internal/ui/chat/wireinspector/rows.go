@@ -135,15 +135,24 @@ func (c *Controller) renderTurnStream(
 		}
 	}
 
-	ui.Scroll(ctx.Key("wire-stream-scroll-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).
-		TrackScroll(&st.Scroll).Children(func() {
+	stream := ui.Scroll(ctx.Key("wire-stream-scroll-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).TrackScroll(&st.Scroll)
+	stream.Children(func() {
 		streamCol := ui.Column(ctx.Key("wire-stream-list-"+blk.ID)).FillWidth().Padding(4, 0, 20, 0).Gap(0).Selectable()
 		c.host.AttachSelectable(ctx, blk.ID, kit.TextSelectionSource{Kind: "wire"}, streamCol)
 		streamCol.Children(func() {
 			n := len(filtered)
-			for i := 0; i < n; i++ {
-				c.renderTurnRow(ctx, wd, filtered[i], i < n-1)
-			}
+			kit.RenderVirtualChunks(ctx, kit.VirtualChunkOpts{
+				CacheKey:  "wire-turns-" + blk.ID,
+				KeySig:    sortMode + "|" + filtered[0].TurnID,
+				Total:     n,
+				Scroll:    &st.Scroll,
+				ListY:     4,
+				ViewH:     kit.ScrollViewH(ctx, stream),
+				FillWidth: true,
+				KeepLive:  kit.TextInUse(streamCol, "turns"),
+				EstRowH:   func(int) float32 { return 52 },
+				RenderRow: func(i int) { c.renderTurnRow(ctx, wd, filtered[i], i < n-1) },
+			})
 		})
 	})
 }

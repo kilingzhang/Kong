@@ -1258,6 +1258,26 @@ func (msgs Messages) ShowSidebar() string {
 	return Catalog.Format(msgs.locale, "showSidebar", nil)
 }
 
+// HideSideColumn says "Hide Section Column"
+// in the language the app shows.
+func HideSideColumn() string { return In(i18n.Locale()).HideSideColumn() }
+
+// HideSideColumn says "Hide Section Column"
+// in the language of msgs.
+func (msgs Messages) HideSideColumn() string {
+	return Catalog.Format(msgs.locale, "hideSideColumn", nil)
+}
+
+// ShowSideColumn says "Show Section Column"
+// in the language the app shows.
+func ShowSideColumn() string { return In(i18n.Locale()).ShowSideColumn() }
+
+// ShowSideColumn says "Show Section Column"
+// in the language of msgs.
+func (msgs Messages) ShowSideColumn() string {
+	return Catalog.Format(msgs.locale, "showSideColumn", nil)
+}
+
 // ResizeSidebar says "Resize Sidebar"
 // in the language the app shows.
 func ResizeSidebar() string { return In(i18n.Locale()).ResizeSidebar() }
@@ -5110,11 +5130,11 @@ func (msgs Messages) SearchKeywordsAdvanced() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsAdvanced", nil)
 }
 
-// SearchKeywordsScheduledTasks says "scheduled tasks schedule automation cron interval fixed time daily weekdays once webhook trigger prompt recurring run…"
+// SearchKeywordsScheduledTasks says "scheduled tasks schedule automation cron interval fixed time daily weekdays monthly yearly once webhook trigger promp…"
 // in the language the app shows.
 func SearchKeywordsScheduledTasks() string { return In(i18n.Locale()).SearchKeywordsScheduledTasks() }
 
-// SearchKeywordsScheduledTasks says "scheduled tasks schedule automation cron interval fixed time daily weekdays once webhook trigger prompt recurring run…"
+// SearchKeywordsScheduledTasks says "scheduled tasks schedule automation cron interval fixed time daily weekdays monthly yearly once webhook trigger promp…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsScheduledTasks() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsScheduledTasks", nil)
@@ -7732,6 +7752,18 @@ func (msgs Messages) FilePreviewLoading() string {
 	return Catalog.Format(msgs.locale, "filePreviewLoading", nil)
 }
 
+// FilePreviewLoadingProgress says "Loading file… {done} of {total}"
+// in the language the app shows.
+func FilePreviewLoadingProgress(done string, total string) string {
+	return In(i18n.Locale()).FilePreviewLoadingProgress(done, total)
+}
+
+// FilePreviewLoadingProgress says "Loading file… {done} of {total}"
+// in the language of msgs.
+func (msgs Messages) FilePreviewLoadingProgress(done string, total string) string {
+	return Catalog.Format(msgs.locale, "filePreviewLoadingProgress", map[string]any{"done": done, "total": total})
+}
+
 // FilePreviewNotFoundTitle says "File Not Found"
 // in the language the app shows.
 func FilePreviewNotFoundTitle() string { return In(i18n.Locale()).FilePreviewNotFoundTitle() }
@@ -8630,6 +8662,68 @@ func FilePreviewVideoLoop() string { return In(i18n.Locale()).FilePreviewVideoLo
 // in the language of msgs.
 func (msgs Messages) FilePreviewVideoLoop() string {
 	return Catalog.Format(msgs.locale, "filePreviewVideoLoop", nil)
+}
+
+// FilePreviewVideoQuality says "Quality"
+// in the language the app shows.
+func FilePreviewVideoQuality() string { return In(i18n.Locale()).FilePreviewVideoQuality() }
+
+// FilePreviewVideoQuality says "Quality"
+// in the language of msgs.
+func (msgs Messages) FilePreviewVideoQuality() string {
+	return Catalog.Format(msgs.locale, "filePreviewVideoQuality", nil)
+}
+
+// FilePreviewVideoQualityHint says "Choose which version plays"
+// in the language the app shows.
+func FilePreviewVideoQualityHint() string { return In(i18n.Locale()).FilePreviewVideoQualityHint() }
+
+// FilePreviewVideoQualityHint says "Choose which version plays"
+// in the language of msgs.
+func (msgs Messages) FilePreviewVideoQualityHint() string {
+	return Catalog.Format(msgs.locale, "filePreviewVideoQualityHint", nil)
+}
+
+// FilePreviewVideoAuto says "Auto"
+// in the language the app shows.
+func FilePreviewVideoAuto() string { return In(i18n.Locale()).FilePreviewVideoAuto() }
+
+// FilePreviewVideoAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) FilePreviewVideoAuto() string {
+	return Catalog.Format(msgs.locale, "filePreviewVideoAuto", nil)
+}
+
+// FilePreviewVideoLight says "Light"
+// in the language the app shows.
+func FilePreviewVideoLight() string { return In(i18n.Locale()).FilePreviewVideoLight() }
+
+// FilePreviewVideoLight says "Light"
+// in the language of msgs.
+func (msgs Messages) FilePreviewVideoLight() string {
+	return Catalog.Format(msgs.locale, "filePreviewVideoLight", nil)
+}
+
+// FilePreviewVideoOriginal says "Original"
+// in the language the app shows.
+func FilePreviewVideoOriginal() string { return In(i18n.Locale()).FilePreviewVideoOriginal() }
+
+// FilePreviewVideoOriginal says "Original"
+// in the language of msgs.
+func (msgs Messages) FilePreviewVideoOriginal() string {
+	return Catalog.Format(msgs.locale, "filePreviewVideoOriginal", nil)
+}
+
+// FilePreviewVideoSpeedLoaded says "{speed} · {percent}% loaded"
+// in the language the app shows.
+func FilePreviewVideoSpeedLoaded(speed string, percent int) string {
+	return In(i18n.Locale()).FilePreviewVideoSpeedLoaded(speed, percent)
+}
+
+// FilePreviewVideoSpeedLoaded says "{speed} · {percent}% loaded"
+// in the language of msgs.
+func (msgs Messages) FilePreviewVideoSpeedLoaded(speed string, percent int) string {
+	return Catalog.Format(msgs.locale, "filePreviewVideoSpeedLoaded", map[string]any{"speed": speed, "percent": percent})
 }
 
 // FilePreviewSkillLabel says "Skill"
@@ -10038,6 +10132,16 @@ func (msgs Messages) PaletteCmdToggleSidebar() string {
 	return Catalog.Format(msgs.locale, "paletteCmdToggleSidebar", nil)
 }
 
+// PaletteCmdToggleSections says "Toggle Section Column"
+// in the language the app shows.
+func PaletteCmdToggleSections() string { return In(i18n.Locale()).PaletteCmdToggleSections() }
+
+// PaletteCmdToggleSections says "Toggle Section Column"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdToggleSections() string {
+	return Catalog.Format(msgs.locale, "paletteCmdToggleSections", nil)
+}
+
 // PaletteCmdSplitRight says "Split Pane Right"
 // in the language the app shows.
 func PaletteCmdSplitRight() string { return In(i18n.Locale()).PaletteCmdSplitRight() }
@@ -11426,21 +11530,21 @@ func (msgs Messages) AgentQueueRemoveTooltip() string {
 	return Catalog.Format(msgs.locale, "agentQueueRemoveTooltip", nil)
 }
 
-// AgentMentionHeader says "Files"
+// AgentMentionHeader says "Files and tasks"
 // in the language the app shows.
 func AgentMentionHeader() string { return In(i18n.Locale()).AgentMentionHeader() }
 
-// AgentMentionHeader says "Files"
+// AgentMentionHeader says "Files and tasks"
 // in the language of msgs.
 func (msgs Messages) AgentMentionHeader() string {
 	return Catalog.Format(msgs.locale, "agentMentionHeader", nil)
 }
 
-// AgentMentionEmpty says "No matching files"
+// AgentMentionEmpty says "No matching files or tasks"
 // in the language the app shows.
 func AgentMentionEmpty() string { return In(i18n.Locale()).AgentMentionEmpty() }
 
-// AgentMentionEmpty says "No matching files"
+// AgentMentionEmpty says "No matching files or tasks"
 // in the language of msgs.
 func (msgs Messages) AgentMentionEmpty() string {
 	return Catalog.Format(msgs.locale, "agentMentionEmpty", nil)
@@ -18074,6 +18178,66 @@ func DeveloperDebugSummaryDesc() string { return In(i18n.Locale()).DeveloperDebu
 // in the language of msgs.
 func (msgs Messages) DeveloperDebugSummaryDesc() string {
 	return Catalog.Format(msgs.locale, "developerDebugSummaryDesc", nil)
+}
+
+// KeptFilesHeading says "Files from other computers"
+// in the language the app shows.
+func KeptFilesHeading() string { return In(i18n.Locale()).KeptFilesHeading() }
+
+// KeptFilesHeading says "Files from other computers"
+// in the language of msgs.
+func (msgs Messages) KeptFilesHeading() string {
+	return Catalog.Format(msgs.locale, "keptFilesHeading", nil)
+}
+
+// KeptFilesLimitTitle says "Keep on this device"
+// in the language the app shows.
+func KeptFilesLimitTitle() string { return In(i18n.Locale()).KeptFilesLimitTitle() }
+
+// KeptFilesLimitTitle says "Keep on this device"
+// in the language of msgs.
+func (msgs Messages) KeptFilesLimitTitle() string {
+	return Catalog.Format(msgs.locale, "keptFilesLimitTitle", nil)
+}
+
+// KeptFilesLimitDesc says "Files you opened start at once next time. The longest unused go first."
+// in the language the app shows.
+func KeptFilesLimitDesc() string { return In(i18n.Locale()).KeptFilesLimitDesc() }
+
+// KeptFilesLimitDesc says "Files you opened start at once next time. The longest unused go first."
+// in the language of msgs.
+func (msgs Messages) KeptFilesLimitDesc() string {
+	return Catalog.Format(msgs.locale, "keptFilesLimitDesc", nil)
+}
+
+// KeptFilesUsedTitle says "In use now"
+// in the language the app shows.
+func KeptFilesUsedTitle() string { return In(i18n.Locale()).KeptFilesUsedTitle() }
+
+// KeptFilesUsedTitle says "In use now"
+// in the language of msgs.
+func (msgs Messages) KeptFilesUsedTitle() string {
+	return Catalog.Format(msgs.locale, "keptFilesUsedTitle", nil)
+}
+
+// KeptFilesClear says "Clear"
+// in the language the app shows.
+func KeptFilesClear() string { return In(i18n.Locale()).KeptFilesClear() }
+
+// KeptFilesClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) KeptFilesClear() string {
+	return Catalog.Format(msgs.locale, "keptFilesClear", nil)
+}
+
+// KeptFilesSizeFmt says "{gb} GB"
+// in the language the app shows.
+func KeptFilesSizeFmt(gb int) string { return In(i18n.Locale()).KeptFilesSizeFmt(gb) }
+
+// KeptFilesSizeFmt says "{gb} GB"
+// in the language of msgs.
+func (msgs Messages) KeptFilesSizeFmt(gb int) string {
+	return Catalog.Format(msgs.locale, "keptFilesSizeFmt", map[string]any{"gb": gb})
 }
 
 // LogsStorageTitle says "Storage"
@@ -25248,23 +25412,23 @@ func (msgs Messages) ServerP2PProbeRelayUnreachable() string {
 	return Catalog.Format(msgs.locale, "serverP2PProbeRelayUnreachable", nil)
 }
 
-// ServerBackgroundKeepAlive says "Background Keep-Alive"
+// ServerBackgroundKeepAlive says "Stay Connected in Background"
 // in the language the app shows.
 func ServerBackgroundKeepAlive() string { return In(i18n.Locale()).ServerBackgroundKeepAlive() }
 
-// ServerBackgroundKeepAlive says "Background Keep-Alive"
+// ServerBackgroundKeepAlive says "Stay Connected in Background"
 // in the language of msgs.
 func (msgs Messages) ServerBackgroundKeepAlive() string {
 	return Catalog.Format(msgs.locale, "serverBackgroundKeepAlive", nil)
 }
 
-// ServerBackgroundKeepAliveDetail says "Keep remote connections alive with heartbeats while Kong is in the background or the screen is locked."
+// ServerBackgroundKeepAliveDetail says "Kong stays connected while any task is going on, and for 3 minutes after you leave it. With nothing to do it sleeps t…"
 // in the language the app shows.
 func ServerBackgroundKeepAliveDetail() string {
 	return In(i18n.Locale()).ServerBackgroundKeepAliveDetail()
 }
 
-// ServerBackgroundKeepAliveDetail says "Keep remote connections alive with heartbeats while Kong is in the background or the screen is locked."
+// ServerBackgroundKeepAliveDetail says "Kong stays connected while any task is going on, and for 3 minutes after you leave it. With nothing to do it sleeps t…"
 // in the language of msgs.
 func (msgs Messages) ServerBackgroundKeepAliveDetail() string {
 	return Catalog.Format(msgs.locale, "serverBackgroundKeepAliveDetail", nil)
@@ -25864,14 +26028,16 @@ func (msgs Messages) WorkspaceGitActionCommitPush() string {
 	return Catalog.Format(msgs.locale, "workspaceGitActionCommitPush", nil)
 }
 
-// WorkspaceGitActionCreatePR says "Create PR"
+// WorkspaceGitActionCreatePR says "{site, select, gitlab {Create MR} other {Create PR}}"
 // in the language the app shows.
-func WorkspaceGitActionCreatePR() string { return In(i18n.Locale()).WorkspaceGitActionCreatePR() }
+func WorkspaceGitActionCreatePR(site string) string {
+	return In(i18n.Locale()).WorkspaceGitActionCreatePR(site)
+}
 
-// WorkspaceGitActionCreatePR says "Create PR"
+// WorkspaceGitActionCreatePR says "{site, select, gitlab {Create MR} other {Create PR}}"
 // in the language of msgs.
-func (msgs Messages) WorkspaceGitActionCreatePR() string {
-	return Catalog.Format(msgs.locale, "workspaceGitActionCreatePR", nil)
+func (msgs Messages) WorkspaceGitActionCreatePR(site string) string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionCreatePR", map[string]any{"site": site})
 }
 
 // WorkspaceGitActionPull says "Pull"
@@ -25914,26 +26080,28 @@ func (msgs Messages) WorkspaceGitGenerateMessage() string {
 	return Catalog.Format(msgs.locale, "workspaceGitGenerateMessage", nil)
 }
 
-// WorkspaceGitPRTitleLabel says "PR title"
+// WorkspaceGitPRTitleLabel says "{site, select, gitlab {MR title} other {PR title}}"
 // in the language the app shows.
-func WorkspaceGitPRTitleLabel() string { return In(i18n.Locale()).WorkspaceGitPRTitleLabel() }
-
-// WorkspaceGitPRTitleLabel says "PR title"
-// in the language of msgs.
-func (msgs Messages) WorkspaceGitPRTitleLabel() string {
-	return Catalog.Format(msgs.locale, "workspaceGitPRTitleLabel", nil)
+func WorkspaceGitPRTitleLabel(site string) string {
+	return In(i18n.Locale()).WorkspaceGitPRTitleLabel(site)
 }
 
-// WorkspaceGitPRTitlePlaceholder says "Pull request title (optional)"
-// in the language the app shows.
-func WorkspaceGitPRTitlePlaceholder() string {
-	return In(i18n.Locale()).WorkspaceGitPRTitlePlaceholder()
+// WorkspaceGitPRTitleLabel says "{site, select, gitlab {MR title} other {PR title}}"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPRTitleLabel(site string) string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRTitleLabel", map[string]any{"site": site})
 }
 
-// WorkspaceGitPRTitlePlaceholder says "Pull request title (optional)"
+// WorkspaceGitPRTitlePlaceholder says "{site, select, gitlab {Merge request title (optional)} other {Pull request title (optional)}}"
+// in the language the app shows.
+func WorkspaceGitPRTitlePlaceholder(site string) string {
+	return In(i18n.Locale()).WorkspaceGitPRTitlePlaceholder(site)
+}
+
+// WorkspaceGitPRTitlePlaceholder says "{site, select, gitlab {Merge request title (optional)} other {Pull request title (optional)}}"
 // in the language of msgs.
-func (msgs Messages) WorkspaceGitPRTitlePlaceholder() string {
-	return Catalog.Format(msgs.locale, "workspaceGitPRTitlePlaceholder", nil)
+func (msgs Messages) WorkspaceGitPRTitlePlaceholder(site string) string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRTitlePlaceholder", map[string]any{"site": site})
 }
 
 // WorkspaceGitPRBaseLabel says "Base branch"
@@ -25956,14 +26124,16 @@ func (msgs Messages) WorkspaceGitPRDraft() string {
 	return Catalog.Format(msgs.locale, "workspaceGitPRDraft", nil)
 }
 
-// WorkspaceGitGHMissing says "Install GitHub CLI (gh) to create pull requests."
+// WorkspaceGitHostToolMissing says "{site, select, gitlab {Install GitLab CLI (glab) and sign in to create merge requests.} github {Install GitHub CLI (g…"
 // in the language the app shows.
-func WorkspaceGitGHMissing() string { return In(i18n.Locale()).WorkspaceGitGHMissing() }
+func WorkspaceGitHostToolMissing(site string) string {
+	return In(i18n.Locale()).WorkspaceGitHostToolMissing(site)
+}
 
-// WorkspaceGitGHMissing says "Install GitHub CLI (gh) to create pull requests."
+// WorkspaceGitHostToolMissing says "{site, select, gitlab {Install GitLab CLI (glab) and sign in to create merge requests.} github {Install GitHub CLI (g…"
 // in the language of msgs.
-func (msgs Messages) WorkspaceGitGHMissing() string {
-	return Catalog.Format(msgs.locale, "workspaceGitGHMissing", nil)
+func (msgs Messages) WorkspaceGitHostToolMissing(site string) string {
+	return Catalog.Format(msgs.locale, "workspaceGitHostToolMissing", map[string]any{"site": site})
 }
 
 // WorkspaceGitRunning says "Running…"
@@ -25986,14 +26156,16 @@ func (msgs Messages) WorkspaceGitActionDoneTitle() string {
 	return Catalog.Format(msgs.locale, "workspaceGitActionDoneTitle", nil)
 }
 
-// WorkspaceGitPRCreatedTitle says "Pull request created"
+// WorkspaceGitPRCreatedTitle says "{site, select, gitlab {Merge request created} other {Pull request created}}"
 // in the language the app shows.
-func WorkspaceGitPRCreatedTitle() string { return In(i18n.Locale()).WorkspaceGitPRCreatedTitle() }
+func WorkspaceGitPRCreatedTitle(site string) string {
+	return In(i18n.Locale()).WorkspaceGitPRCreatedTitle(site)
+}
 
-// WorkspaceGitPRCreatedTitle says "Pull request created"
+// WorkspaceGitPRCreatedTitle says "{site, select, gitlab {Merge request created} other {Pull request created}}"
 // in the language of msgs.
-func (msgs Messages) WorkspaceGitPRCreatedTitle() string {
-	return Catalog.Format(msgs.locale, "workspaceGitPRCreatedTitle", nil)
+func (msgs Messages) WorkspaceGitPRCreatedTitle(site string) string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRCreatedTitle", map[string]any{"site": site})
 }
 
 // WorkspaceGitCommittedTitle says "Committed {sha}"
@@ -27098,24 +27270,24 @@ func (msgs Messages) RpSurfaceDiff() string {
 	return Catalog.Format(msgs.locale, "rpSurfaceDiff", nil)
 }
 
-// RpSurfacePR says "Pull request"
+// RpSurfacePR says "{site, select, gitlab {Merge request} other {Pull request}}"
 // in the language the app shows.
-func RpSurfacePR() string { return In(i18n.Locale()).RpSurfacePR() }
+func RpSurfacePR(site string) string { return In(i18n.Locale()).RpSurfacePR(site) }
 
-// RpSurfacePR says "Pull request"
+// RpSurfacePR says "{site, select, gitlab {Merge request} other {Pull request}}"
 // in the language of msgs.
-func (msgs Messages) RpSurfacePR() string {
-	return Catalog.Format(msgs.locale, "rpSurfacePR", nil)
+func (msgs Messages) RpSurfacePR(site string) string {
+	return Catalog.Format(msgs.locale, "rpSurfacePR", map[string]any{"site": site})
 }
 
-// RpSurfaceLinkedPRs says "Linked pull requests"
+// RpSurfaceLinkedPRs says "{site, select, gitlab {Linked merge requests} other {Linked pull requests}}"
 // in the language the app shows.
-func RpSurfaceLinkedPRs() string { return In(i18n.Locale()).RpSurfaceLinkedPRs() }
+func RpSurfaceLinkedPRs(site string) string { return In(i18n.Locale()).RpSurfaceLinkedPRs(site) }
 
-// RpSurfaceLinkedPRs says "Linked pull requests"
+// RpSurfaceLinkedPRs says "{site, select, gitlab {Linked merge requests} other {Linked pull requests}}"
 // in the language of msgs.
-func (msgs Messages) RpSurfaceLinkedPRs() string {
-	return Catalog.Format(msgs.locale, "rpSurfaceLinkedPRs", nil)
+func (msgs Messages) RpSurfaceLinkedPRs(site string) string {
+	return Catalog.Format(msgs.locale, "rpSurfaceLinkedPRs", map[string]any{"site": site})
 }
 
 // RpSurfaceDevice says "Device"
@@ -27178,24 +27350,24 @@ func (msgs Messages) RpDisabledNoDiff() string {
 	return Catalog.Format(msgs.locale, "rpDisabledNoDiff", nil)
 }
 
-// RpDisabledNoBranchPR says "No pull request on this branch yet."
+// RpDisabledNoBranchPR says "{site, select, gitlab {No merge request on this branch yet.} other {No pull request on this branch yet.}}"
 // in the language the app shows.
-func RpDisabledNoBranchPR() string { return In(i18n.Locale()).RpDisabledNoBranchPR() }
+func RpDisabledNoBranchPR(site string) string { return In(i18n.Locale()).RpDisabledNoBranchPR(site) }
 
-// RpDisabledNoBranchPR says "No pull request on this branch yet."
+// RpDisabledNoBranchPR says "{site, select, gitlab {No merge request on this branch yet.} other {No pull request on this branch yet.}}"
 // in the language of msgs.
-func (msgs Messages) RpDisabledNoBranchPR() string {
-	return Catalog.Format(msgs.locale, "rpDisabledNoBranchPR", nil)
+func (msgs Messages) RpDisabledNoBranchPR(site string) string {
+	return Catalog.Format(msgs.locale, "rpDisabledNoBranchPR", map[string]any{"site": site})
 }
 
-// RpDisabledNoLinkedPRs says "No linked pull requests available."
+// RpDisabledNoLinkedPRs says "{site, select, gitlab {No linked merge requests available.} other {No linked pull requests available.}}"
 // in the language the app shows.
-func RpDisabledNoLinkedPRs() string { return In(i18n.Locale()).RpDisabledNoLinkedPRs() }
+func RpDisabledNoLinkedPRs(site string) string { return In(i18n.Locale()).RpDisabledNoLinkedPRs(site) }
 
-// RpDisabledNoLinkedPRs says "No linked pull requests available."
+// RpDisabledNoLinkedPRs says "{site, select, gitlab {No linked merge requests available.} other {No linked pull requests available.}}"
 // in the language of msgs.
-func (msgs Messages) RpDisabledNoLinkedPRs() string {
-	return Catalog.Format(msgs.locale, "rpDisabledNoLinkedPRs", nil)
+func (msgs Messages) RpDisabledNoLinkedPRs(site string) string {
+	return Catalog.Format(msgs.locale, "rpDisabledNoLinkedPRs", map[string]any{"site": site})
 }
 
 // RpDisabledNoRemoteHosts says "Add another Mac in Devices to open Remote Desktop."
@@ -27416,6 +27588,18 @@ func RpBrowserRemoteFailControl(host string) string {
 // in the language of msgs.
 func (msgs Messages) RpBrowserRemoteFailControl(host string) string {
 	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailControl", map[string]any{"host": host})
+}
+
+// RpBrowserRemoteFailEndedThere says "The person at {host} ended your control."
+// in the language the app shows.
+func RpBrowserRemoteFailEndedThere(host string) string {
+	return In(i18n.Locale()).RpBrowserRemoteFailEndedThere(host)
+}
+
+// RpBrowserRemoteFailEndedThere says "The person at {host} ended your control."
+// in the language of msgs.
+func (msgs Messages) RpBrowserRemoteFailEndedThere(host string) string {
+	return Catalog.Format(msgs.locale, "rpBrowserRemoteFailEndedThere", map[string]any{"host": host})
 }
 
 // RpBrowserRemoteFailOther says "Something went wrong on {host}."
@@ -27758,14 +27942,14 @@ func (msgs Messages) RpBrowserShortcutHint() string {
 	return Catalog.Format(msgs.locale, "rpBrowserShortcutHint", nil)
 }
 
-// RpPROpenInGitHub says "Open on GitHub"
+// RpPROpenOnHost says "{site, select, gitlab {Open on GitLab} other {Open on GitHub}}"
 // in the language the app shows.
-func RpPROpenInGitHub() string { return In(i18n.Locale()).RpPROpenInGitHub() }
+func RpPROpenOnHost(site string) string { return In(i18n.Locale()).RpPROpenOnHost(site) }
 
-// RpPROpenInGitHub says "Open on GitHub"
+// RpPROpenOnHost says "{site, select, gitlab {Open on GitLab} other {Open on GitHub}}"
 // in the language of msgs.
-func (msgs Messages) RpPROpenInGitHub() string {
-	return Catalog.Format(msgs.locale, "rpPROpenInGitHub", nil)
+func (msgs Messages) RpPROpenOnHost(site string) string {
+	return Catalog.Format(msgs.locale, "rpPROpenOnHost", map[string]any{"site": site})
 }
 
 // RpPRStateOpen says "Open"
@@ -28038,6 +28222,18 @@ func RemoteDesktopLeaseConflict() string { return In(i18n.Locale()).RemoteDeskto
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopLeaseConflict() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopLeaseConflict", nil)
+}
+
+// RemoteDesktopControlEndedThere says "The person at that computer ended your control. You can still watch. To control it again, choose Take control."
+// in the language the app shows.
+func RemoteDesktopControlEndedThere() string {
+	return In(i18n.Locale()).RemoteDesktopControlEndedThere()
+}
+
+// RemoteDesktopControlEndedThere says "The person at that computer ended your control. You can still watch. To control it again, choose Take control."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopControlEndedThere() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopControlEndedThere", nil)
 }
 
 // RemoteDesktopDisplays says "Displays"
@@ -29612,6 +29808,16 @@ func RemoteDesktopDropSent() string { return In(i18n.Locale()).RemoteDesktopDrop
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopDropSent() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopDropSent", nil)
+}
+
+// RemoteDesktopDropSentSome says "Sent %d of %d files to remote Desktop"
+// in the language the app shows.
+func RemoteDesktopDropSentSome() string { return In(i18n.Locale()).RemoteDesktopDropSentSome() }
+
+// RemoteDesktopDropSentSome says "Sent %d of %d files to remote Desktop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopDropSentSome() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopDropSentSome", nil)
 }
 
 // RemoteDesktopDropFailed says "Could not send files to remote Desktop"
@@ -33686,21 +33892,21 @@ func (msgs Messages) FeedbackErrAttachmentReadFailedFmt(name string) string {
 	return Catalog.Format(msgs.locale, "feedbackErrAttachmentReadFailedFmt", map[string]any{"name": name})
 }
 
-// SchedTaskPageSubtitle says "Run prompts automatically on a schedule, once at a set time, or when a webhook is called."
+// SchedTaskPageSubtitle says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
 // in the language the app shows.
 func SchedTaskPageSubtitle() string { return In(i18n.Locale()).SchedTaskPageSubtitle() }
 
-// SchedTaskPageSubtitle says "Run prompts automatically on a schedule, once at a set time, or when a webhook is called."
+// SchedTaskPageSubtitle says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
 // in the language of msgs.
 func (msgs Messages) SchedTaskPageSubtitle() string {
 	return Catalog.Format(msgs.locale, "schedTaskPageSubtitle", nil)
 }
 
-// SchedTaskNewAction says "New task"
+// SchedTaskNewAction says "New schedule"
 // in the language the app shows.
 func SchedTaskNewAction() string { return In(i18n.Locale()).SchedTaskNewAction() }
 
-// SchedTaskNewAction says "New task"
+// SchedTaskNewAction says "New schedule"
 // in the language of msgs.
 func (msgs Messages) SchedTaskNewAction() string {
 	return Catalog.Format(msgs.locale, "schedTaskNewAction", nil)
@@ -33736,34 +33942,86 @@ func (msgs Messages) SchedTaskEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "schedTaskEmptyTitle", nil)
 }
 
-// SchedTaskEmptyHint says "Create a task to run prompts automatically on a fixed time, recurring interval, one-time schedule, or webhook."
+// SchedTaskEmptyHint says "Kong runs a prompt for you every week, month, or year, once at a set time, at an interval, or when a webhook is called."
 // in the language the app shows.
 func SchedTaskEmptyHint() string { return In(i18n.Locale()).SchedTaskEmptyHint() }
 
-// SchedTaskEmptyHint says "Create a task to run prompts automatically on a fixed time, recurring interval, one-time schedule, or webhook."
+// SchedTaskEmptyHint says "Kong runs a prompt for you every week, month, or year, once at a set time, at an interval, or when a webhook is called."
 // in the language of msgs.
 func (msgs Messages) SchedTaskEmptyHint() string {
 	return Catalog.Format(msgs.locale, "schedTaskEmptyHint", nil)
 }
 
-// SchedTaskNoMatchesTitle says "No matching tasks"
+// SchedTaskStatusFinished says "Finished"
 // in the language the app shows.
-func SchedTaskNoMatchesTitle() string { return In(i18n.Locale()).SchedTaskNoMatchesTitle() }
+func SchedTaskStatusFinished() string { return In(i18n.Locale()).SchedTaskStatusFinished() }
 
-// SchedTaskNoMatchesTitle says "No matching tasks"
+// SchedTaskStatusFinished says "Finished"
 // in the language of msgs.
-func (msgs Messages) SchedTaskNoMatchesTitle() string {
-	return Catalog.Format(msgs.locale, "schedTaskNoMatchesTitle", nil)
+func (msgs Messages) SchedTaskStatusFinished() string {
+	return Catalog.Format(msgs.locale, "schedTaskStatusFinished", nil)
 }
 
-// SchedTaskNoMatchesHint says "No scheduled tasks match the current project filter."
+// SchedTaskNextRunOnFmt says "Next run {date} ({when})"
 // in the language the app shows.
-func SchedTaskNoMatchesHint() string { return In(i18n.Locale()).SchedTaskNoMatchesHint() }
+func SchedTaskNextRunOnFmt(date string, when string) string {
+	return In(i18n.Locale()).SchedTaskNextRunOnFmt(date, when)
+}
 
-// SchedTaskNoMatchesHint says "No scheduled tasks match the current project filter."
+// SchedTaskNextRunOnFmt says "Next run {date} ({when})"
 // in the language of msgs.
-func (msgs Messages) SchedTaskNoMatchesHint() string {
-	return Catalog.Format(msgs.locale, "schedTaskNoMatchesHint", nil)
+func (msgs Messages) SchedTaskNextRunOnFmt(date string, when string) string {
+	return Catalog.Format(msgs.locale, "schedTaskNextRunOnFmt", map[string]any{"date": date, "when": when})
+}
+
+// SchedTaskAllComputers says "All computers"
+// in the language the app shows.
+func SchedTaskAllComputers() string { return In(i18n.Locale()).SchedTaskAllComputers() }
+
+// SchedTaskAllComputers says "All computers"
+// in the language of msgs.
+func (msgs Messages) SchedTaskAllComputers() string {
+	return Catalog.Format(msgs.locale, "schedTaskAllComputers", nil)
+}
+
+// SchedTaskComputer says "Computer"
+// in the language the app shows.
+func SchedTaskComputer() string { return In(i18n.Locale()).SchedTaskComputer() }
+
+// SchedTaskComputer says "Computer"
+// in the language of msgs.
+func (msgs Messages) SchedTaskComputer() string {
+	return Catalog.Format(msgs.locale, "schedTaskComputer", nil)
+}
+
+// SchedTaskAwayFmt says "Not connected: {names}. Scheduled tasks saved there show once it is back."
+// in the language the app shows.
+func SchedTaskAwayFmt(names string) string { return In(i18n.Locale()).SchedTaskAwayFmt(names) }
+
+// SchedTaskAwayFmt says "Not connected: {names}. Scheduled tasks saved there show once it is back."
+// in the language of msgs.
+func (msgs Messages) SchedTaskAwayFmt(names string) string {
+	return Catalog.Format(msgs.locale, "schedTaskAwayFmt", map[string]any{"names": names})
+}
+
+// SchedTaskLoading says "Reading the scheduled tasks…"
+// in the language the app shows.
+func SchedTaskLoading() string { return In(i18n.Locale()).SchedTaskLoading() }
+
+// SchedTaskLoading says "Reading the scheduled tasks…"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLoading() string {
+	return Catalog.Format(msgs.locale, "schedTaskLoading", nil)
+}
+
+// SchedTaskMonthDayFmt says "Day {day}"
+// in the language the app shows.
+func SchedTaskMonthDayFmt(day string) string { return In(i18n.Locale()).SchedTaskMonthDayFmt(day) }
+
+// SchedTaskMonthDayFmt says "Day {day}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMonthDayFmt(day string) string {
+	return Catalog.Format(msgs.locale, "schedTaskMonthDayFmt", map[string]any{"day": day})
 }
 
 // SchedTaskStatusPaused says "Paused"
@@ -34048,44 +34306,44 @@ func (msgs Messages) SchedTaskWeekdaySu() string {
 	return Catalog.Format(msgs.locale, "schedTaskWeekdaySu", nil)
 }
 
-// SchedTaskEditorNewTitle says "New task"
+// SchedTaskEditorNewTitle says "New schedule"
 // in the language the app shows.
 func SchedTaskEditorNewTitle() string { return In(i18n.Locale()).SchedTaskEditorNewTitle() }
 
-// SchedTaskEditorNewTitle says "New task"
+// SchedTaskEditorNewTitle says "New schedule"
 // in the language of msgs.
 func (msgs Messages) SchedTaskEditorNewTitle() string {
 	return Catalog.Format(msgs.locale, "schedTaskEditorNewTitle", nil)
 }
 
-// SchedTaskEditorEditTitle says "Edit task"
+// SchedTaskEditorEditTitle says "Edit schedule"
 // in the language the app shows.
 func SchedTaskEditorEditTitle() string { return In(i18n.Locale()).SchedTaskEditorEditTitle() }
 
-// SchedTaskEditorEditTitle says "Edit task"
+// SchedTaskEditorEditTitle says "Edit schedule"
 // in the language of msgs.
 func (msgs Messages) SchedTaskEditorEditTitle() string {
 	return Catalog.Format(msgs.locale, "schedTaskEditorEditTitle", nil)
 }
 
-// SchedTaskEditorDesc says "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called."
+// SchedTaskEditorDesc says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
 // in the language the app shows.
 func SchedTaskEditorDesc() string { return In(i18n.Locale()).SchedTaskEditorDesc() }
 
-// SchedTaskEditorDesc says "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called."
+// SchedTaskEditorDesc says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
 // in the language of msgs.
 func (msgs Messages) SchedTaskEditorDesc() string {
 	return Catalog.Format(msgs.locale, "schedTaskEditorDesc", nil)
 }
 
-// SchedTaskFieldServer says "Runs on"
+// SchedTaskFieldSavedOn says "Saved on"
 // in the language the app shows.
-func SchedTaskFieldServer() string { return In(i18n.Locale()).SchedTaskFieldServer() }
+func SchedTaskFieldSavedOn() string { return In(i18n.Locale()).SchedTaskFieldSavedOn() }
 
-// SchedTaskFieldServer says "Runs on"
+// SchedTaskFieldSavedOn says "Saved on"
 // in the language of msgs.
-func (msgs Messages) SchedTaskFieldServer() string {
-	return Catalog.Format(msgs.locale, "schedTaskFieldServer", nil)
+func (msgs Messages) SchedTaskFieldSavedOn() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldSavedOn", nil)
 }
 
 // SchedTaskFieldName says "Name"
@@ -34396,18 +34654,6 @@ func (msgs Messages) SchedTaskFieldRunOn() string {
 	return Catalog.Format(msgs.locale, "schedTaskFieldRunOn", nil)
 }
 
-// SchedTaskFieldRunOnPlaceholder says "YYYY-MM-DD HH:MM"
-// in the language the app shows.
-func SchedTaskFieldRunOnPlaceholder() string {
-	return In(i18n.Locale()).SchedTaskFieldRunOnPlaceholder()
-}
-
-// SchedTaskFieldRunOnPlaceholder says "YYYY-MM-DD HH:MM"
-// in the language of msgs.
-func (msgs Messages) SchedTaskFieldRunOnPlaceholder() string {
-	return Catalog.Format(msgs.locale, "schedTaskFieldRunOnPlaceholder", nil)
-}
-
 // SchedTaskFieldRunEvery says "Run every"
 // in the language the app shows.
 func SchedTaskFieldRunEvery() string { return In(i18n.Locale()).SchedTaskFieldRunEvery() }
@@ -34438,31 +34684,31 @@ func (msgs Messages) SchedTaskFieldEnabled() string {
 	return Catalog.Format(msgs.locale, "schedTaskFieldEnabled", nil)
 }
 
-// SchedTaskFieldEnabledDesc says "Disabled tasks stay saved but do not run."
+// SchedTaskFieldEnabledDesc says "When off, it stays saved but does not run."
 // in the language the app shows.
 func SchedTaskFieldEnabledDesc() string { return In(i18n.Locale()).SchedTaskFieldEnabledDesc() }
 
-// SchedTaskFieldEnabledDesc says "Disabled tasks stay saved but do not run."
+// SchedTaskFieldEnabledDesc says "When off, it stays saved but does not run."
 // in the language of msgs.
 func (msgs Messages) SchedTaskFieldEnabledDesc() string {
 	return Catalog.Format(msgs.locale, "schedTaskFieldEnabledDesc", nil)
 }
 
-// SchedTaskSaveAction says "Save task"
+// SchedTaskSaveAction says "Save"
 // in the language the app shows.
 func SchedTaskSaveAction() string { return In(i18n.Locale()).SchedTaskSaveAction() }
 
-// SchedTaskSaveAction says "Save task"
+// SchedTaskSaveAction says "Save"
 // in the language of msgs.
 func (msgs Messages) SchedTaskSaveAction() string {
 	return Catalog.Format(msgs.locale, "schedTaskSaveAction", nil)
 }
 
-// SchedTaskCreateAction says "Create task"
+// SchedTaskCreateAction says "Create"
 // in the language the app shows.
 func SchedTaskCreateAction() string { return In(i18n.Locale()).SchedTaskCreateAction() }
 
-// SchedTaskCreateAction says "Create task"
+// SchedTaskCreateAction says "Create"
 // in the language of msgs.
 func (msgs Messages) SchedTaskCreateAction() string {
 	return Catalog.Format(msgs.locale, "schedTaskCreateAction", nil)
@@ -34844,11 +35090,11 @@ func (msgs Messages) SchedTaskDeleteConfirmTitleFmt(title string) string {
 	return Catalog.Format(msgs.locale, "schedTaskDeleteConfirmTitleFmt", map[string]any{"title": title})
 }
 
-// SchedTaskDeleteConfirmDesc says "This task and its delivery history will be permanently removed."
+// SchedTaskDeleteConfirmDesc says "This schedule and its delivery history will be permanently removed."
 // in the language the app shows.
 func SchedTaskDeleteConfirmDesc() string { return In(i18n.Locale()).SchedTaskDeleteConfirmDesc() }
 
-// SchedTaskDeleteConfirmDesc says "This task and its delivery history will be permanently removed."
+// SchedTaskDeleteConfirmDesc says "This schedule and its delivery history will be permanently removed."
 // in the language of msgs.
 func (msgs Messages) SchedTaskDeleteConfirmDesc() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeleteConfirmDesc", nil)
@@ -35166,11 +35412,11 @@ func (msgs Messages) SchedTaskOutcomeFiltered() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeFiltered", nil)
 }
 
-// SchedTaskErrTitleRequired says "Enter a task name."
+// SchedTaskErrTitleRequired says "Enter a name."
 // in the language the app shows.
 func SchedTaskErrTitleRequired() string { return In(i18n.Locale()).SchedTaskErrTitleRequired() }
 
-// SchedTaskErrTitleRequired says "Enter a task name."
+// SchedTaskErrTitleRequired says "Enter a name."
 // in the language of msgs.
 func (msgs Messages) SchedTaskErrTitleRequired() string {
 	return Catalog.Format(msgs.locale, "schedTaskErrTitleRequired", nil)
@@ -35206,11 +35452,135 @@ func (msgs Messages) SchedTaskErrTimeInvalid() string {
 	return Catalog.Format(msgs.locale, "schedTaskErrTimeInvalid", nil)
 }
 
-// SchedTaskErrOnceInvalid says "Enter a future date and time as YYYY-MM-DD HH:MM."
+// SidesSchedules says "Timers"
+// in the language the app shows.
+func SidesSchedules() string { return In(i18n.Locale()).SidesSchedules() }
+
+// SidesSchedules says "Timers"
+// in the language of msgs.
+func (msgs Messages) SidesSchedules() string {
+	return Catalog.Format(msgs.locale, "sidesSchedules", nil)
+}
+
+// SchedTaskFieldRepeat says "Repeats"
+// in the language the app shows.
+func SchedTaskFieldRepeat() string { return In(i18n.Locale()).SchedTaskFieldRepeat() }
+
+// SchedTaskFieldRepeat says "Repeats"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldRepeat() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldRepeat", nil)
+}
+
+// SchedTaskRepeatWeekly says "Weekly"
+// in the language the app shows.
+func SchedTaskRepeatWeekly() string { return In(i18n.Locale()).SchedTaskRepeatWeekly() }
+
+// SchedTaskRepeatWeekly says "Weekly"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRepeatWeekly() string {
+	return Catalog.Format(msgs.locale, "schedTaskRepeatWeekly", nil)
+}
+
+// SchedTaskRepeatMonthly says "Monthly"
+// in the language the app shows.
+func SchedTaskRepeatMonthly() string { return In(i18n.Locale()).SchedTaskRepeatMonthly() }
+
+// SchedTaskRepeatMonthly says "Monthly"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRepeatMonthly() string {
+	return Catalog.Format(msgs.locale, "schedTaskRepeatMonthly", nil)
+}
+
+// SchedTaskRepeatYearly says "Yearly"
+// in the language the app shows.
+func SchedTaskRepeatYearly() string { return In(i18n.Locale()).SchedTaskRepeatYearly() }
+
+// SchedTaskRepeatYearly says "Yearly"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRepeatYearly() string {
+	return Catalog.Format(msgs.locale, "schedTaskRepeatYearly", nil)
+}
+
+// SchedTaskFieldYear says "Year"
+// in the language the app shows.
+func SchedTaskFieldYear() string { return In(i18n.Locale()).SchedTaskFieldYear() }
+
+// SchedTaskFieldYear says "Year"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldYear() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldYear", nil)
+}
+
+// SchedTaskFieldMonth says "Month"
+// in the language the app shows.
+func SchedTaskFieldMonth() string { return In(i18n.Locale()).SchedTaskFieldMonth() }
+
+// SchedTaskFieldMonth says "Month"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldMonth() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldMonth", nil)
+}
+
+// SchedTaskFieldDay says "Day"
+// in the language the app shows.
+func SchedTaskFieldDay() string { return In(i18n.Locale()).SchedTaskFieldDay() }
+
+// SchedTaskFieldDay says "Day"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldDay() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldDay", nil)
+}
+
+// SchedTaskShortMonthHint says "Shorter months run it on their last day."
+// in the language the app shows.
+func SchedTaskShortMonthHint() string { return In(i18n.Locale()).SchedTaskShortMonthHint() }
+
+// SchedTaskShortMonthHint says "Shorter months run it on their last day."
+// in the language of msgs.
+func (msgs Messages) SchedTaskShortMonthHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskShortMonthHint", nil)
+}
+
+// SchedTaskLeapDayHint says "Years without February 29 run it on February 28."
+// in the language the app shows.
+func SchedTaskLeapDayHint() string { return In(i18n.Locale()).SchedTaskLeapDayHint() }
+
+// SchedTaskLeapDayHint says "Years without February 29 run it on February 28."
+// in the language of msgs.
+func (msgs Messages) SchedTaskLeapDayHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskLeapDayHint", nil)
+}
+
+// SchedTaskLabelMonthlyAtFmt says "Monthly on day {day} at {time}"
+// in the language the app shows.
+func SchedTaskLabelMonthlyAtFmt(day string, time_ string) string {
+	return In(i18n.Locale()).SchedTaskLabelMonthlyAtFmt(day, time_)
+}
+
+// SchedTaskLabelMonthlyAtFmt says "Monthly on day {day} at {time}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelMonthlyAtFmt(day string, time_ string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelMonthlyAtFmt", map[string]any{"day": day, "time": time_})
+}
+
+// SchedTaskLabelYearlyAtFmt says "Yearly on {date} at {time}"
+// in the language the app shows.
+func SchedTaskLabelYearlyAtFmt(date string, time_ string) string {
+	return In(i18n.Locale()).SchedTaskLabelYearlyAtFmt(date, time_)
+}
+
+// SchedTaskLabelYearlyAtFmt says "Yearly on {date} at {time}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelYearlyAtFmt(date string, time_ string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelYearlyAtFmt", map[string]any{"date": date, "time": time_})
+}
+
+// SchedTaskErrOnceInvalid says "Pick a date and time in the future."
 // in the language the app shows.
 func SchedTaskErrOnceInvalid() string { return In(i18n.Locale()).SchedTaskErrOnceInvalid() }
 
-// SchedTaskErrOnceInvalid says "Enter a future date and time as YYYY-MM-DD HH:MM."
+// SchedTaskErrOnceInvalid says "Pick a date and time in the future."
 // in the language of msgs.
 func (msgs Messages) SchedTaskErrOnceInvalid() string {
 	return Catalog.Format(msgs.locale, "schedTaskErrOnceInvalid", nil)
@@ -35340,30 +35710,6 @@ func SchedTaskFreshSteerDisabledTooltip() string {
 // in the language of msgs.
 func (msgs Messages) SchedTaskFreshSteerDisabledTooltip() string {
 	return Catalog.Format(msgs.locale, "schedTaskFreshSteerDisabledTooltip", nil)
-}
-
-// SchedTaskRelativeIn says "in {duration}"
-// in the language the app shows.
-func SchedTaskRelativeIn(duration string) string {
-	return In(i18n.Locale()).SchedTaskRelativeIn(duration)
-}
-
-// SchedTaskRelativeIn says "in {duration}"
-// in the language of msgs.
-func (msgs Messages) SchedTaskRelativeIn(duration string) string {
-	return Catalog.Format(msgs.locale, "schedTaskRelativeIn", map[string]any{"duration": duration})
-}
-
-// SchedTaskRelativeAgo says "{duration} ago"
-// in the language the app shows.
-func SchedTaskRelativeAgo(duration string) string {
-	return In(i18n.Locale()).SchedTaskRelativeAgo(duration)
-}
-
-// SchedTaskRelativeAgo says "{duration} ago"
-// in the language of msgs.
-func (msgs Messages) SchedTaskRelativeAgo(duration string) string {
-	return Catalog.Format(msgs.locale, "schedTaskRelativeAgo", map[string]any{"duration": duration})
 }
 
 // SchedTaskMcpScheduleRunning says "Scheduling a task"
@@ -39432,6 +39778,16 @@ func (msgs Messages) AgentRuntimeRestartNothing() string {
 	return Catalog.Format(msgs.locale, "agentRuntimeRestartNothing", nil)
 }
 
+// AgentRuntimeRestartKept says "Not fully restarted: a service this agent started may still be running. Stop it, then restart."
+// in the language the app shows.
+func AgentRuntimeRestartKept() string { return In(i18n.Locale()).AgentRuntimeRestartKept() }
+
+// AgentRuntimeRestartKept says "Not fully restarted: a service this agent started may still be running. Stop it, then restart."
+// in the language of msgs.
+func (msgs Messages) AgentRuntimeRestartKept() string {
+	return Catalog.Format(msgs.locale, "agentRuntimeRestartKept", nil)
+}
+
 // AgentRuntimeRestartConfirmTitle says "Restart now and interrupt the running task?"
 // in the language the app shows.
 func AgentRuntimeRestartConfirmTitle() string {
@@ -40182,6 +40538,18 @@ func ShortcutActionClientSidebarToggle() string {
 // in the language of msgs.
 func (msgs Messages) ShortcutActionClientSidebarToggle() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_client_sidebar_toggle", nil)
+}
+
+// ShortcutActionClientSectionsToggle says "Toggle Section Column"
+// in the language the app shows.
+func ShortcutActionClientSectionsToggle() string {
+	return In(i18n.Locale()).ShortcutActionClientSectionsToggle()
+}
+
+// ShortcutActionClientSectionsToggle says "Toggle Section Column"
+// in the language of msgs.
+func (msgs Messages) ShortcutActionClientSectionsToggle() string {
+	return Catalog.Format(msgs.locale, "shortcutAction_client_sections_toggle", nil)
 }
 
 // ShortcutActionClientSidebarFilterFocus says "Focus Tab Filter"
@@ -42112,11 +42480,11 @@ func (msgs Messages) NetworkAddRelay() string {
 	return Catalog.Format(msgs.locale, "networkAddRelay", nil)
 }
 
-// NetworkRelaysFootnote says "Used only when two devices can't link directly. They pass encrypted traffic and can't read it."
+// NetworkRelaysFootnote says "Used when two devices can't link directly, or when a relay is faster. They pass encrypted traffic and can't read it."
 // in the language the app shows.
 func NetworkRelaysFootnote() string { return In(i18n.Locale()).NetworkRelaysFootnote() }
 
-// NetworkRelaysFootnote says "Used only when two devices can't link directly. They pass encrypted traffic and can't read it."
+// NetworkRelaysFootnote says "Used when two devices can't link directly, or when a relay is faster. They pass encrypted traffic and can't read it."
 // in the language of msgs.
 func (msgs Messages) NetworkRelaysFootnote() string {
 	return Catalog.Format(msgs.locale, "networkRelaysFootnote", nil)
@@ -43316,6 +43684,62 @@ func ChatFilesOfflineFmt(host string) string { return In(i18n.Locale()).ChatFile
 // in the language of msgs.
 func (msgs Messages) ChatFilesOfflineFmt(host string) string {
 	return Catalog.Format(msgs.locale, "chatFilesOfflineFmt", map[string]any{"host": host})
+}
+
+// ChatFilesSlowFmt says "Waiting for {host}. The connection is slow. Your message sends when it answers."
+// in the language the app shows.
+func ChatFilesSlowFmt(host string) string { return In(i18n.Locale()).ChatFilesSlowFmt(host) }
+
+// ChatFilesSlowFmt says "Waiting for {host}. The connection is slow. Your message sends when it answers."
+// in the language of msgs.
+func (msgs Messages) ChatFilesSlowFmt(host string) string {
+	return Catalog.Format(msgs.locale, "chatFilesSlowFmt", map[string]any{"host": host})
+}
+
+// ChatSendFailedFmt says "Your message wasn't sent. {reason}"
+// in the language the app shows.
+func ChatSendFailedFmt(reason string) string { return In(i18n.Locale()).ChatSendFailedFmt(reason) }
+
+// ChatSendFailedFmt says "Your message wasn't sent. {reason}"
+// in the language of msgs.
+func (msgs Messages) ChatSendFailedFmt(reason string) string {
+	return Catalog.Format(msgs.locale, "chatSendFailedFmt", map[string]any{"reason": reason})
+}
+
+// ChatSendNeedsFileAccessFmt says "Your message wasn't sent. {device} needs file access to open this project."
+// in the language the app shows.
+func ChatSendNeedsFileAccessFmt(device string) string {
+	return In(i18n.Locale()).ChatSendNeedsFileAccessFmt(device)
+}
+
+// ChatSendNeedsFileAccessFmt says "Your message wasn't sent. {device} needs file access to open this project."
+// in the language of msgs.
+func (msgs Messages) ChatSendNeedsFileAccessFmt(device string) string {
+	return Catalog.Format(msgs.locale, "chatSendNeedsFileAccessFmt", map[string]any{"device": device})
+}
+
+// ChatSendCannotOpenFilesFmt says "Your message wasn't sent. {device} can't open this project's files: {reason}"
+// in the language the app shows.
+func ChatSendCannotOpenFilesFmt(device string, reason string) string {
+	return In(i18n.Locale()).ChatSendCannotOpenFilesFmt(device, reason)
+}
+
+// ChatSendCannotOpenFilesFmt says "Your message wasn't sent. {device} can't open this project's files: {reason}"
+// in the language of msgs.
+func (msgs Messages) ChatSendCannotOpenFilesFmt(device string, reason string) string {
+	return Catalog.Format(msgs.locale, "chatSendCannotOpenFilesFmt", map[string]any{"device": device, "reason": reason})
+}
+
+// ChatSendFilesDidNotOpenFmt says "Your message wasn't sent. {device} didn't open this project's files. Try again."
+// in the language the app shows.
+func ChatSendFilesDidNotOpenFmt(device string) string {
+	return In(i18n.Locale()).ChatSendFilesDidNotOpenFmt(device)
+}
+
+// ChatSendFilesDidNotOpenFmt says "Your message wasn't sent. {device} didn't open this project's files. Try again."
+// in the language of msgs.
+func (msgs Messages) ChatSendFilesDidNotOpenFmt(device string) string {
+	return Catalog.Format(msgs.locale, "chatSendFilesDidNotOpenFmt", map[string]any{"device": device})
 }
 
 // ChatHostStoppedBannerFmt says "Kong isn't running on {host}. Your message sends when it starts."
@@ -44780,24 +45204,14 @@ func (msgs Messages) MobileTabPulse() string {
 	return Catalog.Format(msgs.locale, "mobileTabPulse", nil)
 }
 
-// MobileTabSessions says "Sessions"
+// MobileTabSessions says "Chats"
 // in the language the app shows.
 func MobileTabSessions() string { return In(i18n.Locale()).MobileTabSessions() }
 
-// MobileTabSessions says "Sessions"
+// MobileTabSessions says "Chats"
 // in the language of msgs.
 func (msgs Messages) MobileTabSessions() string {
 	return Catalog.Format(msgs.locale, "mobileTabSessions", nil)
-}
-
-// MobileTabNodes says "Devices"
-// in the language the app shows.
-func MobileTabNodes() string { return In(i18n.Locale()).MobileTabNodes() }
-
-// MobileTabNodes says "Devices"
-// in the language of msgs.
-func (msgs Messages) MobileTabNodes() string {
-	return Catalog.Format(msgs.locale, "mobileTabNodes", nil)
 }
 
 // MobileTabUsage says "Usage"
@@ -44810,11 +45224,11 @@ func (msgs Messages) MobileTabUsage() string {
 	return Catalog.Format(msgs.locale, "mobileTabUsage", nil)
 }
 
-// MobileNewTaskOrb says "New Task"
+// MobileNewTaskOrb says "New Session"
 // in the language the app shows.
 func MobileNewTaskOrb() string { return In(i18n.Locale()).MobileNewTaskOrb() }
 
-// MobileNewTaskOrb says "New Task"
+// MobileNewTaskOrb says "New Session"
 // in the language of msgs.
 func (msgs Messages) MobileNewTaskOrb() string {
 	return Catalog.Format(msgs.locale, "mobileNewTaskOrb", nil)
@@ -44990,11 +45404,11 @@ func (msgs Messages) MobileFilterApprovalEmpty() string {
 	return Catalog.Format(msgs.locale, "mobileFilterApprovalEmpty", nil)
 }
 
-// MobileFilterAllEmptyDesc says "Start a task and its session will appear here."
+// MobileFilterAllEmptyDesc says "Start a session and it will appear here."
 // in the language the app shows.
 func MobileFilterAllEmptyDesc() string { return In(i18n.Locale()).MobileFilterAllEmptyDesc() }
 
-// MobileFilterAllEmptyDesc says "Start a task and its session will appear here."
+// MobileFilterAllEmptyDesc says "Start a session and it will appear here."
 // in the language of msgs.
 func (msgs Messages) MobileFilterAllEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterAllEmptyDesc", nil)
@@ -45024,11 +45438,11 @@ func (msgs Messages) MobileFilterAllEmptySettledDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterAllEmptySettledDesc", nil)
 }
 
-// MobileFilterRunningEmptyDesc says "Start a task and its progress will appear here."
+// MobileFilterRunningEmptyDesc says "Start a session and its progress will appear here."
 // in the language the app shows.
 func MobileFilterRunningEmptyDesc() string { return In(i18n.Locale()).MobileFilterRunningEmptyDesc() }
 
-// MobileFilterRunningEmptyDesc says "Start a task and its progress will appear here."
+// MobileFilterRunningEmptyDesc says "Start a session and its progress will appear here."
 // in the language of msgs.
 func (msgs Messages) MobileFilterRunningEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterRunningEmptyDesc", nil)
@@ -45054,115 +45468,11 @@ func (msgs Messages) MobileFilterSettledEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterSettledEmptyDesc", nil)
 }
 
-// MobileNodesPairScan says "Scan QR Code"
-// in the language the app shows.
-func MobileNodesPairScan() string { return In(i18n.Locale()).MobileNodesPairScan() }
-
-// MobileNodesPairScan says "Scan QR Code"
-// in the language of msgs.
-func (msgs Messages) MobileNodesPairScan() string {
-	return Catalog.Format(msgs.locale, "mobileNodesPairScan", nil)
-}
-
-// MobileNodesSnugControl says "App Mode"
-// in the language the app shows.
-func MobileNodesSnugControl() string { return In(i18n.Locale()).MobileNodesSnugControl() }
-
-// MobileNodesSnugControl says "App Mode"
-// in the language of msgs.
-func (msgs Messages) MobileNodesSnugControl() string {
-	return Catalog.Format(msgs.locale, "mobileNodesSnugControl", nil)
-}
-
-// MobileNodesDesktopControl says "Desktop"
-// in the language the app shows.
-func MobileNodesDesktopControl() string { return In(i18n.Locale()).MobileNodesDesktopControl() }
-
-// MobileNodesDesktopControl says "Desktop"
-// in the language of msgs.
-func (msgs Messages) MobileNodesDesktopControl() string {
-	return Catalog.Format(msgs.locale, "mobileNodesDesktopControl", nil)
-}
-
-// MobileNodesInPiP says "In PiP"
-// in the language the app shows.
-func MobileNodesInPiP() string { return In(i18n.Locale()).MobileNodesInPiP() }
-
-// MobileNodesInPiP says "In PiP"
-// in the language of msgs.
-func (msgs Messages) MobileNodesInPiP() string {
-	return Catalog.Format(msgs.locale, "mobileNodesInPiP", nil)
-}
-
-// MobileNodesEmptyTitle says "No devices yet"
-// in the language the app shows.
-func MobileNodesEmptyTitle() string { return In(i18n.Locale()).MobileNodesEmptyTitle() }
-
-// MobileNodesEmptyTitle says "No devices yet"
-// in the language of msgs.
-func (msgs Messages) MobileNodesEmptyTitle() string {
-	return Catalog.Format(msgs.locale, "mobileNodesEmptyTitle", nil)
-}
-
-// MobileNodesEmptyHint says "Add a Mac, Windows, or Linux computer to run tasks and control its apps from here."
-// in the language the app shows.
-func MobileNodesEmptyHint() string { return In(i18n.Locale()).MobileNodesEmptyHint() }
-
-// MobileNodesEmptyHint says "Add a Mac, Windows, or Linux computer to run tasks and control its apps from here."
-// in the language of msgs.
-func (msgs Messages) MobileNodesEmptyHint() string {
-	return Catalog.Format(msgs.locale, "mobileNodesEmptyHint", nil)
-}
-
-// MobileNodesAppModeDesc says "Open one app or window"
-// in the language the app shows.
-func MobileNodesAppModeDesc() string { return In(i18n.Locale()).MobileNodesAppModeDesc() }
-
-// MobileNodesAppModeDesc says "Open one app or window"
-// in the language of msgs.
-func (msgs Messages) MobileNodesAppModeDesc() string {
-	return Catalog.Format(msgs.locale, "mobileNodesAppModeDesc", nil)
-}
-
-// MobileNodesDesktopModeDesc says "Control the whole desktop"
-// in the language the app shows.
-func MobileNodesDesktopModeDesc() string { return In(i18n.Locale()).MobileNodesDesktopModeDesc() }
-
-// MobileNodesDesktopModeDesc says "Control the whole desktop"
-// in the language of msgs.
-func (msgs Messages) MobileNodesDesktopModeDesc() string {
-	return Catalog.Format(msgs.locale, "mobileNodesDesktopModeDesc", nil)
-}
-
-// MobileNodesOnlineFmt says "{online}/{total} online"
-// in the language the app shows.
-func MobileNodesOnlineFmt(online int, total int) string {
-	return In(i18n.Locale()).MobileNodesOnlineFmt(online, total)
-}
-
-// MobileNodesOnlineFmt says "{online}/{total} online"
-// in the language of msgs.
-func (msgs Messages) MobileNodesOnlineFmt(online int, total int) string {
-	return Catalog.Format(msgs.locale, "mobileNodesOnlineFmt", map[string]any{"online": online, "total": total})
-}
-
-// MobileNodesRunningCountFmt says "{count} running"
-// in the language the app shows.
-func MobileNodesRunningCountFmt(count int) string {
-	return In(i18n.Locale()).MobileNodesRunningCountFmt(count)
-}
-
-// MobileNodesRunningCountFmt says "{count} running"
-// in the language of msgs.
-func (msgs Messages) MobileNodesRunningCountFmt(count int) string {
-	return Catalog.Format(msgs.locale, "mobileNodesRunningCountFmt", map[string]any{"count": count})
-}
-
-// MobileNewTaskTitle says "New Task"
+// MobileNewTaskTitle says "New Session"
 // in the language the app shows.
 func MobileNewTaskTitle() string { return In(i18n.Locale()).MobileNewTaskTitle() }
 
-// MobileNewTaskTitle says "New Task"
+// MobileNewTaskTitle says "New Session"
 // in the language of msgs.
 func (msgs Messages) MobileNewTaskTitle() string {
 	return Catalog.Format(msgs.locale, "mobileNewTaskTitle", nil)
@@ -49146,6 +49456,68 @@ func (msgs Messages) BotsBriefName() string {
 	return Catalog.Format(msgs.locale, "botsBriefName", nil)
 }
 
+// BotsJobFailed says "I couldn't finish “{title}”: {reason}"
+// in the language the app shows.
+func BotsJobFailed(title string, reason string) string {
+	return In(i18n.Locale()).BotsJobFailed(title, reason)
+}
+
+// BotsJobFailed says "I couldn't finish “{title}”: {reason}"
+// in the language of msgs.
+func (msgs Messages) BotsJobFailed(title string, reason string) string {
+	return Catalog.Format(msgs.locale, "botsJobFailed", map[string]any{"title": title, "reason": reason})
+}
+
+// BotsJobFailedUnknown says "something went wrong"
+// in the language the app shows.
+func BotsJobFailedUnknown() string { return In(i18n.Locale()).BotsJobFailedUnknown() }
+
+// BotsJobFailedUnknown says "something went wrong"
+// in the language of msgs.
+func (msgs Messages) BotsJobFailedUnknown() string {
+	return Catalog.Format(msgs.locale, "botsJobFailedUnknown", nil)
+}
+
+// BotsJobCutOff says "Kong restarted in the middle of it"
+// in the language the app shows.
+func BotsJobCutOff() string { return In(i18n.Locale()).BotsJobCutOff() }
+
+// BotsJobCutOff says "Kong restarted in the middle of it"
+// in the language of msgs.
+func (msgs Messages) BotsJobCutOff() string {
+	return Catalog.Format(msgs.locale, "botsJobCutOff", nil)
+}
+
+// BotsReact says "React"
+// in the language the app shows.
+func BotsReact() string { return In(i18n.Locale()).BotsReact() }
+
+// BotsReact says "React"
+// in the language of msgs.
+func (msgs Messages) BotsReact() string {
+	return Catalog.Format(msgs.locale, "botsReact", nil)
+}
+
+// BotsReactionAdd says "React with {emoji}"
+// in the language the app shows.
+func BotsReactionAdd(emoji string) string { return In(i18n.Locale()).BotsReactionAdd(emoji) }
+
+// BotsReactionAdd says "React with {emoji}"
+// in the language of msgs.
+func (msgs Messages) BotsReactionAdd(emoji string) string {
+	return Catalog.Format(msgs.locale, "botsReactionAdd", map[string]any{"emoji": emoji})
+}
+
+// BotsReactionRemove says "Remove {emoji}"
+// in the language the app shows.
+func BotsReactionRemove(emoji string) string { return In(i18n.Locale()).BotsReactionRemove(emoji) }
+
+// BotsReactionRemove says "Remove {emoji}"
+// in the language of msgs.
+func (msgs Messages) BotsReactionRemove(emoji string) string {
+	return Catalog.Format(msgs.locale, "botsReactionRemove", map[string]any{"emoji": emoji})
+}
+
 // BotsOfferAcceptMessage says "Yes, please do this: {title}"
 // in the language the app shows.
 func BotsOfferAcceptMessage(title string) string {
@@ -50480,6 +50852,830 @@ func (msgs Messages) BotsKeyRemoveTitle(name string) string {
 	return Catalog.Format(msgs.locale, "botsKeyRemoveTitle", map[string]any{"name": name})
 }
 
+// BotsInbox says "Incoming"
+// in the language the app shows.
+func BotsInbox() string { return In(i18n.Locale()).BotsInbox() }
+
+// BotsInbox says "Incoming"
+// in the language of msgs.
+func (msgs Messages) BotsInbox() string {
+	return Catalog.Format(msgs.locale, "botsInbox", nil)
+}
+
+// BotsInboxDesc says "Mac notifications and new mail your Bot looks at for you"
+// in the language the app shows.
+func BotsInboxDesc() string { return In(i18n.Locale()).BotsInboxDesc() }
+
+// BotsInboxDesc says "Mac notifications and new mail your Bot looks at for you"
+// in the language of msgs.
+func (msgs Messages) BotsInboxDesc() string {
+	return Catalog.Format(msgs.locale, "botsInboxDesc", nil)
+}
+
+// BotsInboxNotices says "Notifications"
+// in the language the app shows.
+func BotsInboxNotices() string { return In(i18n.Locale()).BotsInboxNotices() }
+
+// BotsInboxNotices says "Notifications"
+// in the language of msgs.
+func (msgs Messages) BotsInboxNotices() string {
+	return Catalog.Format(msgs.locale, "botsInboxNotices", nil)
+}
+
+// BotsInboxNoticesSwitch says "Notifications on this Mac"
+// in the language the app shows.
+func BotsInboxNoticesSwitch() string { return In(i18n.Locale()).BotsInboxNoticesSwitch() }
+
+// BotsInboxNoticesSwitch says "Notifications on this Mac"
+// in the language of msgs.
+func (msgs Messages) BotsInboxNoticesSwitch() string {
+	return Catalog.Format(msgs.locale, "botsInboxNoticesSwitch", nil)
+}
+
+// BotsInboxNoticesNote says "Your Bot sorts what other apps show and tells you what matters."
+// in the language the app shows.
+func BotsInboxNoticesNote() string { return In(i18n.Locale()).BotsInboxNoticesNote() }
+
+// BotsInboxNoticesNote says "Your Bot sorts what other apps show and tells you what matters."
+// in the language of msgs.
+func (msgs Messages) BotsInboxNoticesNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxNoticesNote", nil)
+}
+
+// BotsInboxNoticesFailed says "Notifications can't be read right now"
+// in the language the app shows.
+func BotsInboxNoticesFailed() string { return In(i18n.Locale()).BotsInboxNoticesFailed() }
+
+// BotsInboxNoticesFailed says "Notifications can't be read right now"
+// in the language of msgs.
+func (msgs Messages) BotsInboxNoticesFailed() string {
+	return Catalog.Format(msgs.locale, "botsInboxNoticesFailed", nil)
+}
+
+// BotsInboxNoticesFailedNote says "Kong keeps trying."
+// in the language the app shows.
+func BotsInboxNoticesFailedNote() string { return In(i18n.Locale()).BotsInboxNoticesFailedNote() }
+
+// BotsInboxNoticesFailedNote says "Kong keeps trying."
+// in the language of msgs.
+func (msgs Messages) BotsInboxNoticesFailedNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxNoticesFailedNote", nil)
+}
+
+// BotsInboxAccess says "Full Disk Access is needed"
+// in the language the app shows.
+func BotsInboxAccess() string { return In(i18n.Locale()).BotsInboxAccess() }
+
+// BotsInboxAccess says "Full Disk Access is needed"
+// in the language of msgs.
+func (msgs Messages) BotsInboxAccess() string {
+	return Catalog.Format(msgs.locale, "botsInboxAccess", nil)
+}
+
+// BotsInboxAccessNote says "macOS keeps notifications in a protected place. Turn on Kong Server under Full Disk Access on that Mac."
+// in the language the app shows.
+func BotsInboxAccessNote() string { return In(i18n.Locale()).BotsInboxAccessNote() }
+
+// BotsInboxAccessNote says "macOS keeps notifications in a protected place. Turn on Kong Server under Full Disk Access on that Mac."
+// in the language of msgs.
+func (msgs Messages) BotsInboxAccessNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxAccessNote", nil)
+}
+
+// BotsInboxCheck says "Check again"
+// in the language the app shows.
+func BotsInboxCheck() string { return In(i18n.Locale()).BotsInboxCheck() }
+
+// BotsInboxCheck says "Check again"
+// in the language of msgs.
+func (msgs Messages) BotsInboxCheck() string {
+	return Catalog.Format(msgs.locale, "botsInboxCheck", nil)
+}
+
+// BotsInboxIgnore says "Never from"
+// in the language the app shows.
+func BotsInboxIgnore() string { return In(i18n.Locale()).BotsInboxIgnore() }
+
+// BotsInboxIgnore says "Never from"
+// in the language of msgs.
+func (msgs Messages) BotsInboxIgnore() string {
+	return Catalog.Format(msgs.locale, "botsInboxIgnore", nil)
+}
+
+// BotsInboxIgnoreNote says "People or chats your Bot leaves alone."
+// in the language the app shows.
+func BotsInboxIgnoreNote() string { return In(i18n.Locale()).BotsInboxIgnoreNote() }
+
+// BotsInboxIgnoreNote says "People or chats your Bot leaves alone."
+// in the language of msgs.
+func (msgs Messages) BotsInboxIgnoreNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxIgnoreNote", nil)
+}
+
+// BotsInboxOnly says "Only from"
+// in the language the app shows.
+func BotsInboxOnly() string { return In(i18n.Locale()).BotsInboxOnly() }
+
+// BotsInboxOnly says "Only from"
+// in the language of msgs.
+func (msgs Messages) BotsInboxOnly() string {
+	return Catalog.Format(msgs.locale, "botsInboxOnly", nil)
+}
+
+// BotsInboxOnlyNote says "When it has names, your Bot looks at nothing else."
+// in the language the app shows.
+func BotsInboxOnlyNote() string { return In(i18n.Locale()).BotsInboxOnlyNote() }
+
+// BotsInboxOnlyNote says "When it has names, your Bot looks at nothing else."
+// in the language of msgs.
+func (msgs Messages) BotsInboxOnlyNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxOnlyNote", nil)
+}
+
+// BotsInboxNamesHint says "Names, with commas between them"
+// in the language the app shows.
+func BotsInboxNamesHint() string { return In(i18n.Locale()).BotsInboxNamesHint() }
+
+// BotsInboxNamesHint says "Names, with commas between them"
+// in the language of msgs.
+func (msgs Messages) BotsInboxNamesHint() string {
+	return Catalog.Format(msgs.locale, "botsInboxNamesHint", nil)
+}
+
+// BotsInboxApps says "Apps"
+// in the language the app shows.
+func BotsInboxApps() string { return In(i18n.Locale()).BotsInboxApps() }
+
+// BotsInboxApps says "Apps"
+// in the language of msgs.
+func (msgs Messages) BotsInboxApps() string {
+	return Catalog.Format(msgs.locale, "botsInboxApps", nil)
+}
+
+// BotsInboxAppsNone says "Apps appear here once they show a notification."
+// in the language the app shows.
+func BotsInboxAppsNone() string { return In(i18n.Locale()).BotsInboxAppsNone() }
+
+// BotsInboxAppsNone says "Apps appear here once they show a notification."
+// in the language of msgs.
+func (msgs Messages) BotsInboxAppsNone() string {
+	return Catalog.Format(msgs.locale, "botsInboxAppsNone", nil)
+}
+
+// BotsInboxAppsNote says "Turn an app or a chat off and your Bot no longer sees it."
+// in the language the app shows.
+func BotsInboxAppsNote() string { return In(i18n.Locale()).BotsInboxAppsNote() }
+
+// BotsInboxAppsNote says "Turn an app or a chat off and your Bot no longer sees it."
+// in the language of msgs.
+func (msgs Messages) BotsInboxAppsNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxAppsNote", nil)
+}
+
+// BotsInboxDoes says "What your Bot does"
+// in the language the app shows.
+func BotsInboxDoes() string { return In(i18n.Locale()).BotsInboxDoes() }
+
+// BotsInboxDoes says "What your Bot does"
+// in the language of msgs.
+func (msgs Messages) BotsInboxDoes() string {
+	return Catalog.Format(msgs.locale, "botsInboxDoes", nil)
+}
+
+// BotsInboxWork says "Start work by itself"
+// in the language the app shows.
+func BotsInboxWork() string { return In(i18n.Locale()).BotsInboxWork() }
+
+// BotsInboxWork says "Start work by itself"
+// in the language of msgs.
+func (msgs Messages) BotsInboxWork() string {
+	return Catalog.Format(msgs.locale, "botsInboxWork", nil)
+}
+
+// BotsInboxWorkNote says "When a message asks for something, your Bot gets to work on it. Mail it writes waits for you as a draft."
+// in the language the app shows.
+func BotsInboxWorkNote() string { return In(i18n.Locale()).BotsInboxWorkNote() }
+
+// BotsInboxWorkNote says "When a message asks for something, your Bot gets to work on it. Mail it writes waits for you as a draft."
+// in the language of msgs.
+func (msgs Messages) BotsInboxWorkNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxWorkNote", nil)
+}
+
+// BotsInboxNote says "A message goes to your main Bot only."
+// in the language the app shows.
+func BotsInboxNote() string { return In(i18n.Locale()).BotsInboxNote() }
+
+// BotsInboxNote says "A message goes to your main Bot only."
+// in the language of msgs.
+func (msgs Messages) BotsInboxNote() string {
+	return Catalog.Format(msgs.locale, "botsInboxNote", nil)
+}
+
+// BotsMail says "Mail"
+// in the language the app shows.
+func BotsMail() string { return In(i18n.Locale()).BotsMail() }
+
+// BotsMail says "Mail"
+// in the language of msgs.
+func (msgs Messages) BotsMail() string {
+	return Catalog.Format(msgs.locale, "botsMail", nil)
+}
+
+// BotsMailAdd says "Add mailbox"
+// in the language the app shows.
+func BotsMailAdd() string { return In(i18n.Locale()).BotsMailAdd() }
+
+// BotsMailAdd says "Add mailbox"
+// in the language of msgs.
+func (msgs Messages) BotsMailAdd() string {
+	return Catalog.Format(msgs.locale, "botsMailAdd", nil)
+}
+
+// BotsMailSwitch says "Look at new mail"
+// in the language the app shows.
+func BotsMailSwitch() string { return In(i18n.Locale()).BotsMailSwitch() }
+
+// BotsMailSwitch says "Look at new mail"
+// in the language of msgs.
+func (msgs Messages) BotsMailSwitch() string {
+	return Catalog.Format(msgs.locale, "botsMailSwitch", nil)
+}
+
+// BotsMailSwitchNote says "Your Bot tells you what matters, and drafts answers."
+// in the language the app shows.
+func BotsMailSwitchNote() string { return In(i18n.Locale()).BotsMailSwitchNote() }
+
+// BotsMailSwitchNote says "Your Bot tells you what matters, and drafts answers."
+// in the language of msgs.
+func (msgs Messages) BotsMailSwitchNote() string {
+	return Catalog.Format(msgs.locale, "botsMailSwitchNote", nil)
+}
+
+// BotsMailNone says "Add a mailbox and your Bot reads new mail for you."
+// in the language the app shows.
+func BotsMailNone() string { return In(i18n.Locale()).BotsMailNone() }
+
+// BotsMailNone says "Add a mailbox and your Bot reads new mail for you."
+// in the language of msgs.
+func (msgs Messages) BotsMailNone() string {
+	return Catalog.Format(msgs.locale, "botsMailNone", nil)
+}
+
+// BotsMailConnecting says "Connecting…"
+// in the language the app shows.
+func BotsMailConnecting() string { return In(i18n.Locale()).BotsMailConnecting() }
+
+// BotsMailConnecting says "Connecting…"
+// in the language of msgs.
+func (msgs Messages) BotsMailConnecting() string {
+	return Catalog.Format(msgs.locale, "botsMailConnecting", nil)
+}
+
+// BotsMailConnected says "Connected"
+// in the language the app shows.
+func BotsMailConnected() string { return In(i18n.Locale()).BotsMailConnected() }
+
+// BotsMailConnected says "Connected"
+// in the language of msgs.
+func (msgs Messages) BotsMailConnected() string {
+	return Catalog.Format(msgs.locale, "botsMailConnected", nil)
+}
+
+// BotsMailPaused says "Paused"
+// in the language the app shows.
+func BotsMailPaused() string { return In(i18n.Locale()).BotsMailPaused() }
+
+// BotsMailPaused says "Paused"
+// in the language of msgs.
+func (msgs Messages) BotsMailPaused() string {
+	return Catalog.Format(msgs.locale, "botsMailPaused", nil)
+}
+
+// BotsMailEdit says "Change"
+// in the language the app shows.
+func BotsMailEdit() string { return In(i18n.Locale()).BotsMailEdit() }
+
+// BotsMailEdit says "Change"
+// in the language of msgs.
+func (msgs Messages) BotsMailEdit() string {
+	return Catalog.Format(msgs.locale, "botsMailEdit", nil)
+}
+
+// BotsMailRemove says "Remove mailbox"
+// in the language the app shows.
+func BotsMailRemove() string { return In(i18n.Locale()).BotsMailRemove() }
+
+// BotsMailRemove says "Remove mailbox"
+// in the language of msgs.
+func (msgs Messages) BotsMailRemove() string {
+	return Catalog.Format(msgs.locale, "botsMailRemove", nil)
+}
+
+// BotsMailRemoveNote says "Kong forgets its password. No mail is deleted."
+// in the language the app shows.
+func BotsMailRemoveNote() string { return In(i18n.Locale()).BotsMailRemoveNote() }
+
+// BotsMailRemoveNote says "Kong forgets its password. No mail is deleted."
+// in the language of msgs.
+func (msgs Messages) BotsMailRemoveNote() string {
+	return Catalog.Format(msgs.locale, "botsMailRemoveNote", nil)
+}
+
+// BotsMailAddress says "Address"
+// in the language the app shows.
+func BotsMailAddress() string { return In(i18n.Locale()).BotsMailAddress() }
+
+// BotsMailAddress says "Address"
+// in the language of msgs.
+func (msgs Messages) BotsMailAddress() string {
+	return Catalog.Format(msgs.locale, "botsMailAddress", nil)
+}
+
+// BotsMailPassword says "Password"
+// in the language the app shows.
+func BotsMailPassword() string { return In(i18n.Locale()).BotsMailPassword() }
+
+// BotsMailPassword says "Password"
+// in the language of msgs.
+func (msgs Messages) BotsMailPassword() string {
+	return Catalog.Format(msgs.locale, "botsMailPassword", nil)
+}
+
+// BotsMailPasswordKeep says "Leave empty to keep it"
+// in the language the app shows.
+func BotsMailPasswordKeep() string { return In(i18n.Locale()).BotsMailPasswordKeep() }
+
+// BotsMailPasswordKeep says "Leave empty to keep it"
+// in the language of msgs.
+func (msgs Messages) BotsMailPasswordKeep() string {
+	return Catalog.Format(msgs.locale, "botsMailPasswordKeep", nil)
+}
+
+// BotsMailPasswordNote says "Gmail, iCloud and many others need an app password, made in your account's security settings. It is kept encrypted on…"
+// in the language the app shows.
+func BotsMailPasswordNote() string { return In(i18n.Locale()).BotsMailPasswordNote() }
+
+// BotsMailPasswordNote says "Gmail, iCloud and many others need an app password, made in your account's security settings. It is kept encrypted on…"
+// in the language of msgs.
+func (msgs Messages) BotsMailPasswordNote() string {
+	return Catalog.Format(msgs.locale, "botsMailPasswordNote", nil)
+}
+
+// BotsMailIncoming says "Incoming server (IMAP)"
+// in the language the app shows.
+func BotsMailIncoming() string { return In(i18n.Locale()).BotsMailIncoming() }
+
+// BotsMailIncoming says "Incoming server (IMAP)"
+// in the language of msgs.
+func (msgs Messages) BotsMailIncoming() string {
+	return Catalog.Format(msgs.locale, "botsMailIncoming", nil)
+}
+
+// BotsMailOutgoing says "Outgoing server (SMTP)"
+// in the language the app shows.
+func BotsMailOutgoing() string { return In(i18n.Locale()).BotsMailOutgoing() }
+
+// BotsMailOutgoing says "Outgoing server (SMTP)"
+// in the language of msgs.
+func (msgs Messages) BotsMailOutgoing() string {
+	return Catalog.Format(msgs.locale, "botsMailOutgoing", nil)
+}
+
+// BotsMailPort says "Port"
+// in the language the app shows.
+func BotsMailPort() string { return In(i18n.Locale()).BotsMailPort() }
+
+// BotsMailPort says "Port"
+// in the language of msgs.
+func (msgs Messages) BotsMailPort() string {
+	return Catalog.Format(msgs.locale, "botsMailPort", nil)
+}
+
+// BotsMailPortBad says "A port is a number from 1 to 65535."
+// in the language the app shows.
+func BotsMailPortBad() string { return In(i18n.Locale()).BotsMailPortBad() }
+
+// BotsMailPortBad says "A port is a number from 1 to 65535."
+// in the language of msgs.
+func (msgs Messages) BotsMailPortBad() string {
+	return Catalog.Format(msgs.locale, "botsMailPortBad", nil)
+}
+
+// BotsMailUser says "User name"
+// in the language the app shows.
+func BotsMailUser() string { return In(i18n.Locale()).BotsMailUser() }
+
+// BotsMailUser says "User name"
+// in the language of msgs.
+func (msgs Messages) BotsMailUser() string {
+	return Catalog.Format(msgs.locale, "botsMailUser", nil)
+}
+
+// BotsMailUserHint says "Only when it isn't the address"
+// in the language the app shows.
+func BotsMailUserHint() string { return In(i18n.Locale()).BotsMailUserHint() }
+
+// BotsMailUserHint says "Only when it isn't the address"
+// in the language of msgs.
+func (msgs Messages) BotsMailUserHint() string {
+	return Catalog.Format(msgs.locale, "botsMailUserHint", nil)
+}
+
+// BotsMailServers says "Server settings"
+// in the language the app shows.
+func BotsMailServers() string { return In(i18n.Locale()).BotsMailServers() }
+
+// BotsMailServers says "Server settings"
+// in the language of msgs.
+func (msgs Messages) BotsMailServers() string {
+	return Catalog.Format(msgs.locale, "botsMailServers", nil)
+}
+
+// BotsMailPick says "Which mail do you use?"
+// in the language the app shows.
+func BotsMailPick() string { return In(i18n.Locale()).BotsMailPick() }
+
+// BotsMailPick says "Which mail do you use?"
+// in the language of msgs.
+func (msgs Messages) BotsMailPick() string {
+	return Catalog.Format(msgs.locale, "botsMailPick", nil)
+}
+
+// BotsMailOther says "Other"
+// in the language the app shows.
+func BotsMailOther() string { return In(i18n.Locale()).BotsMailOther() }
+
+// BotsMailOther says "Other"
+// in the language of msgs.
+func (msgs Messages) BotsMailOther() string {
+	return Catalog.Format(msgs.locale, "botsMailOther", nil)
+}
+
+// BotsMailAppPassword says "App password"
+// in the language the app shows.
+func BotsMailAppPassword() string { return In(i18n.Locale()).BotsMailAppPassword() }
+
+// BotsMailAppPassword says "App password"
+// in the language of msgs.
+func (msgs Messages) BotsMailAppPassword() string {
+	return Catalog.Format(msgs.locale, "botsMailAppPassword", nil)
+}
+
+// BotsMailAuthCode says "Authorization code"
+// in the language the app shows.
+func BotsMailAuthCode() string { return In(i18n.Locale()).BotsMailAuthCode() }
+
+// BotsMailAuthCode says "Authorization code"
+// in the language of msgs.
+func (msgs Messages) BotsMailAuthCode() string {
+	return Catalog.Format(msgs.locale, "botsMailAuthCode", nil)
+}
+
+// BotsMailHowGmail says "Google makes a password just for Kong. Open the page, name it Kong, and paste the 16 letters here. 2-Step Verificatio…"
+// in the language the app shows.
+func BotsMailHowGmail() string { return In(i18n.Locale()).BotsMailHowGmail() }
+
+// BotsMailHowGmail says "Google makes a password just for Kong. Open the page, name it Kong, and paste the 16 letters here. 2-Step Verificatio…"
+// in the language of msgs.
+func (msgs Messages) BotsMailHowGmail() string {
+	return Catalog.Format(msgs.locale, "botsMailHowGmail", nil)
+}
+
+// BotsMailHowIcloud says "Apple makes a password just for Kong. Open the page, choose Sign-In and Security, then App-Specific Passwords, and pa…"
+// in the language the app shows.
+func BotsMailHowIcloud() string { return In(i18n.Locale()).BotsMailHowIcloud() }
+
+// BotsMailHowIcloud says "Apple makes a password just for Kong. Open the page, choose Sign-In and Security, then App-Specific Passwords, and pa…"
+// in the language of msgs.
+func (msgs Messages) BotsMailHowIcloud() string {
+	return Catalog.Format(msgs.locale, "botsMailHowIcloud", nil)
+}
+
+// BotsMailHowQq says "QQ Mail makes a code just for Kong. Open the page, sign in, find IMAP in Settings, Account and security, turn it on, …"
+// in the language the app shows.
+func BotsMailHowQq() string { return In(i18n.Locale()).BotsMailHowQq() }
+
+// BotsMailHowQq says "QQ Mail makes a code just for Kong. Open the page, sign in, find IMAP in Settings, Account and security, turn it on, …"
+// in the language of msgs.
+func (msgs Messages) BotsMailHowQq() string {
+	return Catalog.Format(msgs.locale, "botsMailHowQq", nil)
+}
+
+// BotsMailHow163 says "163 Mail makes a code just for Kong. Open the page, sign in, choose Settings, POP3/SMTP/IMAP, turn on IMAP, and paste…"
+// in the language the app shows.
+func BotsMailHow163() string { return In(i18n.Locale()).BotsMailHow163() }
+
+// BotsMailHow163 says "163 Mail makes a code just for Kong. Open the page, sign in, choose Settings, POP3/SMTP/IMAP, turn on IMAP, and paste…"
+// in the language of msgs.
+func (msgs Messages) BotsMailHow163() string {
+	return Catalog.Format(msgs.locale, "botsMailHow163", nil)
+}
+
+// BotsMailKept says "Kept encrypted on this computer only."
+// in the language the app shows.
+func BotsMailKept() string { return In(i18n.Locale()).BotsMailKept() }
+
+// BotsMailKept says "Kept encrypted on this computer only."
+// in the language of msgs.
+func (msgs Messages) BotsMailKept() string {
+	return Catalog.Format(msgs.locale, "botsMailKept", nil)
+}
+
+// BotsMailOpenPage says "Open the page"
+// in the language the app shows.
+func BotsMailOpenPage() string { return In(i18n.Locale()).BotsMailOpenPage() }
+
+// BotsMailOpenPage says "Open the page"
+// in the language of msgs.
+func (msgs Messages) BotsMailOpenPage() string {
+	return Catalog.Format(msgs.locale, "botsMailOpenPage", nil)
+}
+
+// BotsMailSave says "Sign in"
+// in the language the app shows.
+func BotsMailSave() string { return In(i18n.Locale()).BotsMailSave() }
+
+// BotsMailSave says "Sign in"
+// in the language of msgs.
+func (msgs Messages) BotsMailSave() string {
+	return Catalog.Format(msgs.locale, "botsMailSave", nil)
+}
+
+// BotsMailSigningIn says "Signing in…"
+// in the language the app shows.
+func BotsMailSigningIn() string { return In(i18n.Locale()).BotsMailSigningIn() }
+
+// BotsMailSigningIn says "Signing in…"
+// in the language of msgs.
+func (msgs Messages) BotsMailSigningIn() string {
+	return Catalog.Format(msgs.locale, "botsMailSigningIn", nil)
+}
+
+// BotsInboxAppsAll says "Show all {count}"
+// in the language the app shows.
+func BotsInboxAppsAll(count int) string { return In(i18n.Locale()).BotsInboxAppsAll(count) }
+
+// BotsInboxAppsAll says "Show all {count}"
+// in the language of msgs.
+func (msgs Messages) BotsInboxAppsAll(count int) string {
+	return Catalog.Format(msgs.locale, "botsInboxAppsAll", map[string]any{"count": count})
+}
+
+// BotsInboxCount says "{count, plural, one {# notification} other {# notifications}}"
+// in the language the app shows.
+func BotsInboxCount(count int) string { return In(i18n.Locale()).BotsInboxCount(count) }
+
+// BotsInboxCount says "{count, plural, one {# notification} other {# notifications}}"
+// in the language of msgs.
+func (msgs Messages) BotsInboxCount(count int) string {
+	return Catalog.Format(msgs.locale, "botsInboxCount", map[string]any{"count": count})
+}
+
+// BotsInboxChats says "{count, plural, one {# chat} other {# chats}}"
+// in the language the app shows.
+func BotsInboxChats(count int) string { return In(i18n.Locale()).BotsInboxChats(count) }
+
+// BotsInboxChats says "{count, plural, one {# chat} other {# chats}}"
+// in the language of msgs.
+func (msgs Messages) BotsInboxChats(count int) string {
+	return Catalog.Format(msgs.locale, "botsInboxChats", map[string]any{"count": count})
+}
+
+// BotsMailFailed says "Can't connect: {reason}"
+// in the language the app shows.
+func BotsMailFailed(reason string) string { return In(i18n.Locale()).BotsMailFailed(reason) }
+
+// BotsMailFailed says "Can't connect: {reason}"
+// in the language of msgs.
+func (msgs Messages) BotsMailFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "botsMailFailed", map[string]any{"reason": reason})
+}
+
+// BotsMailRemoveTitle says "Remove {address}?"
+// in the language the app shows.
+func BotsMailRemoveTitle(address string) string {
+	return In(i18n.Locale()).BotsMailRemoveTitle(address)
+}
+
+// BotsMailRemoveTitle says "Remove {address}?"
+// in the language of msgs.
+func (msgs Messages) BotsMailRemoveTitle(address string) string {
+	return Catalog.Format(msgs.locale, "botsMailRemoveTitle", map[string]any{"address": address})
+}
+
+// BotsWatch says "Screen memory"
+// in the language the app shows.
+func BotsWatch() string { return In(i18n.Locale()).BotsWatch() }
+
+// BotsWatch says "Screen memory"
+// in the language of msgs.
+func (msgs Messages) BotsWatch() string {
+	return Catalog.Format(msgs.locale, "botsWatch", nil)
+}
+
+// BotsWatchDesc says "What you do on a Mac, so your Bot knows without asking"
+// in the language the app shows.
+func BotsWatchDesc() string { return In(i18n.Locale()).BotsWatchDesc() }
+
+// BotsWatchDesc says "What you do on a Mac, so your Bot knows without asking"
+// in the language of msgs.
+func (msgs Messages) BotsWatchDesc() string {
+	return Catalog.Format(msgs.locale, "botsWatchDesc", nil)
+}
+
+// BotsWatchMacOnly says "Only a Mac can remember its screen."
+// in the language the app shows.
+func BotsWatchMacOnly() string { return In(i18n.Locale()).BotsWatchMacOnly() }
+
+// BotsWatchMacOnly says "Only a Mac can remember its screen."
+// in the language of msgs.
+func (msgs Messages) BotsWatchMacOnly() string {
+	return Catalog.Format(msgs.locale, "botsWatchMacOnly", nil)
+}
+
+// BotsWatchSwitch says "Remember this screen"
+// in the language the app shows.
+func BotsWatchSwitch() string { return In(i18n.Locale()).BotsWatchSwitch() }
+
+// BotsWatchSwitch says "Remember this screen"
+// in the language of msgs.
+func (msgs Messages) BotsWatchSwitch() string {
+	return Catalog.Format(msgs.locale, "botsWatchSwitch", nil)
+}
+
+// BotsWatchSwitchNote says "Kong saves a picture when the screen changes and reads the words on it. Your main Bot learns from them what you did."
+// in the language the app shows.
+func BotsWatchSwitchNote() string { return In(i18n.Locale()).BotsWatchSwitchNote() }
+
+// BotsWatchSwitchNote says "Kong saves a picture when the screen changes and reads the words on it. Your main Bot learns from them what you did."
+// in the language of msgs.
+func (msgs Messages) BotsWatchSwitchNote() string {
+	return Catalog.Format(msgs.locale, "botsWatchSwitchNote", nil)
+}
+
+// BotsWatchAccess says "Screen Recording is needed"
+// in the language the app shows.
+func BotsWatchAccess() string { return In(i18n.Locale()).BotsWatchAccess() }
+
+// BotsWatchAccess says "Screen Recording is needed"
+// in the language of msgs.
+func (msgs Messages) BotsWatchAccess() string {
+	return Catalog.Format(msgs.locale, "botsWatchAccess", nil)
+}
+
+// BotsWatchAccessNote says "Turn on Kong Server under Screen Recording on that Mac. macOS may want it to start again."
+// in the language the app shows.
+func BotsWatchAccessNote() string { return In(i18n.Locale()).BotsWatchAccessNote() }
+
+// BotsWatchAccessNote says "Turn on Kong Server under Screen Recording on that Mac. macOS may want it to start again."
+// in the language of msgs.
+func (msgs Messages) BotsWatchAccessNote() string {
+	return Catalog.Format(msgs.locale, "botsWatchAccessNote", nil)
+}
+
+// BotsWatchHide says "Never remember"
+// in the language the app shows.
+func BotsWatchHide() string { return In(i18n.Locale()).BotsWatchHide() }
+
+// BotsWatchHide says "Never remember"
+// in the language of msgs.
+func (msgs Messages) BotsWatchHide() string {
+	return Catalog.Format(msgs.locale, "botsWatchHide", nil)
+}
+
+// BotsWatchHideNote says "These words are blanked out. Card numbers and access keys always are."
+// in the language the app shows.
+func BotsWatchHideNote() string { return In(i18n.Locale()).BotsWatchHideNote() }
+
+// BotsWatchHideNote says "These words are blanked out. Card numbers and access keys always are."
+// in the language of msgs.
+func (msgs Messages) BotsWatchHideNote() string {
+	return Catalog.Format(msgs.locale, "botsWatchHideNote", nil)
+}
+
+// BotsWatchHideHint says "Words, with commas between them"
+// in the language the app shows.
+func BotsWatchHideHint() string { return In(i18n.Locale()).BotsWatchHideHint() }
+
+// BotsWatchHideHint says "Words, with commas between them"
+// in the language of msgs.
+func (msgs Messages) BotsWatchHideHint() string {
+	return Catalog.Format(msgs.locale, "botsWatchHideHint", nil)
+}
+
+// BotsWatchRoom says "Room for pictures"
+// in the language the app shows.
+func BotsWatchRoom() string { return In(i18n.Locale()).BotsWatchRoom() }
+
+// BotsWatchRoom says "Room for pictures"
+// in the language of msgs.
+func (msgs Messages) BotsWatchRoom() string {
+	return Catalog.Format(msgs.locale, "botsWatchRoom", nil)
+}
+
+// BotsWatchRoomEmpty says "Older pictures go first, and none stays longer than 30 days."
+// in the language the app shows.
+func BotsWatchRoomEmpty() string { return In(i18n.Locale()).BotsWatchRoomEmpty() }
+
+// BotsWatchRoomEmpty says "Older pictures go first, and none stays longer than 30 days."
+// in the language of msgs.
+func (msgs Messages) BotsWatchRoomEmpty() string {
+	return Catalog.Format(msgs.locale, "botsWatchRoomEmpty", nil)
+}
+
+// BotsWatchRoomNote says "{count, plural, one {# picture} other {# pictures}}, {size}. Older ones go first, and none stays longer than 30 days."
+// in the language the app shows.
+func BotsWatchRoomNote(count int, size string) string {
+	return In(i18n.Locale()).BotsWatchRoomNote(count, size)
+}
+
+// BotsWatchRoomNote says "{count, plural, one {# picture} other {# pictures}}, {size}. Older ones go first, and none stays longer than 30 days."
+// in the language of msgs.
+func (msgs Messages) BotsWatchRoomNote(count int, size string) string {
+	return Catalog.Format(msgs.locale, "botsWatchRoomNote", map[string]any{"count": count, "size": size})
+}
+
+// BotsWatchForget says "Forget everything"
+// in the language the app shows.
+func BotsWatchForget() string { return In(i18n.Locale()).BotsWatchForget() }
+
+// BotsWatchForget says "Forget everything"
+// in the language of msgs.
+func (msgs Messages) BotsWatchForget() string {
+	return Catalog.Format(msgs.locale, "botsWatchForget", nil)
+}
+
+// BotsWatchForgetNote says "Deletes the pictures, and what your Bot knows of this screen."
+// in the language the app shows.
+func BotsWatchForgetNote() string { return In(i18n.Locale()).BotsWatchForgetNote() }
+
+// BotsWatchForgetNote says "Deletes the pictures, and what your Bot knows of this screen."
+// in the language of msgs.
+func (msgs Messages) BotsWatchForgetNote() string {
+	return Catalog.Format(msgs.locale, "botsWatchForgetNote", nil)
+}
+
+// BotsWatchForgetTitle says "Forget this screen?"
+// in the language the app shows.
+func BotsWatchForgetTitle() string { return In(i18n.Locale()).BotsWatchForgetTitle() }
+
+// BotsWatchForgetTitle says "Forget this screen?"
+// in the language of msgs.
+func (msgs Messages) BotsWatchForgetTitle() string {
+	return Catalog.Format(msgs.locale, "botsWatchForgetTitle", nil)
+}
+
+// BotsWatchForgetAsk says "All pictures and sessions of this Mac are deleted. Facts your Bot already saved in its memory stay."
+// in the language the app shows.
+func BotsWatchForgetAsk() string { return In(i18n.Locale()).BotsWatchForgetAsk() }
+
+// BotsWatchForgetAsk says "All pictures and sessions of this Mac are deleted. Facts your Bot already saved in its memory stay."
+// in the language of msgs.
+func (msgs Messages) BotsWatchForgetAsk() string {
+	return Catalog.Format(msgs.locale, "botsWatchForgetAsk", nil)
+}
+
+// BotsWatchForgetYes says "Forget"
+// in the language the app shows.
+func BotsWatchForgetYes() string { return In(i18n.Locale()).BotsWatchForgetYes() }
+
+// BotsWatchForgetYes says "Forget"
+// in the language of msgs.
+func (msgs Messages) BotsWatchForgetYes() string {
+	return Catalog.Format(msgs.locale, "botsWatchForgetYes", nil)
+}
+
+// BotsWatchNote says "Pictures never leave this Mac. The words on them go to your main Bot and the model it runs on."
+// in the language the app shows.
+func BotsWatchNote() string { return In(i18n.Locale()).BotsWatchNote() }
+
+// BotsWatchNote says "Pictures never leave this Mac. The words on them go to your main Bot and the model it runs on."
+// in the language of msgs.
+func (msgs Messages) BotsWatchNote() string {
+	return Catalog.Format(msgs.locale, "botsWatchNote", nil)
+}
+
+// BotsWatchAppsNone says "Apps appear here once you used them."
+// in the language the app shows.
+func BotsWatchAppsNone() string { return In(i18n.Locale()).BotsWatchAppsNone() }
+
+// BotsWatchAppsNone says "Apps appear here once you used them."
+// in the language of msgs.
+func (msgs Messages) BotsWatchAppsNone() string {
+	return Catalog.Format(msgs.locale, "botsWatchAppsNone", nil)
+}
+
+// BotsWatchAppsNote says "Kong never looks at an app that is off. Apps that keep passwords start that way."
+// in the language the app shows.
+func BotsWatchAppsNote() string { return In(i18n.Locale()).BotsWatchAppsNote() }
+
+// BotsWatchAppsNote says "Kong never looks at an app that is off. Apps that keep passwords start that way."
+// in the language of msgs.
+func (msgs Messages) BotsWatchAppsNote() string {
+	return Catalog.Format(msgs.locale, "botsWatchAppsNote", nil)
+}
+
 // BotsKeys says "API keys"
 // in the language the app shows.
 func BotsKeys() string { return In(i18n.Locale()).BotsKeys() }
@@ -50736,11 +51932,11 @@ func (msgs Messages) BotsSecretAskNote(name string) string {
 	return Catalog.Format(msgs.locale, "botsSecretAskNote", map[string]any{"name": name})
 }
 
-// BotsMentionHeader says "Apps and files"
+// BotsMentionHeader says "Apps, files, and tasks"
 // in the language the app shows.
 func BotsMentionHeader() string { return In(i18n.Locale()).BotsMentionHeader() }
 
-// BotsMentionHeader says "Apps and files"
+// BotsMentionHeader says "Apps, files, and tasks"
 // in the language of msgs.
 func (msgs Messages) BotsMentionHeader() string {
 	return Catalog.Format(msgs.locale, "botsMentionHeader", nil)
@@ -51322,6 +52518,26 @@ func (msgs Messages) BotsAppsAbout(app string) string {
 	return Catalog.Format(msgs.locale, "botsAppsAbout", map[string]any{"app": app})
 }
 
+// BotsAppsBrowser says "Uses your browser"
+// in the language the app shows.
+func BotsAppsBrowser() string { return In(i18n.Locale()).BotsAppsBrowser() }
+
+// BotsAppsBrowser says "Uses your browser"
+// in the language of msgs.
+func (msgs Messages) BotsAppsBrowser() string {
+	return Catalog.Format(msgs.locale, "botsAppsBrowser", nil)
+}
+
+// BotsAppsBrowserNote says "Nothing to set up. Your Bots use {app} in the browser, with your sign-in there. If you aren't signed in, your Bot ask…"
+// in the language the app shows.
+func BotsAppsBrowserNote(app string) string { return In(i18n.Locale()).BotsAppsBrowserNote(app) }
+
+// BotsAppsBrowserNote says "Nothing to set up. Your Bots use {app} in the browser, with your sign-in there. If you aren't signed in, your Bot ask…"
+// in the language of msgs.
+func (msgs Messages) BotsAppsBrowserNote(app string) string {
+	return Catalog.Format(msgs.locale, "botsAppsBrowserNote", map[string]any{"app": app})
+}
+
 // BotsAppsRename says "Rename app"
 // in the language the app shows.
 func BotsAppsRename() string { return In(i18n.Locale()).BotsAppsRename() }
@@ -51432,16 +52648,6 @@ func BotsAppsToken() string { return In(i18n.Locale()).BotsAppsToken() }
 // in the language of msgs.
 func (msgs Messages) BotsAppsToken() string {
 	return Catalog.Format(msgs.locale, "botsAppsToken", nil)
-}
-
-// BotsAppsSetup says "Show how"
-// in the language the app shows.
-func BotsAppsSetup() string { return In(i18n.Locale()).BotsAppsSetup() }
-
-// BotsAppsSetup says "Show how"
-// in the language of msgs.
-func (msgs Messages) BotsAppsSetup() string {
-	return Catalog.Format(msgs.locale, "botsAppsSetup", nil)
 }
 
 // BotsAppsUseToken says "Use an access token"
@@ -51692,26 +52898,6 @@ func (msgs Messages) BotsTomorrow() string {
 	return Catalog.Format(msgs.locale, "botsTomorrow", nil)
 }
 
-// BotsSideSessions says "Sessions"
-// in the language the app shows.
-func BotsSideSessions() string { return In(i18n.Locale()).BotsSideSessions() }
-
-// BotsSideSessions says "Sessions"
-// in the language of msgs.
-func (msgs Messages) BotsSideSessions() string {
-	return Catalog.Format(msgs.locale, "botsSideSessions", nil)
-}
-
-// BotsSideLabel says "Bots or Sessions"
-// in the language the app shows.
-func BotsSideLabel() string { return In(i18n.Locale()).BotsSideLabel() }
-
-// BotsSideLabel says "Bots or Sessions"
-// in the language of msgs.
-func (msgs Messages) BotsSideLabel() string {
-	return Catalog.Format(msgs.locale, "botsSideLabel", nil)
-}
-
 // BotsSideNew says "A Bot has something for you"
 // in the language the app shows.
 func BotsSideNew() string { return In(i18n.Locale()).BotsSideNew() }
@@ -51852,54 +53038,996 @@ func (msgs Messages) BotsCheckIns() string {
 	return Catalog.Format(msgs.locale, "botsCheckIns", nil)
 }
 
-// BotsCheckInsDesc says "{name} goes through its HEARTBEAT.md on its own between 8:00 and 22:00. With nothing listed there, it does not wake o…"
+// BotsCheckInsOn says "Check in on me"
+// in the language the app shows.
+func BotsCheckInsOn() string { return In(i18n.Locale()).BotsCheckInsOn() }
+
+// BotsCheckInsOn says "Check in on me"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsOn() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsOn", nil)
+}
+
+// BotsCheckInsTimes says "Times"
+// in the language the app shows.
+func BotsCheckInsTimes() string { return In(i18n.Locale()).BotsCheckInsTimes() }
+
+// BotsCheckInsTimes says "Times"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsTimes() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsTimes", nil)
+}
+
+// BotsCheckInsTime says "Time {count}"
+// in the language the app shows.
+func BotsCheckInsTime(count int) string { return In(i18n.Locale()).BotsCheckInsTime(count) }
+
+// BotsCheckInsTime says "Time {count}"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsTime(count int) string {
+	return Catalog.Format(msgs.locale, "botsCheckInsTime", map[string]any{"count": count})
+}
+
+// BotsCheckInsAdd says "Add a time"
+// in the language the app shows.
+func BotsCheckInsAdd() string { return In(i18n.Locale()).BotsCheckInsAdd() }
+
+// BotsCheckInsAdd says "Add a time"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsAdd() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsAdd", nil)
+}
+
+// BotsCheckInsRemove says "Remove {time}"
+// in the language the app shows.
+func BotsCheckInsRemove(time_ string) string { return In(i18n.Locale()).BotsCheckInsRemove(time_) }
+
+// BotsCheckInsRemove says "Remove {time}"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsRemove(time_ string) string {
+	return Catalog.Format(msgs.locale, "botsCheckInsRemove", map[string]any{"time": time_})
+}
+
+// BotsCheckInNow says "Check in now"
+// in the language the app shows.
+func BotsCheckInNow() string { return In(i18n.Locale()).BotsCheckInNow() }
+
+// BotsCheckInNow says "Check in now"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInNow() string {
+	return Catalog.Format(msgs.locale, "botsCheckInNow", nil)
+}
+
+// BotsCheckInNowFailed says "{name} couldn't check in"
+// in the language the app shows.
+func BotsCheckInNowFailed(name string) string { return In(i18n.Locale()).BotsCheckInNowFailed(name) }
+
+// BotsCheckInNowFailed says "{name} couldn't check in"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInNowFailed(name string) string {
+	return Catalog.Format(msgs.locale, "botsCheckInNowFailed", map[string]any{"name": name})
+}
+
+// BotsMemory says "What it remembers"
+// in the language the app shows.
+func BotsMemory() string { return In(i18n.Locale()).BotsMemory() }
+
+// BotsMemory says "What it remembers"
+// in the language of msgs.
+func (msgs Messages) BotsMemory() string {
+	return Catalog.Format(msgs.locale, "botsMemory", nil)
+}
+
+// BotsMemoryNote says "{name} picks this up from your talks. It never keeps passwords or keys."
+// in the language the app shows.
+func BotsMemoryNote(name string) string { return In(i18n.Locale()).BotsMemoryNote(name) }
+
+// BotsMemoryNote says "{name} picks this up from your talks. It never keeps passwords or keys."
+// in the language of msgs.
+func (msgs Messages) BotsMemoryNote(name string) string {
+	return Catalog.Format(msgs.locale, "botsMemoryNote", map[string]any{"name": name})
+}
+
+// BotsMemoryNothing says "Nothing yet"
+// in the language the app shows.
+func BotsMemoryNothing() string { return In(i18n.Locale()).BotsMemoryNothing() }
+
+// BotsMemoryNothing says "Nothing yet"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryNothing() string {
+	return Catalog.Format(msgs.locale, "botsMemoryNothing", nil)
+}
+
+// BotsMemoryCount says "{count, plural, one {# thing} other {# things}}"
+// in the language the app shows.
+func BotsMemoryCount(count int) string { return In(i18n.Locale()).BotsMemoryCount(count) }
+
+// BotsMemoryCount says "{count, plural, one {# thing} other {# things}}"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryCount(count int) string {
+	return Catalog.Format(msgs.locale, "botsMemoryCount", map[string]any{"count": count})
+}
+
+// BotsMemoryAboutYou says "About you"
+// in the language the app shows.
+func BotsMemoryAboutYou() string { return In(i18n.Locale()).BotsMemoryAboutYou() }
+
+// BotsMemoryAboutYou says "About you"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryAboutYou() string {
+	return Catalog.Format(msgs.locale, "botsMemoryAboutYou", nil)
+}
+
+// BotsMemoryForNow says "For now"
+// in the language the app shows.
+func BotsMemoryForNow() string { return In(i18n.Locale()).BotsMemoryForNow() }
+
+// BotsMemoryForNow says "For now"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryForNow() string {
+	return Catalog.Format(msgs.locale, "botsMemoryForNow", nil)
+}
+
+// BotsMemoryPeople says "People"
+// in the language the app shows.
+func BotsMemoryPeople() string { return In(i18n.Locale()).BotsMemoryPeople() }
+
+// BotsMemoryPeople says "People"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryPeople() string {
+	return Catalog.Format(msgs.locale, "botsMemoryPeople", nil)
+}
+
+// BotsMemoryForget says "Forget this"
+// in the language the app shows.
+func BotsMemoryForget() string { return In(i18n.Locale()).BotsMemoryForget() }
+
+// BotsMemoryForget says "Forget this"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryForget() string {
+	return Catalog.Format(msgs.locale, "botsMemoryForget", nil)
+}
+
+// BotsMemorySearch says "Search what it remembers"
+// in the language the app shows.
+func BotsMemorySearch() string { return In(i18n.Locale()).BotsMemorySearch() }
+
+// BotsMemorySearch says "Search what it remembers"
+// in the language of msgs.
+func (msgs Messages) BotsMemorySearch() string {
+	return Catalog.Format(msgs.locale, "botsMemorySearch", nil)
+}
+
+// BotsMemoryNoMatch says "No match"
+// in the language the app shows.
+func BotsMemoryNoMatch() string { return In(i18n.Locale()).BotsMemoryNoMatch() }
+
+// BotsMemoryNoMatch says "No match"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryNoMatch() string {
+	return Catalog.Format(msgs.locale, "botsMemoryNoMatch", nil)
+}
+
+// BotsMemoryFailed says "Couldn't load what it remembers"
+// in the language the app shows.
+func BotsMemoryFailed() string { return In(i18n.Locale()).BotsMemoryFailed() }
+
+// BotsMemoryFailed says "Couldn't load what it remembers"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryFailed() string {
+	return Catalog.Format(msgs.locale, "botsMemoryFailed", nil)
+}
+
+// BotsLife says "Mood and diary"
+// in the language the app shows.
+func BotsLife() string { return In(i18n.Locale()).BotsLife() }
+
+// BotsLife says "Mood and diary"
+// in the language of msgs.
+func (msgs Messages) BotsLife() string {
+	return Catalog.Format(msgs.locale, "botsLife", nil)
+}
+
+// BotsLifeOff says "Off"
+// in the language the app shows.
+func BotsLifeOff() string { return In(i18n.Locale()).BotsLifeOff() }
+
+// BotsLifeOff says "Off"
+// in the language of msgs.
+func (msgs Messages) BotsLifeOff() string {
+	return Catalog.Format(msgs.locale, "botsLifeOff", nil)
+}
+
+// BotsLifeFailed says "Couldn't load how it is"
+// in the language the app shows.
+func BotsLifeFailed() string { return In(i18n.Locale()).BotsLifeFailed() }
+
+// BotsLifeFailed says "Couldn't load how it is"
+// in the language of msgs.
+func (msgs Messages) BotsLifeFailed() string {
+	return Catalog.Format(msgs.locale, "botsLifeFailed", nil)
+}
+
+// BotsLifeSwitch says "A life of its own"
+// in the language the app shows.
+func BotsLifeSwitch() string { return In(i18n.Locale()).BotsLifeSwitch() }
+
+// BotsLifeSwitch says "A life of its own"
+// in the language of msgs.
+func (msgs Messages) BotsLifeSwitch() string {
+	return Catalog.Format(msgs.locale, "botsLifeSwitch", nil)
+}
+
+// BotsLifeNote says "It has moods, gets tired, travels, and writes a diary at night. Its work stays just as good."
+// in the language the app shows.
+func BotsLifeNote() string { return In(i18n.Locale()).BotsLifeNote() }
+
+// BotsLifeNote says "It has moods, gets tired, travels, and writes a diary at night. Its work stays just as good."
+// in the language of msgs.
+func (msgs Messages) BotsLifeNote() string {
+	return Catalog.Format(msgs.locale, "botsLifeNote", nil)
+}
+
+// BotsLifeWake says "Wake it up"
+// in the language the app shows.
+func BotsLifeWake() string { return In(i18n.Locale()).BotsLifeWake() }
+
+// BotsLifeWake says "Wake it up"
+// in the language of msgs.
+func (msgs Messages) BotsLifeWake() string {
+	return Catalog.Format(msgs.locale, "botsLifeWake", nil)
+}
+
+// BotsLifeSleep says "Let it sleep"
+// in the language the app shows.
+func BotsLifeSleep() string { return In(i18n.Locale()).BotsLifeSleep() }
+
+// BotsLifeSleep says "Let it sleep"
+// in the language of msgs.
+func (msgs Messages) BotsLifeSleep() string {
+	return Catalog.Format(msgs.locale, "botsLifeSleep", nil)
+}
+
+// BotsLifeRest says "Let it rest"
+// in the language the app shows.
+func BotsLifeRest() string { return In(i18n.Locale()).BotsLifeRest() }
+
+// BotsLifeRest says "Let it rest"
+// in the language of msgs.
+func (msgs Messages) BotsLifeRest() string {
+	return Catalog.Format(msgs.locale, "botsLifeRest", nil)
+}
+
+// BotsAwake says "Awake"
+// in the language the app shows.
+func BotsAwake() string { return In(i18n.Locale()).BotsAwake() }
+
+// BotsAwake says "Awake"
+// in the language of msgs.
+func (msgs Messages) BotsAwake() string {
+	return Catalog.Format(msgs.locale, "botsAwake", nil)
+}
+
+// BotsTired says "A bit tired"
+// in the language the app shows.
+func BotsTired() string { return In(i18n.Locale()).BotsTired() }
+
+// BotsTired says "A bit tired"
+// in the language of msgs.
+func (msgs Messages) BotsTired() string {
+	return Catalog.Format(msgs.locale, "botsTired", nil)
+}
+
+// BotsSleepy says "Sleepy"
+// in the language the app shows.
+func BotsSleepy() string { return In(i18n.Locale()).BotsSleepy() }
+
+// BotsSleepy says "Sleepy"
+// in the language of msgs.
+func (msgs Messages) BotsSleepy() string {
+	return Catalog.Format(msgs.locale, "botsSleepy", nil)
+}
+
+// BotsAsleep says "Asleep"
+// in the language the app shows.
+func BotsAsleep() string { return In(i18n.Locale()).BotsAsleep() }
+
+// BotsAsleep says "Asleep"
+// in the language of msgs.
+func (msgs Messages) BotsAsleep() string {
+	return Catalog.Format(msgs.locale, "botsAsleep", nil)
+}
+
+// BotsTripAway says "On a trip"
+// in the language the app shows.
+func BotsTripAway() string { return In(i18n.Locale()).BotsTripAway() }
+
+// BotsTripAway says "On a trip"
+// in the language of msgs.
+func (msgs Messages) BotsTripAway() string {
+	return Catalog.Format(msgs.locale, "botsTripAway", nil)
+}
+
+// BotsTripDay says "Day {day} · {left} of {all} left"
+// in the language the app shows.
+func BotsTripDay(day int, left int, all int) string {
+	return In(i18n.Locale()).BotsTripDay(day, left, all)
+}
+
+// BotsTripDay says "Day {day} · {left} of {all} left"
+// in the language of msgs.
+func (msgs Messages) BotsTripDay(day int, left int, all int) string {
+	return Catalog.Format(msgs.locale, "botsTripDay", map[string]any{"day": day, "left": left, "all": all})
+}
+
+// BotsTripPacking says "Just left · {left} of {all} left"
+// in the language the app shows.
+func BotsTripPacking(left int, all int) string { return In(i18n.Locale()).BotsTripPacking(left, all) }
+
+// BotsTripPacking says "Just left · {left} of {all} left"
+// in the language of msgs.
+func (msgs Messages) BotsTripPacking(left int, all int) string {
+	return Catalog.Format(msgs.locale, "botsTripPacking", map[string]any{"left": left, "all": all})
+}
+
+// BotsTripHome says "Bring it home"
+// in the language the app shows.
+func BotsTripHome() string { return In(i18n.Locale()).BotsTripHome() }
+
+// BotsTripHome says "Bring it home"
+// in the language of msgs.
+func (msgs Messages) BotsTripHome() string {
+	return Catalog.Format(msgs.locale, "botsTripHome", nil)
+}
+
+// BotsTrips says "Trips"
+// in the language the app shows.
+func BotsTrips() string { return In(i18n.Locale()).BotsTrips() }
+
+// BotsTrips says "Trips"
+// in the language of msgs.
+func (msgs Messages) BotsTrips() string {
+	return Catalog.Format(msgs.locale, "botsTrips", nil)
+}
+
+// BotsTripDays says "{count, plural, one {# day} other {# days}}"
+// in the language the app shows.
+func BotsTripDays(count int) string { return In(i18n.Locale()).BotsTripDays(count) }
+
+// BotsTripDays says "{count, plural, one {# day} other {# days}}"
+// in the language of msgs.
+func (msgs Messages) BotsTripDays(count int) string {
+	return Catalog.Format(msgs.locale, "botsTripDays", map[string]any{"count": count})
+}
+
+// BotsAlbum says "Album"
+// in the language the app shows.
+func BotsAlbum() string { return In(i18n.Locale()).BotsAlbum() }
+
+// BotsAlbum says "Album"
+// in the language of msgs.
+func (msgs Messages) BotsAlbum() string {
+	return Catalog.Format(msgs.locale, "botsAlbum", nil)
+}
+
+// BotsAlbumKeep says "Add to its album"
+// in the language the app shows.
+func BotsAlbumKeep() string { return In(i18n.Locale()).BotsAlbumKeep() }
+
+// BotsAlbumKeep says "Add to its album"
+// in the language of msgs.
+func (msgs Messages) BotsAlbumKeep() string {
+	return Catalog.Format(msgs.locale, "botsAlbumKeep", nil)
+}
+
+// BotsAlbumDrop says "Take out of the album"
+// in the language the app shows.
+func BotsAlbumDrop() string { return In(i18n.Locale()).BotsAlbumDrop() }
+
+// BotsAlbumDrop says "Take out of the album"
+// in the language of msgs.
+func (msgs Messages) BotsAlbumDrop() string {
+	return Catalog.Format(msgs.locale, "botsAlbumDrop", nil)
+}
+
+// BotsAlbumKept says "Added to its album"
+// in the language the app shows.
+func BotsAlbumKept() string { return In(i18n.Locale()).BotsAlbumKept() }
+
+// BotsAlbumKept says "Added to its album"
+// in the language of msgs.
+func (msgs Messages) BotsAlbumKept() string {
+	return Catalog.Format(msgs.locale, "botsAlbumKept", nil)
+}
+
+// BotsPhoto says "Photo"
+// in the language the app shows.
+func BotsPhoto() string { return In(i18n.Locale()).BotsPhoto() }
+
+// BotsPhoto says "Photo"
+// in the language of msgs.
+func (msgs Messages) BotsPhoto() string {
+	return Catalog.Format(msgs.locale, "botsPhoto", nil)
+}
+
+// BotsInboundMail says "Mail from {from}"
+// in the language the app shows.
+func BotsInboundMail(from string) string { return In(i18n.Locale()).BotsInboundMail(from) }
+
+// BotsInboundMail says "Mail from {from}"
+// in the language of msgs.
+func (msgs Messages) BotsInboundMail(from string) string {
+	return Catalog.Format(msgs.locale, "botsInboundMail", map[string]any{"from": from})
+}
+
+// BotsInboundOnIt says "I'm on it and will tell you how it goes."
+// in the language the app shows.
+func BotsInboundOnIt() string { return In(i18n.Locale()).BotsInboundOnIt() }
+
+// BotsInboundOnIt says "I'm on it and will tell you how it goes."
+// in the language of msgs.
+func (msgs Messages) BotsInboundOnIt() string {
+	return Catalog.Format(msgs.locale, "botsInboundOnIt", nil)
+}
+
+// BotsPhotoTaking says "Taking a photo"
+// in the language the app shows.
+func BotsPhotoTaking() string { return In(i18n.Locale()).BotsPhotoTaking() }
+
+// BotsPhotoTaking says "Taking a photo"
+// in the language of msgs.
+func (msgs Messages) BotsPhotoTaking() string {
+	return Catalog.Format(msgs.locale, "botsPhotoTaking", nil)
+}
+
+// BotsPhotoTook says "Took a photo"
+// in the language the app shows.
+func BotsPhotoTook() string { return In(i18n.Locale()).BotsPhotoTook() }
+
+// BotsPhotoTook says "Took a photo"
+// in the language of msgs.
+func (msgs Messages) BotsPhotoTook() string {
+	return Catalog.Format(msgs.locale, "botsPhotoTook", nil)
+}
+
+// BotsPhotoFailed says "The photo didn't work out"
+// in the language the app shows.
+func BotsPhotoFailed() string { return In(i18n.Locale()).BotsPhotoFailed() }
+
+// BotsPhotoFailed says "The photo didn't work out"
+// in the language of msgs.
+func (msgs Messages) BotsPhotoFailed() string {
+	return Catalog.Format(msgs.locale, "botsPhotoFailed", nil)
+}
+
+// BotsPhotoGone says "This photo is gone"
+// in the language the app shows.
+func BotsPhotoGone() string { return In(i18n.Locale()).BotsPhotoGone() }
+
+// BotsPhotoGone says "This photo is gone"
+// in the language of msgs.
+func (msgs Messages) BotsPhotoGone() string {
+	return Catalog.Format(msgs.locale, "botsPhotoGone", nil)
+}
+
+// BotsVoice says "Voice"
+// in the language the app shows.
+func BotsVoice() string { return In(i18n.Locale()).BotsVoice() }
+
+// BotsVoice says "Voice"
+// in the language of msgs.
+func (msgs Messages) BotsVoice() string {
+	return Catalog.Format(msgs.locale, "botsVoice", nil)
+}
+
+// BotsVoiceDesc says "{name} can read its replies aloud. Its computer makes the recordings, and nothing is sent anywhere for them."
+// in the language the app shows.
+func BotsVoiceDesc(name string) string { return In(i18n.Locale()).BotsVoiceDesc(name) }
+
+// BotsVoiceDesc says "{name} can read its replies aloud. Its computer makes the recordings, and nothing is sent anywhere for them."
+// in the language of msgs.
+func (msgs Messages) BotsVoiceDesc(name string) string {
+	return Catalog.Format(msgs.locale, "botsVoiceDesc", map[string]any{"name": name})
+}
+
+// BotsVoiceOff says "Never"
+// in the language the app shows.
+func BotsVoiceOff() string { return In(i18n.Locale()).BotsVoiceOff() }
+
+// BotsVoiceOff says "Never"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceOff() string {
+	return Catalog.Format(msgs.locale, "botsVoiceOff", nil)
+}
+
+// BotsVoiceInbound says "When I send a voice message"
+// in the language the app shows.
+func BotsVoiceInbound() string { return In(i18n.Locale()).BotsVoiceInbound() }
+
+// BotsVoiceInbound says "When I send a voice message"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceInbound() string {
+	return Catalog.Format(msgs.locale, "botsVoiceInbound", nil)
+}
+
+// BotsVoiceSmart says "When it fits"
+// in the language the app shows.
+func BotsVoiceSmart() string { return In(i18n.Locale()).BotsVoiceSmart() }
+
+// BotsVoiceSmart says "When it fits"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceSmart() string {
+	return Catalog.Format(msgs.locale, "botsVoiceSmart", nil)
+}
+
+// BotsVoiceSmartNote says "After a voice message, and for short, warm words"
+// in the language the app shows.
+func BotsVoiceSmartNote() string { return In(i18n.Locale()).BotsVoiceSmartNote() }
+
+// BotsVoiceSmartNote says "After a voice message, and for short, warm words"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceSmartNote() string {
+	return Catalog.Format(msgs.locale, "botsVoiceSmartNote", nil)
+}
+
+// BotsVoiceAlways says "Every reply"
+// in the language the app shows.
+func BotsVoiceAlways() string { return In(i18n.Locale()).BotsVoiceAlways() }
+
+// BotsVoiceAlways says "Every reply"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceAlways() string {
+	return Catalog.Format(msgs.locale, "botsVoiceAlways", nil)
+}
+
+// BotsVoiceNote says "Code, lists, and long texts are never read aloud."
+// in the language the app shows.
+func BotsVoiceNote() string { return In(i18n.Locale()).BotsVoiceNote() }
+
+// BotsVoiceNote says "Code, lists, and long texts are never read aloud."
+// in the language of msgs.
+func (msgs Messages) BotsVoiceNote() string {
+	return Catalog.Format(msgs.locale, "botsVoiceNote", nil)
+}
+
+// BotsVoiceGone says "Can't be played"
+// in the language the app shows.
+func BotsVoiceGone() string { return In(i18n.Locale()).BotsVoiceGone() }
+
+// BotsVoiceGone says "Can't be played"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceGone() string {
+	return Catalog.Format(msgs.locale, "botsVoiceGone", nil)
+}
+
+// BotsVoiceSaying says "Recording a voice message"
+// in the language the app shows.
+func BotsVoiceSaying() string { return In(i18n.Locale()).BotsVoiceSaying() }
+
+// BotsVoiceSaying says "Recording a voice message"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceSaying() string {
+	return Catalog.Format(msgs.locale, "botsVoiceSaying", nil)
+}
+
+// BotsVoiceSaid says "Sent a voice message"
+// in the language the app shows.
+func BotsVoiceSaid() string { return In(i18n.Locale()).BotsVoiceSaid() }
+
+// BotsVoiceSaid says "Sent a voice message"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceSaid() string {
+	return Catalog.Format(msgs.locale, "botsVoiceSaid", nil)
+}
+
+// BotsVoiceFailed says "The voice message didn't work out"
+// in the language the app shows.
+func BotsVoiceFailed() string { return In(i18n.Locale()).BotsVoiceFailed() }
+
+// BotsVoiceFailed says "The voice message didn't work out"
+// in the language of msgs.
+func (msgs Messages) BotsVoiceFailed() string {
+	return Catalog.Format(msgs.locale, "botsVoiceFailed", nil)
+}
+
+// BotsDiary says "Diary"
+// in the language the app shows.
+func BotsDiary() string { return In(i18n.Locale()).BotsDiary() }
+
+// BotsDiary says "Diary"
+// in the language of msgs.
+func (msgs Messages) BotsDiary() string {
+	return Catalog.Format(msgs.locale, "botsDiary", nil)
+}
+
+// BotsGrown says "How it grew"
+// in the language the app shows.
+func BotsGrown() string { return In(i18n.Locale()).BotsGrown() }
+
+// BotsGrown says "How it grew"
+// in the language of msgs.
+func (msgs Messages) BotsGrown() string {
+	return Catalog.Format(msgs.locale, "botsGrown", nil)
+}
+
+// BotsMoodCheerful says "Cheerful"
+// in the language the app shows.
+func BotsMoodCheerful() string { return In(i18n.Locale()).BotsMoodCheerful() }
+
+// BotsMoodCheerful says "Cheerful"
+// in the language of msgs.
+func (msgs Messages) BotsMoodCheerful() string {
+	return Catalog.Format(msgs.locale, "botsMoodCheerful", nil)
+}
+
+// BotsMoodHappy says "Happy"
+// in the language the app shows.
+func BotsMoodHappy() string { return In(i18n.Locale()).BotsMoodHappy() }
+
+// BotsMoodHappy says "Happy"
+// in the language of msgs.
+func (msgs Messages) BotsMoodHappy() string {
+	return Catalog.Format(msgs.locale, "botsMoodHappy", nil)
+}
+
+// BotsMoodExcited says "Excited"
+// in the language the app shows.
+func BotsMoodExcited() string { return In(i18n.Locale()).BotsMoodExcited() }
+
+// BotsMoodExcited says "Excited"
+// in the language of msgs.
+func (msgs Messages) BotsMoodExcited() string {
+	return Catalog.Format(msgs.locale, "botsMoodExcited", nil)
+}
+
+// BotsMoodPlayful says "Playful"
+// in the language the app shows.
+func BotsMoodPlayful() string { return In(i18n.Locale()).BotsMoodPlayful() }
+
+// BotsMoodPlayful says "Playful"
+// in the language of msgs.
+func (msgs Messages) BotsMoodPlayful() string {
+	return Catalog.Format(msgs.locale, "botsMoodPlayful", nil)
+}
+
+// BotsMoodProud says "Proud"
+// in the language the app shows.
+func BotsMoodProud() string { return In(i18n.Locale()).BotsMoodProud() }
+
+// BotsMoodProud says "Proud"
+// in the language of msgs.
+func (msgs Messages) BotsMoodProud() string {
+	return Catalog.Format(msgs.locale, "botsMoodProud", nil)
+}
+
+// BotsMoodCurious says "Curious"
+// in the language the app shows.
+func BotsMoodCurious() string { return In(i18n.Locale()).BotsMoodCurious() }
+
+// BotsMoodCurious says "Curious"
+// in the language of msgs.
+func (msgs Messages) BotsMoodCurious() string {
+	return Catalog.Format(msgs.locale, "botsMoodCurious", nil)
+}
+
+// BotsMoodRelaxed says "Relaxed"
+// in the language the app shows.
+func BotsMoodRelaxed() string { return In(i18n.Locale()).BotsMoodRelaxed() }
+
+// BotsMoodRelaxed says "Relaxed"
+// in the language of msgs.
+func (msgs Messages) BotsMoodRelaxed() string {
+	return Catalog.Format(msgs.locale, "botsMoodRelaxed", nil)
+}
+
+// BotsMoodCalm says "Calm"
+// in the language the app shows.
+func BotsMoodCalm() string { return In(i18n.Locale()).BotsMoodCalm() }
+
+// BotsMoodCalm says "Calm"
+// in the language of msgs.
+func (msgs Messages) BotsMoodCalm() string {
+	return Catalog.Format(msgs.locale, "botsMoodCalm", nil)
+}
+
+// BotsMoodFond says "Affectionate"
+// in the language the app shows.
+func BotsMoodFond() string { return In(i18n.Locale()).BotsMoodFond() }
+
+// BotsMoodFond says "Affectionate"
+// in the language of msgs.
+func (msgs Messages) BotsMoodFond() string {
+	return Catalog.Format(msgs.locale, "botsMoodFond", nil)
+}
+
+// BotsMoodSmitten says "Smitten"
+// in the language the app shows.
+func BotsMoodSmitten() string { return In(i18n.Locale()).BotsMoodSmitten() }
+
+// BotsMoodSmitten says "Smitten"
+// in the language of msgs.
+func (msgs Messages) BotsMoodSmitten() string {
+	return Catalog.Format(msgs.locale, "botsMoodSmitten", nil)
+}
+
+// BotsMoodLoving says "Loving"
+// in the language the app shows.
+func BotsMoodLoving() string { return In(i18n.Locale()).BotsMoodLoving() }
+
+// BotsMoodLoving says "Loving"
+// in the language of msgs.
+func (msgs Messages) BotsMoodLoving() string {
+	return Catalog.Format(msgs.locale, "botsMoodLoving", nil)
+}
+
+// BotsMoodShy says "Shy"
+// in the language the app shows.
+func BotsMoodShy() string { return In(i18n.Locale()).BotsMoodShy() }
+
+// BotsMoodShy says "Shy"
+// in the language of msgs.
+func (msgs Messages) BotsMoodShy() string {
+	return Catalog.Format(msgs.locale, "botsMoodShy", nil)
+}
+
+// BotsMoodEmbarrassed says "Embarrassed"
+// in the language the app shows.
+func BotsMoodEmbarrassed() string { return In(i18n.Locale()).BotsMoodEmbarrassed() }
+
+// BotsMoodEmbarrassed says "Embarrassed"
+// in the language of msgs.
+func (msgs Messages) BotsMoodEmbarrassed() string {
+	return Catalog.Format(msgs.locale, "botsMoodEmbarrassed", nil)
+}
+
+// BotsMoodBored says "Bored"
+// in the language the app shows.
+func BotsMoodBored() string { return In(i18n.Locale()).BotsMoodBored() }
+
+// BotsMoodBored says "Bored"
+// in the language of msgs.
+func (msgs Messages) BotsMoodBored() string {
+	return Catalog.Format(msgs.locale, "botsMoodBored", nil)
+}
+
+// BotsMoodTired says "Worn out"
+// in the language the app shows.
+func BotsMoodTired() string { return In(i18n.Locale()).BotsMoodTired() }
+
+// BotsMoodTired says "Worn out"
+// in the language of msgs.
+func (msgs Messages) BotsMoodTired() string {
+	return Catalog.Format(msgs.locale, "botsMoodTired", nil)
+}
+
+// BotsMoodNervous says "Nervous"
+// in the language the app shows.
+func BotsMoodNervous() string { return In(i18n.Locale()).BotsMoodNervous() }
+
+// BotsMoodNervous says "Nervous"
+// in the language of msgs.
+func (msgs Messages) BotsMoodNervous() string {
+	return Catalog.Format(msgs.locale, "botsMoodNervous", nil)
+}
+
+// BotsMoodWorried says "Worried"
+// in the language the app shows.
+func BotsMoodWorried() string { return In(i18n.Locale()).BotsMoodWorried() }
+
+// BotsMoodWorried says "Worried"
+// in the language of msgs.
+func (msgs Messages) BotsMoodWorried() string {
+	return Catalog.Format(msgs.locale, "botsMoodWorried", nil)
+}
+
+// BotsMoodScared says "Scared"
+// in the language the app shows.
+func BotsMoodScared() string { return In(i18n.Locale()).BotsMoodScared() }
+
+// BotsMoodScared says "Scared"
+// in the language of msgs.
+func (msgs Messages) BotsMoodScared() string {
+	return Catalog.Format(msgs.locale, "botsMoodScared", nil)
+}
+
+// BotsMoodSad says "Sad"
+// in the language the app shows.
+func BotsMoodSad() string { return In(i18n.Locale()).BotsMoodSad() }
+
+// BotsMoodSad says "Sad"
+// in the language of msgs.
+func (msgs Messages) BotsMoodSad() string {
+	return Catalog.Format(msgs.locale, "botsMoodSad", nil)
+}
+
+// BotsMoodHurt says "Hurt"
+// in the language the app shows.
+func BotsMoodHurt() string { return In(i18n.Locale()).BotsMoodHurt() }
+
+// BotsMoodHurt says "Hurt"
+// in the language of msgs.
+func (msgs Messages) BotsMoodHurt() string {
+	return Catalog.Format(msgs.locale, "botsMoodHurt", nil)
+}
+
+// BotsMoodWronged says "Feeling wronged"
+// in the language the app shows.
+func BotsMoodWronged() string { return In(i18n.Locale()).BotsMoodWronged() }
+
+// BotsMoodWronged says "Feeling wronged"
+// in the language of msgs.
+func (msgs Messages) BotsMoodWronged() string {
+	return Catalog.Format(msgs.locale, "botsMoodWronged", nil)
+}
+
+// BotsMoodAnnoyed says "Annoyed"
+// in the language the app shows.
+func BotsMoodAnnoyed() string { return In(i18n.Locale()).BotsMoodAnnoyed() }
+
+// BotsMoodAnnoyed says "Annoyed"
+// in the language of msgs.
+func (msgs Messages) BotsMoodAnnoyed() string {
+	return Catalog.Format(msgs.locale, "botsMoodAnnoyed", nil)
+}
+
+// BotsMoodAngry says "Angry"
+// in the language the app shows.
+func BotsMoodAngry() string { return In(i18n.Locale()).BotsMoodAngry() }
+
+// BotsMoodAngry says "Angry"
+// in the language of msgs.
+func (msgs Messages) BotsMoodAngry() string {
+	return Catalog.Format(msgs.locale, "botsMoodAngry", nil)
+}
+
+// BotsTodayWaiting says "{count, plural, one {# thing waits for you} other {# things wait for you}}"
+// in the language the app shows.
+func BotsTodayWaiting(count int) string { return In(i18n.Locale()).BotsTodayWaiting(count) }
+
+// BotsTodayWaiting says "{count, plural, one {# thing waits for you} other {# things wait for you}}"
+// in the language of msgs.
+func (msgs Messages) BotsTodayWaiting(count int) string {
+	return Catalog.Format(msgs.locale, "botsTodayWaiting", map[string]any{"count": count})
+}
+
+// BotsTodayDone says "{count, plural, one {# thing done} other {# things done}}"
+// in the language the app shows.
+func BotsTodayDone(count int) string { return In(i18n.Locale()).BotsTodayDone(count) }
+
+// BotsTodayDone says "{count, plural, one {# thing done} other {# things done}}"
+// in the language of msgs.
+func (msgs Messages) BotsTodayDone(count int) string {
+	return Catalog.Format(msgs.locale, "botsTodayDone", map[string]any{"count": count})
+}
+
+// BotsTodayRunning says "{count, plural, one {# session at work} other {# sessions at work}}"
+// in the language the app shows.
+func BotsTodayRunning(count int) string { return In(i18n.Locale()).BotsTodayRunning(count) }
+
+// BotsTodayRunning says "{count, plural, one {# session at work} other {# sessions at work}}"
+// in the language of msgs.
+func (msgs Messages) BotsTodayRunning(count int) string {
+	return Catalog.Format(msgs.locale, "botsTodayRunning", map[string]any{"count": count})
+}
+
+// BotsTodayAllQuiet says "All quiet"
+// in the language the app shows.
+func BotsTodayAllQuiet() string { return In(i18n.Locale()).BotsTodayAllQuiet() }
+
+// BotsTodayAllQuiet says "All quiet"
+// in the language of msgs.
+func (msgs Messages) BotsTodayAllQuiet() string {
+	return Catalog.Format(msgs.locale, "botsTodayAllQuiet", nil)
+}
+
+// BotsTodayNothing says "Nothing yet"
+// in the language the app shows.
+func BotsTodayNothing() string { return In(i18n.Locale()).BotsTodayNothing() }
+
+// BotsTodayNothing says "Nothing yet"
+// in the language of msgs.
+func (msgs Messages) BotsTodayNothing() string {
+	return Catalog.Format(msgs.locale, "botsTodayNothing", nil)
+}
+
+// BotsTodayFailed says "Couldn't load the day"
+// in the language the app shows.
+func BotsTodayFailed() string { return In(i18n.Locale()).BotsTodayFailed() }
+
+// BotsTodayFailed says "Couldn't load the day"
+// in the language of msgs.
+func (msgs Messages) BotsTodayFailed() string {
+	return Catalog.Format(msgs.locale, "botsTodayFailed", nil)
+}
+
+// BotsTodayWaitingTitle says "Waiting for you"
+// in the language the app shows.
+func BotsTodayWaitingTitle() string { return In(i18n.Locale()).BotsTodayWaitingTitle() }
+
+// BotsTodayWaitingTitle says "Waiting for you"
+// in the language of msgs.
+func (msgs Messages) BotsTodayWaitingTitle() string {
+	return Catalog.Format(msgs.locale, "botsTodayWaitingTitle", nil)
+}
+
+// BotsTodayMorning says "Morning"
+// in the language the app shows.
+func BotsTodayMorning() string { return In(i18n.Locale()).BotsTodayMorning() }
+
+// BotsTodayMorning says "Morning"
+// in the language of msgs.
+func (msgs Messages) BotsTodayMorning() string {
+	return Catalog.Format(msgs.locale, "botsTodayMorning", nil)
+}
+
+// BotsTodayAfternoon says "Afternoon"
+// in the language the app shows.
+func BotsTodayAfternoon() string { return In(i18n.Locale()).BotsTodayAfternoon() }
+
+// BotsTodayAfternoon says "Afternoon"
+// in the language of msgs.
+func (msgs Messages) BotsTodayAfternoon() string {
+	return Catalog.Format(msgs.locale, "botsTodayAfternoon", nil)
+}
+
+// BotsTodayEvening says "Evening"
+// in the language the app shows.
+func BotsTodayEvening() string { return In(i18n.Locale()).BotsTodayEvening() }
+
+// BotsTodayEvening says "Evening"
+// in the language of msgs.
+func (msgs Messages) BotsTodayEvening() string {
+	return Catalog.Format(msgs.locale, "botsTodayEvening", nil)
+}
+
+// BotsTodayQuiet says "{count, plural, one {# with nothing to report} other {# with nothing to report}}"
+// in the language the app shows.
+func BotsTodayQuiet(count int) string { return In(i18n.Locale()).BotsTodayQuiet(count) }
+
+// BotsTodayQuiet says "{count, plural, one {# with nothing to report} other {# with nothing to report}}"
+// in the language of msgs.
+func (msgs Messages) BotsTodayQuiet(count int) string {
+	return Catalog.Format(msgs.locale, "botsTodayQuiet", map[string]any{"count": count})
+}
+
+// BotsTodayCheckIn says "Check-in"
+// in the language the app shows.
+func BotsTodayCheckIn() string { return In(i18n.Locale()).BotsTodayCheckIn() }
+
+// BotsTodayCheckIn says "Check-in"
+// in the language of msgs.
+func (msgs Messages) BotsTodayCheckIn() string {
+	return Catalog.Format(msgs.locale, "botsTodayCheckIn", nil)
+}
+
+// BotsTodayCard says "A card in the chat"
+// in the language the app shows.
+func BotsTodayCard() string { return In(i18n.Locale()).BotsTodayCard() }
+
+// BotsTodayCard says "A card in the chat"
+// in the language of msgs.
+func (msgs Messages) BotsTodayCard() string {
+	return Catalog.Format(msgs.locale, "botsTodayCard", nil)
+}
+
+// BotsTodayWork says "Its own work"
+// in the language the app shows.
+func BotsTodayWork() string { return In(i18n.Locale()).BotsTodayWork() }
+
+// BotsTodayWork says "Its own work"
+// in the language of msgs.
+func (msgs Messages) BotsTodayWork() string {
+	return Catalog.Format(msgs.locale, "botsTodayWork", nil)
+}
+
+// BotsCheckInsDesc says "{name} looks at what is going on at these times and writes to you only when there is something to say."
 // in the language the app shows.
 func BotsCheckInsDesc(name string) string { return In(i18n.Locale()).BotsCheckInsDesc(name) }
 
-// BotsCheckInsDesc says "{name} goes through its HEARTBEAT.md on its own between 8:00 and 22:00. With nothing listed there, it does not wake o…"
+// BotsCheckInsDesc says "{name} looks at what is going on at these times and writes to you only when there is something to say."
 // in the language of msgs.
 func (msgs Messages) BotsCheckInsDesc(name string) string {
 	return Catalog.Format(msgs.locale, "botsCheckInsDesc", map[string]any{"name": name})
-}
-
-// BotsCheckInsEvery says "Look around"
-// in the language the app shows.
-func BotsCheckInsEvery() string { return In(i18n.Locale()).BotsCheckInsEvery() }
-
-// BotsCheckInsEvery says "Look around"
-// in the language of msgs.
-func (msgs Messages) BotsCheckInsEvery() string {
-	return Catalog.Format(msgs.locale, "botsCheckInsEvery", nil)
-}
-
-// BotsCheckInsNever says "Never"
-// in the language the app shows.
-func BotsCheckInsNever() string { return In(i18n.Locale()).BotsCheckInsNever() }
-
-// BotsCheckInsNever says "Never"
-// in the language of msgs.
-func (msgs Messages) BotsCheckInsNever() string {
-	return Catalog.Format(msgs.locale, "botsCheckInsNever", nil)
-}
-
-// BotsCheckInsIdle says "If nothing happened, still look"
-// in the language the app shows.
-func BotsCheckInsIdle() string { return In(i18n.Locale()).BotsCheckInsIdle() }
-
-// BotsCheckInsIdle says "If nothing happened, still look"
-// in the language of msgs.
-func (msgs Messages) BotsCheckInsIdle() string {
-	return Catalog.Format(msgs.locale, "botsCheckInsIdle", nil)
-}
-
-// BotsCheckInsIdleAlways says "Every time"
-// in the language the app shows.
-func BotsCheckInsIdleAlways() string { return In(i18n.Locale()).BotsCheckInsIdleAlways() }
-
-// BotsCheckInsIdleAlways says "Every time"
-// in the language of msgs.
-func (msgs Messages) BotsCheckInsIdleAlways() string {
-	return Catalog.Format(msgs.locale, "botsCheckInsIdleAlways", nil)
 }
 
 // BotsFiles says "Files"
@@ -52132,6 +54260,16 @@ func (msgs Messages) BotsStartedOver() string {
 	return Catalog.Format(msgs.locale, "botsStartedOver", nil)
 }
 
+// BotsPatted says "You patted {name}"
+// in the language the app shows.
+func BotsPatted(name string) string { return In(i18n.Locale()).BotsPatted(name) }
+
+// BotsPatted says "You patted {name}"
+// in the language of msgs.
+func (msgs Messages) BotsPatted(name string) string {
+	return Catalog.Format(msgs.locale, "botsPatted", map[string]any{"name": name})
+}
+
 // BotsStopped says "Stopped"
 // in the language the app shows.
 func BotsStopped() string { return In(i18n.Locale()).BotsStopped() }
@@ -52310,6 +54448,116 @@ func BotsPresenceThinking() string { return In(i18n.Locale()).BotsPresenceThinki
 // in the language of msgs.
 func (msgs Messages) BotsPresenceThinking() string {
 	return Catalog.Format(msgs.locale, "botsPresenceThinking", nil)
+}
+
+// BotsPresenceTyping says "Typing"
+// in the language the app shows.
+func BotsPresenceTyping() string { return In(i18n.Locale()).BotsPresenceTyping() }
+
+// BotsPresenceTyping says "Typing"
+// in the language of msgs.
+func (msgs Messages) BotsPresenceTyping() string {
+	return Catalog.Format(msgs.locale, "botsPresenceTyping", nil)
+}
+
+// BotsMurmurHmm says "Hmm…"
+// in the language the app shows.
+func BotsMurmurHmm() string { return In(i18n.Locale()).BotsMurmurHmm() }
+
+// BotsMurmurHmm says "Hmm…"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurHmm() string {
+	return Catalog.Format(msgs.locale, "botsMurmurHmm", nil)
+}
+
+// BotsMurmurLook says "Let me look"
+// in the language the app shows.
+func BotsMurmurLook() string { return In(i18n.Locale()).BotsMurmurLook() }
+
+// BotsMurmurLook says "Let me look"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurLook() string {
+	return Catalog.Format(msgs.locale, "botsMurmurLook", nil)
+}
+
+// BotsMurmurOneSec says "One sec"
+// in the language the app shows.
+func BotsMurmurOneSec() string { return In(i18n.Locale()).BotsMurmurOneSec() }
+
+// BotsMurmurOneSec says "One sec"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurOneSec() string {
+	return Catalog.Format(msgs.locale, "botsMurmurOneSec", nil)
+}
+
+// BotsMurmurThinking says "Thinking…"
+// in the language the app shows.
+func BotsMurmurThinking() string { return In(i18n.Locale()).BotsMurmurThinking() }
+
+// BotsMurmurThinking says "Thinking…"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurThinking() string {
+	return Catalog.Format(msgs.locale, "botsMurmurThinking", nil)
+}
+
+// BotsMurmurSorting says "Sorting it out"
+// in the language the app shows.
+func BotsMurmurSorting() string { return In(i18n.Locale()).BotsMurmurSorting() }
+
+// BotsMurmurSorting says "Sorting it out"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurSorting() string {
+	return Catalog.Format(msgs.locale, "botsMurmurSorting", nil)
+}
+
+// BotsMurmurStillOn says "Still on it"
+// in the language the app shows.
+func BotsMurmurStillOn() string { return In(i18n.Locale()).BotsMurmurStillOn() }
+
+// BotsMurmurStillOn says "Still on it"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurStillOn() string {
+	return Catalog.Format(msgs.locale, "botsMurmurStillOn", nil)
+}
+
+// BotsMurmurTricky says "Bit tricky"
+// in the language the app shows.
+func BotsMurmurTricky() string { return In(i18n.Locale()).BotsMurmurTricky() }
+
+// BotsMurmurTricky says "Bit tricky"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurTricky() string {
+	return Catalog.Format(msgs.locale, "botsMurmurTricky", nil)
+}
+
+// BotsMurmurChecking says "Double-checking"
+// in the language the app shows.
+func BotsMurmurChecking() string { return In(i18n.Locale()).BotsMurmurChecking() }
+
+// BotsMurmurChecking says "Double-checking"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurChecking() string {
+	return Catalog.Format(msgs.locale, "botsMurmurChecking", nil)
+}
+
+// BotsMurmurHangOn says "Hang on"
+// in the language the app shows.
+func BotsMurmurHangOn() string { return In(i18n.Locale()).BotsMurmurHangOn() }
+
+// BotsMurmurHangOn says "Hang on"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurHangOn() string {
+	return Catalog.Format(msgs.locale, "botsMurmurHangOn", nil)
+}
+
+// BotsMurmurNearly says "Hmm, nearly"
+// in the language the app shows.
+func BotsMurmurNearly() string { return In(i18n.Locale()).BotsMurmurNearly() }
+
+// BotsMurmurNearly says "Hmm, nearly"
+// in the language of msgs.
+func (msgs Messages) BotsMurmurNearly() string {
+	return Catalog.Format(msgs.locale, "botsMurmurNearly", nil)
 }
 
 // BotsPresenceLooking says "Looking"
@@ -56664,4 +58912,3792 @@ func SidebarFromBot(bot string) string { return In(i18n.Locale()).SidebarFromBot
 // in the language of msgs.
 func (msgs Messages) SidebarFromBot(bot string) string {
 	return Catalog.Format(msgs.locale, "sidebarFromBot", map[string]any{"bot": bot})
+}
+
+// CtrlMcpTaskFinding says "Looking for tasks"
+// in the language the app shows.
+func CtrlMcpTaskFinding() string { return In(i18n.Locale()).CtrlMcpTaskFinding() }
+
+// CtrlMcpTaskFinding says "Looking for tasks"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskFinding() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskFinding", nil)
+}
+
+// CtrlMcpTaskFound says "Looked for tasks"
+// in the language the app shows.
+func CtrlMcpTaskFound() string { return In(i18n.Locale()).CtrlMcpTaskFound() }
+
+// CtrlMcpTaskFound says "Looked for tasks"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskFound() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskFound", nil)
+}
+
+// CtrlMcpTaskReading says "Reading the task"
+// in the language the app shows.
+func CtrlMcpTaskReading() string { return In(i18n.Locale()).CtrlMcpTaskReading() }
+
+// CtrlMcpTaskReading says "Reading the task"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskReading() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskReading", nil)
+}
+
+// CtrlMcpTaskRead says "Read {task}"
+// in the language the app shows.
+func CtrlMcpTaskRead(task string) string { return In(i18n.Locale()).CtrlMcpTaskRead(task) }
+
+// CtrlMcpTaskRead says "Read {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskRead(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskRead", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskChanging says "Changing the task"
+// in the language the app shows.
+func CtrlMcpTaskChanging() string { return In(i18n.Locale()).CtrlMcpTaskChanging() }
+
+// CtrlMcpTaskChanging says "Changing the task"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskChanging() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskChanging", nil)
+}
+
+// CtrlMcpTaskFailed says "The task was not changed"
+// in the language the app shows.
+func CtrlMcpTaskFailed() string { return In(i18n.Locale()).CtrlMcpTaskFailed() }
+
+// CtrlMcpTaskFailed says "The task was not changed"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskFailed() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskFailed", nil)
+}
+
+// CtrlMcpTaskReadFailed says "The task could not be read"
+// in the language the app shows.
+func CtrlMcpTaskReadFailed() string { return In(i18n.Locale()).CtrlMcpTaskReadFailed() }
+
+// CtrlMcpTaskReadFailed says "The task could not be read"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskReadFailed() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskReadFailed", nil)
+}
+
+// CtrlMcpTaskMade says "Created {task}"
+// in the language the app shows.
+func CtrlMcpTaskMade(task string) string { return In(i18n.Locale()).CtrlMcpTaskMade(task) }
+
+// CtrlMcpTaskMade says "Created {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskMade(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskMade", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskUpdated says "Updated {task}"
+// in the language the app shows.
+func CtrlMcpTaskUpdated(task string) string { return In(i18n.Locale()).CtrlMcpTaskUpdated(task) }
+
+// CtrlMcpTaskUpdated says "Updated {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskUpdated(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskUpdated", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskProposed says "Suggested new text for {task}"
+// in the language the app shows.
+func CtrlMcpTaskProposed(task string) string { return In(i18n.Locale()).CtrlMcpTaskProposed(task) }
+
+// CtrlMcpTaskProposed says "Suggested new text for {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskProposed(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskProposed", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskClosed says "Closed {task}"
+// in the language the app shows.
+func CtrlMcpTaskClosed(task string) string { return In(i18n.Locale()).CtrlMcpTaskClosed(task) }
+
+// CtrlMcpTaskClosed says "Closed {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskClosed(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskClosed", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskReopened says "Opened {task} again"
+// in the language the app shows.
+func CtrlMcpTaskReopened(task string) string { return In(i18n.Locale()).CtrlMcpTaskReopened(task) }
+
+// CtrlMcpTaskReopened says "Opened {task} again"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskReopened(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskReopened", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskCommented says "Commented on {task}"
+// in the language the app shows.
+func CtrlMcpTaskCommented(task string) string { return In(i18n.Locale()).CtrlMcpTaskCommented(task) }
+
+// CtrlMcpTaskCommented says "Commented on {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskCommented(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskCommented", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskDecided says "Recorded your decision in {task}"
+// in the language the app shows.
+func CtrlMcpTaskDecided(task string) string { return In(i18n.Locale()).CtrlMcpTaskDecided(task) }
+
+// CtrlMcpTaskDecided says "Recorded your decision in {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskDecided(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskDecided", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskWorksOn says "Works on {task} now"
+// in the language the app shows.
+func CtrlMcpTaskWorksOn(task string) string { return In(i18n.Locale()).CtrlMcpTaskWorksOn(task) }
+
+// CtrlMcpTaskWorksOn says "Works on {task} now"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskWorksOn(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskWorksOn", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskLeft says "No longer works on {task}"
+// in the language the app shows.
+func CtrlMcpTaskLeft(task string) string { return In(i18n.Locale()).CtrlMcpTaskLeft(task) }
+
+// CtrlMcpTaskLeft says "No longer works on {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskLeft(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskLeft", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskLinked says "Added a link to {task}"
+// in the language the app shows.
+func CtrlMcpTaskLinked(task string) string { return In(i18n.Locale()).CtrlMcpTaskLinked(task) }
+
+// CtrlMcpTaskLinked says "Added a link to {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskLinked(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskLinked", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskUnlinked says "Removed a link from {task}"
+// in the language the app shows.
+func CtrlMcpTaskUnlinked(task string) string { return In(i18n.Locale()).CtrlMcpTaskUnlinked(task) }
+
+// CtrlMcpTaskUnlinked says "Removed a link from {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskUnlinked(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskUnlinked", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskDeleted says "Deleted {task}"
+// in the language the app shows.
+func CtrlMcpTaskDeleted(task string) string { return In(i18n.Locale()).CtrlMcpTaskDeleted(task) }
+
+// CtrlMcpTaskDeleted says "Deleted {task}"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskDeleted(task string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskDeleted", map[string]any{"task": task})
+}
+
+// CtrlMcpTaskSome says "the task"
+// in the language the app shows.
+func CtrlMcpTaskSome() string { return In(i18n.Locale()).CtrlMcpTaskSome() }
+
+// CtrlMcpTaskSome says "the task"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpTaskSome() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpTaskSome", nil)
+}
+
+// RequestName says "{site, select, gitlab {MR !{number}} other {PR #{number}}}"
+// in the language the app shows.
+func RequestName(site string, number string) string {
+	return In(i18n.Locale()).RequestName(site, number)
+}
+
+// RequestName says "{site, select, gitlab {MR !{number}} other {PR #{number}}}"
+// in the language of msgs.
+func (msgs Messages) RequestName(site string, number string) string {
+	return Catalog.Format(msgs.locale, "requestName", map[string]any{"site": site, "number": number})
+}
+
+// IssueWaiting says "Waiting for you"
+// in the language the app shows.
+func IssueWaiting() string { return In(i18n.Locale()).IssueWaiting() }
+
+// IssueWaiting says "Waiting for you"
+// in the language of msgs.
+func (msgs Messages) IssueWaiting() string {
+	return Catalog.Format(msgs.locale, "issueWaiting", nil)
+}
+
+// IssueWorking says "Working"
+// in the language the app shows.
+func IssueWorking() string { return In(i18n.Locale()).IssueWorking() }
+
+// IssueWorking says "Working"
+// in the language of msgs.
+func (msgs Messages) IssueWorking() string {
+	return Catalog.Format(msgs.locale, "issueWorking", nil)
+}
+
+// IssueBlocked says "Blocked"
+// in the language the app shows.
+func IssueBlocked() string { return In(i18n.Locale()).IssueBlocked() }
+
+// IssueBlocked says "Blocked"
+// in the language of msgs.
+func (msgs Messages) IssueBlocked() string {
+	return Catalog.Format(msgs.locale, "issueBlocked", nil)
+}
+
+// IssueInReview says "In review"
+// in the language the app shows.
+func IssueInReview() string { return In(i18n.Locale()).IssueInReview() }
+
+// IssueInReview says "In review"
+// in the language of msgs.
+func (msgs Messages) IssueInReview() string {
+	return Catalog.Format(msgs.locale, "issueInReview", nil)
+}
+
+// IssueStopped says "Stopped"
+// in the language the app shows.
+func IssueStopped() string { return In(i18n.Locale()).IssueStopped() }
+
+// IssueStopped says "Stopped"
+// in the language of msgs.
+func (msgs Messages) IssueStopped() string {
+	return Catalog.Format(msgs.locale, "issueStopped", nil)
+}
+
+// IssueNotStarted says "Not started"
+// in the language the app shows.
+func IssueNotStarted() string { return In(i18n.Locale()).IssueNotStarted() }
+
+// IssueNotStarted says "Not started"
+// in the language of msgs.
+func (msgs Messages) IssueNotStarted() string {
+	return Catalog.Format(msgs.locale, "issueNotStarted", nil)
+}
+
+// IssueCompleted says "Completed"
+// in the language the app shows.
+func IssueCompleted() string { return In(i18n.Locale()).IssueCompleted() }
+
+// IssueCompleted says "Completed"
+// in the language of msgs.
+func (msgs Messages) IssueCompleted() string {
+	return Catalog.Format(msgs.locale, "issueCompleted", nil)
+}
+
+// IssueNotPlanned says "Not planned"
+// in the language the app shows.
+func IssueNotPlanned() string { return In(i18n.Locale()).IssueNotPlanned() }
+
+// IssueNotPlanned says "Not planned"
+// in the language of msgs.
+func (msgs Messages) IssueNotPlanned() string {
+	return Catalog.Format(msgs.locale, "issueNotPlanned", nil)
+}
+
+// IssueDuplicate says "Duplicate"
+// in the language the app shows.
+func IssueDuplicate() string { return In(i18n.Locale()).IssueDuplicate() }
+
+// IssueDuplicate says "Duplicate"
+// in the language of msgs.
+func (msgs Messages) IssueDuplicate() string {
+	return Catalog.Format(msgs.locale, "issueDuplicate", nil)
+}
+
+// IssuesRecentlyDeleted says "Recently deleted"
+// in the language the app shows.
+func IssuesRecentlyDeleted() string { return In(i18n.Locale()).IssuesRecentlyDeleted() }
+
+// IssuesRecentlyDeleted says "Recently deleted"
+// in the language of msgs.
+func (msgs Messages) IssuesRecentlyDeleted() string {
+	return Catalog.Format(msgs.locale, "issuesRecentlyDeleted", nil)
+}
+
+// IssueNoStage says "No stage"
+// in the language the app shows.
+func IssueNoStage() string { return In(i18n.Locale()).IssueNoStage() }
+
+// IssueNoStage says "No stage"
+// in the language of msgs.
+func (msgs Messages) IssueNoStage() string {
+	return Catalog.Format(msgs.locale, "issueNoStage", nil)
+}
+
+// IssueStagePlan says "Plan"
+// in the language the app shows.
+func IssueStagePlan() string { return In(i18n.Locale()).IssueStagePlan() }
+
+// IssueStagePlan says "Plan"
+// in the language of msgs.
+func (msgs Messages) IssueStagePlan() string {
+	return Catalog.Format(msgs.locale, "issueStagePlan", nil)
+}
+
+// IssueStageBuild says "Build"
+// in the language the app shows.
+func IssueStageBuild() string { return In(i18n.Locale()).IssueStageBuild() }
+
+// IssueStageBuild says "Build"
+// in the language of msgs.
+func (msgs Messages) IssueStageBuild() string {
+	return Catalog.Format(msgs.locale, "issueStageBuild", nil)
+}
+
+// IssueStageTest says "Test"
+// in the language the app shows.
+func IssueStageTest() string { return In(i18n.Locale()).IssueStageTest() }
+
+// IssueStageTest says "Test"
+// in the language of msgs.
+func (msgs Messages) IssueStageTest() string {
+	return Catalog.Format(msgs.locale, "issueStageTest", nil)
+}
+
+// IssueStageDeploy says "Deploy"
+// in the language the app shows.
+func IssueStageDeploy() string { return In(i18n.Locale()).IssueStageDeploy() }
+
+// IssueStageDeploy says "Deploy"
+// in the language of msgs.
+func (msgs Messages) IssueStageDeploy() string {
+	return Catalog.Format(msgs.locale, "issueStageDeploy", nil)
+}
+
+// IssuePriorityUrgent says "Urgent"
+// in the language the app shows.
+func IssuePriorityUrgent() string { return In(i18n.Locale()).IssuePriorityUrgent() }
+
+// IssuePriorityUrgent says "Urgent"
+// in the language of msgs.
+func (msgs Messages) IssuePriorityUrgent() string {
+	return Catalog.Format(msgs.locale, "issuePriorityUrgent", nil)
+}
+
+// IssuePriorityHigh says "High"
+// in the language the app shows.
+func IssuePriorityHigh() string { return In(i18n.Locale()).IssuePriorityHigh() }
+
+// IssuePriorityHigh says "High"
+// in the language of msgs.
+func (msgs Messages) IssuePriorityHigh() string {
+	return Catalog.Format(msgs.locale, "issuePriorityHigh", nil)
+}
+
+// IssuePriorityMedium says "Medium"
+// in the language the app shows.
+func IssuePriorityMedium() string { return In(i18n.Locale()).IssuePriorityMedium() }
+
+// IssuePriorityMedium says "Medium"
+// in the language of msgs.
+func (msgs Messages) IssuePriorityMedium() string {
+	return Catalog.Format(msgs.locale, "issuePriorityMedium", nil)
+}
+
+// IssuePriorityLow says "Low"
+// in the language the app shows.
+func IssuePriorityLow() string { return In(i18n.Locale()).IssuePriorityLow() }
+
+// IssuePriorityLow says "Low"
+// in the language of msgs.
+func (msgs Messages) IssuePriorityLow() string {
+	return Catalog.Format(msgs.locale, "issuePriorityLow", nil)
+}
+
+// IssueNoPriority says "No priority"
+// in the language the app shows.
+func IssueNoPriority() string { return In(i18n.Locale()).IssueNoPriority() }
+
+// IssueNoPriority says "No priority"
+// in the language of msgs.
+func (msgs Messages) IssueNoPriority() string {
+	return Catalog.Format(msgs.locale, "issueNoPriority", nil)
+}
+
+// IssueRelWorksOn says "Works on it"
+// in the language the app shows.
+func IssueRelWorksOn() string { return In(i18n.Locale()).IssueRelWorksOn() }
+
+// IssueRelWorksOn says "Works on it"
+// in the language of msgs.
+func (msgs Messages) IssueRelWorksOn() string {
+	return Catalog.Format(msgs.locale, "issueRelWorksOn", nil)
+}
+
+// IssueRelProduced says "Made for it"
+// in the language the app shows.
+func IssueRelProduced() string { return In(i18n.Locale()).IssueRelProduced() }
+
+// IssueRelProduced says "Made for it"
+// in the language of msgs.
+func (msgs Messages) IssueRelProduced() string {
+	return Catalog.Format(msgs.locale, "issueRelProduced", nil)
+}
+
+// IssueRelMentions says "Mentions it"
+// in the language the app shows.
+func IssueRelMentions() string { return In(i18n.Locale()).IssueRelMentions() }
+
+// IssueRelMentions says "Mentions it"
+// in the language of msgs.
+func (msgs Messages) IssueRelMentions() string {
+	return Catalog.Format(msgs.locale, "issueRelMentions", nil)
+}
+
+// IssueRelBlocks says "Waits for this one"
+// in the language the app shows.
+func IssueRelBlocks() string { return In(i18n.Locale()).IssueRelBlocks() }
+
+// IssueRelBlocks says "Waits for this one"
+// in the language of msgs.
+func (msgs Messages) IssueRelBlocks() string {
+	return Catalog.Format(msgs.locale, "issueRelBlocks", nil)
+}
+
+// IssueRelBlockedBy says "Blocks this one"
+// in the language the app shows.
+func IssueRelBlockedBy() string { return In(i18n.Locale()).IssueRelBlockedBy() }
+
+// IssueRelBlockedBy says "Blocks this one"
+// in the language of msgs.
+func (msgs Messages) IssueRelBlockedBy() string {
+	return Catalog.Format(msgs.locale, "issueRelBlockedBy", nil)
+}
+
+// IssueRelDuplicateOf says "The same as this one"
+// in the language the app shows.
+func IssueRelDuplicateOf() string { return In(i18n.Locale()).IssueRelDuplicateOf() }
+
+// IssueRelDuplicateOf says "The same as this one"
+// in the language of msgs.
+func (msgs Messages) IssueRelDuplicateOf() string {
+	return Catalog.Format(msgs.locale, "issueRelDuplicateOf", nil)
+}
+
+// IssueRelSplitFrom says "Split off from it"
+// in the language the app shows.
+func IssueRelSplitFrom() string { return In(i18n.Locale()).IssueRelSplitFrom() }
+
+// IssueRelSplitFrom says "Split off from it"
+// in the language of msgs.
+func (msgs Messages) IssueRelSplitFrom() string {
+	return Catalog.Format(msgs.locale, "issueRelSplitFrom", nil)
+}
+
+// IssueRelRelated says "Related"
+// in the language the app shows.
+func IssueRelRelated() string { return In(i18n.Locale()).IssueRelRelated() }
+
+// IssueRelRelated says "Related"
+// in the language of msgs.
+func (msgs Messages) IssueRelRelated() string {
+	return Catalog.Format(msgs.locale, "issueRelRelated", nil)
+}
+
+// IssueRequestOpen says "open"
+// in the language the app shows.
+func IssueRequestOpen() string { return In(i18n.Locale()).IssueRequestOpen() }
+
+// IssueRequestOpen says "open"
+// in the language of msgs.
+func (msgs Messages) IssueRequestOpen() string {
+	return Catalog.Format(msgs.locale, "issueRequestOpen", nil)
+}
+
+// IssueRequestDraft says "draft"
+// in the language the app shows.
+func IssueRequestDraft() string { return In(i18n.Locale()).IssueRequestDraft() }
+
+// IssueRequestDraft says "draft"
+// in the language of msgs.
+func (msgs Messages) IssueRequestDraft() string {
+	return Catalog.Format(msgs.locale, "issueRequestDraft", nil)
+}
+
+// IssueRequestMerged says "merged"
+// in the language the app shows.
+func IssueRequestMerged() string { return In(i18n.Locale()).IssueRequestMerged() }
+
+// IssueRequestMerged says "merged"
+// in the language of msgs.
+func (msgs Messages) IssueRequestMerged() string {
+	return Catalog.Format(msgs.locale, "issueRequestMerged", nil)
+}
+
+// IssueRequestClosed says "closed"
+// in the language the app shows.
+func IssueRequestClosed() string { return In(i18n.Locale()).IssueRequestClosed() }
+
+// IssueRequestClosed says "closed"
+// in the language of msgs.
+func (msgs Messages) IssueRequestClosed() string {
+	return Catalog.Format(msgs.locale, "issueRequestClosed", nil)
+}
+
+// IssueRequestChecksFailed says "{site, select, gitlab {Checks of the MR failed} other {Checks of the PR failed}}"
+// in the language the app shows.
+func IssueRequestChecksFailed(site string) string {
+	return In(i18n.Locale()).IssueRequestChecksFailed(site)
+}
+
+// IssueRequestChecksFailed says "{site, select, gitlab {Checks of the MR failed} other {Checks of the PR failed}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestChecksFailed(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestChecksFailed", map[string]any{"site": site})
+}
+
+// IssueRequestChangesAsked says "{site, select, gitlab {The review of the MR asks for changes} other {The review of the PR asks for changes}}"
+// in the language the app shows.
+func IssueRequestChangesAsked(site string) string {
+	return In(i18n.Locale()).IssueRequestChangesAsked(site)
+}
+
+// IssueRequestChangesAsked says "{site, select, gitlab {The review of the MR asks for changes} other {The review of the PR asks for changes}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestChangesAsked(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestChangesAsked", map[string]any{"site": site})
+}
+
+// IssueRequestIsDraft says "{site, select, gitlab {The MR is still a draft} other {The PR is still a draft}}"
+// in the language the app shows.
+func IssueRequestIsDraft(site string) string { return In(i18n.Locale()).IssueRequestIsDraft(site) }
+
+// IssueRequestIsDraft says "{site, select, gitlab {The MR is still a draft} other {The PR is still a draft}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestIsDraft(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestIsDraft", map[string]any{"site": site})
+}
+
+// IssueRequestApproved says "{site, select, gitlab {The MR is approved and can be merged} other {The PR is approved and can be merged}}"
+// in the language the app shows.
+func IssueRequestApproved(site string) string { return In(i18n.Locale()).IssueRequestApproved(site) }
+
+// IssueRequestApproved says "{site, select, gitlab {The MR is approved and can be merged} other {The PR is approved and can be merged}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestApproved(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestApproved", map[string]any{"site": site})
+}
+
+// IssueRequestChecking says "{site, select, gitlab {Checks of the MR are running} other {Checks of the PR are running}}"
+// in the language the app shows.
+func IssueRequestChecking(site string) string { return In(i18n.Locale()).IssueRequestChecking(site) }
+
+// IssueRequestChecking says "{site, select, gitlab {Checks of the MR are running} other {Checks of the PR are running}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestChecking(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestChecking", map[string]any{"site": site})
+}
+
+// IssueRequestUnread says "{site, select, gitlab {The MR is open, nobody has looked at it yet} other {The PR is open, nobody has looked at it yet}}"
+// in the language the app shows.
+func IssueRequestUnread(site string) string { return In(i18n.Locale()).IssueRequestUnread(site) }
+
+// IssueRequestUnread says "{site, select, gitlab {The MR is open, nobody has looked at it yet} other {The PR is open, nobody has looked at it yet}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestUnread(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestUnread", map[string]any{"site": site})
+}
+
+// IssueRequestKind says "{site, select, gitlab {GitLab merge request} other {GitHub pull request}}"
+// in the language the app shows.
+func IssueRequestKind(site string) string { return In(i18n.Locale()).IssueRequestKind(site) }
+
+// IssueRequestKind says "{site, select, gitlab {GitLab merge request} other {GitHub pull request}}"
+// in the language of msgs.
+func (msgs Messages) IssueRequestKind(site string) string {
+	return Catalog.Format(msgs.locale, "issueRequestKind", map[string]any{"site": site})
+}
+
+// IssueStandsMerged says "{site, select, gitlab {MR {number} was merged} other {PR {number} was merged}}"
+// in the language the app shows.
+func IssueStandsMerged(site string, number string) string {
+	return In(i18n.Locale()).IssueStandsMerged(site, number)
+}
+
+// IssueStandsMerged says "{site, select, gitlab {MR {number} was merged} other {PR {number} was merged}}"
+// in the language of msgs.
+func (msgs Messages) IssueStandsMerged(site string, number string) string {
+	return Catalog.Format(msgs.locale, "issueStandsMerged", map[string]any{"site": site, "number": number})
+}
+
+// IssueMergedNotice says "{site, select, gitlab {MR {number} was merged. Is this task done?} other {PR {number} was merged. Is this task done?}}"
+// in the language the app shows.
+func IssueMergedNotice(site string, number string) string {
+	return In(i18n.Locale()).IssueMergedNotice(site, number)
+}
+
+// IssueMergedNotice says "{site, select, gitlab {MR {number} was merged. Is this task done?} other {PR {number} was merged. Is this task done?}}"
+// in the language of msgs.
+func (msgs Messages) IssueMergedNotice(site string, number string) string {
+	return Catalog.Format(msgs.locale, "issueMergedNotice", map[string]any{"site": site, "number": number})
+}
+
+// IssueNameRequest says "{site, select, gitlab {MR {number}} other {PR {number}}}"
+// in the language the app shows.
+func IssueNameRequest(site string, number string) string {
+	return In(i18n.Locale()).IssueNameRequest(site, number)
+}
+
+// IssueNameRequest says "{site, select, gitlab {MR {number}} other {PR {number}}}"
+// in the language of msgs.
+func (msgs Messages) IssueNameRequest(site string, number string) string {
+	return Catalog.Format(msgs.locale, "issueNameRequest", map[string]any{"site": site, "number": number})
+}
+
+// IssueStandsAsking says "Asks you: {note}"
+// in the language the app shows.
+func IssueStandsAsking(note string) string { return In(i18n.Locale()).IssueStandsAsking(note) }
+
+// IssueStandsAsking says "Asks you: {note}"
+// in the language of msgs.
+func (msgs Messages) IssueStandsAsking(note string) string {
+	return Catalog.Format(msgs.locale, "issueStandsAsking", map[string]any{"note": note})
+}
+
+// IssueStandsWaiting says "“{title}” is waiting for you"
+// in the language the app shows.
+func IssueStandsWaiting(title string) string { return In(i18n.Locale()).IssueStandsWaiting(title) }
+
+// IssueStandsWaiting says "“{title}” is waiting for you"
+// in the language of msgs.
+func (msgs Messages) IssueStandsWaiting(title string) string {
+	return Catalog.Format(msgs.locale, "issueStandsWaiting", map[string]any{"title": title})
+}
+
+// IssueStandsWorking says "“{title}” is working on it"
+// in the language the app shows.
+func IssueStandsWorking(title string) string { return In(i18n.Locale()).IssueStandsWorking(title) }
+
+// IssueStandsWorking says "“{title}” is working on it"
+// in the language of msgs.
+func (msgs Messages) IssueStandsWorking(title string) string {
+	return Catalog.Format(msgs.locale, "issueStandsWorking", map[string]any{"title": title})
+}
+
+// IssueStandsBlocked says "Waits for {name}"
+// in the language the app shows.
+func IssueStandsBlocked(name string) string { return In(i18n.Locale()).IssueStandsBlocked(name) }
+
+// IssueStandsBlocked says "Waits for {name}"
+// in the language of msgs.
+func (msgs Messages) IssueStandsBlocked(name string) string {
+	return Catalog.Format(msgs.locale, "issueStandsBlocked", map[string]any{"name": name})
+}
+
+// IssueStandsFailed says "“{title}” ended with an error"
+// in the language the app shows.
+func IssueStandsFailed(title string) string { return In(i18n.Locale()).IssueStandsFailed(title) }
+
+// IssueStandsFailed says "“{title}” ended with an error"
+// in the language of msgs.
+func (msgs Messages) IssueStandsFailed(title string) string {
+	return Catalog.Format(msgs.locale, "issueStandsFailed", map[string]any{"title": title})
+}
+
+// IssueStandsStill says "{days, plural, one {Nothing happened for # day} other {Nothing happened for # days}}"
+// in the language the app shows.
+func IssueStandsStill(days int) string { return In(i18n.Locale()).IssueStandsStill(days) }
+
+// IssueStandsStill says "{days, plural, one {Nothing happened for # day} other {Nothing happened for # days}}"
+// in the language of msgs.
+func (msgs Messages) IssueStandsStill(days int) string {
+	return Catalog.Format(msgs.locale, "issueStandsStill", map[string]any{"days": days})
+}
+
+// IssuesTitle says "Tasks"
+// in the language the app shows.
+func IssuesTitle() string { return In(i18n.Locale()).IssuesTitle() }
+
+// IssuesTitle says "Tasks"
+// in the language of msgs.
+func (msgs Messages) IssuesTitle() string {
+	return Catalog.Format(msgs.locale, "issuesTitle", nil)
+}
+
+// IssuesOpen says "Open"
+// in the language the app shows.
+func IssuesOpen() string { return In(i18n.Locale()).IssuesOpen() }
+
+// IssuesOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) IssuesOpen() string {
+	return Catalog.Format(msgs.locale, "issuesOpen", nil)
+}
+
+// IssuesAll says "All"
+// in the language the app shows.
+func IssuesAll() string { return In(i18n.Locale()).IssuesAll() }
+
+// IssuesAll says "All"
+// in the language of msgs.
+func (msgs Messages) IssuesAll() string {
+	return Catalog.Format(msgs.locale, "issuesAll", nil)
+}
+
+// IssuesClosed says "Closed"
+// in the language the app shows.
+func IssuesClosed() string { return In(i18n.Locale()).IssuesClosed() }
+
+// IssuesClosed says "Closed"
+// in the language of msgs.
+func (msgs Messages) IssuesClosed() string {
+	return Catalog.Format(msgs.locale, "issuesClosed", nil)
+}
+
+// IssuesUntitledChat says "Untitled chat"
+// in the language the app shows.
+func IssuesUntitledChat() string { return In(i18n.Locale()).IssuesUntitledChat() }
+
+// IssuesUntitledChat says "Untitled chat"
+// in the language of msgs.
+func (msgs Messages) IssuesUntitledChat() string {
+	return Catalog.Format(msgs.locale, "issuesUntitledChat", nil)
+}
+
+// IssuesNoProject says "No project"
+// in the language the app shows.
+func IssuesNoProject() string { return In(i18n.Locale()).IssuesNoProject() }
+
+// IssuesNoProject says "No project"
+// in the language of msgs.
+func (msgs Messages) IssuesNoProject() string {
+	return Catalog.Format(msgs.locale, "issuesNoProject", nil)
+}
+
+// IssueChangeFailed says "The task was not changed"
+// in the language the app shows.
+func IssueChangeFailed() string { return In(i18n.Locale()).IssueChangeFailed() }
+
+// IssueChangeFailed says "The task was not changed"
+// in the language of msgs.
+func (msgs Messages) IssueChangeFailed() string {
+	return Catalog.Format(msgs.locale, "issueChangeFailed", nil)
+}
+
+// IssueNameCopied says "Name copied"
+// in the language the app shows.
+func IssueNameCopied() string { return In(i18n.Locale()).IssueNameCopied() }
+
+// IssueNameCopied says "Name copied"
+// in the language of msgs.
+func (msgs Messages) IssueNameCopied() string {
+	return Catalog.Format(msgs.locale, "issueNameCopied", nil)
+}
+
+// IssuesUndo says "Undo"
+// in the language the app shows.
+func IssuesUndo() string { return In(i18n.Locale()).IssuesUndo() }
+
+// IssuesUndo says "Undo"
+// in the language of msgs.
+func (msgs Messages) IssuesUndo() string {
+	return Catalog.Format(msgs.locale, "issuesUndo", nil)
+}
+
+// IssueNoLabels says "No labels yet"
+// in the language the app shows.
+func IssueNoLabels() string { return In(i18n.Locale()).IssueNoLabels() }
+
+// IssueNoLabels says "No labels yet"
+// in the language of msgs.
+func (msgs Messages) IssueNoLabels() string {
+	return Catalog.Format(msgs.locale, "issueNoLabels", nil)
+}
+
+// IssuesNothingFound says "Nothing found"
+// in the language the app shows.
+func IssuesNothingFound() string { return In(i18n.Locale()).IssuesNothingFound() }
+
+// IssuesNothingFound says "Nothing found"
+// in the language of msgs.
+func (msgs Messages) IssuesNothingFound() string {
+	return Catalog.Format(msgs.locale, "issuesNothingFound", nil)
+}
+
+// IssueReopen says "Open again"
+// in the language the app shows.
+func IssueReopen() string { return In(i18n.Locale()).IssueReopen() }
+
+// IssueReopen says "Open again"
+// in the language of msgs.
+func (msgs Messages) IssueReopen() string {
+	return Catalog.Format(msgs.locale, "issueReopen", nil)
+}
+
+// IssueCloseAs says "Close as"
+// in the language the app shows.
+func IssueCloseAs() string { return In(i18n.Locale()).IssueCloseAs() }
+
+// IssueCloseAs says "Close as"
+// in the language of msgs.
+func (msgs Messages) IssueCloseAs() string {
+	return Catalog.Format(msgs.locale, "issueCloseAs", nil)
+}
+
+// IssueDuplicateOf says "Duplicate…"
+// in the language the app shows.
+func IssueDuplicateOf() string { return In(i18n.Locale()).IssueDuplicateOf() }
+
+// IssueDuplicateOf says "Duplicate…"
+// in the language of msgs.
+func (msgs Messages) IssueDuplicateOf() string {
+	return Catalog.Format(msgs.locale, "issueDuplicateOf", nil)
+}
+
+// IssueDuplicateHint says "Which task is it the same as? Title or number"
+// in the language the app shows.
+func IssueDuplicateHint() string { return In(i18n.Locale()).IssueDuplicateHint() }
+
+// IssueDuplicateHint says "Which task is it the same as? Title or number"
+// in the language of msgs.
+func (msgs Messages) IssueDuplicateHint() string {
+	return Catalog.Format(msgs.locale, "issueDuplicateHint", nil)
+}
+
+// IssuesRecent says "Recent tasks"
+// in the language the app shows.
+func IssuesRecent() string { return In(i18n.Locale()).IssuesRecent() }
+
+// IssuesRecent says "Recent tasks"
+// in the language of msgs.
+func (msgs Messages) IssuesRecent() string {
+	return Catalog.Format(msgs.locale, "issuesRecent", nil)
+}
+
+// IssueDuplicateNote says "This task is closed as Duplicate and linked to the one you pick"
+// in the language the app shows.
+func IssueDuplicateNote() string { return In(i18n.Locale()).IssueDuplicateNote() }
+
+// IssueDuplicateNote says "This task is closed as Duplicate and linked to the one you pick"
+// in the language of msgs.
+func (msgs Messages) IssueDuplicateNote() string {
+	return Catalog.Format(msgs.locale, "issueDuplicateNote", nil)
+}
+
+// IssuesFilter says "Filter"
+// in the language the app shows.
+func IssuesFilter() string { return In(i18n.Locale()).IssuesFilter() }
+
+// IssuesFilter says "Filter"
+// in the language of msgs.
+func (msgs Messages) IssuesFilter() string {
+	return Catalog.Format(msgs.locale, "issuesFilter", nil)
+}
+
+// IssuesSearch says "Search"
+// in the language the app shows.
+func IssuesSearch() string { return In(i18n.Locale()).IssuesSearch() }
+
+// IssuesSearch says "Search"
+// in the language of msgs.
+func (msgs Messages) IssuesSearch() string {
+	return Catalog.Format(msgs.locale, "issuesSearch", nil)
+}
+
+// IssuesAsList says "List"
+// in the language the app shows.
+func IssuesAsList() string { return In(i18n.Locale()).IssuesAsList() }
+
+// IssuesAsList says "List"
+// in the language of msgs.
+func (msgs Messages) IssuesAsList() string {
+	return Catalog.Format(msgs.locale, "issuesAsList", nil)
+}
+
+// IssuesAsBoard says "Board"
+// in the language the app shows.
+func IssuesAsBoard() string { return In(i18n.Locale()).IssuesAsBoard() }
+
+// IssuesAsBoard says "Board"
+// in the language of msgs.
+func (msgs Messages) IssuesAsBoard() string {
+	return Catalog.Format(msgs.locale, "issuesAsBoard", nil)
+}
+
+// IssuesDisplay says "Display"
+// in the language the app shows.
+func IssuesDisplay() string { return In(i18n.Locale()).IssuesDisplay() }
+
+// IssuesDisplay says "Display"
+// in the language of msgs.
+func (msgs Messages) IssuesDisplay() string {
+	return Catalog.Format(msgs.locale, "issuesDisplay", nil)
+}
+
+// IssuesNew says "New task"
+// in the language the app shows.
+func IssuesNew() string { return In(i18n.Locale()).IssuesNew() }
+
+// IssuesNew says "New task"
+// in the language of msgs.
+func (msgs Messages) IssuesNew() string {
+	return Catalog.Format(msgs.locale, "issuesNew", nil)
+}
+
+// IssuesSearchHint says "Search titles, descriptions, and comments"
+// in the language the app shows.
+func IssuesSearchHint() string { return In(i18n.Locale()).IssuesSearchHint() }
+
+// IssuesSearchHint says "Search titles, descriptions, and comments"
+// in the language of msgs.
+func (msgs Messages) IssuesSearchHint() string {
+	return Catalog.Format(msgs.locale, "issuesSearchHint", nil)
+}
+
+// IssuesEndSearch says "End the search"
+// in the language the app shows.
+func IssuesEndSearch() string { return In(i18n.Locale()).IssuesEndSearch() }
+
+// IssuesEndSearch says "End the search"
+// in the language of msgs.
+func (msgs Messages) IssuesEndSearch() string {
+	return Catalog.Format(msgs.locale, "issuesEndSearch", nil)
+}
+
+// IssuesRestore says "Restore"
+// in the language the app shows.
+func IssuesRestore() string { return In(i18n.Locale()).IssuesRestore() }
+
+// IssuesRestore says "Restore"
+// in the language of msgs.
+func (msgs Messages) IssuesRestore() string {
+	return Catalog.Format(msgs.locale, "issuesRestore", nil)
+}
+
+// IssuesPick says "Select"
+// in the language the app shows.
+func IssuesPick() string { return In(i18n.Locale()).IssuesPick() }
+
+// IssuesPick says "Select"
+// in the language of msgs.
+func (msgs Messages) IssuesPick() string {
+	return Catalog.Format(msgs.locale, "issuesPick", nil)
+}
+
+// IssuesUnpick says "Clear the selection"
+// in the language the app shows.
+func IssuesUnpick() string { return In(i18n.Locale()).IssuesUnpick() }
+
+// IssuesUnpick says "Clear the selection"
+// in the language of msgs.
+func (msgs Messages) IssuesUnpick() string {
+	return Catalog.Format(msgs.locale, "issuesUnpick", nil)
+}
+
+// IssuesNoneOpen says "No open tasks"
+// in the language the app shows.
+func IssuesNoneOpen() string { return In(i18n.Locale()).IssuesNoneOpen() }
+
+// IssuesNoneOpen says "No open tasks"
+// in the language of msgs.
+func (msgs Messages) IssuesNoneOpen() string {
+	return Catalog.Format(msgs.locale, "issuesNoneOpen", nil)
+}
+
+// IssuesNoneFit says "No task fits these filters"
+// in the language the app shows.
+func IssuesNoneFit() string { return In(i18n.Locale()).IssuesNoneFit() }
+
+// IssuesNoneFit says "No task fits these filters"
+// in the language of msgs.
+func (msgs Messages) IssuesNoneFit() string {
+	return Catalog.Format(msgs.locale, "issuesNoneFit", nil)
+}
+
+// IssuesNoneClosed says "No closed tasks"
+// in the language the app shows.
+func IssuesNoneClosed() string { return In(i18n.Locale()).IssuesNoneClosed() }
+
+// IssuesNoneClosed says "No closed tasks"
+// in the language of msgs.
+func (msgs Messages) IssuesNoneClosed() string {
+	return Catalog.Format(msgs.locale, "issuesNoneClosed", nil)
+}
+
+// IssuesClearFilters says "Clear filters"
+// in the language the app shows.
+func IssuesClearFilters() string { return In(i18n.Locale()).IssuesClearFilters() }
+
+// IssuesClearFilters says "Clear filters"
+// in the language of msgs.
+func (msgs Messages) IssuesClearFilters() string {
+	return Catalog.Format(msgs.locale, "issuesClearFilters", nil)
+}
+
+// IssuesEmptyTitle says "No tasks yet"
+// in the language the app shows.
+func IssuesEmptyTitle() string { return In(i18n.Locale()).IssuesEmptyTitle() }
+
+// IssuesEmptyTitle says "No tasks yet"
+// in the language of msgs.
+func (msgs Messages) IssuesEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "issuesEmptyTitle", nil)
+}
+
+// IssuesEmptyText says "Write down something to get done as a task. The chats that work on it, the commits, and the PRs hang under it, so you…"
+// in the language the app shows.
+func IssuesEmptyText() string { return In(i18n.Locale()).IssuesEmptyText() }
+
+// IssuesEmptyText says "Write down something to get done as a task. The chats that work on it, the commits, and the PRs hang under it, so you…"
+// in the language of msgs.
+func (msgs Messages) IssuesEmptyText() string {
+	return Catalog.Format(msgs.locale, "issuesEmptyText", nil)
+}
+
+// IssuesEmptyHint says "You can also make one in any chat: choose No task next to its title."
+// in the language the app shows.
+func IssuesEmptyHint() string { return In(i18n.Locale()).IssuesEmptyHint() }
+
+// IssuesEmptyHint says "You can also make one in any chat: choose No task next to its title."
+// in the language of msgs.
+func (msgs Messages) IssuesEmptyHint() string {
+	return Catalog.Format(msgs.locale, "issuesEmptyHint", nil)
+}
+
+// IssueStage says "Stage"
+// in the language the app shows.
+func IssueStage() string { return In(i18n.Locale()).IssueStage() }
+
+// IssueStage says "Stage"
+// in the language of msgs.
+func (msgs Messages) IssueStage() string {
+	return Catalog.Format(msgs.locale, "issueStage", nil)
+}
+
+// IssuePriority says "Priority"
+// in the language the app shows.
+func IssuePriority() string { return In(i18n.Locale()).IssuePriority() }
+
+// IssuePriority says "Priority"
+// in the language of msgs.
+func (msgs Messages) IssuePriority() string {
+	return Catalog.Format(msgs.locale, "issuePriority", nil)
+}
+
+// IssueLabels says "Labels"
+// in the language the app shows.
+func IssueLabels() string { return In(i18n.Locale()).IssueLabels() }
+
+// IssueLabels says "Labels"
+// in the language of msgs.
+func (msgs Messages) IssueLabels() string {
+	return Catalog.Format(msgs.locale, "issueLabels", nil)
+}
+
+// IssueLabelsHint says "Find or make a label…"
+// in the language the app shows.
+func IssueLabelsHint() string { return In(i18n.Locale()).IssueLabelsHint() }
+
+// IssueLabelsHint says "Find or make a label…"
+// in the language of msgs.
+func (msgs Messages) IssueLabelsHint() string {
+	return Catalog.Format(msgs.locale, "issueLabelsHint", nil)
+}
+
+// IssuesOpenOne says "Open"
+// in the language the app shows.
+func IssuesOpenOne() string { return In(i18n.Locale()).IssuesOpenOne() }
+
+// IssuesOpenOne says "Open"
+// in the language of msgs.
+func (msgs Messages) IssuesOpenOne() string {
+	return Catalog.Format(msgs.locale, "issuesOpenOne", nil)
+}
+
+// IssueCloseIt says "Close as"
+// in the language the app shows.
+func IssueCloseIt() string { return In(i18n.Locale()).IssueCloseIt() }
+
+// IssueCloseIt says "Close as"
+// in the language of msgs.
+func (msgs Messages) IssueCloseIt() string {
+	return Catalog.Format(msgs.locale, "issueCloseIt", nil)
+}
+
+// IssueClose says "Close"
+// in the language the app shows.
+func IssueClose() string { return In(i18n.Locale()).IssueClose() }
+
+// IssueClose says "Close"
+// in the language of msgs.
+func (msgs Messages) IssueClose() string {
+	return Catalog.Format(msgs.locale, "issueClose", nil)
+}
+
+// IssueStartChat says "New chat to work on it"
+// in the language the app shows.
+func IssueStartChat() string { return In(i18n.Locale()).IssueStartChat() }
+
+// IssueStartChat says "New chat to work on it"
+// in the language of msgs.
+func (msgs Messages) IssueStartChat() string {
+	return Catalog.Format(msgs.locale, "issueStartChat", nil)
+}
+
+// IssueLinkChat says "Link a chat…"
+// in the language the app shows.
+func IssueLinkChat() string { return In(i18n.Locale()).IssueLinkChat() }
+
+// IssueLinkChat says "Link a chat…"
+// in the language of msgs.
+func (msgs Messages) IssueLinkChat() string {
+	return Catalog.Format(msgs.locale, "issueLinkChat", nil)
+}
+
+// IssueCopyName says "Copy name"
+// in the language the app shows.
+func IssueCopyName() string { return In(i18n.Locale()).IssueCopyName() }
+
+// IssueCopyName says "Copy name"
+// in the language of msgs.
+func (msgs Messages) IssueCopyName() string {
+	return Catalog.Format(msgs.locale, "issueCopyName", nil)
+}
+
+// IssueMoveTo says "Move to another device…"
+// in the language the app shows.
+func IssueMoveTo() string { return In(i18n.Locale()).IssueMoveTo() }
+
+// IssueMoveTo says "Move to another device…"
+// in the language of msgs.
+func (msgs Messages) IssueMoveTo() string {
+	return Catalog.Format(msgs.locale, "issueMoveTo", nil)
+}
+
+// IssueDelete says "Delete"
+// in the language the app shows.
+func IssueDelete() string { return In(i18n.Locale()).IssueDelete() }
+
+// IssueDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) IssueDelete() string {
+	return Catalog.Format(msgs.locale, "issueDelete", nil)
+}
+
+// IssuesDeletedOn says "Deleted {when}"
+// in the language the app shows.
+func IssuesDeletedOn(when string) string { return In(i18n.Locale()).IssuesDeletedOn(when) }
+
+// IssuesDeletedOn says "Deleted {when}"
+// in the language of msgs.
+func (msgs Messages) IssuesDeletedOn(when string) string {
+	return Catalog.Format(msgs.locale, "issuesDeletedOn", map[string]any{"when": when})
+}
+
+// IssuesSameAs says "The same as {name}"
+// in the language the app shows.
+func IssuesSameAs(name string) string { return In(i18n.Locale()).IssuesSameAs(name) }
+
+// IssuesSameAs says "The same as {name}"
+// in the language of msgs.
+func (msgs Messages) IssuesSameAs(name string) string {
+	return Catalog.Format(msgs.locale, "issuesSameAs", map[string]any{"name": name})
+}
+
+// IssuesClosedNotice says "{count, plural, one {Closed {name} as {ending}} other {Closed # tasks as {ending}}}"
+// in the language the app shows.
+func IssuesClosedNotice(count int, name string, ending string) string {
+	return In(i18n.Locale()).IssuesClosedNotice(count, name, ending)
+}
+
+// IssuesClosedNotice says "{count, plural, one {Closed {name} as {ending}} other {Closed # tasks as {ending}}}"
+// in the language of msgs.
+func (msgs Messages) IssuesClosedNotice(count int, name string, ending string) string {
+	return Catalog.Format(msgs.locale, "issuesClosedNotice", map[string]any{"count": count, "name": name, "ending": ending})
+}
+
+// IssuesDeletedNotice says "{count, plural, one {Deleted {name}. It can be restored in Closed for {days} days} other {Deleted # tasks. They can b…"
+// in the language the app shows.
+func IssuesDeletedNotice(count int, name string, days int) string {
+	return In(i18n.Locale()).IssuesDeletedNotice(count, name, days)
+}
+
+// IssuesDeletedNotice says "{count, plural, one {Deleted {name}. It can be restored in Closed for {days} days} other {Deleted # tasks. They can b…"
+// in the language of msgs.
+func (msgs Messages) IssuesDeletedNotice(count int, name string, days int) string {
+	return Catalog.Format(msgs.locale, "issuesDeletedNotice", map[string]any{"count": count, "name": name, "days": days})
+}
+
+// IssueNewLabel says "New label “{name}”"
+// in the language the app shows.
+func IssueNewLabel(name string) string { return In(i18n.Locale()).IssueNewLabel(name) }
+
+// IssueNewLabel says "New label “{name}”"
+// in the language of msgs.
+func (msgs Messages) IssueNewLabel(name string) string {
+	return Catalog.Format(msgs.locale, "issueNewLabel", map[string]any{"name": name})
+}
+
+// IssuesFound says "{count} found"
+// in the language the app shows.
+func IssuesFound(count int) string { return In(i18n.Locale()).IssuesFound(count) }
+
+// IssuesFound says "{count} found"
+// in the language of msgs.
+func (msgs Messages) IssuesFound(count int) string {
+	return Catalog.Format(msgs.locale, "issuesFound", map[string]any{"count": count})
+}
+
+// IssuesNewIn says "New task in {group}"
+// in the language the app shows.
+func IssuesNewIn(group string) string { return In(i18n.Locale()).IssuesNewIn(group) }
+
+// IssuesNewIn says "New task in {group}"
+// in the language of msgs.
+func (msgs Messages) IssuesNewIn(group string) string {
+	return Catalog.Format(msgs.locale, "issuesNewIn", map[string]any{"group": group})
+}
+
+// IssuesShowMore says "Show {count} more"
+// in the language the app shows.
+func IssuesShowMore(count int) string { return In(i18n.Locale()).IssuesShowMore(count) }
+
+// IssuesShowMore says "Show {count} more"
+// in the language of msgs.
+func (msgs Messages) IssuesShowMore(count int) string {
+	return Catalog.Format(msgs.locale, "issuesShowMore", map[string]any{"count": count})
+}
+
+// IssuesDaysLeft says "{count, plural, one {# day left} other {# days left}}"
+// in the language the app shows.
+func IssuesDaysLeft(count int) string { return In(i18n.Locale()).IssuesDaysLeft(count) }
+
+// IssuesDaysLeft says "{count, plural, one {# day left} other {# days left}}"
+// in the language of msgs.
+func (msgs Messages) IssuesDaysLeft(count int) string {
+	return Catalog.Format(msgs.locale, "issuesDaysLeft", map[string]any{"count": count})
+}
+
+// IssuesPicked says "{count} selected"
+// in the language the app shows.
+func IssuesPicked(count int) string { return In(i18n.Locale()).IssuesPicked(count) }
+
+// IssuesPicked says "{count} selected"
+// in the language of msgs.
+func (msgs Messages) IssuesPicked(count int) string {
+	return Catalog.Format(msgs.locale, "issuesPicked", map[string]any{"count": count})
+}
+
+// IssueNow says "Now"
+// in the language the app shows.
+func IssueNow() string { return In(i18n.Locale()).IssueNow() }
+
+// IssueNow says "Now"
+// in the language of msgs.
+func (msgs Messages) IssueNow() string {
+	return Catalog.Format(msgs.locale, "issueNow", nil)
+}
+
+// IssueProject says "Project"
+// in the language the app shows.
+func IssueProject() string { return In(i18n.Locale()).IssueProject() }
+
+// IssueProject says "Project"
+// in the language of msgs.
+func (msgs Messages) IssueProject() string {
+	return Catalog.Format(msgs.locale, "issueProject", nil)
+}
+
+// IssueDevice says "Device"
+// in the language the app shows.
+func IssueDevice() string { return In(i18n.Locale()).IssueDevice() }
+
+// IssueDevice says "Device"
+// in the language of msgs.
+func (msgs Messages) IssueDevice() string {
+	return Catalog.Format(msgs.locale, "issueDevice", nil)
+}
+
+// IssueAgent says "Agent"
+// in the language the app shows.
+func IssueAgent() string { return In(i18n.Locale()).IssueAgent() }
+
+// IssueAgent says "Agent"
+// in the language of msgs.
+func (msgs Messages) IssueAgent() string {
+	return Catalog.Format(msgs.locale, "issueAgent", nil)
+}
+
+// IssueRequest says "PR / MR"
+// in the language the app shows.
+func IssueRequest() string { return In(i18n.Locale()).IssueRequest() }
+
+// IssueRequest says "PR / MR"
+// in the language of msgs.
+func (msgs Messages) IssueRequest() string {
+	return Catalog.Format(msgs.locale, "issueRequest", nil)
+}
+
+// IssuesNoAgent says "No agent"
+// in the language the app shows.
+func IssuesNoAgent() string { return In(i18n.Locale()).IssuesNoAgent() }
+
+// IssuesNoAgent says "No agent"
+// in the language of msgs.
+func (msgs Messages) IssuesNoAgent() string {
+	return Catalog.Format(msgs.locale, "issuesNoAgent", nil)
+}
+
+// IssueNoLabel says "No labels"
+// in the language the app shows.
+func IssueNoLabel() string { return In(i18n.Locale()).IssueNoLabel() }
+
+// IssueNoLabel says "No labels"
+// in the language of msgs.
+func (msgs Messages) IssueNoLabel() string {
+	return Catalog.Format(msgs.locale, "issueNoLabel", nil)
+}
+
+// IssuesNoRequest says "No PR or MR"
+// in the language the app shows.
+func IssuesNoRequest() string { return In(i18n.Locale()).IssuesNoRequest() }
+
+// IssuesNoRequest says "No PR or MR"
+// in the language of msgs.
+func (msgs Messages) IssuesNoRequest() string {
+	return Catalog.Format(msgs.locale, "issuesNoRequest", nil)
+}
+
+// IssuesFilterHint says "Filter by…"
+// in the language the app shows.
+func IssuesFilterHint() string { return In(i18n.Locale()).IssuesFilterHint() }
+
+// IssuesFilterHint says "Filter by…"
+// in the language of msgs.
+func (msgs Messages) IssuesFilterHint() string {
+	return Catalog.Format(msgs.locale, "issuesFilterHint", nil)
+}
+
+// IssuesAddFilter says "Add a filter"
+// in the language the app shows.
+func IssuesAddFilter() string { return In(i18n.Locale()).IssuesAddFilter() }
+
+// IssuesAddFilter says "Add a filter"
+// in the language of msgs.
+func (msgs Messages) IssuesAddFilter() string {
+	return Catalog.Format(msgs.locale, "issuesAddFilter", nil)
+}
+
+// IssuesFilterIs says "is"
+// in the language the app shows.
+func IssuesFilterIs() string { return In(i18n.Locale()).IssuesFilterIs() }
+
+// IssuesFilterIs says "is"
+// in the language of msgs.
+func (msgs Messages) IssuesFilterIs() string {
+	return Catalog.Format(msgs.locale, "issuesFilterIs", nil)
+}
+
+// IssuesFilterOr says " or "
+// in the language the app shows.
+func IssuesFilterOr() string { return In(i18n.Locale()).IssuesFilterOr() }
+
+// IssuesFilterOr says " or "
+// in the language of msgs.
+func (msgs Messages) IssuesFilterOr() string {
+	return Catalog.Format(msgs.locale, "issuesFilterOr", nil)
+}
+
+// IssuesDropFilter says "Remove this filter"
+// in the language the app shows.
+func IssuesDropFilter() string { return In(i18n.Locale()).IssuesDropFilter() }
+
+// IssuesDropFilter says "Remove this filter"
+// in the language of msgs.
+func (msgs Messages) IssuesDropFilter() string {
+	return Catalog.Format(msgs.locale, "issuesDropFilter", nil)
+}
+
+// IssuesFilterAny says "any of {count}"
+// in the language the app shows.
+func IssuesFilterAny(count int) string { return In(i18n.Locale()).IssuesFilterAny(count) }
+
+// IssuesFilterAny says "any of {count}"
+// in the language of msgs.
+func (msgs Messages) IssuesFilterAny(count int) string {
+	return Catalog.Format(msgs.locale, "issuesFilterAny", map[string]any{"count": count})
+}
+
+// IssuesNoGroups says "No groups"
+// in the language the app shows.
+func IssuesNoGroups() string { return In(i18n.Locale()).IssuesNoGroups() }
+
+// IssuesNoGroups says "No groups"
+// in the language of msgs.
+func (msgs Messages) IssuesNoGroups() string {
+	return Catalog.Format(msgs.locale, "issuesNoGroups", nil)
+}
+
+// IssuesOrderCreated says "Newest first"
+// in the language the app shows.
+func IssuesOrderCreated() string { return In(i18n.Locale()).IssuesOrderCreated() }
+
+// IssuesOrderCreated says "Newest first"
+// in the language of msgs.
+func (msgs Messages) IssuesOrderCreated() string {
+	return Catalog.Format(msgs.locale, "issuesOrderCreated", nil)
+}
+
+// IssuesOrderMoved says "Last activity first"
+// in the language the app shows.
+func IssuesOrderMoved() string { return In(i18n.Locale()).IssuesOrderMoved() }
+
+// IssuesOrderMoved says "Last activity first"
+// in the language of msgs.
+func (msgs Messages) IssuesOrderMoved() string {
+	return Catalog.Format(msgs.locale, "issuesOrderMoved", nil)
+}
+
+// IssuesPartNumber says "Number"
+// in the language the app shows.
+func IssuesPartNumber() string { return In(i18n.Locale()).IssuesPartNumber() }
+
+// IssuesPartNumber says "Number"
+// in the language of msgs.
+func (msgs Messages) IssuesPartNumber() string {
+	return Catalog.Format(msgs.locale, "issuesPartNumber", nil)
+}
+
+// IssuesPartStanding says "Where it stands"
+// in the language the app shows.
+func IssuesPartStanding() string { return In(i18n.Locale()).IssuesPartStanding() }
+
+// IssuesPartStanding says "Where it stands"
+// in the language of msgs.
+func (msgs Messages) IssuesPartStanding() string {
+	return Catalog.Format(msgs.locale, "issuesPartStanding", nil)
+}
+
+// IssuesPartTime says "Time"
+// in the language the app shows.
+func IssuesPartTime() string { return In(i18n.Locale()).IssuesPartTime() }
+
+// IssuesPartTime says "Time"
+// in the language of msgs.
+func (msgs Messages) IssuesPartTime() string {
+	return Catalog.Format(msgs.locale, "issuesPartTime", nil)
+}
+
+// IssuesGroupBy says "Group by"
+// in the language the app shows.
+func IssuesGroupBy() string { return In(i18n.Locale()).IssuesGroupBy() }
+
+// IssuesGroupBy says "Group by"
+// in the language of msgs.
+func (msgs Messages) IssuesGroupBy() string {
+	return Catalog.Format(msgs.locale, "issuesGroupBy", nil)
+}
+
+// IssuesOrderBy says "Order"
+// in the language the app shows.
+func IssuesOrderBy() string { return In(i18n.Locale()).IssuesOrderBy() }
+
+// IssuesOrderBy says "Order"
+// in the language of msgs.
+func (msgs Messages) IssuesOrderBy() string {
+	return Catalog.Format(msgs.locale, "issuesOrderBy", nil)
+}
+
+// IssuesShowEmpty says "Show empty groups"
+// in the language the app shows.
+func IssuesShowEmpty() string { return In(i18n.Locale()).IssuesShowEmpty() }
+
+// IssuesShowEmpty says "Show empty groups"
+// in the language of msgs.
+func (msgs Messages) IssuesShowEmpty() string {
+	return Catalog.Format(msgs.locale, "issuesShowEmpty", nil)
+}
+
+// IssuesRowShows says "Each row shows"
+// in the language the app shows.
+func IssuesRowShows() string { return In(i18n.Locale()).IssuesRowShows() }
+
+// IssuesRowShows says "Each row shows"
+// in the language of msgs.
+func (msgs Messages) IssuesRowShows() string {
+	return Catalog.Format(msgs.locale, "issuesRowShows", nil)
+}
+
+// IssuesResetDisplay says "Reset"
+// in the language the app shows.
+func IssuesResetDisplay() string { return In(i18n.Locale()).IssuesResetDisplay() }
+
+// IssuesResetDisplay says "Reset"
+// in the language of msgs.
+func (msgs Messages) IssuesResetDisplay() string {
+	return Catalog.Format(msgs.locale, "issuesResetDisplay", nil)
+}
+
+// IssueNoHome says "No computer is connected that could keep the task"
+// in the language the app shows.
+func IssueNoHome() string { return In(i18n.Locale()).IssueNoHome() }
+
+// IssueNoHome says "No computer is connected that could keep the task"
+// in the language of msgs.
+func (msgs Messages) IssueNoHome() string {
+	return Catalog.Format(msgs.locale, "issueNoHome", nil)
+}
+
+// IssueHome says "Keep on"
+// in the language the app shows.
+func IssueHome() string { return In(i18n.Locale()).IssueHome() }
+
+// IssueHome says "Keep on"
+// in the language of msgs.
+func (msgs Messages) IssueHome() string {
+	return Catalog.Format(msgs.locale, "issueHome", nil)
+}
+
+// IssueDialogClose says "Close"
+// in the language the app shows.
+func IssueDialogClose() string { return In(i18n.Locale()).IssueDialogClose() }
+
+// IssueDialogClose says "Close"
+// in the language of msgs.
+func (msgs Messages) IssueDialogClose() string {
+	return Catalog.Format(msgs.locale, "issueDialogClose", nil)
+}
+
+// IssueMakeMore says "Make another one"
+// in the language the app shows.
+func IssueMakeMore() string { return In(i18n.Locale()).IssueMakeMore() }
+
+// IssueMakeMore says "Make another one"
+// in the language of msgs.
+func (msgs Messages) IssueMakeMore() string {
+	return Catalog.Format(msgs.locale, "issueMakeMore", nil)
+}
+
+// IssueCreate says "Create task"
+// in the language the app shows.
+func IssueCreate() string { return In(i18n.Locale()).IssueCreate() }
+
+// IssueCreate says "Create task"
+// in the language of msgs.
+func (msgs Messages) IssueCreate() string {
+	return Catalog.Format(msgs.locale, "issueCreate", nil)
+}
+
+// IssueCancel says "Cancel"
+// in the language the app shows.
+func IssueCancel() string { return In(i18n.Locale()).IssueCancel() }
+
+// IssueCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) IssueCancel() string {
+	return Catalog.Format(msgs.locale, "issueCancel", nil)
+}
+
+// IssueCreateShort says "Create"
+// in the language the app shows.
+func IssueCreateShort() string { return In(i18n.Locale()).IssueCreateShort() }
+
+// IssueCreateShort says "Create"
+// in the language of msgs.
+func (msgs Messages) IssueCreateShort() string {
+	return Catalog.Format(msgs.locale, "issueCreateShort", nil)
+}
+
+// IssueHomeLast says "used last"
+// in the language the app shows.
+func IssueHomeLast() string { return In(i18n.Locale()).IssueHomeLast() }
+
+// IssueHomeLast says "used last"
+// in the language of msgs.
+func (msgs Messages) IssueHomeLast() string {
+	return Catalog.Format(msgs.locale, "issueHomeLast", nil)
+}
+
+// IssueDeviceAway says "Cannot be reached now"
+// in the language the app shows.
+func IssueDeviceAway() string { return In(i18n.Locale()).IssueDeviceAway() }
+
+// IssueDeviceAway says "Cannot be reached now"
+// in the language of msgs.
+func (msgs Messages) IssueDeviceAway() string {
+	return Catalog.Format(msgs.locale, "issueDeviceAway", nil)
+}
+
+// IssueTitleHint says "What is to be done?"
+// in the language the app shows.
+func IssueTitleHint() string { return In(i18n.Locale()).IssueTitleHint() }
+
+// IssueTitleHint says "What is to be done?"
+// in the language of msgs.
+func (msgs Messages) IssueTitleHint() string {
+	return Catalog.Format(msgs.locale, "issueTitleHint", nil)
+}
+
+// IssueTitle says "Title"
+// in the language the app shows.
+func IssueTitle() string { return In(i18n.Locale()).IssueTitle() }
+
+// IssueTitle says "Title"
+// in the language of msgs.
+func (msgs Messages) IssueTitle() string {
+	return Catalog.Format(msgs.locale, "issueTitle", nil)
+}
+
+// IssueTextHint says "Description, optional. Markdown and check lists work."
+// in the language the app shows.
+func IssueTextHint() string { return In(i18n.Locale()).IssueTextHint() }
+
+// IssueTextHint says "Description, optional. Markdown and check lists work."
+// in the language of msgs.
+func (msgs Messages) IssueTextHint() string {
+	return Catalog.Format(msgs.locale, "issueTextHint", nil)
+}
+
+// IssueText says "Description"
+// in the language the app shows.
+func IssueText() string { return In(i18n.Locale()).IssueText() }
+
+// IssueText says "Description"
+// in the language of msgs.
+func (msgs Messages) IssueText() string {
+	return Catalog.Format(msgs.locale, "issueText", nil)
+}
+
+// IssueProjectHint says "Find a project…"
+// in the language the app shows.
+func IssueProjectHint() string { return In(i18n.Locale()).IssueProjectHint() }
+
+// IssueProjectHint says "Find a project…"
+// in the language of msgs.
+func (msgs Messages) IssueProjectHint() string {
+	return Catalog.Format(msgs.locale, "issueProjectHint", nil)
+}
+
+// IssueListComma says ", "
+// in the language the app shows.
+func IssueListComma() string { return In(i18n.Locale()).IssueListComma() }
+
+// IssueListComma says ", "
+// in the language of msgs.
+func (msgs Messages) IssueListComma() string {
+	return Catalog.Format(msgs.locale, "issueListComma", nil)
+}
+
+// IssueMoveText says "Its whole history and its attachments go along, and it gets a new number there. The old name and old links still find…"
+// in the language the app shows.
+func IssueMoveText() string { return In(i18n.Locale()).IssueMoveText() }
+
+// IssueMoveText says "Its whole history and its attachments go along, and it gets a new number there. The old name and old links still find…"
+// in the language of msgs.
+func (msgs Messages) IssueMoveText() string {
+	return Catalog.Format(msgs.locale, "issueMoveText", nil)
+}
+
+// IssueMoveNowhere says "There is no other computer to move it to"
+// in the language the app shows.
+func IssueMoveNowhere() string { return In(i18n.Locale()).IssueMoveNowhere() }
+
+// IssueMoveNowhere says "There is no other computer to move it to"
+// in the language of msgs.
+func (msgs Messages) IssueMoveNowhere() string {
+	return Catalog.Format(msgs.locale, "issueMoveNowhere", nil)
+}
+
+// IssueMove says "Move"
+// in the language the app shows.
+func IssueMove() string { return In(i18n.Locale()).IssueMove() }
+
+// IssueMove says "Move"
+// in the language of msgs.
+func (msgs Messages) IssueMove() string {
+	return Catalog.Format(msgs.locale, "issueMove", nil)
+}
+
+// IssueMoved says "Moved. It is now {name}"
+// in the language the app shows.
+func IssueMoved(name string) string { return In(i18n.Locale()).IssueMoved(name) }
+
+// IssueMoved says "Moved. It is now {name}"
+// in the language of msgs.
+func (msgs Messages) IssueMoved(name string) string {
+	return Catalog.Format(msgs.locale, "issueMoved", map[string]any{"name": name})
+}
+
+// IssueMoveTitle says "Move {name} to another device"
+// in the language the app shows.
+func IssueMoveTitle(name string) string { return In(i18n.Locale()).IssueMoveTitle(name) }
+
+// IssueMoveTitle says "Move {name} to another device"
+// in the language of msgs.
+func (msgs Messages) IssueMoveTitle(name string) string {
+	return Catalog.Format(msgs.locale, "issueMoveTitle", map[string]any{"name": name})
+}
+
+// IssueMoveGo says "Move to {device}"
+// in the language the app shows.
+func IssueMoveGo(device string) string { return In(i18n.Locale()).IssueMoveGo(device) }
+
+// IssueMoveGo says "Move to {device}"
+// in the language of msgs.
+func (msgs Messages) IssueMoveGo(device string) string {
+	return Catalog.Format(msgs.locale, "issueMoveGo", map[string]any{"device": device})
+}
+
+// IssueMoveBecomes says "Will be {name}"
+// in the language the app shows.
+func IssueMoveBecomes(name string) string { return In(i18n.Locale()).IssueMoveBecomes(name) }
+
+// IssueMoveBecomes says "Will be {name}"
+// in the language of msgs.
+func (msgs Messages) IssueMoveBecomes(name string) string {
+	return Catalog.Format(msgs.locale, "issueMoveBecomes", map[string]any{"name": name})
+}
+
+// IssuesBack says "Back to the tasks"
+// in the language the app shows.
+func IssuesBack() string { return In(i18n.Locale()).IssuesBack() }
+
+// IssuesBack says "Back to the tasks"
+// in the language of msgs.
+func (msgs Messages) IssuesBack() string {
+	return Catalog.Format(msgs.locale, "issuesBack", nil)
+}
+
+// IssuesPrevious says "Previous task"
+// in the language the app shows.
+func IssuesPrevious() string { return In(i18n.Locale()).IssuesPrevious() }
+
+// IssuesPrevious says "Previous task"
+// in the language of msgs.
+func (msgs Messages) IssuesPrevious() string {
+	return Catalog.Format(msgs.locale, "issuesPrevious", nil)
+}
+
+// IssuesNext says "Next task"
+// in the language the app shows.
+func IssuesNext() string { return In(i18n.Locale()).IssuesNext() }
+
+// IssuesNext says "Next task"
+// in the language of msgs.
+func (msgs Messages) IssuesNext() string {
+	return Catalog.Format(msgs.locale, "issuesNext", nil)
+}
+
+// IssuesMore says "More"
+// in the language the app shows.
+func IssuesMore() string { return In(i18n.Locale()).IssuesMore() }
+
+// IssuesMore says "More"
+// in the language of msgs.
+func (msgs Messages) IssuesMore() string {
+	return Catalog.Format(msgs.locale, "issuesMore", nil)
+}
+
+// IssueNotYet says "Not now"
+// in the language the app shows.
+func IssueNotYet() string { return In(i18n.Locale()).IssueNotYet() }
+
+// IssueNotYet says "Not now"
+// in the language of msgs.
+func (msgs Messages) IssueNotYet() string {
+	return Catalog.Format(msgs.locale, "issueNotYet", nil)
+}
+
+// IssueCloseDone says "Close as completed"
+// in the language the app shows.
+func IssueCloseDone() string { return In(i18n.Locale()).IssueCloseDone() }
+
+// IssueCloseDone says "Close as completed"
+// in the language of msgs.
+func (msgs Messages) IssueCloseDone() string {
+	return Catalog.Format(msgs.locale, "issueCloseDone", nil)
+}
+
+// IssueWorkedOnSince says "Its chats changed code after this task was closed. Open it again?"
+// in the language the app shows.
+func IssueWorkedOnSince() string { return In(i18n.Locale()).IssueWorkedOnSince() }
+
+// IssueWorkedOnSince says "Its chats changed code after this task was closed. Open it again?"
+// in the language of msgs.
+func (msgs Messages) IssueWorkedOnSince() string {
+	return Catalog.Format(msgs.locale, "issueWorkedOnSince", nil)
+}
+
+// IssueStaysClosed says "Leave it closed"
+// in the language the app shows.
+func IssueStaysClosed() string { return In(i18n.Locale()).IssueStaysClosed() }
+
+// IssueStaysClosed says "Leave it closed"
+// in the language of msgs.
+func (msgs Messages) IssueStaysClosed() string {
+	return Catalog.Format(msgs.locale, "issueStaysClosed", nil)
+}
+
+// IssueReadAgain says "Try again"
+// in the language the app shows.
+func IssueReadAgain() string { return In(i18n.Locale()).IssueReadAgain() }
+
+// IssueReadAgain says "Try again"
+// in the language of msgs.
+func (msgs Messages) IssueReadAgain() string {
+	return Catalog.Format(msgs.locale, "issueReadAgain", nil)
+}
+
+// IssueTextAdd says "Add a description…"
+// in the language the app shows.
+func IssueTextAdd() string { return In(i18n.Locale()).IssueTextAdd() }
+
+// IssueTextAdd says "Add a description…"
+// in the language of msgs.
+func (msgs Messages) IssueTextAdd() string {
+	return Catalog.Format(msgs.locale, "issueTextAdd", nil)
+}
+
+// IssueTextEdit says "Edit the description"
+// in the language the app shows.
+func IssueTextEdit() string { return In(i18n.Locale()).IssueTextEdit() }
+
+// IssueTextEdit says "Edit the description"
+// in the language of msgs.
+func (msgs Messages) IssueTextEdit() string {
+	return Catalog.Format(msgs.locale, "issueTextEdit", nil)
+}
+
+// IssueTextChanged says "The description changed since you began"
+// in the language the app shows.
+func IssueTextChanged() string { return In(i18n.Locale()).IssueTextChanged() }
+
+// IssueTextChanged says "The description changed since you began"
+// in the language of msgs.
+func (msgs Messages) IssueTextChanged() string {
+	return Catalog.Format(msgs.locale, "issueTextChanged", nil)
+}
+
+// IssueSave says "Save"
+// in the language the app shows.
+func IssueSave() string { return In(i18n.Locale()).IssueSave() }
+
+// IssueSave says "Save"
+// in the language of msgs.
+func (msgs Messages) IssueSave() string {
+	return Catalog.Format(msgs.locale, "issueSave", nil)
+}
+
+// IssueProposalOld says "The text was changed after this was suggested. Accepting replaces it with the one above."
+// in the language the app shows.
+func IssueProposalOld() string { return In(i18n.Locale()).IssueProposalOld() }
+
+// IssueProposalOld says "The text was changed after this was suggested. Accepting replaces it with the one above."
+// in the language of msgs.
+func (msgs Messages) IssueProposalOld() string {
+	return Catalog.Format(msgs.locale, "issueProposalOld", nil)
+}
+
+// IssueReject says "Reject"
+// in the language the app shows.
+func IssueReject() string { return In(i18n.Locale()).IssueReject() }
+
+// IssueReject says "Reject"
+// in the language of msgs.
+func (msgs Messages) IssueReject() string {
+	return Catalog.Format(msgs.locale, "issueReject", nil)
+}
+
+// IssueEditFirst says "Edit first"
+// in the language the app shows.
+func IssueEditFirst() string { return In(i18n.Locale()).IssueEditFirst() }
+
+// IssueEditFirst says "Edit first"
+// in the language of msgs.
+func (msgs Messages) IssueEditFirst() string {
+	return Catalog.Format(msgs.locale, "issueEditFirst", nil)
+}
+
+// IssueAccept says "Accept"
+// in the language the app shows.
+func IssueAccept() string { return In(i18n.Locale()).IssueAccept() }
+
+// IssueAccept says "Accept"
+// in the language of msgs.
+func (msgs Messages) IssueAccept() string {
+	return Catalog.Format(msgs.locale, "issueAccept", nil)
+}
+
+// IssueState says "State"
+// in the language the app shows.
+func IssueState() string { return In(i18n.Locale()).IssueState() }
+
+// IssueState says "State"
+// in the language of msgs.
+func (msgs Messages) IssueState() string {
+	return Catalog.Format(msgs.locale, "issueState", nil)
+}
+
+// IssueCreated says "Created"
+// in the language the app shows.
+func IssueCreated() string { return In(i18n.Locale()).IssueCreated() }
+
+// IssueCreated says "Created"
+// in the language of msgs.
+func (msgs Messages) IssueCreated() string {
+	return Catalog.Format(msgs.locale, "issueCreated", nil)
+}
+
+// IssueUpdated says "Updated"
+// in the language the app shows.
+func IssueUpdated() string { return In(i18n.Locale()).IssueUpdated() }
+
+// IssueUpdated says "Updated"
+// in the language of msgs.
+func (msgs Messages) IssueUpdated() string {
+	return Catalog.Format(msgs.locale, "issueUpdated", nil)
+}
+
+// IssueIsOpen says "open"
+// in the language the app shows.
+func IssueIsOpen() string { return In(i18n.Locale()).IssueIsOpen() }
+
+// IssueIsOpen says "open"
+// in the language of msgs.
+func (msgs Messages) IssueIsOpen() string {
+	return Catalog.Format(msgs.locale, "issueIsOpen", nil)
+}
+
+// IssueProperties says "Properties"
+// in the language the app shows.
+func IssueProperties() string { return In(i18n.Locale()).IssueProperties() }
+
+// IssueProperties says "Properties"
+// in the language of msgs.
+func (msgs Messages) IssueProperties() string {
+	return Catalog.Format(msgs.locale, "issueProperties", nil)
+}
+
+// IssueYou says "You"
+// in the language the app shows.
+func IssueYou() string { return In(i18n.Locale()).IssueYou() }
+
+// IssueYou says "You"
+// in the language of msgs.
+func (msgs Messages) IssueYou() string {
+	return Catalog.Format(msgs.locale, "issueYou", nil)
+}
+
+// IssueAway says "{device} cannot be reached now. This is what was seen last. It can be changed once the device is connected."
+// in the language the app shows.
+func IssueAway(device string) string { return In(i18n.Locale()).IssueAway(device) }
+
+// IssueAway says "{device} cannot be reached now. This is what was seen last. It can be changed once the device is connected."
+// in the language of msgs.
+func (msgs Messages) IssueAway(device string) string {
+	return Catalog.Format(msgs.locale, "issueAway", map[string]any{"device": device})
+}
+
+// IssueAwaySince says "{device} cannot be reached now. This is what was seen {when}. It can be changed once the device is connected."
+// in the language the app shows.
+func IssueAwaySince(device string, when string) string {
+	return In(i18n.Locale()).IssueAwaySince(device, when)
+}
+
+// IssueAwaySince says "{device} cannot be reached now. This is what was seen {when}. It can be changed once the device is connected."
+// in the language of msgs.
+func (msgs Messages) IssueAwaySince(device string, when string) string {
+	return Catalog.Format(msgs.locale, "issueAwaySince", map[string]any{"device": device, "when": when})
+}
+
+// IssueIsDeleted says "{days, plural, one {This task is deleted. It can be restored for # more day.} other {This task is deleted. It can be …"
+// in the language the app shows.
+func IssueIsDeleted(days int) string { return In(i18n.Locale()).IssueIsDeleted(days) }
+
+// IssueIsDeleted says "{days, plural, one {This task is deleted. It can be restored for # more day.} other {This task is deleted. It can be …"
+// in the language of msgs.
+func (msgs Messages) IssueIsDeleted(days int) string {
+	return Catalog.Format(msgs.locale, "issueIsDeleted", map[string]any{"days": days})
+}
+
+// IssueNotRead says "This task was not opened here before {device} went away."
+// in the language the app shows.
+func IssueNotRead(device string) string { return In(i18n.Locale()).IssueNotRead(device) }
+
+// IssueNotRead says "This task was not opened here before {device} went away."
+// in the language of msgs.
+func (msgs Messages) IssueNotRead(device string) string {
+	return Catalog.Format(msgs.locale, "issueNotRead", map[string]any{"device": device})
+}
+
+// IssueProposes says "{name} suggests a change"
+// in the language the app shows.
+func IssueProposes(name string) string { return In(i18n.Locale()).IssueProposes(name) }
+
+// IssueProposes says "{name} suggests a change"
+// in the language of msgs.
+func (msgs Messages) IssueProposes(name string) string {
+	return Catalog.Format(msgs.locale, "issueProposes", map[string]any{"name": name})
+}
+
+// IssueChats says "Chats"
+// in the language the app shows.
+func IssueChats() string { return In(i18n.Locale()).IssueChats() }
+
+// IssueChats says "Chats"
+// in the language of msgs.
+func (msgs Messages) IssueChats() string {
+	return Catalog.Format(msgs.locale, "issueChats", nil)
+}
+
+// IssueAddChat says "Add a chat"
+// in the language the app shows.
+func IssueAddChat() string { return In(i18n.Locale()).IssueAddChat() }
+
+// IssueAddChat says "Add a chat"
+// in the language of msgs.
+func (msgs Messages) IssueAddChat() string {
+	return Catalog.Format(msgs.locale, "issueAddChat", nil)
+}
+
+// IssueThisChat says "this chat"
+// in the language the app shows.
+func IssueThisChat() string { return In(i18n.Locale()).IssueThisChat() }
+
+// IssueThisChat says "this chat"
+// in the language of msgs.
+func (msgs Messages) IssueThisChat() string {
+	return Catalog.Format(msgs.locale, "issueThisChat", nil)
+}
+
+// IssueOpenChat says "Open the chat"
+// in the language the app shows.
+func IssueOpenChat() string { return In(i18n.Locale()).IssueOpenChat() }
+
+// IssueOpenChat says "Open the chat"
+// in the language of msgs.
+func (msgs Messages) IssueOpenChat() string {
+	return Catalog.Format(msgs.locale, "issueOpenChat", nil)
+}
+
+// IssueUnlink says "Unlink"
+// in the language the app shows.
+func IssueUnlink() string { return In(i18n.Locale()).IssueUnlink() }
+
+// IssueUnlink says "Unlink"
+// in the language of msgs.
+func (msgs Messages) IssueUnlink() string {
+	return Catalog.Format(msgs.locale, "issueUnlink", nil)
+}
+
+// IssueChatWaits says "Waiting for you"
+// in the language the app shows.
+func IssueChatWaits() string { return In(i18n.Locale()).IssueChatWaits() }
+
+// IssueChatWaits says "Waiting for you"
+// in the language of msgs.
+func (msgs Messages) IssueChatWaits() string {
+	return Catalog.Format(msgs.locale, "issueChatWaits", nil)
+}
+
+// IssueChatFailed says "Ended with an error"
+// in the language the app shows.
+func IssueChatFailed() string { return In(i18n.Locale()).IssueChatFailed() }
+
+// IssueChatFailed says "Ended with an error"
+// in the language of msgs.
+func (msgs Messages) IssueChatFailed() string {
+	return Catalog.Format(msgs.locale, "issueChatFailed", nil)
+}
+
+// IssueChatGone says "The chat was deleted"
+// in the language the app shows.
+func IssueChatGone() string { return In(i18n.Locale()).IssueChatGone() }
+
+// IssueChatGone says "The chat was deleted"
+// in the language of msgs.
+func (msgs Messages) IssueChatGone() string {
+	return Catalog.Format(msgs.locale, "issueChatGone", nil)
+}
+
+// IssueChatLeft says "Works on something else now"
+// in the language the app shows.
+func IssueChatLeft() string { return In(i18n.Locale()).IssueChatLeft() }
+
+// IssueChatLeft says "Works on something else now"
+// in the language of msgs.
+func (msgs Messages) IssueChatLeft() string {
+	return Catalog.Format(msgs.locale, "issueChatLeft", nil)
+}
+
+// IssueChatHint says "Find a chat to link…"
+// in the language the app shows.
+func IssueChatHint() string { return In(i18n.Locale()).IssueChatHint() }
+
+// IssueChatHint says "Find a chat to link…"
+// in the language of msgs.
+func (msgs Messages) IssueChatHint() string {
+	return Catalog.Format(msgs.locale, "issueChatHint", nil)
+}
+
+// IssueNewChat says "New chat to work on this task"
+// in the language the app shows.
+func IssueNewChat() string { return In(i18n.Locale()).IssueNewChat() }
+
+// IssueNewChat says "New chat to work on this task"
+// in the language of msgs.
+func (msgs Messages) IssueNewChat() string {
+	return Catalog.Format(msgs.locale, "issueNewChat", nil)
+}
+
+// IssueRecentChats says "Recent chats"
+// in the language the app shows.
+func IssueRecentChats() string { return In(i18n.Locale()).IssueRecentChats() }
+
+// IssueRecentChats says "Recent chats"
+// in the language of msgs.
+func (msgs Messages) IssueRecentChats() string {
+	return Catalog.Format(msgs.locale, "issueRecentChats", nil)
+}
+
+// IssueLinks says "Links"
+// in the language the app shows.
+func IssueLinks() string { return In(i18n.Locale()).IssueLinks() }
+
+// IssueLinks says "Links"
+// in the language of msgs.
+func (msgs Messages) IssueLinks() string {
+	return Catalog.Format(msgs.locale, "issueLinks", nil)
+}
+
+// IssueAddLink says "Add a link"
+// in the language the app shows.
+func IssueAddLink() string { return In(i18n.Locale()).IssueAddLink() }
+
+// IssueAddLink says "Add a link"
+// in the language of msgs.
+func (msgs Messages) IssueAddLink() string {
+	return Catalog.Format(msgs.locale, "issueAddLink", nil)
+}
+
+// IssueSchedule says "Schedule"
+// in the language the app shows.
+func IssueSchedule() string { return In(i18n.Locale()).IssueSchedule() }
+
+// IssueSchedule says "Schedule"
+// in the language of msgs.
+func (msgs Messages) IssueSchedule() string {
+	return Catalog.Format(msgs.locale, "issueSchedule", nil)
+}
+
+// IssueUncommitted says "{count, plural, one {# file not committed} other {# files not committed}}"
+// in the language the app shows.
+func IssueUncommitted(count int) string { return In(i18n.Locale()).IssueUncommitted(count) }
+
+// IssueUncommitted says "{count, plural, one {# file not committed} other {# files not committed}}"
+// in the language of msgs.
+func (msgs Messages) IssueUncommitted(count int) string {
+	return Catalog.Format(msgs.locale, "issueUncommitted", map[string]any{"count": count})
+}
+
+// IssueFileOn says "File on {device}"
+// in the language the app shows.
+func IssueFileOn(device string) string { return In(i18n.Locale()).IssueFileOn(device) }
+
+// IssueFileOn says "File on {device}"
+// in the language of msgs.
+func (msgs Messages) IssueFileOn(device string) string {
+	return Catalog.Format(msgs.locale, "issueFileOn", map[string]any{"device": device})
+}
+
+// IssueChangedSince says "edited by hand since"
+// in the language the app shows.
+func IssueChangedSince() string { return In(i18n.Locale()).IssueChangedSince() }
+
+// IssueChangedSince says "edited by hand since"
+// in the language of msgs.
+func (msgs Messages) IssueChangedSince() string {
+	return Catalog.Format(msgs.locale, "issueChangedSince", nil)
+}
+
+// IssueChecksPassed says "Checks passed"
+// in the language the app shows.
+func IssueChecksPassed() string { return In(i18n.Locale()).IssueChecksPassed() }
+
+// IssueChecksPassed says "Checks passed"
+// in the language of msgs.
+func (msgs Messages) IssueChecksPassed() string {
+	return Catalog.Format(msgs.locale, "issueChecksPassed", nil)
+}
+
+// IssueChecksFailed says "Checks failed"
+// in the language the app shows.
+func IssueChecksFailed() string { return In(i18n.Locale()).IssueChecksFailed() }
+
+// IssueChecksFailed says "Checks failed"
+// in the language of msgs.
+func (msgs Messages) IssueChecksFailed() string {
+	return Catalog.Format(msgs.locale, "issueChecksFailed", nil)
+}
+
+// IssueChecksRunning says "Checks running"
+// in the language the app shows.
+func IssueChecksRunning() string { return In(i18n.Locale()).IssueChecksRunning() }
+
+// IssueChecksRunning says "Checks running"
+// in the language of msgs.
+func (msgs Messages) IssueChecksRunning() string {
+	return Catalog.Format(msgs.locale, "issueChecksRunning", nil)
+}
+
+// IssueClosesIt says "closes this task"
+// in the language the app shows.
+func IssueClosesIt() string { return In(i18n.Locale()).IssueClosesIt() }
+
+// IssueClosesIt says "closes this task"
+// in the language of msgs.
+func (msgs Messages) IssueClosesIt() string {
+	return Catalog.Format(msgs.locale, "issueClosesIt", nil)
+}
+
+// IssueCannotOpen says "This cannot be opened from here"
+// in the language the app shows.
+func IssueCannotOpen() string { return In(i18n.Locale()).IssueCannotOpen() }
+
+// IssueCannotOpen says "This cannot be opened from here"
+// in the language of msgs.
+func (msgs Messages) IssueCannotOpen() string {
+	return Catalog.Format(msgs.locale, "issueCannotOpen", nil)
+}
+
+// IssueOpenLink says "Open"
+// in the language the app shows.
+func IssueOpenLink() string { return In(i18n.Locale()).IssueOpenLink() }
+
+// IssueOpenLink says "Open"
+// in the language of msgs.
+func (msgs Messages) IssueOpenLink() string {
+	return Catalog.Format(msgs.locale, "issueOpenLink", nil)
+}
+
+// IssueCopyLink says "Copy address"
+// in the language the app shows.
+func IssueCopyLink() string { return In(i18n.Locale()).IssueCopyLink() }
+
+// IssueCopyLink says "Copy address"
+// in the language of msgs.
+func (msgs Messages) IssueCopyLink() string {
+	return Catalog.Format(msgs.locale, "issueCopyLink", nil)
+}
+
+// IssueRelation says "Relation"
+// in the language the app shows.
+func IssueRelation() string { return In(i18n.Locale()).IssueRelation() }
+
+// IssueRelation says "Relation"
+// in the language of msgs.
+func (msgs Messages) IssueRelation() string {
+	return Catalog.Format(msgs.locale, "issueRelation", nil)
+}
+
+// IssueCloseWhenMerged says "Close the task when it is merged"
+// in the language the app shows.
+func IssueCloseWhenMerged() string { return In(i18n.Locale()).IssueCloseWhenMerged() }
+
+// IssueCloseWhenMerged says "Close the task when it is merged"
+// in the language of msgs.
+func (msgs Messages) IssueCloseWhenMerged() string {
+	return Catalog.Format(msgs.locale, "issueCloseWhenMerged", nil)
+}
+
+// IssueWhyFiles says "{count, plural, one {# file of this commit was changed by the task's chats:} other {# files of this commit were chang…"
+// in the language the app shows.
+func IssueWhyFiles(count int) string { return In(i18n.Locale()).IssueWhyFiles(count) }
+
+// IssueWhyFiles says "{count, plural, one {# file of this commit was changed by the task's chats:} other {# files of this commit were chang…"
+// in the language of msgs.
+func (msgs Messages) IssueWhyFiles(count int) string {
+	return Catalog.Format(msgs.locale, "issueWhyFiles", map[string]any{"count": count})
+}
+
+// IssueWhyBranch says "{site, select, gitlab {The MR contains commits of this task} other {The PR contains commits of this task}}"
+// in the language the app shows.
+func IssueWhyBranch(site string) string { return In(i18n.Locale()).IssueWhyBranch(site) }
+
+// IssueWhyBranch says "{site, select, gitlab {The MR contains commits of this task} other {The PR contains commits of this task}}"
+// in the language of msgs.
+func (msgs Messages) IssueWhyBranch(site string) string {
+	return Catalog.Format(msgs.locale, "issueWhyBranch", map[string]any{"site": site})
+}
+
+// IssueWhyAccepted says "You accepted this link"
+// in the language the app shows.
+func IssueWhyAccepted() string { return In(i18n.Locale()).IssueWhyAccepted() }
+
+// IssueWhyAccepted says "You accepted this link"
+// in the language of msgs.
+func (msgs Messages) IssueWhyAccepted() string {
+	return Catalog.Format(msgs.locale, "issueWhyAccepted", nil)
+}
+
+// IssueLinkHint says "Paste an address, or type #412, T-12, or a file"
+// in the language the app shows.
+func IssueLinkHint() string { return In(i18n.Locale()).IssueLinkHint() }
+
+// IssueLinkHint says "Paste an address, or type #412, T-12, or a file"
+// in the language of msgs.
+func (msgs Messages) IssueLinkHint() string {
+	return Catalog.Format(msgs.locale, "issueLinkHint", nil)
+}
+
+// IssueCommitHint says "Find a commit…"
+// in the language the app shows.
+func IssueCommitHint() string { return In(i18n.Locale()).IssueCommitHint() }
+
+// IssueCommitHint says "Find a commit…"
+// in the language of msgs.
+func (msgs Messages) IssueCommitHint() string {
+	return Catalog.Format(msgs.locale, "issueCommitHint", nil)
+}
+
+// IssueFileHint says "Find a file…"
+// in the language the app shows.
+func IssueFileHint() string { return In(i18n.Locale()).IssueFileHint() }
+
+// IssueFileHint says "Find a file…"
+// in the language of msgs.
+func (msgs Messages) IssueFileHint() string {
+	return Catalog.Format(msgs.locale, "issueFileHint", nil)
+}
+
+// IssueNeedsProject says "Give the task a project first"
+// in the language the app shows.
+func IssueNeedsProject() string { return In(i18n.Locale()).IssueNeedsProject() }
+
+// IssueNeedsProject says "Give the task a project first"
+// in the language of msgs.
+func (msgs Messages) IssueNeedsProject() string {
+	return Catalog.Format(msgs.locale, "issueNeedsProject", nil)
+}
+
+// IssueLinkHelp says "PRs, MRs, commits, issues, chats, files, and web pages are recognized by themselves."
+// in the language the app shows.
+func IssueLinkHelp() string { return In(i18n.Locale()).IssueLinkHelp() }
+
+// IssueLinkHelp says "PRs, MRs, commits, issues, chats, files, and web pages are recognized by themselves."
+// in the language of msgs.
+func (msgs Messages) IssueLinkHelp() string {
+	return Catalog.Format(msgs.locale, "issueLinkHelp", nil)
+}
+
+// IssueLooking says "Looking…"
+// in the language the app shows.
+func IssueLooking() string { return In(i18n.Locale()).IssueLooking() }
+
+// IssueLooking says "Looking…"
+// in the language of msgs.
+func (msgs Messages) IssueLooking() string {
+	return Catalog.Format(msgs.locale, "issueLooking", nil)
+}
+
+// IssueItsRelation says "How it relates to the task"
+// in the language the app shows.
+func IssueItsRelation() string { return In(i18n.Locale()).IssueItsRelation() }
+
+// IssueItsRelation says "How it relates to the task"
+// in the language of msgs.
+func (msgs Messages) IssueItsRelation() string {
+	return Catalog.Format(msgs.locale, "issueItsRelation", nil)
+}
+
+// IssueLink says "Link"
+// in the language the app shows.
+func IssueLink() string { return In(i18n.Locale()).IssueLink() }
+
+// IssueLink says "Link"
+// in the language of msgs.
+func (msgs Messages) IssueLink() string {
+	return Catalog.Format(msgs.locale, "issueLink", nil)
+}
+
+// IssueOrPick says "Or pick"
+// in the language the app shows.
+func IssueOrPick() string { return In(i18n.Locale()).IssueOrPick() }
+
+// IssueOrPick says "Or pick"
+// in the language of msgs.
+func (msgs Messages) IssueOrPick() string {
+	return Catalog.Format(msgs.locale, "issueOrPick", nil)
+}
+
+// IssueAnotherTask says "Another task"
+// in the language the app shows.
+func IssueAnotherTask() string { return In(i18n.Locale()).IssueAnotherTask() }
+
+// IssueAnotherTask says "Another task"
+// in the language of msgs.
+func (msgs Messages) IssueAnotherTask() string {
+	return Catalog.Format(msgs.locale, "issueAnotherTask", nil)
+}
+
+// IssueKindChat says "Chat"
+// in the language the app shows.
+func IssueKindChat() string { return In(i18n.Locale()).IssueKindChat() }
+
+// IssueKindChat says "Chat"
+// in the language of msgs.
+func (msgs Messages) IssueKindChat() string {
+	return Catalog.Format(msgs.locale, "issueKindChat", nil)
+}
+
+// IssueKindHive says "Hive"
+// in the language the app shows.
+func IssueKindHive() string { return In(i18n.Locale()).IssueKindHive() }
+
+// IssueKindHive says "Hive"
+// in the language of msgs.
+func (msgs Messages) IssueKindHive() string {
+	return Catalog.Format(msgs.locale, "issueKindHive", nil)
+}
+
+// IssueKindWorktree says "Worktree"
+// in the language the app shows.
+func IssueKindWorktree() string { return In(i18n.Locale()).IssueKindWorktree() }
+
+// IssueKindWorktree says "Worktree"
+// in the language of msgs.
+func (msgs Messages) IssueKindWorktree() string {
+	return Catalog.Format(msgs.locale, "issueKindWorktree", nil)
+}
+
+// IssueKindBranch says "Branch"
+// in the language the app shows.
+func IssueKindBranch() string { return In(i18n.Locale()).IssueKindBranch() }
+
+// IssueKindBranch says "Branch"
+// in the language of msgs.
+func (msgs Messages) IssueKindBranch() string {
+	return Catalog.Format(msgs.locale, "issueKindBranch", nil)
+}
+
+// IssueKindCommit says "Commit"
+// in the language the app shows.
+func IssueKindCommit() string { return In(i18n.Locale()).IssueKindCommit() }
+
+// IssueKindCommit says "Commit"
+// in the language of msgs.
+func (msgs Messages) IssueKindCommit() string {
+	return Catalog.Format(msgs.locale, "issueKindCommit", nil)
+}
+
+// IssueKindCode says "Code"
+// in the language the app shows.
+func IssueKindCode() string { return In(i18n.Locale()).IssueKindCode() }
+
+// IssueKindCode says "Code"
+// in the language of msgs.
+func (msgs Messages) IssueKindCode() string {
+	return Catalog.Format(msgs.locale, "issueKindCode", nil)
+}
+
+// IssueKindFile says "File"
+// in the language the app shows.
+func IssueKindFile() string { return In(i18n.Locale()).IssueKindFile() }
+
+// IssueKindFile says "File"
+// in the language of msgs.
+func (msgs Messages) IssueKindFile() string {
+	return Catalog.Format(msgs.locale, "issueKindFile", nil)
+}
+
+// IssueKindTask says "Task"
+// in the language the app shows.
+func IssueKindTask() string { return In(i18n.Locale()).IssueKindTask() }
+
+// IssueKindTask says "Task"
+// in the language of msgs.
+func (msgs Messages) IssueKindTask() string {
+	return Catalog.Format(msgs.locale, "issueKindTask", nil)
+}
+
+// IssueKindWeb says "Web page"
+// in the language the app shows.
+func IssueKindWeb() string { return In(i18n.Locale()).IssueKindWeb() }
+
+// IssueKindWeb says "Web page"
+// in the language of msgs.
+func (msgs Messages) IssueKindWeb() string {
+	return Catalog.Format(msgs.locale, "issueKindWeb", nil)
+}
+
+// IssueTimeline says "Activity"
+// in the language the app shows.
+func IssueTimeline() string { return In(i18n.Locale()).IssueTimeline() }
+
+// IssueTimeline says "Activity"
+// in the language of msgs.
+func (msgs Messages) IssueTimeline() string {
+	return Catalog.Format(msgs.locale, "issueTimeline", nil)
+}
+
+// IssueEarlier says "Show earlier"
+// in the language the app shows.
+func IssueEarlier() string { return In(i18n.Locale()).IssueEarlier() }
+
+// IssueEarlier says "Show earlier"
+// in the language of msgs.
+func (msgs Messages) IssueEarlier() string {
+	return Catalog.Format(msgs.locale, "issueEarlier", nil)
+}
+
+// IssueMadeByYou says "You created the task"
+// in the language the app shows.
+func IssueMadeByYou() string { return In(i18n.Locale()).IssueMadeByYou() }
+
+// IssueMadeByYou says "You created the task"
+// in the language of msgs.
+func (msgs Messages) IssueMadeByYou() string {
+	return Catalog.Format(msgs.locale, "issueMadeByYou", nil)
+}
+
+// IssueMadeByAgent says "The task was created"
+// in the language the app shows.
+func IssueMadeByAgent() string { return In(i18n.Locale()).IssueMadeByAgent() }
+
+// IssueMadeByAgent says "The task was created"
+// in the language of msgs.
+func (msgs Messages) IssueMadeByAgent() string {
+	return Catalog.Format(msgs.locale, "issueMadeByAgent", nil)
+}
+
+// IssueTicked says "Ticked “{text}”"
+// in the language the app shows.
+func IssueTicked(text string) string { return In(i18n.Locale()).IssueTicked(text) }
+
+// IssueTicked says "Ticked “{text}”"
+// in the language of msgs.
+func (msgs Messages) IssueTicked(text string) string {
+	return Catalog.Format(msgs.locale, "issueTicked", map[string]any{"text": text})
+}
+
+// IssueUnticked says "Cleared “{text}”"
+// in the language the app shows.
+func IssueUnticked(text string) string { return In(i18n.Locale()).IssueUnticked(text) }
+
+// IssueUnticked says "Cleared “{text}”"
+// in the language of msgs.
+func (msgs Messages) IssueUnticked(text string) string {
+	return Catalog.Format(msgs.locale, "issueUnticked", map[string]any{"text": text})
+}
+
+// IssueRelationNow says "{name}: relation changed to “{relation}”"
+// in the language the app shows.
+func IssueRelationNow(name string, relation string) string {
+	return In(i18n.Locale()).IssueRelationNow(name, relation)
+}
+
+// IssueRelationNow says "{name}: relation changed to “{relation}”"
+// in the language of msgs.
+func (msgs Messages) IssueRelationNow(name string, relation string) string {
+	return Catalog.Format(msgs.locale, "issueRelationNow", map[string]any{"name": name, "relation": relation})
+}
+
+// IssueHiveBegan says "Hive “{title}” began to work on it"
+// in the language the app shows.
+func IssueHiveBegan(title string) string { return In(i18n.Locale()).IssueHiveBegan(title) }
+
+// IssueHiveBegan says "Hive “{title}” began to work on it"
+// in the language of msgs.
+func (msgs Messages) IssueHiveBegan(title string) string {
+	return Catalog.Format(msgs.locale, "issueHiveBegan", map[string]any{"title": title})
+}
+
+// IssueChatBegan says "Chat “{title}” began to work on it"
+// in the language the app shows.
+func IssueChatBegan(title string) string { return In(i18n.Locale()).IssueChatBegan(title) }
+
+// IssueChatBegan says "Chat “{title}” began to work on it"
+// in the language of msgs.
+func (msgs Messages) IssueChatBegan(title string) string {
+	return Catalog.Format(msgs.locale, "issueChatBegan", map[string]any{"title": title})
+}
+
+// IssueLinked says "Linked {names}"
+// in the language the app shows.
+func IssueLinked(names string) string { return In(i18n.Locale()).IssueLinked(names) }
+
+// IssueLinked says "Linked {names}"
+// in the language of msgs.
+func (msgs Messages) IssueLinked(names string) string {
+	return Catalog.Format(msgs.locale, "issueLinked", map[string]any{"names": names})
+}
+
+// IssueUnlinked says "Unlinked {name}"
+// in the language the app shows.
+func IssueUnlinked(name string) string { return In(i18n.Locale()).IssueUnlinked(name) }
+
+// IssueUnlinked says "Unlinked {name}"
+// in the language of msgs.
+func (msgs Messages) IssueUnlinked(name string) string {
+	return Catalog.Format(msgs.locale, "issueUnlinked", map[string]any{"name": name})
+}
+
+// IssueStateNow says "{name} is {state}"
+// in the language the app shows.
+func IssueStateNow(name string, state string) string {
+	return In(i18n.Locale()).IssueStateNow(name, state)
+}
+
+// IssueStateNow says "{name} is {state}"
+// in the language of msgs.
+func (msgs Messages) IssueStateNow(name string, state string) string {
+	return Catalog.Format(msgs.locale, "issueStateNow", map[string]any{"name": name, "state": state})
+}
+
+// IssueCheckPassed says "Check passed: {command}"
+// in the language the app shows.
+func IssueCheckPassed(command string) string { return In(i18n.Locale()).IssueCheckPassed(command) }
+
+// IssueCheckPassed says "Check passed: {command}"
+// in the language of msgs.
+func (msgs Messages) IssueCheckPassed(command string) string {
+	return Catalog.Format(msgs.locale, "issueCheckPassed", map[string]any{"command": command})
+}
+
+// IssueCheckFailed says "Check failed: {command}"
+// in the language the app shows.
+func IssueCheckFailed(command string) string { return In(i18n.Locale()).IssueCheckFailed(command) }
+
+// IssueCheckFailed says "Check failed: {command}"
+// in the language of msgs.
+func (msgs Messages) IssueCheckFailed(command string) string {
+	return Catalog.Format(msgs.locale, "issueCheckFailed", map[string]any{"command": command})
+}
+
+// IssueClosedByMerge says "{name} was merged, which closed the task as {ending}"
+// in the language the app shows.
+func IssueClosedByMerge(name string, ending string) string {
+	return In(i18n.Locale()).IssueClosedByMerge(name, ending)
+}
+
+// IssueClosedByMerge says "{name} was merged, which closed the task as {ending}"
+// in the language of msgs.
+func (msgs Messages) IssueClosedByMerge(name string, ending string) string {
+	return Catalog.Format(msgs.locale, "issueClosedByMerge", map[string]any{"name": name, "ending": ending})
+}
+
+// IssueWasClosed says "Closed as {ending}"
+// in the language the app shows.
+func IssueWasClosed(ending string) string { return In(i18n.Locale()).IssueWasClosed(ending) }
+
+// IssueWasClosed says "Closed as {ending}"
+// in the language of msgs.
+func (msgs Messages) IssueWasClosed(ending string) string {
+	return Catalog.Format(msgs.locale, "issueWasClosed", map[string]any{"ending": ending})
+}
+
+// IssueWasReopened says "Opened again"
+// in the language the app shows.
+func IssueWasReopened() string { return In(i18n.Locale()).IssueWasReopened() }
+
+// IssueWasReopened says "Opened again"
+// in the language of msgs.
+func (msgs Messages) IssueWasReopened() string {
+	return Catalog.Format(msgs.locale, "issueWasReopened", nil)
+}
+
+// IssueWasDeleted says "Deleted"
+// in the language the app shows.
+func IssueWasDeleted() string { return In(i18n.Locale()).IssueWasDeleted() }
+
+// IssueWasDeleted says "Deleted"
+// in the language of msgs.
+func (msgs Messages) IssueWasDeleted() string {
+	return Catalog.Format(msgs.locale, "issueWasDeleted", nil)
+}
+
+// IssueWasRestored says "Restored"
+// in the language the app shows.
+func IssueWasRestored() string { return In(i18n.Locale()).IssueWasRestored() }
+
+// IssueWasRestored says "Restored"
+// in the language of msgs.
+func (msgs Messages) IssueWasRestored() string {
+	return Catalog.Format(msgs.locale, "issueWasRestored", nil)
+}
+
+// IssueWasMoved says "Moved from {old} to {new}"
+// in the language the app shows.
+func IssueWasMoved(old string, new string) string { return In(i18n.Locale()).IssueWasMoved(old, new) }
+
+// IssueWasMoved says "Moved from {old} to {new}"
+// in the language of msgs.
+func (msgs Messages) IssueWasMoved(old string, new string) string {
+	return Catalog.Format(msgs.locale, "issueWasMoved", map[string]any{"old": old, "new": new})
+}
+
+// IssueTitleNow says "Title changed to “{title}”"
+// in the language the app shows.
+func IssueTitleNow(title string) string { return In(i18n.Locale()).IssueTitleNow(title) }
+
+// IssueTitleNow says "Title changed to “{title}”"
+// in the language of msgs.
+func (msgs Messages) IssueTitleNow(title string) string {
+	return Catalog.Format(msgs.locale, "issueTitleNow", map[string]any{"title": title})
+}
+
+// IssueTextWasChanged says "Description changed"
+// in the language the app shows.
+func IssueTextWasChanged() string { return In(i18n.Locale()).IssueTextWasChanged() }
+
+// IssueTextWasChanged says "Description changed"
+// in the language of msgs.
+func (msgs Messages) IssueTextWasChanged() string {
+	return Catalog.Format(msgs.locale, "issueTextWasChanged", nil)
+}
+
+// IssueStageNow says "Stage changed from {old} to {new}"
+// in the language the app shows.
+func IssueStageNow(old string, new string) string { return In(i18n.Locale()).IssueStageNow(old, new) }
+
+// IssueStageNow says "Stage changed from {old} to {new}"
+// in the language of msgs.
+func (msgs Messages) IssueStageNow(old string, new string) string {
+	return Catalog.Format(msgs.locale, "issueStageNow", map[string]any{"old": old, "new": new})
+}
+
+// IssuePriorityNow says "Priority changed from {old} to {new}"
+// in the language the app shows.
+func IssuePriorityNow(old string, new string) string {
+	return In(i18n.Locale()).IssuePriorityNow(old, new)
+}
+
+// IssuePriorityNow says "Priority changed from {old} to {new}"
+// in the language of msgs.
+func (msgs Messages) IssuePriorityNow(old string, new string) string {
+	return Catalog.Format(msgs.locale, "issuePriorityNow", map[string]any{"old": old, "new": new})
+}
+
+// IssueProjectGone says "Taken out of project {name}"
+// in the language the app shows.
+func IssueProjectGone(name string) string { return In(i18n.Locale()).IssueProjectGone(name) }
+
+// IssueProjectGone says "Taken out of project {name}"
+// in the language of msgs.
+func (msgs Messages) IssueProjectGone(name string) string {
+	return Catalog.Format(msgs.locale, "issueProjectGone", map[string]any{"name": name})
+}
+
+// IssueProjectNow says "Project changed to {name}"
+// in the language the app shows.
+func IssueProjectNow(name string) string { return In(i18n.Locale()).IssueProjectNow(name) }
+
+// IssueProjectNow says "Project changed to {name}"
+// in the language of msgs.
+func (msgs Messages) IssueProjectNow(name string) string {
+	return Catalog.Format(msgs.locale, "issueProjectNow", map[string]any{"name": name})
+}
+
+// IssueLabelsGone says "Labels removed"
+// in the language the app shows.
+func IssueLabelsGone() string { return In(i18n.Locale()).IssueLabelsGone() }
+
+// IssueLabelsGone says "Labels removed"
+// in the language of msgs.
+func (msgs Messages) IssueLabelsGone() string {
+	return Catalog.Format(msgs.locale, "issueLabelsGone", nil)
+}
+
+// IssueLabelsNow says "Labels changed to {labels}"
+// in the language the app shows.
+func IssueLabelsNow(labels string) string { return In(i18n.Locale()).IssueLabelsNow(labels) }
+
+// IssueLabelsNow says "Labels changed to {labels}"
+// in the language of msgs.
+func (msgs Messages) IssueLabelsNow(labels string) string {
+	return Catalog.Format(msgs.locale, "issueLabelsNow", map[string]any{"labels": labels})
+}
+
+// IssueNameCommit says "commit {hash}"
+// in the language the app shows.
+func IssueNameCommit(hash string) string { return In(i18n.Locale()).IssueNameCommit(hash) }
+
+// IssueNameCommit says "commit {hash}"
+// in the language of msgs.
+func (msgs Messages) IssueNameCommit(hash string) string {
+	return Catalog.Format(msgs.locale, "issueNameCommit", map[string]any{"hash": hash})
+}
+
+// IssueNameUncommitted says "changes not committed yet"
+// in the language the app shows.
+func IssueNameUncommitted() string { return In(i18n.Locale()).IssueNameUncommitted() }
+
+// IssueNameUncommitted says "changes not committed yet"
+// in the language of msgs.
+func (msgs Messages) IssueNameUncommitted() string {
+	return Catalog.Format(msgs.locale, "issueNameUncommitted", nil)
+}
+
+// IssueNameChat says "chat “{title}”"
+// in the language the app shows.
+func IssueNameChat(title string) string { return In(i18n.Locale()).IssueNameChat(title) }
+
+// IssueNameChat says "chat “{title}”"
+// in the language of msgs.
+func (msgs Messages) IssueNameChat(title string) string {
+	return Catalog.Format(msgs.locale, "issueNameChat", map[string]any{"title": title})
+}
+
+// IssueNameOther says "{kind} “{name}”"
+// in the language the app shows.
+func IssueNameOther(kind string, name string) string {
+	return In(i18n.Locale()).IssueNameOther(kind, name)
+}
+
+// IssueNameOther says "{kind} “{name}”"
+// in the language of msgs.
+func (msgs Messages) IssueNameOther(kind string, name string) string {
+	return Catalog.Format(msgs.locale, "issueNameOther", map[string]any{"kind": kind, "name": name})
+}
+
+// IssueListMore says "{names}, and {count} more"
+// in the language the app shows.
+func IssueListMore(names string, count int) string {
+	return In(i18n.Locale()).IssueListMore(names, count)
+}
+
+// IssueListMore says "{names}, and {count} more"
+// in the language of msgs.
+func (msgs Messages) IssueListMore(names string, count int) string {
+	return Catalog.Format(msgs.locale, "issueListMore", map[string]any{"names": names, "count": count})
+}
+
+// IssueListAnd says "{names} and {last}"
+// in the language the app shows.
+func IssueListAnd(names string, last string) string {
+	return In(i18n.Locale()).IssueListAnd(names, last)
+}
+
+// IssueListAnd says "{names} and {last}"
+// in the language of msgs.
+func (msgs Messages) IssueListAnd(names string, last string) string {
+	return Catalog.Format(msgs.locale, "issueListAnd", map[string]any{"names": names, "last": last})
+}
+
+// IssueEdited says "edited"
+// in the language the app shows.
+func IssueEdited() string { return In(i18n.Locale()).IssueEdited() }
+
+// IssueEdited says "edited"
+// in the language of msgs.
+func (msgs Messages) IssueEdited() string {
+	return Catalog.Format(msgs.locale, "issueEdited", nil)
+}
+
+// IssueDecision says "Decision"
+// in the language the app shows.
+func IssueDecision() string { return In(i18n.Locale()).IssueDecision() }
+
+// IssueDecision says "Decision"
+// in the language of msgs.
+func (msgs Messages) IssueDecision() string {
+	return Catalog.Format(msgs.locale, "issueDecision", nil)
+}
+
+// IssueYouSaid says "You said"
+// in the language the app shows.
+func IssueYouSaid() string { return In(i18n.Locale()).IssueYouSaid() }
+
+// IssueYouSaid says "You said"
+// in the language of msgs.
+func (msgs Messages) IssueYouSaid() string {
+	return Catalog.Format(msgs.locale, "issueYouSaid", nil)
+}
+
+// IssueCopyText says "Copy text"
+// in the language the app shows.
+func IssueCopyText() string { return In(i18n.Locale()).IssueCopyText() }
+
+// IssueCopyText says "Copy text"
+// in the language of msgs.
+func (msgs Messages) IssueCopyText() string {
+	return Catalog.Format(msgs.locale, "issueCopyText", nil)
+}
+
+// IssueMarkDecision says "Mark as decision"
+// in the language the app shows.
+func IssueMarkDecision() string { return In(i18n.Locale()).IssueMarkDecision() }
+
+// IssueMarkDecision says "Mark as decision"
+// in the language of msgs.
+func (msgs Messages) IssueMarkDecision() string {
+	return Catalog.Format(msgs.locale, "issueMarkDecision", nil)
+}
+
+// IssueNotDecision says "Not a decision"
+// in the language the app shows.
+func IssueNotDecision() string { return In(i18n.Locale()).IssueNotDecision() }
+
+// IssueNotDecision says "Not a decision"
+// in the language of msgs.
+func (msgs Messages) IssueNotDecision() string {
+	return Catalog.Format(msgs.locale, "issueNotDecision", nil)
+}
+
+// IssueEditComment says "Edit"
+// in the language the app shows.
+func IssueEditComment() string { return In(i18n.Locale()).IssueEditComment() }
+
+// IssueEditComment says "Edit"
+// in the language of msgs.
+func (msgs Messages) IssueEditComment() string {
+	return Catalog.Format(msgs.locale, "issueEditComment", nil)
+}
+
+// IssueCommentAway says "Comments are possible once {device} is connected"
+// in the language the app shows.
+func IssueCommentAway(device string) string { return In(i18n.Locale()).IssueCommentAway(device) }
+
+// IssueCommentAway says "Comments are possible once {device} is connected"
+// in the language of msgs.
+func (msgs Messages) IssueCommentAway(device string) string {
+	return Catalog.Format(msgs.locale, "issueCommentAway", map[string]any{"device": device})
+}
+
+// IssueCommentHint says "Write a comment…"
+// in the language the app shows.
+func IssueCommentHint() string { return In(i18n.Locale()).IssueCommentHint() }
+
+// IssueCommentHint says "Write a comment…"
+// in the language of msgs.
+func (msgs Messages) IssueCommentHint() string {
+	return Catalog.Format(msgs.locale, "issueCommentHint", nil)
+}
+
+// IssueSendComment says "Send"
+// in the language the app shows.
+func IssueSendComment() string { return In(i18n.Locale()).IssueSendComment() }
+
+// IssueSendComment says "Send"
+// in the language of msgs.
+func (msgs Messages) IssueSendComment() string {
+	return Catalog.Format(msgs.locale, "issueSendComment", nil)
+}
+
+// IssueMade says "Created {name}"
+// in the language the app shows.
+func IssueMade(name string) string { return In(i18n.Locale()).IssueMade(name) }
+
+// IssueMade says "Created {name}"
+// in the language of msgs.
+func (msgs Messages) IssueMade(name string) string {
+	return Catalog.Format(msgs.locale, "issueMade", map[string]any{"name": name})
+}
+
+// SidesLabel says "Sections"
+// in the language the app shows.
+func SidesLabel() string { return In(i18n.Locale()).SidesLabel() }
+
+// SidesLabel says "Sections"
+// in the language of msgs.
+func (msgs Messages) SidesLabel() string {
+	return Catalog.Format(msgs.locale, "sidesLabel", nil)
+}
+
+// IssueLinkAutomatically says "Link automatically"
+// in the language the app shows.
+func IssueLinkAutomatically() string { return In(i18n.Locale()).IssueLinkAutomatically() }
+
+// IssueLinkAutomatically says "Link automatically"
+// in the language of msgs.
+func (msgs Messages) IssueLinkAutomatically() string {
+	return Catalog.Format(msgs.locale, "issueLinkAutomatically", nil)
+}
+
+// IssueGone says "This task is not here any more"
+// in the language the app shows.
+func IssueGone() string { return In(i18n.Locale()).IssueGone() }
+
+// IssueGone says "This task is not here any more"
+// in the language of msgs.
+func (msgs Messages) IssueGone() string {
+	return Catalog.Format(msgs.locale, "issueGone", nil)
+}
+
+// IssuesShow says "Show tasks"
+// in the language the app shows.
+func IssuesShow() string { return In(i18n.Locale()).IssuesShow() }
+
+// IssuesShow says "Show tasks"
+// in the language of msgs.
+func (msgs Messages) IssuesShow() string {
+	return Catalog.Format(msgs.locale, "issuesShow", nil)
+}
+
+// ShortcutActionClientTasksShow says "Show Tasks"
+// in the language the app shows.
+func ShortcutActionClientTasksShow() string { return In(i18n.Locale()).ShortcutActionClientTasksShow() }
+
+// ShortcutActionClientTasksShow says "Show Tasks"
+// in the language of msgs.
+func (msgs Messages) ShortcutActionClientTasksShow() string {
+	return Catalog.Format(msgs.locale, "shortcutAction_client_tasks_show", nil)
+}
+
+// ShortcutActionClientTasksCopyName says "Copy Task Name"
+// in the language the app shows.
+func ShortcutActionClientTasksCopyName() string {
+	return In(i18n.Locale()).ShortcutActionClientTasksCopyName()
+}
+
+// ShortcutActionClientTasksCopyName says "Copy Task Name"
+// in the language of msgs.
+func (msgs Messages) ShortcutActionClientTasksCopyName() string {
+	return Catalog.Format(msgs.locale, "shortcutAction_client_tasks_copy_name", nil)
+}
+
+// ShortcutActionClientTasksDelete says "Delete Task"
+// in the language the app shows.
+func ShortcutActionClientTasksDelete() string {
+	return In(i18n.Locale()).ShortcutActionClientTasksDelete()
+}
+
+// ShortcutActionClientTasksDelete says "Delete Task"
+// in the language of msgs.
+func (msgs Messages) ShortcutActionClientTasksDelete() string {
+	return Catalog.Format(msgs.locale, "shortcutAction_client_tasks_delete", nil)
+}
+
+// IssueNone says "No task"
+// in the language the app shows.
+func IssueNone() string { return In(i18n.Locale()).IssueNone() }
+
+// IssueNone says "No task"
+// in the language of msgs.
+func (msgs Messages) IssueNone() string {
+	return Catalog.Format(msgs.locale, "issueNone", nil)
+}
+
+// IssueNoneHint says "Choose the task this chat works on"
+// in the language the app shows.
+func IssueNoneHint() string { return In(i18n.Locale()).IssueNoneHint() }
+
+// IssueNoneHint says "Choose the task this chat works on"
+// in the language of msgs.
+func (msgs Messages) IssueNoneHint() string {
+	return Catalog.Format(msgs.locale, "issueNoneHint", nil)
+}
+
+// IssueOpen says "Open task"
+// in the language the app shows.
+func IssueOpen() string { return In(i18n.Locale()).IssueOpen() }
+
+// IssueOpen says "Open task"
+// in the language of msgs.
+func (msgs Messages) IssueOpen() string {
+	return Catalog.Format(msgs.locale, "issueOpen", nil)
+}
+
+// IssueTakeOther says "Work on another task…"
+// in the language the app shows.
+func IssueTakeOther() string { return In(i18n.Locale()).IssueTakeOther() }
+
+// IssueTakeOther says "Work on another task…"
+// in the language of msgs.
+func (msgs Messages) IssueTakeOther() string {
+	return Catalog.Format(msgs.locale, "issueTakeOther", nil)
+}
+
+// IssueTakeOff says "Done with this task"
+// in the language the app shows.
+func IssueTakeOff() string { return In(i18n.Locale()).IssueTakeOff() }
+
+// IssueTakeOff says "Done with this task"
+// in the language of msgs.
+func (msgs Messages) IssueTakeOff() string {
+	return Catalog.Format(msgs.locale, "issueTakeOff", nil)
+}
+
+// IssueTakeUp says "Link a task"
+// in the language the app shows.
+func IssueTakeUp() string { return In(i18n.Locale()).IssueTakeUp() }
+
+// IssueTakeUp says "Link a task"
+// in the language of msgs.
+func (msgs Messages) IssueTakeUp() string {
+	return Catalog.Format(msgs.locale, "issueTakeUp", nil)
+}
+
+// IssueTakeUpHint says "Search tasks, or type a new title"
+// in the language the app shows.
+func IssueTakeUpHint() string { return In(i18n.Locale()).IssueTakeUpHint() }
+
+// IssueTakeUpHint says "Search tasks, or type a new title"
+// in the language of msgs.
+func (msgs Messages) IssueTakeUpHint() string {
+	return Catalog.Format(msgs.locale, "issueTakeUpHint", nil)
+}
+
+// IssuesOfProject says "Tasks of {name}"
+// in the language the app shows.
+func IssuesOfProject(name string) string { return In(i18n.Locale()).IssuesOfProject(name) }
+
+// IssuesOfProject says "Tasks of {name}"
+// in the language of msgs.
+func (msgs Messages) IssuesOfProject(name string) string {
+	return Catalog.Format(msgs.locale, "issuesOfProject", map[string]any{"name": name})
+}
+
+// IssueNewNamed says "New task “{title}”"
+// in the language the app shows.
+func IssueNewNamed(title string) string { return In(i18n.Locale()).IssueNewNamed(title) }
+
+// IssueNewNamed says "New task “{title}”"
+// in the language of msgs.
+func (msgs Messages) IssueNewNamed(title string) string {
+	return Catalog.Format(msgs.locale, "issueNewNamed", map[string]any{"title": title})
+}
+
+// IssueAutomaticHint says "Reads the whole chat first"
+// in the language the app shows.
+func IssueAutomaticHint() string { return In(i18n.Locale()).IssueAutomaticHint() }
+
+// IssueAutomaticHint says "Reads the whole chat first"
+// in the language of msgs.
+func (msgs Messages) IssueAutomaticHint() string {
+	return Catalog.Format(msgs.locale, "issueAutomaticHint", nil)
+}
+
+// IssueWorksNow says "Working on it now"
+// in the language the app shows.
+func IssueWorksNow() string { return In(i18n.Locale()).IssueWorksNow() }
+
+// IssueWorksNow says "Working on it now"
+// in the language of msgs.
+func (msgs Messages) IssueWorksNow() string {
+	return Catalog.Format(msgs.locale, "issueWorksNow", nil)
+}
+
+// IssueUntil says "Until {when}"
+// in the language the app shows.
+func IssueUntil(when string) string { return In(i18n.Locale()).IssueUntil(when) }
+
+// IssueUntil says "Until {when}"
+// in the language of msgs.
+func (msgs Messages) IssueUntil(when string) string {
+	return Catalog.Format(msgs.locale, "issueUntil", map[string]any{"when": when})
+}
+
+// IssueAutoText says "Kong reads the whole chat and suggests which tasks it belongs to. You can change the suggestions, and nothing is link…"
+// in the language the app shows.
+func IssueAutoText() string { return In(i18n.Locale()).IssueAutoText() }
+
+// IssueAutoText says "Kong reads the whole chat and suggests which tasks it belongs to. You can change the suggestions, and nothing is link…"
+// in the language of msgs.
+func (msgs Messages) IssueAutoText() string {
+	return Catalog.Format(msgs.locale, "issueAutoText", nil)
+}
+
+// IssueAutoRead says "Read this chat"
+// in the language the app shows.
+func IssueAutoRead() string { return In(i18n.Locale()).IssueAutoRead() }
+
+// IssueAutoRead says "Read this chat"
+// in the language of msgs.
+func (msgs Messages) IssueAutoRead() string {
+	return Catalog.Format(msgs.locale, "issueAutoRead", nil)
+}
+
+// IssueAutoReading says "Reading this chat…"
+// in the language the app shows.
+func IssueAutoReading() string { return In(i18n.Locale()).IssueAutoReading() }
+
+// IssueAutoReading says "Reading this chat…"
+// in the language of msgs.
+func (msgs Messages) IssueAutoReading() string {
+	return Catalog.Format(msgs.locale, "issueAutoReading", nil)
+}
+
+// IssueAutoReadingText says "This can take a minute. You can leave this tab in the meantime."
+// in the language the app shows.
+func IssueAutoReadingText() string { return In(i18n.Locale()).IssueAutoReadingText() }
+
+// IssueAutoReadingText says "This can take a minute. You can leave this tab in the meantime."
+// in the language of msgs.
+func (msgs Messages) IssueAutoReadingText() string {
+	return Catalog.Format(msgs.locale, "issueAutoReadingText", nil)
+}
+
+// IssueAutoFailed says "The chat could not be read"
+// in the language the app shows.
+func IssueAutoFailed() string { return In(i18n.Locale()).IssueAutoFailed() }
+
+// IssueAutoFailed says "The chat could not be read"
+// in the language of msgs.
+func (msgs Messages) IssueAutoFailed() string {
+	return Catalog.Format(msgs.locale, "issueAutoFailed", nil)
+}
+
+// IssueAutoNoModel says "{device} has no AI provider yet that Kong can ask. Set one up there first."
+// in the language the app shows.
+func IssueAutoNoModel(device string) string { return In(i18n.Locale()).IssueAutoNoModel(device) }
+
+// IssueAutoNoModel says "{device} has no AI provider yet that Kong can ask. Set one up there first."
+// in the language of msgs.
+func (msgs Messages) IssueAutoNoModel(device string) string {
+	return Catalog.Format(msgs.locale, "issueAutoNoModel", map[string]any{"device": device})
+}
+
+// IssueSetUpModel says "Set up"
+// in the language the app shows.
+func IssueSetUpModel() string { return In(i18n.Locale()).IssueSetUpModel() }
+
+// IssueSetUpModel says "Set up"
+// in the language of msgs.
+func (msgs Messages) IssueSetUpModel() string {
+	return Catalog.Format(msgs.locale, "issueSetUpModel", nil)
+}
+
+// IssueAutoHead says "Suggested links"
+// in the language the app shows.
+func IssueAutoHead() string { return In(i18n.Locale()).IssueAutoHead() }
+
+// IssueAutoHead says "Suggested links"
+// in the language of msgs.
+func (msgs Messages) IssueAutoHead() string {
+	return Catalog.Format(msgs.locale, "issueAutoHead", nil)
+}
+
+// IssueAutoWasRead says "Read {turns, plural, one {# turn} other {# turns}}, {files, plural, one {# changed file} other {# changed files}}, an…"
+// in the language the app shows.
+func IssueAutoWasRead(turns int, files int, commits int) string {
+	return In(i18n.Locale()).IssueAutoWasRead(turns, files, commits)
+}
+
+// IssueAutoWasRead says "Read {turns, plural, one {# turn} other {# turns}}, {files, plural, one {# changed file} other {# changed files}}, an…"
+// in the language of msgs.
+func (msgs Messages) IssueAutoWasRead(turns int, files int, commits int) string {
+	return Catalog.Format(msgs.locale, "issueAutoWasRead", map[string]any{"turns": turns, "files": files, "commits": commits})
+}
+
+// IssueAutoSilent says "Tasks on {devices} were not looked at because it is not in reach."
+// in the language the app shows.
+func IssueAutoSilent(devices string) string { return In(i18n.Locale()).IssueAutoSilent(devices) }
+
+// IssueAutoSilent says "Tasks on {devices} were not looked at because it is not in reach."
+// in the language of msgs.
+func (msgs Messages) IssueAutoSilent(devices string) string {
+	return Catalog.Format(msgs.locale, "issueAutoSilent", map[string]any{"devices": devices})
+}
+
+// IssueAutoNothing says "Nothing in this chat seems to belong to a task. You can still link it yourself."
+// in the language the app shows.
+func IssueAutoNothing() string { return In(i18n.Locale()).IssueAutoNothing() }
+
+// IssueAutoNothing says "Nothing in this chat seems to belong to a task. You can still link it yourself."
+// in the language of msgs.
+func (msgs Messages) IssueAutoNothing() string {
+	return Catalog.Format(msgs.locale, "issueAutoNothing", nil)
+}
+
+// IssueAutoAdd says "Add another link"
+// in the language the app shows.
+func IssueAutoAdd() string { return In(i18n.Locale()).IssueAutoAdd() }
+
+// IssueAutoAdd says "Add another link"
+// in the language of msgs.
+func (msgs Messages) IssueAutoAdd() string {
+	return Catalog.Format(msgs.locale, "issueAutoAdd", nil)
+}
+
+// IssueAutoChoose says "Choose a task"
+// in the language the app shows.
+func IssueAutoChoose() string { return In(i18n.Locale()).IssueAutoChoose() }
+
+// IssueAutoChoose says "Choose a task"
+// in the language of msgs.
+func (msgs Messages) IssueAutoChoose() string {
+	return Catalog.Format(msgs.locale, "issueAutoChoose", nil)
+}
+
+// IssueAutoTurn says "Turn {n}"
+// in the language the app shows.
+func IssueAutoTurn(n int) string { return In(i18n.Locale()).IssueAutoTurn(n) }
+
+// IssueAutoTurn says "Turn {n}"
+// in the language of msgs.
+func (msgs Messages) IssueAutoTurn(n int) string {
+	return Catalog.Format(msgs.locale, "issueAutoTurn", map[string]any{"n": n})
+}
+
+// IssueAutoTurns says "Turns {from}–{to}"
+// in the language the app shows.
+func IssueAutoTurns(from int, to int) string { return In(i18n.Locale()).IssueAutoTurns(from, to) }
+
+// IssueAutoTurns says "Turns {from}–{to}"
+// in the language of msgs.
+func (msgs Messages) IssueAutoTurns(from int, to int) string {
+	return Catalog.Format(msgs.locale, "issueAutoTurns", map[string]any{"from": from, "to": to})
+}
+
+// IssueAutoTurnsHint says "Change which turns belong to it"
+// in the language the app shows.
+func IssueAutoTurnsHint() string { return In(i18n.Locale()).IssueAutoTurnsHint() }
+
+// IssueAutoTurnsHint says "Change which turns belong to it"
+// in the language of msgs.
+func (msgs Messages) IssueAutoTurnsHint() string {
+	return Catalog.Format(msgs.locale, "issueAutoTurnsHint", nil)
+}
+
+// IssueAutoFrom says "From turn {n}"
+// in the language the app shows.
+func IssueAutoFrom(n int) string { return In(i18n.Locale()).IssueAutoFrom(n) }
+
+// IssueAutoFrom says "From turn {n}"
+// in the language of msgs.
+func (msgs Messages) IssueAutoFrom(n int) string {
+	return Catalog.Format(msgs.locale, "issueAutoFrom", map[string]any{"n": n})
+}
+
+// IssueAutoTo says "To turn {n}"
+// in the language the app shows.
+func IssueAutoTo(n int) string { return In(i18n.Locale()).IssueAutoTo(n) }
+
+// IssueAutoTo says "To turn {n}"
+// in the language of msgs.
+func (msgs Messages) IssueAutoTo(n int) string {
+	return Catalog.Format(msgs.locale, "issueAutoTo", map[string]any{"n": n})
+}
+
+// IssueAutoSure says "Sure"
+// in the language the app shows.
+func IssueAutoSure() string { return In(i18n.Locale()).IssueAutoSure() }
+
+// IssueAutoSure says "Sure"
+// in the language of msgs.
+func (msgs Messages) IssueAutoSure() string {
+	return Catalog.Format(msgs.locale, "issueAutoSure", nil)
+}
+
+// IssueAutoUnsure says "Not sure"
+// in the language the app shows.
+func IssueAutoUnsure() string { return In(i18n.Locale()).IssueAutoUnsure() }
+
+// IssueAutoUnsure says "Not sure"
+// in the language of msgs.
+func (msgs Messages) IssueAutoUnsure() string {
+	return Catalog.Format(msgs.locale, "issueAutoUnsure", nil)
+}
+
+// IssueAutoLinked says "Linked already"
+// in the language the app shows.
+func IssueAutoLinked() string { return In(i18n.Locale()).IssueAutoLinked() }
+
+// IssueAutoLinked says "Linked already"
+// in the language of msgs.
+func (msgs Messages) IssueAutoLinked() string {
+	return Catalog.Format(msgs.locale, "issueAutoLinked", nil)
+}
+
+// IssueAutoCertain says "Certain"
+// in the language the app shows.
+func IssueAutoCertain() string { return In(i18n.Locale()).IssueAutoCertain() }
+
+// IssueAutoCertain says "Certain"
+// in the language of msgs.
+func (msgs Messages) IssueAutoCertain() string {
+	return Catalog.Format(msgs.locale, "issueAutoCertain", nil)
+}
+
+// IssueAutoDrop says "Leave out"
+// in the language the app shows.
+func IssueAutoDrop() string { return In(i18n.Locale()).IssueAutoDrop() }
+
+// IssueAutoDrop says "Leave out"
+// in the language of msgs.
+func (msgs Messages) IssueAutoDrop() string {
+	return Catalog.Format(msgs.locale, "issueAutoDrop", nil)
+}
+
+// IssueAutoClash says "{turns}: another suggestion has them for a different task."
+// in the language the app shows.
+func IssueAutoClash(turns string) string { return In(i18n.Locale()).IssueAutoClash(turns) }
+
+// IssueAutoClash says "{turns}: another suggestion has them for a different task."
+// in the language of msgs.
+func (msgs Messages) IssueAutoClash(turns string) string {
+	return Catalog.Format(msgs.locale, "issueAutoClash", map[string]any{"turns": turns})
+}
+
+// IssueAutoLater says "What comes next is for"
+// in the language the app shows.
+func IssueAutoLater() string { return In(i18n.Locale()).IssueAutoLater() }
+
+// IssueAutoLater says "What comes next is for"
+// in the language of msgs.
+func (msgs Messages) IssueAutoLater() string {
+	return Catalog.Format(msgs.locale, "issueAutoLater", nil)
+}
+
+// IssueAutoHome says "Keep new tasks on"
+// in the language the app shows.
+func IssueAutoHome() string { return In(i18n.Locale()).IssueAutoHome() }
+
+// IssueAutoHome says "Keep new tasks on"
+// in the language of msgs.
+func (msgs Messages) IssueAutoHome() string {
+	return Catalog.Format(msgs.locale, "issueAutoHome", nil)
+}
+
+// IssueAutoWhole says "It can all be undone"
+// in the language the app shows.
+func IssueAutoWhole() string { return In(i18n.Locale()).IssueAutoWhole() }
+
+// IssueAutoWhole says "It can all be undone"
+// in the language of msgs.
+func (msgs Messages) IssueAutoWhole() string {
+	return Catalog.Format(msgs.locale, "issueAutoWhole", nil)
+}
+
+// IssueAutoAccept says "Accept and link"
+// in the language the app shows.
+func IssueAutoAccept() string { return In(i18n.Locale()).IssueAutoAccept() }
+
+// IssueAutoAccept says "Accept and link"
+// in the language of msgs.
+func (msgs Messages) IssueAutoAccept() string {
+	return Catalog.Format(msgs.locale, "issueAutoAccept", nil)
+}
+
+// IssueAutoDone says "Linked"
+// in the language the app shows.
+func IssueAutoDone() string { return In(i18n.Locale()).IssueAutoDone() }
+
+// IssueAutoDone says "Linked"
+// in the language of msgs.
+func (msgs Messages) IssueAutoDone() string {
+	return Catalog.Format(msgs.locale, "issueAutoDone", nil)
+}
+
+// IssueAutoUndo says "Undo all"
+// in the language the app shows.
+func IssueAutoUndo() string { return In(i18n.Locale()).IssueAutoUndo() }
+
+// IssueAutoUndo says "Undo all"
+// in the language of msgs.
+func (msgs Messages) IssueAutoUndo() string {
+	return Catalog.Format(msgs.locale, "issueAutoUndo", nil)
+}
+
+// IssueAutoSaid says "You said: “{text}”"
+// in the language the app shows.
+func IssueAutoSaid(text string) string { return In(i18n.Locale()).IssueAutoSaid(text) }
+
+// IssueAutoSaid says "You said: “{text}”"
+// in the language of msgs.
+func (msgs Messages) IssueAutoSaid(text string) string {
+	return Catalog.Format(msgs.locale, "issueAutoSaid", map[string]any{"text": text})
+}
+
+// IssueAutoNoChat says "This chat is not here any more, or cannot work on a task by itself."
+// in the language the app shows.
+func IssueAutoNoChat() string { return In(i18n.Locale()).IssueAutoNoChat() }
+
+// IssueAutoNoChat says "This chat is not here any more, or cannot work on a task by itself."
+// in the language of msgs.
+func (msgs Messages) IssueAutoNoChat() string {
+	return Catalog.Format(msgs.locale, "issueAutoNoChat", nil)
+}
+
+// IssuesSearching says "Searching…"
+// in the language the app shows.
+func IssuesSearching() string { return In(i18n.Locale()).IssuesSearching() }
+
+// IssuesSearching says "Searching…"
+// in the language of msgs.
+func (msgs Messages) IssuesSearching() string {
+	return Catalog.Format(msgs.locale, "issuesSearching", nil)
+}
+
+// IssuesClear says "Clear"
+// in the language the app shows.
+func IssuesClear() string { return In(i18n.Locale()).IssuesClear() }
+
+// IssuesClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) IssuesClear() string {
+	return Catalog.Format(msgs.locale, "issuesClear", nil)
+}
+
+// IssuesShowTasks says "{n, plural, one {Show # task} other {Show # tasks}}"
+// in the language the app shows.
+func IssuesShowTasks(n int) string { return In(i18n.Locale()).IssuesShowTasks(n) }
+
+// IssuesShowTasks says "{n, plural, one {Show # task} other {Show # tasks}}"
+// in the language of msgs.
+func (msgs Messages) IssuesShowTasks(n int) string {
+	return Catalog.Format(msgs.locale, "issuesShowTasks", map[string]any{"n": n})
+}
+
+// IssueStagesEdit says "Edit stages…"
+// in the language the app shows.
+func IssueStagesEdit() string { return In(i18n.Locale()).IssueStagesEdit() }
+
+// IssueStagesEdit says "Edit stages…"
+// in the language of msgs.
+func (msgs Messages) IssueStagesEdit() string {
+	return Catalog.Format(msgs.locale, "issueStagesEdit", nil)
+}
+
+// IssueStagesTitle says "Stages of {name}"
+// in the language the app shows.
+func IssueStagesTitle(name string) string { return In(i18n.Locale()).IssueStagesTitle(name) }
+
+// IssueStagesTitle says "Stages of {name}"
+// in the language of msgs.
+func (msgs Messages) IssueStagesTitle(name string) string {
+	return Catalog.Format(msgs.locale, "issueStagesTitle", map[string]any{"name": name})
+}
+
+// IssueStagesText says "Tasks of this project go through these. Tasks that have a stage already keep it."
+// in the language the app shows.
+func IssueStagesText() string { return In(i18n.Locale()).IssueStagesText() }
+
+// IssueStagesText says "Tasks of this project go through these. Tasks that have a stage already keep it."
+// in the language of msgs.
+func (msgs Messages) IssueStagesText() string {
+	return Catalog.Format(msgs.locale, "issueStagesText", nil)
+}
+
+// IssueStagesName says "Name of the stage"
+// in the language the app shows.
+func IssueStagesName() string { return In(i18n.Locale()).IssueStagesName() }
+
+// IssueStagesName says "Name of the stage"
+// in the language of msgs.
+func (msgs Messages) IssueStagesName() string {
+	return Catalog.Format(msgs.locale, "issueStagesName", nil)
+}
+
+// IssueStagesAdd says "Add a stage"
+// in the language the app shows.
+func IssueStagesAdd() string { return In(i18n.Locale()).IssueStagesAdd() }
+
+// IssueStagesAdd says "Add a stage"
+// in the language of msgs.
+func (msgs Messages) IssueStagesAdd() string {
+	return Catalog.Format(msgs.locale, "issueStagesAdd", nil)
+}
+
+// IssueStagesUp says "Move up"
+// in the language the app shows.
+func IssueStagesUp() string { return In(i18n.Locale()).IssueStagesUp() }
+
+// IssueStagesUp says "Move up"
+// in the language of msgs.
+func (msgs Messages) IssueStagesUp() string {
+	return Catalog.Format(msgs.locale, "issueStagesUp", nil)
+}
+
+// IssueStagesDown says "Move down"
+// in the language the app shows.
+func IssueStagesDown() string { return In(i18n.Locale()).IssueStagesDown() }
+
+// IssueStagesDown says "Move down"
+// in the language of msgs.
+func (msgs Messages) IssueStagesDown() string {
+	return Catalog.Format(msgs.locale, "issueStagesDown", nil)
+}
+
+// IssueStagesRemove says "Remove stage"
+// in the language the app shows.
+func IssueStagesRemove() string { return In(i18n.Locale()).IssueStagesRemove() }
+
+// IssueStagesRemove says "Remove stage"
+// in the language of msgs.
+func (msgs Messages) IssueStagesRemove() string {
+	return Catalog.Format(msgs.locale, "issueStagesRemove", nil)
+}
+
+// IssueStagesUsual says "Back to the usual ones"
+// in the language the app shows.
+func IssueStagesUsual() string { return In(i18n.Locale()).IssueStagesUsual() }
+
+// IssueStagesUsual says "Back to the usual ones"
+// in the language of msgs.
+func (msgs Messages) IssueStagesUsual() string {
+	return Catalog.Format(msgs.locale, "issueStagesUsual", nil)
+}
+
+// IssueLooseHint says "This chat changed files and has no task"
+// in the language the app shows.
+func IssueLooseHint() string { return In(i18n.Locale()).IssueLooseHint() }
+
+// IssueLooseHint says "This chat changed files and has no task"
+// in the language of msgs.
+func (msgs Messages) IssueLooseHint() string {
+	return Catalog.Format(msgs.locale, "issueLooseHint", nil)
+}
+
+// IssueLooseChats says "Changed files, no task"
+// in the language the app shows.
+func IssueLooseChats() string { return In(i18n.Locale()).IssueLooseChats() }
+
+// IssueLooseChats says "Changed files, no task"
+// in the language of msgs.
+func (msgs Messages) IssueLooseChats() string {
+	return Catalog.Format(msgs.locale, "issueLooseChats", nil)
+}
+
+// IssueOfHive says "Works on"
+// in the language the app shows.
+func IssueOfHive() string { return In(i18n.Locale()).IssueOfHive() }
+
+// IssueOfHive says "Works on"
+// in the language of msgs.
+func (msgs Messages) IssueOfHive() string {
+	return Catalog.Format(msgs.locale, "issueOfHive", nil)
+}
+
+// SchedTaskFieldIssue says "Task"
+// in the language the app shows.
+func SchedTaskFieldIssue() string { return In(i18n.Locale()).SchedTaskFieldIssue() }
+
+// SchedTaskFieldIssue says "Task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldIssue() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldIssue", nil)
+}
+
+// SchedTaskIssueNew says "A new task for its runs"
+// in the language the app shows.
+func SchedTaskIssueNew() string { return In(i18n.Locale()).SchedTaskIssueNew() }
+
+// SchedTaskIssueNew says "A new task for its runs"
+// in the language of msgs.
+func (msgs Messages) SchedTaskIssueNew() string {
+	return Catalog.Format(msgs.locale, "schedTaskIssueNew", nil)
+}
+
+// SchedTaskIssueNewNow says "New tasks for its runs, now {name}"
+// in the language the app shows.
+func SchedTaskIssueNewNow(name string) string { return In(i18n.Locale()).SchedTaskIssueNewNow(name) }
+
+// SchedTaskIssueNewNow says "New tasks for its runs, now {name}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskIssueNewNow(name string) string {
+	return Catalog.Format(msgs.locale, "schedTaskIssueNewNow", map[string]any{"name": name})
+}
+
+// SchedTaskIssueFind says "Find a task"
+// in the language the app shows.
+func SchedTaskIssueFind() string { return In(i18n.Locale()).SchedTaskIssueFind() }
+
+// SchedTaskIssueFind says "Find a task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskIssueFind() string {
+	return Catalog.Format(msgs.locale, "schedTaskIssueFind", nil)
+}
+
+// SchedTaskIssueHint says "Every run works on this task. Once it is closed, runs are skipped."
+// in the language the app shows.
+func SchedTaskIssueHint() string { return In(i18n.Locale()).SchedTaskIssueHint() }
+
+// SchedTaskIssueHint says "Every run works on this task. Once it is closed, runs are skipped."
+// in the language of msgs.
+func (msgs Messages) SchedTaskIssueHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskIssueHint", nil)
+}
+
+// SchedTaskIssueNewHint says "The next run makes a task, and later runs go on with it. Once it is closed, a run makes another."
+// in the language the app shows.
+func SchedTaskIssueNewHint() string { return In(i18n.Locale()).SchedTaskIssueNewHint() }
+
+// SchedTaskIssueNewHint says "The next run makes a task, and later runs go on with it. Once it is closed, a run makes another."
+// in the language of msgs.
+func (msgs Messages) SchedTaskIssueNewHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskIssueNewHint", nil)
+}
+
+// SchedTaskRunStatusSkipped says "Skipped"
+// in the language the app shows.
+func SchedTaskRunStatusSkipped() string { return In(i18n.Locale()).SchedTaskRunStatusSkipped() }
+
+// SchedTaskRunStatusSkipped says "Skipped"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunStatusSkipped() string {
+	return Catalog.Format(msgs.locale, "schedTaskRunStatusSkipped", nil)
+}
+
+// IssueTitleFirst says "Write a title first"
+// in the language the app shows.
+func IssueTitleFirst() string { return In(i18n.Locale()).IssueTitleFirst() }
+
+// IssueTitleFirst says "Write a title first"
+// in the language of msgs.
+func (msgs Messages) IssueTitleFirst() string {
+	return Catalog.Format(msgs.locale, "issueTitleFirst", nil)
+}
+
+// IssueTalk says "Work it out in a chat"
+// in the language the app shows.
+func IssueTalk() string { return In(i18n.Locale()).IssueTalk() }
+
+// IssueTalk says "Work it out in a chat"
+// in the language of msgs.
+func (msgs Messages) IssueTalk() string {
+	return Catalog.Format(msgs.locale, "issueTalk", nil)
+}
+
+// IssueTalkHint says "Makes the task and opens a new chat for it. The agent fills in the task while you talk"
+// in the language the app shows.
+func IssueTalkHint() string { return In(i18n.Locale()).IssueTalkHint() }
+
+// IssueTalkHint says "Makes the task and opens a new chat for it. The agent fills in the task while you talk"
+// in the language of msgs.
+func (msgs Messages) IssueTalkHint() string {
+	return Catalog.Format(msgs.locale, "issueTalkHint", nil)
+}
+
+// IssueTalkFirst says "Help me get this clear first: ask me what is open, and start on the work only when I say so."
+// in the language the app shows.
+func IssueTalkFirst() string { return In(i18n.Locale()).IssueTalkFirst() }
+
+// IssueTalkFirst says "Help me get this clear first: ask me what is open, and start on the work only when I say so."
+// in the language of msgs.
+func (msgs Messages) IssueTalkFirst() string {
+	return Catalog.Format(msgs.locale, "issueTalkFirst", nil)
+}
+
+// IssuePutBack says "Put back"
+// in the language the app shows.
+func IssuePutBack() string { return In(i18n.Locale()).IssuePutBack() }
+
+// IssuePutBack says "Put back"
+// in the language of msgs.
+func (msgs Messages) IssuePutBack() string {
+	return Catalog.Format(msgs.locale, "issuePutBack", nil)
+}
+
+// IssuePutBackHint says "Back to: {text}"
+// in the language the app shows.
+func IssuePutBackHint(text string) string { return In(i18n.Locale()).IssuePutBackHint(text) }
+
+// IssuePutBackHint says "Back to: {text}"
+// in the language of msgs.
+func (msgs Messages) IssuePutBackHint(text string) string {
+	return Catalog.Format(msgs.locale, "issuePutBackHint", map[string]any{"text": text})
+}
+
+// IssueCommentHintChats says "Comment. Chats see it on their next turn"
+// in the language the app shows.
+func IssueCommentHintChats() string { return In(i18n.Locale()).IssueCommentHintChats() }
+
+// IssueCommentHintChats says "Comment. Chats see it on their next turn"
+// in the language of msgs.
+func (msgs Messages) IssueCommentHintChats() string {
+	return Catalog.Format(msgs.locale, "issueCommentHintChats", nil)
 }

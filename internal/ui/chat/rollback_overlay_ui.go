@@ -32,11 +32,21 @@ func agentItemCopyState(c *ui.Context, sv *SessionView, itemID string) bool {
 	return false
 }
 
+// TurnFooterActionSize returns the size of an action under a message. On touch
+// screens the actions stand far enough apart that a finger presses only one.
 func TurnFooterActionSize(c *ui.Context) (w, h float32) {
 	if kit.UsesTouchControls(c) {
-		return 22, 30
+		return 36, 30
 	}
 	return 22, 22
+}
+
+// turnActionInset is the room at each side of an action's icon that the wider
+// action on touch screens adds. A row of actions takes it back at its outer
+// edge, so the icon stays in line with the text.
+func turnActionInset(c *ui.Context) float32 {
+	w, _ := TurnFooterActionSize(c)
+	return (w - 22) / 2
 }
 
 func renderTurnCopyButton(c *ui.Context, o agentTurnCopyOpts) {
@@ -148,7 +158,7 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 		}
 
 		if canCopy || canRollback {
-			ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Margin(0, -turnActionInset(c), 0, -turnActionInset(c)).Children(func() {
 				if canCopy {
 					renderTurnCopyButton(c, agentTurnCopyOpts{
 						Tones: tones, P: p,

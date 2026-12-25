@@ -161,10 +161,6 @@ func writePlistString(b *bytes.Buffer, val string) {
 	b.WriteString("</string>\n")
 }
 
-func IsTestProcess() bool {
-	return len(os.Args) > 0 && strings.HasSuffix(filepath.Base(os.Args[0]), ".test")
-}
-
 // persistentLaunchAgentPath returns ~/Library/LaunchAgents/<label>.plist for a
 // permanent, app-owned production daemon serving the default state directory.
 // Keeping the plist in ~/Library/LaunchAgents lets launchd and macOS

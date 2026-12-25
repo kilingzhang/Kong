@@ -35,10 +35,26 @@ const pageLoadBudget = 5 * time.Second
 // every turn asked for, however its items load: rewind counts the turns, and
 // a missing one would skew the count.
 type turnPageLimit struct {
-	bytes int                     // the size the page ends at; 0 for none
-	size  func(protocol.Turn) int // what a turn counts towards bytes
-	until time.Time               // when to stop taking older turns; zero for never
-	whole bool                    // a turn whose items do not all arrive fails the load
+	end   agentsvc.PageEnd // where the page ends; zero for never
+	until time.Time        // when to stop taking older turns; zero for never
+	whole bool             // a turn whose items do not all arrive fails the load
+}
+
+// ends reports whether the page ends at its size.
+func (l turnPageLimit) ends() bool { return l.end != agentsvc.PageEnd{} }
+
+// takes counts t towards the page as it goes out, with its steps closed, or
+// reports that the page ends before it.
+func (l *turnPageLimit) takes(t protocol.Turn) bool {
+	if !l.ends() {
+		return true
+	}
+	for _, turn := range agentsvc.FoldTurns(convertTurns([]protocol.Turn{t})) {
+		if !l.end.Takes(turn) {
+			return false
+		}
+	}
+	return true
 }
 
 // LoadOlderTurns fetches the slice of persisted turns immediately preceding
@@ -87,7 +103,7 @@ func (d *Driver) LoadOlderTurns(
 			return agentproto.OlderTurnsResult{}, err
 		}
 		// A page ends at its size: the turns before it stay older.
-		turns = agentsvc.FitTurns(turns[agentsvc.PageStart(turns, len(turns)):])
+		turns, _ = agentsvc.CutOlderPage(turns, len(turns))
 		hasMore := page.more || len(turns) < len(page.turns) || i > 0
 		turns = d.svc.OverlaySchedulerEventsOnPage(sess.ID, turns, agentsvc.SchedulerEventPage{
 			Complete: !hasMore,
@@ -132,8 +148,7 @@ func loadPageItems(
 	turns []protocol.Turn,
 	limit turnPageLimit,
 ) (int, error) {
-	newest := len(turns) - 1
-	start, total := len(turns), 0
+	newest, start := len(turns)-1, len(turns)
 	// The newest turn goes alone: a heavy one fills the page by itself.
 	for wave := 1; start > 0; wave = turnItemWaveMax {
 		if start <= newest && !limit.until.IsZero() && !time.Now().Before(limit.until) {
@@ -156,7 +171,7 @@ func loadPageItems(
 				}
 				items, err := loadThreadTurnItems(turnCtx, proc, threadID, turn.ID)
 				turn.Items = items
-				if err != nil && turnCtx.Err() != nil && (limit.bytes > 0 || limit.whole) {
+				if err != nil && turnCtx.Err() != nil && (limit.ends() || limit.whole) {
 					errs[i-from] = err
 				}
 			})
@@ -169,11 +184,8 @@ func loadPageItems(
 				}
 				return start, nil
 			}
-			if limit.bytes > 0 {
-				total += limit.size(turns[i])
-				if i < newest && total > limit.bytes {
-					return start, nil
-				}
+			if !limit.takes(turns[i]) {
+				return start, nil
 			}
 			start = i
 		}
@@ -462,6 +474,7 @@ func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Proces
 		Sandbox:        &sandbox,
 	}
 	if d.svc != nil {
+		params.BaseInstructions = d.baseInstructions(sess)
 		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
 			params.DeveloperInstructions = &instr
 		}

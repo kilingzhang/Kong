@@ -36,9 +36,6 @@ func (s *stubGateway) CallNode(_ context.Context, nodeID, method string, params 
 func (s *stubGateway) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
 	return nil, nil
 }
-func (s *stubGateway) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
-	return kongrpc.BootstrapOutput{}, nil
-}
 func (s *stubGateway) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
 func (s *stubGateway) PrepareNodeHTTPRequest(*http.Request)      {}
 func (s *stubGateway) RawClient() *kongrpc.Client                { return nil }

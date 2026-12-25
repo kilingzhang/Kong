@@ -71,21 +71,15 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 		curSess = blk.SessionID
 	}
 	curLoc := a.Host.EffectiveLocale(c)
-	if pv.lastRenderedEffort == "" || pv.lastRenderedEffortSess != curSess || pv.lastRenderedEffortLoc != curLoc {
-		pv.lastRenderedEffort = effortLabel
-		pv.prevRenderedEffort = ""
-		pv.effortChangedAt = time.Time{}
-		pv.lastRenderedEffortSess = curSess
-		pv.lastRenderedEffortLoc = curLoc
-	} else if pv.lastRenderedEffort != effortLabel {
-		if !disableMotion {
-			pv.prevRenderedEffort = pv.lastRenderedEffort
-			pv.effortChangedAt = c.Now()
-		} else {
-			pv.prevRenderedEffort = ""
-			pv.effortChangedAt = time.Time{}
+	shown := &pv.effortShown
+	if shown.label == "" || shown.sess != curSess || shown.locale != curLoc {
+		*shown = paneEffortShown{label: effortLabel, sess: curSess, locale: curLoc}
+	} else if shown.label != effortLabel {
+		before, at := shown.label, c.Now()
+		if disableMotion {
+			before, at = "", time.Time{}
 		}
-		pv.lastRenderedEffort = effortLabel
+		shown.label, shown.before, shown.at = effortLabel, before, at
 	}
 
 	mePadX := float32(7)
@@ -153,7 +147,7 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 			}
 			renderEffort := func() {
 				ui.Text(c, "·").FontSize(kit.FontLabel).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				kit.RenderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: kit.FontLabel, Weight: kit.WeightRegular, Color: effCol, DisableMotion: disableMotion})
+				kit.RenderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: shown.before, Text: effortLabel, ChangedAt: shown.at, FontSize: kit.FontLabel, Weight: kit.WeightRegular, Color: effCol, DisableMotion: disableMotion})
 			}
 			if desktopRow {
 				ui.Row(c.Key("composer-effort-group-" + blk.ID)).Gap(meGap).AlignItems(ui.Center).Shrink(0).Children(renderEffort)
@@ -285,6 +279,9 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 						})
 					}
 				}
+				if pv.Issue != nil && blk.SessionID == "" {
+					a.Host.RenderDraftTask(c, t, p, blk, metaCtrlH)
+				}
 			})
 		}
 
@@ -329,6 +326,17 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 			row.Gap(6).Justify(ui.SpaceBetween).AlignItems(ui.Center)
 		}
 		row.Children(metaChildren)
+	}
+	if compactDocked && a.composerShowsHideKeyboard(pv) {
+		// The strip scrolls sideways when its labels are long. The button that
+		// puts the keyboard away stays in sight at the edge.
+		ui.Row(c.Key("composer-meta-kb-row-" + blk.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c.Key("composer-meta-kb-strip-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+				renderComposerMetaScroll(c, blk.ID, tones, compactDocked, renderMeta)
+			})
+			a.renderComposerHideKeyboard(c, composerHideKeyboardArgs{P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, Height: a.composerMetaControlHeight(c), CompactDocked: compactDocked})
+		})
+		return
 	}
 	if compactDocked || desktopOverflow {
 		renderComposerMetaScroll(c, blk.ID, tones, compactDocked, renderMeta)
@@ -393,8 +401,8 @@ func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composer
 			sandbox.Shrink(1)
 		}
 		a.renderAgentContextRingControl(c, agentContextRingArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, DisableMotion: args.DisableMotion})
-		if a.composerShowsHideKeyboard(pv) {
-			a.renderComposerHideKeyboard(c, composerHideKeyboardArgs{P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, Height: args.MetaCtrlH, CompactDocked: args.CompactDocked})
+		if !args.CompactDocked && a.composerShowsHideKeyboard(pv) {
+			a.renderComposerHideKeyboard(c, composerHideKeyboardArgs{P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, Height: args.MetaCtrlH})
 		}
 	}
 	if args.WrapActionsRow {

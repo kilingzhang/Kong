@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"kong/internal/codehost/testcodehost"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -51,6 +52,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	undo := testcodehost.None()
 	// Every endpoint on one desktop shares the graphical-session control
 	// lock. Tests run many isolated StateDirs, so give the whole test process
 	// its own lock directory instead of contending with the daily Kong.
@@ -71,11 +73,14 @@ func TestMain(m *testing.M) {
 		if err == nil {
 			_ = os.Setenv(EnvRemoteHostLockDir, lockDir)
 			code := m.Run()
+			undo()
 			_ = os.RemoveAll(lockDir)
 			os.Exit(code)
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	undo()
+	os.Exit(code)
 }
 
 func startTestDaemon(t *testing.T, stateDir string) daemonctl.Config {

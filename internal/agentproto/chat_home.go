@@ -132,6 +132,11 @@ type AttachWorkspaceInput struct {
 	WorktreeLeaseID string `json:"worktree_lease_id,omitempty"`
 	Branch          string `json:"branch,omitempty"`
 	ToldAtMs        int64  `json:"told_at_ms,omitempty"`
+	// Engine is the agent that starts in the folder, if one is about to. The
+	// answer then says what the project sets up for it, with the paths it has
+	// below MountRoot on the caller's computer.
+	Engine    string `json:"engine,omitempty"`
+	MountRoot string `json:"mount_root,omitempty"`
 }
 
 // AttachWorkspaceOutput is the lent folder and what the chat's computer has to
@@ -146,6 +151,8 @@ type AttachWorkspaceOutput struct {
 	Git bool `json:"git,omitempty"`
 	// Services is how many services of the chat run there.
 	Services int `json:"services,omitempty"`
+	// Setup is for the agent that the caller named.
+	Setup *kongproto.ProjectSetup `json:"setup,omitempty"`
 }
 
 // LoanCheckInput asks the chat's computer whether a chat still needs the
@@ -185,6 +192,7 @@ func NewProjectReference(project Project, device, os string) Project {
 		Scripts:       project.Scripts,
 		ApprovalRules: CloneProjectApprovalRules(project.ApprovalRules),
 		ExtraRoots:    project.ExtraRoots,
+		IssueStages:   project.IssueStages,
 		Host: &ProjectHost{
 			Device:   strings.TrimSpace(device),
 			OS:       strings.TrimSpace(os),
@@ -355,6 +363,8 @@ const (
 	PeerNoteAskAnswered = "ask_answered"
 	// PeerNoteWorkEnded tells the chat that started work how it ended.
 	PeerNoteWorkEnded = "work_ended"
+	// PeerNoteWorkProgress brings what work of a Bot has reached to its chat.
+	PeerNoteWorkProgress = "work_progress"
 )
 
 // LoanChanged is what the project's computer tells a chat about its checkout,
@@ -394,6 +404,8 @@ type SessionCaller struct {
 	Ask *LentAsk `json:"ask,omitempty"`
 	// ForUser tells that the user themselves asked for the turn that calls.
 	ForUser bool `json:"for_user,omitempty"`
+	// Talk goes with the start of a Bot's work: the conversation it came from.
+	Talk string `json:"talk,omitempty"`
 }
 
 // LentAsk is an ask that goes to a chat on another computer. That computer
@@ -413,6 +425,16 @@ type WorkEnded struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Summary   string `json:"summary,omitempty"`
+	// Lost tells that nobody stopped interrupted work: Kong restarted.
+	Lost bool `json:"lost,omitempty"`
+}
+
+// WorkProgress is a milestone of a Bot's work, a line for its user.
+type WorkProgress struct {
+	Home      string `json:"home"` // the Bot's chat
+	SessionID string `json:"session_id"`
+	Title     string `json:"title,omitempty"`
+	Text      string `json:"text"`
 }
 
 // AskAnswered brings the end of a lent ask back.
@@ -438,6 +460,7 @@ func CallerRecord(sess Session) *Session {
 		Lineage:       sess.Lineage,
 		BotID:         sess.BotID,
 		BotHost:       sess.BotHost,
+		Issue:         sess.Issue.Clone(),
 		Schedulers:    SessionSchedulers{Room: sess.Schedulers.Room.Clone()},
 	}
 }

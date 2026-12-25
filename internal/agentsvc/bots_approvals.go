@@ -15,6 +15,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/botaction"
 	"kong/internal/citation"
+	"kong/internal/kongdb"
 )
 
 // What an engine or Kong asks of a Bot's session. The Bot's mode says what its
@@ -74,7 +75,7 @@ func (s *Service) isBotSession(ctx context.Context, sessionID string) bool {
 // noteBotUserMessage hears the user's own words in a Bot's session. They can
 // answer an open card, and what the user said no to may be asked again. A
 // message Kong wrote because they answered a card, as its ID says, does neither.
-func (s *Service) noteBotUserMessage(sessionID, prompt, messageID string) {
+func (s *Service) noteBotUserMessage(sessionID, prompt, messageID string, media []agentproto.MediaInput) {
 	if s == nil || s.bots == nil {
 		return
 	}
@@ -92,6 +93,11 @@ func (s *Service) noteBotUserMessage(sessionID, prompt, messageID string) {
 		s.noteUserWrote(sess.BotID)
 	}
 	s.bots.refused.forget(sess.ID)
+	s.noteBotTalk(sess.ID, botTalkUser, prompt)
+	s.noteBotHeard(sess.ID, agentproto.HasVoiceNote(media))
+	if sess.BotHost == "" && sess.IsBotChat() {
+		s.keepBotTalk(sess.BotID, kongdb.BotTalkUser, citation.PromptDisplayText(agentproto.StripConversationContext(prompt, sess)))
+	}
 	s.answerCardsInWords(sess.ID, strings.TrimSpace(citation.PromptDisplayText(agentproto.StripConversationContext(prompt, sess))))
 }
 
@@ -212,7 +218,7 @@ func fromKongTools(req agentproto.PendingRequest) bool {
 // its files, what the session works in, and the temporary folders.
 func (s *Service) botFolders(sess agentproto.Session, proj agentproto.Project) []string {
 	out := append(s.ownBotFolders(), s.resolveSessionCwd(sess, proj))
-	if dir, err := s.bots.files.dir(sess.BotID); err == nil && sess.ActsAsBot() {
+	if dir, err := s.bots.files.dir(sess.BotID); err == nil && sess.IsBotChat() {
 		out = append(out, dir)
 	}
 	return out

@@ -321,8 +321,7 @@ func installServerCommand(args []string) int {
 		return 2
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	ctx := context.Background()
 	res, err := sshtunnel.Install(ctx, sshtunnel.InstallOptions{
 		Endpoint:       endpoint,
 		Version:        *version,

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
@@ -29,9 +28,10 @@ type fakeClaudeCLI struct {
 	controlRequests      []map[string]any
 	userMessages         []map[string]any
 	controlResponses     []protocol.ControlResponsePayload
+	settingsModel        string // the model the settings files name, which no switch changes
+	refusedModel         string // a model set_model answers with an error
 	currentModel         string
 	currentEffort        string
-	mismatchEffort       string
 	rejectMCPSetName     bool // rejects "mcp_set_servers" so fallback to "set_mcp_servers" is exercised
 	emitAskUserOnTurn    bool
 	emitBashToolOnTurn   bool
@@ -186,7 +186,6 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 			f.mu.Lock()
 			f.controlRequests = append(f.controlRequests, reqObj)
 			rejectMCP := f.rejectMCPSetName
-			mismatchEff := f.mismatchEffort
 			f.mu.Unlock()
 
 			switch subtype {
@@ -244,6 +243,17 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 
 			case protocol.ControlSubtypeSetModel:
 				m, _ := reqObj["model"].(string)
+				if m == f.refusedModel && m != "" {
+					send(map[string]any{
+						"type": "control_response",
+						"response": map[string]any{
+							"subtype":    "error",
+							"request_id": reqID,
+							"error":      "model not allowed",
+						},
+					})
+					continue
+				}
 				f.mu.Lock()
 				f.currentModel = m
 				f.mu.Unlock()
@@ -276,10 +286,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 			case protocol.ControlSubtypeGetSettings:
 				f.mu.Lock()
 				eff := f.currentEffort
-				if mismatchEff != "" {
-					eff = mismatchEff
-				}
-				mod := f.currentModel
+				mod, saved := f.currentModel, f.settingsModel
 				f.mu.Unlock()
 				send(map[string]any{
 					"type": "control_response",
@@ -288,10 +295,11 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 						"request_id": reqID,
 						"response": map[string]any{
 							"effective": map[string]any{
-								"model":                 mod,
+								"model":                 saved,
 								"effortLevel":           eff,
 								"showThinkingSummaries": true,
 							},
+							"applied": map[string]any{"model": mod, "effort": eff},
 						},
 					},
 				})
@@ -447,8 +455,8 @@ func TestBuildCleanEnvironmentScrubbingAndConfigDirIsolation(t *testing.T) {
 	}
 }
 
-func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
-	fake := &fakeClaudeCLI{rejectMCPSetName: true}
+func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitch(t *testing.T) {
+	fake := &fakeClaudeCLI{rejectMCPSetName: true, settingsModel: "claude-opus-4-6"}
 	drv := NewDriver(Options{
 		DefaultConfigDir: "/tmp/claude-acct-a",
 		ProcessFactory:   fake.factory,
@@ -528,7 +536,7 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 
 	fake.mu.Lock()
 	spawnCount := len(fake.spawns)
-	var sawSetModel, sawApplyFlag, sawGetSettings bool
+	var sawSetModel, sawApplyFlag bool
 	for _, ctl := range fake.controlRequests {
 		switch ctl["subtype"] {
 		case protocol.ControlSubtypeSetModel:
@@ -539,23 +547,11 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 			if settings, ok := ctl["settings"].(map[string]any); ok && settings["effortLevel"] == "medium" {
 				sawApplyFlag = true
 			}
-		case protocol.ControlSubtypeGetSettings:
-			sawGetSettings = true
 		}
 	}
 	fake.mu.Unlock()
-	if spawnCount != 1 || !sawSetModel || !sawApplyFlag || !sawGetSettings {
-		t.Fatalf("hot-switch failed: spawns=%d set_model=%v apply_flag=%v get_settings=%v",
-			spawnCount, sawSetModel, sawApplyFlag, sawGetSettings)
-	}
-
-	fake.mu.Lock()
-	fake.mismatchEffort = "low"
-	fake.mu.Unlock()
-	err = sess.SwitchModelInSession(context.Background(), "", "max", "")
-	var mismatchErr *protocol.SettingsReadbackMismatchError
-	if !errors.As(err, &mismatchErr) {
-		t.Fatalf("expected SettingsReadbackMismatchError, got %v", err)
+	if spawnCount != 1 || !sawSetModel || !sawApplyFlag {
+		t.Fatalf("hot-switch failed: spawns=%d set_model=%v apply_flag=%v", spawnCount, sawSetModel, sawApplyFlag)
 	}
 }
 
@@ -936,15 +932,6 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 								"subtype":    "success",
 								"request_id": reqID,
 								"response":   map[string]any{"models": []any{}},
-							},
-						})
-					case protocol.ControlSubtypeGetSettings:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{"effective": map[string]any{}},
 							},
 						})
 					default:

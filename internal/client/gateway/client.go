@@ -21,7 +21,6 @@ const LocalServerID = "local"
 type Client interface {
 	CallNode(ctx context.Context, nodeID, method string, params any, out any) error
 	CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, error)
-	Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error)
 	DialRaw(ctx context.Context) (net.Conn, error)
 	PrepareNodeHTTPRequest(req *http.Request)
 	RawClient() *kongrpc.Client
@@ -42,15 +41,6 @@ func WrapKongdClient(cli *kongrpc.Client) Client {
 		return nil
 	}
 	return &realGatewayClient{cli: cli}
-}
-
-// SetNeedLegacyDevicePreferences stops later bootstraps from requesting the
-// one-time per-device settings snapshot once this installation adopts it.
-func (g *realGatewayClient) SetNeedLegacyDevicePreferences(need bool) {
-	if g == nil || g.cli == nil {
-		return
-	}
-	g.cli.SetNeedLegacyDevicePreferences(need)
 }
 
 func (g *realGatewayClient) normalizeTargetNode(nodeID string) string {
@@ -76,17 +66,6 @@ func (g *realGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method stri
 		return nil, errors.New("gateway is not connected")
 	}
 	return g.cli.CallNodeRaw(ctx, g.normalizeTargetNode(nodeID), method, params)
-}
-
-func (g *realGatewayClient) Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error) {
-	if g == nil || g.cli == nil {
-		return kongrpc.BootstrapOutput{}, errors.New("gateway is not connected")
-	}
-	out, err := g.cli.Bootstrap(ctx)
-	if err != nil {
-		return kongrpc.BootstrapOutput{}, err
-	}
-	return out, nil
 }
 
 func (g *realGatewayClient) DialRaw(ctx context.Context) (net.Conn, error) {

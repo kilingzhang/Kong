@@ -27,6 +27,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/netproxy"
 	"kong/internal/transport/portfwd"
 )
@@ -96,7 +97,9 @@ func (s *Server) handleBrowseTunnelHTTP(w http.ResponseWriter, r *http.Request) 
 		_ = target.Close()
 		return
 	}
-	client = wrapPortfwdIrohCloseWrite(client)
+	client = &pageConn{Conn: wrapPortfwdIrohCloseWrite(client), setLane: func(lane kongproto.Lane) {
+		meshconn.SetRequestLane(r.Context(), lane)
+	}}
 	if !pm.trackConns(client, target) {
 		_ = client.Close()
 		_ = target.Close()
@@ -104,6 +107,43 @@ func (s *Server) handleBrowseTunnelHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	defer pm.untrackConns(client, target)
 	_ = portfwd.PipeHalfClose(client, target, portfwd.BrowseIdleTimeout)
+}
+
+// pageQuiet is how long a page's connection carries nothing before what comes
+// next counts as a new answer.
+const pageQuiet = 250 * time.Millisecond
+
+// pageConn is the page's end of a browser connection. An answer goes ahead of
+// whole files, since somebody looks at a page that is not there yet, until it
+// is as large as one itself.
+type pageConn struct {
+	net.Conn
+	setLane func(kongproto.Lane)
+	lane    kongproto.Lane // what setLane was last told
+	answer  int64          // bytes since the connection was last quiet
+	wrote   time.Time
+}
+
+// CloseWrite tells the page that the site has said everything.
+func (c *pageConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+
+func (c *pageConn) Write(p []byte) (int, error) {
+	if time.Since(c.wrote) > pageQuiet {
+		c.answer = 0
+	}
+	c.answer += int64(len(p))
+	if lane := kongproto.FileLane(c.answer); lane != c.lane {
+		c.lane = lane
+		c.setLane(lane)
+	}
+	n, err := c.Conn.Write(p)
+	c.wrote = time.Now()
+	return n, err
 }
 
 // dialBrowse connects to host:port the way this computer would: through the

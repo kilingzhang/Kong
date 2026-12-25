@@ -5,9 +5,12 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 
@@ -147,5 +150,106 @@ func TestAProjectsRulesCountForItsOwnComputer(t *testing.T) {
 	}
 	if got["updatedPermissions"] != nil {
 		t.Fatalf("one answer allows more than one command: %v", got)
+	}
+}
+
+// What a message costs when its project is on another computer: every look at
+// the project's skills is a series of trips over the line.
+func TestMessageLooksThroughABorrowedProjectOnlyForASkill(t *testing.T) {
+	var mu sync.Mutex
+	var listed, viewed int
+	var views []string
+	var silent bool
+	slow := make(chan struct{})
+	close(slow)
+	project := func(change func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		change()
+	}
+	cli := &fakeClaudeCLI{}
+	drv := NewDriver(Options{
+		ExecutablePath: "/fake/claude", DefaultConfigDir: t.TempDir(), BaseEnv: []string{"PATH=/usr/bin:/bin"}, ProcessFactory: cli.factory,
+		SkillCatalogProvider: func(context.Context, string) ([]agentproto.SkillMeta, error) {
+			project(func() { listed++ })
+			return []agentproto.SkillMeta{{Name: "ship", Path: "/mnt/game/.claude/skills/ship/SKILL.md", Enabled: true}}, nil
+		},
+		PluginDirsProvider: func(string) ([]string, error) {
+			mu.Lock()
+			viewed++
+			wait := slow
+			mu.Unlock()
+			<-wait
+			mu.Lock()
+			defer mu.Unlock()
+			if silent {
+				return nil, errors.New("the computer does not answer")
+			}
+			return views, nil
+		},
+	})
+	t.Cleanup(func() { _ = drv.Close() })
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-1", Cwd: t.TempDir(), RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		AttachedWorkspace: &kongproto.WorkspaceAttachment{}, Project: testProject(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ps.(*Session)
+	send := func(prompt string) {
+		t.Helper()
+		if _, err := s.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: prompt}); err != nil {
+			t.Fatal(err)
+		}
+		waitForCondition(t, 5*time.Second, "the turn to end", func() bool { return s.currentTurnID() == "" })
+	}
+	looked := func() {
+		t.Helper()
+		waitForCondition(t, 5*time.Second, "the look at the project to end", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return !s.procState.findingPlugins
+		})
+	}
+
+	// The project's computer takes its time, and the messages go out.
+	answer := make(chan struct{})
+	project(func() { slow, viewed = answer, 0 })
+	send("What does $5 buy?")
+	send("And now?")
+	project(func() {
+		if listed != 0 || viewed > 1 {
+			t.Errorf("two messages that name no skill: skills listed %d times, folder looked through %d times", listed, viewed)
+		}
+	})
+	close(answer)
+	looked()
+
+	// New skills are there with the message after the one that found them.
+	project(func() { views = []string{"/views/project"} })
+	send("Go on")
+	looked()
+	send("Go on")
+	looked()
+	if spawns := fakeSpawnArgs(cli); len(spawns) != 2 || flagValue(spawns[1], "--plugin-dir") != "/views/project" {
+		t.Fatalf("the agent does not have the new skills: %q", spawns)
+	}
+
+	// A computer that gives no answer has not lost its skills.
+	project(func() { silent = true })
+	send("Go on")
+	looked()
+	send("Go on")
+	looked()
+	if n := len(fakeSpawnArgs(cli)); n != 2 {
+		t.Fatalf("the agent was started %d times, want twice", n)
+	}
+
+	// A message that names a skill waits for the project.
+	project(func() { silent, views = false, []string{"/views/more"} })
+	send("Please $ship")
+	if spawns := fakeSpawnArgs(cli); len(spawns) != 3 || listed != 1 || !strings.Contains(fakeLastUserText(cli), "/ship") {
+		t.Fatalf("started %d times, skills listed %d times, message = %q", len(spawns), listed, fakeLastUserText(cli))
 	}
 }

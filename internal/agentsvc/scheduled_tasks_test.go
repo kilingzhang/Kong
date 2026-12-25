@@ -11,6 +11,7 @@ import (
 	"kong/internal/agentproto"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -389,6 +390,120 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 	}
 	if afterInt.LastRunStatus != agentproto.ScheduledRunStatusFailed || afterInt.LastRunError != agentproto.HeldScheduledOccurrenceError {
 		t.Fatalf("expected held occurrence error, got status=%q err=%q", afterInt.LastRunStatus, afterInt.LastRunError)
+	}
+}
+
+// A monthly task runs on its day, on the last one of a shorter month, and later
+// when its computer was off at the time. A task that runs once is over then.
+func TestMonthlyAndOneTimeTasksRunWhenDue(t *testing.T) {
+	at := time.Date(2027, 1, 31, 9, 0, 0, 0, time.Local)
+	var clock atomic.Int64
+	clock.Store(at.UnixNano())
+	svc, err := New(Options{StateDir: t.TempDir(), Now: func() time.Time { return time.Unix(0, clock.Load()) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	proj, _, err := svc.AddProject("Demo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(sched agentproto.ScheduledTaskUpsertSchedule) func() agentproto.ScheduledTask {
+		saved, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
+			Title: "Bill", Prompt: "send it", Enabled: true, ProjectID: proj.ID, ThreadMode: agentproto.ScheduledThreadModeNewThread, Schedule: sched,
+			WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() agentproto.ScheduledTask {
+			for _, task := range svc.ListScheduledTasks().Tasks {
+				if task.ID == saved.ID {
+					return task
+				}
+			}
+			t.Fatal("the task is gone")
+			return agentproto.ScheduledTask{}
+		}
+	}
+	monthly := add(agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeMonthly, TimeOfDay: "10:00", Day: 31})
+	yearly := add(agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeYearly, TimeOfDay: "10:00", Month: 1, Day: 31})
+	once := add(agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeOnce, RunAt: agentproto.FormatScheduledISO(at.Add(time.Hour))})
+	day := func(y int, m time.Month, d int) string {
+		return agentproto.FormatScheduledISO(time.Date(y, m, d, 10, 0, 0, 0, time.Local))
+	}
+	for _, step := range []struct {
+		now                   time.Time
+		runs                  int
+		monthly, yearly, once string
+	}{
+		{at, 0, day(2027, 1, 31), day(2027, 1, 31), day(2027, 1, 31)},
+		{time.Date(2027, 1, 31, 10, 0, 1, 0, time.Local), 1, day(2027, 2, 28), day(2028, 1, 31), ""},
+		{time.Date(2027, 3, 2, 8, 0, 0, 0, time.Local), 2, day(2027, 3, 31), day(2028, 1, 31), ""}, // two days late
+	} {
+		clock.Store(step.now.UnixNano())
+		svc.RunDueScheduledWork(context.Background())
+		// The service's own timer may have taken some of them.
+		want, got := [3]string{step.monthly, step.yearly, step.once}, [3]string{}
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if got = [3]string{monthly().NextRunAt, yearly().NextRunAt, once().NextRunAt}; got == want {
+				break
+			}
+		}
+		if got != want {
+			t.Fatalf("%s: next runs %v, want %v", step.now, got, want)
+		}
+		if m := monthly(); m.RunCount != step.runs || strings.Contains(m.LastRunError, "Missed") {
+			t.Errorf("%s: %d monthly runs, want %d (%s %s)", step.now, m.RunCount, step.runs, m.LastRunStatus, m.LastRunError)
+		}
+	}
+	if n := once().RunCount; n != 1 {
+		t.Errorf("the one-time task ran %d times", n)
+	}
+}
+
+// A run that is due while its task is closed is skipped with a note, and the
+// schedule goes on (docs/specs/tasks.md 8).
+func TestScheduledRunOfAClosedIssueIsSkipped(t *testing.T) {
+	at := time.Date(2026, 11, 23, 8, 55, 0, 0, time.UTC)
+	svc, err := New(Options{StateDir: t.TempDir(), Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	proj, _, err := svc.AddProject("Demo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, person := context.Background(), agentproto.IssueAuthor{Kind: agentproto.IssueByPerson}
+	is, err := svc.CreateIssue(ctx, "make", person, agentproto.IssueOpen{Title: "Audit"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := is.Ref()
+	saved, err := svc.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
+		Title: "Hourly", Prompt: "audit", Enabled: true, ProjectID: proj.ID, Issue: &agentproto.ScheduledIssue{Ref: &ref},
+		Schedule:          agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: time.Hour.Milliseconds()},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Issues().Change(is.ID, "close", person, agentproto.IssueRecord{Kind: agentproto.IssueRecordClose, Close: &agentproto.IssueClose{As: agentproto.IssueCompleted}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		at = at.Add(time.Hour + time.Minute)
+		svc.RunDueScheduledWork(ctx)
+		got, _ := svc.findScheduledTask(saved.ID)
+		next, ok := agentproto.ParseScheduledISO(got.NextRunAt)
+		if got.LastRunStatus != agentproto.ScheduledRunStatusSkipped || !strings.Contains(got.LastRunError, "is closed") || got.LastRunAt != agentproto.FormatScheduledISO(at) ||
+			got.RunCount != 0 || got.LastRunSessionID != "" || !ok || !next.After(at) {
+			t.Fatalf("a run of a closed task leaves %+v", got)
+		}
+	}
+	if n := len(svc.Index().Sessions); n != 0 {
+		t.Errorf("it made %d chats", n)
 	}
 }
 
@@ -1118,5 +1233,108 @@ func TestScheduledTaskInterruptionAndManualContinueWriteBack(t *testing.T) {
 	reloaded := svc2.ListScheduledTasks().Tasks[0]
 	if reloaded.LastRunSessionID != sess.ID {
 		t.Fatalf("last run session must survive restart, got %q", reloaded.LastRunSessionID)
+	}
+}
+
+// TestMonthlyAndYearlySchedules: a day a month does not have falls on its last
+// one, and a run missed while the computer was off is not given up.
+func TestMonthlyAndYearlySchedules(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*3600)
+	at := func(y int, m time.Month, d, h, min int) time.Time { return time.Date(y, m, d, h, min, 0, 0, loc) }
+	monthly := func(day int) agentproto.ScheduledTaskSchedule {
+		return agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeMonthly, TimeOfDay: "10:00", Day: day}
+	}
+	yearly := func(month, day int) agentproto.ScheduledTaskSchedule {
+		return agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeYearly, TimeOfDay: "10:00", Month: month, Day: day}
+	}
+	for _, tc := range []struct {
+		name       string
+		s          agentproto.ScheduledTaskSchedule
+		from, want time.Time
+	}{
+		{"later this month", monthly(24), at(2026, 12, 3, 9, 0), at(2026, 12, 24, 10, 0)},
+		{"later today", monthly(24), at(2026, 12, 24, 9, 59), at(2026, 12, 24, 10, 0)},
+		{"over the new year", monthly(24), at(2026, 12, 24, 10, 0), at(2027, 1, 24, 10, 0)},
+		{"the last day of a short month", monthly(31), at(2027, 1, 31, 10, 0), at(2027, 2, 28, 10, 0)},
+		{"back to the 31st", monthly(31), at(2027, 2, 28, 10, 0), at(2027, 3, 31, 10, 0)},
+		{"later this year", yearly(12, 25), at(2026, 12, 3, 9, 0), at(2026, 12, 25, 10, 0)},
+		{"next year", yearly(1, 24), at(2026, 12, 3, 9, 0), at(2027, 1, 24, 10, 0)},
+		{"after this year's", yearly(12, 25), at(2026, 12, 25, 10, 0), at(2027, 12, 25, 10, 0)},
+		{"february 29 in a common year", yearly(2, 29), at(2026, 12, 3, 9, 0), at(2027, 2, 28, 10, 0)},
+		{"february 29 in a leap year", yearly(2, 29), at(2028, 1, 3, 9, 0), at(2028, 2, 29, 10, 0)},
+	} {
+		if got := agentproto.NextScheduledRunAt(tc.s, tc.from); got == nil || !got.Equal(tc.want) {
+			t.Errorf("%s: next = %v, want %s", tc.name, got, tc.want)
+		}
+	}
+	if agentproto.IsMissedFixedTimeRun(monthly(24), at(2026, 12, 24, 10, 0), at(2026, 12, 26, 8, 0)) {
+		t.Error("a monthly run the computer slept through is given up")
+	}
+	if !agentproto.IsSameSchedule(yearly(1, 24), yearly(1, 24)) || agentproto.IsSameSchedule(yearly(1, 24), yearly(2, 24)) || agentproto.IsSameSchedule(monthly(1), monthly(2)) {
+		t.Error("schedules are told apart wrongly")
+	}
+	for _, tc := range []struct {
+		in agentproto.ScheduledTaskUpsertSchedule
+		ok bool
+	}{
+		{agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeMonthly, TimeOfDay: "9:00", Day: 31}, true},
+		{agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeMonthly, TimeOfDay: "9:00"}, false},
+		{agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeMonthly, TimeOfDay: "9", Day: 3}, false},
+		{agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeYearly, TimeOfDay: "9:00", Month: 2, Day: 29}, true},
+		{agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeYearly, TimeOfDay: "9:00", Month: 4, Day: 31}, false},
+		{agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeYearly, TimeOfDay: "9:00", Day: 3}, false},
+	} {
+		got, _, _, err := buildScheduleForUpsert(tc.in, nil)
+		if (err == nil) != tc.ok {
+			t.Errorf("%+v: err = %v", tc.in, err)
+		}
+		if err == nil && (got.TimeOfDay != "09:00" || got.Day != tc.in.Day || got.Month != tc.in.Month) {
+			t.Errorf("%+v is kept as %+v", tc.in, got)
+		}
+	}
+}
+
+// An agent makes every kind of timed schedule with its tool, and a change to
+// something else keeps the date.
+func TestScheduleToolSavesDates(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	proj, _, err := svc.AddProject("Demo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Chat", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sched := range []string{
+		`{"type":"monthly","day":31,"time_of_day":"10:00"}`,
+		`{"type":"yearly","month":2,"day":29,"time_of_day":"10:00"}`,
+		`{"type":"once","run_at":"2099-01-24T10:00:00Z"}`,
+	} {
+		if _, err := svc.HandleScheduleTaskMCP(context.Background(), sess.ID, []byte(`{"title":"Bill","prompt":"send it","schedule":`+sched+`}`)); err != nil {
+			t.Fatalf("%s: %v", sched, err)
+		}
+		saved := svc.ListScheduledTasks().Tasks[0]
+		for _, task := range svc.ListScheduledTasks().Tasks {
+			if strings.Contains(sched, `"`+task.Schedule.Type+`"`) {
+				saved = task
+			}
+		}
+		if !strings.Contains(sched, `"`+saved.Schedule.Type+`"`) || saved.NextRunAt == "" {
+			t.Fatalf("%s saved as %+v, next run %q", sched, saved.Schedule, saved.NextRunAt)
+		}
+		if _, err := svc.HandleScheduleTaskMCP(context.Background(), sess.ID, []byte(`{"scheduled_task_id":"`+saved.ID+`","title":"Renamed"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if after, _ := svc.findScheduledTask(saved.ID); after.Title != "Renamed" || !agentproto.IsSameSchedule(after.Schedule, saved.Schedule) || after.NextRunAt != saved.NextRunAt {
+			t.Errorf("after a rename: %+v", after)
+		}
+	}
+	if _, err := svc.HandleScheduleTaskMCP(context.Background(), sess.ID, []byte(`{"title":"Bill","prompt":"send it","schedule":{"type":"yearly","month":2,"day":30,"time_of_day":"10:00"}}`)); err == nil {
+		t.Error("February 30 was accepted")
 	}
 }

@@ -398,7 +398,6 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 		return
 	}
 	sessionID := st.sessionID
-	leaseID := st.leaseID
 	virtualDispID := st.avDisplay.virtualDisplayID
 	restoreWins := st.appLib.appModeUsed || len(st.appStage.desktopBroughtWinIDs) > 0
 	destroyVD := virtualDispID != 0 || st.avDisplay.virtualDisplayOn || st.appStage.appVirtualEnsuring || hasKongVirtualDisplay(st.displays)
@@ -430,29 +429,38 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 	r.releases.Add(1)
 	go func() {
 		defer r.releases.Done()
-		releaseAndStopRemoteSession(client, sessionID, leaseID, destroyVD, restoreWins)
+		leaveRemoteHost(client, sessionID, destroyVD, restoreWins)
 	}()
 }
 
-func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID string, destroyVD, restoreWins bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	defer client.Close(ctx)
-	if leaseID != "" && sessionID != "" {
-		_ = client.Call(ctx, "remotehost.control.release", map[string]any{
-			"session_id": sessionID,
-			"lease_id":   leaseID,
-		}, nil)
-	}
-	if sessionID != "" {
-		_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
-	}
+// leaveRemoteHost ends a session and what was set up for it, then closes the
+// client.
+func leaveRemoteHost(client *kongrpc.Client, sessionID string, destroyVD, restoreWins bool) {
+	ctx := context.Background()
+	stopped := stopRemoteCapture(client, sessionID)
 	if restoreWins {
 		_ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
 	}
 	if destroyVD {
 		_ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 	}
+	<-stopped
+	client.Close(ctx)
+}
+
+// stopRemoteCapture ends a session on its computer, which gives back the
+// control it had too. The returned channel closes once the computer answered.
+func stopRemoteCapture(client *kongrpc.Client, sessionID string) <-chan struct{} {
+	done := make(chan struct{})
+	if sessionID == "" {
+		close(done)
+		return done
+	}
+	go func() {
+		defer close(done)
+		_ = client.Call(context.Background(), "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
+	}()
+	return done
 }
 
 // ActiveMediaLinkSummary describes one live or connecting Remote Desktop media

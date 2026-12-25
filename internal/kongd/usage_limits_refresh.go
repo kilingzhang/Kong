@@ -4,18 +4,54 @@ package kongd
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
+
+	"kong/internal/kongproto"
 )
 
 const (
-	usageLimitsFirstRefresh    = 30 * time.Second
-	usageLimitsRefreshInterval = 5 * time.Minute
+	usageLimitsFirstRefresh = 30 * time.Second
+	// A check starts the providers' own programs, the most costly thing an
+	// idle computer does for Kong. While no agent works here the numbers stand
+	// still, so it is made this seldom: often enough that a reading is still
+	// good when the next check fails.
+	usageLimitsRestingRefresh = 25 * time.Minute
 )
 
+// usageLimitsState is what this node knows of its providers' quotas.
+type usageLimitsState struct {
+	accounts []kongproto.ProviderAccountLimits
+	// retime wakes the background check when its interval changes.
+	retime chan struct{}
+	// used is set by everything that happens in a chat here, and cleared by
+	// the check that follows.
+	used atomic.Bool
+}
+
+// usageLimitsRefreshInterval is the pause between two background quota checks,
+// as this node's config sets it.
+func (s *Server) usageLimitsRefreshInterval() time.Duration {
+	s.docs.configMu.Lock()
+	defer s.docs.configMu.Unlock()
+	return time.Duration(s.loadNodeConfigLocked().Usage.LimitsRefreshMinutes) * time.Minute
+}
+
+// retimeUsageLimitsRefresh makes a waiting refresh loop follow a new interval
+// now instead of after its next check.
+func (s *Server) retimeUsageLimitsRefresh() {
+	s.quotas.used.Store(true) // someone wants to see newer numbers
+	select {
+	case s.quotas.retime <- struct{}{}:
+	default:
+	}
+}
+
 // startUsageLimitsRefresh reads the providers' quota windows in the background,
-// so a screen has recent numbers before anyone asks. The returned function
-// stops the loop and waits for a read in flight.
-func (s *Server) startUsageLimitsRefresh(ctx context.Context, first, interval time.Duration) func() {
+// so a screen has recent numbers before anyone asks. interval is asked again
+// before every wait; while no agent works here, most of those checks are left
+// out. The returned function stops the loop and waits for a read in flight.
+func (s *Server) startUsageLimitsRefresh(ctx context.Context, first time.Duration, interval func() time.Duration) func() {
 	if s.usage == nil {
 		return func() {}
 	}
@@ -25,13 +61,22 @@ func (s *Server) startUsageLimitsRefresh(ctx context.Context, first, interval ti
 		defer close(done)
 		timer := time.NewTimer(first)
 		defer timer.Stop()
+		var lastRead time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				s.refreshUsageLimits(ctx)
-				timer.Reset(interval)
+				if s.quotas.used.Swap(false) || time.Since(lastRead) >= usageLimitsRestingRefresh {
+					s.refreshUsageLimits(ctx)
+					lastRead = time.Now()
+				}
+				timer.Reset(interval())
+			case <-s.quotas.retime:
+				// The first check comes soon after start whatever the interval.
+				if !lastRead.IsZero() {
+					timer.Reset(max(0, interval()-time.Since(lastRead)))
+				}
 			}
 		}
 	}()

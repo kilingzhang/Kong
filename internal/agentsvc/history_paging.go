@@ -4,7 +4,9 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"kong/internal/agentproto"
+	"slices"
 	"strings"
 	"time"
 )
@@ -83,8 +85,7 @@ func (s *Service) LoadEarlierSteps(ctx context.Context, sessionID, turnID, befor
 	}
 	turns := overlaySchedulerEventRecords(events, []agentproto.HydrateTurn{cloneHydrateTurn(turn)})
 	stripConversationContextFromTurns(turns, sess)
-	CompactHistoricalTurnTraces(turns)
-	page, ok := pageSteps(turns[0], beforeItemID)
+	page, ok := pageSteps(FoldTurns(turns)[0], beforeItemID)
 	if !ok {
 		return agentproto.OlderTurnsResult{}, agentproto.ErrItemNotFound
 	}
@@ -158,34 +159,59 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess agentproto.Se
 	return hp.LoadSingleHydratedTurn(ctx, sess, proj, cleanTurnID, cleanItemID, textCap, outputCap)
 }
 
-// LoadItemDetail returns the full TurnItem identified by (turnID, itemID),
-// for an item whose prose, thought, diff, or output the session opened with
-// in short. It comes whole in one reply.
-func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID string) (agentproto.ItemDetailResult, error) {
+// Steps asked for together are the ones a chat shows, before anyone opened
+// them. The reply holds as many as fit stepsBytes and leaves out any larger
+// than stepBytes, which waits until someone does.
+const (
+	stepsBytes = 512 << 10
+	stepBytes  = 64 << 10
+)
+
+// LoadItemDetails returns steps of a turn that the session opened with in
+// short, with all they hold: one whole, however large, or as many of several
+// as fit one reply.
+func (s *Service) LoadItemDetails(ctx context.Context, sessionID, turnID string, itemIDs ...string) (agentproto.ItemDetailResult, error) {
 	sess, proj, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
 		return agentproto.ItemDetailResult{}, ErrSessionNotFound
 	}
-	cleanItemID := strings.TrimSpace(itemID)
-	if cleanItemID == "" {
-		return agentproto.ItemDetailResult{}, agentproto.ErrItemNotFound
+	one := ""
+	if len(itemIDs) < 2 {
+		one = strings.TrimSpace(strings.Join(itemIDs, ""))
+		if one == "" {
+			return agentproto.ItemDetailResult{}, agentproto.ErrItemNotFound
+		}
+		itemIDs = []string{one}
 	}
-	fullTurn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, strings.TrimSpace(turnID), cleanItemID, maxPullItemTextBytes, maxPullItemOutputBytes)
+	turn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, strings.TrimSpace(turnID), one, maxPullItemTextBytes, maxPullItemOutputBytes)
 	if err != nil {
 		return agentproto.ItemDetailResult{}, err
 	}
-	if !found {
-		return agentproto.ItemDetailResult{}, agentproto.ErrItemNotFound
-	}
-	for i := range fullTurn.Items {
-		if fullTurn.Items[i].ID != cleanItemID {
+	var items []agentproto.TurnItem
+	size := 0
+	for _, it := range turn.Items {
+		if !slices.Contains(itemIDs, it.ID) {
 			continue
 		}
-		item := cloneTurnItem(fullTurn.Items[i])
-		item.DetailTruncated = false
-		tmp := []agentproto.TurnItem{item}
-		markExpandableItemDetails(tmp)
-		return agentproto.ItemDetailResult{TurnID: fullTurn.TurnID, ItemID: cleanItemID, Item: tmp[0]}, nil
+		if one == "" {
+			raw, err := json.Marshal(it)
+			if err != nil || len(raw) > stepBytes || size+len(raw) > stepsBytes {
+				continue
+			}
+			size += len(raw)
+		}
+		it = cloneTurnItem(it)
+		it.DetailTruncated = false
+		items = append(items, it)
 	}
-	return agentproto.ItemDetailResult{}, agentproto.ErrItemNotFound
+	markExpandableItemDetails(items)
+	res := agentproto.ItemDetailResult{TurnID: turn.TurnID, Items: items}
+	if one == "" {
+		return res, nil
+	}
+	if !found || len(items) == 0 {
+		return agentproto.ItemDetailResult{}, agentproto.ErrItemNotFound
+	}
+	res.ItemID, res.Item, res.Items = one, items[0], nil
+	return res, nil
 }

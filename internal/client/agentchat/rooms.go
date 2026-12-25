@@ -52,6 +52,7 @@ type RoomEntry struct {
 	drafted bool
 	loading bool
 	watched bool
+	again   unanswered
 }
 
 // Member returns a member by id.
@@ -95,6 +96,7 @@ type roomServer struct {
 	loaded    bool
 	loading   bool
 	connected bool
+	again     unanswered
 }
 
 // RoomsController keeps every room on every connected computer.
@@ -182,11 +184,18 @@ func (c *RoomsController) load(sid string) {
 	c.call(sid, "agent.room.list", 15*time.Second, map[string]any{}, &out, func(err error) {
 		st.loading = false
 		if err != nil {
-			// Loaded, so the next try waits for a reconnect, not the next frame.
-			st.loaded = !errors.Is(err, ErrRoomHostOffline)
+			// Loaded, so the next try does not come with the next frame.
+			if st.loaded = !errors.Is(err, ErrRoomHostOffline); st.loaded {
+				st.again.failed(c.host.PostUIUpdate, "rooms", func() {
+					if !st.loading {
+						c.load(sid)
+					}
+				})
+			}
 			return
 		}
 		st.loaded = true
+		st.again.answered()
 		seen := map[string]bool{}
 		for _, r := range out.Rooms {
 			seen[r.ID] = true
@@ -210,6 +219,7 @@ func (c *RoomsController) apply(sid string, r agentproto.Room) *RoomEntry {
 		st.rooms[r.ID] = e
 	}
 	e.Room, e.sent, e.Starting = c.named(sid, r), r, false
+	e.again.answered()
 	if e.watched {
 		c.fetchRecords(e)
 	}
@@ -384,7 +394,7 @@ func (c *RoomsController) Watch(key string) {
 
 // fetchRecords reads the records the app has not read yet, a frame at a time.
 func (c *RoomsController) fetchRecords(e *RoomEntry) {
-	if e.loading || e.Starting || e.ReadSeq >= e.LastSeq && !e.drafted {
+	if e.loading || e.Starting || e.again.waiting || e.ReadSeq >= e.LastSeq && !e.drafted {
 		return
 	}
 	e.loading = true
@@ -396,6 +406,10 @@ func (c *RoomsController) fetchRecords(e *RoomEntry) {
 	c.call(e.ServerID, "agent.room.delta", 30*time.Second, map[string]any{"room_id": e.ID, "after_seq": after}, &out, func(err error) {
 		e.loading = false
 		if err != nil {
+			if !errors.Is(err, ErrRoomHostOffline) {
+				// What shows the room asks with the next frame.
+				e.again.failed(c.host.PostUIUpdate, "room", c.host.InvalidateAllWindows)
+			}
 			return
 		}
 		if e.drafted && len(out.Records) > 0 {
@@ -513,6 +527,8 @@ type RoomOpenRequest struct {
 	// RuntimeMode is the permission mode of the members of a fresh room; one
 	// that opens from a chat has the chat's.
 	RuntimeMode string
+	// Issue is the task a fresh room works on.
+	Issue *agentproto.IssueRef
 	// Opener is the chat's own agent, the first member of a room that opens
 	// from a chat. Its computer knows it; it is only for Expect.
 	Opener RoomWith
@@ -540,6 +556,9 @@ func (c *RoomsController) openPayload(in RoomOpenRequest) (string, map[string]an
 	}
 	if in.RuntimeMode != "" {
 		payload["runtime_mode"] = in.RuntimeMode
+	}
+	if in.Issue != nil {
+		payload["issue"] = in.Issue
 	}
 	if in.SessionID != "" {
 		sid, payload["session_id"] = c.host.SplitServerEntityID(in.SessionID)

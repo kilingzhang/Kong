@@ -24,13 +24,15 @@ const maxReplyBytes = 256 << 20
 type callOptions struct {
 	nodeID    string
 	forwarded bool
-	omitIndex bool
 	// local sends a node client's request to its own server, for the
 	// client's session itself.
 	local bool
 	// idempotencyKey is sent with a request that is not idempotent by
 	// itself, so its one retry cannot apply it twice.
 	idempotencyKey string
+	// firstSent is when a request whose stream broke was first sent, set on
+	// its retry.
+	firstSent time.Time
 	// zstd offers a compressed reply.
 	zstd bool
 }
@@ -106,7 +108,9 @@ func (c *Client) CallForwarded(ctx context.Context, method string, params any, o
 type ForwardedReply struct {
 	Status int
 	Header http.Header
-	Body   io.ReadCloser
+	// Size is the length of Body, or -1 when the peer did not say.
+	Size int64
+	Body io.ReadCloser
 }
 
 // forwardedHeader keeps the reply headers a forwarder passes on. A
@@ -130,14 +134,14 @@ func forwardedHeader(h http.Header) http.Header {
 // idempotent by itself, passed on so the peer answers a retry from the first
 // result. acceptZstd passes on the caller's offer of a compressed reply,
 // which then reaches the caller as the peer sent it.
-func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string, acceptZstd bool) (_ ForwardedReply, err error) {
+func (c *Client) Forward(ctx context.Context, method string, body []byte, idempotencyKey string, acceptZstd bool) (_ ForwardedReply, err error) {
 	spec := methodSpec(method)
-	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey, zstd: acceptZstd}
+	o := callOptions{forwarded: true, idempotencyKey: idempotencyKey, zstd: acceptZstd}
 	budget := c.budgetOf(spec)
 	if dl, ok := ctx.Deadline(); ok {
 		budget = max(time.Until(dl), time.Millisecond)
 	}
-	started, clock := time.Now(), c.newClock(ctx, budget, "")
+	started, clock := time.Now(), c.methodClock(ctx, spec, budget, "")
 	timing := &RequestTiming{}
 	// An answered request ends when the caller has read and closed the
 	// reply, so a reply that arrives slowly counts toward its time.
@@ -163,6 +167,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 			done(err, false)
 			return ForwardedReply{}, err
 		}
+		sent := time.Now()
 		resp, err := c.sessionHTTP().Do(req)
 		if err == nil {
 			answered = true
@@ -185,13 +190,14 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 				timing.ReplyBytes = body.n
 				c.observeRequest("", spec, started, budget, timing, err)
 			}
-			return ForwardedReply{Status: resp.StatusCode, Header: forwardedHeader(resp.Header), Body: body}, nil
+			return ForwardedReply{Status: resp.StatusCode, Header: forwardedHeader(resp.Header), Size: resp.ContentLength, Body: body}, nil
 		}
 		err = clock.exchangeError(err, timing)
 		if attempt > 0 || !c.mayRetry(clock, spec, o, err) {
 			done(err, false)
 			return ForwardedReply{}, err
 		}
+		o.noteBrokenStream(sent, err)
 	}
 }
 
@@ -275,6 +281,14 @@ func (c *Client) mayRetry(clock *requestClock, spec kongproto.MethodSpec, o call
 	return true
 }
 
+// noteBrokenStream marks the retry of a request sent at sent whose stream
+// broke: the receiver may have run it. One that answered restarting did not.
+func (o *callOptions) noteBrokenStream(sent time.Time, err error) {
+	if apiErr, ok := kongproto.AsAPIError(err); ok && apiErr.Code == kongproto.ErrCodeLinkLost {
+		o.firstSent = sent
+	}
+}
+
 // errClientClosed answers a request sent on a client that was closed.
 func errClientClosed() *kongproto.APIError {
 	return &kongproto.APIError{Code: kongproto.ErrCodeCancelled, Status: 499, Message: "client closed"}
@@ -307,7 +321,7 @@ func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string
 		body, compressed = compressBody(body)
 	}
 	spec := methodSpec(method)
-	ctx := clock.openingStream(meshconn.WithLane(clock.ctx, spec.Lane))
+	ctx := clock.openingStream(meshconn.WithLane(clock.ctx, spec.DataLane(int64(len(body)))))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+c.endpointHostHeader()+kongproto.RPCPathPrefix+method, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -329,12 +343,13 @@ func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string
 	}
 	if o.forwarded {
 		req.Header.Set(kongproto.HeaderForwarded, "1")
-	}
-	if o.omitIndex {
 		req.Header.Set(kongproto.HeaderOmitIndex, "1")
 	}
 	if o.idempotencyKey != "" {
 		req.Header.Set(kongproto.HeaderIdempotencyKey, o.idempotencyKey)
+	}
+	if !o.firstSent.IsZero() {
+		req.Header.Set(kongproto.HeaderFirstSentMs, strconv.FormatInt(time.Since(o.firstSent).Milliseconds(), 10))
 	}
 	if o.zstd {
 		OfferZstd(req.Header)
@@ -396,23 +411,26 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 		wait, stop := cancelOnly(ctx)
 		defer stop()
 		data, err = c.shared(wait, node+"\x00"+method+"\x00"+string(body), timing, func(ctx context.Context, t *RequestTiming) (json.RawMessage, error) {
-			clock := c.newClock(ctx, budget, node)
+			clock := c.methodClock(ctx, spec, budget, node)
 			defer clock.end()
 			data, _, err := c.guardedSend(clock, o, node, spec, body, time.Now(), t)
 			return data, err
 		})
 	} else {
-		clock := c.newClock(ctx, budget, node)
-		defer clock.end()
-		if spec.Ordered {
+		if spec.Order != "" {
+			// The budget starts with the turn: those before it have budgets of
+			// their own.
 			stage = "ordered_wait"
-			select {
-			case <-c.ordered:
-				defer func() { c.ordered <- struct{}{} }()
-			case <-clock.ctx.Done():
-				return nil, contextError(clock.ctx)
+			wait := c.methodClock(ctx, spec, 0, node)
+			defer wait.end()
+			pass, err := c.turns.Take(wait.ctx, node+"\x00"+spec.Order)
+			if err != nil {
+				return nil, contextError(wait.ctx)
 			}
+			defer pass()
 		}
+		clock := c.methodClock(ctx, spec, budget, node)
+		defer clock.end()
 		data, stage, err = c.guardedSend(clock, o, node, spec, body, started, timing)
 	}
 	if err != nil {
@@ -437,11 +455,13 @@ func (c *Client) guardedSend(clock *requestClock, o callOptions, node string, sp
 	}
 	timing.Queued = time.Since(started)
 	for attempt := 0; ; attempt++ {
+		sent := time.Now()
 		data, stage, err := c.sendOnce(clock, o, spec.Name, body, started, timing)
 		if err == nil || attempt > 0 || stage == "response_error" && !isRestarting(err) || !c.mayRetry(clock, spec, o, err) {
 			done(err, stage == "response_error")
 			return data, stage, err
 		}
+		o.noteBrokenStream(sent, err)
 	}
 }
 

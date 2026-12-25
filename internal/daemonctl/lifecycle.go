@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"kong/internal/kongproto"
@@ -90,8 +91,13 @@ func isTestBinaryName(path string) bool {
 	return strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe")
 }
 
+// IsTestProcess reports whether this is a Go test binary, whatever it is called.
+func IsTestProcess() bool {
+	return flag.Lookup("test.v") != nil || (len(os.Args) > 0 && isTestBinaryName(os.Args[0]))
+}
+
 func refusesProductionTestServer(cfg Config) bool {
-	testProcess := len(os.Args) > 0 && isTestBinaryName(os.Args[0])
+	testProcess := IsTestProcess()
 	testExecutable := isTestBinaryName(cfg.Executable)
 	if !testProcess && !testExecutable {
 		return false
@@ -574,6 +580,7 @@ func nativeServerEnv(exePath string) map[string]string {
 		subdirs []string
 	}{
 		{envName: "MYGO_NATIVE_REMOTEHOST", libName: "libRemotehost.dylib", subdirs: []string{"Frameworks"}},
+		{envName: "MYGO_NATIVE_SCREENWATCH", libName: "libScreenwatch.dylib", subdirs: []string{"Frameworks"}},
 		{envName: "MYGO_NATIVE_APPLECLOUD", libName: "libApplecloud.dylib", subdirs: []string{"Frameworks"}},
 		{envName: "MYGO_NATIVE_IROHP2P", libName: irohLib, subdirs: []string{"", "lib", "Resources", "Frameworks"}},
 	}

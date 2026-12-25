@@ -61,6 +61,9 @@ type Host interface {
 	BotWorkSessions(serverID, botID string) []WorkSession
 	// OpenWorkSession opens one of a Bot's work sessions in the Sessions workbench.
 	OpenWorkSession(qualifiedSessionID string)
+	// OpenSessionAnywhere opens the user's session with this ID, whichever
+	// computer it is on.
+	OpenSessionAnywhere(rawSessionID string)
 	// StopWorkSession interrupts the running turn of a Bot's work session.
 	StopWorkSession(qualifiedSessionID string)
 	// SetWorkSessionShowInSessions moves a Bot's work session into or back out of Sessions.
@@ -79,14 +82,17 @@ type Host interface {
 	InMeeting() bool
 	// ShownChat is the Bot's chat the user looks at, "" for none.
 	ShownChat() string
-	// Doing says what a Bot does in its chat right now, in a few words, and
-	// whether it only thinks.
-	Doing(chatSessionID string) (step string, thinking bool)
+	// BotNow says what goes on in a Bot's chat.
+	BotNow(chatSessionID string) kit.BotNow
 	// RenderMarkdown draws text the way the chats show it.
 	RenderMarkdown(c *ui.Context, source string)
 	// OpenFile shows a Bot's file beside its chat, where the user can edit it.
 	// folder is the Bot's, on serverID.
 	OpenFile(serverID, folder, name string)
+	// Photo is a picture at path on serverID, nil until it is loaded, and
+	// OpenPhotos shows such pictures large.
+	Photo(serverID, path string) ui.ImageSource
+	OpenPhotos(serverID string, paths []string, index int)
 	// PickPicture asks the user for one image file and returns its bytes.
 	PickPicture(onPick func(data []byte))
 	QueueToast(kind, title, detail string)
@@ -125,6 +131,7 @@ type Controller struct {
 	choose  chooseState
 	agent   agentState
 	checkIn checkInState
+	voice   voiceState
 	confirm confirmState
 	prompt  promptState
 	apps    appsState
@@ -150,6 +157,9 @@ func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
 	}
 	if ctl.agent.open {
 		ctl.renderAgent(c, p)
+	}
+	if ctl.voice.open {
+		ctl.renderVoice(c, p)
 	}
 	if ctl.checkIn.open {
 		ctl.renderCheckIn(c, p)

@@ -9,6 +9,7 @@ import (
 	"kong/internal/kongproto"
 	"sync"
 	"testing"
+	"time"
 )
 
 type privacyFakeBackend struct {
@@ -27,6 +28,9 @@ type privacyFakeBackend struct {
 func (f *privacyFakeBackend) SetPrivacyMode(_ context.Context, mode kongproto.RemoteHostPrivacyMode) (kongproto.RemoteHostPrivacyState, error) {
 	f.pmu.Lock()
 	defer f.pmu.Unlock()
+	if mode == "" {
+		return kongproto.RemoteHostPrivacyState{Mode: f.mode, HostMuted: f.muted, SupportedModes: f.supportedModes}, nil
+	}
 	f.setModeCalls = append(f.setModeCalls, mode)
 	if f.modeErr != nil {
 		return kongproto.RemoteHostPrivacyState{Mode: f.mode, SupportedModes: f.supportedModes}, f.modeErr
@@ -45,6 +49,21 @@ func (f *privacyFakeBackend) SetPrivacyMode(_ context.Context, mode kongproto.Re
 		HostMuted:      f.muted,
 		SupportedModes: modes,
 	}, nil
+}
+
+// escape ends the privacy screen the way the native side does on the escape
+// keys: by itself, without a call from the server.
+func (f *privacyFakeBackend) escape() {
+	f.pmu.Lock()
+	defer f.pmu.Unlock()
+	f.mode = kongproto.RemoteHostPrivacyOff
+	f.muted = false
+}
+
+func (ps *remoteHostPrivacyState) watched() bool {
+	ps.opMu.Lock()
+	defer ps.opMu.Unlock()
+	return ps.escapeWatched
 }
 
 func (f *privacyFakeBackend) SetHostAudioMute(_ context.Context, muted bool) error {
@@ -354,13 +373,27 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 	if err != nil || leaseID == "" {
 		t.Fatalf("ControlAcquire failed: %v", err)
 	}
-	mgr.NotifyLocalPrivacyEscape()
+	pBackend.escape()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, leases := mgr.Busy(); leases == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("control did not end after the person at the computer ended the privacy screen")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	st, _ = mgr.PrivacyStatus(local)
 	if st.Mode != kongproto.RemoteHostPrivacyOff || st.HostMuted || st.GuardActive {
 		t.Fatalf("expected escape to clear privacy state, got %+v", st)
 	}
-	if _, leases := mgr.Busy(); leases != 0 {
-		t.Fatalf("expected escape to release control leases, got %d", leases)
+	// The privacy screen can be turned on again, and is watched again.
+	if _, err := mgr.SetPrivacyMode(context.Background(), local, kongproto.RemoteHostPrivacyCurtain, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ps := privacyStateFor(mgr); !ps.watched() {
+		t.Fatal("the privacy screen is not watched after it was turned on again")
 	}
 
 	// LockScreen must restore privacy before locking.

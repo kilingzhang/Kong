@@ -142,9 +142,9 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 	}
 
 	// 3. ClaudeRuntimePluginDirs exposes the synthesized .agents view without shadowed skills.
-	pluginDirs := svc.ClaudeRuntimePluginDirs(repoDir)
-	if len(pluginDirs) != 1 {
-		t.Fatalf("expected [agentsView], got %v", pluginDirs)
+	pluginDirs, err := svc.ClaudeRuntimePluginDirs(repoDir)
+	if err != nil || len(pluginDirs) != 1 {
+		t.Fatalf("expected [agentsView], got %v, %v", pluginDirs, err)
 	}
 	agentsView := pluginDirs[0]
 	if _, err := os.Stat(filepath.Join(agentsView, ".claude-plugin", "plugin.json")); err != nil {

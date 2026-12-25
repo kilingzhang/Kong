@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,8 +19,7 @@ import (
 // CSV Table View
 // ============================================================================
 
-func (fp *filePreviewPane) resetCSVState(data *csvPreviewData) {
-	fp.richView.csvData = data
+func (fp *filePreviewPane) resetCSVState() {
 	fp.richView.csvSort = ui.SortOrder{}
 	fp.richView.csvSortApplied = ui.SortOrder{}
 	fp.richView.csvSortAppliedOK = false
@@ -108,8 +108,11 @@ func (fp *filePreviewPane) csvRowText(row int) string {
 	return strings.Join(fp.richView.csvData.Rows[dataRow], "\t")
 }
 
+// applyCSVSort orders the rows as the reader chose, or leaves them as in the
+// file. Panes share what was read of the file, so the rows of that stay.
 func (fp *filePreviewPane) applyCSVSort() {
-	if fp.richView.csvData == nil || len(fp.richView.csvData.Columns) == 0 {
+	read := fp.richView.csvRead
+	if read == nil || len(read.Columns) == 0 {
 		return
 	}
 	sortOrder := fp.richView.csvSort
@@ -118,12 +121,16 @@ func (fp *filePreviewPane) applyCSVSort() {
 	}
 	col := -1
 	if strings.HasPrefix(sortOrder.Column, "c") {
-		if n, err := strconv.Atoi(strings.TrimPrefix(sortOrder.Column, "c")); err == nil && n >= 0 && n < len(fp.richView.csvData.Columns) {
+		if n, err := strconv.Atoi(strings.TrimPrefix(sortOrder.Column, "c")); err == nil && n >= 0 && n < len(read.Columns) {
 			col = n
 		}
 	}
+	fp.richView.csvData = read
 	if col >= 0 {
-		rows := fp.richView.csvData.Rows[fp.richView.csvData.headerOffset():]
+		sorted := *read
+		sorted.Rows = slices.Clone(read.Rows)
+		fp.richView.csvData = &sorted
+		rows := sorted.Rows[sorted.headerOffset():]
 		sort.SliceStable(rows, func(i, j int) bool {
 			a, b := "", ""
 			if col < len(rows[i]) {
@@ -137,6 +144,8 @@ func (fp *filePreviewPane) applyCSVSort() {
 			}
 			return csvCellLess(a, b)
 		})
+	}
+	if col >= 0 || fp.richView.csvSortApplied != sortOrder {
 		fp.richView.csvSelected = -1
 		fp.richView.csvSelection.Clear()
 	}
@@ -292,6 +301,9 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 	ready := player.Ready()
 	playing := player.Playing()
 	pos := player.Position()
+	if at := fp.mediaView.stream.resumeAt; at > 0 {
+		pos = at
+	}
 	dur := player.Duration()
 	muted := player.Muted()
 	loop := player.Loop()
@@ -343,10 +355,12 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 		})
 		// The exit transition can paint this scrubber after the element expires.
 		showThumb := scrub.Hovered() || playing || scrubbing
+		loaded := fp.loadedVideo()
 		scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 			trackH := float32(4)
 			ty := r.Y + (r.H-trackH)*0.5
 			pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.BorderStrong.Alpha(0.9), 2)
+			kit.DrawLoaded(pt, ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.Muted.Alpha(0.5), loaded)
 			var frac float32
 			if dur > 0 {
 				frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
@@ -361,6 +375,8 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 
 		ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
+
+		ex.renderVideoQuality(c, p, tx, blockID, fp)
 
 		muteLabel := tx.FilePreviewVideoMute()
 		if muted {
@@ -404,6 +420,7 @@ func (ex *Controller) renderFilePreviewVideoControls(c *ui.Context, args filePre
 
 func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreviewViewArgs) {
 	t, p, tx, blockID, fp := args.t, args.p, args.tx, args.blockID, args.fp
+	ex.followVideoLine(c, fp)
 	if fp.renderPlatformVideoView(ex, c, t, p, tx, blockID) {
 		return
 	}
@@ -458,7 +475,9 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 	wrap.Children(func() {
 		openLightbox := func() {
 			ex.host.OpenVideoLightbox(VideoLightboxOpts{
-				Title: displayName, Path: fp.videoSourcePath(), Size: fp.fileSize,
+				Title: displayName, WaitDetail: func(tx locales.Messages) string { return ex.videoWaitDetail(fp, tx) },
+				Loaded: fp.loadedVideo,
+				Path:   fp.videoSourcePath(), Size: fp.fileSize,
 				BlockID: blockID, BaseDir: fp.projectRoot, Borrowed: player,
 				OnReturn: func(muted, loop bool) {
 					fp.mediaView.videoMuted = muted
@@ -482,7 +501,7 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 					ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(kit.FontLabel).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
 				})
 			} else if !ready || buffering {
-				kit.RenderVideoWaiting(c, tx, buffering)
+				kit.RenderVideoWaiting(c, tx, buffering, ex.videoWaitDetail(fp, tx))
 			}
 		})
 		ex.renderFilePreviewVideoControls(c, args, player, openLightbox)

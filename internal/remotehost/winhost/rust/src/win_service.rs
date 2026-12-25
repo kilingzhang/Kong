@@ -1,6 +1,7 @@
 use crate::mygo::{
-    AppEntry, CaptureOptions, ClipboardSnapshot, Context, CursorState, Display, DisplayMode, Error,
-    Frame, Info, InputEvent, PrivacyState, SecurityState, Service, Stream, Window, WindowPlacement,
+    AppEntry, CaptureOptions, ClipboardSnapshot, Context, CursorState, Display, DisplayMode,
+    EncoderState, Error, Frame, Info, InputEvent, PrivacyState, SecurityState, Service, Stream,
+    StreamLimits, Window, WindowPlacement,
 };
 use crate::win_capture::start_capture_stream;
 use crate::win_clipboard::ClipboardManager;
@@ -60,11 +61,13 @@ impl Service for WinHostService {
         _ctx: &Context,
         encoder_id: String,
         opts: CaptureOptions,
+        limits: StreamLimits,
     ) -> Stream<Result<Frame, Error>> {
         start_capture_stream(
             Arc::clone(&self.closed),
             encoder_id,
             opts,
+            limits,
             Arc::clone(&self.encoders),
         )
     }
@@ -74,8 +77,8 @@ impl Service for WinHostService {
         Ok(())
     }
 
-    fn set_bitrate(&self, _ctx: &Context, encoder_id: String, bps: i64) -> Result<(), Error> {
-        self.encoders.set_bitrate(&encoder_id, bps);
+    fn hold(&self, _ctx: &Context, encoder_id: String, ms: i64) -> Result<(), Error> {
+        self.encoders.hold(&encoder_id, ms);
         Ok(())
     }
 
@@ -83,13 +86,14 @@ impl Service for WinHostService {
         &self,
         _ctx: &Context,
         encoder_id: String,
-        bps: i64,
-        max_fps: i64,
-        scale: f64,
+        limits: StreamLimits,
     ) -> Result<(), Error> {
-        self.encoders
-            .set_stream_limits(&encoder_id, bps, max_fps, scale);
+        self.encoders.set_stream_limits(&encoder_id, &limits);
         Ok(())
+    }
+
+    fn encoder(&self, _ctx: &Context, encoder_id: String) -> Result<EncoderState, Error> {
+        Ok(self.encoders.encoder(&encoder_id))
     }
 
     fn set_privacy_mode(&self, _ctx: &Context, mode: String) -> Result<PrivacyState, Error> {

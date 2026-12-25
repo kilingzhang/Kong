@@ -29,7 +29,7 @@ WINDOWS_PID=""
 WINDOWS_LOG=""
 WINDOWS_STATUS=""
 SIGN_HELPER=""
-REMOTEHOST_WORK=""
+SERVER_LIBS_WORK=""
 NOTARY_WORK=""
 
 step() {
@@ -199,8 +199,8 @@ cleanup() {
   if [ -n "$SIGN_HELPER" ]; then
     rm -rf "$SIGN_HELPER"
   fi
-  if [ -n "$REMOTEHOST_WORK" ]; then
-    rm -rf "$REMOTEHOST_WORK"
+  if [ -n "$SERVER_LIBS_WORK" ]; then
+    rm -rf "$SERVER_LIBS_WORK"
   fi
   if [ -n "$NOTARY_WORK" ]; then
     rm -rf "$NOTARY_WORK"
@@ -1151,12 +1151,9 @@ go tool mygo generate .
 go tool mygo vet .
 go run ./script/archlint --root "$REPO_ROOT"
 
-REMOTEHOST_DYLIB=""
-if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
-  REMOTEHOST_WORK="$(mktemp -d "${TMPDIR:-/tmp}/kong-release-remotehost.XXXXXX")"
-  REMOTEHOST_DYLIB="$REMOTEHOST_WORK/libRemotehost.dylib"
-  python3 "$SCRIPT_DIR/prepare-remotehost.py" "$REMOTEHOST_DYLIB"
-fi
+SERVER_LIBS_WORK="$(mktemp -d "${TMPDIR:-/tmp}/kong-release-server-libs.XXXXXX")"
+SERVER_LIBS="$SERVER_LIBS_WORK/libs"
+python3 "$SCRIPT_DIR/prepare-server-libs.py" "$SERVER_LIBS"
 
 if [ "$DO_PUBLISH" -eq 1 ]; then
   if [ "$SKIP_MESH_GATE" -eq 1 ]; then
@@ -1195,7 +1192,7 @@ go tool mygo build "${BUILD_ARGS[@]}"
 check_ios_upload
 
 step "Transforming Kong.app into slim Creation Mode split bundle"
-KONG_PREPARED_REMOTEHOST_DYLIB="$REMOTEHOST_DYLIB" \
+KONG_PREPARED_SERVER_LIBS="$SERVER_LIBS" \
   "$SCRIPT_DIR/build-creation-bundle.sh" --release --no-local-cache --skip-base-build --sign "$SIGN_ID" --out "$OUT_DIR/Kong.app"
 if [ ! -f "$OUT_DIR/$SRC_ARC_NAME" ]; then
   echo "error: expected external source archive at $OUT_DIR/$SRC_ARC_NAME" >&2
@@ -1226,7 +1223,7 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
   : >"$SERVER_TARBALLS_STATUS"
   (
     rc=0
-    KONG_PREPARED_REMOTEHOST_DYLIB="$REMOTEHOST_DYLIB" \
+    KONG_PREPARED_SERVER_LIBS="$SERVER_LIBS" \
       "$SCRIPT_DIR/build-server-tarballs.sh" --out-dir "$OUT_DIR" --sign "$SIGN_ID" || rc=$?
     printf '%d\n' "$rc" >"$SERVER_TARBALLS_STATUS"
     exit "$rc"
@@ -1254,7 +1251,7 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
   staple_macos
 else
   step "Building multi-arch standalone server tarballs"
-  KONG_PREPARED_REMOTEHOST_DYLIB="$REMOTEHOST_DYLIB" \
+  KONG_PREPARED_SERVER_LIBS="$SERVER_LIBS" \
     "$SCRIPT_DIR/build-server-tarballs.sh" --out-dir "$OUT_DIR" --sign "$SIGN_ID"
   if [ "$SKIP_WINDOWS" -eq 0 ]; then
     step "Building Windows amd64 release artifacts"

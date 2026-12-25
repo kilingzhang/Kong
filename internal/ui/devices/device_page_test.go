@@ -223,6 +223,39 @@ func TestDevicesPageListsEveryDeviceAndOpensItsPage(t *testing.T) {
 	}
 }
 
+// TestPhoneComputerPageOpensItsDesktop checks that the computer a phone goes
+// through offers its screen on its page like the others, and that a computer's
+// page for itself does not.
+func TestPhoneComputerPageOpensItsDesktop(t *testing.T) {
+	h, d := devicePageFixture(t)
+	h.sharesDesktop = true
+	h.hasIngress = true
+	h.subpage = DevicePageSubpage(localServerID)
+	tx := h.Msg()
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+		ui.Column(c).Fill().Background(bg).Padding(20, 14).Children(func() {
+			d.RenderDevicesSettings(c, p, card)
+		})
+	}, 390, 844)
+
+	h.desktop = true
+	tt.Frame()
+	if tt.HasText(tx.DevicesOpenDesktop()) {
+		t.Fatalf("this computer offers to open its own screen; texts=%v", tt.Texts())
+	}
+	h.desktop = false
+	tt.Frame()
+	if err := tt.Click(tx.DevicesOpenDesktop()); err != nil {
+		t.Fatalf("the phone's computer does not offer its screen: %v; texts=%v", err, tt.Texts())
+	}
+	if !slices.Equal(h.openedDesktopHosts, []string{localServerID}) {
+		t.Fatalf("opened %v, want the phone's computer", h.openedDesktopHosts)
+	}
+	saveDeviceRender(t, tt, "phone-computer-page")
+}
+
 // The status button's popover lists every device with what it does, and
 // opens a device's page (docs/specs/devices.md 3.7).
 func TestStatusPopoverListsDevices(t *testing.T) {

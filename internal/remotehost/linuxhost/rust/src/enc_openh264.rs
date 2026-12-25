@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-//! Software video fallback (`dlopen` OpenH264 / x264 with 0.5s GOP), pure-Rust
+//! Software video fallback (`dlopen` OpenH264 / x264), pure-Rust
 //! baseline JPEG/PNG encoding, BT.709 color conversion, and stateful Annex-B to
 //! ISO/IEC 14496-15 (`avcC`/`hvcC` + 4-byte length-prefixed NAL) framing.
 
@@ -368,10 +368,9 @@ pub fn bgra_to_i420_bt709(
     }
 }
 
-/// Computes software fallback GOP length (0.5s per spec §7.3).
-pub fn software_gop_frames(fps: u32) -> u32 {
-    (fps.clamp(1, 144) / 2).max(1)
-}
+/// Pictures from one full picture to the next. A viewer asks for one when it
+/// needs it, and any other only costs the road.
+const LONGEST_GOP: u32 = 3000;
 
 // ============================================================================
 // Pure-Rust baseline PNG & JPEG encoders (zero libpng/libjpeg dependency)
@@ -930,7 +929,7 @@ impl OpenH264Encoder {
             param.f_max_frame_rate = fps as f32;
             param.i_spatial_layer_num = 1;
             param.i_temporal_layer_num = 1;
-            param.ui_intra_period = software_gop_frames(fps);
+            param.ui_intra_period = LONGEST_GOP;
             param.b_enable_frame_skip = false;
             param.s_spatial_layers[0].i_video_width = w as c_int;
             param.s_spatial_layers[0].i_video_height = h as c_int;
@@ -1092,12 +1091,5 @@ mod tests {
         let jpg = encode_bgra_to_jpeg(&bgra, 16, 16, 64, 0.85).unwrap();
         assert_eq!(&jpg[..2], &[0xff, 0xd8]);
         assert_eq!(&jpg[jpg.len() - 2..], &[0xff, 0xd9]);
-    }
-
-    #[test]
-    fn software_gop_is_half_second() {
-        assert_eq!(software_gop_frames(60), 30);
-        assert_eq!(software_gop_frames(30), 15);
-        assert_eq!(software_gop_frames(1), 1);
     }
 }

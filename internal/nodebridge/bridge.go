@@ -2,8 +2,6 @@ package nodebridge
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,7 +10,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,14 +86,6 @@ type deviceLoopbackProxy struct {
 	baseURL   string // http://localhost:<port> (secure context in WKWebView)
 }
 
-type mediaProxyInstance struct {
-	ln        net.Listener
-	srv       *http.Server
-	addr      string
-	token     string
-	transport kongrpc.ClientTransportCache
-}
-
 // Bridge unifies all client-side on-demand loopback HTTP/WebSocket bridges
 // (target-node localhost:<port> web apps, remote device hub streams, and
 // AVPlayer media Range downloads) over a single ingress Gateway connection with
@@ -108,6 +97,7 @@ type Bridge struct {
 	deviceHTML    string
 	onDeviceEvent func(nodeID string, ev DeviceViewerEvent)
 	media         *mediaProxyInstance
+	lines         lineMeter
 	acceptLang    atomic.Pointer[string]
 }
 
@@ -335,6 +325,13 @@ func (inst *loopbackPortProxy) httpTransport(cli *kongrpc.Client) *http.Transpor
 
 func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProvider) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The app behind the port is told "localhost" whatever the page called
+		// it, so its own check of the name cannot work. Its check of the page's
+		// Origin can: that goes along unchanged.
+		if !addressedToThisComputer(r) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
 		cli := gateway()
 		if cli == nil {
 			http.Error(w, "gateway server is disconnected", http.StatusBadGateway)
@@ -427,6 +424,10 @@ func (inst *deviceLoopbackProxy) httpTransport(cli *kongrpc.Client) *http.Transp
 
 func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProvider) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !fromOwnPage(r) {
+			http.Error(w, "forbidden page", http.StatusForbidden)
+			return
+		}
 		cleanPath := path.Clean(r.URL.Path)
 		switch {
 		case cleanPath == "/viewer":
@@ -435,6 +436,7 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 			b.mu.Unlock()
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 			_, _ = io.WriteString(w, html)
 			return
 
@@ -561,91 +563,6 @@ func proxyNodeWebSocket(w http.ResponseWriter, r *http.Request, req nodeWSProxyR
 			}
 		},
 	})
-}
-
-func (m *mediaProxyInstance) httpTransport(cli *kongrpc.Client) *http.Transport {
-	return m.transport.Get(cli, 8, 0)
-}
-
-// MediaStreamURL returns an on-demand local HTTP Range URL for streaming a
-// media file stored on any node in the mesh through the single Gateway connection.
-func (b *Bridge) MediaStreamURL(gateway GatewayProvider, nodeID, remotePath string) string {
-	pth := strings.TrimSpace(remotePath)
-	if pth == "" || gateway == nil || gateway() == nil {
-		return ""
-	}
-	b.mu.Lock()
-	if b.media == nil {
-		var rawTok [24]byte
-		if _, err := rand.Read(rawTok[:]); err != nil {
-			b.mu.Unlock()
-			return ""
-		}
-		tok := hex.EncodeToString(rawTok[:])
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			b.mu.Unlock()
-			return ""
-		}
-		mediaInst := &mediaProxyInstance{ln: ln, addr: ln.Addr().String(), token: tok}
-		mux := http.NewServeMux()
-		mux.HandleFunc("/m/", func(w http.ResponseWriter, r *http.Request) {
-			rest := strings.TrimPrefix(r.URL.Path, "/m/")
-			gotTok, _, ok := strings.Cut(rest, "/")
-			if !ok || gotTok != tok {
-				http.NotFound(w, r)
-				return
-			}
-			cli := gateway()
-			if cli == nil {
-				http.Error(w, "gateway disconnected", http.StatusBadGateway)
-				return
-			}
-			nid := normalizeNodeTarget(r.URL.Query().Get("node_id"))
-			rpPath := strings.TrimSpace(r.URL.Query().Get("path"))
-			if rpPath == "" {
-				http.Error(w, "path is required", http.StatusBadRequest)
-				return
-			}
-			if isLocalToGateway(cli, nid) {
-				_ = cli.ProxyMediaDownload(r.Context(), w, r, rpPath)
-				return
-			}
-			// Forward Range media request to target mesh node via ingress proxy.
-			upPath := upstreamPathForClient(cli, nid, "/api/fs/download")
-			q := url.Values{}
-			q.Set("path", rpPath)
-			rp := &httputil.ReverseProxy{
-				Transport: mediaInst.httpTransport(cli),
-				Director: func(req *http.Request) {
-					req.URL.Scheme = "http"
-					req.URL.Host = "localhost"
-					req.Host = "localhost"
-					req.URL.Path = upPath
-					req.URL.RawQuery = q.Encode()
-					cli.PrepareNodeHTTPRequest(req)
-				},
-			}
-			rp.ServeHTTP(w, r)
-		})
-		mediaInst.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-		b.media = mediaInst
-		go func() { _ = mediaInst.srv.Serve(ln) }()
-	}
-	addr := b.media.addr
-	tok := b.media.token
-	b.mu.Unlock()
-
-	baseName := filepath.Base(pth)
-	if baseName == "" || baseName == "." || baseName == "/" {
-		baseName = "media.bin"
-	}
-	q := url.Values{}
-	if norm := normalizeNodeTarget(nodeID); norm != "" {
-		q.Set("node_id", norm)
-	}
-	q.Set("path", pth)
-	return "http://" + addr + "/m/" + tok + "/" + url.PathEscape(baseName) + "?" + q.Encode()
 }
 
 // LoopbackPortCount returns the number of active ephemeral loopback port listeners.

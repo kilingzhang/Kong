@@ -54,7 +54,7 @@ type Options struct {
 	ModelCatalog                   []agentproto.ModelOption               // Optional static/discovered model list.
 	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error)
-	PluginDirsProvider             func(cwd string) []string // Optional read-only synthesized --plugin-dir provider.
+	PluginDirsProvider             func(cwd string) ([]string, error) // Optional read-only synthesized --plugin-dir provider.
 	ProbeFunc                      agentproto.ClaudeProbeFunc
 	OnStatusChanged                func(agentproto.ClaudeStatus)
 	WaitForFirstProbeOnBoot        bool
@@ -97,7 +97,7 @@ type Driver struct {
 	modelCatalog            []agentproto.ModelOption
 	skillCatalog            func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	skillCatalogInst        func(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error)
-	pluginDirs              func(cwd string) []string
+	pluginDirs              func(cwd string) ([]string, error)
 	onRateLimitEvent        func(raw json.RawMessage)
 	onRateLimitEventInst    func(providerInstanceID string, raw json.RawMessage)
 	onUnreadSteer           func(sessionID string, req agentsvc.ProviderTurnRequest)
@@ -408,10 +408,11 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alwaysThinkingCopy = &v
 	}
 
-	devInstr := strings.TrimSpace(cfg.DeveloperInstructions)
+	devInstr, systemPrompt := strings.TrimSpace(cfg.DeveloperInstructions), ""
 	if d.svc != nil && strings.TrimSpace(cfg.SessionID) != "" {
 		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
 			devInstr = d.svc.ComposeSessionDeveloperInstructions(sess, proj, devInstr)
+			systemPrompt = d.svc.BotCharacter(sess)
 		}
 	}
 
@@ -430,6 +431,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alwaysThinking:        alwaysThinkingCopy,
 		ultracode:             cfg.Profile.Ultracode || strings.EqualFold(strings.TrimSpace(cfg.Profile.ServiceTier), "ultracode"),
 		developerInstr:        devInstr,
+		systemPrompt:          systemPrompt,
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		extraEnv:              maps.Clone(cfg.ExtraEnv),
 		attachedWorkspace:     cfg.AttachedWorkspace != nil,
@@ -697,13 +699,13 @@ func (d *Driver) RestartRuntime(force bool) (restarted bool, deferred bool) {
 }
 
 func (d *Driver) runtimePluginDirs(cwd string) []string {
+	var dirs []string
 	if d != nil && d.pluginDirs != nil {
-		return d.pluginDirs(cwd)
+		dirs, _ = d.pluginDirs(cwd)
+	} else if d != nil && d.svc != nil {
+		dirs, _ = d.svc.ClaudeRuntimePluginDirs(cwd)
 	}
-	if d != nil && d.svc != nil {
-		return d.svc.ClaudeRuntimePluginDirs(cwd)
-	}
-	return nil
+	return dirs
 }
 
 // Close terminates all active Claude sessions and their process groups.

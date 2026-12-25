@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -44,24 +43,33 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 	// request. The calls run at once, outside the mesh locks; the probe's short
 	// budget in the method table keeps a slow device from holding the choice.
 	peers := s.transports.peerHub.taskDevicePeers(requirements, projectHost)
-	var probes sync.WaitGroup
-	choices := make([]taskDeviceChoice, len(peers))
-	for i, peer := range peers {
-		probes.Go(func() {
+	probes, cancel := context.WithCancel(ctx)
+	defer cancel()
+	answers := make(chan taskDeviceChoice, len(peers))
+	for _, peer := range peers {
+		go func() {
 			var sample kongproto.DeviceResources
-			err := peer.client.Call(ctx, "mesh.device.resources", struct{}{}, &sample)
-			if err == nil && requirements.MatchesResources(sample) {
-				choices[i] = taskDeviceChoice{id: peer.id, activeTurns: sample.ActiveTurns}
+			err := peer.client.Call(probes, "mesh.device.resources", struct{}{}, &sample)
+			if err != nil || !requirements.MatchesResources(sample) {
+				answers <- taskDeviceChoice{}
+				return
 			}
-		})
+			answers <- taskDeviceChoice{id: peer.id, activeTurns: sample.ActiveTurns}
+		}()
 	}
-	probes.Wait()
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	for _, choice := range choices {
-		if choice.preferredTo(best) {
-			best = choice
+	for range peers {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case choice := <-answers:
+			if choice.id != "" && choice.activeTurns == 0 {
+				// None is freer than this one, and the first to say so is the
+				// quickest to reach.
+				return choice.id, nil
+			}
+			if choice.preferredTo(best) {
+				best = choice
+			}
 		}
 	}
 	if best.id == "" {

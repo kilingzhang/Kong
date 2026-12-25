@@ -3,6 +3,7 @@
 package botbrowser
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -340,21 +341,35 @@ func (t *tab) step(ctx context.Context, method string, params any) error {
 }
 
 func (t *tab) eval(ctx context.Context, expression string, out any) error {
+	_, err := t.evaluate(ctx, expression, out)
+	return err
+}
+
+// evaluate is eval that also tells what the expression threw.
+func (t *tab) evaluate(ctx context.Context, expression string, out any) (threw string, err error) {
 	world, err := t.isolated(ctx, nodeRef{session: t.session})
 	if err != nil {
-		return err
+		return "", err
 	}
 	var got struct {
 		Result struct {
 			Value any `json:"value"`
 		} `json:"result"`
+		Threw struct {
+			Text      string `json:"text"`
+			Exception struct {
+				Description string `json:"description"`
+			} `json:"exception"`
+		} `json:"exceptionDetails"`
 	}
 	if out != nil {
 		got.Result.Value = out
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	return t.call(ctx, "Runtime.evaluate", map[string]any{"expression": expression, "contextId": world, "returnByValue": true, "awaitPromise": true}, &got)
+	err = t.call(ctx, "Runtime.evaluate", map[string]any{"expression": expression, "contextId": world, "returnByValue": true, "awaitPromise": true}, &got)
+	threw, _, _ = strings.Cut(cmp.Or(got.Threw.Exception.Description, got.Threw.Text), "\n")
+	return threw, err
 }
 
 func (s *Screen) click(ctx context.Context, t *tab, st Step) error {

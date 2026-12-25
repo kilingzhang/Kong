@@ -162,7 +162,7 @@ func (s *Service) askBotWatchApp(ctx context.Context, t agentproto.BotTrigger) (
 	if err != nil {
 		return "", err
 	}
-	a, ok := agentproto.FindBotApp(apps, t.App)
+	a, ok := agentproto.FindBotApp(s.knownApps(apps), t.App)
 	if !ok {
 		return "", fmt.Errorf("%s is not among the apps", t.App)
 	}
@@ -170,14 +170,14 @@ func (s *Service) askBotWatchApp(ctx context.Context, t agentproto.BotTrigger) (
 	if err != nil {
 		return "", err
 	}
-	info, err := s.bots.apps.Tool(ctx, a.ID, acc, t.AppTool)
+	info, err := s.appTool(ctx, a, acc, t.AppTool)
 	if err != nil {
 		return "", err
 	}
 	if !info.SaysReads {
 		return "", fmt.Errorf("%s changes things, so it cannot be watched", t.AppTool)
 	}
-	out, err := s.bots.apps.Call(ctx, "", a.ID, acc, t.AppTool, t.AppInput)
+	out, err := s.callApp(ctx, "", a.ID, acc, t.AppTool, t.AppInput)
 	if err != nil {
 		return "", err
 	}

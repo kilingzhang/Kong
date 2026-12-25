@@ -128,6 +128,21 @@ type SubsystemHost interface {
 	ScheduledTasks() *agentchat.ScheduledTasksController
 	Bots() *agentchat.BotsController
 	Rooms() *agentchat.RoomsController
+	Issues() *agentchat.IssuesController
+	// ShownIssue is the task the Tasks page shows in place of its list, and
+	// ShowTasksPage turns to the page with a task, or with the list for "".
+	ShownIssue() string
+	ShowTasksPage(issueID string)
+	// ShowSchedulesPage turns to the page of the scheduled tasks.
+	ShowSchedulesPage()
+	// TasksCalled are the tasks that a word after an @ can mean.
+	TasksCalled(word string) []TaskOffer
+	// TaskStepActs are what a chat offers next to a step in which its agent
+	// changed a task: to open the task, and to take the change back.
+	TaskStepActs(sessionID string, step TaskStep) (open, undo func())
+	// RenderDraftTask draws the task a new chat is for below its message box,
+	// where no header shows it.
+	RenderDraftTask(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, height float32)
 	// RenderRoomPane draws the room a chat block shows.
 	RenderRoomPane(c *ui.Context, opts RoomPaneOpts)
 	// RenderRoomMemberLine names the room a session is a member of, if any.
@@ -166,7 +181,7 @@ type WorkspaceHost interface {
 	CompactSidebarOpen() bool
 	SetCompactSidebarOpen(open bool)
 	PhoneOnSessionList() bool
-	SetPhoneOnSessionList(on bool)
+	ShowPhoneSessions()
 	EnterPhoneThreadView()
 	ToggleSidebar()
 	UpdateViewportProfile(c *ui.Context) kit.ViewportProfile

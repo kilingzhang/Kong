@@ -15,7 +15,7 @@ func (v *remoteHostViewer) keyframeLeftQueue(frame kongproto.RemoteHostFrame) {
 		return
 	}
 	v.mu.Lock()
-	v.kfPending = false
+	v.kfPending, v.kfLeftAt = false, time.Now()
 	if !v.diag.kfWaitStart.IsZero() {
 		if waitUs := time.Since(v.diag.kfWaitStart).Microseconds(); waitUs > v.diag.kfWaitUsMax {
 			v.diag.kfWaitUsMax = waitUs
@@ -43,6 +43,14 @@ func remoteHostKeyframeThrottle(rttMs int64) time.Duration {
 		}
 	}
 	return throttle
+}
+
+// remoteHostKeyframeArrives is how long after a full picture has left the viewer
+// may still ask for one without knowing of it: what gets lost on the way comes a
+// round trip later, when it was asked for. Another full picture would begin all
+// of that again.
+func remoteHostKeyframeArrives(rttMs int64) time.Duration {
+	return min(time.Duration(rttMs)*time.Millisecond*9/4, 900*time.Millisecond)
 }
 
 // remoteHostKeyframePendingLimit bounds how long one honored keyframe request
@@ -75,6 +83,17 @@ func (v *remoteHostViewer) isClosed() bool {
 	}
 }
 
+// roundTripMs returns the round trip of the road to the viewer, 0 when unknown.
+func (v *remoteHostViewer) roundTripMs() int64 {
+	v.mu.Lock()
+	sender := v.rtp
+	v.mu.Unlock()
+	if sender == nil {
+		return 0
+	}
+	return sender.RoundTrip().Milliseconds()
+}
+
 func (v *remoteHostViewer) maybeRetryWaitIDR(now time.Time) {
 	if v == nil || v.isClosed() {
 		return
@@ -84,16 +103,11 @@ func (v *remoteHostViewer) maybeRetryWaitIDR(now time.Time) {
 		v.mu.Unlock()
 		return
 	}
-	rtpSender := v.rtp
 	kfPending := v.kfPending
 	lastReq := v.lastKeyframeReq
 	waitSince := v.waitIDRSince
 	v.mu.Unlock()
-
-	var rttMs int64
-	if rtpSender != nil {
-		rttMs = rtpSender.LastRTTMs()
-	}
+	rttMs := v.roundTripMs()
 	if !kfPending {
 		if lastReq.IsZero() || now.Sub(lastReq) >= remoteHostKeyframeThrottle(rttMs) {
 			v.requestKeyframe("qdrop")
@@ -113,14 +127,7 @@ func (v *remoteHostViewer) requestKeyframe(source string) {
 	if v == nil || v.isClosed() {
 		return
 	}
-	v.mu.Lock()
-	rtpSender := v.rtp
-	v.mu.Unlock()
-
-	var rttMs int64
-	if rtpSender != nil {
-		rttMs = rtpSender.LastRTTMs()
-	}
+	rttMs := v.roundTripMs()
 	throttle := remoteHostKeyframeThrottle(rttMs)
 
 	v.mu.Lock()
@@ -130,7 +137,9 @@ func (v *remoteHostViewer) requestKeyframe(source string) {
 		v.mu.Unlock()
 		return
 	}
-	if !v.lastKeyframeReq.IsZero() && now.Sub(v.lastKeyframeReq) < throttle {
+	// What was thrown away here is known to be missing after the last full one.
+	unaware := source != "qdrop" && now.Sub(v.kfLeftAt) < remoteHostKeyframeArrives(rttMs)
+	if unaware || !v.lastKeyframeReq.IsZero() && now.Sub(v.lastKeyframeReq) < throttle {
 		v.mu.Unlock()
 		return
 	}
@@ -138,9 +147,18 @@ func (v *remoteHostViewer) requestKeyframe(source string) {
 	v.kfPending = true
 	v.diag.kfWaitStart = now
 	v.noteKeyframeReqLocked(source)
+	// The viewer can show none of the pictures before the full one.
+	v.purgeLocked()
+	if !v.waitIDR {
+		v.waitIDR, v.waitIDRSince = true, now
+	}
+	sender := v.rtp
 	v.mu.Unlock()
 	if v.isClosed() {
 		return
+	}
+	if sender != nil {
+		sender.Drop()
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -140,8 +140,9 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 		a.resetContentHistorySwipe()
 	}
 	swipeDX := workspace.TrackpadSwipeDX(ev)
-	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
-	if !phone && a.collapsed && ev.X < 48 && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
+	// Preserve the trackpad swipe next to the section column that reopens a
+	// collapsed left sidebar. The Tasks page has none.
+	if !phone && a.collapsed && ev.X < a.wsCtrl().SideColumnTaken()+48 && !a.wsCtrl().EnsureLayout().InPage() && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
 		return false
 	}
 	if a.chatCtrl().State.PaletteNav.SwipeIgnored {
@@ -458,6 +459,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	if len(args) > 1 && args[1] == answerui.PreviewArg {
 		return answerview.RunPreviewCommand(os.Stdin, os.Stdout)
 	}
+	daemonctl.LiftToNormalPriority()
 	kongproto.SetTransportWords(kit.TransportErrorText)
 	opts := parseLaunchOptions(args, baseOpts)
 	if opts.Canary && opts.CanaryUserDataDir == "" {
@@ -800,12 +802,21 @@ func (a *app) loadPreferences() error {
 	a.motion = p.Interface.Motion
 	a.sidebarWidth = p.Interface.SidebarWidth
 	a.persistSettings = true
+	a.limitKeptFiles()
 	a.shell().SyncDiagnosticsCollection()
 	if deviceErr != nil {
 		log.Printf("Settings: load device preferences: %v", deviceErr)
 		a.setSettingsError(errLoadPreferences, deviceErr)
 	}
 	return nil
+}
+
+// limitKeptFiles has the disk keep as much as the settings say. A gateway
+// manager made later starts with it.
+func (a *app) limitKeptFiles() {
+	if mgr := a.subsystems.gwMgr; mgr != nil {
+		mgr.LimitKeptFiles(a.prefs.Files.KeepGB)
+	}
 }
 
 // persistDevicePreferences writes this installation's device-local settings
@@ -926,6 +937,7 @@ func (a *app) preferencesChanged() {
 	}
 	a.syncTrayIconForAppearance()
 	a.term.ApplySettingsLive()
+	a.limitKeptFiles()
 	a.mobileRuntime().SyncKeepAlive()
 	a.shell().SyncDiagnosticsCollection()
 	a.shell().SyncMetalHUDWindows()

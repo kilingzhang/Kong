@@ -573,7 +573,7 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 		scrollMaxH := max(float32(96), panelMaxH-52-refreshFooterH)
 		deskScrollSt := ui.Local(c.Root(), "model-picker-desk-scroll-st-"+fc.KeyID, func() ui.ScrollState { return ui.ScrollState{} })
 		ui.Scroll(c.Key("model-picker-scroll-" + fc.KeyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).TrackScroll(deskScrollSt).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() { a.renderModelPickerRows(c, fc, deskScrollSt.Y, scrollMaxH) })
+			ui.Column(c).FillWidth().Gap(2).Children(func() { a.renderModelPickerRows(c, fc, deskScrollSt, scrollMaxH) })
 		})
 		a.renderModelPickerRefreshFooter(c, fc, "desktop")
 	})

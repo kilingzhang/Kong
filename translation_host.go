@@ -36,21 +36,6 @@ func (a *app) recordComposerTranslationSendFailure(blockID, prompt string, steer
 	pv.TransUI.FailedSteer = steerNow
 }
 
-func (a *app) recordFollowUpSendError(sv *chat.SessionView, blockID, prompt string, steerNow bool, err error) {
-	if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
-		if sv != nil {
-			sv.ClearTurnError()
-			sv.ContentSeq++
-		}
-		a.recordComposerTranslationSendFailure(blockID, prompt, steerNow, msg)
-		return
-	}
-	if sv != nil {
-		sv.SetTurnError(a.gwMgr().FormatAppError(err), "", "")
-		sv.ContentSeq++
-	}
-}
-
 func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *chat.PaneView, sessionID string) string {
 	if a == nil {
 		return ""
@@ -130,8 +115,8 @@ func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, p
 	return h.a.gwMgr().CallNode(ctx, nodeID, method, params, out)
 }
 func (h *translationHost) NavigateSubpage(sub string) { h.a.settings.NavigateSubpage(sub) }
-func (h *translationHost) OpenSettingsCategory(cat string) {
-	h.a.settingsCtrl().OpenSettingsCategory(cat)
+func (h *translationHost) OpenDeviceSettingsSubpage(serverID, categoryID, subpage string) {
+	h.a.settingsCtrl().OpenDeviceSettingsSubpage(serverID, categoryID, subpage)
 }
 func (h *translationHost) PostHubUIUpdate(fn func())         { h.a.postHubUIUpdate(fn) }
 func (h *translationHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }

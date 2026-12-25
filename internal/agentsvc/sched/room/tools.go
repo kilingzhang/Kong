@@ -112,7 +112,7 @@ func (m *Module) toolOpen(ctx context.Context, caller Opener, args json.RawMessa
 	if m.host == nil || m.startMember == nil {
 		return nil, errors.New("room: rooms are not available here")
 	}
-	if caller.ActsAsBot() {
+	if caller.IsBotChat() {
 		return m.botOpen(ctx, caller, in)
 	}
 	if p := strings.TrimSpace(in.ProjectID); p != "" && p != caller.ProjectID {
@@ -121,7 +121,7 @@ func (m *Module) toolOpen(ctx context.Context, caller Opener, args json.RawMessa
 	if caller.Schedulers.Room != nil {
 		return nil, fmt.Errorf("%w: this session is in a room already", ErrDenied)
 	}
-	if caller.IsHiddenChild() || caller.ActsAsBot() || caller.BotID != "" {
+	if caller.IsHiddenChild() || caller.IsBotChat() || caller.BotID != "" {
 		return nil, fmt.Errorf("%w: only a chat of the person's opens a room", ErrDenied)
 	}
 	if len(in.With) == 0 {
@@ -631,7 +631,7 @@ func (m *Module) reply(caller Opener, roomID, member, what string, withRules boo
 	}
 	var readTo int64
 	if withRules {
-		out["room"], readTo = brief(lr, member, where, unread)
+		out["room"], readTo = brief(lr, member, where, m.issueLocked(lr, member), unread)
 	} else {
 		out["room"], readTo = situation(lr, member, where, unread)
 	}

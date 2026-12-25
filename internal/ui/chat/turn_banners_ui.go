@@ -116,6 +116,9 @@ type agentPillNotice struct {
 	status     string
 	message    string
 	occurrence string
+	// dismiss forgets what the notice says. Without it, closing hides the
+	// notice until its text or occurrence changes.
+	dismiss func()
 }
 
 func agentNoticeToneForStatus(status string) kit.NoticeTone {
@@ -151,7 +154,10 @@ func (a *Controller) renderAgentPillNotice(c *ui.Context, p kit.Palette, notice 
 	} else {
 		banner = ui.Row(c.Key(notice.key))
 	}
-	dismiss := kit.NoticeDismissAction(banner, kit.FirstNonEmptyString(notice.occurrence, notice.message))
+	dismiss := notice.dismiss
+	if dismiss == nil {
+		dismiss = kit.NoticeDismissAction(banner, kit.FirstNonEmptyString(notice.occurrence, notice.message))
+	}
 	if dismiss == nil {
 		return
 	}

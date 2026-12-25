@@ -81,9 +81,9 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 		width int
 		split bool
 	}{
-		{name: "wide", width: 1360},
-		{name: "narrow", width: 860},
-		{name: "split", width: 1360, split: true},
+		{name: "wide", width: 1432},
+		{name: "narrow", width: 932},
+		{name: "split", width: 1432, split: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.split {

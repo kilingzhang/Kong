@@ -28,6 +28,7 @@ type fakeHost struct {
 	openedRightPanel []TargetRef
 	reconciled       []closedSessionCall
 	toasts           []string
+	devicesOn        []string // whose Mobile Devices page opened
 	invalidations    int
 }
 
@@ -56,7 +57,7 @@ func (f *fakeHost) ActiveWindowFocusedBlockID() string { return f.focusedBlockID
 func (f *fakeHost) SettingsPreviewServerID() string    { return f.previewServerID }
 func (f *fakeHost) NavigateSettingsSubpage(string)     {}
 func (f *fakeHost) OpenSettingsCategory(string)        {}
-func (f *fakeHost) OpenMobileDevicesOn(string)         {}
+func (f *fakeHost) OpenMobileDevicesOn(sid string)     { f.devicesOn = append(f.devicesOn, sid) }
 func (f *fakeHost) ConfigureDeviceViewerBridge(string, func(string, nodebridge.DeviceViewerEvent)) {
 }
 func (f *fakeHost) EnsureDeviceViewerURL(nodebridge.DeviceViewerParams) (string, error) {

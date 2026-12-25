@@ -153,6 +153,10 @@ func (s *Server) lendFolder(ctx context.Context, in agentproto.AttachWorkspaceIn
 		return agentproto.AttachWorkspaceOutput{}, err
 	}
 	out.Attachment = *lease.Wire()
+	if in.Engine != "" {
+		setup := s.projectOfLease(ctx, lease, in.MountRoot).setup(in.Engine)
+		out.Setup = &setup
+	}
 	return out, nil
 }
 
@@ -171,8 +175,12 @@ func (s *Server) borrowFolder(ctx context.Context, device string, in agentproto.
 	if mounts == nil || mounts.mounter == nil {
 		return agentsvc.BorrowedFolder{}, fmt.Errorf("%w: workspace mounter unavailable", wsfsmount.ErrMountUnavailable)
 	}
-	if ok, status := mounts.mounter.CheckAvailable(); !ok {
-		return agentsvc.BorrowedFolder{}, fmt.Errorf("%w: %s", wsfsmount.ErrMountUnavailable, status)
+	access := s.systemAccess()
+	if !access.files {
+		access = s.findSystemAccess()
+	}
+	if !access.files {
+		return agentsvc.BorrowedFolder{}, fmt.Errorf("%w: %s", wsfsmount.ErrMountUnavailable, access.filesStatus)
 	}
 	out, err := s.askForFolder(ctx, device, in)
 	if err != nil {
@@ -183,6 +191,17 @@ func (s *Server) borrowFolder(ctx context.Context, device string, in agentproto.
 		return agentsvc.BorrowedFolder{}, err
 	}
 	return agentsvc.BorrowedFolder{AttachWorkspaceOutput: out, MountRoot: root}, nil
+}
+
+// folderThere reports whether a session here can go on with the folder that
+// device lends it, without asking for it again.
+func (s *Server) folderThere(device, sessionID string) bool {
+	client := s.transports.wsfsMounts.clientForSession(sessionID)
+	if client == nil || !client.InTouch() {
+		return false
+	}
+	_, online := s.peerClientForAttachedHost(device)
+	return online
 }
 
 func (s *Server) askForFolder(ctx context.Context, device string, in agentproto.AttachWorkspaceInput) (agentproto.AttachWorkspaceOutput, error) {
@@ -258,34 +277,36 @@ func (s *Server) projectOnPeer(ctx context.Context, device, projectID string) (a
 	if p == nil {
 		return agentproto.Project{}, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "The computer that holds this project is not one of your devices.")
 	}
-	p.mu.RLock()
-	hostID, projects, cli, os := p.hostID, slices.Clone(p.idx.agentIndex.Projects), p.client, ""
-	if p.caps.capabilities != nil {
-		os = p.caps.capabilities.OS
+	find := func() (agentproto.Project, bool) {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		projects, os := p.idx.log.Index.Projects, ""
+		if p.caps.capabilities != nil {
+			os = p.caps.capabilities.OS
+		}
+		at := slices.IndexFunc(projects, func(proj agentproto.Project) bool { return proj.ID == projectID && proj.ArchivedAt == nil })
+		if at < 0 || p.hostID == "" {
+			return agentproto.Project{}, false
+		}
+		return agentproto.NewProjectReference(projects[at], p.hostID, os), true
 	}
+	if proj, ok := find(); ok {
+		return proj, nil
+	}
+	p.mu.RLock()
+	cli := p.client
 	if !p.online {
 		cli = nil
 	}
 	p.mu.RUnlock()
-	find := func(projects []agentproto.Project) (agentproto.Project, bool) {
-		at := slices.IndexFunc(projects, func(proj agentproto.Project) bool { return proj.ID == projectID && proj.ArchivedAt == nil })
-		if at < 0 || hostID == "" {
-			return agentproto.Project{}, false
-		}
-		return agentproto.NewProjectReference(projects[at], hostID, os), true
-	}
-	if proj, ok := find(projects); ok {
-		return proj, nil
-	}
 	if cli == nil {
 		return agentproto.Project{}, s.projectHostOffline(device)
 	}
 	// The project may be so new that its computer has not announced it yet.
-	var index agentproto.IndexSnapshot
-	if err := cli.Call(ctx, "agent.index.list", nil, &index); err != nil {
+	if err := s.transports.peerHub.fetchPeerIndex(ctx, p, cli); err != nil {
 		return agentproto.Project{}, err
 	}
-	if proj, ok := find(index.Projects); ok {
+	if proj, ok := find(); ok {
 		return proj, nil
 	}
 	return agentproto.Project{}, agentsvc.ErrProjectNotFound
@@ -322,6 +343,7 @@ func (m *runnerMountManager) borrow(ctx context.Context, device, sessionID strin
 	if existing := m.mounted(att.AttachmentID, ""); existing != nil {
 		if existing.Client != nil && !existing.Client.Ended() {
 			existing.Client.Reuse(att)
+			existing.Client.ExpectAgent()
 			m.mu.Lock()
 			m.bySess[sessionID] = att.AttachmentID
 			m.mu.Unlock()
@@ -344,6 +366,7 @@ func (m *runnerMountManager) borrow(ctx context.Context, device, sessionID strin
 		Working:   func() bool { return srv.agent.LoanState(sessionID).Working },
 		OnRevoked: func() { srv.folderWithdrawn(device, sessionID, att.AttachmentID) },
 	})
+	client.ExpectAgent() // Mounting takes longer than fetching what the agent needs first.
 	handle, err := m.mounter.Mount(ctx, client, att.RepoName)
 	if err != nil {
 		client.Close(true)

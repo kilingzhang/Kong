@@ -80,6 +80,8 @@ type InterfacePreferences struct {
 	SidebarSessionGroups          map[string]string `json:"sidebarSessionGroups,omitempty"`
 	// StartSide is the side of the app the user was on last, which opens first.
 	StartSide string `json:"startSide,omitempty"`
+	// SideColumnHidden is whether the user folded the column of sides away.
+	SideColumnHidden bool `json:"sideColumnHidden,omitempty"`
 }
 
 func DefaultInterfacePreferences() InterfacePreferences {
@@ -302,6 +304,7 @@ var AllThreadDetailsItemSpecs = []ThreadDetailsItemSpec{
 	{ID: "branch", DefaultVisible: true},
 	{ID: "gitActions", DefaultVisible: true},
 	{ID: "diff", DefaultVisible: true},
+	{ID: "tasks", DefaultVisible: true},
 	{ID: "servers", DefaultVisible: true},
 	{ID: "automations", DefaultVisible: true},
 	{ID: "lineage", DefaultVisible: true},

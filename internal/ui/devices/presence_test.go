@@ -121,6 +121,38 @@ func TestOfflineStripOfTheComputerWithTheFiles(t *testing.T) {
 	}
 }
 
+func TestStripOfAMessageThatWaitsForTheFiles(t *testing.T) {
+	h := newFakeHost()
+	h.remoteConns = map[string]RemoteConnInfo{"pc": {Connected: true}, "mac": {Connected: true}}
+	d := New(h)
+	tx := locales.In("en")
+	wait := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		d.RenderChatHostOfflineStrip(c, OfflineStripOpts{
+			Palette: kit.Colors(false), Tx: tx, BlockID: "b1", ServerID: "mac", FilesServerID: "pc", FilesWait: wait, SidePad: 14, ColMaxW: 700,
+		})
+	}, 760, 160)
+	tt.Frame()
+	slow := tx.ChatFilesSlowFmt(h.ServerLabel("pc"))
+	if !tt.HasText(slow) {
+		t.Fatalf("strip = %v, want %q", tt.Texts(), slow)
+	}
+
+	// The message is in Kong's hands, so nobody has to send it again later.
+	h.remoteConns["pc"] = RemoteConnInfo{}
+	tt.Frame()
+	if want := tx.ChatHostOfflineBannerFmt(h.ServerLabel("pc")); !tt.HasText(want) {
+		t.Fatalf("strip = %v, want %q", tt.Texts(), want)
+	}
+
+	h.remoteConns["pc"] = RemoteConnInfo{Connected: true}
+	wait = false
+	tt.Frame()
+	if tt.HasText(slow) {
+		t.Fatalf("strip stays: %v", tt.Texts())
+	}
+}
+
 func TestRenderChatHostOfflineStripDefersConnectingToComposerBanner(t *testing.T) {
 	h := newFakeHost()
 	h.desktop = false

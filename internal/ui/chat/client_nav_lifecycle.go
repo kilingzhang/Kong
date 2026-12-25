@@ -21,6 +21,12 @@ func (a *Controller) CurrentWorkspaceNavEntry() (WorkspaceNavEntry, bool) {
 	if win == nil {
 		return WorkspaceNavEntry{}, false
 	}
+	if win.Side() == kit.WindowKindTasks {
+		return WorkspaceNavEntry{Kind: "tasks", IssueID: a.Host.ShownIssue()}, true
+	}
+	if win.Side() == kit.WindowKindSchedules {
+		return WorkspaceNavEntry{Kind: "schedules"}, true
+	}
 	if chat := wl.BotChatBlock(); win.IsBots() && (chat == nil || chat.SessionID == "") {
 		return WorkspaceNavEntry{}, false // a new bot that is not made yet
 	}
@@ -103,6 +109,11 @@ func (a *Controller) navEntryValid(e WorkspaceNavEntry) bool {
 			return ok
 		}
 		return e.FilePath != ""
+	case "tasks":
+		_, ok := a.Host.Issues().Get(e.IssueID)
+		return ok || e.IssueID == ""
+	case "schedules":
+		return true
 	default:
 		return false
 	}
@@ -209,10 +220,18 @@ func (a *Controller) ApplyNavEntry(e WorkspaceNavEntry) {
 	a.State.PaletteNav.navApplying = true
 	defer func() { a.State.PaletteNav.navApplying = false }()
 
+	if e.Kind == "tasks" {
+		a.Host.ShowTasksPage(e.IssueID)
+		return
+	}
+	if e.Kind == "schedules" {
+		a.Host.ShowSchedulesPage()
+		return
+	}
 	wl := a.Host.EnsureLayout()
 	if e.WindowID != "" {
 		for _, w := range wl.Windows {
-			if w.ID == e.WindowID && !w.IsBots() {
+			if w.ID == e.WindowID && w.HasSessions() {
 				wl.ActiveWindowID = w.ID
 				break
 			}
@@ -341,8 +360,37 @@ func collapseTitleSpaces(s string) string {
 }
 
 func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
-	if projectID == "" {
+	a.startDraft(projectID, bindBlockID, nil)
+}
+
+// StartIssueChat opens a new chat that works on a task from its first message
+// on: in tabBlockID, the block of a Right Panel tab, or for "" where new chats
+// open. first is what its message box holds, and send sends that at once.
+func (a *Controller) StartIssueChat(ref agentproto.IssueRef, projectID, tabBlockID, first string, send bool) {
+	blk := a.Host.EnsureLayout().Blocks[tabBlockID]
+	if blk != nil {
+		pv := a.State.EnsurePaneView(blk.ID)
+		pv.Issue, pv.ApartDraft = &ref, true
+		a.SwitchChatBlockToDraft(blk, projectID)
+		pv.TargetProjectID = projectID
+		pv.CompFocus.ComposerHandle.Focus()
+		a.Host.InvalidateAllWindows()
+	} else if blk = a.startDraft(projectID, "", &ref); blk == nil {
 		return
+	}
+	if first == "" {
+		return
+	}
+	a.State.EnsurePaneView(blk.ID).Draft = first
+	if send {
+		a.AgentSubmitOrSteer(blk.ID, first)
+	}
+}
+
+// startDraft opens a new chat and returns its pane, or nil when none opens.
+func (a *Controller) startDraft(projectID, bindBlockID string, issue *agentproto.IssueRef) *kit.UIBlock {
+	if projectID == "" {
+		return nil
 	}
 	if projectID == a.Host.CreationVirtualProjectID() {
 		if bindBlockID != "" {
@@ -353,23 +401,23 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 			}
 		}
 		a.Host.OpenCreationSession(true)
-		return
+		return nil
 	}
 	if _, ok := a.AgentFindProject(projectID); !ok {
-		return
+		return nil
 	}
 	a.agentEnsureProjectRevealed(projectID)
 
 	wl := a.Host.EnsureLayout()
-	if wl.WindowContainingBlock(bindBlockID).IsBots() {
-		bindBlockID = "" // a session never takes the place of a bot's chat
+	if wl.WindowContainingBlock(bindBlockID).Side() != "" {
+		bindBlockID = "" // a session never takes the place of a bot's chat or of the tasks
 	}
 	var win *kit.WorkspaceWindow
 	var blk *kit.UIBlock
 	if bindBlockID != "" {
 		blk = wl.Blocks[bindBlockID]
 		if blk == nil {
-			return
+			return nil
 		}
 		win = wl.WindowContainingBlock(bindBlockID)
 		if win != nil {
@@ -386,14 +434,15 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 	} else {
 		win, blk = a.EnsureChatTargetInActiveWindow()
 		if blk == nil {
-			return
+			return nil
 		}
 	}
 
 	// Preserve existing unbound panes' target projects before updating the global default.
 	a.pinOtherUnboundPaneProjects(blk.ID)
-	a.SwitchChatBlockToDraft(blk, projectID)
 	pv := a.State.EnsurePaneView(blk.ID)
+	pv.Issue, pv.ApartDraft = issue, issue != nil
+	a.SwitchChatBlockToDraft(blk, projectID)
 	pv.PickerUI.ModelOverride = ""
 	pv.PickerUI.EffortOverride = ""
 	pv.PendingOrchestrationID = ""
@@ -407,6 +456,7 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 	a.SyncAgentAttachments()
 	pv.CompFocus.ComposerHandle.Focus()
 	a.Host.InvalidateAllWindows()
+	return blk
 }
 
 func (a *Controller) AgentRenameSession(sessionID, title string) {

@@ -113,11 +113,8 @@ func (r *Controller) ensureRemoteDesktopVideoService(st *remoteDesktopState) err
 			return err
 		}
 		st.svc = svc
-		if st.decoder.audioSvc == nil {
-			st.decoder.audioSvc = &atomic.Pointer[remoteview.Service]{}
-		}
 		svcCopy := svc
-		st.decoder.audioSvc.Store(&svcCopy)
+		st.ensureAudioSvcPtr().Store(&svcCopy)
 		_ = svc.SetAudioEnabled(st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming)
 		st.softKB.hasLastInteraction = false
 		r.bindRemoteDesktopNativeInput(st.gen, svc)
@@ -228,9 +225,7 @@ func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kon
 	if !st.decoder.preferJPEG && st.stream != nil && st.viewportHUD.streamConnectedAt.IsZero() {
 		st.viewportHUD.streamConnectedAt = time.Now()
 	}
-	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
-		st.detail = ""
-	}
+	st.clearPassingDetail()
 	_ = client
 	return st.decoder.decoderConfigured && st.decoder.svcVisible, true
 }
@@ -251,10 +246,18 @@ func (r *Controller) presentRemoteDesktopSinkFrame(st *remoteDesktopState, sink 
 	if !st.decoder.preferJPEG && st.stream != nil && st.viewportHUD.streamConnectedAt.IsZero() {
 		st.viewportHUD.streamConnectedAt = time.Now()
 	}
-	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
+	st.clearPassingDetail()
+	return true
+}
+
+// clearPassingDetail drops a problem that a new picture proves over. The ones
+// about control stay.
+func (st *remoteDesktopState) clearPassingDetail() {
+	switch st.detail {
+	case "control_lease_conflict", "accessibility_required", "needs_restart", "window", "privacy_escape":
+	default:
 		st.detail = ""
 	}
-	return true
 }
 
 func remoteDesktopMergeModifiers(st *remoteDesktopState, nativeMods []string) []string {

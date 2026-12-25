@@ -173,7 +173,7 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 			ui.Text(c, label).FontSize(kit.FontCaption).TextColor(tone).SingleLine()
 		})
 		sc := ui.Scroll(c.Key("fp-env-scroll-" + blockID)).TrackScroll(&ec.scroll).Grow(1).MinHeight(0)
-		scViewH := sc.LayoutBounds().H
+		scViewH := kit.ScrollViewH(c, sc)
 		rowH := ec.rowH
 		if rowH < 20 {
 			rowH = 25
@@ -182,7 +182,7 @@ func (ex *Controller) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx loca
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				firstRow, lastRow := 0, len(data.Entries)
 				var topPadH, botPadH float32
-				if len(data.Entries) > 40 && scViewH > 0 {
+				if len(data.Entries) > 40 {
 					var active bool
 					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(ec.scroll.Y, scViewH, 0, rowH, 4, len(data.Entries), max(float32(220), scViewH*0.5))
 					if active && firstRow == lastRow && topPadH > 0 {

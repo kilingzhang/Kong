@@ -2,6 +2,8 @@ package settings
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -17,6 +19,7 @@ import (
 )
 
 type fakeHost struct {
+	keptFiles                int64
 	devices                  []kit.DeviceSummary
 	confirmTitle             string // the last question asked before something is deleted
 	confirmYes               func()
@@ -66,6 +69,8 @@ type fakeHost struct {
 	deletedThemes []string
 	profiles      []agentproto.ExecutionProfile
 	upsertedProf  []agentproto.ExecutionProfile
+	schedAway     []string
+	schedPage     bool
 	schedTasks    map[string]ScheduledTasksServerSnapshot
 	kongCLI       map[string]KongCLIStatusSnapshot
 	serverRT      gateway.ServerRuntime
@@ -104,6 +109,10 @@ func newFakeHost() *fakeHost {
 }
 
 func (f *fakeHost) GWMgr() *gateway.Manager { return nil }
+func (f *fakeHost) KeptFilesUse() (int64, bool) {
+	return f.keptFiles, true
+}
+func (f *fakeHost) ClearKeptFiles() { f.keptFiles = 0 }
 func (f *fakeHost) ProviderRuntime() ProviderRuntime {
 	return ProviderRuntime{
 		Server:       &f.serverRT,
@@ -443,6 +452,7 @@ func (f *fakeHost) RenderModelEffortPopover(_ *ui.Context, _ ui.Element, opts Mo
 func (f *fakeHost) RenderSandboxSelect(c *ui.Context, key string, _ SandboxSelectOpts) ui.Element {
 	return ui.Box(c.Key(key))
 }
+func (f *fakeHost) LeaveSettings()                                 {}
 func (f *fakeHost) EnsureScheduledTaskModelCatalogsAsync(_ string) {}
 func (f *fakeHost) ExecutionProfilesRaw(_ string) ([]agentproto.ExecutionProfile, bool) {
 	return f.profiles, len(f.profiles) == 0
@@ -475,7 +485,17 @@ func (f *fakeHost) SetScheduledTasksError(serverID, errMsg string) {
 	s.Err = errMsg
 	f.schedTasks[serverID] = s
 }
-func (f *fakeHost) ScheduledTasksServerIDs() []string { return []string{f.targetID} }
+func (f *fakeHost) ScheduledTasksServerIDs() []string {
+	ids := []string{kit.NormalizeServerID(f.targetID)}
+	for _, id := range slices.Sorted(maps.Keys(f.schedTasks)) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+func (f *fakeHost) ScheduledTasksAway() []string  { return f.schedAway }
+func (f *fakeHost) ScheduledTasksPageShows() bool { return f.schedPage }
 func (f *fakeHost) DestinationSessionsForProject(_ string) []agentproto.Session {
 	return f.active
 }
@@ -506,6 +526,9 @@ func (f *fakeHost) RunScheduledTaskNowAsync(_, _ string, onDone func(agentproto.
 		onDone(agentproto.ScheduledTaskRunNowResult{}, nil)
 	}
 }
+func (f *fakeHost) RenderScheduleIssueField(*ui.Context, *ui.Theme, kit.Palette, ScheduleIssueField) {
+}
+func (f *fakeHost) RenderScheduleIssueTag(*ui.Context, *ui.Theme, kit.Palette, agentproto.IssueRef) {}
 func (f *fakeHost) RotateScheduledTaskWebhookTokenAsync(_, id string, onDone func(agentproto.ScheduledTask, error)) {
 	if onDone != nil {
 		onDone(agentproto.ScheduledTask{ID: id}, nil)

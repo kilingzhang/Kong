@@ -217,7 +217,7 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 	failCreate := func(err error) {
 		restoreFailed(prep.Attachments, prep.Media, prep.Skills, prep.Mentions)
 		if err != nil {
-			ctrl.host.QueueErrorToast(err)
+			ctrl.host.ShowDraftSendFailure(req.BlockID, sid, err)
 		}
 		ctrl.host.InvalidateAllWindows()
 	}
@@ -248,6 +248,7 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 			OnStart: func(err error) {
 				if err != nil && !errors.Is(err, context.Canceled) {
 					ctrl.host.UnbindDraftSideChatIfMatching(req.BlockID, sess.ID)
+					ctrl.host.ShowDraftSendFailure(req.BlockID, sid, err)
 					ctrl.DiscardUnusedSideChat(sess.ID)
 					ctrl.host.InvalidateAllWindows()
 				}

@@ -342,10 +342,26 @@ func (CurrentModeUpdate) acpSessionUpdate()    {}
 func (u CurrentModeUpdate) SessionID() string  { return u.SessID }
 func (u CurrentModeUpdate) UpdateKind() string { return "current_mode_update" }
 
-// AvailableCommandsUpdate represents `sessionUpdate: "available_commands_update"` with slash-prefixed commands.
+// AvailableCommand is one command an agent announces. Name starts with a slash.
+type AvailableCommand struct {
+	Name        string
+	Description string
+	InputHint   string
+}
+
+// AvailableCommandsUpdate represents `sessionUpdate: "available_commands_update"`.
 type AvailableCommandsUpdate struct {
 	SessID   string
-	Commands []string
+	Commands []AvailableCommand
+}
+
+// Names returns the command names in the order the agent announced them.
+func (u AvailableCommandsUpdate) Names() []string {
+	names := make([]string, 0, len(u.Commands))
+	for _, cmd := range u.Commands {
+		names = append(names, cmd.Name)
+	}
+	return names
 }
 
 func (AvailableCommandsUpdate) acpSessionUpdate()    {}
@@ -513,13 +529,17 @@ func DecodeSessionUpdate(sessionID string, raw json.RawMessage) (SessionUpdateEv
 	case "available_commands_update":
 		var upd struct {
 			AvailableCommands []struct {
-				Name string `json:"name"`
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				Input       *struct {
+					Hint string `json:"hint"`
+				} `json:"input"`
 			} `json:"availableCommands"`
 		}
 		if err := json.Unmarshal(raw, &upd); err != nil {
 			return nil, err
 		}
-		cmds := make([]string, 0, len(upd.AvailableCommands))
+		cmds := make([]AvailableCommand, 0, len(upd.AvailableCommands))
 		seen := make(map[string]bool, len(upd.AvailableCommands))
 		for _, cmd := range upd.AvailableCommands {
 			name := strings.TrimPrefix(strings.TrimSpace(cmd.Name), "/")
@@ -527,7 +547,11 @@ func DecodeSessionUpdate(sessionID string, raw json.RawMessage) (SessionUpdateEv
 				continue
 			}
 			seen[name] = true
-			cmds = append(cmds, "/"+name)
+			out := AvailableCommand{Name: "/" + name, Description: strings.TrimSpace(cmd.Description)}
+			if cmd.Input != nil {
+				out.InputHint = strings.TrimSpace(cmd.Input.Hint)
+			}
+			cmds = append(cmds, out)
 		}
 		return AvailableCommandsUpdate{SessID: sessionID, Commands: cmds}, nil
 	case "plan":

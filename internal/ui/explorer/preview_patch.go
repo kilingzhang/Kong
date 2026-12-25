@@ -106,12 +106,11 @@ func (ex *Controller) renderPatchFiles(c *ui.Context, t *ui.Theme, p kit.Palette
 			} else {
 				kit.FillScrollViewWidth(col, sc)
 			}
-			scViewH := sc.LayoutBounds().H
+			scViewH := kit.ScrollViewH(c, sc)
 			rowH := state.RowH
 			if rowH < 16 {
 				rowH = max(float32(20), ex.host.ScaledCardMonoFont(kit.FontLabel)*1.45+4)
 			}
-			colW := col.LayoutBounds().W
 			col.Children(func() {
 				monoFont := ex.host.MonoFontFamily()
 				monoSz := ex.host.ScaledCardMonoFont(kit.FontLabel)
@@ -164,13 +163,13 @@ func (ex *Controller) renderPatchFiles(c *ui.Context, t *ui.Theme, p kit.Palette
 						}
 					}
 				}
-				if state.SoftWrap && len(f.Rows) > 60 && scViewH > 0 {
+				if state.SoftWrap && len(f.Rows) > 60 {
 					kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
 						CacheKey:  "patch-wrap-vchunk-" + blockID,
-						KeySig:    f.DisplayPath + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(int(colW)),
+						KeySig:    f.DisplayPath + "-" + strconv.Itoa(len(f.Rows)),
 						Total:     len(f.Rows),
 						ChunkSize: 16,
-						ScrollY:   state.Scroll.Y,
+						Scroll:    &state.Scroll,
 						ViewH:     scViewH,
 						FillWidth: true,
 						EstRowH:   func(int) float32 { return rowH },
@@ -180,7 +179,7 @@ func (ex *Controller) renderPatchFiles(c *ui.Context, t *ui.Theme, p kit.Palette
 				}
 				firstRow, lastRow := 0, len(f.Rows)
 				var topPadH, botPadH float32
-				if !state.SoftWrap && len(f.Rows) > 60 && scViewH > 0 {
+				if !state.SoftWrap && len(f.Rows) > 60 {
 					var active bool
 					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 0, rowH, 0, len(f.Rows), max(300, scViewH*0.6))
 					if active && firstRow == lastRow {

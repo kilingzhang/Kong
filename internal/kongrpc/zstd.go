@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -82,6 +83,7 @@ func WriteReply(w http.ResponseWriter, r *http.Request, status int, body []byte)
 			h.Set("Content-Encoding", encodingZstd)
 		}
 	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }

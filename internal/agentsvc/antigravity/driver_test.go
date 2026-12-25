@@ -52,6 +52,13 @@ func TestDriverLifecycleAndSessionDefaults(t *testing.T) {
 	if ps.CurrentModel() != "gemini-2.5-flash" || ps.CurrentEffort() != "low" {
 		t.Fatalf("unexpected switched model/effort: %q / %q", ps.CurrentModel(), ps.CurrentEffort())
 	}
+	// The third value is a service tier, never the permission mode.
+	if err := ps.SwitchModelInSession(context.Background(), "gemini-2.5-flash", "low", "fast"); err != nil {
+		t.Fatalf("SwitchModelInSession with a tier: %v", err)
+	}
+	if got := ps.(*session).mode; got != agentproto.RuntimeModeAuto {
+		t.Fatalf("a service tier changed the permission mode to %q", got)
+	}
 	if _, err := ps.ForkSession(context.Background(), agentsvc.ProviderForkOptions{}); !errors.Is(err, agentsvc.ErrUnsupportedCapability) {
 		t.Fatalf("expected ErrUnsupportedCapability on ForkSession, got %v", err)
 	}

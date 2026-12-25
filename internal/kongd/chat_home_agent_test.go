@@ -26,12 +26,18 @@ type recordingDriver struct {
 	mu    sync.Mutex
 	cwds  []string
 	turns []agentsvc.ProviderTurnRequest
+	// steers are the messages that went into a held turn.
+	steers []agentsvc.ProviderTurnRequest
 	// project is what the agent that started last got from its project.
 	project *agentsvc.BorrowedProject
 	// hold makes turns run until endHeldTurn.
 	hold bool
 	emit func(agentproto.SessionEvent)
 	ask  func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
+
+	// openErr is what the next openFails starts of an agent end with.
+	openErr   error
+	openFails int
 
 	onCompact  func(agentproto.Session, agentproto.Project)
 	onStopTask func(sessionID, taskID string) error
@@ -49,6 +55,13 @@ func (d *recordingDriver) StopTask(ctx context.Context, sessionID, taskID string
 		return d.onStopTask(sessionID, taskID)
 	}
 	return d.Driver.StopTask(ctx, sessionID, taskID)
+}
+
+// failOpen makes the next times starts of an agent end with err.
+func (d *recordingDriver) failOpen(err error, times int) {
+	d.mu.Lock()
+	d.openErr, d.openFails = err, times
+	d.mu.Unlock()
 }
 
 const heldTurnID = "held-turn"
@@ -80,6 +93,13 @@ type recordingSession struct {
 }
 
 func (d *recordingDriver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	d.mu.Lock()
+	if d.openFails > 0 {
+		d.openFails--
+		d.mu.Unlock()
+		return nil, d.openErr
+	}
+	d.mu.Unlock()
 	ps, err := d.Driver.OpenSession(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -101,6 +121,19 @@ func (s *recordingSession) StartTurn(ctx context.Context, req agentsvc.ProviderT
 		return heldTurnID, nil
 	}
 	return s.ProviderSession.StartTurn(ctx, req)
+}
+
+func (s *recordingSession) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
+	s.driver.mu.Lock()
+	hold := s.driver.hold
+	if hold {
+		s.driver.steers = append(s.driver.steers, req)
+	}
+	s.driver.mu.Unlock()
+	if hold {
+		return heldTurnID, true, nil
+	}
+	return s.ProviderSession.SteerTurn(ctx, req)
 }
 
 func (s *recordingSession) InterruptTurn(ctx context.Context, turnID string) error {

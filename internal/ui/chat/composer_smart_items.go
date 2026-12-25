@@ -22,11 +22,11 @@ func (a *Controller) BuildAgentComposerPopupItems(args AgentComposerTriggerArgs)
 	q := strings.ToLower(strings.TrimSpace(args.Trig.Query))
 	switch args.Trig.Kind {
 	case "@":
-		items := a.botAppItems(args, q)
-		if !args.HasProj || args.Proj.ID == "" {
-			return items
+		var files []AgentComposerPopupItem
+		if args.HasProj && args.Proj.ID != "" {
+			files = buildAgentComposerFileItems(args.Pv)
 		}
-		return append(items, buildAgentComposerFileItems(args.Pv)...)
+		return append(a.botAppItems(args, q), withComposerTasks(files, a.Host.TasksCalled(q))...)
 	case "$":
 		return a.buildAgentComposerSkillItems(args, q)
 	case "/":
@@ -34,6 +34,34 @@ func (a *Controller) BuildAgentComposerPopupItems(args AgentComposerTriggerArgs)
 	default:
 		return nil
 	}
+}
+
+// TaskOffer is a task of the user's as an @ in the message box offers it.
+type TaskOffer struct {
+	ID, Name, Title string
+	// ByNumber says that its number was typed, and not a word of its title.
+	ByNumber bool
+}
+
+// filesBeforeTasks is how many files stand above the tasks whose title holds
+// the word, so that these are in view however many files there are.
+const filesBeforeTasks = 5
+
+// withComposerTasks puts the tasks among the files a word can mean. A typed
+// number means a task before any file.
+func withComposerTasks(files []AgentComposerPopupItem, tasks []TaskOffer) []AgentComposerPopupItem {
+	if len(tasks) == 0 {
+		return files
+	}
+	at := min(len(files), filesBeforeTasks)
+	if tasks[0].ByNumber {
+		at = 0
+	}
+	var items []AgentComposerPopupItem
+	for _, t := range tasks {
+		items = append(items, AgentComposerPopupItem{Key: "task-" + t.ID, Kind: "@", Title: t.Title, subtitle: t.Name, task: t})
+	}
+	return slices.Insert(slices.Clone(files), at, items...)
 }
 
 func buildAgentComposerFileItems(pv *PaneView) []AgentComposerPopupItem {

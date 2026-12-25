@@ -794,9 +794,9 @@ func (r *Controller) exitRDMiniMonitor(st *remoteDesktopState) {
 	r.exitRDFloatingPiP(st)
 }
 
-// OpenHostWithViewMode connects to rec and applies an initial "app" or "desktop" view mode.
-// Passing an empty viewMode resumes the session while preserving its current mode.
-func (r *Controller) OpenHostWithViewMode(rec kongproto.HostRecord, viewMode string) {
+// ResumeHost opens rec's screen. A session that is already open comes back, out
+// of its floating window, in the mode it was in.
+func (r *Controller) ResumeHost(rec kongproto.HostRecord) {
 	if r == nil {
 		return
 	}
@@ -805,28 +805,8 @@ func (r *Controller) OpenHostWithViewMode(rec kongproto.HostRecord, viewMode str
 	if st.appLib.miniMonitor.active {
 		r.exitRDFloatingPiP(st)
 	}
-	if viewMode != rdViewModeApp && viewMode != rdViewModeDesktop {
-		if r.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow == nil {
-			r.remoteDesktopOpenAppLibrary(st)
-		}
-		r.syncRemoteDesktopNativeInteraction()
-		r.host.InvalidateAllWindows()
-		return
-	}
-	if st.client != nil {
-		r.remoteDesktopSetViewMode(viewMode)
-		return
-	}
-	st.appLib.viewMode = viewMode
-	if viewMode == rdViewModeApp {
-		if st.appLib.appTab == "" {
-			st.appLib.appTab = "running"
-		}
-		st.cursorClip.trackpadMode = false
-		st.appLib.appModeHome = true
-	} else {
-		st.appLib.appModeHome = false
-		st.cursorClip.trackpadMode = !r.host.IsDesktopPlatform()
+	if r.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow == nil {
+		r.remoteDesktopOpenAppLibrary(st)
 	}
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()

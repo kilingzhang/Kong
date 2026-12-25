@@ -8,15 +8,15 @@ import (
 )
 
 var (
-	rdUser32             = syscall.NewLazyDLL("user32.dll")
-	rdGetForegroundWin   = rdUser32.NewProc("GetForegroundWindow")
-	rdGetClientRect      = rdUser32.NewProc("GetClientRect")
-	rdClientToScreen     = rdUser32.NewProc("ClientToScreen")
-	rdClipCursor         = rdUser32.NewProc("ClipCursor")
-	rdGetCursorPos       = rdUser32.NewProc("GetCursorPos")
-	rdSetCursorPos       = rdUser32.NewProc("SetCursorPos")
-	rdShowCursor         = rdUser32.NewProc("ShowCursor")
-	rdGetDpiForWindow    = rdUser32.NewProc("GetDpiForWindow")
+	rdUser32           = syscall.NewLazyDLL("user32.dll")
+	rdGetForegroundWin = rdUser32.NewProc("GetForegroundWindow")
+	rdGetClientRect    = rdUser32.NewProc("GetClientRect")
+	rdClientToScreen   = rdUser32.NewProc("ClientToScreen")
+	rdClipCursor       = rdUser32.NewProc("ClipCursor")
+	rdGetCursorPos     = rdUser32.NewProc("GetCursorPos")
+	rdSetCursorPos     = rdUser32.NewProc("SetCursorPos")
+	rdShowCursor       = rdUser32.NewProc("ShowCursor")
+	rdGetDpiForWindow  = rdUser32.NewProc("GetDpiForWindow")
 )
 
 type winRect struct {

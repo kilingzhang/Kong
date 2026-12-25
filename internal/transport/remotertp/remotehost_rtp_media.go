@@ -4,55 +4,45 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"github.com/pion/interceptor"
-	"github.com/pion/interceptor/pkg/cc"
-	"github.com/pion/interceptor/pkg/gcc"
-	"github.com/pion/interceptor/pkg/nack"
-	"github.com/pion/interceptor/pkg/twcc"
+	"math"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"kong/internal/kongproto"
-	"sync"
-	"time"
 )
 
 const (
-	remoteHostTWCCExtID       = 1
-	remoteHostTWCCURI         = "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"
 	RemoteHostPayloadTypeH264 = uint8(96)
 	remoteHostPayloadTypeHEVC = uint8(98)
 
-	remoteHostBitrateInitialBps      = 12_000_000
-	remoteHostBitrateMinBps          = 1_500_000
-	RemoteHostBitrateMaxBps          = 60_000_000
-	remoteHostRelayBitrateInitialBps = 3_500_000
-	RemoteHostRelayBitrateMinBps     = 600_000
-	remoteHostRelayBitrateMaxBps     = 12_000_000
+	// linkAhead is how much of a picture the link gets before the road has
+	// taken what came before. The rest waits in the sender, where sound and
+	// repeated packets still pass it.
+	linkAhead    = 20 * time.Millisecond
+	linkAheadMin = 4 << 10
+	// encoderLead is how long a picture takes from the screen to the link. The
+	// encoder goes on this much before the link runs dry.
+	encoderLead = 15 * time.Millisecond
+	// holdAtMost ends every hold by itself, should the sender not come back.
+	holdAtMost = 100 * time.Millisecond
+	// roomCheck is how often a waiting picture asks the link for room, and
+	// roadLook how often a stream looks at a road that has something to tell.
+	roomCheck = 2 * time.Millisecond
+	roadLook  = 5 * time.Millisecond
+	// chooseEvery is how often the link is asked for a road that carries the
+	// pictures.
+	chooseEvery = 250 * time.Millisecond
+
+	// sentPackets is how many packets a viewer can still ask for.
+	sentPackets = 2048
+	// repeatsAtMost is how long repeated packets may take before a full
+	// picture is the quicker way, if it is smaller.
+	repeatsAtMost = 150 * time.Millisecond
 )
-
-// SessionTag returns the datagram multiplexing tag assigned to this sender.
-func (s *RemoteHostRTPSender) SessionTag() uint32 {
-	if s == nil {
-		return 0
-	}
-	return s.sessionTag
-}
-
-// SSRC returns the RTP synchronization source identifier for this sender.
-func (s *RemoteHostRTPSender) SSRC() uint32 {
-	if s == nil {
-		return 0
-	}
-	return s.ssrc
-}
-
-// PayloadType returns the RTP payload type assigned to this sender.
-func (s *RemoteHostRTPSender) PayloadType() uint8 {
-	if s == nil {
-		return 0
-	}
-	return s.pt
-}
 
 func remoteHostPayloadTypeForCodec(codec kongproto.RemoteHostCodec) uint8 {
 	if codec == kongproto.RemoteHostCodecHEVC {
@@ -61,11 +51,11 @@ func remoteHostPayloadTypeForCodec(codec kongproto.RemoteHostCodec) uint8 {
 	return RemoteHostPayloadTypeH264
 }
 
-func remoteHostMimeTypeForCodec(codec kongproto.RemoteHostCodec) string {
-	if codec == kongproto.RemoteHostCodecHEVC {
-		return "video/H265"
+func codecOfPayloadType(pt uint8) kongproto.RemoteHostCodec {
+	if pt == remoteHostPayloadTypeHEVC {
+		return kongproto.RemoteHostCodecHEVC
 	}
-	return "video/H264"
+	return kongproto.RemoteHostCodecH264
 }
 
 func RandomUint32NonZero() uint32 {
@@ -78,120 +68,105 @@ func RandomUint32NonZero() uint32 {
 	}
 }
 
-func remoteHostRTPStreamInfo(sessionID string, codec kongproto.RemoteHostCodec, ssrc uint32, pt uint8) *interceptor.StreamInfo {
-	return &interceptor.StreamInfo{
-		ID:          sessionID,
-		SSRC:        ssrc,
-		PayloadType: pt,
-		MimeType:    remoteHostMimeTypeForCodec(codec),
-		ClockRate:   remoteHostRTPClockRate,
-		RTPHeaderExtensions: []interceptor.RTPHeaderExtension{
-			{ID: remoteHostTWCCExtID, URI: remoteHostTWCCURI},
-		},
-		RTCPFeedback: []interceptor.RTCPFeedback{
-			{Type: "nack"},
-			{Type: "transport-cc"},
-		},
-	}
+type RemoteHostRTPSenderConfig struct {
+	Hub        DatagramHub
+	SessionTag uint32
+	SSRC       uint32
+	// Width, Height and FPS say what the pictures will be, so that the road is
+	// looked at before the first one comes.
+	Width, Height, FPS int
+	// Look is what has been found out about the road so far, if anything.
+	Look *RoadLook
+	// OnPLI is told that the viewer needs a full picture.
+	OnPLI func()
+	// OnLimits is told when the encoder may use something else (see Limits).
+	OnLimits func()
+	// OnHold keeps the encoder from starting another picture for this long;
+	// zero lets it go on at once.
+	OnHold func(time.Duration)
+	// Behind returns the bytes of the pictures that wait behind the one
+	// being sent.
+	Behind func() int64
+	// OnInput gets the input events a viewer sends as datagrams.
+	OnInput func(payload []byte)
 }
 
-type remoteHostSenderFECState struct {
-	highSeq          uint16
-	hasHigh          bool
-	baseSeq          uint16
-	group            [][]byte
-	keyframeStartSeq uint16
-	keyframeEndSeq   uint16
-	keyframeActive   bool
-}
-
-// RemoteHostRTPSender packetizes encoded video frames into RTP and transmits them
-// over an Iroh QUIC datagram hub with Pion GCC (send-side bandwidth estimation),
-// TWCC header extensions, and NACK selective packet retransmission.
+// RemoteHostRTPSender cuts encoded pictures into RTP packets and puts them on
+// a link as datagrams.
+//
+// What the link reports about its road decides everything: the rate the encoder
+// gets (pictureRate), how much of a picture the link holds at a time, how long
+// the encoder waits so that the next picture shows the newest screen, and how
+// much parity goes along. The viewer asks for packets that are missing, which go
+// out again before anything newer, and for a full picture when it cannot go on
+// without one. That one needs nothing that came before it.
 type RemoteHostRTPSender struct {
 	hub        DatagramHub
+	filler     roadFiller // nil for a link that cannot keep its road full
 	sessionTag uint32
 	ssrc       uint32
-	pt         uint8
-	mtu        uint16
-	codec      kongproto.RemoteHostCodec
-
-	payloader  *remoteHostRTPPayloader
-	chain      interceptor.Interceptor
-	streamInfo *interceptor.StreamInfo
-	rtpWriter  interceptor.RTPWriter
-	rtcpReader interceptor.RTCPReader
-	estimator  cc.BandwidthEstimator
-
-	onPLI     func()
-	onBitrate func(bps int)
-	onAdapt   func(dec StreamProtectionDecision)
-	onInput   func(payload []byte)
-
-	inRTCP     chan []byte
+	fps        int
+	cfg        RemoteHostRTPSenderConfig
 	unregister func()
 	closed     chan struct{}
 	once       sync.Once
 
-	mu              sync.Mutex
-	seq             uint16
-	lastTS          uint32
-	hasLast         bool
-	isRelay         bool
-	lastPathRTTMs   int64
-	lastPathCheck   time.Time
-	maxPayload      int
-	fecActiveUntil  time.Time
-	fecState        remoteHostSenderFECState
-	nackDedup       remoteHostNACKDeduper
-	budget          *remoteHostProtectionBudgetController
-	sendWindow      remoteHostSenderWindow
-	highRTTSince    time.Time
-	lastGuardDropAt time.Time
-	lastRawGCCBps   int
-	lastGuardedBps  int
-	lastCaptureUs   int64
-	lastEncodeUs    int64
-	lastPacerUs     int64
+	// own counts the bytes of this stream's datagrams, pictures those of its
+	// pictures alone.
+	own      atomic.Int64
+	pictures atomic.Int64
+	// dropped is set from the moment the viewer needs a full picture until
+	// that comes: nobody can show those before it.
+	dropped atomic.Bool
+
+	// Only the goroutine that sends pictures uses these.
+	payloader remoteHostRTPPayloader
+	pt        uint8 // of the picture on its way
+	room      int64 // bytes the link takes before it is asked again
+
+	// holding keeps the holds on the encoder in their order.
+	holding   sync.Mutex
+	heldFrom  time.Time
+	heldUntil time.Time
+
+	mu      sync.Mutex
+	seq     uint16
+	lastTS  uint32
+	hasLast bool
+	mtu     int
+	sent    []sentPacket
+	last    int      // the newest entry of sent, for repeatLast
+	missing []uint16 // the viewer waits for these, the oldest first
+	full    int64    // bytes of the last full picture
+	repeat  *time.Timer
+	repeats int
+	parity  parityPlan
+	rate    *pictureRate
+	watched bool      // watchRoad runs
+	sending bool      // a picture is on its way to the link
+	sentAt  time.Time // when the last one had got there
+	quality pictureQuality
+	limits  StreamLimits
+	stats   senderStats
 }
 
-type RemoteHostRTPSenderConfig struct {
-	SessionID      string
-	Codec          kongproto.RemoteHostCodec
-	Hub            DatagramHub
-	SessionTag     uint32
-	SSRC           uint32
-	MaxPayload     int
-	InitialBitrate int
-	IsRelay        bool
-	OnPLI          func()
-	OnBitrate      func(bps int)
-	OnAdapt        func(dec StreamProtectionDecision)
-	OnInput        func(payload []byte)
+type sentPacket struct {
+	seq     uint16
+	raw     []byte
+	at      time.Time
+	missing bool      // it waits to be repeated
+	again   time.Time // not to be repeated before
 }
 
-var errRemoteHostPMTUShrank = errors.New("remotehost rtp sender: path MTU shrank")
-
-func computeRemoteHostRTPMTU(maxPayload int) (uint16, int) {
-	// Reserve 24 bytes for RTP fixed header + TWCC one-byte header extension
-	// plus remoteHostFECHeaderSize (6 bytes) so XOR/Cauchy parity packets over
-	// full-MTU RTP packets ALWAYS fit inside QUIC MaxDatagramSize without silent
-	// drops. Scale dynamically with QUIC DPLPMTUD up to remoteHostRTPMaxMTU so
-	// clean 1454-1500B direct/LAN paths emit fewer packets per frame while
-	// restricted 1200B/relay paths stay safely bounded.
-	mtu := maxPayload - (24 + RemoteHostFECHeaderSize)
-	if mtu > remoteHostRTPMaxMTU {
-		mtu = remoteHostRTPMaxMTU
-	}
-	if mtu < 256 {
-		mtu = 256
-	}
-	return uint16(mtu), maxPayload
-}
-
+// NewRemoteHostRTPSender starts a sender. Its first limits are ready at once
+// (see Limits).
 func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender, error) {
 	if cfg.Hub == nil {
 		return nil, errors.New("remotehost rtp sender: datagram hub is required")
+	}
+	// Zero says nothing yet: the link is being made anew just now.
+	if most := cfg.Hub.MaxPayloadSize(); most > 0 && most < RemoteHostRTPMinDatagramMTU {
+		return nil, errors.New("remotehost rtp sender: datagram MTU too small")
 	}
 	if cfg.SessionTag == 0 {
 		cfg.SessionTag = RandomUint32NonZero()
@@ -199,768 +174,643 @@ func NewRemoteHostRTPSender(cfg RemoteHostRTPSenderConfig) (*RemoteHostRTPSender
 	if cfg.SSRC == 0 {
 		cfg.SSRC = RandomUint32NonZero()
 	}
-	maxPayload := cfg.MaxPayload
-	if maxPayload <= 0 {
-		maxPayload = cfg.Hub.MaxPayloadSize()
+	if cfg.FPS <= 0 {
+		cfg.FPS = 60
 	}
-	if maxPayload < RemoteHostRTPMinDatagramMTU {
-		return nil, errors.New("remotehost rtp sender: datagram MTU too small")
+	now := time.Now()
+	link, _ := readLink(cfg.Hub)
+	filler, _ := cfg.Hub.(roadFiller)
+	rate := cfg.Look.take()
+	if rate == nil {
+		rate = newPictureRate(link, filler != nil, now)
 	}
-	mtu, maxPayload := computeRemoteHostRTPMTU(maxPayload)
-	var initRTTMs int64
-	if piRTT, _, ok := hubDatagramPathInfo(cfg.Hub); ok && piRTT > 0 {
-		initRTTMs = piRTT
-	}
-	initBps := cfg.InitialBitrate
-	if initBps <= 0 {
-		initBps = RemoteHostInitialBitrateForPath(initRTTMs, cfg.IsRelay)
-	}
-
-	pt := remoteHostPayloadTypeForCodec(cfg.Codec)
-	info := remoteHostRTPStreamInfo(cfg.SessionID, cfg.Codec, cfg.SSRC, pt)
-
-	var bwe cc.BandwidthEstimator
-	var senderRef *RemoteHostRTPSender
-	ccFactory, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-		return gcc.NewSendSideBWE(
-			gcc.SendSideBWEInitialBitrate(initBps),
-			gcc.SendSideBWEMinBitrate(RemoteHostRelayBitrateMinBps),
-			gcc.SendSideBWEMaxBitrate(RemoteHostBitrateMaxBps),
-			gcc.SendSideBWEPacer(gcc.NewNoOpPacer()),
-		)
-	})
-	if err != nil {
-		return nil, err
-	}
-	ccFactory.OnNewPeerConnection(func(_ string, estimator cc.BandwidthEstimator) {
-		bwe = estimator
-		if cfg.OnBitrate != nil || cfg.OnAdapt != nil {
-			estimator.OnTargetBitrateChange(func(bps int) {
-				if senderRef != nil {
-					senderRef.applyGCCBitrate(bps)
-					return
-				}
-				if cfg.IsRelay && bps > remoteHostRelayBitrateMaxBps {
-					bps = remoteHostRelayBitrateMaxBps
-				}
-				if cfg.OnAdapt != nil {
-					scale, fps := remoteHostAdaptiveLadder(bps)
-					cfg.OnAdapt(StreamProtectionDecision{
-						VideoBitrateBps: bps,
-						CongestionState: "normal",
-						TargetScale:     scale,
-						TargetMaxFPS:    fps,
-					})
-				}
-				if cfg.OnBitrate != nil {
-					cfg.OnBitrate(bps)
-				}
-			})
-		}
-	})
-	twccExtFactory, err := twcc.NewHeaderExtensionInterceptor()
-	if err != nil {
-		return nil, err
-	}
-	nackRespFactory, err := nack.NewResponderInterceptor(nack.ResponderSize(2048))
-	if err != nil {
-		return nil, err
-	}
-
-	// Register innermost -> outermost so outbound RTP runs:
-	//   nackResponder -> twccHeaderExt -> cc/gcc -> datagram send
-	// and inbound RTCP runs:
-	//   datagram read -> cc/gcc (TWCC + TargetBitrateKey) -> nackResponder
-	reg := &interceptor.Registry{}
-	reg.Add(ccFactory)
-	reg.Add(twccExtFactory)
-	reg.Add(nackRespFactory)
-
-	chain, err := reg.Build("remotehost-sender-" + cfg.SessionID)
-	if err != nil {
-		return nil, err
-	}
-
 	s := &RemoteHostRTPSender{
-		hub:           cfg.Hub,
-		sessionTag:    cfg.SessionTag,
-		ssrc:          cfg.SSRC,
-		pt:            pt,
-		mtu:           uint16(mtu),
-		codec:         cfg.Codec,
-		payloader:     NewRemoteHostRTPPayloader(cfg.Codec),
-		chain:         chain,
-		streamInfo:    info,
-		estimator:     bwe,
-		onPLI:         cfg.OnPLI,
-		onBitrate:     cfg.OnBitrate,
-		onAdapt:       cfg.OnAdapt,
-		onInput:       cfg.OnInput,
-		inRTCP:        make(chan []byte, 64),
-		closed:        make(chan struct{}),
-		isRelay:       cfg.IsRelay,
-		lastPathRTTMs: initRTTMs,
-		lastPathCheck: time.Now(),
-		maxPayload:    maxPayload,
-		budget:        NewRemoteHostProtectionBudgetController(initBps, RemoteHostRelayBitrateMinBps, RemoteHostBitrateMaxBps),
+		hub:        cfg.Hub,
+		filler:     filler,
+		sessionTag: cfg.SessionTag,
+		ssrc:       cfg.SSRC,
+		fps:        cfg.FPS,
+		cfg:        cfg,
+		closed:     make(chan struct{}),
+		sent:       make([]sentPacket, sentPackets),
+		rate:       rate,
 	}
-	senderRef = s
-	s.attachHubTransport(chain, info)
-	go s.rtcpLoop()
+	s.rate.fit(cfg.Width, cfg.Height, cfg.FPS)
+	s.quality = newPictureQuality(s.rate.rate)
+	s.stats.link = link
+	s.nextLimitsLocked(now)
+	s.unregister = cfg.Hub.Register(cfg.SessionTag, s.receive)
+	s.readRoad(now)
+	if c, ok := cfg.Hub.(roadChooser); ok {
+		go s.chooseRoad(c)
+	}
 	return s, nil
 }
 
-func (s *RemoteHostRTPSender) attachHubTransport(chain interceptor.Interceptor, info *interceptor.StreamInfo) {
-	baseRTPWriter := interceptor.RTPWriterFunc(func(header *rtp.Header, payload []byte, _ interceptor.Attributes) (int, error) {
-		pkt := rtp.Packet{Header: *header, Payload: payload}
-		raw, mErr := pkt.Marshal()
-		if mErr != nil {
-			return 0, mErr
-		}
-		if sErr := s.hub.Send(s.sessionTag, kongproto.IrohDgramKindRTP, raw); sErr != nil {
-			// Handle dynamic QUIC PMTU shrinks (e.g. direct -> relay, Wi-Fi ->
-			// cellular, VPN/WireGuard) gracefully without tearing down the
-			// entire viewer session: adapt MTU immediately so SendFrame can
-			// re-packetize cleanly within the new ceiling.
-			liveMax := s.hub.MaxPayloadSize()
-			if liveMax >= RemoteHostRTPMinDatagramMTU && len(raw) > liveMax {
-				nextMTU, nextMax := computeRemoteHostRTPMTU(liveMax)
-				s.mu.Lock()
-				s.mtu = nextMTU
-				s.maxPayload = nextMax
-				s.fecState.group = s.fecState.group[:0]
-				s.mu.Unlock()
-				return 0, errRemoteHostPMTUShrank
-			}
-			return 0, sErr
-		}
-		s.maybeSendFEC(header, raw)
-		return len(raw), nil
-	})
-	s.rtpWriter = chain.BindLocalStream(info, baseRTPWriter)
-
-	baseRTCPReader := interceptor.RTCPReaderFunc(func(b []byte, a interceptor.Attributes) (int, interceptor.Attributes, error) {
+// chooseRoad has the link take a road that carries pictures of full size for as
+// long as the stream lasts. The road that is answered soonest may be a thin one.
+func (s *RemoteHostRTPSender) chooseRoad(c roadChooser) {
+	tick := time.NewTicker(chooseEvery)
+	defer tick.Stop()
+	for {
+		s.mu.Lock()
+		carries := s.rate.thin(time.Now())
+		s.mu.Unlock()
+		c.CarryScreen(fullSizeRate, carries)
 		select {
 		case <-s.closed:
-			return 0, a, errors.New("remotehost rtp sender closed")
-		case raw := <-s.inRTCP:
-			n := copy(b, raw)
-			return n, a, nil
+			return
+		case <-tick.C:
 		}
-	})
-	s.rtcpReader = chain.BindRTCPReader(baseRTCPReader)
+	}
+}
 
-	s.unregister = s.hub.Register(s.sessionTag, func(kind byte, payload []byte) {
-		if len(payload) == 0 {
-			return
+// SessionTag returns the datagram multiplexing tag assigned to this sender.
+func (s *RemoteHostRTPSender) SessionTag() uint32 { return s.sessionTag }
+
+// SSRC returns the RTP synchronization source identifier for this sender.
+func (s *RemoteHostRTPSender) SSRC() uint32 { return s.ssrc }
+
+// Limits returns what the encoder may use now.
+func (s *RemoteHostRTPSender) Limits() StreamLimits {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.limits
+}
+
+// RoundTrip returns the newest round trip of the road.
+func (s *RemoteHostRTPSender) RoundTrip() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stats.link.RTT
+}
+
+func (s *RemoteHostRTPSender) Close() {
+	if s == nil {
+		return
+	}
+	s.once.Do(func() {
+		close(s.closed)
+		if s.unregister != nil {
+			s.unregister()
 		}
-		if kind == kongproto.IrohDgramKindInput {
-			if s.onInput != nil {
-				cp := append([]byte(nil), payload...)
-				s.onInput(cp)
-			}
-			return
+		s.mu.Lock()
+		if s.repeat != nil {
+			s.repeat.Stop()
 		}
-		if kind != kongproto.IrohDgramKindRTCP {
-			return
-		}
-		cp := append([]byte(nil), payload...)
-		select {
-		case s.inRTCP <- cp:
-		default:
-		}
+		s.mu.Unlock()
 	})
 }
 
-func (s *RemoteHostRTPSender) rtcpLoop() {
-	buf := make([]byte, 2048)
+var errSenderClosed = errors.New("remotehost rtp sender closed")
+
+// SendFrame puts one picture on the link and returns when the link has all of
+// it. A picture the road cannot take at once waits here, with the encoder.
+func (s *RemoteHostRTPSender) SendFrame(frame kongproto.RemoteHostFrame) error {
+	select {
+	case <-s.closed:
+		return errSenderClosed
+	default:
+	}
+	if frame.Keyframe {
+		s.dropped.Store(false)
+	}
+	begun := time.Now()
+	s.mu.Lock()
+	s.sending = true
+	if s.repeat != nil {
+		s.repeat.Stop()
+	}
+	s.rate.fit(frame.Width, frame.Height, s.fps)
+	if frame.Keyframe {
+		s.full = int64(len(frame.Data))
+		s.forgetSentLocked()
+	}
+	s.mu.Unlock()
+	defer s.pictureSent()
+
+	s.pt = remoteHostPayloadTypeForCodec(frame.Codec)
+	payloads := s.payloader.packetize(frame.Codec, picturePart, frame.Data)
+	if len(payloads) == 0 {
+		return nil
+	}
+	var left int64
+	for _, pl := range payloads {
+		left += int64(len(pl)) + rtpPacketOverhead
+	}
+	// The link is asked before the picture reaches it: what waits there now has
+	// waited since the picture before.
+	s.room = 0
+	if err := s.sendPackets(payloads, s.nextTimestamp(frame.PTSMicros), left); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.stats.captureUs = keep(s.stats.captureUs, frame.Timing.CaptureDelayUs)
+	s.stats.encodeUs = keep(s.stats.encodeUs, frame.Timing.EncodeDelayUs)
+	s.stats.waitUs = time.Since(begun).Microseconds()
+	s.repeats = 0
+	s.armRepeatLocked()
+	s.mu.Unlock()
+	return nil
+}
+
+// pictureSent notes that nothing of a picture waits here any more. The road has
+// yet to tell how it got along with it.
+func (s *RemoteHostRTPSender) pictureSent() {
+	s.mu.Lock()
+	s.sending, s.sentAt = false, time.Now()
+	s.watchLocked()
+	s.mu.Unlock()
+}
+
+func keep(old, value int64) int64 {
+	if value > 0 {
+		return value
+	}
+	return old
+}
+
+// rtpPacketOverhead is what an RTP header and the link's own header add to a
+// piece of a picture.
+const rtpPacketOverhead = rtpHeaderSize + kongproto.IrohDgramHeaderSize
+
+func (s *RemoteHostRTPSender) nextTimestamp(ptsMicros int64) uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ts := uint32((ptsMicros * 90) / 1000)
+	if s.hasLast && ts == s.lastTS {
+		// Every picture needs its own timestamp, or the viewer takes two of
+		// them for one.
+		ts++
+	}
+	s.lastTS, s.hasLast = ts, true
+	return ts
+}
+
+// Drop gives up the picture that is on its way to the link, and those that come
+// before the next full one.
+func (s *RemoteHostRTPSender) Drop() {
+	s.dropped.Store(true)
+	s.mu.Lock()
+	s.forgetSentLocked()
+	s.mu.Unlock()
+	if s.cfg.OnHold != nil {
+		s.cfg.OnHold(0)
+	}
+}
+
+// sendPackets sends the pieces of one picture and their parity.
+func (s *RemoteHostRTPSender) sendPackets(payloads [][]byte, ts uint32, left int64) error {
+	for i, payload := range payloads {
+		if err := s.waitForRoom(left); err != nil {
+			return err
+		}
+		if s.dropped.Load() {
+			return nil
+		}
+		last := i == len(payloads)-1
+		if err := s.sendPacket(payload, ts, last); err != nil {
+			return err
+		}
+		left -= int64(len(payload)) + rtpPacketOverhead
+		s.sendParity(last)
+	}
+	s.look(time.Now(), left)
+	return nil
+}
+
+func (s *RemoteHostRTPSender) sendPacket(payload []byte, ts uint32, last bool) error {
+	s.mu.Lock()
+	seq := s.seq
+	s.seq++
+	pkt := rtp.Packet{Header: rtp.Header{
+		Version: 2, PayloadType: s.pt, SequenceNumber: seq, Timestamp: ts, SSRC: s.ssrc, Marker: last,
+	}, Payload: payload}
+	raw, err := pkt.Marshal()
+	if err == nil {
+		s.last = int(seq) % sentPackets
+		s.sent[s.last] = sentPacket{seq: seq, raw: raw, at: time.Now()}
+		s.stats.packets++
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := s.send(kongproto.IrohDgramKindRTP, raw); err != nil {
+		return err
+	}
+	s.pictures.Add(int64(len(raw) + kongproto.IrohDgramHeaderSize))
+	return nil
+}
+
+func (s *RemoteHostRTPSender) send(kind byte, raw []byte) error {
+	if err := s.hub.Send(s.sessionTag, kind, raw); err != nil {
+		return err
+	}
+	n := int64(len(raw) + kongproto.IrohDgramHeaderSize)
+	s.own.Add(n)
+	s.room -= n
+	return nil
+}
+
+// sendParity sends the parity packets that are due after a packet of a picture,
+// or after its last one.
+func (s *RemoteHostRTPSender) sendParity(last bool) {
+	s.mu.Lock()
+	rows := s.parity.due(last, s.rate.loss.share(), s.stats.link.RTT, s.rate.rate)
+	if rows == 0 {
+		s.mu.Unlock()
+		return
+	}
+	// The last packets, as far as they are of the last moments.
+	var raws [][]byte
+	now := time.Now()
+	for seq := s.seq - 1; len(raws) < parityReach; seq-- {
+		p := &s.sent[int(seq)%sentPackets]
+		if p.seq != seq || len(p.raw) == 0 || now.Sub(p.at) > parityAge {
+			break
+		}
+		raws = append(raws, p.raw)
+	}
+	slices.Reverse(raws)
+	first := s.seq - uint16(len(raws))
+	s.stats.parity += rows
+	number := s.parity.number
+	s.parity.number += byte(rows)
+	s.mu.Unlock()
+	for i := range rows {
+		if p := encodeParity(128|(number+byte(i)), first, raws); len(p) > 0 {
+			_ = s.send(kongproto.IrohDgramKindParity, p)
+		}
+	}
+}
+
+// waitForRoom returns once the link takes another packet. left is what still
+// has to go of this picture.
+func (s *RemoteHostRTPSender) waitForRoom(left int64) error {
+	for s.room <= 0 && !s.dropped.Load() {
+		if s.look(time.Now(), left) {
+			return nil
+		}
+		time.Sleep(roomCheck)
+		select {
+		case <-s.closed:
+			return errSenderClosed
+		default:
+		}
+	}
+	return nil
+}
+
+// look asks the link how it does and draws the conclusions: the rate, the hold
+// on the encoder, and whether there is room for more of the picture, of which
+// left bytes still have to go.
+func (s *RemoteHostRTPSender) look(now time.Time, left int64) bool {
+	road, ok := s.readRoad(now)
+	if !ok {
+		s.room = math.MaxInt64
+		return true
+	}
+	if s.dropped.Load() {
+		return true
+	}
+	s.hold(now, s.gone(road, left))
+	s.room = s.repeatMissing(now, road.ahead)
+	return s.room > 0
+}
+
+// roadNow is what a look at the road has shown.
+type roadNow struct {
+	link    kongproto.LinkReading
+	leaves  float64       // bit/s at which what waits leaves for good
+	waiting int64         // bytes that do, in the link and to be repeated
+	behind  time.Duration // how long the road still needs for what is on the way
+	ahead   int64         // bytes the link may get now
+}
+
+// gone returns how long it takes until what waits has left, with left bytes of
+// the picture on its way and the pictures behind it.
+func (s *RemoteHostRTPSender) gone(road roadNow, left int64) time.Duration {
+	left += road.waiting
+	if s.cfg.Behind != nil {
+		left += s.cfg.Behind()
+	}
+	return time.Duration(float64(left*8)/road.leaves*float64(time.Second)) + road.behind
+}
+
+// readRoad asks the link how it does and lets the rate follow.
+func (s *RemoteHostRTPSender) readRoad(now time.Time) (road roadNow, ok bool) {
+	link, ok := readLink(s.hub)
+	if !ok {
+		return road, false
+	}
+	s.mu.Lock()
+	// So many packets lost at once mean that the road was silent for a moment.
+	// The viewer hears of it only by the next picture, and would ask for a full
+	// one then.
+	gone := float64(link.Lost)-float64(s.stats.link.Lost) >= tooManyMissing/s.rate.share() && !s.rate.filling.settling(now)
+	s.stats.link = link
+	s.rate.observe(now, link, s.own.Load(), s.pictures.Load())
+	road = roadNow{link, s.rate.leaves(link), s.rate.waiting(link) + s.missingLocked(), s.rate.behind(now), s.rate.ahead(link)}
+	changed := s.nextLimitsLocked(now)
+	if s.rate.filling.on() {
+		s.watchLocked()
+	}
+	s.mu.Unlock()
+	if changed && s.cfg.OnLimits != nil {
+		s.cfg.OnLimits()
+	}
+	if gone && s.cfg.OnPLI != nil {
+		s.cfg.OnPLI()
+	}
+	return road, true
+}
+
+func (s *RemoteHostRTPSender) watchLocked() {
+	if !s.watched {
+		s.watched = true
+		go s.watchRoad()
+	}
+}
+
+// watchRoad looks at the road for as long as it has something to tell: while it
+// is kept full, also when the screen stands still, and after a picture until all
+// of it has been answered. A single large one says what the road carries, and
+// nobody else asks before the next one comes. Packets that have to be repeated
+// go out in between, as the road has room for them.
+func (s *RemoteHostRTPSender) watchRoad() {
+	tick := time.NewTicker(roadLook)
+	defer tick.Stop()
+	filled := false
 	for {
-		n, attr, err := s.rtcpReader.Read(buf, interceptor.Attributes{})
+		now := time.Now()
+		road, ok := s.readRoad(now)
+		s.mu.Lock()
+		filling, full, pace, sending := s.rate.filling.on(), s.rate.filling.full, s.rate.pace(now, road.link), s.sending
+		s.watched = filling || ok && (sending || len(s.missing) > 0 || s.rate.unanswered(now, s.sentAt) || s.rate.guess)
+		on := s.watched
+		s.mu.Unlock()
+		if filling || filled {
+			s.filler.FillRoad(holdAtMost, pace)
+			if full {
+				s.filler.RoadWasFull()
+			}
+		}
+		filled = filling
+		if ok && !sending && !s.dropped.Load() {
+			s.hold(now, s.gone(road, 0))
+			s.repeatMissing(now, road.ahead)
+		}
+		if !on {
+			return
+		}
+		select {
+		case <-s.closed:
+			if filling {
+				s.filler.FillRoad(0, 0)
+			}
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// hold keeps the encoder waiting until what waits here is nearly gone.
+func (s *RemoteHostRTPSender) hold(now time.Time, gone time.Duration) {
+	if s.cfg.OnHold == nil {
+		return
+	}
+	s.holding.Lock()
+	defer s.holding.Unlock()
+	rest := max(0, min(gone-encoderLead, holdAtMost))
+	held := now.Before(s.heldUntil)
+	if rest == 0 && !held {
+		return
+	}
+	until := now.Add(rest)
+	if d := until.Sub(s.heldUntil); rest > 0 && d > -4*time.Millisecond && d < 4*time.Millisecond {
+		return
+	}
+	s.mu.Lock()
+	if held {
+		s.stats.held += now.Sub(s.heldFrom)
+	} else {
+		s.stats.held += s.heldUntil.Sub(s.heldFrom)
+		s.stats.holds++
+	}
+	s.mu.Unlock()
+	s.heldFrom, s.heldUntil = now, until
+	s.cfg.OnHold(rest)
+}
+
+// nextLimitsLocked works out what the encoder may use and reports whether that
+// differs enough from before to tell it.
+func (s *RemoteHostRTPSender) nextLimitsLocked(now time.Time) bool {
+	bps := s.rate.forPictures()
+	s.quality.follow(now, bps)
+	next := StreamLimits{BitrateBps: int(bps), MaxFPS: s.fps, Scale: s.quality.scale, State: "normal"}
+	if s.quality.fps < 60 {
+		next.MaxFPS = min(s.quality.fps, s.fps)
+	}
+	switch {
+	case s.rate.eased(now):
+		next.State = "congested"
+	case s.rate.loss.share() >= 0.01:
+		next.State = "random_loss"
+	}
+	was := s.limits
+	if math.Abs(float64(next.BitrateBps-was.BitrateBps)) < 0.04*float64(was.BitrateBps) &&
+		next.MaxFPS == was.MaxFPS && next.Scale == was.Scale && next.State == was.State {
+		return false
+	}
+	s.limits = next
+	return true
+}
+
+// SendAudio sends one encoded piece of sound. It may run beside SendFrame, so
+// sound passes a picture that waits.
+func (s *RemoteHostRTPSender) SendAudio(frame kongproto.RemoteHostFrame) error {
+	if s == nil || len(frame.Data) == 0 {
+		return errors.New("audio datagram unavailable")
+	}
+	sr := uint32(frame.Width)
+	if sr == 0 {
+		sr = 48_000
+	}
+	ch := uint16(frame.Height)
+	if ch == 0 {
+		ch = 2
+	}
+	pkt := encodeRemoteHostAudioDatagram(frame.PTSMicros, sr, ch, frame.Data)
+	if len(pkt) > s.hub.MaxPayloadSize() {
+		return errors.New("audio datagram exceeds MTU")
+	}
+	if err := s.hub.Send(s.sessionTag, kongproto.IrohDgramKindAudio, pkt); err != nil {
+		return err
+	}
+	s.own.Add(int64(len(pkt) + kongproto.IrohDgramHeaderSize))
+	return nil
+}
+
+// receive takes the viewer's datagrams.
+func (s *RemoteHostRTPSender) receive(kind byte, payload []byte) {
+	switch kind {
+	case kongproto.IrohDgramKindInput:
+		if s.cfg.OnInput != nil && len(payload) > 0 {
+			s.cfg.OnInput(append([]byte(nil), payload...))
+		}
+	case kongproto.IrohDgramKindRTCP:
+		pkts, err := rtcp.Unmarshal(append([]byte(nil), payload...))
 		if err != nil {
 			return
 		}
-		var pkts []rtcp.Packet
-		if attr != nil {
-			pkts, _ = attr.GetRTCPPackets(buf[:n])
-		}
-		if len(pkts) == 0 {
-			pkts, _ = rtcp.Unmarshal(buf[:n])
-		}
 		for _, pkt := range pkts {
-			switch pkt.(type) {
+			switch p := pkt.(type) {
 			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-				s.enableFECFor(10 * time.Second)
-				if s.onPLI != nil {
-					s.onPLI()
+				if s.cfg.OnPLI != nil {
+					s.cfg.OnPLI()
 				}
 			case *rtcp.TransportLayerNack:
-				s.enableFECFor(10 * time.Second)
-				s.recordNACKLoss(pkt.(*rtcp.TransportLayerNack))
+				s.sendAgain(p)
 			}
 		}
 	}
 }
 
-func (s *RemoteHostRTPSender) recordNACKLoss(nackPkt *rtcp.TransportLayerNack) {
-	if nackPkt == nil {
+// sendAgain repeats the packets a viewer misses. They pass a picture that
+// waits: the viewer can show nothing newer without them.
+func (s *RemoteHostRTPSender) sendAgain(asked *rtcp.TransportLayerNack) {
+	if s.dropped.Load() {
 		return
 	}
 	now := time.Now()
 	s.mu.Lock()
-	lost := s.nackDedup.CountNew(nackPkt, now, time.Duration(s.lastPathRTTMs)*time.Millisecond)
-	if lost <= 0 {
-		s.mu.Unlock()
-		return
-	}
-	s.sendWindow.AddNACK(now, lost)
-	sent, sentBytes, framesSent, nacks, elapsedSec := s.sendWindow.Snapshot(now)
-	relayNow := s.isRelay
-	budget := s.budget
-	s.mu.Unlock()
-	if budget == nil || (sent < 16 && !(sent >= 8 && nacks >= 4)) {
-		return
-	}
-	lossRatio := float64(nacks) / float64(sent)
-	if lossRatio > 1 {
-		lossRatio = 1
-	}
-	rttMs := 0.0
-	if piRTT, _, ok := hubDatagramPathInfo(s.hub); ok && piRTT > 0 {
-		rttMs = float64(piRTT)
-	}
-	totalBps := 0
-	if s.estimator != nil {
-		totalBps = s.estimator.GetTargetBitrate()
-	}
-	prevDec := budget.Last()
-	prevTotal := prevDec.VideoBitrateBps + prevDec.FECBitrateBps
-	totalBps = s.guardWindowBitrate(alrGuardInput{
-		totalBps:    totalBps,
-		prevDec:     prevDec,
-		budget:      budget,
-		isRelay:     relayNow,
-		sentPackets: sent,
-		framesSent:  framesSent,
-		nacks:       nacks,
-		sentBytes:   sentBytes,
-		elapsedSec:  elapsedSec,
-		lossRatio:   lossRatio,
-		rttMs:       rttMs,
-	}, now)
-	dec := budget.ObserveWithContext(BudgetObservation{
-		TotalBps:   totalBps,
-		LossRatio:  lossRatio,
-		RTTMs:      rttMs,
-		IsRelay:    relayNow,
-		Now:        now,
-		NACKs:      nacks,
-		AppLimited: isRemoteHostAppLimited(sent, framesSent, sentBytes, elapsedSec, prevTotal),
-	})
-	s.emitAdaptDecision(dec, relayNow)
-}
-
-func (s *RemoteHostRTPSender) LastRTTMs() int64 {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	rtt := s.lastPathRTTMs
-	s.mu.Unlock()
-	return rtt
-}
-
-type alrGuardInput struct {
-	totalBps       int
-	prevDec        StreamProtectionDecision
-	budget         *remoteHostProtectionBudgetController
-	isRelay        bool
-	sustainedQueue bool
-	canStepDown    bool
-	sentPackets    int
-	framesSent     int
-	nacks          int
-	sentBytes      int64
-	elapsedSec     float64
-	lossRatio      float64
-	rttMs          float64
-}
-
-func (s *RemoteHostRTPSender) updateQueueTiming(budget *remoteHostProtectionBudgetController, rttMs float64, now time.Time) (sustainedQueue, canStepDown bool) {
-	if s == nil || budget == nil {
-		return false, true
-	}
-	minRTT := budget.MinRTTMs()
-	rttInflation := 0.0
-	if minRTT > 0 && rttMs > minRTT {
-		rttInflation = rttMs - minRTT
-	}
-	enterQueueRTT := max(25.0, minRTT*0.45)
-	clearQueueRTT := max(20.0, minRTT*0.30)
-	s.mu.Lock()
-	if rttInflation >= enterQueueRTT {
-		if s.highRTTSince.IsZero() {
-			s.highRTTSince = now
-		}
-		sustainedQueue = now.Sub(s.highRTTSince) >= 3*time.Second
-	} else if rttMs > 0 && rttInflation < clearQueueRTT {
-		s.highRTTSince = time.Time{}
-	}
-	canStepDown = s.lastGuardDropAt.IsZero() || now.Sub(s.lastGuardDropAt) >= 2*time.Second
-	s.mu.Unlock()
-	return sustainedQueue, canStepDown
-}
-
-func (s *RemoteHostRTPSender) guardWindowBitrate(in alrGuardInput, now time.Time) int {
-	sustainedQueue, canStepDown := s.updateQueueTiming(in.budget, in.rttMs, now)
-	in.sustainedQueue = sustainedQueue
-	in.canStepDown = canStepDown
-	guarded := guardAppLimitedBitrate(in)
-	prevTotal := in.prevDec.VideoBitrateBps + in.prevDec.FECBitrateBps
-	s.mu.Lock()
-	s.lastRawGCCBps = in.totalBps
-	s.lastGuardedBps = guarded
-	if prevTotal > 0 && guarded < prevTotal {
-		s.lastGuardDropAt = now
-	}
-	s.mu.Unlock()
-	return guarded
-}
-
-// guardAppLimitedBitrate prevents unpaced GCC ALR decay from collapsing a healthy
-// or app-limited desktop stream under transient RTT glitches, flat-RTT random
-// packet loss (which Cauchy FEC handles), or 1-frame bursts, and caps direct
-// congestion backoffs to bounded 25% steps every 2s instead of compounding cliffs.
-func guardAppLimitedBitrate(in alrGuardInput) int {
-	prevTotal := in.prevDec.VideoBitrateBps + in.prevDec.FECBitrateBps
-	if in.budget == nil || prevTotal <= 0 || in.totalBps <= 0 || in.totalBps >= prevTotal {
-		return in.totalBps
-	}
-	minRTT := in.budget.MinRTTMs()
-	rttInflation := 0.0
-	if minRTT > 0 && in.rttMs > minRTT {
-		rttInflation = in.rttMs - minRTT
-	}
-	corrRTTThresh := max(10.0, minRTT*0.18)
-	severeRTTThresh := max(35.0, minRTT*0.50)
-	flatRTTThresh := max(12.0, minRTT*0.20)
-	stepDownFloor := max(in.totalBps, (prevTotal*3)/4)
-
-	var actualSendBps float64
-	if in.elapsedSec >= 0.4 {
-		actualSendBps = float64(in.sentBytes) * 8.0 / in.elapsedSec
-	}
-	lowFPS := in.elapsedSec >= 0.4 && float64(in.framesSent)/in.elapsedSec < 15.0
-	lowByteRate := in.elapsedSec >= 0.4 && actualSendBps < float64(prevTotal)*0.75
-
-	severeCongestion := in.lossRatio >= 0.03 && rttInflation >= severeRTTThresh
-	realLoss := (in.lossRatio >= 0.12 && in.nacks >= 6) ||
-		(in.lossRatio >= 0.025 && in.nacks >= 3 && in.sentPackets >= 20 && rttInflation >= corrRTTThresh)
-	if realLoss {
-		if severeCongestion {
-			return prevTotal
-		}
-		if !in.canStepDown {
-			return prevTotal
-		}
-		return stepDownFloor
-	}
-	if in.sustainedQueue && in.sentPackets >= 40 && in.elapsedSec >= 0.4 && !lowFPS && actualSendBps >= 500_000 {
-		if !in.canStepDown {
-			return prevTotal
-		}
-		if !in.isRelay && in.lossRatio < 0.015 {
-			return max(stepDownFloor, min(prevTotal, 1_500_000))
-		}
-		return stepDownFloor
-	}
-	if in.sentPackets == 0 || in.elapsedSec < 0.4 || lowFPS || lowByteRate {
-		return prevTotal
-	}
-	if !in.isRelay {
-		if rttInflation < flatRTTThresh {
-			return prevTotal
-		}
-		if !in.canStepDown {
-			return prevTotal
-		}
-		if floorBps := int(actualSendBps); floorBps > in.totalBps {
-			return min(prevTotal, max(floorBps, stepDownFloor))
-		}
-		return stepDownFloor
-	}
-	return in.totalBps
-}
-
-func remoteHostWindowLossRatio(sent, nacks int, budget *remoteHostProtectionBudgetController) float64 {
-	if sent >= 8 {
-		lossRatio := float64(nacks) / float64(sent)
-		if lossRatio > 1 {
-			return 1
-		}
-		return lossRatio
-	}
-	if nacks > 0 && budget != nil {
-		return budget.LastLossRatio()
-	}
-	return 0
-}
-
-func (s *RemoteHostRTPSender) applyGCCBitrate(totalBps int) {
-	if s == nil || (s.onBitrate == nil && s.onAdapt == nil) {
-		return
-	}
-	now := time.Now()
-	s.mu.Lock()
-	relayNow := s.isRelay
-	budget := s.budget
-	sent, sentBytes, framesSent, nacks, elapsedSec := s.sendWindow.Snapshot(now)
-	s.mu.Unlock()
-
-	outBps := totalBps
-	var hasDec bool
-	var outDec StreamProtectionDecision
-	if budget != nil {
-		lossRatio := remoteHostWindowLossRatio(sent, nacks, budget)
-		rttMs := 0.0
-		if s.hub != nil {
-			if piRTT, _, ok := hubDatagramPathInfo(s.hub); ok && piRTT > 0 {
-				rttMs = float64(piRTT)
+	for _, pair := range asked.Nacks {
+		for _, seq := range pair.PacketList() {
+			p := &s.sent[int(seq)%sentPackets]
+			if p.seq != seq || len(p.raw) == 0 || p.missing || now.Before(p.again) {
+				continue
 			}
-		}
-		prevDec := budget.Last()
-		prevTotal := prevDec.VideoBitrateBps + prevDec.FECBitrateBps
-		totalBps = s.guardWindowBitrate(alrGuardInput{
-			totalBps:    totalBps,
-			prevDec:     prevDec,
-			budget:      budget,
-			isRelay:     relayNow,
-			sentPackets: sent,
-			framesSent:  framesSent,
-			nacks:       nacks,
-			sentBytes:   sentBytes,
-			elapsedSec:  elapsedSec,
-			lossRatio:   lossRatio,
-			rttMs:       rttMs,
-		}, now)
-		outDec = budget.ObserveWithContext(BudgetObservation{
-			TotalBps:   totalBps,
-			LossRatio:  lossRatio,
-			RTTMs:      rttMs,
-			IsRelay:    relayNow,
-			Now:        now,
-			NACKs:      nacks,
-			AppLimited: isRemoteHostAppLimited(sent, framesSent, sentBytes, elapsedSec, prevTotal),
-		})
-		hasDec = true
-		if outDec.VideoBitrateBps > 0 {
-			outBps = outDec.VideoBitrateBps
+			p.missing = true
+			s.missing = append(s.missing, seq)
+			s.stats.asked++
 		}
 	}
-	if relayNow && outBps > remoteHostRelayBitrateMaxBps {
-		outBps = remoteHostRelayBitrateMaxBps
-	}
-	if hasDec && s.onAdapt != nil {
-		outDec.VideoBitrateBps = outBps
-		s.onAdapt(outDec)
-	}
-	if s.onBitrate != nil {
-		s.onBitrate(outBps)
-	}
-}
-
-func (s *RemoteHostRTPSender) enableFECFor(d time.Duration) {
-	s.mu.Lock()
-	until := time.Now().Add(d)
-	if until.After(s.fecActiveUntil) {
-		s.fecActiveUntil = until
-	}
+	slices.SortFunc(s.missing, func(a, b uint16) int { return int(s.seq-b) - int(s.seq-a) })
+	bytes := s.missingLocked()
+	full := s.full > 0 && bytes > s.full
 	s.mu.Unlock()
-}
 
-func (s *RemoteHostRTPSender) pathState() (isRelay bool, rttMs int64) {
-	s.mu.Lock()
-	isRelay = s.isRelay
-	rttMs = s.lastPathRTTMs
-	s.mu.Unlock()
-	return isRelay, rttMs
-}
-
-// directInitialBitrateForRTT tiers the starting bitrate by path RTT. A high-RTT
-// link usually also has limited capacity, and an 8-12 Mbps first keyframe on
-// such a path only queues behind itself before GCC can react.
-func directInitialBitrateForRTT(rttMs int64) int {
-	switch {
-	case rttMs >= 120:
-		return 1_000_000
-	case rttMs >= 60:
-		return 2_000_000
-	case rttMs >= 30:
-		return 6_000_000
-	default:
-		return remoteHostBitrateInitialBps
-	}
-}
-
-// RemoteHostInitialBitrateForPath returns the bitrate a fresh stream should
-// start at before any congestion feedback exists. Relay paths keep the
-// conservative relay rate; direct paths scale down with RTT.
-func RemoteHostInitialBitrateForPath(rttMs int64, isRelay bool) int {
-	if isRelay {
-		return remoteHostRelayBitrateInitialBps
-	}
-	return directInitialBitrateForRTT(rttMs)
-}
-
-// InitialDecision returns the stream protection decision the sender starts
-// with, derived from the path RTT before any feedback has arrived.
-func (s *RemoteHostRTPSender) InitialDecision() StreamProtectionDecision {
-	if s == nil || s.budget == nil {
-		return StreamProtectionDecision{}
-	}
-	return s.budget.Last()
-}
-
-func (s *RemoteHostRTPSender) refreshPathState(now time.Time) {
-	s.mu.Lock()
-	due := now.Sub(s.lastPathCheck) >= 2*time.Second
-	if due {
-		s.lastPathCheck = now
-	}
-	s.mu.Unlock()
-	if !due {
-		return
-	}
-	if liveMax := s.hub.MaxPayloadSize(); liveMax >= RemoteHostRTPMinDatagramMTU {
-		nextMTU, nextMax := computeRemoteHostRTPMTU(liveMax)
-		s.mu.Lock()
-		if nextMax != s.maxPayload || nextMTU != s.mtu {
-			s.maxPayload = nextMax
-			s.mtu = nextMTU
-			s.fecState.group = s.fecState.group[:0]
-		}
-		s.mu.Unlock()
-	}
-	piRTT, piPathKind, ok := hubDatagramPathInfo(s.hub)
+	road, ok := s.readRoad(now)
 	if !ok {
-		return
+		road.ahead = math.MaxInt64
+	} else if full && road.leaves*repeatsAtMost.Seconds() < float64(8*road.waiting) && s.cfg.OnPLI != nil {
+		s.cfg.OnPLI()
 	}
-	relayNow := piPathKind == "relay"
+	s.repeatMissing(now, road.ahead)
 	s.mu.Lock()
-	prev := s.isRelay
-	s.isRelay = relayNow
-	if piRTT > 0 {
-		s.lastPathRTTMs = piRTT
-	}
-	sent, sentBytes, framesSent, nacks, elapsedSec := s.sendWindow.Snapshot(now)
-	budget := s.budget
-	upgradedToDirect := prev && !relayNow
-	if upgradedToDirect {
-		s.fecActiveUntil = time.Time{}
-		s.fecState.group = s.fecState.group[:0]
-		s.sendWindow.Reset()
+	if len(s.missing) > 0 {
+		s.watchLocked()
 	}
 	s.mu.Unlock()
-	if upgradedToDirect && budget != nil {
-		dec := budget.ResetForPathUpgrade(directInitialBitrateForRTT(piRTT), float64(piRTT), now)
-		s.emitAdaptDecision(dec, false)
-		return
-	}
-	if budget != nil && sent > 0 {
-		lossRatio := remoteHostWindowLossRatio(sent, nacks, budget)
-		totalBps := 0
-		if s.estimator != nil {
-			totalBps = s.estimator.GetTargetBitrate()
-		}
-		prevDec := budget.Last()
-		prevTotal := prevDec.VideoBitrateBps + prevDec.FECBitrateBps
-		totalBps = s.guardWindowBitrate(alrGuardInput{
-			totalBps:    totalBps,
-			prevDec:     prevDec,
-			budget:      budget,
-			isRelay:     relayNow,
-			sentPackets: sent,
-			framesSent:  framesSent,
-			nacks:       nacks,
-			sentBytes:   sentBytes,
-			elapsedSec:  elapsedSec,
-			lossRatio:   lossRatio,
-			rttMs:       float64(piRTT),
-		}, now)
-		dec := budget.ObserveWithContext(BudgetObservation{
-			TotalBps:   totalBps,
-			LossRatio:  lossRatio,
-			RTTMs:      float64(piRTT),
-			IsRelay:    relayNow,
-			Now:        now,
-			NACKs:      nacks,
-			AppLimited: isRemoteHostAppLimited(sent, framesSent, sentBytes, elapsedSec, prevTotal),
-		})
-		s.emitAdaptDecision(dec, relayNow)
-	} else if prev != relayNow && budget != nil {
-		dec := budget.Last()
-		if !relayNow && dec.VideoBitrateBps < directInitialBitrateForRTT(piRTT) {
-			dec = budget.ResetForPathUpgrade(directInitialBitrateForRTT(piRTT), float64(piRTT), now)
-		}
-		s.emitAdaptDecision(dec, relayNow)
-	}
 }
 
-func (s *RemoteHostRTPSender) emitAdaptDecision(dec StreamProtectionDecision, relayNow bool) {
-	if dec.VideoBitrateBps <= 0 {
-		return
+// missingLocked returns how many bytes wait to be repeated.
+func (s *RemoteHostRTPSender) missingLocked() (bytes int64) {
+	for _, seq := range s.missing {
+		if p := &s.sent[int(seq)%sentPackets]; p.seq == seq {
+			bytes += int64(len(p.raw) + kongproto.IrohDgramHeaderSize)
+		}
 	}
-	bps := dec.VideoBitrateBps
-	if relayNow && bps > remoteHostRelayBitrateMaxBps {
-		bps = remoteHostRelayBitrateMaxBps
-	}
-	if s.onAdapt != nil {
-		out := dec
-		out.VideoBitrateBps = bps
-		s.onAdapt(out)
-	}
-	if s.onBitrate != nil {
-		s.onBitrate(bps)
-	}
+	return bytes
 }
 
-// TelemetrySnapshot combines the sender's latest frame pipeline timings with
-// the active stream protection decision for optional telemetry piggybacking.
-func (s *RemoteHostRTPSender) TelemetrySnapshot(dec StreamProtectionDecision) kongproto.RemoteHostStreamTelemetry {
-	if s == nil {
-		return kongproto.RemoteHostStreamTelemetry{}
+// forgetSentLocked forgets what has gone out so far. A full picture needs nothing
+// that came before it, so nobody gets any of that again.
+func (s *RemoteHostRTPSender) forgetSentLocked() {
+	clear(s.sent)
+	s.missing = s.missing[:0]
+}
+
+// repeatMissing repeats packets as long as there is room for them, and returns
+// what is left of it.
+func (s *RemoteHostRTPSender) repeatMissing(now time.Time, room int64) int64 {
+	s.mu.Lock()
+	var raws [][]byte
+	taken := 0
+	for _, seq := range s.missing {
+		if room <= 0 {
+			break
+		}
+		taken++
+		p := &s.sent[int(seq)%sentPackets]
+		if p.seq != seq {
+			continue // so many others have gone out since
+		}
+		n := int64(len(p.raw) + kongproto.IrohDgramHeaderSize)
+		room -= n
+		// The viewer asks again when a round trip has passed, but the answer to
+		// the first time may still wait in the link.
+		p.missing = false
+		p.again = now.Add(s.takes(n) + max(s.stats.link.RTT*3/4, 5*time.Millisecond))
+		raws = append(raws, p.raw)
+	}
+	s.missing = slices.Delete(s.missing, 0, taken)
+	s.mu.Unlock()
+	for _, raw := range raws {
+		if s.hub.Send(s.sessionTag, kongproto.IrohDgramKindRTP, raw) == nil {
+			n := int64(len(raw) + kongproto.IrohDgramHeaderSize)
+			s.own.Add(n)
+			s.pictures.Add(n)
+		}
+	}
+	return room
+}
+
+// takes returns how long it takes until so many bytes have left, behind those
+// that wait.
+func (s *RemoteHostRTPSender) takes(bytes int64) time.Duration {
+	link := s.stats.link
+	return time.Duration(float64((s.rate.waiting(link)+bytes)*8) / s.rate.leaves(link) * float64(time.Second))
+}
+
+// repeatWaits are the times between the repeats of a last packet. They reach
+// beyond the silences a road comes back from.
+var repeatWaits = [...]time.Duration{
+	20 * time.Millisecond, 60 * time.Millisecond, 300 * time.Millisecond, time.Second, 3 * time.Second,
+}
+
+// armRepeatLocked sends the last packet of a picture once more when no other
+// picture follows. A viewer notices a missing packet by the one after it, so
+// without this a lost end of the last picture stays unseen until the screen
+// changes again.
+func (s *RemoteHostRTPSender) armRepeatLocked() {
+	if s.repeats == len(repeatWaits) {
+		return
+	}
+	wait := repeatWaits[s.repeats]
+	if s.repeats == 1 {
+		wait = max(wait, s.stats.link.RTT)
+	}
+	s.repeats++
+	if s.repeat == nil {
+		s.repeat = time.AfterFunc(wait, s.repeatLast)
+		return
+	}
+	s.repeat.Reset(wait)
+}
+
+func (s *RemoteHostRTPSender) repeatLast() {
+	select {
+	case <-s.closed:
+		return
+	default:
 	}
 	s.mu.Lock()
-	captureUs := s.lastCaptureUs
-	encodeUs := s.lastEncodeUs
-	pacerUs := s.lastPacerUs
-	relayNow := s.isRelay
-	budget := s.budget
-	sent, _, _, nacks, _ := s.sendWindow.Snapshot(time.Now())
+	raw := s.sent[s.last].raw
+	s.armRepeatLocked()
 	s.mu.Unlock()
-
-	if dec.VideoBitrateBps <= 0 && budget != nil {
-		dec = budget.Last()
-	}
-	if dec.VideoBitrateBps <= 0 && s.estimator != nil {
-		if estBps := s.estimator.GetTargetBitrate(); estBps > 0 {
-			dec.VideoBitrateBps = estBps
-			dec.TargetScale, dec.TargetMaxFPS = remoteHostAdaptiveLadder(estBps)
-		}
-	}
-	if relayNow && dec.VideoBitrateBps > remoteHostRelayBitrateMaxBps {
-		dec.VideoBitrateBps = remoteHostRelayBitrateMaxBps
-	}
-
-	var senderLossPct float64
-	if budget != nil {
-		senderLossPct = budget.LastLossRatio() * 100.0
-	}
-	if senderLossPct == 0 && sent > 0 && nacks > 0 {
-		senderLossPct = float64(nacks) * 100.0 / float64(sent)
-	}
-	var fecOverheadPct float64
-	if totalAlloc := dec.VideoBitrateBps + dec.FECBitrateBps; totalAlloc > 0 && dec.FECBitrateBps > 0 {
-		fecOverheadPct = float64(dec.FECBitrateBps) * 100.0 / float64(totalAlloc)
-	}
-	state := dec.CongestionState
-	if state == "" {
-		state = "normal"
-	}
-	return kongproto.RemoteHostStreamTelemetry{
-		CaptureDelayUs:   captureUs,
-		EncodeDelayUs:    encodeUs,
-		PacerDelayUs:     pacerUs,
-		SenderLossPct:    senderLossPct,
-		FECOverheadPct:   fecOverheadPct,
-		TargetBitrateBps: int64(dec.VideoBitrateBps),
-		TargetFPS:        dec.TargetMaxFPS,
-		TargetScale:      dec.TargetScale,
-		CongestionState:  state,
-	}
-}
-
-func seqInClosedRange(seq, start, end uint16) bool {
-	return uint16(seq-start) <= uint16(end-start)
-}
-
-func (s *RemoteHostRTPSender) maybeSendFEC(header *rtp.Header, raw []byte) {
-	if header == nil || len(raw) == 0 {
-		return
-	}
-	var fecPayloads [][]byte
-	s.mu.Lock()
-	seq := header.SequenceNumber
-	// Ignore NACK retransmissions (sequence older than the newest transmitted
-	// packet) so an out-of-order retransmit can never seed or stall fecGroup.
-	if s.fecState.hasHigh && seqBefore(seq, s.fecState.highSeq) {
-		s.mu.Unlock()
-		return
-	}
-	s.fecState.highSeq = seq + 1
-	s.fecState.hasHigh = true
-
-	proactiveKF := false
-	if s.fecState.keyframeActive {
-		if seqInClosedRange(seq, s.fecState.keyframeStartSeq, s.fecState.keyframeEndSeq) {
-			proactiveKF = true
-			if seq == s.fecState.keyframeStartSeq {
-				s.fecState.group = s.fecState.group[:0]
-			}
-		}
-		if seq == s.fecState.keyframeEndSeq || seqBefore(s.fecState.keyframeEndSeq, seq) {
-			s.fecState.keyframeActive = false
-		}
-	}
-
-	now := time.Now()
-	if s.budget != nil && s.budget.Last().FECSuppressed {
-		s.fecState.group = s.fecState.group[:0]
-		s.mu.Unlock()
-		return
-	}
-	reactiveActive := s.isRelay || now.Before(s.fecActiveUntil)
-	if !reactiveActive && !proactiveKF {
-		s.fecState.group = s.fecState.group[:0]
-		s.mu.Unlock()
-		return
-	}
-	if len(s.fecState.group) > 0 && seq != s.fecState.baseSeq+uint16(len(s.fecState.group)) {
-		// Forward sequence discontinuity: start a clean group instead of stalling.
-		s.fecState.group = s.fecState.group[:0]
-	}
-	if len(s.fecState.group) == 0 {
-		s.fecState.baseSeq = seq
-	}
-	s.fecState.group = append(s.fecState.group, append([]byte(nil), raw...))
-	if len(s.fecState.group) >= remoteHostFECGroupSize || (header.Marker && len(s.fecState.group) >= 2) {
-		desiredRows := 0
-		if s.budget != nil {
-			desiredRows = s.budget.Last().FECParityRows
-		}
-		if desiredRows <= 0 {
-			desiredRows = 1
-		}
-		if desiredRows > 3 {
-			desiredRows = 3
-		}
-		if !reactiveActive && proactiveKF {
-			desiredRows = 1
-		}
-		if len(s.fecState.group) < 3 && desiredRows > 1 {
-			desiredRows = 1
-		}
-		for row := 0; row < desiredRows; row++ {
-			if p := encodeRemoteHostCauchyFECPacket(s.fecState.baseSeq, byte(row), s.fecState.group); len(p) > 0 {
-				fecPayloads = append(fecPayloads, p)
-			}
-		}
-		s.fecState.group = s.fecState.group[:0]
-	}
-	maxP := s.maxPayload
-	s.mu.Unlock()
-	for _, fecPayload := range fecPayloads {
-		if len(fecPayload) > 0 && (maxP <= 0 || len(fecPayload) <= maxP) {
-			_ = s.hub.Send(s.sessionTag, kongproto.IrohDgramKindFEC, fecPayload)
-		}
+	if len(raw) > 0 && s.hub.Send(s.sessionTag, kongproto.IrohDgramKindRTP, raw) == nil {
+		s.own.Add(int64(len(raw) + kongproto.IrohDgramHeaderSize))
 	}
 }

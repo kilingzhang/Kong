@@ -46,6 +46,7 @@ type AgentComposerPopupItem struct {
 	fileHit       agentproto.FuzzyFileHit
 	skill         agentproto.SkillMeta
 	app           agentproto.BotApp // an app of the bot whose chat this is
+	task          TaskOffer
 	SlashID       AgentSlashCmdID
 	providerSlash string
 }
@@ -220,6 +221,7 @@ func (a *Controller) syncAgentComposerTrigger(
 	if trig.Kind == "" {
 		local.clearDismiss()
 		memo.popupValid = false
+		pv.TriggerUI.files.stop()
 		if pv.TriggerUI.ComposerTriggerKind != "" || pv.TriggerUI.composerTriggerQuery != "" || pv.TriggerUI.composerTriggerIdx != 0 || pv.TriggerUI.composerTriggerShown != "" {
 			pv.TriggerUI.ComposerTriggerKind = ""
 			pv.TriggerUI.composerTriggerQuery = ""
@@ -231,12 +233,16 @@ func (a *Controller) syncAgentComposerTrigger(
 		return AgentComposerTrigger{}, nil
 	}
 	if local.isDismissed(trig) {
+		pv.TriggerUI.files.stop()
 		pv.TriggerUI.ComposerTriggerKind = ""
 		return AgentComposerTrigger{}, nil
 	}
 	local.clearDismiss()
 
 	changed := pv.TriggerUI.ComposerTriggerKind != trig.Kind || pv.TriggerUI.composerTriggerQuery != trig.Query
+	if pv.TriggerUI.ComposerTriggerKind != trig.Kind {
+		pv.TriggerUI.composerTriggerRows = 0
+	}
 	pv.TriggerUI.ComposerTriggerKind = trig.Kind
 	pv.TriggerUI.composerTriggerStart = trig.Start
 	pv.TriggerUI.composerTriggerEnd = trig.End
@@ -267,6 +273,10 @@ func (a *Controller) syncAgentComposerTrigger(
 	if bots := a.Host.Bots(); bots != nil && trig.Kind == "@" {
 		botsRev = bots.Rev()
 	}
+	issuesRev := uint64(0)
+	if tasks := a.Host.Issues(); tasks != nil && trig.Kind == "@" {
+		issuesRev = tasks.Rev()
+	}
 	var items []AgentComposerPopupItem
 	if memo.popupValid &&
 		memo.popupKind == trig.Kind &&
@@ -275,9 +285,10 @@ func (a *Controller) syncAgentComposerTrigger(
 		memo.popupBlockID == blkID &&
 		memo.popupEngine == effEngine &&
 		memo.popupBotsRev == botsRev &&
+		memo.popupIssuesRev == issuesRev &&
 		memo.popupModel == args.EffModel &&
 		memo.popupEffort == args.ShownEffort &&
-		memo.popupFileSeq == pv.TriggerUI.fileSearchSeq &&
+		memo.popupFileSeq == pv.TriggerUI.files.seq &&
 		memo.popupSkillsLen == skillsLen &&
 		(trig.Kind != "$" || skillsLen > 0) &&
 		trig.Kind != "/" {
@@ -291,9 +302,10 @@ func (a *Controller) syncAgentComposerTrigger(
 		memo.popupBlockID = blkID
 		memo.popupEngine = effEngine
 		memo.popupBotsRev = botsRev
+		memo.popupIssuesRev = issuesRev
 		memo.popupModel = args.EffModel
 		memo.popupEffort = args.ShownEffort
-		memo.popupFileSeq = pv.TriggerUI.fileSearchSeq
+		memo.popupFileSeq = pv.TriggerUI.files.seq
 		memo.popupSkillsLen = skillsLen
 		memo.popupItems = items
 	}
@@ -320,6 +332,11 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 		args.Pv, args.Trig, args.Item, args.fromKey
 	switch item.Kind {
 	case "@":
+		if item.task.ID != "" {
+			// The name alone is what a sent message is read for.
+			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: item.task.Name + " "}
+			break
+		}
 		if item.app.ID != "" {
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: "@" + item.app.Name + " "}
 			break
@@ -529,18 +546,34 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 			}
 		})
 
+		vp := a.Host.Viewport()
+		if vp.WindowW == 0 {
+			vp = a.Host.UpdateViewportProfile(c)
+		}
+		touch := a.Host.UseTouchUI(c)
+		minRowH := float32(30)
+		if touch {
+			minRowH = 44
+		}
+		maxScrollH := float32(220)
+		availAboveKB := vp.WindowH - vp.SafeTop - vp.SafeBottom - pv.ComposerH - 64
+		if availAboveKB > 0 {
+			maxScrollH = min(float32(240), max(float32(110), availAboveKB))
+		}
+		// The popup keeps its height while files are looked up, however few of
+		// those it knows match the letters typed.
+		keptH := float32(0)
+		if trig.Kind == "@" && pv.TriggerUI.files.loading {
+			keptH = min(maxScrollH, (minRowH+1)*float32(pv.TriggerUI.composerTriggerRows))
+		} else {
+			pv.TriggerUI.composerTriggerRows = len(items)
+		}
+
 		if len(items) == 0 {
-			if trig.Kind == "@" && pv.TriggerUI.fileSearchLoading {
-				ui.Row(c.Key("composer-trigger-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
-					ui.Text(c, tx.AgentMentionHeader()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
-				})
-				return
-			}
-			if trig.Kind == "$" && proj.ID != "" && a.paneSkillsLoading(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv)) {
-				ui.Row(c.Key("composer-trigger-skill-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
-					ui.Text(c, tx.AgentSkillHeader()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
+			if trig.Kind == "@" && pv.TriggerUI.files.loading ||
+				trig.Kind == "$" && proj.ID != "" && a.paneSkillsLoading(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv)) {
+				kit.ShowLoadingLate(c, ui.Row(c.Key("composer-trigger-loading-"+blk.ID)).FillWidth().MinHeight(keptH).Padding(8, 12).Center()).Children(func() {
+					kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, a.Host.AgentMotionDisabled(c))
 				})
 				return
 			}
@@ -552,26 +585,12 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 			return
 		}
 
-		vp := a.Host.Viewport()
-		if vp.WindowW == 0 {
-			vp = a.Host.UpdateViewportProfile(c)
-		}
-		touch := a.Host.UseTouchUI(c)
-		maxScrollH := float32(220)
-		availAboveKB := vp.WindowH - vp.SafeTop - vp.SafeBottom - pv.ComposerH - 64
-		if availAboveKB > 0 {
-			maxScrollH = min(float32(240), max(float32(110), availAboveKB))
-		}
-		ui.Scroll(c.Key("composer-trigger-scroll-"+blk.ID)).FillWidth().MaxHeight(maxScrollH).Padding(0, 5).Children(func() {
+		ui.Scroll(c.Key("composer-trigger-scroll-"+blk.ID)).FillWidth().MinHeight(keptH).MaxHeight(maxScrollH).Padding(0, 5).Children(func() {
 			ui.Column(c).FillWidth().Gap(1).MinWidth(0).Children(func() {
 				for idx, item := range items {
 					i := idx
 					it := item
 					selected := i == pv.TriggerUI.composerTriggerIdx
-					minRowH := float32(30)
-					if touch {
-						minRowH = 44
-					}
 					row := ui.ButtonBase(c.Key("composer-trigger-row-"+it.Key+"-"+strconv.Itoa(i))).
 						FillWidth().MinHeight(minRowH).Padding(5, 10).Radius(8).Gap(8).
 						AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).
@@ -631,6 +650,12 @@ func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones,
 		iconCol := tones.Secondary
 		if selected {
 			iconCol = p.Accent
+		}
+		if it.task.ID != "" {
+			kit.TaskIcon.StandardView(c, iconCol).Shrink(0)
+			ui.Text(c, it.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Shrink(0)
+			break
 		}
 		AgentComposerFileIcon(it.fileHit.Path).StandardView(c, iconCol).Shrink(0)
 		renderAgentHighlightedFilePath(c, p, tones, it.Title, it.indices)

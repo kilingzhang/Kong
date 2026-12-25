@@ -3,7 +3,6 @@ package chat
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
 	companionui "kong/internal/ui/chat/companion"
@@ -67,6 +66,11 @@ func agentIsMarkdownListLine(line string) bool {
 func AgentIsRichCommentary(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
+		return false
+	}
+	// Most notes are a line or two, and a long turn has thousands of them. No
+	// letter weighs more than its bytes, so these can meet no rule below.
+	if len(trimmed) < 300 && strings.IndexByte(trimmed, '|') < 0 {
 		return false
 	}
 	charLen := utf8.RuneCountInString(trimmed)
@@ -447,99 +451,6 @@ func (a *Controller) renderAgentFocusedLiveThought(
 	return true
 }
 
-type focusedTraceData struct {
-	leadingScheduler  []AgentTimelineGroup
-	foldedText        []AgentTimelineGroup
-	inlineText        []AgentTimelineGroup
-	trailingScheduler []AgentTimelineGroup
-	chronological     []*AgentRenderItem
-	activeSubagents   []*AgentRenderItem
-	bgRunning         []*AgentRenderItem
-	deliverables      []*AgentRenderItem
-	activeTool        *AgentRenderItem
-	workStats         agentWorkGroupStats
-	activeSubKeys     map[string]bool
-	totalSubagents    int
-	settledSubagents  int
-}
-
-func (a *Controller) collectFocusedTraceData(groups []AgentTimelineGroup) focusedTraceData {
-	var d focusedTraceData
-	d.activeSubKeys = make(map[string]bool)
-	lastTextIdx := -1
-	for i, g := range groups {
-		if g.Kind == AgentTimelineText && len(g.Items) > 0 && strings.TrimSpace(g.Items[0].Text) != "" {
-			lastTextIdx = i
-		}
-	}
-	var timelineGroups []AgentTimelineGroup
-	seenNonScheduler := false
-	for i, g := range groups {
-		switch g.Kind {
-		case AgentTimelineSchedulerEvent, agentTimelineAnsweredInput:
-			if !seenNonScheduler {
-				d.leadingScheduler = append(d.leadingScheduler, g)
-			} else {
-				d.trailingScheduler = append(d.trailingScheduler, g)
-			}
-		case agentTimelineSubagents:
-			seenNonScheduler = true
-			timelineGroups = append(timelineGroups, g)
-		case AgentTimelineText:
-			if len(g.Items) == 0 || strings.TrimSpace(g.Items[0].Text) == "" {
-				continue
-			}
-			seenNonScheduler = true
-			if i == lastTextIdx || AgentIsRichCommentary(g.Items[0].Text) {
-				d.inlineText = append(d.inlineText, g)
-			} else {
-				d.foldedText = append(d.foldedText, g)
-			}
-		default:
-			if g.Kind == AgentTimelineTools && len(g.Items) == 1 && g.Items[0] != nil && g.Items[0].Kind == "plan" {
-				seenNonScheduler = true
-				d.inlineText = append(d.inlineText, g)
-				continue
-			}
-			seenNonScheduler = true
-			timelineGroups = append(timelineGroups, g)
-		}
-	}
-	var nonSub []*AgentRenderItem
-	for _, g := range timelineGroups {
-		for _, it := range g.Items {
-			if it == nil {
-				continue
-			}
-			d.chronological = append(d.chronological, it)
-			if it.Kind == "subagent" {
-				d.totalSubagents++
-				isActive := !it.Completed || agentproto.IsSubagentActiveStatus(it.Status)
-				if a.Host != nil && a.Host.Companion() != nil {
-					compIt := ToCompanionRenderItem(it)
-					meta, sess := a.Host.Companion().SubagentMetaForItem(compIt)
-					isActive = agentproto.IsSubagentActiveStatus(companionui.SubagentEffectiveStatus(compIt, meta, sess))
-				}
-				if isActive {
-					d.activeSubagents = append(d.activeSubagents, it)
-					if k := agentchat.ItemKey(it); k != "" {
-						d.activeSubKeys[k] = true
-					}
-				} else {
-					d.settledSubagents++
-				}
-				continue
-			}
-			nonSub = append(nonSub, it)
-		}
-	}
-	d.activeTool = agentLatestActiveWorkItem(nonSub)
-	d.workStats = inspectAgentWorkGroup(nonSub)
-	d.bgRunning = agentBackgroundRunningItems(nonSub)
-	d.deliverables = agentGroupCollapsedDeliverableItems(nonSub)
-	return d
-}
-
 func (a *Controller) recordFocusedTraceElapsedMs(c *ui.Context, args agentMinimalTraceArgs, d focusedTraceData) int64 {
 	sv, blockID, traceKey, seg := args.Sv, args.BlockID, args.TraceKey, args.Seg
 	var sessTurnStartMs int64
@@ -603,13 +514,14 @@ func (a *Controller) renderFocusedTraceHistoryDrawer(
 				BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey,
 				previewedThoughtKey: args.previewedThoughtKey,
 				CompactSubagents:    true,
+				rowGap:              2,
 			}
 			a.renderTraceEarlierSteps(c, tcHist, a.agentBlockSessionID(blockID), args.Seg)
 			a.renderAgentWorkItemsChronological(c, tcHist, mdOpts, historyItems, false, 0)
 		})
 	})
 	if ephProg < 0.999 {
-		clip.ClipY().Height(max(0, ephProg) * inner.LayoutBounds().H).IgnoreInput(!ephExpanded)
+		pv.clipDisclosure(clip, inner, ephProg).IgnoreInput(!ephExpanded)
 	}
 }
 
@@ -860,14 +772,15 @@ func (a *Controller) renderAgentFocusedRunningTrace(c *ui.Context, args agentMin
 		}
 	}
 
-	var historyItems []*AgentRenderItem
-	for _, it := range d.chronological {
-		k := agentchat.ItemKey(it)
-		if (it.Kind == "thought" && previewedThoughtItemKeys[k]) || (it.Kind == "subagent" && d.activeSubKeys[k]) {
-			continue
+	historyItems := traceItemsExcept(d.chronological, func(it *AgentRenderItem) bool {
+		switch it.Kind {
+		case "thought":
+			return len(previewedThoughtItemKeys) > 0 && previewedThoughtItemKeys[agentchat.ItemKey(it)]
+		case "subagent":
+			return len(d.activeSubKeys) > 0 && d.activeSubKeys[agentchat.ItemKey(it)]
 		}
-		historyItems = append(historyItems, it)
-	}
+		return false
+	})
 
 	ephemeralKey := traceKey + ":ephemeral"
 	ephGs := sv.TimelineGroupState(ephemeralKey)
@@ -962,22 +875,10 @@ func (a *Controller) renderAgentFocusedUpdatesGroup(
 			})
 		})
 		if updatesExpanded || updatesProg > 0.005 {
-			tcUpd := AgentTimelineTraceCtx{T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey}
+			tcUpd := AgentTimelineTraceCtx{T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey, rowGap: 2}
 			a.renderAgentTimelineBody(c, tcUpd, agentTimelineBodySpec{stateKey: updatesKey, prog: updatesProg, Expanded: updatesExpanded}, func() {
-				for _, fg := range foldedTextGroups {
-					a.RenderAgentTimelineGroup(c, tcUpd, fg, false, false, 0)
-				}
+				a.renderAgentTimelineGroups(c, tcUpd, foldedTextGroups, false, false, 0)
 			})
 		}
 	})
-}
-
-func (a *Controller) renderAgentTimelineGroups(c *ui.Context, tc AgentTimelineTraceCtx, groups []AgentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
-	for i, g := range groups {
-		gp := float32(0)
-		if i == 0 {
-			gp = glintProg
-		}
-		a.RenderAgentTimelineGroup(c, tc, g, forceOpen, flattenTools, gp)
-	}
 }

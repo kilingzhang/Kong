@@ -452,11 +452,6 @@ func CommandClamped(cmd string) bool {
 	return strings.Contains(cmd, "\n") || utf8.RuneCountInString(cmd) > 90
 }
 
-// CountSearchMatches counts matched lines inside search command output.
-func CountSearchMatches(output string) int {
-	return countSearchMatchesFast(output)
-}
-
 // CollectListEntries trims non-empty lines from list_files command output.
 func CollectListEntries(output string) []string {
 	rawLines := kit.SplitLines(output)
@@ -636,27 +631,14 @@ func (ctrl *Controller) resolveClickableFile(blockID, projectRoot, rawPath strin
 // ClassifyCommandCard infers a specialized card subtype ("search", "read", "list_files", or "command")
 // from item.Actions.
 func ClassifyCommandCard(item *Item) (string, *agentproto.CommandActionMeta) {
-	if item == nil || len(item.Actions) == 0 {
+	if item == nil {
 		return "command", nil
 	}
-	first := &item.Actions[0]
-	if first.Kind == "search" {
-		return "search", first
+	kind := agentproto.CommandStepKind(item.Actions)
+	if kind == "command" {
+		return kind, nil
 	}
-	if first.Kind == "read" || first.Kind == "list_files" {
-		consistent := true
-		for i := 1; i < len(item.Actions); i++ {
-			k := item.Actions[i].Kind
-			if k != "" && k != "unknown" && k != first.Kind {
-				consistent = false
-				break
-			}
-		}
-		if consistent {
-			return first.Kind, first
-		}
-	}
-	return "command", nil
+	return kind, &item.Actions[0]
 }
 
 type sectionNavEntry struct {

@@ -29,7 +29,12 @@ const (
 // pageState is what one Bot's profile shows: the Bot, or one of its routines.
 type pageState struct {
 	routineID string // empty shows the Bot
-	edit      *look  // the user changes how it looks
+	sub       string // the page of the Bot that shows in place of it: subToday, subMemory
+	today     todayState
+	memory    memoryState
+	life      lifeState
+	faceTapAt time.Time // the first tap of what may be a double one
+	edit      *look     // the user changes how it looks
 	saving    bool
 	editErr   string
 	scroll    ui.ScrollState
@@ -89,7 +94,7 @@ func (ctl *Controller) SetProfileOpen(open bool) {
 			st.edit = nil
 		}
 		if open {
-			st.profileTab = profileTabInfo
+			st.profileTab, st.sub = profileTabInfo, ""
 		} else {
 			ctl.closeWorkDetail(st)
 		}
@@ -156,7 +161,7 @@ func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID
 		ctl.syncWorkPreview("")
 	}
 	ui.Column(c.Key("bot-profile-" + pageKey(e))).Fill().Children(func() {
-		plain := st.edit == nil && draft == nil && st.routineID == ""
+		plain := st.edit == nil && draft == nil && st.routineID == "" && st.sub == ""
 		switch {
 		case plain && !hasDetail:
 			ctl.renderProfileTabsBar(c, p, tx, e, st, workActiveCount(list))
@@ -185,7 +190,8 @@ func (ctl *Controller) renderProfileInfo(c *ui.Context, p kit.Palette, tx locale
 	st.view = body.LayoutBounds()
 	body.Children(func() {
 		ui.Column(c).FillWidth().Padding(12, 16, 24, 16).Children(func() {
-			ctl.renderIdentity(c, p, tx, e)
+			ctl.renderIdentity(c, p, tx, e, st)
+			ctl.renderPageRows(c, p, tx, e, st)
 			ctl.renderPreview(c, p, tx, e)
 			ctl.renderRoutines(c, p, tx, e, st)
 			ctl.renderFiles(c, p, tx, e)
@@ -194,10 +200,83 @@ func (ctl *Controller) renderProfileInfo(c *ui.Context, p kit.Palette, tx locale
 	})
 }
 
+// The pages of a Bot that its profile opens.
+const (
+	subToday  = "today"
+	subMemory = "memory"
+	subLife   = "life"
+)
+
+// renderPageRows opens the pages of the Bot: its day, what it remembers, and
+// how it is.
+func (ctl *Controller) renderPageRows(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
+	ctl.loadToday(c, e, st)
+	ctl.loadMemory(c, e, st)
+	ctl.loadLife(c, e, st)
+	var links []pageLink
+	if st.today.loaded {
+		tone := p.Muted
+		if len(st.today.data.Waiting) > 0 {
+			tone = p.Text
+		}
+		links = append(links, pageLink{subToday, kit.CalendarIcon, tx.BotsToday(), todayGist(tx, st.today.data), tone})
+	}
+	if st.memory.loaded {
+		links = append(links, pageLink{subMemory, kit.BrainIcon, tx.BotsMemory(), memoryGist(tx, st.memory.data), p.Muted})
+	}
+	if st.life.loaded {
+		links = append(links, pageLink{subLife, kit.HeartIcon, tx.BotsLife(), lifeGist(tx, e, st.life.data.Trip), p.Muted})
+	}
+	if len(links) == 0 {
+		return
+	}
+	ui.Column(c.Key("bot-pages")).FillWidth().Padding(16, 0, 0, 0).Children(func() {
+		card := ui.Column(c).FillWidth().Radius(13).Background(p.Text.Alpha(.03)).Border(1, p.Text.Alpha(.07)).Clip()
+		card.Children(func() {
+			for i, l := range links {
+				if i > 0 {
+					ui.Box(c.Key("bot-page-line-" + l.sub)).FillWidth().Height(1).Background(p.Text.Alpha(.06))
+				}
+				ctl.pageRow(c, p, st, l)
+			}
+		})
+	})
+}
+
+// pageLink opens a page of the Bot and says in short what is there.
+type pageLink struct {
+	sub   string
+	icon  kit.IconRef
+	title string
+	gist  string
+	tone  ui.Color
+}
+
+func (ctl *Controller) pageRow(c *ui.Context, p kit.Palette, st *pageState, l pageLink) {
+	row := ui.ButtonBase(c.Key("bot-page-"+l.sub)).Row().FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 42)).Padding(8, 12).Gap(10).
+		AlignItems(ui.Center).Label(l.title).Description(l.gist)
+	if row.Pressed() {
+		row.Background(p.Pressed)
+	} else if kit.TouchHover(c, row) {
+		row.Background(p.Hover)
+	}
+	kit.ApplyHoverColorTransition(c, row)
+	row.Children(func() {
+		l.icon.DrawView(c, 15, p.Muted, 0, true).Shrink(0)
+		ui.Text(c, l.title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, l.gist).FontSize(kit.FontBody).TextColor(l.tone).TextAlign(ui.End).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		kit.ChevronRightIcon.DrawView(c, 11, p.Tertiary, 0, true).Shrink(0)
+	})
+	kit.BindTouchClick(c, row, func() {
+		ctl.host.TouchHapticSelection(c)
+		st.sub, st.scroll = l.sub, ui.ScrollState{}
+	})
+}
+
 // renderProfilePage draws the routine page, the routine form, or the look editor.
 func (ctl *Controller) renderProfilePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, draft *routineEdit, width float32) {
 	top := float32(12)
-	if st.routineID != "" {
+	if st.routineID != "" || st.sub != "" && st.edit == nil {
 		top = 4
 		ctl.renderRoutineBar(c, p, tx, e, st)
 	}
@@ -212,6 +291,12 @@ func (ctl *Controller) renderProfilePage(c *ui.Context, p kit.Palette, tx locale
 				ui.Column(c).FillWidth().Gap(20).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
 			case st.edit != nil:
 				ctl.renderEditLook(c, p, tx, e, st, width-32)
+			case st.sub == subMemory:
+				ui.Column(c.Key("bot-memory-page")).FillWidth().Gap(18).Children(func() { ctl.renderMemoryPage(c, p, tx, e, st) })
+			case st.sub == subLife:
+				ui.Column(c.Key("bot-life-page")).FillWidth().Gap(18).Children(func() { ctl.renderLifePage(c, p, tx, e, st) })
+			default:
+				ui.Column(c.Key("bot-today-page")).FillWidth().Gap(18).Children(func() { ctl.renderTodayPage(c, p, tx, e, st) })
 			}
 		})
 	})
@@ -257,12 +342,40 @@ func (ctl *Controller) quietButton(c *ui.Context, p kit.Palette, key, label stri
 	return b
 }
 
-func (ctl *Controller) renderIdentity(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
+// doubleTapTime is how long a tap on the face waits for a second one.
+const doubleTapTime = 300 * time.Millisecond
+
+// tapFace pats the Bot on a double tap. A single one is to
+// change how it looks, once no second one came.
+func (ctl *Controller) tapFace(c *ui.Context, e agentchat.BotEntry, st *pageState) {
+	if st.faceTapAt.IsZero() {
+		st.faceTapAt = c.Now()
+		return
+	}
+	st.faceTapAt = time.Time{}
+	ctl.host.TouchHapticSelection(c)
+	ctl.Pat(c, e)
+}
+
+func (ctl *Controller) settleFaceTap(c *ui.Context, e agentchat.BotEntry, st *pageState) {
+	if st.faceTapAt.IsZero() {
+		return
+	}
+	if left := doubleTapTime - c.Now().Sub(st.faceTapAt); left > 0 {
+		c.After(left)
+		return
+	}
+	st.faceTapAt = time.Time{}
+	ctl.editLook(e)
+}
+
+func (ctl *Controller) renderIdentity(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	ui.Column(c.Key("bot-identity")).FillWidth().Padding(26, 0, 6, 0).AlignItems(ui.Center).Children(func() {
 		face := ui.ButtonBase(c.Key("bot-profile-face")).Radius(kit.BotPictureRadius(92)).Label(tx.BotsEditLook()).Tooltip(tx.BotsEditLook()).Disabled(e.Offline)
 		kit.ApplyTouchPressScale(c, face, .96, kit.MotionDisabled(ctl.host.Motion(), c))
 		face.Children(func() { kit.RenderBotPicture(c, ctl.Face(c, e), 92) })
-		face.OnClick(func() { ctl.editLook(e) })
+		face.OnClick(func() { ctl.tapFace(c, e, st) })
+		ctl.settleFaceTap(c, e, st)
 		ui.Text(c, e.Name).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").Margin(12, 0, 0, 0).Selectable()
 		role := e.Label
 		if role == "" && e.Primary {
@@ -545,12 +658,7 @@ func (ctl *Controller) renderFiles(c *ui.Context, p kit.Palette, tx locales.Mess
 	}
 	// On the phone the profile covers the chat, and so the file.
 	phone := kit.IsPhoneWorkspace(c)
-	open := func(name string) {
-		if phone {
-			ctl.SetProfileOpen(false)
-		}
-		ctl.host.OpenFile(e.ServerID, e.Folder, name)
-	}
+	open := func(name string) { ctl.openBotFile(phone, e, name) }
 	ui.Column(c.Key("bot-files")).FillWidth().Padding(20, 0, 0, 0).Gap(1).Children(func() {
 		sectionTitle(c, p, tx.BotsFiles(), "")
 		for _, name := range files {
@@ -572,6 +680,13 @@ func (ctl *Controller) renderFiles(c *ui.Context, p kit.Palette, tx locales.Mess
 			})
 		}
 	})
+}
+
+func (ctl *Controller) openBotFile(phone bool, e agentchat.BotEntry, name string) {
+	if phone {
+		ctl.SetProfileOpen(false)
+	}
+	ctl.host.OpenFile(e.ServerID, e.Folder, name)
 }
 
 // fileRow is one file of a Bot: what it holds, and what it is called.

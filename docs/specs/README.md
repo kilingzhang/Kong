@@ -1,6 +1,6 @@
 # Kong Specifications
 
-Product vision and confirmed scope: [PRODUCT.md](../../PRODUCT.md). Visual design: [DESIGN.md](../../DESIGN.md).
+Product vision and confirmed scope: [PRODUCT.md](../../PRODUCT.md). Visual design: [DESIGN.md](../../DESIGN.md). What went wrong before, and what guards against it: [incidents](../incidents/README.md).
 
 Each domain spec describes the code as it is: ownership, state boundaries, and invariants. When a change moves a boundary or breaks an invariant, update the spec in the same change. Each file's `Status` line says whether it is active or still a proposal.
 
@@ -11,6 +11,7 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [resource-protection.md](resource-protection.md): per-session CPU and memory budgets, stall detection
 - [creation-and-observability.md](creation-and-observability.md): Creation Mode and `kong inspect`
 - [mesh-network.md](mesh-network.md): device links, request lanes, and network evidence
+- [files-and-git.md](files-and-git.md): how the file tree, the file view, pictures and Git views read what another computer has: versions, parts, what shows at once, and what stays while it is away
 - [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by account, by asking a nearby device and confirming one number, or by a link; the Devices, device, and Network pages, and how chats show their device
 - [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
 - [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
@@ -19,9 +20,12 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 
 ## Proposals
 
+- [agents.md](agents.md): one description of each agent and its abilities, one list of which agent is ready on which computer, one set of equipment, and one gate that decides when work starts
 - [chat-home.md](chat-home.md): a chat lives on the computer that runs its agent, and the project's computer lends its folder and runs the commands
 - [bots.md](bots.md): Grok Bot on the user's own devices: durable bots with memory, routines and triggers, check-ins, modes, apps, a bot browser, and phone notifications
+- [bot-companion.md](bot-companion.md): what makes a Bot a person to talk to, after Alma: character, quick answers, promises, mood, memory, initiative, a diary, trips, and selfies
 - [hive.md](hive.md): agents of any engine on any of the user's computers ask each other and do one job together from a shared task list that Kong runs at no model cost
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host
 - [remote-attached-workspaces.md](remote-attached-workspaces.md): keep project code on the host machine while running agents on paired devices over an in-memory virtual mount and host-side execution
 - [rollback.md](rollback.md): undoing messages for every agent through one path: the chat and what the agent remembers go back together, with the agent's own rewind first; files go back too, but only in a worktree that no other session changed
+- [tasks.md](tasks.md): tasks that work like issues: each lives on the device that created it and links sessions, code, pull and merge requests, and other resources on any device

@@ -3,13 +3,16 @@ package agentchat
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/draw"
 	"image/jpeg"
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/agentproto"
@@ -28,6 +31,14 @@ const (
 	previewEvery = time.Second
 	// screenFrameGap keeps a busy page from filling the connection.
 	screenFrameGap = 60 * time.Millisecond
+
+	// maxScreenAhead is how many pictures are asked for at once at most.
+	maxScreenAhead = 4
+	// screenTries is how many answers show whether that many are good, and
+	// screenDoubts how many show that they are not.
+	screenTries, screenDoubts = 8, 3
+	// screenRest is how long no more are tried after it was too many.
+	screenRest = 30 * time.Second
 )
 
 // screenKey names a bot's screen: the computer and the session there.
@@ -54,17 +65,57 @@ type ScreenPicture struct {
 }
 
 type screenWatch struct {
+	name    string // its computer tells this view from others by it
 	job     *kongrpc.Scheduled
+	helpers int // jobs beside it
+	ahead   screenAhead
+	here    atomic.Uint64 // the picture that arrived
+	turn    uint64        // the newest answer, 0 from a computer that takes one request at a time
 	picture ScreenPicture
 	failed  bool // the last call for a picture
 	looked  time.Time
 	closely time.Time // the last look that wants every picture
 }
 
+func (w *screenWatch) wantsAll() bool { return time.Since(w.closely) < screenLease }
+
+// screenAhead finds how many pictures to ask for at once. Over a long way
+// several are on the road together, which makes a page move smoothly. On a thin
+// line they would only wait for each other and come late.
+type screenAhead struct {
+	n     int
+	count int           // answers since n changed
+	now   time.Duration // how long one takes lately
+	alone time.Duration // and with no other on its way
+	rest  time.Time     // no more are tried before this
+}
+
+func (a *screenAhead) took(trip time.Duration, at time.Time) {
+	a.count++
+	a.now += (trip - a.now) / time.Duration(min(a.count, screenTries))
+	if a.n > 1 && a.count >= screenDoubts && a.now > a.alone*13/10+20*time.Millisecond {
+		a.n, a.count, a.rest = a.n-1, 0, at.Add(screenRest)
+	}
+	if a.count < screenTries {
+		return
+	}
+	if a.n == 1 || a.now < a.alone {
+		a.alone = a.now
+	}
+	// One more must not make them come quicker than a page needs.
+	if a.n < maxScreenAhead && at.After(a.rest) && a.now >= time.Duration(a.n)*screenFrameGap {
+		a.n, a.count = a.n+1, 0
+	}
+}
+
 // screenQueue sends what the user does on a screen in order.
 type screenQueue struct {
 	events []agentproto.BotScreenEvent
-	busy   bool
+	copied func(string) // wants the text that is selected after them
+	under  int          // calls on their way
+	series string       // names these calls for their computer
+	turn   uint64
+	failed bool // one of them did not work
 	typing bool // the last click went into a field
 }
 
@@ -159,9 +210,9 @@ func (c *BotsController) LookAtScreen(serverID, sessionID string, closely bool) 
 	key := c.screenKey(serverID, sessionID)
 	w := c.screens.watches[key]
 	if w == nil {
-		w = &screenWatch{}
+		w = &screenWatch{name: rand.Text(), ahead: screenAhead{n: 1}}
 		c.screens.watches[key] = w
-		w.job = c.followScreen(key, w, closely, 0)
+		w.job = c.followScreen(key, w, closely)
 	}
 	w.looked = time.Now()
 	if closely {
@@ -171,24 +222,53 @@ func (c *BotsController) LookAtScreen(serverID, sessionID string, closely bool) 
 }
 
 // followScreen asks for one picture after the other until nobody looks or
-// the screen is closed. after is the last one that is here.
-func (c *BotsController) followScreen(key screenKey, w *screenWatch, closely bool, after uint64) *kongrpc.Scheduled {
+// the screen is closed.
+func (c *BotsController) followScreen(key screenKey, w *screenWatch, closely bool) *kongrpc.Scheduled {
 	every := previewEvery
 	if closely {
 		every = screenFrameGap
 	}
+	return c.askForPictures(key, w, every, func(err error) error {
+		if err != nil {
+			return err
+		}
+		if now := w.wantsAll(); now != closely {
+			w.job = c.followScreen(key, w, now) // at its own pace
+			return kongrpc.ErrJobDone
+		}
+		for closely && w.helpers < w.ahead.n-1 {
+			c.helpFollow(key, w)
+		}
+		return nil
+	})
+}
+
+// helpFollow asks for further pictures while the others are on their way.
+func (c *BotsController) helpFollow(key screenKey, w *screenWatch) {
+	w.helpers++
+	c.askForPictures(key, w, screenFrameGap, func(err error) error {
+		if err == nil && w.wantsAll() && w.helpers < w.ahead.n {
+			return nil
+		}
+		w.helpers--
+		return kongrpc.ErrJobDone
+	})
+}
+
+// askForPictures asks for a picture again and again. After each answer then
+// says, on the main thread, whether to go on.
+func (c *BotsController) askForPictures(key screenKey, w *screenWatch, every time.Duration, then func(error) error) *kongrpc.Scheduled {
 	return kongrpc.Schedule(kongrpc.Job{Feature: "bot_screen", Every: every, Now: true, Run: func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, screenCallTimeout)
 		defer cancel()
+		in := agentproto.BotScreenFrameInput{SessionID: key.sessionID, Viewer: w.name, After: w.here.Load(), WaitMs: int(screenWait.Milliseconds())}
 		var frame agentproto.BotScreenFrame
-		err := c.host.CallServerNode(ctx, key.serverID, "agent.bots.screens.frame", agentproto.BotScreenFrameInput{SessionID: key.sessionID, After: after, WaitMs: int(screenWait.Milliseconds())}, &frame)
+		asked := time.Now()
+		err := c.host.CallServerNode(ctx, key.serverID, "agent.bots.screens.frame", in, &frame)
+		trip := time.Since(asked) - time.Duration(frame.HeldMs)*time.Millisecond
 		var picture *image.RGBA
 		if err == nil && len(frame.JPEG) > 0 {
 			picture = decodeScreen(frame.JPEG)
-		}
-		if err == nil && frame.Seq != 0 {
-			// Not the highest: a browser that started again counts anew.
-			after = frame.Seq
 		}
 		next := make(chan error, 1)
 		c.host.PostUIUpdate(func() {
@@ -196,10 +276,11 @@ func (c *BotsController) followScreen(key screenKey, w *screenWatch, closely boo
 				next <- kongrpc.ErrJobDone
 				return
 			}
-			err := c.showScreen(key, w, frame, picture, err)
-			if now := time.Since(w.closely) < screenLease; err == nil && now != closely {
-				w.job = c.followScreen(key, w, now, after) // at its own pace
-				err = kongrpc.ErrJobDone
+			if picture != nil && frame.Turn != 0 {
+				w.ahead.took(trip, time.Now())
+			}
+			if err = c.showScreen(key, w, in.After, frame, picture, err); !errors.Is(err, kongrpc.ErrJobDone) {
+				err = then(err)
 			}
 			next <- err
 		})
@@ -223,8 +304,9 @@ func decodeScreen(data []byte) *image.RGBA {
 	return out
 }
 
-// showScreen takes an answer. It returns ErrJobDone when no more are wanted.
-func (c *BotsController) showScreen(key screenKey, w *screenWatch, frame agentproto.BotScreenFrame, picture *image.RGBA, err error) error {
+// showScreen takes the answer to a request for a picture newer than after. It
+// returns ErrJobDone when no more are wanted.
+func (c *BotsController) showScreen(key screenKey, w *screenWatch, after uint64, frame agentproto.BotScreenFrame, picture *image.RGBA, err error) error {
 	defer c.host.InvalidateAllWindows()
 	if time.Since(w.looked) > screenLease {
 		delete(c.screens.watches, key)
@@ -235,13 +317,22 @@ func (c *BotsController) showScreen(key screenKey, w *screenWatch, frame agentpr
 		delete(c.screens.asked, key.serverID+"\n"+c.screens.screens[key].BotID)
 		return err
 	}
-	c.putScreen(key, frame.Screen)
-	if !frame.Screen.Open {
-		delete(c.screens.watches, key)
-		return kongrpc.ErrJobDone
+	if frame.Seq != 0 && frame.Seq < after {
+		// The browser started again and counts anew.
+		w.turn = 0
+		w.here.Store(0)
 	}
-	w.picture.Width, w.picture.Height, w.picture.Pointer = float32(frame.Width), float32(frame.Height), frame.Pointer
-	if picture != nil {
+	if frame.Turn == 0 || frame.Turn >= w.turn { // no newer one overtook it
+		w.turn = max(w.turn, frame.Turn)
+		c.putScreen(key, frame.Screen)
+		if !frame.Screen.Open {
+			delete(c.screens.watches, key)
+			return kongrpc.ErrJobDone
+		}
+		w.picture.Width, w.picture.Height, w.picture.Pointer = float32(frame.Width), float32(frame.Height), frame.Pointer
+	}
+	if picture != nil && frame.Seq > w.here.Load() {
+		w.here.Store(frame.Seq)
 		w.picture.Image = picture
 		w.picture.Rev++
 	}
@@ -282,20 +373,29 @@ func (c *BotsController) TakingScreen(serverID, sessionID string) bool {
 	return c.screens.taking[c.screenKey(serverID, sessionID)]
 }
 
-// maxScreenEvents is how many events one call takes.
-const maxScreenEvents = 100
+const (
+	// maxScreenEvents is how many events one call takes.
+	maxScreenEvents = 100
+	// maxScreenCalls is how many calls are on their way at once.
+	maxScreenCalls = 8
+)
 
 // UseScreen sends what the user does on a screen they took over. Movements
-// that pile up while a call is on its way become one.
+// that pile up while calls are on their way become one.
 func (c *BotsController) UseScreen(serverID, sessionID string, e agentproto.BotScreenEvent) {
 	key := c.screenKey(serverID, sessionID)
+	q := c.inputTo(key)
+	q.add(e)
+	c.sendScreenEvents(key, q)
+}
+
+func (c *BotsController) inputTo(key screenKey) *screenQueue {
 	q := c.screens.inputs[key]
 	if q == nil {
 		q = &screenQueue{}
 		c.screens.inputs[key] = q
 	}
-	q.add(e)
-	c.sendScreenEvents(key, q)
+	return q
 }
 
 func (q *screenQueue) add(e agentproto.BotScreenEvent) {
@@ -316,32 +416,55 @@ func (q *screenQueue) add(e agentproto.BotScreenEvent) {
 	q.events = append(q.events, e)
 }
 
-func (c *BotsController) sendScreenEvents(key screenKey, q *screenQueue) {
-	if q.busy || len(q.events) == 0 {
-		return
+// screenCalls is how many calls may be on their way when the next one goes.
+func (c *BotsController) screenCalls(key screenKey, q *screenQueue) int {
+	w := c.screens.watches[key]
+	switch {
+	case q.failed, w == nil, w.turn == 0:
+		return 1 // their computer does not keep them in order
+	case q.copied == nil && !slices.ContainsFunc(q.events, func(e agentproto.BotScreenEvent) bool { return e.Do != "move" && e.Do != "wheel" }):
+		return 2 // movements can wait and become one
 	}
-	n := min(len(q.events), maxScreenEvents)
-	in := agentproto.BotScreenInput{SessionID: key.sessionID, Events: slices.Clone(q.events[:n])}
-	q.events = slices.Delete(q.events, 0, n)
-	q.busy = true
-	c.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), screenCallTimeout)
-		defer cancel()
-		var out agentproto.BotScreenInputResult
-		err := c.host.CallServerNode(ctx, key.serverID, "agent.bots.screens.input", in, &out)
-		c.host.PostUIUpdate(func() {
-			q.busy = false
-			if err != nil {
-				// What comes after a lost step would land somewhere else.
-				q.events = nil
-			}
-			if slices.ContainsFunc(in.Events, func(e agentproto.BotScreenEvent) bool { return e.Do == "up" }) {
-				q.typing = out.Typing
-				c.host.InvalidateAllWindows()
-			}
-			c.sendScreenEvents(key, q)
+	return maxScreenCalls
+}
+
+func (c *BotsController) sendScreenEvents(key screenKey, q *screenQueue) {
+	for (len(q.events) > 0 || q.copied != nil) && q.under < c.screenCalls(key, q) {
+		if q.under == 0 {
+			q.series, q.turn, q.failed = rand.Text(), 0, false
+		}
+		q.under++
+		q.turn++
+		n := min(len(q.events), maxScreenEvents)
+		in := agentproto.BotScreenInput{SessionID: key.sessionID, Events: slices.Clone(q.events[:n]), Series: q.series, Turn: q.turn}
+		q.events = slices.Delete(q.events, 0, n)
+		var copied func(string)
+		if len(q.events) == 0 {
+			copied, q.copied = q.copied, nil
+			in.Copy = copied != nil
+		}
+		c.host.RunAgentRPC(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), screenCallTimeout)
+			defer cancel()
+			var out agentproto.BotScreenInputResult
+			err := c.host.CallServerNode(ctx, key.serverID, "agent.bots.screens.input", in, &out)
+			c.host.PostUIUpdate(func() {
+				q.under--
+				if err != nil {
+					// What comes after a lost step would land somewhere else.
+					q.failed, q.events, q.copied = true, nil, nil
+				}
+				if slices.ContainsFunc(in.Events, func(e agentproto.BotScreenEvent) bool { return e.Do == "up" }) {
+					q.typing = out.Typing
+					c.host.InvalidateAllWindows()
+				}
+				if copied != nil && out.Copied != "" {
+					copied(out.Copied)
+				}
+				c.sendScreenEvents(key, q)
+			})
 		})
-	})
+	}
 }
 
 // ScreenTyping reports whether the user's last click went into a field. done
@@ -351,17 +474,16 @@ func (c *BotsController) ScreenTyping(serverID, sessionID string) (typing, done 
 	if q == nil {
 		return false, true
 	}
-	return q.typing, !q.busy && len(q.events) == 0
+	return q.typing, q.under == 0 && len(q.events) == 0
 }
 
-// CopyFromScreenAsync returns the text the user selected on a screen.
+// CopyFromScreenAsync returns the text the user selected on a screen, after
+// all they did before.
 func (c *BotsController) CopyFromScreenAsync(serverID, sessionID string, onDone func(string)) {
-	var out agentproto.BotScreenInputResult
-	c.call(serverID, "agent.bots.screens.input", screenCallTimeout, agentproto.BotScreenInput{SessionID: sessionID, Copy: true}, &out, func(err error) {
-		if err == nil && out.Copied != "" {
-			onDone(out.Copied)
-		}
-	})
+	key := c.screenKey(serverID, sessionID)
+	q := c.inputTo(key)
+	q.copied = onDone
+	c.sendScreenEvents(key, q)
 }
 
 // ComputerAsync says what a computer keeps for bots.
@@ -386,4 +508,61 @@ func (c *BotsController) ResetComputerAsync(serverID string, in agentproto.BotCo
 func (c *BotsController) SetBotsAccessAsync(serverID, access string, onDone func(agentproto.BotComputerAccess, error)) {
 	var out agentproto.BotComputerAccess
 	c.call(serverID, "agent.bots.computer.access", screenCallTimeout, agentproto.BotComputerAccessInput{Access: access}, &out, func(err error) { onDone(out, err) })
+}
+
+// InboxAsync says what of a computer goes to the user's bot.
+func (c *BotsController) InboxAsync(serverID string, onDone func(agentproto.BotInbox, error)) {
+	var out agentproto.BotInbox
+	c.call(serverID, "agent.bots.inbox.get", screenCallTimeout, nil, &out, func(err error) { onDone(out, err) })
+}
+
+// SetInboxAsync changes what of a computer goes to the user's bot.
+func (c *BotsController) SetInboxAsync(serverID string, in agentproto.InboxSetInput, onDone func(agentproto.BotInbox, error)) {
+	var out agentproto.BotInbox
+	c.call(serverID, "agent.bots.inbox.set", screenCallTimeout, in, &out, func(err error) { onDone(out, err) })
+}
+
+// CheckInboxAsync looks for notifications now, or opens the page of that
+// Mac's settings where the user lets Kong read them.
+func (c *BotsController) CheckInboxAsync(serverID string, openSettings bool, onDone func(agentproto.BotInbox, error)) {
+	var out agentproto.BotInbox
+	c.call(serverID, "agent.bots.inbox.check", screenCallTimeout, agentproto.InboxCheckInput{OpenSettings: openSettings}, &out, func(err error) { onDone(out, err) })
+}
+
+// SaveMailboxAsync adds or changes a mailbox. The computer signs in to it
+// first, which takes a while.
+func (c *BotsController) SaveMailboxAsync(serverID string, in agentproto.MailAccountInput, onDone func(agentproto.BotInbox, error)) {
+	var out agentproto.BotInbox
+	c.call(serverID, "agent.bots.mail.save", 65*time.Second, in, &out, func(err error) { onDone(out, err) })
+}
+
+// RemoveMailboxAsync makes a computer forget a mailbox.
+func (c *BotsController) RemoveMailboxAsync(serverID, id string, onDone func(agentproto.BotInbox, error)) {
+	var out agentproto.BotInbox
+	c.call(serverID, "agent.bots.mail.remove", screenCallTimeout, agentproto.MailRemoveInput{ID: id}, &out, func(err error) { onDone(out, err) })
+}
+
+// ActivityAsync says what a Mac remembers of its screen.
+func (c *BotsController) ActivityAsync(serverID string, onDone func(agentproto.BotActivity, error)) {
+	var out agentproto.BotActivity
+	c.call(serverID, "agent.bots.activity.get", screenCallTimeout, nil, &out, func(err error) { onDone(out, err) })
+}
+
+// SetActivityAsync changes what a Mac remembers of its screen.
+func (c *BotsController) SetActivityAsync(serverID string, in agentproto.ActivitySetInput, onDone func(agentproto.BotActivity, error)) {
+	var out agentproto.BotActivity
+	c.call(serverID, "agent.bots.activity.set", screenCallTimeout, in, &out, func(err error) { onDone(out, err) })
+}
+
+// CheckActivityAsync looks again whether Kong may see the screen, or has that
+// Mac ask the user for it.
+func (c *BotsController) CheckActivityAsync(serverID string, openSettings bool, onDone func(agentproto.BotActivity, error)) {
+	var out agentproto.BotActivity
+	c.call(serverID, "agent.bots.activity.check", screenCallTimeout, agentproto.ActivityCheckInput{OpenSettings: openSettings}, &out, func(err error) { onDone(out, err) })
+}
+
+// ForgetActivityAsync makes a Mac forget all of its screen.
+func (c *BotsController) ForgetActivityAsync(serverID string, onDone func(agentproto.BotActivity, error)) {
+	var out agentproto.BotActivity
+	c.call(serverID, "agent.bots.activity.forget", screenCallTimeout, struct{}{}, &out, func(err error) { onDone(out, err) })
 }

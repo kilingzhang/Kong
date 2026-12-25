@@ -356,10 +356,9 @@ func (s *Controller) OpenSettingsCategory(catID string) {
 	case "logs", "labs":
 		s.NavigateSubpage("system_advanced")
 	}
-	s.Nav.ShowCategories = false
 	s.host.ShortcutSettingsDidNavigate()
 	s.RefreshActiveSettingsTargetData(false)
-	s.host.OpenSettings()
+	s.OpenOnPage()
 }
 
 func (s *Controller) agyFormForServer(serverID string) *agentchat.AntigravitySettingsFormState {

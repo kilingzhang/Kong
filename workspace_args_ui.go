@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	chat "kong/internal/ui/chat"
 	"os"
 	"strings"
@@ -119,7 +120,7 @@ func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
 		return false
 	}
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
-	if blk == nil || blk.Kind != blockKindAgentChat || h.a.wsCtrl().IsCompanionBlock(blk) {
+	if blk == nil || blk.Kind != blockKindAgentChat || h.a.wsCtrl().IsCompanionBlock(blk) || h.a.wsCtrl().RightPanelOwningSubBlock(blockID) != "" {
 		return false
 	}
 	// A bot chat is only a conversation: no workspace card beside it.
@@ -365,7 +366,7 @@ func (h *threadDetailsHost) ScheduledTasksForSession(sessionID string) []agentch
 	return h.a.scheduledTasks().TasksForSession(sessionID)
 }
 func (h *threadDetailsHost) OpenScheduledTaskSettings(srvID, taskID string) {
-	h.a.scheduledTasks().OpenSettings(srvID, taskID)
+	h.a.scheduledTasks().Open(srvID, taskID)
 }
 func (h *threadDetailsHost) RunScheduledTaskNow(srvID, taskID string, onDone func(error)) {
 	h.a.scheduledTasks().RunNowAsync(srvID, taskID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
@@ -502,16 +503,15 @@ func (h *toolCardsHost) CanOpenInLocalHostShell(serverID string) bool {
 func (h *toolCardsHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *toolCardsHost) ActiveGatewayClient() *kongrpc.Client {
-	return h.a.activeKongdClient()
-}
-func (h *toolCardsHost) TargetNodeID(serverID string) string {
-	return h.a.gwMgr().TargetNodeID(serverID)
+func (h *toolCardsHost) ReadNodeImage(ctx context.Context, serverID string, ask kongrpc.ImageAsk, dst io.Writer) (kongrpc.ImagePreviewMeta, bool, error) {
+	return h.a.gwMgr().ReadNodeImage(ctx, serverID, ask, dst)
 }
 func (h *toolCardsHost) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error) {
 	return h.a.gwMgr().ReadNodeFileBytes(ctx, serverID, path, maxBytes)
 }
-func (h *toolCardsHost) RemoteMediaCacheRoot() string { return h.a.gwMgr().RemoteMediaCacheRoot() }
+func (h *toolCardsHost) KeptNodeImage(serverID string, ask kongrpc.ImageAsk) ([]byte, kongrpc.ImagePreviewMeta, bool) {
+	return h.a.gwMgr().KeptNodeImage(serverID, ask)
+}
 func (h *toolCardsHost) RemoteMediaStreamURL(serverID, remotePath string) string {
 	return h.a.gwMgr().RemoteMediaStreamURL(serverID, remotePath)
 }

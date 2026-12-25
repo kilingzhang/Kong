@@ -65,6 +65,25 @@ func TestParseCapabilityCLIArgsAndHelp(t *testing.T) {
 	}
 }
 
+// TestCapabilityActions: a tool that covers a domain is listed by its actions.
+func TestCapabilityActions(t *testing.T) {
+	caps := capabilityActions([]agentproto.CapabilityDescriptor{
+		{Name: "device_list", Domain: "device", Action: "list", Description: "List devices", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "task", Domain: "task", Risk: agentproto.CapabilityRiskWrite, InputSchema: json.RawMessage(`{"type":"object","required":["action"],"properties":{
+			"action":{"type":"string","enum":["find","read"],"description":"find: tasks by query.\nread: one task."},"query":{"type":"string"}}}`)},
+	})
+	if len(caps) != 3 || caps[1].Action != "find" || caps[1].Description != "tasks by query." || caps[2].Description != "one task." {
+		t.Fatalf("the actions are %+v", caps)
+	}
+	parsed, err := parseCapabilityCLIArgs(caps[1].InputSchema, []string{"--query", "crash"})
+	if err != nil || parsed.args["query"] != "crash" {
+		t.Errorf("find takes %+v, %v", parsed.args, err)
+	}
+	if _, err := parseCapabilityCLIArgs(caps[1].InputSchema, []string{"--action", "delete"}); err == nil {
+		t.Error("the action can be given a second time")
+	}
+}
+
 type fakeCapBackend struct {
 	caps   []agentproto.CapabilityDescriptor
 	called agentproto.CapabilityInvokeRequest

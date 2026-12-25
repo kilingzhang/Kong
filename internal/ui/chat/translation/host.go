@@ -206,7 +206,8 @@ type Host interface {
 	TargetNodeID(serverID string) string
 	CallNode(ctx context.Context, nodeID, method string, params, out any) error
 	NavigateSubpage(subpage string)
-	OpenSettingsCategory(catID string)
+	// OpenDeviceSettingsSubpage opens a page of a category for a device.
+	OpenDeviceSettingsSubpage(serverID, categoryID, subpage string)
 
 	PostHubUIUpdate(fn func())
 	InvalidateAllWindows()

@@ -14,17 +14,17 @@ import (
 func (ctl *Controller) renderAppEntry(c *ui.Context, p kit.Palette, tx locales.Messages, e agentproto.BotAppEntry) {
 	st := &ctl.apps
 	ctl.appAbout(c, p, tx, tx.AppAbout(e.ID, e.Description), e.Website, e.Publisher)
-	in := agentproto.BotAppAddInput{CatalogID: e.ID, Name: e.Name}
-	ready := true
-	if e.Auth == agentproto.BotAppAuthClientID || e.Auth == agentproto.BotAppAuthToken {
-		ready = ctl.renderKeyFields(c, p, tx, e.Name, e.Auth, e.SetupURL)
-		in.ClientID, in.ClientSecret, in.Token = strings.TrimSpace(st.form.clientID), strings.TrimSpace(st.form.clientSecret), strings.TrimSpace(st.form.token)
+	if e.Auth == agentproto.BotAppAuthBrowser {
+		ui.Text(c, tx.BotsAppsBrowserNote(e.Name)).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
+		return
 	}
 	label := tx.BotsAppsConnect()
 	if st.busy {
 		label = tx.BotsAppsConnecting()
 	}
-	kit.SettingsPrimaryButton(c, "bots-app-add", p, label).AlignSelf(ui.Start).Disabled(st.busy || !ready).OnClick(func() { ctl.addApp(tx, in) })
+	kit.SettingsPrimaryButton(c, "bots-app-add", p, label).AlignSelf(ui.Start).Disabled(st.busy).OnClick(func() {
+		ctl.addApp(tx, agentproto.BotAppAddInput{CatalogID: e.ID, Name: e.Name})
+	})
 }
 
 // appAbout says what an app is and who made it.
@@ -57,14 +57,11 @@ func linkButton(c *ui.Context, p kit.Palette, key, label string, run func()) {
 
 // renderKeyFields asks for what the user got from the app: a token, or a
 // client ID with its secret. It reports whether that is filled in.
-func (ctl *Controller) renderKeyFields(c *ui.Context, p kit.Palette, tx locales.Messages, name, auth, setupURL string) bool {
+func (ctl *Controller) renderKeyFields(c *ui.Context, p kit.Palette, tx locales.Messages, name, auth string) bool {
 	f := &ctl.apps.form
 	canToken := auth == agentproto.BotAppAuthToken
 	why := func(text string) {
 		ui.Text(c, text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
-		if setupURL != "" {
-			linkButton(c, p, "bots-app-setup", tx.BotsAppsSetup(), func() { c.Services().OpenURL(setupURL) })
-		}
 	}
 	ui.Column(c.Key("bots-app-keys")).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
 		if canToken && !f.useClient {
@@ -94,8 +91,8 @@ func (ctl *Controller) renderApp(c *ui.Context, p kit.Palette, tx locales.Messag
 	st := &ctl.apps
 	entry := ctl.catalogEntry(a.CatalogID)
 	publisher := ""
-	if a.CatalogID != "" && entry.ID == "" && st.catalog[st.serverID] != nil {
-		publisher, _, _ = strings.Cut(a.CatalogID, "/")
+	if ns, _, ok := strings.Cut(a.CatalogID, "/"); ok && entry.ID == "" && st.catalog[st.serverID] != nil {
+		publisher = ns // from the public registry, whose names have a slash
 	}
 	ctl.appAbout(c, p, tx, tx.AppAbout(a.CatalogID, a.Description), entry.Website, publisher)
 	if a.CatalogID == "" {
@@ -145,7 +142,7 @@ func (ctl *Controller) catalogEntry(id string) agentproto.BotAppEntry {
 func (ctl *Controller) renderAppKeys(c *ui.Context, p kit.Palette, tx locales.Messages, a agentproto.BotApp, account string) {
 	st := &ctl.apps
 	ui.Column(c.Key("bots-app-keys-form")).FillWidth().Gap(12).Children(func() {
-		ready := ctl.renderKeyFields(c, p, tx, a.Name, a.Auth, ctl.catalogEntry(a.CatalogID).SetupURL)
+		ready := ctl.renderKeyFields(c, p, tx, a.Name, a.Auth)
 		kit.SettingsPrimaryButton(c, "bots-app-keys-ok", p, tx.BotsAppsConnect()).AlignSelf(ui.Start).Disabled(!ready || st.busy).OnClick(func() {
 			sid, in := st.serverID, agentproto.BotAppSignInInput{AppID: a.ID, AccountID: account, Token: strings.TrimSpace(st.form.token)}
 			if in.Token != "" {

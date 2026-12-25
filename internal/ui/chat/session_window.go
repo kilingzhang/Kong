@@ -37,7 +37,10 @@ func (sv *SessionView) recordHydrateTurnMetaWithForce(t agentproto.HydrateTurn, 
 	if sv.TurnServerItemCount == nil {
 		sv.TurnServerItemCount = make(map[string]int)
 	}
-	sv.TurnServerItemCount[t.TurnID] = len(t.Items)
+	sv.TurnServerItemCount[t.TurnID] = t.WholeCount()
+	if t.EarlierStepsBefore != "" && t.ItemCount == 0 {
+		delete(sv.TurnServerItemCount, t.TurnID) // a server that does not say how many there are
+	}
 	if t.StartedAtMs > 0 {
 		if sv.Disclosures.TurnStartedAtMs == nil {
 			sv.Disclosures.TurnStartedAtMs = make(map[string]int64)
@@ -110,7 +113,7 @@ func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerpri
 	}
 	out := make([]agentproto.KnownTurnFingerprint, 0, len(order))
 	for _, acc := range order {
-		if sv.OlderPull.EarlierSteps[acc.turnID] != nil {
+		if sv.OlderPull.EarlierSteps[acc.turnID] != nil && sv.TurnServerItemCount[acc.turnID] == 0 {
 			continue // held in part, so there is nothing to compare
 		}
 		if sv.Hydration.RepairTurns[acc.turnID] {

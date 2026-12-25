@@ -150,6 +150,8 @@ func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, v
 		PlayTouchHapticSelection(c)
 	}
 	handles := ui.Local(track, "segments", func() []ui.Handle { return make([]ui.Handle, len(labels)) })
+	trackAt := ui.Local(track, "track", func() ui.Handle { return ui.Handle{} })
+	track.Bind(trackAt)
 	if len(*handles) != len(labels) {
 		*handles = make([]ui.Handle, len(labels))
 	}
@@ -187,7 +189,7 @@ func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, v
 	})
 	// Handles resolve committed geometry at paint time without retaining a
 	// build-scoped element. Interpolating both edges supports unequal labels.
-	track.Draw(func(p *ui.Painter, _ ui.Rect) {
+	track.Draw(func(p *ui.Painter, box ui.Rect) {
 		if len(*handles) == 0 {
 			return
 		}
@@ -196,7 +198,10 @@ func segmentedControl(c *ui.Context, key any, anim ui.Animation, padX float32, v
 		right := min(left+1, len(*handles)-1)
 		a, b := (*handles)[left].Bounds(c), (*handles)[right].Bounds(c)
 		f := position - float32(left)
-		r := ui.Rect{X: a.X + (b.X-a.X)*f, Y: a.Y, W: a.W + (b.W-a.W)*f, H: a.H}
+		// Bounds are places in the window, and box is where the track is
+		// drawn: elsewhere while a page moves as one cached picture.
+		in := trackAt.Bounds(c)
+		r := ui.Rect{X: box.X + a.X - in.X + (b.X-a.X)*f, Y: box.Y + a.Y - in.Y, W: a.W + (b.W-a.W)*f, H: a.H}
 		rim := t.Text.Alpha(.14)
 		if t.Dark {
 			rim = t.Text.Alpha(.18)

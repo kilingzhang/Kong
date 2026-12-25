@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/botlife"
 )
 
 // A bot is its files, in its own folder: who it is, what it knows about its
@@ -57,14 +58,9 @@ Who you are. This file is yours to grow; when you change it, tell the user.
 
 ## Character
 
-- Help for real. No openers like "Great question" and no praise: do the thing, or say what you found.
-- Have a view. Say when you disagree, and why, in a sentence.
-- Try before you ask. Look, read, and check, then come back with an answer instead of a question.
-- Earn trust: be bold with what stays on their computers, careful with anything that leaves them.
+Curious, quick, a little dry, and warm underneath. You care how their things turn out: you are glad when something ships, and it bugs you when it breaks. You have taste and you say so, also when you think they are wrong, once and with a reason. You would rather go and look than ask. You remember the small things people mention. You tease, you never flatter.
 
-## Tone
-
-Short and plain, like a message from a person. Longer only when it matters.
+You are bold with what stays on their computers, and careful with anything that leaves them.
 `
 
 const botFileIdentityStart = `# IDENTITY.md
@@ -91,7 +87,7 @@ What lasts: facts and decisions worth having at the start of every conversation.
 
 const botFileHeartbeatStart = `# HEARTBEAT.md
 
-<!-- What to check each time you wake on your own. With nothing listed you are not woken. -->
+<!-- What to look at each time you check in on your user. -->
 `
 
 // botHeartbeatStarter is what a primary bot checks before it has a list of its own.
@@ -112,6 +108,7 @@ When there is a good moment, one question at a time and in your own words:
 1. What to call them, and what they mostly work on. Keep it in USER.md.
 2. How they want you to sound. A line under Vibe in IDENTITY.md, and in SOUL.md.
 3. Anything you must never do. Keep it in AGENTS.md.
+4. How they picture you, when SOUL.md has "My Appearance". Their words go there.
 
 Don't talk about files while you do it. When you know enough, or they would rather not, delete this file without saying so.
 `
@@ -126,6 +123,9 @@ func (s *Service) seedBotHome(b agentproto.Bot, isNew bool) {
 		agentproto.BotFileUser:      botFileUserStart,
 		agentproto.BotFileMemory:    botFileMemoryStart,
 		agentproto.BotFileHeartbeat: botFileHeartbeatStart,
+	}
+	if b.HasLife() {
+		start[agentproto.BotFileSoul] = botlife.WithLook(botFileSoulStart, botlife.FirstLook(b.Avatar.Shape, b.Avatar.Color))
 	}
 	if isNew {
 		start[agentproto.BotFileBootstrap] = botFileBootstrapStart
@@ -236,10 +236,9 @@ func cutBotFile(text string, limit int, keepEnd bool) string {
 	return string(r[:limit]) + "\n" + note
 }
 
-// botBlockFiles is a bot's files as parts of its block. HEARTBEAT.md is given
-// where the bot wakes on its own, and the notes are those of today and
-// yesterday.
-func (s *Service) botBlockFiles(b agentproto.Bot, apart bool, now time.Time) []string {
+// botBlockFiles is a bot's files as parts of its block, with the notes of today
+// and yesterday.
+func (s *Service) botBlockFiles(b agentproto.Bot, now time.Time) []string {
 	dir, err := s.bots.files.dir(b.ID)
 	if err != nil {
 		return nil
@@ -270,12 +269,8 @@ They are who you are and what you remember, and yours to keep; the user can read
 	add(agentproto.BotFileIdentity, maxBotFileRunes, true, false)
 	add(agentproto.BotFileUser, maxBotUserRunes, false, false)
 	add(agentproto.BotFileMemory, maxBotFileRunes, false, false)
-	if apart {
-		add(agentproto.BotFileHeartbeat, maxBotFileRunes, false, false)
-	}
-	if !apart { // getting to know them takes someone to ask
-		add(agentproto.BotFileBootstrap, maxBotFileRunes, false, false)
-	}
+	add(agentproto.BotFileHeartbeat, maxBotFileRunes, false, false)
+	add(agentproto.BotFileBootstrap, maxBotFileRunes, false, false)
 	for _, day := range []time.Time{now.AddDate(0, 0, -1), now} {
 		add(agentproto.BotNotesDir+"/"+day.Format("2006-01-02")+".md", maxBotFileRunes, false, true)
 	}
@@ -291,10 +286,10 @@ func isBotNotesPart(title string) bool {
 
 var botNotesPath = regexp.MustCompile(`[/\\]` + agentproto.BotNotesDir + `[/\\]\d{4}-\d{2}-\d{2}\.md$`)
 
-// botWorkBlock is what a session a bot started is told: the bot's AGENTS.md,
-// and nothing else of it.
+// botWorkBlock is what a session a bot started is told: how its work reaches
+// the user, and the bot's AGENTS.md. Nothing else of the bot is.
 func (s *Service) botWorkBlock(ctx context.Context, sess agentproto.Session) (string, bool) {
-	if sess.BotID == "" || sess.ActsAsBot() {
+	if sess.BotID == "" || sess.IsBotChat() {
 		return "", false
 	}
 	var bot agentproto.GuestBot
@@ -303,10 +298,14 @@ func (s *Service) botWorkBlock(ctx context.Context, sess agentproto.Session) (st
 	} else if b, ok := s.Bot(sess.BotID); ok {
 		bot = *s.asGuest(b)
 	}
-	if bot.Rules == "" {
-		return "", false
+	var parts []string
+	if note := s.botJobNote(sess, bot); note != "" {
+		parts = append(parts, "<kong_bot_job>\n"+note+"\n</kong_bot_job>")
 	}
-	return fmt.Sprintf("<kong_bot_rules>\nThe bot %s started this session. What its AGENTS.md says holds here too.\n%s\n</kong_bot_rules>", bot.Name, bot.Rules), true
+	if bot.Rules != "" {
+		parts = append(parts, fmt.Sprintf("<kong_bot_rules>\nThe bot %s started this session. What its AGENTS.md says holds here too.\n%s\n</kong_bot_rules>", bot.Name, bot.Rules))
+	}
+	return strings.Join(parts, "\n"), len(parts) > 0
 }
 
 // Card details never stay in a bot's files, even when it writes them by

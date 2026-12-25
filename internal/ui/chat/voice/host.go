@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -158,7 +159,7 @@ type Host interface {
 	CanOpenInLocalHostShell(serverID string) bool
 	HasControlBackendFor(serverID string) bool
 	CallServerNode(ctx context.Context, serverID, method string, in, out any) error
-	FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error)
+	FetchNodeMediaToCache(ctx context.Context, file pathfmt.MediaFile) (string, error)
 
 	VoiceOwnerKey(blockID string) string
 	VoiceDraftOwnerKey(blockID string) string
@@ -166,6 +167,9 @@ type Host interface {
 	CollectContextualTerms(blockID string) []string
 	ApplyTranscribedDraft(commit DraftCommit)
 	AttachRecordedAudio(blockID, path string, durMs int64)
+	// WritesDownNotes reports whether an audio note of this chat is also written
+	// into the draft, and the locale to listen for ("" is the system's).
+	WritesDownNotes(blockID string) (locale string, ok bool)
 	ClearMicDenied(blockID string)
 	SetMicDenied(blockID string, denied bool, errMsg string)
 	VoiceThreadTitle(tx locales.Messages, blockID string) string

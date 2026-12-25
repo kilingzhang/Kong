@@ -25,7 +25,6 @@ const (
 
 type sessionHistoryRetention struct {
 	source            sessionHistorySource
-	paged             bool
 	pullsInFlight     int
 	unconfirmedDetach uint64 // Server generation + 1, or zero after a successful detach.
 	weighedAt         time.Time
@@ -89,17 +88,19 @@ func (a *Controller) pruneHistoryAfterSessionWork(sessionID string) {
 	}
 }
 
+// canEvictDetachedHistory reports whether what a chat holds could come back
+// when it opens again. That includes older pages: a chat opens at its newest
+// turn, and history loads ahead of the reader.
 func (sv *SessionView) canEvictDetachedHistory() bool {
-	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 || sv.historyRetention.source != sessionHistoryLive ||
-		sv.Hydration.DiskCacheOnly || sv.Hydration.Hydrating || sv.Hydration.AttachInFlight ||
-		sv.Hydration.ForceRefreshing || sv.Hydration.AttachDebounceTimer != nil || sv.Hydration.DetachTimer != nil ||
-		sv.historyRetention.pullsInFlight > 0 || sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || sv.OlderPull.ActiveItemPulls > 0 || sv.RewindInFlight > 0 ||
-		sv.ActiveTurnID != "" || sv.Status == "running" || sv.Compacting ||
-		len(sv.PendingRequests) > 0 || len(sv.PendingItemApprovals) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 || len(sv.Sched.QueueOpInFlight) > 0 {
+	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 || sv.historyRetention.source != sessionHistoryLive {
 		return false
 	}
-	// A recent-window hydrate cannot reconstruct an older page the user loaded.
-	return !sv.historyRetention.paged
+	loading := sv.Hydration.DiskCacheOnly || sv.Hydration.Hydrating || sv.Hydration.AttachInFlight ||
+		sv.Hydration.ForceRefreshing || sv.Hydration.AttachDebounceTimer != nil || sv.Hydration.DetachTimer != nil ||
+		sv.historyRetention.pullsInFlight > 0 || sv.OlderPull.OlderBusy || sv.OlderPull.PendingOlder != nil || sv.OlderPull.ActiveItemPulls > 0 || sv.RewindInFlight > 0
+	working := sv.ActiveTurnID != "" || sv.Status == "running" || sv.Compacting ||
+		len(sv.PendingRequests) > 0 || len(sv.PendingItemApprovals) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 || len(sv.Sched.QueueOpInFlight) > 0
+	return !loading && !working
 }
 
 func (sv *SessionView) detachedHistoryWeight() int64 {

@@ -47,7 +47,7 @@ func TestVideoWaitingKeepsThePictureInPlace(t *testing.T) {
 		ui.Box(c.Key("stage")).Fill().Background(ui.RGB(0, 0, 0)).Children(func() {
 			ui.Video(c, player).Fill().Fit(ui.Contain)
 			if buffering {
-				RenderVideoWaiting(c, tx, true)
+				RenderVideoWaiting(c, tx, true, "")
 			}
 		})
 	}, width, height)

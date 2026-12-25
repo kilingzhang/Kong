@@ -39,21 +39,31 @@ func GitSummaryCacheKey(serverID, rootPath, baseRef string) string {
 	return kit.QualifyServerEntityID(sid, kit.CleanRemoteOrLocalPath(rootPath)) + "::" + base
 }
 
-func (a *Controller) invalidateGitSummaryCache(serverID, rootPath string) {
-	if a == nil || a.State.StatCaches.GitSummaryCache == nil {
-		return
+// outdateGitState makes the next look at a project ask its computer again.
+// What is known about it stays on screen until the answer is there. Without a
+// path it means all projects.
+func (a *Controller) outdateGitState(serverID, rootPath string) {
+	key := ""
+	if clean := kit.CleanRemoteOrLocalPath(rootPath); clean != "" {
+		key = kit.QualifyServerEntityID(pathfmt.NormalizeServerID(serverID), clean)
 	}
-	clean := kit.CleanRemoteOrLocalPath(rootPath)
-	if clean == "" {
-		clear(a.State.StatCaches.GitSummaryCache)
-		return
-	}
-	prefix := kit.QualifyServerEntityID(pathfmt.NormalizeServerID(serverID), clean) + "::"
-	for k := range a.State.StatCaches.GitSummaryCache {
-		if strings.HasPrefix(k, prefix) {
-			delete(a.State.StatCaches.GitSummaryCache, k)
+	for k, entry := range a.State.StatCaches.GitSummaryCache {
+		if key == "" || strings.HasPrefix(k, key+"::") {
+			entry.outdate()
 		}
 	}
+	if entry := a.State.StatCaches.GitBranchCache[key]; entry != nil {
+		a.State.StatCaches.GitBranchCache[key] = &AgentGitBranchEntry{Branch: entry.Branch, IsRepo: entry.IsRepo}
+	}
+}
+
+// outdate makes the next look ask again, and lets an answer that is still on
+// its way pass: it may be from before the change.
+func (e *agentGitSummaryEntry) outdate() {
+	e.gen++
+	e.loading = false
+	e.CheckedAt, e.NextCheckAt = time.Time{}, time.Time{}
+	e.FailCount = 0
 }
 
 func (a *Controller) InvalidateGitStateForRepo(serverID, rootPath string) {
@@ -62,11 +72,7 @@ func (a *Controller) InvalidateGitStateForRepo(serverID, rootPath string) {
 	}
 	sid := pathfmt.NormalizeServerID(serverID)
 	clean := kit.CleanRemoteOrLocalPath(rootPath)
-	if clean != "" && a.State.StatCaches.GitBranchCache != nil {
-		delete(a.State.StatCaches.GitBranchCache, kit.QualifyServerEntityID(sid, clean))
-		a.State.StatCaches.GitBranchCacheRev++
-	}
-	a.invalidateGitSummaryCache(sid, clean)
+	a.outdateGitState(sid, clean)
 	a.Host.GitPanel().InvalidateRepo(sid, clean)
 	a.Host.InvalidatePreviewGitCacheForRepo(sid, clean)
 	a.Host.InvalidateAllWindows()
@@ -88,11 +94,7 @@ func (a *Controller) refreshGitStateAfterTurn(sessionID string) {
 	sid = pathfmt.NormalizeServerID(sid)
 	cleanRoot := kit.CleanRemoteOrLocalPath(proj.RootPath)
 
-	a.invalidateGitSummaryCache(sid, cleanRoot)
-	if a.State.StatCaches.GitBranchCache != nil {
-		delete(a.State.StatCaches.GitBranchCache, kit.QualifyServerEntityID(sid, cleanRoot))
-		a.State.StatCaches.GitBranchCacheRev++
-	}
+	a.outdateGitState(sid, cleanRoot)
 
 	// Only trigger network/subprocess refreshes when an open Changes panel or open Workspace popover watches this repo.
 	a.Host.GitPanel().InvalidateRepo(sid, cleanRoot)
@@ -404,7 +406,7 @@ func (a *Controller) ToastGitActionSuccess(out kongrpc.FSGitActionOutput, tx loc
 	title := tx.WorkspaceGitActionDoneTitle()
 	body := out.Summary
 	if out.PRURL != "" {
-		title = tx.WorkspaceGitPRCreatedTitle()
+		title = tx.WorkspaceGitPRCreatedTitle(out.CodeHost)
 		body = out.PRURL
 	} else if out.CommitSHA != "" && out.Action == "commit" {
 		title = tx.WorkspaceGitCommittedTitle(out.CommitSHA)

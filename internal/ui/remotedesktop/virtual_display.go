@@ -6,20 +6,26 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"os"
+	"kong/locales"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
 
-// After the virtual display goes away, the remote host's displays are
-// checked every rdDisplaysReturnEvery for up to rdDisplaysReturnWait until a
-// physical one is back.
+// After the virtual display goes away, the displays of a host with an older
+// Kong are checked every rdDisplaysReturnEvery for up to rdDisplaysReturnWait
+// until a physical one is back.
 const (
 	rdDisplaysReturnEvery = 200 * time.Millisecond
 	rdDisplaysReturnWait  = 2 * time.Second
+
+	// rdFilesAtOnce is how many dropped files travel at the same time.
+	rdFilesAtOnce = 3
 )
 
 // remoteDesktopVirtualDisplayLogicalSize computes an aspect-matched logical
@@ -174,44 +180,8 @@ func absInt(v int) int {
 	return v
 }
 
-func isKongVirtualDisplay(d kongproto.RemoteHostDisplay) bool {
-	return strings.EqualFold(strings.TrimSpace(d.Name), "Kong Virtual Display")
-}
-
 func hasKongVirtualDisplay(displays []kongproto.RemoteHostDisplay) bool {
-	for _, d := range displays {
-		if isKongVirtualDisplay(d) {
-			return true
-		}
-	}
-	return false
-}
-
-func pickPreferredPhysicalDisplay(displays []kongproto.RemoteHostDisplay, excludeID uint32) (kongproto.RemoteHostDisplay, bool) {
-	for pass := 0; pass < 4; pass++ {
-		for _, d := range displays {
-			if excludeID != 0 && d.ID == excludeID {
-				continue
-			}
-			switch pass {
-			case 0:
-				if !isKongVirtualDisplay(d) && d.IsMain {
-					return d, true
-				}
-			case 1:
-				if !isKongVirtualDisplay(d) {
-					return d, true
-				}
-			case 2:
-				if d.IsMain {
-					return d, true
-				}
-			case 3:
-				return d, true
-			}
-		}
-	}
-	return kongproto.RemoteHostDisplay{}, false
+	return slices.ContainsFunc(displays, kongproto.RemoteHostDisplay.MadeByKong)
 }
 
 // remoteDesktopDestroyVirtualAndSwitchDisplay tears down Kong's virtual display
@@ -236,7 +206,7 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 	}
 	filtered := make([]kongproto.RemoteHostDisplay, 0, len(st.displays))
 	for _, d := range st.displays {
-		if (oldID != 0 && d.ID == oldID) || isKongVirtualDisplay(d) {
+		if (oldID != 0 && d.ID == oldID) || d.MadeByKong() {
 			continue
 		}
 		filtered = append(filtered, d)
@@ -246,7 +216,7 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 	}
 	optimisticID := preferredID
 	if optimisticID == 0 {
-		if fallbackDisp, hasFallback := pickPreferredPhysicalDisplay(st.displays, oldID); hasFallback {
+		if fallbackDisp, hasFallback := kongproto.MainRemoteHostDisplay(st.displays, oldID); hasFallback {
 			optimisticID = fallbackDisp.ID
 		}
 	}
@@ -254,7 +224,6 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: optimisticID}
 	}
 	oldSession := st.sessionID
-	oldLease := st.leaseID
 	closeRemoteHostStreamAsync(st.stream)
 	st.stream = nil
 	st.sessionID = ""
@@ -270,37 +239,9 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 	}
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if oldSession != "" {
-			if oldLease != "" {
-				_ = client.Call(ctx, "remotehost.control.release", map[string]any{
-					"session_id": oldSession, "lease_id": oldLease,
-				}, nil)
-			}
-			_ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
-		}
-		_ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
-
-		// Wait for the physical displays to come back once the virtual one
-		// is gone.
-		var liveDisplays []kongproto.RemoteHostDisplay
-		kongrpc.PollUntil(ctx, "remotedesktop.displays_after_virtual", rdDisplaysReturnEvery, rdDisplaysReturnWait, func(ctx context.Context) (bool, error) {
-			var out struct {
-				Displays []kongproto.RemoteHostDisplay `json:"displays"`
-			}
-			if err := client.Call(ctx, "remotehost.displays", map[string]any{}, &out); err != nil {
-				return false, err
-			}
-			liveDisplays = liveDisplays[:0]
-			for _, d := range out.Displays {
-				if (oldID != 0 && d.ID == oldID) || isKongVirtualDisplay(d) {
-					continue
-				}
-				liveDisplays = append(liveDisplays, d)
-			}
-			return len(liveDisplays) > 0, nil
-		})
+		stopped := stopRemoteCapture(client, oldSession)
+		liveDisplays := displaysAfterVirtual(client, oldID)
+		<-stopped
 
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			if cur.client != client || cur.streamGen != teardownGen {
@@ -322,7 +263,7 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 					}
 				}
 				if !hasPreferred {
-					if phys, ok := pickPreferredPhysicalDisplay(liveDisplays, oldID); ok {
+					if phys, ok := kongproto.MainRemoteHostDisplay(liveDisplays, oldID); ok {
 						chosenID = phys.ID
 					} else {
 						chosenID = 0
@@ -330,7 +271,7 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 				}
 			}
 			if chosenID == 0 {
-				if phys, ok := pickPreferredPhysicalDisplay(cur.displays, oldID); ok {
+				if phys, ok := kongproto.MainRemoteHostDisplay(cur.displays, oldID); ok {
 					chosenID = phys.ID
 				} else {
 					chosenID = optimisticID
@@ -345,12 +286,40 @@ func (r *Controller) remoteDesktopDestroyVirtualAndSwitchDisplay(st *remoteDeskt
 	}()
 }
 
+// displaysAfterVirtual removes the display that Kong made, known as oldID, and
+// returns the others once one is there. The computer waits for that itself; an
+// older Kong answers without them and is asked until they are back.
+func displaysAfterVirtual(client *kongrpc.Client, oldID uint32) []kongproto.RemoteHostDisplay {
+	var out struct {
+		Displays []kongproto.RemoteHostDisplay `json:"displays"`
+	}
+	others := func() []kongproto.RemoteHostDisplay {
+		return slices.DeleteFunc(out.Displays, func(d kongproto.RemoteHostDisplay) bool {
+			return (oldID != 0 && d.ID == oldID) || d.MadeByKong()
+		})
+	}
+	ctx := context.Background()
+	if err := client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, &out); err == nil && out.Displays != nil {
+		return others()
+	}
+	var live []kongproto.RemoteHostDisplay
+	kongrpc.PollUntil(ctx, "remotedesktop.displays_after_virtual", rdDisplaysReturnEvery, rdDisplaysReturnWait, func(ctx context.Context) (bool, error) {
+		out.Displays = nil
+		if err := client.Call(ctx, "remotehost.displays", map[string]any{}, &out); err != nil {
+			return false, err
+		}
+		live = others()
+		return len(live) > 0, nil
+	})
+	return live
+}
+
 func (r *Controller) remoteDesktopSelectDisplay(disp kongproto.RemoteHostDisplay) {
 	st := r.remoteDesktopState()
 	if st == nil || !st.open || st.client == nil {
 		return
 	}
-	if st.avDisplay.virtualDisplayOn && !isKongVirtualDisplay(disp) {
+	if st.avDisplay.virtualDisplayOn && !disp.MadeByKong() {
 		oldID := st.avDisplay.virtualDisplayID
 		if !r.remoteDesktopIsAppMode(st) {
 			r.remoteDesktopDestroyVirtualAndSwitchDisplay(st, oldID, disp.ID)
@@ -544,39 +513,54 @@ func (r *Controller) remoteDesktopUploadDroppedFiles(paths []string) {
 	sessionID := st.sessionID
 	leaseID := st.leaseID
 	gen := st.gen
-	go func() {
-		sent := 0
-		for _, p := range paths {
-			info, err := os.Stat(p)
-			if err != nil || info.IsDir() || info.Size() > 100<<20 {
-				continue
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			upPath, uErr := client.UploadAttachmentBytes(ctx, filepath.Base(p), "application/octet-stream", data)
-			if uErr == nil && upPath != "" {
-				if sErr := client.Call(ctx, "remotehost.file.save_desktop", map[string]any{
-					"session_id":  sessionID,
-					"lease_id":    leaseID,
-					"upload_path": upPath,
-					"filename":    filepath.Base(p),
-				}, nil); sErr == nil {
-					sent++
-				}
-			}
-			cancel()
+	// The other computer finds a free name for each file, and two of one name
+	// find the same when they come at once.
+	var saving sync.Mutex
+	send := func(path string) error {
+		ctx := context.Background()
+		uploaded, err := client.UploadAttachmentFile(ctx, path, filepath.Base(path), "application/octet-stream")
+		if err != nil {
+			return err
 		}
+		saving.Lock()
+		defer saving.Unlock()
+		return client.Call(ctx, "remotehost.file.save_desktop", map[string]any{
+			"session_id":  sessionID,
+			"lease_id":    leaseID,
+			"upload_path": uploaded,
+			"filename":    filepath.Base(path),
+		}, nil)
+	}
+	go func() {
+		var sent atomic.Int32
+		var sending sync.WaitGroup
+		free := make(chan struct{}, rdFilesAtOnce)
+		for _, p := range paths {
+			free <- struct{}{}
+			sending.Go(func() {
+				if send(p) == nil {
+					sent.Add(1)
+				}
+				<-free
+			})
+		}
+		sending.Wait()
 		r.remoteDesktopApply(gen, func(_ *remoteDesktopState) {
-			if sent > 0 {
-				r.remoteDesktopShowToast(fmt.Sprintf(r.host.Msg().RemoteDesktopDropSent(), sent))
-			} else {
-				r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopDropFailed())
-			}
+			r.remoteDesktopShowToast(filesSentText(r.host.Msg(), int(sent.Load()), len(paths)))
 		})
 	}()
+}
+
+// filesSentText says how many of the dropped files are on the other desktop.
+func filesSentText(tx locales.Messages, sent, dropped int) string {
+	switch sent {
+	case 0:
+		return tx.RemoteDesktopDropFailed()
+	case dropped:
+		return fmt.Sprintf(tx.RemoteDesktopDropSent(), sent)
+	default:
+		return fmt.Sprintf(tx.RemoteDesktopDropSentSome(), sent, dropped)
+	}
 }
 
 func (r *Controller) remoteDesktopPullClipboardFromHost() {
@@ -834,4 +818,3 @@ func remoteDesktopKeyName(key ui.Key) string {
 // ---------------------------------------------------------------------------
 // Palette & Chrome Helpers (Obsidian Dark Cinema Surface)
 // ---------------------------------------------------------------------------
-

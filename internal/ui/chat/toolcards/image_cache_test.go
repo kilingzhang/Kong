@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -72,17 +73,24 @@ func TestColdImageCanReopenFromCache(t *testing.T) {
 
 type imageCacheTestHost struct {
 	Host
-	cacheDir     string
+	kept         []byte // the picture as it came before
 	runtimeReady bool
 	read         func(context.Context) ([]byte, error)
 }
 
-func (h *imageCacheTestHost) UsesGatewayFS(string) bool            { return true }
-func (h *imageCacheTestHost) HasControlBackendFor(string) bool     { return h.read != nil }
-func (h *imageCacheTestHost) ActiveGatewayClient() *kongrpc.Client { return nil }
-func (h *imageCacheTestHost) TargetNodeID(string) string           { return "node" }
-func (h *imageCacheTestHost) RemoteMediaCacheRoot() string         { return h.cacheDir }
-func (h *imageCacheTestHost) RuntimeReady() bool                   { return h.runtimeReady }
+func (h *imageCacheTestHost) UsesGatewayFS(string) bool        { return true }
+func (h *imageCacheTestHost) HasControlBackendFor(string) bool { return h.read != nil }
+func (h *imageCacheTestHost) RuntimeReady() bool               { return h.runtimeReady }
+
+func (h *imageCacheTestHost) KeptNodeImage(string, kongrpc.ImageAsk) ([]byte, kongrpc.ImagePreviewMeta, bool) {
+	return h.kept, kongrpc.ImagePreviewMeta{}, h.kept != nil
+}
+
+// ReadNodeImage is that of an older Kong, which makes no small pictures.
+func (h *imageCacheTestHost) ReadNodeImage(context.Context, string, kongrpc.ImageAsk, io.Writer) (kongrpc.ImagePreviewMeta, bool, error) {
+	return kongrpc.ImagePreviewMeta{}, true, errors.New("unsupported")
+}
+
 func (h *imageCacheTestHost) ReadNodeFileBytes(ctx context.Context, _, _ string, _ int64) ([]byte, int64, bool, error) {
 	data, err := h.read(ctx)
 	return data, int64(len(data)), false, err
@@ -91,14 +99,13 @@ func (h *imageCacheTestHost) ReadNodeFileBytes(ctx context.Context, _, _ string,
 func TestRemoteImageThumbBoundsOriginalAndReopensOffline(t *testing.T) {
 	const sid = "device"
 	path := filepath.Join(t.TempDir(), "image.png")
-	width, height := 2*remoteImagePreviewMaxDim, remoteImagePreviewMaxDim
+	width, height := 2*kit.SmallPictureMaxSide, kit.SmallPictureMaxSide
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, width, height))); err != nil {
 		t.Fatal(err)
 	}
 	host := &imageCacheTestHost{
-		cacheDir: t.TempDir(),
-		read:     func(context.Context) ([]byte, error) { return encoded.Bytes(), nil },
+		read: func(context.Context) ([]byte, error) { return encoded.Bytes(), nil },
 	}
 	ctrl := NewController(host)
 	checkDimensions := func(entry *ThumbEntry) {
@@ -111,17 +118,17 @@ func TestRemoteImageThumbBoundsOriginalAndReopensOffline(t *testing.T) {
 		}
 	}
 	checkDimensions(ctrl.LoadImageThumbForServer(sid, path))
-	ctrl.writeRemoteImageDiskCache(sid, path, encoded.Bytes())
+	host.kept = encoded.Bytes()
 
 	// Simulate reopening after cache eviction with no gateway connection.
 	host.read = nil
 	host.runtimeReady = true
 	ctrl = NewController(host)
-	rd := ctrl.readThumbCandidates(sid, true, true, false, true, []string{path})
+	rd := ctrl.readThumbCandidates(sid, true, true, false, nil, []string{path})
 	if !rd.found || rd.remotePath != path {
 		t.Fatal("offline attachment could not recover its cached bytes")
 	}
-	offline := decodeThumbBytes(rd.ext, rd.data, rd.totalSize, rd.hash, remoteImagePreviewMaxDim)
+	offline := decodeThumbBytes(rd.ext, rd.data, rd.totalSize, rd.hash, kit.SmallPictureMaxSide)
 	checkDimensions(&offline)
 
 	// An unsent composer attachment can have its own local file at the same path.
@@ -129,7 +136,7 @@ func TestRemoteImageThumbBoundsOriginalAndReopensOffline(t *testing.T) {
 	if err := os.WriteFile(path, local, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rd = ctrl.readThumbCandidates(sid, true, true, false, true, []string{path})
+	rd = ctrl.readThumbCandidates(sid, true, true, false, nil, []string{path})
 	if !rd.found || rd.remotePath != "" || !bytes.Equal(rd.data, local) {
 		t.Fatal("offline cache masked an unsent local attachment")
 	}
@@ -146,7 +153,7 @@ func TestImagePreviewRemoteReadCancellation(t *testing.T) {
 	}}
 	ctrl := NewController(host)
 	for range 2 {
-		if _, err := ctrl.ReadNodeImagePreviewBytes(ctx, "device", "/image.png", kit.FilePreviewMaxImageSize, false); !errors.Is(err, context.Canceled) {
+		if _, err := ctrl.ReadNodeImage(ctx, "device", "/image.png", ""); !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected cancellation to reach the image read, got %v", err)
 		}
 	}
@@ -183,8 +190,8 @@ func TestFailedRemoteImageWaitsAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := 0
-	answer := error(kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Kong's own files stay on this computer"))
-	host := &imageCacheTestHost{cacheDir: t.TempDir(), read: func(context.Context) ([]byte, error) {
+	answer := error(kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "refused"))
+	host := &imageCacheTestHost{read: func(context.Context) ([]byte, error) {
 		reads++
 		if answer != nil {
 			return nil, answer
@@ -218,7 +225,7 @@ func TestFailedRemoteImageSpacesOutRetries(t *testing.T) {
 	ttl := func(failures int) time.Duration {
 		entry := &ThumbEntry{Loaded: true, Failure: kit.ImageFailureUnreachable, Failures: failures}
 		reads := 0
-		ctrl := NewController(&imageCacheTestHost{cacheDir: t.TempDir(), runtimeReady: true, read: func(context.Context) ([]byte, error) {
+		ctrl := NewController(&imageCacheTestHost{runtimeReady: true, read: func(context.Context) ([]byte, error) {
 			reads++
 			return nil, context.DeadlineExceeded
 		}})
@@ -241,10 +248,97 @@ func TestFailedRemoteImageSpacesOutRetries(t *testing.T) {
 
 // A computer that answers about a path it cannot read was reached.
 func TestUnreadablePathIsNotAnUnreachableComputer(t *testing.T) {
-	ctrl := NewController(&imageCacheTestHost{cacheDir: t.TempDir(), read: func(context.Context) ([]byte, error) {
+	ctrl := NewController(&imageCacheTestHost{read: func(context.Context) ([]byte, error) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path must be absolute or start with ~")
 	}})
 	if entry := ctrl.LoadMarkdownImage("device", "", "/remote/shot.png"); entry.Failure != kit.ImageFailureMissing {
 		t.Fatalf("failure = %v, want missing", entry.Failure)
+	}
+}
+
+// taggedImageHost answers like a Kong of today: it names the version of a
+// picture, and does not send the one the app has.
+type taggedImageHost struct {
+	imageCacheTestHost
+	picture []byte
+	tag     string
+	asked   []kongrpc.ImageAsk
+	sent    int
+}
+
+func (h *taggedImageHost) HasControlBackendFor(string) bool { return true }
+func (h *taggedImageHost) ReadNodeImage(_ context.Context, _ string, ask kongrpc.ImageAsk, dst io.Writer) (kongrpc.ImagePreviewMeta, bool, error) {
+	h.asked = append(h.asked, ask)
+	if ask.Known == h.tag {
+		return kongrpc.ImagePreviewMeta{Tag: h.tag, Unchanged: true}, false, nil
+	}
+	h.sent++
+	n, err := dst.Write(h.picture)
+	return kongrpc.ImagePreviewMeta{Tag: h.tag, OriginalSize: int64(n)}, false, err
+}
+
+// A picture that is on screen is checked now and then, and sent again only when
+// it is another one.
+func TestCheckedPictureIsSentOnlyWhenItChanged(t *testing.T) {
+	picture := func(side int) []byte {
+		var out bytes.Buffer
+		if err := png.Encode(&out, image.NewRGBA(image.Rect(0, 0, side, side))); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	host := &taggedImageHost{imageCacheTestHost: imageCacheTestHost{}, picture: picture(8), tag: "v1"}
+	ctrl := NewController(host)
+	load := func() *ThumbEntry { return ctrl.LoadMarkdownImage("device", "", "/remote/shot.png") }
+
+	entry := load()
+	if !entry.OK || entry.W != 8 || host.sent != 1 {
+		t.Fatalf("the picture = %+v after %d were sent", entry, host.sent)
+	}
+	shown := entry.Src
+	entry.CheckedAt = time.Time{}
+	if load(); entry.Src != shown || !entry.OK || host.sent != 1 || host.asked[len(host.asked)-1].Known != "v1" {
+		t.Fatalf("the same picture was sent %d times, asked for as %+v", host.sent, host.asked)
+	}
+	if entry.CheckedAt.IsZero() || entry.Failures != 0 {
+		t.Fatalf("the check left %+v", entry)
+	}
+
+	host.picture, host.tag = picture(16), "v2"
+	if load(); entry.W != 16 || host.sent != 2 {
+		t.Fatalf("the new picture is %d wide after %d were sent", entry.W, host.sent)
+	}
+	if load(); host.asked[len(host.asked)-1].Known != "v2" {
+		t.Fatal("the next check asks with an old version")
+	}
+}
+
+// While its computer is away, a picture without a copy here is looked for now
+// and then, not on every frame, and loads as soon as the computer is back.
+func TestMissingRemoteImageIsNotLookedForOnEveryFrame(t *testing.T) {
+	host := &imageCacheTestHost{runtimeReady: true}
+	ctrl := NewController(host)
+	path := filepath.Join(t.TempDir(), "image.png")
+	if ctrl.LoadImageThumbForServer("device", path) != nil {
+		t.Fatal("a picture that is nowhere has an entry")
+	}
+	key := kit.QualifyServerEntityID("device", path)
+	looked := ctrl.noCopyAt[key]
+	if looked.IsZero() {
+		t.Fatal("the look was not remembered")
+	}
+	ctrl.LoadImageThumbForServer("device", path)
+	if ctrl.noCopyAt[key] != looked {
+		t.Fatal("the next frame looked again")
+	}
+	ctrl.noCopyAt[key] = looked.Add(-imageNoCopyRecheck)
+	ctrl.LoadImageThumbForServer("device", path)
+	if !ctrl.noCopyAt[key].After(looked.Add(-imageNoCopyRecheck)) {
+		t.Fatal("it was never looked for again")
+	}
+	host.runtimeReady = false
+	host.read = func(context.Context) ([]byte, error) { return nil, errors.New("no such file") }
+	if ctrl.LoadImageThumbForServer("device", path) == nil {
+		t.Fatal("the picture is not asked for once its computer is back")
 	}
 }

@@ -303,7 +303,7 @@ func (s *Server) addJoinedDevice(key, name, kind string, cards []kongproto.NodeC
 	s.saveDeviceCards(cards)
 	// Adding it sent the list on before its card was kept here; send it
 	// again with the card, so the user's other devices reach it at once.
-	s.transports.peerHub.broadcastDevices(s.devicesList().snapshot().Devices)
+	s.transports.peerHub.broadcastDevices()
 	s.mu.Lock()
 	s.broadcastAllLocked(kongproto.DevicesJoinedEvent, entry)
 	s.mu.Unlock()

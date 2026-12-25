@@ -6,35 +6,38 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/pathfmt"
 	"strings"
+	"sync"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
-func (g *Manager) CurrentKnownPeerRevisions() map[string]kongproto.PeerIndexCursor {
-	if g == nil {
-		return nil
-	}
+// bootstrapInput asks the server for its state without the lists this client
+// has: of those, only what changed travels. Any goroutine may call it.
+func (g *Manager) bootstrapInput() kongrpc.BootstrapInput {
 	g.rt.Mu.RLock()
 	defer g.rt.Mu.RUnlock()
-	var out map[string]kongproto.PeerIndexCursor
+	own := g.agentIndexCursorLocked(LocalServerID)
+	in := kongrpc.BootstrapInput{
+		OmitArchived:                true,
+		KnownInstanceID:             own.InstanceID,
+		KnownIndexRevision:          own.Revision,
+		KnownPeerRevisions:          make(map[string]kongproto.PeerIndexCursor, len(g.rt.Nodes)),
+		NeedLegacyDevicePreferences: g.rt.NeedLegacyDevicePreferences,
+	}
 	for id, st := range g.rt.Nodes {
 		if st == nil || st.Summary.IsIngress {
 			continue
 		}
-		inst := strings.TrimSpace(st.Summary.InstanceID)
-		rev := st.AgentIndex.Revision
-		if inst == "" || rev == 0 {
-			continue
+		if held := g.agentIndexCursorLocked(id); held.InstanceID != "" && held.Revision > 0 {
+			in.KnownPeerRevisions[id] = held
 		}
-		if out == nil {
-			out = make(map[string]kongproto.PeerIndexCursor)
-		}
-		out[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
 	}
-	return out
+	return in
 }
 
+// SyncRemoteHostsFromLocalServer asks the connected server for the computers it
+// knows and how they are.
 func (g *Manager) SyncRemoteHostsFromLocalServer() {
 	if !g.HasControlBackendFor(LocalServerID) {
 		return
@@ -59,19 +62,26 @@ func (g *Manager) SyncRemoteHostsFromLocalServer() {
 			}
 		}()
 		ctx := context.Background()
-		var out kongproto.HostsListOutput
-		if err := g.CallServerNode(ctx, LocalServerID, "hosts.list", nil, &out); err == nil {
-			g.host.PostHubUIUpdate(func() {
-				g.ApplyHostsListOutput(out)
-			})
-		}
-		var meshOut kongrpc.MeshNodesListOutput
-		if err := g.CallServerNode(ctx, LocalServerID, "mesh.nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
-			g.host.PostHubUIUpdate(func() {
-				g.ApplyMeshNodesSnapshot(meshOut.Nodes)
-				g.host.InvalidateAllWindows()
-			})
-		}
+		var hosts kongproto.HostsListOutput
+		var mesh kongrpc.MeshNodesListOutput
+		var hostsErr, meshErr error
+		var asks sync.WaitGroup
+		asks.Go(func() {
+			hostsErr = g.CallServerNode(ctx, LocalServerID, "hosts.list", nil, &hosts)
+		})
+		asks.Go(func() {
+			meshErr = g.CallServerNode(ctx, LocalServerID, "mesh.nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &mesh)
+		})
+		asks.Wait()
+		g.host.PostHubUIUpdate(func() {
+			if hostsErr == nil {
+				g.ApplyHostsListOutput(hosts)
+			}
+			if meshErr == nil && len(mesh.Nodes) > 0 {
+				g.ApplyMeshNodesSnapshot(mesh.Nodes)
+			}
+			g.host.InvalidateAllWindows()
+		})
 	}()
 }
 
@@ -204,6 +214,7 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 				}
 				if appliedAll {
 					st.AgentIndex = cur
+					delete(g.rt.ArchivedLoaded, id)
 				} else {
 					deltaMismatchPeers = append(deltaMismatchPeers, id)
 				}
@@ -213,9 +224,6 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 					g.rt.ArchivedLoaded = make(map[string]bool)
 				}
 				g.rt.ArchivedLoaded[id] = len(summary.AgentIndex.ArchivedSessions) > 0
-			}
-			if g.srv.Client != nil && nextInstanceID != "" && st.AgentIndex.Revision > 0 {
-				g.srv.Client.RecordPeerAgentIndexRevision(id, nextInstanceID, st.AgentIndex.Revision)
 			}
 			if !summary.AgentIndexUnchanged && st.AgentIndex.Revision > 0 {
 				g.ScheduleClientCacheSaveNodeIndex(id, nextInstanceID, st.AgentIndex)
@@ -315,12 +323,9 @@ func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 		if g.prefs != nil {
 			prefs.ApplyLegacyDeviceMeshProfile(g.prefs, boot.LegacyDevicePreferences)
 		}
+		g.rt.Mu.Lock()
 		g.rt.NeedLegacyDevicePreferences = false
-		if gw := g.Gateway(); gw != nil {
-			if c, ok := gw.(interface{ SetNeedLegacyDevicePreferences(bool) }); ok {
-				c.SetNeedLegacyDevicePreferences(false)
-			}
-		}
+		g.rt.Mu.Unlock()
 		if h, ok := g.host.(interface{ OnDevicePreferencesApplied() }); ok {
 			h.OnDevicePreferencesApplied()
 		}

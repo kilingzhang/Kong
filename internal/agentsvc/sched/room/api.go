@@ -846,4 +846,6 @@ func (m *Module) Delta(roomID string, afterSeq int64, maxBytes int) (agentproto.
 }
 
 // MaxDeltaBytes bounds one frame of a room's records (docs/specs/hive.md 8.3).
-const MaxDeltaBytes = 32 * 1024
+// Each frame is a round trip, and the newest records come with the last one,
+// so nearly every room has to fit into the first.
+const MaxDeltaBytes = 512 * 1024

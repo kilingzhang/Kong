@@ -39,6 +39,7 @@ type AgentTimelineTraceCtx struct {
 	previewedThoughtKey string
 	CompactSubagents    bool
 	SettledWithoutReply bool
+	rowGap              float32 // between steps and groups where they stand in a list of their own
 }
 
 type agentThoughtOpenMode uint8
@@ -130,6 +131,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(label)
 			TrackAgentDisclosureAnchor(pv, "thought:"+stateKey, row)
+			loadAheadOnScreen(row, pv, items...)
 			rowProg = a.Host.AgentProgress(row, "timeline-expand-"+stateKey, expanded, c)
 			if pv != nil && ((expanded && rowProg < 0.999) || (!expanded && rowProg > 0.005)) {
 				pv.ScrollAnchor.DisclosureAnimating = true
@@ -198,36 +200,26 @@ func (a *Controller) renderAgentWorkItemsChronological(
 ) {
 	t, p, tones, tx := tc.T, tc.P, tc.Tones, tc.Tx
 	pv, blockID, sv, projectRoot, traceKey := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
-	renderedFirst := false
-	for i := 0; i < len(items); {
+	steps := timelineSteps(tc, items)
+	drawStep := func(n int) {
+		i, j := steps[n][0], steps[n][1]
 		it := items[i]
-		if it == nil {
-			i++
-			continue
-		}
 		gp := float32(0)
-		if !renderedFirst {
+		if n == 0 {
 			gp = firstGlintProg
-			renderedFirst = true
 		}
-		if it.Kind == "thought" {
-			j := i + 1
-			var sub []*AgentRenderItem
+		switch it.Kind {
+		case "thought":
+			sub := items[i:j]
 			subRunning := false
 			var subDur int64
-			for k := i; k < len(items) && items[k] != nil && items[k].Kind == "thought"; k++ {
-				j = k + 1
-				sub = append(sub, items[k])
+			for k := i; k < j; k++ {
 				if !items[k].Completed || items[k].Status == "running" {
 					subRunning = true
 				}
 				if items[k].DurationMs > 0 {
 					subDur += items[k].DurationMs
 				}
-			}
-			if tc.previewedThoughtKey != "" && agentchat.ItemKey(it) == tc.previewedThoughtKey {
-				i = j
-				continue
 			}
 			if subRunning {
 				for m := j; m < len(items); m++ {
@@ -244,10 +236,7 @@ func (a *Controller) renderAgentWorkItemsChronological(
 				mode = agentThoughtOpenAutoCompact
 			}
 			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + agentchat.ItemKey(it), items: sub, Running: subRunning, DurationMs: subDur, openMode: mode, glintProg: gp})
-			i = j
-			continue
-		}
-		if it.Kind == "subagent" {
+		case "subagent":
 			gutterMode := uint8(0)
 			if tc.CompactSubagents {
 				gutterMode = 2
@@ -257,17 +246,46 @@ func (a *Controller) renderAgentWorkItemsChronological(
 				BlockID: blockID, Item: ToCompanionRenderItem(it),
 				TwoColumn: tc.CompactSubagents, GutterMode: gutterMode, HoverStop: tc.CompactSubagents, ShowRoleTag: tc.CompactSubagents,
 			})
-			i++
-			continue
-		}
-		if it.Kind == "compaction" {
+		case "compaction":
 			a.renderAgentInlineCompactionRow(c, tc, it)
-			i++
-			continue
+		default:
+			a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, glintProg: gp, showStepTimer: true, drawerCompact: tc.CompactSubagents})
 		}
-		a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, glintProg: gp, showStepTimer: true, drawerCompact: tc.CompactSubagents})
-		i++
 	}
+	if len(steps) == 0 {
+		return
+	}
+	if tc.rowGap <= 0 || pv == nil {
+		for n := range steps {
+			drawStep(n)
+		}
+		return
+	}
+	first := agentchat.ItemKey(items[steps[0][0]])
+	pv.renderRows(c, timelineRows{
+		key: blockID + ":" + traceKey + ":steps:" + first, first: first, n: len(steps), gap: tc.rowGap,
+		est:  func(int) float32 { return kit.TraceRowSize(c, 26) },
+		draw: drawStep,
+	})
+}
+
+// timelineSteps is where each step begins and ends in items: thoughts that
+// follow each other are one.
+func timelineSteps(tc AgentTimelineTraceCtx, items []*AgentRenderItem) [][2]int {
+	steps := make([][2]int, 0, len(items))
+	for i := 0; i < len(items); {
+		it, j := items[i], i+1
+		if it != nil && it.Kind == "thought" {
+			for j < len(items) && items[j] != nil && items[j].Kind == "thought" {
+				j++
+			}
+		}
+		if it != nil && (it.Kind != "thought" || tc.previewedThoughtKey == "" || agentchat.ItemKey(it) != tc.previewedThoughtKey) {
+			steps = append(steps, [2]int{i, j})
+		}
+		i = j
+	}
+	return steps
 }
 
 func (a *Controller) renderAgentTimelineTextGroup(c *ui.Context, tc AgentTimelineTraceCtx, g AgentTimelineGroup) {
@@ -582,6 +600,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 		})
 		if expanded || rowProg > 0.005 {
 			a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{stateKey: stateKey, prog: rowProg, Expanded: expanded}, func() {
+				tc.rowGap = 2
 				a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, 0)
 			})
 		} else if !expanded && rowProg <= 0.005 {
@@ -663,6 +682,6 @@ func (a *Controller) renderAgentTimelineBody(c *ui.Context, tc AgentTimelineTrac
 		})
 	})
 	if prog < 0.999 {
-		clip.ClipY().Height(max(0, prog) * inner.LayoutBounds().H).IgnoreInput(!expanded)
+		pv.clipDisclosure(clip, inner, prog).IgnoreInput(!expanded)
 	}
 }

@@ -293,6 +293,9 @@ func selectedTurnKeysForParts(pv *PaneView, parts []ui.SelectedText) map[string]
 			keys = make(map[string]struct{}, 1)
 		}
 		keys[key] = struct{}{}
+		if i := strings.LastIndexByte(key, '#'); i > 0 {
+			keys[key[:i]] = struct{}{} // a part stays only while its turn does
+		}
 		return true
 	}
 	for _, part := range parts {

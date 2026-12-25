@@ -227,6 +227,10 @@ func (d *Controller) renderDeviceSettingsLinks(c *ui.Context, p kit.Palette, car
 			}
 			cat := l.cat
 			link("device-settings-"+cat+"-"+item.id, l.title, "", func() {
+				if cat == "scheduled_tasks" {
+					d.host.OpenScheduledTasks(item.server)
+					return
+				}
 				d.host.OpenDeviceSettingsForHost(item.server, cat)
 			})
 		}
@@ -346,7 +350,7 @@ func (d *Controller) RenderStatusPopover(c *ui.Context, p kit.Palette, anchor ui
 		if !sheet {
 			panel.Label(tx.DevicesYourDevicesHeading()).Width(280).Padding(6).Radius(10).Background(popupColor).
 				Border(1, t.Text.Alpha(.12)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
-				AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).AttachEdgeMargin(6).Margin(0, 0, 6, 0)
+				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorBottomStart).AttachEdgeMargin(6).Margin(0, 0, 0, 8)
 		} else {
 			ui.Text(c, tx.DevicesYourDevicesHeading()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).Padding(2, 4, 6, 4).SingleLine()
 		}

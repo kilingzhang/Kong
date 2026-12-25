@@ -52,7 +52,7 @@ func TestTerminalOutputScreenStateAndCommandOutputHub(t *testing.T) {
 func TestPostTurnBackgroundCommandOutputDeltaAndDiscardItem(t *testing.T) {
 	hub := NewCommandOutputHub()
 	var emitted []agentproto.SessionEvent
-	batcher := newDeltaBatcherWithConfig(time.Hour, 4096, func(ev agentproto.SessionEvent) {
+	batcher := newDeltaBatcherWithConfig(time.Hour, time.Hour, 4096, func(ev agentproto.SessionEvent) {
 		emitted = append(emitted, ev)
 	})
 	defer batcher.Close()

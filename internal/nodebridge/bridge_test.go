@@ -245,7 +245,7 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	if err := os.WriteFile(vidPath, []byte("abcdefghijklmnopqrstuvwxyz"), 0644); err != nil {
 		t.Fatalf("write clip: %v", err)
 	}
-	mediaURL := bridge.MediaStreamURL(gateway, "host:target-b", vidPath)
+	mediaURL := bridge.MediaStreamURL(gateway, plainFiles{gateway}, "host:target-b", vidPath)
 	if mediaURL == "" {
 		t.Fatalf("expected non-empty MediaStreamURL")
 	}
@@ -433,4 +433,16 @@ func TestDeviceLoopbackProxyWS401InvalidatesTicket(t *testing.T) {
 	if err != nil || renewed == "" || renewed == "stale-device-ticket" {
 		t.Fatalf("expected renewed device ticket, got %q err=%v", renewed, err)
 	}
+}
+
+// plainFiles keeps nothing.
+type plainFiles struct{ client nodebridge.GatewayProvider }
+
+func (p plainFiles) ReadFile(ctx context.Context, ask kongrpc.FileAsk, dst io.Writer, road func(io.Writer) io.Writer) (kongrpc.FileSent, error) {
+	return p.client().ReadNodeFile(ctx, ask, road(dst))
+}
+
+func (p plainFiles) ReadVideoPiece(ctx context.Context, node, path, part string, dst io.Writer, road func(io.Writer) io.Writer) error {
+	_, err := p.client().ReadVideoPart(ctx, node, path, part, "", road(dst))
+	return err
 }

@@ -422,7 +422,7 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 	}
 	if phoneRoot {
 		spec.searchH = 42
-		spec.btnSize = 34
+		spec.btnSize = 40
 		spec.fieldRadius = spec.searchH / 2
 		spec.headerPadH = 0
 		spec.headerGap = 8

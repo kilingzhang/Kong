@@ -20,6 +20,9 @@ type CompiledEntry struct {
 	mods ui.Modifiers
 	key  ui.Key
 	fn   func()
+	// when says whether the action has something to act on. Without that its
+	// keys keep what they do elsewhere. Nil is always.
+	when func() bool
 }
 
 // ContextCache holds per-window compiled shortcut handlers ready for zero-alloc frame registration.
@@ -93,6 +96,8 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 		s.host.OpenShortcutsSettings()
 	case "client.sidebar.toggle":
 		s.host.ToggleSidebar()
+	case "client.sections.toggle":
+		s.host.ToggleSideColumn()
 	case "client.sidebar.filter.focus":
 		return s.host.FocusSidebarSearch(), true
 	case "client.navigation.back":
@@ -113,6 +118,12 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 		s.host.ToggleSessionOverview()
 	case "bots.apps":
 		s.host.OpenBotApps()
+	case "client.tasks.show":
+		s.host.ShowTasks()
+	case "client.tasks.copy_name":
+		return s.host.CopyTaskName(), true
+	case "client.tasks.delete":
+		return s.host.DeleteTask(), true
 	case "session.switch":
 		s.host.ToggleQuickPalette(false)
 	case "client.palette.toggle":
@@ -374,6 +385,8 @@ func (s *Controller) CacheForContext(svcs ui.Services) *ContextCache {
 				entry.fn = func() {
 					s.host.PasteToActiveTerminal(ctxCache.svcs.ReadClipboard)
 				}
+			case "client.tasks.copy_name", "client.tasks.delete":
+				entry.when, entry.fn = s.host.TaskAtHand, func() { s.Execute(id) }
 			default:
 				entry.fn = func() {
 					s.Execute(id)

@@ -170,7 +170,10 @@ func (s *Store) loadLocked() error {
 	if err != nil {
 		return fmt.Errorf("read agent store from kong.db: %w", err)
 	}
-	s.revision = state.Meta.Revision
+	// Changes that only live in this process raise the revision without saving
+	// it. Starting at the clock keeps a restarted server from giving revisions
+	// a second time, which clients would take for what they have.
+	s.revision = max(state.Meta.Revision, uint64(s.now().UnixMilli()))
 	s.projects = make([]agentproto.Project, 0, len(state.Projects))
 	for _, r := range state.Projects {
 		var p agentproto.Project
@@ -880,6 +883,7 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
 		BotID:           strings.TrimSpace(opts.BotID),
 		BotHost:         strings.TrimSpace(opts.BotHost),
+		Issue:           opts.Issue.Clone(),
 		ProviderThreads: []agentproto.ProviderThreadBinding{},
 		Status:          "idle",
 		CreatedAt:       nowMs,
@@ -944,13 +948,13 @@ func (s *Store) FindSession(sessionID string) (agentproto.Session, agentproto.Pr
 	defer s.mu.RUnlock()
 
 	for i := range s.sessions {
-		sess := s.sessions[i]
+		sess := &s.sessions[i] // in place: a chat is large and most are not the one
 		if sess.ID != sessionID || sess.ArchivedAt != nil {
 			continue
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
+				return agentproto.CloneSession(*sess), projectSeenBy(sess, s.projects[j]), true
 			}
 		}
 	}
@@ -966,13 +970,13 @@ func (s *Store) FindSessionByThreadID(threadID string) (agentproto.Session, agen
 	defer s.mu.RUnlock()
 
 	for i := range s.sessions {
-		sess := s.sessions[i]
+		sess := &s.sessions[i] // in place: a chat is large and most are not the one
 		if !sess.HasNativeThreadID(threadID) || sess.ArchivedAt != nil {
 			continue
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
+				return agentproto.CloneSession(*sess), projectSeenBy(sess, s.projects[j]), true
 			}
 		}
 	}

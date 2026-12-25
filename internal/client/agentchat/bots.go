@@ -40,6 +40,7 @@ type BotServerState struct {
 	Loaded    bool
 	Loading   bool
 	Err       string
+	again     unanswered
 	connected bool
 	// userPicture is the picture of the user's account there, kept while the
 	// computer is away. userKnown says that it has answered.
@@ -179,6 +180,7 @@ func (c *BotsController) ApplyList(serverID string, res agentproto.BotListResult
 	st.TimeZone, st.TimeZoneSetting = res.TimeZone, res.TimeZoneSetting
 	st.Apps, st.Secrets = sortApps(res.Apps), res.Secrets
 	st.Loaded, st.Loading, st.Err = true, false, ""
+	st.again.answered()
 	c.rev++
 	c.keepOnePrimary()
 	c.dropReadNotices(c.host.NormalizeServerID(serverID), afterAway)
@@ -226,8 +228,13 @@ func (c *BotsController) RefreshThen(serverID string, onDone func(error)) {
 			c.ApplyList(sid, res)
 		case !errors.Is(err, ErrBotHostOffline):
 			st := c.stateFor(sid)
-			// Loaded, so the next try waits for a reconnect instead of the next frame.
+			// Loaded, so the next try does not come with the next frame.
 			st.Loading, st.Loaded, st.Err = false, true, err.Error()
+			st.again.failed(c.host.PostUIUpdate, "bots", func() {
+				if !st.Loading {
+					c.RefreshForServerAsync(sid)
+				}
+			})
 		}
 		if onDone != nil {
 			onDone(err)
@@ -521,6 +528,88 @@ func (c *BotsController) DeleteAsync(serverID, botID string, onDone func(error))
 // NewChatAsync clears a bot chat's working context.
 func (c *BotsController) NewChatAsync(serverID, botID string, onDone func(error)) {
 	c.call(serverID, "agent.bots.new_chat", 30*time.Second, agentproto.BotIDInput{ID: botID}, nil, onDone)
+}
+
+// PatAsync pats a bot. The line in its chat shows at once, and again as the
+// host tells it to every device.
+func (c *BotsController) PatAsync(serverID, botID string, at time.Time, onErr func(error)) {
+	c.patch(serverID, botID, func(v *agentproto.BotView) { v.Pats, _ = agentproto.AddBotPat(v.Pats, at.UnixMilli()) })
+	c.call(serverID, "agent.bots.pat", 30*time.Second, agentproto.BotPatInput{ID: botID, AtMs: at.UnixMilli()}, nil, func(err error) {
+		if err != nil {
+			onErr(err)
+		}
+	})
+}
+
+// ReactAsync puts an emoji on a message of a bot's chat, or takes it back. It
+// shows at once, and goes again when the host refuses it.
+func (c *BotsController) ReactAsync(serverID string, in agentproto.BotReactInput, onErr func(error)) {
+	apply := func(in agentproto.BotReactInput) {
+		c.patch(serverID, in.ID, func(v *agentproto.BotView) {
+			if next, err := agentproto.ApplyReaction(v.Reactions, in); err == nil {
+				v.Reactions = next
+			}
+		})
+	}
+	apply(in)
+	c.call(serverID, "agent.bots.react", 30*time.Second, in, nil, func(err error) {
+		if err != nil {
+			in.Remove = !in.Remove
+			apply(in)
+			onErr(err)
+		}
+	})
+}
+
+// CheckInNowAsync has a bot look after the user now.
+func (c *BotsController) CheckInNowAsync(serverID, botID string, onDone func(error)) {
+	c.call(serverID, "agent.bots.check_in", 30*time.Second, agentproto.BotIDInput{ID: botID}, nil, onDone)
+}
+
+// TodayAsync loads what waits for the user with a bot and what it did today.
+func (c *BotsController) TodayAsync(serverID, botID string, onDone func(agentproto.BotTodayResult, error)) {
+	var out agentproto.BotTodayResult
+	c.call(serverID, "agent.bots.today", 15*time.Second, agentproto.BotTodayInput{ID: botID}, &out, func(err error) { onDone(out, err) })
+}
+
+// MemoriesAsync loads what a bot remembers.
+func (c *BotsController) MemoriesAsync(serverID, botID string, onDone func(agentproto.BotMemoriesResult, error)) {
+	var out agentproto.BotMemoriesResult
+	c.call(serverID, "agent.bots.memories", 15*time.Second, agentproto.BotMemoriesInput{ID: botID}, &out, func(err error) { onDone(out, err) })
+}
+
+// LifeAsync loads how a bot feels, its diary, trips, and album, and how it grew.
+func (c *BotsController) LifeAsync(serverID, botID string, onDone func(agentproto.BotLife, error)) {
+	var out agentproto.BotLife
+	c.call(serverID, "agent.bots.life", 15*time.Second, agentproto.BotIDInput{ID: botID}, &out, func(err error) { onDone(out, err) })
+}
+
+// AlbumAsync puts a photo of a bot into its album, or takes one out.
+func (c *BotsController) AlbumAsync(serverID, botID, file string, out bool, onDone func(error)) {
+	c.call(serverID, "agent.bots.album", 15*time.Second, agentproto.BotAlbumInput{ID: botID, File: file, Out: out}, nil, onDone)
+}
+
+// RestAsync has a companion bot sleep, wake up, rest, or come home.
+func (c *BotsController) RestAsync(serverID, botID, do string, onDone func(error)) {
+	c.call(serverID, "agent.bots.rest", 15*time.Second, agentproto.BotRestInput{ID: botID, Do: do}, nil, onDone)
+}
+
+// SetCompanionAsync gives a bot a life of its own or takes it away. The switch
+// moves at once and goes back when the host refuses.
+func (c *BotsController) SetCompanionAsync(e BotEntry, on bool, onErr func(error)) {
+	was := e.Companion
+	c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) { v.Companion = &on })
+	c.UpsertAsync(e.ServerID, agentproto.BotUpsertInput{ID: e.ID, Companion: &on}, func(_ agentproto.BotView, err error) {
+		if err != nil {
+			c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) { v.Companion = was })
+			onErr(err)
+		}
+	})
+}
+
+// ForgetAsync has a bot forget one memory for good.
+func (c *BotsController) ForgetAsync(serverID, botID, memoryID string, onDone func(error)) {
+	c.call(serverID, "agent.bots.forget", 15*time.Second, agentproto.BotForgetInput{ID: botID, MemoryID: memoryID}, nil, onDone)
 }
 
 // SetPrimaryAsync makes a bot the user's primary bot in place of the one

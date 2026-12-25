@@ -230,7 +230,7 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 					Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			sibBtn.OnClick(func() {
-				fp.siblings.open = !fp.siblings.open
+				fp.siblings = fpSiblingState{open: !fp.siblings.open}
 			})
 			if t != nil {
 				ex.renderFilePreviewSiblingsPopover(c, t, p, tx, blockID, fp, sibBtn)
@@ -283,15 +283,7 @@ func (ex *Controller) renderFilePreviewModeSwitch(c *ui.Context, args filePrevie
 					active: !fp.diffView.diffViewMode && fp.previewModeActive(),
 					onClick: func() {
 						fp.diffView.diffViewMode = false
-						if fp.edit.editing {
-							if fp.isDirty() && fp.edState.Buffer != nil {
-								fp.reparseTextMetadata(ex, fp.edState.Buffer.String())
-							} else {
-								fp.edit.editing = false
-								fp.edState.ReadOnly = true
-							}
-						}
-						fp.setPreviewMode(true)
+						fp.showRendered()
 					},
 				},
 				filePreviewSegItem{
@@ -327,15 +319,7 @@ func (ex *Controller) renderFilePreviewModeSwitch(c *ui.Context, args filePrevie
 				label:  tx.FilePreviewModeRendered(),
 				active: fp.previewModeActive(),
 				onClick: func() {
-					if fp.edit.editing {
-						if fp.isDirty() && fp.edState.Buffer != nil {
-							fp.reparseTextMetadata(ex, fp.edState.Buffer.String())
-						} else {
-							fp.edit.editing = false
-							fp.edState.ReadOnly = true
-						}
-					}
-					fp.setPreviewMode(true)
+					fp.showRendered()
 				},
 			},
 			{
@@ -530,7 +514,7 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 
 		if !st.compactBar && st.onDisk && !fp.edit.editing && fp.turnDiffSessionID == "" {
 			kit.LeafAction(c, p, p.Muted, "fp-reload-"+blockID, kit.RefreshIcon, tx.FilePreviewReload(), func() {
-				fp.reloadDiskData(ex)
+				fp.reload(ex)
 			})
 			if !args.inlineMode {
 				kit.LeafAction(c, p, p.Muted, "fp-reveal-files-"+blockID, kit.RevealInTreeIcon, tx.FilePreviewRevealInFiles(), func() {
@@ -555,7 +539,7 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 				}
 			}
 			if st.onDisk && !fp.edit.editing && fp.turnDiffSessionID == "" {
-				overflowItems = append(overflowItems, fpMenuItem{label: tx.FilePreviewReload(), run: func() { fp.reloadDiskData(ex) }})
+				overflowItems = append(overflowItems, fpMenuItem{label: tx.FilePreviewReload(), run: func() { fp.reload(ex) }})
 				if !args.inlineMode {
 					overflowItems = append(overflowItems, fpMenuItem{
 						label: tx.FilePreviewRevealInFiles(),
@@ -563,7 +547,7 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 					})
 				}
 			}
-			if fp.diskHasReadableText() && fp.edState.Buffer != nil {
+			if fp.diskHasReadableText() && fp.edState.Buffer != nil && !fp.partly() {
 				overflowItems = append(overflowItems, fpMenuItem{
 					label: tx.FilePreviewCopyContent(),
 					run:   func() { services.WriteClipboard(fp.edState.Buffer.String()) },
@@ -581,7 +565,7 @@ func (ex *Controller) renderFilePreviewInspectorBar(c *ui.Context, args filePrev
 	p, tx, blockID, fp, paneW := args.p, args.tx, args.blockID, args.fp, args.paneW
 	hasDiff := fp.hasDiff()
 	showingDiff := fp.isShowingDiff()
-	onDisk := !fp.loading && fp.kind != fileKindNotFound && fp.kind != fileKindEmpty
+	onDisk := fp.onDisk()
 
 	bar := ui.Row(c.Key("fp-inspector-"+blockID)).MinHeight(ex.host.TouchControlSize(c, 34)).Shrink(0).Padding(5, 10, 5, 14).
 		GapX(8).GapY(3).AlignItems(ui.Center)

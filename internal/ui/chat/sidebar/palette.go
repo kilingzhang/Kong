@@ -228,10 +228,14 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 			})
 		}
 	}
+	addCmd("cmd-tasks", tx.IssuesShow(), s.h.ShortcutDisplayFor("client.tasks.show"), func() { s.h.ExecuteShortcut("client.tasks.show") })
 	addCmd("cmd-bot-apps", tx.BotsApps(), s.h.ShortcutDisplayFor("bots.apps"), s.h.OpenBotApps)
 	if !s.h.UsesPhoneSessionRoot() {
 		addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
 			s.h.ToggleSidebar()
+		})
+		addCmd("cmd-toggle-sections", tx.PaletteCmdToggleSections(), s.h.ShortcutDisplayFor("client.sections.toggle"), func() {
+			s.h.ExecuteShortcut("client.sections.toggle")
 		})
 		addCmd("cmd-decision-deck", tx.PaletteCmdDecisionDeck(), s.h.ShortcutDisplayFor("session.decision_deck"), func() {
 			s.OpenDecisionDeck()

@@ -147,8 +147,6 @@ const (
 	// LineageKindRoomMember is a session Kong started to be a member of a room.
 	LineageKindRoomMember = "room_member"
 	LineageKindBot        = "bot"
-	// LineageKindBotCheckIn is where the primary bot wakes on its own, apart from its chat.
-	LineageKindBotCheckIn = "bot_check_in"
 )
 
 // Canonical RuntimeMode values persisted on Schema v2 sessions.
@@ -519,6 +517,9 @@ type Project struct {
 	TrackedRepos          []string              `json:"tracked_repos,omitempty"`
 	ExtraRoots            []kongproto.ExtraRoot `json:"extra_roots,omitempty"`
 	WorktreeLayoutCommand string                `json:"worktree_layout_command,omitempty"`
+	// IssueStages are the stages of its tasks in order, none for
+	// DefaultIssueStages.
+	IssueStages []string `json:"issue_stages,omitempty"`
 	// Host is set on a reference to a project that another computer holds.
 	Host *ProjectHost `json:"host,omitempty"`
 }
@@ -609,6 +610,8 @@ type Session struct {
 	BotID                 string                   `json:"bot_id,omitempty"`           // the bot's chat and its work
 	BotHost               string                   `json:"bot_host,omitempty"`         // the computer that Bot lives on, empty for this one
 	ShowInSessions        bool                     `json:"show_in_sessions,omitempty"` // user moved a bot work session into the Sessions list
+	Issue                 *IssueBinding            `json:"issue,omitempty"`            // the task it works on
+	ChangedFiles          bool                     `json:"changed_files,omitempty"`    // it changed files of a repository
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
 	ActiveThreadRef       string                   `json:"active_thread_ref"`
 	EarlierThreads        []ProviderThreadBinding  `json:"earlier_threads,omitempty"`       // threads a bot chat's New chat set aside, oldest first; their turns stay in its timeline
@@ -619,6 +622,7 @@ type Session struct {
 	OpeningThreadReadTool *bool                    `json:"-"`
 	Schedulers            SessionSchedulers        `json:"schedulers,omitempty"`
 	ResourceProtection    *ResourceProtection      `json:"resource_protection,omitempty"`
+	FolderWait            *FolderWait              `json:"folder_wait,omitempty"`
 	UsageLimitRecovery    *UsageLimitRecoveryState `json:"usage_limit_recovery,omitempty"`
 	RestartRecovery       *RestartRecoveryState    `json:"restart_recovery,omitempty"`
 	Status                string                   `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"

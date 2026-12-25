@@ -47,6 +47,8 @@ type subscriber struct {
 var (
 	_ kongproto.RemoteHostBackend            = (*backend)(nil)
 	_ kongproto.RemoteHostStreamLimitsSetter = (*backend)(nil)
+	_ kongproto.RemoteHostEncoderHolder      = (*backend)(nil)
+	_ kongproto.RemoteHostDiagnosticsBackend = (*backend)(nil)
 	_ kongproto.RemoteHostPrivacyBackend     = (*backend)(nil)
 )
 
@@ -86,7 +88,7 @@ func (b *backend) Windows(ctx context.Context) ([]kongproto.RemoteHostWindow, er
 	return result, backendError(err)
 }
 
-func (b *backend) Capture(ctx context.Context, encoderID string, opts kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+func (b *backend) Capture(ctx context.Context, encoderID string, opts kongproto.RemoteHostCaptureOptions, limits kongproto.RemoteHostStreamLimits) iter.Seq2[kongproto.RemoteHostFrame, error] {
 	options := remotehost.CaptureOptions{
 		Target: remotehost.CaptureTarget(opts.Target), Mode: remotehost.CaptureMode(opts.Mode), Codec: remotehost.Codec(opts.Codec),
 		MaxWidth: opts.MaxWidth, MaxHeight: opts.MaxHeight, FPS: opts.FPS, Quality: opts.Quality,
@@ -104,7 +106,7 @@ func (b *backend) Capture(ctx context.Context, encoderID string, opts kongproto.
 			done:          make(chan struct{}),
 			needsKeyframe: true,
 		}
-		out, err := b.subscribe(options, sub)
+		out, err := b.subscribe(options, remotehost.StreamLimits(limits), sub)
 		if err != nil {
 			yield(kongproto.RemoteHostFrame{}, err)
 			return
@@ -172,7 +174,7 @@ func (b *backend) Capture(ctx context.Context, encoderID string, opts kongproto.
 	}
 }
 
-func (b *backend) subscribe(opts remotehost.CaptureOptions, sub *subscriber) (*encodeOutput, error) {
+func (b *backend) subscribe(opts remotehost.CaptureOptions, limits remotehost.StreamLimits, sub *subscriber) (*encodeOutput, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -190,7 +192,7 @@ func (b *backend) subscribe(opts remotehost.CaptureOptions, sub *subscriber) (*e
 	}
 	b.outputs[opts] = out
 	b.workers.Add(1)
-	go b.runOutput(ctx, opts, out)
+	go b.runOutput(ctx, opts, limits, out)
 	return out, nil
 }
 
@@ -204,11 +206,11 @@ func (b *backend) unsubscribe(opts remotehost.CaptureOptions, out *encodeOutput,
 	}
 }
 
-func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions, out *encodeOutput) {
+func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions, limits remotehost.StreamLimits, out *encodeOutput) {
 	defer b.workers.Done()
 	defer out.cancel()
 	var terminal error
-	for frame, err := range b.service.Capture(ctx, out.id, opts) {
+	for frame, err := range b.service.Capture(ctx, out.id, opts, limits) {
 		if err != nil {
 			terminal = backendError(err)
 			break
@@ -315,8 +317,11 @@ func (s *subscriber) offer(frame kongproto.RemoteHostFrame) (needIDR bool) {
 	return false
 }
 
-func (b *backend) RequestKeyframe(ctx context.Context, encoderID string) error {
+// nativeIDs returns the names under which the native host knows the encoders
+// that serve encoderID.
+func (b *backend) nativeIDs(encoderID string) []string {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	var ids []string
 	for _, out := range b.outputs {
 		for sub := range out.subscribers {
@@ -326,8 +331,11 @@ func (b *backend) RequestKeyframe(ctx context.Context, encoderID string) error {
 			}
 		}
 	}
-	b.mu.Unlock()
-	for _, id := range ids {
+	return ids
+}
+
+func (b *backend) RequestKeyframe(ctx context.Context, encoderID string) error {
+	for _, id := range b.nativeIDs(encoderID) {
 		if err := b.service.RequestKeyframe(ctx, id); err != nil {
 			return backendError(err)
 		}
@@ -335,40 +343,18 @@ func (b *backend) RequestKeyframe(ctx context.Context, encoderID string) error {
 	return nil
 }
 
-func (b *backend) SetBitrate(ctx context.Context, encoderID string, bps int) error {
-	b.mu.Lock()
-	var ids []string
-	for _, out := range b.outputs {
-		for sub := range out.subscribers {
-			if sub.id == encoderID {
-				ids = append(ids, out.id)
-				break
-			}
-		}
-	}
-	b.mu.Unlock()
-	for _, id := range ids {
-		if err := b.service.SetBitrate(ctx, id, bps); err != nil {
+func (b *backend) HoldEncoder(ctx context.Context, encoderID string, d time.Duration) error {
+	for _, id := range b.nativeIDs(encoderID) {
+		if err := b.service.Hold(ctx, id, int((d+time.Millisecond/2)/time.Millisecond)); err != nil {
 			return backendError(err)
 		}
 	}
 	return nil
 }
 
-func (b *backend) SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error {
-	b.mu.Lock()
-	var ids []string
-	for _, out := range b.outputs {
-		for sub := range out.subscribers {
-			if sub.id == encoderID {
-				ids = append(ids, out.id)
-				break
-			}
-		}
-	}
-	b.mu.Unlock()
-	for _, id := range ids {
-		if err := b.service.SetStreamLimits(ctx, id, bps, maxFPS, scale); err != nil {
+func (b *backend) SetStreamLimits(ctx context.Context, encoderID string, limits kongproto.RemoteHostStreamLimits) error {
+	for _, id := range b.nativeIDs(encoderID) {
+		if err := b.service.SetStreamLimits(ctx, id, remotehost.StreamLimits(limits)); err != nil {
 			return backendError(err)
 		}
 	}
@@ -411,7 +397,11 @@ func (b *backend) SendInput(ctx context.Context, events []kongproto.RemoteHostIn
 func (b *backend) ReleaseInput() error { return backendError(b.service.ReleaseInput()) }
 
 func (b *backend) Diagnostics(ctx context.Context, encoderID string) (kongproto.RemoteHostDiagnostics, error) {
-	diag, err := b.service.Diagnostics(ctx, encoderID)
+	id := encoderID
+	if ids := b.nativeIDs(encoderID); len(ids) > 0 {
+		id = ids[0]
+	}
+	diag, err := b.service.Diagnostics(ctx, id)
 	if err != nil {
 		return kongproto.RemoteHostDiagnostics{}, backendError(err)
 	}

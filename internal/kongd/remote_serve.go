@@ -20,7 +20,6 @@ func (s *Server) registerManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("/api/network/login", s.localManagement(s.handleNetworkLogin))
 	m.HandleFunc("/api/network/logout", s.localManagement(s.handleNetworkLogout))
 	m.HandleFunc("/api/network/rename", s.localManagement(s.handleNetworkRename))
-	m.HandleFunc("/api/icloud/sync", s.localManagement(s.handleICloudSync))
 }
 
 func (s *Server) handleNetworkLogin(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +205,8 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 			s.handleFSDownloadBinary(w, r)
 		case "/api/fs/image":
 			s.handleFSImagePreview(w, r)
+		case kongproto.FSVideoPath:
+			s.handleFSVideo(w, r)
 		case kongproto.WSFSChangesPath:
 			s.handleWSFSChangesHTTP(w, r)
 		default:

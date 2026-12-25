@@ -1,11 +1,15 @@
 package explorer
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"os"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -25,6 +29,66 @@ func imageZoomClamp(z float32) float32 {
 		return 4.0
 	}
 	return z
+}
+
+func (fp *filePreviewPane) pictureView() PictureView {
+	m := &fp.mediaView
+	return PictureView{
+		Label: kit.RemotePathBase(fp.path), Src: m.imgSrc, Width: m.imgW, Height: m.imgH, Size: fp.fileSize, GIFData: m.imgGIF,
+		Small: m.imgSmall, ServerID: kit.NormalizeServerID(fp.serverID), Path: fp.path,
+	}
+}
+
+// closerThan is how much larger than its pixels a smaller version may be drawn.
+const closerThan = 1.25
+
+// lookCloser asks for the picture itself once a smaller version, drawn drawW
+// wide, no longer looks as sharp. That one shows until then.
+func (ex *Controller) lookCloser(fp *filePreviewPane, drawW float32) {
+	m, small := &fp.mediaView, fp.load.shown
+	if !m.imgSmall || m.imgStop != nil || m.imgFailed || small == nil {
+		return
+	}
+	density := float32(1)
+	if ex.host.RuntimeReady() {
+		density = max(1, float32(mygo.Screen.PrimaryDisplay().ScaleFactor))
+	}
+	if w, _ := ui.ImageSize(m.imgSrc); drawW*density <= closerThan*w {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.imgStop = cancel
+	path := fp.path
+	ex.background(func(onMain func(func())) {
+		copied, err := ex.host.FetchNodeMediaToCache(ctx, pathfmt.MediaFile{
+			ServerID: small.serverID, Path: path, Size: small.size, ModTime: small.modTime,
+			MaxBytes: kit.FilePreviewMaxImageSize, FallbackExt: ".img",
+		})
+		var data []byte
+		if err == nil {
+			data, err = os.ReadFile(copied)
+		}
+		var whole fileLoadResult
+		if err == nil {
+			whole = pictureResult(path, data, small.size, small.modTime)
+			whole.serverID, whole.tag = small.serverID, small.tag
+		}
+		onMain(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			m.imgStop = nil
+			shown := fp.load.shown
+			if whole.kind != fileKindImage || shown == nil || shown.tag != small.tag {
+				m.imgFailed = true
+				return
+			}
+			f := &fileCopy{fileLoadResult: whole, details: shown.details}
+			ex.keepFile(path, f)
+			fp.show(ex, f)
+			ex.host.InvalidateAllWindows()
+		})
+	})
 }
 
 func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, blk *BlockRef, fp *filePreviewPane, paneW float32) {
@@ -65,6 +129,8 @@ func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, b
 	drawW := max(float32(1), float32(math.Round(float64(imgW*activeScale))))
 	drawH := max(float32(1), float32(math.Round(float64(imgH*activeScale))))
 
+	ex.lookCloser(fp, drawW)
+
 	stageBg := p.SurfaceSubtle
 	switch fp.mediaView.imgBackdrop {
 	case imgBackdropDark:
@@ -88,8 +154,6 @@ func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, b
 					return
 				}
 				name := kit.RemotePathBase(fp.path)
-				width, height, size := fp.mediaView.imgW, fp.mediaView.imgH, fp.fileSize
-				gifData := fp.mediaView.imgGIF
 				card := ui.ButtonBase(c.Key("fp-img-open-"+fp.blockID)).Size(drawW, drawH).
 					Radius(6).Border(0.5, p.Border.Alpha(0.7)).Label(name).Cursor(ui.CursorZoomIn)
 				if fp.mediaView.imgBackdrop == imgBackdropChecker {
@@ -106,7 +170,7 @@ func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, b
 						fp.mediaView.imgScroll = ui.ScrollState{}
 					}
 				} else if card.Clicked() && fp.mediaView.imgZoom == 0 {
-					ex.host.OpenImagePreview(name, src, width, height, size, gifData)
+					ex.host.OpenImagePreview(fp.pictureView())
 				}
 			})
 		})
@@ -173,7 +237,7 @@ func (ex *Controller) renderImagePreviewControlsBar(c *ui.Context, p kit.Palette
 			}
 			openFull.Children(func() { kit.ZoomIcon.StandardView(c, p.Muted) })
 			openFull.OnClick(func() {
-				ex.host.OpenImagePreview(kit.RemotePathBase(fp.path), fp.mediaView.imgSrc, fp.mediaView.imgW, fp.mediaView.imgH, fp.fileSize, fp.mediaView.imgGIF)
+				ex.host.OpenImagePreview(fp.pictureView())
 			})
 		}
 	})

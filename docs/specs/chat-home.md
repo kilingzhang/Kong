@@ -65,8 +65,8 @@ Session IDs stay as they are and are unique across computers, so an agent or a l
 
 The chat's computer asks the project's computer for the folder, with `workspace.attach`:
 
-- **Request**: session, project, access mode, and the checkout to use (the project folder, an existing worktree, or a new worktree with its options).
-- **Answer**: the lease (`WorkspaceAttachment`), the real path of the checkout, system and shell, saved approval rules, project scripts, and the project configuration of section 6.
+- **Request**: session, project, access mode, and the checkout to use (the project folder, an existing worktree, or a new worktree with its options). When an agent has to start, its name.
+- **Answer**: the lease (`WorkspaceAttachment`), the real path of the checkout, system and shell, saved approval rules, project scripts, and for an agent that starts the project configuration of section 6.
 
 It is declared in `methods_table.go`. It is safe to repeat: asking again for the same chat and directories returns the same lease with a fresh life. The rest of the mount stays as it is: `wsfs.*`, `workspace.exec`, `workspace.search`, `workspace.git`, the change stream, the cache, and the three mount shells.
 
@@ -74,10 +74,15 @@ It is declared in `methods_table.go`. It is safe to repeat: asking again for the
 
 - The mount path stays fixed per chat. It is derived from the project's computer and the session. This is also what lets each agent find its own saved session again, since several of them file sessions by folder.
 - The chat's computer takes the folder before a turn and keeps it while a turn, a queued message, or background work needs it.
+- **A message does not wait for what is there** (`internal/agentsvc/borrowed_folder.go`): while the folder is mounted for the same checkout and access mode, and its computer was heard within the last 20 seconds, a message goes to the agent at once. The project's computer is asked beside it, at most every 5 seconds, so that it knows the chat is at work and the chat hears of a changed branch. If that answer is a refusal, the next message asks first and shows the reason. A message whose agent has to start waits for one answer, which brings the folder and the settings together; settings older than 30 seconds are asked for again.
+- One question is under way per chat. Whoever needs the folder meanwhile waits for the same answer, and the question goes on when nobody waits any more. A folder that was given back in the meantime is given back again.
+- The message is translated while its folder is on the way. When it has to wait longer, the translation is finished and remembered.
+- **A message reads nothing of the folder** unless it names a skill. What an agent knows of the project, its skills, commands, agents, and settings, is read when it starts, and those files are fetched together beside the mounting. Until 2026-12-24 every message looked through all of them, one trip after another: on a bad road that was most of the 2 to 32 seconds it took to hand a message over.
+- **A slow road when a message is sent**: when the project's computer does not lend the folder within 1.5 seconds, the message waits in the chat's queue, also over a restart, and Kong asks again until the folder is there. A new chat opens meanwhile. The chat says which computer it waits for, and the user can take the message back or press Stop. **Send now** puts that message first and asks again at once. The same happens when the folder stops answering while the agent starts; after five such starts the agent's error is shown. A computer that is known to be off still refuses a new message (10). A hive member's turn does not wait here, since its hive decides about it.
 - **Settle** takes the mount away and closes the agent's process. The chat, the agent's saved session, and the lent row stay. The next message takes the folder again at the same path.
-- The chat's computer renews every 90 seconds, says in the renewal whether a turn is running, and the project's computer stays awake while one is.
+- The chat's computer renews every 90 seconds, says in the renewal whether a turn is running, and the project's computer stays awake while one is. A renewal goes before file data on the link, so a large read on a slow road does not hold it back.
 - After a restart of either computer, the chat's computer asks again. The project's computer notices and rebuilds nothing.
-- **The project's computer drops out during a turn**: file and command calls fail with that reason and the turn goes on. When the computer is back within the lease's life of 5 minutes, the turn continues with the same mount. After that Kong stops the turn, keeps what was written, and says which computer is missing.
+- **The project's computer drops out during a turn**: Kong never stops the turn for it, however long it takes. File and command calls fail meanwhile, the agent is told which computer does not answer and to try again, and the chat says that this computer is offline. Kong keeps asking, and the turn goes on with the same mount once the computer is back. Only the user stops a turn, or the project's computer when it no longer shares the folder.
 
 ### 4.3 One way to reach a project's files
 
@@ -141,7 +146,7 @@ An agent that finds `.mcp.json` or `.claude/settings.json` in its folder starts 
 
 ### 6.2 Hooks
 
-When an agent process starts, the chat's computer asks the project's computer for the setup (`workspace.setup`). It gets each hook with its event, matcher, and time limit, and with an ID made from what the hook says. The command comes along only as text for the user to read. The agent gets the same hook with a Kong command (`kong __internal project-hook`) in place of the project's.
+When an agent process starts, the chat's computer gets the setup from the project's computer, with the folder (4.2) or on its own (`workspace.setup`). It gets each hook with its event, matcher, and time limit, and with an ID made from what the hook says. The command comes along only as text for the user to read. The agent gets the same hook with a Kong command (`kong __internal project-hook`) in place of the project's.
 
 When the hook fires, that command sends the input to the project's computer (`workspace.hook`). That computer looks the ID up in the project's files again, so only a hook that the project has now can run, and runs it in the real folder with the project's `env`. Input and output cross the path boundary of 4.5, and the exit code, output, and error text go back unchanged. Hooks run under a read-only loan as well: the project chose them, not the agent.
 
@@ -188,7 +193,7 @@ One Go interface, the **session directory**, answers for all of the user's compu
 
 **An answer that gets lost.** When another computer took a request that changes something and its answer did not come back, the agent hears that it may have been done and to check first. It is never told that nothing happened.
 
-**Notes that must arrive.** Some messages between computers must not be lost when one is off: a finished turn for an owner, an answer to an ask, a removed project, a deleted chat. They are stored in `peer_notes` on the sending computer, sent in order with an ID, and deleted once the receiver confirms. The receiver ignores an ID it has seen. Notes for a removed computer wait until it is added back. This is the only store-and-forward path; no feature builds its own.
+**Notes that must arrive.** Some messages between computers must not be lost when one is off: a finished turn for an owner, an answer to an ask, a removed project, a deleted chat, what a chat records about a task ([tasks.md](tasks.md) 9.3). They are stored in `peer_notes` on the sending computer, sent in order with an ID, and deleted once the receiver confirms. The receiver ignores an ID it has seen. Notes for a removed computer wait until it is added back. This is the only store-and-forward path; no feature builds its own.
 
 ## 8. Hives, Bots, and scheduled tasks
 
@@ -207,13 +212,15 @@ Local owners are called directly through the same interface, so there is one pat
 - **Bots**: a Bot's own chat is on the Bot's computer. Work it starts elsewhere has an owner link back, so approvals, reports, and "how is it going?" work as they do now. A hive it opens is with the project it names, also when that is on another computer; the Bot's computer keeps a list of those hives and hears of them by note. A member goes to the project's computer unless the Bot names another, and the setting for Bots of each computer that gets one applies.
 - **Scheduled tasks** keep their timer and settings where they were made. A run creates or continues a chat on the chosen computer, and the settled note completes the run.
 - **Asks** store both sides as a `SessionRef`, and the answer is a note.
+- **Tasks** ([tasks.md](tasks.md)) are not owners. A chat keeps on its own record which task it works on, so a turn starts without asking the task's computer, and what it has to tell the task goes as a note.
 
 ## 9. In the app
 
 - A chat still appears under its project and keeps the two-part capsule: the agent with its computer, then the folder with its computer. `qualifyAgentSessionStruct` qualifies the session with the chat's computer and the project with `project_host`, and the interface takes the computer from those two IDs.
 - Whatever is about the chat goes to the chat's computer: sending, approvals, drafts, pictures, agent and model lists, side chats. Whatever is about the folder goes to the project's computer: files, changes, terminal, Git, worktrees, ports, services.
-- A file that a chat names may be on either one: in the folder, or among what the agent and Kong keep with the chat. The path decides (`Manager.PathOnEither`).
-- A terminal beside a chat runs on the project's computer and carries the chat's `SessionRef`, so it is listed with the chat and closed when the chat is gone.
+- A file that a chat names may be on either one: in the folder, or among what the agent and Kong keep with the chat. The path decides (`Controller.FileServers`): what is inside the project folder is only ever read from the project's computer, also when the chat's computer has a copy of the project in the same place. Anything else is asked of the project's computer first and then of the chat's. A file or folder opened before that is known moves to the computer that turns out to have it. A file is never read from the device in hand in place of another computer, except for an attachment that has not been sent yet.
+- A terminal beside a chat runs on the project's computer unless another is picked, and carries the chat's `SessionRef`, so it is listed with the chat and closed when the chat is gone.
+- When the agent runs on another computer than the project's, the side panel's launcher and its "+" menu name the project's computer beside Terminal, Files and Remote Desktop. For Terminal and Remote Desktop the name is a menu that opens them on the agent's computer instead, once: the default stays the project's. Such a terminal starts in the home folder there, and its tab names the computer.
 - The new chat screen sends `agent.session.create` to the picked computer, with the project's computer and the checkout. Pictures and files of the first message go there too.
 - **Let Kong Pick** asks `mesh.device.pick` for a computer that meets the requirements, and creates the chat on the one it names. Any computer can be picked, this one included, also when the project is on another.
 - A scheduled task remembers the computer of its last run (`last_run_session_host`), so that **Open** finds the chat.
@@ -344,7 +351,6 @@ Everything ran on one Mac. Two servers with their own data stood in for the two 
 
 The owner approved the plan. These details were not discussed and can be changed without touching the design:
 
-- A turn is stopped after 5 minutes without the project's computer, the life of a lease (4.2).
 - A worktree held by a removed computer is kept until the user removes it (4.4).
 - A Bot's or scheduled task's turn starts even when its owner cannot be reached; a hive's waits (8).
 

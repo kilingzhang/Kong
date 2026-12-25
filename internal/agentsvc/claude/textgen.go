@@ -111,6 +111,7 @@ type claudeTextGenRunSpec struct {
 	settingsJSONBytes []byte
 	imgBlocks         []map[string]any
 	allowGitInspect   bool
+	webSearch         bool
 	hasManagedMCP     bool
 }
 
@@ -232,6 +233,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		settingsJSONBytes: settingsJSONBytes,
 		imgBlocks:         imgBlocks,
 		allowGitInspect:   req.AllowGitInspect,
+		webSearch:         req.WebSearch,
 		hasManagedMCP:     settings.HasManagedMCPConfig(),
 	}
 	stdout, stderr, err := d.runTextGenWithRetry(chainCtx, spec, baseEnv)
@@ -327,6 +329,8 @@ func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRun
 			"--allowedTools", claudeInvestigationAllowed,
 			"--disallowedTools", claudeInvestigationDisallowed,
 		)
+	} else if spec.webSearch {
+		args = append(args, "--tools", "WebSearch", "--allowedTools", "WebSearch")
 	} else {
 		args = append(args, "--tools", "")
 	}

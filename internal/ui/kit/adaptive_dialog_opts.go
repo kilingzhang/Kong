@@ -38,6 +38,8 @@ type ActionSheetItem struct {
 	Checked     bool
 	Separator   bool
 	Run         func()
+	// Reactions, when set, is a row of emoji to pick from in place of the item.
+	Reactions *ReactionPicker
 }
 
 // MobileSwipeRowSpec configures a touch-swipeable session row.

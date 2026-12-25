@@ -1,7 +1,7 @@
 package explorer
 
 import (
-	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -51,15 +51,14 @@ func (ex *Controller) openSystemPath(targetPath string, isDir bool) {
 		ep.reset(root)
 		ex.destroyFilePreviewPane(inlinePreviewBlockID(blockID))
 	}
-	if root != "" {
-		ep.ensureDir(ex, root, true)
-		ep.ensureGitInfo(ex, root, false)
-	}
+	ep.outdateOlder(time.Now().Add(-folderFresh))
+	ep.ensureDir(ex, root)
+	ep.ensureGitInfo(ex, root)
 	if isDir {
 		ep.openTabOnNarrow = ""
 		ep.pendingRevealPath = ""
 		ep.selected = -1
-		ep.lastPreviewSelIdx = -1
+		ep.previewSelPath = ""
 		ep.list = ui.ListState{}
 		ex.host.SetExplorerSelectedPath(blockID, "")
 		ex.destroyFilePreviewPane(inlinePreviewBlockID(blockID))
@@ -88,14 +87,23 @@ func (ex *Controller) retryDisconnectedExplorers(serverID string) {
 			continue
 		}
 		ep := ex.ensureExplorerPane(blk.ID)
-		root := ex.explorerRoot(&blk)
-		if root == "" {
-			continue
+		missed := ep.git.unanswered
+		ep.git.outdated = ep.git.outdated || missed
+		for _, f := range ep.folders {
+			if f.missed != "" {
+				f.outdated, missed = true, true
+			}
 		}
-		d := ep.dirs[root]
-		if d == nil || d.Err == "gateway disconnected" || strings.Contains(strings.ToLower(d.Err), "not connected") {
-			ep.ensureDir(ex, root, true)
-			ep.ensureGitInfo(ex, root, true)
+		if missed {
+			ex.host.InvalidateAllWindows()
 		}
 	}
+	for _, fp := range ex.previews {
+		if fp.load.missed != "" && fp.load.cancel == nil &&
+			(kit.NormalizeServerID(fp.serverID) == sid || fp.elsewhere.serverID == sid) {
+			fp.refresh(ex)
+		}
+	}
+	ex.known.forgetIf(func(at pathAt, folder knownFolder) bool { return at.server == sid && folder.data == nil })
+	delete(ex.noAhead, sid)
 }

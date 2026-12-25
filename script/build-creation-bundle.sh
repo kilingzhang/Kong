@@ -127,7 +127,7 @@ while pgrep -f 'mygo build' >/dev/null 2>&1; do
   sleep 2
 done
 
-REMOTEHOST_WORK=""
+SERVER_LIBS_WORK=""
 STAGE_SRC=""
 HELPER_STAGE=""
 PACK_PID=""
@@ -142,8 +142,8 @@ cleanup() {
     wait "$PACK_PID" 2>/dev/null || true
     PACK_PID=""
   fi
-  if [ -n "$REMOTEHOST_WORK" ]; then
-    rm -rf "$REMOTEHOST_WORK"
+  if [ -n "$SERVER_LIBS_WORK" ]; then
+    rm -rf "$SERVER_LIBS_WORK"
   fi
   if [ -n "$STAGE_SRC" ]; then
     rm -rf "$STAGE_SRC"
@@ -177,14 +177,11 @@ if [ "$SKIP_BASE_BUILD" -eq 0 ]; then
     "$ARCHLINT_BIN" --root "$REPO_ROOT"
   fi
 fi
-REMOTEHOST_DYLIB=""
-if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
-  REMOTEHOST_DYLIB="${KONG_PREPARED_REMOTEHOST_DYLIB:-}"
-  if [ -z "$REMOTEHOST_DYLIB" ]; then
-    REMOTEHOST_WORK="$(mktemp -d "${TMPDIR:-/tmp}/kong-bundle-remotehost.XXXXXX")"
-    REMOTEHOST_DYLIB="$REMOTEHOST_WORK/libRemotehost.dylib"
-    python3 "$SCRIPT_DIR/prepare-remotehost.py" "$REMOTEHOST_DYLIB"
-  fi
+SERVER_LIBS="${KONG_PREPARED_SERVER_LIBS:-}"
+if [ -z "$SERVER_LIBS" ]; then
+  SERVER_LIBS_WORK="$(mktemp -d "${TMPDIR:-/tmp}/kong-bundle-server-libs.XXXXXX")"
+  SERVER_LIBS="$SERVER_LIBS_WORK/libs"
+  python3 "$SCRIPT_DIR/prepare-server-libs.py" "$SERVER_LIBS"
 fi
 # Local development bundles keep MyGo's native UI inspector (~400 KB);
 # release builds (--release) leave it out unless MYGO_INSPECTOR is explicitly set.
@@ -302,9 +299,7 @@ cp -L "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib" "$STAGE_HELPER_CONTENTS
 chmod 755 "$STAGE_HELPER_CONTENTS/Frameworks/libApplecloud.dylib"
 cp -L "$SRC_IROHP2P" "$STAGE_HELPER_CONTENTS/Resources/libIrohp2p.dylib"
 chmod 755 "$STAGE_HELPER_CONTENTS/Resources/libIrohp2p.dylib"
-if [ -n "$REMOTEHOST_DYLIB" ]; then
-  install -m 755 "$REMOTEHOST_DYLIB" "$STAGE_HELPER_CONTENTS/Frameworks/libRemotehost.dylib"
-fi
+install -m 755 "$SERVER_LIBS"/*.dylib "$STAGE_HELPER_CONTENTS/Frameworks/"
 rm -rf "$HELPER_ROOT"
 mv "$HELPER_STAGE" "$HELPER_ROOT"
 HELPER_STAGE=""
@@ -633,10 +628,9 @@ else
 fi
 echo "==> Signing bundle inside-out with $SIGN_ID ($ENTITLEMENTS)"
 codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_GHOSTTY"
-if [ -f "$HELPER_REMOTEHOST" ]; then
-  codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_REMOTEHOST"
-fi
-codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_APPLECLOUD"
+for dylib in "$HELPER_CONTENTS"/Frameworks/*.dylib; do
+  codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$dylib"
+done
 codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_IROHP2P"
 codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
   --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_EXE"

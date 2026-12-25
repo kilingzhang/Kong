@@ -65,6 +65,7 @@ type fakeHost struct {
 	preferencesSaved    int
 	pendingOpenURL      string
 	openedDesktopHosts  []string
+	sharesDesktop       bool
 	openedSettingsHosts []string
 	openedProjects      [][2]string
 	lastToastTitle      string
@@ -151,11 +152,12 @@ func (f *fakeHost) SetPendingOpenURL(raw string)       { f.pendingOpenURL = raw 
 func (f *fakeHost) SettingsSubpage() string            { return f.subpage }
 func (f *fakeHost) NavigateSettingsSubpage(sub string) { f.subpage = sub }
 func (f *fakeHost) ShowDevicesSettings()               {}
+func (f *fakeHost) OpenScheduledTasks(string)          {}
 func (f *fakeHost) OpenDeviceSettingsForHost(id, _ string) {
 	f.openedSettingsHosts = append(f.openedSettingsHosts, id)
 }
 func (f *fakeHost) EffectiveSettingsTarget() string         { return f.target }
-func (f *fakeHost) TargetSupportsRemoteDesktop(string) bool { return false }
+func (f *fakeHost) TargetSupportsRemoteDesktop(string) bool { return f.sharesDesktop }
 func (f *fakeHost) TargetSupportsSSHOutbound(string) bool   { return true }
 func (f *fakeHost) TargetSupportsTailscale(string) bool     { return true }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool     { return f.localShell }
@@ -320,6 +322,9 @@ func (f *fakeHost) RemoteServerCancelTailscaleLogin(string)                     
 func (f *fakeHost) RemoteServerLogoutTailscale(string, bool)                               {}
 func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, rec.ID)
+}
+func (f *fakeHost) OpenIngressRemoteDesktop() {
+	f.openedDesktopHosts = append(f.openedDesktopHosts, localServerID)
 }
 func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(*ui.Context, kit.Palette, ui.Color, string) {}
 func (f *fakeHost) NewChatOnDevice(string)                                                          {}

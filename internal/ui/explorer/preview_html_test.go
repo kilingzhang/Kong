@@ -30,9 +30,9 @@ func TestHTMLPreviewLoadsWebViewWithTheTextJustRead(t *testing.T) {
 	ex := New(docProbeHost{fakeHost: newFakeHost(), onDocLoad: func() { seen = append(seen, fp.textContent) }})
 
 	fp.path = "/remote/one.html"
-	fp.applyLoadResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>one</p>"), false))
+	fp.showResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>one</p>"), false))
 	fp.path = "/remote/two.html"
-	fp.applyLoadResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>two</p>"), false))
+	fp.showResult(ex, classifyLoadedTextBytes(fp.path, 10, fp.modTime, []byte("<p>two</p>"), false))
 
 	if want := []string{"<p>one</p>", "<p>two</p>"}; !slices.Equal(seen, want) {
 		t.Fatalf("web view loaded with %q, want %q", seen, want)

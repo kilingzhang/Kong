@@ -19,19 +19,20 @@ type providerModelLister interface {
 // its own effective configuration. That value is authoritative for the
 // explicit "Default Model" selection because the catalog's recommended default
 // may be a display alias that the provider's configured router cannot serve.
+// A project's folder can configure a model of its own.
 type providerConfiguredDefaultModel interface {
-	ConfiguredDefaultModel(ctx context.Context) (string, error)
+	ConfiguredDefaultModel(ctx context.Context, providerInstanceID, cwd string) (string, error)
 }
 
 // ResolveDefaultModelForProvider turns an authoritative empty model selection
-// into the provider's advertised default model. Providers call it before
+// into the provider's advertised default model for cwd. Providers call it before
 // starting a turn so an old live model cannot be inherited accidentally.
-func ResolveDefaultModelForProvider(ctx context.Context, drv providerModelLister, providerInstanceID string) (string, error) {
+func ResolveDefaultModelForProvider(ctx context.Context, drv providerModelLister, providerInstanceID, cwd string) (string, error) {
 	if drv == nil {
 		return "", errors.New("provider does not expose a model catalog")
 	}
 	if configured, ok := drv.(providerConfiguredDefaultModel); ok {
-		model, err := configured.ConfiguredDefaultModel(ctx)
+		model, err := configured.ConfiguredDefaultModel(ctx, providerInstanceID, cwd)
 		if err == nil && strings.TrimSpace(model) != "" {
 			return strings.TrimSpace(model), nil
 		}

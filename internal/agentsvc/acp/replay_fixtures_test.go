@@ -295,7 +295,7 @@ func assertACPDriverScenario(t *testing.T, scenario string, drv *Driver, sess *S
 		}
 	case "plan_and_slash_commands":
 		cmds := drv.ListSlashCommands("acp:antigravity")
-		if !slices.Equal(cmds, []string{"/review", "/compact"}) {
+		if len(cmds) != 2 || cmds[0].Name != "/review" || cmds[1].Name != "/compact" {
 			t.Fatalf("cmds = %v", cmds)
 		}
 		var sawPlan bool

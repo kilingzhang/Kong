@@ -58,7 +58,7 @@ func botBlockChanges(old, now []string) string {
 		}
 	}
 	for i, part := range old {
-		if title := botBlockPartTitle(i, part); !titles[title] && !isBotNotesPart(title) {
+		if title := botBlockPartTitle(i, part); !titles[title] && !isBotNotesPart(title) && !isBotRecallPart(title) {
 			gone = append(gone, "- "+title)
 		}
 	}
@@ -70,6 +70,12 @@ func botBlockChanges(old, now []string) string {
 	}
 	return "<kong_bot_update>\nWhat changed in your <kong_bot> block. Each part replaces the one that starts the same way.\n\n" +
 		strings.Join(changed, "\n\n") + "\n</kong_bot_update>"
+}
+
+// isBotRecallPart reports a part that only goes with the message it was given
+// with: that the next message has none is no news.
+func isBotRecallPart(title string) bool {
+	return title == botMemoryPart || title == botPersonPart || title == botJustSaid || title == botBesidePart
 }
 
 // botBlockPartTitle is what a part of the block goes by: its first line, but

@@ -566,19 +566,13 @@ func (r *Controller) sendMobilePiPSnapshot(st *remoteDesktopState, hostLabel str
 				Codec:  kongproto.RemoteHostCodecJPEG,
 				Preset: "snapshot",
 			}
-			var res kongproto.RemoteHostStartResult
-			if err := client.Call(ctx, "remotehost.capture.start", opts, &res); err == nil && res.SessionID != "" {
-				defer func() {
-					sCtx := context.Background()
-					_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
-				}()
-				if stream, dErr := client.DialHostStream(ctx, res.SessionID, res.Ticket); dErr == nil {
-					frame, fErr := stream.ReadFrame(ctx)
-					_ = stream.Close()
-					if fErr == nil && len(frame.Data) > 0 {
-						if img, decErr := jpeg.Decode(bytes.NewReader(frame.Data)); decErr == nil {
-							pngBytes = encodeImageToPNGBytes(img)
-						}
+			// The session of a snapshot ends with its stream.
+			if stream, dErr := client.StartHostStream(ctx, opts); dErr == nil {
+				frame, fErr := stream.ReadFrame(ctx)
+				_ = stream.Close()
+				if fErr == nil && len(frame.Data) > 0 {
+					if img, decErr := jpeg.Decode(bytes.NewReader(frame.Data)); decErr == nil {
+						pngBytes = encodeImageToPNGBytes(img)
 					}
 				}
 			}

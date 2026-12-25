@@ -52,6 +52,10 @@ func (a *Controller) prepareFileChatAddition(target *kit.UIBlock, src kit.TextSe
 	onThisMac := a.gwMgr.IsLocalMachineNode(fileServer)
 	sameMachine := kit.NormalizeServerID(fileServer) == kit.NormalizeServerID(chatServer) ||
 		onThisMac && a.gwMgr.IsLocalMachineNode(chatServer)
+	if _, agentServer := a.blockServers(target.ID); !sameMachine && !kit.PathInFolder(root, path) {
+		// The agent reads its own computer's files too.
+		sameMachine = kit.NormalizeServerID(fileServer) == agentServer
+	}
 
 	if strings.TrimSpace(text) == "" {
 		text = ""
@@ -89,7 +93,8 @@ func (a *Controller) prepareFileChatAddition(target *kit.UIBlock, src kit.TextSe
 		cit.Path = strings.TrimRight(path, "/") + "/"
 	}
 	if !sameMachine {
-		cit.EnvironmentID = fileServer
+		// The host ID names the computer on every device that shows the note.
+		cit.EnvironmentID = kit.FirstNonEmptyString(a.gwMgr.DeviceForServer(fileServer), fileServer)
 	}
 	if !cit.Valid() {
 		return fileChatAddition{}, false
@@ -273,13 +278,12 @@ func (a *Controller) openFileCitation(blockID string, cit citpkg.Citation) {
 	if blk == nil {
 		return
 	}
-	server, root, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(blk)
-	a.Host.OpenFilePreviewFromBlock(blk.ID, root, kit.FilePreviewTarget{
-		Path:     strings.TrimSuffix(cit.Path, "/"),
-		Line:     cit.StartLine,
-		EndLine:  cit.EndLine,
-		ServerID: kit.FirstNonEmptyString(cit.EnvironmentID, server),
-	})
+	_, root, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(blk)
+	target := kit.FilePreviewTarget{Path: strings.TrimSuffix(cit.Path, "/"), Line: cit.StartLine, EndLine: cit.EndLine}
+	if cit.EnvironmentID != "" {
+		target.ServerID = a.gwMgr.ServerIDForDevice(cit.EnvironmentID)
+	}
+	a.Host.OpenFilePreviewFromBlock(blk.ID, root, target)
 }
 
 // renderAgentFileContextChip is an attached file inside a sent message.

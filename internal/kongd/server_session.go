@@ -28,6 +28,9 @@ type rpcRequest struct {
 	// IdempotencyKey is the caller's key for a request that is not
 	// idempotent by itself.
 	IdempotencyKey string
+	// FirstSent is how long ago the request was first sent, on a retry after
+	// a broken stream, or zero.
+	FirstSent time.Duration
 	// AcceptZstd is the caller's offer of a compressed reply.
 	AcceptZstd bool
 	Payload    json.RawMessage
@@ -63,6 +66,9 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		IdempotencyKey: strings.TrimSpace(r.Header.Get(kongproto.HeaderIdempotencyKey)),
 		AcceptZstd:     kongrpc.OffersZstd(r.Header),
 		admittedAt:     time.Now(),
+	}
+	if ms, err := strconv.ParseInt(r.Header.Get(kongproto.HeaderFirstSentMs), 10, 64); err == nil && ms > 0 {
+		req.FirstSent = time.Duration(ms) * time.Millisecond
 	}
 	spec, declared := kongproto.LookupMethod(req.Method)
 	callerKey := rpcCallerKey(p, r)
@@ -115,7 +121,9 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Method == "ai.proxy.stream" {
-		s.handleAIProxyStreamRPC(ctx, w, s.effectivePrincipalForRequest(p, req.Forwarded), req.Payload)
+		// The budget ends when the reply starts, and the caller keeps it: it
+		// closes the stream when no reply comes. Here it would cut the reply.
+		s.handleAIProxyStreamRPC(r.Context(), w, s.effectivePrincipalForRequest(p, req.Forwarded), req.Payload)
 		return
 	}
 
@@ -136,22 +144,46 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		if len(res) == 0 {
 			res = json.RawMessage("{}")
 		} else {
-			res = stripRedundantIndexForDeltaConn(caller, req, res)
+			res = replyWithoutIndex(caller, req, res)
 		}
 		s.logRequestTiming(caller, p, req, len(res))
 		return http.StatusOK, res, true
 	}
+	if spec.AfterRestart == kongproto.RefuseRetry && mayHaveRunBefore(s.startedAt, req.admittedAt, req.FirstSent) {
+		s.logRequestFailure(caller, p, req, "dispatch", kongproto.ErrCodeRefused, http.StatusConflict)
+		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeRefused, http.StatusConflict, "Kong restarted on this device while the command was on its way. It may have run already, so it was not run a second time."))
+		return
+	}
+	write := func(status int, body []byte) {
+		setReplyLane(r.Context(), spec, int64(len(body)))
+		kongrpc.WriteReply(w, r, status, body)
+	}
 	if req.IdempotencyKey != "" && !spec.Idempotent {
-		s.rpcAdmission.replyOnce(ctx, w, r, callerKey+"\x00"+req.IdempotencyKey, run)
+		s.rpcAdmission.replyOnce(ctx, callerKey+"\x00"+req.IdempotencyKey, run, write)
 	} else {
 		status, body, _ := run()
-		kongrpc.WriteReply(w, r, status, body)
+		write(status, body)
 	}
 	if shutdownAfterResponse {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
 		go s.triggerShutdown()
+	}
+}
+
+// mayHaveRunBefore reports whether a request that arrived at now, first sent
+// firstSent earlier, may have run on the server before this one: the keys that
+// server had seen went with it. Zero is a request sent for the first time.
+func mayHaveRunBefore(startedAt, now time.Time, firstSent time.Duration) bool {
+	return firstSent > 0 && now.Add(-firstSent).Before(startedAt)
+}
+
+// setReplyLane moves the stream of a reply of size bytes to the priority its
+// content travels at. The request came in at its method's own lane.
+func setReplyLane(ctx context.Context, spec kongproto.MethodSpec, size int64) {
+	if lane := spec.DataLane(size); lane != spec.Lane {
+		meshconn.SetRequestLane(ctx, lane)
 	}
 }
 
@@ -287,6 +319,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		Epoch:      cl.Epoch,
 		Resumed:    resumed,
 		Seq:        start,
+		Bootstrap:  len(open.Bootstrap) > 0 && (!known || !resumed),
 		InstanceID: s.instanceID,
 		Features:   s.welcomeFeatures(),
 	}
@@ -305,18 +338,18 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	err := s.writeEvents(ctx, w, r, cl, welcome)
+	err := s.writeEvents(ctx, w, r, cl, welcome, open.Bootstrap)
 	if err != nil && ctx.Err() == nil {
 		s.logEventsFailure(p, "write", "stream_failed")
 	}
 	s.endEventsStream(cl, stream)
 }
 
-// writeEvents writes the welcome and then the client's events as they come,
-// compressed when the client offered it. A client that does not read only
-// slows this stream: its outbox keeps what it can and the sender never
-// waits.
-func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, r *http.Request, cl *clientState, welcome kongproto.EventsWelcome) error {
+// writeEvents writes the welcome, the server's state when the welcome
+// announces it, and then the client's events as they come, compressed when the
+// client offered it. A client that does not read only slows this stream: its
+// outbox keeps what it can and the sender never waits.
+func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, r *http.Request, cl *clientState, welcome kongproto.EventsWelcome, bootstrap json.RawMessage) error {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	out := kongrpc.NewFrameWriter(w, r)
@@ -328,6 +361,23 @@ func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	if err := out.Flush(); err != nil {
 		return err
+	}
+	if welcome.Bootstrap {
+		// What happens while the state is put together waits in the outbox.
+		reply, apiErr := s.dispatchMethod(ctx, cl, principalFromContext(r.Context()), "server.bootstrap", bootstrap)
+		if apiErr != nil {
+			return apiErr
+		}
+		frame, err := json.Marshal(kongproto.EventsBootstrap{Type: kongproto.EventsFrameBootstrap, Reply: reply})
+		if err != nil {
+			return err
+		}
+		if _, err := out.Write(append(frame, '\n')); err != nil {
+			return err
+		}
+		if err := out.Flush(); err != nil {
+			return err
+		}
 	}
 	resetFrame, _ := json.Marshal(kongproto.EventsReset{Type: kongproto.EventsFrameReset})
 	resetFrame = append(resetFrame, '\n')

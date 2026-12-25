@@ -56,6 +56,24 @@ func ShouldPreferIncomingText(cur, incoming string) bool {
 	return len(incoming) >= len(cur)
 }
 
+// KeepLoaded gives it, a step that arrived closed, what held already loaded of
+// that step.
+func (it *RenderItem) KeepLoaded(held *RenderItem) {
+	it.Text, it.ThoughtSummary, it.ThoughtText = held.Text, held.ThoughtSummary, held.ThoughtText
+	it.Command, it.Query, it.Output = held.Command, held.Query, held.Output
+	if len(held.Actions) > 0 {
+		it.Actions = slices.Clone(held.Actions)
+	}
+	if len(held.Changes) > 0 {
+		it.Changes = slices.Clone(held.Changes)
+	}
+	if len(held.Media) > 0 {
+		it.Media = CloneMedia(held.Media)
+	}
+	it.DetailMeta.DetailTruncated = false
+	it.DetailMeta.HasDetail = it.DetailMeta.HasDetail || held.DetailMeta.HasDetail
+}
+
 // HasProviderCitationTag reports whether text carries the provider wire citation block.
 func HasProviderCitationTag(text string) bool {
 	return strings.Contains(text, "<"+citation.ProviderTag+">")

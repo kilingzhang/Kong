@@ -39,8 +39,6 @@ func normalizeRemoteExecHost(id string) string {
 }
 
 func (s *Server) registerRemoteExecMethods() {
-	// The method stays outside the per-connection ordered queue so a long
-	// command never blocks the caller's other requests on that connection.
 	s.RegisterMethod(remoteExecMethod, s.handleRemoteExec)
 }
 

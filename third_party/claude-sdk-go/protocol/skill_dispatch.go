@@ -240,8 +240,35 @@ func isSkillDispatchSpace(b byte) bool {
 	}
 }
 
+// MentionsSkill reports whether prompt names something as `$name`, which is how
+// a skill is named. Whether there is such a skill is for PlanSkillDispatch.
+func MentionsSkill(prompt string) bool {
+	named := false
+	eachSkillMention(prompt, 0, func(string, int, int) bool {
+		named = true
+		return false
+	})
+	return named
+}
+
 func scanSkillMentionHits(prompt string, mentionsFrom int, skills map[string]SkillTarget) []skillMatchHit {
 	var hits []skillMatchHit
+	eachSkillMention(prompt, mentionsFrom, func(name string, start, end int) bool {
+		sk, ok := skills[name]
+		if !ok {
+			sk, ok = skills[strings.ToLower(name)]
+		}
+		if ok {
+			hits = append(hits, skillMatchHit{name: name, skill: sk, start: start, end: end})
+		}
+		return true
+	})
+	return hits
+}
+
+// eachSkillMention calls visit for each `$name` in prompt from byte offset
+// mentionsFrom on, until visit returns false.
+func eachSkillMention(prompt string, mentionsFrom int, visit func(name string, start, end int) bool) {
 	for i := mentionsFrom; i < len(prompt); i++ {
 		if prompt[i] != '$' {
 			continue
@@ -260,16 +287,10 @@ func scanSkillMentionHits(prompt string, mentionsFrom int, skills map[string]Ski
 		if isNumericToken(name) {
 			continue
 		}
-		sk, ok := skills[name]
-		if !ok {
-			sk, ok = skills[strings.ToLower(name)]
-			if !ok {
-				continue
-			}
+		if !visit(name, i, j) {
+			return
 		}
-		hits = append(hits, skillMatchHit{name: name, skill: sk, start: i, end: j})
 	}
-	return hits
 }
 
 func scanSkillTokenEnd(text string, start int) int {

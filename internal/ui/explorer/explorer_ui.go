@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -66,22 +67,14 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	if blk.ExplorerExpanded == nil {
 		blk.ExplorerExpanded = make(map[string]bool)
 	}
-	ep.ensureDir(ex, root, false)
-	for dir := range blk.ExplorerExpanded {
-		ep.ensureDir(ex, dir, false)
-	}
-	ep.ensureGitInfo(ex, root, false)
+	ex.loadShown(blk, ep, root)
 
-	rootData := ep.dirs[root]
+	rootData := ep.dir(root)
 	if rootData == nil {
-		if ep.loading[root] {
-			kit.ShowLoadingLate(c, ui.Column(c.Key("explorer-loading-"+blk.ID)).Fill().Center().Gap(8)).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
-				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-			return
-		}
-		ep.ensureDir(ex, root, false)
+		kit.ShowLoadingLate(c, ui.Column(c.Key("explorer-loading-"+blk.ID)).Fill().Center().Gap(8)).Children(func() {
+			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
+			ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
+		})
 		return
 	}
 	if rootData.Err != "" {
@@ -119,8 +112,7 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	rows := ex.explorerRows(blk, ep)
 	if ep.pendingRevealPath != "" {
 		if idx := explorerFindRowIndex(rows, ep.pendingRevealPath); idx >= 0 {
-			ep.selected = idx
-			ep.lastPreviewSelIdx = idx
+			ep.choose(rows, idx)
 			ep.list.ScrollTo(idx, ui.Center)
 			ep.pendingRevealPath = ""
 		}
@@ -144,7 +136,14 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		rows:             rows,
 	}
 
-	ui.Column(c.Key("explorer-" + blk.ID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
+	pane := ui.Column(c.Key("explorer-" + blk.ID)).Fill().MinHeight(0).MinWidth(0)
+	if back := ui.Local(pane, treeShowsKey{}, func() bool { return true }); *back {
+		// Commands of agents changed files while nobody looked.
+		*back = false
+		ep.outdateOlder(time.Now().Add(-folderStale))
+		ex.loadShown(blk, ep, root)
+	}
+	pane.Children(func() {
 		if fadeContent {
 			inact := ex.host.InactivePaneSurface(t, p)
 			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
@@ -154,7 +153,29 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		ex.renderExplorerActionDrawer(c, rc)
 		ex.renderExplorerBody(c, rc)
 		ex.renderExplorerFooter(c, rc)
+		ex.renderExplorerProblem(c, rc)
 	})
+}
+
+type treeShowsKey struct{}
+
+// renderExplorerProblem says that the computer could not be asked what is in
+// the folders on screen now.
+func (ex *Controller) renderExplorerProblem(c *ui.Context, rc *explorerRenderCtx) {
+	why := rc.ep.missedAnswer(rc.blk, rc.root)
+	if why == "" {
+		return
+	}
+	kit.ProblemOver{
+		Key: "explorer-problem-" + rc.blk.ID, Message: rc.tx.AgentSessionRefreshFailed(), Detail: pathfmt.ShortenHomeInText(why), Inset: 24,
+		Action: rc.tx.ExplorerRefresh(), OnAction: func() { ex.refreshExplorerPane(rc.blk.ID) },
+		Dismiss: rc.tx.AgentDismissNotice(), OnDismiss: func() {
+			for _, f := range rc.ep.folders {
+				f.hushed = f.missed != ""
+			}
+			ex.host.InvalidateAllWindows()
+		},
+	}.Render(c)
 }
 
 func (ex *Controller) renderExplorerHeader(c *ui.Context, rc *explorerRenderCtx) {
@@ -195,7 +216,7 @@ func (ex *Controller) renderExplorerBreadcrumbs(c *ui.Context, rc *explorerRende
 				kit.BackIcon.StandardView(c, p.Muted)
 			})
 			upBtn.OnClick(func() {
-				ex.openExplorerInWorkspaceForServer(blk.ID, parent, ep.serverID)
+				ex.openExplorerInWorkspaceForServer(blk.ID, parent, ep.serverID, "")
 			})
 		}
 
@@ -222,7 +243,7 @@ func (ex *Controller) renderExplorerBreadcrumbs(c *ui.Context, rc *explorerRende
 		})
 		rootPill.OnClick(func() {
 			if parent != "" && len(crumbs) > 1 {
-				ex.openExplorerInWorkspaceForServer(blk.ID, parent, ep.serverID)
+				ex.openExplorerInWorkspaceForServer(blk.ID, parent, ep.serverID, "")
 			} else {
 				blk.ExplorerSelectedPath = ""
 				ex.host.SetExplorerSelectedPath(blk.ID, "")
@@ -351,7 +372,7 @@ func (ex *Controller) renderExplorerDesktopActions(c *ui.Context, rc *explorerRe
 			refreshBtn.Background(p.Hover)
 		}
 		kit.ApplyHoverColorTransition(c, refreshBtn)
-		loading := kit.LoadingLasts(c, refreshBtn, len(ep.loading) > 0)
+		loading := kit.LoadingLasts(c, refreshBtn, ep.asking > 0)
 		refreshBtn.Children(func() {
 			if loading {
 				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
@@ -753,8 +774,7 @@ func (ex *Controller) renderExplorerSplitPreview(c *ui.Context, rc *explorerRend
 	// Auto-populate split detail when a file is already selected in block metadata.
 	if (fp == nil || fp.path == "") && blk.ExplorerSelectedPath != "" {
 		if idx := explorerFindRowIndex(rc.rows, blk.ExplorerSelectedPath); idx >= 0 && !rc.rows[idx].IsDir {
-			ep.selected = idx
-			ep.lastPreviewSelIdx = idx
+			ep.choose(rc.rows, idx)
 			ex.OpenPreviewTarget(pKey, kit.FilePreviewTarget{Path: blk.ExplorerSelectedPath, ServerID: ep.serverID}, root)
 			fp = ex.previews[pKey]
 		}
@@ -813,9 +833,8 @@ func (ex *Controller) renderExplorerTreePane(c *ui.Context, rc *explorerRenderCt
 	if rc.touch {
 		listEl.Padding(3, 6)
 		if listEl.PullToRefresh(&ep.refresh) {
-			ep.refreshSeq++
 			ex.refreshExplorerPane(blk.ID)
-			if len(ep.loading) == 0 {
+			if ep.asking == 0 {
 				ep.refresh.Refreshing = false
 			}
 		}
@@ -831,13 +850,43 @@ func (ex *Controller) renderExplorerTreePane(c *ui.Context, rc *explorerRenderCt
 			blk: blk, ep: ep, root: root, rows: rows, index: ep.selected, splitMode: rc.splitMode,
 		})
 	}
-	if rc.splitMode && ep.selected != ep.lastPreviewSelIdx && ep.selected >= 0 && ep.selected < len(rows) {
-		ep.lastPreviewSelIdx = ep.selected
-		sel := rows[ep.selected]
-		if sel.Kind == rowEntry && !sel.IsDir {
-			ex.openExplorerFile(c, blk, ep, root, sel.Path, true, false)
+	if sel, ok := selectedExplorerEntry(ep, rows); ok && rc.splitMode && sel.Path != ep.previewSelPath {
+		if left := ep.passing.left(c.Now(), sel.Path); left > 0 && !sel.IsDir && !ex.files.has(pathAt{kit.NormalizeServerID(ep.serverID), sel.Path}) {
+			c.After(left)
+		} else {
+			ep.previewSelPath = sel.Path
+			if !sel.IsDir {
+				ex.openExplorerFile(c, blk, ep, root, sel.Path, true, false)
+			}
 		}
 	}
+	ep.fetchAhead(ex)
+}
+
+const (
+	// selectionRuns is how soon after another a change of the selection is one
+	// of many, as with an arrow key held down. selectionRests is how long the
+	// selection then has to stay before its file opens.
+	selectionRuns  = 150 * time.Millisecond
+	selectionRests = 100 * time.Millisecond
+)
+
+// passingSelection tells the files that arrow keys only pass.
+type passingSelection struct {
+	path         string
+	moved, opens time.Time
+}
+
+// left is how much longer path has to stay selected before it opens.
+func (s *passingSelection) left(now time.Time, path string) time.Duration {
+	if s.path != path {
+		s.opens = now
+		if now.Sub(s.moved) < selectionRuns {
+			s.opens = now.Add(selectionRests)
+		}
+		s.path, s.moved = path, now
+	}
+	return s.opens.Sub(now)
 }
 
 func (ex *Controller) renderExplorerFooter(c *ui.Context, rc *explorerRenderCtx) {

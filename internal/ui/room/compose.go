@@ -100,7 +100,7 @@ func (v *view) cardItems() []cardItem {
 	var out []cardItem
 	active := v.activeMembers()
 	for _, m := range active {
-		if match(m.Name, engineName(m.Agent), m.ComputerName) {
+		if match(m.Name, kit.EngineName(m.Agent), m.ComputerName) {
 			out = append(out, cardItem{kind: cardMember, m: m, label: m.Name, sub: v.activityOf(m).text})
 		}
 	}

@@ -203,11 +203,6 @@ func marshalResp(v any) (json.RawMessage, *kongproto.APIError) {
 			cp.Session = agentproto.StripInternalSessionFields(cp.Session)
 			v = &cp
 		}
-	case kongrpc.BootstrapOutput:
-		if !tv.AgentIndexUnchanged {
-			tv.AgentIndex = agentproto.ProjectIndexForWire(tv.AgentIndex)
-		}
-		v = tv
 	case map[string]any:
 		if idx, ok := tv["index"]; ok {
 			switch iv := idx.(type) {
@@ -260,60 +255,38 @@ func (s *Server) handleServerBootstrap(ctx context.Context, caller *clientState,
 		}
 	}
 	var hosts []kongproto.HostRecord
-	if !in.Lite {
-		if !isMeshPeer && s.transports.hosts != nil {
-			if hOut, hErr := s.transports.hosts.list(); hErr == nil {
-				hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
-			}
+	if !isMeshPeer && s.transports.hosts != nil {
+		if hOut, hErr := s.transports.hosts.list(); hErr == nil {
+			hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
 		}
 	}
-	omitArch := in.OmitArchived || isMeshPeer
-	var agentIndex agentproto.IndexSnapshot
-	if omitArch {
-		agentIndex = s.agent.ActiveIndex()
-	} else {
-		agentIndex = s.agent.Index()
-	}
-	var indexUnchanged bool
+	agentIndex, indexDelta := s.agentIndexSince(kongproto.PeerIndexCursor{
+		InstanceID: in.KnownInstanceID, Revision: in.KnownIndexRevision,
+	}, in.OmitArchived || isMeshPeer)
+	indexUnchanged := indexDelta != nil && upToDate(*indexDelta)
 	var indexDeltas []agentproto.IndexDelta
-	if in.KnownIndexRevision > 0 &&
-		strings.TrimSpace(in.KnownInstanceID) != "" &&
-		strings.TrimSpace(in.KnownInstanceID) == s.instanceID {
-		s.mu.Lock()
-		deltas, unchanged, ok := s.agentSubState.deltaRing.catchUp(in.KnownIndexRevision, agentIndex.Revision, omitArch)
-		s.mu.Unlock()
-		if unchanged {
-			indexUnchanged = true
-			agentIndex = agentproto.IndexSnapshot{}
-		} else if ok {
-			indexDeltas = deltas
-			agentIndex = agentproto.IndexSnapshot{}
+	if indexDelta != nil && !indexUnchanged {
+		indexDeltas = []agentproto.IndexDelta{*indexDelta}
+	}
+	nodeCfg := s.RedactedNodeConfig()
+	accountLimits := s.cachedAccountLimits()
+	var drafts map[string]agentproto.ComposerDraft
+	if s.agent != nil {
+		drafts = s.agent.ListDrafts()
+		if drafts == nil {
+			drafts = make(map[string]agentproto.ComposerDraft)
 		}
 	}
-	var drafts map[string]agentproto.ComposerDraft
 	var meshProf *kongproto.MeshProfile
-	var nodeCfg *kongproto.NodeConfig
 	var wsLayout *kongproto.WorkspaceLayoutDocument
 	var meshNodes []kongrpc.MeshNodeSummary
-	var accountLimits []kongproto.ProviderAccountLimits
-	if !in.Lite {
-		nc := s.RedactedNodeConfig()
-		nodeCfg = &nc
-		accountLimits = s.cachedAccountLimits()
-		if s.agent != nil {
-			drafts = s.agent.ListDrafts()
-			if drafts == nil {
-				drafts = make(map[string]agentproto.ComposerDraft)
-			}
-		}
-		if !isMeshPeer {
-			mp := s.MeshProfileSnapshot()
-			meshProf = &mp
-			wl := s.WorkspaceLayoutSnapshot()
-			wsLayout = &wl
-			if s.transports.peerHub != nil {
-				meshNodes = s.transports.peerHub.MeshNodesForBootstrap(sameUserManagement(p), in.KnownPeerRevisions, in.OmitArchived)
-			}
+	if !isMeshPeer {
+		mp := s.MeshProfileSnapshot()
+		meshProf = &mp
+		wl := s.WorkspaceLayoutSnapshot()
+		wsLayout = &wl
+		if s.transports.peerHub != nil {
+			meshNodes = s.transports.peerHub.MeshNodesForBootstrap(sameUserManagement(p), in.KnownPeerRevisions, in.OmitArchived)
 		}
 	}
 	// Takes the settings lock, which must not be acquired while holding s.mu.
@@ -340,19 +313,15 @@ func (s *Server) handleServerBootstrap(ctx context.Context, caller *clientState,
 		AgentIndexDeltas:    indexDeltas,
 		Terminals:           terminals,
 		DataTickets:         dataTickets,
+		NodeConfig:          &nodeCfg,
+		Drafts:              drafts,
+		AccountLimits:       accountLimits,
+		Hosts:               hosts,
+		MeshProfile:         meshProf,
+		WorkspaceLayout:     wsLayout,
+		MeshNodes:           meshNodes,
 
 		LegacyDevicePreferences: legacyPrefs,
-	}
-	if !in.Lite {
-		out.NodeConfig = nodeCfg
-		out.Drafts = drafts
-		out.AccountLimits = accountLimits
-		if !isMeshPeer {
-			out.Hosts = hosts
-			out.MeshProfile = meshProf
-			out.WorkspaceLayout = wsLayout
-			out.MeshNodes = meshNodes
-		}
 	}
 	s.mu.Unlock()
 	return marshalResp(out)
@@ -456,6 +425,8 @@ func (s *Server) dispatchBuiltinMethod(ctx context.Context, caller *clientState,
 	switch method {
 	// --- Server Lifecycle & Introspection ---
 	case "server.status":
+		// Whoever changed a permission asks this, as Check Again does.
+		s.findSystemAccess()
 		return marshalResp(s.status(&p))
 
 	case "server.hello":

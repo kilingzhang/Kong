@@ -10,7 +10,7 @@ import (
 )
 
 // One loop drives everything bots do on their own: schedules, Kong events,
-// watches, and the primary bot's check-in. It sleeps until the next thing is
+// watches, news, and check-ins. It sleeps until the next thing is
 // due, at most a minute, so a computer that slept catches up at once.
 
 const (
@@ -32,8 +32,13 @@ type botEngine struct {
 	observeAt time.Time // when to look at the sessions next; zero for every look
 	sessions  botSessionWatch
 	devices   map[string]*botDeviceState
-	runTimes  []botRunTime // the last hour's runs, oldest first
-	checking  map[string]bool
+	livedAt   time.Time // the last beat the lists of bots were looked at
+	// draws says for which bots pictures can be made (bots_photos.go).
+	draws           map[string]botDraws
+	lookingForDraws bool
+	runTimes        []botRunTime // the last hour's runs, oldest first
+	sortTimes       []time.Time  // the last hour's questions about news
+	checking        map[string]bool
 	// allowed lists sessions with something the user allowed that no turn
 	// knows of yet, from before a restart.
 	allowed []string
@@ -77,6 +82,7 @@ func (s *Service) startBotEngine() {
 	m.mu.Unlock()
 	go func() {
 		defer m.wg.Done()
+		s.dropOldCheckIns()
 		timer := time.NewTimer(botObserveDelay)
 		defer timer.Stop()
 		for {
@@ -153,13 +159,19 @@ func (s *Service) tickBots(now time.Time) time.Time {
 
 	s.tendBotAsks(now)
 	s.goOnWithCutTurns()
+	s.goOnWithHeldMessages()
+	s.sendAllBotPosts()
 	if observe {
 		events := s.observeBotSessions(now)
 		s.dispatchBotEvents(append(events, s.observeBotDevices(now)...))
 	}
 	s.startDueBotSchedules(now)
 	s.checkDueBotWatches(now)
+	s.sortNewsIfDue(now)
 	s.checkInIfDue(now)
+	s.tendMemories(now)
+	s.lookForPictureTools(now)
+	s.liveIfDue(now)
 	s.tendBotRuns(now)
 	s.sendDueBotAlerts(now)
 
@@ -172,6 +184,11 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sooner(m.engine.observeAt)
+	for _, st := range m.meta.Memory {
+		if st.WroteMs != 0 && !st.busy {
+			sooner(time.UnixMilli(st.WroteMs).Add(botMemoryRest))
+		}
+	}
 	for _, n := range m.meta.Notices {
 		if n.PhoneAtMs != 0 {
 			sooner(time.UnixMilli(n.PhoneAtMs))
@@ -212,7 +229,8 @@ func (s *Service) startDueBotSchedules(now time.Time) {
 				delete(r.NextMs, t.ID)
 			}
 			late := now.Sub(time.UnixMilli(at))
-			if t.TimeOfDay != "" && late > botMissedRunLimit {
+			// One of a month or a year is too rare to leave out.
+			if t.Schedule().Type == agentproto.ScheduleTypeFixedTime && late > botMissedRunLimit {
 				r.Runs = append(r.Runs, agentproto.BotRoutineRun{
 					ID: "missed_" + strconv.FormatInt(at, 36), Cause: agentproto.BotTriggerSchedule, Status: agentproto.BotRunFailed,
 					Error: agentproto.BotRunErrMissed, StartedAtMs: at, FinishedAtMs: at,

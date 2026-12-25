@@ -139,7 +139,7 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	if err != nil {
 		return nil, err
 	}
-	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.ActsAsBot()
+	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.IsBotChat()
 	if caller != nil && caller.BotID != "" {
 		// A bot's work runs in the bot's mode, so it picks no other one, and it
 		// offers work with bot_offer rather than a proposal.
@@ -286,11 +286,16 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 	if err != nil {
 		return startedSession{}, err
 	}
+	var started startedSession
 	if at != nil {
-		return s.startElsewhere(ctx, at, caller, in)
+		started, err = s.startElsewhere(ctx, at, caller, in)
+	} else {
+		started.Session, err = s.startSessionHere(ctx, callerSessionID, caller, in)
 	}
-	sess, err := s.startSessionHere(ctx, callerSessionID, caller, in)
-	return startedSession{Session: sess}, err
+	if err == nil && in.WakeWhenDone && s.startsJobs(ctx, caller) {
+		s.noteBotJob(*caller, started.ID)
+	}
+	return started, err
 }
 
 func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, caller *agentproto.Session, in sessionStartMCPInput) (_ agentproto.Session, err error) {
@@ -331,7 +336,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 			srcID = caller.ID
 		}
 		if src, _, ok := s.store.FindSession(srcID); ok {
-			if src.ActsAsBot() {
+			if src.IsBotChat() {
 				return agentproto.Session{}, errForkedBot
 			}
 			if in.Agent != "" && engine != src.EffectiveEngine() {
@@ -380,6 +385,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 			RuntimeMode:     runtimeMode,
 		}
 		createOpts.BotID, createOpts.BotHost = s.botOf(ctx, caller)
+		createOpts.Issue = s.issueOfStarted(ctx, caller, in.Prompt)
 		if spawnedByID != "" {
 			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID, SpawnedByDevice: spawnedByDevice}
 			if wakeParent {
@@ -407,6 +413,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 			if lErr != nil {
 				return agentproto.Session{}, lErr
 			}
+			s.saveTalkForJob(launched.ID, s.talkForJob(ctx, caller))
 			if wakeParent {
 				s.registerSessionWakeOnDone(launched.ID, spawnedByDevice, spawnedByID, launched.Title)
 			}
@@ -426,6 +433,7 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 		}
 	}
 
+	s.saveTalkForJob(sess.ID, s.talkForJob(ctx, caller))
 	if wakeParent {
 		s.registerSessionWakeOnDone(sess.ID, spawnedByDevice, spawnedByID, sess.Title)
 	}
@@ -517,10 +525,13 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	if action == "" {
 		action = "message"
 	}
+	ownWork := s.isOwnBotWork(caller, targetID)
+	if ownWork && action == "message" && s.startsJobs(ctx, caller) {
+		s.noteBotJob(*caller, targetID)
+	}
 	if at, target, ok := s.chatElsewhere(ctx, targetID); ok {
 		return s.sendElsewhere(ctx, at, target, caller, action, in.WakeWhenDone, rawArgs)
 	}
-	ownWork := s.isOwnBotWork(caller, targetID)
 	switch action {
 	case "stop":
 		if ownWork {
@@ -602,7 +613,7 @@ func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID s
 	if callerSessionID == "" && ctxMode == "fork" {
 		ctxMode = "fresh"
 	}
-	if caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID)); ok && caller.ActsAsBot() {
+	if caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID)); ok && caller.IsBotChat() {
 		ctxMode, in.WakeWhenDone = "fresh", true
 	}
 	prompt := fmt.Sprintf("Handoff from previous session:\n\n%s", strings.TrimSpace(in.RemainingPlan))
@@ -705,6 +716,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 			s.notifyIndexChanged(snap)
 			s.retargetQueuedTurnSelection(targetID, updated.EffectiveUserSelection(), updated.RuntimeMode)
 			s.shareBotMode(updated)
+			s.toolsFollowMode(target, updated)
 		}
 		target = updated
 	}

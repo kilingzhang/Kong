@@ -378,6 +378,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	}
 	ev.WillContinue = holdRunning || hasBgWork
 	s.emitEvent(ev)
+	s.noteTurnWork(sess, ev.TurnID, outcome.TurnItems)
 	if resourcePaused || !s.resourceTurnAllowed(sessionID, "") {
 		if tr != nil && tr.resourceDiagnosticID != "" {
 			outcome.Status = status
@@ -479,6 +480,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	// Reports and usage are recorded for every settled bot turn, even when a
 	// newer turn already started and the continuation hooks below are skipped.
 	s.handleBotTurnSettled(sessionID, outcome)
+	s.issueTurnSettled(sessionID, outcome, willDrainQueue)
 	ctx := s.sched.schedCtx
 	if ctx == nil {
 		ctx = context.Background()
@@ -747,7 +749,9 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	return true, managed.ps.InterruptTurn(ctx, turnID)
 }
 
-func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, bool, error) {
+// steerLiveProviderSession gives a message to the running turn. held is the
+// message of a bot's chat that shows already, nil for one that does not.
+func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions, held *botHeld) (agentproto.Session, string, bool, bool, error) {
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sess.ID]
 	var (
@@ -806,7 +810,10 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
-	steerClientID := newID("steer")
+	steerClientID, sentAtMs := newID("steer"), time.Now().UnixMilli()
+	if held != nil {
+		steerClientID, sentAtMs = held.ItemID, held.atMs
+	}
 	steerModel := firstNonEmptyString(opts.Model, model)
 	if opts.ForceModel {
 		steerModel = strings.TrimSpace(opts.Model)
@@ -833,10 +840,23 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		ExtraContext:    opts.ExtraContext,
 		UserTurnContext: s.mcpAppModelContextNotes(sess.ID),
 	}
-	if sess.IsBotChat() {
-		req.UserTurnContext = append(req.UserTurnContext, botSteerNote)
+	var notes []string
+	if held != nil {
+		notes = append(notes, heldNote(held))
+	} else if sess.IsBotChat() {
+		notes = append(notes, botSteerNote)
+	}
+	issueNotes := s.issueForSteer(ctx, sess, opts.Prompt, liveEngine)
+	notes = append(notes, issueNotes...)
+	if drv, ok := s.DriverForProfile(liveProfile); ok && CapabilitiesForDriver(drv).SupportsDeveloperInstructions {
+		req.UserTurnContext = append(req.UserTurnContext, notes...)
+	} else {
+		req.AppendContext = notes // the other engines read no other field
 	}
 	turnID, steered, err := ps.SteerTurn(ctx, s.givenTurn(req))
+	if len(issueNotes) > 0 {
+		s.issueTurnBegan(sess.ID, err == nil && turnID != "")
+	}
 	if err != nil {
 		return agentproto.Session{}, "", false, true, err
 	}
@@ -877,7 +897,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 			media:       cleanMedia,
 			skills:      cleanSkills,
 			mentions:    cleanMentions,
-			startedAtMs: time.Now().UnixMilli(),
+			startedAtMs: sentAtMs,
 			phase:       "steer",
 		}); ok {
 			s.appendTurnTrackingSteer(sess.ID, steeredItem)

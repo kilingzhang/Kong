@@ -89,6 +89,7 @@ func (s *Service) noteUserWrote(botID string) {
 		m.meta.Activity[botID] = a
 	}
 	a.WroteAtMs = s.currentTime().UnixMilli()
+	s.tireBotLocked(botID)
 	s.saveBotsNoteLocked("wrote")
 }
 
@@ -132,6 +133,20 @@ func (s *Service) botGoesOn(ctx context.Context, b agentproto.Bot, id string, as
 	s.botGoesOnIn(ctx, b, b.ChatSessionID, id, askedMs, text)
 }
 
+// jobGoesOn has the chat of a bot hear again how a job of its ends. A job that
+// stopped to wait for the user has reported its end already.
+func (s *Service) jobGoesOn(b agentproto.Bot, sessionID string) {
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || !sess.IsBotWork() || sess.Lineage.WakeParentSessionID != "" {
+		return
+	}
+	home, device := sess.Lineage.SpawnedBySessionID, sess.Lineage.SpawnedByDevice
+	if device == "" && (home == "" || home != b.ChatSessionID) {
+		return // work of its work
+	}
+	s.registerSessionWakeOnDone(sessionID, device, home, sess.Title)
+}
+
 // botGoesOnIn is botGoesOn for a bot that asked in a piece of work of its own.
 func (s *Service) botGoesOnIn(ctx context.Context, b agentproto.Bot, sessionID, id string, askedMs int64, text string) {
 	if s.currentTime().UnixMilli()-askedMs > botWaitKeep.Milliseconds() {
@@ -141,6 +156,7 @@ func (s *Service) botGoesOnIn(ctx context.Context, b agentproto.Bot, sessionID, 
 		s.goOnElsewhere(device, agentproto.GoOn{SessionID: sessionID, MessageID: id, Text: text, AskedAtMs: askedMs})
 		return
 	}
+	s.jobGoesOn(b, sessionID)
 	if s.activeTurn(sessionID) != "" {
 		// What is under way hears of it at once, as of any message of the user.
 		if _, _, _, err := s.SteerTurnDetailed(ctx, agentproto.StartTurnOptions{SessionID: sessionID, Prompt: text, ClientMessageID: id, SkipTranslation: true}); err == nil {

@@ -33,6 +33,11 @@ func chatDay(tx locales.Messages, ts, now time.Time, width i18n.Width) string {
 	return i18n.FormatDate(dateLanguage(tx), ts, i18n.DateOptions{Skeleton: "yMMMd"})
 }
 
+// ChatDay names a day the way people do, with the weekday in full.
+func ChatDay(tx locales.Messages, ts, now time.Time) string {
+	return chatDay(tx, ts, now, i18n.Wide)
+}
+
 // dateLanguage is the language the app shows, with the user's region when the
 // computer speaks the same one.
 func dateLanguage(tx locales.Messages) string {
@@ -78,11 +83,16 @@ func ChatTimeShows(prev, at int64) bool {
 // RenderChatTime tells the time in the middle of a chat, above what was said
 // after a pause.
 func RenderChatTime(c *ui.Context, tx locales.Messages, ms int64, now time.Time, tone ui.Color) {
+	RenderChatNote(c, ChatTime(tx, time.UnixMilli(ms), now), tone)
+}
+
+// RenderChatNote is a small line in the middle of a chat.
+func RenderChatNote(c *ui.Context, text string, tone ui.Color) {
 	font := FontLabel
 	if IsPhoneWorkspace(c) {
 		font = FontBody
 	}
 	ui.Row(c).FillWidth().Justify(ui.Center).Padding(16, 0, 6, 0).Children(func() {
-		ui.Text(c, ChatTime(tx, time.UnixMilli(ms), now)).FontSize(font).FontFeatures("tnum").TextColor(tone).SingleLine()
+		ui.Text(c, text).FontSize(font).FontFeatures("tnum").TextColor(tone).SingleLine()
 	})
 }

@@ -31,13 +31,10 @@ func (c *settleStubGatewayClient) Connected() bool          { return true }
 func (c *settleStubGatewayClient) RawClient() *kongrpc.Client {
 	return nil
 }
-func (c *settleStubGatewayClient) HostID() string              { return "host:local" }
-func (c *settleStubGatewayClient) Endpoint() string            { return "" }
-func (c *settleStubGatewayClient) SupportsFeature(string) bool { return false }
-func (c *settleStubGatewayClient) Close(context.Context) error { return nil }
-func (c *settleStubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
-	return kongrpc.BootstrapOutput{}, nil
-}
+func (c *settleStubGatewayClient) HostID() string                            { return "host:local" }
+func (c *settleStubGatewayClient) Endpoint() string                          { return "" }
+func (c *settleStubGatewayClient) SupportsFeature(string) bool               { return false }
+func (c *settleStubGatewayClient) Close(context.Context) error               { return nil }
 func (c *settleStubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
 func (c *settleStubGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 

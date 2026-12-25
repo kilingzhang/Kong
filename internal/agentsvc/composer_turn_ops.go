@@ -28,6 +28,12 @@ func (s *Service) SteerTurn(ctx context.Context, opts agentproto.StartTurnOption
 // restarts the turn on the new selection when it does not, or falls back to
 // starting a new turn when idle (steered == false).
 func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
+	return s.steerTurn(ctx, opts, false)
+}
+
+// steerTurn is SteerTurnDetailed. noted says that a bot was told already that
+// the user wrote this.
+func (s *Service) steerTurn(ctx context.Context, opts agentproto.StartTurnOptions, noted bool) (agentproto.Session, string, bool, error) {
 	if err := s.checkSessionCreationPolicy(opts.SessionID); err != nil {
 		return agentproto.Session{}, "", false, err
 	}
@@ -49,7 +55,9 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	if err := s.declineRedirectedApprovals(ctx, sess.ID, opts.DeclineRequestIDs); err != nil {
 		return agentproto.Session{}, "", false, err
 	}
-	s.noteBotUserMessage(sess.ID, opts.Prompt, opts.ClientMessageID)
+	if !noted {
+		s.noteBotUserMessage(sess.ID, opts.Prompt, opts.ClientMessageID, opts.Media)
+	}
 	target := steerTargetSelection(sess, opts)
 	live := s.liveProviderSelection(sess)
 	liveEngine := sess.EffectiveEngine()
@@ -78,7 +86,12 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	steerOpts.ContextWindow = target.ContextWindow
 	steerOpts.AlwaysThinking = cloneOptionalBool(target.AlwaysThinking)
 	steerOpts.Ultracode = target.Ultracode
-	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, steerOpts); handled {
+	if turnID := s.activeTurn(sess.ID); sess.Status == "running" && !selectionSwitch && s.holdBotMessage(sess, turnID, steerOpts) {
+		s.rememberSteeredMessage(sess.ID, opts.ClientMessageID, turnID)
+		s.NotifyUserInterjection(sess.ID, opts.Prompt)
+		return sess, turnID, true, nil
+	}
+	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, steerOpts, nil); handled {
 		if psErr != nil {
 			if selectionSwitch && errors.Is(psErr, ErrSelectionSwitchRequiresRestart) {
 				return s.restartTurnForSelectionSwitch(ctx, sess, opts)
@@ -87,15 +100,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 		}
 		if psSteered {
 			s.markTurnUserSteered(sess.ID)
-			// The message landed in psTurnID, so remember that outcome for its
-			// client_message_id. Without this, a queued message that was
-			// steered into the running turn leaves its replay record pointing
-			// at the removed queue item, and a late retry enqueues it again.
-			if strings.TrimSpace(psTurnID) != "" {
-				s.turnRT.runtimeMu.Lock()
-				s.rememberClientTurnStartLocked(sess.ID, opts.ClientMessageID, psTurnID)
-				s.turnRT.runtimeMu.Unlock()
-			}
+			s.rememberSteeredMessage(sess.ID, opts.ClientMessageID, psTurnID)
 			s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		}
 		return psSess, psTurnID, psSteered, nil
@@ -108,6 +113,19 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	}
 	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, startOpts.SessionID, startOpts.Prompt, startOpts.ToTurnOptions())
 	return startedSess, startedTurn, false, err
+}
+
+// rememberSteeredMessage remembers for a client_message_id which turn took the
+// message. Without this, a queued message that was steered into the running
+// turn leaves its replay record pointing at the removed queue item, and a late
+// retry enqueues it again.
+func (s *Service) rememberSteeredMessage(sessionID, clientMessageID, turnID string) {
+	if strings.TrimSpace(turnID) == "" {
+		return
+	}
+	s.turnRT.runtimeMu.Lock()
+	s.rememberClientTurnStartLocked(sessionID, clientMessageID, turnID)
+	s.turnRT.runtimeMu.Unlock()
 }
 
 // restartTurnForSelectionSwitch stops the old turn and starts a fresh one with
@@ -207,25 +225,6 @@ func (s *Service) waitForCrossEngineSteerSettle(ctx context.Context, sessionID s
 	}
 }
 
-func (s *Service) beginProjectFileSearch(projectID string, cancel context.CancelFunc) (string, uint64) {
-	seq := searchSeq.Add(1)
-	s.bgSearch.searchMu.Lock()
-	if prev := s.bgSearch.searchInFlight[projectID]; prev != nil && prev.cancel != nil {
-		prev.cancel()
-	}
-	s.bgSearch.searchInFlight[projectID] = &inFlightFileSearch{seq: seq, cancel: cancel}
-	s.bgSearch.searchMu.Unlock()
-	return "search:" + projectID, seq
-}
-
-func (s *Service) endProjectFileSearch(projectID string, seq uint64) {
-	s.bgSearch.searchMu.Lock()
-	if cur := s.bgSearch.searchInFlight[projectID]; cur != nil && cur.seq == seq {
-		delete(s.bgSearch.searchInFlight, projectID)
-	}
-	s.bgSearch.searchMu.Unlock()
-}
-
 // SearchFiles searches files in projectID via Codex fuzzy file search, with shallow empty-query fallback.
 func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limit int) ([]agentproto.FuzzyFileHit, error) {
 	proj, ok := s.store.FindProject(projectID)
@@ -238,18 +237,13 @@ func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limi
 		limit = maxFileSearchLimit
 	}
 
-	searchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	_, seq := s.beginProjectFileSearch(proj.ID, cancel)
-	defer s.endProjectFileSearch(proj.ID, seq)
-
 	var hits []agentproto.FuzzyFileHit
 	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if ws, ok := drv.(WorkspaceFileSearcher); ok && ws != nil {
-			res, err := ws.SearchFiles(searchCtx, []string{proj.RootPath}, query, limit)
+			res, err := ws.SearchFiles(ctx, []string{proj.RootPath}, query, limit)
 			if err != nil {
-				if searchCtx.Err() != nil {
-					return nil, searchCtx.Err()
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
 				}
 				return nil, err
 			}

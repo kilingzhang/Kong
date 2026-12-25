@@ -300,6 +300,7 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 	}
 	if !entry.loading {
 		entry.loading = true
+		asked := entry
 		gen := a.gwMgr.ServerGenFor(sid)
 		run := func(target, key string) {
 			var branch string
@@ -334,6 +335,9 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 				}
 				doneAt := time.Now()
 				prev := a.State.StatCaches.GitBranchCache[key]
+				if prev != asked {
+					return // something newer is known, or the project changed since the question
+				}
 				if remoteFS && fetchErr != nil {
 					fails := 1
 					prevBranch := ""
@@ -771,7 +775,7 @@ func (a *Controller) showBotChat(sessionID string) (blk *kit.UIBlock, switched b
 	if switched = blk.SessionID != sessionID; switched {
 		a.SwitchBlockSession(blk, sessionID)
 	} else {
-		wl.FocusWorkspaceBlock(wl.BotsWindow(), blk.ID)
+		wl.FocusWorkspaceBlock(wl.SideWindow(kit.WindowKindBots), blk.ID)
 	}
 	return blk, switched
 }

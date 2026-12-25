@@ -596,6 +596,9 @@ func overlaySchedulerEventRecords(records []persistedSchedulerEvent, turns []age
 
 	out := turns
 	for _, rec := range records {
+		if rec.Meta.EventKind == agentproto.BotEventHeld {
+			dropEngineCopy(out, rec)
+		}
 		if rec.ID != "" && seenIDs[rec.ID] {
 			continue
 		}
@@ -615,6 +618,26 @@ func overlaySchedulerEventRecords(records []persistedSchedulerEvent, turns []age
 		out[targetIdx].Items = insertSchedulerEventItemChronological(out[targetIdx], ti)
 	}
 	return out
+}
+
+// dropEngineCopy takes a message out that the engine has as well, where it
+// took it up. The one rec keeps stands where the user wrote it.
+func dropEngineCopy(turns []agentproto.HydrateTurn, rec persistedSchedulerEvent) {
+	if rec.Item == nil {
+		return
+	}
+	for i := range turns {
+		if turns[i].TurnID != rec.TurnID {
+			continue
+		}
+		if at := slices.IndexFunc(turns[i].Items, func(it agentproto.TurnItem) bool {
+			return it.Kind == "user" && it.Phase == "steer" && !strings.HasPrefix(it.ID, "steer-") &&
+				strings.TrimSpace(agentproto.StripConversationContext(it.Text, agentproto.Session{})) == strings.TrimSpace(rec.Item.Text)
+		}); at >= 0 {
+			turns[i].Items = slices.Delete(slices.Clone(turns[i].Items), at, at+1)
+		}
+		return
+	}
 }
 
 func findSchedulerEventTargetTurn(turns []agentproto.HydrateTurn, rec persistedSchedulerEvent) int {

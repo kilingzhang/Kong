@@ -42,6 +42,8 @@ type PlaybackState struct {
 type AudioMetaCache struct {
 	mu      sync.Mutex
 	entries map[string]AudioMeta
+	// checkedAt is when the file behind an entry was last looked at.
+	checkedAt map[string]time.Time
 }
 
 // RemoteAudioCache tracks cached remote audio downloads and in-flight fetches.

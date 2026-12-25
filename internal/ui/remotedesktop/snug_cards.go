@@ -204,7 +204,7 @@ func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibr
 		}
 	}
 	sc := ui.Scroll(c.Key("rd-app-left-all-scroll")).TrackScroll(&st.appStage.appAllScroll).Grow(1).FillWidth().MinHeight(0)
-	scViewH := sc.LayoutBounds().H
+	scViewH := kit.ScrollViewH(c, sc)
 	sc.Children(func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
 			type rdSideRowMetricKey struct{}
@@ -215,7 +215,7 @@ func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibr
 			}
 			firstRow, lastRow := 0, len(allApps)
 			var topPadH, botPadH float32
-			if len(allApps) > 40 && scViewH > 0 {
+			if len(allApps) > 40 {
 				var active bool
 				firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(st.appStage.appAllScroll.Y, scViewH, 0, rowH, 3, len(allApps), max(float32(220), scViewH*0.5))
 				if active && firstRow == lastRow && topPadH > 0 {

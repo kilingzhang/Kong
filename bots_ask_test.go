@@ -242,7 +242,6 @@ func TestBotWorkIsInNoList(t *testing.T) {
 		idx := a.chatCtrl().State.Index
 		idx.Sessions[0].HasUnread = true
 		titles := seedBotWork(a)
-		a.wsCtrl().PhoneShell.TabAutoSeeded = true
 		tt.Frame()
 		for _, tab := range []string{tx.MobileTabPulse(), tx.MobileTabSessions()} {
 			clickNamed(t, tt, ui.RoleTab, tab)

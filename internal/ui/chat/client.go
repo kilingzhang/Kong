@@ -37,10 +37,12 @@ type agentPendingItemApproval = agentchat.PendingItemApproval
 
 type SessionView struct {
 	agentchat.SessionCore
+	SendFailure      *SendFailure
 	ToolScrolls      map[string]*ui.ScrollState
 	TimelineGroups   map[string]*AgentTimelineGroupState
 	streamedReply    streamedReply
 	historyRetention sessionHistoryRetention
+	wholeStepWaits   map[string][]func(*AgentRenderItem) // see withWholeStep
 }
 
 func (sv *SessionView) core() *agentchat.SessionCore {
@@ -93,8 +95,15 @@ type agentRuntimeModeLimitEntry struct {
 type PaneView struct {
 	// FullChatOf is the group whose chat this pane shows as its own
 	// transcript, because the person stepped out of the group to read it.
-	FullChatOf               string
+	FullChatOf string
+	// Issue is the task a new chat is started for. It is sent along with the
+	// first message.
+	Issue *agentproto.IssueRef
+	// ApartDraft says that the pane was opened for Issue, so that its text does
+	// not mix with what is written for the next new chat of the project.
+	ApartDraft               bool
 	Draft                    string
+	botBusyAt                time.Time // when a bot was last at work in this chat
 	DevicePlacement          kit.DevicePlacementState
 	Scroll                   ui.ScrollState
 	ComposerH                float32
@@ -121,11 +130,7 @@ type PaneView struct {
 	LastSendAt             time.Time
 	turnMinimapY           []float32
 	turnMinimapLabels      []string
-	lastRenderedEffort     string
-	prevRenderedEffort     string
-	lastRenderedEffortSess string
-	lastRenderedEffortLoc  string
-	effortChangedAt        time.Time
+	effortShown            paneEffortShown
 	EffortSlider           AgentEffortSliderState
 	Attachments            []string
 	Media                  []agentproto.MediaInput
@@ -140,6 +145,14 @@ type PaneView struct {
 	ItemReveal             paneItemRevealState
 	ComposerChips          paneComposerChipState
 	ComposerTyping         paneComposerTypingState
+}
+
+// paneEffortShown is the effort the message box showed last, so that another one
+// comes in with a motion, and only when it is the user's change.
+type paneEffortShown struct {
+	label, before string
+	sess, locale  string
+	at            time.Time
 }
 
 // boxScrollKey is where a session keeps the scroll of a box in this pane's
@@ -178,8 +191,9 @@ type AgentThumbEntry = toolcards.ThumbEntry
 type WorkspaceNavEntry struct {
 	WindowID          string
 	BlockID           string
-	Kind              string // "session", "draft", "file"
+	Kind              string // "session", "draft", "file", "tasks", "schedules"
 	SessionID         string
+	IssueID           string // the task the Tasks page shows, none for the list
 	ProjectID         string
 	FilePath          string
 	FileServerID      string
@@ -222,6 +236,7 @@ type FrontendState struct {
 	ScheduledTasks       *agentchat.ScheduledTasksController
 	Bots                 *agentchat.BotsController
 	Rooms                *agentchat.RoomsController
+	Issues               *agentchat.IssuesController
 	LocalOptimistic      int
 	CosmosSeedOverride   uint64
 	BinCodex             agentCodexBinUIState
@@ -234,11 +249,16 @@ type FrontendState struct {
 	KongCLIReqBusy       bool
 	KongCLIErrFallback   string
 	dismissedSuggestions map[string]bool
-	experimentalSyncSeq  uint64
-	archivePolicySyncSeq uint64
+	settingSyncs         agentSettingSyncs
 	Profiles             []agentproto.ExecutionProfile
 	PrefetchActive       map[string]bool
 	ComposerDrafts       composerDraftsState
+}
+
+// agentSettingSyncs counts the changes of settings that go to the servers, so
+// that an answer to an earlier one is known as such.
+type agentSettingSyncs struct {
+	experimental, archivePolicy uint64
 }
 
 func NewFrontendState() FrontendState {

@@ -69,14 +69,19 @@ func (s *Service) gatewayAuxSource() (gatewayAuxSource, bool) {
 
 // complete runs one background completion and returns the model's trimmed text.
 func (g gatewayAuxSource) complete(ctx context.Context, prompt string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gatewayAuxTimeout)
+	defer cancel()
+	return g.ask(ctx, prompt, gatewayAuxMaxTokens)
+}
+
+// ask is complete for a longer answer, which the user waits for.
+func (g gatewayAuxSource) ask(ctx context.Context, prompt string, maxTokens int) (string, error) {
 	if g.chat == nil {
 		return "", errNoGatewayAuxSource
 	}
-	ctx, cancel := context.WithTimeout(ctx, gatewayAuxTimeout)
-	defer cancel()
 	res, err := g.chat.Complete(ctx, aiprovider.ChatRequest{
 		Model:     g.model,
-		MaxTokens: gatewayAuxMaxTokens,
+		MaxTokens: maxTokens,
 		Messages:  []aiprovider.ChatMessage{{Role: "user", Content: prompt}},
 	})
 	if err != nil {

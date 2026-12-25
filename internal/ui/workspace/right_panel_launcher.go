@@ -243,7 +243,8 @@ func (w *Controller) shouldKeepEmptyRightPanelOpen(rpID string) bool {
 		return false
 	}
 	win := wl.WindowContainingBlock(rpID)
-	return win != nil && win.FocusedBlockID == rpID
+	// Under what was opened from a page is the page, not a panel to fill.
+	return win != nil && win.FocusedBlockID == rpID && !win.IsPage()
 }
 
 func RightPanelSurfaceIcon(kind string, filePath string) kit.IconRef {
@@ -270,6 +271,12 @@ func RightPanelSurfaceIcon(kind string, filePath string) kit.IconRef {
 		return kit.RpSideChatIcon
 	case RPKindWire:
 		return kit.WireInspectorIcon
+	case RPKindChat:
+		return kit.MobileSessionsIcon
+	case RPKindTask:
+		return kit.TaskIcon
+	case RPKindLinkTasks:
+		return kit.AgentSparkIcon
 	default:
 		return kit.WorkspaceIcon
 	}
@@ -378,6 +385,10 @@ type rpLauncherOption struct {
 	available      bool
 	disabledReason string
 	run            func()
+	// targets are the computers it can open on, the default first, where the
+	// chat works on two; openOn opens it on one of them.
+	targets []rpTarget
+	openOn  func(serverID string)
 }
 
 type rpLauncherArgs struct {
@@ -499,20 +510,20 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 		},
 		{
 			kind:           RPKindPR,
-			label:          tx.RpSurfacePR(),
+			label:          tx.RpSurfacePR(rp.PROut.CodeHost),
 			shortcut:       "P",
 			icon:           kit.WSPullRequestIcon,
 			available:      prAvail,
-			disabledReason: tx.RpDisabledNoBranchPR(),
+			disabledReason: tx.RpDisabledNoBranchPR(rp.PROut.CodeHost),
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindPR, "") },
 		},
 		{
 			kind:           RPKindPRs,
-			label:          tx.RpSurfaceLinkedPRs(),
+			label:          tx.RpSurfaceLinkedPRs(rp.PROut.CodeHost),
 			shortcut:       "L",
 			icon:           kit.RpLinkedPRIcon,
 			available:      prsAvail,
-			disabledReason: tx.RpDisabledNoLinkedPRs(),
+			disabledReason: tx.RpDisabledNoLinkedPRs(rp.PROut.CodeHost),
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindPRs, "") },
 		},
 		{
@@ -565,6 +576,7 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 		options = filtered
 	}
 	w.populateRightPanelLauncherMeta(rp, sum, options)
+	w.setLauncherTargets(tx, ownerChat, sid, anchorID, options)
 	return options
 }
 

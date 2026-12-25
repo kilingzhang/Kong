@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"kong/internal/testrpc"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -130,6 +129,7 @@ type appFocusMockServer struct {
 	srv          *httptest.Server
 	addr         string
 	mu           sync.Mutex
+	starts       int // captures begun
 	methodCounts map[string]int
 	windows      []kongproto.RemoteHostWindow
 	nextFocusWin uint32
@@ -149,22 +149,11 @@ func startAppFocusMockServer(t *testing.T) *appFocusMockServer {
 	}
 	m.srv = httptest.NewServer(&testrpc.Server{
 		Features: []string{kongproto.FeatureRemoteHostV1},
-		Other: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
-				ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-					AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
-				})
-				if err != nil {
-					return
-				}
-				defer ws.ForceClose()
-				for {
-					if _, _, err := ws.ReadMessage(); err != nil {
-						return
-					}
-				}
-			}
-		}),
+		Other: fakeHostStreams(func(kongproto.RemoteHostCaptureOptions) {
+			m.mu.Lock()
+			m.starts++
+			m.mu.Unlock()
+		}, nil),
 		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
 			payload := m.handleMethod(req.Method, req.Params)
 			return payload, nil
@@ -183,13 +172,6 @@ func (m *appFocusMockServer) handleMethod(method string, raw json.RawMessage) js
 	switch method {
 	case "remotehost.display.virtual.ensure":
 		respObj = map[string]any{"display": m.vdDisplay}
-	case "remotehost.capture.start":
-		respObj = kongproto.RemoteHostStartResult{
-			SessionID: "rhs-focus-1",
-			Ticket:    "tkt-focus-1",
-			Codec:     kongproto.RemoteHostCodecJPEG,
-			FPS:       30,
-		}
 	case "remotehost.window.focus":
 		winID := m.nextFocusWin
 		if winID == 0 {
@@ -345,8 +327,11 @@ func TestRemoteDesktopAppFocusAndOpenWithAsyncUIUpdates(t *testing.T) {
 		waitUntilOnAsyncUI(t, ah, func() bool {
 			return st.appStage.appBusyLabel == "" && !st.appLib.appModeHome && st.appLib.activeAppWindow != nil
 		})
-		if mock.count("remotehost.capture.start") != 0 {
-			t.Fatalf("expected 0 duplicate remotehost.capture.start calls when virtual display capture is already busy, got %d", mock.count("remotehost.capture.start"))
+		mock.mu.Lock()
+		starts := mock.starts
+		mock.mu.Unlock()
+		if starts != 0 {
+			t.Fatalf("a second capture started while one is on its way: %d", starts)
 		}
 		if mock.count("remotehost.window.focus") != 1 {
 			t.Fatalf("expected remotehost.window.focus called once, got %d", mock.count("remotehost.window.focus"))

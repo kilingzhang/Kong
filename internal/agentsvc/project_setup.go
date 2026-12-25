@@ -58,22 +58,27 @@ type borrowedProjects struct {
 	byID map[string]*BorrowedProject
 }
 
-// borrowProjectSetup asks the project's computer what the project sets up for
-// the agent that starts now. It returns nil for a project on this computer.
+// borrowProjectSetup gets what the project sets up for the agent that starts
+// now. It came along with the folder, or the project's computer is asked. It
+// returns nil for a project on this computer.
 func (s *Service) borrowProjectSetup(ctx context.Context, sess agentproto.Session, engine string) (*BorrowedProject, error) {
 	ask := s.attachedHooks().ProjectSetup
 	if sess.ProjectHost == "" || ask == nil {
 		return nil, nil
 	}
-	setup, err := ask(ctx, sess.ID, engine)
-	if err != nil {
-		return nil, fmt.Errorf("The settings of the project could not be read from its computer: %w", err)
+	setup := s.takeProjectSetup(sess.ID, engine)
+	if setup == nil {
+		asked, err := ask(ctx, sess.ID, engine)
+		if err != nil {
+			return nil, fmt.Errorf("The settings of the project could not be read from its computer: %w", err)
+		}
+		setup = &asked
 	}
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	out := &BorrowedProject{Setup: setup, SessionID: sess.ID, ProjectID: sess.ProjectID, Engine: engine, MountRoot: sess.MountRoot(), kong: program, env: make(map[string]string)}
+	out := &BorrowedProject{Setup: *setup, SessionID: sess.ID, ProjectID: sess.ProjectID, Engine: engine, MountRoot: sess.MountRoot(), kong: program, env: make(map[string]string)}
 	if ref, ok := s.store.ProjectReference(sess.ProjectID); ok {
 		out.choices = ref.Host.Hooks
 	}

@@ -149,13 +149,20 @@ pub fn make_service() -> Result<Arc<dyn Service>, Error> {
 #[derive(Default)]
 pub struct EncoderControl {
     force_keyframe: AtomicBool,
-    pending_bitrate: AtomicI64,
-    pending_max_fps: AtomicU32,
-    pending_scale_milli: AtomicU32,
+    target_bitrate: AtomicI64,
+    target_max_fps: AtomicU32,
+    target_scale_milli: AtomicU32,
+    held_until: Mutex<Option<Instant>>,
     stopped: AtomicBool,
 }
 
 impl EncoderControl {
+    pub fn new(limits: &StreamLimits) -> Self {
+        let ctrl = Self::default();
+        ctrl.set_stream_limits(limits);
+        ctrl
+    }
+
     pub fn request_keyframe(&self) {
         self.force_keyframe.store(true, Ordering::Release);
     }
@@ -164,33 +171,48 @@ impl EncoderControl {
         self.force_keyframe.swap(false, Ordering::AcqRel)
     }
 
-    pub fn set_bitrate(&self, bps: i64) {
-        self.pending_bitrate.store(bps, Ordering::Release);
+    /// Keeps the encoder from starting another picture for `ms`, because those it
+    /// made still wait for the road. Zero lets it go on at once.
+    pub fn hold(&self, ms: i64) {
+        *self.held_until.lock().unwrap() =
+            (ms > 0).then(|| Instant::now() + Duration::from_millis(ms.min(2000) as u64));
     }
 
-    pub fn take_bitrate(&self) -> Option<i64> {
-        let v = self.pending_bitrate.swap(0, Ordering::AcqRel);
-        if v > 0 { Some(v) } else { None }
+    /// Returns how long the encoder has to wait still.
+    pub fn held(&self) -> Option<Duration> {
+        let rest = (*self.held_until.lock().unwrap())?.saturating_duration_since(Instant::now());
+        (rest >= Duration::from_micros(500)).then_some(rest)
     }
 
-    pub fn set_stream_limits(&self, bps: i64, max_fps: i64, scale: f64) {
-        if bps > 0 {
-            self.pending_bitrate.store(bps, Ordering::Release);
+    /// Returns the bitrate for the next picture, whichever encoder makes it.
+    pub fn bitrate(&self) -> Option<u32> {
+        let v = self.target_bitrate.load(Ordering::Acquire);
+        (v > 0).then(|| v.clamp(300_000, 60_000_000) as u32)
+    }
+
+    /// Takes new limits. These encoders keep to a bitrate by themselves, so what
+    /// the road is good for counts beside what the viewers want at most.
+    pub fn set_stream_limits(&self, limits: &StreamLimits) {
+        if limits.bitrate_bps > 0 {
+            self.target_bitrate.store(limits.bitrate_bps, Ordering::Release);
         }
-        if max_fps > 0 {
-            self.pending_max_fps.store(max_fps.clamp(1, 144) as u32, Ordering::Release);
+        let fps = [limits.max_fps, limits.road_fps];
+        if let Some(fps) = fps.into_iter().filter(|fps| *fps > 0).min() {
+            self.target_max_fps.store(fps.clamp(1, 144) as u32, Ordering::Release);
         }
-        if scale > 0.05 && scale <= 1.0 {
-            self.pending_scale_milli.store((scale * 1000.0).round() as u32, Ordering::Release);
+        let scale = [limits.scale, limits.road_scale];
+        if let Some(scale) = scale.into_iter().filter(|scale| *scale > 0.0).reduce(f64::min) {
+            let milli = (scale.clamp(0.25, 1.0) * 1000.0).round() as u32;
+            self.target_scale_milli.store(milli, Ordering::Release);
         }
     }
 
-    pub fn take_limits(&self) -> (Option<u32>, Option<f64>) {
-        let fps = self.pending_max_fps.swap(0, Ordering::AcqRel);
-        let sm = self.pending_scale_milli.swap(0, Ordering::AcqRel);
+    /// Returns the pictures per second and the part of the full size that count
+    /// now. Zero is none.
+    pub fn screen_limits(&self) -> (u32, f64) {
         (
-            if fps > 0 { Some(fps) } else { None },
-            if sm > 0 { Some(sm as f64 / 1000.0) } else { None },
+            self.target_max_fps.load(Ordering::Acquire),
+            self.target_scale_milli.load(Ordering::Acquire) as f64 / 1000.0,
         )
     }
 
@@ -209,8 +231,8 @@ pub struct EncoderRegistry {
 }
 
 impl EncoderRegistry {
-    pub fn register(&self, id: String) -> Arc<EncoderControl> {
-        let ctrl = Arc::new(EncoderControl::default());
+    pub fn register(&self, id: String, limits: &StreamLimits) -> Arc<EncoderControl> {
+        let ctrl = Arc::new(EncoderControl::new(limits));
         self.by_id.lock().unwrap().insert(id, Arc::clone(&ctrl));
         ctrl
     }
@@ -234,15 +256,15 @@ impl EncoderRegistry {
         }
     }
 
-    pub fn set_bitrate(&self, id: &str, bps: i64) {
+    pub fn hold(&self, id: &str, ms: i64) {
         if let Some(c) = self.by_id.lock().unwrap().get(id) {
-            c.set_bitrate(bps);
+            c.hold(ms);
         }
     }
 
-    pub fn set_stream_limits(&self, id: &str, bps: i64, max_fps: i64, scale: f64) {
+    pub fn set_stream_limits(&self, id: &str, limits: &StreamLimits) {
         if let Some(c) = self.by_id.lock().unwrap().get(id) {
-            c.set_stream_limits(bps, max_fps, scale);
+            c.set_stream_limits(limits);
         }
     }
 }
@@ -325,22 +347,21 @@ enum ActiveVideoEncoder {
 }
 
 impl ActiveVideoEncoder {
-    fn open(opts: &CaptureOptions, w: u32, h: u32, fps: u32) -> Self {
+    fn open(opts: &CaptureOptions, w: u32, h: u32, fps: u32, bps: u32) -> Self {
         if opts.codec == Codec::CodecJPEG || opts.mode == CaptureMode::CaptureSnapshot {
             return Self::Jpeg {
                 quality: if opts.quality > 0.0 { opts.quality } else { 0.85 },
             };
         }
-        let base_bps: u32 = if opts.preset == "high" { 12_000_000 } else { 6_000_000 };
         let sig = nvidia_device_signature();
         let kind = probe_cache().lock().unwrap().select_backend(&sig, Instant::now(), |cand, _timeout| {
             match cand {
                 EncoderBackendKind::Nvenc => {
-                    let spec = NvencInitSpec::build(opts.codec, w, h, fps, base_bps, opts.chroma444);
+                    let spec = NvencInitSpec::build(opts.codec, w, h, fps, bps, opts.chroma444);
                     NvencSession::probe_and_open(spec).is_ok()
                 }
                 EncoderBackendKind::Vaapi => {
-                    VaapiEncoder::probe_and_open(opts.codec, w, h, fps, base_bps).is_ok()
+                    VaapiEncoder::probe_and_open(opts.codec, w, h, fps, bps).is_ok()
                 }
                 EncoderBackendKind::OpenH264 => OpenH264Encoder::probe_library().is_ok(),
             }
@@ -348,19 +369,19 @@ impl ActiveVideoEncoder {
 
         match kind {
             EncoderBackendKind::Nvenc => {
-                let spec = NvencInitSpec::build(opts.codec, w, h, fps, base_bps, opts.chroma444);
+                let spec = NvencInitSpec::build(opts.codec, w, h, fps, bps, opts.chroma444);
                 if let Ok(s) = NvencSession::probe_and_open(spec) {
                     return Self::Nvenc(s);
                 }
             }
             EncoderBackendKind::Vaapi => {
-                if let Ok(v) = VaapiEncoder::probe_and_open(opts.codec, w, h, fps, base_bps) {
+                if let Ok(v) = VaapiEncoder::probe_and_open(opts.codec, w, h, fps, bps) {
                     return Self::Vaapi(v);
                 }
             }
             EncoderBackendKind::OpenH264 => {}
         }
-        if let Ok(oh) = OpenH264Encoder::new(w, h, fps, base_bps) {
+        if let Ok(oh) = OpenH264Encoder::new(w, h, fps, bps) {
             return Self::OpenH264(oh);
         }
         Self::Jpeg { quality: 0.85 }
@@ -474,6 +495,9 @@ struct LinuxCaptureIter {
     audio_rx: Option<Receiver<Frame>>,
     x11_cap: Option<X11Capturer>,
     encoder: Option<ActiveVideoEncoder>,
+    /// The size and the bitrate the encoder has been told.
+    size: (u32, u32),
+    bitrate: u32,
     pacer: XDamagePacer,
     pending_idr: bool,
     bgra: Vec<u8>,
@@ -539,14 +563,22 @@ impl Iterator for LinuxCaptureIter {
                 self.pending_idr = true;
                 self.pacer.request_keyframe();
             }
-            let (lim_fps, lim_scale) = self.ctrl.take_limits();
-            if lim_fps.is_some() || lim_scale.is_some() {
-                self.pacer.update_limits(lim_fps.unwrap_or(0), lim_scale.unwrap_or(1.0));
-            }
-            if let Some(bps) = self.ctrl.take_bitrate() {
-                if let Some(ref mut enc) = self.encoder {
-                    enc.set_bitrate(bps as u32);
+            let (fps, scale) = self.ctrl.screen_limits();
+            self.pacer.update_limits(fps, scale);
+            let preset = if self.opts.preset == "high" { 12_000_000 } else { 6_000_000 };
+            let bitrate = self.ctrl.bitrate().unwrap_or(preset);
+            if let Some(ref mut enc) = self.encoder {
+                if bitrate != self.bitrate {
+                    enc.set_bitrate(bitrate);
+                    self.bitrate = bitrate;
                 }
+            }
+
+            // The screen goes on changing meanwhile, and the picture after a hold
+            // shows its newest state.
+            if let Some(rest) = self.ctrl.held() {
+                std::thread::sleep(rest.min(Duration::from_millis(4)));
+                continue;
             }
 
             let now = Instant::now();
@@ -568,16 +600,17 @@ impl Iterator for LinuxCaptureIter {
             };
             let cap_delay_us = cap_start.elapsed().as_micros() as i64;
 
-            if self.encoder.is_none() {
-                let scale = self.pacer.scale();
-                let target_w = ((w as f64) * scale).round().max(16.0) as u32;
-                let target_h = ((h as f64) * scale).round().max(16.0) as u32;
+            let scaled = |v: u32| ((v as f64) * self.pacer.scale()).round().max(16.0) as u32;
+            let size = (scaled(w), scaled(h));
+            if self.encoder.is_none() || size != self.size {
                 self.encoder = Some(ActiveVideoEncoder::open(
                     &self.opts,
-                    target_w,
-                    target_h,
+                    size.0,
+                    size.1,
                     self.pacer.effective_fps(),
+                    bitrate,
                 ));
+                (self.size, self.bitrate) = (size, bitrate);
             }
             let force_idr = std::mem::take(&mut self.pending_idr);
             if force_idr {
@@ -644,8 +677,9 @@ impl Service for LinuxHostService {
         _ctx: &Context,
         encoder_id: String,
         opts: CaptureOptions,
+        limits: StreamLimits,
     ) -> Stream<Result<Frame, Error>> {
-        let ctrl = self.encoders.register(encoder_id.clone());
+        let ctrl = self.encoders.register(encoder_id.clone(), &limits);
         let start_time = Instant::now();
         let (audio_handle, audio_rx) = if opts.capture_audio && opts.mode == CaptureMode::CaptureLive {
             let (tx, rx) = mpsc::sync_channel(16);
@@ -674,6 +708,8 @@ impl Service for LinuxHostService {
             audio_rx,
             x11_cap: None,
             encoder: None,
+            size: (0, 0),
+            bitrate: 0,
             pacer: XDamagePacer::new(fps),
             pending_idr: true,
             bgra: Vec::new(),
@@ -686,8 +722,8 @@ impl Service for LinuxHostService {
         Ok(())
     }
 
-    fn set_bitrate(&self, _ctx: &Context, encoder_id: String, bps: i64) -> Result<(), Error> {
-        self.encoders.set_bitrate(&encoder_id, bps);
+    fn hold(&self, _ctx: &Context, encoder_id: String, ms: i64) -> Result<(), Error> {
+        self.encoders.hold(&encoder_id, ms);
         Ok(())
     }
 
@@ -695,11 +731,9 @@ impl Service for LinuxHostService {
         &self,
         _ctx: &Context,
         encoder_id: String,
-        bps: i64,
-        max_fps: i64,
-        scale: f64,
+        limits: StreamLimits,
     ) -> Result<(), Error> {
-        self.encoders.set_stream_limits(&encoder_id, bps, max_fps, scale);
+        self.encoders.set_stream_limits(&encoder_id, &limits);
         Ok(())
     }
 
@@ -898,6 +932,23 @@ fn _keep_png_imported() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encoder_made_later_or_again_gets_the_newest_limits() {
+        let ctrl = EncoderControl::default();
+        assert_eq!((ctrl.bitrate(), ctrl.screen_limits()), (None, (0, 0.0)));
+        ctrl.set_stream_limits(&StreamLimits {
+            bitrate_bps: 2_400_000, max_fps: 60, scale: 1.0, road_fps: 20, road_scale: 0.75,
+        });
+        for _ in 0..2 {
+            assert_eq!((ctrl.bitrate(), ctrl.screen_limits()), (Some(2_400_000), (20, 0.75)));
+        }
+        // What the viewers want counts where the road is good for more.
+        let ctrl = EncoderControl::new(&StreamLimits {
+            bitrate_bps: 100_000, max_fps: 24, scale: 0.5, road_fps: 60, road_scale: 1.0,
+        });
+        assert_eq!((ctrl.bitrate(), ctrl.screen_limits()), (Some(300_000), (24, 0.5)));
+    }
 
     #[test]
     fn hardware_probe_fallback_chain_and_10min_cache_and_nvidia_invalidation() {

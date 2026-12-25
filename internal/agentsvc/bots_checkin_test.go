@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,36 +49,46 @@ func newPrimaryEnv(t *testing.T, sys *fakeSystemOne, lang string) *botEnv {
 	return env
 }
 
-// checkInSession is where the primary bot wakes, once it has.
-func (e *botEnv) checkInSession(t *testing.T) agentproto.Session {
-	t.Helper()
-	var out []agentproto.Session
-	for _, sess := range e.svc.store.Snapshot().Sessions {
-		if sess.IsBotCheckIn() {
-			out = append(out, sess)
-		}
-	}
-	if len(out) != 1 {
-		t.Fatalf("check-in sessions = %d, want 1", len(out))
-	}
-	return out[0]
-}
-
-// checkedIn moves the clock, waits for the wake-up it brings to be over, and
-// returns what woke the bot.
+// checkedIn moves the clock and returns the check-in that brings.
 func (e *botEnv) checkedIn(t *testing.T, d time.Duration) agentproto.SystemEventEnvelope {
 	t.Helper()
-	n, at := len(e.driver.allPrompts()), e.view(t, e.bot.ID).CheckedInAtMs
+	n := len(e.driver.allPrompts())
 	e.later(d)
-	botWait(t, "a wake-up", func() bool { return e.view(t, e.bot.ID).CheckedInAtMs > at && len(e.driver.allPrompts()) > n })
-	waitForSessionIdle(t, e.svc, e.checkInSession(t).ID)
-	time.Sleep(60 * time.Millisecond) // the turn settles
-	ev, ok := agentproto.ParseSystemEventPrompt(e.driver.allPrompts()[n])
+	p := e.waitPrompts(t, n+1)[n]
+	ev, ok := agentproto.ParseSystemEventPrompt(p)
 	if !ok || ev.Kind != agentproto.TurnItemSourceBotCheckIn {
-		t.Fatalf("woke with %q", e.driver.allPrompts()[n])
+		t.Fatalf("woke with %q", p)
 	}
 	return ev
 }
+
+// writes sends the bot a message the way the app does, and waits for the answer.
+func (e *botEnv) writes(t *testing.T, text string) {
+	t.Helper()
+	n := len(e.driver.allPrompts())
+	if _, err := e.svc.StartTurnWithClientMessageID(context.Background(), e.bot.ChatSessionID, text, agentproto.TurnOptions{}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	e.waitPrompts(t, n+1)
+}
+
+// asksUser has the user's session wait for their yes to a command, until
+// answer is called.
+func (e *botEnv) asksUser(command string) (answer func()) {
+	r := &e.svc.reqs
+	r.reqMu.Lock()
+	defer r.reqMu.Unlock()
+	r.pendingReqs["req-1"] = &pendingRequestEntry{cancelCh: make(chan struct{}), req: agentproto.PendingRequest{
+		ID: "req-1", Kind: agentproto.PendingRequestCommandExecution, SessionID: e.work.ID, Command: command,
+	}}
+	return func() {
+		r.reqMu.Lock()
+		delete(r.pendingReqs, "req-1")
+		r.reqMu.Unlock()
+	}
+}
+
+var quietTurn = botTurnStep{report: &agentproto.BotReport{Status: agentproto.BotReportQuiet}}
 
 func TestPrimaryBotSaysHelloAndSuggestsABrief(t *testing.T) {
 	for lang, brief := range map[string]string{"en": "Morning brief", "zh-Hans": "晨间简报"} {
@@ -112,238 +123,407 @@ func TestPrimaryBotSaysHelloAndSuggestsABrief(t *testing.T) {
 	}
 }
 
-// everyTime lets the bot wake at every look, whether or not anything happened.
-func (e *botEnv) everyTime(t *testing.T) {
-	t.Helper()
-	c := agentproto.BotCheckIn{IdleMinutes: agentproto.MinBotCheckInMinutes}
-	if _, err := e.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: e.bot.ID, CheckIn: &c}); err != nil {
-		t.Fatalf("UpsertBot: %v", err)
-	}
-}
-
-// With nothing new the bot sleeps on at no cost, but not for longer than the
-// user allows, and System One judges what happened before it wakes.
-func TestCheckInSleepsWhileNothingHappens(t *testing.T) {
-	sys := &fakeSystemOne{scores: map[string]float64{"wake": 0.1}}
-	env := newPrimaryEnv(t, sys, "en")
-	env.checkedIn(t, 30*time.Minute) // its first wake-up
-	env.later(30 * time.Minute)
-	env.noPrompts(t, 2, "nothing happened")
-	if n := len(sys.asked()); n != 0 {
-		t.Fatalf("System One was asked %d times with nothing new", n)
-	}
-
-	env.setWork(t, finishedTurn("turn-1", "Rewrote the release script."))
-	env.later(30 * time.Minute)
-	botWait(t, "System One", func() bool { return len(sys.asked()) == 1 })
-	env.noPrompts(t, 2, "what System One says can wait")
-	mustContain(t, "what System One was asked", sys.asked()[0], `"event":"session_finished"`, "Rewrote the release script.")
-	env.later(30 * time.Minute)
-	env.noPrompts(t, 2, "the same news again")
-
-	// Two hours after the last wake-up it wakes without asking.
-	ev := env.checkedIn(t, 30*time.Minute)
-	mustContain(t, "the wake-up", ev.Body, "finished: Rewrote the release script.")
-	if n := len(sys.asked()); n != 1 {
-		t.Fatalf("System One was asked %d times, want 1", n)
-	}
-
-	sys.mu.Lock()
-	sys.scores["wake"] = 0.9
-	sys.mu.Unlock()
-	env.later(time.Minute)
-	env.setWork(t, failedTurn("turn-2", "exit status 1"))
-	env.tick()
-	ev = env.checkedIn(t, botCheckInNudgeGap)
-	mustContain(t, "the early wake-up", ev.Body, "failed: exit status 1")
-
-	_, err := env.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: env.bot.ID, CheckIn: &agentproto.BotCheckIn{IdleMinutes: 1}})
-	wantInvalid(t, err, "check_in.idle_minutes")
-}
-
-// Without System One whatever is new wakes the bot at its next look.
-func TestCheckInWithoutSystemOneWakesForNews(t *testing.T) {
+// A whole day minute by minute: a check-in at each of its times, none by night,
+// and one after the computer slept through a time.
+func TestCheckInsOfADay(t *testing.T) {
 	env := newPrimaryEnv(t, nil, "en")
-	env.checkedIn(t, 30*time.Minute)
-	env.later(30 * time.Minute)
-	env.noPrompts(t, 2, "nothing happened")
-	env.setWork(t, finishedTurn("turn-1", "Done."))
-	env.checkedIn(t, 30*time.Minute)
-}
-
-// Every half hour the primary bot wakes beside its chat, starting fresh, and
-// the chat hears only what it has to say.
-func TestCheckInWakesFreshBesideTheChat(t *testing.T) {
-	env := newPrimaryEnv(t, nil, "en")
-	env.everyTime(t)
-	env.later(29 * time.Minute)
-	env.noPrompts(t, 1, "before the half hour")
-
-	env.driver.push(botTurnStep{reply: "Nothing to do.", report: &agentproto.BotReport{Status: agentproto.BotReportQuiet}})
-	ev := env.checkedIn(t, time.Minute)
-	mustContain(t, "the wake-up", ev.Body, "Go through your HEARTBEAT.md")
-	beat := env.checkInSession(t)
-	if beat.ID == env.bot.ChatSessionID || beat.BotID != env.bot.ID || beat.RuntimeMode != agentproto.RuntimeModeFullAccess {
-		t.Fatalf("check-in session = %+v", beat)
-	}
-	block, ok := env.svc.botTurnBlock(beat)
-	if !ok {
-		t.Fatal("the bot is not itself where it wakes")
-	}
-	mustContain(t, "the block of a wake-up", block, "# HEARTBEAT.md\n", "- Look for sessions on all their computers that are stuck, failing, or waiting on them.", "This is where you work on your own")
-	chatBlock, _ := env.svc.botTurnBlock(env.chat(t))
-	mustContain(t, "the chat's block", chatBlock, "Stay with the user", "HEARTBEAT.md is your checklist")
-	if strings.Contains(chatBlock, "# HEARTBEAT.md\n") {
-		t.Fatalf("the checklist is for waking up:\n%s", chatBlock)
-	}
-	if strings.Contains(block, "Stay with the user") {
-		t.Fatalf("a wake-up keeps nobody waiting:\n%s", block)
-	}
-	if len(env.events(agentproto.BotEventReport)) != 0 || env.chat(t).HasUnread {
-		t.Fatal("a quiet wake-up reached the chat")
-	}
-
-	said := &agentproto.BotReport{Status: agentproto.BotReportNeedsYou}
-	env.driver.push(botTurnStep{reply: "The release script failed.", report: said})
-	env.checkedIn(t, 30*time.Minute)
-	botWait(t, "the message in the chat", func() bool { return len(env.events(agentproto.BotEventReport)) == 1 })
-	if r := env.events(agentproto.BotEventReport)[0].Bot; r.Text != "The release script failed." || !env.chat(t).HasUnread {
-		t.Fatalf("report = %+v", r)
-	}
-	if again := env.checkInSession(t); again.ID != beat.ID {
-		t.Fatalf("a second session %s beside %s", again.ID, beat.ID)
-	}
-	env.driver.mu.Lock()
-	var opened []string
-	for _, cfg := range env.driver.opened {
-		if cfg.SessionID == beat.ID {
-			opened = append(opened, cfg.ResumeNativeThreadID)
+	var at []string
+	step := func(d time.Duration) {
+		env.driver.push(quietTurn)
+		n := len(env.driver.allPrompts())
+		env.later(d)
+		time.Sleep(time.Millisecond)
+		m := env.svc.bots
+		m.mu.Lock()
+		starting := m.checkInStateLocked(env.bot.ID).busy
+		m.mu.Unlock()
+		if starting || env.svc.hasActiveOrStartingTurn(env.bot.ChatSessionID) || len(env.driver.allPrompts()) > n {
+			env.waitPrompts(t, n+1)
+			botWait(t, "the check-in to settle", func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				return !m.checkInStateLocked(env.bot.ID).busy
+			})
+			at = append(at, env.clock.Now().Format("15:04"))
+			return
 		}
+		env.driver.mu.Lock()
+		env.driver.steps = nil
+		env.driver.mu.Unlock()
 	}
-	env.driver.mu.Unlock()
-	if len(opened) != 2 || opened[0] != "" || opened[1] != "" {
-		t.Fatalf("each wake-up starts fresh, resumed %q", opened)
+	for range 24 * 60 {
+		step(time.Minute)
 	}
-	chatBlock, _ = env.svc.botTurnBlock(env.chat(t))
-	mustContain(t, "what the chat knows it said", chatBlock, "What you wrote in your chat on your own lately", "The release script failed.")
-
-	env.driver.push(botTurnStep{reply: "The release script failed.", report: said})
-	env.checkedIn(t, 30*time.Minute)
-	if n := len(env.events(agentproto.BotEventReport)); n != 1 {
-		t.Fatalf("the same words again: %d messages", n)
+	if want := []string{"09:30", "13:30", "17:30", "21:30"}; !slices.Equal(at, want) {
+		t.Fatalf("checked in at %v, want %v", at, want)
 	}
-
-	if err := env.svc.DeleteBot(context.Background(), env.bot.ID); err != nil {
-		t.Fatalf("DeleteBot: %v", err)
+	// Asleep from 9:00 to 14:40: one check-in, for the last time that passed.
+	at = nil
+	step(5*time.Hour + 40*time.Minute)
+	for range 30 {
+		step(time.Minute)
 	}
-	if _, _, ok := env.svc.store.FindSession(beat.ID); ok {
-		t.Fatal("the session a deleted bot woke in stayed")
+	if want := []string{"14:40"}; !slices.Equal(at, want) {
+		t.Fatalf("after sleep it checked in at %v, want %v", at, want)
+	}
+	// Asleep until long after the last time: that one is over.
+	at = nil
+	step(10 * time.Hour) // 01:10
+	if len(at) != 0 {
+		t.Fatalf("a check-in in the night at %v", at)
+	}
+	v := env.view(t, env.bot.ID)
+	if len(env.events(agentproto.BotEventReport)) != 5 || v.UnreadCount != 0 {
+		t.Fatalf("quiet check-ins left %d reports and %d unread", len(env.events(agentproto.BotEventReport)), v.UnreadCount)
 	}
 }
 
-func TestCheckInWakesEarlyForTrouble(t *testing.T) {
+// A check-in is a turn of the chat, and what it says is a message of the bot.
+func TestCheckInSpeaksInTheChat(t *testing.T) {
 	env := newPrimaryEnv(t, nil, "en")
-	env.everyTime(t)
-	env.setWork(t, finishedTurn("turn-1", "Rewrote the release script."))
+	env.driver.push(botTurnStep{reply: "Your train is at five, so leave by four.", report: &agentproto.BotReport{Status: agentproto.BotReportMessage}})
+	ev := env.checkedIn(t, 30*time.Minute)
+	mustContain(t, "the check-in", ev.Body, "the conversation above", "your HEARTBEAT.md", `bot_report with "quiet"`)
+	botWait(t, "the message", func() bool { return env.view(t, env.bot.ID).LatestText == "Your train is at five, so leave by four." })
+	block, _ := env.svc.botTurnBlock(env.chat(t))
+	mustContain(t, "the chat's block", block, "# HEARTBEAT.md\n", "- Look for sessions on all their computers")
+
+	// It wrote at 9:30 and got no answer: another own message at 12:00 would
+	// put the check-in at 13:30 too close, so that one is left out.
+	env.clock.Advance(150 * time.Minute)
+	env.svc.noteBotMessage(env.bot.Bot, botMessageNote{text: "And pack an umbrella.", own: true})
+	n := len(env.driver.allPrompts())
+	env.later(90 * time.Minute)
+	env.later(time.Hour)
+	env.noPrompts(t, n, "two messages without an answer")
+	// Once they answered the next one comes, but not while they are talking.
+	env.clock.Advance(2*time.Hour + 58*time.Minute) // 17:28
+	env.writes(t, "thanks!")
+	n = len(env.driver.allPrompts())
+	env.later(3 * time.Minute)
+	env.noPrompts(t, n, "in the middle of talking")
+	env.checkedIn(t, 3*time.Minute)
+}
+
+func TestCheckInWaitsForTheChat(t *testing.T) {
+	env := newPrimaryEnv(t, nil, "en")
+	hold := make(chan struct{})
+	env.driver.push(botTurnStep{reply: "Painted.", hold: hold})
+	if _, _, err := env.svc.StartTurnWithOptions(context.Background(), env.bot.ChatSessionID, "Paint the shed", agentproto.TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	env.later(35 * time.Minute)
+	env.noPrompts(t, 2, "while it is at work")
+	close(hold)
+	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	env.later(10 * time.Minute)
-	env.noPrompts(t, 1, "a finished session waits for the half hour")
-	env.setWork(t, failedTurn("turn-2", "exit status 1"))
-	env.tick()
-	env.noPrompts(t, 1, "a failure just now")
-	ev := env.checkedIn(t, botCheckInNudgeDelay)
-	mustContain(t, "the wake-up", ev.Body, "failed: exit status 1", "finished: Rewrote the release script.")
-	if strings.Index(ev.Body, "exit status 1") > strings.Index(ev.Body, "Rewrote") {
-		t.Fatalf("what is urgent comes first:\n%s", ev.Body)
-	}
-	if ev := env.checkedIn(t, 30*time.Minute); strings.Contains(ev.Body, "exit status 1") {
-		t.Fatalf("the same events again:\n%s", ev.Body)
-	}
-
-	if _, err := env.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: env.bot.ID, CheckIn: &agentproto.BotCheckIn{Off: true}}); err != nil {
-		t.Fatalf("UpsertBot: %v", err)
-	}
-	env.setWork(t, failedTurn("turn-3", "exit status 2"))
-	env.tick()
-	env.later(5 * time.Hour)
-	env.noPrompts(t, 3, "check-ins turned off")
+	mustContain(t, "the check-in after the work", env.waitPrompts(t, 3)[2], "Check in on the user")
 }
 
-// Nothing to go through costs nothing, and nights stay quiet.
-func TestCheckInSkipsAnEmptyChecklistAndTheNight(t *testing.T) {
+// A check-in that cannot start is tried again, and gives up with its time.
+func TestCheckInTriesAgain(t *testing.T) {
 	env := newPrimaryEnv(t, nil, "en")
-	writeBotFile(t, env.svc, env.bot.ID, agentproto.BotFileHeartbeat, "# HEARTBEAT.md\n\n<!-- nothing\nyet -->\n\n## Later\n\n- \n- [ ]\n")
-	env.later(2 * time.Hour) // 11:00
-	env.noPrompts(t, 1, "an empty checklist, which the bot does not get again")
-
-	writeBotFile(t, env.svc, env.bot.ID, agentproto.BotFileHeartbeat, "# HEARTBEAT.md\n\n- Watch the release.\n")
-	env.later(11 * time.Hour) // 22:00
-	env.noPrompts(t, 1, "at night")
-	env.later(9*time.Hour + 59*time.Minute)
-	env.noPrompts(t, 1, "still night")
-	env.checkedIn(t, time.Minute) // 08:00
+	env.driver.push(botTurnStep{startErr: errors.New("engine unavailable")})
+	env.later(30 * time.Minute)
+	m := env.svc.bots
+	botWait(t, "the failed start", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return !m.checkInStateLocked(env.bot.ID).retry.IsZero()
+	})
+	n := len(env.driver.allPrompts())
+	env.later(time.Minute)
+	env.noPrompts(t, n, "right after a failed start")
+	env.checkedIn(t, botCheckInRetry)
 }
 
-// Every bot wakes on its own list, and only while it has one. A bot that
-// hears nothing about sessions wakes once the longest sleep is over.
-func TestEveryBotWakesOnItsOwnList(t *testing.T) {
+// Which bots check in, and when, is the user's to say.
+func TestCheckInTimes(t *testing.T) {
 	env := newBotEnv(t, nil)
-	woke := func() int64 { return env.view(t, env.bot.ID).CheckedInAtMs }
-	env.later(3 * time.Hour) // 12:00
-	env.noPrompts(t, 0, "a new bot has nothing to check")
+	env.later(40 * time.Minute)
+	env.noPrompts(t, 0, "a bot nobody ever wrote to, with nothing on its list")
 
 	writeBotFile(t, env.svc, env.bot.ID, agentproto.BotFileHeartbeat, "# HEARTBEAT.md\n\n- Look at the release page.\n")
-	env.driver.push(botTurnStep{reply: "The release page is up.", report: &agentproto.BotReport{Status: agentproto.BotReportMessage}})
-	env.later(30 * time.Minute)
-	botWait(t, "its first wake-up", func() bool { return woke() > 0 && len(env.events(agentproto.BotEventReport)) == 1 })
-	env.waitPrompts(t, 1)
-	mustContain(t, "what woke it", env.driver.lastPrompt(), "Go through your HEARTBEAT.md")
-	first := woke()
+	set := func(c agentproto.BotCheckIn) {
+		t.Helper()
+		if _, err := env.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: env.bot.ID, CheckIn: &c}); err != nil {
+			t.Fatalf("UpsertBot: %v", err)
+		}
+	}
+	set(agentproto.BotCheckIn{Times: []string{"18:00", "7:05", "11:00", "11:00"}})
+	if got := env.view(t, env.bot.ID).CheckIn.Times; !slices.Equal(got, []string{"07:05", "11:00", "18:00"}) {
+		t.Fatalf("times = %v", got)
+	}
+	env.driver.push(quietTurn)
+	env.checkedIn(t, 80*time.Minute) // 11:00
+	set(agentproto.BotCheckIn{Off: true})
+	n := len(env.driver.allPrompts())
+	env.later(7 * time.Hour)
+	env.noPrompts(t, n, "check-ins turned off")
+}
 
-	env.later(90 * time.Minute)
-	env.noPrompts(t, 1, "before two hours are up")
-	env.later(30 * time.Minute)
-	botWait(t, "the next wake-up", func() bool { return woke() > first })
+// Tapping the bot's face has it look now, and always gets an answer.
+func TestCheckInNow(t *testing.T) {
+	env := newPrimaryEnv(t, nil, "en")
+	if err := env.svc.CheckBotIn("nobody"); !errors.Is(err, agentproto.ErrBotNotFound) {
+		t.Fatalf("CheckBotIn(nobody) = %v", err)
+	}
+	for range 3 {
+		if err := env.svc.CheckBotIn(env.bot.ID); err != nil {
+			t.Fatalf("CheckBotIn: %v", err)
+		}
+	}
+	prompts := env.waitPrompts(t, 2)
+	mustContain(t, "what it is told", prompts[1], "pat on the head", "always answer")
+	env.noPrompts(t, 2, "tapping again and again")
+}
 
-	// The primary bot's sessions are not this bot's news.
+// A pat leaves its line on every device and has the bot look, or only the line
+// when it does not check in.
+func TestPatBot(t *testing.T) {
+	env := newPrimaryEnv(t, nil, "en")
+	if err := env.svc.PatBot(agentproto.BotPatInput{ID: "nobody"}); !errors.Is(err, agentproto.ErrBotNotFound) {
+		t.Fatalf("PatBot(nobody) = %v", err)
+	}
+	at := env.svc.currentTime().UnixMilli()
+	for range 2 {
+		if err := env.svc.PatBot(agentproto.BotPatInput{ID: env.bot.ID, AtMs: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pats := env.svc.ListBots().Bots[0].Pats; !slices.Equal(pats, []int64{at}) {
+		t.Errorf("the pats are %v", pats)
+	}
+	mustContain(t, "what it is told", env.waitPrompts(t, 2)[1], "pat on the head")
+
+	if _, err := env.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: env.bot.ID, CheckIn: &agentproto.BotCheckIn{Off: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.PatBot(agentproto.BotPatInput{ID: env.bot.ID, AtMs: at - 60_000}); err != nil {
+		t.Fatal(err)
+	}
+	if pats := env.svc.ListBots().Bots[0].Pats; len(pats) != 2 {
+		t.Errorf("the pats are %v", pats)
+	}
+	env.noPrompts(t, 2, "a pat with check-ins off")
+}
+
+// newTriageEnv is a primary bot whose engine sorts the news with answer.
+func newTriageEnv(t *testing.T, answer string) (*botEnv, *talkingDriver) {
+	t.Helper()
+	env := newPrimaryEnv(t, nil, "en")
+	alone := false // its mood and its diary ask questions too
+	if _, err := env.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: env.bot.ID, Companion: &alone}); err != nil {
+		t.Fatal(err)
+	}
+	d := &talkingDriver{botScriptDriver: env.driver, side: answer, promise: "NO", asked: make(chan string, 200)}
+	env.svc.RegisterDriver(d)
+	return env, d
+}
+
+func (e *botEnv) news() (inbox, later int) {
+	m := e.svc.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.checkInStateLocked(e.bot.ID)
+	if st.sorting {
+		return -1, -1
+	}
+	return len(st.Inbox), len(st.Events)
+}
+
+func TestNewsIsSorted(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		wakes        bool
+	}{
+		{"work", `[{"n":1,"action":"work"}]`, true},
+		{"worth knowing now", `[{"n":1,"action":"notify","interrupt":true}]`, true},
+		{"worth knowing", `[{"n":1,"action":"notify"}]`, false},
+		{"nothing", `[{"n":1,"action":"ignore","interrupt":true}]`, false},
+		{"no answer", `I cannot say`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env, d := newTriageEnv(t, c.answer)
+			env.setWork(t, failedTurn("turn-1", "exit status 1"))
+			env.tick()
+			env.noPrompts(t, 1, "a burst may still go on")
+			if len(d.asked) != 0 {
+				t.Fatal("asked before the burst was over")
+			}
+			env.later(botTriageDelay)
+			mustContain(t, "the question", <-d.asked, `1. Session "Fix release script"`, "failed: exit status 1")
+			if c.wakes {
+				ev, _ := agentproto.ParseSystemEventPrompt(env.waitPrompts(t, 2)[1])
+				mustContain(t, "the news", ev.Body, "failed: exit status 1", "session_read")
+			}
+			botWait(t, "the news to be sorted", func() bool { inbox, _ := env.news(); return inbox == 0 })
+			if !c.wakes {
+				env.noPrompts(t, 1, "news that can wait")
+				ev := env.checkedIn(t, 30*time.Minute)
+				mustContain(t, "the check-in", ev.Body, "This happened in their sessions", "failed: exit status 1")
+			}
+			if _, later := env.news(); later != 0 {
+				t.Fatalf("%d pieces of news left over", later)
+			}
+		})
+	}
+}
+
+// Nothing is lost, whatever happens while news is sorted, and nothing old is told.
+func TestNewsIsNeitherLostNorOld(t *testing.T) {
+	env, d := newTriageEnv(t, `[{"n":1,"action":"ignore"}]`)
+	d.hold = make(chan struct{})
+	env.setWork(t, finishedTurn("turn-1", "Wrote the script."))
+	env.tick()
+	env.later(botTriageDelay)
+	<-d.asked
+	env.setWork(t, failedTurn("turn-2", "exit status 2"))
+	env.tick()
+	close(d.hold)
+	botWait(t, "the first answer", func() bool { inbox, later := env.news(); return inbox == 1 && later == 0 })
+	env.later(botTriageDelay)
+	mustContain(t, "the second question", <-d.asked, "exit status 2")
+	botWait(t, "the second answer", func() bool { inbox, later := env.news(); return inbox == 0 && later == 1 })
+
+	// A question they answered themselves is no news.
+	env.setWork(t, func(st *agentproto.Session) { st.Status, st.LastError = "", "" })
+	answer := env.asksUser("rm -r build")
+	env.tick()
+	answer()
+	env.tick()
+	env.later(botTriageDelay)
+	botWait(t, "it to be dropped", func() bool { inbox, later := env.news(); return inbox == 0 && later == 0 })
+	if len(d.asked) != 0 {
+		t.Fatalf("asked about it: %s", <-d.asked)
+	}
+}
+
+func TestNewsWaitsForTheMorning(t *testing.T) {
+	env, d := newTriageEnv(t, `[{"n":1,"action":"work","interrupt":true}]`)
+	env.driver.push(quietTurn)
+	env.checkedIn(t, 30*time.Minute)
+	env.driver.push(quietTurn)
+	env.checkedIn(t, 12*time.Hour) // 21:30
+	env.later(90 * time.Minute)    // 23:00
+	n := len(env.driver.allPrompts())
 	env.setWork(t, failedTurn("turn-1", "exit status 1"))
 	env.tick()
-	env.later(botCheckInNudgeGap)
-	env.noPrompts(t, 2, "another bot does not hear about sessions")
+	env.later(botTriageDelay)
+	env.noPrompts(t, n, "at night")
+	if len(d.asked) != 0 {
+		t.Fatal("asked the model about something that waits anyway")
+	}
+	ev := env.checkedIn(t, 10*time.Hour+28*time.Minute+30*time.Second) // 09:30
+	mustContain(t, "the first check-in", ev.Body, "exit status 1")
+
+	// While they are up and talking it does not wait.
+	env.clock.Advance(14 * time.Hour) // 23:30
+	env.tick()
+	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+	env.writes(t, "still up")
+	for len(d.asked) > 0 {
+		<-d.asked
+	}
+	env.setWork(t, failedTurn("turn-2", "exit status 2"))
+	env.tick()
+	env.later(botTriageDelay)
+	// What they just wrote may raise a question of its own first.
+	for giveUp := time.After(5 * time.Second); ; {
+		select {
+		case q := <-d.asked:
+			if strings.Contains(q, "exit status 2") {
+				return
+			}
+		case <-giveUp:
+			t.Fatal("nobody asked about exit status 2")
+		}
+	}
 }
 
-// What the bot starts where it wakes reports to its chat, in the bot's mode,
-// whatever it asks for.
-func TestCheckInWorkReportsToTheChat(t *testing.T) {
-	env := newPrimaryEnv(t, nil, "en")
-	var startErr error
-	env.driver.push(botTurnStep{reply: "Started.", report: &agentproto.BotReport{Status: agentproto.BotReportQuiet}, during: func(id string) {
-		_, startErr = env.svc.HandleSessionStartMCP(context.Background(), id, json.RawMessage(`{"title":"Check the build","prompt":"Check the build.","runtime_mode":"workspace-write"}`))
-	}})
-	env.driver.push(botTurnStep{reply: "The build is fine.", hold: make(chan struct{})})
-	env.later(30 * time.Minute)
-	var work agentproto.Session
-	botWait(t, "the work", func() bool {
-		for _, sess := range env.svc.store.Snapshot().Sessions {
-			if sess.Title == "Check the build" {
-				work = sess
-				return true
-			}
+func TestNewsHasALimit(t *testing.T) {
+	e := &botEngine{}
+	now := time.Now()
+	for i := range maxBotSortsPerHour {
+		if !e.takeSortSlot(now) {
+			t.Fatalf("question %d refused", i)
 		}
-		return false
-	})
-	if startErr != nil {
-		t.Fatalf("session_start: %v", startErr)
 	}
-	chat := env.bot.ChatSessionID
-	if work.BotID != env.bot.ID || work.Lineage.SpawnedBySessionID != chat || work.Lineage.WakeParentSessionID != chat || work.RuntimeMode != agentproto.RuntimeModeFullAccess {
-		t.Fatalf("work = mode %q, lineage %+v", work.RuntimeMode, work.Lineage)
-	}
-	for _, args := range []string{`{"offer":true,"title":"x"}`, `{"proposal":true,"prompt":"x"}`, `{"proposal_id":"p1"}`} {
-		if _, err := env.svc.HandleSessionStartMCP(context.Background(), chat, json.RawMessage(args)); !errors.Is(err, ErrCapabilityDenied) {
-			t.Fatalf("%s = %v, want bots to offer with bot_offer", args, err)
-		}
+	if e.takeSortSlot(now) || !e.takeSortSlot(now.Add(time.Hour)) {
+		t.Fatal("the limit counts the last hour")
 	}
 }
+
+// Sessions an older Kong woke bots in are gone after an update.
+func TestOldCheckInSessionsAreRemoved(t *testing.T) {
+	env := newBotEnv(t, nil)
+	sess, _, err := env.svc.CreateSessionWithContext(context.Background(), agentproto.CreateSessionOptions{
+		ProjectID: env.chat(t).ProjectID, Title: "Watcher", BotID: env.bot.ID, Lineage: &agentproto.SessionLineage{Kind: oldCheckInKind},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.svc.dropOldCheckIns()
+	if _, _, ok := env.svc.store.FindSession(sess.ID); ok {
+		t.Fatal("it is still there")
+	}
+	env.chat(t)
+	if _, _, ok := env.svc.store.FindSession(env.work.ID); !ok {
+		t.Fatal("a session of the user's went with it")
+	}
+}
+
+func TestToday(t *testing.T) {
+	env, _ := newTriageEnv(t, `[{"n":1,"action":"ignore"}]`)
+	today := func(days int) agentproto.BotTodayResult {
+		t.Helper()
+		got, err := env.svc.BotToday(agentproto.BotTodayInput{ID: env.bot.ID, Days: days})
+		if err != nil {
+			t.Fatalf("BotToday: %v", err)
+		}
+		return got
+	}
+	r := env.addRoutine(t, "Morning brief", schedule(agentproto.BotTrigger{TimeOfDay: "09:10"}))
+	env.driver.push(botTurnStep{reply: "## Morning brief\n\nHere is what matters:\n- **Two** reviews wait for you.\n- CI is green."})
+	env.later(10 * time.Minute)
+	env.waitRuns(t, r.ID, 1)
+	env.driver.push(quietTurn)
+	env.checkedIn(t, 20*time.Minute)
+	env.asksUser("rm -r build")
+	botWait(t, "both to be recorded", func() bool { d := today(1); return len(d.Done) == 1 && len(d.Quiet) == 1 })
+	d := today(0)
+	if row := d.Done[0]; row.Kind != agentproto.BotTodayRoutine || row.Title != "Morning brief" || row.Text != "Two reviews wait for you." || row.RoutineID != r.ID || row.TurnID == "" {
+		t.Fatalf("the routine's row = %+v", row)
+	}
+	if d.Quiet[0].Kind != agentproto.BotTodayCheckIn {
+		t.Fatalf("quiet = %+v", d.Quiet)
+	}
+	if len(d.Waiting) != 1 || d.Waiting[0].SessionID != env.work.ID || d.Waiting[0].Text != "rm -r build" {
+		t.Fatalf("waiting = %+v", d.Waiting)
+	}
+
+	// What needs them stops waiting once they write.
+	env.driver.push(botTurnStep{reply: "Pay the invoice today.", report: &agentproto.BotReport{Status: agentproto.BotReportNeedsYou}})
+	env.checkedIn(t, 4*time.Hour)
+	botWait(t, "the message", func() bool { return len(today(1).Waiting) == 2 })
+	env.clock.Advance(time.Minute)
+	env.writes(t, "paid")
+	if d := today(1); len(d.Waiting) != 1 || len(d.Done) != 2 {
+		t.Fatalf("after the answer: %+v", d)
+	}
+
+	env.clock.Advance(24 * time.Hour)
+	if d := today(1); len(d.Done)+len(d.Quiet) != 0 {
+		t.Fatalf("the next day: %+v", d)
+	}
+	if d := today(2); len(d.Done) != 2 || len(d.Quiet) != 1 {
+		t.Fatalf("two days: %+v", d)
+	}
+	if _, err := env.svc.BotToday(agentproto.BotTodayInput{ID: "nobody"}); !errors.Is(err, agentproto.ErrBotNotFound) {
+		t.Fatalf("BotToday(nobody) = %v", err)
+	}
+}
+
 func offer(svc *Service, chatID, args string) error {
 	_, err := svc.HandleBotOffer(chatID, json.RawMessage(args))
 	return err

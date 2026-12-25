@@ -481,6 +481,9 @@ func (ctl *Controller) renderEntry(c *ui.Context, p kit.Palette, e agentproto.Bo
 			if e.Publisher != "" {
 				sub = e.Publisher + " · " + sub
 			}
+			if e.Auth == agentproto.BotAppAuthBrowser {
+				sub = ctl.host.Tx(c).BotsAppsBrowser() + " · " + sub
+			}
 			ui.Text(c, sub).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 		})
 	})

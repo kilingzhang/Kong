@@ -1,19 +1,16 @@
 package explorer
 
 import (
-	"context"
 	"hash/fnv"
-	"sort"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"kong/internal/client/previewfs"
-	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -152,70 +149,40 @@ func (ex *Controller) renderFilePreviewOutlineButton(c *ui.Context, t *ui.Theme,
 	})
 }
 
+// ensureSiblings asks for the folder of the file once each time the list opens.
+// What is known of it shows until then.
 func (fp *filePreviewPane) ensureSiblings(ex *Controller) {
-	dir := explorerParentDir(fp.path)
-	if dir == "" || (fp.siblings.dir == dir && (len(fp.siblings.items) > 0 || fp.siblings.loading || fp.siblings.errText != "")) {
+	s, dir := &fp.siblings, explorerParentDir(fp.path)
+	if dir == "" || s.dir == dir {
 		return
 	}
-	sid := kit.NormalizeServerID(fp.serverID)
-	if !ex.host.HasControlBackendFor(sid) {
-		return
-	}
-	fp.siblings.dir = dir
-	fp.siblings.loading = true
-	fp.siblings.errText = ""
-	fp.siblings.items = nil
-	gen := fp.loadGen
-
-	loadAndApply := func() {
-		var out kongrpc.FSListOutput
-		err := ex.host.CallServerNode(context.Background(), sid, "fs.list", kongrpc.FSListInput{
-			Path:          dir,
-			IncludeHidden: false,
-		}, &out)
-		apply := func() {
-			if fp.loadGen != gen || fp.siblings.dir != dir {
-				return
+	at := pathAt{kit.NormalizeServerID(fp.serverID), dir}
+	known, _ := ex.known.look(at)
+	s.dir, s.folder = dir, known.data
+	asked := time.Now()
+	ex.offMain(func() func() {
+		folder, answered := ex.readFolder(at.server, at.path)
+		return func() {
+			if folder.Err == "" {
+				ex.keepFolder(at, folder, asked)
 			}
-			fp.siblings.loading = false
-			if err != nil {
-				fp.siblings.errText = err.Error()
-				ex.host.InvalidateAllWindows()
-				return
+			if s.dir == dir && (answered || s.folder == nil) {
+				s.folder = folder
 			}
-			items := make([]previewSiblingItem, 0, len(out.Entries))
-			for _, e := range out.Entries {
-				p := e.Path
-				if p == "" {
-					p = previewfs.JoinRemotePath(dir, e.Name)
-				}
-				items = append(items, previewSiblingItem{
-					name:  e.Name,
-					path:  p,
-					isDir: e.IsDir,
-				})
-			}
-			sort.SliceStable(items, func(i, j int) bool {
-				if items[i].isDir != items[j].isDir {
-					return !items[i].isDir
-				}
-				return strings.ToLower(items[i].name) < strings.ToLower(items[j].name)
-			})
-			fp.siblings.items = items
 			ex.host.InvalidateAllWindows()
 		}
-		if ex.host.RuntimeReady() {
-			mygo.RunOnMain(apply)
-			return
-		}
-		apply()
-	}
+	})
+}
 
-	if !ex.host.RuntimeReady() {
-		loadAndApply()
-		return
+// siblingFiles are the files of the folder without the hidden ones.
+func (fp *filePreviewPane) siblingFiles() []explorerEntry {
+	var files []explorerEntry
+	for _, entry := range fp.siblings.folder.Entries {
+		if !entry.IsDir && (!entry.Hidden || entry.Path == fp.path) {
+			files = append(files, entry)
+		}
 	}
-	go loadAndApply()
+	return files
 }
 
 func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, anchor ui.Element) {
@@ -226,26 +193,24 @@ func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Them
 	surf := ex.host.AgentSurfaces(t, p)
 	kit.AnchoredPopover(c, "fp-siblings-pop-"+blockID, anchor, &fp.siblings.open, 256, surf, func() {
 		ui.Text(c, tx.FilePreviewSiblings()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).TextColor(p.Tertiary).Padding(2, 6)
-		if fp.siblings.loading {
+		if fp.siblings.folder == nil {
 			ui.Row(c).Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, ex.host.MotionDisabled(c))
 				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontLabel).TextColor(p.Muted)
 			})
 			return
 		}
-		if len(fp.siblings.items) == 0 {
-			ui.Text(c, tx.ExplorerNoFiles()).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(6, 10)
+		files := fp.siblingFiles()
+		if len(files) == 0 {
+			why := kit.FirstNonEmptyString(pathfmt.ShortenHomeInText(fp.siblings.folder.Err), tx.ExplorerNoFiles())
+			ui.Text(c, why).FontSize(kit.FontLabel).TextColor(p.Muted).Padding(6, 10)
 			return
 		}
 		ui.Scroll(c.Key("fp-siblings-scroll-" + blockID)).FillWidth().MaxHeight(320).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, entry := range fp.siblings.items {
-					if entry.isDir {
-						continue
-					}
-					item := entry
-					active := item.path == fp.path
-					btn := ui.ButtonBase(c.Key("fp-sib-" + item.path)).FillWidth().Label(item.name)
+				for _, item := range files {
+					active := item.Path == fp.path
+					btn := ui.ButtonBase(c.Key("fp-sib-" + item.Path)).FillWidth().Label(item.Name)
 					kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
 						Palette:       p,
 						Surface:       surf,
@@ -254,7 +219,7 @@ func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Them
 						MinHeight:     28,
 					})
 					btn.Children(func() {
-						ic, col := kit.FileTreeIconSpec(item.path, false, false, t.Dark, p)
+						ic, col := kit.FileTreeIconSpec(item.Path, false, false, t.Dark, p)
 						if active {
 							col = p.Accent
 						}
@@ -263,16 +228,16 @@ func (ex *Controller) renderFilePreviewSiblingsPopover(c *ui.Context, t *ui.Them
 						if active {
 							txtCol = p.Accent
 						}
-						ui.Text(c, item.name).FontSize(kit.FontLabel).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						ui.Text(c, item.Name).FontSize(kit.FontLabel).TextColor(txtCol).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 						if active {
 							kit.CheckIcon.StandardView(c, p.Accent)
 						}
 					})
 					btn.OnClick(func() {
 						fp.siblings.open = false
-						if item.path != fp.path {
+						if item.Path != fp.path {
 							ex.OpenPreviewTarget(blockID, kit.FilePreviewTarget{
-								Path:     item.path,
+								Path:     item.Path,
 								ServerID: fp.serverID,
 							}, fp.projectRoot)
 						}

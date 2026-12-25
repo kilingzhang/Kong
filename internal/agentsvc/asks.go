@@ -140,7 +140,7 @@ func (a *askRecord) open() bool {
 // mayAsk reports whether a session's wake_when_done is an ask: root sessions
 // and room members ask; a bot's sessions report back the way bots do.
 func mayAsk(sess agentproto.Session) bool {
-	return sess.BotID == "" && !sess.ActsAsBot() && !sess.IsHiddenChild()
+	return sess.BotID == "" && !sess.IsBotChat() && !sess.IsHiddenChild()
 }
 
 // beginAsk takes one ask from the caller's request and lends the answerer

@@ -103,25 +103,12 @@ func (d *Driver) isLiveBoundary(sessionID, turnID string) bool {
 	return false
 }
 
-// olderTurnBytes is what a turn counts towards an older page, which carries
-// its traces short.
-func olderTurnBytes(t protocol.Turn) int {
-	turns := convertTurns([]protocol.Turn{t})
-	agentsvc.CompactHistoricalTurnTraces(turns)
-	n := 0
-	for _, turn := range turns {
-		n += agentsvc.TurnWireBytes(turn)
-	}
-	return n
-}
-
 // convertThreadPage loads the page's items and converts its turns the way
 // the active thread's history is. A page that is full or slow to read keeps
 // its newest turns.
 func (d *Driver) convertThreadPage(ctx context.Context, proc *appserver.Process, sess agentproto.Session, page threadPage) ([]agentproto.HydrateTurn, error) {
 	start, err := loadPageItems(ctx, proc, page.threadID, page.turns, turnPageLimit{
-		bytes: agentsvc.HydratePageBytes(),
-		size:  olderTurnBytes,
+		end:   agentsvc.OlderPage(),
 		until: time.Now().Add(pageLoadBudget),
 	})
 	rawTurns := page.turns[start:]
@@ -135,11 +122,8 @@ func (d *Driver) convertThreadPage(ctx context.Context, proc *appserver.Process,
 	agentsvc.HydrateCompactionItemsFromRollout(page.rolloutPath, turns)
 	turns, _ = d.svc.HydrateSubagentInputItemsFromRollout(sess, page.rolloutPath, "", turns)
 	agentsvc.StripConversationContextFromTurns(turns, sess)
-	agentsvc.CompactHistoricalTurnTraces(turns)
-	if d.svc.RestoreViewedImagesFromRollout(ctx, sess.ID, page.rolloutPath, turns) {
-		agentsvc.CompactHistoricalTurnTraces(turns)
-	}
-	return turns, nil
+	d.svc.RestoreViewedImagesFromRollout(ctx, sess.ID, page.rolloutPath, turns)
+	return agentsvc.FoldTurns(turns), nil
 }
 
 // earlierThreadTail returns the end of the newest earlier thread at or

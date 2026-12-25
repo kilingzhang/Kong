@@ -229,8 +229,9 @@ func (c *Controller) OpenLink(blockID, link string) bool {
 		meta, _, _ := c.host.FindTerminalBlock(blockID)
 		return c.host.OpenInternalBrowserURL(blockID, meta.ServerID, web)
 	}
-	baseDir := ""
+	baseDir, serverID := "", ""
 	if meta, _, ok := c.host.FindTerminalBlock(blockID); ok {
+		serverID = meta.ServerID
 		baseDir = c.LiveCwd(blockID, meta.Cwd)
 		if baseDir == "" {
 			baseDir = meta.Cwd
@@ -240,6 +241,7 @@ func (c *Controller) OpenLink(blockID, link string) bool {
 	if !ok {
 		return false
 	}
+	target.ServerID = serverID
 	c.host.OpenFilePreviewFromBlock(blockID, baseDir, target)
 	return true
 }

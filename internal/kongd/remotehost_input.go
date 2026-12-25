@@ -49,31 +49,6 @@ func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, le
 		m.postStateChange()
 		return nil, nil, kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 	}
-	if !m.indState.indicatorShown {
-		m.mu.Unlock()
-		// Indicator is best-effort; never interrupt remote control if the menu bar
-		// item cannot be shown (e.g. headless Mac or macOS UI hiccup).
-		_ = m.ensureIndicatorShown(kongproto.RemoteHostIndicatorSummary{Controllers: []string{subj.label}})
-		m.mu.Lock()
-		m.pruneSessionsLocked()
-		sess = m.sessions[sessionID]
-		if sess == nil || sess.state != remoteHostStateConnected {
-			m.mu.Unlock()
-			m.postStateChange()
-			return nil, nil, kongproto.RemoteHostAPIError(kongproto.ErrCodeSessionExpired, "This session has ended.")
-		}
-		lease = m.activeLeaseLocked(sessionID, leaseID)
-		if lease == nil {
-			m.mu.Unlock()
-			m.postStateChange()
-			return nil, nil, kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseRequired, "Acquire a control lease first.")
-		}
-		if subj.kind != remoteHostSubjectLocalUI && (sess.owner.key != subj.key || lease.subject.key != subj.key) {
-			m.mu.Unlock()
-			m.postStateChange()
-			return nil, nil, kongproto.RemoteHostAPIError(kongproto.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
-		}
-	}
 	m.mu.Unlock()
 	return sess, lease, nil
 }
@@ -104,9 +79,8 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 		return nil
 	}
 	sess := m.sessions[sessionID]
-	indShown := m.indState.indicatorShown
 	if sess == nil || sess.state != remoteHostStateConnected || sess.target.Kind != "display" ||
-		!now.Before(lease.idleAt.Add(remoteHostLeaseIdle)) || !indShown {
+		!now.Before(lease.idleAt.Add(remoteHostLeaseIdle)) {
 		m.mu.Unlock()
 		return m.SendInput(ctx, subj, sessionID, leaseID, []kongproto.RemoteHostInputEvent{ev})
 	}

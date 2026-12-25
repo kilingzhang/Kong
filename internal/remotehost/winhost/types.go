@@ -93,6 +93,25 @@ type CaptureOptions struct {
 	Chroma444    bool
 }
 
+// StreamLimits is what an encoder may use (see kongproto.RemoteHostStreamLimits).
+type StreamLimits struct {
+	BitrateBps int
+	MaxFPS     int
+	Scale      float64
+	RoadFPS    int
+	RoadScale  float64
+}
+
+// EncoderState tells what makes the pictures of a capture.
+type EncoderState struct {
+	Codec    Codec
+	Hardware bool
+	Pictures int64
+	// Refused is why an NVIDIA card's own encoder was not taken. The pictures
+	// come from the one that Windows offers then, and are larger.
+	Refused string
+}
+
 type Frame struct {
 	Data           []byte
 	Codec          Codec

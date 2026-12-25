@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+// PageReplyBudget is how long a page or a local program on another computer may
+// take until its reply starts: as long as a browser waits. A development server
+// can take minutes for its first page.
+const PageReplyBudget = 5 * time.Minute
+
 // ClientTransportCache caches a single keep-alive *http.Transport bound to the
 // current *Client, closing idle connections whenever the client swaps or closes.
 type ClientTransportCache struct {
@@ -38,7 +43,7 @@ func (c *ClientTransportCache) Get(cli *Client, maxIdle, maxConns int) *http.Tra
 		MaxIdleConnsPerHost:   maxIdle,
 		MaxConnsPerHost:       maxConns,
 		IdleConnTimeout:       30 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
+		ResponseHeaderTimeout: PageReplyBudget,
 		DisableCompression:    true,
 	}
 	c.cli = cli

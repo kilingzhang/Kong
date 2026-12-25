@@ -137,8 +137,9 @@ func (w *Controller) ActiveRightPanelSubBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
 	return nil
 }
 
+// ActiveRightPanelSideChatBlock returns the block of the chat a Right Panel
+// shows: a side chat, or a chat beside the Tasks page.
 func (w *Controller) ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock {
-	// Only side chat tabs are backed by a chat block.
 	if sub := w.ActiveRightPanelSubBlock(rpBlk); sub != nil && sub.Kind == kit.BlockKindAgentChat {
 		return sub
 	}
@@ -207,6 +208,7 @@ func (w *Controller) FindRightPanelSideChat(sideChatID string) (*kit.WorkspaceWi
 	return nil, nil, nil, nil, nil
 }
 
+// PruneStaleRightPanelSideChats closes the tabs of chats that are gone.
 func (w *Controller) PruneStaleRightPanelSideChats() {
 	if w == nil || w.host.Layout() == nil || len(w.RightPanels) == 0 {
 		return
@@ -224,11 +226,20 @@ func (w *Controller) PruneStaleRightPanelSideChats() {
 			}
 			var stale []string
 			for _, s := range rp.Surfaces {
-				if s.Kind != RPKindSideChat || s.SubBlockID == "" {
+				if s.Kind != RPKindSideChat && s.Kind != RPKindChat || s.SubBlockID == "" {
 					continue
 				}
 				sub := wl.Blocks[s.SubBlockID]
 				if sub == nil {
+					continue
+				}
+				if s.Kind == RPKindChat && sub.SessionID == "" {
+					continue // a new chat
+				}
+				if s.Kind == RPKindChat {
+					if sess, ok := w.host.FindSession(sub.SessionID); !ok || sess.ArchivedAt != nil {
+						stale = append(stale, s.ID)
+					}
 					continue
 				}
 				if sub.SessionID == "" {
@@ -643,6 +654,9 @@ func (w *Controller) ToggleWorkspaceRightPanel(blockID string) string {
 	}
 	chatBlk := w.ResolveWorkspaceChatBlock(win, blockID)
 	anchorBlk := chatBlk
+	if page := wl.PageBlock(win); page != nil {
+		anchorBlk = page
+	}
 	if anchorBlk == nil {
 		anchorBlk = wl.Blocks[blockID]
 	}
@@ -675,6 +689,14 @@ func (w *Controller) ToggleWorkspaceRightPanel(blockID string) string {
 		return ""
 	}
 	if existing := w.FindOwnedRightPanelBlock(win, anchorBlk); existing != nil {
+		if w.host.Viewport().SlideOverInspector && !w.IsSlideOverInspectorOpen(win) {
+			// It slid off the pane, and slides back.
+			w.SetSlideOverInspectorOpen(win, true)
+			win.FocusedBlockID = existing.ID
+			w.host.RecordWorkspaceNav()
+			w.host.InvalidateAllWindows()
+			return existing.ID
+		}
 		if w.hideRightPanelBlock(win, existing, anchorBlk) {
 			w.host.SyncAgentAttachments()
 			w.host.RecordWorkspaceNav()
@@ -809,15 +831,12 @@ func (w *Controller) EnsureRightPanelSplitViewerWidth(rpID string) {
 		}
 	}
 	if fullW > 0 {
-		availW := fullW
-		if !w.host.Collapsed() && !w.NavA.CompactWorkspace {
-			availW -= w.EffectiveSidebarWidth(max(0, fullW))
-		}
+		availW := fullW - w.SideWidth(fullW)
 		// If keeping the sidebar open leaves too little width for split mode at <=75%,
 		// collapse the sidebar so both chat and the split-pane viewer fit cleanly.
-		if availW < 820 && !w.host.Collapsed() && !w.NavA.CompactWorkspace && fullW >= 780 {
+		if availW < 820 && w.SideWidth(fullW) > w.SideColumnTaken() && fullW >= 780 {
 			w.host.SetCollapsed(true)
-			availW = fullW
+			availW = fullW - w.SideWidth(fullW)
 		}
 		if availW > 0 {
 			if minForSplit := (624 / availW) * 100; minForSplit > wantRP {

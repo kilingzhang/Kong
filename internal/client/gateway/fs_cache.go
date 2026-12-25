@@ -1,23 +1,16 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
-	"fmt"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
 const (
@@ -64,7 +57,8 @@ func (g *Manager) ForgetMissingPaths(serverID string) {
 	sid := pathfmt.NormalizeServerID(serverID)
 	for key, entry := range g.fsCache.RemoteCodeLinkStatCache {
 		owner, _ := pathfmt.SplitServerEntityID(key)
-		if pathfmt.NormalizeServerID(owner) == sid && entry.Loaded && !entry.Loading && entry.Stat.Kind == pathfmt.PathMissing {
+		if pathfmt.NormalizeServerID(owner) == sid && entry.Loaded && !entry.Loading && entry.Stat.Kind == pathfmt.PathMissing &&
+			!entry.NextCheckAt.IsZero() { // one without a next check can never be there
 			delete(g.fsCache.RemoteCodeLinkStatCache, key)
 		}
 	}
@@ -134,7 +128,8 @@ func (g *Manager) PathOnEither(first, second, absPath string) (serverID string, 
 
 // AgentCachedPathForServer resolves what absPath, or a path from the home
 // folder, names on serverID via GatewayClient fs.stat (falling back to local
-// stat only in pure-UI tests constructed with no gateway).
+// stat only in pure-UI tests constructed with no gateway). An answer stays in
+// use while it is asked again; pending says that there is none yet.
 func (g *Manager) AgentCachedPathForServer(serverID, absPath string) (stat pathfmt.PathStat, pending bool) {
 	if g == nil || !isValidRemoteStatPath(absPath) {
 		return pathfmt.PathStat{}, false
@@ -151,7 +146,7 @@ func (g *Manager) AgentCachedPathForServer(serverID, absPath string) (stat pathf
 	now := time.Now()
 	if entry != nil {
 		if entry.Loading {
-			return entry.Stat, true
+			return entry.Stat, !entry.Loaded
 		}
 		if !entry.NextCheckAt.IsZero() && now.Before(entry.NextCheckAt) {
 			return entry.Stat, !entry.Loaded
@@ -176,314 +171,13 @@ func (g *Manager) AgentCachedPathForServer(serverID, absPath string) (stat pathf
 	entry.Loading = true
 	gen := g.ServerGenFor(sid)
 
-	run := func() {
-		if g.host.IsRuntimeReady() {
-			remoteCodeLinkStatSem <- struct{}{}
-			defer func() { <-remoteCodeLinkStatSem }()
-		}
-		ctx := context.Background()
-		var st kongrpc.FSStatOutput
-		err := g.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: absPath}, &st)
-
-		finish := func() {
-			if g.fsCache.RemoteCodeLinkStatCache == nil {
-				g.fsCache.RemoteCodeLinkStatCache = make(map[string]*agentchat.RemoteStatEntry)
-			}
-			cur := g.fsCache.RemoteCodeLinkStatCache[cacheKey]
-			if g.ServerGenFor(sid) != gen {
-				if cur != nil {
-					cur.Loading = false
-				}
-				return
-			}
-			doneAt := time.Now()
-			prevLoaded := cur != nil && cur.Loaded
-			var prevStat pathfmt.PathStat
-			if cur != nil {
-				prevStat = cur.Stat
-			}
-			if err != nil {
-				if isTerminalBadStatError(err) {
-					g.fsCache.RemoteCodeLinkStatCache[cacheKey] = &agentchat.RemoteStatEntry{
-						Loaded:      true,
-						CheckedAt:   doneAt,
-						NextCheckAt: doneAt.Add(remoteCodeLinkStatOKTTL),
-					}
-					return
-				}
-				fails := 1
-				if cur != nil {
-					fails = cur.FailCount + 1
-				}
-				backoff := remoteCodeLinkStatMinBackoff
-				for i := 1; i < fails && backoff < remoteCodeLinkStatMaxBackoff; i++ {
-					backoff *= 2
-				}
-				if backoff > remoteCodeLinkStatMaxBackoff {
-					backoff = remoteCodeLinkStatMaxBackoff
-				}
-				g.fsCache.RemoteCodeLinkStatCache[cacheKey] = &agentchat.RemoteStatEntry{
-					Stat:        prevStat,
-					Loaded:      prevLoaded,
-					CheckedAt:   doneAt,
-					NextCheckAt: doneAt.Add(backoff),
-					FailCount:   fails,
-				}
-				return
-			}
-			var next pathfmt.PathStat
-			if st.Exists {
-				next = pathfmt.PathStat{Kind: pathfmt.PathFile, Path: st.Path}
-				if st.IsDir || st.Kind == "directory" {
-					next.Kind = pathfmt.PathDir
-				}
-			}
-			ttl := remoteCodeLinkStatMissingTTL
-			if next.Kind != pathfmt.PathMissing {
-				ttl = remoteCodeLinkStatOKTTL
-			}
-			g.fsCache.RemoteCodeLinkStatCache[cacheKey] = &agentchat.RemoteStatEntry{
-				Stat:        next,
-				Loaded:      true,
-				CheckedAt:   doneAt,
-				NextCheckAt: doneAt.Add(ttl),
-			}
-			changed := (!prevLoaded && next.Kind != pathfmt.PathMissing) || (prevLoaded && prevStat.Kind != next.Kind)
-			if changed {
-				g.host.InvalidateAgentCodeLinkCachesForServer(sid)
-				g.host.InvalidateAllWindows()
-			}
-		}
-
-		if g.host.IsRuntimeReady() {
-			mygo.RunOnMain(finish)
-		} else {
-			finish()
-		}
-	}
-
 	if g.host.IsRuntimeReady() {
-		go run()
-		return entry.Stat, true
+		g.askAboutPath(sid, absPath, gen)
+		return entry.Stat, !entry.Loaded
 	}
-	run()
+	g.keepPathAnswers(sid, gen, g.askAboutPaths(context.Background(), sid, []string{absPath}))
 	if updated := g.fsCache.RemoteCodeLinkStatCache[cacheKey]; updated != nil {
 		return updated.Stat, !updated.Loaded
 	}
 	return pathfmt.PathStat{}, false
-}
-
-const (
-	nodeReadChunkLimit = 512 << 10
-	// nodeReadParallel bounds the fs.read chunks in flight for one file.
-	nodeReadParallel = 4
-)
-
-type nodeReadChunk struct {
-	data      []byte
-	size      int64
-	eof       bool
-	truncated bool
-	err       error
-}
-
-func (g *Manager) readNodeChunk(ctx context.Context, serverID, path string, offset int64, limit int) nodeReadChunk {
-	var out kongrpc.FSReadOutput
-	if err := g.CallServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
-		Path:   path,
-		Offset: offset,
-		Limit:  limit,
-	}, &out); err != nil {
-		return nodeReadChunk{err: err}
-	}
-	c := nodeReadChunk{size: out.Size, eof: out.EOF, truncated: out.Truncated}
-	if out.Encoding == "base64" {
-		data, err := base64.StdEncoding.DecodeString(out.Content)
-		if err != nil {
-			return nodeReadChunk{size: out.Size, err: err}
-		}
-		c.data = data
-	} else {
-		c.data = []byte(out.Content)
-	}
-	return c
-}
-
-// ReadNodeFileBytes reads up to maxBytes of path on serverID. Every fs.read
-// is a round trip to the host, so once the first chunk reports the file size
-// the rest of the window is requested in parallel instead of one by one.
-func (g *Manager) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) (raw []byte, totalSize int64, truncated bool, err error) {
-	if maxBytes <= 0 {
-		return nil, 0, false, nil
-	}
-	first := g.readNodeChunk(ctx, serverID, path, 0, int(min(maxBytes, nodeReadChunkLimit)))
-	if first.err != nil {
-		return nil, 0, false, first.err
-	}
-	totalSize = first.size
-	buf := first.data
-	offset := int64(len(buf))
-	if first.eof || len(first.data) == 0 {
-		return buf, totalSize, false, nil
-	}
-	lastTruncated := first.truncated
-
-	if end := min(maxBytes, totalSize); offset < end {
-		var offsets []int64
-		for o := offset; o < end; o += nodeReadChunkLimit {
-			offsets = append(offsets, o)
-		}
-		chunks := make([]nodeReadChunk, len(offsets))
-		sem := make(chan struct{}, nodeReadParallel)
-		var wg sync.WaitGroup
-		for i, o := range offsets {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func() {
-				defer func() { <-sem; wg.Done() }()
-				chunks[i] = g.readNodeChunk(ctx, serverID, path, o, int(min(nodeReadChunkLimit, maxBytes-o)))
-			}()
-		}
-		wg.Wait()
-		for i, c := range chunks {
-			// A short chunk means the file changed size mid-read; the loop
-			// below continues from wherever the contiguous bytes end.
-			if offsets[i] != offset {
-				break
-			}
-			if c.err != nil {
-				return nil, 0, false, c.err
-			}
-			totalSize = c.size
-			buf = append(buf, c.data...)
-			offset += int64(len(c.data))
-			lastTruncated = c.truncated
-			if c.eof || len(c.data) == 0 {
-				return buf, totalSize, false, nil
-			}
-		}
-	}
-
-	for offset < maxBytes {
-		c := g.readNodeChunk(ctx, serverID, path, offset, int(min(nodeReadChunkLimit, maxBytes-offset)))
-		if c.err != nil {
-			return nil, 0, false, c.err
-		}
-		totalSize = c.size
-		buf = append(buf, c.data...)
-		offset += int64(len(c.data))
-		lastTruncated = c.truncated
-		if c.eof || len(c.data) == 0 {
-			return buf, totalSize, false, nil
-		}
-	}
-	return buf, totalSize, offset < totalSize || lastTruncated, nil
-}
-
-func (g *Manager) RemoteMediaCacheRoot() string {
-	if g != nil && strings.TrimSpace(g.host.RemoteMediaCacheDir()) != "" {
-		return filepath.Join(g.host.RemoteMediaCacheDir(), "remote-media-cache")
-	}
-	if g != nil && g.host.IsRuntimeReady() {
-		if dir, err := mygo.App.Path(mygo.PathCache); err == nil && strings.TrimSpace(dir) != "" {
-			return filepath.Join(dir, "remote-media-cache")
-		}
-	}
-	return filepath.Join(os.TempDir(), "kong-remote-media-cache")
-}
-
-func safeMediaCacheExt(path, fallbackExt string) string {
-	if fallbackExt == "" {
-		fallbackExt = ".bin"
-	}
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
-	if len(ext) < 2 || len(ext) > 10 || ext[0] != '.' {
-		return fallbackExt
-	}
-	for i := 1; i < len(ext); i++ {
-		ch := ext[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
-			return fallbackExt
-		}
-	}
-	return ext
-}
-
-func (g *Manager) ReadNodeFileBytesFast(parentCtx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error) {
-	timeout := 20 * time.Second
-	if size > 0 {
-		timeout += time.Duration(size/(256<<10)) * time.Second
-		if timeout > 2*time.Minute {
-			timeout = 2 * time.Minute
-		}
-	}
-	dlCtx, dlCancel := context.WithTimeout(parentCtx, timeout)
-	defer dlCancel()
-
-	var buf bytes.Buffer
-	cw := &pathfmt.CappedMediaWriter{Dst: &buf, Limit: maxBytes}
-	if _, err := g.ActiveKongdClient().DownloadNodeFileStream(dlCtx, g.TargetNodeID(serverID), path, cw); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func (g *Manager) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
-	if maxBytes <= 0 {
-		maxBytes = pathfmt.FilePreviewMaxRemoteVideoSize
-	}
-	cacheDir := g.RemoteMediaCacheRoot()
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return "", err
-	}
-	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d", pathfmt.NormalizeServerID(serverID), remotePath, size, modTime.UnixNano())
-	sum := sha256.Sum256([]byte(key))
-	cachePath := filepath.Join(cacheDir, fmt.Sprintf("%x%s", sum[:16], safeMediaCacheExt(remotePath, fallbackExt)))
-	if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
-		if size <= 0 || info.Size() == size {
-			now := time.Now()
-			_ = os.Chtimes(cachePath, now, now)
-			return cachePath, nil
-		}
-	}
-
-	timeout := 30 * time.Second
-	if size > 0 {
-		timeout += time.Duration(size/(256<<10)) * time.Second
-		if timeout > 5*time.Minute {
-			timeout = 5 * time.Minute
-		}
-	}
-	dlCtx, dlCancel := context.WithTimeout(ctx, timeout)
-	defer dlCancel()
-
-	tmpFile, err := os.CreateTemp(cacheDir, "media-*.part")
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmpFile.Name()
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tmpFile.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	cw := &pathfmt.CappedMediaWriter{Dst: tmpFile, Limit: maxBytes}
-	if _, err := g.ActiveKongdClient().DownloadNodeFileStream(dlCtx, g.TargetNodeID(serverID), remotePath, cw); err != nil {
-		return "", err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return "", err
-	}
-	if dlCtx.Err() != nil {
-		return "", dlCtx.Err()
-	}
-	if err := os.Rename(tmpPath, cachePath); err != nil {
-		return "", err
-	}
-	committed = true
-	pathfmt.PruneRemoteMediaCache(cacheDir, cachePath, pathfmt.RemoteMediaCacheMaxBytes, pathfmt.RemoteMediaCacheMaxFiles)
-	return cachePath, nil
 }

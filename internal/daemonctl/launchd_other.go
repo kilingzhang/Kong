@@ -6,12 +6,7 @@ import (
 	"context"
 	"errors"
 	"kong/internal/kongproto"
-	"os"
 )
-
-func IsTestProcess() bool {
-	return len(os.Args) > 0 && isTestBinaryName(os.Args[0])
-}
 
 type LaunchdJob struct {
 	Label                       string

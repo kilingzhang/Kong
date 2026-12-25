@@ -27,8 +27,8 @@ const (
 
 // lentFiles is what the chats here have under way with files elsewhere.
 type lentFiles struct {
-	mu     sync.Mutex
-	newest map[string]chan struct{} // by chat, closed when its newest call is over
+	calls inOrder // by chat
+	mu    sync.Mutex
 	// unsettled has the chats whose files may not agree with the messages,
 	// because a rollback was cut short or is under way. It is stored.
 	unsettled map[string]bool
@@ -43,31 +43,7 @@ type filesElsewhere struct {
 // run does something about the files of the chat once everything asked for
 // before is done. The returned channel is closed when it is over.
 func (f filesElsewhere) run(ctx context.Context, do func(ctx context.Context)) <-chan struct{} {
-	st, id, done := &f.s.elsewhere.files, f.sess.ID, make(chan struct{})
-	st.mu.Lock()
-	if st.newest == nil {
-		st.newest = map[string]chan struct{}{}
-	}
-	before := st.newest[id]
-	st.newest[id] = done
-	st.mu.Unlock()
-	f.s.sched.schedWG.Add(1)
-	go func() {
-		defer f.s.sched.schedWG.Done()
-		defer func() {
-			st.mu.Lock()
-			if st.newest[id] == done {
-				delete(st.newest, id)
-			}
-			st.mu.Unlock()
-			close(done)
-		}()
-		if before != nil {
-			<-before
-		}
-		do(ctx)
-	}()
-	return done
+	return f.s.elsewhere.files.calls.run(&f.s.sched.schedWG, f.sess.ID, func() { do(ctx) })
 }
 
 // call asks the project's computer. The error of a computer that gave no answer

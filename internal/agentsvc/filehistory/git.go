@@ -326,6 +326,22 @@ func (w *Worktree) changes(ctx context.Context, from, to string) ([]rawChange, e
 	return list, nil
 }
 
+// Changed lists the files that are not the same in two trees, by their paths in
+// the worktree.
+func (w *Worktree) Changed(ctx context.Context, from, to string) ([]string, error) {
+	raw, err := w.changes(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range raw {
+		if !c.gitlink() {
+			out = append(out, c.path)
+		}
+	}
+	return out, nil
+}
+
 // Diff lists what writing the tree to over the tree from changes, with the
 // text of the changes as long as it stays small.
 func (w *Worktree) Diff(ctx context.Context, from, to string) (files []agentproto.FileChangeMeta, count int, err error) {

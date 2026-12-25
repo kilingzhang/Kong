@@ -262,11 +262,12 @@ func agentRelayTurnChainFor(sv *SessionView, item *AgentRenderItem) ([]string, b
 }
 
 // isBotAutoStart reports what opens a turn a bot started on its own, for a
-// routine or a check-in. It is its own turn, so it ends the user turn chain
+// routine, a check-in, or a promise it keeps. It is its own turn, so it ends the user turn chain
 // before it instead of adding its hours to that turn's worked time.
 func isBotAutoStart(it *AgentRenderItem) bool {
 	return it != nil && it.Kind == agentproto.TurnItemKindNotification &&
-		(it.Source == agentproto.TurnItemSourceBotRoutine || it.Source == agentproto.TurnItemSourceBotCheckIn)
+		(it.Source == agentproto.TurnItemSourceBotRoutine || it.Source == agentproto.TurnItemSourceBotCheckIn ||
+			it.Source == agentproto.TurnItemSourceBotFollowup)
 }
 
 func AgentTurnHasRealUser(sv *SessionView, turnID string) bool {

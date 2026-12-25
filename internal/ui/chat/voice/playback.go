@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	_ "github.com/egoist/mygo/audio/aac" // what a bot's voice comes in
+	_ "github.com/egoist/mygo/audio/mp4"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	clientvoice "kong/internal/client/voice"
 	"kong/internal/ui/kit"
@@ -468,6 +470,7 @@ func (c *Controller) FinishVoiceRecord(blockID string) {
 	if err == nil && durMs > 0 {
 		if st, statErr := os.Stat(outPath); statErr == nil && !st.IsDir() {
 			if c.host != nil {
+				c.writeDownNote(blockID, outPath)
 				c.host.AttachRecordedAudio(blockID, outPath, durMs)
 			}
 			c.invalidateWindows()

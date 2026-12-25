@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
@@ -24,6 +25,18 @@ func (s *Server) findBotComputer(host string) (agentproto.CardComputer, error) {
 		return agentproto.CardComputer{ID: s.hostID, Name: s.currentHostLabelLocked(), Here: true}, nil
 	}
 	return agentproto.CardComputer{ID: device.ID, Name: kongAPIFirstNonEmpty(device.Label, device.ID)}, nil
+}
+
+// primaryBotElsewhere asks another of the user's computers whether their
+// primary bot lives there.
+func (s *Server) primaryBotElsewhere(ctx context.Context, id string) (bool, error) {
+	cli, ok := s.peerClientForAttachedHost(id)
+	if !ok {
+		return false, agentsvc.ErrPeerOffline
+	}
+	var out agentproto.BotListResult
+	err := cli.Call(ctx, "agent.bots.list", nil, &out)
+	return slices.ContainsFunc(out.Bots, func(b agentproto.BotView) bool { return b.Primary }), err
 }
 
 // botAccessElsewhere asks another of the user's computers how bots may use

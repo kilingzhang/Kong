@@ -99,9 +99,9 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		// At rest on Level 0 (Session List root page): zero workspace rendering overhead.
 		if w.NavA.PhoneOnSessionList && !nav.animating {
 			w.NavB.PhoneRootPopOffset = ui.Point{}
-			if w.PhoneShell.Tab != kit.PhoneTabBots {
+			if w.PhoneShell.Tab != kit.PhoneTabBots && w.PhoneShell.Tab != kit.PhoneTabTasks {
 				// What the other tabs open belongs to the sessions, also after
-				// the user came back from a bot's chat.
+				// the user came back from a bot's chat or a task.
 				w.EnsureLayout().ShowSessions()
 			}
 			w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0)
@@ -172,7 +172,7 @@ func (w *Controller) renderPhoneRootHostContent(
 			}
 			threadBody.Children(func() {
 				w.RenderPhoneThreadNavBar(c, bar, t, p, m, h)
-				w.RenderContentSlot(c, t, p, m, h, 1)
+				w.RenderContentSlot(c, t, p, m, h, 0)
 			})
 			if underlayProg := kit.MaxPhoneModalUnderlayProgress(c); underlayProg > 0.005 {
 				host.Background(ui.Hex("#000000"))
@@ -552,11 +552,22 @@ func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Pale
 				drawer.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
 			}
 			drawer.Children(func() {
-				drawerBody := ui.Column(c.Key("sidebar-slot-body")).Fill().Padding(top, 0, bottom, left).Clip()
+				drawerBody := ui.Column(c.Key("sidebar-slot-body")).Fill().Padding(0, 0, 0, left).Clip()
 				if progress > 0.001 && progress < 0.999 {
 					drawerBody.Cache()
 				}
-				drawerBody.Children(func() { w.Sidebar(c, t, p, m, barHeight) })
+				drawerBody.Children(func() {
+					ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+						column := sideColumnArgs{barH: barHeight, height: vp.UsableH, width: SideColumnWidth, over: top, under: bottom}
+						if w.EnsureLayout().InPage() {
+							column.width = w.CompactDrawerWidth(c, windowW)
+						}
+						w.renderSideColumn(c, t, p, column)
+						if !w.EnsureLayout().InPage() {
+							ui.Column(c.Key("sidebar-list")).Grow(1).MinWidth(0).FillHeight().Padding(top, 0, bottom, 0).Children(func() { w.Sidebar(c, t, p, m, barHeight) })
+						}
+					})
+				})
 			})
 			w.host.TrackLayoutGuide(w.host.Tx(c).LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
 		})

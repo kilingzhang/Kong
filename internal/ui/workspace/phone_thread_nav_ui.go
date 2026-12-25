@@ -57,7 +57,7 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 		return
 	}
 	var meta phoneThreadNavMeta
-	if !win.IsBots() {
+	if win.Side() == "" {
 		meta = w.resolvePhoneThreadNavMeta(c, tx, wl, win)
 	}
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
@@ -100,10 +100,18 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 			w.host.RenderBotPhoneHeader(c, p, chat)
 			return
 		}
+		if wl.InTasks() {
+			w.host.RenderTaskPhoneBar(c, t, p)
+			return
+		}
+		if wl.InSchedules() {
+			ui.Text(c, tx.CatScheduledTasks()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
+			return
+		}
 		w.renderPhoneThreadNavTitleButton(c, p, tx, wl, win, meta, disableMotion)
 		w.renderPhoneThreadNavRightControls(c, p, tx, wl, win, meta, disableMotion)
 	})
-	if win.IsBots() {
+	if win.Side() != "" {
 		return
 	}
 	if w.phoneThreadDetailsBlock(meta.menuBlk) {
@@ -192,7 +200,6 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	}
 
 	var gitSum kongrpc.FSGitSummaryOutput
-	gitErr := ""
 	type navBranchCacheKey struct{ blockID string }
 	type navBranchCache struct {
 		root   string
@@ -209,17 +216,14 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 				gitSum.Branch = bCache.branch
 			}
 		} else {
-			gitSum, _, gitErr = w.host.GitSummary(sid, rootPath, "HEAD", false)
-			if gitErr == "" && strings.TrimSpace(gitSum.Branch) != "" {
+			gitSum, _, _ = w.host.GitSummary(sid, rootPath, "HEAD", false)
+			if strings.TrimSpace(gitSum.Branch) != "" {
 				bCache.root = rootPath
 				bCache.branch = strings.TrimSpace(gitSum.Branch)
 			}
 		}
 	}
-	branch := ""
-	if gitErr == "" {
-		branch = strings.TrimSpace(gitSum.Branch)
-	}
+	branch := strings.TrimSpace(gitSum.Branch)
 	if hasSess {
 		checkout := kit.ResolveSessionCheckoutDisplay(sess, branch)
 		if checkout.IsWorktree {

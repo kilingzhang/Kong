@@ -73,6 +73,7 @@ type fakeMobileHost struct {
 	stateDir          string
 	activeConnections int
 	keepAliveEnabled  bool
+	tasks             bool
 	sessions          []SessionActivityInfo
 	knownSessions     map[string]string
 	openedSessions    []string
@@ -96,6 +97,7 @@ func (h *fakeMobileHost) InvalidateAllWindows()                  {}
 func (h *fakeMobileHost) OnMobileCaptureEvent(string, time.Time) {}
 func (h *fakeMobileHost) MarkVisibleActiveSessionRead()          {}
 func (h *fakeMobileHost) ActiveRemoteHostConnectionCount() int   { return h.activeConnections }
+func (h *fakeMobileHost) HasTasks() bool                         { return h.tasks }
 func (h *fakeMobileHost) ActiveKongdClient() *kongrpc.Client     { return nil }
 func (h *fakeMobileHost) TriggerCloudMeshSync()                  {}
 func (h *fakeMobileHost) NotifyNetworkPathChanged()              {}

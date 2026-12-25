@@ -211,8 +211,8 @@ func (a *Controller) renderRunElsewherePanel(c *ui.Context, p kit.Palette, tx lo
 			conn, ok := a.gwMgr.RemoteConnSnapshot(sid)
 			return ok && conn.Connected
 		},
-		OnSetUp:          func(serverID string) { a.requestMountSetup(tx, &pv.DevicePlacement, serverID) },
-		OnRefreshDevices: func() { a.gwMgr.RefreshServerStatus() },
+		OnSetUp:      func(serverID string) { a.requestMountSetup(tx, &pv.DevicePlacement, serverID) },
+		OnCheckAgain: a.checkFileAccess,
 	})
 }
 

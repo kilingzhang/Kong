@@ -31,7 +31,7 @@ func (s *Service) noteBotTurnBegins(chatID, prompt, origin string) {
 	own := false
 	if _, isEvent := agentproto.ParseSystemEventPrompts(prompt); isEvent && origin != TurnOriginUser {
 		sess, _, ok := s.store.FindSession(chatID)
-		own = ok && sess.ActsAsBot()
+		own = ok && sess.IsBotChat()
 	}
 	m := s.bots
 	m.mu.Lock()

@@ -26,7 +26,8 @@ type cardVisFlags struct {
 type cardExtraVisItem uint8
 
 const (
-	cardExtraServers cardExtraVisItem = 1 << iota
+	cardExtraTasks cardExtraVisItem = 1 << iota
+	cardExtraServers
 	cardExtraServices
 	cardExtraAutomations
 	cardExtraLineage
@@ -127,6 +128,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	out.vis.gitActions = rawGitActions
 	out.vis.diff = rawDiff
 
+	out.extraVis.set(cardExtraTasks, density == DensityFull && ctrl.host.IsItemVisible("tasks") && out.dataFlags.hasSession && out.sess.MayWorkOnIssue())
 	if density == DensityFull && ctrl.host.IsItemVisible("servers") && out.dataFlags.hasProj && out.root != "" {
 		out.servers = ctrl.CachedLocalDevServers(blk.ID)
 	}
@@ -307,6 +309,11 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 			inSheet:      inSheet,
 			beginSection: beginSection,
 			trackDynamic: trackDynamic,
+		}
+		if layout.extraVis.has(cardExtraTasks) {
+			sec := beginSection("td-sec-tasks-" + blk.ID)
+			trackDynamic(sec)
+			sec.Children(func() { ctrl.host.RenderChatTasks(c, t, p, blk.ID, layout.sess, sec.LayoutBounds().W-16) })
 		}
 		if layout.extraVis.has(cardExtraServers) {
 			ctrl.renderServersSection(c, tc, layout.servers)

@@ -102,7 +102,7 @@ func TestThreadDetailsUsageSectionReadsSpendAsMoney(t *testing.T) {
 			a.chatCtrl().ApplyAgentIndex(index)
 			a.chatCtrl().BindActivePaneToSession(sess.ID)
 			for _, id := range []string{
-				"runContext", "openIn", "scripts", "branch", "gitActions", "diff", "servers",
+				"runContext", "openIn", "scripts", "branch", "gitActions", "diff", "tasks", "servers",
 				"automations", "lineage", "sideChats", "contextWindow",
 			} {
 				a.gwMgr().SetThreadDetailsItemVisible(id, false)

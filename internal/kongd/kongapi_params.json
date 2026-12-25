@@ -11,6 +11,32 @@
   "properties": {},
   "type": "object"
  },
+ "agent.bots.activity.check": {},
+ "agent.bots.activity.digest": {},
+ "agent.bots.activity.forget": {},
+ "agent.bots.activity.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.activity.report": {},
+ "agent.bots.activity.search": {},
+ "agent.bots.activity.set": {},
+ "agent.bots.activity.show": {},
+ "agent.bots.album": {
+  "properties": {
+   "file": {
+    "description": "in the bot's folder",
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "out": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.arrange": {
   "properties": {
    "bots": {
@@ -59,6 +85,14 @@
   },
   "type": "object"
  },
+ "agent.bots.check_in": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.computer.get": {
   "properties": {},
   "type": "object"
@@ -83,12 +117,61 @@
   },
   "type": "object"
  },
+ "agent.bots.forget": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "memory_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.inbox.check": {},
+ "agent.bots.inbox.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.inbox.set": {},
+ "agent.bots.life": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.list": {
   "properties": {},
   "type": "object"
  },
+ "agent.bots.mail.remove": {},
+ "agent.bots.memories": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "query": {
+    "description": "Query narrows it to what shares words with it, best first; empty lists all, newest first.",
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.new_chat": {
   "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.pat": {
+  "properties": {
+   "at_ms": {
+    "type": "integer"
+   },
    "id": {
     "type": "string"
    }
@@ -121,6 +204,34 @@
    },
    "reported_at_ms": {
     "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.react": {
+  "properties": {
+   "emoji": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "message": {
+    "type": "string"
+   },
+   "remove": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.rest": {
+  "properties": {
+   "do": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
    }
   },
   "type": "object"
@@ -190,6 +301,10 @@
        "description": "Watch: a command, a web page, or an app's answer whose text is compared. Pattern is a regular expression that keeps only the parts worth comparing.",
        "type": "string"
       },
+      "day": {
+       "description": "1..31, instead of weekdays: once a month, or a year with Month",
+       "type": "integer"
+      },
       "device": {
        "description": "computer name",
        "type": "string"
@@ -215,6 +330,10 @@
       "in_browser": {
        "description": "InBrowser reads URL in the bots' browser, with its sign-ins.",
        "type": "boolean"
+      },
+      "month": {
+       "description": "1..12",
+       "type": "integer"
       },
       "pattern": {
        "type": "string"
@@ -283,6 +402,18 @@
   },
   "type": "object"
  },
+ "agent.bots.today": {
+  "properties": {
+   "days": {
+    "description": "Days is how many days it covers, today being the last; 0 means 1.",
+    "type": "integer"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.upsert": {
   "properties": {
    "avatar": {
@@ -302,19 +433,22 @@
    },
    "check_in": {
     "properties": {
-     "every_minutes": {
-      "description": "how often it looks by day whether to wake",
-      "type": "integer"
-     },
-     "idle_minutes": {
-      "description": "IdleMinutes is how long it may stay asleep while nothing new happened in the user's sessions. At or under EveryMinutes it wakes at every look. Only the primary bot hears about sessions, so for any other this is how often it wakes.",
-      "type": "integer"
-     },
      "off": {
       "type": "boolean"
+     },
+     "times": {
+      "description": "Times are times of day as \"HH:MM\", in order; none means the default ones.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
      }
     },
     "type": "object"
+   },
+   "companion": {
+    "description": "Companion gives the bot a mood, tiredness, and a diary, or takes them away.",
+    "type": "boolean"
    },
    "drafts_off": {
     "description": "DraftsOff true stops drafts for mail and messages the user asks for. Only the user may change it.",
@@ -471,6 +605,10 @@
    },
    "section": {
     "type": "string"
+   },
+   "voice": {
+    "description": "Voice is when it answers with its voice: off, inbound, smart, or always.",
+    "type": "string"
    }
   },
   "type": "object"
@@ -561,12 +699,35 @@
  },
  "agent.index.list": {
   "properties": {
+   "known": {
+    "description": "Known is what the caller has of the index; the reply then only has what is newer.",
+    "properties": {
+     "instance_id": {
+      "type": "string"
+     },
+     "revision": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
    "omit_archived": {
     "type": "boolean"
    }
   },
   "type": "object"
  },
+ "agent.issue.accept": {},
+ "agent.issue.analyze": {},
+ "agent.issue.file.read": {},
+ "agent.issue.get": {},
+ "agent.issue.list": {},
+ "agent.issue.offers": {},
+ "agent.issue.requests": {},
+ "agent.issue.resolve": {},
+ "agent.issue.search": {},
+ "agent.issue.undo": {},
+ "agent.issue.work": {},
  "agent.mcp_app.call_tool": {
   "properties": {
    "arguments": {},
@@ -1000,6 +1161,20 @@
   },
   "type": "object"
  },
+ "agent.project.issue_stages.set": {
+  "properties": {
+   "project_id": {
+    "type": "string"
+   },
+   "stages": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
  "agent.project.pin": {
   "properties": {
    "pinned": {
@@ -1272,6 +1447,56 @@
     "description": "ID is the id the app gave the room, which shows it while its members are on their way; empty has Kong make one.",
     "type": "string"
    },
+   "issue": {
+    "description": "Issue is the task the room works on when Kong starts its chat. A chat that is there already has its own.",
+    "properties": {
+     "device": {
+      "type": "string"
+     },
+     "from": {
+      "description": "From and Why say how it was found, as on a link.",
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "number": {
+      "type": "integer"
+     },
+     "refused": {
+      "description": "Refused are changes the agent made while the task's home was out of reach and that were not taken there. It is told in its next turn.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "since_ms": {
+      "description": "SinceMs is where the stretch of the chat that belongs to it begins, 0 for the whole chat.",
+      "type": "integer"
+     },
+     "title": {
+      "type": "string"
+     },
+     "told": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "description": "Told is the last record of the task that each engine of the chat was told of, and ToldAtMs when that was.",
+      "type": "object"
+     },
+     "told_at_ms": {
+      "type": "integer"
+     },
+     "why": {
+      "type": "string"
+     },
+     "worked": {
+      "description": "Worked says that a turn began since the session took the task up.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
    "keep_going": {
     "description": "KeepGoing also sets a Goal on the lead with this job, so it goes on until the job holds (docs/specs/hive.md 4.11).",
     "type": "boolean"
@@ -1429,6 +1654,38 @@
    "id": {
     "type": "string"
    },
+   "issue": {
+    "description": "nil leaves it as it is, an empty one takes it away",
+    "properties": {
+     "new": {
+      "description": "New has a run make an issue when there is none yet or the last one is closed.",
+      "type": "boolean"
+     },
+     "ref": {
+      "description": "Ref is that issue. With New it is the last one a run made.",
+      "properties": {
+       "device": {
+        "type": "string"
+       },
+       "id": {
+        "type": "string"
+       },
+       "number": {
+        "type": "integer"
+       },
+       "title": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "worked": {
+      "description": "Worked says that a run worked on Ref.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
    "model": {
     "type": "string"
    },
@@ -1455,6 +1712,10 @@
     "properties": {
      "clear_signature": {
       "type": "boolean"
+     },
+     "day": {
+      "description": "of the month, 1..31, for monthly and yearly",
+      "type": "integer"
      },
      "dedupe": {
       "properties": {
@@ -1503,6 +1764,10 @@
       "type": "boolean"
      },
      "max_delivery_age_minutes": {
+      "type": "integer"
+     },
+     "month": {
+      "description": "1..12, for yearly",
       "type": "integer"
      },
      "run_at": {
@@ -2100,6 +2365,24 @@
     },
     "type": "object"
    },
+   "issue": {
+    "description": "Issue is the task the user starts the session from.",
+    "properties": {
+     "device": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "number": {
+      "type": "integer"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "lineage": {
     "properties": {
      "forked_from_id": {
@@ -2369,6 +2652,13 @@
   "properties": {
    "item_id": {
     "type": "string"
+   },
+   "item_ids": {
+    "description": "several of one turn",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
    },
    "session_id": {
     "type": "string"
@@ -4333,6 +4623,15 @@
      "updated_at_unix_ms": {
       "type": "integer"
      },
+     "usage": {
+      "properties": {
+       "limits_refresh_minutes": {
+        "description": "LimitsRefreshMinutes is the pause between two background quota checks, 1 to 1440 and 5 by default. Leaving it out of an update keeps what is stored.",
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
      "version": {
       "type": "integer"
      }
@@ -5284,6 +5583,17 @@
   },
   "type": "object"
  },
+ "fs.list_ahead": {
+  "properties": {
+   "folders": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
  "fs.mkdir": {
   "properties": {
    "path": {
@@ -5338,6 +5648,13 @@
   "properties": {
    "path": {
     "type": "string"
+   },
+   "paths": {
+    "description": "Paths asks in the same request what further paths name.",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
    }
   },
   "type": "object"
@@ -7957,6 +8274,14 @@
     "type": "integer"
    },
    "on_screen_only": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "server.memory": {
+  "properties": {
+   "profile": {
     "type": "boolean"
    }
   },

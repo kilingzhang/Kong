@@ -30,6 +30,7 @@ func (fakeEngine) Rules(string, string) (*mygo.ContentRules, error)             
 
 type fakeTunnel struct {
 	mu      sync.Mutex
+	list    chan struct{} // when set, the list of ports arrives once it closes
 	busy    map[int]bool
 	ports   []int
 	syncErr error
@@ -53,6 +54,9 @@ func (t *fakeTunnel) Forwarded() []int {
 	return slices.Clone(t.ports)
 }
 func (t *fakeTunnel) Sync(context.Context) error {
+	if t.list != nil {
+		<-t.list
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.syncErr
@@ -100,7 +104,7 @@ func newRouteController() (*Controller, *routeHost) {
 		return "host:mac", "Studio", true
 	}
 	host.openTunnel = func(string) (RouteTunnel, error) {
-		tunnel := &fakeTunnel{busy: host.next.busy, syncErr: host.next.syncErr}
+		tunnel := &fakeTunnel{busy: host.next.busy, syncErr: host.next.syncErr, list: host.next.list}
 		host.tunnels = append(host.tunnels, tunnel)
 		return tunnel, nil
 	}
@@ -144,6 +148,29 @@ func TestPagesOfAnotherComputerShareOneRoute(t *testing.T) {
 	c.Destroy(anyAddress)
 	if !tunnel.closed || len(c.routes) != 0 {
 		t.Fatal("the last page left the route open")
+	}
+}
+
+// TestSiteDoesNotWaitForTheListOfPorts: only a page of localhost needs to know
+// what the other computer serves.
+func TestSiteDoesNotWaitForTheListOfPorts(t *testing.T) {
+	c, host := newRouteController()
+	host.next.list = make(chan struct{})
+	site := openRouted(t, c, host, "https://claude.ai/new")
+	if site.routeFailure != nil {
+		t.Fatalf("the site failed: %v", site.routeFailure.err)
+	}
+	if !c.Open("blk-1", "", "http://localhost:5173/app") {
+		t.Fatal("not opened")
+	}
+	local := host.openedBrowserPages[1].page
+	if !local.routePending || local.route.Forwards(5173) {
+		t.Fatal("the page of localhost did not wait")
+	}
+	close(host.next.list)
+	host.settle(t, func() bool { return !local.routePending })
+	if !local.route.Forwards(5173) {
+		t.Fatal("the port was not opened")
 	}
 }
 
@@ -232,7 +259,7 @@ func TestRouteTabShowsItsComputerAndWhatWentWrong(t *testing.T) {
 func TestRouteFailureNamesTheComputerAndRetryStartsOver(t *testing.T) {
 	c, host := newRouteController()
 	host.next.syncErr = kongrpc.ErrBrowseUnsupported
-	page := openRouted(t, c, host, "https://claude.ai/")
+	page := openRouted(t, c, host, "http://localhost:5173/")
 	if got := page.errorText(locales.In("en")); got != "Update Kong on Studio to browse through it." {
 		t.Fatalf("outdated = %q", got)
 	}

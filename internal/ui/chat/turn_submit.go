@@ -82,6 +82,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 
 	sv.ClearTurnError()
+	sv.SendFailure = nil
 	sv.Hydration.HydrateError = false
 	sv.Interrupted = false
 	sv.Status = "running"
@@ -127,8 +128,6 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	a.SyncAgentAttachments()
 	a.gwMgr.RunAgentRPC(func() {
 		turn, err := a.stageTurn(sessionID, providerPrompt, atts, cleanMedia)
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
 		var out agentchat.StartTurnResult
 		if err == nil {
 			runtimeMode := ""
@@ -154,7 +153,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 				SkipTranslation: req.SkipTranslation,
 			}
 			var sentGen uint64
-			out, sentGen, err = a.chatPort().StartTurn(ctx, turn.ServerID, startReq)
+			out, sentGen, err = a.chatPort().StartTurn(context.Background(), turn.ServerID, startReq)
 			if turn.ServerID != gateway.LocalServerID {
 				turn.Gen = sentGen
 			}
@@ -178,6 +177,9 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 		if o.Err != nil && !req.PreserveDraft && a.State.Sessions[sessionID] == sv {
 			if removeUnacceptedOptimisticAgentItem(sv, o.optID) {
 				a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
+				if req.OnStart == nil {
+					a.recordSendFailure(sv, sessionID, blockID, prompt, false, o.Err)
+				}
 			}
 		}
 		// The view moved on, but the server's answer still decides whether the
@@ -219,16 +221,15 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 			a.armChatPanePinTop(blockID, sessionID, "outbox-"+entry.ID)
 			return
 		}
-		if removeUnacceptedOptimisticAgentItem(sv, o.optID) && !req.PreserveDraft {
+		notSent := removeUnacceptedOptimisticAgentItem(sv, o.optID)
+		if notSent && !req.PreserveDraft {
 			a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
 		}
-		if msg, isTransErr := translationui.SendErrorMessage(o.Err); isTransErr {
-			sv.ClearTurnError()
+		if notSent || translationui.IsSendError(o.Err) {
 			sv.Status = "idle"
-			sv.ContentSeq++
 			a.SetAgentSessionStatus(sessionID, "idle", "")
-			if !req.PreserveDraft {
-				a.Host.RecordComposerTranslationSendFailure(blockID, prompt, false, msg)
+			if req.OnStart == nil { // else the caller says so itself
+				a.recordSendFailure(sv, sessionID, blockID, prompt, false, o.Err)
 			}
 			a.Host.InvalidateAllWindows()
 			return
@@ -289,6 +290,7 @@ type createSessionTurnPlan struct {
 	// sid is the server that runs the agent and keeps the chat, projectSID
 	// the one with the project.
 	sid, projectSID   string
+	place             string // of a new chat, see draftPlace
 	gen               uint64
 	createConnEpoch   uint64
 	effEngine         string
@@ -305,6 +307,7 @@ type createSessionTurnPlan struct {
 	cleanMentions     []agentproto.MentionInput
 	clearCreatingPane func() *AgentRenderItem
 	restoreOnError    func()
+	issue             *agentproto.IssueRef // the task the chat is started for
 }
 
 func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
@@ -341,7 +344,13 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		pv.Mentions = nil
 		pv.ResetComposerTransientState()
 	}
-	a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(projectID))
+	var issue *agentproto.IssueRef
+	if pv != nil {
+		issue = pv.Issue
+	}
+	if pv == nil || !pv.ApartDraft {
+		a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(projectID))
+	}
 	effEngine := strings.TrimSpace(req.Engine)
 	if effEngine == "" {
 		effEngine = a.effectivePaneEngine(blk, pv)
@@ -437,10 +446,11 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		ctxWindow:      ctxWindow, AlwaysThinking: alwaysThinking, Ultracode: ultracode, providerInstanceID: providerInstanceID,
 		atomicInitialTurn: pendingOrch != OrchestrationIDOrchestrator, launchStrategy: launchStrategy,
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
-		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError,
+		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError, issue: issue,
 	}
-	if pv != nil {
+	if pv != nil && blk != nil {
 		plan.deviceRequirements = agentproto.CloneDeviceRequirements(pv.DevicePlacement.Requirements)
+		plan.place = a.draftPlace(blk, pv)
 	}
 	a.gwMgr.RunAgentRPC(func() {
 		a.runCreateSessionAndTurnRPC(plan)
@@ -473,9 +483,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	var wireMedia []agentproto.MediaInput
 	stageErr := a.pickCreateServer(&plan)
 	if stageErr == nil && plan.atomicInitialTurn {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(plan.sid, plan.atts, plan.cleanMedia))
-		wirePrompt, wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(stageCtx, plan.sid, plan.providerPrompt, plan.atts, plan.cleanMedia)
-		stageCancel()
+		wirePrompt, wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(context.Background(), plan.sid, plan.providerPrompt, plan.atts, plan.cleanMedia)
 	}
 	ctx := context.Background()
 	var out struct {
@@ -493,6 +501,9 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		params := map[string]any{"server_id": plan.sid, "project_id": req.ProjectID, "attach": true}
 		if plan.sid != plan.projectSID {
 			params["project_host"] = a.gwMgr.DeviceForServer(plan.projectSID)
+		}
+		if plan.issue != nil {
+			params["issue"] = plan.issue
 		}
 		if plan.providerInstanceID != "" {
 			params["user_selection"] = map[string]any{"provider_instance_id": plan.providerInstanceID}
@@ -541,14 +552,6 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		plan.createConnEpoch = connEpoch
 	}
 	a.AgentRunMain(func() {
-		if !a.gwMgr.CanApplyAgentCreateResult(plan.sid, gen, err) {
-			_ = plan.clearCreatingPane()
-			if err != nil {
-				plan.restoreOnError()
-				a.Host.InvalidateAllWindows()
-			}
-			return
-		}
 		handedOpt := plan.clearCreatingPane()
 		if err != nil {
 			plan.restoreOnError()
@@ -558,12 +561,14 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			} else if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 				a.Host.RecordComposerTranslationSendFailure(req.BlockID, req.Prompt, false, msg)
 			} else {
-				a.State.ProviderStat.DaemonErr = a.gwMgr.FormatAppError(err)
+				a.recordCreateFailure(req.BlockID, plan.place, plan.sid, err)
 			}
 			a.Host.InvalidateAllWindows()
 			return
 		}
-		a.State.ProviderStat.DaemonErr = ""
+		if !a.gwMgr.CanApplyAgentCreateResult(plan.sid, gen) {
+			return
+		}
 		if out.SetupSnapshot != nil && out.Session.ID != "" {
 			a.Host.WorktreeUI().SetSetupSnapshot(out.Session.ID, out.SetupSnapshot)
 		}
@@ -637,6 +642,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	}
 
 	sv.ClearTurnError()
+	sv.SendFailure = nil
 	optID := ""
 	if !req.silent {
 		a.State.LocalOptimistic++
@@ -716,8 +722,6 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	a.SyncAgentAttachments()
 	a.gwMgr.RunAgentRPC(func() {
 		turn, err := a.stageTurn(sessionID, opts.Prompt, atts, cleanMedia)
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
 		var out agentchat.SteerTurnResult
 		if err == nil {
 			wireOpts := opts
@@ -725,7 +729,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 			wireOpts.Attachments = turn.Attachments
 			wireOpts.Media = turn.Media
 			var sentGen uint64
-			out, sentGen, err = a.chatPort().SteerTurn(ctx, turn.ServerID, wireOpts)
+			out, sentGen, err = a.chatPort().SteerTurn(context.Background(), turn.ServerID, wireOpts)
 			if turn.ServerID != gateway.LocalServerID {
 				turn.Gen = sentGen
 			}
@@ -735,6 +739,8 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 				if err != nil && !req.preserveDraft && a.State.Sessions[sessionID] == sv {
 					if removeUnacceptedOptimisticAgentItem(sv, optID) {
 						a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
+						a.recordSendFailure(sv, sessionID, blockID, prompt, true, err)
+						a.Host.InvalidateAllWindows()
 					}
 				}
 				return
@@ -743,7 +749,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 				if !req.preserveDraft && removeUnacceptedOptimisticAgentItem(sv, optID) {
 					a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 				}
-				a.Host.RecordFollowUpSendError(sv, blockID, prompt, true, err)
+				a.recordSendFailure(sv, sessionID, blockID, prompt, true, err)
 			} else {
 				if out.Session.Status != "" {
 					sv.Status = out.Session.Status
@@ -784,69 +790,4 @@ func (sv *SessionView) reconcileSteerItem(optID, turnID string, steered bool) {
 		sv.IndexRenderItem(it)
 		sv.ContentSeq++
 	}
-}
-
-func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
-	if blockID == "" || projectID == "" {
-		return
-	}
-	pv := a.State.EnsurePaneView(blockID)
-	pv.TriggerUI.fileSearchSeq++
-	seq := pv.TriggerUI.fileSearchSeq
-	pv.TriggerUI.fileSearchLoading = true
-	if pv.TriggerUI.fileSearchTimer != nil {
-		pv.TriggerUI.fileSearchTimer.Stop()
-		pv.TriggerUI.fileSearchTimer = nil
-	}
-	a.Host.InvalidateAllWindows()
-
-	applyResult := func(hits []agentproto.FuzzyFileHit, err error) {
-		curPV := a.State.Panes[blockID]
-		if curPV == nil || curPV.TriggerUI.fileSearchSeq != seq {
-			return
-		}
-		curPV.TriggerUI.fileSearchLoading = false
-		if err != nil {
-			curPV.TriggerUI.fileHits = nil
-		} else {
-			curPV.TriggerUI.fileHits = append([]agentproto.FuzzyFileHit(nil), hits...)
-		}
-		curPV.TriggerUI.memo.popupValid = false
-		a.Host.InvalidateAllWindows()
-	}
-
-	sid, _ := kit.SplitServerEntityID(projectID)
-	gen := a.gwMgr.ServerGenFor(sid)
-	dispatch := func() {
-		a.gwMgr.RunAgentRPC(func() {
-			ctx := context.Background()
-			var out struct {
-				Hits []agentproto.FuzzyFileHit `json:"hits"`
-			}
-			_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.files.search", map[string]any{
-				"project_id": projectID,
-				"query":      query,
-				"limit":      20,
-			}, &out)
-			a.AgentRunMain(func() {
-				if a.gwMgr.ServerGenFor(sid) != gen {
-					return
-				}
-				applyResult(out.Hits, err)
-			})
-		})
-	}
-	if a.Host != nil && a.Host.RuntimeReady() && query != "" {
-		pv.TriggerUI.fileSearchTimer = time.AfterFunc(150*time.Millisecond, func() {
-			a.AgentRunMain(func() {
-				curPV := a.State.Panes[blockID]
-				if curPV == nil || curPV.TriggerUI.fileSearchSeq != seq {
-					return
-				}
-				dispatch()
-			})
-		})
-		return
-	}
-	dispatch()
 }

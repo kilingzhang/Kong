@@ -16,6 +16,8 @@ const (
 	BlockKindWireInspector = "wire-inspector"
 	BlockKindGitChanges    = "git-changes"
 	BlockKindRightPanel    = "right-panel"
+	BlockKindTasks         = "tasks"
+	BlockKindSchedules     = "schedules"
 
 	LayerKindTiled    = "tiled"
 	LayerKindFloating = "floating"
@@ -130,7 +132,7 @@ type SessionPaneLayout struct {
 type WorkspaceLayout struct {
 	Windows        []*WorkspaceWindow
 	ActiveWindowID string
-	// SessionWindowID is the session window to go back to from the Bots side.
+	// SessionWindowID is the session window to go back to from another side.
 	SessionWindowID string
 	Blocks          map[string]*UIBlock
 	NextID          int
@@ -222,7 +224,7 @@ func (wl *WorkspaceLayout) CloseWindow(winID string) {
 	}
 	idx := -1
 	for i, w := range wl.Windows {
-		if w.ID == winID && !w.IsBots() {
+		if w.ID == winID && w.HasSessions() {
 			idx = i
 			break
 		}
@@ -458,7 +460,7 @@ func (wl *WorkspaceLayout) CloseBlockWithReplacement(blockID string, replaceLast
 		}
 		found = true
 		if layer.Kind == LayerKindTiled && len(ids) == 1 && len(win.Layers) == 1 {
-			if len(wl.SessionWindows()) > 1 && !win.IsBots() {
+			if len(wl.SessionWindows()) > 1 && win.HasSessions() {
 				wl.CloseWindow(win.ID)
 				return true
 			}

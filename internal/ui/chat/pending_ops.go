@@ -2,6 +2,7 @@ package chat
 
 import (
 	"kong/internal/client/agentchat"
+	"kong/internal/kongproto"
 	"strings"
 	"time"
 
@@ -24,16 +25,12 @@ const (
 	// AgentPendingCheckReply is Have another agent check on a last reply.
 	AgentPendingCheckReply = "check_reply"
 
-	// Each client wait is at least the server's own budget for the call: a 30s
-	// thread resume for fork/rewind/review plus its follow-up work, and 20s for
-	// the thread list scan behind a history sync.
-	agentForkOpTimeout     = 45 * time.Second
-	agentRewindOpTimeout   = 75 * time.Second
+	// Each client wait is longer than the server's own budget for the call:
+	// fork, rewind, review, and a check may have to start an agent first, and
+	// a history sync has 20s for the scan of the thread list.
+	agentStartOpTimeout    = kongproto.AgentStartBudget + 10*time.Second
 	agentSyncOpTimeout     = 25 * time.Second
-	agentReviewOpTimeout   = 35 * time.Second
 	agentSideChatOpTimeout = 30 * time.Second
-	// Starting the checker's session, within the server's 30s for the call.
-	agentCheckReplyOpTimeout = 35 * time.Second
 )
 
 // codexPendingOp is one in-flight slow RPC. until is the RPC's own client

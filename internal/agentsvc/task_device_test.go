@@ -52,7 +52,7 @@ func TestTaskDeviceScheduledMCPPersistenceAndBoundAffinity(t *testing.T) {
 		return "peer-task", nil
 	}
 	runs := runsElsewhere(service, "peer-task")
-	result, err := service.HandleScheduleTaskMCP(context.Background(), caller.ID, json.RawMessage(`{"title":"auto task","prompt":"work","enabled":false,"bind_to_current_session":false,"device_requirements":{"labels":["gpu"]},"schedule":{"type":"interval","every_ms":60000}}`))
+	result, err := service.HandleScheduleTaskMCP(context.Background(), caller.ID, json.RawMessage(`{"title":"auto task","prompt":"work","enabled":false,"run_in":"none","device_requirements":{"labels":["gpu"]},"schedule":{"type":"interval","every_ms":60000}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

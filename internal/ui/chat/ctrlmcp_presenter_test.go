@@ -9,6 +9,14 @@ import (
 	"kong/locales"
 )
 
+// TestSubagentToolIsNotKongs: some agents call their own tool for subagents
+// Task.
+func TestSubagentToolIsNotKongs(t *testing.T) {
+	if _, ok := NormalizeControlMCPToolName("", "Task"); ok {
+		t.Error("an agent's own Task tool is taken for Kong's")
+	}
+}
+
 func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 	tx := locales.In("zh-Hans")
 
@@ -25,6 +33,22 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 				Completed: true, Output: `{"sessions":[],"total":12}`,
 			},
 			want: tx.CtrlMcpSessionListCountFmt(12),
+		},
+		{
+			name: "task made",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong", ToolName: "task",
+				Completed: true, Query: `{"action":"create","title":"Start faster"}`, Output: `{"task":"T-3 · studio","done":"made"}`,
+			},
+			want: tx.CtrlMcpTaskMade("T-3 · studio"),
+		},
+		{
+			name: "task linked with a note",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolName: "mcp__kong__task",
+				Completed: true, Query: `{"action":"link","resource":"#12"}`, Output: `{"linked":{"task":"T-3 · studio"},"note":"Its state is not known."}`,
+			},
+			want: tx.CtrlMcpTaskLinked("T-3 · studio"),
 		},
 		{
 			name: "session_start named",
@@ -204,7 +228,7 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 			ui.Row(c.Key("row-export")).AlignItems(ui.Center).Children(func() {
 				RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
 					Palette: p, Tones: tones, Tx: tx, ItemKey: "ex1", Item: exportItem,
-					OnCopyText: func(txt string) { copiedText = txt },
+					OnCopyTranscript: func() { _, copiedText = ControlMCPStepActions(exportItem) },
 				})
 			})
 		})
@@ -222,5 +246,18 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 	}
 	if copiedText != "# Exported\nhello" {
 		t.Fatalf("expected exported transcript copied, got %q", copiedText)
+	}
+}
+
+func TestTaskStepReadsTheAnswer(t *testing.T) {
+	step, ok := controlMCPTaskStep(&agentchat.RenderItem{
+		Kind: "mcp_tool", ToolServer: "kong", ToolName: "task", Completed: true, Query: `{"action":"create","title":"Start faster","relation":"works_on"}`,
+		Output: `{"task":"T-3 · studio","address":"kong://task/hostid:a/i3","done":"made","self":true,"before":"kong://task/hostid:a/i1"}`,
+	})
+	if want := (TaskStep{Address: "kong://task/hostid:a/i3", Made: true, Self: true, Before: "kong://task/hostid:a/i1"}); !ok || step != want {
+		t.Fatalf("read %+v, want %+v", step, want)
+	}
+	if _, ok := controlMCPTaskStep(&agentchat.RenderItem{Kind: "mcp_tool", ToolServer: "kong", ToolName: "task", Completed: true, Query: `{"action":"find"}`, Output: `{"tasks":[]}`}); ok {
+		t.Fatal("a search has no task to open")
 	}
 }

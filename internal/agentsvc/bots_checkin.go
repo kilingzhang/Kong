@@ -3,51 +3,57 @@
 package agentsvc
 
 import (
-	"context"
-	"kong/internal/agentproto"
-	"kong/internal/aiprovider"
-	"kong/locales"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc/botpersona"
+	"kong/locales"
 )
 
-// A bot wakes on its own while its HEARTBEAT.md lists something. It goes
-// through the list, does what is safe to do without asking, and says something
-// only when there is something to say. Each wake-up starts fresh in a session
-// beside the chat, so it stays small however long the chat has grown, and the
-// chat stays free. The primary bot also hears what happens in the user's
-// sessions, and a session that gets stuck wakes it early.
+// A few times a day a bot looks after its user, in a turn of its chat, so it
+// has the conversation in view: what it promised, what they plan, what worries
+// them. It says something only when there is something to say. Modeled on
+// Alma's check-in routine (docs/specs/bot-companion.md 4.4).
 
 const (
-	// maxBotCheckInEvents caps the events kept for a check-in.
-	maxBotCheckInEvents = 20
-	// botCheckInNudgeGap is the least time between two check-ins when something urgent happens.
-	botCheckInNudgeGap = 5 * time.Minute
-	// Check-ins stay out of the night.
-	botNightStartHour = 22
-	botNightEndHour   = 8
-	// A bot is reminded of the last maxBotSaid messages it wrote on its own
-	// within botSaidKeep, and does not write any of them again.
-	maxBotSaid      = 10
-	botSaidKeep     = 24 * time.Hour
-	maxBotSaidRunes = 500
+	// botCheckInQuiet is how long the user must not have written: nobody is
+	// asked how things are going in the middle of talking.
+	botCheckInQuiet = 5 * time.Minute
+	// botUnansweredGap is how long a bot that wrote on its own and got no
+	// answer leaves the user alone.
+	botUnansweredGap = 3 * time.Hour
+	// botCheckInRetry is the wait after a check-in that could not start.
+	botCheckInRetry = 10 * time.Minute
+	// botForgottenAfter ends the check-ins of a bot nobody writes to, unless
+	// it is the primary one or has a checklist.
+	botForgottenAfter = 7 * 24 * time.Hour
+	// botAskedGap is the least time between two check-ins the user asks for.
+	botAskedGap = 20 * time.Second
+	// oldCheckInKind marks the sessions bots of an older Kong woke in.
+	oldCheckInKind = "bot_check_in"
 )
 
-// botCheckInNudgeDelay gathers a burst of events into one early check-in. Tests shorten it.
-var botCheckInNudgeDelay = 90 * time.Second
-
-// botCheckInState is what a bot's check-ins remember.
+// botCheckInState is what a bot's check-ins and its triage remember.
 type botCheckInState struct {
-	Events     []botEvent `json:"events,omitempty"`       // since the bot last woke, most urgent first
-	UrgentMs   int64      `json:"urgent_ms,omitempty"`    // when a session last started waiting or failed
-	NewsMs     int64      `json:"news_ms,omitempty"`      // when the last event came in
-	LastAtMs   int64      `json:"last_at_ms,omitempty"`   // when Kong last looked whether to wake it
-	LastWokeMs int64      `json:"last_woke_ms,omitempty"` // when it last woke
-	SessionID  string     `json:"session_id,omitempty"`   // where it wakes
-	Seeded     bool       `json:"seeded,omitempty"`       // it was given its first checklist
-	Said       []botSaid  `json:"said,omitempty"`         // what it wrote on its own lately
-	busy       bool
+	Inbox   []botEvent `json:"inbox,omitempty"`    // news nobody has sorted yet
+	InboxMs int64      `json:"inbox_ms,omitempty"` // when the oldest of it came
+	Events  []botEvent `json:"events,omitempty"`   // news for the next check-in, most urgent first
+	// LastAtMs is the end of what check-ins were due so far, LastWokeMs when
+	// the bot last checked in.
+	LastAtMs   int64 `json:"last_at_ms,omitempty"`
+	LastWokeMs int64 `json:"last_woke_ms,omitempty"`
+	Seeded     bool  `json:"seeded,omitempty"` // it was given its first checklist
+	// Own counts the turns news started on Day.
+	Day string `json:"day,omitempty"`
+	Own int    `json:"own,omitempty"`
+
+	busy    bool // a check-in is starting
+	sorting bool // triage is at work
+	retry   time.Time
+	askedAt time.Time
 }
 
 // checkInStateLocked is a bot's check-in state. Callers hold m.mu.
@@ -63,59 +69,7 @@ func (m *botManager) checkInStateLocked(botID string) *botCheckInState {
 	return st
 }
 
-// botSaid is one message a bot wrote on its own.
-type botSaid struct {
-	AtMs int64  `json:"at_ms"`
-	Text string `json:"text"`
-}
-
-const botCheckInPrompt = `Kong woke you on your own. Nobody is waiting, and nobody asked for anything just now. This is a fresh start beside your chat: you have what your instructions say and your files, not the conversation.
-
-Go through your HEARTBEAT.md and do what is safe to do without asking. Keep it current: take out what is done, and add what you mean to come back to, with its date.
-When one of your own routines is on, only reports what it finds, and checks on a schedule for something a trigger can catch (a session finishing, failing, or waiting, a computer coming or going, a page or a command's output changing), move it to that trigger with the routine tool and tell them which one.
-End with bot_report as your very last step. "quiet" is the right answer most of the time. Say something only when they would want to know it now, and write it like a message from a person, with the result first.`
-
-// keepForCheckInLocked keeps events for the primary bot's next check-in.
-// Callers hold m.mu.
-func (s *Service) keepForCheckInLocked(events []botEvent) {
-	m := s.bots
-	primary := ""
-	for id, b := range m.bots {
-		if b.Primary {
-			primary = id
-		}
-	}
-	if primary == "" {
-		return
-	}
-	st := m.checkInStateLocked(primary)
-	kept := false
-	for _, e := range events {
-		switch e.Kind {
-		case agentproto.BotEventSessionWaiting, agentproto.BotEventSessionFailed:
-			st.UrgentMs = s.currentTime().UnixMilli()
-		case agentproto.BotEventSessionFinished:
-			if e.BotWork {
-				continue // its bot hears about it directly
-			}
-		default:
-			continue
-		}
-		st.Events = append(st.Events, e)
-		kept = true
-	}
-	if !kept {
-		return
-	}
-	st.NewsMs = s.currentTime().UnixMilli()
-	sortBotEvents(st.Events)
-	if len(st.Events) > maxBotCheckInEvents {
-		st.Events = st.Events[:maxBotCheckInEvents]
-	}
-	s.saveBotsNoteLocked("check_in")
-}
-
-// checkInIfDue wakes each bot whose time has come.
+// checkInIfDue has each bot whose time has come check in.
 func (s *Service) checkInIfDue(now time.Time) {
 	m := s.bots
 	m.mu.Lock()
@@ -133,106 +87,145 @@ func (s *Service) checkInIfDue(now time.Time) {
 }
 
 func (s *Service) checkBotInIfDue(b agentproto.Bot, now time.Time) {
+	listed := s.hasBotHeartbeat(b.ID)
+	atWork := s.hasActiveOrStartingTurn(b.ChatSessionID) || s.hasQueuedTurns(b.ChatSessionID)
 	m := s.bots
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	st := m.checkInStateLocked(b.ID)
 	if st.LastAtMs == 0 {
-		st.LastAtMs = now.UnixMilli() // a new bot first gets some time with the user
+		st.LastAtMs = now.UnixMilli() // a new bot starts with the next time
 	}
-	hour := now.In(s.botLocationLocked()).Hour()
-	night := hour >= botNightStartHour || hour < botNightEndHour
+	at := b.CheckIn.LastBefore(now.In(s.botLocationLocked()))
+	if st.busy || at.UnixMilli() <= st.LastAtMs || now.Before(st.retry) {
+		return
+	}
+	var a botActivity
+	if have := m.meta.Activity[b.ID]; have != nil {
+		a = *have
+	}
 	since := func(ms int64) time.Duration { return now.Sub(time.UnixMilli(ms)) }
-	due := since(st.LastAtMs) >= b.CheckIn.Every()
-	urgent := st.UrgentMs > st.LastAtMs && since(st.UrgentMs) >= botCheckInNudgeDelay && since(st.LastAtMs) >= botCheckInNudgeGap
-	last, busy := st.SessionID, st.busy
-	m.mu.Unlock()
-	if night || busy || !due && !urgent {
-		return
-	}
-	// Not while the chat is at work, or the last wake-up still is.
-	for _, id := range []string{b.ChatSessionID, last} {
-		if turnID, _ := s.runningTurn(id); turnID != "" {
-			return // look again in a minute
-		}
-	}
-	listed := urgent || s.hasBotHeartbeat(b.ID)
-	m.mu.Lock()
-	// With nothing new since the last look it sleeps on, at no cost, but not
-	// for longer than the user allows: mail and calendars change unseen.
-	overslept := since(st.LastWokeMs) >= b.CheckIn.Idle()
-	if !listed || !overslept && st.NewsMs <= st.LastAtMs {
-		st.LastAtMs = now.UnixMilli()
+	switch {
+	case now.Sub(at) > botMissedRunLimit,
+		a.SpokeAtMs > a.WroteAtMs && since(a.SpokeAtMs) < botUnansweredGap,
+		!b.Primary && !listed && since(a.WroteAtMs) > botForgottenAfter:
+		st.LastAtMs = at.UnixMilli() // the next time it is
 		s.saveBotsNoteLocked("check_in")
-		m.mu.Unlock()
 		return
+	case since(a.WroteAtMs) < botCheckInQuiet, atWork:
+		return // look again in a minute
 	}
-	events := slices.Clone(st.Events)
 	st.busy = true
+	events := slices.Clone(st.Events)
 	m.wg.Add(1)
-	m.mu.Unlock()
 	go func() {
 		defer m.wg.Done()
-		if !overslept && !s.botWorthWaking(events) {
-			// What happened can wait; the events stay for the next wake-up.
-			m.mu.Lock()
-			st.busy, st.LastAtMs = false, now.UnixMilli()
-			s.saveBotsNoteLocked("check_in")
-			m.mu.Unlock()
-			s.diagEvent("agent", "bots.check_in_skipped", map[string]any{"bot_id": b.ID, "events": len(events)})
-			return
-		}
-		s.checkIn(b, last, events, now)
+		s.checkIn(b, at, events, listed, false)
 	}()
 }
 
-// botWorthWaking asks System One whether what happened in the user's sessions
-// is worth waking the bot for now. Without System One it is.
-func (s *Service) botWorthWaking(events []botEvent) bool {
-	answers, ok := s.askBotJudge(map[string]any{"changes": events}, map[string]aiprovider.NoulQuestion{
-		"wake": {
-			Type:         "noul",
-			Instructions: "Does any entry in `changes` call for help now: a session failed, is stuck on an error, stopped to wait for the user's answer or approval, or finished leaving an obvious next step undone?",
-			Criteria: map[string]string{
-				"true":  "At least one change is a failure, an unresolved error, a stop that waits on the user, or finished work with a clear next step left to do.",
-				"false": "Everything is finished work, progress, or passing checks that can wait.",
-			},
-		},
-	})
-	return !ok || answers["wake"]
+// CheckBotIn has a bot look after its user now, because they asked for it by
+// tapping its face. Asking again right away changes nothing.
+func (s *Service) CheckBotIn(botID string) error {
+	b, ok := s.Bot(strings.TrimSpace(botID))
+	if !ok {
+		return agentproto.ErrBotNotFound
+	}
+	listed := s.hasBotHeartbeat(b.ID)
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return agentproto.ErrBotNotFound
+	}
+	now := s.currentTime()
+	st := m.checkInStateLocked(b.ID)
+	if st.busy || now.Sub(st.askedAt) < botAskedGap {
+		return nil
+	}
+	st.busy, st.askedAt = true, now
+	events := slices.Clone(st.Events)
+	if !st.sorting {
+		events = append(slices.Clone(st.Inbox), events...)
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		s.checkIn(b, now, events, listed, true)
+	}()
+	return nil
 }
 
-// checkIn wakes the bot once. last is the session it woke in the time before.
-func (s *Service) checkIn(b agentproto.Bot, last string, events []botEvent, now time.Time) {
-	ctx, cancel := context.WithTimeout(s.bots.ctx, scheduledTaskDispatchTimeout)
-	defer cancel()
-	id, err := s.freshCheckInSession(ctx, b, last)
-	if err == nil {
-		prompt := botCheckInPrompt
-		if len(events) > 0 {
-			prompt += "\n\nThis happened in their sessions since you last looked:\n- " + describeBotEvents(events, "")
-		}
-		_, _, _, _, err = s.deliverSystemEventTurn(ctx, id, agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
-			Kind:   agentproto.TurnItemSourceBotCheckIn,
-			Status: agentproto.SubagentStatusCompleted,
-			Title:  "Check-in",
-			Body:   prompt,
-		}), agentproto.TurnOptions{}, false, nil)
+// PatBot leaves a line in the chat of a bot whose face the user double tapped,
+// on all their devices, and has it look after them. With check-ins off a pat
+// is only a pat.
+func (s *Service) PatBot(in agentproto.BotPatInput) error {
+	b, ok := s.Bot(strings.TrimSpace(in.ID))
+	if !ok {
+		return agentproto.ErrBotNotFound
+	}
+	at := in.AtMs
+	if now := s.currentTime().UnixMilli(); at <= 0 || at > now {
+		at = now
 	}
 	m := s.bots
 	m.mu.Lock()
-	st := m.checkInStateLocked(b.ID)
-	st.busy, st.LastAtMs = false, now.UnixMilli()
-	if id != "" {
-		st.SessionID = id
+	pats, added := agentproto.AddBotPat(m.meta.Pats[b.ID], at)
+	if added {
+		if m.meta.Pats == nil {
+			m.meta.Pats = map[string][]int64{}
+		}
+		m.meta.Pats[b.ID] = pats
+		s.saveBotsNoteLocked("pat")
 	}
-	if err == nil {
-		st.LastWokeMs = now.UnixMilli()
-		// Events that came in meanwhile stay for the next one.
-		st.Events = slices.DeleteFunc(st.Events, func(e botEvent) bool { return slices.Contains(events, e) })
-	}
-	s.saveBotsNoteLocked("check_in")
 	m.mu.Unlock()
-	fields := map[string]any{"bot_id": b.ID, "events": len(events)}
+	if added {
+		s.notifyBotsChanged()
+	}
+	if b.CheckIn.Off {
+		return nil
+	}
+	return s.CheckBotIn(b.ID)
+}
+
+// checkIn starts the turn of the check-in that was due at the given time.
+func (s *Service) checkIn(b agentproto.Bot, at time.Time, events []botEvent, listed, asked bool) {
+	body := botpersona.CheckIn(listed, asked)
+	s.bots.mu.Lock()
+	if a := s.bots.meta.Activity[b.ID]; a != nil && a.WroteAtMs > 0 {
+		zone := s.botLocationLocked()
+		body += fmt.Sprintf("\n\nIt is %s. They last wrote to you on %s.", s.currentTime().In(zone).Format("Monday 15:04"), time.UnixMilli(a.WroteAtMs).In(zone).Format("Monday 2006-01-02 15:04"))
+	}
+	s.bots.mu.Unlock()
+	if len(events) > 0 {
+		body += "\n\nThis happened in their sessions since you last looked:\n- " + describeBotEvents(events, "")
+	}
+	err := s.deliverToBotChat(b.ChatSessionID, agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+		Kind:   agentproto.TurnItemSourceBotCheckIn,
+		Status: agentproto.SubagentStatusCompleted,
+		Title:  "Check-in",
+		Body:   strings.ReplaceAll(body, "</kong_system_event>", ""),
+	}))
+	now := s.currentTime()
+	m := s.bots
+	m.mu.Lock()
+	if m.bots[b.ID] == nil {
+		m.mu.Unlock()
+		return // deleted meanwhile
+	}
+	st := m.checkInStateLocked(b.ID)
+	st.busy = false
+	if err != nil {
+		st.retry, st.askedAt = now.Add(botCheckInRetry), time.Time{}
+	} else {
+		st.LastAtMs, st.LastWokeMs = max(st.LastAtMs, at.UnixMilli()), now.UnixMilli()
+		// What came in meanwhile stays for the next one.
+		told := func(e botEvent) bool { return slices.Contains(events, e) }
+		st.Events, st.Inbox = slices.DeleteFunc(st.Events, told), slices.DeleteFunc(st.Inbox, told)
+		s.saveBotsNoteLocked("check_in")
+	}
+	m.mu.Unlock()
+	fields := map[string]any{"bot_id": b.ID, "events": len(events), "asked": asked}
 	if err != nil {
 		fields["error"] = err.Error()
 	}
@@ -240,101 +233,17 @@ func (s *Service) checkIn(b agentproto.Bot, last string, events []botEvent, now 
 	s.notifyBotsChanged()
 }
 
-// freshCheckInSession returns the session the bot wakes in, with nothing left
-// in it from the time before. It runs on what the bot's chat runs on.
-func (s *Service) freshCheckInSession(ctx context.Context, b agentproto.Bot, last string) (string, error) {
-	chat, _, ok := s.store.FindSession(b.ChatSessionID)
-	if !ok {
-		return "", ErrSessionNotFound
-	}
-	profile := chat.EffectiveUserSelection()
-	if sess, _, ok := s.store.FindSession(last); ok && sess.IsBotCheckIn() && sess.BotID == b.ID && sess.ArchivedAt == nil {
-		if _, err := s.dropProviderThreads(last, true); err != nil {
-			return "", err
-		}
-		_, _, err := s.store.UpdateSession(last, func(st *agentproto.Session) { st.UserSelection, st.RuntimeMode = profile.Clone(), chat.RuntimeMode })
-		return last, err
-	}
-	proj, err := s.ensureBotsProject()
-	if err != nil {
-		return "", err
-	}
-	sess, _, err := s.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
-		ProjectID:     proj.ID,
-		Title:         b.Name,
-		UserSelection: &profile,
-		RuntimeMode:   chat.RuntimeMode,
-		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindBotCheckIn},
-		BotID:         b.ID,
-	})
-	return sess.ID, err
-}
-
-// deleteCheckInSessions removes the sessions a bot woke in. They hold nothing
-// the user can see, and would turn into ordinary sessions without their bot.
-func (s *Service) deleteCheckInSessions(ctx context.Context, botID string) {
+// dropOldCheckIns removes the sessions bots of an older Kong woke in. They
+// hold nothing the user can see.
+func (s *Service) dropOldCheckIns() {
 	for _, sess := range s.store.Snapshot().Sessions {
-		if sess.BotID != botID || !sess.IsBotCheckIn() {
+		if sess.BotID == "" || sess.Lineage.Kind != oldCheckInKind {
 			continue
 		}
-		if _, err := s.DeleteSessionWithOptions(ctx, sess.ID, false); err != nil {
-			s.diagEvent("agent", "bots.check_in_delete_failed", map[string]any{"bot_id": botID, "error": err.Error()})
+		if _, err := s.DeleteSessionWithOptions(s.bots.ctx, sess.ID, false); err != nil {
+			s.diagEvent("agent", "bots.check_in_delete_failed", map[string]any{"bot_id": sess.BotID, "error": err.Error()})
 		}
 	}
-}
-
-// sayFromCheckIn puts what a wake-up has to say into the chat as a message of
-// the bot. The rest of it stays in the session where the bot woke.
-func (s *Service) sayFromCheckIn(b agentproto.Bot, outcome TurnOutcome) {
-	r := botReportFromOutcome(outcome, true)
-	text := agentproto.TruncateUTF8Bytes(strings.TrimSpace(firstNonEmptyString(r.Text, outcome.AssistantItemText, outcome.AssistantText)), agentproto.MaxBotReportTextBytes)
-	if r.Status == agentproto.BotReportQuiet || text == "" || !s.keepBotSaid(b.ID, text) {
-		s.notifyBotsChanged()
-		return
-	}
-	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
-		Module:       agentproto.SchedulerModuleBot,
-		EventKind:    agentproto.BotEventReport,
-		Title:        firstLine(text),
-		TargetTurnID: outcome.TurnID,
-		CreatedAtMs:  s.currentTime().UnixMilli(),
-		Bot:          &agentproto.BotEventDetail{BotID: b.ID, Status: r.Status, Text: text},
-	})
-	s.noteBotMessage(b, botMessageNote{text: text, unread: true, tell: true, needsYou: r.Status == agentproto.BotReportNeedsYou})
-}
-
-// keepBotSaid remembers a message a bot wrote on its own. It reports false for
-// one it wrote already within a day.
-func (s *Service) keepBotSaid(botID, text string) bool {
-	text = agentproto.TruncateRunes(strings.Join(strings.Fields(text), " "), maxBotSaidRunes)
-	now := s.currentTime()
-	m := s.bots
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	st := m.checkInStateLocked(botID)
-	st.Said = slices.DeleteFunc(st.Said, func(x botSaid) bool { return now.Sub(time.UnixMilli(x.AtMs)) >= botSaidKeep })
-	if slices.ContainsFunc(st.Said, func(x botSaid) bool { return x.Text == text }) {
-		return false
-	}
-	st.Said = append(st.Said, botSaid{AtMs: now.UnixMilli(), Text: text})
-	st.Said = st.Said[max(len(st.Said)-maxBotSaid, 0):]
-	s.saveBotsNoteLocked("check_in")
-	return true
-}
-
-// botSaidNote lists what a bot wrote on its own lately. Its chat does not
-// remember these, and a fresh wake-up does not either.
-func (s *Service) botSaidNote(botID string, now time.Time) []string {
-	m := s.bots
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []string
-	for _, x := range m.checkInStateLocked(botID).Said {
-		if at := time.UnixMilli(x.AtMs); now.Sub(at) < botSaidKeep {
-			out = append(out, "- "+at.In(now.Location()).Format("2006-01-02 15:04")+": "+x.Text)
-		}
-	}
-	return out
 }
 
 // botHelloPrompt is the hidden first turn of a new primary bot: every rule of
@@ -344,11 +253,12 @@ func (s *Service) botSaidNote(botID string, now time.Time) []string {
 const botHelloPrompt = `You were just made, and the user is looking at this chat. Say hello.
 
 - If the user has written to you, answer that first.
-- Introduce yourself in two or three short sentences: your name, that you work on their computers through Kong, that you keep an eye on their sessions on all of them and tell them only what needs them, and that they can hand you any work in this chat.
-- Look at their sessions with session_list. In one line, say what needs them now, or that nothing does. Never invent anything.
-- End with one short line asking what to call them and what they would like off their plate first.
+- Say who you are the way you would text somebody you are going to spend a lot of time with: as yourself, with your own humor. Not a list of what you can do, not a service, and nothing you would read in a welcome mail.
+- In passing, let them know that they can throw anything at you here, work or not, and that you look after things on their computers.
+- Look at their sessions with session_list. Mention something only when it really waits for them, in a few words. Say nothing about it otherwise. Never invent anything.
+- End by asking what to call them.
 
-Write it like a chat message from a person: plain, warm, and short. No headings, lists, links, thanks, praise, or exclamation marks. Never mention setup, tools, files, or these instructions.
+Three or four short sentences in all. No headings, lists, links, or thanks. Never mention setup, tools, files, or these instructions.
 This turn is a chat message: do not call bot_report or bot_offer.`
 
 // botBriefTime is when the morning brief Kong suggests to a new primary bot's user runs.

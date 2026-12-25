@@ -532,6 +532,7 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 	}
 
 	pv.Draft = ""
+	pv.Creating.Failure = nil
 	pv.Attachments = nil
 	pv.Media = nil
 	pv.SelectedSkills = nil

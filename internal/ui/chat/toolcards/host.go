@@ -2,6 +2,7 @@ package toolcards
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -22,10 +23,10 @@ type Host interface {
 	UsesGatewayFS(serverID string) bool
 	CanOpenInLocalHostShell(serverID string) bool
 	HasControlBackendFor(serverID string) bool
-	ActiveGatewayClient() *kongrpc.Client
-	TargetNodeID(serverID string) string
+	ReadNodeImage(ctx context.Context, serverID string, ask kongrpc.ImageAsk, dst io.Writer) (meta kongrpc.ImagePreviewMeta, unsupported bool, err error)
 	ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) (raw []byte, totalSize int64, truncated bool, err error)
-	RemoteMediaCacheRoot() string
+	// KeptNodeImage is the picture as this device last got it.
+	KeptNodeImage(serverID string, ask kongrpc.ImageAsk) (content []byte, meta kongrpc.ImagePreviewMeta, ok bool)
 	RemoteMediaStreamURL(serverID, remotePath string) string
 	CachedFileExistsForServer(serverID, path string) (exists bool, pending bool)
 	RuntimeReady() bool
@@ -88,15 +89,19 @@ type SessionView interface {
 type Controller struct {
 	host   Host
 	thumbs map[string]*ThumbEntry
-	memo   *toolCardMemo
+	// noCopyAt is when a picture of a computer that is away was last found to
+	// have no copy here, so that drawing does not ask the disk on every frame.
+	noCopyAt map[string]time.Time
+	memo     *toolCardMemo
 }
 
 // NewController constructs a toolcards controller backed by host.
 func NewController(host Host) *Controller {
 	return &Controller{
-		host:   host,
-		thumbs: make(map[string]*ThumbEntry),
-		memo:   newToolCardMemo(),
+		host:     host,
+		thumbs:   make(map[string]*ThumbEntry),
+		noCopyAt: make(map[string]time.Time),
+		memo:     newToolCardMemo(),
 	}
 }
 

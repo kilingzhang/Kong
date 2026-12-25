@@ -140,6 +140,22 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		return marshalResp(resp)
 
+	case "provider.runtime.restart":
+		var in struct {
+			Driver string `json:"driver"`
+			Force  bool   `json:"force"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		resp, err := s.agent.ProviderRestartRuntime(ctx, in.Driver, in.Force)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
 	default:
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
 	}
@@ -281,22 +297,6 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 
 func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
-	case "provider.runtime.restart":
-		var in struct {
-			Driver string `json:"driver"`
-			Force  bool   `json:"force"`
-		}
-		if len(payload) > 0 {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-			}
-		}
-		resp, err := s.agent.ProviderRestartRuntime(ctx, in.Driver, in.Force)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(resp)
-
 	case "provider.auth.configure":
 		var in struct {
 			Driver string          `json:"driver"`

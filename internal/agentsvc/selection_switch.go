@@ -132,13 +132,14 @@ func (s *Service) resolveProviderTurnModel(
 	ctx context.Context,
 	drv providerModelLister,
 	profile agentproto.ExecutionProfile,
+	cwd string,
 	explicit bool,
 ) (string, bool, error) {
 	model := strings.TrimSpace(profile.Model)
 	if model != "" {
 		return model, explicit, nil
 	}
-	resolved, err := ResolveDefaultModelForProvider(ctx, drv, profile.ProviderInstanceID)
+	resolved, err := ResolveDefaultModelForProvider(ctx, drv, profile.ProviderInstanceID, cwd)
 	if err != nil {
 		if explicit {
 			return "", true, err

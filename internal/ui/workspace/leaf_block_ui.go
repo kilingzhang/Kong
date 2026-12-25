@@ -14,7 +14,7 @@ type leafPaneRenderSpec struct {
 	win             *kit.WorkspaceWindow
 	layer           *kit.WindowLayer
 	h               float32
-	shown           float32
+	titleRoom       float32
 	availW          float32
 	isTopLeft       bool
 	isTopRight      bool
@@ -24,7 +24,7 @@ type leafPaneRenderSpec struct {
 
 func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *kit.UIBlock) {
 	t, p, m, wl, win, layer := spec.t, spec.p, spec.m, spec.wl, spec.win, spec.layer
-	h, shown, availW := spec.h, spec.shown, spec.availW
+	h, titleRoom, availW := spec.h, spec.titleRoom, spec.availW
 	isTopLeft, isTopRight, isTopRow, isSingleInLayer := spec.isTopLeft, spec.isTopRight, spec.isTopRow, spec.isSingleInLayer
 	tx := w.host.Tx(c)
 	isTiled := layer.Kind == kit.LayerKindTiled
@@ -71,6 +71,14 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 			w.renderBotLeaf(c, spec, blk, leafW, fadeContent)
 			return
 		}
+		if blk.Kind == kit.BlockKindTasks {
+			w.renderTasksLeaf(c, spec, blk, leafW, bg)
+			return
+		}
+		if blk.Kind == kit.BlockKindSchedules {
+			w.renderSchedulesLeaf(c, spec, blk)
+			return
+		}
 		isCreationPane := false
 		isSideChatPane := false
 		var companionSess agentproto.Session
@@ -100,7 +108,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 				t: t, p: p, m: m, tx: tx,
 				wl: wl, win: win, layer: layer, blk: blk,
 				companionSess: companionSess,
-				h:             h, shown: shown, availW: availW, leafW: leafW,
+				h:             h, titleRoom: titleRoom, availW: availW, leafW: leafW,
 				geo: leafHeaderGeoFlags{
 					isTiled: isTiled, isTopLeft: isTopLeft, isTopRight: isTopRight,
 					isTopRow: isTopRow, isSingleInLayer: isSingleInLayer, isActivePane: isActivePane,
@@ -140,7 +148,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 				ReserveTitleBarLft: isTiled && isTopLeft,
 				ReserveTitleBarRgt: isTiled && isTopRow && isTopRight,
 				ShowSidebarToggle:  blk.ID == w.NavA.CompactTogglePane,
-				SidebarShown:       shown,
+				TitleRoom:          titleRoom,
 			})
 		default:
 			w.host.RenderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
@@ -153,9 +161,5 @@ func (w *Controller) EstimatedCanvasWidth(c *ui.Context) float32 {
 	if winW <= 0 {
 		return 900
 	}
-	if !w.host.Collapsed() {
-		sideW := max(float32(0), w.EffectiveSidebarWidth(winW))
-		return max(320, winW-sideW)
-	}
-	return winW
+	return max(320, winW-w.SideWidth(winW))
 }

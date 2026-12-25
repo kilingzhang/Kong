@@ -28,6 +28,8 @@ type VideoPreviewState struct {
 	Player         *ui.VideoPlayer
 	BorrowedInline bool
 	BorrowedReturn func(muted, loop bool)
+	waitDetail     func(tx locales.Messages) string
+	loaded         func() []kit.LoadedPart
 	Fullscreen     bool
 	errMsg         string
 	Muted          bool
@@ -67,6 +69,8 @@ func (ctr *Controller) OpenVideoPreview(opts VideoPreviewOpenOpts) {
 		baseDir:        baseDir,
 		BorrowedInline: fromInline && borrowed != nil,
 		BorrowedReturn: borrowedReturn,
+		waitDetail:     opts.WaitDetail,
+		loaded:         opts.Loaded,
 	}
 
 	if borrowed != nil {
@@ -306,7 +310,11 @@ func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales
 		}
 		ui.Video(c, player).Fill().Fit(ui.Contain)
 		if !ready || buffering {
-			kit.RenderVideoWaiting(c, tx, buffering)
+			detail := ""
+			if st.waitDetail != nil {
+				detail = st.waitDetail(tx)
+			}
+			kit.RenderVideoWaiting(c, tx, buffering, detail)
 		} else if !playing {
 			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
 				badge := ui.Box(c.Key("kong-video-center-play")).Size(56, 56).Radius(28).Center().
@@ -382,10 +390,15 @@ func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx loca
 				player.Seek(time.Duration(float64(dur) * frac))
 			})
 			showThumb := scrub.Hovered() || playing || scrubbing
+			var loaded []kit.LoadedPart
+			if st.loaded != nil {
+				loaded = st.loaded()
+			}
 			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 				trackH := float32(4.5)
 				ty := r.Y + (r.H-trackH)*0.5
 				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, ui.RGBA(255, 255, 255, 0.18), 2.25)
+				kit.DrawLoaded(pt, ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, ui.RGBA(255, 255, 255, 0.34), loaded)
 				var frac float32
 				if dur > 0 {
 					frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))

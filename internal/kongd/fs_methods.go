@@ -12,27 +12,23 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
-	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
 const (
 	maxFSListEntries   = 2000
+	maxFSStatPaths     = 1000
 	defaultFSReadLimit = 256 << 10 // 256 KiB
 	maxFSReadLimit     = 512 << 10 // 512 KiB (comfortably below 1 MiB MaxMessageBytes after JSON/base64)
-	maxGitOutputBytes  = 384 << 10 // 384 KiB
 	sqliteHeaderMagic  = "SQLite format 3\x00"
 )
 
@@ -61,189 +57,17 @@ func resolveFSPath(raw string) (string, string, error) {
 }
 
 // resolveFSPathForCaller resolves a path named through the file API on behalf
-// of p. The local owner may name any path. Anyone else may reach only the
-// folders of the daemon's state directory that hold what the user made in
-// Kong. The rest of the directory is this computer's alone: kong.db there
-// holds its device key and a token for every other computer, which would let
-// that caller act as this one everywhere. The exceptions are a Bot's own
-// notes and the folder bots work in, for one of the user's devices.
-func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (string, string, *kongproto.APIError) {
+// of p. The person at this computer and the user's devices may name any path,
+// Kong's own folder included; anyone else may name none.
+func resolveFSPathForCaller(p kongproto.Principal, raw string) (string, string, *kongproto.APIError) {
+	if apiErr := yourDeviceRequired(p); apiErr != nil {
+		return "", "", apiErr
+	}
 	target, home, err := resolveFSPath(raw)
 	if err != nil {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) && !(isYourDevice(p) && (s.fsPathIsBotFile(target) || s.fsPathIsBotWork(target))) {
-		return "", home, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Kong's own files stay on this computer and are not available to other devices.")
-	}
 	return target, home, nil
-}
-
-// resolveFSReadPathForCaller is resolveFSPathForCaller for the calls that
-// only read one file. The user's devices also read there what an agent made
-// inside Kong's state directory, so a picture in a chat opens on all of them.
-func (s *Server) resolveFSReadPathForCaller(p kongproto.Principal, raw string) (string, *kongproto.APIError) {
-	target, _, apiErr := s.resolveFSPathForCaller(p, raw)
-	if apiErr == nil {
-		return target, nil
-	}
-	if isYourDevice(p) {
-		if target, _, err := resolveFSPath(raw); err == nil && s.fsPathIsAgentArtifact(target) {
-			return target, nil
-		}
-	}
-	return "", apiErr
-}
-
-// fsSharedStateEntries are the top-level folders of the daemon's state
-// directory that hold what the user made in Kong: attachments, pasted
-// images, cards, session worktrees and Creation projects.
-// The user's other devices upload to them and read them back through the
-// app, so they stay open to those devices. Every other entry of the
-// directory belongs to this computer alone.
-var fsSharedStateEntries = map[string]bool{
-	"attachments":             true,
-	"cards":                   true,
-	"creation":                true,
-	"fake-demo-assets":        true,
-	"mcpapps":                 true,
-	"pasted-images":           true,
-	"uploads":                 true,
-	"voice-dictation":         true,
-	"workshop":                true,
-	"worktree-checkout-cache": true,
-	"worktrees":               true,
-}
-
-// fsPathInStateDir reports whether path is the daemon's state directory or
-// lies in it outside the folders other devices may reach. It compares
-// directory identity from the path upward and then again with the symbolic
-// links on the way resolved, so a link to the directory, or a differently
-// cased spelling of it, is caught as well.
-func (s *Server) fsPathInStateDir(path string) bool {
-	stateStat, ok := s.fsStateStat()
-	if !ok {
-		return false
-	}
-	inside := func(target string) bool {
-		entry := ""
-		for dir := target; ; dir = filepath.Dir(dir) {
-			if st, statErr := os.Stat(dir); statErr == nil && os.SameFile(st, stateStat) {
-				// The directory itself names Kong's files. Inside it, only the
-				// shared folders are open.
-				return entry == "" || !fsSharedStateEntries[strings.ToLower(entry)]
-			}
-			entry = filepath.Base(dir)
-			if parent := filepath.Dir(dir); parent == dir {
-				return false
-			}
-		}
-	}
-	if inside(path) {
-		return true
-	}
-	return inside(fsResolveSymlinks(path))
-}
-
-// fsPathIsBotFile reports whether path is one of the Markdown files a Bot
-// keeps. The user opens and edits them from the Bot's page on every device. A
-// link that leads anywhere else is not one.
-func (s *Server) fsPathIsBotFile(path string) bool {
-	is := func(target string) bool {
-		dir, name := filepath.Dir(target), filepath.Base(target)
-		if filepath.Base(dir) == agentproto.BotNotesDir {
-			dir, name = filepath.Dir(dir), agentproto.BotNotesDir+"/"+name
-		}
-		bots := filepath.Dir(dir)
-		return agentproto.IsBotFile(filepath.Base(dir), name) && filepath.Base(bots) == "bots" && s.fsDirIsStateDir(filepath.Dir(bots))
-	}
-	return is(path) && is(fsResolveSymlinks(path))
-}
-
-// fsPathIsAgentArtifact reports whether path lies in the folder an agent keeps
-// for one conversation: what it screenshots, draws and writes for the user.
-// Antigravity is the one harness whose home is inside the state directory
-// (providers/antigravity/<instance>/antigravity-acp/brain/<conversation>).
-// The logins and databases beside that folder stay private, and a link that
-// leads out of it is not one.
-func (s *Server) fsPathIsAgentArtifact(path string) bool {
-	is := func(target string) bool {
-		below := s.fsBelowStateDir(target)
-		return len(below) > 6 &&
-			strings.EqualFold(below[0], "providers") && strings.EqualFold(below[1], "antigravity") &&
-			strings.EqualFold(below[3], "antigravity-acp") && strings.EqualFold(below[4], "brain")
-	}
-	return is(path) && is(fsResolveSymlinks(path))
-}
-
-// fsPathIsBotWork reports whether path is the folder bots work in, or lies in
-// it, so the files a Bot names in its chat open on every device. The sealed
-// logins and the browser profiles beside that folder stay private, and a link
-// that leads out of it is not in it.
-func (s *Server) fsPathIsBotWork(path string) bool {
-	is := func(target string) bool {
-		below := s.fsBelowStateDir(target)
-		return len(below) >= 2 && strings.EqualFold(below[0], "bots") && strings.EqualFold(below[1], agentproto.BotWorkspaceDir)
-	}
-	return is(path) && is(fsResolveSymlinks(path))
-}
-
-// fsBelowStateDir returns the names on the way from the daemon's state
-// directory down to path, or none when path is not inside it.
-func (s *Server) fsBelowStateDir(path string) []string {
-	var below []string // nearest first
-	for dir := path; !s.fsDirIsStateDir(dir); {
-		below = append(below, filepath.Base(dir))
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return nil
-		}
-		dir = parent
-	}
-	slices.Reverse(below)
-	return below
-}
-
-// fsStateStat returns the identity of the daemon's state directory.
-func (s *Server) fsStateStat() (os.FileInfo, bool) {
-	stateDir := strings.TrimSpace(s.cfg.StateDir)
-	if stateDir == "" {
-		return nil, false
-	}
-	st, err := os.Stat(stateDir)
-	if err != nil {
-		return nil, false
-	}
-	return st, true
-}
-
-// fsDirIsStateDir reports whether dir is the daemon's state directory.
-func (s *Server) fsDirIsStateDir(dir string) bool {
-	stateStat, ok := s.fsStateStat()
-	if !ok {
-		return false
-	}
-	st, err := os.Stat(dir)
-	return err == nil && os.SameFile(st, stateStat)
-}
-
-// fsResolveSymlinks resolves the symbolic links on the way to path, as far as
-// the path exists.
-func fsResolveSymlinks(path string) string {
-	resolved, rest := path, ""
-	for {
-		if real, err := filepath.EvalSymlinks(resolved); err == nil {
-			if rest == "" {
-				return real
-			}
-			return filepath.Join(real, rest)
-		}
-		parent := filepath.Dir(resolved)
-		if parent == resolved {
-			return path
-		}
-		rest = filepath.Join(filepath.Base(resolved), rest)
-		resolved = parent
-	}
 }
 
 func classifyFileSample(name string, sample []byte) (kind string, mime string) {
@@ -318,95 +142,9 @@ func isHexUploadID(s string) bool {
 	return true
 }
 
-func runBoundedGit(ctx context.Context, dir string, args ...string) ([]byte, bool, error) {
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		return nil, false, err
-	}
-	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-
-	fullArgs := make([]string, 0, len(args)+3)
-	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
-	fullArgs = append(fullArgs, args...)
-	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
-	daemonctl.HideCmdWindow(cmd)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, false, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		return nil, false, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(stdout, maxGitOutputBytes+1))
-	truncated := len(data) > maxGitOutputBytes
-	if truncated {
-		data = data[:maxGitOutputBytes]
-		_ = cmd.Process.Kill()
-	}
-	waitErr := cmd.Wait()
-	if readErr != nil {
-		return nil, false, readErr
-	}
-	if waitErr != nil && !truncated {
-		return nil, false, fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), waitErr, strings.TrimSpace(stderr.String()))
-	}
-	return data, truncated, nil
-}
-
-func parseGitStatusPorcelain(raw string) (branch string, files map[string]string) {
-	files = make(map[string]string)
-	for i, line := range strings.Split(raw, "\n") {
-		if line == "" {
-			continue
-		}
-		if i == 0 && strings.HasPrefix(line, "## ") {
-			hdr := strings.TrimPrefix(line, "## ")
-			if idx := strings.Index(hdr, "..."); idx >= 0 {
-				branch = hdr[:idx]
-			} else if idx := strings.IndexByte(hdr, ' '); idx >= 0 {
-				branch = hdr[:idx]
-			} else {
-				branch = hdr
-			}
-			continue
-		}
-		if len(line) < 4 {
-			continue
-		}
-		xy := line[:2]
-		rel := strings.TrimSpace(line[3:])
-		if arrow := strings.Index(rel, " -> "); arrow >= 0 {
-			rel = strings.TrimSpace(rel[arrow+4:])
-		}
-		rel = strings.Trim(rel, `"`)
-		if rel == "" {
-			continue
-		}
-		status := "M"
-		switch {
-		case xy == "??":
-			status = "?"
-		case strings.ContainsRune(xy, 'U'):
-			status = "U"
-		case strings.ContainsRune(xy, 'A'):
-			status = "A"
-		case strings.ContainsRune(xy, 'D'):
-			status = "D"
-		case strings.ContainsRune(xy, 'R'):
-			status = "R"
-		}
-		files[filepath.ToSlash(rel)] = status
-	}
-	return branch, files
-}
-
 func (s *Server) registerFSMethods() {
 	s.RegisterMethod("fs.list", s.handleFSList)
+	s.RegisterMethod("fs.list_ahead", s.handleFSListAhead)
 	s.RegisterMethod("fs.stat", s.handleFSStat)
 	s.RegisterMethod("fs.read", s.handleFSRead)
 	s.RegisterMethod("fs.search", s.handleFSSearch)
@@ -425,16 +163,13 @@ func (s *Server) registerFSMethods() {
 }
 
 func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := yourDeviceRequired(p); apiErr != nil {
-		return nil, apiErr
-	}
 	var in kongrpc.FSListInput
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid fs.list payload")
 		}
 	}
-	dirPath, home, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	dirPath, home, apiErr := resolveFSPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -453,9 +188,24 @@ func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload 
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
+	entries, truncated := listedEntries(dirPath, dirEntries, in)
 
-	entries := make([]kongrpc.FSEntry, 0, min(len(dirEntries), maxFSListEntries))
-	truncated := false
+	parent := filepath.Dir(dirPath)
+	if parent == dirPath {
+		parent = ""
+	}
+	return kongrpc.FSListOutput{
+		Path:      dirPath,
+		Parent:    parent,
+		HomeDir:   home,
+		Entries:   entries,
+		Truncated: truncated,
+	}, nil
+}
+
+// listedEntries describes what a folder holds, folders first and then by name.
+func listedEntries(dirPath string, dirEntries []os.DirEntry, in kongrpc.FSListInput) (entries []kongrpc.FSEntry, truncated bool) {
+	entries = make([]kongrpc.FSEntry, 0, min(len(dirEntries), maxFSListEntries))
 	for _, de := range dirEntries {
 		name := de.Name()
 		if !in.IncludeHidden && strings.HasPrefix(name, ".") {
@@ -504,31 +254,69 @@ func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload 
 		}
 		return entries[i].Name < entries[j].Name
 	})
-
-	parent := filepath.Dir(dirPath)
-	if parent == dirPath {
-		parent = ""
-	}
-	return kongrpc.FSListOutput{
-		Path:      dirPath,
-		Parent:    parent,
-		HomeDir:   home,
-		Entries:   entries,
-		Truncated: truncated,
-	}, nil
+	return entries, truncated
 }
 
 func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := yourDeviceRequired(p); apiErr != nil {
-		return nil, apiErr
-	}
 	var in kongrpc.FSStatInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, apiErr := s.resolveFSReadPathForCaller(p, in.Path)
-	if apiErr != nil {
+	if len(in.Paths) == 0 {
+		if _, _, err := resolveFSPath(in.Path); err != nil && yourDeviceRequired(p) == nil {
+			// Such as a path of another system. Without a path in the answer,
+			// the client knows that asking again is of no use.
+			return kongrpc.FSStatOutput{Kind: "missing"}, nil
+		}
+		out, apiErr := statForCaller(p, in.Path)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		return out, nil
+	}
+	if len(in.Paths) > maxFSStatPaths {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "too many paths")
+	}
+	if _, _, apiErr := resolveFSPathForCaller(p, in.Path); apiErr != nil && apiErr.Status == http.StatusForbidden {
 		return nil, apiErr
+	}
+	// Asked together, something that is no path counts as missing: the answers
+	// to the others are still good.
+	asked := append([]string{in.Path}, in.Paths...)
+	named := make([]kongrpc.FSPathKind, len(asked))
+	inParallel(len(asked), filesAtOnce, func(i int) { named[i] = pathKindForCaller(p, asked[i]) })
+	return kongrpc.FSStatOutput{
+		Path:   named[0].Path,
+		Exists: named[0].Kind != "missing",
+		IsDir:  named[0].Kind == "directory",
+		Kind:   named[0].Kind,
+		Paths:  named[1:],
+	}, nil
+}
+
+// pathKindForCaller says what a path names, without a look into what is there.
+func pathKindForCaller(p kongproto.Principal, raw string) kongrpc.FSPathKind {
+	path, _, apiErr := resolveFSPathForCaller(p, raw)
+	if apiErr != nil {
+		return kongrpc.FSPathKind{Kind: "missing"}
+	}
+	named := kongrpc.FSPathKind{Path: path, Kind: "file"}
+	info, err := os.Stat(path)
+	if err != nil {
+		if _, err = os.Lstat(path); err != nil {
+			named.Kind = "missing"
+		}
+	} else if info.IsDir() {
+		named.Kind = "directory"
+	}
+	return named
+}
+
+func statForCaller(p kongproto.Principal, raw string) (kongrpc.FSStatOutput, *kongproto.APIError) {
+	var none kongrpc.FSStatOutput
+	targetPath, _, apiErr := resolveFSPathForCaller(p, raw)
+	if apiErr != nil {
+		return none, apiErr
 	}
 
 	lst, err := os.Lstat(targetPath)
@@ -541,7 +329,7 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 				Kind:   "missing",
 			}, nil
 		}
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		return none, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 
 	out := kongrpc.FSStatOutput{
@@ -551,7 +339,7 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 		IsSymlink: lst.Mode()&os.ModeSymlink != 0,
 		Size:      lst.Size(),
 		Mode:      lst.Mode().String(),
-		ModTime:   lst.ModTime().UTC().Format(time.RFC3339),
+		ModTime:   lst.ModTime().UTC().Format(time.RFC3339Nano),
 	}
 
 	st := lst
@@ -563,7 +351,7 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 			st = targetSt
 			out.Size = st.Size()
 			out.Mode = st.Mode().String()
-			out.ModTime = st.ModTime().UTC().Format(time.RFC3339)
+			out.ModTime = st.ModTime().UTC().Format(time.RFC3339Nano)
 		} else {
 			out.BrokenSymlink = true
 			out.Kind = "missing"
@@ -577,9 +365,13 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 		return out, nil
 	}
 
+	out.Kind = "binary"
+	if !st.Mode().IsRegular() {
+		// Opening a pipe would wait for whoever writes to it.
+		return out, nil
+	}
 	f, err := os.Open(targetPath)
 	if err != nil {
-		out.Kind = "binary"
 		return out, nil
 	}
 	var sample [8192]byte
@@ -590,9 +382,6 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 }
 
 func (s *Server) handleFSRead(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := yourDeviceRequired(p); apiErr != nil {
-		return nil, apiErr
-	}
 	var in kongrpc.FSReadInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
@@ -600,7 +389,7 @@ func (s *Server) handleFSRead(_ context.Context, p kongproto.Principal, payload 
 	if in.Offset < 0 {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "offset must be >= 0")
 	}
-	targetPath, apiErr := s.resolveFSReadPathForCaller(p, in.Path)
+	targetPath, _, apiErr := resolveFSPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -614,6 +403,9 @@ func (s *Server) handleFSRead(_ context.Context, p kongproto.Principal, payload 
 	}
 	if st.IsDir() {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot fs.read a directory")
+	}
+	if !st.Mode().IsRegular() {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "not a regular file")
 	}
 
 	limit := in.Limit
@@ -690,10 +482,15 @@ func (s *Server) handleFSGitCheckout(ctx context.Context, p kongproto.Principal,
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	targetPath, _, apiErr := resolveFSPathForCaller(p, in.Path)
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	pass, apiErr := takeGitTurn(ctx, targetPath)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	defer pass()
 	if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
 		return nil, apiErr
 	}

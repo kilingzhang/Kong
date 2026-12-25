@@ -281,8 +281,7 @@ func (c *Controller) renderTranslationProviderSelectorRow(ctx *ui.Context, p kit
 				})
 			kit.SettingsButton(ctx, "ext-trans-manage-providers", p, tx.ExtTransBackendManageAction()).
 				OnClick(func() {
-					c.host.OpenSettingsCategory("agents")
-					c.host.NavigateSubpage("agent_ai_providers")
+					c.host.OpenDeviceSettingsSubpage(st.target, "agents", "agent_ai_providers")
 				})
 		})
 	})

@@ -83,6 +83,9 @@ func (s *Server) Run(ctx context.Context) error {
 	defer s.transports.links.Close()
 	defer s.closeMDNS()
 	defer s.transports.tailnet.Close()
+	// Every card says what the system allows here, and cards are built with
+	// the server's mutex held: this is found out before the first one.
+	s.systemAccess()
 	s.reconcileLinksAndAddresses()
 	if s.settings.TailscaleEnabled && s.settings.TailscaleMode != "off" {
 		v := s.settings
@@ -172,6 +175,7 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
 	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
 	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
+	mux.HandleFunc(kongproto.FSVideoPath, s.handleFSVideo)
 	mux.HandleFunc(kongproto.WSFSChangesPath, s.handleWSFSChangesHTTP)
 	mux.HandleFunc("/api/hooks/", s.handleScheduledTaskWebhook)
 	mux.HandleFunc("/api/device-hub/", s.handleDeviceHubHTTP)
@@ -352,6 +356,7 @@ func (s *Server) shutdownServerSubsystems(
 	s.mu.Lock()
 	restarting := s.lifecycle.stopReason == kongproto.StopReasonRestarting
 	s.mu.Unlock()
+	s.saveAgentIndexLog()
 	if restarting {
 		s.handOverClients(s.lifecycle.handedRemote)
 	}
@@ -595,7 +600,7 @@ func (s *Server) startBackgroundServices(ctx context.Context, sigCh <-chan os.Si
 	}
 	stopUsageLimits := func() {}
 	if !stopping() {
-		stopUsageLimits = s.startUsageLimitsRefresh(ctx, usageLimitsFirstRefresh, usageLimitsRefreshInterval)
+		stopUsageLimits = s.startUsageLimitsRefresh(ctx, usageLimitsFirstRefresh, s.usageLimitsRefreshInterval)
 	}
 	return func() {
 		stopUsageLimits()

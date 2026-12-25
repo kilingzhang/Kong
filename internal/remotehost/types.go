@@ -93,6 +93,15 @@ type CaptureOptions struct {
 	Chroma444    bool
 }
 
+// StreamLimits is what an encoder may use (see kongproto.RemoteHostStreamLimits).
+type StreamLimits struct {
+	BitrateBps int
+	MaxFPS     int
+	Scale      float64
+	RoadFPS    int
+	RoadScale  float64
+}
+
 type Frame struct {
 	Data           []byte
 	Codec          Codec

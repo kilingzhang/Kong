@@ -21,6 +21,7 @@ type userMessageBodyRenderCtx struct {
 	itemKey        string
 	sidebarPreview bool
 	hideSteerBadge bool
+	toBot          bool
 }
 
 func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageBodyRenderCtx) {

@@ -28,6 +28,14 @@ func prStateBadgeColors(p kit.Palette, tx locales.Messages, pr kongrpc.FSGitPull
 	}
 }
 
+// requestNumber is a request's number as its code host writes it.
+func requestNumber(site string, number int) string {
+	if site == "gitlab" {
+		return "!" + strconv.Itoa(number)
+	}
+	return "#" + strconv.Itoa(number)
+}
+
 func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRenderCtx, s *RightPanelSurface) {
 	t, p, tones, surf, tx, rpID, rp, sid, root := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.blk.ID, rc.rp, rc.sid, rc.root
 	if !w.PhoneShell.NavAnimating {
@@ -50,11 +58,11 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 		target = rp.PROut.CurrentPR
 	}
 	if target == nil {
-		kit.RenderFilePreviewEmptyCard(c, p, kit.WSPullRequestIcon, tx.RpDisabledNoBranchPR(), "", nil)
+		kit.RenderFilePreviewEmptyCard(c, p, kit.WSPullRequestIcon, tx.RpDisabledNoBranchPR(rp.PROut.CodeHost), "", nil)
 		return
 	}
 	pr := *target
-	s.Title = fmt.Sprintf("PR #%d", pr.Number)
+	s.Title = tx.RequestName(rp.PROut.CodeHost, strconv.Itoa(pr.Number))
 	ui.Scroll(c.Key("rp-pr-scroll-"+s.ID)).Fill().TrackScroll(&rp.PRScroll).ScrollbarAxes(false, true).Children(func() {
 		prCol := ui.Column(c.Key("rp-pr-col-" + s.ID)).FillWidth().Padding(16).Gap(10).Selectable()
 		w.host.AttachPanelSelectable(c, rpID, kit.TextSelectionSource{Kind: "pr"}, prCol)
@@ -62,11 +70,11 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				stLabel, stBg, stFg := prStateBadgeColors(p, tx, pr)
 				kit.AgentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
-				ui.Text(c, fmt.Sprintf("#%d", pr.Number)).Font(w.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, requestNumber(rp.PROut.CodeHost, pr.Number)).Font(w.host.MonoFontFamily()).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine()
 				ui.Box(c).Grow(1)
 				if pr.URL != "" {
 					openBtn := ui.ButtonBase(c.Key("rp-pr-gh-"+s.ID)).Height(w.TouchControlSize(c, 26)).Padding(0, 10).Radius(8).Gap(5).
-						AlignItems(ui.Center).Label(tx.RpPROpenInGitHub()).Background(surf.SegmentTrackBg)
+						AlignItems(ui.Center).Label(tx.RpPROpenOnHost(rp.PROut.CodeHost)).Background(surf.SegmentTrackBg)
 					if openBtn.Pressed() {
 						openBtn.Background(p.Pressed)
 					} else if kit.TouchHover(c, openBtn) {
@@ -74,7 +82,7 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 					}
 					openBtn.Children(func() {
 						kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
-						ui.Text(c, tx.RpPROpenInGitHub()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.RpPROpenOnHost(rp.PROut.CodeHost)).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 					})
 					openBtn.OnClick(func() {
 						anchorID := rc.blk.ID
@@ -120,7 +128,7 @@ func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPa
 		return
 	}
 	if len(rp.PROut.PullRequests) == 0 {
-		kit.RenderFilePreviewEmptyCard(c, p, kit.RpLinkedPRIcon, tx.RpDisabledNoLinkedPRs(), "", nil)
+		kit.RenderFilePreviewEmptyCard(c, p, kit.RpLinkedPRIcon, tx.RpDisabledNoLinkedPRs(rp.PROut.CodeHost), "", nil)
 		return
 	}
 	anchorID := rpID
@@ -133,7 +141,7 @@ func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPa
 				pr := item
 				row := ui.ButtonBase(c.Key(fmt.Sprintf("rp-pr-row-%s-%d", rpID, pr.Number))).
 					FillWidth().MinHeight(w.TouchControlSize(c, 40)).Padding(8, 10).Radius(8).Gap(8).AlignItems(ui.Center).
-					Label(fmt.Sprintf("#%d %s", pr.Number, pr.Title))
+					Label(requestNumber(rp.PROut.CodeHost, pr.Number) + " " + pr.Title)
 				if row.Pressed() {
 					row.Background(p.Pressed)
 				} else if kit.TouchHover(c, row) {
@@ -144,7 +152,7 @@ func (w *Controller) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPa
 					kit.WSPullRequestIcon.StandardView(c, stFg).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, pr.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
-						ui.Text(c, fmt.Sprintf("#%d · %s → %s", pr.Number, pr.HeadRefName, pr.BaseRefName)).
+						ui.Text(c, fmt.Sprintf("%s · %s → %s", requestNumber(rp.PROut.CodeHost, pr.Number), pr.HeadRefName, pr.BaseRefName)).
 							Font(w.host.MonoFontFamily()).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 					})
 					kit.AgentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)

@@ -71,6 +71,12 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 
 	rowEl := ui.Row(row.Context.Key("explorer-row-"+r.Key)).FillWidth().Height(rowH).
 		Padding(0, 10, 0, 8).Gap(5).AlignItems(ui.Center).MinWidth(0)
+	if r.Kind == rowLoading {
+		kit.ShowLoadingLate(row.Context, rowEl)
+	}
+	if r.IsDir && !blk.ExplorerExpanded[r.Path] {
+		ep.folderOnScreen(ex, r)
+	}
 	selectedRow := row.Selected()
 	iconTone := p.Muted
 	countTone := p.Tertiary
@@ -94,7 +100,7 @@ func (ex *Controller) renderExplorerRow(c *ui.Context, row ui.ListRow, p kit.Pal
 	rowEl.Children(func() {
 		depths := min(r.Depth, 8)
 		for d := 0; d < depths; d++ {
-			ui.Row(row.Context.Key("ind")).Width(14).FillHeight().Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(row.Context.Key(d)).Width(14).FillHeight().Shrink(0).AlignItems(ui.Center).Children(func() {
 				ui.Box(row.Context).Width(6).Shrink(0)
 				ui.Box(row.Context).Width(1).FillHeight().Background(p.Border.Alpha(0.32))
 			})

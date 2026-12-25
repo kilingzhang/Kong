@@ -14,7 +14,7 @@ func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
 	return agentproto.DefaultCapabilitiesForEngine(agentproto.EnginePi)
 }
 
-func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ agentsvc.HydratePage) (agentproto.HydrateResult, error) {
 	if d == nil || d.svc == nil {
 		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}

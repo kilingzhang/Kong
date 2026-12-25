@@ -5,6 +5,7 @@ package botbrowser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -363,7 +364,9 @@ func (p *process) download(method string, params json.RawMessage) {
 	if method == "Browser.downloadWillBegin" {
 		if s := p.screenOfFrame(e.FrameID); s != nil {
 			downloads.Store(e.GUID, download{screen: s, name: e.Name, url: e.URL})
-			s.note("A download of " + quote(e.Name) + " has started.")
+			if !s.fetchBegan(e.GUID) {
+				s.note("A download of " + quote(e.Name) + " has started.")
+			}
 		}
 		return
 	}
@@ -376,15 +379,24 @@ func (p *process) download(method string, params json.RawMessage) {
 	}
 	d, from := v.(download), filepath.Join(p.downloads, e.GUID)
 	if e.State == downloadElsewhere {
+		if d.screen.fetchEnded(e.GUID, fetched{file: File{Name: d.name}}) {
+			return
+		}
 		d.screen.note(quote(d.name) + " was saved in the user's Downloads folder.")
 		return
 	}
 	if e.State == "canceled" {
 		_ = os.Remove(from)
+		if d.screen.fetchEnded(e.GUID, fetched{err: errors.New("the download of " + quote(d.name) + " was stopped")}) {
+			return
+		}
 		d.screen.note("The download of " + quote(d.name) + " was stopped.")
 		return
 	}
 	to, err := keepFile(from, p.b.opts.FilesDir, d.name)
+	if d.screen.fetchEnded(e.GUID, fetched{File{Name: d.name, Path: to}, err}) {
+		return
+	}
 	if err != nil {
 		d.screen.note("The download of " + quote(d.name) + " could not be saved: " + err.Error())
 		return

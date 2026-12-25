@@ -387,7 +387,9 @@ func (ex *Controller) renderDocTranslationError(c *ui.Context, p kit.Palette, tx
 		ui.Text(c, text).FontSize(kit.FontCaption).TextColor(p.DangerOnContainer).MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0).
 			Role(ui.RoleAlert).Tooltip(text)
 		ex.renderDocTranslationAction(c, p, "fp-translate-retry-"+blockID, tx.AgentRetryAction(), tr.retry)
-		ex.renderDocTranslationAction(c, p, "fp-translate-settings-"+blockID, tx.ChatTransSettings(), ex.host.OpenTranslationSettings)
+		ex.renderDocTranslationAction(c, p, "fp-translate-settings-"+blockID, tx.ChatTransSettings(), func() {
+			ex.host.OpenTranslationSettings(kit.NormalizeServerID(tr.serverID))
+		})
 	})
 }
 

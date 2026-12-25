@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"time"
 
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -158,9 +157,7 @@ func (a *Controller) AgentRespondRequest(sessionID, requestID string, decision a
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
-		err := a.chatPort().RespondRequest(ctx, sid, sessionID, requestID, decision)
+		err := a.chatPort().RespondRequest(context.Background(), sid, sessionID, requestID, decision)
 		a.AgentRunMain(func() {
 			if a.gwMgr.ServerGenFor(sid) != gen {
 				return

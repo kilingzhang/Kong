@@ -422,7 +422,11 @@ func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, s
 		return
 	}
 	actMode := prefs.NormalizeDefaultGitAction(h.a.prefs.Interface.DefaultGitAction)
-	actLabel := threaddetails.GitActionLabel(tx, actMode)
+	site := ""
+	if gp := h.a.gitPanel().Pane(blockID); gp != nil {
+		site = gp.Summary.CodeHost
+	}
+	actLabel := threaddetails.GitActionLabel(tx, actMode, site)
 	actBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 		Palette: p, Surface: surf,
 		Key: "changes-commit-" + blk.ID, Label: actLabel,

@@ -31,8 +31,10 @@ func (s *Controller) openBotComputer() {
 	s.navigateTo(s.Nav.Selected, botsComputerPage, s.botComputerTarget())
 }
 
-// BotComputerChanged reads a computer again when the page shows it.
+// BotComputerChanged reads a computer again when a page shows it.
 func (s *Controller) BotComputerChanged(serverID string) {
+	s.botInboxChanged(serverID)
+	s.botScreenChanged(serverID)
 	st := &s.Bots.Computer
 	if st.target != serverID || s.Nav.Subpage != botsComputerPage {
 		return
@@ -79,16 +81,7 @@ func (s *Controller) botComputerSettings(c *ui.Context, p kit.Palette, card ui.C
 	st := &s.Bots.Computer
 	kit.SettingsHeading(c, p, tx.BotsComputer(), true)
 	if !st.loaded || st.err != "" {
-		kit.SettingsCard(c, card, func() {
-			if st.err == "" {
-				ui.Text(c, tx.ExplorerLoading()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
-				return
-			}
-			ui.Row(c).FillWidth().MinWidth(0).Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, st.err).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Danger).Grow(1).MinWidth(0)
-				kit.SettingsButton(c, "bots-computer-again", p, tx.BotsAppsTryAgain()).Disabled(st.loading).OnClick(func() { s.readBotComputer(target) })
-			})
-		})
+		s.botPageWaits(c, p, card, st.err, st.loading, func() { s.readBotComputer(target) })
 		return
 	}
 	kit.SettingsCard(c, card, func() { s.botAccessRow(c, p, tx, target) })

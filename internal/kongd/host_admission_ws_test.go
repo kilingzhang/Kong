@@ -131,10 +131,10 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 			SocketPath: filepath.Join(dir, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
 		},
-		Endpoint:        "unix://" + filepath.Join(dir, "s.sock"),
-		WantDataTickets: true,
-		ClientLabel:     "local-admin",
-		ClientKind:      "cli",
+		Endpoint:    "unix://" + filepath.Join(dir, "s.sock"),
+		Bootstrap:   func() kongrpc.BootstrapInput { return kongrpc.BootstrapInput{WantDataTickets: true} },
+		ClientLabel: "local-admin",
+		ClientKind:  "cli",
 	})
 	if err != nil {
 		t.Fatalf("local Connect: %v", err)

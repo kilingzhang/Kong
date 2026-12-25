@@ -222,6 +222,12 @@ row "17 Tailnet under a one-way ACL: on the tailnet road" \
 row "18 4,700 requests on one link, however each ended" \
   "./internal/transport/meshconn TestLinkStreamsAreFreeOnceClosed" \
   "./internal/kongrpc TestBreakerIgnoresCallsThatGotNoStream"
+timing_row "19 A file leaves the quick thin road, requests stay on it" \
+  "./internal/transport/meshconn TestLinkLargeFilesLeaveTheQuickRoad"
+timing_row "20 A shared screen takes the link to a road that carries it" \
+  "./internal/transport/meshconn TestLinkTakesARoadForTheScreen TestLinkLeavesAChokedRoadForTheScreen TestLinkShowsWhatItsRoadCarries"
+timing_row "21 A road falls silent: requests pass it within 700 ms" \
+  "./internal/transport/meshconn TestLinkRequestsPassASilentRoad"
 row "   Zero work at rest; no stranger dialed" \
   "./internal/transport/meshconn TestLinkAtRestOnlyKeepsAlive"
 

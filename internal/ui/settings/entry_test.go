@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
 
@@ -83,5 +84,63 @@ func TestInWindowSettingsTitlebarClearance(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLinkedScheduledTaskOpensWhenItsListArrives checks a link to a scheduled
+// task before Kong has the list of its computer, and that leaving the page
+// gives it up.
+func TestLinkedScheduledTaskOpensWhenItsListArrives(t *testing.T) {
+	list := ScheduledTasksServerSnapshot{Loaded: true, TimeZone: "UTC", Tasks: []agentproto.ScheduledTask{{ID: "nightly", Title: "Nightly"}}}
+	open := func() (*fakeHost, *Controller, *ui.Tester) {
+		host := newFakeHost()
+		host.schedTasks = map[string]ScheduledTasksServerSnapshot{"studio": {Loading: true}}
+		s := New(host)
+		s.PickScheduledTasksComputer("studio")
+		s.EnterScheduledTasksPage()
+		s.EditScheduledTask("studio", "nightly")
+		tt := ui.NewTester(func(c *ui.Context) {
+			s.RenderScheduledTasksPage(c, kit.Colors(c.Theme().Dark), ScheduledTasksPageArgs{HeaderH: 44})
+		}, 1000, 800)
+		tt.Frame()
+		if s.SchedTasks.EditorUI.EditorOpen {
+			t.Fatal("the editor opened without the task")
+		}
+		return host, s, tt
+	}
+
+	host, s, tt := open()
+	host.schedTasks["studio"] = list
+	tt.Frame()
+	if ed := s.SchedTasks.EditorUI; !ed.EditorOpen || ed.Draft.EditingID != "nightly" {
+		t.Fatalf("the task did not open: open=%v editing=%q", ed.EditorOpen, ed.Draft.EditingID)
+	}
+
+	host, s, tt = open()
+	s.EnterScheduledTasksPage()
+	host.schedTasks["studio"] = list
+	tt.Frame()
+	if s.SchedTasks.EditorUI.EditorOpen {
+		t.Fatal("a task given up opened later")
+	}
+}
+
+// TestPhonesOwnComputerHasAPath checks that Back from the settings of the
+// computer a phone goes through leads to that computer's page, as it does for
+// the others.
+func TestPhonesOwnComputerHasAPath(t *testing.T) {
+	host := newFakeHost()
+	host.desktop = false
+	host.viewport = kit.ViewportProfile{WindowW: 390, WindowH: 844, UsableW: 390, UsableH: 844, SinglePane: true, PhoneLayout: true}
+	s := New(host)
+	for _, device := range []string{kit.LocalServerID, "studio"} {
+		s.OpenDeviceSettingsForHost(device, "agents")
+		if s.EffectiveSettingsTarget() != device || s.Nav.ShowCategories {
+			t.Fatalf("%s: agents of %q, %+v", device, s.EffectiveSettingsTarget(), s.Nav)
+		}
+		s.navigateUp()
+		if s.Nav.Subpage != devicePagePrefix+device || s.Nav.ShowCategories {
+			t.Fatalf("%s: back went to %+v", device, s.Nav)
+		}
 	}
 }

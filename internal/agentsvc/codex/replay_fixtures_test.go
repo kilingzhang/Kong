@@ -317,7 +317,7 @@ func runStandaloneTranscript(t *testing.T, scenario string, tr *replay.Transcrip
 		if _, err := rec.waitTurnDone(ctx); err != nil {
 			t.Fatalf("waitTurnDone fork: %v", err)
 		}
-		hyd, err := drv.HydrateSession(ctx, agentproto.Session{ID: forkCfg.SessionID}, agentproto.Project{}, nil)
+		hyd, err := drv.HydrateSession(ctx, agentproto.Session{ID: forkCfg.SessionID}, agentproto.Project{}, agentsvc.HydratePage{})
 		if err != nil {
 			t.Fatalf("HydrateSession fork: %v", err)
 		}
@@ -358,7 +358,7 @@ func runStandaloneTranscript(t *testing.T, scenario string, tr *replay.Transcrip
 	assertPeerClean(t, peer0)
 
 	if scenario == "simple" || scenario == "multi_turn" {
-		hyd, err := drv.HydrateSession(ctx, agentproto.Session{ID: openCfg.SessionID}, agentproto.Project{}, nil)
+		hyd, err := drv.HydrateSession(ctx, agentproto.Session{ID: openCfg.SessionID}, agentproto.Project{}, agentsvc.HydratePage{})
 		if err != nil {
 			t.Fatalf("HydrateSession: %v", err)
 		}

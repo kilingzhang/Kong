@@ -61,7 +61,7 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	// 1. Empty nodeID dials /api/portfwd/tunnel directly on the interactive lane.
+	// 1. Empty nodeID dials /api/portfwd/tunnel directly on the bulk lane.
 	c1, err := OpenPortForwardTunnel(ctx, cli, "", "127.0.0.1", 5432, "tkt-1")
 	if err != nil {
 		t.Fatalf("OpenPortForwardTunnel local: %v", err)
@@ -77,8 +77,8 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 	if err != nil || string(resp) != "srv:ping" {
 		t.Fatalf("tunnel roundtrip = (%q, %v), want srv:ping", string(resp), err)
 	}
-	if gotLane.Load() != int64(kongproto.LaneInteractive) {
-		t.Fatalf("stream lane = %d, want %d", gotLane.Load(), kongproto.LaneInteractive)
+	if gotLane.Load() != int64(kongproto.LaneBulk) {
+		t.Fatalf("stream lane = %d, want %d", gotLane.Load(), kongproto.LaneBulk)
 	}
 	seenMu.Lock()
 	if seenPath != "/api/portfwd/tunnel" || seenTicket != "tkt-1" || seenHost != "127.0.0.1" || seenPort != "5432" || seenAuth != "" {

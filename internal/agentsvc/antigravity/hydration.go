@@ -90,7 +90,7 @@ func (d *Driver) interruptAntigravityTurn(ctx context.Context, sess agentproto.S
 	return nil
 }
 
-func (d *Driver) steerAntigravityTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
+func (d *Driver) steerAntigravityTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions, notes []string) (agentproto.Session, string, bool, error) {
 	if d.svc.WaitsOnUser(sess.ID) {
 		return agentproto.Session{}, "", false, errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
 	}
@@ -101,7 +101,7 @@ func (d *Driver) steerAntigravityTurn(ctx context.Context, sess agentproto.Sessi
 
 	if ts != nil {
 		if !ts.isOutOfTurn && ts.client != nil && antigravitySupportsSkipPermissions(ts.client.runtimeVersion) {
-			steeredSess, steeredTurn, err := d.steerAntigravityTurnNonDestructive(ctx, sess, ts, opts)
+			steeredSess, steeredTurn, err := d.steerAntigravityTurnNonDestructive(ctx, sess, ts, opts, notes)
 			return steeredSess, steeredTurn, err == nil, err
 		}
 		if ts.isOutOfTurn {

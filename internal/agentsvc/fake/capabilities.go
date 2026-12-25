@@ -149,7 +149,7 @@ func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentproto
 }
 
 // HydrateSession delegates session hydration to Kong's localHistoryNamespaceFake store when wired to Service.
-func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ agentsvc.HydratePage) (agentproto.HydrateResult, error) {
 	if d == nil || d.svc == nil {
 		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}

@@ -20,46 +20,21 @@ import (
 	"time"
 )
 
-// handlePeerAgentIndexDelta applies one peer agent_index_delta event, resetting
-// the relay delta ring on same-revision runtime projections and returning true
-// when an asynchronous full resync was started.
-func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) bool {
-	var delta agentproto.IndexDelta
-	if json.Unmarshal(data, &delta) != nil {
-		return false
-	}
-	var resyncCli *kongrpc.Client
-	var appliedDelta bool
-	p.mu.Lock()
-	if p.idx.hasIndex {
-		if applied, ok := agentproto.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
-			p.idx.agentIndex = applied
-			if delta.Revision <= p.idx.deltaRing.latestRev && agentproto.IndexDeltaHasChanges(delta) {
-				p.idx.deltaRing.reset(0)
-			} else {
-				p.idx.deltaRing.record(delta)
-			}
-			appliedDelta = true
-		} else if !p.idx.resyncingIndex {
-			p.idx.resyncingIndex = true
-			resyncCli = p.client
+// handlePeerIndexEvent takes over what a peer's event says about its index.
+func (h *peerHub) handlePeerIndexEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
+	var reply agentproto.IndexReply
+	if ev.Type == "agent_index_delta" {
+		reply.Delta = new(agentproto.IndexDelta)
+		if json.Unmarshal(ev.Data, reply.Delta) != nil {
+			return
 		}
-	} else if !p.idx.resyncingIndex {
-		p.idx.resyncingIndex = true
-		resyncCli = p.client
+	} else if json.Unmarshal(ev.Data, &reply.IndexSnapshot) != nil {
+		return
 	}
-	p.mu.Unlock()
-	if appliedDelta {
-		h.schedulePeerIndexCacheSave(p)
-	}
-	if h.server != nil && h.server.agent != nil && settlesSession(delta) {
-		h.server.agent.NotePeerSessionsChanged()
-	}
-	if resyncCli != nil {
-		go h.resyncPeerAgentIndex(p, resyncCli)
-		return true
-	}
-	return false
+	p.mu.RLock()
+	instance := p.idx.lastInstanceID
+	p.mu.RUnlock()
+	h.takePeerIndex(p, instance, reply)
 }
 
 func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
@@ -70,23 +45,12 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	if ev.NodeID != "" {
 		return
 	}
-	nodeID := p.record.ID
+	nodeID := p.recordID()
 
 	switch ev.Type {
-	case "agent_index_changed":
-		var snap agentproto.IndexSnapshot
-		if json.Unmarshal(ev.Data, &snap) == nil {
-			p.mu.Lock()
-			p.idx.agentIndex = snap
-			p.idx.hasIndex = true
-			p.idx.deltaRing.reset(snap.Revision)
-			p.mu.Unlock()
-			h.schedulePeerIndexCacheSave(p)
-		}
-	case "agent_index_delta":
-		if h.handlePeerAgentIndexDelta(p, ev.Data) {
-			return
-		}
+	case "agent_index_changed", "agent_index_delta":
+		h.handlePeerIndexEvent(p, ev)
+		return
 	case "terminal_index_changed":
 		var msg struct {
 			Terminals []kongproto.SessionInfo `json:"terminals"`
@@ -183,13 +147,12 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	}
 
 	switch ev.Type {
-	case "agent_index_changed", "agent_index_delta", "agent_title_event",
-		"terminal_index_changed", "terminal_event",
+	case "agent_title_event", "terminal_index_changed", "terminal_event",
 		"draft_changed", "node_config_changed",
 		"device_state_changed",
 		"usage_settings_changed", "account_rate_limits_updated",
 		"agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen",
-		"agent_room_changed",
+		"agent_room_changed", "agent_issue_changed",
 		"worktree_setup_changed", "worktree_settings_changed",
 		"agent_experimental_changed", "agent_archive_policy_changed",
 		"session_overlay_updated", "server_settings_changed",
@@ -278,40 +241,6 @@ func (h *peerHub) handlePeerNodeCardEvent(p *peerEntry, raw json.RawMessage) {
 		}
 	}
 	h.broadcastMeshNodesChanged()
-}
-
-func (h *peerHub) resyncPeerAgentIndex(p *peerEntry, cli *kongrpc.Client) {
-	if p != nil {
-		defer func() {
-			p.mu.Lock()
-			p.idx.resyncingIndex = false
-			p.mu.Unlock()
-		}()
-	}
-	if h == nil || h.server == nil || p == nil || cli == nil {
-		return
-	}
-	ctx := context.Background()
-	var snap agentproto.IndexSnapshot
-	if err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
-		return
-	}
-	p.mu.Lock()
-	if p.client != cli {
-		p.mu.Unlock()
-		return
-	}
-	p.idx.agentIndex = snap
-	p.idx.hasIndex = true
-	p.idx.deltaRing.reset(snap.Revision)
-	nodeID := p.record.ID
-	p.mu.Unlock()
-	h.schedulePeerIndexCacheSave(p)
-	if raw, err := json.Marshal(snap); err == nil {
-		h.server.mu.Lock()
-		h.server.broadcastNodeEventRawLocked(nodeID, "agent_index_changed", raw)
-		h.server.mu.Unlock()
-	}
 }
 
 func (h *peerHub) forwardRemoteSessionEvent(nodeID, sessionID, evType string, raw json.RawMessage) {
@@ -466,15 +395,7 @@ func isPrincipalLocalOnlyMethod(method string) bool {
 	if m == "server.stop" {
 		return true
 	}
-	if strings.HasPrefix(m, "creation.") {
-		switch m {
-		case "creation.status", "creation.versions.list", "creation.patches.list", "creation.diff":
-			return false
-		default:
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(m, "creation.") && m != "creation.status"
 }
 
 // ForwardRequest passes one request of this server's client to a direct
@@ -528,8 +449,7 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 		}
 	}
 
-	omitIndex := caller.supportsFeature(kongproto.FeatureAgentIndexDelta) && caller.supportsFeature(kongproto.FeatureOmitMutationIndex)
-	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex, req.IdempotencyKey, req.AcceptZstd)
+	reply, err := cli.Forward(ctx, req.Method, req.Payload, req.IdempotencyKey, req.AcceptZstd)
 	if err != nil {
 		apiErr, ok := kongproto.AsAPIError(err)
 		if !ok {
@@ -539,6 +459,9 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 		return
 	}
 	defer reply.Body.Close()
+	if spec, ok := kongproto.LookupMethod(req.Method); ok {
+		setReplyLane(ctx, spec, reply.Size)
+	}
 	for k, v := range reply.Header {
 		w.Header()[k] = v
 	}

@@ -153,14 +153,14 @@ func (s *Service) StartTurnWithClientMessageID(ctx context.Context, sessionID, p
 	if cid == "" {
 		// Older clients do not send a key. They still get the busy-to-queue
 		// behavior so a weak-network retry can never tear down a live turn.
-		s.noteBotUserMessage(sid, prompt, "")
+		s.noteBotUserMessage(sid, prompt, "", opts.Media)
 		return s.startOrQueueClientTurn(ctx, sid, prompt, opts)
 	}
 	opts.ClientMessageID = cid
 
 	key := clientTurnKey(sid, cid)
 	return s.runClientTurnOnce(ctx, sid, cid, key, func() (agentproto.EnqueueTurnResult, error) {
-		s.noteBotUserMessage(sid, prompt, cid)
+		s.noteBotUserMessage(sid, prompt, cid, opts.Media)
 		return s.startOrQueueClientTurn(ctx, sid, prompt, opts)
 	})
 }
@@ -174,13 +174,13 @@ func (s *Service) EnqueueTurnWithClientMessageID(ctx context.Context, opts agent
 	sid := strings.TrimSpace(opts.SessionID)
 	cid := normalizeClientMessageID(opts.ClientMessageID)
 	if cid == "" {
-		s.noteBotUserMessage(sid, opts.Prompt, cid)
+		s.noteBotUserMessage(sid, opts.Prompt, cid, opts.Media)
 		return s.EnqueueTurn(ctx, opts)
 	}
 	opts.ClientMessageID = cid
 	key := clientTurnKey(sid, cid)
 	return s.runClientTurnOnce(ctx, sid, cid, key, func() (agentproto.EnqueueTurnResult, error) {
-		s.noteBotUserMessage(sid, opts.Prompt, cid)
+		s.noteBotUserMessage(sid, opts.Prompt, cid, opts.Media)
 		return s.EnqueueTurn(ctx, opts)
 	})
 }
@@ -279,7 +279,22 @@ func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt 
 		return agentproto.EnqueueTurnResult{}, ErrSessionNotFound
 	}
 	if s.isSessionBusyForQueue(sessionID, sess) {
+		if sess.IsBotChat() && s.activeTurn(sessionID) != "" && opts.Translation != agentproto.TranslationOnStart {
+			// A device may not know yet that the bot started something on its
+			// own. What the user writes joins that work instead of waiting.
+			// A turn that is only starting takes nothing yet, so there it waits.
+			if latest, turnID, _, err := s.steerTurn(ctx, opts.ToStartTurnOptions(sessionID, prompt), true); err == nil && turnID != "" {
+				return startTurnResult(latest, turnID), nil
+			}
+		}
 		return s.enqueueClientTurn(ctx, sessionID, prompt, opts)
+	}
+
+	switch soon, err := s.FolderPrompt(ctx, sessionID, prompt, opts); {
+	case err != nil:
+		return agentproto.EnqueueTurnResult{}, err
+	case !soon:
+		return s.holdForFolder(ctx, sessionID, prompt, opts)
 	}
 
 	startedSess, turnID, startErr := s.StartTurnWithOptions(ctx, sessionID, prompt, opts)
@@ -288,6 +303,9 @@ func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt 
 	}
 	if IsTurnInProgressError(startErr) {
 		return s.enqueueClientTurn(ctx, sessionID, prompt, opts)
+	}
+	if isFolderSilent(startErr) && waitsForFolder(sess) {
+		return s.holdForFolder(ctx, sessionID, prompt, opts)
 	}
 	// A request that lost its reply may still have started the turn.
 	if res, ok := s.ExistingClientTurn(sessionID, opts.ClientMessageID); ok {

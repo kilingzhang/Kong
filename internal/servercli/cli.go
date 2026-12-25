@@ -15,6 +15,7 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/lightvideo"
 	"kong/internal/pathfmt"
 	"kong/internal/remotehostsvc"
 	"kong/internal/serverui"
@@ -96,6 +97,9 @@ func Run(args []string) (bool, int) {
 		return false, 0
 	}
 
+	if isCapabilityCLIDomain(rest[0]) {
+		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
+	}
 	switch rest[0] {
 	case "__internal":
 		return true, dispatchInternalGroup(rest[1:])
@@ -105,8 +109,6 @@ func Run(args []string) (bool, int) {
 		return true, dispatchServerGroup(target, rest[1:])
 	case "api":
 		return true, dispatchAPIGroup(target, rest[1:])
-	case "session", "schedule", "worktree", "device", "room":
-		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
 	case "devices":
 		return true, dispatchDevicesGroup(target, rest[1:])
 	case "mesh":
@@ -317,6 +319,13 @@ func dispatchServerGroup(target cliTarget, args []string) int {
 		return startServerCommand(args[1:])
 	case "status":
 		return statusServerCommand(target, args[1:])
+	case "memory":
+		// kong server memory [profile]
+		profile := len(args) > 1 && args[1] == "profile"
+		if profile {
+			args = args[1:]
+		}
+		return callControlJSON(target, "server.memory", kongrpc.ServerMemoryInput{Profile: profile}, args[1:])
 	case "p2p":
 		return p2pServerCommand(target, args[1:])
 	case "stop":
@@ -339,7 +348,7 @@ func printServerUsage(w io.Writer) {
 	fmt.Fprintln(w, "Manage the persistent Kong server, your devices, and API")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  Kong [-S <device>] server  <run|start|status|p2p|stop|reload|install> [flags]")
+	fmt.Fprintln(w, "  Kong [-S <device>] server  <run|start|status|memory [profile]|p2p|stop|reload|install> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <device>] mesh    doctor [flags]")
 	fmt.Fprintln(w, "  Kong [-S <device>] api     <list|call|llms> [flags]")
 	fmt.Fprintln(w, "  Kong creation <pack-source|bootstrap|toolchain-setup|verify-and-build|status> [flags]")
@@ -361,6 +370,7 @@ func runServerCommand(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	daemonctl.LiftToNormalPriority()
 	ensureBundledWinHostLib()
 
 	cfg := daemonctl.Config{
@@ -373,6 +383,7 @@ func runServerCommand(args []string) int {
 	}
 	deps := kongd.ServerDeps{
 		RemoteHostFactory: remotehostsvc.New,
+		Videos:            lightvideo.New(remotehostsvc.NewVideoMaker),
 	}
 	if *listen != "" {
 		sockPath, err := kongproto.ParseUnixEndpoint(*listen)

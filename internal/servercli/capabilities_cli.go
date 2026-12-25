@@ -19,7 +19,7 @@ import (
 
 func isCapabilityCLIDomain(cmd string) bool {
 	switch cmd {
-	case "session", "schedule", "worktree", "device", "room":
+	case "session", "schedule", "worktree", "device", "room", "task":
 		return true
 	default:
 		return false
@@ -52,7 +52,7 @@ func dispatchCapabilityDomainGroup(target cliTarget, domain string, args []strin
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		return printCapabilityDomainHelp(target, domain, args)
 	}
-	action := strings.ToLower(strings.TrimSpace(args[0]))
+	action := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(args[0])), "-", "_")
 	rest := args[1:]
 
 	stateDir, serverFlag := scanTargetFlags(target.serverSelector, rest)
@@ -64,6 +64,7 @@ func dispatchCapabilityDomainGroup(target cliTarget, domain string, args []strin
 		fmt.Fprintf(os.Stderr, "kong %s: %v\n", domain, err)
 		return 1
 	}
+	caps = capabilityActions(caps)
 
 	var matched *agentproto.CapabilityDescriptor
 	for i := range caps {
@@ -102,6 +103,9 @@ func dispatchCapabilityDomainGroup(target cliTarget, domain string, args []strin
 		confirmed = true
 	}
 
+	if matched.Name == domain {
+		parsed.args[toolActionKey] = action
+	}
 	rawArgs, err := json.Marshal(parsed.args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "encode args: %v\n", err)
@@ -250,20 +254,65 @@ func printCapabilityDomainHelp(target cliTarget, domain string, args []string) i
 		fmt.Fprintf(os.Stderr, "Usage: kong %s <action> [flags]\n(daemon unreachable: %v)\n", domain, err)
 		return 0
 	}
-	formatDomainHelp(os.Stdout, domain, caps)
+	formatDomainHelp(os.Stdout, domain, capabilityActions(caps))
 	return 0
+}
+
+// toolActionKey is the argument in which a tool of a whole domain takes what to
+// do.
+const toolActionKey = "action"
+
+// capabilityActions gives a tool that covers its whole domain, such as task, one
+// entry for each of its actions. The lines "action: what it does" of the
+// argument's description describe them. Which of them asks first is the
+// server's to say when it runs one.
+func capabilityActions(caps []agentproto.CapabilityDescriptor) []agentproto.CapabilityDescriptor {
+	var out []agentproto.CapabilityDescriptor
+	for _, c := range caps {
+		var schema map[string]json.RawMessage
+		var props map[string]json.RawMessage
+		var what schemaProperty
+		if c.Action != "" || json.Unmarshal(c.InputSchema, &schema) != nil ||
+			json.Unmarshal(schema["properties"], &props) != nil || json.Unmarshal(props[toolActionKey], &what) != nil || len(what.Enum) == 0 {
+			out = append(out, c)
+			continue
+		}
+		delete(props, toolActionKey)
+		delete(schema, "required")
+		schema["properties"], _ = json.Marshal(props)
+		rest, _ := json.Marshal(schema)
+		says := map[string]string{}
+		for line := range strings.Lines(what.Description) {
+			if action, text, ok := strings.Cut(line, ": "); ok {
+				says[action] = strings.TrimSpace(text)
+			}
+		}
+		for _, action := range what.Enum {
+			one := c
+			one.Action, one.Description, one.InputSchema, one.Risk = action, says[action], rest, ""
+			out = append(out, one)
+		}
+	}
+	return out
 }
 
 func formatDomainHelp(w io.Writer, domain string, caps []agentproto.CapabilityDescriptor) {
 	fmt.Fprintf(w, "Usage: kong %s <action> [flags]\n\nActions:\n", domain)
 	for _, capDesc := range caps {
+		if capDesc.Risk == "" {
+			fmt.Fprintf(w, "  %-14s %s\n", capDesc.Action, capDesc.Description)
+			continue
+		}
 		fmt.Fprintf(w, "  %-14s [%-7s]  %s\n", capDesc.Action, capDesc.Risk, capDesc.Description)
 	}
 	fmt.Fprintf(w, "\nRun `kong %s <action> --help` for parameters.\n", domain)
 }
 
 func formatActionHelp(w io.Writer, capDesc agentproto.CapabilityDescriptor) {
-	fmt.Fprintf(w, "Usage: kong %s %s [flags]\n\n%s\nRisk: %s\n", capDesc.Domain, capDesc.Action, capDesc.Description, capDesc.Risk)
+	fmt.Fprintf(w, "Usage: kong %s %s [flags]\n\n%s\n", capDesc.Domain, capDesc.Action, capDesc.Description)
+	if capDesc.Risk != "" {
+		fmt.Fprintf(w, "Risk: %s\n", capDesc.Risk)
+	}
 	var schema capabilityJSONSchema
 	_ = json.Unmarshal(capDesc.InputSchema, &schema)
 	reqSet := make(map[string]bool, len(schema.Required))

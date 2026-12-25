@@ -92,6 +92,12 @@ func (s *Service) acquireManagedProviderSession(
 				return s.handleDriverApproval(aCtx, sessionID, req)
 			},
 		}
+		// Without a model of its own the session follows the default. The provider
+		// starts on that model, so the first turn has nothing to switch.
+		followsDefault := strings.TrimSpace(cfg.Profile.Model) == ""
+		if followsDefault {
+			cfg.Profile.Model = in.providerModel
+		}
 		if prep, ok := drv.(SessionTurnPrepHook); ok {
 			prep.BeforeTurnPrepare(ctx, sess, &cfg)
 		}
@@ -106,13 +112,17 @@ func (s *Service) acquireManagedProviderSession(
 			detached.Store(true)
 			return nil, openErr
 		}
+		liveModel := firstNonEmptyString(ps.CurrentModel(), effProfile.Model)
+		if followsDefault && liveModel == in.providerModel {
+			liveModel = ""
+		}
 		return &managedProviderSession{
 			ps:             ps,
 			driverName:     agentproto.NormalizeExecutionProfile(effProfile).Driver,
 			providerInstID: effProfile.ProviderInstanceID,
 			cwd:            cwd,
 			runtimeMode:    effRuntime,
-			model:          firstNonEmptyString(ps.CurrentModel(), effProfile.Model),
+			model:          liveModel,
 			effort:         firstNonEmptyString(ps.CurrentEffort(), effProfile.Effort),
 			serviceTier:    effProfile.ServiceTier,
 			contextWindow:  effProfile.ContextWindow,
@@ -163,12 +173,7 @@ func (s *Service) acquireManagedProviderSession(
 		return openFreshOrResume(in.decision.ResumeNativeThreadID)
 	case TransitionSwitchModelInSession:
 		if existing != nil && existing.ps != nil && existing.ps.Alive() && !stale {
-			var swErr error
-			if fullSwitcher, ok := existing.ps.(selectionSwitchingSession); ok {
-				swErr = fullSwitcher.SwitchSelectionInSession(ctx, effProfile, effRuntime)
-			} else {
-				swErr = existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier)
-			}
+			swErr := existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier)
 			if swErr == nil && attachLiveMCPIfNeeded(existing) {
 				s.providers.providerMu.Lock()
 				existing.model = effProfile.Model
@@ -322,6 +327,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	if uErr != nil {
 		return agentproto.Session{}, "", uErr
 	}
+	s.toolsFollowMode(sess, updated)
 	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn, isScheduledOverride, opts.ResourceDiagnosticID)
 	s.setTurnTrackingUserInput(sessionID, cleanInput.attachments, cleanInput.media, cleanInput.skills, cleanInput.mentions, turnStartedAt)
 	s.setTurnTrackingSubagentWake(sessionID, cleanInput.isSubagentWake)

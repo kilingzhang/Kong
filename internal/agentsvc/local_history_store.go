@@ -47,11 +47,92 @@ type localHistoryCacheKey struct {
 	sessionID string
 }
 
+// maxCachedHistoryBytes bounds the histories kept in memory, by the length of
+// their stored text. Chats differ in length a thousandfold, so a number of
+// chats alone says little about the memory they take.
+const maxCachedHistoryBytes = 48 << 20
+
 type localHistoryStore struct {
 	mu      sync.Mutex
 	cache   map[localHistoryCacheKey]PersistedSessionHistory
 	stamps  map[localHistoryCacheKey]sessionDiskFileStamp
 	saveGen uint64
+	// used orders the cached histories by their last use.
+	used  map[localHistoryCacheKey]uint64
+	clock uint64
+}
+
+// keepLocked caches doc as the one used last, and lets go of those used longest
+// ago while there are too many or they are too long together. stamp is what the
+// database holds, nil when it does not hold doc: such a history is the only
+// copy, and stays.
+func (h *localHistoryStore) keepLocked(key localHistoryCacheKey, doc PersistedSessionHistory, stamp *sessionDiskFileStamp) {
+	if h.cache == nil {
+		h.cache = make(map[localHistoryCacheKey]PersistedSessionHistory)
+		h.stamps = make(map[localHistoryCacheKey]sessionDiskFileStamp)
+	}
+	h.cache[key] = doc
+	if stamp == nil {
+		delete(h.stamps, key)
+	} else {
+		h.stamps[key] = *stamp
+	}
+	h.touchLocked(key)
+	h.shrinkLocked(maxCachedSessionDiskHistories, maxCachedHistoryBytes, key)
+}
+
+func (h *localHistoryStore) touchLocked(key localHistoryCacheKey) {
+	if h.used == nil {
+		h.used = make(map[localHistoryCacheKey]uint64)
+	}
+	h.clock++
+	h.used[key] = h.clock
+}
+
+func (h *localHistoryStore) dropLocked(key localHistoryCacheKey) {
+	delete(h.cache, key)
+	delete(h.stamps, key)
+	delete(h.used, key)
+}
+
+// shrinkLocked keeps at most count histories of size bytes together. It never
+// lets go of keep.
+func (h *localHistoryStore) shrinkLocked(count int, size int64, keep localHistoryCacheKey) {
+	var held int64
+	for _, stamp := range h.stamps {
+		held += stamp.size
+	}
+	for len(h.stamps) > count || held > size {
+		var oldest localHistoryCacheKey
+		found := false
+		for key := range h.stamps {
+			if key != keep && (!found || h.used[key] < h.used[oldest]) {
+				oldest, found = key, true
+			}
+		}
+		if !found {
+			return
+		}
+		held -= h.stamps[oldest].size
+		h.dropLocked(oldest)
+	}
+}
+
+// ReleaseMemory lets go of what can be read from the database again.
+func (s *Service) ReleaseMemory() {
+	s.localHist.mu.Lock()
+	defer s.localHist.mu.Unlock()
+	s.localHist.shrinkLocked(0, 0, localHistoryCacheKey{})
+}
+
+// HistoryMemory is how many chats are kept in memory, and their stored size.
+func (s *Service) HistoryMemory() (count int, bytes int64) {
+	s.localHist.mu.Lock()
+	defer s.localHist.mu.Unlock()
+	for _, stamp := range s.localHist.stamps {
+		bytes += stamp.size
+	}
+	return len(s.localHist.cache), bytes
 }
 
 func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHistory {
@@ -189,6 +270,7 @@ func (s *Service) loadSharedLocalHistory(namespace, sessionID string) PersistedS
 		stamp := sessionDiskFileStamp{modTimeUnixNano: metaUpdatedAtMs, size: metaSizeBytes}
 		if cur, ok := s.localHist.stamps[key]; ok && cur == stamp {
 			if mem, hasMem := s.localHist.cache[key]; hasMem {
+				s.localHist.touchLocked(key)
 				s.localHist.mu.Unlock()
 				return mem
 			}
@@ -210,6 +292,7 @@ func (s *Service) loadSharedLocalHistory(namespace, sessionID string) PersistedS
 		stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
 		if cur, ok := s.localHist.stamps[key]; ok && cur == stamp {
 			if mem, hasMem := s.localHist.cache[key]; hasMem {
+				s.localHist.touchLocked(key)
 				s.localHist.mu.Unlock()
 				return mem
 			}
@@ -240,23 +323,7 @@ func (s *Service) loadSharedLocalHistory(namespace, sessionID string) PersistedS
 	stamp := sessionDiskFileStamp{modTimeUnixNano: updatedAtMs, size: int64(len(raw))}
 	s.localHist.mu.Lock()
 	if s.localHist.saveGen == genBefore {
-		if s.localHist.cache == nil {
-			s.localHist.cache = make(map[localHistoryCacheKey]PersistedSessionHistory)
-		}
-		if s.localHist.stamps == nil {
-			s.localHist.stamps = make(map[localHistoryCacheKey]sessionDiskFileStamp)
-		}
-		if len(s.localHist.cache) >= maxCachedSessionDiskHistories {
-			if _, ok := s.localHist.cache[key]; !ok {
-				for k := range s.localHist.cache {
-					delete(s.localHist.cache, k)
-					delete(s.localHist.stamps, k)
-					break
-				}
-			}
-		}
-		s.localHist.cache[key] = doc
-		s.localHist.stamps[key] = stamp
+		s.localHist.keepLocked(key, doc, &stamp)
 	}
 	s.localHist.mu.Unlock()
 	return doc
@@ -280,37 +347,18 @@ func (s *Service) storeLocalHistory(namespace, sessionID string, doc PersistedSe
 	s.localHist.mu.Lock()
 	defer s.localHist.mu.Unlock()
 	s.localHist.saveGen++
-	if s.localHist.cache == nil {
-		s.localHist.cache = make(map[localHistoryCacheKey]PersistedSessionHistory)
-	}
 	cleanKey := validSessionHistoryKey(sessionID)
-	if s.db != nil && cleanKey != "" && len(s.localHist.cache) >= maxCachedSessionDiskHistories {
-		if _, ok := s.localHist.cache[key]; !ok {
-			for k := range s.localHist.cache {
-				delete(s.localHist.cache, k)
-				delete(s.localHist.stamps, k)
-				break
-			}
-		}
-	}
-	s.localHist.cache[key] = doc
 	if s.db == nil || cleanKey == "" {
+		s.localHist.keepLocked(key, doc, nil)
 		return
 	}
-	if raw, err := json.Marshal(doc); err == nil {
-		nowMs := s.currentTime().UnixMilli()
-		if s.db.PutEngineSessionState(ns, cleanKey, string(raw), nowMs) == nil {
-			if s.localHist.stamps == nil {
-				s.localHist.stamps = make(map[localHistoryCacheKey]sessionDiskFileStamp)
-			}
-			s.localHist.stamps[key] = sessionDiskFileStamp{
-				modTimeUnixNano: nowMs,
-				size:            int64(len(raw)),
-			}
-			return
-		}
+	raw, err := json.Marshal(doc)
+	nowMs := s.currentTime().UnixMilli()
+	if err != nil || s.db.PutEngineSessionState(ns, cleanKey, string(raw), nowMs) != nil {
+		s.localHist.keepLocked(key, doc, nil)
+		return
 	}
-	delete(s.localHist.stamps, key)
+	s.localHist.keepLocked(key, doc, &sessionDiskFileStamp{modTimeUnixNano: nowMs, size: int64(len(raw))})
 }
 
 func validSessionHistoryKey(sessionID string) string {
@@ -329,8 +377,7 @@ func (s *Service) deleteLocalHistory(namespace, sessionID string) {
 	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
 	s.localHist.mu.Lock()
 	s.localHist.saveGen++
-	delete(s.localHist.cache, key)
-	delete(s.localHist.stamps, key)
+	s.localHist.dropLocked(key)
 	if s.db != nil {
 		if cleanKey := validSessionHistoryKey(sessionID); cleanKey != "" {
 			_ = s.db.DeleteEngineSessionState(ns, cleanKey)

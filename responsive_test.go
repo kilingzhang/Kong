@@ -147,7 +147,7 @@ func TestPhoneWidthDesktopSessionNavigation(t *testing.T) {
 	} else {
 		a.chatCtrl().ApplyAgentIndex(snap)
 	}
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ShowPhoneSessions()
 	tx := a.msg()
 	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
@@ -763,7 +763,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 func TestPhoneThreadPageBodyIdentityAcrossTransitions(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().ShowPhoneSessions()
 	var focusPreserved bool
 
 	tt := ui.NewTesterWith(func(c *ui.Context) {

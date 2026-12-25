@@ -676,7 +676,7 @@ func (ctrl *Controller) renderPicker(c *ui.Context, args panelArgs) {
 		}
 		setBtn.Children(func() { kit.SettingsIcon.ActionView(c, tones.Secondary) })
 		setBtn.OnClick(func() {
-			ctrl.host.OpenSettingsCategory("tools")
+			ctrl.host.OpenMobileDevicesOn(sid)
 		})
 
 		refBtn := ui.ButtonBase(c.Key("dev-picker-refresh-"+surfID)).Size(24, 24).Radius(5).Center().
@@ -756,7 +756,7 @@ func (ctrl *Controller) renderPicker(c *ui.Context, args panelArgs) {
 						})
 						set := kit.SettingsButton(c, "dev-empty-settings-"+surfID, p, tx.DevOpenSettings())
 						set.OnClick(func() {
-							ctrl.host.OpenSettingsCategory("tools")
+							ctrl.host.OpenMobileDevicesOn(sid)
 						})
 					})
 				})

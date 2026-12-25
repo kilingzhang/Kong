@@ -227,7 +227,7 @@ func TestBotRoomMembersAreTheBotsWork(t *testing.T) {
 	}
 	for _, mem := range room.Members {
 		sess, _, ok := srv.agent.FindSession(mem.SessionID)
-		if !ok || sess.BotID != bot.ID || sess.ActsAsBot() || sess.ProjectID != projID ||
+		if !ok || sess.BotID != bot.ID || sess.IsBotChat() || sess.ProjectID != projID ||
 			sess.RuntimeMode != chat.RuntimeMode || sess.Lineage.Kind != agentproto.LineageKindRoomMember {
 			t.Fatalf("member %s is not the bot's work: %+v", mem.Name, sess)
 		}

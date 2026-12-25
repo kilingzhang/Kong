@@ -1,6 +1,7 @@
 package explorer
 
 import (
+	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -23,7 +24,6 @@ type fpMarkdownViewState struct {
 	mdCodeLinkProjRoot  string
 	mdCodeLinkServerID  string
 	mdCodeLinkRemoteFS  bool
-	mdCodeLinkLoadGen   uint64
 	mdVirtual           mdVirtualDoc
 	mdAnchor            string
 	mdAnchorVer         uint64
@@ -31,8 +31,8 @@ type fpMarkdownViewState struct {
 }
 
 type fpStructuredViewState struct {
-	csvData               *csvPreviewData
-	csvPath               string
+	// csvData is what the table shows: csvRead, in the order of csvSort.
+	csvData, csvRead      *csvPreviewData
 	csvPreviewMode        bool
 	csvList               ui.ListState
 	csvSort               ui.SortOrder
@@ -42,7 +42,6 @@ type fpStructuredViewState struct {
 	csvSelection          ui.Selection[int]
 	htmlPreviewMode       bool
 	structuredPreviewMode bool
-	structuredPath        string
 	jsonlData             *jsonlPreviewData
 	jsonlUI               jsonlUIState
 	notebookData          *notebookPreviewData
@@ -69,26 +68,36 @@ type fpStructuredViewState struct {
 }
 
 type fpMediaViewState struct {
-	videoPlayer     *ui.VideoPlayer
-	mobileVideo     mobileVideoPreviewState
-	localMediaPath  string
-	videoPath       string
-	videoModTime    time.Time
-	videoErr        string
-	videoMuted      bool
-	videoLoop       bool
-	imgSrc          ui.ImageSource
-	imgGIF          []byte
-	imgW            int
-	imgH            int
-	imgHash         [32]byte
-	hasImgHash      bool
+	videoPlayer    *ui.VideoPlayer
+	mobileVideo    mobileVideoPreviewState
+	stream         videoStream
+	localMediaPath string
+	videoPath      string
+	videoModTime   time.Time
+	videoErr       string
+	videoMuted     bool
+	videoLoop      bool
+	imgSrc         ui.ImageSource
+	imgGIF         []byte
+	imgW           int
+	imgH           int
+	// imgSmall says that imgSrc is a smaller version. imgStop ends the request
+	// for the picture itself, and is nil without one. One that failed is made
+	// again once the computer answers.
+	imgSmall        bool
+	imgStop         context.CancelFunc
+	imgFailed       bool
 	imgViewport     ui.Handle
 	imgZoom         float32
 	imgBackdrop     uint8
 	imgScroll       ui.ScrollState
 	entrancePending bool
 	entranceAt      time.Time
+}
+
+func (m *fpMediaViewState) showPicture(f *fileCopy) {
+	m.imgSrc, m.imgGIF, m.imgW, m.imgH, m.imgSmall = f.imgSrc, f.imgGIF, f.imgW, f.imgH, f.imgSmall
+	m.imgFailed = false
 }
 
 type fpEditState struct {
@@ -116,18 +125,13 @@ type fpOutlineState struct {
 	scroll   ui.ScrollState
 }
 
-type previewSiblingItem struct {
-	name  string
-	path  string
-	isDir bool
-}
-
+// fpSiblingState is the list of the files next to the one on screen.
 type fpSiblingState struct {
-	open    bool
-	loading bool
-	dir     string
-	errText string
-	items   []previewSiblingItem
+	open bool
+	// dir is the folder that was asked for since the list opened, and folder
+	// what is known of it.
+	dir    string
+	folder *explorerDirData
 }
 
 type diffGutterLabels struct{ old, new string }

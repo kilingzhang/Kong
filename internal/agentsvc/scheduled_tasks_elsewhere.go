@@ -198,6 +198,7 @@ func (s *Service) StartScheduledRun(ctx context.Context, run agentproto.Schedule
 		if snap, tagged, err := s.store.SetSessionScheduledTaskID(task.SessionID, task.ID); err == nil && tagged {
 			s.notifyIndexChanged(snap)
 		}
+		s.runWorksOnIssue(task)
 		sent, err := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID:       task.SessionID,
 			Prompt:          run.Prompt,

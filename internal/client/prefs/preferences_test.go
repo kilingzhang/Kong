@@ -68,6 +68,7 @@ func TestDifferFromDefaultsIgnoresNonSettingsState(t *testing.T) {
 		"s1": "p1",
 	}
 	p.Interface.StartSide = "bots"
+	p.Interface.SideColumnHidden = true
 	p.Developer.LastReportedCrashKey = "crash-1"
 	if DifferFromDefaults(p) {
 		t.Fatal("non-settings metadata should be ignored by DifferFromDefaults")

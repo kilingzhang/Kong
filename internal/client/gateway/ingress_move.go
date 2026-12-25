@@ -14,9 +14,9 @@ import (
 // The phone goes through whichever of the user's computers is online, the
 // one it used last first, unless the user pinned one (docs/specs/devices.md
 // 3.10). The ingress keeps the computer it has while it can reach it; once
-// it has not reached it for a while, the phone dials the others in turn and
-// moves to the first that answers. It moves only to a computer it reached,
-// so a phone with no network stays where it is and keeps what it shows.
+// it has not reached it for a while, the phone dials the others and moves to
+// the first that answers. It moves only to a computer it reached, so a phone
+// with no network stays where it is and keeps what it shows.
 
 const (
 	// ingressMoveAfter is how long the computer may stay out of reach
@@ -24,8 +24,11 @@ const (
 	ingressMoveAfter = 10 * time.Second
 	// ingressMoveMaxWait caps the wait between looks while none answers.
 	ingressMoveMaxWait = 5 * time.Minute
-	// ingressMoveProbe is how long one other computer gets to answer.
+	// ingressMoveProbe is how long one other computer gets to answer, and
+	// ingressMoveNext how long the phone waits for it before it dials the
+	// next one beside it.
 	ingressMoveProbe = 8 * time.Second
+	ingressMoveNext  = 500 * time.Millisecond
 )
 
 // markReachable records whether the computer's link is up. The time it
@@ -85,55 +88,105 @@ func (m *mobileIngress) watchMove(move func() bool) {
 	}
 }
 
-// moveIngressOff dials the user's other computers in turn and moves the
-// phone to the first that answers. It reports whether the ingress ended:
-// it moved, or it was stopped meanwhile. A pinned computer is never left.
+// moveIngressOff dials the user's other computers and moves the phone to the
+// first that answers. It reports whether the ingress ended: it moved, or it
+// was stopped meanwhile. A pinned computer is never left.
 func (g *Manager) moveIngressOff(m *mobileIngress) bool {
 	if m.store.PinnedGatewayID() != "" {
 		return false
 	}
+	var gws []BootstrapGateway
+	var devs []meshconn.Device
 	for _, gw := range g.ingressAlternatives(m.gatewayID(), time.Now()) {
-		dev, ok := bootstrapGatewayDevice(gw)
-		if !ok {
-			continue
+		if dev, ok := bootstrapGatewayDevice(gw); ok {
+			gws, devs = append(gws, gw), append(devs, dev)
 		}
-		ctx, cancel := context.WithTimeout(m.ctx, ingressMoveProbe)
-		_, err := meshconn.ClientLink(ctx, dev)
-		cancel()
-		if m.ctx.Err() != nil {
-			if err == nil {
-				meshconn.ReleaseClientLink(dev.Key)
-			}
-			return true
+	}
+	first := firstToAnswer(m.ctx, len(devs), func(ctx context.Context, i int) bool {
+		_, err := meshconn.ClientLink(ctx, devs[i])
+		return err == nil
+	}, func(i int) { meshconn.ReleaseClientLink(devs[i].Key) })
+	if m.ctx.Err() != nil {
+		if first >= 0 {
+			meshconn.ReleaseClientLink(devs[first].Key)
 		}
-		if err != nil {
-			continue
-		}
-		m.mu.Lock()
-		back := m.downSince.IsZero()
-		m.mu.Unlock()
-		if back || m.store.PinnedGatewayID() != "" {
-			meshconn.ReleaseClientLink(dev.Key)
-			return false
-		}
-		// The new computer's link becomes the ingress's before the probe
-		// lets go of it, so it is not dialed twice.
-		m.stop()
-		pinCtx, pinCancel := context.WithTimeout(context.Background(), ingressMoveProbe)
-		_ = meshconn.SetClientLinkDevices(pinCtx, []meshconn.Device{dev})
-		pinCancel()
-		meshconn.ReleaseClientLink(dev.Key)
-		g.host.PostHubUIUpdate(func() {
-			if g.host.IsAllowQuit() {
-				return
-			}
-			_ = m.store.Put(gw)
-			_ = m.store.SetSelectedGatewayID(gw.ID)
-			g.StartMobileIngress(false)
-		})
 		return true
 	}
-	return false
+	if first < 0 {
+		return false
+	}
+	gw, dev := gws[first], devs[first]
+	m.mu.Lock()
+	back := m.downSince.IsZero()
+	m.mu.Unlock()
+	if back || m.store.PinnedGatewayID() != "" {
+		meshconn.ReleaseClientLink(dev.Key)
+		return false
+	}
+	// The new computer's link becomes the ingress's before the probe lets go
+	// of it, so it is not dialed twice.
+	m.stop()
+	pinCtx, pinCancel := context.WithTimeout(context.Background(), ingressMoveProbe)
+	_ = meshconn.SetClientLinkDevices(pinCtx, []meshconn.Device{dev})
+	pinCancel()
+	meshconn.ReleaseClientLink(dev.Key)
+	g.host.PostHubUIUpdate(func() {
+		if g.host.IsAllowQuit() {
+			return
+		}
+		_ = m.store.Put(gw)
+		_ = m.store.SetSelectedGatewayID(gw.ID)
+		g.StartMobileIngress(false)
+	})
+	return true
+}
+
+// firstToAnswer dials n computers in their order, the next one once those
+// before it have failed or not answered for a while, and returns the first
+// that answers, or -1. release lets go of any other that answered.
+func firstToAnswer(ctx context.Context, n int, dial func(ctx context.Context, i int) bool, release func(i int)) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type answer struct {
+		i  int
+		ok bool
+	}
+	answers := make(chan answer, n)
+	started, open, first := 0, 0, -1
+	next := time.NewTimer(0)
+	defer next.Stop()
+	for first < 0 && (started < n || open > 0) {
+		if open == 0 {
+			next.Reset(0)
+		}
+		select {
+		case <-next.C:
+			if started == n {
+				continue
+			}
+			i := started
+			started, open = started+1, open+1
+			go func() {
+				dialCtx, dialed := context.WithTimeout(ctx, ingressMoveProbe)
+				defer dialed()
+				answers <- answer{i, dial(dialCtx, i)}
+			}()
+			next.Reset(ingressMoveNext)
+		case a := <-answers:
+			open--
+			if a.ok {
+				first = a.i
+			}
+		}
+	}
+	go func() {
+		for range open {
+			if a := <-answers; a.ok {
+				release(a.i)
+			}
+		}
+	}()
+	return first
 }
 
 // ingressAlternatives are the user's other computers the phone can go

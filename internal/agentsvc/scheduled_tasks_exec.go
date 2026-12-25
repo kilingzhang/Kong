@@ -55,6 +55,14 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 	m.mu.Unlock()
 
+	active, skip := s.issueForRun(ctx, active)
+	if skip != "" {
+		if trigger != "scheduled" {
+			return active, "", errors.New(skip)
+		}
+		return s.skipScheduledRunFor(active, startedAt, skip), "", nil
+	}
+
 	// Mark running.
 	m.mu.Lock()
 	rec, ok = m.tasks[active.ID]
@@ -119,6 +127,9 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		rec.Task.LastRunError = errText
 		if sessionID != "" {
 			rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = sessionID, device
+			if rec.Task.Issue.Same(active.Issue) && active.Issue != nil {
+				rec.Task.Issue.Worked = true
+			}
 		}
 		rec.Task.RunCount++
 		if rec.Task.Enabled {
@@ -225,7 +236,7 @@ func (s *Service) handleScheduledTaskTurnCompleted(end agentproto.TurnEnded) {
 		case "completed", "idle", "":
 			if tracked.Once && rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded && rec.Task.NextRunAt == "" {
 				if started, ok := agentproto.ParseScheduledISO(rec.Task.LastRunAt); ok && !started.Before(tracked.OnceRunAt) {
-					m.forgetTaskLocked(tracked.TaskID)
+					s.forgetScheduledTaskLocked(tracked.TaskID)
 					changed = true
 				}
 			}

@@ -126,14 +126,14 @@ func (h *creationHost) OpenWorkshopSettings() {
 	h.a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	h.a.settings.NavigateSubpage("creative_workshop")
 	if h.a.winLifecycle.runtimeReady {
-		h.a.openSettings()
+		h.a.settingsCtrl().OpenOnPage()
 	}
 }
 
 func (h *creationHost) RevealErrorInSettings() {
 	h.a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	if h.a.winLifecycle.runtimeReady {
-		h.a.openSettings()
+		h.a.settingsCtrl().OpenOnPage()
 	}
 }
 
@@ -521,12 +521,8 @@ func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method str
 }
 func (h *scheduledTasksHost) PostUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
 func (h *scheduledTasksHost) InvalidateAllWindows()  { h.a.invalidateAllWindows() }
-func (h *scheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *agentproto.ScheduledTask) {
-	h.a.settingsCtrl().OpenDeviceSettingsForHost(sid, "scheduled_tasks")
-	if editTask != nil {
-		h.a.settings.OpenEditScheduledTaskEditor(sid, *editTask)
-	}
-	h.a.invalidateAllWindows()
+func (h *scheduledTasksHost) OpenScheduledTasksUI(sid, editTaskID string) {
+	h.a.openScheduledTasks(sid, editTaskID)
 }
 func (h *scheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot {
 	return h.a.chatCtrl().State.Index
@@ -940,6 +936,9 @@ func (h *companionHost) UnbindDraftSideChatIfMatching(blockID, sessionID string)
 	if curBlk := h.a.wsCtrl().FindBlockIncludingHidden(blockID); curBlk != nil && curBlk.SessionID == sessionID {
 		curBlk.SessionID = ""
 	}
+}
+func (h *companionHost) ShowDraftSendFailure(blockID, serverID string, err error) {
+	h.a.chatCtrl().ShowDraftSendFailure(h.a.wsCtrl().FindBlockIncludingHidden(blockID), serverID, err)
 }
 func (h *companionHost) DiagEnabled() bool { return h.a.shell().DiagEnabled() }
 func (h *companionHost) RecordDiag(category, event string, fields map[string]any) {

@@ -146,6 +146,7 @@ func TestRemoteExecRPCIsForYourDevices(t *testing.T) {
 
 func readRemoteExecAudit(t *testing.T, srv *Server) (string, []kongproto.RemoteHostAuditRecord) {
 	t.Helper()
+	srv.remoteHost.audit.writeOut()
 	raw, err := os.ReadFile(filepath.Join(srv.cfg.StateDir, remoteHostAuditFileName))
 	if err != nil {
 		t.Fatalf("read audit log: %v", err)

@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,10 @@ func TestFSOpsRPCs(t *testing.T) {
 		Content: "package main\nfunc main() {}\n",
 	}, &wOut); err != nil {
 		t.Fatalf("fs.write overwrite: %v", err)
+	}
+	// Whoever wrote it knows the version, and is not sent it again.
+	if sent, err := cli.ReadNodeFile(ctx, kongrpc.FileAsk{Path: mainPath, Known: wOut.Tag}, io.Discard); err != nil || wOut.Tag == "" || !sent.Unchanged {
+		t.Fatalf("version %q of the file just written: %+v, %v", wOut.Tag, sent, err)
 	}
 	gotBytes, err := os.ReadFile(mainPath)
 	if err != nil || string(gotBytes) != "package main\nfunc main() {}\n" {

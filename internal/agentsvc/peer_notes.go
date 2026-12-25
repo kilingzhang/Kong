@@ -26,6 +26,7 @@ var ErrPeerOffline = errors.New("that computer is not connected")
 
 const (
 	peerNoteBatch      = 50
+	peerNoteBatchBytes = 512 << 10 // what one message may hold, with room to spare
 	peerNoteRetryAfter = 20 * time.Second
 )
 
@@ -126,9 +127,13 @@ func (s *Service) sendWaitingNotes(device string) error {
 		if err != nil || len(rows) == 0 {
 			return err
 		}
-		notes := make([]agentproto.PeerNote, len(rows))
-		for i, r := range rows {
-			notes[i] = agentproto.PeerNote{Seq: r.Seq, Kind: r.Kind, Body: json.RawMessage(r.BodyJSON), AtMs: r.CreatedAtMs}
+		var notes []agentproto.PeerNote
+		size := 0
+		for _, r := range rows {
+			if size += len(r.BodyJSON); size > peerNoteBatchBytes && len(notes) > 0 {
+				break
+			}
+			notes = append(notes, agentproto.PeerNote{Seq: r.Seq, Kind: r.Kind, Body: json.RawMessage(r.BodyJSON), AtMs: r.CreatedAtMs})
 		}
 		s.elsewhere.notes.mu.Lock()
 		deliver := s.elsewhere.notes.deliver
@@ -205,6 +210,14 @@ func (s *Service) peerNoteHandler(kind string) peerNoteHandler {
 		return noteHandler(s.applyAskAnswered)
 	case agentproto.PeerNoteWorkEnded:
 		return noteHandler(s.applyWorkEnded)
+	case agentproto.PeerNoteWorkProgress:
+		return noteHandler(s.applyWorkProgress)
+	case agentproto.PeerNoteInbound:
+		return noteHandler(s.applyInbound)
+	case agentproto.PeerNoteActivity:
+		return noteHandler(s.applyActivity)
+	case agentproto.PeerNoteActivityGone:
+		return noteHandler(s.applyActivityGone)
 	case agentproto.PeerNoteBotCard:
 		return noteHandler(s.applyBotCard)
 	case agentproto.PeerNoteBotChanged:
@@ -223,6 +236,16 @@ func (s *Service) peerNoteHandler(kind string) peerNoteHandler {
 		return noteHandler(s.applyRoomReport)
 	case agentproto.PeerNoteRoomBot:
 		return noteHandler(s.applyRoomBot)
+	case agentproto.PeerNoteIssueArrives:
+		return noteHandler(s.applyIssueArrives)
+	case agentproto.PeerNoteIssueChange:
+		return noteHandler(s.applyIssueNews)
+	case agentproto.PeerNoteIssueRefused:
+		return noteHandler(s.applyIssueRefused)
+	case agentproto.PeerNoteIssueWork:
+		return noteHandler(s.applyIssueWork)
+	case agentproto.PeerNoteIssueClaim:
+		return noteHandler(s.applyIssueClaim)
 	}
 	return nil
 }

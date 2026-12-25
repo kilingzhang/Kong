@@ -31,15 +31,22 @@ type RoomRuntimeOptions struct {
 // newRoomModule is the rooms' organizer on this computer, with members'
 // own copies from Kong's worktree engine.
 func newRoomModule(svc *agentsvc.Service, goalMod *goal.Module, opts SchedulingRuntimeOptions) *room.Module {
+	changed := func(roomID string) {
+		svc.HiveChanged(roomID)
+		if opts.Rooms.OnChanged != nil {
+			opts.Rooms.OnChanged(roomID)
+		}
+	}
 	mod := room.New(svc, room.Options{
 		DB:          opts.Rooms.DB,
 		StartMember: roomMemberStarter(svc),
 		Copies:      roomCopies{svc: svc},
 		Computers:   opts.Rooms.Computers,
 		Link:        svc.RoomLink(),
-		OnChanged:   opts.Rooms.OnChanged,
+		OnChanged:   changed,
 		TellBot:     svc.TellBotAboutRoom,
 		Goals:       roomGoals{svc: svc, goal: goalMod},
+		IssueOf:     svc.IssueOfHive,
 	})
 	svc.SetRooms(mod)
 	return mod
@@ -96,6 +103,7 @@ func roomMemberStarter(svc *agentsvc.Service) room.MemberStarter {
 			BotID:       opener.BotID,
 			BotHost:     opener.BotHost,
 			SpawnedBy:   agentproto.SessionRef{Device: opener.Computer, SessionID: opener.ID},
+			Issue:       opener.Issue,
 		}
 		if in.BotID != "" { // a chat names the bot's computer when that is not its own
 			in.BotHost = cmp.Or(in.BotHost, opener.Computer)

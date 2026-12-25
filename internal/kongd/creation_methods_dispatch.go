@@ -10,6 +10,7 @@ import (
 	"kong/internal/citation"
 	"kong/internal/creation"
 	"kong/internal/kongproto"
+	"kong/internal/silence"
 	"kong/internal/workshopslot"
 	"math"
 	"os"
@@ -18,6 +19,10 @@ import (
 	"time"
 )
 
+// creationBuildSilence is how long a build may go without a step or a line of
+// output before it counts as hung.
+const creationBuildSilence = 15 * time.Minute
+
 func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPkg string, skipTests bool) (kongproto.StatusSnapshot, *kongproto.APIError) {
 	s.creation.mu.Lock()
 	if s.creation.buildRunning {
@@ -25,7 +30,7 @@ func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPk
 		return kongproto.StatusSnapshot{}, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "a creation build is already in progress")
 	}
 	b := s.loadBundleInfoLocked()
-	bCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	bCtx, heard, cancel := silence.Watch(context.Background(), creationBuildSilence)
 	s.creation.buildRunning = true
 	s.creation.buildStage = "gate0_boundary"
 	s.creation.buildProgress = 0.02
@@ -54,6 +59,7 @@ func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPk
 			SkipGate1Test: skipTests,
 			WithE2E:       b.WithE2E,
 			OnProgress: func(stage string, progress float64, detail string, logChunk string) {
+				heard()
 				s.creation.mu.Lock()
 				if logChunk != "" {
 					logAccum.WriteString(logChunk)
@@ -278,7 +284,7 @@ func (s *Server) handleCreationSourceSetup(payload json.RawMessage) (json.RawMes
 			"status":  curSnap,
 		})
 	}
-	srcCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	srcCtx, cancel := context.WithCancel(context.Background())
 	s.creation.install.sourceInstalling = true
 	s.creation.install.sourceStage = "starting"
 	s.creation.install.sourceProgress = 0

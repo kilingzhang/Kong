@@ -120,6 +120,10 @@ func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
 	if blk.Kind == blockKindExplorer {
 		return a.explorer().ExplorerServerID(blk.ID)
 	}
+	if blk.Kind == blockKindTerminal && blk.ProjectID == "" && blk.ServerID != "" {
+		// It may be on the computer of the agent, without the project.
+		return kit.ServerIDForBlock(blk)
+	}
 	if id := firstNonEmptyString(blk.SessionID, blk.OwnerSessionID, blk.AgentSessionID); id != "" {
 		if sess, ok := a.chatCtrl().AgentFindSessionAny(id); ok && sess.ProjectHost != "" && blk.Kind != blockKindAgentChat {
 			return kit.SessionFilesServerID(sess)
@@ -323,6 +327,12 @@ func (h *gatewayHost) HandleBotsServerEvent(sid, event string, data json.RawMess
 }
 func (h *gatewayHost) HandleRoomServerEvent(sid string, data json.RawMessage) bool {
 	return h.a.rooms().HandleServerEvent(sid, data)
+}
+func (h *gatewayHost) HandleIssueServerEvent(sid string, data json.RawMessage) bool {
+	return h.a.issues().HandleServerEvent(sid, data)
+}
+func (h *gatewayHost) ApplyCachedIssues(sid string, all []agentproto.IssueSummary) {
+	h.a.issues().ApplyCached(sid, all)
 }
 func (h *gatewayHost) SetWorktreeSetupSnapshot(qsid string, snap *agentproto.WorktreeSetupSnapshot) {
 	h.a.worktreeUI().SetSetupSnapshot(qsid, snap)
@@ -590,6 +600,7 @@ func (h *gatewayHost) ResetForGatewaySwitch() {
 	h.a.usage.ResetForGatewaySwitch()
 	h.a.bots().ForgetServers()
 	h.a.rooms().ForgetServers()
+	h.a.issues().ForgetServers()
 	h.a.scheduledTasks().ForgetServers()
 }
 
@@ -597,13 +608,16 @@ func (h *gatewayHost) OnGatewayConnectedFlush() {
 	h.a.chatCtrl().FlushComposerDraftsAsync()
 	h.a.outbox().DrainForAllConnected()
 	h.a.drainPendingOpenFiles()
-	h.a.explorer().RetryDisconnectedExplorers(localServerID)
+	h.a.explorer().RetryAllDisconnectedExplorers()
+	h.a.scheduledTasks().Reconnected(localServerID)
 	// The phone's reports that could not be delivered go out now.
 	h.a.subsystems.healthReports.LinkUp()
 }
 func (h *gatewayHost) OnRemoteServerOnlineFlush(serverID string) {
 	h.a.chatCtrl().FlushPendingComposerDraftsForServer(serverID)
 	h.a.outbox().DrainForServer(serverID)
+	h.a.explorer().RetryDisconnectedExplorers(serverID)
+	h.a.scheduledTasks().Reconnected(serverID)
 }
 
 func (a *app) handleServerOverlayUpdatedEvent(sid string, raw json.RawMessage) {

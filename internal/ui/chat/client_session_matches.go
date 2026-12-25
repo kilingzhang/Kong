@@ -109,7 +109,7 @@ func (a *Controller) AgentMatchingSessions(query string) []agentproto.Session {
 		}
 		addSession(sess, score)
 	}
-	for _, sess := range a.searchSessionsForQuery(query) {
+	for _, sess := range a.searchSessionsForQuery(query, scope) {
 		if seen[sess.ID] || !agentproto.SessionInSearchScope(sess, scope) || !a.AgentIsSessionInScope(sess) {
 			continue
 		}

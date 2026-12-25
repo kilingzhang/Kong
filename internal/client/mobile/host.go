@@ -76,6 +76,10 @@ type Host interface {
 	MarkVisibleActiveSessionRead()
 
 	ActiveRemoteHostConnectionCount() int
+	// HasTasks reports whether anything goes on that the phone must not sleep
+	// over: an agent at work or waiting for an answer on any computer, a
+	// message or file not sent yet, open remote control, or a recording.
+	HasTasks() bool
 	ActiveKongdClient() *kongrpc.Client
 	TriggerCloudMeshSync()
 	NotifyNetworkPathChanged()

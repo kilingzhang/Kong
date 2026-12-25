@@ -153,7 +153,7 @@ func (s *Service) sendBotDraft(ctx context.Context, b agentproto.Bot, k *botDraf
 			return errors.New(locales.In(b.Language).BotsDraftFileChanged(filepath.Base(path)))
 		}
 	}
-	res, err := s.bots.apps.Call(ctx, b.ChatSessionID, k.AppID, k.AccountID, k.Tool, inputs)
+	res, err := s.callApp(ctx, b.ChatSessionID, k.AppID, k.AccountID, k.Tool, inputs)
 	if err == nil && res.Error {
 		err = errors.New(firstNonEmptyString(firstLine(res.Text), k.Draft.App+" did not send it"))
 	}

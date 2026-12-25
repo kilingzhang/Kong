@@ -96,6 +96,26 @@ func (fp *filePreviewPane) pausePlatformVideoPlayer() {
 	}
 }
 
+func (fp *filePreviewPane) platformVideoState() (pos time.Duration, playing, ready, failed bool) {
+	if !fp.hasPlatformVideoPlayer() {
+		return 0, false, false, false
+	}
+	st := fp.mediaView.mobileVideo.player.State()
+	return st.Position, st.Playing, st.Ready, st.Error != ""
+}
+
+func (fp *filePreviewPane) seekPlatformVideo(at time.Duration) {
+	if fp.hasPlatformVideoPlayer() {
+		fp.mediaView.mobileVideo.player.Seek(at)
+	}
+}
+
+func (fp *filePreviewPane) playPlatformVideo() {
+	if fp.hasPlatformVideoPlayer() {
+		fp.mediaView.mobileVideo.player.Play()
+	}
+}
+
 func (fp *filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
 	if fp == nil || fp.mediaView.mobileVideo.player == nil {
 		return 0, 0, 0
@@ -131,6 +151,9 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 	ready := st.Ready
 	playing := st.Playing
 	pos := st.Position
+	if at := fp.mediaView.stream.resumeAt; at > 0 {
+		pos = at
+	}
 	dur := st.Duration
 	muted := fp.mediaView.videoMuted
 
@@ -171,7 +194,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				Background: backdrop,
 			}).Fill()
 			if !ready {
-				kit.RenderVideoWaiting(c, tx, false)
+				kit.RenderVideoWaiting(c, tx, false, ex.videoWaitDetail(fp, tx))
 			} else {
 				stage := ui.ButtonBase(c.Key("fp-video-stage-" + blockID)).Absolute().Fill().Label(playLabel)
 				stage.OnClick(togglePlay)
@@ -218,10 +241,12 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 			_ = kit.BindScrubberDrag(c, scrub, ready && dur > 0, func(frac float64) {
 				player.Seek(time.Duration(float64(dur) * frac))
 			})
+			loaded := fp.loadedVideo()
 			scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 				trackH := float32(4)
 				ty := r.Y + (r.H-trackH)*0.5
 				pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.BorderStrong.Alpha(0.9), 2)
+				kit.DrawLoaded(pt, ui.Rect{X: r.X, Y: ty, W: r.W, H: trackH}, p.Muted.Alpha(0.5), loaded)
 				var frac float32
 				if dur > 0 {
 					frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
@@ -236,6 +261,8 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 
 			ui.Text(c, kit.FormatMediaClock(dur)).Font(ex.host.MonoFontFamily()).FontSize(ex.host.ScaledCardMonoFont(kit.FontCaption)).
 				TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
+
+			ex.renderVideoQuality(c, p, tx, blockID, fp)
 
 			muteLabel := tx.FilePreviewVideoMute()
 			if muted {

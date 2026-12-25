@@ -187,7 +187,7 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 }
 
 func openingLimit() turnPageLimit {
-	return turnPageLimit{bytes: agentsvc.HydratePageBytes(), size: openedTurnBytes}
+	return turnPageLimit{end: agentsvc.FullPage()}
 }
 
 // faultyItemsTransport serves turns turn-0 (newest) onwards. Listing the items

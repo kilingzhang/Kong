@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"kong/internal/agentproto"
+	"slices"
 	"strings"
 )
 
@@ -63,6 +64,13 @@ func TrimHydrateResultForKnownTurns(res *agentproto.HydrateResult, known []agent
 	if res == nil || len(res.Turns) == 0 || len(known) == 0 {
 		return
 	}
+	// The client may hold less than this page does. What is older loads as it
+	// is asked for, so the reply begins where the client's turns do.
+	if at := slices.IndexFunc(res.Turns, func(t agentproto.HydrateTurn) bool {
+		return t.TurnID != "" && t.TurnID == strings.TrimSpace(known[0].TurnID)
+	}); at > 0 {
+		dropTurnsBefore(res, at)
+	}
 	firstID := strings.TrimSpace(res.Turns[0].TurnID)
 	if firstID == "" {
 		return
@@ -94,7 +102,7 @@ func TrimHydrateResultForKnownTurns(res *agentproto.HydrateResult, known []agent
 		if kt.ItemCount <= 0 {
 			break
 		}
-		if len(st.Items) != kt.ItemCount {
+		if st.WholeCount() != kt.ItemCount {
 			break
 		}
 		if kt.OverlayVersion != nil && turnOverlayVersion(st) != *kt.OverlayVersion {

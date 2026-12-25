@@ -485,7 +485,7 @@ func (s *Server) handlePortfwdTunnelHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	meshconn.SetRequestLane(r.Context(), kongproto.LaneInteractive)
+	meshconn.SetRequestLane(r.Context(), kongproto.LaneBulk)
 	clientConn, err := portfwd.ServeUpgrade(w, r)
 	if err != nil {
 		_ = targetConn.Close()

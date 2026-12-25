@@ -46,7 +46,10 @@ func (s *Session) Interrupt(ctx context.Context) error {
 	return err
 }
 
-// SetModel hot-switches the active model via `set_model`.
+// SetModel hot-switches the active model via `set_model`. The CLI answers a model it refuses with
+// an error, so a nil error is the proof of the switch. `get_settings` is none: its `effective.model`
+// is what the settings files name, which no switch changes, and its `applied` values are spelled the
+// CLI's way and follow variables such as CLAUDE_CODE_EFFORT_LEVEL.
 func (s *Session) SetModel(ctx context.Context, model string) error {
 	_, err := s.sendControl(ctx, 0, map[string]any{
 		"subtype": protocol.ControlSubtypeSetModel,
@@ -71,76 +74,6 @@ func (s *Session) ApplyFlagSettings(ctx context.Context, patch map[string]any) e
 		"settings": patch,
 	})
 	return err
-}
-
-// GetSettings queries effective CLI settings via `get_settings`.
-func (s *Session) GetSettings(ctx context.Context) (*protocol.SettingsReadback, error) {
-	raw, err := s.sendControl(ctx, 0, map[string]any{
-		"subtype": protocol.ControlSubtypeGetSettings,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var rb protocol.SettingsReadback
-	if json.Unmarshal(raw, &rb) != nil {
-		return nil, nil
-	}
-	return &rb, nil
-}
-
-// VerifySettingsReadback reads back effective settings via `get_settings` and checks that
-// returned non-empty model and effort values match the requested targets.
-func (s *Session) VerifySettingsReadback(ctx context.Context, expectedModels []string, expectedEffort string) error {
-	var primaryModel string
-	for _, m := range expectedModels {
-		if strings.TrimSpace(m) != "" {
-			primaryModel = strings.TrimSpace(m)
-			break
-		}
-	}
-	wantEffort := strings.TrimSpace(expectedEffort)
-	if primaryModel == "" && wantEffort == "" {
-		return nil
-	}
-	rb, err := s.GetSettings(ctx)
-	if err != nil {
-		if protocol.IsUnsupportedControlSubtypeError(err) {
-			return nil
-		}
-		return err
-	}
-	if rb == nil {
-		return nil
-	}
-	if actualModel := strings.TrimSpace(rb.Effective.Model); actualModel != "" && primaryModel != "" {
-		matched := false
-		for _, cand := range expectedModels {
-			if c := strings.TrimSpace(cand); c != "" && strings.EqualFold(actualModel, c) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return &protocol.SettingsReadbackMismatchError{
-				Field:    "model",
-				Expected: primaryModel,
-				Actual:   actualModel,
-			}
-		}
-	}
-	if actualEffort := strings.TrimSpace(rb.Effective.EffortLevel); actualEffort != "" && wantEffort != "" {
-		if !strings.EqualFold(actualEffort, wantEffort) {
-			return &protocol.SettingsReadbackMismatchError{
-				Field:    "effortLevel",
-				Expected: wantEffort,
-				Actual:   actualEffort,
-			}
-		}
-	}
-	return nil
 }
 
 // GetUsage queries session quota/usage status via `get_usage`.

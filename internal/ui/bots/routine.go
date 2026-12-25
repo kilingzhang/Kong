@@ -48,7 +48,7 @@ func (st *pageState) openRoutine(e agentchat.BotEntry) int {
 	return slices.IndexFunc(e.Routines, func(r agentproto.BotRoutineView) bool { return r.ID == st.routineID })
 }
 
-// renderRoutineBar stays above the page of a routine: the way back to the Bot,
+// renderRoutineBar stays above the page of a routine or of the day: the way back,
 // or what the user is doing. The page's buttons stand at its right, and a line
 // parts it from what scrolled below it.
 func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
@@ -63,7 +63,10 @@ func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales
 		}
 		back := ui.ButtonBase(c.Key("bot-routine-back")).Row().Height(ctl.host.TouchControlSize(c, 28)).MinWidth(0).Margin(0, 0, 0, -7).Padding(0, 9, 0, 5).Gap(4).Radius(8).
 			AlignItems(ui.Center).Label(tx.BotsBack())
-		tone := p.Muted
+		tone, to := p.Muted, e.Name
+		if st.routineID != "" && st.sub == subToday {
+			to = tx.BotsToday()
+		}
 		if back.Pressed() || kit.TouchHover(c, back) {
 			back.Background(p.Hover)
 			tone = p.Text
@@ -71,10 +74,14 @@ func (ctl *Controller) renderRoutineBar(c *ui.Context, p kit.Palette, tx locales
 		kit.ApplyHoverColorTransition(c, back)
 		back.Children(func() {
 			kit.BackIcon.DrawView(c, 13, tone, 0, true).Shrink(0)
-			ui.Text(c, e.Name).FontSize(kit.FontBody).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, to).FontSize(kit.FontBody).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		back.OnClick(func() {
 			ctl.host.TouchHapticSelection(c)
+			if st.routineID == "" {
+				st.sub, st.scroll = "", ui.ScrollState{}
+				return
+			}
 			st.showRoutine("")
 		})
 	})

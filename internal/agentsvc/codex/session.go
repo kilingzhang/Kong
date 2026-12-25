@@ -148,7 +148,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return "", err
 	}
 	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID, s.cwd)
 		if resolveErr != nil {
 			return "", resolveErr
 		}
@@ -330,7 +330,7 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 	devInstr, hasScheduled := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, plan, opts.req.Profile)
 	// A bot hears what changed in its block with each message, so a new block
 	// is no reason to load its conversation again.
-	keepExistingDevInstr := sess.ActsAsBot() || !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
+	keepExistingDevInstr := sess.IsBotChat() || !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
 	threadID, resolvedModel, resolvedEffort, err := s.driver.ensureThreadForSessionWithMCP(rpcCtx, codexThreadEnsureParams{
 		proc:                 opts.proc,
 		sess:                 sess,

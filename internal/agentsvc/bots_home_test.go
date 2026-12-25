@@ -50,11 +50,8 @@ func TestNewBotStartsWithItsFiles(t *testing.T) {
 	if !ok {
 		t.Fatal("no block for the bot's chat")
 	}
-	for _, name := range []string{agentproto.BotFileAgents, agentproto.BotFileSoul, agentproto.BotFileIdentity, agentproto.BotFileUser, agentproto.BotFileMemory, agentproto.BotFileBootstrap} {
+	for _, name := range []string{agentproto.BotFileAgents, agentproto.BotFileSoul, agentproto.BotFileIdentity, agentproto.BotFileUser, agentproto.BotFileMemory, agentproto.BotFileHeartbeat, agentproto.BotFileBootstrap} {
 		mustContain(t, "the chat's block", blk, "## "+filepath.Join(dir, name)+"\n")
-	}
-	if strings.Contains(blk, "## "+filepath.Join(dir, agentproto.BotFileHeartbeat)) {
-		t.Fatal("the checklist is for waking up, not for the chat")
 	}
 
 	assistantIn := botInput("Assistant")
@@ -169,7 +166,7 @@ func TestBotWorkGetsOnlyItsRules(t *testing.T) {
 func TestBotBlockNamesOnlyRealTools(t *testing.T) {
 	for _, b := range []agentproto.Bot{{Name: "Assistant", Primary: true}, {Name: "Scout"}} {
 		blk := composeBotBlock(b, botBlockInput{})
-		for _, gone := range []string{"bot_memory", "memory_update", "memory_note", "memory_search", "decision_history_search", "request_respond", "bot_watch", "schedule_save", "BOT.md", "TODO.md"} {
+		for _, gone := range []string{"memory_update", "memory_note", "memory_search", "decision_history_search", "request_respond", "bot_watch", "schedule_save", "BOT.md", "TODO.md"} {
 			if strings.Contains(blk, gone) {
 				t.Fatalf("%s's block names %q:\n%s", b.Name, gone, blk)
 			}

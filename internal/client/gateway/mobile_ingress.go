@@ -2,10 +2,7 @@ package gateway
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"kong/internal/irohp2p"
@@ -18,11 +15,11 @@ import (
 // mobileIngress keeps the phone's session with the computer it goes
 // through. The phone's link owner keeps the one link to that computer up;
 // the ingress waits for the link and opens the session on it. The session's
-// events stream reopens by itself after a drop; the ingress opens a new
-// session only when the computer refuses it or loses its state and cannot be
-// fetched again. A computer that does not count the phone among the user's
-// devices refuses it until it does: the ingress asks again on the session
-// schedule. A computer out of reach is left for another that answers,
+// events stream reopens by itself after a drop, and brings the computer's
+// state again when it lost events; the ingress opens a new session only when
+// the computer refuses it. A computer that does not count the phone among the
+// user's devices refuses it until it does: the ingress asks again on the
+// session schedule. A computer out of reach is left for another that answers,
 // unless the user pinned it (ingress_move.go).
 type mobileIngress struct {
 	g     *Manager
@@ -163,7 +160,7 @@ func (m *mobileIngress) run() {
 			return
 		}
 		m.show(ingressConnecting, "")
-		sess, boot, ended, err := m.open(ctx, gw, key, link)
+		cli, ended, err := m.open(ctx, gw, key, link)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -180,16 +177,15 @@ func (m *mobileIngress) run() {
 			continue
 		}
 		attempt = 0
-		m.onConnected(sess, boot, gw, link)
 		sessCtx, endSession := context.WithCancel(ctx)
-		go m.g.uploadJournal(sessCtx, sess.RawClient(), m.label)
+		go m.g.uploadJournal(sessCtx, cli, m.label)
 		lostErr := m.waitSessionEnd(ctx, gw, link, ended)
 		endSession()
 		m.mu.Lock()
 		m.connected = false
 		m.shown = ingressNone
 		m.mu.Unlock()
-		_ = sess.Close(context.Background())
+		cli.Close(context.Background())
 		if ctx.Err() != nil {
 			return
 		}
@@ -277,37 +273,34 @@ func (m *mobileIngress) waitLinkUp(ctx context.Context, link meshconn.Link) bool
 	}
 }
 
-// open opens the session on the link and bootstraps it. ended receives the
-// reason once the session cannot go on.
-func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key string, link meshconn.Link) (Client, kongrpc.BootstrapOutput, <-chan error, error) {
+// open opens the session on the link and hands the computer's state to the
+// UI. ended receives the reason once the session cannot go on.
+func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key string, link meshconn.Link) (*kongrpc.Client, <-chan error, error) {
 	g := m.g
-	g.rt.Mu.RLock()
-	knownRev := g.rt.LocalAgentIndex.Revision
-	needLegacyPrefs := g.rt.NeedLegacyDevicePreferences
-	g.rt.Mu.RUnlock()
-	knownInst := strings.TrimSpace(g.srv.Status.InstanceID)
-	var dialed atomic.Pointer[kongrpc.Client]
 	ended := make(chan error, 1)
-	end := func(err error) {
-		select {
-		case ended <- err:
-		default:
-		}
-	}
-	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Endpoint:        kongproto.FormatIrohP2PEndpoint(key),
-		Link:            link,
-		ClientLabel:     m.label(ctx),
-		AgentIndexDelta: true,
-		Bootstrap: kongrpc.ClientBootstrapOptions{
-			OmitArchived:                true,
-			OmitMutationIndex:           true,
-			KnownIndexRevision:          knownRev,
-			KnownInstanceID:             knownInst,
-			KnownPeerRevisions:          g.CurrentKnownPeerRevisions(),
-			NeedLegacyDevicePreferences: needLegacyPrefs,
+	// shown is the client once the UI has it. The client reports the state
+	// first and everything else after that, one after another.
+	var shown *kongrpc.Client
+	cli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Endpoint:          kongproto.FormatIrohP2PEndpoint(key),
+		Link:              link,
+		ClientLabel:       m.label(ctx),
+		ClientKind:        "app",
+		AgentIndexDelta:   true,
+		OmitMutationIndex: true,
+		Bootstrap:         g.bootstrapInput,
+		OnBootstrap: func(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+			if shown == nil {
+				shown = cli
+				m.onConnected(cli, boot, gw, link)
+				return
+			}
+			g.host.PostHubUIUpdate(func() {
+				if g.ActiveKongdClient() == cli && !g.host.IsAllowQuit() {
+					g.ApplyResetBootstrap(boot)
+				}
+			})
 		},
-		ClientKind: "app",
 		OnFlood: func(rec kongrpc.FloodRecord) {
 			g.recordFlood(rec)
 			g.phoneJournal().AddLink(rec.Entry(key))
@@ -319,60 +312,23 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 		OnRequest: func(rec kongrpc.RequestRecord) {
 			g.recordPhoneRequest(key, rec)
 		},
-		OnEvent: func(ev kongrpc.SequencedEvent) {
-			g.HandleGatewayClientEvent(dialed.Load(), ev)
-		},
-		OnDisconnect: func(dErr error) {
-			if mine := dialed.Load(); mine != nil {
-				g.onMobileStreamDown(mine, dErr)
-			}
-		},
-		OnReconnect: func(reset bool) {
-			mine := dialed.Load()
-			if mine == nil {
+		OnEvent:      func(ev kongrpc.SequencedEvent) { g.HandleGatewayClientEvent(shown, ev) },
+		OnDisconnect: func(err error) { g.onMobileStreamDown(shown, err) },
+		OnReconnect:  func(bool) { g.onMobileStreamUp(shown) },
+		OnReopenError: func(err error) {
+			if !kongrpc.IsAuthRejection(err) {
 				return
 			}
-			if !reset {
-				g.onMobileStreamUp(mine)
-				return
-			}
-			go func() {
-				bootCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-				boot, bErr := mine.Bootstrap(bootCtx)
-				cancel()
-				if bErr != nil {
-					end(fmt.Errorf("refetch after reset: %w", bErr))
-					return
-				}
-				g.host.PostHubUIUpdate(func() {
-					if g.ActiveKongdClient() == mine && !g.host.IsAllowQuit() {
-						g.ApplyResetBootstrap(boot)
-					}
-				})
-			}()
-		},
-		OnReopenError: func(rErr error) {
-			if kongrpc.IsAuthRejection(rErr) {
-				end(rErr)
+			select {
+			case ended <- err:
+			default:
 			}
 		},
 	})
-	if err != nil {
-		return nil, kongrpc.BootstrapOutput{}, nil, err
-	}
-	dialed.Store(cli)
-	sess := WrapKongdClient(cli)
-	bootCtx, bootCancel := context.WithTimeout(ctx, 10*time.Second)
-	boot, err := sess.Bootstrap(bootCtx)
-	bootCancel()
-	if err != nil {
-		_ = sess.Close(context.Background())
-		return nil, kongrpc.BootstrapOutput{}, nil, err
-	}
-	return sess, boot, ended, nil
+	return cli, ended, err
 }
 
-func (m *mobileIngress) onConnected(sess Client, boot kongrpc.BootstrapOutput, gw BootstrapGateway, link meshconn.Link) {
+func (m *mobileIngress) onConnected(cli *kongrpc.Client, boot kongrpc.BootstrapOutput, gw BootstrapGateway, link meshconn.Link) {
 	m.mu.Lock()
 	m.connected = true
 	m.shown = ingressNone
@@ -389,7 +345,6 @@ func (m *mobileIngress) onConnected(sess Client, boot kongrpc.BootstrapOutput, g
 	g := m.g
 	g.host.PostHubUIUpdate(func() {
 		if m.ctx.Err() != nil {
-			_ = sess.Close(context.Background())
 			return
 		}
 		g.rt.Mu.Lock()
@@ -400,7 +355,7 @@ func (m *mobileIngress) onConnected(sess Client, boot kongrpc.BootstrapOutput, g
 			LastSeenMs: time.Now().UnixMilli(),
 		}
 		g.rt.Mu.Unlock()
-		g.ApplyConnectedGateway(sess, boot, updated.ID, updated.Label, route, rttMs)
+		g.ApplyConnectedGateway(WrapKongdClient(cli), boot, updated.ID, updated.Label, route, rttMs)
 	})
 }
 

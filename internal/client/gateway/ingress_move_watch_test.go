@@ -2,8 +2,11 @@ package gateway
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -111,5 +114,62 @@ func TestLookNowSkipsTheWait(t *testing.T) {
 	case <-looked:
 	case <-time.After(time.Second):
 		t.Fatal("Automatic did not look for another computer at once")
+	}
+}
+
+// The phone does not wait for one computer after the other: the next is dialed
+// beside one that is silent, and at once after one that refuses.
+func TestTheFirstComputerToAnswerIsTaken(t *testing.T) {
+	const silent, refuses = time.Hour, -1
+	for name, tc := range map[string]struct {
+		answers  []time.Duration // after its dial
+		want     int
+		within   time.Duration
+		dialed   int
+		released []int
+	}{
+		"the first answers":              {[]time.Duration{300 * time.Millisecond, 0, 0}, 0, 300 * time.Millisecond, 1, nil},
+		"two are silent":                 {[]time.Duration{silent, silent, 200 * time.Millisecond}, 2, 1200 * time.Millisecond, 3, nil},
+		"one refuses":                    {[]time.Duration{refuses, 100 * time.Millisecond}, 1, 100 * time.Millisecond, 2, nil},
+		"a slow one beside a faster one": {[]time.Duration{900 * time.Millisecond, 100 * time.Millisecond}, 1, 600 * time.Millisecond, 2, nil},
+		"none answers":                   {[]time.Duration{silent, silent, refuses}, -1, 8500 * time.Millisecond, 3, nil},
+		"there is none":                  {nil, -1, 0, 0, nil},
+		"two answer":                     {[]time.Duration{600 * time.Millisecond, 200 * time.Millisecond}, 0, 600 * time.Millisecond, 2, []int{1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				dialed, released := 0, []int(nil)
+				begin := time.Now()
+				got := firstToAnswer(t.Context(), len(tc.answers), func(ctx context.Context, i int) bool {
+					mu.Lock()
+					dialed++
+					mu.Unlock()
+					if tc.answers[i] == refuses {
+						return false
+					}
+					// A link that is up when the dial is called off counts.
+					timer := time.NewTimer(tc.answers[i])
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+						return true
+					case <-ctx.Done():
+						return tc.want >= 0 && slices.Contains(tc.released, i)
+					}
+				}, func(i int) {
+					mu.Lock()
+					defer mu.Unlock()
+					released = append(released, i)
+				})
+				took := time.Since(begin)
+				time.Sleep(ingressMoveProbe)
+				mu.Lock()
+				defer mu.Unlock()
+				if got != tc.want || took != tc.within || dialed != tc.dialed || !slices.Equal(released, tc.released) {
+					t.Fatalf("took computer %d after %v, dialed %d and let go of %v; want %d after %v, %d and %v", got, took, dialed, released, tc.want, tc.within, tc.dialed, tc.released)
+				}
+			})
+		})
 	}
 }

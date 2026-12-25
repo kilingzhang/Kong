@@ -73,10 +73,14 @@ var kongAPIWiring = map[string]bool{
 	"workspace.capability": true, "server.stop": true, "agent.bots.offers.answer": true,
 	"agent.bots.presence": true, "agent.bots.drafts.answer": true,
 	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
-	"agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
+	"agent.bots.mail.save": true, "agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
 	"agent.room.say": true, "agent.room.task": true, "agent.room.resume": true, "agent.room.bring": true,
 	"agent.session.show_in_sessions": true,
+	// These write to a task as the user; a bot has the task tool, which
+	// writes in its own name.
+	"agent.issue.create": true, "agent.issue.change": true, "agent.issue.move": true, "agent.issue.file.add": true,
+	"agent.issue.number": true, "agent.issue.records": true, "agent.issue.bind": true, "agent.issue.unbind": true,
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed
@@ -119,7 +123,8 @@ const kongAPIDescription = "Do anything the user can do in the Kong app, on this
 	"Find the operation, describe it to see its parameters, then call it. Prefer your other tools when one fits. " +
 	"Looking is free. Kong may ask the user before a change, so give a one-line why."
 
-// registerKongAPITool offers kong_api in every bot's own chat, but not in the work a bot starts.
+// registerKongAPITool offers kong_api in every bot's own chat and in the
+// user's chats with full access, but not in the work a bot starts.
 func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
 		Name:          ctrlmcp.ToolKongAPI,
@@ -129,7 +134,7 @@ func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service)
 		Risk:          agentproto.CapabilityRiskWrite,
 		CLIExposed:    false,
 		InputSchema:   schemaKongAPI,
-		ExposeToModel: func(sess *agentproto.Session) bool { return sess != nil && sess.ActsAsBot() },
+		ExposeToModel: func(sess *agentproto.Session) bool { return sess != nil && sess.MayUseKongAPI() },
 		ResolveRisk:   kongAPIRisk,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 		// Kong asks for what needs the user itself, so an engine prompt would ask twice.
@@ -153,8 +158,8 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	// The gateway checks exposure, but a call can reach a handler another
 	// way, so the handler checks the caller again.
 	sess, _, ok := svc.FindSessionAny(sessionID)
-	if !ok || !sess.ActsAsBot() {
-		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for a bot's own chat")
+	if !ok || !sess.MayUseKongAPI() {
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for a bot's own chat and for chats with full access")
 	}
 	var in kongAPIArgs
 	if err := json.Unmarshal(args, &in); err != nil {
@@ -162,11 +167,11 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	}
 	switch strings.TrimSpace(in.Action) {
 	case "find":
-		return json.Marshal(kongAPIFind(in.Query))
+		return json.Marshal(kongAPIFind(sess, in.Query))
 	case "describe":
 		return s.kongAPIDescribe(strings.TrimSpace(in.Method))
 	case "call":
-		return s.kongAPICall(ctx, svc, sessionID, in)
+		return s.kongAPICall(ctx, svc, sess, in)
 	}
 	return nil, kongAPIError("bad_request", "action must be find, describe, or call")
 }
@@ -183,8 +188,8 @@ type kongAPIEntry struct {
 
 // kongAPIFind lists the methods whose name or description has the most query
 // words, or every method by area when the query is empty.
-func kongAPIFind(query string) map[string]any {
-	methods := kongAPICallableMethods()
+func kongAPIFind(sess agentproto.Session, query string) map[string]any {
+	methods := slices.DeleteFunc(kongAPICallableMethods(), func(m kongproto.MethodSpec) bool { return !kongAPIOffered(sess, m.Name) })
 	words := strings.Fields(strings.ToLower(strings.NewReplacer(".", " ", "_", " ").Replace(query)))
 	if len(words) == 0 {
 		areas := map[string][]string{}
@@ -268,7 +273,7 @@ func (s *Server) kongAPIDescribe(method string) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
-func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sessionID string, in kongAPIArgs) (json.RawMessage, error) {
+func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sess agentproto.Session, in kongAPIArgs) (json.RawMessage, error) {
 	method := strings.TrimSpace(in.Method)
 	if _, err := kongAPICallable(method); err != nil {
 		return nil, err
@@ -277,13 +282,18 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, session
 	if len(params) == 0 || string(params) == "null" {
 		params = json.RawMessage(`{}`)
 	}
+	if !sess.IsBotChat() {
+		if why := s.refuseForChat(method, params); why != "" {
+			return nil, kongAPIDenied(why)
+		}
+	}
 	if kongAPIForUser[method] && !mayActForUser(svc, params, in.Host) {
 		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user can answer or write there")
 	}
 	if method == "agent.bots.upsert" && turnsDraftsOff(params) {
 		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user can turn drafts off, in the menu of a draft")
 	}
-	params, err := keepBotMode(svc, sessionID, method, params)
+	params, err := keepBotMode(svc, sess.ID, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +324,7 @@ func keepBotMode(svc *agentsvc.Service, sessionID, method string, params json.Ra
 	denied := func(why string) error { return kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, why) }
 	mine, _, ok := svc.FindSessionAny(sessionID)
 	if !ok {
-		return nil, denied("the calling bot is gone")
+		return nil, denied("the calling session is gone")
 	}
 	above := func(mode string) bool {
 		return agentproto.RuntimeModeRank(mode) > agentproto.RuntimeModeRank(mine.RuntimeMode)

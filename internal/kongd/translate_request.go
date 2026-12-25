@@ -285,7 +285,7 @@ func (tp *translatePlugin) runRequestTranslationPlan(
 	}
 
 	flightKey := requestFlightKey(sid, rid)
-	parentCtx, cancelFlight := context.WithCancel(context.Background())
+	ctx, cancelFlight := context.WithCancel(context.Background())
 	flight := &translationFlight{cancel: cancelFlight}
 	tp.mu.Lock()
 	if existing := tp.inFlight[flightKey]; existing != nil && !existing.canceled {
@@ -310,13 +310,10 @@ func (tp *translatePlugin) runRequestTranslationPlan(
 		}()
 		select {
 		case tp.sem <- struct{}{}:
-		case <-parentCtx.Done():
+		case <-ctx.Done():
 			return
 		}
 		defer func() { <-tp.sem }()
-
-		ctx, cancel := context.WithTimeout(parentCtx, 180*time.Second)
-		defer cancel()
 
 		trSnap := tp.server.TranslationConfigSnapshot()
 		backend := kongproto.ResolveTranslationBackend(tp.server.RedactedNodeConfig())

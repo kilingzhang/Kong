@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -73,6 +74,11 @@ func isBotAnswer(it *AgentRenderItem) bool {
 	return it.Kind == "assistant" && it.Phase != "commentary"
 }
 
+// isBotAside reports a message of the user that was answered beside the turn.
+func isBotAside(it *AgentRenderItem) bool {
+	return it.Kind == "user" && it.Source == agentproto.TurnItemSourceBotAside
+}
+
 // botEvent returns the kind of a bot timeline event, or "" for anything else.
 func botEvent(it *AgentRenderItem) string {
 	if it == nil || it.Kind != "scheduler_event" || it.SchedulerEvent == nil || it.SchedulerEvent.Module != agentproto.SchedulerModuleBot {
@@ -117,6 +123,8 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 		case it == nil:
 		case isBotAutoStart(it):
 			autos[it.TurnID] = &botAutoTurn{start: it}
+		case isBotAside(it):
+			found = true
 		case it.Kind == "user" && autos[it.TurnID] != nil:
 			autos[it.TurnID].joined = true
 		case isBotAnswer(it) && autos[it.TurnID] != nil && !autos[it.TurnID].joined:
@@ -126,7 +134,7 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 			if turn := autos[botReportTurnID(it)]; turn != nil {
 				turn.report = it.SchedulerEvent.Bot
 			}
-		case botEvent(it) == agentproto.BotEventOffer, botEvent(it) == agentproto.BotEventCard, slices.Contains(botCardEvents, botEvent(it)), isBotChatTool(it):
+		case botEvent(it) == agentproto.BotEventSideReply, botEvent(it) == agentproto.BotEventVoice, botEvent(it) == agentproto.BotEventOffer, botEvent(it) == agentproto.BotEventCard, slices.Contains(botCardEvents, botEvent(it)), isBotChatTool(it):
 			found = true
 		}
 	}
@@ -134,7 +142,7 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 		return items
 	}
 	out := make([]*AgentRenderItem, 0, len(items))
-	var offers []*AgentRenderItem
+	var offers, voices []*AgentRenderItem
 	offersTurn := ""
 	flushOffers := func() {
 		out = append(out, offers...)
@@ -165,6 +173,17 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 				out = append(out, msg)
 			}
 			continue
+		case agentproto.BotEventSideReply:
+			// Said beside the turn, so it shows while the turn runs.
+			if msg := botReportMessage(it); msg != nil {
+				out = append(out, msg)
+			}
+			continue
+		case agentproto.BotEventVoice:
+			if row := botVoiceRow(it); row != nil {
+				voices = append(voices, row)
+			}
+			continue
 		case agentproto.BotEventOffer:
 			if card := botOfferCard(it); card != nil {
 				offers, offersTurn = append(offers, card), it.TurnID
@@ -189,6 +208,15 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 			continue
 		}
 		turn := autos[it.TurnID]
+		if turn != nil && isBotAside(it) {
+			// Talk beside a turn the bot began itself, which stays as hidden as it was.
+			if !opened[it.TurnID] && !joined[it.TurnID] {
+				opened[it.TurnID] = true
+				out = append(out, botStartRow(turn.start, it.TurnID))
+			}
+			out = append(out, it)
+			continue
+		}
 		if turn == nil || joined[it.TurnID] {
 			out = append(out, it)
 			continue
@@ -218,8 +246,48 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 		}
 	}
 	flushOffers()
-	return cardsBeforeAnswers(out, activeTurnID)
+	return voicesUnderAnswers(quoteBotAnswers(cardsBeforeAnswers(out, activeTurnID), activeTurnID), voices)
 }
+
+// maxAnswerQuote is how much of a message its answer quotes.
+const maxAnswerQuote = 80
+
+// quoteBotAnswers has the answer a turn ended with quote the user's message it
+// is for, when something other than the turn's own came in between: talk on the
+// side, or a card.
+func quoteBotAnswers(items []*AgentRenderItem, activeTurnID string) []*AgentRenderItem {
+	last := map[string]int{} // the answer each turn ended with
+	for i, it := range items {
+		if isBotAnswer(it) && !isBotBeside(it) && it.TurnID != activeTurnID {
+			last[it.TurnID] = i
+		}
+	}
+	asked, between := (*AgentRenderItem)(nil), false
+	for i, it := range items {
+		switch {
+		case isBotAside(it):
+			between = true
+		case it.Kind == "user":
+			asked, between = it, false
+		case isBotBeside(it):
+			between = true
+		case between && asked != nil && asked.TurnID == it.TurnID && isBotAnswer(it) && last[it.TurnID] == i:
+			quoting := *it
+			quoting.Quote = agentproto.TruncateRunes(strings.Join(strings.Fields(citation.PromptDisplayText(asked.Text)), " "), maxAnswerQuote)
+			items[i] = &quoting
+		}
+	}
+	return items
+}
+
+// isBotBeside reports what stands in the chat as a message or a card of its own
+// and is none of the turn it stands in.
+func isBotBeside(it *AgentRenderItem) bool {
+	return strings.HasPrefix(it.ID, botMessageID) || it.Source == botCardSource || isBotTimelineRow(it) && it.Source != botAutoStartSource && it.Source != botLiveRunSource
+}
+
+// botMessageID begins the ID of a message that is no part of a turn's own.
+const botMessageID = "bot-message-"
 
 // cardsBeforeAnswers moves the card rows of ended turns down to the next
 // answer, so that a row does not split the folded work of a turn in two.
@@ -292,7 +360,7 @@ func botReportMessage(it *AgentRenderItem) *AgentRenderItem {
 		return nil
 	}
 	return &AgentRenderItem{
-		ID: "bot-message-" + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: "assistant", Text: d.Text,
+		ID: botMessageID + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: "assistant", Text: d.Text, Quote: d.Quote,
 		Status: "completed", Completed: true, CompletedAtMs: it.SchedulerEvent.CreatedAtMs,
 	}
 }

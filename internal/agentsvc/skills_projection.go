@@ -183,12 +183,12 @@ func (s *Service) MergeUnionSkillsWithUniversal(proj agentproto.Project, initial
 
 // ClaudeRuntimePluginDirs returns the synthesized `--plugin-dir` paths for Claude CLI sessions
 // and capability probes: universal `.agents/skills`, excluding skills already shadowed by native
-// `.claude/skills`.
-func (s *Service) ClaudeRuntimePluginDirs(cwd string) []string {
+// `.claude/skills`. An error tells that not everything could be read.
+func (s *Service) ClaudeRuntimePluginDirs(cwd string) ([]string, error) {
 	if s == nil || strings.TrimSpace(s.stateDir) == "" {
-		return nil
+		return nil, nil
 	}
-	agentsView := customizations.EnsureClaudeAgentsPluginView(
+	agentsView, err := customizations.EnsureClaudeAgentsPluginView(
 		s.stateDir,
 		cwd,
 		s.userHomeDir(),
@@ -196,20 +196,43 @@ func (s *Service) ClaudeRuntimePluginDirs(cwd string) []string {
 		s.envProbes.purePATHOnly,
 	)
 	if agentsView == "" {
-		return nil
+		return nil, err
 	}
-	return []string{agentsView}
+	return []string{agentsView}, err
 }
 
 func isInlineSkillTokenRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ':'
 }
 
+// inlineSkillNames lists what prompt writes as `$name`, in lower case. An
+// amount such as `$20` is no name.
+func inlineSkillNames(prompt string) []string {
+	var names []string
+	runes := []rune(prompt)
+	for i := 0; i < len(runes); i++ {
+		if runes[i] != '$' || i > 0 && !unicode.IsSpace(runes[i-1]) {
+			continue
+		}
+		end := i + 1
+		for end < len(runes) && isInlineSkillTokenRune(runes[end]) {
+			end++
+		}
+		if name := string(runes[i+1 : end]); strings.ContainsFunc(name, unicode.IsLetter) {
+			names = append(names, strings.ToLower(name))
+		}
+		i = end - 1
+	}
+	return names
+}
+
 // ResolveInlinePromptSkills resolves inline `$skill` tokens in prompt against universal
-// `.agents/skills`, merging any hits into skills without duplicates.
+// `.agents/skills`, merging any hits into skills without duplicates. The project
+// can be on another computer, so it is looked through only for a prompt with such a token.
 func (s *Service) ResolveInlinePromptSkills(cwd, prompt string, skills []agentproto.SkillInput) []agentproto.SkillInput {
 	out := append([]agentproto.SkillInput(nil), skills...)
-	if s == nil || !strings.ContainsRune(prompt, '$') {
+	named := inlineSkillNames(prompt)
+	if s == nil || len(named) == 0 {
 		return out
 	}
 	univSkills := s.ListUniversalAgentsSkills(cwd)
@@ -237,23 +260,8 @@ func (s *Service) ResolveInlinePromptSkills(cwd, prompt string, skills []agentpr
 		seen[strings.ToLower(strings.TrimSpace(sk.Name))+"\x00"+cleanP] = true
 	}
 
-	runes := []rune(prompt)
-	for i := 0; i < len(runes); i++ {
-		if runes[i] != '$' {
-			continue
-		}
-		if i > 0 && !unicode.IsSpace(runes[i-1]) {
-			continue
-		}
-		j := i + 1
-		for j < len(runes) && isInlineSkillTokenRune(runes[j]) {
-			j++
-		}
-		if j == i+1 {
-			continue
-		}
-		tok := strings.ToLower(string(runes[i+1 : j]))
-		if hit, ok := lookup[tok]; ok {
+	for _, name := range named {
+		if hit, ok := lookup[name]; ok {
 			cleanP := ""
 			if strings.TrimSpace(hit.Path) != "" {
 				cleanP = filepath.Clean(strings.TrimSpace(hit.Path))
@@ -267,7 +275,6 @@ func (s *Service) ResolveInlinePromptSkills(cwd, prompt string, skills []agentpr
 				})
 			}
 		}
-		i = j - 1
 	}
 	return out
 }

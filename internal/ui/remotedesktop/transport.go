@@ -286,9 +286,9 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 	var lastErr error
 	for _, ep := range candidates {
 		client, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config:        daemonctl.Config{StateDir: opts.StateDir},
-			Endpoint:      ep,
-			HostLabel:     opts.Record.Label,
+			Config:      daemonctl.Config{StateDir: opts.StateDir},
+			Endpoint:    ep,
+			HostLabel:   opts.Record.Label,
 			Card:        &card,
 			ClientLabel: opts.ClientLabel,
 			ClientKind:  "app",

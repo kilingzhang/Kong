@@ -212,15 +212,13 @@ func (h *chatHost) EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) st
 func (h *chatHost) MaybeAutoOpenOrchestratorSplit(sessionID string) {
 	h.a.maybeAutoOpenOrchestratorSplit(sessionID)
 }
+
 // Browser & Translation hooks
 func (h *chatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	return h.a.openInternalBrowserURL(anchorBlockID, serverID, rawURL)
 }
 func (h *chatHost) RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string) {
 	h.a.recordComposerTranslationSendFailure(blockID, prompt, steerNow, errMsg)
-}
-func (h *chatHost) RecordFollowUpSendError(sv *chat.SessionView, blockID, prompt string, steerNow bool, err error) {
-	h.a.recordFollowUpSendError(sv, blockID, prompt, steerNow, err)
 }
 func (h *chatHost) SelectionTranslationTargetNode(blk *kit.UIBlock, pv *chat.PaneView, sessionID string) string {
 	return h.a.selectionTranslationTargetNode(blk, pv, sessionID)
@@ -257,7 +255,7 @@ func (h *chatHost) PreviewSnapshot(blockID string) (chat.PreviewSnapshotRef, boo
 func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostOfflineStripOpts) bool {
 	return h.a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
 		Palette: opts.Palette, Tx: opts.Tx, CardBorder: opts.CardBorder, TextSecondary: opts.TextSecondary,
-		BlockID: opts.BlockID, ServerID: opts.ServerID, FilesServerID: opts.FilesServerID, SidePad: opts.SidePad,
+		BlockID: opts.BlockID, ServerID: opts.ServerID, FilesServerID: opts.FilesServerID, FilesWait: opts.FilesWait, SidePad: opts.SidePad,
 		InsetStart: opts.InsetStart, InsetEnd: opts.InsetEnd, ColMaxW: opts.ColMaxW,
 	})
 }

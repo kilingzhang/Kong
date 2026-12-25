@@ -37,13 +37,7 @@ func (pv *PaneView) ResetComposerTransientState() {
 	pv.TriggerUI.composerTriggerQuery = ""
 	pv.TriggerUI.composerTriggerIdx = 0
 	pv.TriggerUI.composerTriggerShown = ""
-	pv.TriggerUI.fileHits = nil
-	pv.TriggerUI.fileSearchLoading = false
-	pv.TriggerUI.fileSearchSeq++
-	if pv.TriggerUI.fileSearchTimer != nil {
-		pv.TriggerUI.fileSearchTimer.Stop()
-		pv.TriggerUI.fileSearchTimer = nil
-	}
+	pv.TriggerUI.files.stop()
 	pv.TriggerUI.memo.detectValid = false
 	pv.TriggerUI.memo.popupValid = false
 	pv.TriggerUI.PendingTextReplace = nil
@@ -201,7 +195,7 @@ func (a *Controller) resetInFlightAgentTurnState() {
 	for _, pv := range a.State.Panes {
 		if pv != nil {
 			pv.ReqDeck.reqSubmitting = false
-			pv.TriggerUI.fileSearchLoading = false
+			pv.TriggerUI.files.stop()
 			pv.Creating.CreatingSession = false
 			pv.Creating.CreatingProjectID = ""
 			pv.Creating.CreatingModel = ""

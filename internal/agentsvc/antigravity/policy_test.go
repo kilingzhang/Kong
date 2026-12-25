@@ -411,7 +411,7 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	_, _, steered, sErr := mustAgyDriver(t, svc).steerAntigravityTurn(context.Background(), mustFindSession(svc, sess.ID), agentproto.StartTurnOptions{
 		SessionID: sess.ID,
 		Prompt:    "follow-up steer",
-	})
+	}, []string{"This chat works on T-7."})
 	if sErr != nil || !steered {
 		t.Fatalf("steerAntigravityTurn = (steered=%v, err=%v), want (true, nil)", steered, sErr)
 	}
@@ -429,6 +429,12 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	peer.mu.Unlock()
 	if cancels != 0 {
 		t.Fatalf("expected non-destructive steer not to send session/cancel, got %d cancels", cancels)
+	}
+	gotPrompts.Lock()
+	steerText := prompts[len(prompts)-1]
+	gotPrompts.Unlock()
+	if !strings.Contains(steerText, "This chat works on T-7.") || !strings.HasSuffix(steerText, "follow-up steer") {
+		t.Fatalf("the steered message reads %q, want the note before it", steerText)
 	}
 	if err := rawDrv.(agentsvc.CompactableDriver).CompactSession(context.Background(), mustFindSession(svc, sess.ID), proj); err != nil {
 		t.Fatalf("CompactSession with advertised /compact failed: %v", err)

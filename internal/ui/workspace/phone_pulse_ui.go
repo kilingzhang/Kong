@@ -14,7 +14,8 @@ import (
 )
 
 // RenderPhonePulseTab renders the cross-device Pulse feed showing pending
-// confirmations, unread results, running live sessions, and top controls.
+// confirmations, open remote desktops, unread results, running live sessions,
+// and top controls.
 func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, barHeight float32, pendingTotal int) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
@@ -28,6 +29,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 	running := w.phonePulseRunningSessions(pulseSkip)
 	bots, botsAttention := w.host.MobileWaitingBots()
 	unread := w.phonePulseUnreadSessions(pulseSkip)
+	screens := w.host.MobileResidentRemoteDesktops()
 	if len(approvals) > pendingTotal {
 		pendingTotal = len(approvals)
 	}
@@ -68,7 +70,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		scroll.Children(func() {
 			ui.Column(c.Key("phone-pulse-content")).FillWidth().MinWidth(0).
 				Padding(4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
-				if len(approvals) == 0 && bots == 0 && len(unread) == 0 && len(running) == 0 {
+				if len(approvals) == 0 && len(screens) == 0 && bots == 0 && len(unread) == 0 && len(running) == 0 {
 					w.renderPhonePulseEmpty(c, t, p, tx, emptyMinH)
 					return
 				}
@@ -78,6 +80,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 						w.renderPhonePulseApprovalCard(c, t, p, tx, item, disableMotion)
 					}
 				}
+				w.renderPhonePulseScreens(c, t, p, tx, screens, disableMotion)
 				w.renderPhonePulseBots(c, t, p, tx, bots, botsAttention)
 				if len(unread) > 0 {
 					statusColors := kit.SidebarSessionStatusColors(t.Dark)
@@ -89,7 +92,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 					if sb, hb := scroll.LayoutBounds(), hdrRow.LayoutBounds(); hb.H > 0 && sb.H > 0 {
 						rowsTopY = hb.Y - sb.Y + w.PhoneShell.PulseScroll.Y + hb.H + 12
 						*lastUnreadTopY = rowsTopY
-					} else if len(approvals) == 0 {
+					} else if len(approvals) == 0 && len(screens) == 0 {
 						rowsTopY = 4 + 24 + 12
 					}
 					if len(unread) > 12 && rowsTopY > 0 {
@@ -122,7 +125,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 					if sb, hb := scroll.LayoutBounds(), hdrRow.LayoutBounds(); hb.H > 0 && sb.H > 0 {
 						rowsTopY = hb.Y - sb.Y + w.PhoneShell.PulseScroll.Y + hb.H + 12
 						*lastRunTopY = rowsTopY
-					} else if len(approvals) == 0 && len(unread) == 0 {
+					} else if len(approvals) == 0 && len(screens) == 0 && len(unread) == 0 {
 						rowsTopY = 4 + 24 + 12
 					}
 					if len(running) > 12 && rowsTopY > 0 {
@@ -333,7 +336,6 @@ func (w *Controller) renderPhoneHomeTopBarUtilities(
 	tx locales.Messages,
 	keyPrefix string,
 	disableMotion bool,
-	leading ...kit.PhoneTopBarUtilityItem,
 ) {
 	kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
 		Theme:         t,
@@ -342,7 +344,6 @@ func (w *Controller) renderPhoneHomeTopBarUtilities(
 		KeyPrefix:     keyPrefix,
 		ButtonSize:    w.TouchControlSize(c, 44),
 		DisableMotion: disableMotion,
-		LeadingItems:  leading,
 		OnToggleTheme: func() {
 			w.TouchHapticSelection(c)
 			w.host.MobileToggleAppearance(c)
@@ -555,14 +556,14 @@ func (w *Controller) renderPhonePulseApprovalActions(
 		if appFg.A == 0 {
 			appFg = ui.Hex("#ffffff")
 		}
-		approveBtn := ui.ButtonBase(c.Key(cardKey + "-approve")).Grow(1).MinHeight(38).
+		approveBtn := ui.ButtonBase(c.Key(cardKey + "-approve")).Grow(1).MinHeight(kit.MinTouchTarget).
 			Radius(10).Center().Label(tx.MobilePulseApprove())
 		approveBtn.Children(func() {
 			fill := appBg
 			if approveBtn.Pressed() {
 				fill = appBg.Mix(ui.Hex("#000000"), 0.14)
 			}
-			vis := ui.Box(c).FillWidth().MinHeight(38).Padding(0, 10).Radius(10).Center().Background(fill)
+			vis := ui.Box(c).FillWidth().MinHeight(kit.MinTouchTarget).Padding(0, 10).Radius(10).Center().Background(fill)
 			kit.ApplyTouchPressScaleTarget(c, approveBtn, vis, 0.94, disableMotion)
 			vis.Children(func() {
 				ui.Text(c, tx.MobilePulseApprove()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(appFg).SingleLine()
@@ -584,14 +585,14 @@ func (w *Controller) renderPhonePulseApprovalActions(
 		if rejBg.A == 0 {
 			rejBg = p.Danger.Alpha(0.11)
 		}
-		rejectBtn := ui.ButtonBase(c.Key(cardKey + "-reject")).MinHeight(38).
+		rejectBtn := ui.ButtonBase(c.Key(cardKey + "-reject")).MinHeight(kit.MinTouchTarget).
 			Radius(10).Center().Label(tx.MobilePulseReject())
 		rejectBtn.Children(func() {
 			bg := rejBg
 			if rejectBtn.Pressed() {
 				bg = p.Danger.Alpha(0.22)
 			}
-			vis := ui.Box(c).MinHeight(38).Padding(0, 12).Radius(10).Center().Background(bg)
+			vis := ui.Box(c).MinHeight(kit.MinTouchTarget).Padding(0, 12).Radius(10).Center().Background(bg)
 			kit.ApplyTouchPressScaleTarget(c, rejectBtn, vis, 0.94, disableMotion)
 			vis.Children(func() {
 				ui.Text(c, tx.MobilePulseReject()).FontSize(kit.FontBody).FontWeight(kit.WeightStrong).TextColor(p.Danger).SingleLine()
@@ -609,7 +610,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			})
 		})
 
-		openBtn := ui.ButtonBase(c.Key(cardKey + "-open")).MinHeight(38).
+		openBtn := ui.ButtonBase(c.Key(cardKey + "-open")).MinHeight(kit.MinTouchTarget).
 			Radius(10).Center().Label(tx.MobilePulseOpenThread())
 		openBtn.Children(func() {
 			openBg := p.Text.Alpha(0.06)
@@ -618,7 +619,7 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			} else if kit.TouchHover(c, openBtn) {
 				openBg = p.Hover
 			}
-			vis := ui.Box(c).MinHeight(38).Padding(0, 12).Radius(10).Center().Background(openBg)
+			vis := ui.Box(c).MinHeight(kit.MinTouchTarget).Padding(0, 12).Radius(10).Center().Background(openBg)
 			kit.ApplyTouchPressScaleTarget(c, openBtn, vis, 0.94, disableMotion)
 			vis.Children(func() {
 				ui.Text(c, tx.MobilePulseOpenThread()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()

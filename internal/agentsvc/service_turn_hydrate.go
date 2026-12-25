@@ -70,6 +70,9 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 		return agentproto.ErrResourcePaused
 	}
 	s.cancelUsageLimitRecovery(sessionID)
+	if s.stopFolderWait(sessionID) {
+		return nil
+	}
 	if sess.IsSubagent() {
 		return s.interruptSubagentChild(ctx, sess)
 	}
@@ -185,13 +188,18 @@ func cloneHydrateResult(src agentproto.HydrateResult) agentproto.HydrateResult {
 	return cp
 }
 
-func knownTurnsFlightKey(sessionID string, known []agentproto.KnownTurnFingerprint) string {
-	if len(known) == 0 {
-		return sessionID
+// hydrateFlightKey names what a hydrate loads, so that equal ones share it.
+func hydrateFlightKey(sessionID string, page HydratePage) string {
+	key := sessionID
+	if page.Opening {
+		key += "\x00opening"
+	}
+	if len(page.Known) == 0 {
+		return key
 	}
 	h := fnv.New64a()
 	var buf [32]byte
-	for _, k := range known {
+	for _, k := range page.Known {
 		_, _ = h.Write([]byte(k.TurnID))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(k.Status))
@@ -204,18 +212,14 @@ func knownTurnsFlightKey(sessionID string, known []agentproto.KnownTurnFingerpri
 		b = append(b, '\n')
 		_, _ = h.Write(b)
 	}
-	return sessionID + "\x00known:" + strconv.Itoa(len(known)) + ":" + strconv.FormatUint(h.Sum64(), 16)
+	return key + "\x00known:" + strconv.Itoa(len(page.Known)) + ":" + strconv.FormatUint(h.Sum64(), 16)
 }
 
-func (s *Service) hydrateSessionSingleflight(
-	ctx context.Context,
-	flightKey string,
-	sessionID string,
-	known []agentproto.KnownTurnFingerprint,
-) (agentproto.HydrateResult, error) {
+func (s *Service) hydrateSessionSingleflight(ctx context.Context, sessionID string, page HydratePage) (agentproto.HydrateResult, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
+	flightKey := hydrateFlightKey(sessionID, page)
 	s.providers.hydrateFlightsMu.Lock()
 	if s.providers.hydrateFlights == nil {
 		s.providers.hydrateFlights = make(map[string]*hydrateFlight)
@@ -241,7 +245,7 @@ func (s *Service) hydrateSessionSingleflight(
 	flightCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	go func() {
 		defer cancel()
-		res, err := s.hydrateSessionOnce(flightCtx, sessionID, known)
+		res, err := s.hydrateSessionOnce(flightCtx, sessionID, page)
 		if err == nil {
 			s.DecorateHydrateResultAttribution(&res)
 		}
@@ -270,14 +274,14 @@ func (s *Service) hydrateSessionSingleflight(
 // Concurrent hydrates for the same session share one in-flight execution so rapid switches or multi-client
 // refreshes do not duplicate provider RPCs or rollout disk scans.
 func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentproto.HydrateResult, error) {
-	return s.hydrateSessionSingleflight(ctx, sessionID, sessionID, nil)
+	return s.hydrateSessionSingleflight(ctx, sessionID, HydratePage{})
 }
 
 func (s *Service) hydrateSessionFresh(ctx context.Context, sessionID string) (agentproto.HydrateResult, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
-	res, err := s.hydrateSessionOnce(ctx, sessionID, nil)
+	res, err := s.hydrateSessionOnce(ctx, sessionID, HydratePage{})
 	if err == nil {
 		s.DecorateHydrateResultAttribution(&res)
 	}
@@ -312,19 +316,20 @@ func (s *Service) backfillTriageSummaryMarkdown(sessionID string, turns []agentp
 	}
 }
 
-// HydrateSessionWithKnownTurns hydrates a session while skipping already-known
-// settled historical turns. For paginated Codex threads, known turns are pushed
-// down into pagination so the server avoids unnecessary thread/items/list RPCs;
-// other engines reuse singleflight + in-memory validated history caches and trim
-// the wire payload via TrimHydrateResultForKnownTurns.
+// HydrateSessionWithKnownTurns opens a session for a client that holds known.
 func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
 	return s.HydrateSessionWithKnownTurnsAndOverlays(ctx, sessionID, known, false, nil)
 }
 
-// HydrateSessionWithKnownTurnsAndOverlays hydrates sessionID, invokes
-// hydrateOverlays on any returned turns before applying known_turns prefix
-// trimming, and can bypass paginated provider prefix skipping when an overlay
-// store has updates newer than the client's cached overlay versions.
+// HydrateSessionWithKnownTurnsAndOverlays opens a session: it returns the
+// turns the client lacks after the ones it holds, or, for a client that holds
+// none of the latest ones, the page a chat opens with. Codex reads no more
+// than that from its threads; the other engines keep their history in memory
+// and only the reply is short.
+//
+// hydrateOverlays completes the turns before they are compared with known.
+// skipPaginatedPrefix reads the known turns too, for an overlay store with
+// updates newer than the client's overlay versions.
 func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 	ctx context.Context,
 	sessionID string,
@@ -332,42 +337,34 @@ func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 	skipPaginatedPrefix bool,
 	hydrateOverlays func([]agentproto.HydrateTurn),
 ) (agentproto.HydrateResult, error) {
-	if len(known) == 0 {
-		res, err := s.HydrateSession(ctx, sessionID)
-		if err == nil && hydrateOverlays != nil {
-			hydrateOverlays(res.Turns)
-		}
-		return res, err
+	page := HydratePage{Opening: len(known) == 0}
+	if !page.Opening && !skipPaginatedPrefix && s.pagesKnownTurns(sessionID) {
+		page = HydratePage{Known: known, Opening: true}
 	}
-	if !skipPaginatedPrefix {
-		if sess, _, ok := s.store.FindSession(sessionID); ok &&
-			sess.EffectiveEngine() == agentproto.EngineCodex &&
-			len(sess.DistinctProviderEngines()) <= 1 &&
-			!sess.IsSideChat() &&
-			sess.NativeThreadIDForEngine(agentproto.EngineCodex) != "" &&
-			s.ProtocolProfile().UsePaginatedHydration {
-			res, err := s.hydrateSessionSingleflight(ctx, knownTurnsFlightKey(sessionID, known), sessionID, known)
-			if err != nil {
-				return agentproto.HydrateResult{}, err
-			}
-			if hydrateOverlays != nil {
-				hydrateOverlays(res.Turns)
-			}
-			if res.IncrementalPrefixTurns == 0 {
-				TrimHydrateResultForKnownTurns(&res, known)
-			}
-			return res, nil
-		}
-	}
-	res, err := s.HydrateSession(ctx, sessionID)
+	res, err := s.hydrateSessionSingleflight(ctx, sessionID, page)
 	if err != nil {
 		return agentproto.HydrateResult{}, err
 	}
 	if hydrateOverlays != nil {
 		hydrateOverlays(res.Turns)
 	}
-	TrimHydrateResultForKnownTurns(&res, known)
+	if res.IncrementalPrefixTurns == 0 {
+		TrimHydrateResultForKnownTurns(&res, known)
+	}
+	openPage(&res, known)
 	return res, nil
+}
+
+// pagesKnownTurns reports a session whose provider pages its own history and
+// so can leave out the turns a client holds without reading them.
+func (s *Service) pagesKnownTurns(sessionID string) bool {
+	sess, _, ok := s.store.FindSession(sessionID)
+	return ok &&
+		sess.EffectiveEngine() == agentproto.EngineCodex &&
+		len(sess.DistinctProviderEngines()) <= 1 &&
+		!sess.IsSideChat() &&
+		sess.NativeThreadIDForEngine(agentproto.EngineCodex) != "" &&
+		s.ProtocolProfile().UsePaginatedHydration
 }
 
 // hydrateWithoutProviderHistory keeps the authoritative Turns field empty for
@@ -385,15 +382,15 @@ func (s *Service) hydrateWithoutProviderHistory(res agentproto.HydrateResult) ag
 	return res
 }
 
-func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
-	res, err := s.loadSessionOnce(ctx, sessionID, known)
+func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, page HydratePage) (agentproto.HydrateResult, error) {
+	res, err := s.loadSessionOnce(ctx, sessionID, page)
 	if err == nil {
 		s.backfillTriageSummaryMarkdown(sessionID, res.Turns)
 	}
 	return res, err
 }
 
-func (s *Service) loadSessionOnce(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
+func (s *Service) loadSessionOnce(ctx context.Context, sessionID string, page HydratePage) (agentproto.HydrateResult, error) {
 	s.FlushSession(sessionID)
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
@@ -404,7 +401,7 @@ func (s *Service) loadSessionOnce(ctx context.Context, sessionID string, known [
 	}
 	if drv, hasDrv := s.DriverForProfile(sess.UserSelection); hasDrv && drv != nil {
 		if hp, ok := drv.(HistoryProvider); ok {
-			res, err := hp.HydrateSession(ctx, sess, proj, known)
+			res, err := hp.HydrateSession(ctx, sess, proj, page)
 			if err == nil || !errors.Is(err, ErrUnsupportedCapability) {
 				res.Turns, res.TurnDiff = s.shownTurns(sessionID, res.Turns), shown(s, sessionID, res.TurnDiff)
 				return res, err

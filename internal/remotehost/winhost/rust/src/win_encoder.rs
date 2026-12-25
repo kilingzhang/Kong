@@ -1,16 +1,17 @@
 use crate::annexb::AnnexBConverter;
-use crate::mygo::{Codec, Error, Frame};
+use crate::mygo::{Codec, EncoderState, Error, Frame, StreamLimits};
 use crate::win_d3d_vpp::{
     create_dxgi_device_manager, create_video_d3d11_device, select_vpp_output_format,
     D3dVideoProcessor, VppOutputFormat,
 };
-use crate::win_nvenc::{vpp_to_nvenc_format, NvencEncoder};
+use crate::win_nvenc::{has_nvenc, largest_picture_bits, vpp_to_nvenc_format, NvencEncoder};
 use crate::win_wic::ensure_com;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, GUID};
 use windows::Win32::Graphics::Direct3D11::{
@@ -19,11 +20,13 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_TYPE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_TYPE, DXGI_FORMAT,
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncH264VProfile_444, eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_10,
-    eAVEncH265VProfile_Main_420_8, eAVEncH265VProfile_Main_444_8, CODECAPI_AVEncCommonMeanBitRate,
+    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_444, eAVEncH264VProfile_High, eAVEncH265VProfile_Main_420_10,
+    eAVEncH265VProfile_Main_420_8, eAVEncH265VProfile_Main_444_8, CODECAPI_AVEncCommonBufferSize,
+    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
     IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFSample, IMFTransform,
@@ -32,7 +35,8 @@ use windows::Win32::Media::MediaFoundation::{
     MFVideoFormat_AYUV, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
     MFVideoFormat_P010, MFVideoInterlace_Progressive, MFVideoPrimaries_BT2020,
     MFVideoTransFunc_2084, MFVideoTransferMatrix_BT2020_10, MFVideoTransferMatrix_BT709,
-    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
+    MFSampleExtension_CleanPoint, MFSampleExtension_VideoEncodeQP, MFT_CATEGORY_VIDEO_ENCODER,
+    MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
     MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
     MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
@@ -47,6 +51,13 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
+
+/// Pictures from one full picture to the next where an encoder must be told a
+/// number: the largest that all of them take.
+const LONGEST_GOP: u32 = 3000;
+
+/// From this average quantizer on, a still screen is as sharp as it has to be.
+const SHARP_QP: u32 = 27;
 
 static MF_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
@@ -65,24 +76,39 @@ fn pack_u32_pair(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | (lo as u64)
 }
 
-pub fn initial_bitrate_bps(preset: &str, fps: u32, pending_bps: Option<i64>) -> u32 {
+fn preset_bitrate_bps(preset: &str, fps: u32) -> u32 {
     let base_bps: u32 = if preset == "high" { 12_000_000 } else { 6_000_000 };
-    let init_bps: u32 = if fps > 60 { (base_bps * 3) / 2 } else { base_bps };
-    pending_bps
-        .map(|b| b.clamp(600_000, 60_000_000) as u32)
-        .unwrap_or(init_bps)
+    if fps > 60 { (base_bps * 3) / 2 } else { base_bps }
+}
+
+/// Reports whether a screen that shows the same for `still` has to be sent once
+/// more, since its last picture had to be coarse for the road. Encoders that do
+/// not tell the quantizer get half a second to become sharp.
+fn needs_sharpening(last_qp: Option<u32>, still: Duration) -> bool {
+    match last_qp {
+        Some(qp) => qp > SHARP_QP && still < Duration::from_secs(10),
+        None => still < Duration::from_millis(500),
+    }
 }
 
 #[derive(Default)]
 pub struct EncoderControl {
     force_keyframe: AtomicBool,
-    pending_bitrate: AtomicI64,
+    target_bitrate: AtomicI64,
     target_max_fps: AtomicI64,
     target_scale_milli: AtomicI64,
+    held_until: Mutex<Option<Instant>>,
     stopped: AtomicBool,
+    encoder: Mutex<EncoderState>,
 }
 
 impl EncoderControl {
+    pub fn new(limits: &StreamLimits) -> Self {
+        let ctrl = Self::default();
+        ctrl.set_stream_limits(limits);
+        ctrl
+    }
+
     pub fn request_keyframe(&self) {
         self.force_keyframe.store(true, Ordering::Release);
     }
@@ -91,25 +117,37 @@ impl EncoderControl {
         self.force_keyframe.swap(false, Ordering::AcqRel)
     }
 
-    pub fn set_bitrate(&self, bps: i64) {
-        if bps > 0 {
-            self.pending_bitrate.store(bps, Ordering::Release);
-        }
+    /// Keeps the encoder from starting another picture for `ms`, because those it
+    /// made still wait for the road. Zero lets it go on at once.
+    pub fn hold(&self, ms: i64) {
+        *self.held_until.lock().unwrap() =
+            (ms > 0).then(|| Instant::now() + Duration::from_millis(ms.min(2000) as u64));
     }
 
-    pub fn take_bitrate(&self) -> Option<i64> {
-        let v = self.pending_bitrate.swap(0, Ordering::AcqRel);
-        if v > 0 { Some(v) } else { None }
+    /// Returns how long the encoder has to wait still.
+    pub fn held(&self) -> Option<Duration> {
+        let rest = (*self.held_until.lock().unwrap())?.saturating_duration_since(Instant::now());
+        (rest >= Duration::from_micros(500)).then_some(rest)
     }
 
-    pub fn set_stream_limits(&self, bps: i64, max_fps: i64, scale: f64) {
-        if bps > 0 {
-            self.pending_bitrate.store(bps, Ordering::Release);
+    /// Returns the bitrate for the next picture, whichever encoder makes it.
+    pub fn bitrate(&self) -> Option<u32> {
+        let v = self.target_bitrate.load(Ordering::Acquire);
+        (v > 0).then(|| v.clamp(600_000, 60_000_000) as u32)
+    }
+
+    /// Takes new limits. These encoders keep to a bitrate by themselves, so what
+    /// the road is good for counts beside what the viewers want at most.
+    pub fn set_stream_limits(&self, limits: &StreamLimits) {
+        if limits.bitrate_bps > 0 {
+            self.target_bitrate.store(limits.bitrate_bps, Ordering::Release);
         }
-        if max_fps > 0 {
-            self.target_max_fps.store(max_fps.clamp(1, 144), Ordering::Release);
+        let fps = [limits.max_fps, limits.road_fps];
+        if let Some(fps) = fps.into_iter().filter(|fps| *fps > 0).min() {
+            self.target_max_fps.store(fps.clamp(1, 144), Ordering::Release);
         }
-        if scale > 0.0 && scale.is_finite() {
+        let scale = [limits.scale, limits.road_scale];
+        if let Some(scale) = scale.into_iter().filter(|scale| *scale > 0.0).reduce(f64::min) {
             let milli = (scale.clamp(0.25, 1.0) * 1000.0).round() as i64;
             self.target_scale_milli.store(milli, Ordering::Release);
         }
@@ -137,6 +175,20 @@ impl EncoderControl {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
+
+    /// Notes what makes the pictures from now on, and why not the card itself.
+    fn set_encoder(&self, codec: Codec, hardware: bool, refused: String) {
+        let mut state = self.encoder.lock().unwrap();
+        *state = EncoderState { codec, hardware, refused, pictures: state.pictures };
+    }
+
+    pub fn count_picture(&self) {
+        self.encoder.lock().unwrap().pictures += 1;
+    }
+
+    pub fn encoder(&self) -> EncoderState {
+        self.encoder.lock().unwrap().clone()
+    }
 }
 
 #[derive(Default)]
@@ -145,8 +197,8 @@ pub struct EncoderRegistry {
 }
 
 impl EncoderRegistry {
-    pub fn register(&self, id: String) -> Arc<EncoderControl> {
-        let ctrl = Arc::new(EncoderControl::default());
+    pub fn register(&self, id: String, limits: &StreamLimits) -> Arc<EncoderControl> {
+        let ctrl = Arc::new(EncoderControl::new(limits));
         self.by_id.lock().unwrap().insert(id, Arc::clone(&ctrl));
         ctrl
     }
@@ -170,16 +222,20 @@ impl EncoderRegistry {
         }
     }
 
-    pub fn set_bitrate(&self, id: &str, bps: i64) {
+    pub fn hold(&self, id: &str, ms: i64) {
         if let Some(c) = self.by_id.lock().unwrap().get(id) {
-            c.set_bitrate(bps);
+            c.hold(ms);
         }
     }
 
-    pub fn set_stream_limits(&self, id: &str, bps: i64, max_fps: i64, scale: f64) {
+    pub fn set_stream_limits(&self, id: &str, limits: &StreamLimits) {
         if let Some(c) = self.by_id.lock().unwrap().get(id) {
-            c.set_stream_limits(bps, max_fps, scale);
+            c.set_stream_limits(limits);
         }
+    }
+
+    pub fn encoder(&self, id: &str) -> EncoderState {
+        self.by_id.lock().unwrap().get(id).map(|c| c.encoder()).unwrap_or_default()
     }
 }
 
@@ -213,6 +269,7 @@ struct MftEncoder {
     converter: AnnexBConverter,
     nv12_scratch: Vec<u8>,
     readback_staging: Option<(ID3D11Texture2D, u32, u32)>,
+    last_qp: Option<u32>,
 }
 
 unsafe impl Send for MftEncoder {}
@@ -235,6 +292,8 @@ enum EncoderBackend {
 pub struct VideoEncoder {
     width: u32,
     height: u32,
+    /// The bitrate the encoder has been told.
+    bitrate: u32,
     vpp: Option<D3dVideoProcessor>,
     backend: EncoderBackend,
 }
@@ -251,7 +310,9 @@ impl VideoEncoder {
         let w = (params.width.max(16) + 1) & !1;
         let h = (params.height.max(16) + 1) & !1;
         let fps = params.fps.clamp(1, 144);
-        let target_bps = initial_bitrate_bps(&params.preset, fps, control.take_bitrate());
+        let bitrate = control
+            .bitrate()
+            .unwrap_or_else(|| preset_bitrate_bps(&params.preset, fps));
 
         let owned_d3d = shared_d3d.or_else(|| create_video_d3d11_device().ok());
         let codecs_to_try: Vec<Codec> = if matches!(params.requested, Codec::CodecHEVC) {
@@ -261,11 +322,12 @@ impl VideoEncoder {
         };
 
         // 1. NVIDIA NVENC direct D3D11 zero-copy path (load nvEncodeAPI64.dll at runtime).
+        let mut refused = String::new();
         if let Some((ref dev, ref ctx)) = owned_d3d {
             for &codec in &codecs_to_try {
                 let want_hdr = params.hdr && params.source_is_hdr && matches!(codec, Codec::CodecHEVC);
                 let out_fmt = select_vpp_output_format(params.chroma444, want_hdr, params.source_is_hdr, true);
-                if let Ok(vpp) = D3dVideoProcessor::new(
+                let made = D3dVideoProcessor::new(
                     dev.clone(),
                     ctx.clone(),
                     params.src_width.max(16),
@@ -275,24 +337,24 @@ impl VideoEncoder {
                     fps,
                     DXGI_FORMAT_B8G8R8A8_UNORM,
                     out_fmt,
-                ) {
-                    if let Ok(nv) = NvencEncoder::try_open(
-                        dev,
-                        codec,
-                        w,
-                        h,
-                        fps,
-                        target_bps,
-                        params.chroma444,
-                        want_hdr,
-                    ) {
+                )
+                .and_then(|vpp| {
+                    let nv = NvencEncoder::try_open(dev, codec, w, h, fps, bitrate, params.chroma444, want_hdr)?;
+                    Ok((vpp, nv))
+                });
+                match made {
+                    Ok((vpp, nv)) => {
+                        control.set_encoder(codec, true, refused);
                         return Ok(Self {
                             width: w,
                             height: h,
+                            bitrate,
                             vpp: Some(vpp),
                             backend: EncoderBackend::Nvenc(nv),
                         });
                     }
+                    Err(e) if has_nvenc() => refused += &format!("NVIDIA {codec:?}: {e}. "),
+                    Err(_) => {}
                 }
             }
         }
@@ -326,7 +388,7 @@ impl VideoEncoder {
                     w,
                     h,
                     fps,
-                    target_bps,
+                    bitrate,
                     d3d_dev.as_ref(),
                 )
             } {
@@ -349,9 +411,16 @@ impl VideoEncoder {
                     } else {
                         None
                     };
+                    if vpp.is_none() && fmt != VppOutputFormat::Nv12 {
+                        // Only the graphics card makes pictures in the other formats.
+                        last_err = Some(Error::other(format!("no converter for {fmt:?} pictures")));
+                        continue;
+                    }
+                    control.set_encoder(codec, hardware, refused);
                     return Ok(Self {
                         width: w,
                         height: h,
+                        bitrate,
                         vpp,
                         backend: EncoderBackend::Mft(mft),
                     });
@@ -370,6 +439,23 @@ impl VideoEncoder {
         self.height
     }
 
+    /// Reports whether a screen that shows the same for `still` has to be sent
+    /// once more to become sharp.
+    pub fn needs_sharpening(&self, still: Duration) -> bool {
+        let last_qp = match &self.backend {
+            EncoderBackend::Nvenc(nv) => nv.last_qp(),
+            EncoderBackend::Mft(mft) => mft.last_qp,
+        };
+        needs_sharpening(last_qp, still)
+    }
+
+    /// Returns the bitrate if the encoder has to be told another one.
+    fn new_bitrate(&mut self, control: &EncoderControl) -> Option<u32> {
+        let wanted = control.bitrate().filter(|bps| *bps != self.bitrate)?;
+        self.bitrate = wanted;
+        Some(wanted)
+    }
+
     pub fn encode_texture(
         &mut self,
         src_tex: &ID3D11Texture2D,
@@ -380,13 +466,13 @@ impl VideoEncoder {
         pts_micros: i64,
         control: &EncoderControl,
     ) -> Result<Option<Frame>, Error> {
-        let new_bps = control.take_bitrate();
+        let new_bps = self.new_bitrate(control);
         let force_idr = control.take_keyframe();
 
         match &mut self.backend {
             EncoderBackend::Nvenc(nv) => {
                 if let Some(bps) = new_bps {
-                    let _ = nv.reconfigure_bitrate(bps.clamp(600_000, 60_000_000) as u32);
+                    let _ = nv.reconfigure_bitrate(bps);
                 }
                 let vpp = self
                     .vpp
@@ -432,42 +518,26 @@ impl VideoEncoder {
         pts_micros: i64,
         control: &EncoderControl,
     ) -> Result<Option<Frame>, Error> {
-        let new_bps = control.take_bitrate();
+        if let Some(ref mut vpp) = self.vpp {
+            let tex = vpp.upload_bgra_texture(bgra, src_w, src_h, src_stride)?;
+            let (fmt, space) = (DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+            return self.encode_texture(&tex, src_w, src_h, fmt, space, pts_micros, control);
+        }
+        let new_bps = self.new_bitrate(control);
         let force_idr = control.take_keyframe();
-
         match &mut self.backend {
-            EncoderBackend::Nvenc(nv) => {
-                if let Some(bps) = new_bps {
-                    let _ = nv.reconfigure_bitrate(bps.clamp(600_000, 60_000_000) as u32);
-                }
-                let vpp = self
-                    .vpp
-                    .as_mut()
-                    .ok_or_else(|| Error::other("VPP missing for NVENC BGRA upload"))?;
-                let uploaded = vpp.upload_bgra_texture(bgra, src_w, src_h, src_stride)?;
-                let out_fmt = vpp.output_format();
-                let enc_tex = if out_fmt == VppOutputFormat::Bgra
-                    && src_w == self.width
-                    && src_h == self.height
-                {
-                    uploaded
-                } else {
-                    vpp.process_texture(
-                        &uploaded,
-                        src_w,
-                        src_h,
-                        DXGI_FORMAT_B8G8R8A8_UNORM,
-                        windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
-                    )?
-                };
-                nv.encode_texture(&enc_tex, vpp_to_nvenc_format(out_fmt), pts_micros, force_idr)
-            }
+            EncoderBackend::Nvenc(_) => Err(Error::other("VPP missing for NVENC BGRA upload")),
             EncoderBackend::Mft(mft) => {
                 mft.apply_dynamic_controls(new_bps, force_idr);
                 mft.encode_bgra_cpu(bgra, src_w, src_h, src_stride, pts_micros)
             }
         }
     }
+}
+
+unsafe fn set_bitrate(api: &ICodecAPI, bps: u32, fps: u32) {
+    let _ = api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bps));
+    let _ = api.SetValue(&CODECAPI_AVEncCommonBufferSize, &VARIANT::from(largest_picture_bits(bps, fps) / 8));
 }
 
 fn mf_input_subtype(fmt: VppOutputFormat) -> GUID {
@@ -588,6 +658,19 @@ impl MftEncoder {
                 };
                 let _ = out_mt.SetUINT32(&MF_MT_MPEG2_PROFILE, profile);
             }
+
+            // Before the types: an encoder that learns these afterwards keeps to
+            // its own, which are a full picture every second and no bound for the
+            // size of a picture.
+            let codec_api = mft.cast::<ICodecAPI>().ok();
+            if let Some(ref api) = codec_api {
+                let cbr = eAVEncCommonRateControlMode_CBR.0 as u32;
+                let _ = api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(cbr));
+                let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+                let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
+                let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(LONGEST_GOP));
+                set_bitrate(api, bitrate, fps);
+            }
             if mft.SetOutputType(0, &out_mt, 0).is_err() {
                 continue;
             }
@@ -610,14 +693,6 @@ impl MftEncoder {
             }
             if mft.SetInputType(0, &in_mt, 0).is_err() {
                 continue;
-            }
-
-            let codec_api = mft.cast::<ICodecAPI>().ok();
-            if let Some(ref api) = codec_api {
-                let _ = api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
-                let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
-                let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps * 2));
-                let _ = api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate));
             }
 
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
@@ -654,18 +729,16 @@ impl MftEncoder {
                 converter: AnnexBConverter::default(),
                 nv12_scratch: vec![0u8; nv12_size],
                 readback_staging: None,
+                last_qp: None,
             });
         }
         Err(Error::other("no matching MFT encoder activated"))
     }
 
-    fn apply_dynamic_controls(&self, new_bps: Option<i64>, force_idr: bool) {
+    fn apply_dynamic_controls(&self, new_bps: Option<u32>, force_idr: bool) {
         if let Some(bps) = new_bps {
-            let clamped = bps.clamp(600_000, 60_000_000) as u32;
             if let Some(ref api) = self.codec_api {
-                unsafe {
-                    let _ = api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(clamped));
-                }
+                unsafe { set_bitrate(api, bps, self.fps) };
             }
         }
         if force_idr {
@@ -874,7 +947,7 @@ impl MftEncoder {
                         return Ok(None);
                     };
                     let clean = s
-                        .GetUINT32(&windows::Win32::Media::MediaFoundation::MFSampleExtension_CleanPoint)
+                        .GetUINT32(&MFSampleExtension_CleanPoint)
                         .unwrap_or(0)
                         != 0;
                     return Ok(Some((s, clean)));
@@ -891,6 +964,9 @@ impl MftEncoder {
             return Ok(None);
         };
         let pts_micros = sample.GetSampleTime().map(|t| t / 10).unwrap_or(fallback_pts);
+        // The lowest 16 bits hold the average of the whole picture.
+        let qp = sample.GetUINT64(&MFSampleExtension_VideoEncodeQP).map(|qp| (qp & 0xffff) as u32);
+        self.last_qp = qp.ok().filter(|qp| (1..=51).contains(qp));
         let buf = sample
             .ConvertToContiguousBuffer()
             .map_err(|e| Error::other(format!("ConvertToContiguousBuffer: {e}")))?;
@@ -983,29 +1059,113 @@ pub fn bgra_to_nv12_bt709(
 mod tests {
     use super::*;
 
+    fn limits(bitrate_bps: i64, max_fps: i64, scale: f64, road_fps: i64, road_scale: f64) -> StreamLimits {
+        StreamLimits { bitrate_bps, max_fps, scale, road_fps, road_scale }
+    }
+
     #[test]
     fn encoder_control_stream_limits_and_clamping() {
         let ctrl = EncoderControl::default();
         assert_eq!(ctrl.effective_fps(60), 60);
         assert_eq!(ctrl.effective_scale(), 1.0);
 
-        ctrl.set_stream_limits(2_400_000, 20, 0.75);
-        assert_eq!(ctrl.take_bitrate(), Some(2_400_000));
-        assert_eq!(ctrl.take_bitrate(), None);
+        assert_eq!(ctrl.bitrate(), None);
+
+        // An encoder that is made later, or again, gets the bitrate as well.
+        ctrl.set_stream_limits(&limits(2_400_000, 60, 1.0, 20, 0.75));
+        assert_eq!(ctrl.bitrate(), Some(2_400_000));
+        assert_eq!(ctrl.bitrate(), Some(2_400_000));
         assert_eq!(ctrl.effective_fps(60), 20);
         assert_eq!(ctrl.effective_scale(), 0.75);
 
+        // What the viewers want counts where the road is good for more.
+        let ctrl = EncoderControl::new(&limits(100_000, 24, 0.5, 60, 1.0));
+        assert_eq!(ctrl.bitrate(), Some(600_000));
+        assert_eq!(ctrl.effective_fps(60), 24);
+        assert_eq!(ctrl.effective_scale(), 0.5);
+
         // Adaptive limit never raises FPS above base capture option.
-        ctrl.set_stream_limits(0, 120, 0.1);
+        ctrl.set_stream_limits(&limits(0, 120, 0.1, 0, 0.0));
         assert_eq!(ctrl.effective_fps(30), 30);
         assert_eq!(ctrl.effective_scale(), 0.25);
     }
 
     #[test]
-    fn initial_bitrate_scales_with_preset_and_high_fps() {
-        assert_eq!(initial_bitrate_bps("balanced", 60, None), 6_000_000);
-        assert_eq!(initial_bitrate_bps("high", 60, None), 12_000_000);
-        assert_eq!(initial_bitrate_bps("high", 120, None), 18_000_000);
-        assert_eq!(initial_bitrate_bps("high", 60, Some(100_000)), 600_000);
+    fn a_hold_ends_by_itself_or_at_once() {
+        let ctrl = EncoderControl::default();
+        assert_eq!(ctrl.held(), None);
+        ctrl.hold(200);
+        assert!(ctrl.held().is_some_and(|rest| rest > Duration::from_millis(150)));
+        ctrl.hold(0);
+        assert_eq!(ctrl.held(), None);
+        ctrl.hold(3);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(ctrl.held(), None);
+    }
+
+    #[test]
+    fn a_still_screen_is_sent_again_until_it_is_sharp() {
+        let still = Duration::from_millis;
+        assert!(needs_sharpening(Some(44), still(700)));
+        assert!(needs_sharpening(Some(SHARP_QP + 1), still(3000)));
+        assert!(!needs_sharpening(Some(SHARP_QP), still(20)));
+        assert!(!needs_sharpening(Some(44), still(10_000)), "an encoder that cannot do better goes on for ever");
+        assert!(needs_sharpening(None, still(400)));
+        assert!(!needs_sharpening(None, still(500)));
+    }
+
+    /// Kong once went on without the card, and nothing told that the driver had
+    /// refused. Windows' own encoder, which makes light videos in the same
+    /// process, tells the driver another version in between.
+    #[test]
+    fn a_card_of_nvidia_makes_the_pictures_itself() {
+        if !has_nvenc() {
+            return;
+        }
+        ensure_mf().unwrap();
+        let (dev, ctx) = create_video_d3d11_device().unwrap();
+        let (w, h) = (1280, 720);
+        let gray = vec![0x60u8; (w * h * 4) as usize];
+        let open = |codec| {
+            let ctrl = EncoderControl::new(&limits(8_000_000, 60, 1.0, 0, 0.0));
+            let params = EncoderParams {
+                requested: codec,
+                src_width: w,
+                src_height: h,
+                width: w,
+                height: h,
+                fps: 60,
+                preset: "high".into(),
+                chroma444: false,
+                hdr: false,
+                source_is_hdr: false,
+            };
+            let enc = VideoEncoder::new_with_device(params, &ctrl, Some((dev.clone(), ctx.clone()))).unwrap();
+            assert_eq!(ctrl.encoder(), EncoderState { codec, hardware: true, ..Default::default() });
+            (enc, ctrl)
+        };
+        let encode = |(enc, ctrl): &mut (VideoEncoder, EncoderControl), bitrate| {
+            ctrl.set_stream_limits(&limits(bitrate, 0, 0.0, 0, 0.0));
+            enc.encode_bgra(&gray, w, h, w * 4, 0, ctrl).unwrap().unwrap().keyframe
+        };
+        for codec in [Codec::CodecHEVC, Codec::CodecH264] {
+            let mut first = open(codec);
+            assert!(encode(&mut first, 8_000_000));
+            let windows = unsafe {
+                MftEncoder::try_open(Codec::CodecH264, true, VppOutputFormat::Nv12, w, h, 60, 8_000_000, Some(&dev))
+            };
+            assert!(!encode(&mut first, 4_000_000), "it goes on beside another encoder");
+            drop(windows);
+            let mut second = open(codec);
+            assert!(encode(&mut second, 8_000_000));
+            assert!(!encode(&mut first, 2_000_000), "it goes on beside one that began later");
+        }
+    }
+
+    #[test]
+    fn preset_bitrate_grows_with_the_preset_and_high_fps() {
+        assert_eq!(preset_bitrate_bps("balanced", 60), 6_000_000);
+        assert_eq!(preset_bitrate_bps("high", 60), 12_000_000);
+        assert_eq!(preset_bitrate_bps("high", 120), 18_000_000);
     }
 }

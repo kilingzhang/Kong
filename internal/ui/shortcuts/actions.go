@@ -88,6 +88,8 @@ func CategoryTitle(tx locales.Messages, cat string) string {
 		return tx.ShortcutCatApp()
 	case "Session":
 		return tx.ShortcutCatSession()
+	case "Task":
+		return tx.IssuesTitle()
 	case "Tab":
 		return tx.ShortcutCatTab()
 	case "Pane":
@@ -359,9 +361,10 @@ func Parse(key string) (ui.Modifiers, ui.Key, bool) {
 // Supported reports whether Kong currently implements and dispatches shortcut action id.
 func Supported(id string) bool {
 	switch id {
-	case "client.settings", "client.shortcuts.edit", "client.sidebar.toggle", "client.sidebar.filter.focus",
+	case "client.settings", "client.shortcuts.edit", "client.sidebar.toggle", "client.sections.toggle", "client.sidebar.filter.focus",
 		"client.navigation.back", "client.navigation.forward",
 		"session.new", "session.pin", "session.settle", "session.next_attention", "session.decision_deck", "session.overview", "session.switch", "client.palette.toggle", "bots.apps",
+		"client.tasks.show", "client.tasks.copy_name", "client.tasks.delete",
 		"client.window.close", "client.close", "client.window.fullscreen.toggle",
 		"client.version.copy", "client.debug.copy", "client.diagnostics",
 		"client.config.copy_path", "client.screensaver",

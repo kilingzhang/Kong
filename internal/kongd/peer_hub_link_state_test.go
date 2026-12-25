@@ -19,7 +19,7 @@ func (l *stateLink) State() meshconn.LinkState { return l.state }
 
 // A peer that went away keeps its session while its events stream is down.
 // It shows as connecting only while its link is on its way back, never for
-// as long as its link stays down (07-magic, asleep for hours, showed as
+// as long as its link stays down (a computer asleep for hours, showed as
 // connecting on every device).
 func TestPeerWithDroppedStreamFollowsItsLink(t *testing.T) {
 	h := &peerHub{}

@@ -158,7 +158,8 @@ func (v *view) speakerName(c *ui.Context, key string, m agentproto.RoomMember, k
 		}
 		ink := kit.HiveInk(lookOf(v.e, m.ID), v.args.Theme.Dark)
 		v.memberButton(c, "name-"+key, m, func() {
-			ui.Text(c, m.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ink).SingleLine()
+			// Lets a finger through to the button, which the name fills.
+			ui.Text(c, m.Name).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(ink).SingleLine().PassThrough()
 		})
 		if m.ComputerName != "" && v.multiComputer() {
 			ui.Text(c, m.ComputerName).FontSize(kit.FontLabel).TextColor(v.p.Tertiary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)

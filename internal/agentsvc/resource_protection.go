@@ -70,6 +70,8 @@ func (s *Service) ProtectSessionResources(ctx context.Context, event resourcedia
 // resourceActionsState holds the resource protection actions the server
 // installs, with the lock that guards them.
 type resourceActionsState struct {
+	toolHelper string
+
 	mu      sync.RWMutex
 	actions ResourceProtectionActions
 }

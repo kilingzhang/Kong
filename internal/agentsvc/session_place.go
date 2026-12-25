@@ -156,6 +156,7 @@ func (s *Service) startElsewhere(ctx context.Context, at *SessionComputer, calle
 		return startedSession{}, err
 	}
 	call := agentproto.SessionToolInput{Tool: agentproto.CtrlMCPToolSessionStart, Args: args, Caller: s.asCaller(caller)}
+	call.Caller.Talk = s.talkForJob(ctx, caller)
 	ask, err := s.sessionStartAsk(ctx, caller, in)
 	if err != nil {
 		return startedSession{}, err

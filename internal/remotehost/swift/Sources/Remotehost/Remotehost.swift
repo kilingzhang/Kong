@@ -125,12 +125,12 @@ final class HostService: Service, @unchecked Sendable {
         captures.requestKeyframe(encoderID)
     }
 
-    func setBitrate(encoderID: String, bps: Int) async throws {
-        captures.setBitrate(encoderID, bps: bps)
+    func hold(encoderID: String, ms: Int) async throws {
+        captures.hold(encoderID, ms: ms)
     }
 
-    func setStreamLimits(encoderID: String, bps: Int, maxFPS: Int, scale: Double) async throws {
-        captures.setStreamLimits(encoderID, bps: bps, maxFPS: maxFPS, scale: scale)
+    func setStreamLimits(encoderID: String, limits: StreamLimits) async throws {
+        captures.setStreamLimits(encoderID, limits)
     }
 
     func setPrivacyMode(mode: String) async throws -> PrivacyState {

@@ -57,7 +57,6 @@ func TestConfigureMarkdownPreviewLinksRemotePendingAndProjectRootFallback(t *tes
 		serverID:    "win-magic",
 		projectRoot: `F:\Game\g0`,
 		path:        `F:\Game\g0\docs\guide.md`,
-		loadGen:     1,
 	}
 	opts := &markdown.Options{}
 	fp.configureMarkdownPreviewLinks(ex, "prev-1", `F:\Game\g0\docs`, true, ui.Services{}, opts)

@@ -7,11 +7,14 @@ import (
 	"context"
 	"io"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -171,8 +174,8 @@ func (r *failingAfterNReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func TestResumableUploadRetainsPartOnDisconnectAndNoFallbackOnError(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
+func TestUnfinishedUploadIsKeptForSomeDays(t *testing.T) {
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
@@ -204,12 +207,199 @@ func TestResumableUploadRetainsPartOnDisconnectAndNoFallbackOnError(t *testing.T
 		t.Fatal("expected aborted request body error")
 	}
 
-	off, err := cli.QueryNodeResumableUploadOffset(ctx, "", uploadID, "clip.mp4")
-	if err != nil {
-		t.Fatalf("QueryNodeResumableUploadOffset: %v", err)
+	arrived := func() string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, baseURL+"/api/fs/upload?filename=clip.mp4&upload_id="+uploadID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cli.PrepareNodeHTTPRequest(req)
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.Header.Get(kongproto.HeaderUploadOffset)
 	}
-	if off == 0 {
-		t.Fatal("expected partial .part bytes to be retained after disconnect with explicit upload_id, got offset 0")
+	if got := arrived(); got == "0" || got == "" {
+		t.Fatalf("what arrived before the disconnect was not kept: offset %q", got)
 	}
 
+	// Files of messages that were never sent go after some days, finished ones
+	// stay, whatever they are called.
+	path, err := cli.UploadAttachmentBytes(ctx, "movie.part", "", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-unfinishedUploadsKept - time.Hour)
+	parts, err := filepath.Glob(filepath.Join(srv.uploadsDir(), "*", "*"+uploadPartExt))
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("unfinished uploads: %v, %v", parts, err)
+	}
+	srv.dropUnfinishedUploads(time.Now())
+	if arrived() == "0" {
+		t.Fatal("an upload of today was dropped")
+	}
+	for _, f := range []string{path, parts[0]} {
+		if err := os.Chtimes(f, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv.dropUnfinishedUploads(time.Now())
+	if got := arrived(); got != "0" {
+		t.Fatalf("an old unfinished upload is still there: offset %q", got)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("a finished upload was dropped: %v", err)
+	}
+}
+
+// brokenRoad closes the first connection that carried its bytes, once, or
+// calls off instead when it is set.
+type brokenRoad struct {
+	left atomic.Int64
+	sent atomic.Int64
+	off  func()
+}
+
+type brokenRoadConn struct {
+	net.Conn
+	road *brokenRoad
+}
+
+func (c brokenRoadConn) Write(p []byte) (int, error) {
+	before := c.road.left.Add(-int64(len(p))) + int64(len(p))
+	if before > 0 && before < int64(len(p)) && c.road.off != nil {
+		c.road.off()
+	} else if before > 0 && before < int64(len(p)) {
+		n, _ := c.Conn.Write(p[:before])
+		c.road.sent.Add(int64(n))
+		_ = c.Conn.Close()
+		return n, net.ErrClosed
+	}
+	n, err := c.Conn.Write(p)
+	c.road.sent.Add(int64(n))
+	return n, err
+}
+
+// TestUploadGoesOnWhereItBrokeOff also covers a file that travels while its
+// message is still being written, and is finished when the message is sent.
+func TestUploadGoesOnWhereItBrokeOff(t *testing.T) {
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	road := &brokenRoad{}
+	road.left.Store(1 << 40)
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{CustomDial: func(ctx context.Context) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(dir, "s.sock"))
+		return brokenRoadConn{conn, road}, err
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close(context.Background())
+	content := make([]byte, 3<<20)
+	for i := range content {
+		content[i] = byte(i * i >> 7)
+	}
+	local := filepath.Join(t.TempDir(), "photo.jpg")
+	if err := os.WriteFile(local, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	up := kongrpc.NewFileUpload("", local, "photo.jpg", "image/jpeg")
+	road.sent.Store(0)
+	road.left.Store(2 << 20)
+	if _, err := cli.SendUpload(ctx, up, false); err != nil {
+		t.Fatalf("a broken road ended the upload: %v", err)
+	}
+	if sent := road.sent.Load(); sent > int64(len(content))*3/2 {
+		t.Fatalf("%d bytes were sent for a file of %d: it began again", sent, len(content))
+	}
+	road.sent.Store(0)
+	var path string
+	for range 2 { // the reply to the first may be lost
+		if path, err = cli.SendUpload(ctx, up, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sent := road.sent.Load(); sent > 4<<10 {
+		t.Fatalf("finishing sent %d bytes", sent)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("the file arrived with %d of %d bytes: %v", len(got), len(content), err)
+	}
+	if filepath.Ext(path) != ".jpg" {
+		t.Fatalf("finished as %s", path)
+	}
+}
+
+// A file taken out of a message while it travels stops at once. It is thrown
+// away on the other computer, or goes on when it is put back.
+func TestUploadThatWasCalledOff(t *testing.T) {
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	road := &brokenRoad{}
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{CustomDial: func(ctx context.Context) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(dir, "s.sock"))
+		return brokenRoadConn{conn, road}, err
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close(context.Background())
+	content := bytes.Repeat([]byte("0123456789abcdef"), 24<<20/16)
+	local := filepath.Join(t.TempDir(), "clip.mov")
+	if err := os.WriteFile(local, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unfinished := func() []string {
+		parts, _ := filepath.Glob(filepath.Join(srv.uploadsDir(), "*", "*"+uploadPartExt))
+		return parts
+	}
+	sendHalf := func() *kongrpc.FileUpload {
+		t.Helper()
+		up := kongrpc.NewFileUpload("", local, "clip.mov", "video/quicktime")
+		sending, off := context.WithCancel(ctx)
+		defer off()
+		road.off = off
+		road.sent.Store(0)
+		road.left.Store(4 << 20)
+		if _, err := cli.SendUpload(sending, up, false); err == nil {
+			t.Fatal("the upload went on although it was called off")
+		}
+		if sent := road.sent.Load(); sent > 12<<20 {
+			t.Fatalf("%d MiB of a file of %d MiB were sent after the first 4", sent>>20, len(content)>>20)
+		}
+		waitCond(t, 5*time.Second, "what arrived", func() bool { return len(unfinished()) == 1 })
+		return up
+	}
+
+	up := sendHalf()
+	road.sent.Store(0)
+	path, err := cli.SendUpload(ctx, up, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := road.sent.Load(); sent >= int64(len(content)) {
+		t.Fatalf("%d bytes were sent after it was put back: it began again", sent)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("the file arrived with %d of %d bytes: %v", len(got), len(content), err)
+	}
+
+	if err := cli.DropUpload(ctx, sendHalf()); err != nil {
+		t.Fatal(err)
+	}
+	if parts := unfinished(); len(parts) != 0 {
+		t.Fatalf("still there after it was thrown away: %v", parts)
+	}
+	// What is finished stays: a message shows it.
+	if err := cli.DropUpload(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("a finished file was thrown away: %v", err)
+	}
 }

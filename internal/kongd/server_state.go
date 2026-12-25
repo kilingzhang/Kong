@@ -3,7 +3,6 @@
 package kongd
 
 import (
-	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"net/http"
 	"sync"
@@ -25,11 +24,11 @@ type networkTransportRuntime struct {
 	aiProxy         *aiProxyModule
 	wsfs            *wsfsModule
 	wsfsMounts      *runnerMountManager
-	mountSetup      mountSetupWatch
 }
 
 type meshSyncState struct {
 	device                  deviceInventoryState
+	access                  systemAccessState
 	meshBackend             meshRegistrarBackend
 	meshRegistrar           *meshRegistrar
 	tailscaleMesh           *tailscaleMeshSync
@@ -51,15 +50,17 @@ type configDocStore struct {
 }
 
 type agentSubscriptionState struct {
-	agentSubMu       sync.RWMutex
-	agentSubs        map[string]map[*clientState]struct{}
-	clientSubs       map[*clientState]map[string]struct{}
-	lastWireIndex    agentproto.IndexSnapshot
-	lastWireMaxRev   uint64
-	hasLastWireIndex bool
-	deltaRing        indexDeltaRing
+	agentSubMu sync.RWMutex
+	agentSubs  map[string]map[*clientState]struct{}
+	clientSubs map[*clientState]map[string]struct{}
+	// index is this server's index as clients know it, under the server's
+	// mutex. handedIndex is where the clients of the process before were.
+	index       indexLog
+	handedIndex indexSpan
 	// rooms gathers room changes for agent_room_changed.
 	rooms roomEvents
+	// issues gathers task changes for agent_issue_changed.
+	issues issueEvents
 }
 
 type serverLifecycleState struct {

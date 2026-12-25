@@ -492,15 +492,7 @@ func (ctrl *Controller) renderScheduledTaskRow(
 	case agentproto.ScheduledRunStatusFailed:
 		dotCol = p.Danger
 	}
-	subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, task.TimeZone)
-	switch {
-	case !task.Enabled:
-		subLine += " · " + tx.SchedTaskStatusPaused()
-	case task.Schedule.Type == agentproto.ScheduleTypeWebhook:
-		subLine += " · " + tx.SchedTaskStatusListening()
-	case task.NextRunAt != "":
-		subLine += " · " + tx.SchedTaskNextRunFmt(kit.FormatScheduledRelativeTime(tx, task.NextRunAt, now))
-	}
+	subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, task.TimeZone) + " · " + kit.ScheduledTaskState(tx, task.ScheduledTask, task.TimeZone, now)
 	ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -548,11 +540,18 @@ func (ctrl *Controller) renderScheduledTaskRow(
 				})
 			})
 		}
-		enabledVal := task.Enabled
+		over := kit.ScheduledTaskOver(task.ScheduledTask, now)
+		enabledVal := task.Enabled && !over
 		sw := kit.SettingsSwitchKeyed(c.Key("td-auto-sched-sw-"+blk.ID+"-"+task.ID), &enabledVal).
 			Label(tx.SchedTaskEnableLabelFmt(cleanAgentLabel(task.Title))).Disabled(busy)
 		sw.OnChange(func() {
 			next := enabledVal
+			if over && next {
+				// It needs a new time first.
+				st.DismissTransient()
+				ctrl.host.OpenScheduledTaskSettings(task.ServerID, task.ID)
+				return
+			}
 			ctrl.host.SetScheduledTaskBusy(taskKey, true)
 			ctrl.host.SetScheduledTaskEnabled(task.ServerID, task.ID, next, func(err error) {
 				ctrl.host.SetScheduledTaskBusy(taskKey, false)

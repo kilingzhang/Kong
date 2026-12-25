@@ -189,7 +189,7 @@ func (s *Controller) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card u
 		return
 	}
 
-	scrollY := s.Nav.DetailScroll.Y
+	scrollY := s.PageScroll().Y
 	viewH := float32(680)
 	if wh := s.host.Viewport().WindowH; wh > 0 {
 		viewH = wh

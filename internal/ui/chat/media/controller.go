@@ -61,6 +61,14 @@ func (c *Controller) DetachInlineVideoIfBorrowed(player *ui.VideoPlayer) {
 	}
 }
 
+// SwapBorrowedPlayer has the lightbox go on with player where it shows old,
+// another version of the same video.
+func (c *Controller) SwapBorrowedPlayer(old, player *ui.VideoPlayer) {
+	if c.IsVideoPlayerInLightbox(old) {
+		c.VideoPreview.Player = player
+	}
+}
+
 // ReleaseBorrowedExplorerPlayer detaches a player borrowed from Explorer before Explorer disposes it.
 func (c *Controller) ReleaseBorrowedExplorerPlayer(player *ui.VideoPlayer) {
 	if c == nil || player == nil {

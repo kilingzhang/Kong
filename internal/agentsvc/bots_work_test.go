@@ -57,18 +57,35 @@ func (e *cardEnv) woken(t *testing.T, words ...string) string {
 	return found
 }
 
-// wakes counts the times Kong told the bot that its work ended.
-func (e *cardEnv) wakes() (n int) {
-	for _, p := range e.driver.allPrompts() {
-		if strings.Contains(p, agentproto.TurnItemSourceSessionWake) {
+// posted waits until the chat has a message of a job, and returns it.
+func (e *botEnv) posted(t *testing.T, text string) agentproto.BotEventDetail {
+	t.Helper()
+	var found agentproto.BotEventDetail
+	botWait(t, "the chat to say "+text, func() bool {
+		for _, ev := range e.events(agentproto.BotEventReport) {
+			if ev.Bot.Text == text {
+				found = *ev.Bot
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+// posts counts the messages of jobs in the chat.
+func (e *botEnv) posts() (n int) {
+	for _, ev := range e.events(agentproto.BotEventReport) {
+		if ev.Bot.Text != "" {
 			n++
 		}
 	}
 	return n
 }
 
-// TestBotWorkReportsBack: work the bot starts from its chat always reports
-// back, the chat stays free meanwhile, and the bot knows what is under way.
+// TestBotWorkReportsBack: what a job writes last goes to the user as it is, on
+// their words that asked for it, without a turn of the bot. The chat stays free
+// meanwhile, and the bot knows what is under way and what went out.
 func TestBotWorkReportsBack(t *testing.T) {
 	e := newCardEnv(t)
 	endTurn := e.begin(t, "Build the app")
@@ -78,12 +95,30 @@ func TestBotWorkReportsBack(t *testing.T) {
 	if told := e.driver.told(); !strings.Contains(told, `- session "Build the app" (`+work+`): working for `) {
 		t.Fatalf("the bot was not told what is under way:\n%s", told)
 	}
+	asked := len(e.driver.allPrompts())
 	endWork()
-	e.woken(t, "Build the app is ready.", "completed")
+	if got := e.posted(t, "Build the app is ready."); got.Quote != "Build the app" {
+		t.Fatalf("the report quotes %q", got.Quote)
+	}
+	if v := e.view(t, e.bot.ID); v.LatestText != "Build the app is ready." || v.UnreadCount != 1 {
+		t.Fatalf("the list shows %q with %d unread", v.LatestText, v.UnreadCount)
+	}
+	if today, err := e.svc.BotToday(agentproto.BotTodayInput{ID: e.bot.ID}); err != nil || len(today.Done) != 1 || today.Done[0].Title != "Build the app" {
+		t.Fatalf("today = %+v, %v", today, err)
+	}
+	if n := len(e.driver.allPrompts()); n != asked {
+		t.Fatalf("the report took %d turns of an agent", n-asked)
+	}
 
 	e.say(t, "Thanks")
-	if told := e.driver.told(); strings.Contains(told, `- session "Build the app"`) {
+	told := e.driver.told()
+	if strings.Contains(told, `- session "Build the app"`) {
 		t.Fatalf("work that reported is still listed:\n%s", told)
+	}
+	mustContain(t, "the next turn", told, `- Your session "Build the app" (`+work+`) texted them:`+"\n  Build the app is ready.")
+	e.begin(t, "Really")()
+	if told := e.driver.told(); strings.Contains(told, "texted them:") {
+		t.Fatalf("the bot reads about it twice:\n%s", told)
 	}
 
 	// What it asks of the same work later reports back too.
@@ -91,18 +126,20 @@ func TestBotWorkReportsBack(t *testing.T) {
 	if _, err := e.svc.HandleSessionSendMCP(context.Background(), e.bot.ChatSessionID, json.RawMessage(`{"session_id":"`+work+`","prompt":"Sign it"}`)); err != nil {
 		t.Fatal(err)
 	}
-	e.woken(t, "Signed as well.")
+	if got := e.posted(t, "Signed as well."); got.Quote != "Really" {
+		t.Fatalf("the second report quotes %q", got.Quote)
+	}
 
 	// Work the bot stops itself has nothing to tell.
-	before := e.wakes()
+	before := e.posts()
 	stopped, endStopped := e.startWork(t, "Never mind")
 	if _, err := e.svc.HandleSessionSendMCP(context.Background(), e.bot.ChatSessionID, json.RawMessage(`{"session_id":"`+stopped+`","action":"stop"}`)); err != nil {
 		t.Fatal(err)
 	}
 	endStopped()
 	time.Sleep(60 * time.Millisecond)
-	if n := e.wakes(); n != before {
-		t.Fatalf("the bot was woken %d more times by work it stopped", n-before)
+	if n := e.posts(); n != before {
+		t.Fatalf("%d more messages came from work the bot stopped", n-before)
 	}
 }
 
@@ -130,7 +167,7 @@ func TestBotWorkAsksInTheChat(t *testing.T) {
 			}
 			endWork()
 			time.Sleep(60 * time.Millisecond)
-			if n := e.wakes(); n != 0 {
+			if n := e.posts(); n != 0 {
 				t.Fatal("the work reported while its card was open")
 			}
 			action := "decline"
@@ -140,10 +177,10 @@ func TestBotWorkAsksInTheChat(t *testing.T) {
 			}
 			e.answer(t, card, agentproto.RequestDecision{Action: action})
 			if yes {
-				e.woken(t, agentproto.TurnItemSourceSessionWake, "Deleted.")
+				e.posted(t, "Deleted.")
 				return
 			}
-			e.woken(t, agentproto.TurnItemSourceSessionWake, "Clean up")
+			e.say(t, "OK")
 			if told := e.driver.told(); !strings.Contains(told, "They said no.") {
 				t.Fatalf("the bot was not told about the no:\n%s", told)
 			}
@@ -207,7 +244,7 @@ func TestBotScripts(t *testing.T) {
 	e := newCardEnv(t)
 	end := e.begin(t, "Back up my photos")
 	res, err := e.svc.StartSessionService(context.Background(), e.bot.ChatSessionID, agentproto.SessionServiceStartRequest{
-		Name: "backup", Command: "echo 'disk is full'; sleep 1; exit 3", WaitMs: 200,
+		Name: "backup", Command: "echo 'disk is full'; sleep 3; exit 3", WaitMs: 200,
 	})
 	if err != nil {
 		t.Fatalf("service_start: %v", err)

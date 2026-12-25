@@ -15,6 +15,9 @@ import (
 const (
 	composerDraftsMaxEntries   = 256
 	composerDraftFlushDebounce = 250 * time.Millisecond
+	// composerDraftFlushEvery is how often a draft is saved while somebody
+	// goes on typing.
+	composerDraftFlushEvery = time.Second
 )
 
 type composerDraftsState = agentchat.ComposerDraftsState
@@ -345,6 +348,9 @@ func (a *Controller) composerDraftKeyForPane(blk *kit.UIBlock, pv *PaneView, fal
 	if blk != nil && blk.SessionID != "" {
 		return agentchat.SessionDraftKey(blk.SessionID), blk.SessionID, ""
 	}
+	if pv != nil && pv.ApartDraft {
+		return "", "", ""
+	}
 	projectID = a.agentDraftProjectIDForPane(blk, pv, fallbackProjectID)
 	return agentchat.UnboundDraftKey(projectID), "", projectID
 }
@@ -352,6 +358,9 @@ func (a *Controller) composerDraftKeyForPane(blk *kit.UIBlock, pv *PaneView, fal
 func (a *Controller) SetPersistedComposerDraft(key string, entry agentchat.PersistedDraft, ok bool) bool {
 	if a == nil || key == "" {
 		return false
+	}
+	if !ok {
+		a.gwMgr.SendFilesAhead(key, "", nil, nil)
 	}
 	st := &a.State.ComposerDrafts
 	st.WriteMu.Lock()
@@ -384,7 +393,6 @@ func (a *Controller) SetPersistedComposerDraft(key string, entry agentchat.Persi
 		delete(st.Entries, key)
 		nextLocalTs(0)
 		st.PendingKeys[key] = false
-		st.Dirty = true
 		return true
 	}
 	entry.Key = key
@@ -397,7 +405,6 @@ func (a *Controller) SetPersistedComposerDraft(key string, entry agentchat.Persi
 	if len(st.Entries) > composerDraftsMaxEntries {
 		agentchat.PruneOldestDrafts(st.Entries, composerDraftsMaxEntries)
 	}
-	st.Dirty = true
 	return true
 }
 
@@ -412,14 +419,15 @@ func (a *Controller) scheduleComposerDraftFlush() {
 	st := &a.State.ComposerDrafts
 	st.WriteMu.Lock()
 	defer st.WriteMu.Unlock()
-	if !st.Dirty {
+	if len(st.PendingKeys) == 0 {
 		return
 	}
+	wait := max(composerDraftFlushDebounce, time.Until(st.SavedAt.Add(composerDraftFlushEvery)))
 	if st.Timer != nil {
-		st.Timer.Reset(composerDraftFlushDebounce)
+		st.Timer.Reset(wait)
 		return
 	}
-	st.Timer = time.AfterFunc(composerDraftFlushDebounce, func() {
+	st.Timer = time.AfterFunc(wait, func() {
 		mygo.RunOnMain(func() {
 			a.FlushComposerDraftsAsync()
 		})
@@ -479,7 +487,7 @@ func (a *Controller) FlushComposerDraftsNow() {
 		st.Timer = nil
 	}
 	st.WriteMu.Unlock()
-	a.startComposerDraftFlushWorker()
+	a.saveDrafts()
 }
 
 func (a *Controller) SyncComposerDraftForPane(blk *kit.UIBlock, pv *PaneView) {
@@ -492,9 +500,13 @@ func (a *Controller) SyncComposerDraftForPane(blk *kit.UIBlock, pv *PaneView) {
 	key, sessID, projID := a.composerDraftKeyForPane(blk, pv, "")
 	snap := CaptureComposerDraftSnapshot(key, pv)
 	if agentchat.DraftSnapshotsEqual(snap, pv.Citations.LastSyncedDraft) {
+		if to := pv.Citations.filesTo; to != "" && to != a.draftServerID(blk, pv) {
+			a.sendDraftFilesAhead(key, blk, pv)
+		}
 		return
 	}
 	pv.Citations.LastSyncedDraft = snap
+	a.sendDraftFilesAhead(key, blk, pv)
 	entry, ok := buildPersistedComposerDraftFromPane(key, sessID, projID, pv, a.composerDraftsNow().UnixMilli())
 	if a.SetPersistedComposerDraft(key, entry, ok) {
 		a.scheduleComposerDraftFlush()

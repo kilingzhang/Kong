@@ -138,7 +138,7 @@ func TestFilePreviewMarkdownVirtualScrollAndCodeLinkCache(t *testing.T) {
 	}, 1100, 820)
 	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{Path: mdPath})
 	fp := ex.previews["fp-1"]
-	fp.applyLoadResult(ex, loadFilePreviewData(mdPath, 0))
+	fp.showResult(ex, loadFilePreviewData(mdPath, 0))
 	fp.projectRoot = dir
 	for range 10 {
 		tt.Advance(40 * time.Millisecond)
@@ -224,7 +224,7 @@ func BenchmarkDesktopFilePreviewMarkdownScrollGlass(b *testing.B) {
 	}, 1100, 820)
 	ex.OpenFilePreviewFromBlock("chat-1", dir, kit.FilePreviewTarget{Path: mdPath})
 	fp := ex.previews["fp-1"]
-	fp.applyLoadResult(ex, loadFilePreviewData(mdPath, 0))
+	fp.showResult(ex, loadFilePreviewData(mdPath, 0))
 	fp.projectRoot = dir
 	tt.Frame()
 	maxY := fp.mdView.mdScroll.MaxY

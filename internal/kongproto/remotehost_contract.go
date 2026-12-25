@@ -14,16 +14,39 @@ type RemoteHostBackend interface {
 	Info(ctx context.Context) (RemoteHostInfo, error)
 	Displays(ctx context.Context) ([]RemoteHostDisplay, error)
 	Windows(ctx context.Context) ([]RemoteHostWindow, error)
-	Capture(ctx context.Context, encoderID string, opts RemoteHostCaptureOptions) iter.Seq2[RemoteHostFrame, error]
+	// Capture starts an encoder that keeps to limits from its first picture on.
+	Capture(ctx context.Context, encoderID string, opts RemoteHostCaptureOptions, limits RemoteHostStreamLimits) iter.Seq2[RemoteHostFrame, error]
 	RequestKeyframe(ctx context.Context, encoderID string) error
 	SendInput(ctx context.Context, events []RemoteHostInputEvent) error
 	Close() error
 }
 
-// RemoteHostStreamLimitsSetter is implemented by backends that support hot
-// adjustment of bitrate, FPS cap, and capture scale without recreating streams.
+// RemoteHostStreamLimits is what an encoder may use. Zero leaves a value open.
+type RemoteHostStreamLimits struct {
+	// BitrateBps is what the roads to the viewers carry.
+	BitrateBps int
+	// MaxFPS and Scale are what the viewers want at most: pictures per second,
+	// and the part of the full size.
+	MaxFPS int
+	Scale  float64
+	// RoadFPS and RoadScale are what BitrateBps is good for when the encoder
+	// keeps to it by itself. One that is told how fine each picture may be has
+	// no use for them.
+	RoadFPS   int
+	RoadScale float64
+}
+
+// RemoteHostStreamLimitsSetter is implemented by backends that change the
+// limits of an encoder while it runs.
 type RemoteHostStreamLimitsSetter interface {
-	SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error
+	SetStreamLimits(ctx context.Context, encoderID string, limits RemoteHostStreamLimits) error
+}
+
+// RemoteHostEncoderHolder is implemented by backends whose encoder can wait.
+type RemoteHostEncoderHolder interface {
+	// HoldEncoder keeps the encoder from starting another picture for d; the
+	// one it starts then shows the newest screen. Zero lets it go on at once.
+	HoldEncoder(ctx context.Context, encoderID string, d time.Duration) error
 }
 
 // RemoteHostDiagnosticsBackend is implemented by backends that report where

@@ -870,6 +870,7 @@ func cloneProject(p agentproto.Project) agentproto.Project {
 	p.ApprovalRules = agentproto.CloneProjectApprovalRules(p.ApprovalRules)
 	p.TrackedRepos = slices.Clone(p.TrackedRepos)
 	p.ExtraRoots = slices.Clone(p.ExtraRoots)
+	p.IssueStages = slices.Clone(p.IssueStages)
 	p.Host = p.Host.Clone()
 	return p
 }
@@ -880,13 +881,13 @@ func (s *Store) FindSessionAny(sessionID string) (agentproto.Session, agentproto
 	defer s.mu.RUnlock()
 
 	for i := range s.sessions {
-		sess := s.sessions[i]
+		sess := &s.sessions[i] // in place: a chat is large and most are not the one
 		if sess.ID != sessionID {
 			continue
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
+				return agentproto.CloneSession(*sess), projectSeenBy(sess, s.projects[j]), true
 			}
 		}
 	}
@@ -902,13 +903,13 @@ func (s *Store) FindSessionByThreadIDAny(threadID string) (agentproto.Session, a
 	defer s.mu.RUnlock()
 
 	for i := range s.sessions {
-		sess := s.sessions[i]
+		sess := &s.sessions[i] // in place: a chat is large and most are not the one
 		if !sess.HasNativeThreadID(threadID) {
 			continue
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return agentproto.CloneSession(sess), projectSeenBy(&sess, s.projects[j]), true
+				return agentproto.CloneSession(*sess), projectSeenBy(sess, s.projects[j]), true
 			}
 		}
 	}

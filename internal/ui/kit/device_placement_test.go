@@ -246,12 +246,12 @@ func TestRunElsewhereSetUpAsksTheDevice(t *testing.T) {
 	cards := runElsewhereCards()
 	state := DevicePlacementState{Open: true}
 	state.SelectHost(LocalServerID)
-	asked, refreshed := "", false
+	asked, checked := "", ""
 	options := DevicePlacementOptions{
-		LocalHostID:      "host:local",
-		Cards:            func() []kongproto.NodeCard { return cards },
-		OnSetUp:          func(serverID string) { asked = serverID; state.MountSetupBusy = true },
-		OnRefreshDevices: func() { refreshed = true },
+		LocalHostID:  "host:local",
+		Cards:        func() []kongproto.NodeCard { return cards },
+		OnSetUp:      func(serverID string) { asked = serverID; state.MountSetupBusy = true },
+		OnCheckAgain: func(serverID string) { checked = serverID },
 	}
 	tester := runElsewhereTester(tx, &state, options)
 	clickRole(t, tester, ui.RoleButton, tx.RunElsewhereSetUp())
@@ -265,8 +265,8 @@ func TestRunElsewhereSetUpAsksTheDevice(t *testing.T) {
 		t.Fatalf("a second Set Up while the device has not answered: %+v", setUp)
 	}
 	saveRunElsewhereRender(t, tester, "run-elsewhere-set-up.png")
-	if err := tester.Click(tx.DevicePlacementRefreshStatus()); err != nil || !refreshed {
-		t.Fatalf("Check Again did not refresh: %v", err)
+	if err := tester.Click(tx.DevicePlacementRefreshStatus()); err != nil || checked != "host:mini" {
+		t.Fatalf("Check Again asked %q: %v", checked, err)
 	}
 
 	state.MountSetupBusy = false

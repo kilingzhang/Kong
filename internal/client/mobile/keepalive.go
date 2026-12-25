@@ -29,6 +29,10 @@ type KeepAliveState struct {
 	Backend      KeepAliveBackend
 	started      bool
 	inBackground bool
+	leftAt       time.Time   // when the app left the screen
+	staying      bool        // awake in the background
+	stay         *time.Timer // asks whether the app may sleep
+	asleep       bool        // the links are given up until the app is back
 	configured   bool
 	lastConfig   mobilekeepalive.Config
 	lastStatus   mobilekeepalive.Status
@@ -230,6 +234,10 @@ func (c *Controller) StopKeepAliveRuntime() {
 	wasStarted := c.KeepAlive.started
 	c.KeepAlive.started = false
 	c.KeepAlive.configured = false
+	if c.KeepAlive.stay != nil {
+		c.KeepAlive.stay.Stop()
+		c.KeepAlive.stay = nil
+	}
 	watchCancel := c.KeepAlive.watchCancel
 	c.KeepAlive.watchCancel = nil
 	suspendOff := c.KeepAlive.suspendOff
@@ -308,7 +316,7 @@ func (c *Controller) HandleKeepAliveStatus(st mobilekeepalive.Status) {
 
 	switch st.LastEvent {
 	case "foreground":
-		meshconn.ResumeClientLinks()
+		c.returnToScreen()
 		c.OnConnectionWake("keepalive_" + st.LastEvent)
 		c.host.RunUI(func() {
 			c.host.MarkVisibleActiveSessionRead()
@@ -319,25 +327,20 @@ func (c *Controller) HandleKeepAliveStatus(st mobilekeepalive.Status) {
 	}
 }
 
-// OnPowerSuspend records background entry and syncs keep-alive policy.
+// OnPowerSuspend records background entry and decides how long the app stays awake.
 func (c *Controller) OnPowerSuspend() {
 	if c == nil || c.host == nil || c.host.AllowQuit() {
 		return
 	}
-	c.KeepAlive.mu.Lock()
-	c.KeepAlive.inBackground = true
-	c.KeepAlive.mu.Unlock()
-	c.SyncKeepAlive()
-	keepAlive := c.host.BackgroundKeepAliveEnabled()
+	enabled := c.host.BackgroundKeepAliveEnabled()
+	conns := c.host.ActiveRemoteHostConnectionCount()
+	tasks := c.host.HasTasks()
 	c.host.RecordDiag("mobile", "background_entered", map[string]any{
-		"keepalive_enabled":  keepAlive,
-		"active_connections": c.host.ActiveRemoteHostConnectionCount(),
+		"keepalive_enabled":  enabled,
+		"active_connections": conns,
+		"tasks":              tasks,
 	})
-	if !keepAlive {
-		// iOS suspends the app next: each computer is told, so it stops
-		// waiting on links this phone cannot answer. Coming back reopens them.
-		go meshconn.SuspendClientLinks(clientLinkSuspendDrain)
-	}
+	c.leaveScreen(enabled && (conns > 0 || tasks))
 }
 
 // clientLinkSuspendDrain bounds how long requests a computer has in flight
@@ -349,10 +352,7 @@ func (c *Controller) OnPowerResume() {
 	if c == nil || c.host == nil || c.host.AllowQuit() {
 		return
 	}
-	c.KeepAlive.mu.Lock()
-	c.KeepAlive.inBackground = false
-	c.KeepAlive.mu.Unlock()
-	meshconn.ResumeClientLinks()
+	c.returnToScreen()
 	c.SyncKeepAlive()
 	c.OnConnectionWake("power_resume")
 	c.host.RunUI(func() {
@@ -380,9 +380,17 @@ func (c *Controller) SyncKeepAlive() {
 		return
 	}
 	enabled := !c.host.AllowQuit() && c.host.BackgroundKeepAliveEnabled()
+	c.KeepAlive.mu.Lock()
+	staying, asleep := c.KeepAlive.staying, c.KeepAlive.asleep
+	c.KeepAlive.mu.Unlock()
 	activeConns := 0
-	if enabled {
+	if enabled && !asleep {
 		activeConns = c.host.ActiveRemoteHostConnectionCount()
+		if staying {
+			// A link lost for a moment must not end the stay: a suspended
+			// app could not dial again.
+			activeConns = max(activeConns, 1)
+		}
 	}
 	want := mobilekeepalive.Config{
 		Enabled:           enabled,

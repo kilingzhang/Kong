@@ -20,6 +20,11 @@ func TestRuntimeRestartFeedback(t *testing.T) {
 	if got := runtimeRestartFeedback(tx, true, false, true); got != tx.AgentRuntimeRestartDone() {
 		t.Fatalf("forced restart feedback = %q, want %q", got, tx.AgentRuntimeRestartDone())
 	}
+	for _, restarted := range []bool{false, true} {
+		if got := runtimeRestartFeedback(tx, restarted, true, true); got != tx.AgentRuntimeRestartKept() {
+			t.Fatalf("kept process feedback (restarted %v) = %q, want %q", restarted, got, tx.AgentRuntimeRestartKept())
+		}
+	}
 	if got := runtimeRestartFeedback(tx, false, false, false); got != tx.AgentRuntimeRestartNothing() {
 		t.Fatalf("nothing-to-restart feedback = %q, want %q", got, tx.AgentRuntimeRestartNothing())
 	}

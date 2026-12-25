@@ -265,6 +265,7 @@ func (t RemoteHostTarget) Key() string {
 
 // RemoteHostCaptureOptions is the effective capture configuration after clamping.
 type RemoteHostCaptureOptions struct {
+	// Target is what to show. A display without an ID is the main one.
 	Target       RemoteHostTarget      `json:"target"`
 	Mode         RemoteHostCaptureMode `json:"mode,omitempty"`
 	Codec        RemoteHostCodec       `json:"codec,omitempty"`
@@ -278,6 +279,9 @@ type RemoteHostCaptureOptions struct {
 	CaptureAudio bool                  `json:"capture_audio,omitempty"`
 	HDR          bool                  `json:"hdr,omitempty"`
 	Chroma444    bool                  `json:"chroma_444,omitempty"`
+	// Replaces is the session this one takes the place of. The host stops it
+	// once the new one has begun.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 // RemoteHostPipelineTiming breaks down end-to-end RemoteView glass-to-glass
@@ -505,6 +509,11 @@ const (
 	RemoteHostPrivacyCurtain   RemoteHostPrivacyMode = "curtain"
 	RemoteHostPrivacyScreenOff RemoteHostPrivacyMode = "screen_off"
 )
+
+// RemoteHostReleasePrivacyEscape is why control ended when the person at the
+// computer ended the privacy screen. The other side must not take control back
+// by itself.
+const RemoteHostReleasePrivacyEscape = "privacy_escape"
 
 // RemoteHostPrivacyState describes active privacy mode, host speaker mute, and guard status.
 type RemoteHostPrivacyState struct {

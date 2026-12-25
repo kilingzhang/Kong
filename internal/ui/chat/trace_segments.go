@@ -393,7 +393,7 @@ func GroupAgentTurnSegments(items []*AgentRenderItem, activeTurnID string) []Age
 func agentTraceItemHasBody(it *AgentRenderItem) bool {
 	switch it.Kind {
 	case "thought":
-		return strings.TrimSpace(it.ThoughtSummary) != "" || strings.TrimSpace(it.ThoughtText) != ""
+		return agentThoughtHasRenderableContent(it)
 	case "commentary", "assistant":
 		return strings.TrimSpace(it.Text) != ""
 	case "plan":
@@ -510,12 +510,12 @@ func (a *Controller) renderStepInlineMetaSummary(
 		tcCtrl := a.Host.ToolCards()
 		switch cmdKind {
 		case "search":
-			if n := tcCtrl.SearchMatchCount(tcItem.ItemKey, item.Output); n > 0 {
+			if n := tcCtrl.FoundCount(tcItem); n > 0 {
 				ui.Text(c, tx.AgentToolMatchCount(n)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "list_files":
-			if n := tcCtrl.ListEntriesCount(tcItem.ItemKey, item.Output); n > 0 {
+			if n := tcCtrl.FoundCount(tcItem); n > 0 {
 				ui.Text(c, tx.AgentToolItemCount(n)).FontSize(kit.FontCaption).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}

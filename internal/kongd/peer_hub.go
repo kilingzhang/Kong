@@ -22,12 +22,21 @@ type peerRemoteAttachKey struct {
 }
 
 type peerConnectedSession struct {
-	ctx  context.Context
-	cli  *kongrpc.Client
-	boot kongrpc.BootstrapOutput
+	cli *kongrpc.Client
 	// ended receives why the session cannot go on: the peer refused a
-	// reopen, or a refetch after a reset failed.
+	// reopen, or the hub is done with the peer.
 	ended chan error
+}
+
+// errPeerSessionOver ends a session the hub did not take over: the record
+// points at this server itself, or the peer was closed.
+var errPeerSessionOver = errors.New("peer session over")
+
+func (s *peerConnectedSession) end(err error) {
+	select {
+	case s.ended <- err:
+	default:
+	}
 }
 
 type peerEntry struct {
@@ -76,6 +85,14 @@ type peerCapabilityFlags struct {
 	translateReady bool
 	allowBorrow    bool
 	selfLoop       bool
+}
+
+// recordID names the peer. It stays the same for as long as the entry lives,
+// while the record around it changes.
+func (p *peerEntry) recordID() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.record.ID
 }
 
 // wakeSession nudges the session loop without blocking.
@@ -154,6 +171,7 @@ type peerHub struct {
 	clientRemoteSub  map[*clientState]map[peerRemoteAttachKey]struct{}
 	remoteSubLastSeq map[peerRemoteAttachKey]uint64
 	broadcast        meshBroadcastState
+	deviceSends      deviceListSends
 }
 
 func newPeerHub(s *Server) *peerHub {
@@ -208,6 +226,7 @@ func (h *peerHub) Stop() {
 	}
 	for _, p := range peers {
 		h.closePeer(p)
+		h.savePeerIndexCache(p)
 	}
 	h.server.transports.links.SetDevices(nil)
 }
@@ -218,9 +237,9 @@ func (h *peerHub) closePeer(p *peerEntry) {
 	}
 	p.mu.Lock()
 	p.closed = true
-	if p.idx.cacheSaveTimer != nil {
-		p.idx.cacheSaveTimer.Stop()
-		p.idx.cacheSaveTimer = nil
+	if p.idx.saveTimer != nil {
+		p.idx.saveTimer.Stop()
+		p.idx.saveTimer = nil
 	}
 	stop := p.stopSession
 	cli := p.client
@@ -359,11 +378,8 @@ func (h *peerHub) Reconcile() {
 	// The registry goes first, so new sessions find their links.
 	h.server.transports.links.SetDevices(devices)
 	for _, p := range toClose {
-		p.mu.RLock()
-		recID := p.record.ID
-		p.mu.RUnlock()
 		h.closePeer(p)
-		h.deletePeerIndexCache(recID)
+		h.deletePeerIndexCache(p.recordID())
 	}
 	for _, p := range toWake {
 		p.wakeSession()
@@ -455,13 +471,10 @@ func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 			continue
 		}
 		attempt = 0
-		if !h.handlePeerConnected(ctx, p, sess) {
+		endErr := h.waitPeerSessionEnd(ctx, p, sess, link)
+		if errors.Is(endErr, errPeerSessionOver) {
 			return
 		}
-		if !sess.cli.Connected() {
-			h.setPeerStreamDown(p, sess.cli, errors.New("events stream lost"))
-		}
-		endErr := h.waitPeerSessionEnd(ctx, p, sess, link)
 		h.handlePeerDisconnected(p, sess.cli, endErr)
 	}
 }
@@ -578,13 +591,14 @@ func (h *peerHub) setPeerDialFailed(p *peerEntry, err error) {
 	}
 }
 
-// handlePeerConnected installs a new session. It returns false when the
-// record turned out to point at this server itself; the record is removed.
-func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess *peerConnectedSession) bool {
-	boot := sess.boot
-
+// handlePeerConnected takes over a session with the peer's state: a new one,
+// or one whose events stream came back without the events it missed. It
+// returns false, with the session closed, when the peer is closed or its
+// record points at this server itself; such a record is removed. The peer's
+// events wait until it returns.
+func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, cli *kongrpc.Client, boot kongrpc.BootstrapOutput) bool {
 	if boot.ServerStatus.HostID != "" && strings.EqualFold(strings.TrimSpace(boot.ServerStatus.HostID), strings.TrimSpace(h.server.hostID)) {
-		sess.cli.Close(context.Background())
+		cli.Close(context.Background())
 		p.mu.Lock()
 		p.caps.selfLoop = true
 		p.online = false
@@ -608,11 +622,11 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		sess.cli.Close(context.Background())
+		cli.Close(context.Background())
 		return false
 	}
 	prevCli = p.client
-	p.client = sess.cli
+	p.client = cli
 	p.online = true
 	p.connecting = false
 	p.connectedAt = time.Now()
@@ -637,9 +651,11 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 	}
 	p.caps.capabilities = boot.ServerStatus.Capabilities
 	prevInstanceID := p.idx.lastInstanceID
-	needsResync := p.applyBootstrapIndexLocked(boot)
 	nextInstanceID := strings.TrimSpace(boot.ServerStatus.InstanceID)
 	sameInstance := prevInstanceID != "" && prevInstanceID == nextInstanceID
+	if nextInstanceID != "" {
+		p.idx.lastInstanceID = nextInstanceID
+	}
 	if len(boot.AccountLimits) > 0 {
 		p.accountLimits = kongproto.CloneProviderAccountLimits(boot.AccountLimits)
 	} else if prevInstanceID != "" && nextInstanceID != "" && !sameInstance {
@@ -665,20 +681,23 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 		peerSyncID = recID
 	}
 	p.mu.Unlock()
+	for _, reply := range bootstrapIndexReplies(boot) {
+		h.takePeerIndex(p, nextInstanceID, reply)
+	}
 
-	if prevCli != nil && prevCli != sess.cli {
+	if prevCli != nil && prevCli != cli {
 		go prevCli.Close(context.Background())
 	}
 	if h.server.agent != nil {
 		h.server.agent.PeerConnected(peerSyncID)
 	}
-	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
-	go func(cli *kongrpc.Client) {
+	go h.syncMeshProfileWithPeer(parent, peerSyncID, cli)
+	go func() {
 		if sshCard {
 			h.server.joinOverSSH(parent, cli, *bootCard, boot.ServerStatus.HostLabel)
 		}
-		h.syncDevicesWithPeer(parent, cli)
-	}(sess.cli)
+		h.syncDevicesWith(parent, cli)
+	}()
 	if bootCard != nil && h.server.transports.hosts != nil {
 		cardCopy := *bootCard
 		go func() {
@@ -687,18 +706,17 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 			}
 		}()
 	}
-	// Within one server instance, re-attach resumes after the last event
-	// seen, so nothing emitted while the session was down is lost.
-	h.reattachPeerSubscriptions(parent, p, sess.cli, sameInstance)
 	h.broadcastPeerDraftsSnapshot(recID, boot.Drafts)
-	if needsResync {
-		h.broadcastPeerAccountLimits(recID, boot.AccountLimits)
-		go h.resyncPeerAgentIndex(p, sess.cli)
-	} else {
-		h.schedulePeerIndexCacheSave(p)
-		h.broadcastPeerConnectedSnapshot(recID, boot)
+	if len(boot.Terminals) > 0 {
+		h.sendNodeEvent(recID, "terminal_index_changed", map[string]any{"terminals": boot.Terminals})
 	}
-	h.broadcastMeshNodesChanged()
+	h.broadcastPeerAccountLimits(recID, boot.AccountLimits)
+	go func() {
+		// Within one server instance, re-attach resumes after the last event
+		// seen, so nothing emitted while the session was down is lost.
+		h.reattachPeerSubscriptions(parent, p, cli, sameInstance)
+		h.broadcastMeshNodesChanged()
+	}()
 	return true
 }
 

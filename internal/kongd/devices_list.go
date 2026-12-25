@@ -13,7 +13,6 @@ import (
 
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 )
 
 // devicesModule holds this device's copy of the user's devices list
@@ -470,7 +469,7 @@ func (s *Server) devicesChanged(changed []kongproto.DeviceEntry, selfMembershipC
 	// Sessions run to the devices in the list: start the new ones, end the
 	// removed ones, and retry the ones that refused this device. A removed
 	// device hears of its removal before its session ends.
-	sent := hub.broadcastDevices(list.Devices)
+	sent := hub.broadcastDevices()
 	if removed == 0 {
 		hub.Reconcile()
 		return
@@ -649,57 +648,4 @@ func (s *Server) registerDevicesMethods() {
 		}
 		return kongproto.DevicesChangeOutput{Device: e, List: list.snapshot()}, nil
 	})
-}
-
-// syncDevicesWithPeer exchanges lists with a device whose session just came
-// up, so one that was off catches up in both directions.
-func (h *peerHub) syncDevicesWithPeer(ctx context.Context, cli *kongrpc.Client) {
-	if h == nil || h.server == nil || cli == nil {
-		return
-	}
-	list := h.server.devicesList()
-	var out kongproto.DevicesSyncOutput
-	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	in := kongproto.DevicesSyncInput{Devices: list.snapshot().Devices, Cards: h.server.deviceCards()}
-	if err := cli.Call(callCtx, kongproto.DevicesSyncMethod, in, &out); err != nil {
-		return
-	}
-	list.merge(out.Devices)
-	h.server.keepListedCards(out.Cards)
-}
-
-// broadcastDevices sends the list, with this device's cards, to every
-// device with a session up. A device that merges something new sends it on
-// in turn; merges converge, so the flood ends. The returned channel closes
-// when every send has finished.
-func (h *peerHub) broadcastDevices(devices []kongproto.DeviceEntry) <-chan struct{} {
-	done := make(chan struct{})
-	if h == nil || h.server == nil {
-		close(done)
-		return done
-	}
-	in := kongproto.DevicesSyncInput{Devices: devices, Cards: h.server.deviceCards()}
-	var wg sync.WaitGroup
-	defer func() {
-		go func() {
-			wg.Wait()
-			close(done)
-		}()
-	}()
-	for _, tgt := range h.meshProfileSyncTargets("") {
-		wg.Add(1)
-		go func(cli *kongrpc.Client) {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			var out kongproto.DevicesSyncOutput
-			if err := cli.Call(ctx, kongproto.DevicesSyncMethod, in, &out); err != nil {
-				return
-			}
-			h.server.devicesList().merge(out.Devices)
-			h.server.keepListedCards(out.Cards)
-		}(tgt.cli)
-	}
-	return done
 }

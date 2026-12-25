@@ -113,21 +113,33 @@ func (a *Controller) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx
 	}
 	services := c.Services()
 	tgt, hasTarget := agentStepPreviewTarget(projectRoot, item)
-	joinedDiff := agentJoinedStepDiff(item)
-	cmdText := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	outText := strings.TrimSpace(item.Output)
-	hasCommandCopy := item.Kind == "command" && (cmdText != "" || outText != "")
-	hasFileActions := hasTarget || (item.Kind == "file_change" && joinedDiff != "")
-	if !hasFileActions && !hasCommandCopy {
+	// A closed step may hold what its row does not say.
+	closed := item.DetailMeta.DetailTruncated
+	canCopyDiff := item.Kind == "file_change" && len(item.Changes) > 0 && (closed || agentJoinedStepDiff(item) != "")
+	canCopyCommand := item.Kind == "command" && strings.TrimSpace(item.Command) != ""
+	canCopyOutput := item.Kind == "command" && (closed || strings.TrimSpace(item.Output) != "")
+	if !hasTarget && !canCopyDiff && !canCopyCommand && !canCopyOutput {
 		return
+	}
+	sessionID := a.agentBlockSessionID(blockID)
+	copyOf := func(text func(*AgentRenderItem) string) {
+		a.withWholeStep(sessionID, item, func(step *AgentRenderItem) {
+			if s := strings.TrimSpace(text(step)); s != "" {
+				services.WriteClipboard(s)
+			}
+		})
 	}
 
 	canReveal := a.gwMgr.CanOpenInLocalHostShell(a.FileServerID(blockID, tgt.Path))
 	el.ContextMenu(func(menu *ui.Menu) {
 		if hasTarget {
 			if menu.Item(tx.FilePreviewOpenSplit()).Chosen() {
-				a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
-				services.Invalidate()
+				a.withWholeStep(sessionID, item, func(step *AgentRenderItem) {
+					if tgt, ok := agentStepPreviewTarget(projectRoot, step); ok {
+						a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
+						services.Invalidate()
+					}
+				})
 			}
 			if canReveal && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() {
 				if a.Host.RuntimeReady() {
@@ -138,18 +150,14 @@ func (a *Controller) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx
 				services.WriteClipboard(tgt.Path)
 			}
 		}
-		if item.Kind == "file_change" && joinedDiff != "" {
-			if menu.Item(tx.AgentCopyDiff()).Chosen() {
-				services.WriteClipboard(joinedDiff)
-			}
+		if canCopyDiff && menu.Item(tx.AgentCopyDiff()).Chosen() {
+			copyOf(agentJoinedStepDiff)
 		}
-		if item.Kind == "command" {
-			if cmdText != "" && menu.Item(tx.AgentCopyCommand()).Chosen() {
-				services.WriteClipboard(cmdText)
-			}
-			if outText != "" && menu.Item(tx.AgentCopyOutput()).Chosen() {
-				services.WriteClipboard(outText)
-			}
+		if canCopyCommand && menu.Item(tx.AgentCopyCommand()).Chosen() {
+			copyOf(func(step *AgentRenderItem) string { return agentproto.UnwrapShellCommand(step.Command) })
+		}
+		if canCopyOutput && menu.Item(tx.AgentCopyOutput()).Chosen() {
+			copyOf(func(step *AgentRenderItem) string { return step.Output })
 		}
 	})
 }
@@ -225,6 +233,9 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 		pv.ScrollAnchor.DisclosureAnimating = true
 	}
 	a.attachAgentStepContextMenu(stepCol, c, tx, blockID, projectRoot, item)
+	if hasDetail {
+		loadAheadOnScreen(stepCol, pv, item)
+	}
 
 	stepCol.Children(func() {
 		var stepLiveMs int64
@@ -259,7 +270,7 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 				})
 			})
 			if stepProg < 0.999 {
-				clip.ClipY().Height(max(0, stepProg) * inner.LayoutBounds().H).Opacity(max(0, min(1, stepProg))).IgnoreInput(!stepExpanded)
+				pv.clipDisclosure(clip, inner, stepProg).Opacity(max(0, min(1, stepProg))).IgnoreInput(!stepExpanded)
 			}
 		}
 	})

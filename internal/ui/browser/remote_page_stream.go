@@ -43,6 +43,10 @@ func (p *RemotePage) bindStream(gen uint64, stream *kongrpc.RemoteHostStream) {
 			}
 			p.leaseID = ""
 			p.syncInteraction()
+			if reason == kongproto.RemoteHostReleasePrivacyEscape {
+				p.fail(gen, RemoteFailEndedThere, "")
+				return
+			}
 			if reason != "revoked" {
 				p.acquireControl(gen)
 			}

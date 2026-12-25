@@ -2,177 +2,79 @@ package kongrpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"kong/internal/kongproto"
-	"maps"
-	"net/http"
+	"fmt"
+	"io"
 	"strings"
 	"time"
+
+	"kong/internal/kongproto"
 )
 
-// ClientBootstrapOptions configures server.bootstrap payload slimming and
-// conditional cache-hit / delta catch-up on connect and after a reset.
-type ClientBootstrapOptions struct {
-	OmitArchived       bool
-	OmitMutationIndex  bool
-	KnownIndexRevision uint64
-	KnownInstanceID    string
-	KnownPeerRevisions map[string]kongproto.PeerIndexCursor
-	// NeedLegacyDevicePreferences requests the one-time pre-migration MeshProfile
-	// snapshot used to adopt per-device settings on this installation.
-	NeedLegacyDevicePreferences bool
+// A client with ClientOptions.Bootstrap has the server's state: it gets the
+// whole of it when its events stream opens without the events before it, and
+// every change after that as an event. The request travels with the open and
+// the reply right behind the welcome, so having the state costs no round trip
+// of its own, and nothing the server says later can overtake it.
+
+// dataTicketLife is how long the tickets that came with the state are used,
+// a little less than the server honours them.
+const dataTicketLife = 12 * time.Second
+
+// bootstrapInput is the request for the state, as of now.
+func (c *Client) bootstrapInput() BootstrapInput {
+	in := c.opts.Bootstrap()
+	if !in.PeerOnly && !strings.HasPrefix(c.endpoint, "unix://") && c.opts.CustomDial == nil {
+		in.WantDataTickets = true
+	}
+	return in
 }
 
-// SetNeedLegacyDevicePreferences controls whether later bootstraps ask the
-// server for the one-time per-device settings migration snapshot.
-func (c *Client) SetNeedLegacyDevicePreferences(need bool) {
-	if c == nil {
-		return
-	}
-	c.needLegacyDevicePrefs.Store(need)
-}
-
-// RecordAgentIndexRevision updates the client's cached AgentIndex revision so
-// later Bootstrap calls can skip or delta-catch-up an index.
-func (c *Client) RecordAgentIndexRevision(rev uint64) {
-	if c == nil || rev == 0 {
-		return
-	}
-	c.mu.Lock()
-	if rev > c.lastIndexRev {
-		c.lastIndexRev = rev
-	}
-	c.mu.Unlock()
-}
-
-// RecordPeerAgentIndexRevision updates the client's cached watermark for one
-// mesh peer so later Bootstrap calls skip unchanged peer indexes
-// or receive compact deltas inside MeshNodes.
-func (c *Client) RecordPeerAgentIndexRevision(nodeID, instanceID string, rev uint64) {
-	id := strings.TrimSpace(nodeID)
-	inst := strings.TrimSpace(instanceID)
-	if c == nil || id == "" || inst == "" || rev == 0 {
-		return
-	}
-	c.mu.Lock()
-	if c.lastPeerRevs == nil {
-		c.lastPeerRevs = make(map[string]kongproto.PeerIndexCursor)
-	}
-	prev := c.lastPeerRevs[id]
-	if prev.InstanceID != inst || rev > prev.Revision {
-		c.lastPeerRevs[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
-	}
-	c.mu.Unlock()
-}
-
-func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, error) {
+// readBootstrap reads the state that comes next on the stream.
+func (r *eventsReader) readBootstrap() (BootstrapOutput, error) {
 	var out BootstrapOutput
-	var in *BootstrapInput
-	c.mu.Lock()
-	wantTickets := c.opts.WantDataTickets || (!strings.HasPrefix(c.endpoint, "unix://") && c.opts.CustomDial == nil)
-	lite := c.opts.LiteBootstrap
-	omitArch := c.opts.Bootstrap.OmitArchived
-	knownInst := c.lastInstanceID
-	knownRev := c.lastIndexRev
-	if knownInst == "" && c.opts.Bootstrap.KnownInstanceID != "" {
-		knownInst = strings.TrimSpace(c.opts.Bootstrap.KnownInstanceID)
-		knownRev = c.opts.Bootstrap.KnownIndexRevision
+	frame := struct {
+		Type  string           `json:"type"`
+		Reply *BootstrapOutput `json:"reply"`
+	}{Reply: &out}
+	if err := r.dec.Decode(&frame); err != nil {
+		return out, r.failure(err)
 	}
-	var knownPeers map[string]kongproto.PeerIndexCursor
-	if len(c.lastPeerRevs) > 0 {
-		knownPeers = maps.Clone(c.lastPeerRevs)
-	} else if len(c.opts.Bootstrap.KnownPeerRevisions) > 0 {
-		knownPeers = maps.Clone(c.opts.Bootstrap.KnownPeerRevisions)
+	if frame.Type != kongproto.EventsFrameBootstrap || frame.Reply == nil {
+		return out, errors.New("events stream: the state did not follow the welcome")
 	}
-	needLegacy := c.needLegacyDevicePrefs.Load()
-	c.mu.Unlock()
-	if wantTickets || lite || omitArch || (knownRev > 0 && knownInst != "") || len(knownPeers) > 0 || needLegacy {
-		in = &BootstrapInput{
-			WantDataTickets:             wantTickets,
-			Lite:                        lite,
-			OmitArchived:                omitArch,
-			KnownIndexRevision:          knownRev,
-			KnownInstanceID:             knownInst,
-			KnownPeerRevisions:          knownPeers,
-			NeedLegacyDevicePreferences: needLegacy,
-		}
+	// The decoder keeps a buffer as large as the largest value it has read,
+	// and no event comes near the size of the state.
+	r.dec = json.NewDecoder(io.MultiReader(r.dec.Buffered(), r.frames))
+	return out, nil
+}
+
+// askBootstrap asks for the state in a request of its own: after the stream
+// lost events while it was up, and when the server is of version 0.2.69-beta.6
+// or older, which does not send it with the welcome.
+func (c *Client) askBootstrap(ctx context.Context) (BootstrapOutput, error) {
+	var out BootstrapOutput
+	if err := c.Call(ctx, "server.bootstrap", c.bootstrapInput(), &out); err != nil {
+		return out, fmt.Errorf("server state: %w", err)
 	}
-	err := c.Call(ctx, "server.bootstrap", in, &out)
-	if err != nil && !lite {
-		var apiErr *kongproto.APIError
-		if errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeTooLarge || apiErr.Status == http.StatusRequestEntityTooLarge) {
-			var liteOut BootstrapOutput
-			liteErr := c.Call(ctx, "server.bootstrap", &BootstrapInput{
-				WantDataTickets:             wantTickets,
-				Lite:                        true,
-				OmitArchived:                omitArch,
-				KnownIndexRevision:          knownRev,
-				KnownInstanceID:             knownInst,
-				NeedLegacyDevicePreferences: needLegacy,
-			}, &liteOut)
-			if liteErr == nil {
-				out, err = liteOut, nil
-			}
-		}
-	}
-	if err != nil {
-		return out, err
-	}
-	now := time.Now()
+	return out, nil
+}
+
+// takeBootstrap notes what the client itself needs of the state and hands it
+// to the client's owner.
+func (c *Client) takeBootstrap(out BootstrapOutput) {
+	expires := time.Now().Add(dataTicketLife)
 	c.mu.Lock()
 	c.status = out.ServerStatus
-	if inst := strings.TrimSpace(out.ServerStatus.InstanceID); inst != "" {
-		if c.lastInstanceID != "" && c.lastInstanceID != inst {
-			c.lastIndexRev = 0
-		}
-		c.lastInstanceID = inst
-	}
-	if !out.AgentIndexUnchanged {
-		if n := len(out.AgentIndexDeltas); n > 0 {
-			if rev := out.AgentIndexDeltas[n-1].Revision; rev > c.lastIndexRev {
-				c.lastIndexRev = rev
-			}
-		} else if out.AgentIndex.Revision > 0 {
-			c.lastIndexRev = out.AgentIndex.Revision
-		}
-	}
-	if len(out.MeshNodes) > 0 {
-		if c.lastPeerRevs == nil {
-			c.lastPeerRevs = make(map[string]kongproto.PeerIndexCursor, len(out.MeshNodes))
-		}
-		for _, node := range out.MeshNodes {
-			if node.IsIngress {
-				continue
-			}
-			id := strings.TrimSpace(node.ID)
-			inst := strings.TrimSpace(node.InstanceID)
-			if id == "" || inst == "" {
-				continue
-			}
-			switch {
-			case node.AgentIndexUnchanged:
-				if prev, ok := knownPeers[id]; ok && prev.InstanceID == inst && prev.Revision > 0 {
-					c.lastPeerRevs[id] = prev
-				}
-			case len(node.AgentIndexDeltas) > 0:
-				rev := node.AgentIndexDeltas[len(node.AgentIndexDeltas)-1].Revision
-				if rev > 0 {
-					c.lastPeerRevs[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
-				}
-			case node.AgentIndex.Revision > 0:
-				c.lastPeerRevs[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: node.AgentIndex.Revision}
-			}
-		}
-	}
 	if out.State.Revision >= c.state.Revision {
 		c.state = out.State
 	}
-	if len(out.DataTickets) > 0 {
-		exp := now.Add(12 * time.Second)
-		for tid, tok := range out.DataTickets {
-			c.dataTickets[tid] = cachedDataTicket{token: tok, expiresAt: exp}
-		}
+	for id, token := range out.DataTickets {
+		c.dataTickets[id] = cachedDataTicket{token: token, expiresAt: expires}
 	}
 	c.mu.Unlock()
-	return out, nil
+	if c.opts.OnBootstrap != nil {
+		c.opts.OnBootstrap(c, out)
+	}
 }

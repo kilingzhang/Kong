@@ -112,10 +112,11 @@ func TestDecodeSessionUpdateAllKinds(t *testing.T) {
 		},
 		{
 			name:     "available_commands_update",
-			raw:      `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review"},{"name":"/compact"},{"name":"review"}]}`,
+			raw:      `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":" Review changes ","input":{"hint":"branch"}},{"name":"/compact"},{"name":"review"}]}`,
 			wantKind: "available_commands_update",
 			check: func(t *testing.T, ev SessionUpdateEvent) {
-				if !slices.Equal(ev.(AvailableCommandsUpdate).Commands, []string{"/review", "/compact"}) {
+				want := []AvailableCommand{{Name: "/review", Description: "Review changes", InputHint: "branch"}, {Name: "/compact"}}
+				if !slices.Equal(ev.(AvailableCommandsUpdate).Commands, want) {
 					t.Fatalf("cmds = %+v", ev)
 				}
 			},

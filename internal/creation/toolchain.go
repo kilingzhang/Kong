@@ -17,6 +17,7 @@ import (
 
 	"github.com/ulikunitz/xz"
 	"kong/internal/kongproto"
+	"kong/internal/silence"
 	"kong/internal/workshopslot"
 )
 
@@ -70,6 +71,10 @@ func ResolveToolchain(stateDir string) ResolvedToolchain {
 	tc.Ready = true
 	return tc
 }
+
+// archiveSilence is how long the download of an archive may go without data
+// before it fails. The whole of it takes as long as the line needs.
+const archiveSilence = time.Minute
 
 type progressReader struct {
 	r     io.Reader
@@ -138,12 +143,14 @@ func obtainVerifiedArchiveWithClient(ctx context.Context, p verifiedArchiveFetch
 		}
 	}
 
+	ctx, heard, stop := silence.Watch(ctx, archiveSilence)
+	defer stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", false, &archiveDownloadError{err: err}
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Minute}
+		hc = &http.Client{}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -161,9 +168,9 @@ func obtainVerifiedArchiveWithClient(ctx context.Context, p verifiedArchiveFetch
 	}
 	defer f.Close()
 
-	var body io.Reader = resp.Body
+	body := silence.Reader(resp.Body, heard)
 	if maxBytes > 0 {
-		body = io.LimitReader(resp.Body, maxBytes+1)
+		body = io.LimitReader(body, maxBytes+1)
 	}
 	h := sha256.New()
 	pr := &progressReader{r: body, total: resp.ContentLength, cb: progress}

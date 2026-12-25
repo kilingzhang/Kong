@@ -11,6 +11,7 @@ import (
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,9 +62,11 @@ type chatTurnSegState struct {
 	turnHovered              bool
 	isLatestTurn             bool
 	turnGroupKey             string
+	bounds                   func() ui.Rect // where the turn itself stands
 	pinStageFrom             int
 	pinStageMinH             float32
 	segIdx                   *int
+	parts                    displayTurnLoopState // where the parts of this turn stand
 	prev                     []AgentTurnSegment
 	seenTraceKeys            map[string]int
 	seenAnswered             map[string]bool
@@ -161,7 +164,12 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 		clear(pv.MdLayout.selectedTurnKeys)
 		pv.ScrollAnchor.ScrollMoving = false
 		pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
-		pv.MdLayout.clearTurnHeightCache()
+		pv.MdLayout.showOtherChat()
+		clear(pv.ScrollAnchor.turnMounts)
+		// The height of the chat before says nothing about this one, and while
+		// there is none, only the turns in view are drawn.
+		pv.ScrollAnchor.LastMaxY = 0
+		pv.ScrollAnchor.atBottomOf = ""
 	} else {
 		if pv.ScrollAnchor.StreamRevealFrames > 0 {
 			pv.ScrollAnchor.StreamRevealFrames--
@@ -179,6 +187,10 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 				pv.ScrollAnchor.HoldScrollFrames = 30
 			}
 		}
+	}
+	if sv.Truncated {
+		// Older turns come in above these, which must not move for them.
+		pv.ScrollAnchor.atBottomOf = sess.ID
 	}
 	pv.MdLayout.textWasWritten = sessionChanged || sv.Hydration.LoadedContentSeq > pv.ScrollAnchor.LastContentSeq
 	prevScrollY := pv.Scroll.Y
@@ -366,7 +378,7 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 				}
 			}
 			row := ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, sidePad+lane.InsetEnd, bottomPad, sidePad+lane.InsetStart)
-			if sess.IsBotChat() {
+			if sess.IsBotChat() || pv.ScrollAnchor.atBottomOf == sess.ID {
 				row.MinHeight(pv.MdLayout.ChatViewportBounds.H).AlignItems(ui.End)
 			}
 			gap := float32(14)
@@ -466,6 +478,7 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 			pv.MdLayout.turnCollapseDefer = 1
 		}
 		pv.ScrollAnchor.LastMaxY = sc.MaxY
+		pv.scrollAlong(cc, pv.keepPlaceOnMount(cc, r.Y))
 		if pv.ScrollAnchor.prependAnchor {
 			if !sc.Active() {
 				delta := sc.MaxY - pv.ScrollAnchor.prependAnchorMaxY
@@ -483,20 +496,8 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 				a.ApplyAgentOlderTurns(sessID, *pending)
 			})
 			cc.Invalidate()
-		} else if !sessionChanged && sc.MaxY > 0 && prevMaxY > 0 &&
-			!pv.Creating.PinnedBottom && !pv.ScrollAnchor.PinnedTopFollow && sv.Truncated && !sv.OlderPull.OlderBusy && sv.OlderPull.PendingOlder == nil && !sv.OlderPull.OlderError &&
-			!sv.OlderAutoDeferred() && !a.AgentOlderUnsupported(sess.ID, sv) {
-			olderPrefetchMargin := max(float32(480), pv.ScrollAnchor.LastViewportH*0.75)
-			atTop := sc.Y <= 0.5 && !sc.Active()
-			scrollingUpNearTop := !holdingDisclosure &&
-				sc.Y <= olderPrefetchMargin &&
-				rc.prevScrollY > sc.Y+0.5 &&
-				sc.MaxY >= prevMaxY-0.5
-			if atTop || scrollingUpNearTop {
-				// Prefetch older turns as the user scrolls toward the top (or lands
-				// at the top) without mutating Scroll.Y while scrolling is active.
-				a.agentLoadOlderSessionWithMode(sess.ID, !atTop)
-			}
+		} else if !sessionChanged && !holdingDisclosure && !pv.ScrollAnchor.PinnedTopFollow {
+			a.keepHistoryAhead(sess.ID, sv, sc.Y, r.H)
 		}
 		if !pv.MdLayout.ResizeFreeze.frozen {
 			if !pv.ScrollAnchor.PinnedTopFollow && pv.Creating.PinnedBottom && !sc.Active() && !holdingDisclosure && !pv.MdLayout.HasChatSelection && ((sc.MaxY > sc.Y+0.5) || (viewportShrank && sc.MaxY > 0)) {
@@ -513,6 +514,7 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 		}
 	})
 	scroll.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		a.loadStepsOnScreen(sess.ID, sv, pv)
 		applyAgentDisclosureScrollAnchor(c, pv)
 		a.applyChatPanePinTopAnchor(c, pv, rc, r)
 	})
@@ -640,22 +642,8 @@ func (a *Controller) renderChatPaneDisplayTurns(
 	if n := len(displayTurns); n > 0 && !sess.IsBotChat() {
 		holdNewestMessage(pv, sess.ID, sv.ActiveTurnID, displayTurns[n-1])
 	}
-	if pv.MdLayout.turnElementKeys == nil {
-		pv.MdLayout.turnElementKeys = make(map[uint64]string, len(displayTurns))
-	} else {
-		clear(pv.MdLayout.turnElementKeys)
-	}
+	pv.MdLayout.beginTurns(len(displayTurns))
 	if len(displayTurns) > 0 {
-		if pv.MdLayout.seenTurnKeys == nil {
-			pv.MdLayout.seenTurnKeys = make(map[string]int, len(displayTurns))
-		} else {
-			clear(pv.MdLayout.seenTurnKeys)
-		}
-		if pv.MdLayout.seenTraceKeys == nil {
-			pv.MdLayout.seenTraceKeys = make(map[string]int, len(displayTurns))
-		} else {
-			clear(pv.MdLayout.seenTraceKeys)
-		}
 		seenTurnKeys := pv.MdLayout.seenTurnKeys
 		seenTraceKeys := pv.MdLayout.seenTraceKeys
 		segIdx := 0
@@ -672,11 +660,11 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			collapseMinTurns = 6
 			keepEdges = 1
 		}
-		canVirt := len(displayTurns) > collapseMinTurns &&
-			pv.Citations.citationPendingReveal == nil &&
-			pv.Citations.CitationHighlight.MessageID == "" &&
-			!pv.ItemReveal.active() &&
-			!pv.ScrollAnchor.prependAnchor
+		longTurn := slices.ContainsFunc(displayTurns, func(turn []AgentTurnSegment) bool { return len(turn) > 2*turnPartSize })
+		revealing := pv.Citations.citationPendingReveal != nil ||
+			pv.Citations.CitationHighlight.MessageID != "" ||
+			pv.ItemReveal.active()
+		canVirt := (len(displayTurns) > collapseMinTurns || longTurn) && !revealing
 		effectiveScrollY := pv.Scroll.Y
 		seededInitial := false
 		if canVirt && pv.ScrollAnchor.LastMaxY <= 0 {
@@ -684,7 +672,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			seededInitial, seededY = seedEstimatedTurnHeights(seedTurnHeightOpts{
 				pv: pv, sv: sv, displayTurns: displayTurns,
 				colW: rc.ColMaxW, viewH: viewH, bottomPad: bottomPad,
-				overscan: overscan, keepEdges: keepEdges, seenKeys: seenTurnKeys, gap: turnGap,
+				overscan: overscan, keepEdges: keepEdges, seenKeys: seenTurnKeys, gap: turnGap, segmentGap: segmentGap,
 			})
 			if seededInitial {
 				effectiveScrollY = seededY
@@ -693,11 +681,16 @@ func (a *Controller) renderChatPaneDisplayTurns(
 		} else if effectiveScrollY > pv.ScrollAnchor.LastMaxY {
 			effectiveScrollY = pv.ScrollAnchor.LastMaxY
 		}
+		pv.ScrollAnchor.view = paneTurnsView{
+			h: viewH, drawAll: revealing,
+			holds: rc.flags.sessionChanged || rc.flags.holdingDisclosure,
+		}
 		bandTop := effectiveScrollY - overscan
 		bandBot := effectiveScrollY + viewH + overscan
 		collapseHysteresis := max(float32(240), viewH*0.25)
 		contentChanged := pv.ScrollAnchor.LastContentSeq != sv.ContentSeq
-		deferLiveCollapse := pv.MdLayout.turnCollapseDefer > 0 || rc.flags.holdingDisclosure
+		// What is on screen stays while older turns come in above it.
+		deferLiveCollapse := pv.MdLayout.turnCollapseDefer > 0 || rc.flags.holdingDisclosure || pv.ScrollAnchor.prependAnchor
 		if rc.flags.holdingDisclosure {
 			pv.MdLayout.turnCollapseDefer = 1
 		} else if pv.MdLayout.turnCollapseDefer > 0 {
@@ -708,7 +701,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			bandBot:               bandBot,
 			collapseTop:           bandTop - collapseHysteresis,
 			collapseBot:           bandBot + collapseHysteresis,
-			estY:                  18,
+			estY:                  turnsTop,
 			keepEdges:             keepEdges,
 			totalTurns:            len(displayTurns),
 			canCollapse:           canVirt && (pv.ScrollAnchor.LastMaxY > 0 || seededInitial),
@@ -741,6 +734,9 @@ func (a *Controller) renderChatPaneDisplayTurns(
 					}
 					pv.turnMinimapY = append(pv.turnMinimapY, turnY)
 				}
+				if loopSt.canCollapse {
+					pv.MdLayout.expectTurn(turnGroupKey, turn, rc.ColMaxW, segmentGap)
+				}
 				prevState := pv.MdLayout.turnVirtState[turnGroupKey]
 				if cachedH, collapse := shouldCollapseDisplayTurn(pv, sv, turn, turnGroupKey, turnIdx, &loopSt); collapse {
 					ui.Box(c.Key("turn-ph-" + turnGroupKey)).FillWidth().Height(cachedH).Shrink(0)
@@ -771,6 +767,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 				if pinStageFrom == 0 && stageH > 0 {
 					turnCol.MinHeight(stageH)
 				}
+				pv.noteTurnMount(turnGroupKey, prevState, turnCol)
 				turnHovered := !pv.ScrollAnchor.ScrollMoving && !pv.MdLayout.ResizeFreeze.frozen && turnCol.Hovered()
 				var prevTurn []AgentTurnSegment
 				if turnIdx > 0 {
@@ -785,9 +782,11 @@ func (a *Controller) renderChatPaneDisplayTurns(
 						turnHovered:              turnHovered,
 						isLatestTurn:             isLatestTurn,
 						turnGroupKey:             turnGroupKey,
+						bounds:                   turnCol.LayoutBounds,
 						pinStageFrom:             pinStageFrom,
 						pinStageMinH:             stageH,
 						segIdx:                   &segIdx,
+						parts:                    loopSt.forParts(len(turn), segmentGap),
 						prev:                     prevTurn,
 						seenTraceKeys:            seenTraceKeys,
 						seenAnswered:             seenAnswered,
@@ -938,20 +937,26 @@ func (a *Controller) renderChatPaneTurnSegments(
 			renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
 		}
 	}
+	renderParts := func(from, to int) {
+		a.renderTurnParts(c, rc, turnPartsArgs{
+			turn: turn, st: st, from: from, to: to, segIdx: &segIdx,
+			draw: func(pos int) { renderSeg(pos, turn[pos]) },
+			skip: func(seg AgentTurnSegment) {
+				if agentSegmentAnswerReady(seg.AnswerItem) {
+					seenAnswerInTurn = true
+					lastAssistantInterrupted = seg.AnswerItem.Status == "interrupted"
+				}
+			},
+		})
+	}
 	if st.pinStageFrom > 0 && st.pinStageMinH > 0 {
-		for pos := 0; pos < st.pinStageFrom; pos++ {
-			renderSeg(pos, turn[pos])
-		}
+		renderParts(0, st.pinStageFrom)
 		ui.Column(c.Key("turn-pin-stage-" + st.turnGroupKey)).FillWidth().MinWidth(0).Gap(10).MinHeight(st.pinStageMinH).Children(func() {
-			for pos := st.pinStageFrom; pos < len(turn); pos++ {
-				renderSeg(pos, turn[pos])
-			}
+			renderParts(st.pinStageFrom, len(turn))
 			renderStopped()
 		})
 	} else {
-		for pos, seg := range turn {
-			renderSeg(pos, seg)
-		}
+		renderParts(0, len(turn))
 		renderStopped()
 	}
 	*st.segIdx = segIdx

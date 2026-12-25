@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"kong/internal/testrpc"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 
 	"kong/internal/client/screenapp"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -382,3 +384,40 @@ func (a *fakeScreenApp) Show()                    { a.shown++ }
 func (a *fakeScreenApp) ToggleMiniMonitor()       { a.minimon++ }
 func (a *fakeScreenApp) Close()                   { a.closed = true }
 func (a *fakeScreenApp) Report() screenapp.Report { return a.report }
+
+// fakeHostStreams answers media streams as a host does. started gets the
+// capture that a stream begins, message every text the viewer sends on it.
+func fakeHostStreams(started func(kongproto.RemoteHostCaptureOptions), message func(*kongrpc.WSConn, []byte)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/host/stream" {
+			http.NotFound(w, r)
+			return
+		}
+		var opts kongproto.RemoteHostCaptureOptions
+		if json.Unmarshal([]byte(r.URL.Query().Get("start")), &opts) == nil && started != nil {
+			started(opts)
+		}
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		cfg, _ := json.Marshal(map[string]any{
+			"type": "stream.config", "session_id": "rhs-test", "codec": kongproto.RemoteHostCodecJPEG, "fps": 30,
+		})
+		if ws.WriteText(cfg) != nil {
+			return
+		}
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op == kongrpc.WsOpText && message != nil {
+				message(ws, raw)
+			}
+		}
+	})
+}

@@ -439,7 +439,7 @@ func TestAntigravityWatchdogSteerSilenceAndPendingGuard(t *testing.T) {
 	// #45928: steering a silent turn must NOT reset lastActivityNano.
 	oldNano := time.Now().Add(-10 * time.Minute).UnixNano()
 	ts.lastActivityNano.Store(oldNano)
-	_, _, steered, sErr := drv.steerAntigravityTurn(ctx, curSess, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "check in"})
+	_, _, steered, sErr := drv.steerAntigravityTurn(ctx, curSess, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "check in"}, nil)
 	if sErr != nil || !steered {
 		t.Fatalf("steerAntigravityTurn = (steered=%v, err=%v)", steered, sErr)
 	}
@@ -463,7 +463,7 @@ func TestAntigravityWatchdogSteerSilenceAndPendingGuard(t *testing.T) {
 	for time.Now().Before(deadline) && svc.PendingCountForSession(sess.ID) == 0 {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, _, _, declineErr := drv.steerAntigravityTurn(ctx, curSess, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "while waiting"}); declineErr == nil {
+	if _, _, _, declineErr := drv.steerAntigravityTurn(ctx, curSess, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "while waiting"}, nil); declineErr == nil {
 		t.Fatal("expected steer declined while permission/question is pending")
 	}
 	svc.CancelPendingRequestsForSession(sess.ID, "cancelled")

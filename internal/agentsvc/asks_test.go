@@ -313,10 +313,19 @@ func TestHaveAnotherAgentCheck(t *testing.T) {
 	w := newAskWorld(t)
 	lead := w.root("Fix login")
 	w.end(lead.ID, "Fixed: the token now refreshes.", "completed")
+	if _, _, _, err := w.svc.store.UpdateSessionAny(lead.ID, false, func(st *agentproto.Session) bool {
+		st.Issue = &agentproto.IssueBinding{IssueRef: agentproto.IssueRef{Device: "dev", ID: "i1"}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	checker, err := w.svc.CheckReply(context.Background(), lead.ID, &agentproto.ExecutionProfile{Driver: agentproto.EngineCodex, Model: "gpt-5.3-codex"})
 	if err != nil {
 		t.Fatalf("CheckReply: %v", err)
+	}
+	if checker.Issue != nil {
+		t.Errorf("a chat that only checks a reply works on the task %+v", checker.Issue)
 	}
 	if checker.RuntimeMode != lead.RuntimeMode || checker.Lineage.SpawnedBySessionID != lead.ID {
 		t.Fatalf("expected a checker in the session's mode %q spawned by it, got mode=%q lineage=%+v", lead.RuntimeMode, checker.RuntimeMode, checker.Lineage)

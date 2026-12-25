@@ -25,6 +25,7 @@ import (
 	worktreeui "kong/internal/ui/chat/worktree"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/explorer"
+	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/ui/remotedesktop"
@@ -168,6 +169,7 @@ type appFeatureSubsystems struct {
 	sidebar          *sidebarui.Controller
 	bots             *botsui.Controller
 	room             *roomui.Controller
+	issues           *issuesui.Controller
 	botNotices       botNoticeState
 	phoneAlerts      phoneAlertState
 	healthReports    *healthreport.Reporter

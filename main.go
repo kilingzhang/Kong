@@ -18,6 +18,7 @@ import (
 	"kong/internal/ui/chat/wireinspector"
 	creationui "kong/internal/ui/creation"
 	devicesui "kong/internal/ui/devices"
+	issuesui "kong/internal/ui/issues"
 	"kong/internal/ui/kit"
 	overviewui "kong/internal/ui/overview"
 	settingsui "kong/internal/ui/settings"
@@ -474,36 +475,43 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 	if !hasSafeInsets {
 		return
 	}
-	if !a.wsCtrl().NavA.CompactWorkspace && !a.collapsed {
-		sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
-		if sidebarSurface.A > 0 {
-			sideW := a.wsCtrl().EffectiveSidebarWidth(max(0, contentW))
-			edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
-			drawBand := func(key string, topBand bool) {
-				bandH := safeBottom
-				if topBand {
-					bandH = safeTop
-				}
-				if bandH <= 0 {
-					return
-				}
-				band := ui.Box(c.Key(key)).Absolute().Left(0).Width(safeLeft + sideW).Height(bandH).Background(sidebarSurface).IgnoreInput(true)
-				if topBand {
-					band.Top(0)
-				} else {
-					band.Bottom(0)
-				}
-				if edge.A > 0 {
-					band.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
-				}
-			}
-			drawBand("sidebar-safe-top", true)
-			drawBand("sidebar-safe-bottom", false)
-			if safeLeft > 0 {
-				ui.Box(c.Key("sidebar-safe-side")).Absolute().Left(0).Top(safeTop).Bottom(safeBottom).
-					Width(safeLeft).Background(sidebarSurface).IgnoreInput(true)
-			}
+	if a.wsCtrl().NavA.CompactWorkspace {
+		return
+	}
+	surface, _, _, _ := a.mainSurfaces(t, p)
+	if surface.A == 0 {
+		return
+	}
+	edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
+	// The column on the left edge and the list beside it go on under the
+	// screen's rounded corners, each in its own color.
+	band := func(key string, x, w, h float32, top, shaded bool) {
+		if h <= 0 || w <= 0 {
+			return
 		}
+		el := ui.Box(c.Key(key)).Absolute().Left(x).Width(w).Height(h).Background(surface).IgnoreInput(true)
+		if top {
+			el.Top(0)
+		} else {
+			el.Bottom(0)
+		}
+		if edge.A > 0 {
+			el.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
+		}
+		if shaded {
+			el.Children(func() { ui.Box(c.Key("shade")).Absolute().Fill().Background(workspace.SideColumnShade(t.Dark)) })
+		}
+	}
+	column := safeLeft + a.wsCtrl().SideColumnTaken()
+	list := a.wsCtrl().SideWidth(max(0, contentW)) - a.wsCtrl().SideColumnTaken()
+	band("side-safe-top", 0, column, safeTop, true, true)
+	band("side-safe-bottom", 0, column, safeBottom, false, true)
+	band("sidebar-safe-top", column, list, safeTop, true, false)
+	band("sidebar-safe-bottom", column, list, safeBottom, false, false)
+	if safeLeft > 0 {
+		ui.Box(c.Key("side-safe-left")).Absolute().Left(0).Top(safeTop).Bottom(safeBottom).Width(safeLeft).Background(surface).IgnoreInput(true).Children(func() {
+			ui.Box(c.Key("shade")).Absolute().Fill().Background(workspace.SideColumnShade(t.Dark))
+		})
 	}
 }
 
@@ -614,7 +622,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 				}
 			})
 		}
-		a.wsCtrl().RenderContentSlot(c, t, p, m, h, 1)
+		a.wsCtrl().RenderContentSlot(c, t, p, m, h, 0)
 	})
 	a.wsCtrl().RenderCompactSidebar(c, t, p, m, shell, vp.WindowW, h)
 }
@@ -625,6 +633,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderGlobalRemoteModals(c, p, false)
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
 	a.botsUI().RenderOverlays(c, p)
+	a.issuesUI().RenderDialogs(c, issuesui.Args{Theme: t, Palette: p, Tx: a.tx(c)})
 	a.shell().RenderFeedbackOverlay(c, p, false)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)
@@ -642,6 +651,7 @@ func (a *app) view(c *ui.Context) {
 	c.SetZoom(a.resolvedUIZoom())
 	a.shell().SyncMetalPerfMonitor(c)
 	a.shell().BeginLayoutGuides()
+	defer a.term.NoteInView(a.isMainSurfaceHidden(c))
 	t, p, m := a.applyTheme(c)
 	a.shell().ObserveRenderDiagnostics(c, t.Dark)
 	a.noteChatInFront()

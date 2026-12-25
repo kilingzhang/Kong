@@ -181,3 +181,17 @@ func TestResolveBypassAvailabilityAndWorktreeSettings(t *testing.T) {
 		t.Fatalf("unexpected worktree bypass availability: %+v", avail)
 	}
 }
+
+// A system prompt takes the place of the CLI's own. Without one the CLI keeps
+// it, and what is added comes on top either way.
+func TestBuildLaunchSpecSystemPrompt(t *testing.T) {
+	args := BuildLaunchSpec(LaunchParams{ExecutablePath: "claude", SystemPrompt: "You are Rex.", LaunchArgs: `--append-system-prompt "Be brief."`}).Args
+	for flag, want := range map[string]string{"--system-prompt": "You are Rex.", "--append-system-prompt": "Be brief."} {
+		if i := slices.Index(args, flag); i < 0 || i+1 >= len(args) || args[i+1] != want {
+			t.Fatalf("%s is not %q in %v", flag, want, args)
+		}
+	}
+	if args := BuildLaunchSpec(LaunchParams{ExecutablePath: "claude"}).Args; slices.Contains(args, "--system-prompt") {
+		t.Fatalf("a system prompt nobody gave in %v", args)
+	}
+}

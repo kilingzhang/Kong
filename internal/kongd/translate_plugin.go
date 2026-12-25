@@ -556,7 +556,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 	}
 
 	flightKey := sid + "\x00" + iid
-	parentCtx, cancelFlight := context.WithCancel(context.Background())
+	ctx, cancelFlight := context.WithCancel(context.Background())
 	flight := &translationFlight{cancel: cancelFlight}
 	tp.mu.Lock()
 	if existing := tp.inFlight[flightKey]; existing != nil && !existing.canceled {
@@ -581,13 +581,10 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		}()
 		select {
 		case tp.sem <- struct{}{}:
-		case <-parentCtx.Done():
+		case <-ctx.Done():
 			return
 		}
 		defer func() { <-tp.sem }()
-
-		ctx, cancel := context.WithTimeout(parentCtx, 180*time.Second)
-		defer cancel()
 
 		tr := tp.server.TranslationConfigSnapshot()
 		backend := kongproto.ResolveTranslationBackend(tp.server.RedactedNodeConfig())

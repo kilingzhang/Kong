@@ -285,3 +285,12 @@ func TestWebLinksFromAnotherMacsTerminalOpenThere(t *testing.T) {
 		t.Fatal("a local terminal's web link no longer goes to the system browser")
 	}
 }
+
+func TestFileLinksOpenOnTheTerminalsComputer(t *testing.T) {
+	host := newFakeHost()
+	host.blocks["term"] = BlockMeta{BlockID: "term", ServerID: "host:mac", Cwd: "/srv/site"}
+	c := New(host)
+	if !c.OpenLink("term", "file:///srv/site/main.go") || len(host.fileOpens) != 1 || host.fileOpens[0].ServerID != "host:mac" {
+		t.Fatalf("opened %+v", host.fileOpens)
+	}
+}

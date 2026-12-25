@@ -30,14 +30,37 @@ type mcpScheduledTaskSummary struct {
 	ThreadMode         string                           `json:"thread_mode"`
 	Schedule           agentproto.ScheduledTaskSchedule `json:"schedule"`
 	NextRunAt          string                           `json:"next_run_at,omitempty"`
+	LastRunAt          string                           `json:"last_run_at,omitempty"`
 	LastRunSessionID   string                           `json:"last_run_session_id,omitempty"`
 	LastRunStatus      string                           `json:"last_run_status"`
-	Computer           string                           `json:"computer,omitempty"` // the other computer it is on
-	WebhookURL         string                           `json:"webhook_url,omitempty"`
-	WebhookSignature   string                           `json:"webhook_signature,omitempty"`
+	LastRunError       string                           `json:"last_run_error,omitempty"`
+	RunCount           int                              `json:"run_count"`
+	RunsOn             string                           `json:"runs_on,omitempty"` // the other computer that its new chats are on
+	// What a chat made by a run works with. A chat that the runs go on in has its own.
+	Agent            string                                    `json:"agent,omitempty"`
+	Model            string                                    `json:"model,omitempty"`
+	ReasoningEffort  string                                    `json:"reasoning_effort,omitempty"`
+	ServiceTier      string                                    `json:"service_tier,omitempty"`
+	RuntimeMode      string                                    `json:"runtime_mode"`
+	Workspace        agentproto.ScheduledTaskWorkspaceStrategy `json:"workspace"`
+	Note             string                                    `json:"note,omitempty"`
+	Computer         string                                    `json:"computer,omitempty"` // the other computer it is on
+	WebhookURL       string                                    `json:"webhook_url,omitempty"`
+	WebhookSignature string                                    `json:"webhook_signature,omitempty"`
+	Task             *scheduleIssueShown                       `json:"task,omitempty"` // that its runs work on
 }
 
-func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookURL bool) mcpScheduledTaskSummary {
+// scheduleIssueShown is the task that a schedule's runs work on, as an agent
+// reads it.
+type scheduleIssueShown struct {
+	Task    string `json:"task,omitempty"`
+	Address string `json:"address,omitempty"`
+	Title   string `json:"title,omitempty"`
+	// New says that a run makes a task when there is none yet or it is closed.
+	New bool `json:"new,omitempty"`
+}
+
+func (s *Service) summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookURL bool) mcpScheduledTaskSummary {
 	out := mcpScheduledTaskSummary{
 		DeviceRequirements: agentproto.CloneDeviceRequirements(task.DeviceRequirements),
 		UserSelection:      task.Clone().UserSelection,
@@ -50,8 +73,26 @@ func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookU
 		ThreadMode:         agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
 		Schedule:           task.Schedule,
 		NextRunAt:          task.NextRunAt,
+		LastRunAt:          task.LastRunAt,
 		LastRunSessionID:   task.LastRunSessionID,
 		LastRunStatus:      task.LastRunStatus,
+		LastRunError:       task.LastRunError,
+		RunCount:           task.RunCount,
+		Agent:              task.Engine,
+		Model:              task.Model,
+		ReasoningEffort:    task.ReasoningEffort,
+		ServiceTier:        task.ServiceTier,
+		RuntimeMode:        agentproto.NormalizeRuntimeMode(task.RuntimeMode),
+		Workspace:          agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy),
+	}
+	if on := scheduleRunsOn(task); on != "" {
+		out.RunsOn = s.computerName(on)
+	}
+	if i := task.Issue; i != nil {
+		out.Task = &scheduleIssueShown{New: i.New}
+		if i.Ref != nil {
+			out.Task.Task, out.Task.Address, out.Task.Title = s.issueNameOf(*i.Ref), agentproto.IssueURI(*i.Ref), i.Ref.Title
+		}
 	}
 	if task.Webhook != nil {
 		if task.Webhook.HasSecret {
@@ -89,239 +130,256 @@ func (s *Service) checkScheduledTaskCallerLimits(ctx context.Context, caller age
 	return nil
 }
 
+// scheduleRunsOn is the other computer that the user picked for the runs of a
+// task, or "".
+func scheduleRunsOn(task agentproto.ScheduledTask) string {
+	if task.UserSelection == nil {
+		return ""
+	}
+	return agentproto.NamedComputer(task.UserSelection.ServerID)
+}
+
 type scheduleTaskMCPInput struct {
-	UseDefaultDevice     bool                                    `json:"use_default_device"`
-	DeviceRequirements   *kongproto.DeviceRequirements           `json:"device_requirements"`
-	ScheduledTaskID      string                                  `json:"scheduled_task_id"`
-	ProjectID            string                                  `json:"project_id"`
-	Title                string                                  `json:"title"`
-	Prompt               string                                  `json:"prompt"`
-	Enabled              *bool                                   `json:"enabled"`
-	Schedule             *agentproto.ScheduledTaskUpsertSchedule `json:"schedule"`
-	BindToCurrentSession *bool                                   `json:"bind_to_current_session"`
-	FreshSession         *bool                                   `json:"fresh_session"`
-	ClientRequestID      string                                  `json:"client_request_id"`
+	UseDefaultDevice   bool                                    `json:"use_default_device"`
+	DeviceRequirements *kongproto.DeviceRequirements           `json:"device_requirements"`
+	ServerID           *string                                 `json:"server_id"` // the computer of the runs
+	KeepOn             string                                  `json:"keep_on"`   // the computer that keeps a new task
+	ScheduledTaskID    string                                  `json:"scheduled_task_id"`
+	ProjectID          string                                  `json:"project_id"`
+	Title              string                                  `json:"title"`
+	Prompt             string                                  `json:"prompt"`
+	Enabled            *bool                                   `json:"enabled"`
+	Schedule           *agentproto.ScheduledTaskUpsertSchedule `json:"schedule"`
+	RunIn              string                                  `json:"run_in"` // the chat of the runs
+	FreshSession       *bool                                   `json:"fresh_session"`
+	Agent              string                                  `json:"agent"`
+	Model              *string                                 `json:"model"`
+	ReasoningEffort    *string                                 `json:"reasoning_effort"`
+	ServiceTier        *string                                 `json:"service_tier"`
+	RuntimeMode        string                                  `json:"runtime_mode"`
+	Workspace          *scheduleWorkspaceArg                   `json:"workspace"`
+	RotateWebhookURL   bool                                    `json:"rotate_webhook_url"`
+	DeleteDeliveries   []string                                `json:"delete_deliveries"`
+	ClientRequestID    string                                  `json:"client_request_id"`
+	// Task is the task that the runs work on: its name, "new", or "none".
+	Task *string `json:"task"`
 }
 
 // HandleScheduleTaskMCP creates or partially updates a scheduled task on behalf of callerSessionID,
-// enforcing no-privilege-escalation against the caller session's RuntimeMode.
+// enforcing no-privilege-escalation against the caller session's RuntimeMode. It can set all that the
+// user can in the editor.
 func (s *Service) HandleScheduleTaskMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	from, err := s.resolveCaller(ctx, callerSessionID)
 	if err != nil {
 		return nil, err
 	}
-	hasCaller := from != nil
-	caller := agentproto.Session{RuntimeMode: agentproto.RuntimeModeFullAccess}
-	if hasCaller {
-		caller = *from
-	}
-	var in scheduleTaskMCPInput
-	if err := json.Unmarshal(rawArgs, &in); err != nil {
-		return nil, fmt.Errorf("invalid schedule_save arguments: %w", err)
-	}
-	if !hasCaller && strings.TrimSpace(in.ProjectID) == "" && strings.TrimSpace(in.ScheduledTaskID) == "" {
-		if snap := s.Index(); len(snap.Projects) > 0 {
-			in.ProjectID = snap.Projects[0].ID
-		}
-	}
-
-	// Update existing task when scheduled_task_id is provided.
-	if tid := strings.TrimSpace(in.ScheduledTaskID); tid != "" {
-		if _, here := s.findScheduledTask(tid); !here {
-			return s.scheduleToolElsewhere(ctx, from, agentproto.CtrlMCPToolScheduleSave, tid, rawArgs, nil)
-		}
-		return s.handleUpdateScheduledTaskByMCP(ctx, caller, tid, in)
-	}
-	return s.handleCreateScheduledTaskByMCP(ctx, caller, in)
-}
-
-func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller agentproto.Session, tid string, in scheduleTaskMCPInput) (json.RawMessage, error) {
-	existing, ok := s.findScheduledTask(tid)
-	if !ok {
-		return nil, ErrScheduledTaskNotFound
-	}
-	if err := s.checkScheduledTaskCallerLimits(ctx, caller, existing); err != nil {
-		return nil, err
-	}
-	if in.BindToCurrentSession != nil && *in.BindToCurrentSession && caller.ProjectID != existing.ProjectID {
-		return nil, errors.New("bind_to_current_session binds to this session, which belongs to a different project")
-	}
-
-	sessionID := existing.SessionID
-	unbind := false
-	if in.BindToCurrentSession != nil {
-		if *in.BindToCurrentSession {
-			sessionID = caller.ID
-		} else {
-			sessionID = ""
-			unbind = true
-		}
-	}
-	threadMode := agentproto.EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)
-	if in.FreshSession != nil || in.BindToCurrentSession != nil {
-		wantFresh := threadMode == agentproto.ScheduledThreadModeFreshSession
-		if in.FreshSession != nil {
-			wantFresh = *in.FreshSession
-		}
-		switch {
-		case wantFresh:
-			threadMode = agentproto.ScheduledThreadModeFreshSession
-		case sessionID != "":
-			threadMode = agentproto.ScheduledThreadModeContinue
-		default:
-			threadMode = agentproto.ScheduledThreadModeNewThread
-		}
-	}
-
-	sched := agentproto.ScheduledTaskUpsertSchedule{
-		Type:                  existing.Schedule.Type,
-		EveryMs:               existing.Schedule.EveryMs,
-		TimeOfDay:             existing.Schedule.TimeOfDay,
-		Weekdays:              existing.Schedule.Weekdays,
-		RunAt:                 existing.Schedule.RunAt,
-		MaxDeliveryAgeMinutes: existing.Schedule.MaxDeliveryAgeMinutes,
-		Dedupe:                existing.Schedule.Dedupe,
-		Filters:               existing.Schedule.Filters,
-	}
-	if existing.Schedule.Signature != nil {
-		sched.Signature = &agentproto.ScheduledTaskWebhookSignatureInput{
-			Header:   existing.Schedule.Signature.Header,
-			Encoding: existing.Schedule.Signature.Encoding,
-			Prefix:   existing.Schedule.Signature.Prefix,
-		}
-	}
-	if in.Schedule != nil {
-		sched = *in.Schedule
-	}
-
-	enabled := existing.Enabled
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
-	title := existing.Title
-	if strings.TrimSpace(in.Title) != "" {
-		title = strings.TrimSpace(in.Title)
-	}
-	prompt := existing.Prompt
-	if strings.TrimSpace(in.Prompt) != "" {
-		prompt = strings.TrimSpace(in.Prompt)
-	}
-
-	updated, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
-		UseDefaultDevice:   in.UseDefaultDevice,
-		DeviceRequirements: in.DeviceRequirements,
-		ID:                 existing.ID,
-		RequireExisting:    true,
-		Title:              title,
-		Prompt:             prompt,
-		Enabled:            enabled,
-		Schedule:           sched,
-		ProjectID:          existing.ProjectID,
-		ProjectHost:        existing.ProjectHost,
-		SessionID:          sessionID,
-		UnbindSession:      unbind,
-		ThreadMode:         threadMode,
-		WorkspaceStrategy:  existing.WorkspaceStrategy,
-		Engine:             existing.Engine,
-		Model:              existing.Model,
-		ReasoningEffort:    existing.ReasoningEffort,
-		ServiceTier:        existing.ServiceTier,
-		RuntimeMode:        existing.RuntimeMode,
-		CreatedBy:          existing.CreatedBy,
-		CreationSource:     existing.CreationSource,
-	})
+	in, err := decodeScheduleSave(rawArgs)
 	if err != nil {
 		return nil, err
 	}
-	// Never expose webhook_url on updates.
-	return json.Marshal(summarizeScheduledTaskForMCP(updated, false))
+	keeper, args, err := s.placeScheduleSave(ctx, &in, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	if tid := strings.TrimSpace(in.ScheduledTaskID); tid != "" {
+		existing, here := s.findScheduledTask(tid)
+		if !here {
+			return s.scheduleToolElsewhere(ctx, from, agentproto.CtrlMCPToolScheduleSave, tid, args, nil)
+		}
+		return s.handleUpdateScheduledTaskByMCP(ctx, from, existing, in)
+	}
+	if keeper != "" {
+		return s.keepScheduleElsewhere(ctx, from, keeper, args)
+	}
+	return s.handleCreateScheduledTaskByMCP(ctx, from, in)
 }
 
-func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller agentproto.Session, in scheduleTaskMCPInput) (json.RawMessage, error) {
+// scheduleCaller is the session that saves a schedule. The user, on the command
+// line, is one without an ID that may do everything.
+func scheduleCaller(from *agentproto.Session) agentproto.Session {
+	if from == nil {
+		return agentproto.Session{RuntimeMode: agentproto.RuntimeModeFullAccess}
+	}
+	return *from
+}
+
+func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, from *agentproto.Session, existing agentproto.ScheduledTask, in scheduleTaskMCPInput) (json.RawMessage, error) {
+	caller := scheduleCaller(from)
+	if err := s.checkScheduledTaskCallerLimits(ctx, caller, existing); err != nil {
+		return nil, err
+	}
+	input := agentproto.ScheduledTaskUpsertInput{
+		ID: existing.ID, RequireExisting: true,
+		Title:   firstNonEmptyString(strings.TrimSpace(in.Title), existing.Title),
+		Prompt:  firstNonEmptyString(strings.TrimSpace(in.Prompt), existing.Prompt),
+		Enabled: existing.Enabled, Schedule: scheduleSettings(in.Schedule, existing.Schedule),
+		ProjectID: existing.ProjectID, ProjectHost: existing.ProjectHost,
+		CreatedBy: existing.CreatedBy, CreationSource: existing.CreationSource,
+	}
+	if in.Enabled != nil {
+		input.Enabled = *in.Enabled
+	}
+	has := scheduleChat{sessionID: existing.SessionID, threadMode: agentproto.EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)}
+	workspace := existing.WorkspaceStrategy
+	if pid := strings.TrimSpace(in.ProjectID); pid != "" && pid != existing.ProjectID {
+		input.ProjectID, input.ProjectHost = pid, s.projectHome(&caller, pid)
+		has.sessionID, has.unbind = "", true
+		if workspace.Type == agentproto.ScheduledWorkspaceExistingWorktree { // of the project before
+			workspace = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceWorktree, StartFromOrigin: true}
+		}
+	}
+	chat, err := scheduleChatArg(&in, caller.ID, has)
+	if err != nil {
+		return nil, err
+	}
+	was := scheduleRunsOn(existing)
+	return s.saveScheduleForMCP(ctx, from, in, input, scheduleBase{
+		chat: chat, workspace: workspace, mode: existing.RuntimeMode, runsOn: was, from: s.otherDevice(was),
+		agent: agentChoice{agent: existing.Engine, model: existing.Model, effort: existing.ReasoningEffort, tier: existing.ServiceTier},
+		auto:  existing.DeviceRequirements != nil,
+	})
+}
+
+func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, from *agentproto.Session, in scheduleTaskMCPInput) (json.RawMessage, error) {
+	caller := scheduleCaller(from)
 	if strings.TrimSpace(in.Prompt) == "" || in.Schedule == nil {
 		return nil, errors.New("a new scheduled task needs prompt and schedule")
 	}
+	if in.RotateWebhookURL || len(in.DeleteDeliveries) > 0 {
+		return nil, errors.New("rotate_webhook_url and delete_deliveries need scheduled_task_id")
+	}
+	chat, err := scheduleChatArg(&in, caller.ID, scheduleChat{threadMode: agentproto.ScheduledThreadModeNewThread})
+	if err != nil {
+		return nil, err
+	}
 	projectID := strings.TrimSpace(in.ProjectID)
-	if projectID == "" {
-		projectID = caller.ProjectID
-	}
-	bindToCurrent := projectID == caller.ProjectID
-	if in.BindToCurrentSession != nil {
-		bindToCurrent = *in.BindToCurrentSession
-	}
-	if bindToCurrent && projectID != caller.ProjectID {
-		return nil, errors.New("bind_to_current_session binds to this session, which belongs to a different project")
-	}
-
-	threadMode := agentproto.ScheduledThreadModeNewThread
-	sessionID := ""
-	if in.FreshSession != nil && *in.FreshSession {
-		threadMode = agentproto.ScheduledThreadModeFreshSession
-		if bindToCurrent {
-			sessionID = caller.ID
+	if projectID == "" && chat.sessionID != "" {
+		if to := s.chatToBind(ctx, chat.sessionID); to != nil {
+			projectID = to.ProjectID
 		}
-	} else if bindToCurrent {
-		threadMode = agentproto.ScheduledThreadModeContinue
-		sessionID = caller.ID
+	}
+	if projectID = firstNonEmptyString(projectID, caller.ProjectID); projectID == "" {
+		if snap := s.Index(); len(snap.Projects) > 0 {
+			projectID = snap.Projects[0].ID
+		}
+	}
+	if in.RunIn == "" && caller.ID != "" && projectID == caller.ProjectID && !in.forNewChat() && in.DeviceRequirements == nil {
+		chat.sessionID = caller.ID
+		if chat.threadMode == agentproto.ScheduledThreadModeNewThread {
+			chat.threadMode = agentproto.ScheduledThreadModeContinue
+		}
 	}
 
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
-		firstLine := strings.TrimSpace(strings.Split(in.Prompt, "\n")[0])
-		if len(firstLine) > 80 {
-			firstLine = firstLine[:80]
+		line, _, _ := strings.Cut(strings.TrimSpace(in.Prompt), "\n")
+		if title = strings.TrimSpace(line); len([]rune(title)) > 80 {
+			title = string([]rune(title)[:80])
 		}
-		if firstLine == "" {
-			firstLine = "Scheduled task"
-		}
-		title = firstLine
 	}
-
-	ws := agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot}
-	if !bindToCurrent {
-		ws = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceWorktree, StartFromOrigin: true}
+	workspace := agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot}
+	if chat.sessionID == "" {
+		workspace = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceWorktree, StartFromOrigin: true}
 	}
-	enabled := true
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
-	cmdID := ""
-	if reqID := strings.TrimSpace(in.ClientRequestID); reqID != "" {
-		cmdID = caller.ID + ":" + reqID
-	}
-
-	selection := caller.EffectiveUserSelection()
 	input := agentproto.ScheduledTaskUpsertInput{
-		ProjectHost:        s.projectHome(&caller, projectID),
-		UseDefaultDevice:   in.UseDefaultDevice,
-		DeviceRequirements: in.DeviceRequirements,
-		CommandID:          cmdID,
-		Title:              title,
-		Prompt:             strings.TrimSpace(in.Prompt),
-		Enabled:            enabled,
-		Schedule:           *in.Schedule,
-		ProjectID:          projectID,
-		SessionID:          sessionID,
-		ThreadMode:         threadMode,
-		WorkspaceStrategy:  ws,
-		Engine:             agentproto.EngineForProfile(selection),
-		Model:              selection.Model,
-		ReasoningEffort:    selection.Effort,
-		ServiceTier:        selection.ServiceTier,
-		RuntimeMode:        agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
-		CreatedBy:          "agent",
-		CreationSource:     "mcp",
+		Title: title, Prompt: strings.TrimSpace(in.Prompt), Enabled: in.Enabled == nil || *in.Enabled,
+		Schedule:  scheduleSettings(in.Schedule, agentproto.ScheduledTaskSchedule{}),
+		ProjectID: projectID, ProjectHost: s.projectHome(&caller, projectID),
+		CreatedBy: "agent", CreationSource: "mcp",
 	}
-	created, err := s.UpsertScheduledTask(ctx, input)
+	if reqID := strings.TrimSpace(in.ClientRequestID); reqID != "" {
+		input.CommandID = caller.ID + ":" + reqID
+	}
+	callerOn := ""
+	if at := callFromElsewhere(ctx); at != nil {
+		callerOn = at.Device
+	}
+	own := caller.EffectiveUserSelection()
+	return s.saveScheduleForMCP(ctx, from, in, input, scheduleBase{
+		chat: chat, workspace: workspace, mode: caller.RuntimeMode, from: callerOn,
+		agent: agentChoice{agent: agentproto.EngineForProfile(own), model: own.Model, effort: own.Effort, tier: own.ServiceTier},
+	})
+}
+
+// scheduleBase is what a save has before its arguments change it.
+type scheduleBase struct {
+	chat      scheduleChat
+	workspace agentproto.ScheduledTaskWorkspaceStrategy
+	mode      string
+	agent     agentChoice
+	from      string // the computer that agent worked on, "" for this one
+	runsOn    string // the computer picked for the runs until now
+	auto      bool   // a computer was picked for each run
+}
+
+// saveScheduleForMCP saves a scheduled task for the agent that called, with
+// what both a new and a saved one take.
+func (s *Service) saveScheduleForMCP(ctx context.Context, from *agentproto.Session, in scheduleTaskMCPInput, input agentproto.ScheduledTaskUpsertInput, base scheduleBase) (json.RawMessage, error) {
+	caller := scheduleCaller(from)
+	var err error
+	if input.RuntimeMode, err = scheduleModeArg(in.RuntimeMode, base.mode); err != nil {
+		return nil, err
+	}
+	if input.WorkspaceStrategy, err = in.Workspace.strategy(base.workspace); err != nil {
+		return nil, err
+	}
+	input.SessionID, input.UnbindSession, input.ThreadMode = base.chat.sessionID, base.chat.unbind, base.chat.threadMode
+	if err := s.checkScheduledTaskCallerLimits(ctx, caller, agentproto.ScheduledTask{RuntimeMode: input.RuntimeMode, SessionID: input.SessionID}); err != nil {
+		return nil, err
+	}
+
+	if id := input.SessionID; in.RunIn != "" && id != "" && id != caller.ID {
+		if to := s.chatToBind(ctx, id); to != nil && (to.IsBotChat() || to.IsHiddenChild()) {
+			return nil, errors.New("runs cannot go on in that chat: it belongs to a Bot or to another chat")
+		}
+	}
+
+	input.UseDefaultDevice, input.DeviceRequirements = in.UseDefaultDevice, in.DeviceRequirements
+	runsOn, auto := base.runsOn, base.auto
+	switch {
+	case in.ServerID != nil:
+		if in.UseDefaultDevice || in.DeviceRequirements != nil {
+			return nil, errors.New("server_id, device_requirements, and use_default_device each say where the runs work; give one")
+		}
+		if runsOn, auto = s.otherDevice(*in.ServerID), false; runsOn == "" {
+			input.UseDefaultDevice = true
+		} else {
+			input.UserSelection = &agentproto.ExecutionProfile{ServerID: runsOn}
+		}
+	case in.DeviceRequirements != nil:
+		auto = true
+	case in.UseDefaultDevice:
+		runsOn, auto = "", false
+	}
+	agent, note := base.agent, ""
+	if input.SessionID == "" {
+		to := s.otherDevice(runsOn)
+		if auto { // any computer, so there is none to ask
+			to = base.from
+		}
+		if agent, note, err = s.scheduleAgent(ctx, &in, base.agent, base.from, to); err != nil {
+			return nil, err
+		}
+	}
+	input.Engine, input.Model, input.ReasoningEffort, input.ServiceTier = agent.agent, agent.model, agent.effort, agent.tier
+
+	if input.Issue, err = s.scheduleIssueArg(ctx, caller, in.Task); err != nil {
+		return nil, err
+	}
+	saved, err := s.saveScheduledTask(ctx, input, s.scheduleSaver(ctx, caller))
 	if err != nil {
 		return nil, err
 	}
-	// Expose webhook_url only on creation and only if caller is not read-only.
-	mayExposeWebhookURL := agentproto.RuntimeModeRank(caller.RuntimeMode) > agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly)
-	return json.Marshal(summarizeScheduledTaskForMCP(created, mayExposeWebhookURL))
+	if saved, err = s.changeWebhook(in, saved); err != nil {
+		return nil, fmt.Errorf("the scheduled task is saved, but: %w", err)
+	}
+	out := s.summarizeScheduledTaskForMCP(saved, s.mayStartSchedule(ctx, from, saved))
+	out.Note = note
+	return json.Marshal(out)
 }
 
-// HandleListScheduledTasksMCP lists scheduled tasks visible to callerSessionID (omitting webhook URLs).
+// HandleListScheduledTasksMCP lists scheduled tasks visible to callerSessionID. Only one that is asked
+// for by its ID comes with its webhook address, for a caller that may start it, and with the requests it got.
 func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	caller, err := s.resolveCaller(ctx, callerSessionID)
 	if err != nil {
@@ -334,9 +392,13 @@ func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSession
 	var in struct {
 		ProjectID       string `json:"project_id"`
 		ScheduledTaskID string `json:"scheduled_task_id"`
+		Deliveries      bool   `json:"deliveries"`
+		DeliveryID      string `json:"delivery_id"`
 	}
 	if len(rawArgs) > 0 {
-		_ = json.Unmarshal(rawArgs, &in)
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, fmt.Errorf("invalid schedule_list arguments: %w", err)
+		}
 	}
 	// "*" lists every project, matching session_list.
 	projectID := strings.TrimSpace(in.ProjectID)
@@ -346,7 +408,25 @@ func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSession
 		projectID = callerProjectID
 	}
 	taskFilter := strings.TrimSpace(in.ScheduledTaskID)
-	others := s.tasksElsewhere(ctx, projectID, taskFilter)
+	if taskFilter != "" {
+		projectID = "" // an ID says enough
+	}
+	answer := map[string]any{}
+	if deliveryID := strings.TrimSpace(in.DeliveryID); in.Deliveries || deliveryID != "" {
+		if taskFilter == "" {
+			return nil, errors.New("deliveries need scheduled_task_id")
+		}
+		if _, here := s.findScheduledTask(taskFilter); !here {
+			return s.scheduleToolElsewhere(ctx, caller, agentproto.CtrlMCPToolScheduleList, taskFilter, rawArgs, nil)
+		}
+		if err := s.webhookDeliveries(answer, taskFilter, deliveryID); err != nil {
+			return nil, err
+		}
+	}
+	var others []computerTasks
+	if _, here := s.findScheduledTask(taskFilter); !here {
+		others = s.tasksElsewhere(ctx, caller, projectID, taskFilter)
+	}
 	listed := s.ListScheduledTasks()
 	out := make([]mcpScheduledTaskSummary, 0, len(listed.Tasks))
 	for _, task := range listed.Tasks {
@@ -356,9 +436,8 @@ func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSession
 		if taskFilter != "" && task.ID != taskFilter {
 			continue
 		}
-		out = append(out, summarizeScheduledTaskForMCP(task, false))
+		out = append(out, s.summarizeScheduledTaskForMCP(task, taskFilter != "" && s.mayStartSchedule(ctx, caller, task)))
 	}
-	answer := map[string]any{}
 	var unlisted []unsearchedComputer
 	for _, c := range others {
 		if c.err != nil {
@@ -391,7 +470,7 @@ type computerTasks struct {
 
 // tasksElsewhere asks the user's other computers what they have scheduled, all
 // projects without projectID, or only one task.
-func (s *Service) tasksElsewhere(ctx context.Context, projectID, taskID string) []computerTasks {
+func (s *Service) tasksElsewhere(ctx context.Context, caller *agentproto.Session, projectID, taskID string) []computerTasks {
 	if callFromElsewhere(ctx) != nil {
 		return nil
 	}
@@ -411,7 +490,7 @@ func (s *Service) tasksElsewhere(ctx context.Context, projectID, taskID string) 
 				out[i].err = ErrPeerOffline
 				return
 			}
-			raw, err := s.callSessionTool(ctx, c.HostID, agentproto.SessionToolInput{Tool: agentproto.CtrlMCPToolScheduleList, Args: args, Caller: s.asCaller(nil)})
+			raw, err := s.callSessionTool(ctx, c.HostID, agentproto.SessionToolInput{Tool: agentproto.CtrlMCPToolScheduleList, Args: args, Caller: s.asCaller(caller)})
 			var res struct {
 				Tasks []mcpScheduledTaskSummary `json:"tasks"`
 			}
@@ -432,7 +511,7 @@ func (s *Service) tasksElsewhere(ctx context.Context, projectID, taskID string) 
 // confirm asks the user first, when the tool needs that.
 func (s *Service) scheduleToolElsewhere(ctx context.Context, caller *agentproto.Session, tool, taskID string, args json.RawMessage, confirm func(title string) error) (json.RawMessage, error) {
 	var offline []string
-	for _, c := range s.tasksElsewhere(ctx, "", taskID) {
+	for _, c := range s.tasksElsewhere(ctx, caller, "", taskID) {
 		if len(c.tasks) == 0 {
 			if c.err != nil {
 				offline = append(offline, c.at.name())
@@ -446,7 +525,14 @@ func (s *Service) scheduleToolElsewhere(ctx context.Context, caller *agentproto.
 			}
 			in.Approved = true
 		}
-		return s.askComputerTo(ctx, c.at, in)
+		out, err := s.askComputerTo(ctx, c.at, in)
+		switch tool {
+		case agentproto.CtrlMCPToolScheduleSave:
+			err = errIfOlderSchedules(out, err, "runtime_mode", c.at.name())
+		case agentproto.CtrlMCPToolScheduleList:
+			err = errIfOlderSchedules(out, err, "deliveries", c.at.name())
+		}
+		return out, err
 	}
 	if len(offline) > 0 {
 		return nil, fmt.Errorf("%w here. It may be on a computer that does not answer now: %s", ErrScheduledTaskNotFound, strings.Join(offline, ", "))

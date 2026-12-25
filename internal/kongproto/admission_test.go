@@ -5,8 +5,13 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// backgroundAtOnce is how many background requests one caller may start
+// together.
+var backgroundAtOnce = LaneBackground.Policy().NewPerSecond * int(rateWindow/time.Second)
 
 func TestLaneGateAdmitEnforcesConcurrencyAndRate(t *testing.T) {
 	var g LaneGate
@@ -30,8 +35,9 @@ func TestLaneGateAdmitEnforcesConcurrencyAndRate(t *testing.T) {
 		t.Fatal("interactive call refused after a slot freed")
 	}
 
-	// Background: 2 new per second, whatever is in flight.
-	for i := 0; i < 2; i++ {
+	// Background: what a device asks for when it comes back starts at once,
+	// whatever is in flight, and more than that has to wait for the rate.
+	for i := range backgroundAtOnce {
 		rel, _, ok := g.Admit(LaneBackground, now)
 		if !ok {
 			t.Fatalf("background call %d refused under the rate", i)
@@ -40,20 +46,20 @@ func TestLaneGateAdmitEnforcesConcurrencyAndRate(t *testing.T) {
 	}
 	_, wait, ok := g.Admit(LaneBackground, now.Add(400*time.Millisecond))
 	if ok {
-		t.Fatal("third background call within a second admitted")
+		t.Fatal("one background call too many admitted")
 	}
-	if wait != 600*time.Millisecond {
-		t.Fatalf("background retry-after = %v, want 600ms", wait)
+	if wait != rateWindow-400*time.Millisecond {
+		t.Fatalf("background retry-after = %v, want %v", wait, rateWindow-400*time.Millisecond)
 	}
-	if _, _, ok := g.Admit(LaneBackground, now.Add(time.Second)); !ok {
-		t.Fatal("background call refused a second after the first")
+	if _, _, ok := g.Admit(LaneBackground, now.Add(rateWindow)); !ok {
+		t.Fatal("background call refused when the first ones no longer count")
 	}
 }
 
 func TestLaneGateScaleRaisesLimits(t *testing.T) {
 	g := LaneGate{Scale: ReceiverLimitScale}
 	now := time.Unix(1000, 0)
-	for i := 0; i < 2*ReceiverLimitScale; i++ {
+	for i := range backgroundAtOnce * ReceiverLimitScale {
 		if _, _, ok := g.Admit(LaneBackground, now); !ok {
 			t.Fatalf("scaled background call %d refused", i)
 		}
@@ -116,7 +122,7 @@ func TestLaneGateAcquireQueuesThenRefuses(t *testing.T) {
 			t.Fatalf("queued acquire failed: %v", err)
 		}
 	}
-	if !g.Idle(time.Now().Add(2 * time.Second)) {
+	if !g.Idle(time.Now().Add(2 * rateWindow)) {
 		t.Fatal("gate not idle after every request ended")
 	}
 }
@@ -141,19 +147,25 @@ func TestLaneGateAcquireEndsWithItsContext(t *testing.T) {
 	}
 }
 
+// A caller that keeps asking gets the rate and no more.
 func TestLaneGateAcquireWaitsForTheRate(t *testing.T) {
-	var g LaneGate
-	start := time.Now()
-	for i := 0; i < 3; i++ {
-		rel, err := g.Acquire(context.Background(), LaneBackground)
-		if err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		var g LaneGate
+		start := time.Now()
+		const calls = 60
+		for range calls {
+			rel, err := g.Acquire(context.Background(), LaneBackground)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel()
 		}
-		rel()
-	}
-	if el := time.Since(start); el < 900*time.Millisecond {
-		t.Fatalf("three background starts took %v, want about a second", el)
-	}
+		rate := LaneBackground.Policy().NewPerSecond
+		want := time.Duration((calls-backgroundAtOnce)/rate) * time.Second
+		if took := time.Since(start); took != want {
+			t.Fatalf("%d background starts took %v, want %v", calls, took, want)
+		}
+	})
 }
 
 func waitFor(t *testing.T, cond func() bool) {

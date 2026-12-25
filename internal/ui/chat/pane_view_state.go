@@ -25,6 +25,8 @@ type paneScrollAnchorState struct {
 	prependAnchor            bool
 	prependAnchorY           float32
 	prependAnchorMaxY        float32
+	atBottomOf               string             // the chat whose turns stand at the bottom of a window they do not fill
+	closedSteps              []*AgentRenderItem // on screen in the frame being drawn, see loadStepsOnScreen
 	HoldScrollFrames         int
 	DisclosureAnimating      bool
 	disclosureAnchorKey      string
@@ -45,7 +47,9 @@ type paneScrollAnchorState struct {
 	// turnsHandle is the column of turns, and afterTurnsH the height of what
 	// stood below it in the last frame, such as a notice of the engine.
 	turnsHandle ui.Handle
+	turnMounts  map[string]*turnMount // waiting for the frame to be laid out
 	afterTurnsH float32
+	view        paneTurnsView
 }
 
 type paneCreatingSessionState struct {
@@ -56,6 +60,7 @@ type paneCreatingSessionState struct {
 	CreatingSandbox     string
 	CreatingOptItem     *AgentRenderItem
 	CreatingSessionView *SessionView
+	Failure             *SendFailure // why the new chat did not start
 	pendingChipLabel    string
 	pendingChipError    bool
 	streamingActive     bool
@@ -109,6 +114,7 @@ type composerTriggerMemo struct {
 	popupBlockID   string
 	popupEngine    string
 	popupBotsRev   uint64
+	popupIssuesRev uint64
 	popupModel     string
 	popupEffort    string
 	popupFileSeq   uint64
@@ -125,10 +131,9 @@ type paneTriggerSearchState struct {
 	composerTriggerQuery string
 	composerTriggerIdx   int
 	composerTriggerShown string
+	composerTriggerRows  int // in the popup when nothing was being looked up
 	fileHits             []agentproto.FuzzyFileHit
-	fileSearchLoading    bool
-	fileSearchSeq        uint64
-	fileSearchTimer      *time.Timer
+	files                paneFileSearch
 	PendingTextReplace   *AgentPendingReplace
 	ComposerSelStart     int
 	ComposerSelEnd       int
@@ -405,12 +410,16 @@ type paneMarkdownLayoutCache struct {
 	ResizeFreeze          chatResizeFreeze
 }
 
-func (m *paneMarkdownLayoutCache) clearTurnHeightCache() {
-	if m == nil {
-		return
+// turnHeightsKept bounds the heights a pane remembers of the chats it showed.
+const turnHeightsKept = 8192
+
+// showOtherChat forgets what is on screen. The heights stay: a chat that comes
+// back needs them to draw only what is in view.
+func (m *paneMarkdownLayoutCache) showOtherChat() {
+	if len(m.TurnHeights) > turnHeightsKept {
+		clear(m.TurnHeights)
+		clear(m.turnHeightSegCounts)
 	}
-	clear(m.TurnHeights)
-	clear(m.turnHeightSegCounts)
 	clear(m.turnVirtState)
 	clear(m.turnElementKeys)
 	m.turnCollapseDefer = 0
@@ -430,6 +439,7 @@ type paneCitationState struct {
 	ComposerCitationRects     []ui.Rect
 	draftRestoredKey          string
 	LastSyncedDraft           agentchat.DraftSnapshot
+	filesTo                   string // the computer that gets the draft's files, "" without any
 }
 
 type paneComposerChipState struct {

@@ -116,6 +116,7 @@ type ChatHostOfflineStripOpts struct {
 	BlockID       string
 	ServerID      string // the computer the chat lives on
 	FilesServerID string // the one with its files
+	FilesWait     bool   // a message waits for that one
 	SidePad       float32
 	InsetStart    float32
 	InsetEnd      float32
@@ -155,7 +156,6 @@ type OrchestratorPort interface {
 type BrowserTranslationPort interface {
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 	RecordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string)
-	RecordFollowUpSendError(sv *SessionView, blockID, prompt string, steerNow bool, err error)
 	SelectionTranslationTargetNode(blk *kit.UIBlock, pv *PaneView, sessionID string) string
 }
 

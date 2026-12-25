@@ -44,7 +44,7 @@ func TestDesktopFirstStart(t *testing.T) {
 	seedPhoneBots(a, gw)
 	asked := servesNewBots(a, gw)
 	tt.Frame()
-	a.showSide(true)
+	a.showSide(kit.WindowKindBots)
 	for range 4 {
 		tt.Frame()
 	}
@@ -89,7 +89,7 @@ func TestDesktopSides(t *testing.T) {
 	}
 	turn := func(name string) {
 		t.Helper()
-		clickNamed(t, tt, ui.RoleRadio, name)
+		clickNamed(t, tt, ui.RoleTab, name)
 		for range 4 {
 			tt.Frame()
 		}
@@ -102,7 +102,7 @@ func TestDesktopSides(t *testing.T) {
 		t.Fatalf("on the Bots side: %q, texts=%v", got, tt.Texts())
 	}
 	clickNamed(t, tt, ui.RoleButton, "Triage")
-	turn(tx.BotsSideSessions())
+	turn(tx.MobileTabSessions())
 	if got := side(); got != "sessions sess-1" || !tt.HasText("Fix the release script") {
 		t.Fatalf("back in Sessions: %q, texts=%v", got, tt.Texts())
 	}
@@ -261,7 +261,7 @@ func TestPhoneNewSessionAfterABotsChat(t *testing.T) {
 	clickNamed(t, tt, ui.RoleTab, tx.MobileTabPulse())
 	clickNamed(t, tt, ui.RoleButton, tx.MobileNewTaskOrb())
 	settle()
-	clickNamed(t, tt, ui.RoleButton, tx.AgentNewSession())
+	clickSheetButton(t, tt, tx.AgentNewSession())
 	opensSession("the button")
 	snapshotBothSchemes(t, a, tt, "scene-phone-14-new-session")
 

@@ -379,6 +379,41 @@ func TestQueuedTurnDispatchedPinsMessageToTopOfViewport(t *testing.T) {
 	}
 }
 
+// A message whose turn could not start because the project's computer did not
+// answer goes back to the queue. That is no error of the chat.
+func TestQueuedMessageThatWaitsAgainShowsNoError(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newPinTopTestHarness(t)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("WaitsAgain", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Waits Again Thread", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	const prompt = "Please look at the folder"
+	for _, ev := range []agentproto.SessionEvent{
+		{Type: "queued_turn_dispatched", ItemID: "qd-1", Text: prompt},
+		{Type: "queued_turn_failed", ItemID: "qd-1", QueuedTurns: []agentproto.QueuedTurn{{ID: "q1", Prompt: prompt}}},
+	} {
+		ev.SessionID = sess.ID
+		a.chatCtrl().ApplyAgentSessionEvent(ev)
+	}
+	if sv.Status != "idle" || len(sv.Sched.QueuedTurns) != 1 || sv.LookupRenderItem("", "qd-1") != nil {
+		t.Fatalf("status %q, queue %+v", sv.Status, sv.Sched.QueuedTurns)
+	}
+}
+
 func TestMobileOfflineOutboxPinsMessageToTopOfViewport(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.chatCtrl().State.StateDir = t.TempDir()

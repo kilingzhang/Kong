@@ -71,6 +71,29 @@ func rowsOf(items []*AgentRenderItem) string {
 	return strings.Join(out, " ")
 }
 
+// Talk beside a check-in shows with its answer and leaves the check-in hidden.
+// A message that went into the check-in opens it.
+func TestTalkBesideATurnOfItsOwn(t *testing.T) {
+	aside := userSays("t1", "hey")
+	aside.Source = agentproto.TurnItemSourceBotAside
+	reply := &AgentRenderItem{ID: "side", TurnID: "t1", Kind: "scheduler_event", SchedulerEvent: &agentproto.SchedulerEventMeta{
+		Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventSideReply, TargetTurnID: "t1",
+		Bot: &agentproto.BotEventDetail{BotID: "b1", Status: agentproto.BotReportMessage, Text: "hey!"},
+	}}
+	turn := routineTurn("t1", "Nothing new.")
+	items := slices.Concat(turn[:2], []*AgentRenderItem{aside, reply}, turn[2:])
+	if got := rowsOf(projectBotTurns(slices.Concat(items, []*AgentRenderItem{botReport("t1", agentproto.BotReportQuiet, "")}), "")); got != "start:t1 t1-user bot-message-side" {
+		t.Errorf("after a quiet one the chat shows %q", got)
+	}
+	if got := rowsOf(projectBotTurns(items, "t1")); got != "live:Morning brief t1-user bot-message-side" {
+		t.Errorf("while it runs the chat shows %q", got)
+	}
+	aside.Source = ""
+	if got := rowsOf(projectBotTurns(items, "t1")); !strings.HasSuffix(got, "t1-last") {
+		t.Errorf("once the turn has the message the chat shows %q", got)
+	}
+}
+
 func TestProjectBotTurns(t *testing.T) {
 	asked := []*AgentRenderItem{userSays("t0", "What needs me?"), {ID: "t0-last", TurnID: "t0", Kind: "assistant", Text: "Nothing yet.", Completed: true}}
 	offer := agentproto.BotOffer{ID: "o1", Kind: agentproto.BotOfferWork, Title: "Clean up old branches"}
@@ -352,7 +375,36 @@ func TestBotPresencePassesOverHooks(t *testing.T) {
 		userSays("t1", "Are you there?"),
 		{ID: "h1", TurnID: "t1", Kind: "hook", Status: "in_progress", ToolName: "sessionStart"},
 	}}
-	if doing, step := botPresence(locales.In("en"), "", sv); doing != BotThinks || step != "" {
+	if doing, step := botPresence(locales.In("en"), "", sv); doing != kit.BotThinks || step != "" {
 		t.Fatalf("presence = %v %q, want only thinking", doing, step)
+	}
+}
+
+// A quick answer beside a turn shows while the turn runs, also one that Kong
+// started, and stays where it was said.
+func TestSideReplyShowsWhileTheTurnRuns(t *testing.T) {
+	side := botReport("t1", agentproto.BotReportMessage, "nearly there")
+	side.SchedulerEvent.EventKind = agentproto.BotEventSideReply
+	items := []*AgentRenderItem{userSays("t1", "Paint the shed"), userSays("t1", "how is it going?"), side}
+	for _, active := range []string{"t1", ""} {
+		got := projectBotTurns(items, active)
+		if len(got) != 3 || !isBotAnswer(got[2]) || got[2].Text != "nearly there" || got[2].TurnID != "t1" {
+			t.Fatalf("with %q running the chat shows %s", active, rowsOf(got))
+		}
+	}
+}
+
+// The hidden turn in which a bot keeps a promise reads like any turn it
+// started: what set it off never shows.
+func TestFollowupPromptNeverShows(t *testing.T) {
+	start := &AgentRenderItem{ID: "t2-start", TurnID: "t2", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceBotFollowup, Text: "Follow up"}
+	quiet := projectBotTurns([]*AgentRenderItem{start, botReport("t2", agentproto.BotReportQuiet, "")}, "")
+	if len(quiet) != 0 {
+		t.Fatalf("a quiet one shows %s", rowsOf(quiet))
+	}
+	for _, it := range projectBotTurns([]*AgentRenderItem{start, botReport("t2", agentproto.BotReportMessage, "found it")}, "") {
+		if it.Text == "Follow up" {
+			t.Fatal("the prompt shows in the chat")
+		}
 	}
 }

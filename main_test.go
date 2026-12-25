@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/workspace"
 )
 
 func newTester(t *testing.T, a *app) *testpreview.Tester {
@@ -185,8 +186,9 @@ func TestSidebarResizeAndKeyboard(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyLeft)
 	// The keyboard step moves from the width on screen, which is capped at 30%
-	// of this 1100pt window (330), not from the stored preference (338).
-	if a.sidebarWidth != 322 {
+	// of the 1044pt beside the column of sides (313.2), not from the stored
+	// preference (338).
+	if math.Abs(float64(a.sidebarWidth-305.2)) > 0.01 {
 		t.Fatalf("keyboard width=%v", a.sidebarWidth)
 	}
 	r, _ = tt.Find("Resize Sidebar")
@@ -216,15 +218,15 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 	tt.SetSize(954, 690)
 	tt.Frame()
 	sideW := a.wsCtrl().EffectiveSidebarWidth(954)
-	if math.Abs(float64(sideW-286.2)) > 0.1 {
-		t.Fatalf("narrow sidebar width=%.2f, want 286.2 (30%% of 954)", sideW)
+	if math.Abs(float64(sideW-269.4)) > 0.1 {
+		t.Fatalf("narrow sidebar width=%.2f, want 269.4 (30%% of 954 less the column of sides)", sideW)
 	}
 	grip, ok := tt.Find("Resize Sidebar")
 	if !ok {
 		t.Fatal("missing divider")
 	}
-	if math.Abs(float64(grip.X+grip.W/2-sideW)) > 1 {
-		t.Fatalf("divider center=%.2f, want sidebar width %.2f", grip.X+grip.W/2, sideW)
+	if math.Abs(float64(grip.X+grip.W/2-workspace.SideColumnWidth-sideW)) > 1 {
+		t.Fatalf("divider center=%.2f, want the column and sidebar width %.2f", grip.X+grip.W/2, sideW)
 	}
 
 	// Dragging starts from the width on screen, so the first step is visible
@@ -248,8 +250,8 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("missing divider after widening")
 	}
-	if math.Abs(float64(grip.X+grip.W/2-380)) > 1 {
-		t.Fatalf("wide divider center=%.2f, want 380", grip.X+grip.W/2)
+	if math.Abs(float64(grip.X+grip.W/2-workspace.SideColumnWidth-380)) > 1 {
+		t.Fatalf("wide divider center=%.2f, want 380 beside the column", grip.X+grip.W/2)
 	}
 }
 
@@ -376,7 +378,7 @@ func TestCollapsedPaneRetainsSymmetricOuterInsets(t *testing.T) {
 			if !ok {
 				t.Fatal("missing content pane")
 			}
-			left, right := r.X, float32(1100)-r.X-r.W
+			left, right := r.X-workspace.SideColumnWidth, float32(1100)-r.X-r.W
 			if left < gap-.1 || right < gap-.1 {
 				t.Fatalf("mode=%d clipped edge: left=%v right=%v", mode, left, right)
 			}
@@ -462,8 +464,11 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			}
 			click(t, tt, "Hide Sidebar")
 			toggle, ok = tt.Find("Show Sidebar")
-			if !ok || toggle.X != 4 || toggle.Y != windowedCollapsedToggle.Y || toggle.H != windowedCollapsedToggle.H {
-				t.Fatalf("collapsed fullscreen toggle must dock at X=4 retaining Y/H: got %+v, want X=4 Y=%v H=%v", toggle, windowedCollapsedToggle.Y, windowedCollapsedToggle.H)
+			// Full screen has no buttons of the window, so the column's button
+			// moves up to the column, and this one stays beside it.
+			const besideColumn = workspace.SideColumnWidth + 8 + 28 + 4
+			if !ok || toggle.X != besideColumn || toggle.Y != windowedCollapsedToggle.Y || toggle.H != windowedCollapsedToggle.H {
+				t.Fatalf("collapsed fullscreen toggle must stay beside the column: got %+v, want X=%v Y=%v H=%v", toggle, besideColumn, windowedCollapsedToggle.Y, windowedCollapsedToggle.H)
 			}
 			pane, _ = tt.Find("Content Pane")
 			if pane != windowedCollapsed {
@@ -542,7 +547,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 			if math.Abs(float64(toggleCY-splitCY)) > 0.1 {
 				t.Fatalf("width=%v expanded Y center mismatch: toggle=%.2f split=%.2f", w, toggleCY, splitCY)
 			}
-			if newBtn.X < 0 || newBtn.X+newBtn.W > w || math.Abs(float64(newBtn.W-28)) > 0.5 || math.Abs(float64(newBtn.H-28)) > 0.5 {
+			if newBtn.X < workspace.SideColumnWidth || newBtn.X+newBtn.W > workspace.SideColumnWidth+w || math.Abs(float64(newBtn.W-28)) > 0.5 || math.Abs(float64(newBtn.H-28)) > 0.5 {
 				t.Fatalf("width=%v expected compact 28x28 New chat icon button inside sidebar, bounds=%+v", w, newBtn)
 			}
 			if searchIn.X+searchIn.W > newBtn.X {
@@ -642,8 +647,10 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		}
 		a := setupApp(t)
 		tt := newTester(t, a)
-		tt.SetSize(960, 520)
+		tt.SetSize(1040, 520)
 		m := a.msg()
+		// A folded sidebar leaves its button beside the one of the column of sides.
+		const collapsedX = 72 + 8 + 28 + 4 // after the window's own buttons
 
 		for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 			a.collapsed = false
@@ -661,15 +668,15 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 				if !ok {
 					t.Fatalf("mode=%d missing toggle %q", mode, label)
 				}
-				if toggle.X < 84-0.1 {
-					t.Fatalf("mode=%d toggle overlapped traffic lights: X=%.2f", mode, toggle.X)
+				if toggle.X < collapsedX-0.1 {
+					t.Fatalf("mode=%d toggle overlapped the column of sides: X=%.2f", mode, toggle.X)
 				}
 				if splitBtn, ok := tt.Find(m.LayoutSplitH()); ok {
 					if math.Abs(float64((toggle.Y+toggle.H/2)-(splitBtn.Y+splitBtn.H/2))) > 0.1 {
 						t.Fatalf("mode=%d Y center drifted during animation: toggle=%.2f split=%.2f", mode, toggle.Y+toggle.H/2, splitBtn.Y+splitBtn.H/2)
 					}
 				}
-				if toggle.X > 84.5 {
+				if toggle.X > collapsedX+0.5 {
 					if newBtn, ok := tt.Find(m.SidebarNewChat()); ok {
 						if newBtn.X < 0 || newBtn.X+newBtn.W > toggle.X+toggle.W+20 {
 							t.Fatalf("mode=%d New chat overflowed sidebar right=%0.2f (btn=%+v toggle=%+v)", mode, toggle.X+toggle.W+20, newBtn, toggle)
@@ -680,8 +687,8 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 
 			click(t, tt, m.HideSidebar())
 			if mode == kit.MotionOff {
-				if tg, ok := tt.Find(m.ShowSidebar()); !ok || tg.X != 84 {
-					t.Fatalf("motionOff did not jump immediately to collapsed X=84: %+v", tg)
+				if tg, ok := tt.Find(m.ShowSidebar()); !ok || tg.X != collapsedX {
+					t.Fatalf("motionOff did not jump immediately to collapsed X=%v: %+v", collapsedX, tg)
 				}
 			} else {
 				for _, d := range checkpoints {
@@ -694,7 +701,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 
 			click(t, tt, m.ShowSidebar())
 			if mode == kit.MotionOff {
-				wantExpandedX := kit.Metrics(false).SidebarWidth - 36
+				wantExpandedX := workspace.SideColumnWidth + kit.Metrics(false).SidebarWidth - 36
 				if tg, ok := tt.Find(m.HideSidebar()); !ok || tg.X != wantExpandedX {
 					t.Fatalf("motionOff did not jump immediately to expanded X=%.0f: %+v", wantExpandedX, tg)
 				}
@@ -714,8 +721,8 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()
 		click(t, tt, m.HideSidebar())
-		if tg, ok := tt.Find(m.ShowSidebar()); !ok || tg.X != 84 {
-			t.Fatalf("ReduceMotion did not jump immediately to X=84: %+v", tg)
+		if tg, ok := tt.Find(m.ShowSidebar()); !ok || tg.X != collapsedX {
+			t.Fatalf("ReduceMotion did not jump immediately to X=%v: %+v", collapsedX, tg)
 		}
 	})
 }

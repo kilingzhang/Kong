@@ -243,13 +243,16 @@ func (h *Hub) Add(ctx context.Context, in agentproto.BotAppAddInput) (agentproto
 	r := &record{SignIns: map[string]*signIn{}}
 	id := strings.TrimSpace(in.CatalogID)
 	if id != "" {
-		e, ok := curated(id)
+		e, ok := listed(id)
 		found := e.BotAppEntry
 		if !ok {
 			var err error
 			if found, err = h.lookUp(ctx, id); err != nil {
 				return agentproto.BotApp{}, err
 			}
+		}
+		if found.Auth == agentproto.BotAppAuthBrowser {
+			return agentproto.BotApp{}, &agentproto.BotInvalidError{Field: "catalog_id", Reason: found.Name + " works in the browser already, so there is nothing to add"}
 		}
 		in.Name, in.Type, in.URL = found.Name, agentproto.BotAppRemote, found.URL
 		r.App = agentproto.BotApp{CatalogID: found.ID, Description: found.Description, Auth: found.Auth}

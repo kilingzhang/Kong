@@ -355,7 +355,7 @@ func TestBotCardInWords(t *testing.T) {
 		defer end()
 		answerOf(t, e.ask(e.command("rm -rf one")))
 		answerOf(t, e.ask(e.command("rm -rf two")))
-		e.svc.noteBotUserMessage(e.bot.ChatSessionID, "yes", "m1")
+		e.svc.noteBotUserMessage(e.bot.ChatSessionID, "yes", "m1", nil)
 		if n := len(e.svc.PendingRequests(e.bot.ChatSessionID)); n != 2 {
 			t.Fatalf("%d cards are open, want both: yes to which one?", n)
 		}

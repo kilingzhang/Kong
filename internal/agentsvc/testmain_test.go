@@ -5,6 +5,8 @@ package agentsvc
 import (
 	"os"
 	"testing"
+
+	"kong/internal/codehost/testcodehost"
 )
 
 func TestMain(m *testing.M) {
@@ -18,5 +20,8 @@ func TestMain(m *testing.M) {
 	} {
 		_ = os.Unsetenv(key)
 	}
-	os.Exit(m.Run())
+	undo := testcodehost.None()
+	code := m.Run()
+	undo()
+	os.Exit(code)
 }

@@ -36,7 +36,9 @@ func (ctl *Controller) MenuItems(tx locales.Messages, e agentchat.BotEntry) []ki
 	items = append(items,
 		item(tx.BotsEditLook(), func() { ctl.editLook(e) }),
 		item(tx.BotsAgent(), func() { ctl.OpenAgent(e) }),
+		item(tx.BotsCheckInNow(), func() { ctl.checkInNow(tx, e) }),
 		item(tx.BotsCheckIns(), func() { ctl.OpenCheckIn(e) }),
+		item(tx.BotsVoice(), func() { ctl.OpenVoice(e) }),
 		item(tx.BotsStartOver(), func() { ctl.askStartOver(tx, e) }),
 		item(tx.BotsDuplicate(), func() { ctl.duplicate(tx, e) }),
 	)

@@ -145,3 +145,43 @@ func TestAntigravitySkillsSymlinkLoopProfileSkillsJSONAndPluginManifests(t *test
 		}
 	}
 }
+
+func TestPluginViewTellsWhenTheProjectCannotBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that cannot be read")
+	}
+	state, project := t.TempDir(), t.TempDir()
+	skills := filepath.Join(project, ".agents", "skills")
+	for _, name := range []string{"ship", "review"} {
+		if err := os.MkdirAll(filepath.Join(skills, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skills, name, "SKILL.md"), []byte("---\nname: "+name+"\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Neither a stray file nor a folder without a skill is a failure.
+	if err := os.WriteFile(filepath.Join(skills, "README.md"), []byte("Skills"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(skills, "drafts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	view, err := EnsureClaudeAgentsPluginView(state, project, "", "", false)
+	if err != nil || view == "" {
+		t.Fatalf("view = %q, %v", view, err)
+	}
+
+	// A skill that cannot be read now stays in the view.
+	hidden := filepath.Join(skills, "ship")
+	if err := os.Chmod(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(hidden, 0o755) })
+	if again, err := EnsureClaudeAgentsPluginView(state, project, "", "", false); err == nil || again != view {
+		t.Fatalf("view = %q, %v, want %q and an error", again, err, view)
+	}
+	if _, err := os.Readlink(filepath.Join(view, "skills", "ship")); err != nil {
+		t.Fatalf("the skill that could not be read is gone: %v", err)
+	}
+}

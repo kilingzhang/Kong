@@ -10,10 +10,8 @@ import (
 	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func (c *Client) FSRead(ctx context.Context, in FSReadInput) (FSReadOutput, error) {
@@ -58,39 +56,16 @@ func (c *Client) FSGitPullRequests(ctx context.Context, path string) (FSGitPullR
 	return out, err
 }
 
-// upload streams body to POST /api/fs/upload of the target nodeID (empty is the
-// server itself) and returns where that computer put the file.
-func (c *Client) upload(ctx context.Context, nodeID, filename, mime string, body io.Reader) (string, error) {
-	if c == nil {
-		return "", ErrNotConnected
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	hc, baseURL := c.pooledMediaHTTPClient()
-	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/upload?filename=" + url.QueryEscape(filename)
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u, body)
-	if err != nil {
-		return "", err
-	}
-	if mime == "" {
-		mime = "application/octet-stream"
-	}
-	req.Header.Set("Content-Type", mime)
-	c.attachClientHTTPHeaders(req)
-	resp, err := hc.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", fmt.Errorf("upload failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
-	}
-	var out FSUploadAttachmentOutput
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil {
-		return "", err
-	}
-	return out.Path, nil
+// ImageAsk asks for a small version of a picture.
+type ImageAsk struct {
+	// Node is the computer that has the picture, or "" for the server itself.
+	Node string
+	Path string
+	// MaxSide is the most pixels it may have on either side, and Quality that
+	// of its JPEG. Zero leaves them to the server.
+	MaxSide, Quality int
+	// Known is the tag of the version the caller has, which is not sent again.
+	Known string
 }
 
 // ImagePreviewMeta describes metadata returned by GET /api/fs/image.
@@ -101,6 +76,10 @@ type ImagePreviewMeta struct {
 	OrigHeight   int
 	ContentType  string
 	IsPreview    bool
+	// Tag names the version sent, and Unchanged says that it still is the one
+	// asked with, and that nothing was sent.
+	Tag       string
+	Unchanged bool
 }
 
 func (c *Client) attachClientHTTPHeaders(req *http.Request) {
@@ -128,55 +107,36 @@ func (c *Client) nodePathPrefix(nodeID string) string {
 	return "/api/mesh/node/" + url.PathEscape(n)
 }
 
-// DownloadImagePreview fetches a bandwidth-optimized preview of remotePath via
-// GET /api/fs/image over the client's pooled keep-alive transport.
-// Returns unsupported=true when the remote kongd is an older version without /api/fs/image.
-func (c *Client) DownloadImagePreview(ctx context.Context, remotePath string, maxDim, quality int, dst io.Writer) (meta ImagePreviewMeta, unsupported bool, err error) {
-	return c.DownloadNodeImagePreview(ctx, "", remotePath, maxDim, quality, dst)
-}
-
-// DownloadNodeImagePreview fetches an adaptive image preview from target nodeID
-// (or the ingress node when nodeID is empty/"local") over the single gateway transport.
-func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePath string, maxDim, quality int, dst io.Writer) (meta ImagePreviewMeta, unsupported bool, err error) {
-	if c == nil {
-		return ImagePreviewMeta{}, false, ErrNotConnected
+// DownloadImagePreview fetches a small version of a picture, or the picture
+// itself when it is small already, via GET /api/fs/image over the client's
+// pooled keep-alive transport. It returns unsupported when the other computer
+// runs an older Kong without /api/fs/image.
+func (c *Client) DownloadImagePreview(ctx context.Context, ask ImageAsk, dst io.Writer) (meta ImagePreviewMeta, unsupported bool, err error) {
+	q := url.Values{"path": {ask.Path}}
+	if ask.MaxSide > 0 {
+		q.Set("max_dim", strconv.Itoa(ask.MaxSide))
 	}
-	hc, baseURL := c.pooledMediaHTTPClient()
-	q := url.Values{}
-	q.Set("path", remotePath)
-	if maxDim > 0 {
-		q.Set("max_dim", strconv.Itoa(maxDim))
+	if ask.Quality > 0 {
+		q.Set("q", strconv.Itoa(ask.Quality))
 	}
-	if quality > 0 {
-		q.Set("q", strconv.Itoa(quality))
-	}
-	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/image?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return ImagePreviewMeta{}, false, err
-	}
-	c.attachClientHTTPHeaders(req)
-	resp, err := hc.Do(req)
+	resp, err := c.doFile(ctx, fileRequest{
+		node: ask.Node, method: http.MethodGet, path: "/api/fs/image", query: q, known: ask.Known, budget: kongproto.FileReplyBudget,
+	})
 	if err != nil {
 		return ImagePreviewMeta{}, false, err
 	}
 	defer resp.Body.Close()
-	supported := resp.Header.Get("X-Kong-FS-Image") == "1"
-	if resp.StatusCode == http.StatusNotFound && !supported {
+	if resp.StatusCode == http.StatusNotFound && resp.Header.Get("X-Kong-FS-Image") != "1" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return ImagePreviewMeta{}, true, fmt.Errorf("image preview endpoint unsupported")
 	}
-	if resp.StatusCode == http.StatusNotFound && supported {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return ImagePreviewMeta{}, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "file not found")
-	}
-	if resp.StatusCode == http.StatusForbidden && supported {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return ImagePreviewMeta{}, false, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, strings.TrimSpace(string(rawErr)))
+	meta.Tag = resp.Header.Get("ETag")
+	if resp.StatusCode == http.StatusNotModified {
+		meta.Unchanged = true
+		return meta, false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return ImagePreviewMeta{}, false, fmt.Errorf("image preview failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
+		return ImagePreviewMeta{}, false, fileError(resp)
 	}
 	n, copyErr := io.Copy(dst, resp.Body)
 	if copyErr != nil {
@@ -197,14 +157,6 @@ func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePat
 		meta.OrigHeight = v
 	}
 	return meta, false, nil
-}
-
-// ProxyMediaDownload forwards an HTTP GET/HEAD request (including Range headers)
-// to the remote kongd's /api/fs/download endpoint so native AVPlayer / audio
-// players can stream large remote videos/audio with instant seeking and zero
-// upfront full-file download.
-func (c *Client) ProxyMediaDownload(ctx context.Context, w http.ResponseWriter, r *http.Request, remotePath string) error {
-	return c.ProxyNodeFileDownload(ctx, w, r, "", remotePath)
 }
 
 // ProxyNodeFileDownload forwards an HTTP GET/HEAD request (including Range
@@ -260,211 +212,198 @@ func (c *Client) DownloadFileStream(ctx context.Context, remotePath string, dst 
 // DownloadNodeFileStream streams a file from target nodeID (or the ingress node
 // when nodeID is empty/"local") over the single gateway transport.
 func (c *Client) DownloadNodeFileStream(ctx context.Context, nodeID, remotePath string, dst io.Writer) (int64, error) {
-	if c == nil {
-		return 0, ErrNotConnected
+	sent, err := c.ReadNodeFile(ctx, FileAsk{Node: nodeID, Path: remotePath}, dst)
+	return sent.Written, err
+}
+
+// FileAsk asks for a file, or for a part of it.
+type FileAsk struct {
+	// Node is the computer that has the file, or "" for the server itself.
+	Node string
+	Path string
+	// From and First name the part: First bytes after the first From. A First
+	// of 0 is all that follow.
+	From, First int64
+	// Known is the tag of the version the caller has. A file that still is
+	// that one is not sent again.
+	Known string
+	// Version is the tag of the version the part must be of. Of another one
+	// nothing is sent, and the answer is ErrFileChanged.
+	Version string
+	// Begin, when set, is told what comes before any of it is written, also
+	// that nothing does because the part is empty. An error of it ends the
+	// request. Nothing begins where nothing is sent.
+	Begin func(FileSent) error
+}
+
+// ErrOnlyWhole answers a FileAsk for the later part of a file to an older
+// Kong, which sends files only as a whole.
+var ErrOnlyWhole = errors.New("the other computer runs an older Kong, which sends files only as a whole")
+
+// ErrFileChanged answers a FileAsk for a version that the file no longer is.
+var ErrFileChanged = errors.New("the file has changed")
+
+// FileSent is what came of a FileAsk.
+type FileSent struct {
+	// Tag names the version of the file, "" on an older Kong.
+	Tag string
+	// Size is the size of the whole file. It is -1 on an older Kong, which
+	// sends the whole file whatever part it is asked for.
+	Size int64
+	// Unchanged says that the file is the version named Known, and that
+	// nothing of it was sent.
+	Unchanged bool
+	Written   int64
+}
+
+// ReadNodeFile writes the file, or the part of it, that ask names to dst. An
+// older Kong has no parts to send: of a file asked for from its middle on,
+// nothing is written.
+func (c *Client) ReadNodeFile(ctx context.Context, ask FileAsk, dst io.Writer) (FileSent, error) {
+	query := url.Values{"path": {ask.Path}}
+	if ask.From > 0 {
+		query.Set("from", strconv.FormatInt(ask.From, 10))
 	}
-	hc, baseURL := c.pooledMediaHTTPClient()
-	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/download?path=" + url.QueryEscape(remotePath)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if ask.First > 0 {
+		query.Set("first", strconv.FormatInt(ask.First, 10))
+	}
+	resp, err := c.doFile(ctx, fileRequest{
+		node: ask.Node, method: http.MethodGet, path: "/api/fs/download", query: query, known: ask.Known, version: ask.Version,
+		zstd: c != nil && (c.usesLink() || c.nodePathPrefix(ask.Node) != ""), budget: kongproto.FileReplyBudget,
+	})
 	if err != nil {
-		return 0, err
-	}
-	c.attachClientHTTPHeaders(req)
-	if c.usesLink() || c.nodePathPrefix(nodeID) != "" {
-		OfferZstd(req.Header)
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, err
+		return FileSent{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return 0, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "file not found")
+	sent := FileSent{Tag: resp.Header.Get("ETag"), Size: -1}
+	if size, err := strconv.ParseInt(resp.Header.Get(kongproto.HeaderFileSize), 10, 64); err == nil {
+		sent.Size = size
 	}
-	if resp.StatusCode != http.StatusOK {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return 0, fmt.Errorf("binary download failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotModified:
+		sent.Unchanged = true
+		return sent, nil
+	case http.StatusPreconditionFailed:
+		return sent, ErrFileChanged
+	default:
+		return FileSent{}, fileError(resp)
+	}
+	if sent.Size < 0 && ask.From > 0 {
+		return sent, ErrOnlyWhole
+	}
+	if ask.Begin != nil {
+		if err := ask.Begin(sent); err != nil {
+			return sent, err
+		}
 	}
 	body, closeBody, err := plainReader(resp)
 	if err != nil {
-		return 0, err
+		return FileSent{}, err
 	}
 	defer closeBody()
-	return io.Copy(dst, body)
+	sent.Written, err = io.Copy(dst, body)
+	return sent, err
 }
+
+// fileError is why the reply to a file request brought no file: what the
+// computer that has it says, or that it could not be asked.
+func fileError(resp *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	said := strings.TrimSpace(string(raw))
+	if said == "" {
+		said = resp.Status
+	}
+	code := kongproto.ErrCodeInternal
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return kongproto.NewAPIError(kongproto.ErrCodeNotFound, http.StatusNotFound, "file not found")
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return kongproto.ErrLinkLost(said)
+	case http.StatusBadRequest:
+		code = kongproto.ErrCodeBadRequest
+	case http.StatusForbidden:
+		code = kongproto.ErrCodeRefused
+	case http.StatusRequestEntityTooLarge:
+		code = kongproto.ErrCodeTooLarge
+	}
+	return kongproto.NewAPIError(code, resp.StatusCode, said)
+}
+
+// FileHead keeps the first Limit bytes of the file written to it. It fails once
+// more arrive, which ends a transfer that an older Kong would go on with.
+type FileHead struct {
+	Limit int64
+	buf   bytes.Buffer
+	more  bool
+}
+
+func (h *FileHead) Write(p []byte) (int, error) {
+	if left := h.Limit - int64(h.buf.Len()); int64(len(p)) > left {
+		h.more = true
+		n, _ := h.buf.Write(p[:left])
+		return n, errors.New("file too large")
+	}
+	return h.buf.Write(p)
+}
+
+// Bytes returns what was kept, and More reports whether more arrived.
+func (h *FileHead) Bytes() []byte { return h.buf.Bytes() }
+func (h *FileHead) More() bool    { return h.more }
 
 // DownloadFileBytes reads a whole file of the server the client is connected
 // to. One larger than limit is refused.
 func (c *Client) DownloadFileBytes(ctx context.Context, remotePath string, limit int64) ([]byte, error) {
-	dst := &limitedBuffer{left: limit}
-	if _, err := c.DownloadFileStream(ctx, remotePath, dst); err != nil {
+	dst := FileHead{Limit: limit}
+	if _, err := c.DownloadFileStream(ctx, remotePath, &dst); err != nil {
 		return nil, err
 	}
 	return dst.Bytes(), nil
 }
 
-// limitedBuffer keeps what is written to it and fails once that exceeds left.
-type limitedBuffer struct {
-	bytes.Buffer
-	left int64
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.left -= int64(len(p)); b.left < 0 {
-		return 0, errors.New("file too large")
-	}
-	return b.Buffer.Write(p)
-}
-
-// ReadFrom keeps io.Copy from filling the buffer past the limit.
-func (b *limitedBuffer) ReadFrom(r io.Reader) (int64, error) {
-	return io.Copy(struct{ io.Writer }{b}, r)
-}
-
-// QueryResumableUploadOffset queries how many bytes the server has already
-// persisted for uploadID so an interrupted transfer can resume cleanly.
-func (c *Client) QueryResumableUploadOffset(ctx context.Context, uploadID, filename string) (int64, error) {
-	return c.QueryNodeResumableUploadOffset(ctx, "", uploadID, filename)
-}
-
-// QueryNodeResumableUploadOffset queries the persisted resumable upload offset on
-// target nodeID (empty/"local" targets the ingress gateway directly).
-func (c *Client) QueryNodeResumableUploadOffset(ctx context.Context, nodeID, uploadID, filename string) (int64, error) {
-	if c == nil {
-		return 0, ErrNotConnected
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	hc, baseURL := c.pooledMediaHTTPClient()
-	u := fmt.Sprintf("%s%s/api/fs/upload?upload_id=%s&filename=%s",
-		strings.TrimRight(baseURL, "/"), c.nodePathPrefix(nodeID), url.QueryEscape(uploadID), url.QueryEscape(filename))
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, u, nil)
+// VideoLook asks the computer that has a video what it holds and which lighter
+// sizes it makes of it. ok is false when it makes none: it runs an older Kong,
+// or its system cannot read the video.
+func (c *Client) VideoLook(ctx context.Context, node, path string) (look kongproto.VideoLook, ok bool, err error) {
+	resp, err := c.doFile(ctx, fileRequest{
+		node: node, method: http.MethodGet, path: kongproto.FSVideoPath, query: url.Values{"path": {path}},
+		budget: kongproto.FileReplyBudget,
+	})
 	if err != nil {
-		return 0, err
-	}
-	c.attachClientHTTPHeaders(req)
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("query resume offset failed: %s", resp.Status)
-	}
-	off, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("X-Kong-Upload-Offset")), 10, 64)
-	if err != nil || off < 0 {
-		return 0, nil
-	}
-	return off, nil
-}
-
-// UploadFileResumable streams localPath using raw binary resumable transfer.
-// If uploadID was partially uploaded before a disconnect, it queries the server
-// offset via HEAD, seeks directly to that offset, and transfers only remaining bytes.
-func (c *Client) UploadFileResumable(ctx context.Context, localPath, filename, mime, uploadID string) (FSUploadAttachmentOutput, error) {
-	return c.UploadNodeFileResumable(ctx, "", localPath, filename, mime, uploadID)
-}
-
-// UploadNodeFileResumable streams localPath using raw binary resumable transfer
-// to target nodeID over the single active gateway transport.
-func (c *Client) UploadNodeFileResumable(ctx context.Context, nodeID, localPath, filename, mime, uploadID string) (FSUploadAttachmentOutput, error) {
-	if c == nil {
-		return FSUploadAttachmentOutput{}, ErrNotConnected
-	}
-	f, err := os.Open(localPath)
-	if err != nil {
-		return FSUploadAttachmentOutput{}, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return FSUploadAttachmentOutput{}, err
-	}
-	if st.Size() > kongproto.MaxUploadTotalBytes {
-		return FSUploadAttachmentOutput{}, fmt.Errorf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20)
-	}
-	var offset int64
-	if strings.TrimSpace(uploadID) != "" {
-		if existingOff, qErr := c.QueryNodeResumableUploadOffset(ctx, nodeID, uploadID, filename); qErr == nil && existingOff > 0 && existingOff <= st.Size() {
-			offset = existingOff
-		}
-	}
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return FSUploadAttachmentOutput{}, err
-		}
-	}
-	upCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	hc, baseURL := c.pooledMediaHTTPClient()
-	q := url.Values{}
-	q.Set("filename", filename)
-	if strings.TrimSpace(uploadID) != "" {
-		q.Set("upload_id", strings.TrimSpace(uploadID))
-	}
-	q.Set("offset", strconv.FormatInt(offset, 10))
-	q.Set("final", "1")
-	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/upload?" + q.Encode()
-	req, err := http.NewRequestWithContext(upCtx, http.MethodPost, u, f)
-	if err != nil {
-		return FSUploadAttachmentOutput{}, err
-	}
-	if mime != "" {
-		req.Header.Set("Content-Type", mime)
-	} else {
-		req.Header.Set("Content-Type", "application/octet-stream")
-	}
-	c.attachClientHTTPHeaders(req)
-	resp, err := hc.Do(req)
-	if err != nil {
-		return FSUploadAttachmentOutput{}, err
+		return look, false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return FSUploadAttachmentOutput{}, fmt.Errorf("resumable upload failed (%s): %s", resp.Status, strings.TrimSpace(string(rawErr)))
+		if resp.StatusCode >= http.StatusInternalServerError {
+			return look, false, fmt.Errorf("video: %s", resp.Status)
+		}
+		return look, false, nil
 	}
-	var out FSUploadAttachmentOutput
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil {
-		return FSUploadAttachmentOutput{}, err
-	}
-	return out, nil
+	err = json.NewDecoder(resp.Body).Decode(&look)
+	return look, err == nil, err
 }
 
-// UploadAttachmentBytes stores data as a file below `<StateDir>/uploads/` of the
-// target server and returns its path there.
-func (c *Client) UploadAttachmentBytes(ctx context.Context, filename, mime string, data []byte) (string, error) {
-	if int64(len(data)) > kongproto.MaxUploadTotalBytes {
-		return "", fmt.Errorf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20)
-	}
-	return c.upload(ctx, "", filename, mime, bytes.NewReader(data))
-}
-
-// UploadAttachmentFile streams the file at localPath to `<StateDir>/uploads/`
-// on the target server without loading it into memory.
-func (c *Client) UploadAttachmentFile(ctx context.Context, localPath, filename, mime string) (string, error) {
-	return c.UploadNodeAttachmentFile(ctx, "", localPath, filename, mime)
-}
-
-// UploadNodeAttachmentFile streams localPath to `<StateDir>/uploads/` on the
-// target mesh node (empty nodeID targets the directly connected ingress server).
-func (c *Client) UploadNodeAttachmentFile(ctx context.Context, nodeID, localPath, filename, mime string) (string, error) {
-	f, err := os.Open(localPath)
+// ReadVideoPart writes a part of a video's lighter version to dst
+// (kongproto.FSVideoPath). known is the tag of the version of the video that
+// the caller has this part of. An older Kong names no version.
+func (c *Client) ReadVideoPart(ctx context.Context, node, path, part, known string, dst io.Writer) (FileSent, error) {
+	resp, err := c.doFile(ctx, fileRequest{
+		node: node, method: http.MethodGet, path: kongproto.FSVideoPath, query: url.Values{"path": {path}, "part": {part}},
+		known: known, budget: kongproto.FileReplyBudget,
+	})
 	if err != nil {
-		return "", err
+		return FileSent{}, err
 	}
-	defer f.Close()
-
-	st, err := f.Stat()
-	if err != nil {
-		return "", err
+	defer resp.Body.Close()
+	sent := FileSent{Tag: resp.Header.Get("ETag"), Size: resp.ContentLength}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotModified:
+		sent.Unchanged = true
+		return sent, nil
+	default:
+		return FileSent{}, fileError(resp)
 	}
-	if st.IsDir() {
-		return "", fmt.Errorf("cannot upload directory %q", localPath)
-	}
-	if st.Size() > kongproto.MaxUploadTotalBytes {
-		return "", fmt.Errorf("attachment exceeds %d MiB limit", kongproto.MaxUploadTotalBytes>>20)
-	}
-	return c.upload(ctx, nodeID, filename, mime, f)
+	sent.Written, err = io.Copy(dst, resp.Body)
+	return sent, err
 }

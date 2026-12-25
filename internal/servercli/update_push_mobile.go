@@ -483,10 +483,8 @@ func installIOSViaRemoteHost(route discoveredIOSRoute, payload iosArchivePayload
 	remoteParts := make([]string, 0, len(parts))
 	var uploaded int64
 	for i, part := range parts {
-		upCtx, cancelUp := context.WithTimeout(context.Background(), 3*time.Minute)
 		partName := fmt.Sprintf("kong-mesh-ios-%s.part%02d", tag, i)
-		remotePath, upErr := route.Client.UploadAttachmentBytes(upCtx, partName, "application/octet-stream", part)
-		cancelUp()
+		remotePath, upErr := route.Client.UploadAttachmentBytes(context.Background(), partName, "application/octet-stream", part)
 		if upErr != nil {
 			res.Status = "error"
 			res.Error = fmt.Sprintf("upload part %d/%d: %v", i+1, len(parts), upErr)

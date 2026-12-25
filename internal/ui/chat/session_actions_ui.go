@@ -152,7 +152,7 @@ func (a *Controller) AgentForkSession(sessionID, lastTurnID string) {
 	}
 	opKey := AgentPendingOpKey(AgentPendingFork, sessionID)
 	cleanTurn := strings.TrimSpace(lastTurnID)
-	if !a.BeginAgentPendingOp(opKey, agentForkOpTimeout, cleanTurn) {
+	if !a.BeginAgentPendingOp(opKey, agentStartOpTimeout, cleanTurn) {
 		return
 	}
 	sid, _ := kit.SplitServerEntityID(sessionID)
@@ -204,7 +204,6 @@ func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv.Hydration.AttachInFlight = false
 	sv.streamedReply.release()
 	sv.ResetTimelineItems()
-	sv.historyRetention.paged = false
 	sv.OlderPull.OldestLoadedTurnID = ""
 	sv.OlderPull.EarlierSteps = nil
 	sv.TurnStatus = nil
@@ -271,7 +270,7 @@ func (a *Controller) agentCallRollback(sessionID, method, beforeTurnID string, p
 		return
 	}
 	opKey := AgentPendingOpKey(AgentPendingRewind, sessionID)
-	if !a.BeginAgentPendingOp(opKey, agentRewindOpTimeout, beforeTurnID) {
+	if !a.BeginAgentPendingOp(opKey, agentStartOpTimeout, beforeTurnID) {
 		return
 	}
 	done := func(err error) {
@@ -703,7 +702,7 @@ func (a *Controller) agentStartReview(sessionID string, opts agentproto.ReviewSt
 		opts.TargetKind = "uncommittedChanges"
 	}
 	opKey := AgentPendingOpKey(AgentPendingReview, sessionID)
-	if !a.BeginAgentPendingOp(opKey, agentReviewOpTimeout, "") {
+	if !a.BeginAgentPendingOp(opKey, agentStartOpTimeout, "") {
 		return
 	}
 	done := func(err error) {
@@ -833,9 +832,7 @@ func (a *Controller) agentCompactSession(sessionID string) {
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
-		err := a.chatPort().CompactSession(ctx, sid, sessionID)
+		err := a.chatPort().CompactSession(context.Background(), sid, sessionID)
 		a.AgentRunMain(func() {
 			if a.gwMgr.ServerGenFor(sid) != gen {
 				return

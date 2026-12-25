@@ -161,6 +161,24 @@ func TestRoutineTriggers(t *testing.T) {
 		`{"id":"t_4","type":"schedule","run_at":"2026-01-31T09:00:00+01:00"},{"type":"webhook"}]}`)
 }
 
+func TestRoutineByTheMonthAndTheYear(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	ed := editRoutine(briefRoutine().BotRoutine, now)
+	ed.add(agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, TimeOfDay: "10:00", Month: 2, Day: 29}, now)
+	te := ed.triggers[1]
+	if got := te.trigger(); got.Month != 2 || got.Day != 29 || got.Weekdays != nil || te.repeat != agentproto.ScheduleTypeYearly {
+		t.Fatalf("opened and saved as %+v", got)
+	}
+	te.repeat, te.on.Day = agentproto.ScheduleTypeMonthly, "31"
+	if got := te.trigger(); got.Month != 0 || got.Day != 31 {
+		t.Errorf("monthly saved as %+v", got)
+	}
+	te.repeat = agentproto.ScheduleTypeFixedTime
+	if got := te.trigger(); got.Month != 0 || got.Day != 0 || got.TimeOfDay != "10:00" {
+		t.Errorf("weekly saved as %+v", got)
+	}
+}
+
 func TestRoutineProblems(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	every := agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, EveryMinutes: 30}

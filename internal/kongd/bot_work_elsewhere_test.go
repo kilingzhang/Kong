@@ -189,16 +189,30 @@ func TestBotWorkOnAnotherComputer(t *testing.T) {
 		return len(p.project.agent.PendingRequests(bot.ChatSessionID))+len(p.chat.agent.PendingRequests(work)) == 0
 	})
 
-	// Its end wakes the bot, which is told what came of it.
+	// It texts the user a milestone, and the bot reads about it.
 	eventually(t, "the bot to be idle", func() bool { return p.project.idle(bot.ChatSessionID) })
+	if out, err := p.chat.agent.HandleBotProgress(work, json.RawMessage(`{"text":"Half of it builds"}`)); err != nil || string(out) != `{"sent":true}` {
+		t.Fatalf("the milestone: %s, %v", out, err)
+	}
+	eventually(t, "the bot to know of the milestone", func() bool {
+		talk("anything new?")
+		return strings.Contains(p.project.said(), "Half of it builds")
+	})
+
+	// Its end reaches the bot's chat without a turn of the bot.
 	before := p.project.turnCount()
 	p.chat.engine.setHold(false)
 	p.chat.engine.endHeldTurn("completed")
 	eventually(t, "the work to go on with the answer", func() bool { return strings.Contains(p.chat.said(), "release-7") })
-	eventually(t, "the bot to hear that it ended", func() bool {
-		return p.project.turnCount() > before && strings.Contains(p.project.said(), "kind: session_wake") && strings.Contains(p.project.said(), work)
+	eventually(t, "the chat to have what came of it", func() bool {
+		day, err := p.project.agent.BotToday(agentproto.BotTodayInput{ID: bot.ID})
+		return err == nil && slices.ContainsFunc(append(day.Done, day.Quiet...), func(r agentproto.BotTodayRow) bool {
+			return r.Kind == agentproto.BotTodayWork && r.Title == "Build the app"
+		})
 	})
-	eventually(t, "the bot to answer", func() bool { return p.project.idle(bot.ChatSessionID) })
+	if n := p.project.turnCount(); n != before {
+		t.Fatalf("its end started %d turns of the bot", n-before)
+	}
 
 	// Without the bot, its work is the user's.
 	if err := p.project.agent.DeleteBot(ctx, bot.ID); err != nil {

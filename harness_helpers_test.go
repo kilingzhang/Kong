@@ -12,11 +12,11 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/client/prefs"
 	"kong/internal/testpreview"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
@@ -532,11 +532,11 @@ func startIsolatedTestKongdWithShell(t *testing.T, onEvent func(kongrpc.Sequence
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		c, b, cErr := kongrpc.Connect(runCtx, kongrpc.ClientOptions{
-			Config:          daemonctl.Config{StateDir: stateDir},
-			ClientLabel:     "test-terminal",
-			WantDataTickets: true,
-			AutoStart:       false,
-			OnEvent:         onEvent,
+			Config:      daemonctl.Config{StateDir: stateDir},
+			ClientLabel: "test-terminal",
+			Bootstrap:   func() kongrpc.BootstrapInput { return kongrpc.BootstrapInput{WantDataTickets: true} },
+			AutoStart:   false,
+			OnEvent:     onEvent,
 		})
 		if cErr == nil {
 			cli = c

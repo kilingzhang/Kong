@@ -25,7 +25,7 @@ func TestComputeLineWindowAndCommandHelpers(t *testing.T) {
 	if got := CollectListEntries(" a.go \n\n b.go\n"); len(got) != 2 || got[0] != "a.go" || got[1] != "b.go" {
 		t.Fatalf("unexpected CollectListEntries: %v", got)
 	}
-	if got := CountSearchMatches("a.go:10:foo\nplain line\n22:bar"); got != 2 {
+	if got := agentproto.SearchMatchCount("a.go:10:foo\nplain line\n22:bar"); got != 2 {
 		t.Fatalf("expected 2 matches, got %d", got)
 	}
 	if kind, act := ClassifyCommandCard(&Item{Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "a.go"}}}); kind != "read" || act == nil {

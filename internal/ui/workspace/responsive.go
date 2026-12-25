@@ -73,6 +73,27 @@ func (w *Controller) ReturnToPhoneSessionList(c *ui.Context) {
 	}
 }
 
+// ShowPhoneSessions shows the Sessions tab of the phone's home.
+func (w *Controller) ShowPhoneSessions() {
+	if w.PhoneShell.Tab == kit.PhoneTabUsage {
+		w.host.MobileDeactivateUsageTab()
+	}
+	w.NavA.PhoneOnSessionList = true
+	w.PhoneShell.Tab = kit.PhoneTabSessions
+}
+
+// phoneTabOfSide returns the tab of the phone's home with the list of the side
+// the user is on.
+func (w *Controller) phoneTabOfSide() kit.PhoneRootTab {
+	switch w.EnsureLayout().Side() {
+	case kit.WindowKindBots:
+		return kit.PhoneTabBots
+	case kit.WindowKindTasks:
+		return kit.PhoneTabTasks
+	}
+	return kit.PhoneTabSessions
+}
+
 func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 	winW, winH := c.Size()
 	safeTop, safeRight, safeBottom, safeLeft := c.SafeArea()
@@ -148,6 +169,9 @@ func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 			// a visible conversation (including an unsent draft) stays on screen.
 			if vp.PhoneLayout {
 				w.NavA.PhoneOnSessionList = w.NavA.CompactSidebarOpen
+				if w.NavA.CompactSidebarOpen {
+					w.PhoneShell.Tab = w.phoneTabOfSide()
+				}
 			} else {
 				w.NavA.CompactSidebarOpen = compactShell && w.NavA.PhoneOnSessionList
 			}
@@ -190,13 +214,19 @@ func (w *Controller) TouchControlSize(c *ui.Context, standard float32) float32 {
 	return standard
 }
 
+// CompactDrawerWidth is the width of the drawer of a narrow window, which holds
+// the column of sides and, next to it, the list of the side the user is on.
 func (w *Controller) CompactDrawerWidth(c *ui.Context, windowW float32) float32 {
+	column := SideColumnWidth
+	if w.EnsureLayout().InPage() {
+		return max(column, w.windowButtonsWidth(c)) // no list beside it
+	}
 	_, right, _, left := c.SafeArea()
 	capW := float32(360)
 	if !w.IsDesktopPlatform() || w.host.Viewport().IsMedium() || w.host.Viewport().IsCompactOrShort() {
 		capW = 300
 	}
-	return min(max(w.host.SidebarWidth(), 280), capW, max(0, windowW-left-right-48))
+	return min(column+min(max(w.host.SidebarWidth(), 280), capW), max(0, windowW-left-right-48))
 }
 
 func (w *Controller) CanPopCompactPane() bool {
@@ -422,6 +452,9 @@ func (w *Controller) CompactSidebarTogglePane() string {
 							break
 						}
 					}
+				} else if w.host.Viewport().SlideOverInspector {
+					// The others slide over the first.
+					targetID = w.PhonePrimaryBlockID(win, layer)
 				}
 			}
 			if targetID == "" {

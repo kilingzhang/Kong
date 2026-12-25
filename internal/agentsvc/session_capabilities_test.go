@@ -539,9 +539,8 @@ func TestSessionCapabilitiesSystemEventsAndSearchUTF8(t *testing.T) {
 		t.Fatalf("unexpected historical texts: %+v", msgs)
 	}
 
-	shrinkTurnTraceFields(turns[0].Items, 128, 0, 0, 0)
-	if turns[0].Items[0].Output == "" {
-		t.Fatal("expected TurnItemKindNotification Output preserved even when outputLimit=0")
+	if FoldTurns(turns)[0].Items[0].Output != turns[0].Items[0].Output {
+		t.Fatal("a notice lost its body on a page")
 	}
 
 	snip := extractSearchSnippet(strings.Repeat("中文检索测试片段", 20), 65, 6)

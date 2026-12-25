@@ -17,6 +17,11 @@ func (*filePreviewPane) hasPlatformVideoPlayer() bool               { return fal
 func (*filePreviewPane) ensurePlatformVideoPlayer(*Controller) bool { return false }
 func (*filePreviewPane) closePlatformVideoPlayer()                  {}
 func (*filePreviewPane) pausePlatformVideoPlayer()                  {}
+func (*filePreviewPane) platformVideoState() (pos time.Duration, playing, ready, failed bool) {
+	return 0, false, false, false
+}
+func (*filePreviewPane) seekPlatformVideo(time.Duration) {}
+func (*filePreviewPane) playPlatformVideo()              {}
 func (*filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
 	return 0, 0, 0
 }

@@ -52,11 +52,41 @@ func (c *Controller) putCachedAudioMeta(key string, meta AudioMeta) {
 		for k := range c.AudioCache.entries {
 			if k != key {
 				delete(c.AudioCache.entries, k)
+				delete(c.AudioCache.checkedAt, k)
 				break
 			}
 		}
 	}
 	c.AudioCache.entries[key] = meta
+}
+
+// audioMetaFreshFor is how long a readable file is taken as unchanged. Drawing
+// asks on every frame, and a file in a shared folder can be slow to look at.
+const audioMetaFreshFor = 2 * time.Second
+
+func (c *Controller) freshAudioMeta(key string) (AudioMeta, bool) {
+	if c == nil {
+		return AudioMeta{}, false
+	}
+	c.AudioCache.mu.Lock()
+	defer c.AudioCache.mu.Unlock()
+	if at, ok := c.AudioCache.checkedAt[key]; !ok || time.Since(at) >= audioMetaFreshFor {
+		return AudioMeta{}, false
+	}
+	m, ok := c.AudioCache.entries[key]
+	return m, ok
+}
+
+func (c *Controller) noteAudioChecked(key string) {
+	if c == nil {
+		return
+	}
+	c.AudioCache.mu.Lock()
+	defer c.AudioCache.mu.Unlock()
+	if c.AudioCache.checkedAt == nil {
+		c.AudioCache.checkedAt = make(map[string]time.Time)
+	}
+	c.AudioCache.checkedAt[key] = time.Now()
 }
 
 // ProbeAudioMeta inspects audio metadata for a local file path or data:audio/ URI.
@@ -93,6 +123,9 @@ func (c *Controller) ProbeAudioMeta(path string) AudioMeta {
 		return meta
 	}
 
+	if fresh, ok := c.freshAudioMeta(key); ok {
+		return fresh
+	}
 	st, err := os.Stat(key)
 	if err != nil {
 		if cached, ok := c.getCachedAudioMeta(key); ok && cached.SizeBytes == -1 && cached.Err == err.Error() {
@@ -106,6 +139,7 @@ func (c *Controller) ProbeAudioMeta(path string) AudioMeta {
 	size := st.Size()
 	modTime := st.ModTime().UnixNano()
 	if cached, ok := c.getCachedAudioMeta(key); ok && cached.SizeBytes == size && cached.ModTime == modTime {
+		c.noteAudioChecked(key)
 		return cached
 	}
 
@@ -133,6 +167,7 @@ func (c *Controller) ProbeAudioMeta(path string) AudioMeta {
 		ModTime:    modTime,
 	}
 	c.putCachedAudioMeta(key, meta)
+	c.noteAudioChecked(key)
 	return meta
 }
 
@@ -276,8 +311,7 @@ func (c *Controller) ToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 	c.invalidateWindows()
 
 	fetchAndPlay := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
+		ctx := context.Background()
 		var st kongrpc.FSStatOutput
 		err := c.host.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: source}, &st)
 		var localPath string
@@ -297,7 +331,9 @@ func (c *Controller) ToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 						modTime = parsed
 					}
 				}
-				localPath, err = c.host.FetchNodeMediaToCache(ctx, sid, source, st.Size, modTime, kit.FilePreviewMaxRemoteAudioSize, ".wav")
+				localPath, err = c.host.FetchNodeMediaToCache(ctx, pathfmt.MediaFile{
+					ServerID: sid, Path: source, Size: st.Size, ModTime: modTime, MaxBytes: kit.FilePreviewMaxRemoteAudioSize, FallbackExt: ".wav",
+				})
 			}
 		} else if kit.FileExistsOnDisk(source) {
 			localPath = source

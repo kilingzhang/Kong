@@ -21,6 +21,7 @@ type fakeRemoteHostBackend struct {
 	frames    int
 	inputs    []kongproto.RemoteHostInputEvent
 	keyframes int
+	wanted    map[string]chan struct{}
 }
 
 func (f *fakeRemoteHostBackend) Info(context.Context) (kongproto.RemoteHostInfo, error) {
@@ -38,15 +39,21 @@ func (f *fakeRemoteHostBackend) Windows(context.Context) ([]kongproto.RemoteHost
 	return f.windows, nil
 }
 
-func (f *fakeRemoteHostBackend) Capture(ctx context.Context, _ string, _ kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+func (f *fakeRemoteHostBackend) Capture(ctx context.Context, encoderID string, _ kongproto.RemoteHostCaptureOptions, _ kongproto.RemoteHostStreamLimits) iter.Seq2[kongproto.RemoteHostFrame, error] {
+	wanted := make(chan struct{}, 1)
 	f.mu.Lock()
 	f.captures++
+	if f.wanted == nil {
+		f.wanted = make(map[string]chan struct{})
+	}
+	f.wanted[encoderID] = wanted
 	f.mu.Unlock()
+	picture := kongproto.RemoteHostFrame{
+		Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: kongproto.RemoteHostCodecJPEG,
+		Keyframe: true, Width: 100, Height: 50,
+	}
 	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
-		if !yield(kongproto.RemoteHostFrame{
-			Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: kongproto.RemoteHostCodecJPEG,
-			Keyframe: true, Width: 100, Height: 50,
-		}, nil) {
+		if !yield(picture, nil) {
 			return
 		}
 		// Counted only after runCapture finished processing the frame, so tests
@@ -54,7 +61,16 @@ func (f *fakeRemoteHostBackend) Capture(ctx context.Context, _ string, _ kongpro
 		f.mu.Lock()
 		f.frames++
 		f.mu.Unlock()
-		<-ctx.Done()
+		// Nothing moves on this screen, so another picture comes when asked for.
+		for ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-wanted:
+				if !yield(picture, nil) {
+					return
+				}
+			}
+		}
 		f.mu.Lock()
 		f.stops++
 		f.mu.Unlock()
@@ -68,10 +84,15 @@ func (f *fakeRemoteHostBackend) framesYielded() int {
 	return f.frames
 }
 
-func (f *fakeRemoteHostBackend) RequestKeyframe(context.Context, string) error {
+func (f *fakeRemoteHostBackend) RequestKeyframe(_ context.Context, encoderID string) error {
 	f.mu.Lock()
 	f.keyframes++
+	wanted := f.wanted[encoderID]
 	f.mu.Unlock()
+	select {
+	case wanted <- struct{}{}:
+	default:
+	}
 	return nil
 }
 

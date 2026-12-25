@@ -51,7 +51,7 @@ func (w *winHostAdapter) Windows(ctx context.Context) ([]remotehost.Window, erro
 	return out, nil
 }
 
-func (w *winHostAdapter) Capture(ctx context.Context, encoderID string, opts remotehost.CaptureOptions) iter.Seq2[remotehost.Frame, error] {
+func (w *winHostAdapter) Capture(ctx context.Context, encoderID string, opts remotehost.CaptureOptions, limits remotehost.StreamLimits) iter.Seq2[remotehost.Frame, error] {
 	wOpts := winhost.CaptureOptions{
 		Target:       winhost.CaptureTarget(opts.Target),
 		Mode:         winhost.CaptureMode(opts.Mode),
@@ -68,7 +68,7 @@ func (w *winHostAdapter) Capture(ctx context.Context, encoderID string, opts rem
 		Chroma444:    opts.Chroma444,
 	}
 	return func(yield func(remotehost.Frame, error) bool) {
-		for frame, err := range w.svc.Capture(ctx, encoderID, wOpts) {
+		for frame, err := range w.svc.Capture(ctx, encoderID, wOpts, winhost.StreamLimits(limits)) {
 			if err != nil {
 				yield(remotehost.Frame{}, err)
 				return
@@ -95,12 +95,12 @@ func (w *winHostAdapter) RequestKeyframe(ctx context.Context, encoderID string) 
 	return w.svc.RequestKeyframe(ctx, encoderID)
 }
 
-func (w *winHostAdapter) SetBitrate(ctx context.Context, encoderID string, bps int) error {
-	return w.svc.SetBitrate(ctx, encoderID, bps)
+func (w *winHostAdapter) Hold(ctx context.Context, encoderID string, ms int) error {
+	return w.svc.Hold(ctx, encoderID, ms)
 }
 
-func (w *winHostAdapter) SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error {
-	return w.svc.SetStreamLimits(ctx, encoderID, bps, maxFPS, scale)
+func (w *winHostAdapter) SetStreamLimits(ctx context.Context, encoderID string, limits remotehost.StreamLimits) error {
+	return w.svc.SetStreamLimits(ctx, encoderID, winhost.StreamLimits(limits))
 }
 
 func (w *winHostAdapter) SetPrivacyMode(ctx context.Context, mode string) (remotehost.PrivacyState, error) {
@@ -124,9 +124,13 @@ func (w *winHostAdapter) SendInput(ctx context.Context, events []remotehost.Inpu
 	return w.svc.SendInput(ctx, in)
 }
 
-// Diagnostics has no Windows implementation yet; the counters stay at zero.
-func (w *winHostAdapter) Diagnostics(context.Context, string) (remotehost.Diagnostics, error) {
-	return remotehost.Diagnostics{}, nil
+// Diagnostics tells which encoder makes the pictures. Windows counts nothing
+// else yet; those counters stay at zero.
+func (w *winHostAdapter) Diagnostics(ctx context.Context, encoderID string) (remotehost.Diagnostics, error) {
+	enc, err := w.svc.Encoder(ctx, encoderID)
+	return remotehost.Diagnostics{Capture: remotehost.CaptureDiagnostics{
+		Codec: string(enc.Codec), Hardware: enc.Hardware, EncOutputs: enc.Pictures, LastError: enc.Refused,
+	}}, err
 }
 
 func (w *winHostAdapter) ReleaseInput() error {

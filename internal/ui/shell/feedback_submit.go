@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/redact"
+	"kong/internal/silence"
 )
 
 func (ctl *Controller) buildFeedbackPayload() FeedbackReportPayload {
@@ -96,7 +97,9 @@ func uploadFeedbackAttachment(ctx context.Context, args feedbackUploadArgs) (Fee
 		defer closer.Close()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/attachments", bodyReader)
+	ctx, heard, stop := silence.Watch(ctx, feedbackUploadSilence)
+	defer stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/attachments", silence.Reader(bodyReader, heard))
 	if err != nil {
 		return FeedbackUploadedAttachment{}, err
 	}
@@ -114,7 +117,7 @@ func uploadFeedbackAttachment(ctx context.Context, args feedbackUploadArgs) (Fee
 		req.Header.Set("X-Kong-Feedback-Token", tok)
 	}
 	if client == nil {
-		client = &http.Client{Timeout: feedbackUploadTimeout}
+		client = &http.Client{}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -293,12 +296,10 @@ func (ctl *Controller) submitFeedbackReportAsync() {
 					ctl.Feedback.UploadIndex = idx
 					ctl.host.InvalidateAllWindows()
 				})
-				upCtx, upCancel := context.WithTimeout(context.Background(), feedbackUploadTimeout)
-				meta, upErr := uploadFeedbackAttachment(upCtx, feedbackUploadArgs{
+				meta, upErr := uploadFeedbackAttachment(context.Background(), feedbackUploadArgs{
 					client: client, endpointBase: endpoint, authToken: token,
 					appVersion: payload.AppVersion, att: att, home: crashCtx.Home, projects: crashCtx.Projects,
 				})
-				upCancel()
 				if upErr != nil {
 					return FeedbackSubmitResponse{}, upErr
 				}

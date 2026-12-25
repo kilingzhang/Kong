@@ -14,10 +14,12 @@ type Service interface {
 	Info(ctx context.Context) (Info, error)
 	Displays(ctx context.Context) ([]Display, error)
 	Windows(ctx context.Context) ([]Window, error)
-	Capture(ctx context.Context, encoderID string, opts CaptureOptions) iter.Seq2[Frame, error]
+	Capture(ctx context.Context, encoderID string, opts CaptureOptions, limits StreamLimits) iter.Seq2[Frame, error]
 	RequestKeyframe(ctx context.Context, encoderID string) error
-	SetBitrate(ctx context.Context, encoderID string, bps int) error
-	SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error
+	// Hold keeps the encoder from starting another picture for so long; the one
+	// it starts then shows the newest screen. Zero lets it go on at once.
+	Hold(ctx context.Context, encoderID string, ms int) error
+	SetStreamLimits(ctx context.Context, encoderID string, limits StreamLimits) error
 	SetPrivacyMode(ctx context.Context, mode string) (PrivacyState, error)
 	SetHostAudioMute(ctx context.Context, muted bool) error
 	VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error)

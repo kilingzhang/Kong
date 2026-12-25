@@ -40,6 +40,7 @@ type Host interface {
 	OpenDiagnosticsSettings()
 	OpenShortcutsSettings()
 	ToggleSidebar()
+	ToggleSideColumn()
 	FocusSidebarSearch() bool
 	NavigateHistory(delta int) bool
 	TriggerNewSession()
@@ -50,6 +51,12 @@ type Host interface {
 	ToggleSessionOverview()
 	// OpenBotApps opens Connect apps.
 	OpenBotApps()
+	// ShowTasks turns to the Tasks page. TaskAtHand says whether the page shows
+	// and has a task the keys act on; CopyTaskName and DeleteTask act on it.
+	ShowTasks()
+	TaskAtHand() bool
+	CopyTaskName() bool
+	DeleteTask() bool
 	ToggleQuickPalette(commandMode bool)
 	ToggleScreensaver()
 	ToggleLayoutGuides()

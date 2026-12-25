@@ -80,10 +80,12 @@ func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanel
 			})
 		case RPKindRemoteDesktop:
 			w.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
-		case RPKindSideChat:
+		case RPKindSideChat, RPKindChat:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
 				w.renderRightPanelSideChatSurface(c, rc, subBlk)
 			}
+		case RPKindTask, RPKindLinkTasks:
+			w.renderTaskTab(c, rc, activeSurf, bodyHost)
 		case RPKindWire:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
 				if ownerChat != nil && ownerChat.SessionID != "" && subBlk.OwnerSessionID != ownerChat.SessionID {
@@ -93,7 +95,7 @@ func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanel
 				w.host.WireRenderBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
 			}
 		}
-		if activeSurf.Kind != RPKindSideChat {
+		if activeSurf.Kind != RPKindSideChat && activeSurf.Kind != RPKindChat && activeSurf.Kind != RPKindTask && activeSurf.Kind != RPKindLinkTasks {
 			w.host.RenderPanelSelectionOverlay(c, bodyHost, PanelSelectionOverlayOpts{
 				Theme: t, Pal: p, Tones: tones, Tx: tx, Blk: blk, OwnerChat: ownerChat, SurfaceKey: activeSurf.ID,
 			})

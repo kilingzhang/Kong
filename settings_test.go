@@ -392,6 +392,11 @@ func TestSettingsTabOrderSearchAndUnifiedAdvanced(t *testing.T) {
 			t.Fatalf("search %q (%s) did not match category %q", tc.query, tc.lang, tc.wantID)
 		}
 	}
+	// The scheduled tasks are a side of the app, and in Settings on a phone only.
+	a.settings.Nav.Query = "scheduled"
+	if scheduled := settingsui.Categories[settingsui.CategoryIndex("scheduled_tasks")]; a.settings.Matches(scheduled, tx) {
+		t.Fatal("Settings of a computer still has the scheduled tasks")
+	}
 	a.settings.Nav.Query = ""
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1200)

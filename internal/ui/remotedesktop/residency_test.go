@@ -6,7 +6,6 @@ import (
 	"errors"
 	"kong/internal/testrpc"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -31,6 +30,17 @@ func dialMockStreamSessionWithRPC(
 	handle func(testrpc.Request) (any, *kongproto.APIError),
 ) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
 	t.Helper()
+	return dialMockStreamSessionAnswering(t, handle, nil)
+}
+
+// dialMockStreamSessionAnswering also sends what answer returns for each text
+// message the viewer writes on the stream.
+func dialMockStreamSessionAnswering(
+	t *testing.T,
+	handle func(testrpc.Request) (any, *kongproto.APIError),
+	answer func(map[string]any) map[string]any,
+) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
+	t.Helper()
 	streamMsgs := make(chan map[string]any, 32)
 	if handle == nil {
 		handle = func(testrpc.Request) (any, *kongproto.APIError) {
@@ -39,31 +49,20 @@ func dialMockStreamSessionWithRPC(
 	}
 	srv := httptest.NewServer(&testrpc.Server{
 		Features: []string{kongproto.FeatureRemoteHostV1},
-		Other: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/api/host/stream") {
-				ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
-					AllowedSubprotocols: []string{kongproto.RemoteHostProtocol},
-				})
-				if err != nil {
-					return
+		Other: fakeHostStreams(nil, func(ws *kongrpc.WSConn, raw []byte) {
+			var m map[string]any
+			if json.Unmarshal(raw, &m) != nil {
+				return
+			}
+			if answer != nil {
+				if reply := answer(m); reply != nil {
+					out, _ := json.Marshal(reply)
+					_ = ws.WriteText(out)
 				}
-				defer ws.ForceClose()
-				for {
-					op, raw, err := ws.ReadMessage()
-					if err != nil {
-						return
-					}
-					if op != kongrpc.WsOpText {
-						continue
-					}
-					var m map[string]any
-					if json.Unmarshal(raw, &m) == nil {
-						select {
-						case streamMsgs <- m:
-						default:
-						}
-					}
-				}
+			}
+			select {
+			case streamMsgs <- m:
+			default:
 			}
 		}),
 		Handle: handle,
@@ -85,9 +84,9 @@ func dialMockStreamSessionWithRPC(
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
-	stream, err := cli.DialHostStream(ctx, "rhs-test", "tkt-test")
+	stream, err := cli.StartHostStream(ctx, kongproto.RemoteHostCaptureOptions{})
 	if err != nil {
-		t.Fatalf("DialHostStream: %v", err)
+		t.Fatalf("StartHostStream: %v", err)
 	}
 	t.Cleanup(func() { _ = stream.Close() })
 	return cli, stream, streamMsgs
@@ -219,7 +218,11 @@ func TestQuitClosesRemoteDesktopWindowInsteadOfParking(t *testing.T) {
 }
 
 func TestResidencyInfiniteReconnectAndWakeup(t *testing.T) {
-	r, _ := newTestController(t)
+	r, ah := newAsyncTestController(t)
+	ah.syncUI(t, func() { testInfiniteReconnectAndWakeup(t, r) })
+}
+
+func testInfiniteReconnectAndWakeup(t *testing.T, r *Controller) {
 	st, key, _ := r.activatePoolKey(kongproto.HostRecord{ID: "rec-rec", HostID: "host-rec", Label: "Mac mini"})
 	st.open = true
 	st.gen = r.allocateGen()
@@ -243,7 +246,7 @@ func TestResidencyInfiniteReconnectAndWakeup(t *testing.T) {
 		}
 		delays = append(delays, rdReconnectBackoff(i))
 	}
-	if delays[0] != 300*time.Millisecond || delays[6] != 15*time.Second || delays[9] != 15*time.Second {
+	if delays[0] != 0 || delays[1] == 0 || delays[6] != 15*time.Second || delays[9] != 15*time.Second {
 		t.Fatalf("unexpected backoff progression: %v", delays)
 	}
 
@@ -490,9 +493,10 @@ func TestActiveWatchdogAbortsStalledStreamIntoReconnect(t *testing.T) {
 	_ = waitStreamLimitMsg(t, streamMsgs, "stream.ping")
 
 	// Because the mock server never replies stream.pong, the watchdog must abort
-	// the stalled stream and transition into visible reconnect within < 1s.
+	// the stalled stream and reconnect within < 1s. The first attempt begins at
+	// once, so another stream may be there already.
 	waitUntilOnAsyncUI(t, ah, func() bool {
-		return st.residency.reconnecting && st.stream == nil
+		return st.residency.reconnectSeq > 0 && st.stream != stream
 	})
 }
 
@@ -646,5 +650,78 @@ func TestRenderEmbeddedSurfacePreservesOSOcclusionAndVisibility(t *testing.T) {
 	if st.decoder.svcVisible || svc.visible {
 		t.Fatalf("ensureRemoteDesktopVideoService forced SetVisible(true) while occluded: state=%v svc=%v",
 			st.decoder.svcVisible, svc.visible)
+	}
+}
+
+// The person at the computer ended the privacy screen: the viewer watches, and
+// neither the message nor later input takes control back. A click does.
+func TestPrivacyEscapeLeavesTheViewerWatching(t *testing.T) {
+	r, h := newTestController(t)
+	host := &rdAcquireSyncHost{fakeHost: h, updateDone: make(chan struct{}, 32)}
+	r.host = host
+	var acquires atomic.Int32
+	cli, stream, _ := dialMockStreamSessionAnswering(t, func(req testrpc.Request) (any, *kongproto.APIError) {
+		if req.Method == "remotehost.control.acquire" {
+			acquires.Add(1)
+			return map[string]any{"lease_id": "lease-2"}, nil
+		}
+		return json.RawMessage(`{}`), nil
+	}, func(m map[string]any) map[string]any {
+		if m["type"] != "stream.ping" && m["type"] != "ping" {
+			return nil
+		}
+		return map[string]any{"type": "control.released", "lease_id": "lease-1", "reason": kongproto.RemoteHostReleasePrivacyEscape}
+	})
+
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.phase = remoteDesktopStreaming
+	st.client = cli
+	st.stream = stream
+	st.sessionID = "rhs-escape"
+	st.leaseID = "lease-1"
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.status.RemoteDesktopControl = true
+	st.status.AccessibilityReady = true
+	r.bindRemoteDesktopStreamCallbacks(st.gen, cli, stream)
+
+	go func() {
+		for {
+			if _, err := stream.ReadFrame(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	if err := stream.Ping(time.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	// One update for the message, one for the privacy status asked after it.
+	for range 2 {
+		select {
+		case <-host.updateDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the viewer did not hear that control ended")
+		}
+	}
+	if st.leaseID != "" || !st.decoder.userViewOnly || st.detail != "privacy_escape" {
+		t.Fatalf("lease=%q viewOnly=%v detail=%q", st.leaseID, st.decoder.userViewOnly, st.detail)
+	}
+	st.clearPassingDetail()
+	if st.detail != "privacy_escape" {
+		t.Fatal("the next picture cleared the notice")
+	}
+	if r.remoteDesktopQueuePendingInput(st, []kongproto.RemoteHostInputEvent{{Kind: "mouse_move"}}) || acquires.Load() != 0 {
+		t.Fatalf("control was taken back without a click (%d requests)", acquires.Load())
+	}
+
+	r.remoteDesktopAcquireControl()
+	select {
+	case <-host.updateDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Take control had no effect")
+	}
+	if st.leaseID != "lease-2" || st.decoder.userViewOnly || st.detail != "" {
+		t.Fatalf("after Take control: lease=%q viewOnly=%v detail=%q", st.leaseID, st.decoder.userViewOnly, st.detail)
 	}
 }

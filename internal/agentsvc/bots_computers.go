@@ -29,6 +29,8 @@ type BotComputers struct {
 	// Access asks another computer how bots may use it, and changes that
 	// first when set is not empty.
 	Access func(ctx context.Context, id, set string) (string, error)
+	// HasPrimary asks another computer whether the primary bot lives there.
+	HasPrimary func(ctx context.Context, id string) (bool, error)
 }
 
 // SetBotComputers gives bots the way to the user's other computers.
@@ -194,6 +196,7 @@ func (s *Service) toolHost(ctx context.Context, sessionID, tool string, risk age
 		Method    string `json:"method"`
 		Host      string `json:"host"`
 		ServerID  string `json:"server_id"`
+		KeepOn    string `json:"keep_on"`
 		SessionID string `json:"session_id"`
 		Params    struct {
 			SessionID string `json:"session_id"`
@@ -214,6 +217,9 @@ func (s *Service) toolHost(ctx context.Context, sessionID, tool string, risk age
 		return in.Host, risk != agentproto.CapabilityRiskRead || usesComputer(in.Method)
 	case agentproto.CtrlMCPToolSessionSend:
 		return s.userSessionHost(in.SessionID), true
+	case agentproto.CtrlMCPToolScheduleSave:
+		// The runs work there, or on the computer that keeps the task.
+		in.Host = firstNonEmptyString(in.ServerID, in.KeepOn)
 	case agentproto.CtrlMCPToolSessionStart:
 		if in.ServerID == "" {
 			host = s.startHost(ctx, sessionID, args)
@@ -305,7 +311,7 @@ func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, 
 		return nil, nil
 	}
 	own := s.ownBotFolders()
-	if sess.ActsAsBot() {
+	if sess.IsBotChat() {
 		own = s.botFolders(sess, proj)
 	}
 	cwd := firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj))

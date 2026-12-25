@@ -88,6 +88,8 @@ type Host interface {
 	// RunGoalCommand runs text on that chat when it is a /goal command, and
 	// reports whether it was.
 	RunGoalCommand(blockID, sessionID, text string) bool
+	// RenderChatTasks draws which of the person's tasks that chat works on.
+	RenderChatTasks(c *ui.Context, args Args, sessionID string, width float32)
 }
 
 // Computer is a computer a member could run on.

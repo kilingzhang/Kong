@@ -65,7 +65,7 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 			clear(g.rt.NodeConfigs)
 			g.rt.Hosts = nil
 			g.rt.HostsHash = ""
-			g.rt.LocalAgentIndex = agentproto.IndexSnapshot{}
+			g.rt.LocalAgentIndex, g.rt.LocalAgentInstance = agentproto.IndexSnapshot{}, ""
 			g.rt.Mu.Unlock()
 			g.BumpStateRev()
 			g.DeleteClientCacheNodes(staleCacheNodes...)

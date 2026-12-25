@@ -108,7 +108,7 @@ func (s *botScriptSession) ForkSession(context.Context, ProviderForkOptions) (st
 func (s *botScriptSession) Close() error { return nil }
 func (s *botScriptSession) SteerTurn(_ context.Context, req ProviderTurnRequest) (string, bool, error) {
 	s.driver.mu.Lock()
-	s.driver.steers = append(s.driver.steers, strings.Join(append(slices.Clone(req.UserTurnContext), req.Prompt), "\n"))
+	s.driver.steers = append(s.driver.steers, strings.Join(slices.Concat(req.AppendContext, req.UserTurnContext, []string{req.Prompt}), "\n"))
 	s.driver.mu.Unlock()
 	return req.TurnIDHint, true, nil
 }
@@ -334,6 +334,14 @@ func (e *botEnv) view(t *testing.T, botID string) agentproto.BotView {
 		t.Fatalf("botView: %v", err)
 	}
 	return v
+}
+
+// noCheckIns keeps the bot from checking in when a test moves the clock.
+func (e *botEnv) noCheckIns(t *testing.T) {
+	t.Helper()
+	if _, err := e.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: e.bot.ID, CheckIn: &agentproto.BotCheckIn{Off: true}}); err != nil {
+		t.Fatalf("UpsertBot: %v", err)
+	}
 }
 
 func (e *botEnv) chat(t *testing.T) agentproto.Session {

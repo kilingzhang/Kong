@@ -32,7 +32,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		ctx = context.Background()
 	}
 	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID, s.cwd)
 		if resolveErr != nil {
 			return "", resolveErr
 		}
@@ -619,15 +619,21 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 		if isUserInput {
 			args = synthesizeACPUserInputArgs(req, toolName)
 		}
+		grant := ""
+		if !isUserInput {
+			grant = sessionGrantKey(req.ToolCall, s.cwd)
+		}
 		dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
-			RequestID:   req.ToolCall.ToolCallID,
-			TurnID:      turnID,
-			ItemID:      req.ToolCall.ToolCallID,
-			Kind:        kind,
-			ToolName:    toolName,
-			Cwd:         s.cwd,
-			Arguments:   args,
-			IsUserInput: isUserInput,
+			RequestID:               req.ToolCall.ToolCallID,
+			TurnID:                  turnID,
+			ItemID:                  req.ToolCall.ToolCallID,
+			Kind:                    kind,
+			ToolName:                toolName,
+			Cwd:                     s.cwd,
+			Arguments:               args,
+			IsUserInput:             isUserInput,
+			SessionGrantKey:         grant,
+			SuppressAlwaysAllowRule: grant == "",
 		})
 		if err != nil {
 			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
@@ -639,7 +645,7 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 	}
 
 	if s.runtimeMode == agentproto.RuntimeModeFullAccess && !isUserInput {
-		if optID := protocol.PickOptionByKind(req.Options, "allow_always", "allow_once"); optID != "" {
+		if optID := protocol.PickOptionByKind(req.Options, "allow_once", "allow_always"); optID != "" {
 			return map[string]any{
 				"outcome": map[string]any{
 					"outcome":  "selected",
@@ -688,10 +694,7 @@ func (s *Session) handleSessionUpdate(ev protocol.SessionUpdateEvent) {
 			s.mu.Unlock()
 		}
 	case protocol.AvailableCommandsUpdate:
-		s.driver.mu.Lock()
-		s.driver.discoveredCommands[s.providerInstanceID] = u.Commands
-		s.driver.discoveredCommands["acp:"+s.backend] = u.Commands
-		s.driver.mu.Unlock()
+		s.driver.noteCommands(s.providerInstanceID, s.backend, u.Commands)
 	case protocol.PlanUpdate:
 		if turnID != "" {
 			s.handleSessionPlanUpdate(u, turnID, nativeID)

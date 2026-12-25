@@ -585,7 +585,11 @@ func agentTraceSummaryLabel(tx locales.Messages, items []*AgentRenderItem) strin
 // thoughts never split a multi-step tool phase into noisy alternating rows.
 func BuildAgentTimelineGroups(items []*AgentRenderItem) []AgentTimelineGroup {
 	var coveredAskItemIDs map[string]bool
+	texts := 0
 	for _, it := range items {
+		if it != nil && (it.Kind == "commentary" || it.Kind == "assistant") {
+			texts++
+		}
 		if it == nil || it.Kind != agentproto.TurnItemKindAnsweredInput || it.AnsweredInput == nil {
 			continue
 		}
@@ -599,7 +603,10 @@ func BuildAgentTimelineGroups(items []*AgentRenderItem) []AgentTimelineGroup {
 			coveredAskItemIDs[it.AnsweredInput.ID] = true
 		}
 	}
-	var groups []AgentTimelineGroup
+	if len(items) == 0 {
+		return nil
+	}
+	groups := make([]AgentTimelineGroup, 0, 2*texts+1) // each text, and the work around it
 	var span []*AgentRenderItem
 	var subagentSpan []*AgentRenderItem
 	flushSubagents := func() {
@@ -633,7 +640,7 @@ func BuildAgentTimelineGroups(items []*AgentRenderItem) []AgentTimelineGroup {
 		}
 		switch it.Kind {
 		case "thought":
-			if strings.TrimSpace(it.ThoughtSummary) == "" && strings.TrimSpace(it.ThoughtText) == "" {
+			if !agentThoughtHasRenderableContent(it) {
 				continue
 			}
 			flushSubagents()

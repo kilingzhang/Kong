@@ -148,7 +148,7 @@ func (a *Controller) AgentOpenMediaSource(location UserMessageLocation, m agentp
 		if a != nil && a.Host != nil && pathfmt.IsClientLocalAttachmentPath(a.AgentStateDir(), m.Path) {
 			serverID = gateway.LocalServerID
 		}
-		a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, kit.FilePreviewTarget{Path: m.Path, ServerID: serverID})
+		a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, kit.FilePreviewTarget{Path: m.Path, ServerID: serverID, Attached: true})
 		return
 	}
 	if AgentMediaIsHTTPURL(m.URL) {

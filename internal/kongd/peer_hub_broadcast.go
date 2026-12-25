@@ -71,18 +71,11 @@ func (h *peerHub) scheduleMeshNodesChanged() {
 	h.broadcast.mu.Unlock()
 }
 
-// stripRedundantIndexForDeltaConn removes the redundant full "index" snapshot from
-// mutation RPC responses when the caller explicitly opted into FeatureOmitMutationIndex
-// (or forwarded the opt-in across a mesh hop) alongside FeatureAgentIndexDelta.
-func stripRedundantIndexForDeltaConn(caller *clientState, req rpcRequest, raw json.RawMessage) json.RawMessage {
-	if caller == nil || !caller.supportsFeature(kongproto.FeatureAgentIndexDelta) || len(raw) < 64 {
-		return raw
-	}
-	if req.Forwarded {
-		if !req.OmitIndex {
-			return raw
-		}
-	} else if !caller.supportsFeature(kongproto.FeatureOmitMutationIndex) {
+// replyWithoutIndex leaves the agent index out of the reply to a request that
+// changed it when the caller learns of the changes from events: the request
+// came from another device, or the client said so.
+func replyWithoutIndex(caller *clientState, req rpcRequest, raw json.RawMessage) json.RawMessage {
+	if len(raw) < 64 || !req.OmitIndex && !caller.supportsFeature(kongproto.FeatureOmitMutationIndex) {
 		return raw
 	}
 	if req.Method == "agent.index.list" || req.Method == "server.bootstrap" {
@@ -196,55 +189,6 @@ func (h *peerHub) broadcastMeshNodesChanged() {
 	h.server.mu.Unlock()
 }
 
-// broadcastPeerConnectedSnapshot emits targeted index/terminal updates for a single
-// peer that just came online so connected UI clients refresh that peer's sidebar data
-// without re-sending every other peer's AgentIndex in mesh_nodes_changed.
-func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot kongrpc.BootstrapOutput) {
-	if h == nil || h.server == nil || nodeID == "" {
-		return
-	}
-	hasUI := false
-	h.server.mu.Lock()
-	for _, cl := range h.server.clients {
-		if cl != nil && cl.connected() && !isMeshPeerClient(cl) {
-			hasUI = true
-			break
-		}
-	}
-	h.server.mu.Unlock()
-	if !hasUI {
-		return
-	}
-	switch {
-	case boot.AgentIndexUnchanged:
-		// Peer index unchanged on reconnect; UI clients keep their cached index.
-	case len(boot.AgentIndexDeltas) > 0:
-		h.server.mu.Lock()
-		for _, d := range boot.AgentIndexDeltas {
-			if rawDelta, err := json.Marshal(d); err == nil {
-				h.server.broadcastNodeEventRawLocked(nodeID, "agent_index_delta", rawDelta)
-			}
-		}
-		h.server.mu.Unlock()
-	case len(boot.AgentIndex.Projects) > 0 || len(boot.AgentIndex.Sessions) > 0 || len(boot.AgentIndex.ArchivedSessions) > 0 || boot.AgentIndex.Revision > 0:
-		if rawIdx, err := json.Marshal(boot.AgentIndex); err == nil {
-			h.server.mu.Lock()
-			h.server.broadcastNodeEventRawLocked(nodeID, "agent_index_changed", rawIdx)
-			h.server.mu.Unlock()
-		}
-	}
-	if len(boot.Terminals) > 0 {
-		if rawTerms, err := json.Marshal(struct {
-			Terminals []kongproto.SessionInfo `json:"terminals"`
-		}{Terminals: boot.Terminals}); err == nil {
-			h.server.mu.Lock()
-			h.server.broadcastNodeEventRawLocked(nodeID, "terminal_index_changed", rawTerms)
-			h.server.mu.Unlock()
-		}
-	}
-	h.broadcastPeerAccountLimits(nodeID, boot.AccountLimits)
-}
-
 func (h *peerHub) broadcastPeerAccountLimits(nodeID string, limits []kongproto.ProviderAccountLimits) {
 	if h == nil || h.server == nil || nodeID == "" || len(limits) == 0 {
 		return
@@ -315,9 +259,7 @@ func (h *peerHub) recordRemoteSubSeq(nodeID, sessionID string, seq uint64) {
 // not observe an offline transition, passing after_seq + batch_replay recovers any
 // events emitted during the socket swap window.
 func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, cli *kongrpc.Client, upgraded bool) {
-	p.mu.RLock()
-	recID := p.record.ID
-	p.mu.RUnlock()
+	recID := p.recordID()
 
 	type subTarget struct {
 		sid     string

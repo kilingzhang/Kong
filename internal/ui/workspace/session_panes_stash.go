@@ -451,7 +451,7 @@ func (w *Controller) RestoreSessionPanesForChatBlock(win *kit.WorkspaceWindow, c
 // promoteDraftPanesToSession binds all auxiliary panes owned by a draft chat
 // pane to the newly created live session ID so they move with it cleanly.
 func (w *Controller) PromoteDraftPanesToSession(chatBlk *kit.UIBlock, newSessionID string) {
-	if w.host.Layout() == nil || chatBlk == nil || newSessionID == "" || kit.IsWorkbenchDockedChatBlock(chatBlk) {
+	if w.host.Layout() == nil || chatBlk == nil || newSessionID == "" || kit.IsWorkbenchDockedChatBlock(chatBlk) || w.RightPanelOwningSubBlock(chatBlk.ID) != "" {
 		return
 	}
 	win := w.host.Layout().WindowContainingBlock(chatBlk.ID)

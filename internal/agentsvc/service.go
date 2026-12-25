@@ -143,50 +143,50 @@ type pendingTurnStart struct {
 type Service struct {
 	creationModeEnabled func() bool
 
-	db                 *kongdb.DB
-	store              *Store
-	stateDir           string
-	batcher            *DeltaBatcher
-	version            string
-	now                func() time.Time
-	callbacks          serviceEventCallbacks
-	diag               func(category, event string, fields map[string]any)
-	resourceEvent      func(resourcediag.Event)
-	resourceMarkers    *resourcediag.SessionMarkers
-	resourceToolHelper string
-	resourceActions    resourceActionsState
-	stallMonitor       *turnStallMonitor
-	locale             func() string
-	sessionServices    *services.Manager
-	bgSearch           bgSearchRecoveryState
-	closed             atomic.Bool
-	endpoints          serviceEndpoints
-	envProbes          serviceProbeState
-	codex              codexHostState
-	extCLI             extCLIRuntimeState
-	kongCLI            kongCLIState
-	turnRT             turnRuntimeState
-	dismissedWarnings  map[string]bool
-	hooks              hookRegistryState
-	profiles           *ProfileRegistry
-	providers          providerSessionPool
-	sched              schedCoordinatorState
-	reqs               pendingRequestStore
-	tokens             tokenTelemetryState
-	streams            itemStreamState
-	queue              turnQueueState
-	subagents          subagentRuntimeState
-	skills             skillCatalogCache
-	httpClient         *http.Client
-	aiProviders        *aiprovider.Registry
-	localHist          localHistoryStore
-	archiveSweep       archiveSweepState
-	drafts             *draftStore
-	schedTasks         *scheduledTaskManager
-	bots               *botManager
-	wt                 worktreeServiceState
-	sessionSearch      sessionSearchState
-	elsewhere          elsewhereState
+	db                *kongdb.DB
+	store             *Store
+	stateDir          string
+	batcher           *DeltaBatcher
+	version           string
+	now               func() time.Time
+	callbacks         serviceEventCallbacks
+	diag              func(category, event string, fields map[string]any)
+	resourceEvent     func(resourcediag.Event)
+	resourceMarkers   *resourcediag.SessionMarkers
+	resourceActions   resourceActionsState
+	stallMonitor      *turnStallMonitor
+	locale            func() string
+	sessionServices   *services.Manager
+	recovery          backgroundRecoveryState
+	closed            atomic.Bool
+	endpoints         serviceEndpoints
+	envProbes         serviceProbeState
+	codex             codexHostState
+	extCLI            extCLIRuntimeState
+	kongCLI           kongCLIState
+	turnRT            turnRuntimeState
+	dismissedWarnings map[string]bool
+	hooks             hookRegistryState
+	profiles          *ProfileRegistry
+	providers         providerSessionPool
+	sched             schedCoordinatorState
+	reqs              pendingRequestStore
+	tokens            tokenTelemetryState
+	streams           itemStreamState
+	queue             turnQueueState
+	subagents         subagentRuntimeState
+	skills            skillCatalogCache
+	httpClient        *http.Client
+	aiProviders       *aiprovider.Registry
+	localHist         localHistoryStore
+	archiveSweep      archiveSweepState
+	drafts            *draftStore
+	schedTasks        *scheduledTaskManager
+	bots              *botManager
+	wt                worktreeServiceState
+	sessionSearch     sessionSearchState
+	elsewhere         elsewhereState
+	issues            issueDesk
 }
 
 // New constructs a Service backed by persistent metadata in <opts.StateDir>/kong.db.
@@ -200,17 +200,17 @@ func New(opts Options) (*Service, error) {
 		elsewhere:           elsewhereState{selectTaskDevice: opts.SelectTaskDevice},
 		creationModeEnabled: opts.CreationModeEnabled,
 
-		db:                 db,
-		store:              store,
-		stateDir:           opts.StateDir,
-		version:            strings.TrimSpace(opts.Version),
-		now:                opts.Now,
-		drafts:             newDraftStoreWithDB(db, opts.Now),
-		diag:               opts.Diag,
-		resourceEvent:      opts.ResourceEvent,
-		resourceMarkers:    opts.ResourceMarkers,
-		resourceToolHelper: opts.ResourceToolHelper,
-		locale:             opts.Locale,
+		db:              db,
+		store:           store,
+		stateDir:        opts.StateDir,
+		version:         strings.TrimSpace(opts.Version),
+		now:             opts.Now,
+		drafts:          newDraftStoreWithDB(db, opts.Now),
+		diag:            opts.Diag,
+		resourceEvent:   opts.ResourceEvent,
+		resourceMarkers: opts.ResourceMarkers,
+		resourceActions: resourceActionsState{toolHelper: opts.ResourceToolHelper},
+		locale:          opts.Locale,
 		endpoints: serviceEndpoints{
 			socketPath: strings.TrimSpace(opts.ServerSocketPath),
 			endpoint:   strings.TrimSpace(opts.ServerEndpoint),
@@ -255,6 +255,9 @@ func New(opts Options) (*Service, error) {
 	svc.recoverRollbacks()
 	svc.recoverFileRollbacks()
 	svc.loadUnsettledFiles()
+	if err := svc.openIssues(); err != nil {
+		return nil, err
+	}
 	svc.startRuntime(opts, recoveredSessions)
 	if err := svc.startSessionServices(opts); err != nil {
 		return nil, err
@@ -348,9 +351,6 @@ func (svc *Service) initRuntimeState(opts Options) {
 		recentCommandsBySess: make(map[string][]agentproto.CommandSummary),
 		touchedFilesBySess:   make(map[string][]string),
 	}
-	svc.bgSearch = bgSearchRecoveryState{
-		searchInFlight: make(map[string]*inFlightFileSearch),
-	}
 	svc.providers = providerSessionPool{
 		providerSessions: make(map[string]*managedProviderSession),
 	}
@@ -374,6 +374,7 @@ func (svc *Service) startRuntime(opts Options, recoveredSessions []agentproto.Se
 	})
 	svc.sched.schedCtx, svc.sched.schedCancel = context.WithCancel(context.Background())
 	svc.restoreProtectedQueues()
+	svc.restoreFolderWaits()
 	svc.restoreMessageQuestions()
 	for name, drv := range opts.Drivers {
 		if drv == nil {
@@ -663,6 +664,7 @@ func (s *Service) CreateSessionWithContext(ctx context.Context, opts agentproto.
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
+	s.linkIssue(sess, issueWhy{})
 	return sess, snap, nil
 }
 

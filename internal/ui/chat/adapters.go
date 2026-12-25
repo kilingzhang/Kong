@@ -274,6 +274,7 @@ func ToToolCardItem(it *agentchat.RenderItem) *toolcards.Item {
 		ApprovalOutcome:    it.ApprovalOutcome,
 		HandlerAttribution: it.HandlerAttribution,
 		DetailTruncated:    it.DetailMeta.DetailTruncated,
+		FoundCount:         it.DetailMeta.FoundCount,
 	}
 }
 

@@ -187,6 +187,16 @@ func (h *botsUIHost) OpenWorkSession(sessionID string) {
 	h.a.chatCtrl().BindActivePaneToSession(sessionID)
 }
 
+func (h *botsUIHost) OpenSessionAnywhere(rawID string) {
+	cc := h.a.chatCtrl()
+	for _, sess := range cc.State.Index.Sessions {
+		if _, raw := splitServerEntityID(sess.ID); raw == rawID || sess.ID == rawID {
+			cc.BindActivePaneToSession(sess.ID)
+			return
+		}
+	}
+}
+
 func (h *botsUIHost) StopWorkSession(sessionID string) {
 	h.a.chatCtrl().AgentInterruptTurn(sessionID)
 }

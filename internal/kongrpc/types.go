@@ -7,14 +7,15 @@ import (
 	"kong/internal/kongproto"
 )
 
+// ServerMemoryInput asks server.memory for numbers, and with Profile for a heap
+// profile on that computer's disk as well.
+type ServerMemoryInput struct {
+	Profile bool `json:"profile,omitempty"`
+}
+
 // BootstrapInput configures server.bootstrap payload projection.
 type BootstrapInput struct {
 	WantDataTickets bool `json:"want_data_tickets,omitempty"`
-	// Lite omits heavyweight desktop-only fields (hosts and shared key-value
-	// state) for remote multi-host connections
-	// and fast-resume reconnects that only consume server_status, agent_index,
-	// terminals, and data_tickets.
-	Lite bool `json:"lite,omitempty"`
 	// PeerOnly omits transitive mesh_nodes and desktop-only directory fields
 	// when one kongd server bootstraps a direct peer connection, preventing
 	// N-way agent_index amplification across the mesh.

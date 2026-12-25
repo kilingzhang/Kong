@@ -14,6 +14,7 @@ import (
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
+	"kong/internal/lightvideo"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/transport/appleshare"
@@ -218,7 +219,7 @@ type Server struct {
 	agent           *agentsvc.Service
 	sched           *SchedulingRuntime
 	usage           *usagesvc.Service
-	accountLimits   []kongproto.ProviderAccountLimits
+	quotas          usageLimitsState
 	terms           *termsvc.Service
 	devices         *devicesvc.Service
 	docs            configDocStore
@@ -239,8 +240,10 @@ type ServerDeps struct {
 	AgentDrivers           map[string]agentsvc.ProviderDriver
 	WorktreeManager        agentsvc.WorktreeManager
 	RemoteHostFactory      func() (kongproto.RemoteHostBackend, error)
-	RemoteHostEnv          *kongproto.RemoteHostEnvironment
-	LocalUIVerifier        kongproto.RemoteHostLocalUIVerifier
+	// Videos makes lighter versions of video files; nil offers none.
+	Videos          *lightvideo.Service
+	RemoteHostEnv   *kongproto.RemoteHostEnvironment
+	LocalUIVerifier kongproto.RemoteHostLocalUIVerifier
 }
 
 // ServerOption configures optional dependencies passed to NewServer.
@@ -259,6 +262,9 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		if opt != nil {
 			opt(&deps)
 		}
+	}
+	if deps.Videos == nil {
+		deps.Videos = lightvideo.New(nil)
 	}
 	resolved, err := daemonctl.ResolveConfig(cfg)
 	if err != nil {
@@ -297,6 +303,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		goMethods:       make(map[string]goMethodEntry),
 		clients:         make(map[string]*clientState),
 		pendingPerforms: make(map[string]pendingPerformEntry),
+		quotas:          usageLimitsState{retime: make(chan struct{}, 1)},
 		transports: networkTransportRuntime{
 			hosts: newHostStoreWithDB(resolved.StateDir, db),
 		},
@@ -328,6 +335,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	s.resources.SetEnabledFunc(func() bool {
 		return s.MeshProfileSnapshot().Developer.Enabled
 	})
+	s.resources.SetMemoryFuncs(s.serverMemory, s.releaseMemory)
 	if err := s.configureResourceProtection(); err != nil {
 		return nil, fmt.Errorf("resource protection configuration: %w", err)
 	}
@@ -336,6 +344,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		recordResource = s.resources.Record
 	}
 
+	s.loadAgentIndexLog()
 	agentSvc, err := agentsvc.New(s.buildAgentServiceOptions(db, resolved, exePath, recordResource))
 	if err != nil {
 		_ = db.Close()
@@ -343,9 +352,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	}
 	s.agent = agentSvc
 	s.applyMeshProfileSideEffects(s.MeshProfileSnapshot())
-	s.agentSubState.lastWireIndex = agentproto.ProjectIndexForWire(agentSvc.Index())
-	s.agentSubState.lastWireMaxRev = s.agentSubState.lastWireIndex.Revision
-	s.agentSubState.hasLastWireIndex = true
+	s.publishAgentIndex(agentSvc.Index())
 
 	schedRuntime, err := AttachSchedulingRuntime(agentSvc, SchedulingRuntimeOptions{
 		KongExecutable:         exePath,
@@ -361,6 +368,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		return nil, err
 	}
 	s.sched = schedRuntime
+	agentSvc.SetIssueListener(s.noteIssueChanged)
 
 	if err := s.initUsageAndTerminalServices(resolved, hostID, recordResource); err != nil {
 		return nil, err
@@ -397,7 +405,7 @@ func (s *Server) recordAccountLimitsLocked(list ...kongproto.ProviderAccountLimi
 		return
 	}
 	for _, lim := range list {
-		s.accountLimits, _ = kongproto.UpsertProviderAccountLimit(s.accountLimits, lim)
+		s.quotas.accounts, _ = kongproto.UpsertProviderAccountLimit(s.quotas.accounts, lim)
 	}
 }
 
@@ -420,7 +428,7 @@ func (s *Server) cachedAccountLimits() []kongproto.ProviderAccountLimits {
 		}
 	}
 	s.mu.Lock()
-	stored := kongproto.CloneProviderAccountLimits(s.accountLimits)
+	stored := kongproto.CloneProviderAccountLimits(s.quotas.accounts)
 	s.mu.Unlock()
 	for _, lim := range stored {
 		out, _ = kongproto.UpsertProviderAccountLimit(out, lim)

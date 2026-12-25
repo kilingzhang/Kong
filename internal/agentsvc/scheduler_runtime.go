@@ -50,10 +50,6 @@ func (m *managedProviderSession) markDetached() {
 	}
 }
 
-type selectionSwitchingSession interface {
-	SwitchSelectionInSession(ctx context.Context, profile agentproto.ExecutionProfile, runtimeMode string) error
-}
-
 type pendingSelectionQueueSession interface {
 	QueuePendingSelection(profile agentproto.ExecutionProfile)
 }
@@ -244,6 +240,14 @@ func (s *Service) ReleaseWorktree(ctx context.Context, leaseID string, force boo
 func (s *Service) NotifyToolsChanged(sessionID string) {
 	if gw := s.Gateway(); gw != nil {
 		gw.NotifyToolsChanged(sessionID)
+	}
+}
+
+// toolsFollowMode has the agent read its tools again when a change of mode
+// gives or takes one.
+func (s *Service) toolsFollowMode(before, after agentproto.Session) {
+	if before.MayUseKongAPI() != after.MayUseKongAPI() {
+		s.NotifyToolsChanged(after.ID)
 	}
 }
 
@@ -462,6 +466,7 @@ func (s *Service) clearTurnSlotState(sessionID string) {
 	s.sched.schedMu.Lock()
 	delete(s.sched.turnActiveBySess, sessionID)
 	delete(s.sched.turnEpochBySess, sessionID)
+	delete(s.sched.approvalGrantsBySess, sessionID)
 	delete(s.sched.cycleStartedAtBySess, sessionID)
 	delete(s.sched.heldCompletionBySess, sessionID)
 	delete(s.sched.missingReplyContinuesBySess, sessionID)

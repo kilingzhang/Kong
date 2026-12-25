@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"net/http"
@@ -14,8 +15,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"kong/internal/client/filestore"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
 	"kong/internal/transport/netproxy"
 )
 
@@ -56,8 +59,10 @@ type Runtime struct {
 	HostsDiags                  []string
 	HostsSyncState              uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
 	LocalAgentIndex             agentproto.IndexSnapshot
-	ArchivedLoaded              map[string]bool
-	ArchivedLoading             map[string]bool
+	// LocalAgentInstance is the server process LocalAgentIndex is from.
+	LocalAgentInstance string
+	ArchivedLoaded     map[string]bool
+	ArchivedLoading    map[string]bool
 	// Devices is the connected server's copy of the user's devices list.
 	Devices         kongproto.DevicesListOutput
 	DevicesFetchSeq uint64
@@ -733,23 +738,60 @@ func (g *Manager) StoreNodeConfig(nodeID string, nc kongproto.NodeConfig) {
 	}
 }
 
-// remoteMediaStreamURL delegates media Range streaming for any mesh node to
-// Kong's unified NodeWebBridge over the single active ingress gateway.
+// RemoteMediaStreamURL is the local address that streams a media file of any
+// computer over the active gateway.
 func (g *Manager) RemoteMediaStreamURL(serverID, remotePath string) string {
 	if g == nil {
 		return ""
 	}
-	provider := func() *kongrpc.Client {
+	client := g.mediaGateway(serverID)
+	return g.nodeBridge.MediaStreamURL(client, playerFiles{g, client}, g.TargetNodeID(serverID), remotePath)
+}
+
+// RemoteLightVideoURL is the local address of a video's lighter version.
+func (g *Manager) RemoteLightVideoURL(serverID, remotePath string) string {
+	if g == nil {
+		return ""
+	}
+	client := g.mediaGateway(serverID)
+	return g.nodeBridge.LightVideoURL(client, playerFiles{g, client}, g.TargetNodeID(serverID), remotePath)
+}
+
+// RemoteVideoLook asks the computer that has a video for its lighter sizes.
+func (g *Manager) RemoteVideoLook(ctx context.Context, serverID, remotePath string) (kongproto.VideoLook, bool, error) {
+	cli := g.mediaGateway(serverID)()
+	if cli == nil {
+		return kongproto.VideoLook{}, false, kongrpc.ErrNotConnected
+	}
+	node := g.TargetNodeID(serverID)
+	// RemoteMediaProgress knows from here on what this device has of it.
+	g.keptFiles().Look(g.fileKey(node, remotePath))
+	return cli.VideoLook(ctx, node, remotePath)
+}
+
+// RemoteMediaProgress tells how a file that plays from another computer
+// arrives: what the line carries in bits per second, 0 while nobody knows, and
+// which parts of the file are on this device.
+func (g *Manager) RemoteMediaProgress(serverID, remotePath string) (bps int, here []filestore.Part) {
+	node := g.TargetNodeID(serverID)
+	line := g.nodeBridge.MediaProgress(node, remotePath)
+	if here = g.keptFiles().Held(g.fileKey(node, remotePath)); len(here) == 0 && line.Loaded > 0 {
+		// Nothing can be kept, and what the player read is all there is.
+		here = []filestore.Part{{To: line.Loaded}}
+	}
+	return line.Bps, here
+}
+
+func (g *Manager) mediaGateway(serverID string) nodebridge.GatewayProvider {
+	return func() *kongrpc.Client {
 		if cli := g.ActiveKongdClient(); cli != nil {
 			return cli
 		}
 		return g.ServerClientFor(serverID)
 	}
-	return g.nodeBridge.MediaStreamURL(provider, g.TargetNodeID(serverID), remotePath)
 }
 
-// ProxyNodeFile streams remotePath from serverID directly to w via kongd's
-// /api/fs/download endpoint over the active ingress gateway connection.
+// ProxyNodeFile answers a web view's request for remotePath on serverID.
 func (g *Manager) ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error {
 	if g == nil {
 		http.Error(w, "gateway unavailable", http.StatusBadGateway)
@@ -763,7 +805,14 @@ func (g *Manager) ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *h
 		http.Error(w, "host disconnected", http.StatusBadGateway)
 		return kongrpc.ErrNotConnected
 	}
-	return cli.ProxyNodeFileDownload(ctx, w, r, g.TargetNodeID(serverID), remotePath)
+	node := g.TargetNodeID(serverID)
+	answered, err := nodebridge.ServeFile(w, r, kongrpc.FileAsk{Node: node, Path: remotePath}, func(ask kongrpc.FileAsk, dst io.Writer) (kongrpc.FileSent, error) {
+		return g.readKept(ctx, ask, dst, throughBreaks(cli))
+	})
+	if answered {
+		return err
+	}
+	return cli.ProxyNodeFileDownload(ctx, w, r, node, remotePath)
 }
 
 // handleServerOverlayUpdatedEvent applies a server-generated TurnItemOverlay

@@ -57,11 +57,10 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 	ex.host.ConfigureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
 		sc := ui.Scroll(c.Key("fp-notebook-scroll-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll)
-		scViewH := sc.LayoutBounds().H
+		scViewH := kit.ScrollViewH(c, sc)
 		sc.Children(func() {
 			nbCol := ui.Column(c.Key("fp-notebook-col-" + blockID)).FillWidth().MinWidth(0).Padding(13).Gap(13).Selectable()
 			ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), nbCol)
-			colW := nbCol.LayoutBounds().W
 			nbCol.Children(func() {
 				sectionY := float32(13)
 				if data.Title != "" {
@@ -116,14 +115,14 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 						}
 					})
 				}
-				if len(data.Cells) > 16 && scViewH > 0 {
+				if len(data.Cells) > 16 {
 					kit.RenderVirtualChunks(c, kit.VirtualChunkOpts{
 						CacheKey:  "nb-vchunk-" + blockID,
-						KeySig:    path + "-" + strconv.Itoa(len(data.Cells)) + "-" + strconv.Itoa(int(colW)),
+						KeySig:    path + "-" + strconv.Itoa(len(data.Cells)),
 						Total:     len(data.Cells),
 						ChunkSize: 4,
-						ScrollY:   state.Scroll.Y,
-						SectionY:  sectionY,
+						Scroll:    &state.Scroll,
+						ListY:     sectionY,
 						ViewH:     scViewH,
 						Gap:       13,
 						FillWidth: true,

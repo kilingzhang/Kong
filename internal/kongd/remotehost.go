@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -144,7 +145,7 @@ func (remoteHostUnsupportedBackend) Displays(context.Context) ([]kongproto.Remot
 func (remoteHostUnsupportedBackend) Windows(context.Context) ([]kongproto.RemoteHostWindow, error) {
 	return nil, errors.New("remotehost: no native backend")
 }
-func (remoteHostUnsupportedBackend) Capture(context.Context, string, kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+func (remoteHostUnsupportedBackend) Capture(context.Context, string, kongproto.RemoteHostCaptureOptions, kongproto.RemoteHostStreamLimits) iter.Seq2[kongproto.RemoteHostFrame, error] {
 	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
 		yield(kongproto.RemoteHostFrame{}, errors.New("remotehost: no native backend"))
 	}
@@ -202,15 +203,22 @@ type RemoteHostManager struct {
 	tickets   *hostStreamTicketStore
 	authz     *remoteHostAuthorizer
 	// leaseFile is the cross-endpoint exclusive control lock.
-	leaseFile               *osFileLock
-	closed                  bool
-	securityWatchCancel     context.CancelFunc
-	pendingInputReleases    []remoteHostPendingInputRelease
-	virtualDisplayID        uint32
-	virtualDisplayOwner     string
-	virtualDisplayCreatedAt time.Time
-	trustPerm               remoteHostTrustPermState
-	unlockState             remoteHostUnlockState
+	leaseFile            *osFileLock
+	closed               bool
+	securityWatchCancel  context.CancelFunc
+	pendingInputReleases []remoteHostPendingInputRelease
+	virtualDisplay       remoteHostVirtualDisplay
+	trustPerm            remoteHostTrustPermState
+	unlockState          remoteHostUnlockState
+}
+
+// remoteHostVirtualDisplay is the one display that Kong makes for viewers. The
+// system takes seconds to make or to remove it: calls orders that work, which
+// runs outside mu.
+type remoteHostVirtualDisplay struct {
+	calls  sync.Mutex
+	id     uint32 // 0 while there is none
+	madeAt time.Time
 }
 
 // remoteHostFastMoveState coalesces pointer moves to the newest position so a
@@ -228,6 +236,9 @@ type remoteHostIndicatorState struct {
 	// outside mu so AppKit main-thread dispatches and native input calls never
 	// run while holding mu.
 	indicatorMu sync.Mutex
+	// indicatorDue is set while an update waits for its turn, which covers
+	// every change until then.
+	indicatorDue atomic.Bool
 	// indicatorReady reports whether the local stop entry is usable.
 	indicatorReady bool
 	indicatorShown bool

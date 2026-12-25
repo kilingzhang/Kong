@@ -344,9 +344,7 @@ func (s *Server) ensureSessionWorkspaceReady(ctx context.Context, sessionID stri
 	if _, err := os.Stat(repoGoMod); err == nil {
 		return nil
 	}
-	dlCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	_, err := s.ensureCreationSourceWithBroadcast(dlCtx, false)
+	_, err := s.ensureCreationSourceWithBroadcast(ctx, false)
 	return err
 }
 

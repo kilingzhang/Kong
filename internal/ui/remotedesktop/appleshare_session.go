@@ -490,8 +490,6 @@ func (r *Controller) startAppleShareConnectWithOpts(
 
 func (r *Controller) fallbackAutoToKong(gen uint64, rec kongproto.HostRecord, reason string) {
 	r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong_fallback", "reason": reason})
-	stateDir := r.host.StateDir()
-	clientLabel := r.host.ClientLabelLookup()
 	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 		if !cur.open {
 			return
@@ -507,8 +505,7 @@ func (r *Controller) fallbackAutoToKong(gen uint64, rec kongproto.HostRecord, re
 		cur.phase = remoteDesktopConnecting
 		r.syncRemoteDesktopNativeInteraction()
 		r.remoteDesktopShowToastSession(cur, r.host.Msg().RemoteDesktopToastAutoFallbackKong())
-		ep := r.desktopEndpointFor(rec)
-		go r.remoteDesktopConnectAsync(gen, ep, rec, stateDir, clientLabel)
+		go r.connectSession(r.planConnect(cur, "", rec))
 	})
 }
 
@@ -523,14 +520,10 @@ func (r *Controller) startRemoteDesktopAutoConnectWithEndpoint(st *remoteDesktop
 	as := st.ensureApple()
 	as.preferredMode = kongproto.RemoteDesktopModeAuto
 	if !remoteDesktopHostRecordSupportsAppleShare(rec) {
-		ep := strings.TrimSpace(preferredEndpoint)
-		if ep == "" {
-			ep = r.desktopEndpointFor(rec)
-		}
 		as.mode = kongproto.RemoteDesktopModeKong
 		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "reason": "host_not_macos"})
 		r.host.InvalidateAllWindows()
-		go r.remoteDesktopConnectAsync(st.gen, ep, rec, r.host.StateDir(), r.host.ClientLabelLookup())
+		go r.connectSession(r.planConnect(st, strings.TrimSpace(preferredEndpoint), rec))
 		return
 	}
 	if !appleShareViaKong(rec) {
@@ -546,14 +539,10 @@ func (r *Controller) startRemoteDesktopAutoConnectWithEndpoint(st *remoteDesktop
 		pass = r.host.AppleSharePassword(appleShareSecretKey(rec, "", user))
 	}
 	if user == "" || pass == "" {
-		ep := strings.TrimSpace(preferredEndpoint)
-		if ep == "" {
-			ep = r.desktopEndpointFor(rec)
-		}
 		as.mode = kongproto.RemoteDesktopModeKong
 		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "reason": "no_saved_apple_creds"})
 		r.host.InvalidateAllWindows()
-		go r.remoteDesktopConnectAsync(st.gen, ep, rec, r.host.StateDir(), r.host.ClientLabelLookup())
+		go r.connectSession(r.planConnect(st, strings.TrimSpace(preferredEndpoint), rec))
 		return
 	}
 	// A saved sign-in tries Apple Screen Sharing through the Mac's Kong first;
@@ -888,8 +877,5 @@ func (r *Controller) switchRemoteDesktopMode(target kongproto.RemoteDesktopMode)
 	}
 	as.mode = kongproto.RemoteDesktopModeKong
 	r.host.InvalidateAllWindows()
-	ep := r.desktopEndpointFor(rec)
-	stateDir := r.host.StateDir()
-	clientLabel := r.host.ClientLabelLookup()
-	go r.remoteDesktopConnectAsync(gen, ep, rec, stateDir, clientLabel)
+	go r.connectSession(r.planConnect(st, "", rec))
 }

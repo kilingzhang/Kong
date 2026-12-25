@@ -34,7 +34,8 @@ type requestClock struct {
 	until  time.Time
 
 	// stall is how long a started reply may go without a byte, asked again
-	// at most once a second so it follows the road's round trip.
+	// at most once a second so it follows the road's round trip. Nil lets a
+	// reply be silent for as long as its road lives.
 	stall func() time.Duration
 
 	mu    sync.Mutex
@@ -49,6 +50,8 @@ type requestClock struct {
 	// streamWait how long it took to get it; opening is zero once it has it.
 	opening    time.Time
 	streamWait time.Duration
+	// arrived counts the bytes of the reply.
+	arrived int64
 }
 
 type clockKey struct{}
@@ -111,6 +114,15 @@ func (c *Client) newClock(parent context.Context, budget time.Duration, node str
 	return newRequestClock(parent, budget, func() time.Duration { return c.stallFor(node) }, c.life)
 }
 
+// methodClock is newClock for a request for spec.
+func (c *Client) methodClock(parent context.Context, spec kongproto.MethodSpec, budget time.Duration, node string) *requestClock {
+	k := c.newClock(parent, budget, node)
+	if spec.Quiet {
+		k.stall = nil
+	}
+	return k
+}
+
 // stallFor is how long a started reply from node may go without a byte: the
 // time its road's round trip allows.
 func (c *Client) stallFor(node string) time.Duration {
@@ -155,6 +167,9 @@ func (k *requestClock) replyStarted() {
 	if k.timer != nil {
 		k.timer.Stop()
 	}
+	if k.stall == nil {
+		return
+	}
 	k.replying = true
 	k.timer = time.AfterFunc(k.stallTime(), func() { k.cancel(errReplyStalled) })
 }
@@ -168,13 +183,32 @@ func (k *requestClock) stallTime() time.Duration {
 	return k.stallNow
 }
 
-// progress notes a byte of the reply.
-func (k *requestClock) progress() {
+// progress notes n more bytes of the reply.
+func (k *requestClock) progress(n int) {
 	k.mu.Lock()
+	k.arrived += int64(n)
 	if k.replying {
 		k.timer.Reset(k.stallTime())
 	}
 	k.mu.Unlock()
+}
+
+// mayRest ends the watch over a reply that goes on for as long as its road
+// lives: from here on it may be silent.
+func (k *requestClock) mayRest() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.timer != nil {
+		k.timer.Stop()
+	}
+	k.replying = false
+}
+
+// received is how many bytes of the reply have arrived.
+func (k *requestClock) received() int64 {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.arrived
 }
 
 // again prepares the clock for the request's one retry and reports whether
@@ -224,10 +258,17 @@ type clockedBody struct {
 	k *requestClock
 }
 
+// replyReadBytes is the most one read of a reply asks for. Go's reader of a
+// chunked reply returns only once the buffer it was given is full, so on a
+// slow road a large one hides the bytes that arrive meanwhile from the clock
+// and from the next hop. A road that carries a reply at 300 bytes a second
+// fills this one within ReplyStallTimeout.
+const replyReadBytes = 4 << 10
+
 func (b *clockedBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
+	n, err := b.ReadCloser.Read(p[:min(len(p), replyReadBytes)])
 	if n > 0 {
-		b.k.progress()
+		b.k.progress(n)
 	}
 	return n, err
 }

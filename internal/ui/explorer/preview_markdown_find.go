@@ -31,7 +31,6 @@ type filePreviewMDOptsKey struct {
 	lang           string
 	textColor      ui.Color
 	borderColor    ui.Color
-	loadGen        uint64
 }
 
 func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex *Controller, blockID string, withMedia, shareSelection bool) *markdown.Options {
@@ -84,7 +83,6 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 		lang:           ex.host.Language(),
 		textColor:      pal.Text,
 		borderColor:    tones.CardBorder,
-		loadGen:        fp.loadGen,
 	}
 	if *slot != nil && *keySlot == key {
 		opts := *slot
@@ -159,14 +157,12 @@ func (fp *filePreviewPane) configureMarkdownPreviewLinks(
 	if fp.mdView.mdCodeLinkRoot != rootForRel ||
 		fp.mdView.mdCodeLinkProjRoot != fp.projectRoot ||
 		fp.mdView.mdCodeLinkServerID != fp.serverID ||
-		fp.mdView.mdCodeLinkRemoteFS != remoteFS ||
-		fp.mdView.mdCodeLinkLoadGen != fp.loadGen {
+		fp.mdView.mdCodeLinkRemoteFS != remoteFS {
 		clear(fp.mdView.mdCodeLinkCache)
 		fp.mdView.mdCodeLinkRoot = rootForRel
 		fp.mdView.mdCodeLinkProjRoot = fp.projectRoot
 		fp.mdView.mdCodeLinkServerID = fp.serverID
 		fp.mdView.mdCodeLinkRemoteFS = remoteFS
-		fp.mdView.mdCodeLinkLoadGen = fp.loadGen
 	}
 	probe := func(path string) (pathfmt.PathStat, bool) {
 		server := fp.serverID

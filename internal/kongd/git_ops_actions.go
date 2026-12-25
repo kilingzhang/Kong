@@ -11,10 +11,8 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -317,95 +315,6 @@ func gitActionCommitAndPush(ctx context.Context, action, root string, in kongrpc
 	}, nil
 }
 
-func gitActionCreatePR(ctx context.Context, action, root string, in kongrpc.FSGitActionInput, summary kongrpc.FSGitSummaryOutput) (kongrpc.FSGitActionOutput, error) {
-	ghBin, ghErr := exec.LookPath("gh")
-	if ghErr != nil {
-		return kongrpc.FSGitActionOutput{}, errors.New("GitHub CLI (gh) is not installed")
-	}
-	var sha string
-	if len(summary.Files) > 0 && strings.TrimSpace(in.Message) != "" {
-		var err error
-		sha, err = executeGitCommit(ctx, root, summary, in.Message, in.StageAll || !summary.HasStaged)
-		if err != nil {
-			return kongrpc.FSGitActionOutput{}, err
-		}
-		if updated, sErr := GitSummary(ctx, root, "HEAD"); sErr == nil {
-			summary = updated
-		}
-	}
-	if _, err := executeGitPush(ctx, root, summary); err != nil {
-		return kongrpc.FSGitActionOutput{}, err
-	}
-	title := strings.TrimSpace(in.PRTitle)
-	if title == "" {
-		if msgLine, _, _ := strings.Cut(strings.TrimSpace(in.Message), "\n"); msgLine != "" {
-			title = strings.TrimSpace(msgLine)
-		} else if subj, _, sErr := runGitWithTimeout(ctx, 2*time.Second, root, "", "log", "-1", "--format=%s"); sErr == nil {
-			title = strings.TrimSpace(subj)
-		}
-	}
-	if title == "" {
-		title = summary.Branch
-	}
-	body := strings.TrimSpace(in.PRBody)
-	ghArgs := []string{"pr", "create", "--title", title, "--body", body}
-	if base := strings.TrimSpace(in.PRBase); base != "" {
-		ghArgs = append(ghArgs, "--base", base)
-	}
-	if in.PRDraft {
-		ghArgs = append(ghArgs, "--draft")
-	}
-	ghCtx, cancel := context.WithTimeout(ctx, gitActionTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ghCtx, ghBin, ghArgs...)
-	daemonctl.HideCmdWindow(cmd)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	var outB, errB bytes.Buffer
-	cmd.Stdout = &outB
-	cmd.Stderr = &errB
-	if err := cmd.Run(); err != nil {
-		errMsg := strings.TrimSpace(errB.String())
-		if errMsg == "" {
-			errMsg = strings.TrimSpace(outB.String())
-		}
-		// If a PR already exists for this branch, surface its URL if readable.
-		if strings.Contains(strings.ToLower(errMsg), "already exists") {
-			viewCmd := exec.CommandContext(ghCtx, ghBin, "pr", "view", "--json", "url", "-q", ".url")
-			daemonctl.HideCmdWindow(viewCmd)
-			viewCmd.Dir = root
-			viewCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-			if viewOut, vErr := viewCmd.Output(); vErr == nil {
-				if u := strings.TrimSpace(string(viewOut)); u != "" {
-					return kongrpc.FSGitActionOutput{
-						Action:    action,
-						Branch:    summary.Branch,
-						CommitSHA: sha,
-						PRURL:     u,
-						Summary:   "Opened existing pull request",
-					}, nil
-				}
-			}
-		}
-		if errMsg == "" {
-			errMsg = err.Error()
-		}
-		return kongrpc.FSGitActionOutput{}, errors.New(errMsg)
-	}
-	prURL := extractFirstURL(outB.String())
-	if prURL == "" {
-		prURL = extractFirstURL(errB.String())
-	}
-	return kongrpc.FSGitActionOutput{
-		Action:    action,
-		Branch:    summary.Branch,
-		CommitSHA: sha,
-		PRURL:     prURL,
-		Summary:   "Created pull request",
-		Output:    strings.TrimSpace(outB.String()),
-	}, nil
-}
-
 func executeGitCommit(ctx context.Context, root string, summary kongrpc.FSGitSummaryOutput, rawMsg string, stageAll bool) (string, error) {
 	msg := strings.TrimSpace(rawMsg)
 	if msg == "" {
@@ -456,15 +365,6 @@ func firstNonEmptyGitErr(a, b string, err error) string {
 	}
 	if err != nil {
 		return err.Error()
-	}
-	return ""
-}
-
-func extractFirstURL(text string) string {
-	for _, field := range strings.Fields(text) {
-		if strings.HasPrefix(field, "https://") || strings.HasPrefix(field, "http://") {
-			return strings.TrimRight(field, ".,;)")
-		}
 	}
 	return ""
 }
@@ -768,96 +668,4 @@ func DiscoverWorkspaceFileScripts(dir string) []kongrpc.FSFileScriptItem {
 	}
 
 	return out
-}
-
-// GitPullRequests queries GitHub CLI (gh) on demand for repository pull requests and active branch PR.
-func GitPullRequests(ctx context.Context, workspacePath string) (kongrpc.FSGitPullRequestsOutput, error) {
-	root, _, ok := findGitRepoRoot(ctx, workspacePath)
-	if !ok {
-		return kongrpc.FSGitPullRequestsOutput{IsRepo: false}, nil
-	}
-	ghBin, err := exec.LookPath("gh")
-	if err != nil {
-		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
-	}
-	hasRemote, _ := detectGitRemote(ctx, root)
-	if !hasRemote {
-		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
-	}
-	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
-	currentBranch := strings.TrimSpace(curOut)
-
-	ghCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ghCtx, ghBin,
-		"pr", "list",
-		"--limit", "20",
-		"--state", "all",
-		"--json", "number,title,state,isDraft,url,headRefName,baseRefName,author,updatedAt,additions,deletions,body",
-	)
-	daemonctl.HideCmdWindow(cmd)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
-	}
-
-	var rawItems []struct {
-		Number      int    `json:"number"`
-		Title       string `json:"title"`
-		State       string `json:"state"`
-		IsDraft     bool   `json:"isDraft"`
-		URL         string `json:"url"`
-		HeadRefName string `json:"headRefName"`
-		BaseRefName string `json:"baseRefName"`
-		UpdatedAt   string `json:"updatedAt"`
-		Additions   int    `json:"additions"`
-		Deletions   int    `json:"deletions"`
-		Body        string `json:"body"`
-		Author      struct {
-			Login string `json:"login"`
-		} `json:"author"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &rawItems); err != nil {
-		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
-	}
-
-	items := make([]kongrpc.FSGitPullRequestItem, 0, len(rawItems))
-	var currentPR *kongrpc.FSGitPullRequestItem
-	for _, r := range rawItems {
-		body := r.Body
-		if len(body) > 4096 {
-			body = body[:4096]
-		}
-		item := kongrpc.FSGitPullRequestItem{
-			Number:      r.Number,
-			Title:       strings.TrimSpace(r.Title),
-			State:       strings.ToUpper(strings.TrimSpace(r.State)),
-			IsDraft:     r.IsDraft,
-			URL:         strings.TrimSpace(r.URL),
-			HeadRefName: strings.TrimSpace(r.HeadRefName),
-			BaseRefName: strings.TrimSpace(r.BaseRefName),
-			Author:      strings.TrimSpace(r.Author.Login),
-			UpdatedAt:   strings.TrimSpace(r.UpdatedAt),
-			Additions:   r.Additions,
-			Deletions:   r.Deletions,
-			Body:        body,
-		}
-		items = append(items, item)
-		if currentBranch != "" && item.HeadRefName == currentBranch {
-			if currentPR == nil || (currentPR.State != "OPEN" && item.State == "OPEN") {
-				cp := item
-				currentPR = &cp
-			}
-		}
-	}
-
-	return kongrpc.FSGitPullRequestsOutput{
-		IsRepo:       true,
-		Available:    true,
-		CurrentPR:    currentPR,
-		PullRequests: items,
-	}, nil
 }

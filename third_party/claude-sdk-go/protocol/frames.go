@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,27 +26,6 @@ type ControlResponsePayload struct {
 type ControlResponseEnvelope struct {
 	Type     string                 `json:"type"`
 	Response ControlResponsePayload `json:"response"`
-}
-
-// SettingsReadback decodes the effective settings returned by `get_settings`.
-type SettingsReadback struct {
-	Effective struct {
-		Model                 string `json:"model,omitempty"`
-		EffortLevel           string `json:"effortLevel,omitempty"`
-		ShowThinkingSummaries *bool  `json:"showThinkingSummaries,omitempty"`
-	} `json:"effective"`
-}
-
-// SettingsReadbackMismatchError reports that `get_settings` readback after a hot-switch
-// contradicted the requested model or effort level.
-type SettingsReadbackMismatchError struct {
-	Field    string
-	Expected string
-	Actual   string
-}
-
-func (e *SettingsReadbackMismatchError) Error() string {
-	return fmt.Sprintf("claude get_settings readback mismatch for %s: expected %q, got %q", e.Field, e.Expected, e.Actual)
 }
 
 // MCPServerInfo describes an MCP server entry in `system` (`init`) or `mcp_status` responses.

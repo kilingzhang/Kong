@@ -59,6 +59,12 @@ func (s *Server) dispatchAgentRoomMethod(ctx context.Context, method string, pay
 		if strings.TrimSpace(in.ProjectID) == "" && strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id or session_id is required")
 		}
+		if in.Issue != nil {
+			var err error
+			if in.Issue, err = s.agent.StartedFromIssue(ctx, &in.Issue.IssueRef); err != nil {
+				return nil, mapAgentError(err)
+			}
+		}
 		r, err := rooms.OpenByPerson(ctx, in)
 		if err != nil {
 			return nil, mapAgentError(err)
@@ -193,6 +199,7 @@ func (s *Server) deleteRoom(ctx context.Context, rooms *room.Module, roomID stri
 	if err != nil {
 		return nil, mapAgentError(err)
 	}
+	s.agent.HiveGone(r)
 	s.mu.Lock()
 	s.broadcastAllLocked("agent_room_changed", agentproto.Room{ID: roomID, ProjectID: r.ProjectID, State: agentproto.RoomStateDeleted})
 	s.mu.Unlock()

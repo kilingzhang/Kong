@@ -115,6 +115,7 @@ type OfflineStripOpts struct {
 	BlockID       string
 	ServerID      string // the computer the chat lives on
 	FilesServerID string // the one with its files
+	FilesWait     bool   // a message waits for that one
 	SidePad       float32
 	InsetStart    float32
 	InsetEnd      float32
@@ -184,6 +185,8 @@ type Host interface {
 	NavigateSettingsSubpage(sub string)
 	ShowDevicesSettings()
 	OpenDeviceSettingsForHost(serverID, categoryID string)
+	// OpenScheduledTasks shows the scheduled tasks of a device.
+	OpenScheduledTasks(serverID string)
 	EffectiveSettingsTarget() string
 	TargetSupportsRemoteDesktop(serverID string) bool
 	TargetSupportsSSHOutbound(serverID string) bool
@@ -275,6 +278,9 @@ type Host interface {
 	RemoteServerCancelTailscaleLogin(serverID string)
 	RemoteServerLogoutTailscale(serverID string, confirmed bool)
 	OpenRemoteDesktopForHost(rec kongproto.HostRecord)
+	// OpenIngressRemoteDesktop opens the screen of the computer a phone goes
+	// through.
+	OpenIngressRemoteDesktop()
 	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
 	// NewChatOnDevice asks for a folder on the device and opens a new chat
 	// there.

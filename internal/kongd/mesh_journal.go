@@ -59,6 +59,7 @@ func peerDeviceID(rec kongproto.HostRecord) string {
 }
 
 func (s *Server) registerMeshJournalMethods() {
+	s.RegisterMethod("server.memory", s.handleServerMemory)
 	s.RegisterMethod("mesh.links.journal", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading the link journal is only for your devices.")

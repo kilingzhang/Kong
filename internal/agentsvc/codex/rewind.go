@@ -67,6 +67,7 @@ func (d *Driver) ForkSession(
 		if opts.ExcludeTurns || d.ProtocolProfile().UsePaginatedHydration {
 			params.ExcludeTurns = protocol.Ptr(true)
 		}
+		params.BaseInstructions = d.baseInstructions(sess)
 		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, nativeSel); instr != "" {
 			params.DeveloperInstructions = &instr
 		}

@@ -24,7 +24,7 @@ type rpTitleBarChrome struct {
 	reserveLeft       bool
 	reserveRight      bool
 	showSidebarToggle bool
-	sidebarShown      float32
+	titleRoom         float32
 }
 
 type rightPanelRenderCtx struct {
@@ -189,15 +189,7 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 
 	barPadL := float32(8)
 	if rc.titleBar.reserveLeft {
-		controlInset := float32(116)
-		if !w.IsDesktopPlatform() {
-			controlInset = w.TouchControlSize(c, 28) + 8
-		} else if w.host.FullScreen() {
-			controlInset = 40
-		} else if barL := float32(c.TitleBar().Left); barL > 0 {
-			controlInset = max(controlInset, max(barL+8, 84)+36)
-		}
-		barPadL = max(barPadL, 16+max(float32(0), 1-rc.titleBar.sidebarShown)*controlInset)
+		barPadL = max(barPadL, 16+rc.titleBar.titleRoom)
 		if rc.titleBar.showSidebarToggle {
 			barPadL = 4
 			if w.IsDesktopPlatform() && c.TitleBar().Left > 0 {
@@ -455,7 +447,11 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 		kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
 		selBtn.Children(func() {
 			if !opts.compress {
-				tabIcon.StandardView(c, tabFg).Shrink(0)
+				if engine := w.chatTabEngine(rc, surfItem); engine != "" {
+					kit.EngineBrandIcon(engine).DrawView(c, 14, kit.EngineBrandColor(engine, rc.t.Dark, tabFg, isActive, false), 0, false).Shrink(0)
+				} else {
+					tabIcon.StandardView(c, tabFg).Shrink(0)
+				}
 			}
 			tabMaxW := float32(140)
 			if opts.narrowTouchTabs {
@@ -485,18 +481,7 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 					TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…").
 					Shrink(1).MinWidth(0)
 			}
-			if surfItem.Kind == RPKindSideChat && surfItem.SubBlockID != "" {
-				if sub := rc.wl.Blocks[surfItem.SubBlockID]; sub != nil && sub.SessionID != "" {
-					switch w.host.SideChatAttentionKind(sub.SessionID) {
-					case "approval":
-						kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.RGB(255, 255, 255), 0.30), false, disableTabMotion).Shrink(0)
-					case "input":
-						kit.RenderPixelStateDot(c, 6, p.Info, p.Info.Mix(ui.RGB(255, 255, 255), 0.30), false, disableTabMotion).Shrink(0)
-					case "running":
-						kit.RenderPixelStateDot(c, 6, p.Info, p.Info.Mix(ui.RGB(255, 255, 255), 0.30), true, disableTabMotion).Shrink(0)
-					}
-				}
-			}
+			w.drawChatTabState(c, rc, surfItem, disableTabMotion)
 		})
 		selBtn.OnClick(func() {
 			w.TouchHapticSelection(c)
@@ -554,17 +539,46 @@ func bindRightPanelTabScrollInput(c *ui.Context, tabsScroll ui.Element, rp *Righ
 	})
 }
 
+// drawChatTabState marks the tab of a chat that works or waits for the user.
+func (w *Controller) drawChatTabState(c *ui.Context, rc *rightPanelRenderCtx, surfItem *RightPanelSurface, still bool) {
+	if surfItem.Kind != RPKindSideChat && surfItem.Kind != RPKindChat || surfItem.SubBlockID == "" {
+		return
+	}
+	sub := rc.wl.Blocks[surfItem.SubBlockID]
+	if sub == nil || sub.SessionID == "" {
+		return
+	}
+	attention := w.host.SideChatAttentionKind(sub.SessionID)
+	col := rc.p.Info
+	switch attention {
+	case "approval":
+		col = rc.p.Warning
+	case "input", "running":
+	default:
+		return
+	}
+	kit.RenderPixelStateDot(c, 6, col, col.Mix(ui.RGB(255, 255, 255), 0.30), attention == "running", still).Shrink(0)
+}
+
 func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *RightPanelSurface) (string, bool) {
 	tx, wl, blk := rc.tx, rc.wl, rc.blk
 	tabTitle := surfItem.Title
 	agentTitle := false
-	if surfItem.Kind == RPKindSideChat && surfItem.SubBlockID != "" {
+	if (surfItem.Kind == RPKindSideChat || surfItem.Kind == RPKindChat) && surfItem.SubBlockID != "" {
 		if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil && subBlk.SessionID != "" {
 			if sess, ok := w.host.FindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
 				tabTitle = citation.PromptDisplayText(sess.Title)
 				agentTitle = true
 			}
+		} else if subBlk != nil && surfItem.Kind == RPKindChat {
+			tabTitle = tx.SidebarNewChat()
 		}
+	} else if surfItem.Kind == RPKindTask {
+		if name := w.host.TaskName(surfItem.IssueID); name != "" {
+			tabTitle = name
+		}
+	} else if surfItem.Kind == RPKindLinkTasks {
+		tabTitle = tx.IssueLinkAutomatically()
 	} else if surfItem.Kind == RPKindWire {
 		tabTitle = tx.RpSurfaceWireInspector()
 	} else if surfItem.Kind == RPKindRemoteDesktop {
@@ -573,6 +587,8 @@ func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem
 		} else if strings.TrimSpace(tabTitle) == "" {
 			tabTitle = tx.RpSurfaceRemoteDesktop()
 		}
+	} else if surfItem.Kind == RPKindTerminal {
+		tabTitle = w.terminalTabTitle(rc, surfItem)
 	} else if surfItem.Kind == RPKindBrowser && surfItem.Page != nil {
 		if title := w.host.BrowserPageTitle(surfItem.Page); title != "" {
 			tabTitle = title
@@ -803,6 +819,7 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 						fg = tones.Tertiary.Alpha(0.55)
 						icTone = tones.Tertiary.Alpha(0.45)
 					}
+					var targetSlot ui.Element
 					row.Children(func() {
 						if sheet {
 							ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
@@ -818,6 +835,7 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 							})
 							ui.Text(c, item.label).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
+						targetSlot = w.launcherTargetSlot(c, rc, item)
 						if sheet {
 							w.renderRightPanelOptionTrailing(c, rc, item, true)
 						} else if !touch && item.shortcut != "" {
@@ -833,6 +851,10 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 						rp.AddMenuHighlightIdx = -1
 						item.run()
 					})
+					w.renderLauncherTarget(c, rc, item, targetSlot, func() {
+						rp.AddMenuOpen = false
+						rp.AddMenuHighlightIdx = -1
+					})
 				}
 			}
 			if sheet {
@@ -845,7 +867,11 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 				})
 				return
 			}
-			panel.Margin(4, 0, 0, 0).Width(232).Padding(5).Gap(2).Radius(11).
+			menuW := float32(232)
+			if slices.ContainsFunc(options, func(o rpLauncherOption) bool { return len(o.targets) > 0 }) {
+				menuW = 300
+			}
+			panel.Margin(4, 0, 0, 0).Width(menuW).Padding(5).Gap(2).Radius(11).
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Children(renderMenuRows)
 		})
@@ -925,13 +951,15 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 			} else {
 				termOpen = w.FindOwnedTerminalBlock(win, ownerChat) != nil
 			}
-			renderHdrBtn("rp-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
-				if isStandaloneWB {
-					w.OpenRightPanelSurface(blk.ID, RPKindTerminal, "")
-					return
-				}
-				w.ToggleWorkspaceTerminalSplit(anchorID)
-			})
+			if win.HasSessions() {
+				renderHdrBtn("rp-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
+					if isStandaloneWB {
+						w.OpenRightPanelSurface(blk.ID, RPKindTerminal, "")
+						return
+					}
+					w.ToggleWorkspaceTerminalSplit(anchorID)
+				})
+			}
 		}
 
 		if isStandaloneWB {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,6 +84,23 @@ func clickAccessCenter(t *testing.T, tt *ui.Tester, role ui.Role, label string) 
 	return node.Bounds
 }
 
+// clickSheetButton presses the button at the bottom of a sheet, whose name its
+// grabber and the round button under the sheet may share.
+func clickSheetButton(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	var at ui.Rect
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == name && info.Bounds.W > 100 && info.Bounds.Y > at.Y {
+			at = info.Bounds
+		}
+	}
+	if at.W == 0 {
+		t.Fatalf("no button %q in a sheet; texts=%v", name, tt.Texts())
+	}
+	tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+	tt.Frame()
+}
+
 func countTestText(tt *ui.Tester, text string) int {
 	count := 0
 	for _, shown := range tt.Texts() {
@@ -106,20 +124,6 @@ func clickAccessBelow(t *testing.T, tt *ui.Tester, role ui.Role, label string, m
 	return ui.Rect{}
 }
 
-func clickAccessCoveringY(t *testing.T, tt *ui.Tester, role ui.Role, label string, y float32) ui.Rect {
-	t.Helper()
-	for _, info := range tt.AccessAll() {
-		if info.Role == role && info.Name == label && info.Bounds.W > 0 && info.Bounds.H > 0 &&
-			info.Bounds.Y <= y && info.Bounds.Y+info.Bounds.H >= y {
-			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-			tt.Frame()
-			return info.Bounds
-		}
-	}
-	t.Fatalf("missing accessibility node covering y=%v role=%v label=%q; texts=%v", y, role, label, tt.Texts())
-	return ui.Rect{}
-}
-
 func seedPendingCommandRequest(a *app, sessionID, reqID, command, reason string) {
 	sv := a.chatCtrl().State.EnsureSessionView(sessionID)
 	sv.PendingRequests = []agentproto.PendingRequest{
@@ -138,6 +142,79 @@ type respondRPCCapture struct {
 	SessionID string                     `json:"session_id"`
 	RequestID string                     `json:"request_id"`
 	Decision  agentproto.RequestDecision `json:"decision"`
+}
+
+// TestMobileHomeOpensOnPulse checks that the phone's home opens on Pulse, the
+// middle one of its five tabs, with nothing waiting there, and that what asks
+// for the sessions still gets them.
+func TestMobileHomeOpensOnPulse(t *testing.T) {
+	a, _, tt, tx := newMobileHomeTestApp(t)
+	ws := a.wsCtrl()
+	tt.Frame()
+	if node, ok := tt.AccessByRole(ui.RoleTab, tx.MobileTabPulse()); !ok || !node.Selected || !tt.HasText(tx.MobilePulseEmptyTitle()) {
+		t.Fatalf("the home does not open on Pulse: tab=%v texts=%v", ws.PhoneShell.Tab, tt.Texts())
+	}
+	var tabs []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleTab {
+			tabs = append(tabs, info)
+		}
+	}
+	slices.SortFunc(tabs, func(a, b ui.AccessInfo) int { return cmp.Compare(a.Bounds.X, b.Bounds.X) })
+	var names []string
+	for _, tab := range tabs {
+		names = append(names, tab.Name)
+	}
+	if want := []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()}; !slices.Equal(names, want) {
+		t.Fatalf("the tabs are %q, want %q", names, want)
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-home-opens", tt)
+
+	// The tab the user picks stays after a visit to a thread.
+	clickAccessCenter(t, tt, ui.RoleTab, tx.IssuesTitle())
+	ws.EnterPhoneThreadView()
+	tt.Frame()
+	ws.ReturnToPhoneSessionList(nil)
+	tt.Frame()
+	if ws.PhoneShell.Tab != kit.PhoneTabTasks {
+		t.Fatalf("coming back from a thread changed the tab to %v", ws.PhoneShell.Tab)
+	}
+
+	// Searching the sessions by shortcut shows the tab with the search field.
+	ws.PhoneShell.Tab = kit.PhoneTabPulse
+	a.chatCtrl().FocusSidebarSearch()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchLabel()); !ok || ws.PhoneShell.Tab != kit.PhoneTabSessions {
+		t.Fatalf("no search field after the shortcut: tab=%v", ws.PhoneShell.Tab)
+	}
+}
+
+// TestNarrowedDrawerBecomesItsTab checks that a window made as narrow as a
+// phone keeps showing the list its open drawer had.
+func TestNarrowedDrawerBecomesItsTab(t *testing.T) {
+	a, _, tt, _ := newMobileHomeTestApp(t)
+	ws := a.wsCtrl()
+	desktop := true
+	ws.NavB.PlatformDesktopOverride = &desktop
+	for _, tc := range []struct {
+		show func()
+		tab  kit.PhoneRootTab
+	}{
+		{func() { ws.EnsureLayout().ShowSessions() }, kit.PhoneTabSessions},
+		{func() { ws.EnsureLayout().ShowBots() }, kit.PhoneTabBots},
+	} {
+		tt.SetSize(700, 844)
+		tt.Frame()
+		tc.show()
+		ws.NavA.CompactSidebarOpen = true
+		ws.PhoneShell.Tab = kit.PhoneTabPulse
+		tt.Frame()
+		tt.SetSize(400, 844)
+		tt.Frame()
+		if !ws.NavA.PhoneOnSessionList || ws.PhoneShell.Tab != tc.tab {
+			t.Fatalf("the drawer became tab %v, want %v (onList=%v)", ws.PhoneShell.Tab, tc.tab, ws.NavA.PhoneOnSessionList)
+		}
+	}
 }
 
 func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
@@ -183,13 +260,11 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 		return map[string]any{}, nil
 	})
 
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.wsCtrl().PhoneShell.TabAutoSeeded = false
 	tt.Frame()
 	if got := a.wsCtrl().PhoneShell.Tab; got != kit.PhoneTabPulse {
-		t.Fatalf("expected cold-start auto-seed to open Pulse tab, got %v", got)
+		t.Fatalf("expected the phone home to open on the Pulse tab, got %v", got)
 	}
-	for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()} {
+	for _, lbl := range []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()} {
 		node, ok := tt.AccessByRole(ui.RoleTab, lbl)
 		if !ok || node.Bounds.W < kit.MinTouchTarget || node.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("dock tab %q touch target invalid: found=%v bounds=%+v", lbl, ok, node.Bounds)
@@ -235,19 +310,25 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	// new beside the tabs.
 	dockPlaces := func() []ui.Rect {
 		orb := tx.MobileNewTaskOrb()
-		if a.wsCtrl().PhoneShell.Tab == kit.PhoneTabBots {
+		switch a.wsCtrl().PhoneShell.Tab {
+		case kit.PhoneTabBots:
 			orb = tx.BotsNewBot()
+		case kit.PhoneTabTasks:
+			orb = tx.IssuesNew()
 		}
 		var out []ui.Rect
-		for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()} {
+		for _, lbl := range []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()} {
 			tab, _ := tt.AccessByRole(ui.RoleTab, lbl)
 			out = append(out, tab.Bounds)
 		}
-		btn, ok := tt.AccessByRole(ui.RoleButton, orb)
-		if !ok {
-			t.Fatalf("missing %q beside the tabs", orb)
+		// An empty tab may have a button of the same name in the middle.
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == orb && info.Bounds.Y+info.Bounds.H > out[0].Y {
+				return append(out, info.Bounds)
+			}
 		}
-		return append(out, btn.Bounds)
+		t.Fatalf("missing %q beside the tabs", orb)
+		return nil
 	}
 	places := dockPlaces()
 
@@ -258,7 +339,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	}{
 		{tx.MobileTabSessions(), kit.PhoneTabSessions},
 		{tx.MobileTabBots(), kit.PhoneTabBots},
-		{tx.MobileTabNodes(), kit.PhoneTabNodes},
+		{tx.IssuesTitle(), kit.PhoneTabTasks},
 		{tx.MobileTabUsage(), kit.PhoneTabUsage},
 		{tx.MobileTabPulse(), kit.PhoneTabPulse},
 	} {
@@ -367,7 +448,6 @@ func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
 	nowMs := time.Now().UnixMilli()
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
@@ -470,7 +550,6 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	nowMs := time.Now().UnixMilli()
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	sessions := make([]agentproto.Session, 0, 14)
 	for i := 0; i < 14; i++ {
 		sessions = append(sessions, agentproto.Session{
@@ -534,76 +613,6 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	}
 }
 
-func TestMobileHomeNodesPullToRefresh(t *testing.T) {
-	a, _, tt, _ := newMobileHomeTestApp(t)
-	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
-
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabNodes
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
-	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
-		Hosts: []kongproto.HostRecord{{
-			ID:        "mac-studio",
-			HostID:    "host:mac-studio",
-			Label:     "Mac Studio",
-			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5c", 32))},
-		}},
-	})
-	a.gw.Mu.Lock()
-	if st := a.gw.Nodes["mac-studio"]; st != nil {
-		st.Connected = true
-		st.LinkPath = "direct"
-	}
-	a.gw.Mu.Unlock()
-
-	settle := func() {
-		for range 30 {
-			tt.Advance(16 * time.Millisecond)
-			tt.Frame()
-		}
-	}
-	rowY := func() float32 {
-		t.Helper()
-		n, ok := tt.Find("Mac Studio")
-		if !ok {
-			t.Fatalf("missing paired device row; texts=%v", tt.Texts())
-		}
-		return n.Y
-	}
-	settle()
-	restY := rowY()
-
-	h := &workspaceHost{a: a}
-	rc := h.MobileRefreshControl()
-	if rc != &a.chatCtrl().State.SidebarShelves.SidebarRefresh {
-		t.Fatal("Devices must share the sidebar pull-to-refresh state")
-	}
-
-	// The completed pull holds the device list down and shows the indicator.
-	rc.Refreshing = true
-	settle()
-	if heldY := rowY(); heldY < restY+40 {
-		t.Fatalf("refresh hold did not move the device list down: rest y=%.1f held y=%.1f", restY, heldY)
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "nodes-pull-refresh", tt)
-
-	a.wsCtrl().PhoneShell.NodesScroll.Y = 120
-	tt.Frame()
-	if rc.Refreshing {
-		t.Fatal("refresh indicator stayed pinned after the device list scrolled away from the top")
-	}
-	a.wsCtrl().PhoneShell.NodesScroll.Y = 0
-	settle()
-	if afterY := rowY(); afterY > restY+2 {
-		t.Fatalf("device list kept the refresh hold after finishing: rest y=%.1f after y=%.1f", restY, afterY)
-	}
-
-	seqBefore := a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq
-	h.MobileTriggerRefresh()
-	if seq := a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq; seq != seqBefore+1 {
-		t.Fatalf("Devices pull must start one refresh, seq before=%d after=%d", seqBefore, seq)
-	}
-}
-
 func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
 	nowMs := time.Now().UnixMilli()
@@ -611,7 +620,6 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	pinnedMs := nowMs - 10_000
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.chatCtrl().State.SidebarShelves.SettledExpanded = false
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
@@ -862,214 +870,78 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-sessions-settled-empty", tt)
 }
 
-type nodesRecordingWorkspaceHost struct {
+type screensRecordingWorkspaceHost struct {
 	*workspaceHost
-	residents       []kit.MobileResidentRDInfo
-	forceNoCards    bool
+	screens         []kit.MobileResidentRDInfo
 	openedHostID    string
-	openedViewMode  string
 	toggledPiPKey   string
 	disconnectedKey string
 }
 
-func (h *nodesRecordingWorkspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCardItem {
-	if h.forceNoCards {
-		return nil
-	}
-	return h.workspaceHost.MobileHostCards(tx)
+func (h *screensRecordingWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo {
+	return h.screens
 }
 
-func (h *nodesRecordingWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo {
-	return h.residents
-}
-
-func (h *nodesRecordingWorkspaceHost) MobileOpenRemoteDesktopHost(hostID, viewMode string) {
+func (h *screensRecordingWorkspaceHost) MobileOpenRemoteDesktopHost(hostID string) {
 	h.openedHostID = hostID
-	h.openedViewMode = viewMode
 }
 
-func (h *nodesRecordingWorkspaceHost) MobileToggleRemoteDesktopPiP(sessionKey string) {
+func (h *screensRecordingWorkspaceHost) MobileToggleRemoteDesktopPiP(sessionKey string) {
 	h.toggledPiPKey = sessionKey
 }
 
-func (h *nodesRecordingWorkspaceHost) MobileDisconnectRemoteDesktop(sessionKey string) {
+func (h *screensRecordingWorkspaceHost) MobileDisconnectRemoteDesktop(sessionKey string) {
 	h.disconnectedKey = sessionKey
 }
 
-func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
+// TestPulseShowsOpenRemoteDesktops checks that a remote desktop put away from
+// its floating window is still found on the phone: Pulse shows it, brings it
+// back, and ends it. Nothing is shown when none is open.
+func TestPulseShowsOpenRemoteDesktops(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
-	recHost := &nodesRecordingWorkspaceHost{workspaceHost: &workspaceHost{a: a}}
+	recHost := &screensRecordingWorkspaceHost{workspaceHost: &workspaceHost{a: a}}
 	a.ws = workspace.New(recHost)
 	a.wsCtrl().EnsureLayout()
 	a.wsCtrl().ReturnToPhoneSessionList(nil)
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabNodes
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
-
-	// Empty remote host state renders hint and pair action works.
-	tt.Frame()
-	if _, ok := tt.Find(tx.MobileNodesEmptyHint()); !ok {
-		t.Fatalf("expected empty remote hosts hint %q; texts=%v", tx.MobileNodesEmptyHint(), tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-single-device", tt)
-	isDesktop := true
-	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
-	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesPairScan())
-	if !a.settings.Window.InWindowOpen {
-		t.Fatal("expected Pair Scan action to open settings on desktop-emulated phone width")
-	}
-	a.settings.Window.InWindowOpen = false
-	isDesktop = false
+	isDesktop := false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 
-	// Populate paired remote hosts (including lowercase platform & verbose Intel chip),
-	// online state, running remote session, and resident RD entry.
-	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
-		Hosts: []kongproto.HostRecord{
-			{
-				ID:        "mac-studio",
-				HostID:    "host:mac-studio",
-				Label:     "Mac Studio",
-				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5a", 32))},
-				Card: &kongproto.NodeCard{
-					Platform: "macos",
-					Hardware: &kongproto.DeviceHardware{
-						Chip:        "Apple M4 Max",
-						MemoryBytes: 64 << 30,
-					},
-				},
-			},
-			{
-				ID:        "win-box",
-				HostID:    "host:win-box",
-				Label:     "build-pc",
-				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5b", 32))},
-				Card: &kongproto.NodeCard{
-					Platform: "windows",
-					Hardware: &kongproto.DeviceHardware{
-						Chip:        "13th Gen Intel(R) Core(TM) i7-13700K CPU @ 3.40GHz",
-						MemoryBytes: 32 << 30,
-					},
-				},
-			},
-		},
-	})
-	a.gw.Mu.Lock()
-	if st := a.gw.Nodes["mac-studio"]; st != nil {
-		st.Connected = true
-		st.LinkPath = "direct"
-	}
-	if st := a.gw.Nodes["win-box"]; st != nil {
-		st.Connected = true
-		st.LinkPath = "lan"
-	}
-	a.gw.Mu.Unlock()
-	a.gwMgr().RecordServerAgentIndex("mac-studio", agentproto.IndexSnapshot{
-		Revision: 1,
-		Projects: []agentproto.Project{{ID: "proj-r1", Name: "Remote Studio", RootPath: "/Users/dev/studio"}},
-		Sessions: []agentproto.Session{{ID: "sess-r1", ProjectID: "proj-r1", Title: "Remote Build", Status: "running", UpdatedAt: time.Now().UnixMilli()}},
-	})
-	recHost.residents = []kit.MobileResidentRDInfo{
-		{
-			Key:    "mac-studio",
-			HostID: "mac-studio",
-			Label:  "Mac Studio",
-			Phase:  "live",
-			Active: true,
-			PiP:    true,
-		},
+	tt.Frame()
+	if !tt.HasText(tx.MobilePulseEmptyTitle()) || tt.HasText(tx.RemoteDesktopResidentSection()) {
+		t.Fatalf("expected an empty Pulse without open remote desktops; texts=%v", tt.Texts())
 	}
 
+	recHost.screens = []kit.MobileResidentRDInfo{{
+		Key: "mac-studio-key", HostID: "mac-studio", Label: "Mac Studio", Phase: "live", Tier: "background",
+	}}
 	tt.Frame()
-	if _, ok := tt.Find(tx.MobileNodesEmptyHint()); ok {
-		t.Fatal("expected empty remote hosts hint to disappear once remote host is present")
-	}
-	for _, expected := range []string{
-		"Mac Studio",
-		"macOS · Apple M4 Max · 64 GB",
-		"build-pc",
-		"Windows · Core i7-13700K · 32 GB",
-		kit.TransportBadgeText(tx, "direct"),
-		tx.MobileNodesRunningCountFmt(1),
-		tx.MobileNodesInPiP(),
-		tx.MobileNodesOnlineFmt(3, 3),
-	} {
-		if _, ok := tt.Find(expected); !ok {
-			t.Fatalf("missing Nodes text %q; texts=%v", expected, tt.Texts())
+	for _, want := range []string{tx.RemoteDesktopResidentSection(), "Mac Studio", tx.RemoteDesktopStatusBackground()} {
+		if !tt.HasText(want) {
+			t.Fatalf("Pulse misses %q for an open remote desktop; texts=%v", want, tt.Texts())
 		}
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes", tt)
+	if tt.HasText(tx.MobilePulseEmptyTitle()) {
+		t.Fatal("Pulse says it is empty while a remote desktop is open")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-pulse-screens", tt)
 
-	// Host row control mode callbacks: the row opens App Mode, and the
-	// trailing more button raises the explicit mode action sheet.
-	specR, ok := tt.Find("macOS · Apple M4 Max · 64 GB")
-	if !ok {
-		t.Fatalf("missing Mac Studio spec bounds; texts=%v", tt.Texts())
+	for _, name := range []string{tx.MobileRDPiPExpand(), tx.RemoteDesktopMiniMonitor(), tx.RemoteDesktopDisconnect()} {
+		if btn, ok := tt.AccessByRole(ui.RoleButton, name); !ok || btn.Bounds.W < kit.MinTouchTarget || btn.Bounds.H < kit.MinTouchTarget {
+			t.Fatalf("%q is too small for a finger: found=%v bounds=%+v", name, ok, btn.Bounds)
+		}
 	}
-	rowTargetY := specR.Y + specR.H/2
-	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesSnugControl())
-	if recHost.openedHostID != localServerID || recHost.openedViewMode != "app" {
-		t.Fatalf("expected ingress gateway app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
-	}
-	clickAccessCoveringY(t, tt, ui.RoleButton, tx.MobileNodesSnugControl(), rowTargetY)
-	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "app" {
-		t.Fatalf("expected app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
-	}
-	clickAccessCoveringY(t, tt, ui.RoleButton, tx.FilePreviewMoreActions(), rowTargetY)
-	if _, ok := tt.Find(tx.MobileNodesDesktopControl()); !ok {
-		t.Fatalf("expected device action sheet with desktop mode; texts=%v", tt.Texts())
-	}
-	if !tt.HasText(tx.ChatDevicePage()) || tt.HasText(tx.ConnMonitorTitle()) {
-		t.Fatalf("expected device action sheet with Device Page, not the connection monitor; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-actions", tt)
-	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl())
-	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "desktop" {
-		t.Fatalf("expected desktop-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
-	}
-
-	// Resident Remote Desktop card callbacks.
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileRDPiPExpand())
-	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "" {
-		t.Fatalf("expected resident Expand to preserve active mode with empty viewMode, got host=%q mode=%q",
-			recHost.openedHostID, recHost.openedViewMode)
+	if recHost.openedHostID != "mac-studio" {
+		t.Fatalf("Full Screen opened %q, want mac-studio", recHost.openedHostID)
 	}
 	clickAccessCenter(t, tt, ui.RoleButton, tx.RemoteDesktopMiniMonitor())
-	if recHost.toggledPiPKey != "mac-studio" {
-		t.Fatalf("expected PiP toggle key mac-studio, got %q", recHost.toggledPiPKey)
+	if recHost.toggledPiPKey != "mac-studio-key" {
+		t.Fatalf("the floating window was asked for %q, want mac-studio-key", recHost.toggledPiPKey)
 	}
 	clickAccessCenter(t, tt, ui.RoleButton, tx.RemoteDesktopDisconnect())
-	if recHost.disconnectedKey != "mac-studio" {
-		t.Fatalf("expected disconnect key mac-studio, got %q", recHost.disconnectedKey)
+	if recHost.disconnectedKey != "mac-studio-key" {
+		t.Fatalf("Disconnect ended %q, want mac-studio-key", recHost.disconnectedKey)
 	}
-
-	// Verify dark-mode rendering snapshot too when KONG_RENDER_DIR is active.
-	if os.Getenv("KONG_RENDER_DIR") != "" {
-		recHost.residents = nil
-		clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarToggleAppearance())
-		savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-dark", tt)
-	}
-}
-
-func TestMobileHomeTabsNodesEmptyState(t *testing.T) {
-	a, _, tt, tx := newMobileHomeTestApp(t)
-	recHost := &nodesRecordingWorkspaceHost{workspaceHost: &workspaceHost{a: a}, forceNoCards: true}
-	a.ws = workspace.New(recHost)
-	a.wsCtrl().EnsureLayout()
-	a.wsCtrl().ReturnToPhoneSessionList(nil)
-	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabNodes
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
-
-	tt.Frame()
-	for _, want := range []string{
-		tx.MobileNodesEmptyTitle(),
-		tx.MobileNodesEmptyHint(),
-		tx.MobileNodesPairScan(),
-	} {
-		if _, ok := tt.Find(want); !ok {
-			t.Fatalf("missing Nodes empty state text %q; texts=%v", want, tt.Texts())
-		}
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-empty", tt)
 }
 
 func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
@@ -1108,7 +980,7 @@ func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
 	})
 	a.gwMgr().RecordServerAgentIndex("mac-studio", agentproto.IndexSnapshot{
 		Revision: 1,
-		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio", RootPath: "/Users/dev/studio"}},
+		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio", RootPath: "/Users/me/studio"}},
 	})
 
 	tt.Frame()
@@ -1166,7 +1038,7 @@ func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
 	tt.Type("feat/wt1-test")
 	tt.Frame()
 
-	clickAccessCenter(t, tt, ui.RoleButton, tx.AgentNewSession())
+	clickSheetButton(t, tt, tx.AgentNewSession())
 	if a.wsCtrl().PhoneShell.ActiveModal != kit.PhoneModalNone {
 		t.Fatalf("expected sheet modal closed after continuing, got %v", a.wsCtrl().PhoneShell.ActiveModal)
 	}
@@ -1196,14 +1068,14 @@ func TestMobileNewTaskSheetRemoteGitBranchesAndCurrentBranch(t *testing.T) {
 	gw.Handle("fs.git_info", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		return kongrpc.FSGitInfoOutput{
 			IsRepo: true,
-			Root:   "/Users/dev/studio",
+			Root:   "/Users/me/studio",
 			Branch: "main",
 		}, nil
 	})
 	gw.Handle("fs.git_branches", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		return kongrpc.FSGitBranchesOutput{
 			IsRepo:  true,
-			Root:    "/Users/dev/studio",
+			Root:    "/Users/me/studio",
 			Current: "main",
 			Branches: []kongrpc.FSGitBranchItem{
 				{Name: "main", Current: true},
@@ -1229,7 +1101,7 @@ func TestMobileNewTaskSheetRemoteGitBranchesAndCurrentBranch(t *testing.T) {
 	a.gw.Mu.Unlock()
 	a.gwMgr().RecordServerAgentIndex("mac-studio", agentproto.IndexSnapshot{
 		Revision: 1,
-		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio", RootPath: "/Users/dev/studio"}},
+		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio", RootPath: "/Users/me/studio"}},
 	})
 
 	tt.Frame()
@@ -1254,7 +1126,7 @@ func TestMobileNewTaskSheetRemoteGitBranchesAndCurrentBranch(t *testing.T) {
 	if got := a.wsCtrl().PhoneShell.NewTask.Branch; got != "release/0.3" {
 		t.Fatalf("expected picked branch release/0.3, got %q", got)
 	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.AgentNewSession())
+	clickSheetButton(t, tt, tx.AgentNewSession())
 
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
 	blk := a.chatCtrl().PrimaryChatBlockInWindow(win)
@@ -1342,7 +1214,6 @@ func TestMobileOpenSessionInThreadHydratesSession(t *testing.T) {
 	})
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	tt.Frame()
 
 	// 1. Clicking a running session row in Pulse must attach & hydrate immediately.
@@ -1524,7 +1395,6 @@ func TestMobilePulseHydratesPendingApprovalWithoutOpeningSession(t *testing.T) {
 	}
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	tt.Frame()
 	if !tt.HasText("go test ./...") {
 		t.Fatalf("expected approval card command rendered in Pulse before opening thread, texts=%v", tt.Texts())
@@ -1552,7 +1422,6 @@ func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
 	a.prefs.Usage.Metric = "cost"
 	a.prefs.Usage.WindowDays = 30
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 
 	now := time.Now()
 	today := now.Format("2006-01-02")
@@ -1715,10 +1584,10 @@ func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleTab, txEn.MobileTabUsage())
 
 	tabLabels := []string{
-		txEn.MobileTabPulse(),
 		txEn.MobileTabSessions(),
 		txEn.MobileTabBots(),
-		txEn.MobileTabNodes(),
+		txEn.MobileTabPulse(),
+		txEn.IssuesTitle(),
 		txEn.MobileTabUsage(),
 	}
 	var prevBounds ui.Rect
@@ -1782,7 +1651,6 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 
 	// 1. Phone Sessions search results must clear the bottom floating dock.
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.chatCtrl().State.SearchQuery = "Search Match"
 	tt.Frame()
 	if a.chatCtrl().State.SidebarShelves.SidebarSearchScroll.MaxY <= 0 {
@@ -1821,7 +1689,7 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 		t.Fatalf("client.usage.open shortcut on Phone Home must switch to PhoneTabUsage cleanly: tab=%v open=%v", a.wsCtrl().PhoneShell.Tab, a.usage.Open)
 	}
 
-	// Re-tapping active Usage, Pulse, and Nodes tabs scrolls each to top.
+	// Re-tapping active Usage and Pulse tabs scrolls each to top.
 	a.usage.Scroll.Y = 180
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
 	if a.usage.Scroll.Y != 0 {
@@ -1832,12 +1700,6 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
 	if a.wsCtrl().PhoneShell.PulseScroll.Y != 0 {
 		t.Fatalf("expected active Pulse tab tap to scroll to top, got Y=%.1f", a.wsCtrl().PhoneShell.PulseScroll.Y)
-	}
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabNodes())
-	a.wsCtrl().PhoneShell.NodesScroll.Y = 180
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabNodes())
-	if a.wsCtrl().PhoneShell.NodesScroll.Y != 0 {
-		t.Fatalf("expected active Nodes tab tap to scroll to top, got Y=%.1f", a.wsCtrl().PhoneShell.NodesScroll.Y)
 	}
 
 	// 3. Usage sub-dialog / filter sheet blocks navigation and clears on EnterPhoneThreadView;
@@ -1937,7 +1799,6 @@ func TestMobileHomePulseShowsBranchAndWorktree(t *testing.T) {
 	})
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{
@@ -2051,7 +1912,6 @@ func TestMobileHomePulseLayoutAlignmentAndLongTitleTruncation(t *testing.T) {
 		},
 	})
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{
@@ -2150,7 +2010,6 @@ func TestMobileSessionsWorkingKeepsReturnedRunningSessionInWorkingDrawer(t *test
 	t32m := nowMs - 32*60*1000
 
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 1,
 		Projects: []agentproto.Project{

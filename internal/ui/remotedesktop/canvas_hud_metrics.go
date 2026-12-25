@@ -411,6 +411,8 @@ func (r *Controller) remoteDesktopDetailText(tx locales.Messages) string {
 		return tx.RemoteDesktopNeedsRestart()
 	case "window":
 		return tx.RemoteDesktopReadOnly()
+	case "privacy_escape":
+		return tx.RemoteDesktopControlEndedThere()
 	}
 	return st.detail
 }

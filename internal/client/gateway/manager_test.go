@@ -41,9 +41,6 @@ func (c *stubGatewayClient) CallNode(ctx context.Context, nodeID, method string,
 func (c *stubGatewayClient) CallNodeRaw(context.Context, string, string, any) (json.RawMessage, error) {
 	return nil, nil
 }
-func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
-	return kongrpc.BootstrapOutput{}, nil
-}
 func (c *stubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
 func (c *stubGatewayClient) PrepareNodeHTTPRequest(*http.Request)      {}
 func (c *stubGatewayClient) RawClient() *kongrpc.Client                { return nil }
@@ -156,6 +153,8 @@ func (h *stubGatewayHost) JoinPendingMobileLinkIfAny()                          
 func (h *stubGatewayHost) HandleScheduledTasksServerEvent(string, json.RawMessage) bool       { return false }
 func (h *stubGatewayHost) HandleBotsServerEvent(string, string, json.RawMessage) bool         { return false }
 func (h *stubGatewayHost) HandleRoomServerEvent(string, json.RawMessage) bool                 { return false }
+func (h *stubGatewayHost) HandleIssueServerEvent(string, json.RawMessage) bool                { return false }
+func (h *stubGatewayHost) ApplyCachedIssues(string, []agentproto.IssueSummary)                {}
 func (h *stubGatewayHost) SetWorktreeSetupSnapshot(string, *agentproto.WorktreeSetupSnapshot) {}
 func (h *stubGatewayHost) InvalidateThumbFreshnessForServer(string)                           {}
 func (h *stubGatewayHost) HandleServerOverlayUpdatedRaw(string, json.RawMessage)              {}
@@ -1414,6 +1413,48 @@ func TestCloseClientCacheFlushesPendingSessionSave(t *testing.T) {
 	}
 	if entry.LastSeq != sv.LastSeq || len(entry.Hydrate.Turns) != 1 || entry.Hydrate.Turns[0].TurnID != "turn-1" {
 		t.Fatalf("cached entry = %+v, want the pending view", entry)
+	}
+}
+
+// A chat deleted from another device leaves its computer's list. Its copy here
+// goes too, or a deleted chat would stay readable on this device.
+func TestCopiesGoWithTheirChats(t *testing.T) {
+	const peer = "host:peer-1"
+	kept, gone, local := "@"+peer+"/kept", "@"+peer+"/gone", "local-chat"
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, server := range map[string]string{kept: peer, gone: peer, local: gateway.LocalServerID} {
+		if err := st.SaveSession(clientcache.CachedSessionHydrate{SessionID: id, ServerID: server, Hydrate: agentproto.HydrateResult{Session: agentproto.Session{ID: id}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = st.Close()
+
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{RT: &rt, Srv: &gateway.ServerRuntime{}, Prefs: &p, Host: &stubGatewayHost{}})
+	mgr.InitClientCacheAt(dbPath)
+	defer mgr.CloseClientCache()
+	// A computer sends its list with plain chat IDs.
+	mgr.RecordServerAgentIndex(peer, agentproto.IndexSnapshot{Revision: 6, Sessions: []agentproto.Session{{ID: "kept", Title: "Kept"}}})
+
+	has := func(id string) bool {
+		_, ok, err := rt.Cache.Store.LoadSession(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for deadline := time.Now().Add(10 * time.Second); has(gone); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the copy of a deleted chat stayed")
+		}
+	}
+	if !has(kept) || !has(local) {
+		t.Fatalf("copies of chats that exist: kept %v, local %v, want both", has(kept), has(local))
 	}
 }
 

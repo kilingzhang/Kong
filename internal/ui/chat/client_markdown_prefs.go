@@ -9,7 +9,6 @@ import (
 	citpkg "kong/internal/citation"
 	"kong/internal/client/gateway"
 	"kong/internal/genui/answerui"
-	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/streamreveal"
@@ -130,7 +129,10 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 	}
 	if pv != nil {
 		opts.LoadImage = a.Host.NewMarkdownImageLoader(slices.Compact([]string{sid, chatSID}), projectRoot, remoteFS)
-		serverOf := func(path string) string { return a.FileServerID(blockID, path) }
+		serverOf := func(path string) (string, bool) {
+			server, _, pending := a.pathServer(sid, chatSID, projectRoot, path)
+			return server, pending && sid != chatSID
+		}
 		a.Host.Markdown().ConfigureMediaBlock(opts, sid, serverOf, blockID, projectRoot, remoteFS, nil)
 	}
 	opts.FindLinks, opts.TextLink = nil, nil
@@ -723,7 +725,7 @@ func (a *Controller) SyncAgentExperimentalSettings() {
 	if a == nil {
 		return
 	}
-	a.State.experimentalSyncSeq++
+	a.State.settingSyncs.experimental++
 	enabled := a.prefs.Developer.PromptSuggestions
 	if !enabled {
 		a.clearAllPromptSuggestions()
@@ -759,7 +761,7 @@ func (a *Controller) RefreshAgentExperimentalStatusAsync() {
 		return
 	}
 	client := a.Host.ActiveKongdClient()
-	seq := a.State.experimentalSyncSeq
+	seq := a.State.settingSyncs.experimental
 	gen := a.Host.ServerGen()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -777,7 +779,7 @@ func (a *Controller) RefreshAgentExperimentalStatusAsync() {
 			return
 		}
 		AgentExperimentalRunOnMain(func() {
-			if a.Host.ServerGen() != gen || a.State.experimentalSyncSeq != seq {
+			if a.Host.ServerGen() != gen || a.State.settingSyncs.experimental != seq {
 				return
 			}
 			a.applyAgentExperimentalState(st)
@@ -789,7 +791,7 @@ func (a *Controller) applyAgentExperimentalState(st agentproto.ExperimentalState
 	if a == nil {
 		return
 	}
-	a.State.experimentalSyncSeq++
+	a.State.settingSyncs.experimental++
 	if !st.Config.PromptSuggestions {
 		a.clearAllPromptSuggestions()
 	}
@@ -803,7 +805,7 @@ func (a *Controller) SyncAgentArchivePolicySettings() {
 	if a == nil {
 		return
 	}
-	a.State.archivePolicySyncSeq++
+	a.State.settingSyncs.archivePolicy++
 	cfg := agentproto.NormalizeArchivePolicyConfig(agentproto.ArchivePolicyConfig{
 		SettledAfter: a.prefs.Archive.AutoArchiveSettledAfter,
 	})
@@ -811,19 +813,8 @@ func (a *Controller) SyncAgentArchivePolicySettings() {
 		return
 	}
 	a.gwMgr.RunAgentRPC(func() {
-		ctx := context.Background()
-		var out agentproto.ArchivePolicyConfig
-		if err := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
-			var idx agentproto.IndexSnapshot
-			if idxErr := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
-				a.AgentRunMain(func() {
-					a.gwMgr.RecordLocalAgentIndex(idx)
-					a.PruneStaleBlockSessions()
-					a.SyncAgentAttachments()
-					a.Host.InvalidateAllWindows()
-				})
-			}
-		}
+		// The chats it archives leave the list by the server's own events.
+		_ = a.gwMgr.CallServerNode(context.Background(), gateway.LocalServerID, "agent.archive_policy.configure", cfg, nil)
 	})
 }
 
@@ -841,7 +832,7 @@ func (a *Controller) RefreshAgentArchivePolicyAsync() {
 		return
 	}
 	client := a.Host.ActiveKongdClient()
-	seq := a.State.archivePolicySyncSeq
+	seq := a.State.settingSyncs.archivePolicy
 	gen := a.Host.ServerGen()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -859,7 +850,7 @@ func (a *Controller) RefreshAgentArchivePolicyAsync() {
 			return
 		}
 		AgentExperimentalRunOnMain(func() {
-			if a.Host.ServerGen() != gen || a.State.archivePolicySyncSeq != seq {
+			if a.Host.ServerGen() != gen || a.State.settingSyncs.archivePolicy != seq {
 				return
 			}
 			a.ApplyAgentArchivePolicy(cfg)
@@ -871,7 +862,7 @@ func (a *Controller) ApplyAgentArchivePolicy(cfg agentproto.ArchivePolicyConfig)
 	if a == nil {
 		return
 	}
-	a.State.archivePolicySyncSeq++
+	a.State.settingSyncs.archivePolicy++
 	norm := agentproto.NormalizeArchivePolicyConfig(cfg)
 	if a.prefs.Archive.AutoArchiveSettledAfter != norm.SettledAfter {
 		a.prefs.Archive.AutoArchiveSettledAfter = norm.SettledAfter

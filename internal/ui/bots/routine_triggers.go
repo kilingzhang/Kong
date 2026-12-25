@@ -128,13 +128,23 @@ func (ctl *Controller) renderSchedule(c *ui.Context, p kit.Palette, tx locales.M
 		Label(tx.BotsRoutineWhen()).FillWidth().Disabled(off)
 	switch te.mode {
 	case scheduleAt:
-		ui.Row(c.Key("at")).FillWidth().Wrap().GapX(10).GapY(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("on")).FillWidth().Wrap().GapX(8).GapY(10).AlignItems(ui.Center).Children(func() {
+			kit.ScheduleRepeatPicker(c, key+"-repeat", tx, &te.repeat, off)
+			if te.repeat == agentproto.ScheduleTypeFixedTime {
+				kit.WeekdayPicker(c, key+"-days", p, tx, te.days, off)
+			} else {
+				kit.ScheduleDatePicker(c, key+"-on", tx, &te.on, te.repeat, off)
+			}
+		})
+		ui.Row(c.Key("at")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			timeLook(c, p, ui.TimeInput(c.Key(key+"-clock"), &te.clock)).Label(tx.SchedTaskFieldRunAt()).Disabled(off)
 			if note := kit.ScheduledTaskShortZone(ctl.zone(c.Now())); note != "" {
 				ui.Text(c, note).FontSize(kit.FontLabel).TextColor(p.Muted)
 			}
-			kit.WeekdayPicker(c, key+"-days", p, tx, te.days, off)
 		})
+		if hint := kit.ScheduleDateHint(tx, te.repeat, te.on); hint != "" {
+			ui.Text(c, hint).FontSize(kit.FontLabel).TextColor(p.Muted)
+		}
 	case scheduleOnce:
 		ui.Row(c.Key("once")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			timeLook(c, p, ui.DateInput(c.Key(key+"-date"), &te.once)).Label(tx.SchedTaskFieldRunOn()).Disabled(off)

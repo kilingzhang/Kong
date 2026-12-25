@@ -121,12 +121,12 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 						Palette: p, Radius: 26, Desktop: false, GlassMaterial: true,
 					})
 					dock.Children(func() {
-						labels := []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()}
-						icons := []kit.IconRef{kit.MobilePulseIcon, kit.MobileSessionsIcon, kit.MobileBotsIcon, kit.MobileNodesIcon, kit.MobileUsageIcon}
+						labels := []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()}
+						icons := []kit.IconRef{kit.MobileSessionsIcon, kit.MobileBotsIcon, kit.MobilePulseIcon, kit.TaskIcon, kit.MobileUsageIcon}
 						for i := range labels {
 							tab := ui.Column(c).Grow(1).Height(44).Radius(22).Center().Gap(2)
 							fg := p.Text.Mix(p.Muted, 0.42)
-							if i == 1 {
+							if i == 0 {
 								fg = p.Accent
 								selBg := ui.RGBA(255, 255, 255, 0.72).Mix(p.Accent, 0.07)
 								selBorder := ui.RGBA(255, 255, 255, 0.90)

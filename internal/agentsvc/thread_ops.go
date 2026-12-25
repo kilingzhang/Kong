@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/mcpapp"
 	"kong/internal/citation"
@@ -40,6 +41,10 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 		forked, snap, err = s.forkSession(ctx, sess, proj, opts)
 		return err
 	})
+	if from := s.issueHolder(sess).Issue; err == nil && from != nil {
+		forked = s.passIssueOn(forked, from, fmt.Sprintf("a copy of the chat %q", sess.Title), true)
+		snap = s.withPendingCounts(s.store.Snapshot())
+	}
 	return forked, snap, err
 }
 
@@ -182,6 +187,7 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	s.giveBackProjectFolder(sess)
 	s.tellProjectHost(sess, forceWorktreeCleanup)
 	s.scheduledChatDeleted(sess)
+	s.issueSessionGone(sess)
 	if s.callbacks.onSessionArchived != nil {
 		s.callbacks.onSessionArchived(sessionID)
 	}
@@ -375,6 +381,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 	}
 	if changed {
 		s.shareBotMode(sess)
+		s.toolsFollowMode(priorSess, sess)
 		s.syncSelectionMutation(sessionID, priorSess, sess)
 		s.resetSelectionFailover(sessionID, priorSess, sess)
 		if sameEngine && agentproto.EngineForProfile(sess.EffectiveUserSelection()) == sess.EffectiveEngine() {

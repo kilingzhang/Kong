@@ -172,14 +172,16 @@ type StateSnapshot struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 }
 
-// AgentIndexListInput configures agent.index.list payload projection.
+// AgentIndexListInput configures agent.index.list.
 type AgentIndexListInput struct {
 	OmitArchived bool `json:"omit_archived,omitempty"`
+	// Known is what the caller has of the index; the reply then only has
+	// what is newer.
+	Known PeerIndexCursor `json:"known,omitzero"`
 }
 
-// PeerIndexCursor identifies a client's cached AgentIndex watermark for one
-// mesh peer so server.bootstrap can skip unchanged peer indexes or return only
-// incremental deltas.
+// PeerIndexCursor is how much of an agent index a client has: the newest
+// revision, and the server process it comes from.
 type PeerIndexCursor struct {
 	InstanceID string `json:"instance_id,omitempty"`
 	Revision   uint64 `json:"revision,omitempty"`

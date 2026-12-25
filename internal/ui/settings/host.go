@@ -56,6 +56,15 @@ type ProjectMonogramOpts struct {
 	Radius  float32
 }
 
+// ScheduleIssueField is the task of a schedule being edited. ProjectID is the
+// one the app uses.
+type ScheduleIssueField struct {
+	Issue     *agentproto.ScheduledIssue
+	ProjectID string
+	Disabled  bool
+	Set       func(*agentproto.ScheduledIssue)
+}
+
 // TerminalPreviewTheme carries resolved terminal colors and font metrics
 // needed by the terminal settings live preview card.
 type TerminalPreviewTheme struct {
@@ -170,6 +179,10 @@ type ProviderRuntime struct {
 // gateway/server RPCs, and remaining non-settings domain sections.
 type Host interface {
 	GWMgr() *gateway.Manager
+	// KeptFilesUse is how many bytes of other computers' files are on this
+	// device, once known.
+	KeptFilesUse() (bytes int64, known bool)
+	ClearKeptFiles()
 	ProviderRuntime() ProviderRuntime
 
 	Prefs() *prefs.Preferences
@@ -329,6 +342,8 @@ type Host interface {
 	RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts ModelEffortPopoverOpts)
 	RenderSandboxSelect(c *ui.Context, key string, opts SandboxSelectOpts) ui.Element
 	EnsureScheduledTaskModelCatalogsAsync(serverID string)
+	// LeaveSettings puts Settings away for what a link shows in the main window.
+	LeaveSettings()
 
 	// Execution Profiles
 	ExecutionProfilesRaw(serverID string) (profiles []agentproto.ExecutionProfile, localEmpty bool)
@@ -339,6 +354,10 @@ type Host interface {
 	ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot
 	SetScheduledTasksError(serverID, errMsg string)
 	ScheduledTasksServerIDs() []string
+	// ScheduledTasksAway names the computers that are not connected now.
+	ScheduledTasksAway() []string
+	// ScheduledTasksPageShows reports whether the window shows their page.
+	ScheduledTasksPageShows() bool
 	DestinationSessionsForProject(projectID string) []agentproto.Session
 	ScheduledTaskEntityID(serverID, device, rawID string) string
 	RefreshScheduledTasksAsync(serverID string)
@@ -350,6 +369,10 @@ type Host interface {
 	ListScheduledTaskWebhookDeliveriesAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskListWebhookDeliveriesResult, error))
 	GetScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID string, onDone func(agentproto.ScheduledTaskGetWebhookDeliveryResult, error))
 	DeleteScheduledTaskWebhookDeliveriesAsync(serverID string, input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error))
+
+	// The task that the runs of a schedule work on (docs/specs/tasks.md 8).
+	RenderScheduleIssueField(c *ui.Context, t *ui.Theme, p kit.Palette, f ScheduleIssueField)
+	RenderScheduleIssueTag(c *ui.Context, t *ui.Theme, p kit.Palette, ref agentproto.IssueRef)
 
 	// CLI Runtimes & Kong CLI
 	KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot

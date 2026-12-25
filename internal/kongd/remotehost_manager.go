@@ -57,12 +57,6 @@ type remoteHostSession struct {
 	viewer *remoteHostViewer
 }
 
-type remoteHostStreamLimit struct {
-	bps    int
-	maxFPS int
-	scale  float64
-}
-
 // remoteHostEncoder is a shared native capture/encode resource.
 type remoteHostEncoder struct {
 	key              string
@@ -72,20 +66,15 @@ type remoteHostEncoder struct {
 	width            int
 	height           int
 	subs             map[*remoteHostViewer]struct{}
-	viewerBitrates   map[*remoteHostViewer]int
-	viewerLimits     map[*remoteHostViewer]remoteHostStreamLimit
-	viewerPrefLimits map[*remoteHostViewer]remoteHostStreamLimit
-	lastBitrate      int
-	lastMaxFPS       int
-	lastScale        float64
-	lastLimitAt      time.Time
+	viewerLimits     map[*remoteHostViewer]kongproto.RemoteHostStreamLimits
+	viewerPrefLimits map[*remoteHostViewer]kongproto.RemoteHostStreamLimits
+	holds            map[*remoteHostViewer]time.Time
+	applied          kongproto.RemoteHostStreamLimits // what the native encoder was told
+	pushing          bool                             // a goroutine is telling it more
+	missed           bool                             // it may not have heard the last
 	cancel           context.CancelFunc
 	started          bool
 	lastDrop         int64
-}
-
-type remoteHostBitrateSetter interface {
-	SetBitrate(ctx context.Context, encoderID string, bps int) error
 }
 
 type remoteHostClipboardBackend interface {

@@ -224,7 +224,7 @@ func newAntigravityPromptCancelFunc(
 	}
 }
 
-func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess agentproto.Session, ts *agyActiveTurnState, opts agentproto.StartTurnOptions) (agentproto.Session, string, error) {
+func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess agentproto.Session, ts *agyActiveTurnState, opts agentproto.StartTurnOptions, notes []string) (agentproto.Session, string, error) {
 	if d.svc.WaitsOnUser(sess.ID) {
 		return agentproto.Session{}, "", errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
 	}
@@ -240,6 +240,9 @@ func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess ag
 	providerPrompt := opts.Prompt
 	if !agentsvc.IsNativeSlashCommandPrompt(opts.Prompt) {
 		providerPrompt = neutralizeAntigravitySlashCommands(opts.Prompt, kongReservedAntigravitySlashCommands)
+		if note := agentsvc.WrapSchedulerContext(strings.Join(notes, "\n\n")); note != "" {
+			providerPrompt = neutralizeAntigravitySlashCommands(note, kongReservedAntigravitySlashCommands) + "\n\n" + providerPrompt
+		}
 	}
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
 		prompt:   providerPrompt,

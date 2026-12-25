@@ -69,7 +69,7 @@ func (c *Client) PortForwardClose(ctx context.Context, ruleID string) error {
 }
 
 // OpenPortForwardTunnel dials a raw full-duplex stream over client (direct or via
-// /api/mesh/node/<nodeID>) and upgrades it to kong.portfwd.v1 with interactive QUIC priority.
+// /api/mesh/node/<nodeID>) and upgrades it to kong.portfwd.v1.
 func OpenPortForwardTunnel(
 	ctx context.Context,
 	client *Client,
@@ -98,7 +98,7 @@ func OpenPortForwardTunnel(
 	q.Set("target_host", host)
 	q.Set("target_port", strconv.Itoa(targetPort))
 
-	return client.dialUpgrade(ctx, nodeID, "/api/portfwd/tunnel?"+q.Encode())
+	return client.dialUpgrade(ctx, nodeID, "/api/portfwd/tunnel?"+q.Encode(), nil)
 }
 
 // PortForwardDialFunc returns a portfwd.TunnelDialFunc backed by client, minting
@@ -147,8 +147,8 @@ func (c *Client) ListeningPorts(ctx context.Context, nodeID string) ([]int, erro
 }
 
 // DialBrowse opens a stream to host:port as nodeID reaches it, for pages
-// browsing through that computer.
-func (c *Client) DialBrowse(ctx context.Context, nodeID, host string, port int) (net.Conn, error) {
+// browsing through that computer. first is what the page has said already.
+func (c *Client) DialBrowse(ctx context.Context, nodeID, host string, port int, first []byte) (net.Conn, error) {
 	if c == nil {
 		return nil, ErrNotConnected
 	}
@@ -157,21 +157,24 @@ func (c *Client) DialBrowse(ctx context.Context, nodeID, host string, port int) 
 		return nil, err
 	}
 	q := url.Values{"host": {host}, "port": {strconv.Itoa(port)}}
-	return c.dialUpgrade(ctx, nodeID, portfwd.BrowsePath+"?"+q.Encode())
+	return c.dialUpgrade(ctx, nodeID, portfwd.BrowsePath+"?"+q.Encode(), first)
 }
 
 // dialUpgrade opens a raw stream to a portfwd upgrade path on nodeID, through
-// the connected server when that is another computer.
-func (c *Client) dialUpgrade(ctx context.Context, nodeID, reqPath string) (net.Conn, error) {
+// the connected server when that is another computer, with the first bytes the
+// client has for it on board.
+func (c *Client) dialUpgrade(ctx context.Context, nodeID, reqPath string, first []byte) (net.Conn, error) {
 	node := strings.TrimSpace(nodeID)
 	if node != "" && !strings.EqualFold(node, "local") && !strings.EqualFold(node, "self") &&
 		(c.ServerHostID() == "" || !strings.EqualFold(node, c.ServerHostID())) {
 		reqPath = "/api/mesh/node/" + url.PathEscape(node) + reqPath
 	}
-	conn, err := c.dialLane(ctx, kongproto.LaneInteractive)
+	// What a tunnel carries can be a download of any size, so it goes behind
+	// everything Kong itself sends.
+	conn, err := c.dialLane(ctx, kongproto.LaneBulk)
 	if err != nil {
 		return nil, err
 	}
 	opts := c.buildWSDialOptions("")
-	return portfwd.ClientUpgrade(ctx, conn, reqPath, opts.Host, opts.Headers)
+	return portfwd.ClientUpgrade(ctx, conn, reqPath, opts.Host, opts.Headers, first)
 }

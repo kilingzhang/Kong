@@ -21,14 +21,15 @@ import (
 	"kong/internal/transport/portfwd"
 )
 
-// browseEcho dials host:port through cli and returns what the echo server said.
+// browseEcho dials host:port through cli and returns what the echo server
+// said. The first of its two bytes goes along with the request.
 func browseEcho(ctx context.Context, cli *kongrpc.Client, node, host string, port int) (string, error) {
-	conn, err := cli.DialBrowse(ctx, node, host, port)
+	conn, err := cli.DialBrowse(ctx, node, host, port, []byte("h"))
 	if err != nil {
 		return "", err
 	}
 	defer conn.Close()
-	_, _ = io.WriteString(conn, "hi")
+	_, _ = io.WriteString(conn, "i")
 	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
 	}
@@ -143,6 +144,31 @@ func TestBrowseThroughAnotherComputer(t *testing.T) {
 	ports, err := app.ListeningPorts(ctx, "host:node-b")
 	if err != nil || !slices.Contains(ports, echoPort) {
 		t.Fatalf("listening ports of B = (%v, %v), want %d among them", ports, err, echoPort)
+	}
+}
+
+// TestPageAnswersGoAheadUntilTheyAreLarge: a page is looked at while it loads,
+// a download is not.
+func TestPageAnswersGoAheadUntilTheyAreLarge(t *testing.T) {
+	near, far := net.Pipe()
+	defer near.Close()
+	defer far.Close()
+	go func() { _, _ = io.Copy(io.Discard, far) }()
+	var lanes []kongproto.Lane
+	c := &pageConn{Conn: near, setLane: func(lane kongproto.Lane) { lanes = append(lanes, lane) }}
+	write := func(n int) {
+		t.Helper()
+		if _, err := c.Write(make([]byte, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		write(20 << 10)
+	}
+	c.wrote = time.Now().Add(-2 * pageQuiet)
+	write(1 << 10)
+	if want := []kongproto.Lane{kongproto.LaneNormal, kongproto.LaneBulk, kongproto.LaneNormal}; !slices.Equal(lanes, want) {
+		t.Fatalf("lanes %v, want %v", lanes, want)
 	}
 }
 

@@ -12,6 +12,9 @@ type RunOptions struct {
 	// Prompt is the user prompt text (required).
 	Prompt string
 
+	// Images are the paths of pictures that go with the prompt.
+	Images []string
+
 	// BaseInstructions optionally replaces Codex's own system instructions, for
 	// a run that only answers and works on no code.
 	BaseInstructions *string
@@ -85,6 +88,9 @@ func buildThreadParams(opts RunOptions) ThreadStartParams {
 // buildTurnParams converts RunOptions and a thread ID into TurnStartParams.
 func buildTurnParams(opts RunOptions, threadID string) TurnStartParams {
 	params := newTurnStartParams(threadID, opts.Prompt)
+	for _, path := range opts.Images {
+		params.Input = append(params.Input, &LocalImageUserInput{Path: path})
+	}
 	applyTurnStartOptions(&params, opts.Model, opts.Effort, opts.CollaborationMode, opts.OutputSchema)
 	if opts.Cwd != nil {
 		params.Cwd = opts.Cwd

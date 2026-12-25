@@ -3,6 +3,8 @@ package clientcache
 import (
 	"strings"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
 const (
@@ -20,6 +22,11 @@ CREATE TABLE IF NOT EXISTS node_indexes (
     updated_at_ms INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS node_issues (
+    node_id       TEXT PRIMARY KEY,
+    payload_zst   BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS session_hydrates (
     session_id       TEXT PRIMARY KEY,
     server_id        TEXT NOT NULL DEFAULT '',
@@ -30,8 +37,11 @@ CREATE TABLE IF NOT EXISTS session_hydrates (
     last_accessed_ms INTEGER NOT NULL DEFAULT 0,
     payload_zst      BLOB NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_session_hydrates_lru
-    ON session_hydrates(last_accessed_ms ASC);
+DROP INDEX IF EXISTS idx_session_hydrates_lru;
+CREATE INDEX IF NOT EXISTS idx_session_hydrates_age
+    ON session_hydrates(last_accessed_ms, session_id, size_bytes);
+CREATE INDEX IF NOT EXISTS idx_session_hydrates_server
+    ON session_hydrates(server_id, session_id);
 `
 	sqlSelectNodeIndexes = `SELECT node_id, instance_id, revision, payload_zst, updated_at_ms FROM node_indexes`
 	sqlUpsertNodeIndex   = `
@@ -44,7 +54,11 @@ CREATE INDEX IF NOT EXISTS idx_session_hydrates_lru
 			updated_at_ms = excluded.updated_at_ms
 	`
 	sqlDeleteNodeIndex      = `DELETE FROM node_indexes WHERE node_id = ?`
+	sqlSelectNodeIssues     = `SELECT node_id, payload_zst FROM node_issues`
+	sqlUpsertNodeIssues     = `INSERT OR REPLACE INTO node_issues (node_id, payload_zst) VALUES (?, ?)`
+	sqlDeleteNodeIssues     = `DELETE FROM node_issues WHERE node_id = ?`
 	sqlDeleteNodeSessions   = `DELETE FROM session_hydrates WHERE server_id = ?`
+	sqlSelectNodeSessions   = `SELECT session_id FROM session_hydrates WHERE server_id = ?`
 	sqlSelectSessionHydrate = `
 		SELECT session_id, server_id, instance_id, last_seq, updated_at_ms, payload_zst
 		FROM session_hydrates WHERE session_id = ?
@@ -81,6 +95,18 @@ func prepareNodeIndexSave(entry CachedNodeIndex) (id, instanceID string, blob []
 		now = time.Now().UnixMilli()
 	}
 	return id, strings.TrimSpace(entry.InstanceID), blob, now, true, nil
+}
+
+func prepareNodeIssuesSave(nodeID string, all []agentproto.IssueSummary) (id string, blob []byte, ok bool, err error) {
+	id = strings.TrimSpace(nodeID)
+	if id == "" {
+		return "", nil, false, nil
+	}
+	blob, err = marshalZstd(all)
+	if err != nil || len(blob) > MaxSingleEntryByte {
+		return "", nil, false, err
+	}
+	return id, blob, true, nil
 }
 
 func prepareSessionSave(entry CachedSessionHydrate) (sid, serverID, instanceID string, blob []byte, updatedAt, now int64, ok bool, err error) {

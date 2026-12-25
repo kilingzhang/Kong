@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,8 +91,9 @@ func ValidateUpgradeRequest(r *http.Request) error {
 	return nil
 }
 
-// WriteUpgradeRequest writes an HTTP/1.1 Upgrade request for kong.portfwd.v1 to w.
-func WriteUpgradeRequest(w io.Writer, reqPath, host string, headers http.Header) error {
+// WriteUpgradeRequest writes an HTTP/1.1 Upgrade request for kong.portfwd.v1
+// to w, with what the client says first, if anything, as its body.
+func WriteUpgradeRequest(w io.Writer, reqPath, host string, headers http.Header, first []byte) error {
 	if w == nil {
 		return errors.New("portfwd: nil writer")
 	}
@@ -117,7 +119,7 @@ func WriteUpgradeRequest(w io.Writer, reqPath, host string, headers http.Header)
 	buf.WriteString("Upgrade: " + UpgradeProtocol + "\r\n")
 	for k, vals := range headers {
 		switch strings.ToLower(k) {
-		case "host", "connection", "upgrade":
+		case "host", "connection", "upgrade", "content-length":
 			continue
 		}
 		if strings.ContainsAny(k, "\r\n:") {
@@ -130,14 +132,20 @@ func WriteUpgradeRequest(w io.Writer, reqPath, host string, headers http.Header)
 			buf.WriteString(k + ": " + v + "\r\n")
 		}
 	}
+	if len(first) > 0 {
+		buf.WriteString("Content-Length: " + strconv.Itoa(len(first)) + "\r\n")
+	}
 	buf.WriteString("\r\n")
-	_, err := io.WriteString(w, buf.String())
+	_, err := w.Write(append([]byte(buf.String()), first...))
 	return err
 }
 
 // ClientUpgrade writes the kong.portfwd.v1 upgrade request on conn, verifies the
 // server's HTTP 101 Switching Protocols response, and returns the raw tunnel conn.
-func ClientUpgrade(ctx context.Context, conn net.Conn, reqPath, host string, headers http.Header) (net.Conn, error) {
+// What the client says first, if it is known already, goes along with the
+// request: the tunnel delivers it before anything written to the returned
+// conn, one trip earlier.
+func ClientUpgrade(ctx context.Context, conn net.Conn, reqPath, host string, headers http.Header, first []byte) (net.Conn, error) {
 	if conn == nil {
 		return nil, errors.New("portfwd: nil connection")
 	}
@@ -146,7 +154,7 @@ func ClientUpgrade(ctx context.Context, conn net.Conn, reqPath, host string, hea
 	} else {
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	}
-	if err := WriteUpgradeRequest(conn, reqPath, host, headers); err != nil {
+	if err := WriteUpgradeRequest(conn, reqPath, host, headers, first); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -180,6 +188,8 @@ func ClientUpgrade(ctx context.Context, conn net.Conn, reqPath, host string, hea
 
 // ServeUpgrade validates a kong.portfwd.v1 HTTP upgrade request, hijacks the
 // underlying connection via http.Hijacker, and sends HTTP 101 Switching Protocols.
+// The body of the request is what the client says first. Nobody read it, so the
+// returned conn delivers it before anything that follows.
 func ServeUpgrade(w http.ResponseWriter, r *http.Request) (net.Conn, error) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

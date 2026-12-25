@@ -13,7 +13,7 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	tx := w.host.Tx(c)
 	shown := !w.host.Collapsed()
 	progress := kit.SidebarProgress(shell, kit.BoolToFloat(shown), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
-	if !w.host.Collapsed() && progress >= .999 {
+	if !w.host.Collapsed() && progress >= .999 && !w.EnsureLayout().InPage() {
 		w.resizeSidebar(c, h)
 	} else if w.SidebarDrag.SidebarDragging {
 		w.SidebarDrag.SidebarDragging = false
@@ -24,27 +24,78 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	}
 	_, safeRight, _, safeLeft := c.SafeArea()
 	contentW := max(float32(0), windowW-safeLeft-safeRight)
+	// A page has no list beside it.
+	list := !w.EnsureLayout().InPage()
+	if !list {
+		progress = 1
+	}
 	sidebarW := w.EffectiveSidebarWidth(contentW)
 	width := max(float32(0), sidebarW*progress)
+	columnShown := kit.SideColumnProgress(shell, kit.BoolToFloat(!w.SideColumnHidden()), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
+	columnTaken := SideColumnWidth * columnShown
+	columnToggle := w.sideColumnToggleLeft(c, columnShown)
+	// The window's buttons, then the column's, then the list's while it is
+	// folded away. What reaches into the content is left free in its header.
+	buttonsEnd, contentLeft := columnToggle+w.TouchControlSize(c, 28), columnTaken
+	listToggle := buttonsEnd + 4
+	if list {
+		contentLeft += width
+		listToggle = max(listToggle, contentLeft-w.TouchControlSize(c, 28)-8)
+		buttonsEnd = listToggle + w.TouchControlSize(c, 28)
+	}
+	titleRoom := max(0, buttonsEnd-contentLeft)
+	beside := ui.Transparent
+	if !list || width < 1 {
+		_, beside, _, _ = w.host.MainSurfaces(t, p)
+	}
 	shell.Children(func() {
 		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			if columnShown > 0 {
+				ui.Box(c.Key("side-column-slot")).Width(columnTaken).Shrink(0).Clip().Children(func() {
+					ui.Column(c).Width(SideColumnWidth).FillHeight().Margin(0, 0, 0, columnTaken-SideColumnWidth).Children(func() {
+						w.renderSideColumn(c, t, p, sideColumnArgs{barH: h, height: w.host.Viewport().UsableH, width: SideColumnWidth, beside: beside})
+					})
+				})
+			}
+			if !list {
+				w.RenderContentSlot(c, t, p, m, h, titleRoom)
+				return
+			}
 			ui.Box(c.Key("sidebar-slot")).Bind(w.host.SidebarGuideHandle()).Width(width).Shrink(0).Clip().Children(func() {
 				ui.Column(c).Width(sidebarW).FillHeight().Margin(0, 0, 0, width-sidebarW).Children(func() { w.Sidebar(c, t, p, m, h) })
 			})
 			w.host.TrackLayoutGuide(tx.LayoutGuidesSidebar(), w.host.SidebarGuideHandle())
-			w.RenderContentSlot(c, t, p, m, h, progress)
+			w.RenderContentSlot(c, t, p, m, h, titleRoom)
 		})
 	})
-	w.toggle(c, t, p, m, h, width, bar)
+	if list {
+		w.toggle(c, t, p, m, h, listToggle)
+	}
+	name := float32(0)
+	if list {
+		// The name goes before the list is folded, and stays out of a list
+		// without room for it.
+		right := w.TouchControlSize(c, 28) + 8
+		if w.UseTouchUI(c) {
+			right += w.TouchControlSize(c, 28) + 4 // New Chat
+		}
+		if columnToggle-columnTaken+w.TouchControlSize(c, 28)+52 <= sidebarW-right {
+			name = max(0, min(1, progress*3-2))
+		}
+	}
+	w.renderSidePeek(c, shell, t, p, h, columnShown)
+	w.sideColumnToggle(c, t, p, m, h, columnToggle, name)
 }
 
-func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topH, leftShown float32) {
+// RenderContentSlot draws the content. titleRoom is what the window's buttons
+// take at the left of its title bar.
+func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topH, titleRoom float32) {
 	slot := ui.Box(c.Key("content-slot")).Grow(1).MinHeight(0).MinWidth(0)
 	slot.HandleInput(func(ev ui.InputEvent) bool {
 		return w.host.HandleContentHistoryGesture(c, ev)
 	})
 	slot.Children(func() {
-		w.WorkspaceLayoutView(c, t, p, m, topH, leftShown)
+		w.WorkspaceLayoutView(c, t, p, m, topH, titleRoom)
 		w.host.HistorySwipeOverlay(c, p)
 	})
 }
@@ -109,30 +160,29 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 				}
 				return
 			}
-			// The brand lives in the title bar beside the native traffic
-			// lights, so the sidebar header starts with search.
-			bar := c.TitleBar()
-			brandLeft := float32(16)
+			// The brand lives in the title bar, so the sidebar header starts
+			// with search. In a wide window it folds the column of sides, and
+			// sideColumnToggle draws it.
+			brandLeft := max(16, w.windowButtonsWidth(c)+14-SideColumnWidth)
 			brandTop := max(0, (barHeight-w.TouchControlSize(c, 28))/2)
-			if w.IsDesktopPlatform() && bar.Left > 0 {
-				brandLeft = bar.Left + 8
-			}
 			brandH := w.TouchControlSize(c, 28)
-			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(brandTop).
-				Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(6).
-				AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
-			kit.ApplyTouchPressScale(c, brand, 0.96, kit.MotionDisabled(w.host.Motion(), c))
-			brand.Children(func() {
-				kit.RenderPixelKongMark(c, 14, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
-				ui.Text(c, "Kong").FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-			})
-			brand.OnClick(func() {
-				if w.host.SidebarListScrollY() > 1 {
-					w.TouchHapticLight(c)
-					w.host.ScrollSidebarListToTop(kit.MotionDisabled(w.host.Motion(), c))
-					c.Invalidate()
-				}
-			})
+			if w.NavA.CompactWorkspace {
+				brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(brandTop).
+					Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(6).
+					AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
+				kit.ApplyTouchPressScale(c, brand, 0.96, kit.MotionDisabled(w.host.Motion(), c))
+				brand.Children(func() {
+					kit.RenderPixelKongMark(c, 14, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
+					ui.Text(c, "Kong").FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+				})
+				brand.OnClick(func() {
+					if w.host.SidebarListScrollY() > 1 {
+						w.TouchHapticLight(c)
+						w.host.ScrollSidebarListToTop(kit.MotionDisabled(w.host.Motion(), c))
+						c.Invalidate()
+					}
+				})
+			}
 			if w.NavA.CompactWorkspace {
 				size := w.TouchControlSize(c, 28)
 				if w.UseTouchUI(c) {
@@ -189,8 +239,6 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 		topPadding := float32(2)
 		if phoneRoot {
 			topPadding = 0
-		} else {
-			w.renderSideSwitch(c, p)
 		}
 		w.host.RenderSidebarBody(c, t, p, m, topPadding)
 		// The reference app separates the glass sidebar from the pane with a one point line
@@ -203,24 +251,14 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 	})
 }
 
-func (w *Controller) toggle(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, sidebarWidth float32, bar ui.TitleBar) {
+func (w *Controller) toggle(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, left float32) {
 	tx := w.host.Tx(c)
 	safeTop, _, _, safeLeft := c.SafeArea()
 	label := tx.HideSidebar()
 	if w.host.Collapsed() {
 		label = tx.ShowSidebar()
 	}
-	collapsedLeft := float32(8)
-	if bar.Left > 0 {
-		collapsedLeft = max(float32(bar.Left)+8, 84)
-	}
-	if !w.IsDesktopPlatform() {
-		collapsedLeft = 8
-	} else if w.host.FullScreen() {
-		collapsedLeft = 4
-	}
 	toggleWidth := w.TouchControlSize(c, 28)
-	left := max(collapsedLeft, sidebarWidth-toggleWidth-8)
 	th := w.TouchControlSize(c, max(float32(26), m.ControlHeight))
 	top := (h - th) / 2
 	tip := label
@@ -251,6 +289,7 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 	safeTop, safeRight, hwBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
 	contentW := max(float32(0), vp.WindowW-safeLeft-safeRight)
 	sideW := w.EffectiveSidebarWidth(contentW)
+	column := w.SideColumnTaken()
 	gripW := float32(8)
 	if w.UseTouchUI(c) {
 		gripW = 28
@@ -294,7 +333,7 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 		kit.ClearWorkspaceResizePhase(c)
 		w.host.PreferencesChanged()
 	}
-	grip.Left(safeLeft + sideW - gripW/2)
+	grip.Left(safeLeft + column + sideW - gripW/2)
 	resize := func(delta float32) {
 		w.host.SetSidebarWidth(min(float32(380), max(float32(220), w.EffectiveSidebarWidth(contentW)+delta)))
 		w.host.PreferencesChanged()
@@ -303,11 +342,14 @@ func (w *Controller) resizeSidebar(c *ui.Context, h float32) {
 	grip.OnShortcut(0, ui.KeyRight, func() { resize(8) })
 }
 
-// effectiveSidebarWidth is the width the sidebar is laid out at. The stored
-// preference survives so widening the window restores the user's choice, while
-// narrow windows cap the sidebar at SidebarWidthRatioMax of the window so the
-// main area keeps usable room. SidebarWidthFloor keeps the sidebar readable
-// when the window is extremely narrow.
+// EffectiveSidebarWidth is the width the session list is laid out at in a
+// window. The stored preference survives so widening the window restores the
+// user's choice, while narrow windows cap the list at SidebarWidthRatioMax of
+// what the column of sides leaves, so the main area keeps usable room. The
+// column counts also while it is folded away, so folding it moves the list and
+// does not resize it.
+// SidebarWidthFloor keeps the list readable when the window is extremely
+// narrow.
 func (w *Controller) EffectiveSidebarWidth(winW float32) float32 {
 	pref := w.host.SidebarWidth()
 	if pref <= 0 {
@@ -316,7 +358,7 @@ func (w *Controller) EffectiveSidebarWidth(winW float32) float32 {
 	if winW <= 0 {
 		return pref
 	}
-	return min(pref, max(SidebarWidthFloor, winW*SidebarWidthRatioMax))
+	return min(pref, max(SidebarWidthFloor, (winW-SideColumnWidth)*SidebarWidthRatioMax))
 }
 
 // group is a flat tonal card inside pane content. Theme surfaces step toward
@@ -464,6 +506,9 @@ func (w *Controller) ToggleSidebar() {
 		}
 		w.host.RefreshMain()
 		return
+	}
+	if w.EnsureLayout().InPage() {
+		return // no list to hide
 	}
 	w.host.SetCollapsed(!w.host.Collapsed())
 	w.host.RefreshMain()

@@ -278,13 +278,21 @@ func TestSignInRefused(t *testing.T) {
 	if apps, _ := h.List(); apps[0].State() != agentproto.BotAppNeedsAuth {
 		t.Fatalf("state = %+v", apps)
 	}
-	if _, err := h.Add(ctx, agentproto.BotAppAddInput{CatalogID: "gmail"}); err != nil {
-		t.Fatal(err)
+	if _, err := h.Add(ctx, agentproto.BotAppAddInput{CatalogID: "gmail"}); err == nil {
+		t.Fatal("Gmail works in the browser, and was added")
+	}
+	// Slack was connected before it left the list. Its messages still wait.
+	h.mu.Lock()
+	h.apps = append(h.apps, &record{SignIns: map[string]*signIn{}, App: agentproto.BotApp{ID: "app_slack", CatalogID: "slack", Name: "Slack", Type: agentproto.BotAppRemote, URL: a.URL,
+		Auth: agentproto.BotAppAuthClientID, Accounts: []agentproto.BotAppAccount{{ID: "acc_1", State: agentproto.BotAppNeedsAuth}}}})
+	h.mu.Unlock()
+	if e, ok := curated("slack"); !ok || e.drafts["slack_send_message"].Kind != DraftMessage {
+		t.Fatalf("Slack = %+v", e)
 	}
 	apps, _ := h.List()
 	var invalid *agentproto.BotInvalidError
 	if _, err := h.StartSignIn(ctx, agentproto.BotAppSignInInput{AppID: apps[1].ID, RedirectURL: back}); !errors.As(err, &invalid) || invalid.Field != "client_id" {
-		t.Fatalf("Gmail without a client ID: %v", err)
+		t.Fatalf("Slack without a client ID: %v", err)
 	}
 }
 
@@ -371,13 +379,18 @@ func TestSearch(t *testing.T) {
 func TestCatalog(t *testing.T) {
 	seen := map[string]bool{}
 	for _, e := range catalog {
-		if seen[e.ID] || seen[e.Name] || e.Description == "" || !strings.HasPrefix(e.URL, "https://") || e.Auth == "" {
+		if seen[e.ID] || seen[e.Name] || e.Description == "" || strings.HasPrefix(e.URL, "https://") == (e.Auth == agentproto.BotAppAuthBrowser) || e.Auth == "" {
 			t.Errorf("entry %+v", e.BotAppEntry)
 		}
-		if wants := e.Auth == agentproto.BotAppAuthClientID || e.Auth == agentproto.BotAppAuthToken; wants != (e.SetupURL != "") {
-			t.Errorf("%s says how to get its key: %v, want %v", e.ID, !wants, wants)
+		if e.Auth == agentproto.BotAppAuthClientID || e.Auth == agentproto.BotAppAuthToken {
+			t.Errorf("%s asks the user for a key", e.ID)
 		}
 		seen[e.ID], seen[e.Name] = true, true
+	}
+	for _, e := range connectedBefore {
+		if seen[e.ID] {
+			t.Errorf("%s is in the list too", e.ID)
+		}
 	}
 	if u := offlineURL("https://accounts.google.com/o/oauth2/v2/auth?a=1"); !strings.Contains(u, "access_type=offline") || !strings.Contains(u, "a=1") {
 		t.Errorf("Google sign-in page = %s", u)

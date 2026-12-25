@@ -92,6 +92,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 			return s.dispatchAgentRoomMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentIssueMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentAskMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
@@ -163,10 +166,15 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		if len(payload) > 0 && string(payload) != "null" {
 			_ = json.Unmarshal(payload, &in)
 		}
-		if in.OmitArchived {
-			return marshalResp(s.agent.ActiveIndex())
+		whole, delta := s.agentIndexSince(in.Known, in.OmitArchived)
+		reply := agentproto.IndexReply{IndexSnapshot: whole, InstanceID: s.instanceID}
+		if delta != nil {
+			reply.Revision = delta.Revision
+			if reply.Unchanged = upToDate(*delta); !reply.Unchanged {
+				reply.Delta = delta
+			}
 		}
-		return marshalResp(s.agent.Index())
+		return marshalResp(reply)
 
 	case "agent.index.archived.list":
 		wire := agentproto.ProjectIndexForWire(s.agent.Index())
@@ -280,6 +288,23 @@ func (s *Server) dispatchAgentProjectExtraMethod(method string, payload json.Raw
 			"index":   snap,
 		})
 
+	case "agent.project.issue_stages.set":
+		var in struct {
+			ProjectID string   `json:"project_id"`
+			Stages    []string `json:"stages"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
+		}
+		proj, snap, err := s.agent.SetProjectIssueStages(in.ProjectID, in.Stages)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
+		})
+
 	case "agent.project.approval_rule.remove":
 		var in struct {
 			ProjectID      string `json:"project_id"`
@@ -348,6 +373,8 @@ type agentSessionCreatePayload struct {
 	WorkspaceStrategy *agentproto.WorkspaceStrategy   `json:"workspace_strategy"`
 	Attach            bool                            `json:"attach"`
 	InitialTurn       *agentSessionInitialTurnPayload `json:"initial_turn"`
+	// Issue is the task the user starts the session from.
+	Issue *agentproto.IssueRef `json:"issue"`
 }
 
 func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientState, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
@@ -378,6 +405,10 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientSta
 	}
 	if s.IsLocalNodeID(createOpts.ProjectHost) {
 		createOpts.ProjectHost = ""
+	}
+	var err error
+	if createOpts.Issue, err = s.agent.StartedFromIssue(ctx, in.Issue); err != nil {
+		return nil, issueError(err)
 	}
 	if in.WorkspaceStrategy != nil && strings.TrimSpace(in.WorkspaceStrategy.Type) != "" {
 		launchOpts := agentproto.LaunchSessionWithWorkspaceOptions{
@@ -471,10 +502,6 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 			defer delCancel()
 			_, _ = s.agent.DeleteSession(delCtx, sess.ID)
 		}
-		if err := s.ensureSessionWorkspaceReady(ctx, sess.ID); err != nil {
-			rollbackEmptySession()
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
-		}
 		initTurnOpts := agentproto.TurnOptions{
 			Engine:          in.InitialTurn.Engine,
 			Model:           in.InitialTurn.Model,
@@ -494,6 +521,20 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 		}
 		if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
 			initTurnOpts.UserTurnContext = append(initTurnOpts.UserTurnContext, extra)
+		}
+		soon, err := s.agent.FolderPrompt(ctx, sess.ID, in.InitialTurn.Prompt, initTurnOpts)
+		if err != nil {
+			rollbackEmptySession()
+			return nil, mapAgentError(err)
+		}
+		if !soon {
+			// The chat opens now. Its app sends the message as one to a chat
+			// that exists, and that one can wait.
+			return marshalResp(resp)
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, sess.ID); err != nil {
+			rollbackEmptySession()
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
 		startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, in.InitialTurn.Prompt, initTurnOpts)
 		if err != nil {
@@ -768,14 +809,18 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, caller *
 	switch method {
 	case "agent.session.item_detail":
 		var in struct {
-			SessionID string `json:"session_id"`
-			TurnID    string `json:"turn_id"`
-			ItemID    string `json:"item_id"`
+			SessionID string   `json:"session_id"`
+			TurnID    string   `json:"turn_id"`
+			ItemID    string   `json:"item_id"`
+			ItemIDs   []string `json:"item_ids"` // several of one turn
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ItemID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id and item_id are required")
 		}
-		resp, err := s.agent.LoadItemDetail(ctx, in.SessionID, in.TurnID, in.ItemID)
+		if len(in.ItemIDs) == 0 {
+			in.ItemIDs = []string{in.ItemID}
+		}
+		resp, err := s.agent.LoadItemDetails(ctx, in.SessionID, in.TurnID, in.ItemIDs...)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

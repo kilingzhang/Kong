@@ -230,15 +230,6 @@ func cloneHydrateTurn(t agentproto.HydrateTurn) agentproto.HydrateTurn {
 	return cloned
 }
 
-func isPrimaryTurnProseKind(kind string) bool {
-	switch kind {
-	case "user", "assistant", "commentary", "plan", "compaction", "scheduler_event":
-		return true
-	default:
-		return false
-	}
-}
-
 func markExpandableItemDetails(items []agentproto.TurnItem) {
 	for i := range items {
 		it := &items[i]
@@ -271,123 +262,6 @@ func markExpandableItemDetails(items []agentproto.TurnItem) {
 			it.HasDetail = strings.TrimSpace(it.Text) != "" || strings.TrimSpace(it.Output) != "" || strings.TrimSpace(it.Query) != ""
 		case "plan":
 			it.HasDetail = strings.TrimSpace(it.Text) != ""
-		}
-	}
-}
-
-// CompactHistoricalTurnTraces strips heavy collapsed tool outputs, diffs, and
-// full thought text from historical turns while marking HasDetail and
-// DetailTruncated so expanding any step pulls its full payload on demand.
-func CompactHistoricalTurnTraces(turns []agentproto.HydrateTurn) {
-	for i := range turns {
-		markExpandableItemDetails(turns[i].Items)
-		shrinkTurnTraceFields(turns[i].Items, 256, 0, 0, 8)
-	}
-}
-
-const maxNotificationBodyBytes = 4096
-
-// shrinkTurnTraceFields tightens collapsed tool/thought detail payloads while
-// leaving user prompts, assistant answers, commentary, plans, and compaction
-// dividers untouched.
-func shrinkTurnTraceFields(items []agentproto.TurnItem, traceLimit, outputLimit, diffLimit, maxChanges int) {
-	for i := range items {
-		it := &items[i]
-		for j := range it.Media {
-			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(it.Media[j].URL)), "data:") && len(it.Media[j].URL) > 1024 {
-				it.Media[j].URL = ""
-				it.DetailTruncated = true
-			}
-		}
-		if isPrimaryTurnProseKind(it.Kind) || it.Status == "running" {
-			continue
-		}
-		// Cards such as a rendered chart are drawn from the tool's short
-		// result, so it stays whole.
-		if it.Kind == "mcp_tool" && len(it.Text)+len(it.Output) <= inlineResultBytes {
-			continue
-		}
-		if it.Kind == agentproto.TurnItemKindNotification {
-			titleLimit := 512
-			if traceLimit > 0 {
-				titleLimit = max(256, traceLimit)
-			}
-			if len(it.Text) > titleLimit {
-				it.Text = truncateUTF8Bytes(it.Text, titleLimit)
-				it.DetailTruncated = true
-			}
-			if len(it.Output) > maxNotificationBodyBytes {
-				it.Output = truncateUTF8Bytes(it.Output, maxNotificationBodyBytes)
-				it.DetailTruncated = true
-			}
-			continue
-		}
-		if len(it.Text) > traceLimit {
-			if traceLimit <= 0 {
-				it.Text = ""
-			} else {
-				it.Text = truncateUTF8Bytes(it.Text, traceLimit)
-			}
-			it.DetailTruncated = true
-		}
-		if outputLimit <= 0 {
-			if it.ThoughtText != "" {
-				it.ThoughtText = ""
-				it.DetailTruncated = true
-			}
-			if len(it.ThoughtSummary) > 160 {
-				it.ThoughtSummary = truncateUTF8Bytes(it.ThoughtSummary, 160)
-				it.DetailTruncated = true
-			}
-			if it.Output != "" {
-				it.Output = ""
-				it.DetailTruncated = true
-			}
-		} else {
-			if len(it.ThoughtText) > traceLimit {
-				it.ThoughtText = truncateUTF8Bytes(it.ThoughtText, traceLimit)
-				it.DetailTruncated = true
-			}
-			if len(it.ThoughtSummary) > traceLimit {
-				it.ThoughtSummary = truncateUTF8Bytes(it.ThoughtSummary, traceLimit)
-				it.DetailTruncated = true
-			}
-			if len(it.Output) > outputLimit {
-				it.Output = truncateHeadTailUTF8Bytes(it.Output, outputLimit)
-				it.DetailTruncated = true
-			}
-		}
-		if len(it.Command) > max(256, traceLimit) {
-			it.Command = truncateUTF8Bytes(it.Command, max(256, traceLimit))
-			it.DetailTruncated = true
-		}
-		if len(it.Query) > max(256, traceLimit) {
-			it.Query = truncateUTF8Bytes(it.Query, max(256, traceLimit))
-			it.DetailTruncated = true
-		}
-		if maxChanges > 0 && len(it.Changes) > maxChanges {
-			var extraAdd, extraDel int
-			for _, dropped := range it.Changes[maxChanges:] {
-				extraAdd += dropped.Additions
-				extraDel += dropped.Deletions
-			}
-			it.Changes = it.Changes[:maxChanges]
-			if maxChanges > 0 && (extraAdd > 0 || extraDel > 0) {
-				it.Changes[maxChanges-1].Additions += extraAdd
-				it.Changes[maxChanges-1].Deletions += extraDel
-			}
-			it.DetailTruncated = true
-		}
-		for j := range it.Changes {
-			if diffLimit <= 0 {
-				if it.Changes[j].Diff != "" {
-					it.Changes[j].Diff = ""
-					it.DetailTruncated = true
-				}
-			} else if len(it.Changes[j].Diff) > diffLimit {
-				it.Changes[j].Diff = truncateUTF8Bytes(it.Changes[j].Diff, diffLimit)
-				it.DetailTruncated = true
-			}
 		}
 	}
 }

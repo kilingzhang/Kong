@@ -168,6 +168,16 @@ func TestBotRoutineMissedRuns(t *testing.T) {
 	if runs := env.waitRuns(t, daily.ID, 2); runs[0].Status != agentproto.BotRunSucceeded {
 		t.Fatalf("a run two hours late = %+v, want it to run", runs[0])
 	}
+	// One of a month is made up for however late it is.
+	now := env.clock.Now()
+	monthly := env.addRoutine(t, "Send the invoice", schedule(agentproto.BotTrigger{TimeOfDay: now.Add(time.Hour).Format("15:04"), Day: now.Add(time.Hour).Day()}))
+	if next := time.UnixMilli(env.detail(t, monthly.ID).NextRunAtMs); next.Sub(now) > time.Hour {
+		t.Fatalf("the monthly run is due at %v, now is %v", next, now)
+	}
+	env.later(11 * time.Hour)
+	if runs := env.waitRuns(t, monthly.ID, 1); runs[0].Status != agentproto.BotRunSucceeded {
+		t.Fatalf("a monthly run ten hours late = %+v, want it to run", runs[0])
+	}
 	often := env.addRoutine(t, "Check mail", schedule(agentproto.BotTrigger{EveryMinutes: 10}))
 	env.later(6 * time.Hour)
 	if runs := env.waitRuns(t, often.ID, 1); len(runs) != 1 || runs[0].Status != agentproto.BotRunSucceeded {
@@ -339,7 +349,7 @@ func TestBotTurnTheUserSteersIsUserDirected(t *testing.T) {
 	}
 	chatID := env.bot.ChatSessionID
 	botWait(t, "the routine's turn", func() bool {
-		return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running"
+		return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running" && env.svc.activeTurn(chatID) != ""
 	})
 	if env.svc.TurnUserDirected(chatID) {
 		t.Fatal("a routine turn counted as directed by the user before the user wrote")

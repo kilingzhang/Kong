@@ -7,18 +7,17 @@ import (
 	"kong/locales"
 )
 
-// PhoneRootTab selects the active top-level phone home tab in the bottom dock.
+// PhoneRootTab selects the active top-level phone home tab in the bottom dock,
+// which shows them in its own order with Pulse in the middle.
 type PhoneRootTab uint8
 
 const (
-	// PhoneTabSessions is 0 so phone roots with zero pending approvals open on Sessions by default.
-	PhoneTabSessions PhoneRootTab = iota
-	PhoneTabPulse
-	PhoneTabNodes
-	PhoneTabUsage
-	// PhoneTabBots comes last so stored tab values keep their meaning; the
-	// dock orders tabs on its own.
+	// PhoneTabPulse is the zero value: the phone's home opens on it.
+	PhoneTabPulse PhoneRootTab = iota
+	PhoneTabSessions
 	PhoneTabBots
+	PhoneTabTasks
+	PhoneTabUsage
 )
 
 // PhoneModalKind identifies mutually exclusive phone modal sheets.
@@ -57,23 +56,7 @@ type MobileApprovalCardItem struct {
 	QueueLen       int
 }
 
-// MobileHostCardItem summarizes one local or mesh peer host for PhoneNodesTab.
-type MobileHostCardItem struct {
-	ID             string
-	HostID         string
-	Label          string
-	Platform       string
-	Chip           string
-	MemoryLabel    string
-	TransportLabel string
-	Online         bool
-	Connecting     bool
-	IsLocal        bool
-	RDActive       bool
-	RunningCount   int
-}
-
-// MobileResidentRDInfo mirrors active remote desktop residency state for workspace/nodes UI without lateral imports.
+// MobileResidentRDInfo mirrors an open remote desktop session for its card on Pulse without lateral imports.
 type MobileResidentRDInfo struct {
 	Key              string
 	HostID           string
@@ -265,7 +248,7 @@ func PhonePageCanvas(dark bool, p Palette) ui.Color {
 }
 
 // PhoneCardSurface returns the shared frosted card fill and luminous 0.5pt rim
-// for phone home cards across Pulse, Sessions, Nodes, and Usage.
+// for the cards of every phone home tab.
 func PhoneCardSurface(dark bool, p Palette) (bg, border ui.Color) {
 	bg = p.SurfaceRaised
 	if !dark {
@@ -319,14 +302,14 @@ func ApplyPhoneCardElevation(el ui.Element, dark bool) {
 }
 
 // PhoneHomeTopBarScrollHairline renders the 0.5pt bottom divider shared by all
-// four phone home top bars once their body scrolls past rest.
+// phone home top bars once their body scrolls past rest.
 func PhoneHomeTopBarScrollHairline(c *ui.Context, key string, p Palette) {
 	ui.Box(c.Key(key)).Absolute().Left(0).Right(0).Bottom(0).
 		Height(0.5).Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 }
 
 // PhoneHomeTopBarTitleOpts configures the unified brand mark + page title
-// shared by all four phone home tabs (Pulse, Sessions, Nodes, Usage).
+// shared by all phone home tabs.
 type PhoneHomeTopBarTitleOpts struct {
 	Key           string
 	Title         string
@@ -339,7 +322,7 @@ type PhoneHomeTopBarTitleOpts struct {
 }
 
 // PhoneHomeTopBarTitle renders the shared 18pt cosmic pixel Kong mark beside
-// the 20pt bold tab title so all four phone home tabs keep a single brand identity.
+// the 20pt bold tab title so all phone home tabs keep a single brand identity.
 func PhoneHomeTopBarTitle(c *ui.Context, opts PhoneHomeTopBarTitleOpts) ui.Element {
 	dark := opts.Theme != nil && opts.Theme.Dark
 	renderInner := func() {
@@ -381,7 +364,7 @@ type PhoneTopBarIconButtonOpts struct {
 }
 
 // PhoneTopBarIconButton renders a unified circular Liquid Glass icon button
-// with a 44pt touch target across all four phone home tabs.
+// with a 44pt touch target across all phone home tabs.
 func PhoneTopBarIconButton(c *ui.Context, opts PhoneTopBarIconButtonOpts) ui.Element {
 	size := opts.Size
 	if size <= 0 {
@@ -433,6 +416,8 @@ type PhoneTopBarUtilityItem struct {
 	Label   string
 	Icon    IconRef
 	OnClick func()
+	// Busy shows a spinner in place of the icon, and takes no press.
+	Busy bool
 }
 
 // PhoneHomeTopBarUtilitiesOpts configures the shared theme + settings utilities
@@ -471,9 +456,9 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 		capsule.Radius(pillR).Background(cardBg).Border(0.5, cardBorder)
 		ApplyPhoneCardElevation(capsule, dark)
 	}
-	renderItem := func(key, label string, icon IconRef, onClick func()) {
+	renderItem := func(key, label string, icon IconRef, busy bool, onClick func()) {
 		btn := ui.ButtonBase(c.Key(key)).Size(itemSize, itemSize).Radius(itemSize / 2).Center().Shrink(0).
-			Label(label).Tooltip(label)
+			Label(label).Tooltip(label).Disabled(busy)
 		fg := p.Muted
 		if btn.Pressed() {
 			fg = p.Text
@@ -486,6 +471,10 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 			vis := ui.Box(c).Center()
 			ApplyTouchPressScaleTarget(c, btn, vis, 0.86, opts.DisableMotion)
 			vis.Children(func() {
+				if busy {
+					RenderPixelOrbitSpinner(c, 14, opts.Theme != nil && opts.Theme.Dark, p, opts.DisableMotion)
+					return
+				}
 				icon.StandardView(c, fg)
 			})
 		})
@@ -496,10 +485,10 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 	capsule.Children(func() {
 		for _, lead := range opts.LeadingItems {
 			item := lead
-			renderItem(item.Key, item.Label, item.Icon, item.OnClick)
+			renderItem(item.Key, item.Label, item.Icon, item.Busy, item.OnClick)
 		}
-		renderItem(opts.KeyPrefix+"-theme-toggle", opts.Tx.SidebarToggleAppearance(), themeIcon, opts.OnToggleTheme)
-		renderItem(opts.KeyPrefix+"-settings-btn", opts.Tx.SidebarOpenSettings(), SettingsIcon, opts.OnOpenSettings)
+		renderItem(opts.KeyPrefix+"-theme-toggle", opts.Tx.SidebarToggleAppearance(), themeIcon, false, opts.OnToggleTheme)
+		renderItem(opts.KeyPrefix+"-settings-btn", opts.Tx.SidebarOpenSettings(), SettingsIcon, false, opts.OnOpenSettings)
 	})
 }
 
@@ -525,8 +514,12 @@ func PhoneShellBleedInsets(vp ViewportProfile) (top, right, bottom, left float32
 // PhoneTopSafeInset returns adaptive top clearance from physical Y=0 for
 // compact 44pt phone headers. Dynamic Island devices report SafeTop ~= 59-62pt;
 // pulling the centered 44pt row up by 10pt snugs the title naturally beneath
-// the island while keeping SafeTop < 50 devices intact.
+// the island while keeping SafeTop < 50 devices intact. A phone on its side has
+// no inset at the top, where a small gap keeps the bar's glass off the edge.
 func PhoneTopSafeInset(vp ViewportProfile, desktop bool) float32 {
+	if !desktop && vp.IsShort() {
+		return max(float32(4), vp.SafeTop)
+	}
 	if desktop || vp.SafeTop < 50 {
 		return max(float32(0), vp.SafeTop)
 	}

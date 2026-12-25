@@ -24,10 +24,12 @@ const (
 
 // How an app in the catalog signs in.
 const (
-	BotAppAuthNone     = "none"
-	BotAppAuthAuto     = "auto"      // the service registers Kong by itself
+	BotAppAuthNone = "none"
+	BotAppAuthAuto = "auto" // the service registers Kong by itself
+	// None in the list any more, but in apps connected before.
 	BotAppAuthClientID = "client_id" // the user has a client ID and secret from the service
 	BotAppAuthToken    = "token"     // an access token, or a client ID
+	BotAppAuthBrowser  = "browser"   // nothing to add: Kong uses its page in the browser of the bots
 )
 
 // Limits on apps.
@@ -101,10 +103,8 @@ type BotAppEntry struct {
 	Description string `json:"description,omitempty"`
 	URL         string `json:"url"`
 	Website     string `json:"website,omitempty"`
-	// SetupURL explains how to get the client ID or the token the app wants.
-	SetupURL string `json:"setup_url,omitempty"`
-	Auth     string `json:"auth,omitempty"`     // BotAppAuth*; empty when unknown until tried
-	Official bool   `json:"official,omitempty"` // from Kong's own list
+	Auth        string `json:"auth,omitempty"`     // BotAppAuth*; empty when unknown until tried
+	Official    bool   `json:"official,omitempty"` // from Kong's own list
 	// Publisher is the domain that put an app into the public registry.
 	Publisher string `json:"publisher,omitempty"`
 }

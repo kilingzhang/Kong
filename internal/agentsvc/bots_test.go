@@ -172,8 +172,8 @@ func TestBotCreateValidatesAndRejectsDuplicates(t *testing.T) {
 	long.Label = ptr(strings.Repeat("x", agentproto.MaxBotLabelRunes+1))
 	wantInvalid(t, create(long), "label")
 	pace := botInput("Night owl")
-	pace.CheckIn = &agentproto.BotCheckIn{EveryMinutes: 1}
-	wantInvalid(t, create(pace), "check_in.every_minutes")
+	pace.CheckIn = &agentproto.BotCheckIn{Times: []string{"9:75"}}
+	wantInvalid(t, create(pace), "check_in.times")
 	unknown := botInput("Ghost")
 	unknown.Profile = ptr(agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "", "", ""))
 	wantInvalid(t, create(unknown), "profile")

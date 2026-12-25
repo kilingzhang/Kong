@@ -51,7 +51,7 @@ func (l *linuxHostAdapter) Windows(ctx context.Context) ([]remotehost.Window, er
 	return out, nil
 }
 
-func (l *linuxHostAdapter) Capture(ctx context.Context, encoderID string, opts remotehost.CaptureOptions) iter.Seq2[remotehost.Frame, error] {
+func (l *linuxHostAdapter) Capture(ctx context.Context, encoderID string, opts remotehost.CaptureOptions, limits remotehost.StreamLimits) iter.Seq2[remotehost.Frame, error] {
 	lOpts := linuxhost.CaptureOptions{
 		Target:       linuxhost.CaptureTarget(opts.Target),
 		Mode:         linuxhost.CaptureMode(opts.Mode),
@@ -68,7 +68,7 @@ func (l *linuxHostAdapter) Capture(ctx context.Context, encoderID string, opts r
 		Chroma444:    opts.Chroma444,
 	}
 	return func(yield func(remotehost.Frame, error) bool) {
-		for frame, err := range l.svc.Capture(ctx, encoderID, lOpts) {
+		for frame, err := range l.svc.Capture(ctx, encoderID, lOpts, linuxhost.StreamLimits(limits)) {
 			if err != nil {
 				yield(remotehost.Frame{}, err)
 				return
@@ -95,12 +95,12 @@ func (l *linuxHostAdapter) RequestKeyframe(ctx context.Context, encoderID string
 	return l.svc.RequestKeyframe(ctx, encoderID)
 }
 
-func (l *linuxHostAdapter) SetBitrate(ctx context.Context, encoderID string, bps int) error {
-	return l.svc.SetBitrate(ctx, encoderID, bps)
+func (l *linuxHostAdapter) Hold(ctx context.Context, encoderID string, ms int) error {
+	return l.svc.Hold(ctx, encoderID, ms)
 }
 
-func (l *linuxHostAdapter) SetStreamLimits(ctx context.Context, encoderID string, bps, maxFPS int, scale float64) error {
-	return l.svc.SetStreamLimits(ctx, encoderID, bps, maxFPS, scale)
+func (l *linuxHostAdapter) SetStreamLimits(ctx context.Context, encoderID string, limits remotehost.StreamLimits) error {
+	return l.svc.SetStreamLimits(ctx, encoderID, linuxhost.StreamLimits(limits))
 }
 
 func (l *linuxHostAdapter) SetPrivacyMode(ctx context.Context, mode string) (remotehost.PrivacyState, error) {

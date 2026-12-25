@@ -237,6 +237,14 @@ func TestComputeAndApplyIndexDeltaRoundTrip(t *testing.T) {
 	if _, ok := ApplyIndexDelta(tooNew, deltaWithWindow); ok {
 		t.Fatal("expected cur.Revision=12 outside [10..11] to be rejected")
 	}
+	for held, want := range map[uint64]bool{9: false, 10: false, 11: false, 12: true, 13: true} {
+		if got := IndexDeltaKnown(held, deltaWithWindow); got != want {
+			t.Errorf("an index at %d has the change already: %v, want %v", held, got, want)
+		}
+	}
+	if IndexDeltaKnown(12, IndexDelta{BaseRevision: 12, Revision: 12, RemovedSessionIDs: []string{"s2"}}) {
+		t.Error("a change under the revision held counts as known")
+	}
 }
 
 func TestStripInternalSessionFieldsKeepsFullHydrateDetails(t *testing.T) {

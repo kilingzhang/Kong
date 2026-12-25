@@ -42,39 +42,41 @@ final class JPEGEncoder {
 
 final class EncoderControl: @unchecked Sendable {
     /// Minimum spacing between forced IDRs. A forced keyframe costs far more
-    /// encoder time than a P-frame, and a request arriving inside this window
-    /// cannot reach the viewer before the previous IDR already did. Requests
-    /// that land inside the window stay pending, so the first frame after it
-    /// is a keyframe instead of every captured frame becoming one while the
-    /// host is overloaded.
-    private static let minKeyframeInterval: TimeInterval = 0.3
+    /// encoder time than a P-frame. Requests that land inside the window stay
+    /// pending, so the first frame after it is a keyframe instead of every
+    /// captured frame becoming one while the host is overloaded. The server
+    /// asks no sooner than its viewer can have received the one before.
+    private static let minKeyframeInterval: TimeInterval = 0.1
 
     private let lock = NSLock()
     private var keyframeRequested = false
     private var lastKeyframeAt: Date?
-    private var targetBitrate = 0
+    private var limits: StreamLimits
     private var targetExpectedFPS = 0
     private weak var encoder: VideoEncoder?
     private var keyframeWake: (@Sendable () -> Void)?
+    private var heldUntilUs: Int64 = 0
     private var diag = CaptureDiagnostics.empty
     private var consumed: Int64 = 0
 
+    init(_ limits: StreamLimits) { self.limits = limits }
+
     func attach(_ encoder: VideoEncoder?) {
-        let (pendingBps, pendingFPS) = lock.withLock { () -> (Int, Int) in
+        let (bitrate, pendingFPS) = lock.withLock { () -> (Int, Int) in
             self.encoder = encoder
             if let encoder {
                 diag.hardware = encoder.isHardware
                 diag.lowLatencyRateControl = encoder.lowLatencyRateControl
                 diag.codec = encoder.codec.rawValue
             }
-            return (targetBitrate, targetExpectedFPS)
+            return (limits.bitrateBps, targetExpectedFPS)
         }
         if let encoder {
             if pendingFPS > 0 {
                 encoder.setExpectedFrameRate(pendingFPS)
             }
-            if pendingBps > 0 {
-                _ = encoder.setBitrate(pendingBps)
+            if bitrate > 0 {
+                encoder.setBitrate(bitrate)
             }
         }
     }
@@ -100,6 +102,27 @@ final class EncoderControl: @unchecked Sendable {
             snap.sckDropped = max(0, yielded - consumed)
             return snap
         }
+    }
+
+    /// Keeps the encoder from starting another picture for `ms`, because those
+    /// it made still wait for the road. Zero lets it go on at once.
+    func hold(ms: Int) {
+        let until = ms > 0 ? diagNowUs() + Int64(min(ms, 2000)) * 1000 : 0
+        lock.withLock { heldUntilUs = until }
+    }
+
+    /// Returns when the encoder may start a picture, and whether it had to wait.
+    /// The end of a hold moves while the road empties, so it is looked at again
+    /// every few milliseconds.
+    func waitWhileHeld() async -> Bool {
+        var waited = false
+        while !Task.isCancelled {
+            let restUs = lock.withLock { heldUntilUs } - diagNowUs()
+            if restUs < 500 { break }
+            waited = true
+            try? await Task.sleep(nanoseconds: UInt64(min(restUs, 4_000)) * 1000)
+        }
+        return waited
     }
 
     func setKeyframeWake(_ wake: (@Sendable () -> Void)?) {
@@ -143,14 +166,28 @@ final class EncoderControl: @unchecked Sendable {
         enc?.setExpectedFrameRate(clamped)
     }
 
-    func setBitrate(_ bps: Int) {
+    func setLimits(_ limits: StreamLimits) {
         let enc = lock.withLock { () -> VideoEncoder? in
-            targetBitrate = bps
+            self.limits = limits
             return encoder
         }
-        if enc?.setBitrate(bps) == true {
-            requestKeyframe()
+        if limits.bitrateBps > 0 {
+            enc?.setBitrate(limits.bitrateBps)
         }
+    }
+
+    /// What the screen should give: what the viewers want at most, and what suits
+    /// the road where the encoder keeps to a bitrate by itself. One that is told
+    /// the quality of every picture makes them as small as the road needs them.
+    var screenLimits: (maxFPS: Int, scale: Double) {
+        let (limits, encoder) = lock.withLock { (self.limits, self.encoder) }
+        // Zero leaves a value open.
+        var fps = [limits.maxFPS], scale = [limits.scale]
+        if let encoder, !encoder.setsQuality {
+            fps.append(limits.roadFPS)
+            scale.append(limits.roadScale)
+        }
+        return (fps.filter { $0 > 0 }.min() ?? .max, scale.filter { $0 > 0 }.min() ?? 1)
     }
 }
 
@@ -270,8 +307,8 @@ final class EncodePipelineGate: @unchecked Sendable {
 }
 
 /// Hardware-accelerated VideoToolbox encoder supporting HEVC (H.265) and H.264
-/// with pipelined in-flight hardware submission, live GCC-driven bitrate
-/// adaptation, and software fallback on macOS VMs.
+/// with pipelined in-flight hardware submission, a bitrate that follows the
+/// road, and software fallback on macOS VMs.
 final class VideoEncoder: @unchecked Sendable {
     private static let minBitrate = 600_000
     private static let maxBitrate = 60_000_000
@@ -281,13 +318,17 @@ final class VideoEncoder: @unchecked Sendable {
     private let duration: CMTime
     let isHardware: Bool
     let lowLatencyRateControl: Bool
+    /// The encoder takes a quality with every picture (see PictureQuality).
+    let setsQuality: Bool
+    /// How many pixels up or down it finds what has moved, on Apple silicon at
+    /// every size.
+    var reach: Int { codec == .codecHEVC ? 91 : 89 }
     private let gate: EncodePipelineGate
 
     private let bitrateLock = NSLock()
-    private var currentBitrate: Int
+    private var bitrate: Int
+    private var appliedBitrate: Int
     private var currentExpectedFPS: Int
-    private var lastBitrateUpdate = Date.distantPast
-    private var degradedBitrate = false
 
     init(codec requested: Codec, width: Int, height: Int, fps: Int, preset: String, hdr: Bool = false, chroma444: Bool = false) throws {
         duration = CMTime(value: 1, timescale: CMTimeScale(max(fps, 1)))
@@ -300,7 +341,8 @@ final class VideoEncoder: @unchecked Sendable {
         // Scale initial bitrate for high-refresh-rate (>60fps) streams so 120/144Hz
         // motion stays crisp without starving per-frame quantizers.
         let initialRate = fps > 60 ? min((baseRate * 3) / 2, Self.maxBitrate) : baseRate
-        currentBitrate = initialRate
+        bitrate = initialRate
+        appliedBitrate = initialRate
         currentExpectedFPS = max(fps, 1)
         let hwDepth = fps > 60 ? 4 : 3
 
@@ -313,6 +355,7 @@ final class VideoEncoder: @unchecked Sendable {
                 self.session = hevcHDR.session
                 self.isHardware = hevcHDR.hardware
                 self.lowLatencyRateControl = hevcHDR.lowLatency
+                self.setsQuality = hevcHDR.setsQuality
                 self.gate = EncodePipelineGate(limit: hevcHDR.hardware ? hwDepth : 1)
                 return
             }
@@ -321,6 +364,7 @@ final class VideoEncoder: @unchecked Sendable {
                 self.session = hevc444.session
                 self.isHardware = hevc444.hardware
                 self.lowLatencyRateControl = hevc444.lowLatency
+                self.setsQuality = hevc444.setsQuality
                 self.gate = EncodePipelineGate(limit: hevc444.hardware ? hwDepth : 1)
                 return
             }
@@ -329,6 +373,7 @@ final class VideoEncoder: @unchecked Sendable {
                 self.session = hevc.session
                 self.isHardware = hevc.hardware
                 self.lowLatencyRateControl = hevc.lowLatency
+                self.setsQuality = hevc.setsQuality
                 self.gate = EncodePipelineGate(limit: hevc.hardware ? hwDepth : 1)
                 return
             }
@@ -338,12 +383,13 @@ final class VideoEncoder: @unchecked Sendable {
         self.session = h264.session
         self.isHardware = h264.hardware
         self.lowLatencyRateControl = h264.lowLatency
+        self.setsQuality = h264.setsQuality
         self.gate = EncodePipelineGate(limit: h264.hardware ? hwDepth : 1)
     }
 
     private static func createSession(
         codec: Codec, width: Int, height: Int, fps: Int, rate: Int, hdr: Bool, chroma444: Bool
-    ) throws -> (session: VTCompressionSession, hardware: Bool, lowLatency: Bool) {
+    ) throws -> (session: VTCompressionSession, hardware: Bool, lowLatency: Bool, setsQuality: Bool) {
         let codecType: CMVideoCodecType = codec == .codecHEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
         let encoderSpec: CFDictionary? = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue as Any
@@ -409,6 +455,11 @@ final class VideoEncoder: @unchecked Sendable {
             }
         }
 
+        var takesQuality: CFTypeRef?
+        let setsQuality = lowLatency && VTSessionCopyProperty(
+            created, key: kVTCompressionPropertyKey_SupportsBaseFrameQP, allocator: kCFAllocatorDefault, valueOut: &takesQuality
+        ) == noErr && (takesQuality as? Bool == true)
+
         // Apple VideoToolbox low-latency rate control already manages per-frame
         // burst pacing cleanly; combining it with a tight DataRateLimits cap
         // causes VideoToolbox to drop frames after keyframes or fast scrolls.
@@ -418,8 +469,9 @@ final class VideoEncoder: @unchecked Sendable {
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
             (kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0)),
             ("PrioritizeEncodingSpeedOverQuality" as CFString, kCFBooleanTrue),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: max(fps, 1) * 30)),
-            (kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 30)),
+            // A viewer asks for a full picture when it needs one. Another one in
+            // between only takes the road for as long as a hundred others.
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: Int32.max)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: max(fps, 1))),
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: rate)),
         ]
@@ -453,7 +505,7 @@ final class VideoEncoder: @unchecked Sendable {
             valueOut: &usingHW
         ) == noErr && (usingHW as? Bool == true)
 
-        return (created, hw, lowLatency)
+        return (created, hw, lowLatency, setsQuality)
     }
 
     deinit {
@@ -472,47 +524,32 @@ final class VideoEncoder: @unchecked Sendable {
         }
         guard shouldApply else { return }
         _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: clamped))
-        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: clamped * 30))
     }
 
-    /// Dynamically updates VideoToolbox bitrate in response to Pion GCC BWE and
-    /// returns true when recovering out of a previously degraded bitrate band so
-    /// the caller can trigger a crisp keyframe refresh even after multi-step BWE recovery.
-    @discardableResult
-    func setBitrate(_ bps: Int) -> Bool {
-        let clamped = min(max(bps, Self.minBitrate), Self.maxBitrate)
-        let (shouldApply, recoveredFromDegraded) = bitrateLock.withLock { () -> (Bool, Bool) in
-            let now = Date()
-            if now.timeIntervalSince(lastBitrateUpdate) < 0.2 {
-                return (false, false)
-            }
-            let diff = abs(clamped - currentBitrate)
-            if diff * 100 < max(currentBitrate, 1) * 8 {
-                return (false, false)
-            }
-            currentBitrate = clamped
-            lastBitrateUpdate = now
-            if clamped <= 2_500_000 {
-                degradedBitrate = true
-            }
-            var recovered = false
-            if degradedBitrate && clamped >= 4_500_000 {
-                degradedBitrate = false
-                recovered = true
-            }
-            return (true, recovered)
+    /// Takes the bitrate for the pictures from the next one on.
+    func setBitrate(_ bps: Int) {
+        bitrateLock.withLock { bitrate = min(max(bps, Self.minBitrate), Self.maxBitrate) }
+    }
+
+    /// The newest bitrate, whether a picture has used it or not.
+    var wantedBitrate: Int { bitrateLock.withLock { bitrate } }
+
+    /// Tells VideoToolbox the newest bitrate, just before a picture.
+    private func applyBitrate() {
+        let next: Int? = bitrateLock.withLock {
+            guard bitrate != appliedBitrate else { return nil }
+            appliedBitrate = bitrate
+            return bitrate
         }
-        guard shouldApply else { return false }
-        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: clamped))
+        guard let next else { return }
+        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: next))
         if !lowLatencyRateControl {
-            let burstBytesPerSec = max(clamped / 4, 250_000)
             _ = VTSessionSetProperty(
                 session,
                 key: kVTCompressionPropertyKey_DataRateLimits,
-                value: [NSNumber(value: burstBytesPerSec), NSNumber(value: 1.0)] as CFArray
+                value: [NSNumber(value: max(next / 4, 250_000)), NSNumber(value: 1.0)] as CFArray
             )
         }
-        return recoveredFromDegraded
     }
 
     /// Submits one pixel buffer into VideoToolbox's hardware pipeline while
@@ -523,6 +560,7 @@ final class VideoEncoder: @unchecked Sendable {
         _ pixels: CVPixelBuffer,
         time: CMTime,
         forceKeyframe: Bool,
+        quality: Int? = nil,
         captureDelayUs: Int64 = 0,
         control: EncoderControl? = nil,
         onResult: @escaping @Sendable (Result<Frame?, Error>) -> Void
@@ -560,11 +598,16 @@ final class VideoEncoder: @unchecked Sendable {
             onResult(result)
             gateRef.release()
         }
-        let properties = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        var properties: [CFString: Any] = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] : [:]
+        if let quality {
+            properties[kVTEncodeFrameOptionKey_BaseFrameQP] = quality
+        } else {
+            applyBitrate()
+        }
         var info = VTEncodeInfoFlags()
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: pixels, presentationTimeStamp: time, duration: duration,
-            frameProperties: properties, infoFlagsOut: &info
+            frameProperties: properties as CFDictionary, infoFlagsOut: &info
         ) { status, flags, sample in
             guard status == noErr else {
                 let err = EncodingError.videoToolbox(status)

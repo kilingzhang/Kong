@@ -11,9 +11,17 @@ import (
 // bot_report ends an automated bot turn: quietly, or with a message.
 var schemaBotReport = json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["quiet","message","needs_you"],"description":"quiet: nothing the user would want to know; the turn leaves no trace. message: they see your last message. needs_you: they see it, and it is marked as waiting for them."},"text":{"type":"string","maxLength":16384,"description":"The message to show instead of your last one. Leave it out when your last message already says it."}},"required":["status"],"additionalProperties":false}`)
 
+var schemaBotReact = json.RawMessage(`{"type":"object","properties":{"emoji":{"type":"string","maxLength":64,"description":"One emoji that fits the mood, such as 👍 ❤️ 🎉 😂 😢 😮 🔥 🤔 🙏 🥰 👌 🫡 💯."}},"required":["emoji"],"additionalProperties":false}`)
+
+// bot_progress texts the user a milestone of work.
+var schemaBotProgress = json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","maxLength":400,"description":"One short line, written to the user, in their language."}},"required":["text"],"additionalProperties":false}`)
+
+// bot_memory looks into and changes what a bot remembers about its user.
+var schemaBotMemory = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["search","add","forget"],"description":"search: what you remember about them and the people in their life; leave query out for all of it, newest first. add: remember one thing. forget: remove one for good, by its id from search."},"query":{"type":"string","description":"search: words the memory would have, in the language they write in. Try other words before you give up."},"content":{"type":"string","maxLength":600,"description":"add: one fact about them, complete on its own, with the date when it has one, in the language they write in."},"person":{"type":"string","maxLength":80,"description":"add: when the fact is about somebody in their life, that person's name. Each has a file in people/ in your folder, which you can also edit."},"temporary":{"type":"boolean","description":"add: true for what is over some day, such as a trip or a deadline."},"id":{"type":"string","description":"forget: which one."}},"required":["action"],"additionalProperties":false}`)
+
 // botTriggerSchema and botRoutineSchema describe a routine, for routine and bot_offer.
 const (
-	botTriggerSchema = `{"type":"object","properties":{"type":{"type":"string","enum":["schedule","kong_event","webhook","watch"],"description":"schedule: at set times, for work to do then. kong_event: when something happens to the user's sessions or computers. A session that you or another bot started never counts: Kong wakes you when yours is done. webhook: when another service posts to an address the user gets from you. watch: when a web page, a command's output, or what an app answers changes. Use it for mail, chat, and issue apps too, and for every wish to hear when something changes, arrives, or is done: looking costs nothing there, while a schedule that only looks costs a full turn each time."},"time_of_day":{"type":"string","description":"schedule: HH:MM in the time zone your instructions name."},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6},"description":"schedule with time_of_day: 0 is Sunday. Leave out for every day."},"every_minutes":{"type":"integer","minimum":5,"description":"schedule: run this often instead of at a time of day. Every run costs the user a full turn, so take the slowest pace that still serves them: what is due in days needs a look once or twice a day. watch: how often to check, 10 by default, at least 15 for a web page. Checks cost nothing until something changed."},"run_at":{"type":"string","description":"schedule: run once, at this date and time with its offset, such as 2027-01-31T09:00:00+01:00."},"events":{"type":"array","items":{"type":"string","enum":["session_finished","session_failed","session_waiting","device_online","device_offline"]},"description":"kong_event: which ones."},"session":{"type":"string","description":"kong_event: only this session, by ID or exact title."},"project":{"type":"string","description":"kong_event: only sessions in this project, by name."},"device":{"type":"string","description":"kong_event: only this computer, by name."},"url":{"type":"string","description":"watch: the page to compare."},"in_browser":{"type":"boolean","description":"watch with url: true reads the page in your browser, with its sign-ins. Use it for a page behind a sign-in, such as an order or an account, and for one that is empty without scripts."},"command":{"type":"string","description":"watch: a shell command whose output to compare, such as gh pr checks. It runs unattended, so it must only read."},"app":{"type":"string","description":"watch: an app to ask, by name, with app_tool and app_input."},"app_account":{"type":"string"},"app_tool":{"type":"string","description":"watch: one of the app's tools that only reads, such as a search for new items. Keep the input narrow."},"app_input":{"type":"object","description":"watch: the tool's inputs."},"pattern":{"type":"string","description":"watch: a regular expression that keeps only the parts worth comparing, so a clock or a counter does not count as a change."},"filter":{"type":"string","maxLength":300,"description":"kong_event, webhook, and watch: in plain words, which of them matter, such as a customer complaint."}},"required":["type"],"additionalProperties":false}`
+	botTriggerSchema = `{"type":"object","properties":{"type":{"type":"string","enum":["schedule","kong_event","webhook","watch"],"description":"schedule: at set times, for work to do then. kong_event: when something happens to the user's sessions or computers. A session that you or another bot started never counts: what yours writes last reaches them by itself. webhook: when another service posts to an address the user gets from you. watch: when a web page, a command's output, or what an app answers changes. Use it for mail, chat, and issue apps too, and for every wish to hear when something changes, arrives, or is done: looking costs nothing there, while a schedule that only looks costs a full turn each time."},"time_of_day":{"type":"string","description":"schedule: HH:MM in the time zone your instructions name."},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6},"description":"schedule with time_of_day: 0 is Sunday. Leave out for every day."},"day":{"type":"integer","minimum":1,"maximum":31,"description":"schedule with time_of_day: once a month on this day, instead of weekdays. A shorter month runs it on its last day."},"month":{"type":"integer","minimum":1,"maximum":12,"description":"schedule with time_of_day and day: once a year, in this month."},"every_minutes":{"type":"integer","minimum":5,"description":"schedule: run this often instead of at a time of day. Every run costs the user a full turn, so take the slowest pace that still serves them: what is due in days needs a look once or twice a day. watch: how often to check, 10 by default, at least 15 for a web page. Checks cost nothing until something changed."},"run_at":{"type":"string","description":"schedule: run once, at this date and time with its offset, such as 2027-01-31T09:00:00+01:00."},"events":{"type":"array","items":{"type":"string","enum":["session_finished","session_failed","session_waiting","device_online","device_offline"]},"description":"kong_event: which ones."},"session":{"type":"string","description":"kong_event: only this session, by ID or exact title."},"project":{"type":"string","description":"kong_event: only sessions in this project, by name."},"device":{"type":"string","description":"kong_event: only this computer, by name."},"url":{"type":"string","description":"watch: the page to compare."},"in_browser":{"type":"boolean","description":"watch with url: true reads the page in your browser, with its sign-ins. Use it for a page behind a sign-in, such as an order or an account, and for one that is empty without scripts."},"command":{"type":"string","description":"watch: a shell command whose output to compare, such as gh pr checks. It runs unattended, so it must only read."},"app":{"type":"string","description":"watch: an app to ask, by name, with app_tool and app_input."},"app_account":{"type":"string"},"app_tool":{"type":"string","description":"watch: one of the app's tools that only reads, such as a search for new items. Keep the input narrow."},"app_input":{"type":"object","description":"watch: the tool's inputs."},"pattern":{"type":"string","description":"watch: a regular expression that keeps only the parts worth comparing, so a clock or a counter does not count as a change."},"filter":{"type":"string","maxLength":300,"description":"kong_event, webhook, and watch: in plain words, which of them matter, such as a customer complaint."}},"required":["type"],"additionalProperties":false}`
 	botRoutineSchema = `{"type":"object","properties":{"name":{"type":"string","maxLength":80,"description":"A short name the user will recognize, in their language."},"instruction":{"type":"string","description":"What you do on each run, complete on its own: the input, the steps, the result the user expects, what needs their approval first, and what to do when a source is missing."},"triggers":{"type":"array","minItems":1,"maxItems":8,"items":` + botTriggerSchema + `,"description":"What starts it; any one of them does."}},"additionalProperties":false}`
 )
 
@@ -109,6 +117,20 @@ func builtInBotToolDecls() []ToolDecl {
 			NoEnginePrompt: true,
 		},
 		{
+			Name:          ToolBotProgress,
+			Domain:        "bot",
+			Action:        "progress",
+			Description:   "Text the user one line about a real milestone of long work: you found the options, or you hit a blocker. At most three reach them, minutes apart. Never for routine steps, and never for the result, which is your last message.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    false,
+			InputSchema:   schemaBotProgress,
+			ExposeToModel: exposeInBotWork,
+			TargetCheck:   TargetCallerSelf,
+			// It only lands in the bot's own chat.
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
 			Name:          ToolBotReport,
 			Domain:        "bot",
 			Action:        "report",
@@ -135,6 +157,33 @@ func builtInBotToolDecls() []ToolDecl {
 			TargetCheck:   TargetCallerSelf,
 			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
 			NoEnginePrompt: true,
+		},
+		{
+			Name:          ToolBotReact,
+			Domain:        "bot",
+			Action:        "react",
+			Description:   "Put an emoji on the user's latest message. Use it when a message evokes genuine emotion (excitement, gratitude, humor, surprise), is funny or heartwarming, or when an acknowledgment needs no words; then the emoji can be your whole reply. Don't react to every message; neutral or factual ones need none.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    false,
+			InputSchema:   schemaBotReact,
+			ExposeToModel: exposeInBotChat,
+			TargetCheck:   TargetCallerSelf,
+			// It only shows in the bot's own chat.
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
+			Name:           ToolBotMemory,
+			Domain:         "bot",
+			Action:         "memory",
+			Description:    "What you remember about your user and the people in their life: look something up, remember what they ask you to, or forget what they want forgotten. Kong also saves what they tell you about themselves by itself. Never a password, a key, or a card number.",
+			Risk:           agentproto.CapabilityRiskWrite,
+			CLIExposed:     false,
+			InputSchema:    schemaBotMemory,
+			ExposeToModel:  exposeInBotChat,
+			TargetCheck:    TargetCallerSelf,
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
 		},
 		{
 			Name:          ToolBotOffer,
@@ -193,5 +242,10 @@ func exposeInBotSession(sess *agentproto.Session) bool { return sess != nil && s
 
 // exposeInBotChat offers a tool to the bot itself, not to the work it starts.
 func exposeInBotChat(sess *agentproto.Session) bool {
-	return sess != nil && sess.ActsAsBot()
+	return sess != nil && sess.IsBotChat()
+}
+
+// exposeInBotWork offers a tool to the work a bot started, not to the bot.
+func exposeInBotWork(sess *agentproto.Session) bool {
+	return sess != nil && sess.IsBotWork()
 }

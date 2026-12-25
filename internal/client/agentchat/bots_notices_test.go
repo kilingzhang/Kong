@@ -77,6 +77,68 @@ func TestPresenceGoesToHostsWithBots(t *testing.T) {
 	}
 }
 
+// silentHost is a host with bots that hears nothing yet: a report stays on its
+// way until it is given up.
+type silentHost struct {
+	*botsTestHost
+	silent       bool
+	began, ended chan agentproto.BotPresenceInput
+}
+
+func (h *silentHost) RunAgentRPC(fn func()) {
+	if h.silent {
+		go fn()
+		return
+	}
+	fn()
+}
+
+func (h *silentHost) CallServerNode(ctx context.Context, sid, method string, params, out any) error {
+	in, ok := params.(agentproto.BotPresenceInput)
+	if !ok {
+		return h.botsTestHost.CallServerNode(ctx, sid, method, params, out)
+	}
+	h.began <- in
+	<-ctx.Done()
+	h.ended <- in
+	return ctx.Err()
+}
+
+func TestOnlyTheNewestPresenceIsOnItsWay(t *testing.T) {
+	h := &silentHost{
+		botsTestHost: &botsTestHost{t: t, hosts: []string{"game"}, lists: map[string]agentproto.BotListResult{
+			"game": {Bots: []agentproto.BotView{testBot("g", 2, nil)}},
+		}},
+		began: make(chan agentproto.BotPresenceInput, 4), ended: make(chan agentproto.BotPresenceInput, 4),
+	}
+	c := NewBotsController(h)
+	next := func(what string, from chan agentproto.BotPresenceInput) agentproto.BotPresenceInput {
+		t.Helper()
+		select {
+		case in := <-from:
+			return in
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no report %s", what)
+			return agentproto.BotPresenceInput{}
+		}
+	}
+	c.All()
+	h.silent = true
+	now := time.Unix(1000, 0)
+	c.ReportPresence(now, BotPresence{Focused: true, InUse: true})
+	first := next("began", h.began)
+	c.ReportPresence(now.Add(time.Second), BotPresence{InUse: true})
+	second := next("began", h.began)
+	if gone := next("was given up", h.ended); gone.Seq != first.Seq || second.Seq <= first.Seq || second.Focused {
+		t.Fatalf("report %d gave way to %+v, and %d ended", first.Seq, second, gone.Seq)
+	}
+	select {
+	case in := <-h.ended:
+		t.Fatalf("the newest report %d was given up too", in.Seq)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
 func TestBotNoticesShowHereAndGo(t *testing.T) {
 	unread := func(v *agentproto.BotView) { v.UnreadCount = 1 }
 	h := &botsTestHost{t: t, hosts: []string{localServerID, "game"}, lists: map[string]agentproto.BotListResult{

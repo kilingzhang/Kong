@@ -1210,8 +1210,8 @@ func TestACPHTTPMCPSetModeElicitationPlanAndIdleTimeout(t *testing.T) {
 	if !planSeen {
 		t.Fatal("expected ACP plan item emitted")
 	}
-	if cmds := drv.ListSlashCommands("acp:cursor"); !slices.Equal(cmds, []string{"/review", "/compact"}) {
-		t.Fatalf("ListSlashCommands = %v, want [/review /compact]", cmds)
+	if cmds := drv.ListSlashCommands("acp:cursor"); len(cmds) != 2 || cmds[0].Name != "/review" || cmds[1].Name != "/compact" {
+		t.Fatalf("ListSlashCommands = %v, want /review and /compact", cmds)
 	}
 
 	// While DelegatedTaskWillWake returns true, session must remain alive past IdleTimeout.

@@ -34,6 +34,8 @@ type Screen struct {
 	// acting lets one action run at a time.
 	acting sync.Mutex
 
+	steps userSteps
+
 	mu      sync.Mutex
 	tabs    []*tab
 	active  *tab
@@ -48,6 +50,7 @@ type Screen struct {
 	count   int
 	before  []string // the page as the bot saw it last
 	beforeT *tab
+	fetch   *fetch // the download Fetch waits for
 
 	view view
 }
@@ -218,6 +221,11 @@ func (s *Screen) CloseAll() {
 
 // Take gives the screen to the user, or back to the bot.
 func (s *Screen) Take(ctx context.Context, user bool) error {
+	if user {
+		if opened, err := s.b.openWindow(s); opened || err != nil {
+			return err
+		}
+	}
 	if !user && s.isAway() {
 		s.b.mu.Lock()
 		p := s.b.run
@@ -227,6 +235,7 @@ func (s *Screen) Take(ctx context.Context, user bool) error {
 				return err
 			}
 		}
+		s.b.closeWindow(s)
 	}
 	s.take(user, false)
 	return nil

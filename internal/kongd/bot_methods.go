@@ -20,7 +20,16 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 	if out, apiErr, ok := s.dispatchBotBrowserMethod(ctx, method, payload); ok {
 		return out, apiErr
 	}
+	if out, apiErr, ok := s.dispatchBotInboxMethod(ctx, method, payload); ok {
+		return out, apiErr
+	}
+	if out, apiErr, ok := s.dispatchBotActivityMethod(method, payload); ok {
+		return out, apiErr
+	}
 	if out, apiErr, ok := s.dispatchBotSecretMethod(ctx, method, payload); ok {
+		return out, apiErr
+	}
+	if out, apiErr, ok := s.dispatchBotLifeMethod(method, payload); ok {
 		return out, apiErr
 	}
 	// done answers with v, or with ok when there is nothing to return.
@@ -156,7 +165,7 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 	if out, apiErr, ok := s.dispatchBotRoutineMethod(ctx, method, payload); ok {
 		return out, apiErr
 	}
-	return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "unknown method "+method)
+	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown bot method: "+method)
 }
 
 // dispatchBotRoutineMethod serves the method of a bot's routines, or says it

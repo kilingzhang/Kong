@@ -27,16 +27,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	MobileNodesIcon = IconRef{
-		Symbol: "desktopcomputer",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="1.8" y="2.6" width="12.4" height="8.4" rx="1.5"/>` +
-				`<path d="M6.2 11v2.4M9.8 11v2.4M4.6 13.4h6.8"/>` +
-				`</svg>`,
-		)),
-	}
 	MobileUsageIcon = IconRef{
 		Symbol: "chart.bar",
 		Weight: sfsymbols.Medium,
@@ -45,6 +35,18 @@ var (
 				`<rect x="1.8" y="8.6" width="3" height="5.2" rx="0.8"/>` +
 				`<rect x="6.5" y="2.2" width="3" height="11.6" rx="0.8"/>` +
 				`<rect x="11.2" y="5.4" width="3" height="8.4" rx="0.8"/>` +
+				`</svg>`,
+		)),
+	}
+	// TaskIcon stands for tasks everywhere: the section, a task's tab, and the
+	// chip of a chat.
+	TaskIcon = IconRef{
+		Symbol: "checklist",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<circle cx="3.9" cy="4.6" r="2.1"/><path d="M3 4.6l.7.7 1.2-1.3"/><circle cx="3.9" cy="11.4" r="2.1"/>` +
+				`<path d="M8.6 4.6h5.6M8.6 11.4h5.6"/>` +
 				`</svg>`,
 		)),
 	}

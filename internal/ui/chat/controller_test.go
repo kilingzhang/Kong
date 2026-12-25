@@ -49,10 +49,12 @@ type fakeChatHost struct {
 	Host
 
 	runtimeReady      bool
+	tasks             []TaskOffer
 	invalidated       int
 	prefsChanged      int
 	syncedTurnDiffs   map[string]string
 	diagEnabled       bool
+	diags             []string
 	layout            *kit.WorkspaceLayout
 	clearedWorkingIDs []string
 	openedInternal    [][3]string
@@ -76,7 +78,15 @@ func (h *fakeChatHost) Tx(*ui.Context) locales.Messages       { return locales.I
 func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.layout }
 func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout }
 
-func (h *fakeChatHost) Rooms() *agentchat.RoomsController                    { return nil }
+func (h *fakeChatHost) Rooms() *agentchat.RoomsController                 { return nil }
+func (h *fakeChatHost) Issues() *agentchat.IssuesController               { return nil }
+func (h *fakeChatHost) ShownIssue() string                                { return "" }
+func (h *fakeChatHost) ShowSchedulesPage()                                {}
+func (h *fakeChatHost) ShowTasksPage(string)                              {}
+func (h *fakeChatHost) TaskStepActs(string, TaskStep) (open, undo func()) { return nil, nil }
+func (h *fakeChatHost) TasksCalled(string) []TaskOffer                    { return h.tasks }
+func (h *fakeChatHost) RenderDraftTask(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32) {
+}
 func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
 func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}
 func (h *fakeChatHost) RenderRoomWakeRow(*ui.Context, RoomWakeRowOpts)       {}
@@ -103,7 +113,9 @@ func (h *fakeChatHost) MaybeAdvanceServerUpdate() {}
 func (h *fakeChatHost) NotifyAgentTurnStarted(sessionID, workingTitle string) bool {
 	return false
 }
-func (h *fakeChatHost) RecordDiag(category, event string, fields map[string]any) {}
+func (h *fakeChatHost) RecordDiag(category, event string, _ map[string]any) {
+	h.diags = append(h.diags, category+"/"+event)
+}
 func (h *fakeChatHost) SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 }
 func (h *fakeChatHost) InvalidatePreviewGitCacheForRepo(string, string) {}

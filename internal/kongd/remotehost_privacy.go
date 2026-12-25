@@ -74,7 +74,12 @@ type remoteHostPrivacyState struct {
 	guardActive     bool
 	guardPID        int
 	supportedModes  []kongproto.RemoteHostPrivacyMode
+	escapeWatched   bool
 }
+
+// privacyEscapePoll is how often the host is asked whether the person at the
+// computer ended the privacy screen with the escape keys.
+const privacyEscapePoll = 500 * time.Millisecond
 
 func privacyStateFor(m *RemoteHostManager) *remoteHostPrivacyState {
 	if m == nil {
@@ -371,6 +376,7 @@ func (m *RemoteHostManager) reconcilePrivacyOnSessionChange() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_, err := ps.applyLocked(ctx, stateDir, pb, prov, targetMode, targetMuted)
 			cancel()
+			m.watchPrivacyEscapeLocked(ps)
 			res := "ok"
 			detail := "first_viewer_connected"
 			if err != nil {
@@ -409,35 +415,72 @@ func (m *RemoteHostManager) restorePrivacyBeforeLock() {
 	cancel()
 }
 
-// NotifyLocalPrivacyEscape releases active remote control leases and clears
-// host privacy state when the physical user triggers the escape hotkey.
-func (m *RemoteHostManager) NotifyLocalPrivacyEscape() {
-	if m == nil {
+// watchPrivacyEscapeLocked follows the privacy screen while it is on. The
+// native side ends it by itself on the escape keys and tells nobody. The caller
+// holds ps.opMu.
+func (m *RemoteHostManager) watchPrivacyEscapeLocked(ps *remoteHostPrivacyState) {
+	if ps.escapeWatched || ps.mode == kongproto.RemoteHostPrivacyOff {
 		return
 	}
-	ps := privacyStateFor(m)
-	prov := currentPrivacyGuardProvider()
+	ps.escapeWatched = true
+	go func() {
+		ticker := time.NewTicker(privacyEscapePoll)
+		defer ticker.Stop()
+		for range ticker.C {
+			if !m.checkPrivacyEscape(ps) {
+				return
+			}
+		}
+	}()
+}
+
+// checkPrivacyEscape reports whether the privacy screen still needs watching.
+// When the person at the computer ended it, control ends too.
+func (m *RemoteHostManager) checkPrivacyEscape(ps *remoteHostPrivacyState) bool {
 	ps.opMu.Lock()
 	defer ps.opMu.Unlock()
 
 	m.mu.Lock()
-	stateDir := m.stateDir
+	closed := m.closed
 	pb := privacyBackendOf(m.env.Backend)
+	m.mu.Unlock()
+	if closed || pb == nil || ps.mode == kongproto.RemoteHostPrivacyOff {
+		ps.escapeWatched = false
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// An empty mode changes nothing and answers with the mode in force.
+	st, err := pb.SetPrivacyMode(ctx, "")
+	if err != nil || st.Mode != kongproto.RemoteHostPrivacyOff {
+		return true
+	}
+	ps.escapeWatched = false
+	m.privacyEscapedLocked(ps, pb)
+	return false
+}
+
+// privacyEscapedLocked ends remote control and clears what is left of the
+// privacy state. The caller holds ps.opMu.
+func (m *RemoteHostManager) privacyEscapedLocked(ps *remoteHostPrivacyState, pb kongproto.RemoteHostPrivacyBackend) {
+	m.mu.Lock()
+	stateDir := m.stateDir
 	for _, l := range m.leases {
-		m.releaseLeaseLocked(l, "privacy_escape")
+		m.releaseLeaseLocked(l, kongproto.RemoteHostReleasePrivacyEscape)
 	}
 	m.mu.Unlock()
 	m.postStateChange()
 
 	ps.manualModeSet = false
 	ps.manualMuteSet = false
-	if ps.mode != kongproto.RemoteHostPrivacyOff || ps.hostMuted || ps.guardActive {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, _ = ps.applyLocked(ctx, stateDir, pb, prov, kongproto.RemoteHostPrivacyOff, false)
-		cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, detail := "ok", ""
+	if _, err := ps.applyLocked(ctx, stateDir, pb, currentPrivacyGuardProvider(), kongproto.RemoteHostPrivacyOff, false); err != nil {
+		res, detail = "error", err.Error()
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "privacy.escape", PrincipalKind: "local_user", Result: "ok",
+		Event: "privacy.escape", PrincipalKind: "local_user", Result: res, Detail: detail,
 	})
 }
 
@@ -519,6 +562,7 @@ func (m *RemoteHostManager) SetPrivacyMode(
 		return state, err
 	}
 	ps.manualModeSet = normMode != kongproto.RemoteHostPrivacyOff
+	m.watchPrivacyEscapeLocked(ps)
 
 	if persistAuto != nil && *persistAuto {
 		m.mu.Lock()

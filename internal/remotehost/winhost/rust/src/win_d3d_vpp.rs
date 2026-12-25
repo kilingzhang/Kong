@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
     ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor,
-    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
+    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorEnumerator1, ID3D11VideoProcessorInputView,
     ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
     D3D11_BIND_VIDEO_ENCODER, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV,
@@ -98,6 +98,30 @@ pub fn input_color_space_for_format(
     } else {
         DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
     }
+}
+
+/// Reports whether the card turns pictures of the format and colours `from` into
+/// `to`. Those of an HDR desktop are beyond NVIDIA's.
+pub fn converts(device: &ID3D11Device, from: (DXGI_FORMAT, DXGI_COLOR_SPACE_TYPE), to: VppOutputFormat) -> bool {
+    let rate = DXGI_RATIONAL { Numerator: 60, Denominator: 1 };
+    let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+        InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+        InputFrameRate: rate,
+        InputWidth: 1280,
+        InputHeight: 720,
+        OutputFrameRate: rate,
+        OutputWidth: 1280,
+        OutputHeight: 720,
+        Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
+    };
+    let check = || unsafe {
+        device
+            .cast::<ID3D11VideoDevice>()?
+            .CreateVideoProcessorEnumerator(&desc)?
+            .cast::<ID3D11VideoProcessorEnumerator1>()?
+            .CheckVideoProcessorFormatConversion(from.0, from.1, to.dxgi_format(), to.color_space())
+    };
+    check().is_ok_and(|yes| yes.as_bool())
 }
 
 /// Enables D3D11 multithread protection required for shared MF/DXGI/NVENC access.

@@ -2,6 +2,7 @@ package explorer
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -88,6 +91,23 @@ type VideoLightboxOpts struct {
 	BaseDir  string
 	Borrowed *ui.VideoPlayer
 	OnReturn func(muted, loop bool)
+	// WaitDetail is what to say beside a wait for the video.
+	WaitDetail func(tx locales.Messages) string
+	// Loaded is which parts of the video are on this device.
+	Loaded func() []kit.LoadedPart
+}
+
+// PictureView is a picture to show in the viewer over the window.
+type PictureView struct {
+	Label         string
+	Src           ui.ImageSource
+	Width, Height int
+	Size          int64
+	GIFData       []byte
+	// Small says that Src is a smaller version of the picture at Path on
+	// ServerID, which the viewer loads itself.
+	Small          bool
+	ServerID, Path string
 }
 
 type RenderExplorerOpts struct {
@@ -114,10 +134,18 @@ type FilesystemPort interface {
 	CallServerNode(ctx context.Context, serverID, method string, in, out any) error
 	PreviewNodeCaller(serverID string) previewfs.CallFunc
 	PreviewNodeFS(ctx context.Context, serverID string) previewfs.FS
-	ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error)
-	ReadNodeFileBytesFast(ctx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error)
-	FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error)
+	ReadNodeFile(ctx context.Context, serverID string, ask kongrpc.FileAsk, dst io.Writer) (kongrpc.FileSent, error)
+	// ReadNodeImage reads a small version of a picture. unsupported says that
+	// the computer runs an older Kong, which makes none.
+	ReadNodeImage(ctx context.Context, serverID string, ask kongrpc.ImageAsk, dst io.Writer) (meta kongrpc.ImagePreviewMeta, unsupported bool, err error)
+	FetchNodeMediaToCache(ctx context.Context, file pathfmt.MediaFile) (string, error)
 	RemoteMediaStreamURL(serverID, path string) string
+	// RemoteVideoLook says which lighter sizes the computer that has a video
+	// makes of it, and RemoteLightVideoURL where those play from. ok is false
+	// when it makes none.
+	RemoteVideoLook(ctx context.Context, serverID, path string) (look kongproto.VideoLook, ok bool, err error)
+	RemoteLightVideoURL(serverID, path string) string
+	RemoteVideoProgress(serverID, path string) VideoProgress
 	ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error
 	CachedPathForServer(serverID, absPath string) (pathfmt.PathStat, bool)
 	EvictCodeLinkStatCache(serverID, absPath string) bool
@@ -128,8 +156,10 @@ type FilesystemPort interface {
 type WorkspacePort interface {
 	Block(blockID string) (BlockRef, bool)
 	ExplorerBlocks() []BlockRef
-	// FileServerID returns the computer that has a file which a pane names.
-	FileServerID(blockID, path string) string
+	ServerLabel(serverID string) string
+	// FileServers returns the computer that has a file which a pane names, and
+	// the one to ask when it turns out not to, or "".
+	FileServers(blockID, path string) (serverID, other string)
 	SelectedProjectID() string
 	FindProject(projectID string) (agentproto.Project, bool)
 	FindSession(sessionID string) (agentproto.Session, bool)
@@ -165,10 +195,11 @@ type WorkspacePort interface {
 
 type MediaAndMarkdownPort interface {
 	MainWindow() *mygo.Window
-	OpenImagePreview(label string, src ui.ImageSource, w, h int, size int64, gifData []byte)
+	OpenImagePreview(PictureView)
 	OpenVideoLightbox(opts VideoLightboxOpts)
 	IsVideoLightboxPlayer(player *ui.VideoPlayer) bool
 	ReleaseBorrowedVideoPlayer(player *ui.VideoPlayer)
+	SwapVideoLightboxPlayer(old, player *ui.VideoPlayer)
 	PauseInlineMarkdownVideo()
 	ProbeAudioMeta(source string) AudioMeta
 	AudioPlaybackState(source string) (active, playing bool, pos, dur time.Duration, errMsg string)
@@ -236,7 +267,8 @@ type TranslationPort interface {
 	// each piece, "" for one that could not be translated, or with why none
 	// could; not at all once ctx ended.
 	TranslateDocument(ctx context.Context, req DocumentTranslation, done func(translated []string, errText string))
-	OpenTranslationSettings()
+	// OpenTranslationSettings opens the plugin's page for serverID.
+	OpenTranslationSettings(serverID string)
 }
 
 type Host interface {

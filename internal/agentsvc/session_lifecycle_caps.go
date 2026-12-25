@@ -431,6 +431,9 @@ func (s *Service) deliverSessionWakeWithRetry(ctx context.Context, cid, parentID
 	s.releaseSessionWakeInFlight(cid)
 }
 
+// maxWakeSummaryRunes is how much of the last message a chat is woken with.
+const maxWakeSummaryRunes = 800
+
 // triggerSessionWakeOnDone claims any one-shot wake_when_done watcher registered for childSessionID
 // and enqueues a concise completion notification turn onto the parent session before clearing the persisted watcher.
 func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText string) {
@@ -439,7 +442,12 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 		return
 	}
 	normStatus := normalizeWakeStatus(status)
+	lost := normStatus == workLost
+	if lost {
+		normStatus = "interrupted"
+	}
 	s.deliverAskAnswers(cid) // the turn that asked has ended
+	s.sendBotPosts(cid)
 	if normStatus == "completed" && (s.hasActiveOrStartingTurn(cid) || s.hasHeldTurnCompletion(cid) || s.hasBackgroundWorkForSession(cid, time.Now()) || s.botWorkWaits(cid)) {
 		return
 	}
@@ -459,8 +467,12 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 
 	title := target.childTitle
 	summary := strings.TrimSpace(summaryText)
-	if title == "" || summary == "" {
-		if child, _, found := s.store.FindSessionAny(cid); found {
+	limit := maxWakeSummaryRunes
+	if child, _, found := s.store.FindSessionAny(cid); found {
+		if child.IsBotWork() {
+			limit = maxBotReportRunes // its last message may go to the user as it is
+		}
+		if title == "" || summary == "" {
 			if title == "" {
 				title = strings.TrimSpace(child.Title)
 			}
@@ -474,7 +486,8 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 		SessionID: cid,
 		Title:     firstNonEmptyString(title, cid),
 		Status:    normStatus,
-		Summary:   truncateRunes(summary, 800),
+		Summary:   truncateRunes(summary, limit),
+		Lost:      lost,
 	}
 	if target.device == "" {
 		s.wakeWithEndedWork(ended)
@@ -504,6 +517,14 @@ func (s *Service) applyWorkEnded(_ context.Context, _ string, ended agentproto.W
 }
 
 func (s *Service) wakeWithEndedWork(ended agentproto.WorkEnded) {
+	if b, ok := s.botWithChat(ended.Home); ok {
+		// First, because the user may answer the report at once, and the job
+		// then registers again.
+		s.consumeSessionWakeWatcher(ended.SessionID, ended.Home)
+		s.reportBotJob(b, ended)
+		return
+	}
+	ended.Summary = truncateRunes(ended.Summary, maxWakeSummaryRunes)
 	var b strings.Builder
 	if ended.Summary != "" {
 		b.WriteString(ended.Summary)
@@ -586,7 +607,7 @@ func (s *Service) ReconcilePendingSessionWakes() {
 			case strings.TrimSpace(sess.LastError) != "":
 				s.triggerSessionWakeOnDone(sess.ID, "failed", strings.TrimSpace(sess.LastError))
 			case !s.hasActiveWorktreeLaunch(sess.ID):
-				s.triggerSessionWakeOnDone(sess.ID, "interrupted", "Child session did not start before the server restarted.")
+				s.triggerSessionWakeOnDone(sess.ID, workLost, "Child session did not start before the server restarted.")
 			}
 		case "interrupted":
 			if !sess.InterruptedByRestart {
@@ -627,7 +648,7 @@ func (s *Service) scheduleRestartInterruptedWake(childID, parentID string) {
 		if strings.TrimSpace(latest.Lineage.WakeParentSessionID) != parentID {
 			return
 		}
-		s.triggerSessionWakeOnDone(childID, "interrupted", "Child session was interrupted by a server restart and was not automatically resumed.")
+		s.triggerSessionWakeOnDone(childID, workLost, "Child session was interrupted by a server restart and was not automatically resumed.")
 	}()
 }
 

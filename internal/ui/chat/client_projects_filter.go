@@ -136,12 +136,10 @@ func (a *Controller) AgentAddProject(name, rootPath, bindSessionIntoBlockID stri
 				return
 			}
 			if err != nil {
-				a.State.ProviderStat.DaemonErr = err.Error()
 				a.Host.QueueErrorToast(err)
 				a.Host.InvalidateAllWindows()
 				return
 			}
-			a.State.ProviderStat.DaemonErr = ""
 			a.gwMgr.RecordLocalMutationAgentIndex(out.Index)
 			if out.Project.ID != "" {
 				if _, ok := a.AgentFindProject(out.Project.ID); !ok {
@@ -727,7 +725,7 @@ func (a *Controller) AgentSessionMatchesQuery(sess agentproto.Session, proj agen
 func (a *Controller) FocusSidebarSearch() bool {
 	a.AgentSessionSearchWarmUp()
 	if a.Host.UsesPhoneSessionRoot() {
-		a.Host.SetPhoneOnSessionList(true)
+		a.Host.ShowPhoneSessions()
 	} else if a.Host.CompactWorkspace() {
 		a.Host.SetCompactSidebarOpen(true)
 	} else if a.Host.SidebarCollapsed() {

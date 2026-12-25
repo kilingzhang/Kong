@@ -145,8 +145,9 @@ func (ctl *Controller) renderNamePill(c *ui.Context, p kit.Palette, chatSessionI
 	name := e.Name
 	if known {
 		face = ctl.Face(c, e)
-		// The chat below acts out the rest. Up here it is only a name.
-		if face.Mood != pixelart.BotAsleep {
+		// The chat below acts out its work. Up here it is how the bot feels.
+		switch face.Mood {
+		case pixelart.BotThinking, pixelart.BotWorking, pixelart.BotSpeaking, pixelart.BotNeedsYou, pixelart.BotDone:
 			face.Mood = pixelart.BotAtRest
 		}
 	} else {

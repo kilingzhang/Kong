@@ -58,7 +58,7 @@ func (a *Controller) hivePlace(blk *kit.UIBlock, pv *PaneView) (kit.HivePlace, b
 		at.First = kit.HiveAgent{
 			Engine: a.effectivePaneEngine(blk, pv), Model: model, Effort: effort, Tier: tier, Computer: a.paneTargetServerID(blk, pv),
 		}
-		at.RuntimeMode = sandbox
+		at.RuntimeMode, at.Issue = sandbox, pv.Issue
 	}
 	return at, true
 }

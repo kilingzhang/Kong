@@ -252,10 +252,11 @@ func (s *Server) remoteHostVirtualDisplayEnsure(ctx context.Context, p kongproto
 }
 
 func (s *Server) remoteHostVirtualDisplayDestroy(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-	if err := s.remoteHost.DestroyVirtualDisplay(ctx, s.remoteHostSubjectOf(p)); err != nil {
+	displays, err := s.remoteHost.DestroyVirtualDisplay(ctx, s.remoteHostSubjectOf(p))
+	if err != nil {
 		return nil, asAPIError(err)
 	}
-	return map[string]any{"ok": true}, nil
+	return map[string]any{"ok": true, "displays": displays}, nil
 }
 
 func (s *Server) remoteHostApps(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -377,7 +378,7 @@ func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongproto.Princi
 	if err := s.remoteHost.ValidateControlLease(s.remoteHostSubjectOf(p), in.SessionID, in.LeaseID); err != nil {
 		return nil, asAPIError(err)
 	}
-	uploadsDir := filepath.Clean(filepath.Join(s.cfg.StateDir, "uploads"))
+	uploadsDir := s.uploadsDir()
 	srcPath := filepath.Clean(strings.TrimSpace(in.UploadPath))
 	rel, err := filepath.Rel(uploadsDir, srcPath)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
@@ -461,7 +462,11 @@ func (s *Server) remoteHostCaptureStart(ctx context.Context, p kongproto.Princip
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	res, err := s.remoteHost.StartCapture(ctx, s.remoteHostSubjectOf(p), in)
+	subj := s.remoteHostSubjectOf(p)
+	res, err := s.remoteHost.StartCapture(ctx, subj, in)
+	if in.Replaces != "" {
+		go func() { _ = s.remoteHost.StopCapture(subj, in.Replaces) }()
+	}
 	if err != nil {
 		return nil, asAPIError(err)
 	}

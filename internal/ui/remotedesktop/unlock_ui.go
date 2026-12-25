@@ -445,17 +445,21 @@ func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Cl
 	ctx := context.Background()
 	var res kongproto.RemoteHostUnlockResult
 	err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
+	if err == nil && res.Unlocked {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.unlockUI.autoUnlocking = false
+			st.status.ScreenLocked = false
+			st.unlockUI.unlockErr = ""
+		})
+		r.refreshStatusAfterUnlock(gen, client, true)
+		return
+	}
 	var status kongproto.RemoteHostStatus
 	sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.unlockUI.autoUnlocking = false
 		if sErr == nil {
 			st.status = status
-		}
-		if err == nil && res.Unlocked {
-			st.status.ScreenLocked = false
-			st.unlockUI.unlockErr = ""
-			return
 		}
 		// Auto-unlock failed: say why, and prompt right over the remote screen
 		// for the Mac login password.
@@ -473,6 +477,19 @@ func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Cl
 			r.syncRemoteDesktopNativeInteraction()
 		}
 	})
+}
+
+// refreshStatusAfterUnlock asks for the whole status once the computer said
+// whether it unlocked.
+func (r *Controller) refreshStatusAfterUnlock(gen uint64, client *kongrpc.Client, unlocked bool) {
+	var status kongproto.RemoteHostStatus
+	if err := client.Call(context.Background(), "remotehost.status", map[string]any{}, &status); err != nil {
+		return
+	}
+	if unlocked {
+		status.ScreenLocked = false
+	}
+	r.remoteDesktopApply(gen, func(st *remoteDesktopState) { st.status = status })
 }
 
 func (r *Controller) remoteDesktopSubmitUnlockModal() {
@@ -516,13 +533,8 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 			Password: pw,
 			Save:     save,
 		}, &res)
-		var status kongproto.RemoteHostStatus
-		sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.unlockBusy = false
-			if sErr == nil {
-				st.status = status
-			}
 			if err != nil || !res.Unlocked {
 				detail := res.Detail
 				if err != nil {
@@ -537,6 +549,7 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 			st.unlockUI.unlockErr = ""
 			r.syncRemoteDesktopNativeInteraction()
 		})
+		r.refreshStatusAfterUnlock(gen, client, err == nil && res.Unlocked)
 	}()
 }
 

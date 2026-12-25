@@ -15,10 +15,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"kong/internal/silence"
 )
 
 // extractJSONStringFieldPartial incrementally decodes the string value of top-level
@@ -259,8 +260,6 @@ type chatCallParams struct {
 	System        string
 	User          string
 	Timeout       time.Duration
-	IdleTimeout   time.Duration
-	TotalTimeout  time.Duration
 	Secrets       []string
 	OnAccumulated func(string)
 }
@@ -341,35 +340,14 @@ type chatSSEStreamSpec struct {
 
 func (c *Client) chatStreamOnce(ctx context.Context, p chatCallParams) (string, error) {
 	base, model, effort, op := p.Base, p.Model, p.Effort, p.Op
-	system, user, idleTimeout, totalTimeout := p.System, p.User, p.IdleTimeout, p.TotalTimeout
+	system, user := p.System, p.User
 	secrets, onAccumulated := p.Secrets, p.OnAccumulated
-	if totalTimeout <= 0 {
-		totalTimeout = streamTotalTimeout
-	}
-	if idleTimeout <= 0 {
-		idleTimeout = streamIdleTimeout
-	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, totalTimeout)
-	defer cancel()
-
-	var idleMu sync.Mutex
-	idleTimedOut := false
-	idleTimer := time.AfterFunc(idleTimeout, func() {
-		idleMu.Lock()
-		idleTimedOut = true
-		idleMu.Unlock()
-		cancel()
-	})
-	defer idleTimer.Stop()
-	resetIdle := func() {
-		idleTimer.Reset(idleTimeout)
-	}
+	reqCtx, resetIdle, stop := silence.Watch(ctx, streamIdleTimeout)
+	defer stop()
 	isIdleTimedOut := func() bool {
-		idleMu.Lock()
-		wasIdle := idleTimedOut
-		idleMu.Unlock()
-		return wasIdle
+		_, silent := silence.Ended(reqCtx)
+		return silent
 	}
 
 	req, endpoint, err := c.newChatHTTPRequest(reqCtx, base, model, effort, system, user, true)

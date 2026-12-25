@@ -114,6 +114,10 @@ func TestBuiltInControlToolBaseName(t *testing.T) {
 		{"kong-ctrlmcp/room_say", "room_say", true},
 		{"mcp_kong-ctrlmcp_3eb8732a_session_read", "session_read", true},
 		{"mcp__other-server__goal_complete", "", false},
+		{"mcp__kong__task", "task", true},
+		{"mcp_kong-ctrlmcp_3eb8732a_task", "task", true},
+		{"Task", "", false}, // an agent's own tool for its subagents
+		{"task", "", false},
 		{"Bash", "", false},
 		{"", "", false},
 	}

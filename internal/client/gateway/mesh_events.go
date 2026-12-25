@@ -58,6 +58,8 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		needRedraw = g.host.HandleBotsServerEvent(sid, ev.Type, ev.Data)
 	case "agent_room_changed":
 		needRedraw = g.host.HandleRoomServerEvent(sid, ev.Data)
+	case "agent_issue_changed":
+		needRedraw = g.host.HandleIssueServerEvent(sid, ev.Data)
 	case "device_state_changed":
 		g.host.HandleDeviceStateChangedEvent(sid, ev.Data)
 	case "agent_session_event":
@@ -188,7 +190,7 @@ func (g *Manager) handleMeshIndexDeltaEvent(sid string, raw json.RawMessage) boo
 		st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1, Connected: true}}
 		g.rt.Nodes[sid] = st
 	}
-	if qDelta.Revision > 0 && (qDelta.Revision < st.AgentIndex.Revision || (qDelta.Revision == st.AgentIndex.Revision && !agentproto.IndexDeltaHasChanges(qDelta))) {
+	if agentproto.IndexDeltaKnown(st.AgentIndex.Revision, qDelta) {
 		stale = true
 	} else if next, ok := agentproto.ApplyIndexDelta(st.AgentIndex, qDelta); ok {
 		st.AgentIndex = next
@@ -198,9 +200,6 @@ func (g *Manager) handleMeshIndexDeltaEvent(sid string, raw json.RawMessage) boo
 		profilesReplaced = qDelta.ProfilesReplaced
 		if profilesReplaced {
 			appliedProfiles = next.Profiles
-		}
-		if g.srv.Client != nil && next.Revision > 0 && appliedInst != "" {
-			g.srv.Client.RecordPeerAgentIndexRevision(sid, appliedInst, next.Revision)
 		}
 	}
 	g.rt.Mu.Unlock()
@@ -251,6 +250,9 @@ func (g *Manager) ResolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput, sameS
 			}
 		}
 		if appliedAll {
+			// The archive loads when it is looked at; what changed in it
+			// did not come along.
+			g.MarkArchivedSessionsStale(LocalServerID, false)
 			return cur
 		}
 		g.ResyncAgentIndexAsync(LocalServerID)

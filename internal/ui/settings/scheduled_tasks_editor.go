@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strconv"
@@ -380,7 +381,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 	}
 
 	var sched agentproto.ScheduledTaskUpsertSchedule
-	switch scheduleTypeFromIndex(d.ScheduleModeIdx) {
+	switch d.scheduleType() {
 	case agentproto.ScheduleTypeFixedTime:
 		h, minute, ok := agentproto.ParseTimeOfDay(d.TimeOfDay)
 		if !ok {
@@ -399,29 +400,36 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 			Weekdays:  agentproto.NormalizeWeekdays(days),
 		}
 
-	case agentproto.ScheduleTypeOnce:
-		raw := strings.TrimSpace(d.OnceRunAtLocal)
-		var runAt time.Time
-		var err error
-		for _, layout := range []string{"2006-01-02 15:04", "2006-01-02T15:04", time.RFC3339} {
-			if layout == time.RFC3339 {
-				runAt, err = time.Parse(layout, raw)
-			} else {
-				runAt, err = time.ParseInLocation(layout, raw, time.Local)
-			}
-			if err == nil {
-				break
-			}
-		}
-		if err != nil {
-			fail(tx.SchedTaskErrOnceInvalid())
+	case agentproto.ScheduleTypeMonthly, agentproto.ScheduleTypeYearly:
+		h, minute, ok := agentproto.ParseTimeOfDay(d.TimeOfDay)
+		if !ok {
+			fail(tx.SchedTaskErrTimeInvalid())
 			return
 		}
+		_, month, day := d.On.Numbers()
+		sched = agentproto.ScheduledTaskUpsertSchedule{Type: d.Repeat, TimeOfDay: agentproto.FormatTimeOfDay(h, minute), Day: day}
+		if d.Repeat == agentproto.ScheduleTypeYearly {
+			sched.Month = int(month)
+		}
+
+	case agentproto.ScheduleTypeOnce:
+		h, minute, ok := agentproto.ParseTimeOfDay(d.OnceTime)
+		if !ok {
+			fail(tx.SchedTaskErrTimeInvalid())
+			return
+		}
+		year, month, day := d.Once.Numbers()
+		runAt := time.Date(year, month, day, h, minute, 0, 0, time.Local)
 		runAtISO := agentproto.FormatScheduledISO(runAt)
-		if d.SavedOnceRunAtISO != "" {
-			if savedParsed, ok := agentproto.ParseScheduledISO(d.SavedOnceRunAtISO); ok && savedParsed.Local().Format("2006-01-02 15:04") == raw {
-				runAtISO = d.SavedOnceRunAtISO
-			}
+		saved, ok := agentproto.ParseScheduledISO(d.saved.runAtISO)
+		unchanged := ok && saved.Truncate(time.Minute).Equal(runAt)
+		if unchanged {
+			runAtISO = d.saved.runAtISO
+		}
+		// One that ran can be renamed as it is, but not switched on again.
+		if d.Enabled && !(unchanged && d.saved.enabled) && !runAt.After(time.Now()) {
+			fail(tx.SchedTaskErrOnceInvalid())
+			return
 		}
 		sched = agentproto.ScheduledTaskUpsertSchedule{
 			Type:  agentproto.ScheduleTypeOnce,
@@ -552,6 +560,7 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 		ServiceTier:        d.ServiceTier,
 		RuntimeMode:        d.RuntimeMode,
 		CreationSource:     "desktop",
+		Issue:              cmp.Or(d.Issue.Clone(), &agentproto.ScheduledIssue{}),
 	}
 	if !s.host.PlatformDesktop() {
 		input.CreationSource = "mobile"

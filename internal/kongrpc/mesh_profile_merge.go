@@ -286,6 +286,11 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 	NormalizeNodeTranslationPlugin(&c.Translation.Plugin)
 	NormalizeNodeAIConfig(&c.AI)
 
+	if c.Usage.LimitsRefreshMinutes <= 0 {
+		c.Usage.LimitsRefreshMinutes = kongproto.DefaultLimitsRefreshMinutes
+	}
+	c.Usage.LimitsRefreshMinutes = min(c.Usage.LimitsRefreshMinutes, kongproto.MaxLimitsRefreshMinutes)
+
 	switch strings.ToLower(strings.TrimSpace(c.Proxy.Mode)) {
 	case kongproto.ProxyModeOff:
 		c.Proxy.Mode = kongproto.ProxyModeOff

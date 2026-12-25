@@ -110,7 +110,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			transcriptPaneW = rf.frozenPaneW
 			transcriptLane = rf.frozenLane
 		}
-		a.resetTurnHeightCacheIfMetricsChanged(c, pv, sess.ID, sv, transcriptColMaxW)
+		a.noteTurnMetrics(c, pv, sess.ID, sv, transcriptColMaxW)
 		rc.Sv = sv
 		rc.Sess = sess
 		rc.Proj = proj
@@ -168,7 +168,7 @@ func (a *Controller) turnHeightsTranslationSig(sessionID string) uint8 {
 	return sig
 }
 
-func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, sessionID string, sv *SessionView, colMaxW float32) {
+func (a *Controller) noteTurnMetrics(c *ui.Context, pv *PaneView, sessionID string, sv *SessionView, colMaxW float32) {
 	fontSz, lineHt, touchMode := a.Host.ContentFontSize(), a.Host.ProseLineHeight(), kit.UsesTouchControls(c)
 	if !a.Host.IsDesktopPlatform() {
 		touchMode = true
@@ -180,7 +180,8 @@ func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *Pan
 		key.lineHeight != lineHt ||
 		key.transSig != transSig ||
 		key.touch != touchMode {
-		pv.MdLayout.clearTurnHeightCache()
+		// The turns off screen keep the height they had, as a guess: measuring
+		// them again takes drawing all of them.
 		if sv != nil {
 			clear(sv.Disclosures.UserMsgMeasured)
 			clear(sv.Disclosures.UserMsgOverflow)

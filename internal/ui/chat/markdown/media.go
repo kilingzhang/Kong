@@ -399,12 +399,36 @@ func (ctl *Controller) toggleInlineVideo(cardKey, path string, modTime time.Time
 	ctl.host.InvalidateAllWindows()
 }
 
+// mediaServer returns the computer that has the file of item, which is in a
+// document on serverID. pending says that a computer has yet to answer.
+func mediaServer(item mediaItem, serverID, baseDir string, serverOf func(path string) (string, bool)) (server string, pending bool) {
+	if serverOf == nil {
+		return serverID, false
+	}
+	paths := []string{item.resolved}
+	if item.kind == MediaImage {
+		paths = ResolveMediaCandidates(item.rawDest, baseDir, true, kit.IsImageFileExt)
+	}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		other, wait := serverOf(path)
+		if other != serverID {
+			return other, false
+		}
+		pending = pending || wait
+	}
+	return serverID, pending
+}
+
 // ConfigureMediaBlock installs an inline media paragraph renderer (bounded image
 // previews, video cards, and audio player cards) onto opts. whole, for a view
 // that shows part of a document, returns all of it, so that the preview of one
 // image moves through every image of the document. The document is on serverID,
-// and serverOf, when given, tells which computer has one of its files.
-func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID string, serverOf func(path string) string, sourceBlockID, baseDir string, remoteFS bool, whole func() string) {
+// and serverOf, when given, tells which computer has one of its files, and
+// whether it is still finding out.
+func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID string, serverOf func(path string) (string, bool), sourceBlockID, baseDir string, remoteFS bool, whole func() string) {
 	if opts == nil {
 		return
 	}
@@ -446,10 +470,14 @@ func (ctl *Controller) ConfigureMediaBlock(opts *md.Options, serverID string, se
 				args := inlineMediaCardArgs{
 					t: t, p: p, tones: tones, tx: tx, serverID: sid, blockID: sourceBlockID,
 					baseDir: baseDir, remoteFS: remoteMedia, cardKey: cardKey, item: item, document: document,
+					serverOf: func(item mediaItem) (string, bool) { return mediaServer(item, sid, baseDir, serverOf) },
 				}
-				if serverOf != nil && item.resolved != "" {
-					args.serverID = serverOf(item.resolved)
-					args.remoteFS = remoteFS && !ctl.host.CanOpenInLocalHostShell(args.serverID)
+				args.serverID, args.searching = args.serverOf(item)
+				args.remoteFS = remoteFS && !ctl.host.CanOpenInLocalHostShell(args.serverID)
+				if item.kind != MediaImage && remoteMedia && !args.remoteFS {
+					// Its file is here, though the document is elsewhere.
+					args.item, _ = ctl.classifyMediaDest(item.rawDest, baseDir, false)
+					args.item.alt, args.item.title = item.alt, item.title
 				}
 				switch item.kind {
 				case MediaVideo:

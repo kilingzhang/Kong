@@ -118,7 +118,7 @@ func (s *Service) configureAntigravityResourceHook(spec *agentproto.AntigravityS
 	}
 	var helper, aliases string
 	if s.resourceMarkers != nil {
-		helper = s.resourceToolHelper
+		helper = s.resourceActions.toolHelper
 		if helper == "" {
 			helper, _ = os.Executable()
 		}

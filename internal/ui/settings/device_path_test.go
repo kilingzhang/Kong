@@ -150,7 +150,7 @@ func TestAnotherDevicesSettingsKeepThePath(t *testing.T) {
 
 	// Settings opened again are this device's: a device's page gives way
 	// to that device's page.
-	s.OpenDeviceSettingsForHost("studio", "scheduled_tasks")
+	s.OpenDeviceSettingsForHost("studio", "tools")
 	s.LeaveDevicePath()
 	if s.Nav.Selected != CategoryIndex("devices") || s.Nav.Subpage != devicePagePrefix+"studio" || s.Scope.TargetServerID != "" {
 		t.Fatalf("reopening kept %+v target %q", s.Nav, s.Scope.TargetServerID)

@@ -549,6 +549,9 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 			if ev.Text != "" {
 				existing.Text = ev.Text
 			}
+			if ev.Item != nil && existing.Source == agentproto.TurnItemSourceBotAside {
+				existing.Source = "" // the turn has it now
+			}
 			copyTurnItemMeta(existing, ev.Item)
 			existing.Optimistic = false
 			existing.Completed = true

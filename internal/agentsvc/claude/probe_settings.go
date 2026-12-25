@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,13 +21,19 @@ import (
 func parseClaudeSettingsProbeResponse(raw json.RawMessage, out *agentproto.ClaudeCapabilitiesProbe) {
 	var parsed struct {
 		Effective map[string]any `json:"effective"`
-		Sources   []struct {
+		Applied   struct {
+			Model string `json:"model"`
+		} `json:"applied"`
+		Sources []struct {
 			Settings map[string]any `json:"settings"`
 		} `json:"sources"`
 	}
 	if json.Unmarshal(raw, &parsed) != nil {
 		return
 	}
+	// CLIs without applied values still say which model the settings name.
+	fromSettings, _ := parsed.Effective["model"].(string)
+	markClaudeDefaultModel(out.Models, agentsvc.FirstNonEmptyString(strings.TrimSpace(parsed.Applied.Model), strings.TrimSpace(fromSettings)))
 	extractSource := func(settings map[string]any) *agentproto.ClaudeSettingsEffortSource {
 		if settings == nil {
 			return nil
@@ -77,6 +84,26 @@ func parseClaudeSettingsProbeResponse(raw json.RawMessage, out *agentproto.Claud
 		}
 	} else if extracted := extractSource(parsed.Effective); extracted != nil {
 		out.EffortCapSources = append(out.EffortCapSources, *extracted)
+	}
+}
+
+// markClaudeDefaultModel makes the model Claude Code starts on the default of
+// the list. The list itself calls the account's default that, also when the
+// user's settings name another model. A model that is not listed changes nothing.
+func markClaudeDefaultModel(models []agentproto.ModelOption, startsOn string) {
+	if startsOn == "" {
+		return
+	}
+	at := slices.IndexFunc(models, func(m agentproto.ModelOption) bool { return strings.EqualFold(m.Model, startsOn) })
+	if at < 0 {
+		opt, ok := agentproto.ResolveClaudeCatalogModel(models, startsOn)
+		if !ok {
+			return
+		}
+		at = slices.IndexFunc(models, func(m agentproto.ModelOption) bool { return m.Model == opt.Model })
+	}
+	for i := range models {
+		models[i].IsDefault = i == at
 	}
 }
 

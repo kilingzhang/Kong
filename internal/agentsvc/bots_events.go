@@ -89,7 +89,7 @@ func (s *Service) SetBotDevices(fn func() []BotDevice) {
 // botWatchesSession reports whether a session's changes are events: every
 // live session the user sees, but not bot chats or hidden children.
 func botWatchesSession(sess agentproto.Session) bool {
-	return sess.ArchivedAt == nil && !sess.ActsAsBot() && !sess.IsHiddenChild() && !sess.IsCreation()
+	return sess.ArchivedAt == nil && !sess.IsBotChat() && !sess.IsHiddenChild() && !sess.IsCreation()
 }
 
 func (s *Service) loadBotSessionMarks() {
@@ -221,7 +221,7 @@ func describeBotPending(p *agentproto.PendingRequestSummary) string {
 	if p == nil {
 		return "a request"
 	}
-	what := firstNonEmptyString(strings.TrimSpace(p.Command), strings.TrimSpace(p.ToolName), strings.TrimSpace(p.TargetPath), strings.TrimSpace(p.Reason))
+	what := pendingSubject(p)
 	kind := strings.TrimSpace(string(p.Kind))
 	switch p.Kind {
 	case agentproto.PendingRequestCommandExecution:
@@ -240,6 +240,14 @@ func describeBotPending(p *agentproto.PendingRequestSummary) string {
 		return kind
 	}
 	return kind + ": " + what
+}
+
+// pendingSubject is what a request is about.
+func pendingSubject(p *agentproto.PendingRequestSummary) string {
+	if p == nil {
+		return ""
+	}
+	return firstNonEmptyString(strings.TrimSpace(p.Command), strings.TrimSpace(p.ToolName), strings.TrimSpace(p.TargetPath), strings.TrimSpace(p.Reason))
 }
 
 func describeBotTurn(t *agentproto.SessionTriageState) string {
@@ -301,7 +309,7 @@ func (s *Service) observeBotDevices(now time.Time) []botEvent {
 }
 
 // dispatchBotEvents starts the routines that wait for these events and keeps
-// the events for the primary bot's next check-in.
+// the events for the primary bot.
 func (s *Service) dispatchBotEvents(events []botEvent) {
 	if len(events) == 0 {
 		return
@@ -334,7 +342,7 @@ func (s *Service) dispatchBotEvents(events []botEvent) {
 			}
 		}
 	}
-	s.keepForCheckInLocked(events)
+	s.keepNewsLocked(events)
 	m.mu.Unlock()
 	for _, hit := range matches {
 		m.wg.Add(1)

@@ -159,8 +159,8 @@ func replaySegment(ctx context.Context, backend string, seg Segment, summary *Re
 		case protocol.UsageUpdate:
 			summary.UsageUpdates = append(summary.UsageUpdates, u)
 		case protocol.AvailableCommandsUpdate:
-			summary.CommandLists = append(summary.CommandLists, u.Commands)
-			segSum.SlashCommandSet = append([]string(nil), u.Commands...)
+			summary.CommandLists = append(summary.CommandLists, u.Names())
+			segSum.SlashCommandSet = u.Names()
 		}
 	}
 

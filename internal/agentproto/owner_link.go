@@ -14,6 +14,10 @@ type OwnerTurnInput struct {
 	Folder string `json:"folder,omitempty"`
 	// Room asks for the part of this hive, and of no other owner.
 	Room string `json:"room,omitempty"`
+	// Issue asks for the part of this task, and of no other owner. The agent
+	// knows it up to the record IssueTold, or not at all when that is 0.
+	Issue     string `json:"issue,omitempty"`
+	IssueTold int64  `json:"issue_told,omitempty"`
 }
 
 // OwnerTurnOutput is the owner's part of the turn.
@@ -21,6 +25,8 @@ type OwnerTurnOutput struct {
 	Bot *GuestBot `json:"bot,omitempty"`
 	// Room is nil for a chat that is not in the hive any more.
 	Room *RoomTurn `json:"room,omitempty"`
+	// Issue is nil for a task that is gone.
+	Issue *IssueTurn `json:"issue,omitempty"`
 }
 
 // GuestBot is what a computer knows of a Bot on another one whose work it runs.
@@ -28,6 +34,8 @@ type GuestBot struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Language string `json:"language,omitempty"`
+	// Chat is the Bot's chat, where its work reports.
+	Chat string `json:"chat,omitempty"`
 	// Rules is the Bot's AGENTS.md, which holds for its work too.
 	Rules string `json:"rules,omitempty"`
 }

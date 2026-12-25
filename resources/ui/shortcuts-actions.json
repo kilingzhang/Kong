@@ -168,6 +168,27 @@
     "default": "cmd+shift+m"
   },
   {
+    "id": "client.tasks.show",
+    "category": "Task",
+    "title": "Show Tasks",
+    "description": "turn to the tasks of all your devices",
+    "default": ""
+  },
+  {
+    "id": "client.tasks.copy_name",
+    "category": "Task",
+    "title": "Copy Task Name",
+    "description": "put the name of the task at hand on the clipboard",
+    "default": "cmd+c"
+  },
+  {
+    "id": "client.tasks.delete",
+    "category": "Task",
+    "title": "Delete Task",
+    "description": "delete the task at hand, which can be undone",
+    "default": "cmd+backspace"
+  },
+  {
     "id": "client.tab.new",
     "category": "Tab",
     "title": "New Tab",
@@ -418,6 +439,13 @@
     "title": "Toggle Sidebar",
     "description": "show or hide the side list",
     "default": "cmd+/"
+  },
+  {
+    "id": "client.sections.toggle",
+    "category": "View",
+    "title": "Toggle Section Column",
+    "description": "show or hide the column with Sessions, Bots, and Tasks",
+    "default": "alt+cmd+/"
   },
   {
     "id": "client.sidebar.filter.focus",

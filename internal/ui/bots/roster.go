@@ -336,22 +336,11 @@ func (r *roster) renderHidden(c *ui.Context, hidden []agentchat.BotEntry) {
 	}
 }
 
-// appsNameMinWidth is the narrowest sidebar whose footer has room for the name
-// of the Apps button next to the icons.
-const appsNameMinWidth = 236
-
-// RenderAppsButton opens Connect apps from the footer of a sidebar of this
-// width. A narrow one shows the icon alone.
-func (ctl *Controller) RenderAppsButton(c *ui.Context, p kit.Palette, height, sidebarWidth float32) {
+// RenderAppsButton opens Connect apps from the end of the sidebar.
+func (ctl *Controller) RenderAppsButton(c *ui.Context, p kit.Palette, height float32) {
 	tx := ctl.host.Tx(c)
 	tones := kit.AgentSidebarTextTones(c.Theme(), p)
-	named := sidebarWidth >= appsNameMinWidth
-	btn := ui.ButtonBase(c.Key("bots-apps")).Height(height).Radius(8).Label(tx.BotsApps())
-	if named {
-		btn.Padding(0, 9).Gap(8)
-	} else {
-		btn.Width(height).MinWidth(0).Shrink(1)
-	}
+	btn := ui.ButtonBase(c.Key("bots-apps")).Height(height).Radius(8).Padding(0, 9).Gap(8).Label(tx.BotsApps())
 	tip := tx.BotsApps()
 	if key := ctl.host.ShortcutDisplayFor("bots.apps"); key != "" {
 		tip += "  " + key
@@ -368,9 +357,7 @@ func (ctl *Controller) RenderAppsButton(c *ui.Context, p kit.Palette, height, si
 	kit.ApplyHoverColorTransition(c, btn)
 	btn.Children(func() {
 		kit.AppsIcon.DrawView(c, 14, tone, 0, true).Shrink(0)
-		if named {
-			ui.Text(c, tx.BotsAppsShort()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
-		}
+		ui.Text(c, tx.BotsAppsShort()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
 	})
 	btn.OnClick(func() {
 		ctl.host.TouchHapticSelection(c)

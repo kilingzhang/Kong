@@ -187,11 +187,12 @@ type OlderTurnsResult struct {
 }
 
 // ItemDetailResult is a turn item in full, for one the session opened with
-// in short.
+// in short. A request for several gets those that fit a reply in Items.
 type ItemDetailResult struct {
-	TurnID string   `json:"turn_id"`
-	ItemID string   `json:"item_id"`
-	Item   TurnItem `json:"item"`
+	TurnID string     `json:"turn_id"`
+	ItemID string     `json:"item_id"`
+	Item   TurnItem   `json:"item"`
+	Items  []TurnItem `json:"items,omitempty"`
 }
 
 // TitleEvent reports the outcome of a title generation the user asked for, so
@@ -236,6 +237,8 @@ type CreateSessionOptions struct {
 	ScheduledTaskID string
 	BotID           string
 	BotHost         string
+	// Issue is the task the session works on from the start.
+	Issue *IssueBinding
 }
 
 // Selection returns the one execution profile a new session starts with.

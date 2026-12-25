@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/testpreview"
@@ -32,9 +34,13 @@ type fakeTranslation struct {
 }
 
 type fakeHost struct {
+	runtimeReady                   bool
+	videoURL, lightURL             string
+	videoLine                      VideoProgress
+	videoLook                      kongproto.VideoLook
 	translationOn, translationOnly bool
 	translations                   []fakeTranslation
-	translationSettings            int
+	translationSettings            []string
 	blocks                         map[string]BlockRef
 	projects                       map[string]agentproto.Project
 	sessions                       map[string]agentproto.Session
@@ -61,6 +67,8 @@ type fakeHost struct {
 	audioActive                    bool
 	audioStops                     int
 	callServerFn                   func(ctx context.Context, serverID, method string, in, out any) error
+	viewer                         PictureView
+	toasts                         []string
 }
 
 func newFakeHost() *fakeHost {
@@ -84,7 +92,7 @@ func testClick(t *testing.T, tt *testpreview.Tester, label string) {
 	}
 }
 
-func (f *fakeHost) RuntimeReady() bool                  { return false }
+func (f *fakeHost) RuntimeReady() bool                  { return f.runtimeReady }
 func (f *fakeHost) UsesGatewayFS(string) bool           { return f.usesGateway }
 func (f *fakeHost) HasControlBackendFor(string) bool    { return f.hasBackend }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool { return !f.usesGateway }
@@ -226,16 +234,23 @@ func (f *fakeHost) PreviewNodeCaller(string) previewfs.CallFunc { return f.previ
 func (f *fakeHost) PreviewNodeFS(context.Context, string) previewfs.FS {
 	return previewfs.NoopFS{}
 }
-func (f *fakeHost) ReadNodeFileBytes(context.Context, string, string, int64) ([]byte, int64, bool, error) {
-	return nil, 0, false, nil
+func (f *fakeHost) ReadNodeFile(context.Context, string, kongrpc.FileAsk, io.Writer) (kongrpc.FileSent, error) {
+	return kongrpc.FileSent{Size: -1}, nil
 }
-func (f *fakeHost) ReadNodeFileBytesFast(context.Context, string, string, int64, int64) ([]byte, error) {
-	return nil, nil
+func (f *fakeHost) ReadNodeImage(context.Context, string, kongrpc.ImageAsk, io.Writer) (kongrpc.ImagePreviewMeta, bool, error) {
+	return kongrpc.ImagePreviewMeta{}, true, nil
 }
-func (f *fakeHost) FetchNodeMediaToCache(context.Context, string, string, int64, time.Time, int64, string) (string, error) {
+func (f *fakeHost) FetchNodeMediaToCache(context.Context, pathfmt.MediaFile) (string, error) {
 	return "", nil
 }
-func (f *fakeHost) RemoteMediaStreamURL(string, string) string { return "" }
+func (f *fakeHost) RemoteMediaStreamURL(string, string) string { return f.videoURL }
+func (f *fakeHost) RemoteLightVideoURL(string, string) string  { return f.lightURL }
+func (f *fakeHost) RemoteVideoProgress(string, string) VideoProgress {
+	return f.videoLine
+}
+func (f *fakeHost) RemoteVideoLook(context.Context, string, string) (kongproto.VideoLook, bool, error) {
+	return f.videoLook, len(f.videoLook.Light) > 0, nil
+}
 func (f *fakeHost) ProxyNodeFile(_ context.Context, w http.ResponseWriter, r *http.Request, _, _ string) error {
 	http.NotFound(w, r)
 	return nil
@@ -263,8 +278,9 @@ func (f *fakeHost) ExplorerBlocks() []BlockRef {
 	}
 	return out
 }
-func (f *fakeHost) FileServerID(string, string) string { return kit.LocalServerID }
-func (f *fakeHost) SelectedProjectID() string          { return f.selectedProjectID }
+func (f *fakeHost) ServerLabel(serverID string) string          { return serverID }
+func (f *fakeHost) FileServers(string, string) (string, string) { return kit.LocalServerID, "" }
+func (f *fakeHost) SelectedProjectID() string                   { return f.selectedProjectID }
 func (f *fakeHost) FindProject(id string) (agentproto.Project, bool) {
 	p, ok := f.projects[id]
 	return p, ok
@@ -380,14 +396,15 @@ func (f *fakeHost) PostUIUpdate(fn func()) {
 		fn()
 	}
 }
-func (f *fakeHost) InvalidateAllWindows()                                            { f.invalidations++ }
-func (f *fakeHost) MainWindow() *mygo.Window                                         { return nil }
-func (f *fakeHost) OpenImagePreview(string, ui.ImageSource, int, int, int64, []byte) {}
-func (f *fakeHost) OpenVideoLightbox(VideoLightboxOpts)                              {}
-func (f *fakeHost) IsVideoLightboxPlayer(*ui.VideoPlayer) bool                       { return false }
-func (f *fakeHost) ReleaseBorrowedVideoPlayer(*ui.VideoPlayer)                       {}
-func (f *fakeHost) PauseInlineMarkdownVideo()                                        {}
-func (f *fakeHost) ProbeAudioMeta(string) AudioMeta                                  { return AudioMeta{} }
+func (f *fakeHost) InvalidateAllWindows()                        { f.invalidations++ }
+func (f *fakeHost) MainWindow() *mygo.Window                     { return nil }
+func (f *fakeHost) OpenImagePreview(view PictureView)            { f.viewer = view }
+func (f *fakeHost) OpenVideoLightbox(VideoLightboxOpts)          {}
+func (f *fakeHost) IsVideoLightboxPlayer(*ui.VideoPlayer) bool   { return false }
+func (f *fakeHost) ReleaseBorrowedVideoPlayer(*ui.VideoPlayer)   {}
+func (f *fakeHost) SwapVideoLightboxPlayer(_, _ *ui.VideoPlayer) {}
+func (f *fakeHost) PauseInlineMarkdownVideo()                    {}
+func (f *fakeHost) ProbeAudioMeta(string) AudioMeta              { return AudioMeta{} }
 func (f *fakeHost) AudioPlaybackState(source string) (bool, bool, time.Duration, time.Duration, string) {
 	active := f.audioActive && f.audioSource == source
 	return active, active, 0, 0, ""
@@ -449,7 +466,9 @@ func (f *fakeHost) ProseLineHeight() float32 {
 	}
 	return kit.DefaultProseLineHeight
 }
-func (f *fakeHost) QueueToast(string, string, string) {}
+func (f *fakeHost) QueueToast(kind, title, body string) {
+	f.toasts = append(f.toasts, kind+": "+title+": "+body)
+}
 func (f *fakeHost) AttachPanelSelectable(*ui.Context, string, kit.TextSelectionSource, ui.Element) {
 }
 func (f *fakeHost) SyncPanelEditorSelection(*ui.Context, string, kit.TextSelectionSource, *editor.State, ui.Element) {
@@ -466,4 +485,6 @@ func (f *fakeHost) DocumentTranslationMode(string) (bool, bool) {
 func (f *fakeHost) TranslateDocument(ctx context.Context, req DocumentTranslation, done func([]string, string)) {
 	f.translations = append(f.translations, fakeTranslation{ctx: ctx, req: req, done: done})
 }
-func (f *fakeHost) OpenTranslationSettings() { f.translationSettings++ }
+func (f *fakeHost) OpenTranslationSettings(serverID string) {
+	f.translationSettings = append(f.translationSettings, serverID)
+}

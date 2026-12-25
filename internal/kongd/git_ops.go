@@ -3,29 +3,22 @@
 package kongd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 const (
-	gitUntrackedInspectCap   = 200
-	gitUntrackedFileMaxBytes = 256 << 10
 	gitActionTimeout         = 45 * time.Second
 	gitMsgDiffSampleMaxBytes = 6144
 )
@@ -64,78 +57,35 @@ func resolveGitWorkspaceDir(raw string) (string, error) {
 	return p, nil
 }
 
-func runGitWithTimeout(ctx context.Context, timeout time.Duration, dir, stdinText string, args ...string) (string, string, error) {
-	gitBin, err := exec.LookPath("git")
+// detectGitDefaultBranch names the branch the remote calls its main one, or
+// else main or master, whichever exists.
+func detectGitDefaultBranch(ctx context.Context, top string) string {
+	out, err := readGit(ctx, top, "for-each-ref", "--format=%(refname) %(symref)",
+		"refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master")
 	if err != nil {
-		return "", "", err
+		return ""
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	fullArgs := make([]string, 0, len(args)+3)
-	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
-	fullArgs = append(fullArgs, args...)
-	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
-	daemonctl.HideCmdWindow(cmd)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	if stdinText != "" {
-		cmd.Stdin = strings.NewReader(stdinText)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	return stdout.String(), strings.TrimSpace(stderr.String()), err
-}
-
-func findGitRepoRoot(ctx context.Context, workspacePath string) (root string, targetPath string, ok bool) {
-	clean, err := resolveGitWorkspaceDir(workspacePath)
-	if err != nil {
-		return "", "", false
-	}
-	out, _, err := runGitWithTimeout(ctx, 4*time.Second, clean, "", "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", "", false
-	}
-	top := strings.TrimSpace(out)
-	if top == "" {
-		return "", "", false
-	}
-	return filepath.Clean(top), clean, true
-}
-
-func detectGitDefaultBranch(ctx context.Context, root, current string) string {
-	if out, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		ref := strings.TrimSpace(out)
-		ref = strings.TrimPrefix(ref, "origin/")
-		if ref != "" {
-			return ref
-		}
-	}
-	if out, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "for-each-ref", "--format=%(refname:short)",
-		"refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"); err == nil {
-		var hasMain, hasMaster bool
-		for _, line := range strings.Split(out, "\n") {
-			line = strings.TrimSpace(line)
-			switch line {
-			case "main", "origin/main":
-				hasMain = true
-			case "master", "origin/master":
-				hasMaster = true
+	found := ""
+	for line := range strings.Lines(out) {
+		ref, target, _ := strings.Cut(strings.TrimSpace(line), " ")
+		switch ref {
+		case "refs/remotes/origin/HEAD":
+			if name := strings.TrimPrefix(target, "refs/remotes/origin/"); name != "" {
+				return name
+			}
+		case "refs/heads/main", "refs/remotes/origin/main":
+			found = "main"
+		case "refs/heads/master", "refs/remotes/origin/master":
+			if found == "" {
+				found = "master"
 			}
 		}
-		if hasMain {
-			return "main"
-		}
-		if hasMaster {
-			return "master"
-		}
 	}
-	return current
+	return found
 }
 
 func detectGitRemote(ctx context.Context, root string) (hasRemote bool, preferredRemote string) {
-	out, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "remote")
+	out, err := readGit(ctx, root, "remote")
 	if err != nil {
 		return false, ""
 	}
@@ -156,386 +106,34 @@ func detectGitRemote(ctx context.Context, root string) (hasRemote bool, preferre
 	return true, remotes[0]
 }
 
-type parsedGitPorcelain struct {
-	branch   string
-	detached bool
-	unborn   bool
-	upstream string
-	ahead    int
-	behind   int
-	files    []kongrpc.FSGitFileChange
-}
-
-func parseGitStatusPorcelainV2Z(raw []byte) parsedGitPorcelain {
-	res := parsedGitPorcelain{}
-	tokens := bytes.Split(raw, []byte{0})
-	for i := 0; i < len(tokens); i++ {
-		tok := string(tokens[i])
-		if tok == "" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(tok, "# branch.oid "):
-			if strings.TrimSpace(strings.TrimPrefix(tok, "# branch.oid ")) == "(initial)" {
-				res.unborn = true
-			}
-		case strings.HasPrefix(tok, "# branch.head "):
-			head := strings.TrimSpace(strings.TrimPrefix(tok, "# branch.head "))
-			if head == "(detached)" {
-				res.detached = true
-			} else {
-				res.branch = head
-			}
-		case strings.HasPrefix(tok, "# branch.upstream "):
-			res.upstream = strings.TrimSpace(strings.TrimPrefix(tok, "# branch.upstream "))
-		case strings.HasPrefix(tok, "# branch.ab "):
-			ab := strings.TrimSpace(strings.TrimPrefix(tok, "# branch.ab "))
-			for _, field := range strings.Fields(ab) {
-				if strings.HasPrefix(field, "+") {
-					if n, err := strconv.Atoi(field[1:]); err == nil {
-						res.ahead = n
-					}
-				} else if strings.HasPrefix(field, "-") {
-					if n, err := strconv.Atoi(field[1:]); err == nil {
-						res.behind = n
-					}
-				}
-			}
-		case strings.HasPrefix(tok, "1 "):
-			fields := strings.SplitN(tok, " ", 9)
-			if len(fields) < 9 {
-				continue
-			}
-			xy := fields[1]
-			path := filepath.ToSlash(fields[8])
-			st, staged, unstaged := classifyPorcelainXY(xy)
-			res.files = append(res.files, kongrpc.FSGitFileChange{
-				Path:     path,
-				Status:   st,
-				Staged:   staged,
-				Unstaged: unstaged,
-			})
-		case strings.HasPrefix(tok, "2 "):
-			fields := strings.SplitN(tok, " ", 10)
-			if len(fields) < 10 {
-				continue
-			}
-			xy := fields[1]
-			path := filepath.ToSlash(fields[9])
-			var origPath string
-			if i+1 < len(tokens) {
-				i++
-				origPath = filepath.ToSlash(string(tokens[i]))
-			}
-			st, staged, unstaged := classifyPorcelainXY(xy)
-			if st == "M" && strings.HasPrefix(fields[8], "R") {
-				st = "R"
-			}
-			res.files = append(res.files, kongrpc.FSGitFileChange{
-				Path:     path,
-				OldPath:  origPath,
-				Status:   st,
-				Staged:   staged,
-				Unstaged: unstaged,
-			})
-		case strings.HasPrefix(tok, "u "):
-			fields := strings.SplitN(tok, " ", 11)
-			if len(fields) < 11 {
-				continue
-			}
-			res.files = append(res.files, kongrpc.FSGitFileChange{
-				Path:     filepath.ToSlash(fields[10]),
-				Status:   "C",
-				Staged:   true,
-				Unstaged: true,
-			})
-		case strings.HasPrefix(tok, "? "):
-			path := filepath.ToSlash(tok[2:])
-			if path != "" {
-				res.files = append(res.files, kongrpc.FSGitFileChange{
-					Path:     path,
-					Status:   "U",
-					Unstaged: true,
-				})
-			}
-		}
-	}
-	return res
-}
-
-func classifyPorcelainXY(xy string) (status string, staged, unstaged bool) {
-	var x, y byte = '.', '.'
-	if len(xy) >= 1 {
-		x = xy[0]
-	}
-	if len(xy) >= 2 {
-		y = xy[1]
-	}
-	staged = x != '.' && x != '?'
-	unstaged = y != '.' && y != '?'
-	switch {
-	case x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D'):
-		status = "C"
-	case x == 'R' || y == 'R':
-		status = "R"
-	case x == 'A' || y == 'A':
-		status = "A"
-	case x == 'D' || y == 'D':
-		status = "D"
-	default:
-		status = "M"
-	}
-	return status, staged, unstaged
-}
-
-type numstatEntry struct {
-	additions int
-	deletions int
-	binary    bool
-}
-
-func parseGitNumstatZ(raw []byte) map[string]numstatEntry {
-	out := make(map[string]numstatEntry)
-	tokens := bytes.Split(raw, []byte{0})
-	for i := 0; i < len(tokens); i++ {
-		tok := string(tokens[i])
-		if tok == "" {
-			continue
-		}
-		parts := strings.SplitN(tok, "\t", 3)
-		if len(parts) < 3 {
-			continue
-		}
-		var entry numstatEntry
-		if parts[0] == "-" || parts[1] == "-" {
-			entry.binary = true
-		} else {
-			entry.additions, _ = strconv.Atoi(parts[0])
-			entry.deletions, _ = strconv.Atoi(parts[1])
-		}
-		path := filepath.ToSlash(parts[2])
-		if path == "" && i+2 < len(tokens) {
-			// -z rename format: "<add>\t<del>\t\0<oldPath>\0<newPath>\0"
-			i += 2
-			path = filepath.ToSlash(string(tokens[i]))
-		}
-		if path != "" {
-			out[path] = entry
-		}
-	}
-	return out
-}
-
-func countUntrackedFileLines(absPath string) (lines int, binary bool) {
-	f, err := os.Open(absPath)
-	if err != nil {
-		return 0, false
-	}
-	defer f.Close()
-	buf := make([]byte, gitUntrackedFileMaxBytes)
-	n, err := io.ReadFull(f, buf)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return 0, false
-	}
-	data := buf[:n]
-	if len(data) == 0 {
-		return 0, false
-	}
-	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return 0, true
-	}
-	c := bytes.Count(data, []byte{'\n'})
-	if data[len(data)-1] != '\n' {
-		c++
-	}
-	return c, false
-}
-
-func resolveEffectiveDiffBase(ctx context.Context, root, requestedBase string, unborn bool) (effectiveBase, diffTarget string) {
-	base := strings.TrimSpace(requestedBase)
-	if unborn {
-		return "", ""
-	}
-	if base == "" || base == "HEAD" {
-		return "HEAD", "HEAD"
-	}
-	if _, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		return "HEAD", "HEAD"
-	}
-	if mb, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "merge-base", base, "HEAD"); err == nil {
-		if sha := strings.TrimSpace(mb); sha != "" {
-			return base, sha
-		}
-	}
-	return base, base
-}
-
-// GitSummary returns branch, ahead/behind, per-file status/numstat, and total line delta for a repo.
-func GitSummary(ctx context.Context, workspacePath, baseRef string) (kongrpc.FSGitSummaryOutput, error) {
-	cleanDir, dirErr := resolveGitWorkspaceDir(workspacePath)
-	var fileScripts []kongrpc.FSFileScriptItem
-	if dirErr == nil {
-		fileScripts = DiscoverWorkspaceFileScripts(cleanDir)
-	}
-	root, _, ok := findGitRepoRoot(ctx, workspacePath)
-	if !ok {
-		return kongrpc.FSGitSummaryOutput{IsRepo: false, FileScripts: fileScripts}, nil
-	}
-	if len(fileScripts) == 0 && root != "" && root != cleanDir {
-		fileScripts = DiscoverWorkspaceFileScripts(root)
-	}
-
-	porcelain, _, err := runBoundedGit(ctx, root, "status", "--porcelain=v2", "--branch", "-uall", "-z")
-	if err != nil {
-		return kongrpc.FSGitSummaryOutput{IsRepo: true, Root: root, FileScripts: fileScripts}, nil
-	}
-	st := parseGitStatusPorcelainV2Z(porcelain)
-	defBranch := detectGitDefaultBranch(ctx, root, st.branch)
-	hasRemote := st.upstream != ""
-	if !hasRemote {
-		hasRemote, _ = detectGitRemote(ctx, root)
-	}
-	_, ghErr := exec.LookPath("gh")
-
-	effectiveBase, diffTarget := resolveEffectiveDiffBase(ctx, root, baseRef, st.unborn)
-
-	numstats := make(map[string]numstatEntry)
-	if st.unborn {
-		if ns, _, err := runBoundedGit(ctx, root, "diff", "--cached", "--numstat", "-z"); err == nil {
-			numstats = parseGitNumstatZ(ns)
-		}
-	} else if diffTarget != "" {
-		if ns, _, err := runBoundedGit(ctx, root, "diff", "--numstat", "--no-ext-diff", "-z", diffTarget); err == nil {
-			numstats = parseGitNumstatZ(ns)
-		}
-	}
-
-	filesByPath := make(map[string]*kongrpc.FSGitFileChange, len(st.files))
-	files := make([]kongrpc.FSGitFileChange, 0, len(st.files))
-	untrackedInspected := 0
-
-	for _, f := range st.files {
-		entry := f
-		if entry.Status == "U" {
-			if untrackedInspected < gitUntrackedInspectCap {
-				untrackedInspected++
-				lines, bin := countUntrackedFileLines(filepath.Join(root, filepath.FromSlash(entry.Path)))
-				entry.Additions = lines
-				entry.Binary = bin
-			}
-		} else if ns, ok := numstats[entry.Path]; ok {
-			entry.Additions = ns.additions
-			entry.Deletions = ns.deletions
-			entry.Binary = ns.binary
-		}
-		files = append(files, entry)
-		filesByPath[entry.Path] = &files[len(files)-1]
-	}
-
-	// Include committed branch diffs when comparing against a base ref other than HEAD.
-	if diffTarget != "" && effectiveBase != "" && effectiveBase != "HEAD" {
-		if nsRaw, _, err := runBoundedGit(ctx, root, "diff", "--name-status", "--no-ext-diff", "-z", diffTarget); err == nil {
-			tokens := bytes.Split(nsRaw, []byte{0})
-			for i := 0; i < len(tokens); i++ {
-				code := string(tokens[i])
-				if code == "" || i+1 >= len(tokens) {
-					continue
-				}
-				i++
-				p := filepath.ToSlash(string(tokens[i]))
-				var oldP string
-				if (strings.HasPrefix(code, "R") || strings.HasPrefix(code, "C")) && i+1 < len(tokens) {
-					i++
-					oldP = p
-					p = filepath.ToSlash(string(tokens[i]))
-				}
-				if _, exists := filesByPath[p]; exists {
-					continue
-				}
-				status := "M"
-				switch {
-				case strings.HasPrefix(code, "A"):
-					status = "A"
-				case strings.HasPrefix(code, "D"):
-					status = "D"
-				case strings.HasPrefix(code, "R"):
-					status = "R"
-				}
-				ns := numstats[p]
-				fc := kongrpc.FSGitFileChange{
-					Path:      p,
-					OldPath:   oldP,
-					Status:    status,
-					Additions: ns.additions,
-					Deletions: ns.deletions,
-					Binary:    ns.binary,
-				}
-				files = append(files, fc)
-				filesByPath[p] = &files[len(files)-1]
-			}
-		}
-	}
-
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].Path < files[j].Path
-	})
-
-	totalAdd, totalDel := 0, 0
-	hasStaged := false
-	for _, f := range files {
-		totalAdd += f.Additions
-		totalDel += f.Deletions
-		if f.Staged {
-			hasStaged = true
-		}
-	}
-
-	branchLabel := st.branch
-	if st.detached && branchLabel == "" {
-		if short, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "rev-parse", "--short", "HEAD"); err == nil {
-			branchLabel = "detached@" + strings.TrimSpace(short)
-		} else {
-			branchLabel = "HEAD"
-		}
-	}
-
-	return kongrpc.FSGitSummaryOutput{
-		IsRepo:         true,
-		Root:           root,
-		Branch:         branchLabel,
-		Detached:       st.detached,
-		Upstream:       st.upstream,
-		Ahead:          st.ahead,
-		Behind:         st.behind,
-		DefaultBranch:  defBranch,
-		EffectiveBase:  effectiveBase,
-		TotalAdditions: totalAdd,
-		TotalDeletions: totalDel,
-		ChangedFiles:   len(files),
-		HasStaged:      hasStaged,
-		HasRemote:      hasRemote,
-		HasGH:          ghErr == nil,
-		Files:          files,
-		FileScripts:    fileScripts,
-	}, nil
-}
-
 // GitBranches lists local and remote branches sorted by most recent commit.
 func GitBranches(ctx context.Context, workspacePath string) (kongrpc.FSGitBranchesOutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, workspacePath)
 	if !ok {
-		return kongrpc.FSGitBranchesOutput{IsRepo: false}, nil
+		return kongrpc.FSGitBranchesOutput{}, ctx.Err()
 	}
-	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
-	current := strings.TrimSpace(curOut)
-	defaultBranch := detectGitDefaultBranch(ctx, root, current)
-	wtByBranch := mapWorktreesByBranch(ctx, root)
-
-	raw, _, err := runBoundedGit(ctx, root, "for-each-ref", "--sort=-committerdate",
-		"--format=%(refname:short)%09%(HEAD)%09%(upstream:short)%09%(committerdate:unix)%09%(refname)%09%(contents:subject)",
-		"refs/heads", "refs/remotes")
-	if err != nil {
-		return kongrpc.FSGitBranchesOutput{IsRepo: true, Root: root, Current: current}, nil
+	var (
+		looks         sync.WaitGroup
+		current       string
+		defaultBranch string
+		wtByBranch    map[string]string
+		raw           []byte
+		listErr       error
+	)
+	looks.Go(func() { current, _ = readGit(ctx, root, "branch", "--show-current") })
+	looks.Go(func() { defaultBranch = detectGitDefaultBranch(ctx, root) })
+	looks.Go(func() { wtByBranch = mapWorktreesByBranch(ctx, root) })
+	looks.Go(func() {
+		raw, _, listErr = runBoundedGit(ctx, root, "for-each-ref", "--sort=-committerdate",
+			"--format=%(refname:short)%09%(HEAD)%09%(upstream:short)%09%(committerdate:unix)%09%(refname)%09%(contents:subject)",
+			"refs/heads", "refs/remotes")
+	})
+	looks.Wait()
+	if listErr != nil {
+		return kongrpc.FSGitBranchesOutput{IsRepo: true, Root: root, Current: current}, ctx.Err()
+	}
+	if defaultBranch == "" {
+		defaultBranch = current
 	}
 
 	var branches []kongrpc.FSGitBranchItem
@@ -586,7 +184,7 @@ func GitBranches(ctx context.Context, workspacePath string) (kongrpc.FSGitBranch
 
 func mapWorktreesByBranch(ctx context.Context, root string) map[string]string {
 	out := make(map[string]string)
-	raw, _, err := runGitWithTimeout(ctx, 3*time.Second, root, "", "worktree", "list", "--porcelain")
+	raw, err := readGit(ctx, root, "worktree", "list", "--porcelain")
 	if err != nil {
 		return out
 	}
@@ -628,7 +226,7 @@ func (s *Server) checkoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput
 
 	// Fetch PR head from origin (works with local bare remotes too).
 	if _, stderr, err := runGitWithTimeout(ctx, 25*time.Second, root, "", "fetch", "--force", "origin", fetchSpec); err != nil {
-		if _, _, verifyErr := runGitWithTimeout(ctx, 2*time.Second, root, "", "show-ref", "--verify", "--quiet", remoteRef); verifyErr != nil {
+		if _, verifyErr := readGit(ctx, root, "show-ref", "--verify", "--quiet", remoteRef); verifyErr != nil {
 			msg := strings.TrimSpace(stderr)
 			if msg == "" {
 				msg = err.Error()
@@ -696,19 +294,23 @@ func (s *Server) checkoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput
 // safeRefreshWorktreeToRef tries fast-forward merge first; if diverged, verifies the worktree
 // has no staged/dirty changes, saves a backup ref refs/kong/pre-refresh/<branch>-<ts>, and applies git reset --merge.
 func safeRefreshWorktreeToRef(ctx context.Context, wtPath, branch, targetRef string) (bool, error) {
-	headBefore, _, _ := runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "rev-parse", "HEAD")
-	targetSHA, _, err := runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "rev-parse", targetRef)
+	headBefore, _ := readGit(ctx, wtPath, "rev-parse", "HEAD")
+	targetSHA, err := readGit(ctx, wtPath, "rev-parse", targetRef)
 	if err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(headBefore) == strings.TrimSpace(targetSHA) {
+	if headBefore == targetSHA {
 		return false, nil
 	}
 	if _, _, err := runGitWithTimeout(ctx, 10*time.Second, wtPath, "", "merge", "--ff-only", targetRef); err == nil {
 		return true, nil
 	}
 	// Refuse non-FF reset --merge if the worktree has uncommitted or staged edits so work is never discarded.
-	if stOut, _, stErr := runGitWithTimeout(ctx, 3*time.Second, wtPath, "", "status", "--porcelain", "--untracked-files=no"); stErr == nil && strings.TrimSpace(stOut) != "" {
+	dirty, err := readGit(ctx, wtPath, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return false, fmt.Errorf("cannot tell whether worktree %s has uncommitted changes: %w", wtPath, err)
+	}
+	if dirty != "" {
 		return false, fmt.Errorf("cannot refresh diverged PR worktree %s with uncommitted tracked/staged changes", wtPath)
 	}
 	backupRef := fmt.Sprintf("refs/kong/pre-refresh/%s-%d", strings.ReplaceAll(branch, "/", "-"), time.Now().Unix())
@@ -732,13 +334,13 @@ func GitCheckout(ctx context.Context, in kongrpc.FSGitCheckoutInput) (kongrpc.FS
 	targetCheck := branch
 	if !in.Create && strings.Contains(branch, "/") {
 		// Remote tracking branch checkout maps origin/foo -> foo if checking out local branch.
-		if _, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "show-ref", "--verify", "--quiet", "refs/remotes/"+branch); err == nil {
+		if _, err := readGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/remotes/"+branch); err == nil {
 			if _, short, ok := strings.Cut(branch, "/"); ok && short != "" {
 				targetCheck = short
 			}
 		}
 	}
-	if _, stderr, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "check-ref-format", "--branch", targetCheck); err != nil {
+	if _, stderr, err := runGitWithTimeout(ctx, gitReadTimeout, root, "", "check-ref-format", "--branch", targetCheck); err != nil {
 		if stderr != "" {
 			return kongrpc.FSGitCheckoutOutput{}, errors.New(stderr)
 		}
@@ -753,7 +355,7 @@ func GitCheckout(ctx context.Context, in kongrpc.FSGitCheckoutInput) (kongrpc.FS
 		}
 	} else if targetCheck != branch {
 		// Check if local branch already exists; if so, check it out directly.
-		if _, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "show-ref", "--verify", "--quiet", "refs/heads/"+targetCheck); err == nil {
+		if _, err := readGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+targetCheck); err == nil {
 			args = []string{"checkout", targetCheck}
 		} else {
 			args = []string{"checkout", "--track", branch}
@@ -773,8 +375,7 @@ func GitCheckout(ctx context.Context, in kongrpc.FSGitCheckoutInput) (kongrpc.FS
 		}
 		return kongrpc.FSGitCheckoutOutput{}, errors.New(msg)
 	}
-	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
-	finalBranch := strings.TrimSpace(curOut)
+	finalBranch, _ := readGit(ctx, root, "branch", "--show-current")
 	if finalBranch == "" {
 		finalBranch = targetCheck
 	}
@@ -789,7 +390,7 @@ func GitCheckout(ctx context.Context, in kongrpc.FSGitCheckoutInput) (kongrpc.FS
 func GitDiff(ctx context.Context, in kongrpc.FSGitDiffInput) (kongrpc.FSGitDiffOutput, error) {
 	root, targetPath, ok := findGitRepoRoot(ctx, in.Path)
 	if !ok {
-		return kongrpc.FSGitDiffOutput{IsRepo: false}, nil
+		return kongrpc.FSGitDiffOutput{}, ctx.Err()
 	}
 
 	relFile := strings.TrimSpace(in.File)
@@ -817,52 +418,62 @@ func GitDiff(ctx context.Context, in kongrpc.FSGitDiffInput) (kongrpc.FSGitDiffO
 		relFile = filepath.ToSlash(relFile)
 	}
 
-	baseRef := strings.TrimSpace(in.BaseRef)
-	if baseRef != "" || in.IncludeUntracked {
-		// Check if the specific requested file is untracked and synthesize a unified diff.
-		if relFile != "" && in.IncludeUntracked && !in.Staged {
-			if _, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "ls-files", "--error-unmatch", "--", relFile); err != nil {
-				if synth, synthOK := synthesizeUntrackedUnifiedDiff(root, relFile); synthOK {
-					return kongrpc.FSGitDiffOutput{
-						IsRepo: true,
-						Root:   root,
-						Diff:   synth,
-					}, nil
-				}
-			}
+	var (
+		looks     sync.WaitGroup
+		untracked bool
+		diff      []byte
+		truncated bool
+		err       error
+	)
+	if relFile != "" && in.IncludeUntracked && !in.Staged {
+		looks.Go(func() {
+			_, notListed := readGit(ctx, root, "ls-files", "--error-unmatch", "--", relFile)
+			untracked = notListed != nil
+		})
+	}
+	looks.Go(func() {
+		diff, truncated, err = readGitDiff(ctx, root, in.Staged, strings.TrimSpace(in.BaseRef), relFile)
+	})
+	looks.Wait()
+
+	out := kongrpc.FSGitDiffOutput{IsRepo: true, Root: root}
+	if untracked && ctx.Err() == nil {
+		if synth, ok := synthesizeUntrackedUnifiedDiff(root, relFile); ok {
+			out.Diff = synth
+			return out, nil
 		}
 	}
-
-	unborn := false
-	if _, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
-		unborn = true
-	}
-
-	args := []string{"diff", "--no-color", "--no-ext-diff"}
-	if in.Staged {
-		args = append(args, "--cached")
-	} else if baseRef != "" {
-		if unborn {
-			args = append(args, "--cached")
-		} else {
-			_, diffTarget := resolveEffectiveDiffBase(ctx, root, baseRef, false)
-			if diffTarget != "" {
-				args = append(args, diffTarget)
-			}
-		}
-	}
-	if relFile != "" {
-		args = append(args, "--", relFile)
-	}
-
-	diffBytes, truncated, err := runBoundedGit(ctx, root, args...)
 	if err != nil {
 		return kongrpc.FSGitDiffOutput{}, err
 	}
-	return kongrpc.FSGitDiffOutput{
-		IsRepo:    true,
-		Root:      root,
-		Diff:      string(diffBytes),
-		Truncated: truncated,
-	}, nil
+	out.Diff, out.Truncated = string(diff), truncated
+	return out, nil
+}
+
+// readGitDiff returns the changes of a file, or of all files, since a base.
+func readGitDiff(ctx context.Context, root string, staged bool, baseRef, file string) ([]byte, bool, error) {
+	diff := func(what ...string) ([]byte, bool, error) {
+		args := append([]string{"diff", "--no-color", "--no-ext-diff"}, what...)
+		if file != "" {
+			args = append(args, "--", file)
+		}
+		return runBoundedGit(ctx, root, args...)
+	}
+	switch {
+	case staged:
+		return diff("--cached")
+	case baseRef == "":
+		return diff()
+	}
+	commit := resolveGitBase(ctx, root, baseRef).commit
+	if commit == "" {
+		commit = "HEAD"
+	}
+	out, truncated, err := diff(commit)
+	if err != nil {
+		if _, noCommit := readGit(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); noCommit != nil {
+			return diff("--cached")
+		}
+	}
+	return out, truncated, err
 }

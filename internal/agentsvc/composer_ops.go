@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -28,15 +27,7 @@ const (
 	shallowWalkMaxDepth    = 3
 	shallowWalkMaxVisited  = 64
 	skillsListWaitTimeout  = 15 * time.Second
-	fuzzySearchWaitTimeout = 10 * time.Second
 )
-
-type inFlightFileSearch struct {
-	seq    uint64
-	cancel context.CancelFunc
-}
-
-var searchSeq atomic.Uint64
 
 func isRemoteAudioHint(rawURL, mimeType string) bool {
 	lowerURL := strings.ToLower(strings.TrimSpace(rawURL))

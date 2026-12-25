@@ -73,8 +73,9 @@ type DevicePlacementOptions struct {
 	HideLocalDevice bool
 	LocalHostID     string // Real host ID of the machine running this UI.
 	// OnSetUp asks a device for the file access it lacks.
-	OnSetUp          func(serverID string)
-	OnRefreshDevices func()
+	OnSetUp func(serverID string)
+	// OnCheckAgain asks a device whether it has that access by now.
+	OnCheckAgain func(serverID string)
 }
 
 // DevicePlacementRunner is where the chat runs when that is not the
@@ -196,6 +197,7 @@ func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales
 		})
 		if card := selectedRemotePlacementCard(choices); card != nil {
 			renderDevicePlacementWarning(c, key, p, tx, card, options, placementWarningState{
+				serverID:  state.Target(),
 				disabled:  disabled,
 				setupBusy: state.MountSetupBusy,
 				setupErr:  state.MountSetupErr,
@@ -428,6 +430,7 @@ func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, tx locale
 // shows besides the device itself: whether its buttons can be used, and why
 // the last tap on one of them did nothing.
 type placementWarningState struct {
+	serverID  string
 	disabled  bool
 	setupBusy bool
 	setupErr  string
@@ -458,9 +461,9 @@ func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx local
 		ui.Text(c, detail).FontSize(FontLabel).TextColor(p.Warning)
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 			devName := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname)
-			if refresh && options.OnRefreshDevices != nil {
+			if refresh && options.OnCheckAgain != nil {
 				SettingsButton(c, key+"-refresh-fskit", p, tx.DevicePlacementRefreshStatus()).Disabled(disabled).
-					OnClick(options.OnRefreshDevices)
+					OnClick(func() { options.OnCheckAgain(state.serverID) })
 			}
 			if state.setupBusy {
 				waitingFor := devName

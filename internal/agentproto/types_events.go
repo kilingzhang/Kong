@@ -111,6 +111,9 @@ type TurnItem struct {
 	FreshContext        bool                        `json:"fresh_context,omitempty"`
 	DetailTruncated     bool                        `json:"detail_truncated,omitempty"`
 	HasDetail           bool                        `json:"has_detail,omitempty"`
+	// FoundCount is what a search matched or a listing holds, for a step whose
+	// output was left out.
+	FoundCount int `json:"found_count,omitempty"`
 	// ClientMessageID is the client_message_id of the send that started this
 	// turn, on its opening user item. A client matches it to its own copy of
 	// the message (optimistic bubble or outbox entry) and shows one.
@@ -147,9 +150,14 @@ type HydrateTurn struct {
 	// carries its prompt and newest steps: the ID of the oldest step carried,
 	// before which the rest load.
 	EarlierStepsBefore string `json:"earlier_steps_before,omitempty"`
+	// ItemCount is how many items such a turn has in all.
+	ItemCount int `json:"item_count,omitempty"`
 	// Anchor is nil when the agent did not report the turn's position.
 	Anchor *NativeAnchor `json:"anchor,omitempty"`
 }
+
+// WholeCount is how many items the turn has, carried or not.
+func (t HydrateTurn) WholeCount() int { return max(t.ItemCount, len(t.Items)) }
 
 // PromptSuggestion holds a predicted next user message tied to a completed turn.
 type PromptSuggestion struct {

@@ -189,7 +189,11 @@ func (h *terminalHost) CloseBlock(blockID string) bool {
 }
 func (h *terminalHost) CanCloseAnyBlock() bool {
 	wl := h.a.wsCtrl().EnsureLayout()
-	return len(wl.Blocks)-len(kit.LeafBlockIDsInWindow(wl.BotsWindow())) > 1 || len(wl.SessionWindows()) > 1
+	others := 0
+	for _, side := range []string{kit.WindowKindBots, kit.WindowKindTasks, kit.WindowKindSchedules} {
+		others += len(kit.LeafBlockIDsInWindow(wl.SideWindow(side)))
+	}
+	return len(wl.Blocks)-others > 1 || len(wl.SessionWindows()) > 1
 }
 func (h *terminalHost) RemoveStashedPane(blockID string) {
 	_, stashKey, stash := h.a.findTerminalBlock(blockID)
@@ -511,6 +515,17 @@ func (a *app) initTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlock) {
 		}
 	}
 	a.initTerminalBlockContextDefaults(blk, anchorBlk)
+}
+
+// initTerminalBlockOn starts a chat's terminal in the home folder of serverID,
+// a computer that does not have the project.
+func (a *app) initTerminalBlockOn(blk *UIBlock, serverID string) {
+	blk.ServerID, blk.ProjectID = kit.NormalizeServerID(serverID), ""
+	cwd := ""
+	if a.gwMgr().CanOpenInLocalHostShell(blk.ServerID) {
+		cwd, _ = os.UserHomeDir()
+	}
+	a.setTerminalBlockCwd(blk, cwd)
 }
 
 func (a *app) openNewTerminalInWorkspace(mode, direction string) string {

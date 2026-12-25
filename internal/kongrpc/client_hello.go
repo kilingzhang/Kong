@@ -1,6 +1,7 @@
 package kongrpc
 
 import (
+	"slices"
 	"strings"
 
 	"kong/internal/kongproto"
@@ -32,6 +33,18 @@ func (c *Client) peerHello(node string) (kongproto.Hello, bool) {
 		}
 	}
 	return kongproto.Hello{}, false
+}
+
+// Introduction returns how the server introduced itself in its latest welcome:
+// its hello and what it can do. It reports false while the client is not
+// connected.
+func (c *Client) Introduction() (hello kongproto.Hello, features []string, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.connected || c.hello == nil {
+		return kongproto.Hello{}, nil, false
+	}
+	return *c.hello, slices.Clone(c.features), true
 }
 
 // peerServes reports whether the device a request to node goes to serves

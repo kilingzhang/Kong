@@ -357,7 +357,7 @@ func (w *Controller) renderMinimizedFloatDock(
 	})
 }
 
-func (w *Controller) WorkspaceLayoutView(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, shown float32) {
+func (w *Controller) WorkspaceLayoutView(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, titleRoom float32) {
 	tx := w.host.Tx(c)
 	wl := w.EnsureLayout()
 	win := wl.ActiveWindow()
@@ -414,7 +414,7 @@ func (w *Controller) WorkspaceLayoutView(c *ui.Context, t *ui.Theme, p kit.Palet
 			}
 			spec := leafPaneRenderSpec{
 				t: t, p: p, m: m, wl: wl, win: win, layer: tiled,
-				h: h, shown: shown, availW: tiledW,
+				h: h, titleRoom: titleRoom, availW: tiledW,
 				isTopLeft: true, isTopRight: true, isTopRow: true, isSingleInLayer: len(tiledIDs) <= 1,
 			}
 			w.renderWorkspaceTiledSinglePane(c, canvasEl, spec, tiledIDs, singleVisibleID, primaryID)
@@ -596,10 +596,10 @@ func (w *Controller) renderFloatingLayer(c *ui.Context, args FloatingLayerRender
 		ui.Box(c.Key("float-body-" + fl.ID)).Grow(1).MinHeight(0).Children(func() {
 			if win.ZoomedBlockID != "" && slices.Contains(floatIDs, win.ZoomedBlockID) {
 				if blk := wl.Blocks[win.ZoomedBlockID]; blk != nil {
-					w.RenderLeafBlock(c, leafPaneRenderSpec{t: t, p: p, m: m, wl: wl, win: win, layer: fl, h: 0, shown: 1, availW: floatW, isTopLeft: false, isTopRight: false, isTopRow: false, isSingleInLayer: len(floatIDs) <= 1}, blk)
+					w.RenderLeafBlock(c, leafPaneRenderSpec{t: t, p: p, m: m, wl: wl, win: win, layer: fl, h: 0, availW: floatW, isTopLeft: false, isTopRight: false, isTopRow: false, isSingleInLayer: len(floatIDs) <= 1}, blk)
 				}
 			} else {
-				w.renderSplitNode(c, leafPaneRenderSpec{t: t, p: p, m: m, wl: wl, win: win, layer: fl, h: 0, shown: 1, availW: floatW, isSingleInLayer: len(floatIDs) <= 1}, fl.Layout)
+				w.renderSplitNode(c, leafPaneRenderSpec{t: t, p: p, m: m, wl: wl, win: win, layer: fl, h: 0, availW: floatW, isSingleInLayer: len(floatIDs) <= 1}, fl.Layout)
 			}
 		})
 	})

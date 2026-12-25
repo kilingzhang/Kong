@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"kong/internal/agentproto"
@@ -32,10 +34,6 @@ func (c *draftSyncGatewayClient) DialRaw(context.Context) (net.Conn, error) {
 	return nil, nil
 }
 func (c *draftSyncGatewayClient) PrepareNodeHTTPRequest(*http.Request) {}
-func (c *draftSyncGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
-	return kongrpc.BootstrapOutput{}, nil
-}
-
 func (c *draftSyncGatewayClient) CallNode(ctx context.Context, nodeID, method string, params, out any) error {
 	raw, err := c.CallNodeRaw(ctx, nodeID, method, params)
 	if err != nil {
@@ -124,10 +122,9 @@ func TestComposerDraftOfflineRequeueAndSyncFlush(t *testing.T) {
 	st := &ctrl.State.ComposerDrafts
 	st.WriteMu.Lock()
 	stillPending := st.PendingKeys["sess:sess-1"]
-	dirty := st.Dirty
 	st.WriteMu.Unlock()
-	if !stillPending || !dirty {
-		t.Fatalf("expected failed draft.put re-queued (pending=%v dirty=%v)", stillPending, dirty)
+	if !stillPending {
+		t.Fatal("a draft that could not be saved was forgotten")
 	}
 
 	ctrl.FlushPendingComposerDraftsForServer(gateway.LocalServerID)
@@ -182,4 +179,109 @@ func TestMarkReadAndDismissWarningRollbackOnRPCError(t *testing.T) {
 	if len(host.toasts) == 0 || !errors.Is(host.toasts[len(host.toasts)-1], wantErr) {
 		t.Fatalf("expected error toast after warning dismiss rollback, got %v", host.toasts)
 	}
+}
+
+// draftSaveGateway saves the drafts of this computer at once. Another computer
+// answers when the test says so and, like any request, regardless of the
+// caller's time limit.
+type draftSaveGateway struct {
+	gateway.Client
+	saved  chan string
+	answer chan error
+}
+
+func (*draftSaveGateway) Connected() bool            { return true }
+func (*draftSaveGateway) RawClient() *kongrpc.Client { return nil }
+func (*draftSaveGateway) HostID() string             { return "entry" }
+func (g *draftSaveGateway) CallNode(_ context.Context, node, _ string, params, _ any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Draft agentproto.ComposerDraft `json:"draft"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return err
+	}
+	g.saved <- node + ": " + in.Draft.Draft
+	if node == "" {
+		return nil
+	}
+	return <-g.answer
+}
+
+// runningGatewayHost is that of an app that is up, not of a headless test.
+type runningGatewayHost struct{ fakeGatewayHost }
+
+func (runningGatewayHost) IsRuntimeReady() bool { return true }
+
+func TestOneSilentComputerHoldsUpOnlyItsOwnDrafts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, rt := prefs.Default(), gateway.NewRuntime()
+		backend := &draftSaveGateway{saved: make(chan string, 16), answer: make(chan error)}
+		rt.Client = backend
+		rt.Nodes = map[string]*gateway.MeshNodeState{"box": {Connected: true}}
+		host := newFakeChatHost()
+		host.runtimeReady = true
+		a := New(host, gateway.NewManager(gateway.ManagerConfig{RT: &rt, Prefs: &p, Host: runningGatewayHost{}}), &rt, &p)
+		change := func(sessionID, text string) {
+			t.Helper()
+			key := agentchat.SessionDraftKey(sessionID)
+			if !a.SetPersistedComposerDraft(key, agentchat.PersistedDraft{Key: key, SessionID: sessionID, Draft: text}, true) {
+				t.Fatalf("no change for %s", sessionID)
+			}
+		}
+		arrived := func(want ...string) {
+			t.Helper()
+			synctest.Wait()
+			var got []string
+			for len(backend.saved) > 0 {
+				got = append(got, <-backend.saved)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("saved %q, want %q", got, want)
+			}
+		}
+		// quits saves everything as the app does before it ends.
+		quits := func(want time.Duration) {
+			t.Helper()
+			start := time.Now()
+			a.FlushComposerDraftsSync(1500 * time.Millisecond)
+			if took := time.Since(start); took < want || took > want+10*time.Millisecond {
+				t.Fatalf("quitting took %v, want %v", took, want)
+			}
+		}
+
+		change("s1", "here")
+		change("@box/s1", "there")
+		quits(1500 * time.Millisecond)
+		arrived(": here", "box: there")
+
+		// The other computer still says nothing.
+		change("s1", "here, more")
+		a.FlushComposerDraftsAsync()
+		arrived(": here, more")
+		change("@box/s1", "there, more")
+		a.FlushComposerDraftsAsync()
+		arrived()
+		backend.answer <- nil
+		arrived("box: there, more")
+
+		// A save on its way is waited for.
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			backend.answer <- errors.New("out of reach")
+		}()
+		quits(300 * time.Millisecond)
+
+		// What could not be saved is sent when the computer is back.
+		a.FlushPendingComposerDraftsForServer("box")
+		arrived("box: there, more")
+		backend.answer <- nil
+		quits(0)
+		a.FlushPendingComposerDraftsForServer("box")
+		arrived()
+	})
 }

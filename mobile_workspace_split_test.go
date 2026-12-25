@@ -676,7 +676,7 @@ func TestPhoneTapWindowsRemoteInlineCodeFileOpensPreview(t *testing.T) {
 	gw.bootstrap.MeshNodes = append(gw.bootstrap.MeshNodes, kongrpc.MeshNodeSummary{
 		ID:        remoteSID,
 		HostID:    "hostid:win-magic",
-		Label:     "07-magic",
+		Label:     "win-pc",
 		Online:    true,
 		LinkState: "up",
 	})

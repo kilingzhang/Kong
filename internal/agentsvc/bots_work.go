@@ -30,7 +30,7 @@ const (
 	// bot to move the rest out of the way, and botBusyAgain how often it repeats.
 	botBusyAfter = time.Minute
 	botBusyAgain = 5 * time.Minute
-	botBusyNote  = "This is Kong, not the user. You have been busy in this chat for a while, and the user can only reach you between your steps. If you are nearly done, finish. If not, hand over what is left now: work to a session with session_start, a long command to service_start. Then say in a sentence what goes on there and end your turn. Kong wakes you when it ends."
+	botBusyNote  = "This is Kong, not the user. You have been busy in this chat for a while, and the user can only reach you between your steps. If you are nearly done, finish. If not, hand over what is left now: work to a session with session_start, a long command to service_start. Then say in a sentence what goes on there and end your turn. They get what the session writes last; Kong wakes you when a command ends."
 )
 
 // botSteerNote goes to the bot with a message that finds it at work.
@@ -80,37 +80,25 @@ func (s *Service) tendBusyChats() time.Duration {
 // the bot, in the middle of what the bot was doing, without a bot's tools.
 var errForkedBot = errors.New("a bot's chat cannot be copied. Start the session fresh, and put everything it needs to know in the prompt")
 
-// wakeHome is the session that hears how work ends when caller starts it:
-// caller itself, or the bot's chat for work started where the bot woke on its
-// own, as only the chat goes on.
-func (s *Service) wakeHome(caller agentproto.Session) string {
-	if caller.IsBotCheckIn() {
-		if b, ok := s.Bot(caller.BotID); ok {
-			return b.ChatSessionID
-		}
-	}
-	return caller.ID
-}
-
-// homeOf is wakeHome of a caller here or on another computer, with that
-// computer, empty for this one.
+// homeOf is the session that hears how work ends when caller starts it, and
+// the computer it is on, empty for this one.
 func (s *Service) homeOf(ctx context.Context, caller agentproto.Session) (device, sessionID string) {
 	if from := callFromElsewhere(ctx); from != nil {
 		return from.Device, from.Home
 	}
-	return "", s.wakeHome(caller)
+	return "", caller.ID
 }
 
 // isOwnBotWork tells whether a bot talks to a session it started.
 func (s *Service) isOwnBotWork(caller *agentproto.Session, targetID string) bool {
-	return caller != nil && caller.ActsAsBot() && s.isWorkOf(caller.BotID, targetID)
+	return caller != nil && caller.IsBotChat() && s.isWorkOf(caller.BotID, targetID)
 }
 
 // isWorkOf reports a session that a bot started for its work, here or on
 // another computer.
 func (s *Service) isWorkOf(botID, sessionID string) bool {
 	sess, ok := s.botSession(context.Background(), strings.TrimSpace(sessionID))
-	return ok && botID != "" && sess.BotID == botID && !sess.ActsAsBot()
+	return ok && botID != "" && sess.BotID == botID && !sess.IsBotChat()
 }
 
 // isHiddenWorkOf reports a bot's own background session that the user has not

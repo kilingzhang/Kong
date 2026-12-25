@@ -448,11 +448,11 @@ func TestTrialHelperJobPinsStableBundleLibraries(t *testing.T) {
 	if err := os.MkdirAll(frameworks, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(frameworks, "libRemotehost.dylib"), []byte("remotehost stub"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(frameworks, "libApplecloud.dylib"), []byte("applecloud stub"), 0600); err != nil {
-		t.Fatal(err)
+	libs := map[string]string{"MYGO_NATIVE_REMOTEHOST": "libRemotehost.dylib", "MYGO_NATIVE_SCREENWATCH": "libScreenwatch.dylib", "MYGO_NATIVE_APPLECLOUD": "libApplecloud.dylib"}
+	for _, lib := range libs {
+		if err := os.WriteFile(filepath.Join(frameworks, lib), []byte(lib+" stub"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	materializeTestHelper(t, cfg, "v2")
 
@@ -461,19 +461,14 @@ func TestTrialHelperJobPinsStableBundleLibraries(t *testing.T) {
 		t.Fatalf("trial label = %q", job.Label)
 	}
 	stableFrameworks := filepath.Join(cfg.StableHelperAppPath(), "Contents", "Frameworks")
-	wantRemotehost := filepath.Join(stableFrameworks, "libRemotehost.dylib")
-	if resolved, err := filepath.EvalSymlinks(wantRemotehost); err == nil {
-		wantRemotehost = resolved
-	}
-	if got := job.EnvironmentVariables["MYGO_NATIVE_REMOTEHOST"]; got != wantRemotehost {
-		t.Fatalf("MYGO_NATIVE_REMOTEHOST = %q, want %q", got, wantRemotehost)
-	}
-	wantApplecloud := filepath.Join(stableFrameworks, "libApplecloud.dylib")
-	if resolved, err := filepath.EvalSymlinks(wantApplecloud); err == nil {
-		wantApplecloud = resolved
-	}
-	if got := job.EnvironmentVariables["MYGO_NATIVE_APPLECLOUD"]; got != wantApplecloud {
-		t.Fatalf("MYGO_NATIVE_APPLECLOUD = %q, want %q", got, wantApplecloud)
+	for env, lib := range libs {
+		want := filepath.Join(stableFrameworks, lib)
+		if resolved, err := filepath.EvalSymlinks(want); err == nil {
+			want = resolved
+		}
+		if got := job.EnvironmentVariables[env]; got != want {
+			t.Fatalf("%s = %q, want %q", env, got, want)
+		}
 	}
 	if got := job.EnvironmentVariables[kongproto.EnvServerAppPath]; got != cfg.StableHelperAppPath() {
 		t.Fatalf("%s = %q, want %q", kongproto.EnvServerAppPath, got, cfg.StableHelperAppPath())

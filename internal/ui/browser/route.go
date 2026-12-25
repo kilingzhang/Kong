@@ -107,14 +107,40 @@ type route struct {
 	mu        sync.Mutex
 	latest    *mygo.ContentRules
 
-	// The rest belongs to the UI thread.
+	// The rest belongs to the UI thread. An open route carries pages, but
+	// keeps all of localhost from them until it is ready, which takes the list
+	// of what the other computer serves.
 	users   int
+	open    bool
 	ready   bool
 	err     error
 	session *mygo.Session
 	rules   *mygo.ContentRules
 	views   map[*mygo.WebView]bool
-	waiting []func()
+	waiting []routeWait
+}
+
+// routeWait is something to do once the route is open, or ready if it needs
+// localhost.
+type routeWait struct {
+	localhost bool
+	run       func()
+}
+
+// can reports whether what needs localhost, or does not, can go ahead.
+func (r *route) can(localhost bool) bool { return r.err != nil || r.ready || r.open && !localhost }
+
+// settle does what waited for the state the route is in now.
+func (r *route) settle() {
+	waiting := r.waiting
+	r.waiting = nil
+	for _, w := range waiting {
+		if r.can(w.localhost) {
+			w.run()
+		} else {
+			r.waiting = append(r.waiting, w)
+		}
+	}
 }
 
 // RouteLease is one web view's use of a route. It implements kit.WebRoute.
@@ -155,33 +181,49 @@ func (c *Controller) startRoute(nodeID string) (*route, error) {
 	}
 	r := &route{nodeID: nodeID, engine: c.host.RouteEngine(), tunnel: tunnel, views: map[*mygo.WebView]bool{}}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
+	reached := func(state *bool, err error) {
+		r.useRules()
+		*state, r.err = err == nil, err
+		r.settle()
+		c.host.InvalidateAllWindows()
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(r.ctx, routeSetupTimeout)
-		err := tunnel.Sync(ctx)
-		cancel()
-		var session *mygo.Session
-		if err == nil {
-			address, username, password := tunnel.Proxy()
-			session, err = r.engine.Session(nodeID, address, username, password)
-		}
-		if err == nil {
-			err = r.compileRules()
-		}
+		session, err := r.openSession()
 		c.host.PostUIUpdate(func() {
-			r.useRules()
-			r.ready, r.err, r.session = true, err, session
-			waiting := r.waiting
-			r.waiting = nil
-			for _, fn := range waiting {
-				fn()
-			}
-			c.host.InvalidateAllWindows()
+			r.session = session
+			reached(&r.open, err)
 		})
-		if err == nil {
+		if err != nil {
+			return
+		}
+		listErr := r.listPorts()
+		c.host.PostUIUpdate(func() { reached(&r.ready, listErr) })
+		if listErr == nil {
 			c.watchRoute(r)
 		}
 	}()
 	return r, nil
+}
+
+// openSession lets pages load through the tunnel, with all of localhost out of
+// their reach.
+func (r *route) openSession() (*mygo.Session, error) {
+	address, username, password := r.tunnel.Proxy()
+	session, err := r.engine.Session(r.nodeID, address, username, password)
+	if err != nil {
+		return nil, err
+	}
+	return session, r.compileRules()
+}
+
+// listPorts opens what the other computer serves on localhost to the pages.
+func (r *route) listPorts() error {
+	ctx, cancel := context.WithTimeout(r.ctx, routeSetupTimeout)
+	defer cancel()
+	if err := r.tunnel.Sync(ctx); err != nil {
+		return err
+	}
+	return r.compileRules()
 }
 
 // watchRoute keeps the forwarded ports matching what the other computer
@@ -195,12 +237,10 @@ func (c *Controller) watchRoute(r *route) {
 			return
 		case <-ticker.C:
 		}
-		ctx, cancel := context.WithTimeout(r.ctx, routeSetupTimeout)
 		// A failed poll keeps the forwards of the last good one.
-		if r.tunnel.Sync(ctx) == nil && r.compileRules() == nil {
+		if r.listPorts() == nil {
 			c.host.PostUIUpdate(r.useRules)
 		}
-		cancel()
 	}
 }
 
@@ -246,21 +286,23 @@ func (l *RouteLease) Label() string { return l.label }
 // Err is why the route cannot carry pages, nil while it can or is starting.
 func (l *RouteLease) Err() error { return l.r.err }
 
-// Ready reports whether the route finished starting.
-func (l *RouteLease) Ready() bool { return l.r.ready }
-
 // WhenReady implements kit.WebRoute.
-func (l *RouteLease) WhenReady(fn func(mygo.PageOptions, error)) {
+func (l *RouteLease) WhenReady(fn func(mygo.PageOptions, error)) { l.when(true, fn) }
+
+// when runs fn once the route carries pages, with localhost if they need it. A
+// public site does not wait for the list of ports, a trip to the other
+// computer and more.
+func (l *RouteLease) when(localhost bool, fn func(mygo.PageOptions, error)) {
 	run := func() {
 		if !l.released {
 			fn(l.pageOptions(), l.r.err)
 		}
 	}
-	if l.r.ready {
+	if l.r.can(localhost) {
 		run()
 		return
 	}
-	l.r.waiting = append(l.r.waiting, run)
+	l.r.waiting = append(l.r.waiting, routeWait{localhost: localhost, run: run})
 }
 
 func (l *RouteLease) pageOptions() mygo.PageOptions {

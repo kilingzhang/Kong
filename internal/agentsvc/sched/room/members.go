@@ -51,7 +51,10 @@ func (m *Module) startMembers(ctx context.Context, opener Opener, with []With, t
 		places[i] = p
 	}
 	var out []MemberSpec
-	for _, p := range places {
+	for i, p := range places {
+		if i > 0 || opener.ID != "" {
+			opener.Issue = nil // only the chat the room lives in has its task
+		}
 		sess, err := m.startMember(ctx, opener, p.with, title)
 		if err != nil {
 			return nil, fmt.Errorf("room: start a member: %w", err)
@@ -115,8 +118,8 @@ func (m *Module) placeMember(ctx context.Context, opener Opener, w With) (place,
 		if err != nil {
 			return place{}, fmt.Errorf("room: %s did not say which models %s has: %w", name, w.Agent, err)
 		}
-		if err := checkModel(w, name, models); err != nil {
-			return place{}, err
+		if err := agentproto.CheckModelChoice(w.Agent, name, w.Model, w.ReasoningEffort, w.ServiceTier, models); err != nil {
+			return place{}, fmt.Errorf("room: %w", err)
 		}
 	}
 	p := place{with: w}
@@ -148,37 +151,4 @@ func ownAgent(opener Opener, w With, id string, local bool, first string) With {
 		}
 	}
 	return w
-}
-
-// checkModel refuses a model, effort, or speed the computer's own list does
-// not have. An agent that lists no models takes any name.
-func checkModel(w With, computer string, models []agentproto.ModelOption) error {
-	if len(models) == 0 {
-		return nil
-	}
-	opt, ok := agentproto.FindModelOption(models, w.Model)
-	if !ok {
-		return fmt.Errorf("room: %s on %s has no model %s; it has %s", w.Agent, computer, w.Model, modelNames(models))
-	}
-	if w.ReasoningEffort != "" && len(opt.SupportedEfforts) > 0 && !slices.Contains(opt.SupportedEfforts, w.ReasoningEffort) {
-		return fmt.Errorf("room: %s on %s takes the efforts %s, not %s", w.Model, computer, strings.Join(opt.SupportedEfforts, ", "), w.ReasoningEffort)
-	}
-	if strings.EqualFold(w.ServiceTier, "fast") && !opt.SupportsFast() {
-		return fmt.Errorf("room: %s on %s has no fast speed", w.Model, computer)
-	}
-	return nil
-}
-
-// modelNames names models for a refusal, cut so a long list stays readable.
-func modelNames(models []agentproto.ModelOption) string {
-	const most = 20
-	var names []string
-	for _, o := range models {
-		if len(names) == most {
-			names = append(names, fmt.Sprintf("and %d more", len(models)-most))
-			break
-		}
-		names = append(names, o.Model)
-	}
-	return strings.Join(names, ", ")
 }

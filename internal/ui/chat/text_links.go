@@ -13,7 +13,7 @@ func (a *Controller) textLinkLookup(pv *PaneView, serverID, chatServerID, projec
 		Roots:  []string{projectRoot},
 		Remote: remoteFS,
 		Probe: func(path string) (pathfmt.PathStat, bool) {
-			_, stat, pending := a.gwMgr.PathOnEither(serverID, chatServerID, path)
+			_, stat, pending := a.pathServer(serverID, chatServerID, projectRoot, path)
 			return stat, pending
 		},
 	}

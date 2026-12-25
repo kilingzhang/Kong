@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/silence"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshaskpass"
 )
@@ -54,6 +55,10 @@ type InstallResult struct {
 	TarballSHA256 string `json:"tarball_sha256"`
 }
 
+// installSilence is how long an install may go without progress: signing in,
+// a piece of the download or of the upload, the start on the other computer.
+const installSilence = 2 * time.Minute
+
 // Install deploys the matching `kong-server-<ver>-<os>-<arch>.tar.gz` bundle over SSH
 // into `~/.local/share/kong`, configures `systemd --user` or `launchd` when available,
 // and starts/verifies the remote `kong` daemon.
@@ -66,6 +71,8 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	if version == "" {
 		version = "0.2.12"
 	}
+	ctx, heard, stop := silence.Watch(ctx, installSilence)
+	defer stop()
 
 	sshBin := strings.TrimSpace(opts.SSHBinary)
 	if sshBin == "" {
@@ -172,7 +179,8 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	}
 
 	// 2. Resolve or download + SHA-256 verify tarball.
-	tarballBytes, tarballSHA, err := loadVerifiedServerTarball(ctx, opts, version, remoteOS, remoteArch)
+	heard()
+	tarballBytes, tarballSHA, err := loadVerifiedServerTarball(ctx, heard, opts, version, remoteOS, remoteArch)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -187,7 +195,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	deployCmd := exec.CommandContext(ctx, sshBin, deployArgs...)
 	hideCmdWindow(deployCmd)
 	deployCmd.Env = env
-	deployCmd.Stdin = bytes.NewReader(tarballBytes)
+	deployCmd.Stdin = silence.Reader(bytes.NewReader(tarballBytes), heard)
 	deployCmd.Stdout = &deployOut
 	deployCmd.Stderr = &deployErr
 	if err := deployCmd.Run(); err != nil {
@@ -198,11 +206,6 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 		return InstallResult{}, fmt.Errorf("deploy to %s: %s", target.Destination(), msg)
 	}
 
-	var parsed struct {
-		RemoteBin   string            `json:"remote_bin"`
-		ServiceKind string            `json:"service_kind"`
-		Start       remoteStartResult `json:"start"`
-	}
 	// Parse final JSON output line(s) emitted by install script.
 	rawLines := bytes.Split(bytes.TrimSpace(deployOut.Bytes()), []byte("\n"))
 	var serviceKind, remoteBin string
@@ -218,7 +221,6 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 			_ = json.Unmarshal([]byte(trimmed), &startInfo)
 		}
 	}
-	_ = parsed
 	if serviceKind == "" {
 		serviceKind = "daemon"
 	}
@@ -261,7 +263,7 @@ func normalizeRemoteUname(raw string) (string, string, error) {
 	return goos, goarch, nil
 }
 
-func loadVerifiedServerTarball(ctx context.Context, opts InstallOptions, version, goos, goarch string) ([]byte, string, error) {
+func loadVerifiedServerTarball(ctx context.Context, heard func(), opts InstallOptions, version, goos, goarch string) ([]byte, string, error) {
 	if p := strings.TrimSpace(opts.TarballPath); p != "" {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -275,9 +277,9 @@ func loadVerifiedServerTarball(ctx context.Context, opts InstallOptions, version
 	baseURL := strings.TrimRight(firstNonEmpty(opts.ReleaseBaseURL, os.Getenv(EnvReleaseBaseURL), defaultReleaseBaseURL), "/")
 	tag := "v" + strings.TrimPrefix(version, "v")
 
-	hc := &http.Client{Timeout: 60 * time.Second}
+	hc := &http.Client{}
 	sumsURL := fmt.Sprintf("%s/%s/SHA256SUMS", baseURL, tag)
-	sumsBytes, err := httpGetBytes(ctx, hc, sumsURL, 1<<20)
+	sumsBytes, err := httpGetBytes(ctx, heard, hc, sumsURL, 1<<20)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetch %s: %w", sumsURL, err)
 	}
@@ -287,7 +289,7 @@ func loadVerifiedServerTarball(ctx context.Context, opts InstallOptions, version
 	}
 
 	tarURL := fmt.Sprintf("%s/%s/%s", baseURL, tag, archiveName)
-	tarBytes, err := httpGetBytes(ctx, hc, tarURL, 128<<20)
+	tarBytes, err := httpGetBytes(ctx, heard, hc, tarURL, 128<<20)
 	if err != nil {
 		return nil, "", fmt.Errorf("download %s: %w", tarURL, err)
 	}
@@ -299,7 +301,7 @@ func loadVerifiedServerTarball(ctx context.Context, opts InstallOptions, version
 	return tarBytes, gotSHA, nil
 }
 
-func httpGetBytes(ctx context.Context, hc *http.Client, urlStr string, maxBytes int64) ([]byte, error) {
+func httpGetBytes(ctx context.Context, heard func(), hc *http.Client, urlStr string, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
 		return nil, err
@@ -312,7 +314,7 @@ func httpGetBytes(ctx context.Context, hc *http.Client, urlStr string, maxBytes 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(silence.Reader(resp.Body, heard), maxBytes+1))
 	if err != nil {
 		return nil, err
 	}

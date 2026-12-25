@@ -50,8 +50,11 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 		if !hasSel {
 			return
 		}
-		c.ensureFileDiff(blockID, gp, selFile.Path, selFile.Status == "U")
-		entry := gp.FileDiffs[selFile.Path]
+		c.ensureFileDiff(blockID, gp, selFile)
+		entry := gp.FileDiffs[selFile.Path].shown()
+		if entry != nil || selFile.Binary {
+			c.loadNeighbourDiffs(blockID, gp)
+		}
 		reviewScope := ReviewScopeKey(gp.ServerID, gp.RootPath)
 		scopeCommentCount := len(c.ReviewCommentsForScope(reviewScope))
 
@@ -117,7 +120,11 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 			ui.Box(ctx).FillWidth().Height(0.5).Shrink(0).Background(ct.Sep)
 		}
 
-		if entry == nil || entry.loading {
+		if selFile.Binary || entry != nil && entry.Binary {
+			kit.RenderFilePreviewEmptyCard(ctx, p, kit.DiffIcon, tx.GitChangesBinaryFile(), "", nil)
+			return
+		}
+		if entry == nil {
 			kit.ShowLoadingLate(ctx, ui.Column(ctx.Key("changes-diff-loading-"+blockID)).Fill().Center().Gap(8)).Children(func() {
 				kit.RenderPixelOrbitSpinner(ctx, 15, t.Dark, p, disableMotion)
 				ui.Text(ctx, tx.GitChangesLoadingDiff()).FontSize(kit.FontLabel).TextColor(tones.Secondary)
@@ -128,13 +135,9 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 			kit.RenderFilePreviewEmptyCard(ctx, p, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
 				kit.SettingsPrimaryButton(ctx, "changes-diff-retry-"+blockID, p, tx.RemoteRetry()).OnClick(func() {
 					delete(gp.FileDiffs, selFile.Path)
-					c.ensureFileDiff(blockID, gp, selFile.Path, selFile.Status == "U")
+					c.ensureFileDiff(blockID, gp, selFile)
 				})
 			})
-			return
-		}
-		if entry.Binary || selFile.Binary {
-			kit.RenderFilePreviewEmptyCard(ctx, p, kit.DiffIcon, tx.GitChangesBinaryFile(), "", nil)
 			return
 		}
 		if entry.Data == nil || len(entry.Data.Files) == 0 {
@@ -309,7 +312,7 @@ func (c *Controller) renderDiffViewport(
 			sc = ui.ScrollBoth(ctx.Key(scrollKey))
 		}
 		sc.Fill().TrackScroll(&gp.SplitDrag.DiffScroll).ScrollbarAxes(!gp.SoftWrap, true).Children(func() {
-			diffViewH := sc.LayoutBounds().H
+			diffViewH := kit.ScrollViewH(ctx, sc)
 			diffViewW := sc.LayoutBounds().W
 			if diffViewW <= 0 {
 				diffViewW = rc.contentPaneW
@@ -353,13 +356,13 @@ func (c *Controller) renderDiffViewport(
 				renderDiffRow := func(rowIdx int) {
 					c.renderDiffViewportRow(ctx, &vr, rowIdx)
 				}
-				if (gp.SoftWrap || hasFileComments) && len(f.Rows) > 60 && diffViewH > 0 {
+				if (gp.SoftWrap || hasFileComments) && len(f.Rows) > 60 {
 					kit.RenderVirtualChunks(ctx, kit.VirtualChunkOpts{
 						CacheKey:  "changes-diff-vchunk-" + blockID,
-						KeySig:    selFile.Path + "-" + strconv.FormatBool(gp.SoftWrap) + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(len(c.Review.Comments)) + "-" + strconv.Itoa(int(effDiffViewW)),
+						KeySig:    selFile.Path + "-" + strconv.FormatBool(gp.SoftWrap) + "-" + strconv.Itoa(len(f.Rows)) + "-" + strconv.Itoa(len(c.Review.Comments)),
 						Total:     len(f.Rows),
 						ChunkSize: 16,
-						ScrollY:   gp.SplitDrag.DiffScroll.Y,
+						Scroll:    &gp.SplitDrag.DiffScroll,
 						ViewH:     diffViewH,
 						FillWidth: gp.SoftWrap,
 						EstRowH:   func(int) float32 { return rowH },
@@ -369,7 +372,7 @@ func (c *Controller) renderDiffViewport(
 				}
 				firstRow, lastRow := 0, len(f.Rows)
 				var topPadH, botPadH float32
-				if !gp.SoftWrap && !hasFileComments && len(f.Rows) > 60 && diffViewH > 0 {
+				if !gp.SoftWrap && !hasFileComments && len(f.Rows) > 60 {
 					var active bool
 					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(gp.SplitDrag.DiffScroll.Y, diffViewH, 0, rowH, 0, len(f.Rows), max(300, diffViewH*0.6))
 					if active && firstRow == lastRow {

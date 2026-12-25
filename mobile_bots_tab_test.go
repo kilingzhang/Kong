@@ -104,7 +104,6 @@ func phoneFocusedChatSession(a *app) string {
 // openPhoneBotsTab shows the Bots tab of the phone's home.
 func openPhoneBotsTab(t *testing.T, a *app, tt *ui.Tester) {
 	t.Helper()
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	tt.Frame()
 	clickNamed(t, tt, ui.RoleTab, a.msg().MobileTabBots())
 	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabBots || !a.wsCtrl().NavA.PhoneOnSessionList {
@@ -112,16 +111,15 @@ func openPhoneBotsTab(t *testing.T, a *app, tt *ui.Tester) {
 	}
 }
 
-// TestMobileDockDropsLabelsTogetherWithFiveTabs checks the five-tab dock: at
+// TestMobileDockDropsLabelsTogether checks the five-tab dock: at
 // normal text every label fits, and at large text every label drops at once.
-func TestMobileDockDropsLabelsTogetherWithFiveTabs(t *testing.T) {
+func TestMobileDockDropsLabelsTogether(t *testing.T) {
 	a, gw, tt, _ := newMobileHomeTestApp(t)
 	seedPhoneBots(a, gw)
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
-	labels := []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()}
+	labels := []string{tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabPulse(), tx.IssuesTitle(), tx.MobileTabUsage()}
 
 	// A tab names itself through its label and, while the label shows, its
 	// visible text, so each shown label adds one occurrence to Texts.
@@ -156,7 +154,7 @@ func TestMobileDockDropsLabelsTogetherWithFiveTabs(t *testing.T) {
 			t.Fatalf("expected the %q label to show at normal text on 375pt; texts=%v", lbl, tt.Texts())
 		}
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-five-375", tt)
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-375", tt)
 
 	// The largest interface scale leaves no room for labels on a small phone.
 	a.prefs.Interface.UIScale = 150
@@ -182,7 +180,7 @@ func TestMobileDockDropsLabelsTogetherWithFiveTabs(t *testing.T) {
 		}
 		prev = node.Bounds
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-five-375-large", tt)
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-375-large", tt)
 
 	// Landscape keeps the icon beside each label.
 	a.prefs.Interface.UIScale = 100
@@ -194,7 +192,7 @@ func TestMobileDockDropsLabelsTogetherWithFiveTabs(t *testing.T) {
 			t.Fatalf("expected the %q label in landscape; texts=%v", lbl, tt.Texts())
 		}
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-five-landscape", tt)
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "phone-dock-landscape", tt)
 }
 
 // TestMobilePulseShowsWaitingBots checks that Pulse lists the bots with
@@ -217,7 +215,6 @@ func TestMobilePulseShowsWaitingBots(t *testing.T) {
 	}
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{Revision: 2, Projects: idx.Projects, Sessions: idx.Sessions})
 
-	a.wsCtrl().PhoneShell.TabAutoSeeded = true
 	tt.Frame()
 	clickNamed(t, tt, ui.RoleTab, tx.MobileTabPulse())
 	triage, ok := tt.AccessByRole(ui.RoleButton, "Triage")

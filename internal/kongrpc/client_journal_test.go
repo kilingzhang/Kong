@@ -108,7 +108,7 @@ func TestForwardRecordsSlowReplyBody(t *testing.T) {
 	}})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	reply, err := c.Forward(ctx, guardSharedMethod, []byte(`{}`), false, "", false)
+	reply, err := c.Forward(ctx, guardSharedMethod, []byte(`{}`), "", false)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}

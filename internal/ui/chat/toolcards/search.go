@@ -470,37 +470,18 @@ func parseSearchOutputLine(raw, defaultFile string) searchLine {
 	if trimmed == "" {
 		return searchLine{raw: raw}
 	}
-	leftTrimmed := strings.TrimLeft(raw, " \t")
-	if c1 := strings.IndexByte(leftTrimmed, ':'); c1 > 0 {
-		if num, ok := kit.ParsePositiveInt(leftTrimmed[:c1]); ok {
-			return searchLine{
-				file:    defaultFile,
-				line:    num,
-				code:    leftTrimmed[c1+1:],
-				raw:     raw,
-				isMatch: true,
-			}
-		}
+	file, number, code, ok := agentproto.SearchHit(raw)
+	if !ok {
+		return searchLine{raw: raw}
 	}
-	if c1 := strings.IndexByte(leftTrimmed, ':'); c1 > 0 && c1 < len(leftTrimmed)-2 {
-		candPath := leftTrimmed[:c1]
-		if !strings.ContainsAny(candPath, " \t\"'`()[]{}") && (strings.Contains(candPath, ".") || strings.Contains(candPath, "/")) {
-			rest := leftTrimmed[c1+1:]
-			if c2 := strings.IndexByte(rest, ':'); c2 > 0 {
-				if num, ok := kit.ParsePositiveInt(rest[:c2]); ok {
-					return searchLine{
-						file:            candPath,
-						line:            num,
-						code:            rest[c2+1:],
-						raw:             raw,
-						isMatch:         true,
-						hasExplicitFile: true,
-					}
-				}
-			}
-		}
+	return searchLine{
+		file:            kit.FirstNonEmptyString(file, defaultFile),
+		line:            number,
+		code:            code,
+		raw:             raw,
+		isMatch:         true,
+		hasExplicitFile: file != "",
 	}
-	return searchLine{raw: raw}
 }
 
 type indexedSearchRow struct {

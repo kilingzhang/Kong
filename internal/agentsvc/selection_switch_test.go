@@ -451,7 +451,7 @@ func TestNonSteerableModelSwitchRestartsWithLatestSelection(t *testing.T) {
 func TestSteerSelectionFallsBackToRestartWhenLiveSwitchRejected(t *testing.T) {
 	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
 	driver.steerHook = func(context.Context, ProviderTurnRequest) (string, bool, error) {
-		return "", false, fmt.Errorf("settings readback: %w", ErrSelectionSwitchRequiresRestart)
+		return "", false, fmt.Errorf("live switch: %w", ErrSelectionSwitchRequiresRestart)
 	}
 
 	updated, turnID, steered, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
@@ -485,7 +485,7 @@ func TestConfirmedSelectionSwitchInterruptsBackgroundWork(t *testing.T) {
 	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
 	driver.hasBgTasks = true
 	driver.steerHook = func(context.Context, ProviderTurnRequest) (string, bool, error) {
-		return "", false, fmt.Errorf("settings readback: %w", ErrSelectionSwitchRequiresRestart)
+		return "", false, fmt.Errorf("live switch: %w", ErrSelectionSwitchRequiresRestart)
 	}
 
 	_, _, _, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{

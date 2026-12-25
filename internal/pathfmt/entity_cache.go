@@ -1,11 +1,8 @@
 package pathfmt
 
 import (
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -16,9 +13,22 @@ const (
 
 	FilePreviewMaxCacheSize       = 2048
 	FilePreviewMaxRemoteVideoSize = 128 * 1024 * 1024
-	RemoteMediaCacheMaxBytes      = 256 * 1024 * 1024
-	RemoteMediaCacheMaxFiles      = 24
 )
+
+// MediaFile is a file of another computer that is shown from a copy on this
+// device's disk.
+type MediaFile struct {
+	ServerID, Path string
+	// Size and ModTime are those of the version wanted, and MaxBytes is the
+	// most a copy may take.
+	Size     int64
+	ModTime  time.Time
+	MaxBytes int64
+	// FallbackExt ends the name of the copy when Path has no usable ending.
+	FallbackExt string
+	// Arrived, when set, is told how much of the copy there is.
+	Arrived func(bytes int64)
+}
 
 // NormalizeServerID normalizes empty or "local" IDs to LocalServerID.
 func NormalizeServerID(id string) string {
@@ -140,80 +150,4 @@ func FileExistsOnDisk(path string) bool {
 	}
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
-}
-
-// CappedMediaWriter copies streamed remote media while enforcing Limit.
-type CappedMediaWriter struct {
-	Dst     io.Writer
-	written int64
-	Limit   int64
-}
-
-func (w *CappedMediaWriter) Write(p []byte) (int, error) {
-	if w.written+int64(len(p)) > w.Limit {
-		return 0, fmt.Errorf("remote file exceeds %d MiB limit", w.Limit>>20)
-	}
-	n, err := w.Dst.Write(p)
-	w.written += int64(n)
-	return n, err
-}
-
-// PruneRemoteMediaCache evicts oldest cached remote media files beyond maxBytes or maxFiles.
-func PruneRemoteMediaCache(cacheDir, keepPath string, maxBytes int64, maxFiles int) {
-	entries, err := os.ReadDir(cacheDir)
-	if err != nil {
-		return
-	}
-	type cacheItem struct {
-		path    string
-		size    int64
-		modTime time.Time
-	}
-	var items []cacheItem
-	var total int64
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasSuffix(name, ".part") {
-			continue
-		}
-		info, iErr := entry.Info()
-		if iErr != nil {
-			continue
-		}
-		full := filepath.Join(cacheDir, name)
-		items = append(items, cacheItem{
-			path:    full,
-			size:    info.Size(),
-			modTime: info.ModTime(),
-		})
-		total += info.Size()
-	}
-	if len(items) <= maxFiles && total <= maxBytes {
-		return
-	}
-	slices.SortFunc(items, func(a, b cacheItem) int {
-		if a.modTime.Before(b.modTime) {
-			return -1
-		}
-		if a.modTime.After(b.modTime) {
-			return 1
-		}
-		return strings.Compare(a.path, b.path)
-	})
-	remaining := len(items)
-	for _, item := range items {
-		if remaining <= maxFiles && total <= maxBytes {
-			break
-		}
-		if item.path == keepPath {
-			continue
-		}
-		if os.Remove(item.path) == nil {
-			total -= item.size
-			remaining--
-		}
-	}
 }

@@ -13,6 +13,11 @@ func TestNormalizeMarkdownFileDestinations(t *testing.T) {
 		want string
 	}{
 		{
+			name: "sandbox link",
+			in:   "[a](sandbox:/tmp/a.txt) and [b](sandbox:/tmp/my b.txt), not [c](sandbox:x) or `[d](sandbox:/d)`",
+			want: "[a](/tmp/a.txt) and [b](</tmp/my b.txt>), not [c](sandbox:x) or `[d](sandbox:/d)`",
+		},
+		{
 			name: "plain text unchanged",
 			in:   "Hello **world**",
 			want: "Hello **world**",

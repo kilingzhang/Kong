@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"kong/internal/agentproto"
@@ -45,6 +46,8 @@ type promptTranslation struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
+	engine, prompt string
+
 	sent        string
 	transformed bool
 	err         error
@@ -55,8 +58,15 @@ func (s *Service) startPromptTranslation(ctx context.Context, sessionID, prompt 
 	if opts.Translation != agentproto.TranslationOnStart || strings.TrimSpace(prompt) == "" {
 		return nil
 	}
+	if t := s.queue.translating.take(sessionID); t != nil {
+		if t.engine == opts.Engine && t.prompt == prompt {
+			context.AfterFunc(ctx, t.cancel)
+			return t
+		}
+		t.stop()
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	t := &promptTranslation{cancel: cancel, done: make(chan struct{})}
+	t := &promptTranslation{cancel: cancel, done: make(chan struct{}), engine: opts.Engine, prompt: prompt}
 	started := time.Now()
 	go func() {
 		defer close(t.done)
@@ -64,6 +74,39 @@ func (s *Service) startPromptTranslation(ctx context.Context, sessionID, prompt 
 		t.took = time.Since(started)
 	}()
 	return t
+}
+
+// translationsAhead has the messages that are translated while something else
+// has to be ready before their turn starts, by session.
+type translationsAhead struct {
+	mu        sync.Mutex
+	bySession map[string]*promptTranslation
+}
+
+func (a *translationsAhead) put(sessionID string, t *promptTranslation) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.bySession == nil {
+		a.bySession = make(map[string]*promptTranslation)
+	}
+	a.bySession[sessionID] = t
+}
+
+func (a *translationsAhead) take(sessionID string) *promptTranslation {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t := a.bySession[sessionID]
+	delete(a.bySession, sessionID)
+	return t
+}
+
+// translateAhead starts to translate a message whose turn cannot start yet.
+// startPromptTranslation goes on with it. A message that has to wait longer
+// leaves it: the translator remembers what it finished.
+func (s *Service) translateAhead(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) {
+	if t := s.startPromptTranslation(context.WithoutCancel(ctx), sessionID, prompt, opts); t != nil {
+		s.queue.translating.put(sessionID, t)
+	}
 }
 
 // apply waits for the translation and puts it in place of the message. An

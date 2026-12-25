@@ -13,7 +13,8 @@ import (
 
 // A turn too large for one page arrives as its prompt and newest steps. The
 // rest load the way older history does, newest first and a page at a time, as
-// the person scrolls up through the open turn.
+// the person scrolls up through the open turn. Of the newest turn, the page
+// right before what the chat opened with follows by itself.
 
 func (sv *SessionView) setEarlierSteps(turnID, before string) {
 	if before == "" {
@@ -40,6 +41,7 @@ func (a *Controller) agentLoadEarlierSteps(sessionID, turnID string) {
 func (ms *agentHydrateMergeState) keepEarlierSteps(res agentproto.HydrateResult) {
 	for _, t := range res.Turns {
 		before := t.EarlierStepsBefore
+		kept := false
 		if before != "" && !ms.Force {
 			if held, found := ms.heldBefore(t, before); found && len(held) > 0 {
 				at := slices.IndexFunc(ms.items, func(it *AgentRenderItem) bool {
@@ -52,19 +54,23 @@ func (ms *agentHydrateMergeState) keepEarlierSteps(res agentproto.HydrateResult)
 						ms.byTurnAndID[agentchat.TurnItemMapKey(it.TurnID, it.ID)] = it
 					}
 					// What is still missing is what was missing before.
-					before = ""
+					before, kept = "", true
 					if state := ms.Sv.OlderPull.EarlierSteps[t.TurnID]; state != nil {
 						before = state.Before
 					}
 				}
 			}
 		}
+		if !kept {
+			ms.Sv.setEarlierSteps(t.TurnID, "")
+		}
 		ms.Sv.setEarlierSteps(t.TurnID, before)
 	}
 }
 
 // heldBefore lists the steps of t the view holds above the one named before
-// that t does not carry, and whether it holds that step.
+// that t does not carry, and whether it holds that step. Steps held from
+// before one of them finished are not kept.
 func (ms *agentHydrateMergeState) heldBefore(t agentproto.HydrateTurn, before string) ([]*AgentRenderItem, bool) {
 	carried := make(map[string]bool, len(t.Items))
 	for _, it := range t.Items {
@@ -79,6 +85,9 @@ func (ms *agentHydrateMergeState) heldBefore(t agentproto.HydrateTurn, before st
 			return held, true
 		}
 		if it.ID != "" && !carried[it.ID] {
+			if !it.Completed || it.Status == "running" {
+				return nil, false
+			}
 			held = append(held, it)
 		}
 	}
@@ -117,8 +126,9 @@ func (a *Controller) applyAgentEarlierSteps(sessionID string, res agentproto.Old
 	if open {
 		sv.keepTurnOpen(t.TurnID)
 	}
+	state.Ahead = true
 	sv.setEarlierSteps(t.TurnID, t.EarlierStepsBefore)
-	if t.EarlierStepsBefore == "" {
+	if t.EarlierStepsBefore == "" && t.ItemCount == 0 {
 		// The view holds the whole turn, so it counts its steps itself.
 		delete(sv.TurnServerItemCount, t.TurnID)
 	}
@@ -130,7 +140,6 @@ func (a *Controller) applyAgentEarlierSteps(sessionID string, res agentproto.Old
 	if sessFound {
 		agentchat.FinalizeStaleTurnItemsForSession(sv.core(), sess)
 	}
-	sv.historyRetention.paged = true
 	a.agentScheduleAutoItemPulls(sessionID, sv)
 	a.markAgentPanesPrependAnchor(sessionID)
 }

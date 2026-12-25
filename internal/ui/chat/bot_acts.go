@@ -53,7 +53,7 @@ func botActs(tx locales.Messages, projectRoot, botFolder string, items []*AgentR
 	var out []botAct
 	quiet, at, noted := botQuiet{}, -1, false
 	for _, it := range items {
-		if it == nil || !agentIsToolTraceItem(it) || isBotCardStep(it) || botRichItem(it) {
+		if it == nil || !agentIsToolTraceItem(it) || isBotCardStep(it) || isBotGlance(it) || botRichItem(it) {
 			continue
 		}
 		// A refused step did nothing, and its approval line already says so.
@@ -96,14 +96,28 @@ func botActs(tx locales.Messages, projectRoot, botFolder string, items []*AgentR
 // nothing the bot did, so the chat passes over it.
 func isBotHook(it *AgentRenderItem) bool { return it.Kind == "hook" || it.Kind == "hook_prompt" }
 
-// isBotCardStep reports a step whose outcome the chat shows as a card, so a
-// line would only repeat it.
+// isBotCardStep reports a step that needs no line: one whose outcome the chat
+// shows in its own way, and one that is the bot's own affair.
 func isBotCardStep(it *AgentRenderItem) bool {
 	if it.Kind != "mcp_tool" {
 		return false
 	}
 	name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
-	return ok && (name == agentproto.CtrlMCPToolHandOver || name == agentproto.CtrlMCPToolSecretRequest || isBotChatTool(it))
+	if !ok {
+		return false
+	}
+	action := jsonMapString(parseControlMCPJSONMap(it.Query), "action")
+	switch name {
+	case agentproto.CtrlMCPToolHandOver, agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolBotReact, agentproto.CtrlMCPToolBotLife, agentproto.CtrlMCPToolBotProgress:
+		return true
+	case agentproto.CtrlMCPToolBotVoice:
+		return action != "say"
+	case agentproto.CtrlMCPToolBotPhoto:
+		return action != "take"
+	case agentproto.CtrlMCPToolBotMemory: // what it keeps is one line, see botNotes
+		return action == "search" || it.Status == "failed" || agentTurnItemRunning(it)
+	}
+	return isBotChatTool(it)
 }
 
 // botRichItem reports an item with something to look at, such as a picture the
@@ -121,8 +135,19 @@ func botRichItem(it *AgentRenderItem) bool {
 	return agentMcpAppItem(it) != nil
 }
 
-// botNotes reports a step that wrote only in the bot's own folder.
+// isBotGlance reports a look at the list of sessions, which a bot takes at
+// every check-in.
+func isBotGlance(it *AgentRenderItem) bool {
+	name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
+	return it.Kind == "mcp_tool" && ok && name == "session_list"
+}
+
+// botNotes reports a step that wrote only in the bot's own folder, or in what
+// it remembers.
 func botNotes(it *AgentRenderItem, botFolder string) bool {
+	if name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); it.Kind == "mcp_tool" && ok && name == agentproto.CtrlMCPToolBotMemory {
+		return true
+	}
 	if it.Kind != "file_change" || botFolder == "" || len(it.Changes) == 0 {
 		return false
 	}
@@ -351,23 +376,11 @@ func (q *botQuiet) line(tx locales.Messages) (kit.IconRef, string) {
 	return kit.EyeIcon, tx.BotsDidSteps(len(q.steps))
 }
 
-// BotPresence is what a bot is at right now, as its chat tells in one word.
-type BotPresence uint8
-
-const (
-	BotIdle BotPresence = iota
-	BotThinks
-	BotLooks
-	BotWorks
-	// BotWrites is a bot whose answer is already growing in the chat.
-	BotWrites
-)
-
 // botPresence reads from the running turn what the bot does, and its current
 // step in a few words.
-func botPresence(tx locales.Messages, projectRoot string, sv *SessionView) (BotPresence, string) {
+func botPresence(tx locales.Messages, projectRoot string, sv *SessionView) (kit.BotDoes, string) {
 	if sv == nil || sv.ActiveTurnID == "" {
-		return BotIdle, ""
+		return kit.BotIdle, ""
 	}
 	for i := len(sv.Items) - 1; i >= 0; i-- {
 		it := sv.Items[i]
@@ -376,16 +389,16 @@ func botPresence(tx locales.Messages, projectRoot string, sv *SessionView) (BotP
 		}
 		switch {
 		case it.Kind == "user", it.Kind == "thought" && agentTurnItemRunning(it), it.Kind == agentproto.TurnItemKindNotification:
-			return BotThinks, ""
+			return kit.BotThinks, ""
 		case it.Kind == "assistant" && agentTurnItemRunning(it) && strings.TrimSpace(it.Text) != "" && it.Phase != "commentary":
-			return BotWrites, ""
+			return kit.BotWrites, ""
 		case isBotHook(it):
 		case agentIsToolTraceItem(it) && !isBotCardStep(it):
-			kind := BotWorks
+			kind := kit.BotWorks
 			if botLooks(it) {
-				kind = BotLooks
+				kind = kit.BotLooks
 			}
-			if name, _ := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); kind == BotLooks && it.Kind == "mcp_tool" && name == agentproto.CtrlMCPToolBrowser {
+			if name, _ := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); kind == kit.BotLooks && it.Kind == "mcp_tool" && name == agentproto.CtrlMCPToolBrowser {
 				// The line in the chat says what it looked at once it is done.
 				if site := agentproto.SiteName(jsonMapString(parseControlMCPJSONMap(it.Query), "address")); site != "" {
 					return kind, tx.BotsLookingAt(site)
@@ -398,7 +411,7 @@ func botPresence(tx locales.Messages, projectRoot string, sv *SessionView) (BotP
 			return kind, strings.TrimSpace(AgentToolStepLabel(tx, projectRoot, it))
 		}
 	}
-	return BotThinks, ""
+	return kit.BotThinks, ""
 }
 
 // botLooks reports a step that only looks at something.
@@ -420,12 +433,31 @@ func botLooks(it *AgentRenderItem) bool {
 	return false
 }
 
-// BotDoing says what a bot does in its chat right now, in a few words, and
-// whether it only thinks. Both are empty for a chat this app has not loaded.
-func (a *Controller) BotDoing(tx locales.Messages, chatSessionID string) (step string, thinking bool) {
+// BotNow says what goes on in a bot's chat.
+func (a *Controller) BotNow(tx locales.Messages, chatSessionID string) kit.BotNow {
 	sv := a.State.Sessions[chatSessionID]
-	doing, step := botPresence(tx, a.agentBlockProjectRoot("", chatSessionID), sv)
-	return step, doing == BotThinks
+	if sv == nil {
+		return kit.BotNow{}
+	}
+	var n kit.BotNow
+	n.Does, n.Step = botPresence(tx, a.agentBlockProjectRoot("", chatSessionID), sv)
+	n.Failed = strings.TrimSpace(sv.TurnError) != ""
+	for i := len(sv.Items) - 1; i >= 0 && n.Heard.ID == ""; i-- {
+		switch it := sv.Items[i]; {
+		case it == nil:
+		case it.Kind == "user":
+			n.Heard = kit.BotWords{ID: agentchat.ItemKey(it), Text: it.Text}
+		case n.Said.ID == "" && isBotAnswer(it):
+			n.Said = kit.BotWords{ID: agentchat.ItemKey(it), Text: it.Text}
+		}
+	}
+	return n
+}
+
+// WritingIn reports that the user has begun to write in a pane.
+func (a *Controller) WritingIn(blockID string) bool {
+	pv := a.State.Panes[blockID]
+	return pv != nil && strings.TrimSpace(pv.Draft) != ""
 }
 
 // botStepsShown caps the steps a line lists.
@@ -436,4 +468,41 @@ func botStepList(tx locales.Messages, steps []string) []string {
 		return steps
 	}
 	return append(slices.Clone(steps[:botStepsShown]), tx.BotsDidMore(strconv.Itoa(len(steps)-botStepsShown)))
+}
+
+// botPickedUp stands on a message the bot is working on, or has worked on.
+const botPickedUp = "👀"
+
+// botReaction is the emoji on a message of the user, given what follows it in
+// the turn: the one the bot chose, or the sign that it began to work on it.
+// Words alone get none, spoken ones neither, and what the bot keeps in its own
+// files is no work.
+func botReaction(then []AgentTurnSegment, botFolder string) string {
+	emoji := ""
+	for _, seg := range then {
+		if seg.UserItem != nil {
+			break
+		}
+		for _, it := range seg.TraceItems {
+			if it == nil || !agentIsToolTraceItem(it) {
+				continue
+			}
+			if name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); it.Kind == "mcp_tool" && ok {
+				switch name {
+				case agentproto.CtrlMCPToolBotReact:
+					if own := jsonMapString(parseControlMCPJSONMap(controlMCPResult(it)), "emoji"); agentproto.IsReactionEmoji(own) {
+						return own
+					}
+					continue
+				case agentproto.CtrlMCPToolBotVoice, agentproto.CtrlMCPToolBotLife, agentproto.CtrlMCPToolBotMemory:
+					// Speaking, feeling something, and remembering it are no work.
+					continue
+				}
+			}
+			if !isBotHook(it) && !isBotChatTool(it) && !botNotes(it, botFolder) && !botOwnCommand(it, botFolder) {
+				emoji = botPickedUp
+			}
+		}
+	}
+	return emoji
 }

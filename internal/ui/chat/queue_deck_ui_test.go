@@ -90,7 +90,7 @@ func (queueScheduledTasksHost) CallServerNode(context.Context, string, string, a
 }
 func (queueScheduledTasksHost) PostUIUpdate(func())   {}
 func (queueScheduledTasksHost) InvalidateAllWindows() {}
-func (queueScheduledTasksHost) OpenScheduledTasksSettingsUI(string, *agentproto.ScheduledTask) {
+func (queueScheduledTasksHost) OpenScheduledTasksUI(string, string) {
 }
 func (queueScheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot {
 	return agentproto.IndexSnapshot{}

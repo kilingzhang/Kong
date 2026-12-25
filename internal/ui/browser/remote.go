@@ -240,6 +240,8 @@ func remoteFailureText(tx locales.Messages, f RemoteFailure, host string) string
 		return tx.RpBrowserRemoteFailScreenRecording(host)
 	case RemoteFailControl:
 		return tx.RpBrowserRemoteFailControl(host)
+	case RemoteFailEndedThere:
+		return tx.RpBrowserRemoteFailEndedThere(host)
 	case RemoteFailUnreachable:
 		return tx.RpBrowserRemoteFailUnreachable(host)
 	}

@@ -103,21 +103,28 @@ func plainAgent(product, agent string) string {
 	return strings.Join(fields, " ")
 }
 
-func (b *Browser) launch(p *process, exe, profile, agent string) (*chrome, error) {
+// profileArgs are the arguments of every start with a profile of the bots.
+func (b *Browser) profileArgs(profile string) []string {
 	lang := "en-US"
 	if b.opts.Language != nil && strings.HasPrefix(b.opts.Language(), "zh") {
 		lang = "zh-CN"
 	}
-	args := []string{
-		"--headless", "--user-data-dir=" + profile, fmt.Sprintf("--window-size=%d,%d", ScreenWidth, ScreenHeight),
-		"--no-first-run", "--no-default-browser-check", "--disable-sync", "--mute-audio", "--lang=" + lang,
+	return []string{
+		"--user-data-dir=" + profile, fmt.Sprintf("--window-size=%d,%d", ScreenWidth, ScreenHeight),
+		"--no-first-run", "--no-default-browser-check", "--disable-sync", "--lang=" + lang,
 		// The profile's own key, rather than a question of the system's key store.
 		"--use-mock-keychain", "--password-store=basic",
+	}
+}
+
+func (b *Browser) launch(p *process, exe, profile, agent string) (*chrome, error) {
+	args := append(b.profileArgs(profile),
+		"--headless", "--mute-audio",
 		// Screens nobody looks at go on working.
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
 		// With NativeNotifications macOS asks the user about notifications of the browser.
 		"--disable-features=Translate,MediaRouter,OptimizationHints,NativeNotifications",
-	}
+	)
 	if runtime.GOOS == "linux" {
 		args = append(args, "--disable-dev-shm-usage")
 	}

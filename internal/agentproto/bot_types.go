@@ -3,7 +3,6 @@ package agentproto
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -83,8 +82,14 @@ func TruncateUTF8Bytes(s string, n int) string {
 
 // Timeline events bots add (SchedulerEventMeta.Module == SchedulerModuleBot).
 const (
-	SchedulerModuleBot    = "bot"
-	BotEventReport        = "bot_report"
+	SchedulerModuleBot = "bot"
+	BotEventReport     = "bot_report"
+	// BotEventSideReply is a quick answer beside the running turn. It shows at once.
+	BotEventSideReply = "bot_side_reply"
+	// BotEventHeld keeps a message of the user that the running turn was not
+	// given. It shows as that message.
+	BotEventHeld          = "bot_held"
+	BotEventVoice         = "bot_voice" // a message of the turn, read aloud
 	BotEventOffer         = "bot_offer"
 	BotEventNewChat       = "new_chat"
 	BotEventChatRecreated = "chat_recreated"
@@ -102,9 +107,12 @@ type BotEventDetail struct {
 	// Reports: how the automated turn named by the event ended.
 	Status string `json:"status,omitempty"` // BotReportQuiet | BotReportMessage | BotReportNeedsYou
 	Text   string `json:"text,omitempty"`   // the message to show instead of the turn's last one
+	Quote  string `json:"quote,omitempty"`  // the user's message it answers, when others came after that
 	// The routine whose run the report ends, if any.
 	RoutineID   string `json:"routine_id,omitempty"`
 	RoutineName string `json:"routine_name,omitempty"`
+	// What it said aloud.
+	Voice *BotSpoken `json:"voice,omitempty"`
 	// Offers.
 	Offer *BotOffer `json:"offer,omitempty"`
 	// How a card ended.
@@ -158,10 +166,24 @@ type Bot struct {
 	// DraftsOff lets the bot send mail and messages the user asks for without
 	// showing a draft first.
 	DraftsOff bool `json:"drafts_off,omitempty"`
-	// CheckIn is the primary bot's pace for looking for work on its own.
+	// Companion gives the bot a life of its own: a mood, tiredness, a diary.
+	// Unset, the primary bot has one and others have not.
+	Companion *bool `json:"companion,omitempty"`
+	// Voice is when it answers with its voice, one of BotVoiceSettings. Empty
+	// is in answer to a voice message.
+	Voice string `json:"voice,omitempty"`
+	// CheckIn is when the bot looks after its user on its own.
 	CheckIn   BotCheckIn `json:"check_in,omitzero"`
 	CreatedAt int64      `json:"created_at"`
 	UpdatedAt int64      `json:"updated_at"`
+}
+
+// HasLife reports whether the bot has a life of its own.
+func (b Bot) HasLife() bool {
+	if b.Companion != nil {
+		return *b.Companion
+	}
+	return b.Primary
 }
 
 // BotAvatar is a bot's picture: a built-in shape in a palette color, or an uploaded image.
@@ -212,6 +234,14 @@ type BotView struct {
 	Routines       []BotRoutineView `json:"routines,omitempty"`
 	Offers         []BotOffer       `json:"offers,omitempty"` // newest last, answered ones included
 	CheckedInAtMs  int64            `json:"checked_in_at_ms,omitempty"`
+	// Mood is how a companion feels, one of the words of bot_life, and Awake
+	// how awake it is. Both are empty for any other bot.
+	Mood  string `json:"mood,omitempty"`
+	Awake string `json:"awake,omitempty"`
+	// Pats are when the user patted it, oldest first.
+	Pats []int64 `json:"pats,omitempty"`
+	// Reactions are the emoji the user put on messages of its chat.
+	Reactions []BotReaction `json:"reactions,omitempty"`
 	// Folder is where the bot's files are on its computer, and Files are the
 	// ones there now, by name, then its last days of notes, newest first, as
 	// "memory/YYYY-MM-DD.md".
@@ -258,6 +288,10 @@ type BotUpsertInput struct {
 	// chat. A new Bot without one is in full access. Only the user may change it.
 	RuntimeMode *string     `json:"runtime_mode,omitempty"`
 	CheckIn     *BotCheckIn `json:"check_in,omitempty"`
+	// Companion gives the bot a mood, tiredness, and a diary, or takes them away.
+	Companion *bool `json:"companion,omitempty"`
+	// Voice is when it answers with its voice: off, inbound, smart, or always.
+	Voice *string `json:"voice,omitempty"`
 	// Profile is the engine, model, and effort of the bot's chat. A new bot
 	// without one starts on the primary bot's, or on the first installed engine.
 	Profile *ExecutionProfile `json:"profile,omitempty"`
@@ -391,6 +425,16 @@ const (
 	BotFileBootstrap = "BOOTSTRAP.md" // a new bot's first steps, deleted when done
 	// BotNotesDir holds one file of notes a day, "YYYY-MM-DD.md".
 	BotNotesDir = "memory"
+	// BotDiaryDir holds the diary of a companion, a file a day, and
+	// BotMoodsDir how it feels.
+	BotDiaryDir = "diary"
+	BotMoodsDir = "emotions"
+	// BotTravelsDir holds where it is, where it was, and its journals.
+	BotTravelsDir = "travels"
+	// BotPhotosDir holds the photos it took, and BotAlbumDir the ones of itself
+	// that were liked, which the next go by.
+	BotPhotosDir = "photos"
+	BotAlbumDir  = "selfies"
 )
 
 // BotWorkspaceDir is the folder under <StateDir>/bots that all bots work in.
@@ -398,11 +442,3 @@ const BotWorkspaceDir = "workspace"
 
 // BotFileNames lists a bot's files in the order it reads them and the user sees them.
 var BotFileNames = []string{BotFileAgents, BotFileSoul, BotFileIdentity, BotFileUser, BotFileMemory, BotFileHeartbeat, BotFileBootstrap}
-
-var botNoteName = regexp.MustCompile(`^` + BotNotesDir + `/\d{4}-\d{2}-\d{2}\.md$`)
-
-// IsBotFile reports whether name, spelled as BotView.Files spells it, is one
-// of the files the bot with this ID keeps.
-func IsBotFile(botID, name string) bool {
-	return strings.HasPrefix(botID, BotIDPrefix) && (slices.Contains(BotFileNames, name) || botNoteName.MatchString(name))
-}

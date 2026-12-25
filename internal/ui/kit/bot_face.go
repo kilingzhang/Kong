@@ -23,6 +23,8 @@ type BotFace struct {
 	ID string
 	// Still draws the character without motion.
 	Still bool
+	// RestAt is when it stops moving, zero for never.
+	RestAt time.Time
 }
 
 // BotMoodOf is the mood of a bot by its state.
@@ -66,10 +68,10 @@ func (f BotFace) character(c *ui.Context, size float32) pixelart.BotCharacter {
 	// A bot at rest moves only in the window the user looks at, so an idle
 	// Kong draws nothing.
 	still := f.Still || MotionContextDisabled(c) || c.WindowHidden() ||
-		f.Mood == pixelart.BotAtRest && !c.WindowActive()
+		(f.Mood == pixelart.BotAtRest || !f.RestAt.IsZero()) && !c.WindowActive()
 	return pixelart.BotCharacter{
 		Shape: f.Shape, Color: f.Color, Picture: f.picture(), Size: size, Mood: f.Mood, Since: f.Since,
-		Seed: f.ID, Signal: Colors(t.Dark).Accent, Dark: t.Dark, Still: still,
+		Seed: f.ID, Signal: Colors(t.Dark).Accent, Dark: t.Dark, Still: still, RestAt: f.RestAt,
 	}
 }
 

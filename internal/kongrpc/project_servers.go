@@ -20,7 +20,7 @@ func (c *Client) OpenToolServer(ctx context.Context, path string, open any) (net
 	if c == nil {
 		return nil, ErrNotConnected
 	}
-	conn, err := c.dialUpgrade(ctx, "", path)
+	conn, err := c.dialUpgrade(ctx, "", path, nil)
 	if err != nil {
 		return nil, err
 	}

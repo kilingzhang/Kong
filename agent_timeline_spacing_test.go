@@ -178,21 +178,21 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "turn-minimap-wide-1480")
 
-	// Wide window with docked sidebar open (1560w - 288 sidebar = 1272 paneW, colLeft=116):
+	// Wide window with docked sidebar open (1632w - 72 sides - 288 sidebar = 1272 paneW, colLeft=116):
 	// rail anchors near the outer edge at 20pt from sidebar (~96pt from column).
-	tt.SetSize(1560, 900)
+	tt.SetSize(1632, 900)
 	a.wsCtrl().ToggleSidebar()
 	tt.Frame()
 	tt.Frame()
 	wideSideDot1, okWideSide1 := tt.AccessByRole(ui.RoleButton, firstLabel)
 	wideSideColR, okWideSideCol := tt.Find("如果还需要调整，请告诉我。")
 	if !okWideSide1 || !okWideSideCol {
-		t.Fatalf("expected minimap dot visible with sidebar open at 1560w, okDot=%v okCol=%v", okWideSide1, okWideSideCol)
+		t.Fatalf("expected minimap dot visible with sidebar open at 1632w, okDot=%v okCol=%v", okWideSide1, okWideSideCol)
 	}
 	if gap := wideSideColR.X - (wideSideDot1.Bounds.X + wideSideDot1.Bounds.W/2); gap < 88 || gap > 106 {
 		t.Fatalf("expected sidebar-open minimap dot ~96pt left of column (colX=%.1f dot=%+v gap=%.1f)", wideSideColR.X, wideSideDot1.Bounds, gap)
 	}
-	saveSnapshot(t, tt, "turn-minimap-sidebar-1560")
+	saveSnapshot(t, tt, "turn-minimap-sidebar-1632")
 
 	// Dark theme rail hover capsule check.
 	a.prefs.Interface.Scheme = 2

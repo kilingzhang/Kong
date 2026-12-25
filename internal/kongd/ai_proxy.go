@@ -290,7 +290,9 @@ func (m *aiProxyModule) serveLoopbackHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if targetID == "" || m.srv.IsLocalNodeID(targetID) {
-		m.execAIProxyStream(r.Context(), w, kongproto.Principal{Kind: kongproto.PrincipalKindLocal, Transport: "internal"}, in)
+		if err := m.execAIProxyStream(r.Context(), w, kongproto.Principal{Kind: kongproto.PrincipalKindLocal, Transport: "internal"}, in); err != nil {
+			panic(http.ErrAbortHandler)
+		}
 		return
 	}
 	if m.srv.transports.peerHub == nil {
@@ -308,7 +310,7 @@ func (m *aiProxyModule) serveLoopbackHTTP(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, err.Error()))
 		return
 	}
-	reply, fErr := cli.Forward(r.Context(), "ai.proxy.stream", rawPayload, true, "", false)
+	reply, fErr := cli.Forward(r.Context(), "ai.proxy.stream", rawPayload, "", false)
 	if fErr != nil {
 		apiErr, isAPI := kongproto.AsAPIError(fErr)
 		if !isAPI {
@@ -328,7 +330,10 @@ func (m *aiProxyModule) serveLoopbackHTTP(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Content-Type", "application/json")
 	}
 	w.WriteHeader(reply.Status)
-	_, _ = io.Copy(flushWriter{w}, reply.Body)
+	if _, err := io.Copy(flushWriter{w}, reply.Body); err != nil {
+		// The agent must see that the reply broke off, so it asks again.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (m *aiProxyModule) handleJSONRPCFallback(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -340,7 +345,9 @@ func (m *aiProxyModule) handleJSONRPCFallback(ctx context.Context, p kongproto.P
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	rec := newBufferedHTTPResponseRecorder()
-	m.execAIProxyStream(ctx, rec, p, in)
+	if err := m.execAIProxyStream(ctx, rec, p, in); err != nil {
+		return nil, kongproto.ErrLinkLost("the model's reply broke off: " + err.Error())
+	}
 	if rec.status >= 400 {
 		var apiErr kongproto.APIError
 		if json.Unmarshal(rec.buf.Bytes(), &apiErr) == nil && apiErr.Code != "" {
@@ -377,33 +384,38 @@ func (s *Server) handleAIProxyStreamRPC(ctx context.Context, w http.ResponseWrit
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, "ai proxy unavailable"))
 		return
 	}
-	mod.execAIProxyStream(ctx, w, p, in)
+	if err := mod.execAIProxyStream(ctx, w, p, in); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
-func (m *aiProxyModule) execAIProxyStream(ctx context.Context, w http.ResponseWriter, p kongproto.Principal, in kongproto.AIProxyStreamInput) {
+// execAIProxyStream passes a request on to the model and its reply back to w.
+// It returns an error when a reply that had started broke off: the caller then
+// ends its own reply as broken, never as complete.
+func (m *aiProxyModule) execAIProxyStream(ctx context.Context, w http.ResponseWriter, p kongproto.Principal, in kongproto.AIProxyStreamInput) error {
 	method := strings.ToUpper(strings.TrimSpace(in.Method))
 	if method == "" {
 		method = http.MethodPost
 	}
 	if method != http.MethodPost && method != http.MethodGet {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "method must be GET or POST"))
-		return
+		return nil
 	}
 	normPath, err := normalizeAIProxyRequestPath(in.Path)
 	if err != nil {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error()))
-		return
+		return nil
 	}
 	target, apiErr := m.resolveAIProxyTarget(p, in)
 	if apiErr != nil {
 		writeAPIError(w, apiErr)
-		return
+		return nil
 	}
 
 	upstreamURL, err := buildAIProxyUpstreamURL(target.baseURL, normPath)
 	if err != nil {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error()))
-		return
+		return nil
 	}
 
 	var bodyReader io.Reader
@@ -413,7 +425,7 @@ func (m *aiProxyModule) execAIProxyStream(ctx context.Context, w http.ResponseWr
 	req, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error()))
-		return
+		return nil
 	}
 	for k, v := range in.Headers {
 		if isStrippedAIProxyHeader(k) {
@@ -440,7 +452,7 @@ func (m *aiProxyModule) execAIProxyStream(ctx context.Context, w http.ResponseWr
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, http.StatusBadGateway, err.Error()))
-		return
+		return nil
 	}
 	defer resp.Body.Close()
 
@@ -458,14 +470,17 @@ func (m *aiProxyModule) execAIProxyStream(ctx context.Context, w http.ResponseWr
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, wErr := w.Write(buf[:n]); wErr != nil {
-				return
+				return wErr
 			}
 			if canFlush {
 				fl.Flush()
 			}
 		}
+		if rErr == io.EOF {
+			return nil
+		}
 		if rErr != nil {
-			return
+			return rErr
 		}
 	}
 }

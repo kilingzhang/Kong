@@ -47,11 +47,20 @@ func (ex *Controller) handleExplorerFindShortcut(blockID, op string) bool {
 	return false
 }
 
-func (ep *explorerPane) clearSearch() {
-	if ep.search.timer != nil {
-		ep.search.timer.Stop()
-		ep.search.timer = nil
+// stop ends the search on its way.
+func (s *explorerSearchState) stop() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
 	}
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+}
+
+func (ep *explorerPane) clearSearch() {
+	ep.search.stop()
 	ep.search.gen++
 	ep.search.focused = false
 	ep.search.searching = false
@@ -83,10 +92,7 @@ func (ep *explorerPane) stepSearchSelection(delta int) bool {
 func (ep *explorerPane) triggerSearch(ex *Controller, blk *BlockRef, root, sid, rawQuery string) {
 	query := strings.TrimSpace(rawQuery)
 	if query == "" {
-		if ep.search.timer != nil {
-			ep.search.timer.Stop()
-			ep.search.timer = nil
-		}
+		ep.search.stop()
 		ep.search.gen++
 		ep.search.searching = false
 		ep.search.truncated = false
@@ -101,79 +107,55 @@ func (ep *explorerPane) triggerSearch(ex *Controller, blk *BlockRef, root, sid, 
 	if query == ep.search.lastQuery && showHidden == ep.search.lastShowHidden && ep.search.root == root && ep.search.serverID == sid {
 		return
 	}
-	if ep.search.timer != nil {
-		ep.search.timer.Stop()
-		ep.search.timer = nil
-	}
-	ep.search.seq++
+	ep.search.stop()
 	ep.search.gen++
-	seq := ep.search.seq
-	gen := ep.gen
-	searchGen := ep.search.gen
+	gen, searchGen := ep.gen, ep.search.gen
 	ep.search.lastQuery = query
 	ep.search.lastShowHidden = showHidden
 	ep.search.root = root
 	ep.search.serverID = sid
 	ep.search.searching = true
 	ep.search.errText = ""
+	// Typing on ends the search for what was typed before.
+	ctx, cancel := context.WithCancel(context.Background())
+	ep.search.cancel = cancel
 
-	run := func() {
-		var entries []kongrpc.FSSearchEntry
-		var truncated bool
-		var usedFallback bool
-		var errText string
-		if ex.host.HasControlBackendFor(sid) {
+	search := func() {
+		ex.offMain(func() func() {
 			var out kongrpc.FSSearchOutput
-			err := ex.host.CallServerNode(context.Background(), sid, "fs.search", kongrpc.FSSearchInput{
+			err := ex.ask(ctx, sid, "fs.search", kongrpc.FSSearchInput{
 				Path:          root,
 				Query:         query,
 				IncludeHidden: showHidden,
 				MaxResults:    200,
 			}, &out)
-			if err == nil {
-				entries = out.Entries
-				truncated = out.Truncated
-			} else {
-				entries, truncated = ep.fallbackSearchLoadedDirs(root, query, showHidden)
-				usedFallback = true
-				if len(entries) == 0 && len(ep.dirs) == 0 {
-					errText = err.Error()
+			return func() {
+				cancel()
+				if ep.gen != gen || ep.search.gen != searchGen {
+					return
 				}
-			}
-		} else {
-			entries, truncated = ep.fallbackSearchLoadedDirs(root, query, showHidden)
-			usedFallback = true
-		}
-		apply := func() {
-			if ep.gen != gen || ep.search.gen != searchGen || ep.search.seq != seq {
-				return
-			}
-			ep.search.searching = false
-			ep.search.entries = entries
-			ep.search.truncated = truncated
-			ep.search.usedFallback = usedFallback
-			ep.search.errText = errText
-			if len(entries) > 0 {
-				ep.search.selected = 0
-			} else {
+				ep.search.searching = false
+				ep.search.entries, ep.search.truncated, ep.search.usedFallback = out.Entries, out.Truncated, false
+				if err != nil {
+					ep.search.entries, ep.search.truncated = ep.fallbackSearchLoadedDirs(root, query, showHidden)
+					ep.search.usedFallback = true
+					if len(ep.search.entries) == 0 {
+						ep.search.errText = err.Error()
+					}
+				}
 				ep.search.selected = -1
+				if len(ep.search.entries) > 0 {
+					ep.search.selected = 0
+				}
+				ex.host.InvalidateAllWindows()
 			}
-			ex.host.InvalidateAllWindows()
-		}
-		if ex.host.RuntimeReady() {
-			mygo.RunOnMain(apply)
-			return
-		}
-		apply()
+		})
 	}
-
 	if !ex.host.RuntimeReady() {
-		run()
+		search()
 		return
 	}
-	ep.search.timer = time.AfterFunc(explorerSearchDebounce, func() {
-		go run()
-	})
+	ep.search.timer = time.AfterFunc(explorerSearchDebounce, search)
 }
 
 func (ep *explorerPane) fallbackSearchLoadedDirs(root, query string, showHidden bool) ([]kongrpc.FSSearchEntry, bool) {
@@ -184,7 +166,8 @@ func (ep *explorerPane) fallbackSearchLoadedDirs(root, query string, showHidden 
 	var out []kongrpc.FSSearchEntry
 	seen := make(map[string]bool)
 	truncated := false
-	for _, data := range ep.dirs {
+	for _, folder := range ep.folders {
+		data := folder.data
 		if data == nil || data.Err != "" {
 			continue
 		}
@@ -339,7 +322,7 @@ func (ex *Controller) submitExplorerCreate(c *ui.Context, blk *BlockRef, ep *exp
 				blk.ExplorerExpanded[newPath] = true
 			}
 			ex.host.SetExplorerExpanded(blk.ID, blk.ExplorerExpanded)
-			ex.notifyExplorerWorkspaceChange(root, sid, newPath)
+			ex.notifyExplorerWorkspaceChange(sid, newPath)
 			ex.revealPathInExplorer(blk.ID, newPath)
 			if !isDir {
 				ex.openExplorerFile(c, blk, ep, root, newPath, splitMode, false)
@@ -422,7 +405,7 @@ func (ex *Controller) submitExplorerRename(_ *ui.Context, blk *BlockRef, ep *exp
 					ex.OpenPreviewTarget(fp.blockID, kit.FilePreviewTarget{Path: newPath, ServerID: sid}, root)
 				}
 			}
-			ex.notifyExplorerWorkspaceChange(root, sid, oldPath, newPath)
+			ex.notifyExplorerWorkspaceChange(sid, oldPath, newPath)
 			ex.revealPathInExplorer(blk.ID, newPath)
 		}
 		if ex.host.RuntimeReady() {
@@ -476,7 +459,7 @@ func (ex *Controller) submitExplorerDelete(blk *BlockRef, ep *explorerPane, root
 				blk.ExplorerSelectedPath = ""
 				ex.host.SetExplorerSelectedPath(blk.ID, "")
 			}
-			ex.notifyExplorerWorkspaceChange(root, sid, targetPath)
+			ex.notifyExplorerWorkspaceChange(sid, targetPath)
 		}
 		if ex.host.RuntimeReady() {
 			mygo.RunOnMain(apply)
@@ -521,8 +504,7 @@ func (ex *Controller) activateExplorerRow(c *ui.Context, a explorerActivateArgs)
 		return
 	}
 	ep.pendingRevealPath = ""
-	ep.selected = index
-	ep.lastPreviewSelIdx = index
+	ep.choose(rows, index)
 	blk.ExplorerSelectedPath = r.Path
 	ex.host.SetExplorerSelectedPath(blk.ID, r.Path)
 	if r.IsDir {
@@ -532,10 +514,14 @@ func (ex *Controller) activateExplorerRow(c *ui.Context, a explorerActivateArgs)
 		}
 		if expanded {
 			blk.ExplorerExpanded[r.Path] = true
-			ep.ensureDir(ex, r.Path, false)
 		} else {
 			delete(blk.ExplorerExpanded, r.Path)
+			// Opened again, it shows this and asks what it holds by then.
+			if f := ep.folders[r.Path]; f != nil {
+				f.outdated = true
+			}
 		}
+		ex.loadShown(blk, ep, root)
 		ep.dataRev++
 		return
 	}
@@ -632,6 +618,13 @@ func (ex *Controller) handleExplorerListKeyInput(c *ui.Context, blk *BlockRef, e
 		}
 		return false
 	}
+}
+
+// choose selects a row whose file, if it is one, is shown already.
+func (ep *explorerPane) choose(rows []explorerRow, index int) {
+	ep.list.Selected = &ep.selected
+	ep.list.Choose(index)
+	ep.previewSelPath = rows[index].Path
 }
 
 func selectedExplorerEntry(ep *explorerPane, rows []explorerRow) (explorerRow, bool) {

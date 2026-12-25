@@ -143,6 +143,7 @@ func TestProp_MeshProfileNormalizationIsIdempotent(t *testing.T) {
 		cfg.Integrations.RuntimeCheckIntervalHours = rapid.SampledFrom([]float64{-1, 0, 0.4, 6.5, 99}).Draw(t, "interval")
 		cfg.Integrations.AgentChannel = rapid.SampledFrom([]string{"", "beta", "Pre-Release", "stable"}).Draw(t, "channel")
 		cfg.Integrations.FavoriteModels = rapid.SliceOfN(rapid.SampledFrom([]string{"gpt", "GPT", " gpt ", "", "opus"}), 0, 4).Draw(t, "favorites")
+		cfg.Usage.LimitsRefreshMinutes = rapid.SampledFrom([]int{-1, 0, 1, 5, 90, 99999}).Draw(t, "limitsRefresh")
 		cfg.Terminal.ShellMode = rapid.SampledFrom([]string{"", "ZSH", "fish", "custom"}).Draw(t, "shell")
 		cfg.Proxy.Mode = rapid.SampledFrom([]string{"", "OFF", "manual", "auto"}).Draw(t, "proxy")
 		cfg.Translation.Plugin.AgentOverrides = propSmallMapGen([]string{"codex", "Claude", "bogus-engine", ""}, rapid.Bool()).Draw(t, "agentOverrides")

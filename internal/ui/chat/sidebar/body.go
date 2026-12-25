@@ -56,7 +56,6 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			if !s.h.PhoneBottomDockActive() {
 				s.renderSidebarWorkbenchStrip(c, t, p, tx)
 				s.renderSidebarRemoteDesktopStrip(c, t, p, tx)
-				s.RenderFooter(c, t, p, nil)
 			}
 			return
 		}
@@ -66,7 +65,6 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			if !s.h.PhoneBottomDockActive() {
 				s.renderSidebarWorkbenchStrip(c, t, p, tx)
 				s.renderSidebarRemoteDesktopStrip(c, t, p, tx)
-				s.RenderFooter(c, t, p, nil)
 			}
 			return
 		}
@@ -104,7 +102,6 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		if !s.h.PhoneBottomDockActive() {
 			s.renderSidebarWorkbenchStrip(c, t, p, tx)
 			s.renderSidebarRemoteDesktopStrip(c, t, p, tx)
-			s.RenderFooter(c, t, p, nil)
 		}
 	})
 }

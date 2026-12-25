@@ -112,54 +112,16 @@ func hashMixColor(h uint64, c ui.Color) uint64 {
 	return hashMixUint(h, packed)
 }
 
-func countSearchMatchesFast(output string) int {
-	n := 0
-	rem := output
-	for rem != "" {
-		var line string
-		if idx := strings.IndexByte(rem, '\n'); idx >= 0 {
-			line = rem[:idx]
-			rem = rem[idx+1:]
-		} else {
-			line = rem
-			rem = ""
-		}
-		if len(line) > 0 && line[len(line)-1] == '\r' {
-			line = line[:len(line)-1]
-		}
-		if parseSearchOutputLine(line, "").isMatch {
-			n++
-		}
+// FoundCount says how many lines a search matched or how many entries a
+// listing has. An output that was left out came with its count.
+func (ctrl *Controller) FoundCount(item *Item) int {
+	if item.Output == "" {
+		return item.FoundCount
 	}
-	return n
-}
-
-// CollectListEntriesCount counts non-empty trimmed lines without allocating a slice.
-func CollectListEntriesCount(output string) int {
-	n := 0
-	rem := output
-	for rem != "" {
-		var line string
-		if idx := strings.IndexByte(rem, '\n'); idx >= 0 {
-			line = rem[:idx]
-			rem = rem[idx+1:]
-		} else {
-			line = rem
-			rem = ""
-		}
-		if strings.TrimSpace(line) != "" {
-			n++
-		}
-	}
-	return n
-}
-
-// SearchMatchCount returns a memoized matched-line count for search command output.
-func (ctrl *Controller) SearchMatchCount(key, output string) int {
 	if ctrl == nil || ctrl.memo == nil {
-		return countSearchMatchesFast(output)
+		return agentproto.FoundCount(item.Actions, item.Output)
 	}
-	hk := hashMixStr(hashMixStr(hashStart("srchcnt"), key), output)
+	hk := hashMixStr(hashMixStr(hashMixStr(hashStart("found"), agentproto.CommandStepKind(item.Actions)), item.ItemKey), item.Output)
 	ctrl.memo.mu.Lock()
 	if n, ok := ctrl.memo.countMap[hk]; ok {
 		ctrl.memo.mu.Unlock()
@@ -167,27 +129,7 @@ func (ctrl *Controller) SearchMatchCount(key, output string) int {
 	}
 	ctrl.memo.mu.Unlock()
 
-	n := countSearchMatchesFast(output)
-	ctrl.memo.mu.Lock()
-	evictMemoEntry(ctrl.memo.countMap, &ctrl.memo.countOrder, hk, n)
-	ctrl.memo.mu.Unlock()
-	return n
-}
-
-// ListEntriesCount returns a memoized non-empty item count for list_files command output.
-func (ctrl *Controller) ListEntriesCount(key, output string) int {
-	if ctrl == nil || ctrl.memo == nil {
-		return CollectListEntriesCount(output)
-	}
-	hk := hashMixStr(hashMixStr(hashStart("lscnt"), key), output)
-	ctrl.memo.mu.Lock()
-	if n, ok := ctrl.memo.countMap[hk]; ok {
-		ctrl.memo.mu.Unlock()
-		return n
-	}
-	ctrl.memo.mu.Unlock()
-
-	n := CollectListEntriesCount(output)
+	n := agentproto.FoundCount(item.Actions, item.Output)
 	ctrl.memo.mu.Lock()
 	evictMemoEntry(ctrl.memo.countMap, &ctrl.memo.countOrder, hk, n)
 	ctrl.memo.mu.Unlock()

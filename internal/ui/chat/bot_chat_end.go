@@ -53,26 +53,27 @@ func (a *Controller) renderBotChatEnd(c *ui.Context, rc *chatPaneRenderCtx) {
 }
 
 // botWord is the word next to the bot, and what it acts out. It is empty while
-// the bot rests or its answer is already growing.
-func botWord(tx locales.Messages, doing BotPresence, busy, waits bool) (string, pixelart.BotMood) {
+// the bot rests.
+func botWord(tx locales.Messages, doing kit.BotDoes, busy, waits bool) (string, pixelart.BotMood) {
 	switch {
-	case waits && !busy && doing == BotIdle:
+	case waits && !busy && doing == kit.BotIdle:
 		return tx.BotsPresenceNoRush(), pixelart.BotNeedsYou
-	case doing == BotWrites:
-		return "", pixelart.BotAtRest
-	case doing == BotLooks:
+	case doing == kit.BotWrites:
+		return tx.BotsPresenceTyping(), pixelart.BotSpeaking
+	case doing == kit.BotLooks:
 		return tx.BotsPresenceLooking(), pixelart.BotWorking
-	case doing == BotWorks:
+	case doing == kit.BotWorks:
 		return tx.BotsPresenceWorking(), pixelart.BotWorking
-	case doing == BotThinks, busy:
+	case doing == kit.BotThinks, busy:
 		return tx.BotsPresenceThinking(), pixelart.BotThinking
 	}
 	return "", pixelart.BotAtRest
 }
 
 // renderBotPresence shows the bot at the end of the chat, acting out what it
-// does, with one word. A pointer over it reads the current step, and a click
-// opens its profile with its screen.
+// does, with one word, and soon with what it mutters over its work. A pointer
+// over it reads the current step, and a click opens its profile with its
+// screen.
 func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 	e, ok := a.Host.Bots().FindByChat(rc.Sess.ID)
 	if !ok || e.Offline {
@@ -87,29 +88,42 @@ func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 	gap := float32(11)
 	if mood == pixelart.BotNeedsYou {
 		gap = 15 // the mark stands beside the face
+	} else {
+		rc.Pv.botBusyAt = c.Now()
 	}
 	row := ui.ButtonBase(c.Key("bot-presence-"+rc.Blk.ID)).Padding(7, 10, 2, 0).Radius(12).Gap(gap).
 		AlignItems(ui.Center).AlignSelf(ui.Start).MinWidth(0).MaxWidthPercent(100).Shrink(0).Label(word).Tooltip(rc.Tx.BotsProfileOpen(e.Name))
 	type shown struct {
-		word  string
-		mood  pixelart.BotMood
-		since time.Time
+		word    string
+		mood    pixelart.BotMood
+		since   time.Time
+		mutters murmurs
 	}
-	st := ui.Local(row, "word", func() shown { return shown{word: word, mood: mood, since: c.Now()} })
+	st := ui.Local(row, "word", func() shown { return shown{word: word, mood: mood, since: c.Now(), mutters: newMurmurs(c.Now())} })
 	if st.word != word {
 		if left := botWordStays - c.Now().Sub(st.since); left > 0 && !waits && st.mood != pixelart.BotNeedsYou && !c.Instant() {
 			c.After(left)
 		} else {
-			*st = shown{word: word, mood: mood, since: c.Now()}
+			st.word, st.mood, st.since = word, mood, c.Now()
 		}
 	}
-	kit.FadeIn(c, row, a.Host.AgentMotionDisabled(c))
+	still := a.Host.AgentMotionDisabled(c)
+	kit.FadeIn(c, row, still)
 	face := a.Host.BotFace(c, e)
-	face.Mood, face.Since = st.mood, time.Time{}
+	if !feelsNow(face.Mood) {
+		face.Mood, face.Since = st.mood, time.Time{}
+	}
 	hovered := kit.TouchHover(c, row)
 	row.Children(func() {
 		kit.RenderBotFace(c, face, kit.SpeakerSide)
 		text := st.word
+		// Without motion the word stays.
+		if st.mood == pixelart.BotThinking || st.mood == pixelart.BotWorking {
+			if line, next := st.mutters.at(rc.Tx, c.Now()); !still {
+				c.After(next)
+				text = kit.FirstNonEmptyString(line, text)
+			}
+		}
 		if hovered && step != "" && st.mood != pixelart.BotNeedsYou {
 			text = step
 		}
@@ -117,12 +131,22 @@ func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 		if kit.IsPhoneWorkspace(c) {
 			font = kit.FontReading
 		}
-		ui.Text(c, text).FontSize(font).TextColor(rc.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+		said := ui.Text(c.Key(text), text).FontSize(font).TextColor(rc.Tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+		kit.FadeIn(c, said, still)
 	})
 	kit.BindTouchClick(c, row, func() {
 		a.Host.TouchHapticSelection(c)
 		a.Host.ShowBotProfile()
 	})
+}
+
+// feelsNow reports a feeling that shows over what a bot does.
+func feelsNow(m pixelart.BotMood) bool {
+	switch m {
+	case pixelart.BotAtRest, pixelart.BotListening, pixelart.BotSpeaking, pixelart.BotSleeping:
+		return false
+	}
+	return m.IsFeeling()
 }
 
 // renderBotFirstWords begins the chat of a bot that does not say hello itself:

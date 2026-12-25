@@ -214,7 +214,7 @@ func (v *computerView) barText() (lead, rest string) {
 	name := v.e.Name
 	switch {
 	case v.scr.User && v.scr.Elsewhere:
-		return v.tx.BotsComputerElsewhere(v.scr.Browser), v.tx.BotsComputerElsewhereNote()
+		return v.tx.BotsComputerElsewhere(v.tx.BotsScreenPlace(v.scr.Browser, v.ctl.host.ServerLabel(v.e.ServerID))), v.tx.BotsComputerElsewhereNote()
 	case v.scr.User:
 		rest = v.scr.Ask
 		if rest == "" {
@@ -224,7 +224,7 @@ func (v *computerView) barText() (lead, rest string) {
 	case v.scr.Ask != "":
 		return name, v.scr.Ask
 	}
-	if step, _ := v.ctl.host.Doing(v.e.ChatSessionID); step != "" && v.scr.SessionID == v.e.BotView.ChatSessionID {
+	if step := v.ctl.host.BotNow(v.e.ChatSessionID).Step; step != "" && v.scr.SessionID == v.e.BotView.ChatSessionID {
 		return name, step
 	}
 	return name, agentproto.SiteName(v.scr.URL)

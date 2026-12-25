@@ -22,9 +22,7 @@ func (a *Controller) stageTurn(sessionID, prompt string, atts []string, media []
 	var turn stagedTurn
 	turn.ServerID, _ = pathfmt.SplitServerEntityID(sessionID)
 	turn.Gen = a.gwMgr.ServerGenFor(turn.ServerID)
-	ctx, cancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(turn.ServerID, atts, media))
-	defer cancel()
 	var err error
-	turn.Prompt, turn.Attachments, turn.Media, err = a.gwMgr.StageRemoteTurnAttachments(ctx, turn.ServerID, prompt, atts, media)
+	turn.Prompt, turn.Attachments, turn.Media, err = a.gwMgr.StageRemoteTurnAttachments(context.Background(), turn.ServerID, prompt, atts, media)
 	return turn, err
 }

@@ -104,7 +104,7 @@ func (s *session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return "", err
 	}
 	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.drv, s.cfg.ProviderInstanceID)
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.drv, s.cfg.ProviderInstanceID, s.cfg.Cwd)
 		if resolveErr != nil {
 			return "", resolveErr
 		}
@@ -197,7 +197,7 @@ func (s *session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		Mentions:        append([]agentproto.MentionInput(nil), req.Mentions...),
 		ExtraContext:    req.ExtraContext,
 	}
-	_, turnID, steered, err := s.drv.steerAntigravityTurn(ctx, sess, turnOpts)
+	_, turnID, steered, err := s.drv.steerAntigravityTurn(ctx, sess, turnOpts, append(slices.Clone(req.AppendContext), req.UserTurnContext...))
 	return turnID, steered, err
 }
 
@@ -220,7 +220,9 @@ func (s *session) AttachMCP(_ context.Context, endpointURL, bearerToken string) 
 	return nil
 }
 
-func (s *session) SwitchModelInSession(_ context.Context, model, effort, runtimeMode string) error {
+// SwitchModelInSession changes the model and effort of the next turn. Antigravity
+// has no service tiers; the permission mode comes with each turn.
+func (s *session) SwitchModelInSession(_ context.Context, model, effort, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if strings.TrimSpace(model) != "" {
@@ -228,9 +230,6 @@ func (s *session) SwitchModelInSession(_ context.Context, model, effort, runtime
 	}
 	if strings.TrimSpace(effort) != "" {
 		s.eff = strings.TrimSpace(effort)
-	}
-	if strings.TrimSpace(runtimeMode) != "" {
-		s.mode = agentproto.NormalizeRuntimeMode(runtimeMode)
 	}
 	return nil
 }

@@ -57,7 +57,7 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	projectFilter, projectHost := strings.TrimSpace(in.ProjectID), ""
 	if projectFilter == "*" {
 		projectFilter = ""
-	} else if projectFilter == "" && hasCaller && !caller.ActsAsBot() {
+	} else if projectFilter == "" && hasCaller && !caller.IsBotChat() {
 		projectFilter, projectHost = caller.ProjectID, firstNonEmptyString(caller.ProjectHost, self)
 	}
 	inProject := func(sess agentproto.Session, device string) bool {

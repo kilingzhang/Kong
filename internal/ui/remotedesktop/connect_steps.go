@@ -52,7 +52,17 @@ func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongrpc.Cli
 	return status, displays.Displays, 0, "", true
 }
 
-func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.Client, status kongproto.RemoteHostStatus, displays []kongproto.RemoteHostDisplay, windows []kongproto.RemoteHostWindow, defaultTarget kongproto.RemoteHostTarget) {
+// startsInAppMode reports whether st shows the apps of its host first, as it
+// does on a phone, instead of a display.
+func (r *Controller) startsInAppMode(st *remoteDesktopState) bool {
+	if r.host.IsDesktopPlatform() {
+		return false
+	}
+	mode := st.appLib.viewMode
+	return mode == rdViewModeApp || mode == "" && r.remoteDesktopDefaultViewModeFor(nil, st) == rdViewModeApp
+}
+
+func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.Client, status kongproto.RemoteHostStatus, displays []kongproto.RemoteHostDisplay, windows []kongproto.RemoteHostWindow, defaultTarget kongproto.RemoteHostTarget, early *begunStream) {
 	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.client = client
 		st.status = status
@@ -99,8 +109,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			st.unlockUI.autoUnlocking = true
 			go r.remoteDesktopAutoUnlockAsync(gen, client)
 		}
-		wantAppMode := !r.host.IsDesktopPlatform() && (st.appLib.viewMode == rdViewModeApp || (st.appLib.viewMode == "" && r.remoteDesktopDefaultViewModeFor(nil, st) == rdViewModeApp))
-		if wantAppMode {
+		if r.startsInAppMode(st) {
 			if st.appLib.viewMode == "" {
 				st.appLib.viewMode = rdViewModeApp
 				st.cursorClip.trackpadMode = false
@@ -121,7 +130,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 					st.target = defaultTarget
 				}
 				if st.targetValid() && st.stream == nil && !st.busy {
-					r.startRemoteDesktopTargetSession(st, st.target, false)
+					r.startSessionStream(st, st.target, false, early)
 				}
 			}
 			r.remoteDesktopOpenAppLibrary(st)
@@ -130,17 +139,17 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 		if hasKongVirtualDisplay(st.displays) {
 			cleaned := make([]kongproto.RemoteHostDisplay, 0, len(st.displays))
 			for _, d := range st.displays {
-				if !isKongVirtualDisplay(d) {
+				if !d.MadeByKong() {
 					cleaned = append(cleaned, d)
 				}
 			}
 			if len(cleaned) > 0 {
 				st.displays = cleaned
-				if phys, ok := pickPreferredPhysicalDisplay(st.displays, 0); ok {
+				if phys, ok := kongproto.MainRemoteHostDisplay(st.displays, 0); ok {
 					targetWasVirtual := false
 					if st.target.Kind == "display" {
 						for _, d := range displays {
-							if d.ID == st.target.DisplayID && isKongVirtualDisplay(d) {
+							if d.ID == st.target.DisplayID && d.MadeByKong() {
 								targetWasVirtual = true
 								break
 							}
@@ -160,7 +169,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 			st.target = defaultTarget
 		}
 		if st.targetValid() && st.stream == nil && !st.busy {
-			r.startRemoteDesktopTargetSession(st, st.target, false)
+			r.startSessionStream(st, st.target, false, early)
 		}
 		if !r.host.IsDesktopPlatform() {
 			r.remoteDesktopRefreshAppLibrarySession(st)

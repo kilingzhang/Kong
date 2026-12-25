@@ -69,6 +69,7 @@ type Browser struct {
 	mu       sync.Mutex
 	starting sync.Mutex
 	run      *process
+	window   *window // open instead of run
 	screens  map[string]*Screen
 	closed   bool
 	used     time.Time
@@ -163,7 +164,7 @@ func (b *Browser) Status() Status {
 	with, shared, _ := b.choose()
 	st := Status{Name: with.name, Shared: shared}
 	b.mu.Lock()
-	st.Running = b.run != nil
+	st.Running = b.run != nil || b.window != nil
 	b.mu.Unlock()
 	if shared {
 		return st
@@ -217,7 +218,7 @@ func (b *Browser) running(ctx context.Context, glance bool) (*process, error) {
 	b.starting.Lock()
 	defer b.starting.Unlock()
 	b.mu.Lock()
-	p, closed := b.run, b.closed
+	p, w, closed := b.run, b.window, b.closed
 	if !glance {
 		b.used = time.Now()
 	}
@@ -225,6 +226,8 @@ func (b *Browser) running(ctx context.Context, glance bool) (*process, error) {
 	switch {
 	case closed:
 		return nil, errGone
+	case w != nil:
+		return nil, errWindow
 	case p != nil:
 		p.glance = p.glance && glance
 		return p, nil
@@ -324,6 +327,7 @@ func (b *Browser) quitLocked(p *process) {
 
 // Stop closes the browser for now. A bot that needs it starts it again.
 func (b *Browser) Stop() {
+	b.closeWindow(nil)
 	b.mu.Lock()
 	p := b.run
 	b.mu.Unlock()

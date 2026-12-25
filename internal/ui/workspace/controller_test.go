@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -83,7 +84,7 @@ func (h *fakeWorkspaceHost) MatchProjectByRoot(serverID, rootPath string) (agent
 	return agentproto.Project{}, false
 }
 func (h *fakeWorkspaceHost) SessionActivity(string) (bool, bool) { return false, false }
-func (h *fakeWorkspaceHost) RoomTitle(string) string { return "" }
+func (h *fakeWorkspaceHost) RoomTitle(string) string             { return "" }
 
 func (h *fakeWorkspaceHost) RoomPhoneStatus(locales.Messages, string) string { return "" }
 func (h *fakeWorkspaceHost) RoomPhoneActions(locales.Messages, string, string) (items, last []kit.ActionSheetItem) {
@@ -97,7 +98,7 @@ func (h *fakeWorkspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, b
 	return agentproto.Project{}, false
 }
 func (h *fakeWorkspaceHost) BlockFilesServerID(blk *kit.UIBlock) string { return kit.LocalServerID }
-func (h *fakeWorkspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string       { return "" }
+func (h *fakeWorkspaceHost) TerminalBlockCwd(blk *kit.UIBlock) string   { return "" }
 func (h *fakeWorkspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock {
 	if win == nil || h.layout == nil {
 		return nil
@@ -115,6 +116,9 @@ func (h *fakeWorkspaceHost) InitTerminalBlockDefaults(dst, src *kit.UIBlock) {
 		h.terminalInited = append(h.terminalInited, dst.ID)
 	}
 }
+func (h *fakeWorkspaceHost) InitTerminalBlockOn(blk *kit.UIBlock, serverID string) {
+	blk.ServerID, blk.ProjectID = serverID, ""
+}
 func (h *fakeWorkspaceHost) TerminalMarkPendingFocus(blockID string, userInitiated bool) {
 	h.terminalFocused = append(h.terminalFocused, blockID)
 }
@@ -124,21 +128,15 @@ func (h *fakeWorkspaceHost) MobilePendingApprovalItems(locales.Messages) []kit.M
 }
 func (h *fakeWorkspaceHost) MobileTotalPendingCount() int                                     { return 0 }
 func (h *fakeWorkspaceHost) MobileRespondApproval(string, string, agentproto.RequestDecision) {}
-func (h *fakeWorkspaceHost) MobileHostCards(locales.Messages) []kit.MobileHostCardItem {
-	return nil
-}
-func (h *fakeWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo { return nil }
-func (h *fakeWorkspaceHost) MobileOpenRemoteDesktopHost(string, string)               {}
-func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                      {}
-func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                     {}
-func (h *fakeWorkspaceHost) MobileOpenJoinEntry()                                     {}
-func (h *fakeWorkspaceHost) MobileOpenNetworkPage()                                   {}
-func (h *fakeWorkspaceHost) MobileOpenDevicePage(string)                              {}
-func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project                 { return h.projectsList }
-func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session              { return nil }
-func (h *fakeWorkspaceHost) MobileRefreshControl() *ui.RefreshState                   { return &h.refreshControl }
-func (h *fakeWorkspaceHost) MobileTriggerRefresh()                                    { h.refreshTriggered++ }
-func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                 { return serverID }
+func (h *fakeWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo         { return nil }
+func (h *fakeWorkspaceHost) MobileOpenRemoteDesktopHost(string)                               {}
+func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                              {}
+func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                             {}
+func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project                         { return h.projectsList }
+func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session                      { return nil }
+func (h *fakeWorkspaceHost) MobileRefreshControl() *ui.RefreshState                           { return &h.refreshControl }
+func (h *fakeWorkspaceHost) MobileTriggerRefresh()                                            { h.refreshTriggered++ }
+func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                         { return serverID }
 func (h *fakeWorkspaceHost) SessionDevices(_ locales.Messages, sess agentproto.Session) kit.SessionDevices {
 	serverID := kit.AgentSessionServerID(sess)
 	if serverID == kit.LocalServerID {
@@ -164,15 +162,31 @@ func (h *fakeWorkspaceHost) MobileFetchProjectBranches(proj agentproto.Project, 
 		onDone(h.projectBranches[proj.ID], nil)
 	}
 }
-func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string)                      {}
-func (h *fakeWorkspaceHost) ShowSide(bool)                                         {}
-func (h *fakeWorkspaceHost) BotsWaiting() bool                                     { return false }
-func (h *fakeWorkspaceHost) RenderBotPane(*ui.Context, kit.Palette, BotPaneArgs)   {}
-func (h *fakeWorkspaceHost) RenderBotPhoneHeader(*ui.Context, kit.Palette, string) {}
-func (h *fakeWorkspaceHost) MobileRenderBots(*ui.Context, kit.Palette)             {}
-func (h *fakeWorkspaceHost) MobileMeetBot()                                        {}
-func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                         { return 0, 0 }
-func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette)      {}
+func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
+func (h *fakeWorkspaceHost) InterfacePrefs() prefs.InterfacePreferences {
+	return prefs.InterfacePreferences{}
+}
+func (h *fakeWorkspaceHost) SetSideColumnHidden(bool)                                           {}
+func (h *fakeWorkspaceHost) ShowSide(string)                                                    {}
+func (h *fakeWorkspaceHost) RenderSideUtilities(*ui.Context, *ui.Theme, kit.Palette)            {}
+func (h *fakeWorkspaceHost) RenderTasksPane(*ui.Context, *ui.Theme, kit.Palette, TasksPaneArgs) {}
+func (h *fakeWorkspaceHost) RenderTaskTab(*ui.Context, *ui.Theme, kit.Palette, TaskTabArgs)     {}
+func (h *fakeWorkspaceHost) RenderLinkTasks(*ui.Context, *ui.Theme, kit.Palette, TaskTabArgs)   {}
+func (h *fakeWorkspaceHost) RenderTaskChip(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32, float32) {
+}
+func (h *fakeWorkspaceHost) TaskName(string) string                                          { return "" }
+func (h *fakeWorkspaceHost) BotsWaiting() bool                                               { return false }
+func (h *fakeWorkspaceHost) RenderBotPane(*ui.Context, kit.Palette, BotPaneArgs)             {}
+func (h *fakeWorkspaceHost) RenderBotPhoneHeader(*ui.Context, kit.Palette, string)           {}
+func (h *fakeWorkspaceHost) MobileRenderBots(*ui.Context, kit.Palette)                       {}
+func (h *fakeWorkspaceHost) MobileMeetBot()                                                  {}
+func (h *fakeWorkspaceHost) MobileNewTask()                                                  {}
+func (h *fakeWorkspaceHost) RenderSchedulesPane(*ui.Context, kit.Palette, SchedulesPaneArgs) {}
+func (h *fakeWorkspaceHost) MobileRenderTasks(*ui.Context, *ui.Theme, kit.Palette, PhoneTasksArgs) {
+}
+func (h *fakeWorkspaceHost) RenderTaskPhoneBar(*ui.Context, *ui.Theme, kit.Palette) {}
+func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                          { return 0, 0 }
+func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette)       {}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
 	return ""
 }

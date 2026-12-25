@@ -278,9 +278,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		ContainerID:  "iCloud.app.kong",
 		AccountScope: "apple-acct-2",
 	})
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow after account switch: %v", err)
-	}
+	syncWithICloud(t, srvA)
 	zone.mu.Lock()
 	_, publishedInNewZone := zone.byScope["apple-acct-2"][srvA.hostID]
 	zone.mu.Unlock()
@@ -291,8 +289,16 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListHosts after switch: %v", err)
 	}
-	if len(hostsAfterSwitch.Hosts) != 1 || hostsAfterSwitch.Hosts[0].Label != "linux-dev" {
-		t.Fatalf("expected only linux-dev SSH host to remain after switching Apple ID, got %+v", hostsAfterSwitch.Hosts)
+	// B, still one of the user's devices, may have sent its own card since.
+	var keptSSH bool
+	for _, host := range hostsAfterSwitch.Hosts {
+		keptSSH = keptSSH || host.Label == "linux-dev"
+		if peerSourceForHostRecord(host) == "icloud" {
+			t.Fatalf("a computer of the old account's zone is still listed from there: %+v", host)
+		}
+	}
+	if !keptSSH {
+		t.Fatalf("switching the Apple Account removed the SSH host: %+v", hostsAfterSwitch.Hosts)
 	}
 	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); !member {
 		t.Fatal("switching the Apple Account removed a device from the list")
@@ -303,11 +309,77 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		State:       "signed_out",
 		ContainerID: "iCloud.app.kong",
 	})
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow after sign-out: %v", err)
-	}
+	syncWithICloud(t, srvA)
 	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); !member {
 		t.Fatal("signing out of iCloud removed a device from the list")
+	}
+}
+
+// syncWithICloud has the server look at iCloud and waits until it has.
+func syncWithICloud(t *testing.T, srv *Server) {
+	t.Helper()
+	reg := srv.meshSync.meshRegistrar
+	reg.wakeNow()
+	waitCond(t, 5*time.Second, "the registrar takes the call", func() bool { return len(reg.wake) == 0 })
+	// It takes up nothing else before it is done with iCloud.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := reg.publishNow(ctx); err != nil {
+		t.Fatalf("the registrar did not finish: %v", err)
+	}
+}
+
+// stuckICloud never answers what the devices of the account are.
+type stuckICloud struct {
+	*inMemoryMeshClient
+	asked chan struct{}
+}
+
+func (c stuckICloud) FetchNodeCards(ctx context.Context, _ string, _ bool) ([]applecloud.CloudNodeEntry, error) {
+	select {
+	case c.asked <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Trying a computer again first waited up to 5 s for iCloud, and a phone that
+// came back held a request open for up to 25 s.
+func TestNothingWaitsForICloud(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloud := stuckICloud{inMemoryMeshClient: newInMemoryMeshZone().client("apple-acct-1"), asked: make(chan struct{}, 1)}
+	srv.meshSync.meshBackend = cloud
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(runCtx) }()
+	defer func() {
+		stop()
+		<-done
+	}()
+	cli, _ := waitConnectLocal(t, ctx, srv.cfg.StateDir, srv.cfg.Endpoint)
+	defer cli.Close(ctx)
+	select {
+	case <-cloud.asked:
+	case <-ctx.Done():
+		t.Fatal("the server never asked iCloud")
+	}
+	for method, in := range map[string]any{
+		"mesh.peers.reconcile":   kongrpc.MeshPeersReconcileInput{Retry: true},
+		"management.icloud.sync": nil,
+	} {
+		begin := time.Now()
+		if err := cli.Call(ctx, method, in, nil); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		if took := time.Since(begin); took > 2*time.Second {
+			t.Errorf("%s took %v while iCloud did not answer", method, took)
+		}
 	}
 }
 
@@ -539,9 +611,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRemovalSticks(t *testing.T) {
 	if !bOnline {
 		t.Fatal("expected Server A to connect online to Server B")
 	}
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow: %v", err)
-	}
+	syncWithICloud(t, srvA)
 
 	// Verify staleSelfID was never added to Server A's hosts and was deleted from CloudKit.
 	hostsA, err := cliA.ListHosts(ctx)
@@ -576,9 +646,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRemovalSticks(t *testing.T) {
 	if _, err := cliA.DevicesRemove(ctx, srvB.selfDeviceKey()); err != nil {
 		t.Fatalf("DevicesRemove srvB: %v", err)
 	}
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow after removing srvB: %v", err)
-	}
+	syncWithICloud(t, srvA)
 	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); member {
 		t.Fatal("the iCloud sync added a removed device again")
 	}
@@ -620,9 +688,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRemovalSticks(t *testing.T) {
 	if offlineStillInCloud {
 		t.Fatalf("expected removing offline iCloud peer %s to delete its stale CloudKit record", offlinePeerID)
 	}
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow after removing offline peer: %v", err)
-	}
+	syncWithICloud(t, srvA)
 	hostsFinal, err := cliA.ListHosts(ctx)
 	if err != nil {
 		t.Fatalf("ListHosts final: %v", err)
@@ -683,9 +749,7 @@ func TestLegacyUbiquityAccountScopeKeepsTheAccountsDevices(t *testing.T) {
 		zone.byScope[scope]["hostid:peer-remote"] = applecloud.CloudNodeEntry{HostID: "hostid:peer-remote", NodeCardJSON: string(peerCard)}
 	}
 	zone.mu.Unlock()
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("initial syncNow: %v", err)
-	}
+	syncWithICloud(t, srvA)
 	if _, member := srvA.devicesList().member(peerKey); !member {
 		t.Fatal("the account's device was not added")
 	}
@@ -697,9 +761,7 @@ func TestLegacyUbiquityAccountScopeKeepsTheAccountsDevices(t *testing.T) {
 		AccountScope:       "ck-acct-1",
 		LegacyAccountScope: "legacy-ubiq-1",
 	})
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow after scope upgrade: %v", err)
-	}
+	syncWithICloud(t, srvA)
 	if _, member := srvA.devicesList().member(peerKey); !member {
 		t.Fatal("the scope upgrade removed the account's device")
 	}

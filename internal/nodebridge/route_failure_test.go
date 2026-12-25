@@ -55,9 +55,30 @@ func TestRouteRemembersWhyASiteFailed(t *testing.T) {
 	}()
 	fails("https://"+silent.Addr().String()+"/", portfwd.BrowseNoAnswer)
 
-	// A site that answers leaves nothing behind, in any spelling of localhost.
-	site := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	// The web engine tries eight times in a row. Only the first is made, until
+	// the page reports the failure or a moment has passed.
+	port := freePort(t)
+	site := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	rawURL := fmt.Sprintf("https://127.0.0.1:%d/", port)
+	if _, err := get(t, client, rawURL); err == nil {
+		t.Fatal("a closed port answered")
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.Listener = ln
+	site.StartTLS()
 	defer site.Close()
+	for range 7 {
+		if _, err := get(t, client, rawURL); err == nil {
+			t.Fatal("the site was tried again at once")
+		}
+	}
+	if got := portfwd.BrowseReasonOf(route.TakeFailure(rawURL)); got != portfwd.BrowseRefused {
+		t.Fatalf("after eight tries: reason %q", got)
+	}
+	// A site that answers leaves nothing behind, in any spelling of localhost.
 	if _, err := get(t, client, site.URL); err != nil {
 		t.Fatal(err)
 	}

@@ -33,30 +33,14 @@ func (s *Server) registerTerminalMethods() {
 }
 
 func (s *Server) registerTerminalLifecycleMethods() {
-	s.RegisterMethod("terminal.create", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if s.terms == nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
-		}
+	s.RegisterMethod("terminal.create", func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.CreateParams
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		if strings.TrimSpace(in.ID) == "" {
-			in.ID = "term-" + randomHex(8)
-		}
-		if paused := s.resourceTerminalAdmission(in.AgentSessionID); paused != nil {
-			return nil, paused
-		}
-		if strings.TrimSpace(in.AgentSessionID) != "" && s.agent != nil {
-			_, _ = s.agent.RestoreMissingWorktree(context.Background(), in.AgentSessionID)
-		}
-		info, err := s.terms.Create(in)
-		if err != nil {
-			return nil, mapTerminalError(err)
-		}
-		return info, nil
+		return s.createTerminal(in)
 	})
 
 	s.RegisterMethod("terminal.list", func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
@@ -259,6 +243,52 @@ func mapTerminalError(err error) *kongproto.APIError {
 	}
 }
 
+// createTerminal begins a terminal as in describes.
+func (s *Server) createTerminal(in kongproto.CreateParams) (any, *kongproto.APIError) {
+	if s.terms == nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
+	}
+	if paused := s.resourceTerminalAdmission(in.AgentSessionID); paused != nil {
+		return nil, paused
+	}
+	if strings.TrimSpace(in.AgentSessionID) != "" && s.agent != nil {
+		_, _ = s.agent.RestoreMissingWorktree(context.Background(), in.AgentSessionID)
+	}
+	info, err := s.terms.Create(in)
+	if err != nil {
+		return nil, mapTerminalError(err)
+	}
+	return info, nil
+}
+
+// ensureTerminal begins the terminal as start, a kongproto.CreateParams,
+// describes, unless it exists.
+func (s *Server) ensureTerminal(terminalID, start string) *kongproto.APIError {
+	var in kongproto.CreateParams
+	if err := json.Unmarshal([]byte(start), &in); err != nil {
+		return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	}
+	exists := func() bool {
+		if s.terms == nil {
+			return false
+		}
+		_, ok := s.terms.Get(terminalID)
+		return ok
+	}
+	if exists() {
+		return nil
+	}
+	in.ID = terminalID
+	// Another viewer may have begun it meanwhile.
+	if _, apiErr := s.createTerminal(in); apiErr != nil && !exists() {
+		return apiErr
+	}
+	return nil
+}
+
+// handleDataWS connects one viewer to a terminal. With the parameter create, a
+// kongproto.CreateParams, the terminal begins first if it does not exist, so
+// that a terminal opens within one round trip.
 func (s *Server) handleDataWS(w http.ResponseWriter, r *http.Request) {
 	terminalID := strings.TrimSpace(r.URL.Query().Get("terminal_id"))
 	ticket := strings.TrimSpace(r.URL.Query().Get("ticket"))
@@ -280,6 +310,17 @@ func (s *Server) handleDataWS(w http.ResponseWriter, r *http.Request) {
 	if terminalID == "" {
 		http.Error(w, "terminal_id is required", http.StatusBadRequest)
 		return
+	}
+	// Before anything begins: a web page of another site must not get here.
+	if !kongrpc.CheckRequestOrigin(r, s.cfg.WebSocketOriginPatterns) {
+		http.Error(w, "forbidden websocket origin", http.StatusForbidden)
+		return
+	}
+	if start := r.URL.Query().Get("create"); start != "" {
+		if apiErr := s.ensureTerminal(terminalID, start); apiErr != nil {
+			writeAPIError(w, apiErr)
+			return
+		}
 	}
 
 	ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{

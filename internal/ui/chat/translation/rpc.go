@@ -380,13 +380,11 @@ func (c *Controller) requestTranslationAsync(
 		Force:         force,
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
 		var out struct {
 			agentproto.TurnItemOverlay
 			Queued bool `json:"queued"`
 		}
-		err := c.host.CallNode(ctx, ownerSID, "plugin.translation.retranslate_request", rpcIn, &out)
+		err := c.host.CallNode(context.Background(), ownerSID, "plugin.translation.retranslate_request", rpcIn, &out)
 		if err != nil {
 			c.clearRequestFlight(sid, rid)
 			if force {
@@ -657,7 +655,7 @@ func (c *Controller) runSelectionTranslation(
 	dir := SelectionDirection(text)
 	learning := tp.LearningEnabled
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	setPopup(&SelectionPopup{
 		ReqID:        reqID,
 		TargetNodeID: targetNodeID,
@@ -716,10 +714,6 @@ func (c *Controller) translateOn(ctx context.Context, targetNodeID string, req k
 	return out, err
 }
 
-// documentTimeout covers one request for pieces of a document, with the
-// server asking its model again for those it got wrong.
-const documentTimeout = 4 * time.Minute
-
 // DocumentRequest is consecutive pieces of a Markdown document to translate.
 type DocumentRequest struct {
 	TargetNodeID string
@@ -745,9 +739,7 @@ func (c *Controller) TranslateDocument(ctx context.Context, req DocumentRequest,
 		in.Batch = append(in.Batch, translate.BatchSegment{Text: piece})
 	}
 	go func() {
-		callCtx, cancel := context.WithTimeout(ctx, documentTimeout)
-		defer cancel()
-		out, err := c.translateOn(callCtx, req.TargetNodeID, in)
+		out, err := c.translateOn(ctx, req.TargetNodeID, in)
 		if err == nil && len(out.BatchTranslated) != len(req.Pieces) {
 			err = errors.New("translation does not match the document")
 		}

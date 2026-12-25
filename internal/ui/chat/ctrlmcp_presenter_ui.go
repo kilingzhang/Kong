@@ -23,7 +23,7 @@ const kongCtrlMCPDirectServer = "kong-ctrlmcp-direct"
 
 func canonicalControlMCPToolName(name string) (string, bool) {
 	switch name {
-	case "session_list", "session_read", "session_search", "session_targets",
+	case agentproto.CtrlMCPToolTask, "session_list", "session_read", "session_search", "session_targets",
 		"session_start", "session_send", "session_handoff", "session_update", "session_delete",
 		"schedule_list", "schedule_save", "schedule_run", "schedule_delete",
 		"service_list", "service_start", "service_stop", "service_logs",
@@ -32,7 +32,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		agentproto.CtrlMCPToolRoomOpen, agentproto.CtrlMCPToolRoomInvite, agentproto.CtrlMCPToolRoomSay,
 		agentproto.CtrlMCPToolRoomTask, agentproto.CtrlMCPToolRoomRead,
 		"render_html", "render_ui", "preview_html", "preview_ui",
-		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "routine", "kong_api",
+		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "bot_react", "bot_progress", "bot_memory", "bot_life", "bot_photo", "bot_voice", "routine", "kong_api",
 		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
 		agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolSecretRun,
 		agentproto.CtrlMCPToolPersonalApps, agentproto.CtrlMCPToolBrowser, agentproto.CtrlMCPToolHandOver:
@@ -77,6 +77,10 @@ func NormalizeControlMCPToolName(rawServer, rawToolName string) (string, bool) {
 		}
 	}
 	if !stripped && server != "" && !isKongCtrlMCPServer(server) {
+		return "", false
+	}
+	if !stripped && server == "" && name == agentproto.CtrlMCPToolTask {
+		// An agent's own tool for its subagents is called task as well.
 		return "", false
 	}
 	return canonicalControlMCPToolName(name)
@@ -186,10 +190,92 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 	if label, ok := controlMCPBrowserStepLabel(tx, name, args, running, item.Status == "failed" || item.Status == "declined"); ok {
 		return label, true
 	}
+	if name == agentproto.CtrlMCPToolBotVoice {
+		switch {
+		case jsonMapString(args, "action") != "say":
+			return "", false
+		case running:
+			return tx.BotsVoiceSaying(), true
+		case item.Status == "failed" || item.Status == "declined":
+			return tx.BotsVoiceFailed(), true
+		}
+		return tx.BotsVoiceSaid(), true
+	}
+	if name == agentproto.CtrlMCPToolBotPhoto {
+		switch {
+		case jsonMapString(args, "action") != "take":
+			return "", false
+		case running:
+			return tx.BotsPhotoTaking(), true
+		case item.Status == "failed" || item.Status == "declined":
+			return tx.BotsPhotoFailed(), true
+		}
+		return tx.BotsPhotoTook(), true
+	}
+	if name == agentproto.CtrlMCPToolTask {
+		return controlMCPTaskStepLabel(tx, args, out, running, item.Status == "failed" || item.Status == "declined"), true
+	}
 	if name == "kong_api" {
 		return controlMCPKongAPIStepLabel(tx, args, running, item.Status == "failed" || item.Status == "declined"), true
 	}
 	return "", false
+}
+
+// controlMCPTaskStepLabel says what an agent did with a task.
+func controlMCPTaskStepLabel(tx locales.Messages, args, out map[string]any, running, failed bool) string {
+	action := jsonMapString(args, "action")
+	reads := action == "read" || action == "find"
+	switch {
+	case action == "find" && running:
+		return tx.CtrlMcpTaskFinding()
+	case reads && running:
+		return tx.CtrlMcpTaskReading()
+	case running:
+		return tx.CtrlMcpTaskChanging()
+	case failed && reads:
+		return tx.CtrlMcpTaskReadFailed()
+	case failed:
+		return tx.CtrlMcpTaskFailed()
+	case action == "find":
+		return tx.CtrlMcpTaskFound()
+	}
+	if linked, ok := out["linked"].(map[string]any); ok {
+		out = linked
+	}
+	task := kit.FirstNonEmptyString(jsonMapString(out, "task"), jsonMapString(args, "task"), tx.CtrlMcpTaskSome())
+	has := func(key string) bool { _, ok := args[key]; return ok }
+	switch action {
+	case "read":
+		return tx.CtrlMcpTaskRead(task)
+	case "create":
+		return tx.CtrlMcpTaskMade(task)
+	case "comment":
+		if jsonMapBool(args, "decision") {
+			return tx.CtrlMcpTaskDecided(task)
+		}
+		return tx.CtrlMcpTaskCommented(task)
+	case "delete":
+		return tx.CtrlMcpTaskDeleted(task)
+	case "link":
+		if relation := jsonMapString(args, "relation"); jsonMapString(args, "resource") == "" && (relation == "" || relation == agentproto.RelationWorksOn) {
+			return tx.CtrlMcpTaskWorksOn(task)
+		}
+		return tx.CtrlMcpTaskLinked(task)
+	case "unlink":
+		if jsonMapString(args, "resource") == "" {
+			return tx.CtrlMcpTaskLeft(task)
+		}
+		return tx.CtrlMcpTaskUnlinked(task)
+	}
+	switch state := jsonMapString(args, "state"); {
+	case state == agentproto.IssueOpenState:
+		return tx.CtrlMcpTaskReopened(task)
+	case state != "":
+		return tx.CtrlMcpTaskClosed(task)
+	case (has("title") || has("description")) && !has("stage") && !has("priority") && !has("labels") && !has("done") && !has("not_done"):
+		return tx.CtrlMcpTaskProposed(task)
+	}
+	return tx.CtrlMcpTaskUpdated(task)
 }
 
 // controlMCPKongAPIStepLabel says what the assistant did in Kong: looked up
@@ -634,42 +720,69 @@ type ControlMCPStepActionsOpts struct {
 	ItemKey       string
 	Item          *AgentRenderItem
 	OnOpenSession func(sessionID string)
-	OnCopyText    func(text string)
+	// OnCopyTranscript copies the transcript that the step read, of which a
+	// closed step holds only the beginning.
+	OnCopyTranscript func()
+	// OnOpenTask opens the task that the step is about, and OnUndoTask takes
+	// back what the agent did with it.
+	OnOpenTask, OnUndoTask func()
 }
 
-// RenderControlMCPStepActions renders inline action pills ("Open session" / "Copy transcript")
+// TaskStep is what the answer of the tool for tasks says of a change.
+type TaskStep struct {
+	Address string
+	Made    bool
+	// Link is the ID of a link that was made. Self says that the chat works on the
+	// task since then, and Before is the address of the one it had until then.
+	Link   string
+	Self   bool
+	Before string
+}
+
+// controlMCPTaskStep reads what an agent did with a task from a completed step.
+func controlMCPTaskStep(item *AgentRenderItem) (TaskStep, bool) {
+	if item == nil || item.Kind != "mcp_tool" || !item.Completed || item.Status == "failed" || item.Status == "declined" {
+		return TaskStep{}, false
+	}
+	if name, ok := NormalizeControlMCPToolName(item.ToolServer, item.ToolName); !ok || name != agentproto.CtrlMCPToolTask {
+		return TaskStep{}, false
+	}
+	out := parseControlMCPJSONMap(controlMCPResult(item))
+	if linked, ok := out["linked"].(map[string]any); ok {
+		out = linked
+	}
+	step := TaskStep{
+		Address: jsonMapString(out, "address"), Link: jsonMapString(out, "link"), Self: jsonMapBool(out, "self"), Before: jsonMapString(out, "before"),
+		Made: jsonMapString(parseControlMCPJSONMap(item.Query), "action") == "create",
+	}
+	return step, step.Address != ""
+}
+
+// RenderControlMCPStepActions renders inline action pills ("Open session", "Undo")
 // alongside a completed built-in MCP timeline step.
 func RenderControlMCPStepActions(c *ui.Context, opts ControlMCPStepActionsOpts) {
-	openSID, copyText := ControlMCPStepActions(opts.Item)
-	if openSID == "" && copyText == "" {
-		return
-	}
 	p, tones, tx, itemKey := opts.Palette, opts.Tones, opts.Tx, opts.ItemKey
-	if openSID != "" && opts.OnOpenSession != nil {
-		btn := ui.ButtonBase(c.Key("ctrlmcp-open-"+itemKey)).Padding(2, 7).Radius(6).
-			Margin(0, 0, 0, 4).Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
+	pill := func(key, label string, back, tone ui.Color, do func()) {
+		if do == nil {
+			return
+		}
+		btn := ui.ButtonBase(c.Key(key+itemKey)).Padding(2, 7).Radius(6).Margin(0, 0, 0, 4).Background(back).Label(label).Shrink(0)
 		btn.Children(func() {
-			ui.Text(c, tx.SysNotifOpenSession()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tone).SingleLine()
 		})
-		sid := openSID
-		onOpen := opts.OnOpenSession
 		btn.OnClick(func() {
-			onOpen(sid)
+			do()
 			c.Services().Invalidate()
 		})
 	}
-	if copyText != "" && opts.OnCopyText != nil {
-		btn := ui.ButtonBase(c.Key("ctrlmcp-copy-"+itemKey)).Padding(2, 7).Radius(6).
-			Margin(0, 0, 0, 4).Background(p.Hover).Label(tx.CtrlMcpCopyTranscript()).Shrink(0)
-		btn.Children(func() {
-			ui.Text(c, tx.CtrlMcpCopyTranscript()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(tones.Secondary).SingleLine()
-		})
-		txt := copyText
-		onCopy := opts.OnCopyText
-		btn.OnClick(func() {
-			onCopy(txt)
-			c.Services().Invalidate()
-		})
+	pill("ctrlmcp-task-", tx.IssueOpen(), p.Accent.Alpha(0.12), p.Accent, opts.OnOpenTask)
+	pill("ctrlmcp-undo-", tx.IssuesUndo(), p.Hover, tones.Secondary, opts.OnUndoTask)
+	openSID, copyText := ControlMCPStepActions(opts.Item)
+	if openSID != "" && opts.OnOpenSession != nil {
+		pill("ctrlmcp-open-", tx.SysNotifOpenSession(), p.Accent.Alpha(0.12), p.Accent, func() { opts.OnOpenSession(openSID) })
+	}
+	if copyText != "" {
+		pill("ctrlmcp-copy-", tx.CtrlMcpCopyTranscript(), p.Hover, tones.Secondary, opts.OnCopyTranscript)
 	}
 }
 
@@ -677,11 +790,15 @@ func (a *Controller) renderControlMCPStepActions(
 	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
 	blockID, itemKey string, item *AgentRenderItem,
 ) {
-	ownerSID := ""
-	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
-		ownerSID, _ = kit.SplitServerEntityID(blk.SessionID)
+	sessionID := a.agentBlockSessionID(blockID)
+	ownerSID, _ := kit.SplitServerEntityID(sessionID)
+	services := c.Services()
+	var openTask, undoTask func()
+	if step, ok := controlMCPTaskStep(item); ok {
+		openTask, undoTask = a.Host.TaskStepActs(sessionID, step)
 	}
 	RenderControlMCPStepActions(c, ControlMCPStepActionsOpts{
+		OnOpenTask: openTask, OnUndoTask: undoTask,
 		Palette: p,
 		Tones:   tones,
 		Tx:      tx,
@@ -690,8 +807,12 @@ func (a *Controller) renderControlMCPStepActions(
 		OnOpenSession: func(targetSessionID string) {
 			a.OpenLinkedSession(ownerSID, targetSessionID, blockID)
 		},
-		OnCopyText: func(text string) {
-			c.Services().WriteClipboard(text)
+		OnCopyTranscript: func() {
+			a.withWholeStep(sessionID, item, func(step *AgentRenderItem) {
+				if _, transcript := ControlMCPStepActions(step); transcript != "" {
+					services.WriteClipboard(transcript)
+				}
+			})
 		},
 	})
 }

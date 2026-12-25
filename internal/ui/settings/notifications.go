@@ -407,7 +407,7 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 			kit.SettingsRow(c, p, tx.NotifSoundVolume(), volumeDetail, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 					kit.SpeakerQuietIcon.StandardView(c, speakerColor)
-					ui.Slider(c.Key("notif-volume"), &n.Volume, 0, 1).
+					kit.KeepSidewaysDrag(ui.Slider(c.Key("notif-volume"), &n.Volume, 0, 1)).
 						Width(160).
 						Label(tx.NotifSoundVolume()).
 						Disabled(!n.Sounds).

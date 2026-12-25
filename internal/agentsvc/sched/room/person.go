@@ -29,6 +29,9 @@ type PersonOpen struct {
 	// KeepGoing also sets a Goal on the lead with this job, so it goes on
 	// until the job holds (docs/specs/hive.md 4.11).
 	KeepGoing bool `json:"keep_going,omitempty"`
+	// Issue is the task the room works on when Kong starts its chat. A chat
+	// that is there already has its own.
+	Issue *agentproto.IssueBinding `json:"issue,omitempty"`
 }
 
 // OpenByPerson opens a room for the person, starting the members it names.
@@ -60,7 +63,7 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 		keepGoing, in.Goal = in.Goal, objective
 	}
 	var specs []MemberSpec
-	caller := Opener{Session: agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode}}
+	caller := Opener{Session: agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode, Issue: in.Issue}}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" {
 		sess, ok := m.chatOnProjectHere(sid)
 		if !ok {
@@ -69,7 +72,7 @@ func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Ro
 		if sess.Schedulers.Room != nil {
 			return agentproto.Room{}, fmt.Errorf("%w: this chat is in a room already", ErrDenied)
 		}
-		if sess.IsHiddenChild() || sess.ActsAsBot() || sess.BotID != "" {
+		if sess.IsHiddenChild() || sess.IsBotChat() || sess.BotID != "" {
 			return agentproto.Room{}, fmt.Errorf("%w: a room opens from one of the person's chats", ErrDenied)
 		}
 		caller = sess

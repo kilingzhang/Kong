@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"kong/internal/kongproto"
 	"os"
@@ -21,11 +22,14 @@ const (
 
 // remoteHostAuditLog appends bounded, secret-free audit records.
 type remoteHostAuditLog struct {
-	mu      sync.Mutex
+	mu      sync.Mutex // guards the files
 	path    string
 	keepDay int
 	now     func() time.Time
 	lastGC  time.Time
+	// queue holds the lines that writeOut has not written yet.
+	queueMu sync.Mutex
+	queue   [][]byte
 }
 
 func newRemoteHostAuditLog(stateDir string, now func() time.Time) *remoteHostAuditLog {
@@ -48,7 +52,8 @@ func (a *remoteHostAuditLog) setRetentionDays(days int) {
 	a.mu.Unlock()
 }
 
-// Write appends rec as one JSON line, rotating and pruning as needed.
+// Write notes rec. The file is written on the side: no picture and no click
+// waits for a busy disk.
 func (a *remoteHostAuditLog) Write(rec kongproto.RemoteHostAuditRecord) {
 	if a == nil {
 		return
@@ -58,10 +63,30 @@ func (a *remoteHostAuditLog) Write(rec kongproto.RemoteHostAuditRecord) {
 	if err != nil {
 		return
 	}
-	raw = append(raw, '\n')
+	a.queueMu.Lock()
+	a.queue = append(a.queue, append(raw, '\n'))
+	first := len(a.queue) == 1
+	a.queueMu.Unlock()
+	if first {
+		go a.writeOut()
+	}
+}
 
+// writeOut appends what waits in the queue to the file, rotating and pruning as
+// needed.
+func (a *remoteHostAuditLog) writeOut() {
+	if a == nil {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.queueMu.Lock()
+	raw := bytes.Join(a.queue, nil)
+	a.queue = nil
+	a.queueMu.Unlock()
+	if len(raw) == 0 {
+		return
+	}
 	if st, statErr := os.Stat(a.path); statErr == nil && st.Size()+int64(len(raw)) > remoteHostAuditMaxBytes {
 		a.rotateLocked()
 	}
@@ -121,6 +146,7 @@ func (a *remoteHostAuditLog) pruneLocked() {
 
 // Read returns up to limit recent records, newest first.
 func (a *remoteHostAuditLog) Read(limit int) ([]kongproto.RemoteHostAuditRecord, error) {
+	a.writeOut()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f, err := os.Open(a.path)

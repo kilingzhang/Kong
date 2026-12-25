@@ -27,7 +27,7 @@ type aBot struct{ id, host string }
 
 // botCaller returns the bot a calling session acts as: its chat or a check-in.
 func botCaller(caller Opener) (aBot, bool) {
-	return aBot{id: caller.BotID, host: caller.Computer}, caller.ActsAsBot() && caller.BotID != ""
+	return aBot{id: caller.BotID, host: caller.Computer}, caller.IsBotChat() && caller.BotID != ""
 }
 
 func (b aBot) opened(s *State) bool { return s.open.Bot == b.id && s.open.BotHost == b.host }

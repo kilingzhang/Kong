@@ -232,10 +232,18 @@ func TestTheMessageBoxStartsAHive(t *testing.T) {
 		t.Fatal("the hive forgot to keep going until done")
 	}
 
+	// It is for the task the person picked for the new chat.
+	ref := agentproto.IssueRef{Device: "hostid:studio", ID: "issue-1", Number: 1, Title: "A ledger"}
+	for _, blk := range d.a.wsCtrl().EnsureLayout().Blocks {
+		d.a.chatCtrl().State.EnsurePaneView(blk.ID).Issue = &ref
+	}
 	d.tt.Type("Build the ledger")
 	d.tt.Frame()
 	d.tt.Key(0, ui.KeyEnter)
 	in := d.asked(opens)
+	if issue, _ := in["issue"].(map[string]any); issue["id"] != ref.ID || issue["device"] != ref.Device {
+		t.Fatalf("the hive is for the task %v", in["issue"])
+	}
 	want := team[0].name + ":codex " + team[1].name + ":claude@" + deviceTestHostID + " " + team[2].name + ":codex"
 	if got := with(in); got != want {
 		t.Fatalf("the hive was asked for %q, want %q", got, want)

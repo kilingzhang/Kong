@@ -34,6 +34,11 @@ const (
 	RPKindRemoteDesktop = "remote-desktop"
 	RPKindSideChat      = "side-chat"
 	RPKindWire          = "wire-inspector"
+	// RPKindChat is a chat beside the Tasks page, RPKindTask a task beside a
+	// chat, and RPKindLinkTasks what Kong found of the tasks a chat works on.
+	RPKindChat      = "chat"
+	RPKindTask      = "task"
+	RPKindLinkTasks = "link-tasks"
 
 	MainWindowMinWidth        = 360
 	MainWindowAutoResizeFloor = 900
@@ -100,11 +105,10 @@ type PhoneShellState struct {
 	Tab                    kit.PhoneRootTab
 	ActiveModal            kit.PhoneModalKind
 	PulseScroll            ui.ScrollState
-	NodesScroll            ui.ScrollState
 	BotsScroll             ui.ScrollState
+	TasksScroll            ui.ScrollState
 	NewTask                NewMobileTaskDraft
 	NewTaskBranches        NewMobileTaskBranchState
-	TabAutoSeeded          bool
 	EnteredFromPulse       bool
 	NavAnimating           bool
 	NewTaskProjectExpanded bool
@@ -157,9 +161,11 @@ type RightPanelSurface struct {
 	SubBlockID string
 	FilePath   string
 	PRNumber   int
-	Page       any
-	DevView    any
-	DevMenus   any
+	// IssueID is the task a task's tab shows.
+	IssueID  string
+	Page     any
+	DevView  any
+	DevMenus any
 }
 
 // RightPanelPane owns tabs, launcher highlight state, and cached Git PR state for a right panel block.
@@ -257,7 +263,7 @@ type RightPanelBlockOpts struct {
 	ReserveTitleBarLft  bool
 	ReserveTitleBarRgt  bool
 	ShowSidebarToggle   bool
-	SidebarShown        float32
+	TitleRoom           float32
 	TopSafeInset        float32
 	SafeLeft            float32
 	SafeRight           float32
@@ -288,7 +294,10 @@ type AgentHeaderContextMenuArgs struct {
 
 // Host supplies application services, persistence, and sibling UI renderers to Controller.
 type Host interface {
+	SidesHost
 	BotsHost
+	TasksHost
+	SchedulesHost
 	Layout() *kit.WorkspaceLayout
 	SetLayout(wl *kit.WorkspaceLayout)
 	Viewport() kit.ViewportProfile
@@ -456,6 +465,9 @@ type Host interface {
 	TerminalHasUnreadBell(blockID string) bool
 	TerminalClearIcon() kit.IconRef
 	InitTerminalBlockDefaults(dst, src *kit.UIBlock)
+	// InitTerminalBlockOn starts the terminal in the home folder of a computer
+	// other than the one with the project.
+	InitTerminalBlockOn(blk *kit.UIBlock, serverID string)
 	TerminalMarkPendingFocus(blockID string, userInitiated bool)
 	TerminalOpenFind(blockID string)
 	TerminalClearBlock(blockID, termID string)
@@ -516,14 +528,10 @@ type Host interface {
 	MobilePendingApprovalItems(tx locales.Messages) []kit.MobileApprovalCardItem
 	MobileTotalPendingCount() int
 	MobileRespondApproval(sessionID, requestID string, decision agentproto.RequestDecision)
-	MobileHostCards(tx locales.Messages) []kit.MobileHostCardItem
 	MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo
-	MobileOpenRemoteDesktopHost(hostID string, viewMode string)
+	MobileOpenRemoteDesktopHost(hostID string)
 	MobileToggleRemoteDesktopPiP(sessionKey string)
 	MobileDisconnectRemoteDesktop(sessionKey string)
-	MobileOpenJoinEntry()
-	MobileOpenNetworkPage()
-	MobileOpenDevicePage(serverID string)
 	MobileUserProjects() []agentproto.Project
 	MobileVisibleSessions() []agentproto.Session
 	MobileRefreshControl() *ui.RefreshState
@@ -554,11 +562,15 @@ type Host interface {
 type Controller struct {
 	host Host
 
-	NavA                 CompactPhoneState
-	NavB                 CompactOffsetsState
-	PhoneShell           PhoneShellState
-	SidebarDrag          SidebarDragState
-	SplitResize          WorkspaceResizeState
+	NavA        CompactPhoneState
+	NavB        CompactOffsetsState
+	PhoneShell  PhoneShellState
+	SidebarDrag SidebarDragState
+	SplitResize WorkspaceResizeState
+	// sidePeek is whether the folded column shows for a moment, peekDone that a
+	// side was picked in it, and peekSide the side it opened on.
+	sidePeek, peekDone   bool
+	peekSide             string
 	RightPanels          map[string]*RightPanelPane
 	HiddenRightPanels    map[string]*HiddenRightPanel
 	ClosedRightPanelTabs map[string][]ClosedRightPanelTab

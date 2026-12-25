@@ -30,8 +30,8 @@ const roomRules = `How the room works:
 
 // brief is what a member's turn is given about its room, and the position it
 // has read up to once it has seen it. where is the member's own copy, with
-// own copies.
-func brief(lr *liveRoom, member, where string, unread []agentproto.RoomRecord) (string, int64) {
+// own copies, and issue the line about the person's task, if there is one.
+func brief(lr *liveRoom, member, where, issue string, unread []agentproto.RoomRecord) (string, int64) {
 	s := lr.state
 	me, ok := s.member(member)
 	if !ok {
@@ -40,6 +40,7 @@ func brief(lr *liveRoom, member, where string, unread []agentproto.RoomRecord) (
 	var b strings.Builder
 	b.WriteString("<kong_room>\n")
 	fmt.Fprintf(&b, "Room %q (%s). Goal: %s\n", s.open.Title, s.id, s.open.Goal)
+	b.WriteString(issue)
 	fmt.Fprintf(&b, "You are %s. %s\n", me.Name, othersLine(s, member))
 	if s.lead() == member && s.open.Bot == "" {
 		b.WriteString("You are the lead: this room grew out of your chat with the person, so what they say without naming anybody comes to you. When part of it is for another member, pass it on with room_say to that member, which wakes only them.\n")

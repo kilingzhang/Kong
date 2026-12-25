@@ -1,99 +1,80 @@
 package remotertp
 
-import "time"
+import (
+	"time"
 
-// RemoteHostSenderDiagSnapshot captures rich congestion-control and transport
-// internals for structured server diagnostics without exposing wire locks.
-type RemoteHostSenderDiagSnapshot struct {
-	RTTMs           int64
-	MinRTTMs        float64
-	IsRelay         bool
-	LossPct         float64
-	SentPackets     int
-	NACKs           int
-	SendKbps        int64
-	RawGCCBps       int
-	GuardedBps      int
-	VideoBps        int
-	BrokenBps       int
-	FECRows         int
-	BurstSize       int
-	CaptureUs       int64
-	EncodeUs        int64
-	PacerUs         int64
-	CongestionState string
-	PearsonR        float64
+	"kong/internal/kongproto"
+)
+
+// senderStats is what a sender keeps about itself, under its lock.
+type senderStats struct {
+	link      kongproto.LinkReading
+	packets   int // of pictures
+	parity    int // packets that protect them
+	asked     int // packets a viewer missed
+	holds     int // times the encoder had to wait
+	held      time.Duration
+	captureUs int64
+	encodeUs  int64
+	waitUs    int64
 }
 
-// DiagSnapshot returns the sender's current rolling window, GCC/guard rates,
-// and budget controller telemetry for throttled diagnostic logging.
-func (s *RemoteHostRTPSender) DiagSnapshot(dec StreamProtectionDecision) RemoteHostSenderDiagSnapshot {
-	if s == nil {
-		return RemoteHostSenderDiagSnapshot{}
-	}
-	now := time.Now()
-	s.mu.Lock()
-	rttMs := s.lastPathRTTMs
-	relayNow := s.isRelay
-	rawGCC := s.lastRawGCCBps
-	guarded := s.lastGuardedBps
-	capUs := s.lastCaptureUs
-	encUs := s.lastEncodeUs
-	paceUs := s.lastPacerUs
-	budget := s.budget
-	sent, sentBytes, _, nacks, elapsedSec := s.sendWindow.Snapshot(now)
-	s.mu.Unlock()
+// SenderStats is how a stream does, for the server's records and for the
+// viewer's panel.
+type SenderStats struct {
+	Limits StreamLimits
+	// RateBps is what the stream may put on the link, KneeBps what the road
+	// carried when it was last full, LinkBps what the link has measured.
+	RateBps, KneeBps, LinkBps int
+	RoundTrip                 time.Duration
+	Relay                     bool
+	WaitingBytes              int64
+	Loss                      float64 // lost part of the link's packets, 0 to 1
+	Packets, Parity, Asked    int     // since the stream began
+	Holds                     int     // times the encoder had to wait
+	Held                      time.Duration
+	CaptureUs, EncodeUs       int64 // of the last picture
+	WaitUs                    int64 // how long the link took to take it
+}
 
-	if rttMs <= 0 && s.hub != nil {
-		if piRTT, _, ok := hubDatagramPathInfo(s.hub); ok && piRTT > 0 {
-			rttMs = piRTT
-		}
+// Stats returns how the stream does now.
+func (s *RemoteHostRTPSender) Stats() SenderStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return SenderStats{
+		Limits:       s.limits,
+		RateBps:      int(s.rate.rate),
+		KneeBps:      int(s.rate.knee),
+		LinkBps:      int(s.stats.link.Bandwidth),
+		RoundTrip:    s.stats.link.RTT,
+		Relay:        s.stats.link.Relay,
+		WaitingBytes: s.stats.link.Waiting,
+		Loss:         s.rate.loss.share(),
+		Packets:      s.stats.packets,
+		Parity:       s.stats.parity,
+		Asked:        s.stats.asked,
+		Holds:        s.stats.holds,
+		Held:         s.stats.held,
+		CaptureUs:    s.stats.captureUs,
+		EncodeUs:     s.stats.encodeUs,
+		WaitUs:       s.stats.waitUs,
 	}
-	var minRTT, lossRatio float64
-	var brokenBps int
-	if budget != nil {
-		if dec.VideoBitrateBps <= 0 {
-			dec = budget.Last()
-		}
-		minRTT = budget.MinRTTMs()
-		brokenBps = budget.BrokenBitrateBps()
-		lossRatio = budget.LastLossRatio()
+}
+
+// Telemetry returns the same for the viewer's panel.
+func (s SenderStats) Telemetry() kongproto.RemoteHostStreamTelemetry {
+	t := kongproto.RemoteHostStreamTelemetry{
+		CaptureDelayUs:   s.CaptureUs,
+		EncodeDelayUs:    s.EncodeUs,
+		PacerDelayUs:     s.WaitUs,
+		SenderLossPct:    s.Loss * 100,
+		TargetBitrateBps: int64(s.Limits.BitrateBps),
+		TargetFPS:        s.Limits.MaxFPS,
+		TargetScale:      s.Limits.Scale,
+		CongestionState:  s.Limits.State,
 	}
-	if lossRatio == 0 && sent > 0 && nacks > 0 {
-		lossRatio = float64(nacks) / float64(sent)
+	if s.Packets > 0 {
+		t.FECOverheadPct = float64(s.Parity) * 100 / float64(s.Packets)
 	}
-	if rawGCC == 0 && s.estimator != nil {
-		rawGCC = s.estimator.GetTargetBitrate()
-	}
-	if relayNow && dec.VideoBitrateBps > remoteHostRelayBitrateMaxBps {
-		dec.VideoBitrateBps = remoteHostRelayBitrateMaxBps
-	}
-	var sendKbps int64
-	if elapsedSec >= 0.1 && sentBytes > 0 {
-		sendKbps = int64(float64(sentBytes)*8.0/elapsedSec) / 1000
-	}
-	state := dec.CongestionState
-	if state == "" {
-		state = "normal"
-	}
-	return RemoteHostSenderDiagSnapshot{
-		RTTMs:           rttMs,
-		MinRTTMs:        minRTT,
-		IsRelay:         relayNow,
-		LossPct:         lossRatio * 100.0,
-		SentPackets:     sent,
-		NACKs:           nacks,
-		SendKbps:        sendKbps,
-		RawGCCBps:       rawGCC,
-		GuardedBps:      guarded,
-		VideoBps:        dec.VideoBitrateBps,
-		BrokenBps:       brokenBps,
-		FECRows:         dec.FECParityRows,
-		BurstSize:       dec.BurstSize,
-		CaptureUs:       capUs,
-		EncodeUs:        encUs,
-		PacerUs:         paceUs,
-		CongestionState: state,
-		PearsonR:        dec.PearsonR,
-	}
+	return t
 }

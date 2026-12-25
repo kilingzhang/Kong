@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"hash/fnv"
 	"kong/internal/client/agentchat"
 	"strings"
 	"time"
@@ -204,15 +205,28 @@ type AgentTraceDiagArgs struct {
 	Sum            AgentTurnTraceSummary
 }
 
+// noteRenderDiag reports whether what is drawn under key is not what was last
+// noted there: a view is built many times a second, its log lines are not.
+func (sv *SessionView) noteRenderDiag(key, sig string) bool {
+	if sv.Diag.TraceSig[key] == sig {
+		return false
+	}
+	if sv.Diag.TraceSig == nil {
+		sv.Diag.TraceSig = make(map[string]string)
+	}
+	sv.Diag.TraceSig[key] = sig
+	return true
+}
+
 func (a *Controller) RecordAgentTraceRenderDiag(args AgentTraceDiagArgs) {
 	sessionID, sv, traceKey, seg, groups, workedExpanded, running, sum :=
 		args.SessionID, args.Sv, args.TraceKey, args.Seg, args.Groups, args.WorkedExpanded, args.Running, args.Sum
 	if !a.AgentDiagEnabled() || sv == nil {
 		return
 	}
-	groupKinds := make([]string, 0, len(groups))
+	kinds := fnv.New64a() // a long turn has thousands of groups, and this runs for each frame
 	for _, g := range groups {
-		groupKinds = append(groupKinds, diagAgentGroupKindName(g.Kind))
+		_, _ = kinds.Write([]byte{byte(g.Kind)})
 	}
 	answerLen := -1
 	answerStatus := ""
@@ -220,14 +234,16 @@ func (a *Controller) RecordAgentTraceRenderDiag(args AgentTraceDiagArgs) {
 		answerLen = len(strings.TrimSpace(seg.AnswerItem.Text))
 		answerStatus = seg.AnswerItem.Status
 	}
-	sig := fmt.Sprintf("%t|%d|%d|%s|%t|%t|%d", running, len(seg.TraceItems), len(groups), strings.Join(groupKinds, ","), seg.AnswerItem != nil, workedExpanded, answerLen)
-	if sv.Diag.TraceSig == nil {
-		sv.Diag.TraceSig = make(map[string]string)
-	}
-	if sv.Diag.TraceSig[traceKey] == sig {
+	// Not the answer's length: it grows with every piece of streamed text, and
+	// each would write a line to disk.
+	sig := fmt.Sprintf("%t|%d|%d|%x|%t|%t|%s", running, len(seg.TraceItems), len(groups), kinds.Sum64(), answerLen > 0, workedExpanded, answerStatus)
+	if !sv.noteRenderDiag(traceKey, sig) {
 		return
 	}
-	sv.Diag.TraceSig[traceKey] = sig
+	groupKinds := make([]string, 0, len(groups))
+	for _, g := range groups {
+		groupKinds = append(groupKinds, diagAgentGroupKindName(g.Kind))
+	}
 	fields := map[string]any{
 		"session_id":      sessionID,
 		"trace_key":       traceKey,
@@ -255,6 +271,10 @@ func (a *Controller) recordAgentTurnSkippedDiag(sessionID string, sv *SessionVie
 		return
 	}
 	kinds := DiagAgentItemKinds(seg.TraceItems)
+	// Drawn again with every frame until its first step shows.
+	if !sv.noteRenderDiag(fmt.Sprintf("skipped:%s:%d", seg.TurnID, segIdx), fmt.Sprintf("%v|%s", kinds, sv.Status)) {
+		return
+	}
 	fields := map[string]any{
 		"session_id":  sessionID,
 		"segment":     segIdx,

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -11,17 +12,23 @@ import (
 type phoneBotsTestHost struct {
 	*fakeWorkspaceHost
 	tx locales.Messages
-	// sides are the turns between Bots and Sessions, waiting marks a Bot that
-	// has something for the user.
-	sides   []bool
+	// sides are the turns between the app's sides, waiting marks a Bot that has
+	// something for the user.
+	sides   []string
 	waiting bool
 }
 
 func (h *phoneBotsTestHost) Tx(*ui.Context) locales.Messages { return h.tx }
 func (h *phoneBotsTestHost) AnySessionRunning() bool         { return false }
 func (h *phoneBotsTestHost) Material() int                   { return 1 }
-func (h *phoneBotsTestHost) ShowSide(bots bool)              { h.sides = append(h.sides, bots) }
+func (h *phoneBotsTestHost) ShowSide(side string)            { h.sides = append(h.sides, side) }
 func (h *phoneBotsTestHost) BotsWaiting() bool               { return h.waiting }
+func (h *phoneBotsTestHost) MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
+	return kit.MainSurfaces(1, true, t, p)
+}
+func (h *phoneBotsTestHost) SidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
+	return kit.SidebarEdgeColor(1, dark, p)
+}
 func (h *phoneBotsTestHost) MobileRenderBots(c *ui.Context, _ kit.Palette) {
 	ui.Text(c, "bot list stand-in")
 }
@@ -60,15 +67,15 @@ func TestPhoneBotsTabFrame(t *testing.T) {
 	}
 }
 
-// TestSideSwitch turns the Mac's sidebar between Bots and Sessions, and marks
-// Bots from the other side when one has something for the user.
-func TestSideSwitch(t *testing.T) {
+// TestSideColumn turns the Mac between Sessions, Bots, and Tasks, and marks
+// Bots from the other sides when one has something for the user.
+func TestSideColumn(t *testing.T) {
 	tx := locales.In("en")
 	host := &phoneBotsTestHost{fakeWorkspaceHost: newFakeWorkspaceHost(), tx: tx}
 	ctrl := New(host)
 	tt := ui.NewTester(func(c *ui.Context) {
-		ctrl.renderSideSwitch(c, kit.Colors(c.Theme().Dark))
-	}, 280, 60)
+		ctrl.renderSideColumn(c, c.Theme(), kit.Colors(c.Theme().Dark), sideColumnArgs{barH: 52, height: 700, width: SideColumnWidth})
+	}, 280, 700)
 	tt.Frame()
 	press := func(name string) {
 		t.Helper()
@@ -85,12 +92,13 @@ func TestSideSwitch(t *testing.T) {
 	if _, marked := tt.Access(tx.BotsSideNew()); before || !marked {
 		t.Errorf("mark before = %v, while a Bot waits = %v", before, marked)
 	}
-	press(tx.BotsSideSessions())
+	press(tx.MobileTabSessions())
 	if len(host.sides) != 0 {
 		t.Fatalf("sides = %v", host.sides)
 	}
 	press(tx.BotsTitle())
-	if len(host.sides) != 1 || !host.sides[0] {
+	press(tx.IssuesTitle())
+	if !slices.Equal(host.sides, []string{kit.WindowKindBots, kit.WindowKindTasks}) {
 		t.Fatalf("sides = %v", host.sides)
 	}
 }

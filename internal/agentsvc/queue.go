@@ -56,6 +56,18 @@ func (s *Service) replaceQueuedTurnsLocked(sessionID string, turns []agentproto.
 		}); err != nil {
 			return err
 		}
+	} else if ok && sess.FolderWait != nil && !s.queue.drainingBySession[sessionID] {
+		// A message that is being sent stays stored until its turn started.
+		queue, opts := s.resourceQueueSnapshotLocked(turns)
+		if _, _, _, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
+			if st.FolderWait == nil {
+				return false
+			}
+			st.FolderWait.Queue, st.FolderWait.QueueOpts = queue, opts
+			return true
+		}); err != nil {
+			return err
+		}
 	}
 	if len(turns) == 0 {
 		delete(s.queue.queuedBySession, sessionID)
@@ -266,7 +278,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 	if latest, _, found := s.store.FindSession(sessionID); found {
 		sess = latest
 	}
-	hasExistingQueue := len(s.queue.queuedBySession[sessionID]) > 0 || len(s.queue.pendingSysEvents[sessionID]) > 0 || s.queue.drainingBySession[sessionID]
+	hasExistingQueue := sess.FolderWait != nil || len(s.queue.queuedBySession[sessionID]) > 0 || len(s.queue.pendingSysEvents[sessionID]) > 0 || s.queue.drainingBySession[sessionID]
 	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) && s.resourceTurnAllowed(sessionID, "") {
 		s.queue.queueMu.Unlock()
 		turnOpts := agentproto.TurnOptions{
@@ -501,6 +513,10 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		if res, handled, err := s.tryPromoteNonSteerableQueuedTurn(ctx, sess, sessionID, queueID, qt); handled {
 			return res, err
 		}
+	} else if soon, err := s.FolderPrompt(ctx, sessionID, "", agentproto.TurnOptions{RuntimeMode: qt.RuntimeMode}); err != nil {
+		return agentproto.SteerQueuedTurnResult{}, err
+	} else if !soon {
+		return s.askForFolderNow(sessionID, queueID)
 	}
 
 	s.queue.queueMu.Lock()
@@ -559,6 +575,9 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 			SessionID: sessionID,
 			ThreadID:  sess.ActiveNativeThreadID(),
 		})
+		if isFolderSilent(err) && waitsForFolder(sess) {
+			return s.askForFolderNow(sessionID, queueID)
+		}
 		return agentproto.SteerQueuedTurnResult{}, err
 	}
 
@@ -709,6 +728,13 @@ func leadingQueuedTurnArrivals(cur, baseline []agentproto.QueuedTurn) int {
 }
 
 func (s *Service) drainNextQueuedTurn(sessionID string) {
+	s.drainQueue(context.Background(), sessionID, false)
+}
+
+// drainQueue is drainNextQueuedTurn with a context that a person can stop while
+// the message waits for the project's computer. After lastTry a computer that
+// does not answer is an error like any other.
+func (s *Service) drainQueue(ctx context.Context, sessionID string, lastTry bool) {
 	if s == nil || sessionID == "" {
 		return
 	}
@@ -820,7 +846,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	} else {
 		turnOpts.Translation = agentproto.UserMessageTranslation(qt.SkipTranslation)
 	}
-	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, qt.Prompt, turnOpts)
+	_, turnID, err := s.StartTurnWithOptions(ctx, sessionID, qt.Prompt, turnOpts)
 	if err != nil {
 		command := agentproto.ParseGoalCommand(
 			qt.Prompt,
@@ -838,34 +864,10 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			}
 			return
 		}
-		drainErr = err
-		if !errors.Is(err, agentproto.ErrResourceTurnStartUnconfirmed) {
-			s.queue.queueMu.Lock()
-			if s.queue.queuedBySession == nil {
-				s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
-			}
-			cur := s.queue.queuedBySession[sessionID]
-			lead := leadingQueuedTurnArrivals(cur, restUser)
-			restored := make([]agentproto.QueuedTurn, 0, len(cur)+1)
-			restored = append(restored, cur[:lead]...)
-			restored = append(restored, qt)
-			restored = append(restored, cur[lead:]...)
-			if hasMeta {
-				s.queue.queuedMetaByID[qt.ID] = metaOpts
-			}
-			drainErr = errors.Join(drainErr, s.replaceQueuedTurnsLocked(sessionID, restored))
-			s.queue.queueMu.Unlock()
-		}
-
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "queued_turn_failed",
-			SessionID: sessionID,
-			ThreadID:  sess.ActiveNativeThreadID(),
-			ItemID:    dispatchedItemID,
-			Error:     err.Error(),
-		})
+		drainErr = s.requeueUnsentTurn(ctx, sess, unsentTurn{turn: qt, opts: metaOpts, hasOpts: hasMeta, behind: restUser, lastTry: lastTry}, err)
 		return
 	}
+	s.endFolderWait(sessionID)
 	s.onQueuedSessionWakeDispatched(qt.ID)
 	if turnID == "" {
 		s.emitEvent(agentproto.SessionEvent{
@@ -878,6 +880,62 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			drainAgain = true
 		}
 	}
+}
+
+// unsentTurn is a queued message whose turn did not start.
+type unsentTurn struct {
+	turn    agentproto.QueuedTurn
+	opts    agentproto.TurnOptions
+	hasOpts bool
+	// behind is what stayed queued when the message was taken out.
+	behind  []agentproto.QueuedTurn
+	lastTry bool
+}
+
+// requeueUnsentTurn puts a message back in its place after its turn did not
+// start with err. It returns the error to report, which is none for a message
+// that the user stopped or that waits for the project's computer.
+func (s *Service) requeueUnsentTurn(ctx context.Context, sess agentproto.Session, unsent unsentTurn, err error) error {
+	sessionID, qt := sess.ID, unsent.turn
+	stopped := folderWaitStopped(ctx)
+	waits := !stopped && !unsent.lastTry && isFolderSilent(err) && waitsForFolder(sess)
+	report, shown := err, err.Error()
+	if stopped || waits {
+		report, shown = nil, ""
+	}
+	if !errors.Is(err, agentproto.ErrResourceTurnStartUnconfirmed) {
+		s.queue.queueMu.Lock()
+		if s.queue.queuedBySession == nil {
+			s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
+		}
+		cur := s.queue.queuedBySession[sessionID]
+		lead := leadingQueuedTurnArrivals(cur, unsent.behind)
+		restored := make([]agentproto.QueuedTurn, 0, len(cur)+1)
+		restored = append(restored, cur[:lead]...)
+		restored = append(restored, qt)
+		restored = append(restored, cur[lead:]...)
+		if unsent.hasOpts {
+			s.queue.queuedMetaByID[qt.ID] = unsent.opts
+		}
+		report = errors.Join(report, s.replaceQueuedTurnsLocked(sessionID, restored))
+		s.queue.queueMu.Unlock()
+	}
+
+	s.emitEvent(agentproto.SessionEvent{
+		Type:      "queued_turn_failed",
+		SessionID: sessionID,
+		ThreadID:  sess.ActiveNativeThreadID(),
+		ItemID:    "queued-" + qt.ID,
+		Error:     shown,
+	})
+	if waits {
+		s.markFolderWait(sessionID)
+		s.keepFolderQueue(sessionID)
+		s.startFolderWait(sessionID, folderAskFirst)
+	} else {
+		s.endFolderWait(sessionID)
+	}
+	return report
 }
 
 func (s *Service) hasQueuedPriorityTurn(sessionID string) bool {

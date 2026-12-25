@@ -120,6 +120,7 @@ func (ctrl *Controller) RenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 	tx := ctrl.host.Tx(c)
 	v := ctrl.EnsureView(meta.BlockID)
 	ctrl.mu.Lock()
+	v.built = true
 	termInfo, termHasInfo := v.Info, v.HasInfo
 	ctrl.mu.Unlock()
 	if v.Term == nil && !v.Attaching && v.ErrMsg == "" {

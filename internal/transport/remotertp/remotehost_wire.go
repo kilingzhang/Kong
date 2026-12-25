@@ -38,6 +38,7 @@ var ErrRemoteHostFrameTooLarge = errors.New("remotehost: media frame exceeds the
 type RemoteHostStreamConfigMessage struct {
 	Type        string `json:"type"`
 	SessionID   string `json:"session_id"`
+	DisplayID   uint32 `json:"display_id,omitempty"` // the display that is shown, unless it is a window
 	Codec       string `json:"codec"`
 	Width       int    `json:"width"`
 	Height      int    `json:"height"`
@@ -47,7 +48,6 @@ type RemoteHostStreamConfigMessage struct {
 	Transport   string `json:"transport,omitempty"` // "" / "ws_frames" | "iroh_rtp"
 	SessionTag  uint32 `json:"session_tag,omitempty"`
 	SSRC        uint32 `json:"ssrc,omitempty"`
-	PayloadType uint8  `json:"payload_type,omitempty"`
 	MaxDatagram int    `json:"max_datagram,omitempty"`
 }
 

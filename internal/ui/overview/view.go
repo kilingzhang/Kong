@@ -237,23 +237,35 @@ func renderBody(
 			}
 			firstRowSlots := min(slots, columns)
 			rowW := float32(firstRowSlots)*cardW + float32(firstRowSlots-1)*overviewGridGap
+			// Every card draws a whole chat, so only the rows in view are drawn.
+			rows := (slots + columns - 1) / columns
+			firstRow, lastRow := overviewRowsInView(scrollState.Y-overviewTopPad, args.WindowH-headerH, cardH+overviewGridGap, rows)
 			ui.Column(c.Key("session-overview-grid")).
 				FillWidth().AlignItems(ui.Center).
+				Padding(float32(firstRow)*(cardH+overviewGridGap), 0, float32(rows-lastRow)*(cardH+overviewGridGap), 0).
 				Children(func() {
 					grid := ui.Row(c.Key("session-overview-grid-row")).
 						Width(rowW).Wrap().Gap(overviewGridGap).
 						MaxWidth(overviewGridMaxW).AlignItems(ui.Start)
 					grid.Children(func() {
-						for i := range shown {
+						for i := firstRow * columns; i < min(lastRow*columns, len(shown)); i++ {
 							renderCard(c, args, shown[i], statusColors, cardW, cardH)
 						}
-						if showAllTile {
+						if showAllTile && lastRow == rows {
 							renderShowAllTile(c, args, cardW, cardH)
 						}
 					})
 				})
 		})
 	})
+}
+
+// overviewRowsInView is which rows of cards are in view, and one more on each
+// side for the keyboard to go to.
+func overviewRowsInView(scrollY, viewH, stride float32, rows int) (first, last int) {
+	first = min(max(0, int(scrollY/stride)-1), max(0, rows-1))
+	last = min(rows, max(first+1, int((scrollY+viewH)/stride)+2))
+	return first, last
 }
 
 func overviewColumns(windowW float32) int {

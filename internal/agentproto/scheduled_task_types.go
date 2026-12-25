@@ -1,6 +1,7 @@
 package agentproto
 
 import (
+	"errors"
 	"fmt"
 	"kong/internal/kongproto"
 	"regexp"
@@ -35,6 +36,8 @@ const (
 const (
 	ScheduleTypeFixedTime = "fixed_time"
 	ScheduleTypeOnce      = "once"
+	ScheduleTypeMonthly   = "monthly"
+	ScheduleTypeYearly    = "yearly"
 	ScheduleTypeInterval  = "interval"
 	ScheduleTypeWebhook   = "webhook"
 )
@@ -59,7 +62,43 @@ const (
 	ScheduledRunStatusRunning   = "running"
 	ScheduledRunStatusSucceeded = "succeeded"
 	ScheduledRunStatusFailed    = "failed"
+	// ScheduledRunStatusSkipped is a run that did not start, as its issue is
+	// closed. LastRunError says so.
+	ScheduledRunStatusSkipped = "skipped"
 )
+
+// ScheduledIssue is the issue (docs/specs/tasks.md 8) that the runs of a
+// scheduled task work on.
+type ScheduledIssue struct {
+	// Ref is that issue. With New it is the last one a run made.
+	Ref *IssueRef `json:"ref,omitempty"`
+	// New has a run make an issue when there is none yet or the last one is
+	// closed.
+	New bool `json:"new,omitempty"`
+	// Worked says that a run worked on Ref.
+	Worked bool `json:"worked,omitempty"`
+}
+
+// Clone returns a copy that can be changed on its own.
+func (i *ScheduledIssue) Clone() *ScheduledIssue {
+	if i == nil {
+		return nil
+	}
+	cp := *i
+	if i.Ref != nil {
+		ref := *i.Ref
+		cp.Ref = &ref
+	}
+	return &cp
+}
+
+// Same reports whether both say the same of a scheduled task.
+func (i *ScheduledIssue) Same(o *ScheduledIssue) bool {
+	if i == nil || o == nil {
+		return i == o
+	}
+	return i.New == o.New && (i.Ref == nil) == (o.Ref == nil) && (i.Ref == nil || i.Ref.Is(*o.Ref))
+}
 
 // Webhook delivery outcomes.
 const (
@@ -123,10 +162,12 @@ type ScheduledTaskWebhookFilter struct {
 
 // ScheduledTaskSchedule is the read/persisted schedule definition.
 type ScheduledTaskSchedule struct {
-	Type                  string                         `json:"type"` // "interval" | "fixed_time" | "once" | "webhook"
+	Type                  string                         `json:"type"` // "interval" | "fixed_time" | "monthly" | "yearly" | "once" | "webhook"
 	EveryMs               int64                          `json:"every_ms,omitempty"`
 	TimeOfDay             string                         `json:"time_of_day,omitempty"` // "HH:MM"
 	Weekdays              []int                          `json:"weekdays,omitempty"`    // 0=Sun..6=Sat; empty=daily
+	Day                   int                            `json:"day,omitempty"`         // of the month, 1..31, for monthly and yearly; a shorter month has it on its last day
+	Month                 int                            `json:"month,omitempty"`       // 1..12, for yearly
 	RunAt                 string                         `json:"run_at,omitempty"`      // RFC3339
 	Signature             *ScheduledTaskWebhookSignature `json:"signature,omitempty"`
 	MaxDeliveryAgeMinutes *int                           `json:"max_delivery_age_minutes,omitempty"`
@@ -140,6 +181,8 @@ type ScheduledTaskUpsertSchedule struct {
 	EveryMs               int64                               `json:"every_ms,omitempty"`
 	TimeOfDay             string                              `json:"time_of_day,omitempty"`
 	Weekdays              []int                               `json:"weekdays,omitempty"`
+	Day                   int                                 `json:"day,omitempty"`   // of the month, 1..31, for monthly and yearly
+	Month                 int                                 `json:"month,omitempty"` // 1..12, for yearly
 	RunAt                 string                              `json:"run_at,omitempty"`
 	Signature             *ScheduledTaskWebhookSignatureInput `json:"signature,omitempty"`
 	ClearSignature        bool                                `json:"clear_signature,omitempty"`
@@ -184,10 +227,11 @@ type ScheduledTask struct {
 	LastRunAt          string                         `json:"last_run_at,omitempty"`
 	LastRunSessionID   string                         `json:"last_run_session_id,omitempty"`
 	LastRunSessionHost string                         `json:"last_run_session_host,omitempty"` // the computer that holds it, empty for the task's own
-	LastRunStatus      string                         `json:"last_run_status"`                 // "never" | "running" | "succeeded" | "failed" | "paused"
+	LastRunStatus      string                         `json:"last_run_status"`                 // "never" | "running" | "succeeded" | "failed" | "skipped"
 	LastRunError       string                         `json:"last_run_error,omitempty"`
 	RunCount           int                            `json:"run_count"`
 	Webhook            *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`
+	Issue              *ScheduledIssue                `json:"issue,omitempty"`
 }
 
 // ScheduledTaskListResult is returned by list and broadcast on changes.
@@ -221,6 +265,7 @@ type ScheduledTaskUpsertInput struct {
 	RuntimeMode        string                         `json:"runtime_mode,omitempty"`
 	CreatedBy          string                         `json:"created_by,omitempty"`
 	CreationSource     string                         `json:"creation_source,omitempty"`
+	Issue              *ScheduledIssue                `json:"issue,omitempty"` // nil leaves it as it is, an empty one takes it away
 }
 
 // ScheduledTaskSetEnabledInput toggles a task's enabled state.
@@ -323,6 +368,7 @@ func (t ScheduledTask) Clone() ScheduledTask {
 		w := *t.Webhook
 		cp.Webhook = &w
 	}
+	cp.Issue = t.Issue.Clone()
 	return cp
 }
 
@@ -485,7 +531,7 @@ func weekdayKey(days []int) string {
 	return strings.Join(parts, ",")
 }
 
-// NextScheduledRunAt computes the next UTC run time strictly after from (interpreted in from's location for fixed_time).
+// NextScheduledRunAt computes the next UTC run time strictly after from (times of day are in from's location).
 // Returns nil for webhook schedules or past one-time schedules.
 func NextScheduledRunAt(schedule ScheduledTaskSchedule, from time.Time) *time.Time {
 	switch schedule.Type {
@@ -542,9 +588,50 @@ func NextScheduledRunAt(schedule ScheduledTaskSchedule, from time.Time) *time.Ti
 			return &utc
 		}
 		return nil
+	case ScheduleTypeMonthly, ScheduleTypeYearly:
+		hour, minute, ok := ParseTimeOfDay(schedule.TimeOfDay)
+		if !ok || ValidateScheduleDate(schedule.Type, schedule.Month, schedule.Day) != nil {
+			return nil
+		}
+		// Today's run may be over, and then the one after it is next.
+		year, month, step := from.Year(), from.Month(), 1
+		if schedule.Type == ScheduleTypeYearly {
+			month, step = time.Month(schedule.Month), 12
+		}
+		for i := range 2 {
+			first := time.Date(year, month+time.Month(i*step), 1, 0, 0, 0, 0, from.Location())
+			day := min(schedule.Day, DaysInMonth(first.Year(), first.Month()))
+			if at := time.Date(first.Year(), first.Month(), day, hour, minute, 0, 0, from.Location()); at.After(from) {
+				utc := at.UTC()
+				return &utc
+			}
+		}
+		return nil
 	default:
 		return nil
 	}
+}
+
+// DaysInMonth is how many days a month has.
+func DaysInMonth(year int, month time.Month) int {
+	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+// ValidateScheduleDate checks the day of a monthly schedule, or the month and
+// the day of a yearly one. February 29 is a date: other years have it on the
+// 28th.
+func ValidateScheduleDate(scheduleType string, month, day int) error {
+	longest := 31
+	if scheduleType == ScheduleTypeYearly {
+		if month < 1 || month > 12 {
+			return errors.New("month must be 1 to 12")
+		}
+		longest = DaysInMonth(2024, time.Month(month)) // a leap year
+	}
+	if day < 1 || day > longest {
+		return fmt.Errorf("day must be 1 to %d", longest)
+	}
+	return nil
 }
 
 // IsSameSchedule reports whether two schedules have identical timing semantics
@@ -566,12 +653,18 @@ func IsSameSchedule(a, b ScheduledTaskSchedule) bool {
 		ah, am, okA := ParseTimeOfDay(a.TimeOfDay)
 		bh, bm, okB := ParseTimeOfDay(b.TimeOfDay)
 		return okA && okB && ah == bh && am == bm && weekdayKey(a.Weekdays) == weekdayKey(b.Weekdays)
+	case ScheduleTypeMonthly, ScheduleTypeYearly:
+		ah, am, okA := ParseTimeOfDay(a.TimeOfDay)
+		bh, bm, okB := ParseTimeOfDay(b.TimeOfDay)
+		return okA && okB && ah == bh && am == bm && a.Day == b.Day && a.Month == b.Month
 	default:
 		return false
 	}
 }
 
 // IsMissedFixedTimeRun reports whether a fixed_time run is past the 10-minute grace window.
+// A missed monthly or yearly run still happens once the computer is back: the
+// next one is too far away to wait for.
 func IsMissedFixedTimeRun(schedule ScheduledTaskSchedule, dueAt, now time.Time) bool {
 	if schedule.Type != ScheduleTypeFixedTime {
 		return false

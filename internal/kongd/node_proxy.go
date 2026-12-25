@@ -14,6 +14,7 @@ import (
 	"kong/internal/transport/portfwd"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"strconv"
 	"strings"
@@ -145,7 +146,7 @@ func (s *Server) loopbackHTTPTransport() *http.Transport {
 			MaxIdleConns:          32,
 			MaxIdleConnsPerHost:   8,
 			IdleConnTimeout:       30 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: kongrpc.PageReplyBudget,
 			DisableCompression:    true,
 		}
 	}
@@ -264,6 +265,8 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 			s.handleFSDownloadBinary(w, localReq)
 		case strings.HasPrefix(innerPath, "/api/fs/image"):
 			s.handleFSImagePreview(w, localReq)
+		case innerPath == kongproto.FSVideoPath:
+			s.handleFSVideo(w, localReq)
 		case innerPath == kongproto.WSFSChangesPath:
 			s.handleWSFSChangesHTTP(w, localReq)
 		case innerPath == "/api/host/stream":
@@ -290,6 +293,11 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 	}
 
 	upstreamPath := innerPath
+	lane := forwardedLane(upstreamPath, r.ContentLength)
+	r = r.WithContext(httptrace.WithClientTrace(meshconn.WithLane(r.Context(), lane), &httptrace.ClientTrace{
+		// A stream that carried another request before has the lane of that one.
+		GotConn: func(got httptrace.GotConnInfo) { meshconn.SetStreamLane(got.Conn, lane) },
+	}))
 
 	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		rawQuery := r.URL.RawQuery
@@ -311,8 +319,12 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	var road http.RoundTripper = tr
+	if strings.HasPrefix(upstreamPath, "/api/fs/") {
+		road = cli.FileTransport()
+	}
 	rp := &httputil.ReverseProxy{
-		Transport: tr,
+		Transport: road,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
 			req.URL.Host = "localhost"
@@ -334,6 +346,24 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 	rp.ServeHTTP(w, r)
 }
 
+// forwardedLane returns the lane in which a request for path with a body of
+// size bytes, -1 when nobody knows, goes on to another computer. That computer
+// sets the lane of its reply.
+func forwardedLane(path string, size int64) kongproto.Lane {
+	switch {
+	case path == "/api/host/stream", path == "/api/data", path == appleShareRelayPath:
+		return kongproto.LaneInteractive
+	case path == "/api/portfwd/tunnel", path == portfwd.BrowsePath:
+		return kongproto.LaneBulk
+	case strings.HasPrefix(path, "/api/fs/"):
+		if size < 0 {
+			return kongproto.LaneBulk
+		}
+		return kongproto.FileLane(size)
+	}
+	return kongproto.LaneNormal
+}
+
 func isAllowedMeshProxyPath(p string) bool {
 	return strings.HasPrefix(p, "/api/node/loopback/") ||
 		p == "/api/host/stream" ||
@@ -345,6 +375,7 @@ func isAllowedMeshProxyPath(p string) bool {
 		strings.HasPrefix(p, "/api/fs/upload") ||
 		strings.HasPrefix(p, "/api/fs/download") ||
 		strings.HasPrefix(p, "/api/fs/image") ||
+		p == kongproto.FSVideoPath ||
 		p == kongproto.WSFSChangesPath
 }
 
