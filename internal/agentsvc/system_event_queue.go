@@ -306,9 +306,9 @@ func combinePendingSystemEventBatch(batch []pendingSystemEventRecord) (string, a
 	return strings.Join(parts, "\n\n"), opts
 }
 
-func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Session, batch, rest []pendingSystemEventRecord) (drainAgain bool, drainErr error) {
+func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Session, batch, rest []pendingSystemEventRecord) (started, drainAgain bool, drainErr error) {
 	if len(batch) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	threadID := sess.ActiveNativeThreadID()
 	s.emitSystemEventsUpdated(sessionID, threadID)
@@ -340,15 +340,12 @@ func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Ses
 			"kind":       batch[0].Event.Kind,
 			"error":      err.Error(),
 		})
-		return false, err
+		return false, false, err
 	}
 	for _, rec := range batch {
 		s.onQueuedSessionWakeDispatched(rec.Event.ID)
 	}
-	if turnID == "" && s.hasQueuedTurns(sessionID) {
-		return true, nil
-	}
-	return false, nil
+	return turnID != "", turnID == "" && s.hasQueuedTurns(sessionID), nil
 }
 
 func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentproto.Session, targetID, prompt string, priority bool, askID string) (json.RawMessage, error) {

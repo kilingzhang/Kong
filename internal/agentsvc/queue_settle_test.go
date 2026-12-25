@@ -53,3 +53,37 @@ func TestMessageDuringSettlementStartsTheNextTurn(t *testing.T) {
 		t.Fatalf("%d turns, want 2", n)
 	}
 }
+
+// A turn may be over before the one who starts it from the queue is done with
+// it, for example when the agent refuses at once. The message behind it goes out
+// all the same, and the chat comes to rest.
+func TestTurnsThatEndAtOnceEmptyTheQueue(t *testing.T) {
+	e := newBotEnv(t, nil)
+	proj, _, err := e.svc.AddProject("repo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chats, messages = 40, 5
+	var ids []string
+	for range chats {
+		sess, _, err := e.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineCodex})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sess.ID)
+		for range messages {
+			if _, err := e.svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "Next"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, id := range ids {
+		botWait(t, "the chat to come to rest with nothing left to send", func() bool {
+			st, _, _ := e.svc.store.FindSession(id)
+			return st.Status == "idle" && !e.svc.hasQueuedTurns(id)
+		})
+	}
+	if n := len(e.driver.allPrompts()); n != chats*messages {
+		t.Fatalf("%d turns, want %d", n, chats*messages)
+	}
+}

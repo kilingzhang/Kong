@@ -160,9 +160,12 @@ type turnQueueState struct {
 	queuedMetaByID    map[string]agentproto.TurnOptions
 	pendingSysEvents  map[string][]pendingSystemEventRecord
 	drainingBySession map[string]bool
-	folders           folderWaits
-	beforeSend        TurnPromptTransform
-	translating       translationsAhead
+	// drainMissed has the chats whose next message was asked for while the turn
+	// before it was still being started.
+	drainMissed map[string]bool
+	folders     folderWaits
+	beforeSend  TurnPromptTransform
+	translating translationsAhead
 }
 
 type subagentRuntimeState struct {

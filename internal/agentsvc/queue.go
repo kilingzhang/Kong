@@ -186,6 +186,7 @@ func (s *Service) clearSessionQueue(sessionID string) {
 	delete(s.queue.queuedBySession, sessionID)
 	delete(s.queue.pendingSysEvents, sessionID)
 	delete(s.queue.drainingBySession, sessionID)
+	delete(s.queue.drainMissed, sessionID)
 	s.queue.queueMu.Unlock()
 	for _, qid := range removedIDs {
 		s.onQueuedSessionWakeDiscarded(qid)
@@ -756,6 +757,12 @@ func (s *Service) drainQueue(ctx context.Context, sessionID string, lastTry bool
 		s.queue.drainingBySession = make(map[string]bool)
 	}
 	if s.queue.drainingBySession[sessionID] {
+		// The turn that is being started may be over already, and ask for the
+		// next message. Whoever starts it looks again afterwards.
+		if s.queue.drainMissed == nil {
+			s.queue.drainMissed = make(map[string]bool)
+		}
+		s.queue.drainMissed[sessionID] = true
 		s.queue.queueMu.Unlock()
 		return
 	}
@@ -789,20 +796,26 @@ func (s *Service) drainQueue(ctx context.Context, sessionID string, lastTry bool
 	restUser := slices.Clone(s.queue.queuedBySession[sessionID])
 	s.queue.queueMu.Unlock()
 
-	drainAgain := false
+	drainAgain, started := false, false
 	var drainErr error
 	defer func() {
 		s.queue.queueMu.Lock()
+		drainAgain = drainAgain || started && s.queue.drainMissed[sessionID]
 		delete(s.queue.drainingBySession, sessionID)
+		delete(s.queue.drainMissed, sessionID)
 		s.queue.queueMu.Unlock()
 		if drainAgain {
 			go s.drainNextQueuedTurn(sessionID)
 			return
 		}
-		if drainErr != nil {
+		switch {
+		case started:
+			// A completion that is held by now belongs to the turn that was just
+			// started, which may be over already. Its own end releases it.
+		case drainErr != nil:
 			s.releaseHeldTurnCompletion(sessionID, 0, false, "error", drainErr.Error())
 			s.triggerSessionWakeOnDone(sessionID, "failed", drainErr.Error())
-		} else {
+		default:
 			s.releaseHeldTurnCompletion(sessionID, 0, false, "", "")
 		}
 		if s.activeTurnCount() == 0 {
@@ -811,7 +824,7 @@ func (s *Service) drainQueue(ctx context.Context, sessionID string, lastTry bool
 	}()
 
 	if len(sysBatch) > 0 {
-		drainAgain, drainErr = s.drainPendingSystemEvents(sessionID, sess, sysBatch, restSys)
+		started, drainAgain, drainErr = s.drainPendingSystemEvents(sessionID, sess, sysBatch, restSys)
 		return
 	}
 	qt := *userQT
@@ -867,6 +880,7 @@ func (s *Service) drainQueue(ctx context.Context, sessionID string, lastTry bool
 		drainErr = s.requeueUnsentTurn(ctx, sess, unsentTurn{turn: qt, opts: metaOpts, hasOpts: hasMeta, behind: restUser, lastTry: lastTry}, err)
 		return
 	}
+	started = turnID != ""
 	s.endFolderWait(sessionID)
 	s.onQueuedSessionWakeDispatched(qt.ID)
 	if turnID == "" {

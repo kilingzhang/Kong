@@ -488,7 +488,7 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 		svc.queue.pendingSysEvents[sess.ID] = []pendingSystemEventRecord{restRec}
 		svc.queue.queueMu.Unlock()
 
-		_, drainErr := svc.drainPendingSystemEvents(sess.ID, sess, batch, []pendingSystemEventRecord{restRec})
+		_, _, drainErr := svc.drainPendingSystemEvents(sess.ID, sess, batch, []pendingSystemEventRecord{restRec})
 		if drainErr == nil {
 			t.Fatal("expected drainPendingSystemEvents to fail without registered driver")
 		}
