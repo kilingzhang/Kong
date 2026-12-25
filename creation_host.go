@@ -310,7 +310,8 @@ func (a *app) saveCreationUISnapshot(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	a.chatCtrl().FlushComposerDraftsNow()
+	// The app leaves its server right after this, so the drafts must be there.
+	a.chatCtrl().FlushComposerDraftsSync(draftSaveWait)
 	wl := a.wsCtrl().EnsureLayout()
 	drafts := make(map[string]uiContinuityPaneDraft)
 	for blockID, pv := range a.chatCtrl().State.Panes {

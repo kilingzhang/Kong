@@ -385,6 +385,10 @@ func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
 	return a.allowQuit || a.winLifecycle.runtimeReady && a.shell().AppIcon.Tray == nil
 }
 
+// draftSaveWait is how long Kong waits for unsent messages to be saved before it
+// quits, updates or leaves its server.
+const draftSaveWait = 1500 * time.Millisecond
+
 func (a *app) configureLifecycle() {
 	mygo.App.OnWindowAllClosed(func() {
 		a.chatCtrl().FlushComposerDraftsNow()
@@ -413,7 +417,7 @@ func (a *app) configureLifecycle() {
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.releaseSingleInstance()
-		a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
+		a.chatCtrl().FlushComposerDraftsSync(draftSaveWait)
 		a.stopBotNotices()
 		a.remoteDesktop().CloseAll(true)
 		a.waitForScreenApps(screenAppQuitWait)
@@ -490,7 +494,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	a := newApp()
 	a.winLifecycle.singleInstance = singleInstance
 	defer a.releaseSingleInstance()
-	defer a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
+	defer a.chatCtrl().FlushComposerDraftsSync(draftSaveWait)
 	defer a.shell().CloseDiagnostics()
 	defer a.term.Shutdown()
 	defer a.mobileRuntime().StopLiveActivityRuntime()

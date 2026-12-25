@@ -8,7 +8,6 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -374,7 +373,7 @@ func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcuts().MenuAccelerator(id)
 }
 func (h *shellHost) FlushComposerDraftsNow() {
-	h.a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
+	h.a.chatCtrl().FlushComposerDraftsSync(draftSaveWait)
 }
 func (h *shellHost) OnPowerResumeCLICheck() { h.a.settingsCtrl().AutoCheckCLIRuntimesAsync() }
 func (h *shellHost) UIFontFamily() string   { return h.a.uiFontFamily() }
