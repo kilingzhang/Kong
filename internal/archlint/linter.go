@@ -178,6 +178,7 @@ func CheckRepo(opts Options) ([]Violation, error) {
 	checkPrivatePolling(pkgs, filter, &violations)
 	if len(filter) == 0 {
 		checkRepoScripts(opts.RootDir, &violations)
+		checkIncidents(opts.RootDir, pkgs, &violations)
 		if table, ok := loadMethodTable(opts.RootDir); ok {
 			checkMethodNames(pkgs, table, &violations)
 		}
