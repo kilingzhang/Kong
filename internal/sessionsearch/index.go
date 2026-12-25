@@ -18,8 +18,16 @@ const (
 	snapshotVersion = 1
 	workerSlice     = 50 * time.Millisecond
 	workerPause     = 4 * time.Millisecond
-	saveInterval    = 8 * time.Second
 	discoverTTL     = 30 * time.Second
+
+	// Someone who searches often searches again soon, so what changed is read
+	// for a while after a search. Then the worker rests until the next one,
+	// which starts by reading what is new.
+	refreshEvery = 2 * time.Minute
+	refreshFor   = 10 * time.Minute
+	// A save writes every outline, however little changed. What a crash loses
+	// is read again from the rollouts.
+	saveEvery = 5 * time.Minute
 )
 
 var rolloutNameRE = regexp.MustCompile(`(?i)^rollout-.*?-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(\.zst)?$`)
@@ -84,6 +92,8 @@ type Index struct {
 	lastDiscover  time.Time
 
 	opts Options
+
+	savedAt time.Time // of the worker's last save; only the worker uses it
 
 	workerOnce sync.Once
 	workerCtx  context.Context
@@ -150,7 +160,7 @@ func (idx *Index) Close() error {
 			idx.workerStop()
 		}
 	})
-	return idx.save(true)
+	return idx.save()
 }
 
 func (idx *Index) queueMetaRefresh(metas []Meta) {
@@ -163,16 +173,26 @@ func (idx *Index) queueMetaRefresh(metas []Meta) {
 	}
 }
 
+// runWorker reads the rollouts after a search and for a while longer.
 func (idx *Index) runWorker() {
 	ctx := idx.workerCtx
+	idx.savedAt = time.Now()
+	var searchedAt time.Time
+	var again <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
-			_ = idx.save(true)
 			return
 		case <-idx.wake:
-		case <-time.After(2 * time.Minute):
+			searchedAt = time.Now()
+		case <-again:
 		}
+		again = nil
+		if time.Since(searchedAt) >= refreshFor {
+			_ = idx.save()
+			continue
+		}
+		again = time.After(refreshEvery)
 		idx.mu.Lock()
 		metas := append([]Meta(nil), idx.pendingMeta...)
 		idx.mu.Unlock()
@@ -188,28 +208,19 @@ func (idx *Index) backfill(ctx context.Context, metas []Meta) {
 	sort.SliceStable(metas, func(i, j int) bool {
 		return metas[i].UpdatedAt > metas[j].UpdatedAt
 	})
-	lastSave := time.Now()
-	updated := 0
 	for _, meta := range metas {
 		if ctx.Err() != nil {
 			return
 		}
-		changed := idx.ingest(meta)
-		if changed {
-			updated++
-		}
-		if time.Since(lastSave) >= saveInterval && updated > 0 {
-			_ = idx.save(false)
-			lastSave = time.Now()
-			updated = 0
-		}
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
+		idx.ingest(meta)
+		idx.saveNowAndThen()
 	}
-	_ = idx.save(false)
+}
+
+func (idx *Index) saveNowAndThen() {
+	if time.Since(idx.savedAt) >= saveEvery && idx.save() == nil {
+		idx.savedAt = time.Now()
+	}
 }
 
 // ingest incrementally parses one session's rollout segments. It reports
@@ -396,12 +407,13 @@ func (idx *Index) Indexed(metas []Meta) int {
 	return count
 }
 
-func (idx *Index) save(force bool) error {
+// save writes the outlines when any of them changed since the last time.
+func (idx *Index) save() error {
 	if idx == nil || idx.opts.Save == nil {
 		return nil
 	}
 	idx.mu.Lock()
-	if !idx.dirty && !force {
+	if !idx.dirty {
 		idx.mu.Unlock()
 		return nil
 	}
@@ -412,11 +424,17 @@ func (idx *Index) save(force bool) error {
 	idx.dirty = false
 	idx.mu.Unlock()
 	sort.SliceStable(outlines, func(i, j int) bool { return outlines[i].SessionID < outlines[j].SessionID })
-	return idx.opts.Save(Snapshot{
+	err := idx.opts.Save(Snapshot{
 		Version:  snapshotVersion,
 		SavedAt:  idx.nowMs(),
 		Outlines: outlines,
 	})
+	if err != nil {
+		idx.mu.Lock()
+		idx.dirty = true
+		idx.mu.Unlock()
+	}
+	return err
 }
 
 func (idx *Index) filesForMeta(meta Meta) []rolloutFile {
@@ -489,14 +507,6 @@ func (idx *Index) discoverFiles() {
 	idx.filesByThread = found
 	idx.lastDiscover = time.Now()
 	idx.filesMu.Unlock()
-}
-
-// SaveNow flushes dirty outlines immediately.
-func (idx *Index) SaveNow() error {
-	if idx == nil {
-		return nil
-	}
-	return idx.save(true)
 }
 
 // MarshalSnapshot is a helper for persistence layers that store JSON blobs.

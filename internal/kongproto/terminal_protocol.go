@@ -15,6 +15,7 @@ const (
 	OpClear  byte = 5 // client -> server: [OpClear]
 	OpTheme  byte = 6 // client -> server: [OpTheme][JSON wireTheme]
 	OpReset  byte = 7 // client -> server: [OpReset]
+	OpInView byte = 8 // client -> server: [OpInView][0 or 1], whether anybody can see the terminal there
 )
 
 const MaxInputChunkBytes = 512 << 10
@@ -116,6 +117,13 @@ func EncodeInputMsg(p []byte) []byte {
 	buf[0] = OpInput
 	copy(buf[1:], p)
 	return buf
+}
+
+func EncodeInViewMsg(inView bool) []byte {
+	if inView {
+		return []byte{OpInView, 1}
+	}
+	return []byte{OpInView, 0}
 }
 
 func EncodeResizeMsg(cols, rows, cellW, cellH int) []byte {

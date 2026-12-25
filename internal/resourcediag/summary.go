@@ -43,6 +43,7 @@ type summary struct {
 	SwapOutPerSecond     *float64               `json:"swap_out_bytes_per_second,omitempty"`
 	Groups               map[string]groupTotals `json:"groups"`
 	HostAgentFamilies    []HostAgentFamily      `json:"host_agent_families,omitempty"`
+	ServerMemory         *ServerMemory          `json:"server_memory,omitempty"`
 	ActiveTurnCount      int                    `json:"active_turn_count"`
 	SessionReadings      []sessionUsage         `json:"session_readings,omitempty"`
 	ActiveTurns          []activeTurn           `json:"active_turns,omitempty"`

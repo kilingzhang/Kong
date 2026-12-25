@@ -153,10 +153,10 @@ func TestRevealedParagraphMatchesTheView(t *testing.T) {
 			tt := ui.NewTester(func(c *ui.Context) {
 				ui.Column(c).Fill().Padding(20).Background(ui.RGB(255, 255, 255)).Children(func() {
 					if custom {
-						tr := Tracker{}
-						tr.setInstant(src, UnitLetter, EffectSoftEdge, true, c.Now())
+						st := &RevealHostState{}
+						st.tracker.setInstant(src, UnitLetter, EffectSoftEdge, true, c.Now())
 						opts.Block = nil
-						withReveal(&opts, &tr, steadyConfig(EffectSoftEdge), c.Now(), math.MinInt)
+						withReveal(&opts, st, steadyConfig(EffectSoftEdge), c.Now(), math.MinInt, 0)
 					}
 					ui.Column(c).FillWidth().Children(func() { markdown.View(c, src, &opts) })
 				})

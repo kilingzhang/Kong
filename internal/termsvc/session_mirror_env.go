@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -59,6 +60,9 @@ type mirrorSub struct {
 	mirrorTerm  *terminal.Terminal
 	needReset   bool
 
+	workedInAt atomic.Int64 // Unix ns
+	unseen     atomic.Bool
+
 	closeOnce sync.Once
 	writeMu   sync.Mutex
 }
@@ -93,6 +97,18 @@ func (sub *mirrorSub) markReset() {
 	sub.needReset = true
 	sub.mu.Unlock()
 	sub.notify()
+}
+
+// frameStep is how long this viewer waits for its next picture after one came.
+func (sub *mirrorSub) frameStep() time.Duration {
+	switch {
+	case sub.unseen.Load():
+		return unseenFrameStep
+	case time.Since(time.Unix(0, sub.workedInAt.Load())) < workedInFor:
+		return workedInFrameStep
+	default:
+		return printingFrameStep
+	}
 }
 
 func (sub *mirrorSub) resetMirror() {
@@ -216,6 +232,7 @@ func (sub *mirrorSub) readLoop() {
 		switch msg[0] {
 		case kongproto.OpInput:
 			if len(msg) > 1 {
+				sub.workedInAt.Store(time.Now().UnixNano())
 				sub.sess.sendInput(msg[1:])
 			}
 		case kongproto.OpResize:
@@ -225,6 +242,7 @@ func (sub *mirrorSub) readLoop() {
 				cellW := int(binary.BigEndian.Uint16(msg[5:7]))
 				cellH := int(binary.BigEndian.Uint16(msg[7:9]))
 				if cols > 0 && rows > 0 {
+					sub.workedInAt.Store(time.Now().UnixNano())
 					_, _ = sub.sess.svc.Resize(kongproto.ResizeParams{
 						TerminalID: sub.sess.id,
 						Cols:       cols,
@@ -245,6 +263,11 @@ func (sub *mirrorSub) readLoop() {
 			}
 		case kongproto.OpReset:
 			sub.markReset()
+		case kongproto.OpInView:
+			if len(msg) > 1 {
+				sub.unseen.Store(msg[1] == 0)
+				sub.notify()
+			}
 		}
 	}
 }
@@ -300,10 +323,8 @@ func (sub *mirrorSub) pump() {
 
 		if dirty {
 			if !lastFrameAt.IsZero() {
-				if wait := mirrorCoalesceRate - time.Since(lastFrameAt); wait > 0 {
-					if timerCh == nil {
-						armTimer(wait)
-					}
+				if wait := sub.frameStep() - time.Since(lastFrameAt); wait > 0 {
+					armTimer(wait) // anew: the step may be another by now
 					goto waitNext
 				}
 			}

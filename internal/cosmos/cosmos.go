@@ -199,6 +199,11 @@ type DirectorState struct {
 	// paused holds the scene still, at lastTick, while the window is not
 	// the active one; resuming continues from there without a time jump.
 	paused bool
+	// stirredAt is when the user last did something here; pace is how much
+	// of its full speed the sky has. At rest it stands still, at lastTick.
+	stirredAt time.Time
+	pace      float64
+	resting   bool
 }
 
 type cosmosColorRamp struct {
@@ -268,6 +273,7 @@ func (st *DirectorState) init(seed uint64, now time.Time) {
 	st.initialized = true
 	st.rng = PRNG{state: seed}
 	st.lastTick = now
+	st.stirredAt, st.pace, st.resting = now, 1, false
 	st.elapsed = 0
 	st.lastZone = -1
 

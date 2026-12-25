@@ -73,6 +73,9 @@ type Recorder struct {
 	settleUntil     time.Time
 	wantSample      bool
 	discoveryPasses int // bounded follow-up after shared tools detach from a turn
+	readMemory      func() ServerMemory
+	releaseMemory   func()
+	releasedAt      time.Time // only the worker uses it
 }
 
 func New(dir string, uiPIDs func() []int, onError func(error)) *Recorder {
@@ -575,6 +578,9 @@ func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSa
 	}
 	r.mu.Unlock()
 	st.pressured = data.Pressure == PressureWarning || data.Pressure == PressureCritical
+	if st.pressured && (in.noticeDue || st.baseline) {
+		r.releaseUnderPressure(now)
+	}
 	swapIn, swapOut := st.swap.update(now, data)
 	if in.noticeDue || (st.baseline && st.pressured) {
 		_ = in.essential.Encode(pressureRecord{
@@ -619,6 +625,10 @@ func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSa
 			row.SwapInPerSecond, row.SwapOutPerSecond = swapIn, swapOut
 			row.setActiveTurns(in.turns)
 			row.setSessionReadings(readings)
+			if r.readMemory != nil {
+				memory := r.readMemory()
+				row.ServerMemory = &memory
+			}
 			_ = json.NewEncoder(in.details).Encode(row)
 		}
 		if in.recheck {

@@ -43,7 +43,43 @@ func (st *DirectorState) step(dt float64) {
 	}
 }
 
+// Left alone, the sky slows down and comes to rest: it covers its whole
+// pane, so each of its frames draws everything there again.
+const (
+	restAfter       = 30 * time.Second
+	restAfterMobile = 15 * time.Second
+	settleSeconds   = 4.0 // from full speed to rest
+	wakeSeconds     = 0.8 // and back
+)
+
+// stir keeps the sky moving, or wakes it, because the user did something.
+func (st *DirectorState) stir(now time.Time) {
+	st.stirredAt = now
+	if st.resting {
+		st.resting, st.lastTick = false, now
+	}
+}
+
+// settle moves the pace by dt seconds towards rest or full speed, and
+// returns the share of its full speed the sky has now.
+func (st *DirectorState) settle(now time.Time, dt float64, mobile bool) float64 {
+	after := restAfter
+	if mobile {
+		after = restAfterMobile
+	}
+	if now.Sub(st.stirredAt) < after {
+		st.pace = min(1, st.pace+dt/wakeSeconds)
+	} else {
+		st.pace = max(0, st.pace-dt/settleSeconds)
+	}
+	st.resting = st.pace == 0 && !st.hasActiveInteractiveMotion(now)
+	return st.pace * st.pace * (3 - 2*st.pace)
+}
+
 func (st *DirectorState) recordPointer(now time.Time, px, py float32, over bool) {
+	if over != st.pointerOver || over && (px != st.pointerX || py != st.pointerY) {
+		st.stir(now)
+	}
 	st.pointerOver = over
 	if !over {
 		st.hasPrevPointer = false
@@ -125,6 +161,9 @@ func (st *DirectorState) hasActiveInteractiveMotion(now time.Time) bool {
 
 func (st *DirectorState) observeDraft(now time.Time, draftLen int, motionDisabled bool) {
 	if motionDisabled {
+		if st.draftTracked && draftLen != st.lastDraftLen {
+			st.stir(now)
+		}
 		st.draftTracked = true
 		st.lastDraftLen = draftLen
 		return
@@ -138,6 +177,7 @@ func (st *DirectorState) observeDraft(now time.Time, draftLen int, motionDisable
 		return
 	}
 	st.lastDraftLen = draftLen
+	st.stir(now)
 	if !st.lastKeyPulseAt.IsZero() && now.Sub(st.lastKeyPulseAt) < 130*time.Millisecond {
 		return
 	}
@@ -147,6 +187,7 @@ func (st *DirectorState) observeDraft(now time.Time, draftLen int, motionDisable
 
 func (st *DirectorState) triggerSubmitPulse(now time.Time) {
 	st.ensureInit(0, now)
+	st.stir(now)
 	st.pushPulse(now, 1.15, 0.50, true)
 
 	w, h := st.lastBoxW, st.lastBoxH
@@ -198,6 +239,7 @@ func (st *DirectorState) pushStarStrike(sk cosmosStarStrike) {
 
 func (st *DirectorState) summonStarfuryClick(now time.Time, seedOverride uint64, lx, ly float32) {
 	st.ensureInit(seedOverride, now)
+	st.stir(now)
 	w, h := st.lastBoxW, st.lastBoxH
 	if w <= 0 || h <= 0 {
 		w, h = 800, 600
@@ -354,6 +396,9 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 	} else if st.paused {
 		st.paused = false
 		st.lastTick = now
+		st.stir(now)
+	} else if st.resting {
+		now = st.lastTick
 	} else {
 		rawDt := now.Sub(st.lastTick).Seconds()
 		st.lastTick = now
@@ -365,11 +410,12 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 			if speed <= 0 {
 				speed = 1.08
 			}
-			st.step(rawDt * speed)
+			st.step(rawDt * speed * st.settle(now, rawDt, o.Mobile))
 		}
 	}
-	if o.Paused {
-		// No frames until the window is active again and rebuilds.
+	if o.Paused || st.resting {
+		// No frames until the window is active again or the user does
+		// something here; both rebuild the pane.
 	} else if st.hasActiveInteractiveMotion(now) {
 		pt.AnimationFrame()
 	} else if o.Mobile {

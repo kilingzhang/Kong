@@ -19,7 +19,7 @@ const (
 
 var fileMu sync.Mutex
 
-var resourceLogNames = [...]string{"server.previous.jsonl", "server.jsonl", "ui.previous.jsonl", "ui.jsonl", "protection.previous.jsonl", "protection.jsonl"}
+var resourceLogNames = [...]string{"server.previous.jsonl", "server.jsonl", "ui.previous.jsonl", "ui.jsonl", "protection.previous.jsonl", "protection.jsonl", heapProfileName}
 
 // Files returns only the bounded resource logs eligible for diagnostic export.
 func Files(stateDir string) []string {
@@ -67,6 +67,16 @@ func visitLogs(stateDir string, visit func(*os.Root, string, os.FileInfo)) {
 	}
 }
 
+func makeLogDirectory(stateDir string) (*os.Root, error) {
+	if stateDir == "" {
+		return nil, os.ErrInvalid
+	}
+	if err := os.MkdirAll(filepath.Join(stateDir, "resource-diagnostics"), 0o700); err != nil {
+		return nil, err
+	}
+	return openLogDirectory(stateDir)
+}
+
 func openLogDirectory(stateDir string) (*os.Root, error) {
 	if stateDir == "" {
 		return nil, os.ErrInvalid
@@ -105,11 +115,7 @@ func appendBatch(stateDir, name string, data []byte, limit int64) error {
 	}
 	fileMu.Lock()
 	defer fileMu.Unlock()
-	dir := filepath.Join(stateDir, "resource-diagnostics")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	root, err := openLogDirectory(stateDir)
+	root, err := makeLogDirectory(stateDir)
 	if err != nil {
 		return err
 	}

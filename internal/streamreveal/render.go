@@ -18,6 +18,9 @@ type revealStateKey struct{}
 type RevealHostState struct {
 	initialized bool
 	still       bool // shows its text at once
+	// tail is set while the end of the text is painted as it comes in
+	// (renderTailBlock), rather than built.
+	tail        bool
 	tracker     Tracker
 	lastCfg     Config
 	wrappedOpts markdown.Options
@@ -85,13 +88,12 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 
 	shownSrc, whole := src, !streaming
 	if st.tracker.Revealing() {
-		shownEnd := min(st.tracker.shownByteEnd(), len(src))
+		st.tracker.layAhead(st.tail)
+		shownEnd := min(st.tracker.laidByteEnd(), len(src))
 		shownSrc, whole = src[:shownEnd], !streaming && shownEnd == len(src)
-		withReveal(wrapped, &st.tracker, cfg, now, st.tracker.activeByteStart(now, cfg))
-		if st.tracker.Active() {
-			c.AnimationFrame()
-		}
+		withReveal(wrapped, st, cfg, now, st.tracker.activeByteStart(now, cfg), len(strings.TrimRight(shownSrc, " \t\n")))
 	}
+	st.tail = false
 	host.Children(func() {
 		defer noteComingIn(c, streaming || st.tracker.Revealing())()
 		if whole {
@@ -100,6 +102,13 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 			markdown.Stream(c, holdTail(shownSrc), wrapped)
 		}
 	})
+	if st.tracker.Active() {
+		if st.tail {
+			c.After(unpaintedStep)
+		} else {
+			c.After(revealStep)
+		}
+	}
 	return host
 }
 
@@ -120,8 +129,9 @@ func ComingIn(c *ui.Context) bool {
 }
 
 // withReveal has opts draw the paragraphs and headings that end after from,
-// a byte of the source, as tr reveals them.
-func withReveal(opts *markdown.Options, tr *Tracker, cfg Config, now time.Time, from int) {
+// a byte of the source, as st reveals them. The one that ends at end or after
+// holds the end of the text.
+func withReveal(opts *markdown.Options, st *RevealHostState, cfg Config, now time.Time, from, end int) {
 	block := opts.Block
 	opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 		if block != nil && block(c, d, i) {
@@ -134,7 +144,11 @@ func withReveal(opts *markdown.Options, tr *Tracker, cfg Config, now time.Time, 
 		if b.Kind == parser.Paragraph && blockImagesOrMathOnly(d.Inlines(i), opts.InlineMath != nil) {
 			return false
 		}
-		return renderRevealBlock(c, d, i, tr, cfg, now, opts)
+		if !renderRevealBlock(c, d, i, &st.tracker, cfg, now, opts) {
+			return false
+		}
+		st.tail = st.tail || paintsTail(cfg.Effect) && b.End >= end
+		return true
 	}
 }
 
@@ -344,13 +358,11 @@ func resolveBlockStyle(c *ui.Context, d *parser.Document, blockIdx int, opts *ma
 	return out
 }
 
-// groupForByte returns the group on screen at byteOff, when it was revealed
-// and how far the front reached for it.
+// groupForByte returns the group laid out at byteOff, when it was revealed and
+// how far the front reached for it: not at all, minus infinity, for one that is
+// still unseen.
 func (tr *Tracker) groupForByte(byteOff int) (revealGroup, time.Time, float64) {
-	n := tr.visibleGroups
-	if n > len(tr.groups) {
-		n = len(tr.groups)
-	}
+	n := min(max(tr.visibleGroups, tr.laid), len(tr.groups))
 	if n == 0 {
 		return revealGroup{}, time.Time{}, math.Inf(1)
 	}
@@ -372,12 +384,8 @@ func renderRevealBlock(c *ui.Context, d *parser.Document, blockIdx int, tr *Trac
 
 	var el ui.Element
 	switch cfg.Effect {
-	case EffectSoftEdge:
-		el = renderSoftEdgeBlock(c, bs, runs, tr, cfg)
-	case EffectBlurIn:
-		el = renderBlurInBlock(c, bs, runs, tr, cfg, now)
-	case EffectDecode:
-		el = renderDecodeBlock(c, bs, runs, tr, cfg, now)
+	case EffectSoftEdge, EffectBlurIn, EffectDecode:
+		el = renderTailBlock(c, bs, runs, tr, cfg)
 	case EffectPixelTrail:
 		el = renderPixelTrailBlock(c, bs, runs, tr, cfg, now)
 	case EffectRise:
@@ -388,7 +396,9 @@ func renderRevealBlock(c *ui.Context, d *parser.Document, blockIdx int, tr *Trac
 	if !el.Valid() {
 		return false
 	}
-	drawObjects(el, runs)
+	if !paintsTail(cfg.Effect) {
+		drawObjects(el, runs)
+	}
 	// The font and size are the view's own: a heading's are its text's alone,
 	// which its lines are measured by.
 	el.FillWidth().MinWidth(0)

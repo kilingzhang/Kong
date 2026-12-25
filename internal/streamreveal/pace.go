@@ -106,9 +106,14 @@ type Tracker struct {
 	front            float64
 	rate             float64
 	visibleGroups    int
-	lastTick         time.Time
-	settledAt        time.Time
-	settled          bool
+	// laid is how many groups are laid out, those the front has not come to
+	// unseen (layAhead), and painted that a frame painted them since the
+	// window was built last.
+	laid      int
+	painted   bool
+	lastTick  time.Time
+	settledAt time.Time
+	settled   bool
 }
 
 // Advance updates pacing and reveal timestamps for the current frame.
@@ -129,7 +134,13 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	tr.setSource(src, unit, now)
 	tr.effect = cfg.Effect
 	tr.streaming = streaming
+	tr.move(now, cfg, len(tr.groups))
+	tr.painted = false
+}
 
+// move moves the front on to now, over the first limit groups.
+func (tr *Tracker) move(now time.Time, cfg Config, limit int) {
+	streaming := tr.streaming
 	if tr.totalRunes == 0 {
 		tr.settled = !streaming
 		tr.shown = 0
@@ -147,12 +158,13 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 
 	dt := initialStepSec
 	if !tr.lastTick.IsZero() {
-		dt = now.Sub(tr.lastTick).Seconds()
-		if dt < 0 {
-			dt = 0
-		} else if dt > maxStepSec {
-			dt = maxStepSec
+		longest := maxStepSec
+		if tr.laid > tr.visibleGroups && !tr.painted {
+			// Nothing painted what was laid out: it is out of view, and only
+			// the frames that build the window move it on.
+			longest = unpaintedStep.Seconds()
 		}
+		dt = min(max(now.Sub(tr.lastTick).Seconds(), 0), longest)
 	}
 	tr.lastTick = now
 
@@ -187,8 +199,15 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	if tr.rec-tr.shown < 0.5 {
 		tr.shown = tr.rec
 	}
+	if limit < len(tr.groups) {
+		laid := 0.0
+		if limit > 0 {
+			laid = tr.groups[limit-1].RuneEnd
+		}
+		tr.shown = min(tr.shown, max(laid, 0))
+	}
 
-	vis := max(tr.visibleGroups, tr.countVisibleGroups(tr.shown))
+	vis := min(tr.countVisibleGroups(tr.shown), limit)
 	for k := tr.visibleGroups; k < vis; k++ {
 		if k < len(tr.revealAt) && tr.revealAt[k].IsZero() {
 			tr.revealAt[k] = now
@@ -260,7 +279,7 @@ func (tr *Tracker) setInstant(src, unit, effect string, streaming bool, now time
 		}
 		tr.reached[i] = math.Inf(1)
 	}
-	tr.passed = len(tr.groups)
+	tr.passed, tr.laid = len(tr.groups), len(tr.groups)
 	tr.settled = true
 	tr.lastTick = now
 }
@@ -273,7 +292,7 @@ func (tr *Tracker) setSource(src, unit string, now time.Time) {
 	if tr.src == src && tr.unit == unit {
 		return
 	}
-	shownEnd := tr.shownByteEnd()
+	shownEnd, laidEnd := tr.shownByteEnd(), tr.laidByteEnd()
 	same := commonPrefix(tr.src, src)
 	keep := tr.visibleGroups
 	if tr.unit != unit {
@@ -300,6 +319,9 @@ func (tr *Tracker) setSource(src, unit string, now time.Time) {
 		tr.revealAt[tr.visibleGroups] = now.Add(-2 * time.Second)
 		tr.reached[tr.visibleGroups] = math.Inf(1)
 		tr.visibleGroups++
+	}
+	for tr.laid = tr.visibleGroups; tr.laid < len(tr.groups) && tr.groups[tr.laid].ByteEnd <= laidEnd; {
+		tr.laid++
 	}
 	tr.totalRunes = 0
 	if n := len(tr.groups); n > 0 {
@@ -333,7 +355,7 @@ func commonPrefix(a, b string) int {
 }
 
 func (tr *Tracker) countVisibleGroups(shown float64) int {
-	n := 0
+	n := tr.visibleGroups
 	for n < len(tr.groups) && tr.groups[n].appears() <= shown+1e-6 {
 		n++
 	}

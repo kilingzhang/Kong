@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -188,7 +189,7 @@ func TestIngestOfAnUnchangedSessionChangesNothing(t *testing.T) {
 	if !idx.IngestSession(meta) {
 		t.Fatal("first ingest reported no change")
 	}
-	_ = idx.SaveNow()
+	_ = idx.save()
 	rev, savedBefore := idx.Revision(), saves
 	for range 3 {
 		if idx.IngestSession(meta) {
@@ -198,7 +199,7 @@ func TestIngestOfAnUnchangedSessionChangesNothing(t *testing.T) {
 	if idx.Revision() != rev {
 		t.Fatalf("revision moved from %d to %d without new lines", rev, idx.Revision())
 	}
-	if err := idx.save(false); err != nil || saves != savedBefore {
+	if err := idx.save(); err != nil || saves != savedBefore {
 		t.Fatalf("an unchanged index was saved again (saves %d -> %d, err %v)", savedBefore, saves, err)
 	}
 
@@ -265,4 +266,73 @@ func TestRebuildKeepsTurnsOfEveryCompressedSegment(t *testing.T) {
 			t.Fatalf("turns after rebuild = %q, missing %q", joined, want)
 		}
 	}
+}
+
+// TestIndexRestsBetweenSearches covers an hour after a single search while a
+// chat goes on: the index follows it for a while, saves now and then, and
+// then neither reads nor writes until the next search, which finds the rest.
+func TestIndexRestsBetweenSearches(t *testing.T) {
+	home := t.TempDir()
+	threadID := "01a1ec6c-292f-76f1-9b23-f5620a133878"
+	path := writeTestRollout(t, home, threadID, false, "first question about deploys")
+	metas := []Meta{{ID: "sess-1", NativeThreadID: threadID, UpdatedAt: 1}}
+	synctest.Test(t, func(t *testing.T) {
+		var saved Snapshot
+		saves := 0
+		idx := New(Options{CodexHome: home, Save: func(s Snapshot) error {
+			saves, saved = saves+1, s
+			return nil
+		}})
+		ask := func(i int) {
+			t.Helper()
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			writeRolloutLine(t, f, map[string]any{"type": "turn_context", "payload": map[string]any{"turn_id": "t" + strconv.Itoa(i)}})
+			writeRolloutLine(t, f, map[string]any{"type": "response_item", "payload": map[string]any{
+				"type": "message", "role": "user",
+				"content": []map[string]any{{"type": "input_text", "text": "question " + strconv.Itoa(i)}},
+			}})
+		}
+		idx.Warm(metas)
+		synctest.Wait()
+		if idx.Indexed(metas) != 1 {
+			t.Fatal("the search did not start reading")
+		}
+		for i := range 20 {
+			ask(i)
+			time.Sleep(time.Minute)
+			synctest.Wait()
+		}
+		rev, savesSoFar := idx.Revision(), saves
+		if savesSoFar == 0 || savesSoFar > 4 {
+			t.Fatalf("saved %d times in the 20 minutes after a search, want a few", savesSoFar)
+		}
+		if outline, _ := idx.Outline("sess-1"); len(saved.Outlines) != 1 || len(saved.Outlines[0].Turns) != len(outline.Turns) {
+			t.Fatal("the index went to rest with outlines it had not saved")
+		}
+		for i := range 40 {
+			ask(20 + i)
+			time.Sleep(time.Minute)
+			synctest.Wait()
+		}
+		if idx.Revision() != rev || saves != savesSoFar {
+			t.Fatalf("a resting index went on working: revision %d to %d, saves %d to %d", rev, idx.Revision(), savesSoFar, saves)
+		}
+
+		idx.Warm(metas)
+		synctest.Wait()
+		if idx.Revision() == rev {
+			t.Fatal("the next search did not read what is new")
+		}
+		if err := idx.Close(); err != nil || saves != savesSoFar+1 {
+			t.Fatalf("closing saved %d times, want once (err %v)", saves-savesSoFar, err)
+		}
+		if err := idx.Close(); err != nil || saves != savesSoFar+1 {
+			t.Fatal("an index without changes was saved again")
+		}
+		synctest.Wait()
+	})
 }
