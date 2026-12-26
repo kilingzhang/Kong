@@ -235,6 +235,20 @@ func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, isTest bool, 
 		}
 		switch node := n.(type) {
 		case *ast.CallExpr:
+			if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "CommandContext" && isExecCommandCall(node) && !isTest && !mayUseCommandContext(pf.relPath) {
+				pos := pf.fset.Position(node.Pos())
+				if !pf.isAllowed(pos.Line, CodeSubproc) {
+					*violations = append(*violations, Violation{
+						File:        pf.relPath,
+						Line:        pos.Line,
+						Col:         pos.Column,
+						Code:        CodeSubproc,
+						Summary:     "禁止在生产代码中直接调用 exec.CommandContext",
+						Rule:        "外部程序遗留的后台子进程会一直占用输出管道，使 exec.CommandContext 的 Wait 在超时后仍继续等待（见 internal/childproc 包注释）。",
+						Remediation: "请改用 `childproc.Command(ctx, name, args...)`（kong/internal/childproc），它保证在程序结束或超时后 2 秒内返回，并在 Windows 上隐藏控制台窗口。",
+					})
+				}
+			}
 			if cmdName, ok := extractExecCommandBinary(node); ok && (cmdName == "ps" || cmdName == "/bin/ps") {
 				pos := pf.fset.Position(node.Pos())
 				if !pf.isAllowed(pos.Line, CodeSubproc) {
@@ -316,15 +330,41 @@ func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, isTest bool, 
 }
 
 func isExecCommandCall(call *ast.CallExpr) bool {
+	return execCommandArg(call) >= 0
+}
+
+// execCommandArg returns which argument of a call that starts a program is the
+// name of it, or -1 for any other call.
+func execCommandArg(call *ast.CallExpr) int {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
-		return false
+		return -1
 	}
 	pkgIdent, ok := sel.X.(*ast.Ident)
-	if !ok || pkgIdent.Name != "exec" {
-		return false
+	if !ok {
+		return -1
 	}
-	return sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext"
+	switch pkgIdent.Name + "." + sel.Sel.Name {
+	case "exec.Command":
+		return 0
+	case "exec.CommandContext", "childproc.Command":
+		return 1
+	}
+	return -1
+}
+
+// mayUseCommandContext tells the code that starts programs without childproc:
+// childproc itself, and tools that do not run in the app or its server.
+func mayUseCommandContext(relPath string) bool {
+	if !strings.HasPrefix(relPath, "internal/") {
+		return true
+	}
+	for _, dir := range []string{"internal/childproc/", "internal/archlint/", "internal/creation/", "internal/testpreview/"} {
+		if strings.HasPrefix(relPath, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func inspectKongdStringLit(pf *parsedFile, node *ast.BasicLit, violations *[]Violation) {
@@ -675,24 +715,8 @@ func isMakeMapCall(expr ast.Expr) bool {
 }
 
 func extractExecCommandBinary(call *ast.CallExpr) (string, bool) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return "", false
-	}
-	pkgIdent, ok := sel.X.(*ast.Ident)
-	if !ok || pkgIdent.Name != "exec" {
-		return "", false
-	}
-	argIdx := -1
-	switch sel.Sel.Name {
-	case "Command":
-		argIdx = 0
-	case "CommandContext":
-		argIdx = 1
-	default:
-		return "", false
-	}
-	if len(call.Args) <= argIdx {
+	argIdx := execCommandArg(call)
+	if argIdx < 0 || len(call.Args) <= argIdx {
 		return "", false
 	}
 	lit, ok := call.Args[argIdx].(*ast.BasicLit)

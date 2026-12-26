@@ -23,7 +23,9 @@ type WorkSession struct {
 	Failed            bool
 	ShowInSessions    bool
 	CanMoveToSessions bool
-	UpdatedAt         int64
+	// UpdatedAt is when it last did something. While it runs, when it was
+	// created, so that running sessions keep their places.
+	UpdatedAt int64
 }
 
 // Host gives the bots UI what it needs from the app.
@@ -57,7 +59,7 @@ type Host interface {
 	UILanguage() string
 	// OpenSession shows a Bot's chat, full screen on the phone.
 	OpenSession(qualifiedSessionID string)
-	// BotWorkSessions lists active and recent sessions started by botID on serverID.
+	// BotWorkSessions lists the sessions botID started on serverID, the latest first.
 	BotWorkSessions(serverID, botID string) []WorkSession
 	// OpenWorkSession opens one of a Bot's work sessions in the Sessions workbench.
 	OpenWorkSession(qualifiedSessionID string)
@@ -122,6 +124,9 @@ type Controller struct {
 	profileOpen bool
 	pages       map[string]*pageState
 	workPreview string
+	// profileSwipe is how far a finger has taken the profile's page on the
+	// phone, and screenSwipe the full view of a screen.
+	profileSwipe, screenSwipe ui.Point
 	// screen is the full view of a Bot's screen, previewBox the small one it
 	// grows out of, and bitmaps the pictures in both.
 	screen     screenView

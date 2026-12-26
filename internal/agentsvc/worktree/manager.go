@@ -14,9 +14,9 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/childproc"
 	"kong/internal/kongdb"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -267,8 +267,7 @@ func (m *Manager) IsManagedPath(worktreePath string) bool {
 }
 
 func defaultRunCommand(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, name, args...)
 	if strings.TrimSpace(dir) != "" {
 		cmd.Dir = dir
 	}
@@ -680,8 +679,7 @@ func (m *Manager) runWorktreeAddWithProgress(ctx context.Context, repoRoot strin
 		_, err := m.runCmd(ctx, repoRoot, "git", args...)
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "GIT_PROGRESS_DELAY=0", "LANGUAGE=C")
 	stderrPipe, err := cmd.StderrPipe()
@@ -801,8 +799,7 @@ func (m *Manager) runSubmoduleUpdate(ctx context.Context, worktreePath string, a
 		_, err := m.runCmd(ctx, worktreePath, "git", args...)
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = worktreePath
 	cmd.Env = append(os.Environ(), "LANGUAGE=C")
 	stderrPipe, err := cmd.StderrPipe()

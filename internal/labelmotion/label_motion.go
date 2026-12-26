@@ -164,20 +164,23 @@ func newAgentShimmerBand(c *ui.Context, text string, fontSize float32, style Sty
 		return agentShimmerBand{}
 	}
 	total, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: style.Weight, Features: "tnum"})
-	return agentShimmerBandAt(c.Now(), total, style)
+	return agentShimmerBandAt(shimmerAt(c.Now()), total, style)
 }
 
-func agentShimmerBandAt(now time.Time, total float32, style Style) agentShimmerBand {
+// shimmerAt is where in ShimmerPeriod the highlight is, the same in every label.
+func shimmerAt(now time.Time) time.Duration {
+	at := time.Duration(now.UnixNano() % int64(ShimmerPeriod))
+	if at < 0 {
+		at += ShimmerPeriod
+	}
+	return at
+}
+
+func agentShimmerBandAt(at time.Duration, total float32, style Style) agentShimmerBand {
 	if total < 1 {
 		return agentShimmerBand{}
 	}
-	nowNs := now.UnixNano()
-	periodNs := int64(ShimmerPeriod)
-	rem := nowNs % periodNs
-	if rem < 0 {
-		rem += periodNs
-	}
-	phase := float32(rem) / float32(periodNs)
+	phase := float32(at) / float32(ShimmerPeriod)
 	spanWidth := max(total, 64)
 	sigma := max(float32(16), min(float32(78), spanWidth*0.22))
 	// Sweep cleanly across the full label then leave a calm ~360ms dark breath

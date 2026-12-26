@@ -148,8 +148,8 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	for range 2 {
 		tt.Frame()
 	}
-	if !tt.HasText("Implement health sync") || !tt.HasText("Scratch check") || !tt.HasText(tx.BotsWorkMoveToSessions()) ||
-		!tt.HasText(tx.BotsWorkViewHere()) || !tt.HasText(tx.BotWorkBannerInBotWorkspace()) || !tt.HasText(tx.BotsSessionsFilterAll(2)) {
+	if !tt.HasText("Implement health sync") || !tt.HasText("Scratch check") || !tt.HasText(tx.BotsWorkStatusRunning()) ||
+		!tt.HasText(tx.BotWorkBannerInBotWorkspace()) || !tt.HasText(tx.BotsSessionsOver()) {
 		t.Fatalf("expected bot chat task card and profile sessions list, texts=%v", tt.Texts())
 	}
 	snapshotBothSchemes(t, a, tt, "bot-work-chat-and-profile")
@@ -180,8 +180,8 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	for range 8 {
 		tt.Frame()
 	}
-	if !tt.HasText("Wiring the Health app sync now.") || !tt.HasText(tx.BotsWorkOpenWide()) ||
-		!tt.HasText(tx.BotsWorkBackToSessions()) || !tt.HasText(tx.BotsWorkSayPlaceholder()) {
+	if !tt.HasText("Wiring the Health app sync now.") || !onScreen(tt, tx.BotsWorkOpenWide()) ||
+		!onScreen(tt, tx.BotsWorkBackToSessions()) || !tt.HasText(tx.BotsWorkSayPlaceholder()) {
 		t.Fatalf("expected live session detail in sidebar, texts=%v", tt.Texts())
 	}
 	if !slices.ContainsFunc(attached, func(id string) bool { return strings.Contains(id, "work-health") }) {
@@ -224,14 +224,14 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if !slices.Equal(showCalls, []bool{true}) || !hasVisible("work-health") {
 		t.Fatalf("Move to Sessions should show the session, showCalls=%v visible=%v", showCalls, hasVisible("work-health"))
 	}
-	if !tt.HasText(tx.BotsWorkMoveToBot()) || !tt.HasText(tx.BotsWorkInSessions()) {
+	if !onScreen(tt, tx.BotsWorkMoveToBot()) || !tt.HasText(tx.BotsWorkInSessions()) {
 		t.Fatalf("detail should update to the moved state, texts=%v", tt.Texts())
 	}
 	clickNamed(t, tt, ui.RoleButton, tx.BotsWorkMoveToBot())
 	for range 4 {
 		tt.Frame()
 	}
-	if !slices.Equal(showCalls, []bool{true, false}) || hasVisible("work-health") || !tt.HasText(tx.BotsWorkMoveToSessions()) {
+	if !slices.Equal(showCalls, []bool{true, false}) || hasVisible("work-health") || !onScreen(tt, tx.BotsWorkMoveToSessions()) {
 		t.Fatalf("Move back to Bot should hide the session, showCalls=%v visible=%v texts=%v", showCalls, hasVisible("work-health"), tt.Texts())
 	}
 
@@ -251,11 +251,11 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	for range 6 {
 		tt.Frame()
 	}
-	if !a.chatCtrl().AgentSessionEventRequiresRedraw(delta) || !tt.HasText("Wiring the Health app sync now.") || !tt.HasText(tx.BotsWorkOpenWide()) {
+	if !a.chatCtrl().AgentSessionEventRequiresRedraw(delta) || !tt.HasText("Wiring the Health app sync now.") || !onScreen(tt, tx.BotsWorkOpenWide()) {
 		t.Fatalf("returning to the sidebar detail should resume live preview, texts=%v", tt.Texts())
 	}
 	clickNamed(t, tt, ui.RoleButton, tx.BotsWorkBackToSessions())
-	if !tt.HasText("Scratch check") || !tt.HasText(tx.BotsWorkMoveToSessions()) {
+	if !tt.HasText("Scratch check") || !tt.HasText(tx.BotsSessionsOver()) {
 		t.Fatalf("Back to sessions should show the list, texts=%v", tt.Texts())
 	}
 	movesBeforePeek := len(showCalls)
@@ -379,7 +379,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 		ttPhone.Frame()
 	}
 	clickRightmostNamed(t, ttPhone, ui.RoleRadio, tx.BotsProfileTabSessions())
-	if !ttPhone.HasText("Implement health sync") || !ttPhone.HasText("Scratch check") || !ttPhone.HasText(tx.BotsWorkViewHere()) {
+	if !ttPhone.HasText("Implement health sync") || !ttPhone.HasText("Scratch check") || !onScreen(ttPhone, tx.BotsMoreActions("Scratch check")) {
 		t.Fatalf("phone profile should list work sessions, texts=%v", ttPhone.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "bot-work-phone-list", ttPhone)
@@ -387,7 +387,7 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	for range 8 {
 		ttPhone.Frame()
 	}
-	if !ttPhone.HasText(tx.BotsWorkOpenWide()) || !ttPhone.HasText(tx.BotsWorkSayPlaceholder()) || !ttPhone.HasText("Started a session to implement health sync.") {
+	if !onScreen(ttPhone, tx.BotsWorkOpenWide()) || !ttPhone.HasText(tx.BotsWorkSayPlaceholder()) || !ttPhone.HasText("Started a session to implement health sync.") {
 		t.Fatalf("phone detail should show real live transcript, texts=%v", ttPhone.Texts())
 	}
 	phoneDelta := agentproto.SessionEvent{SessionID: "work-scratch", Type: "agent_delta"}
@@ -402,6 +402,39 @@ func TestBotWorkVisibilityFlowDesktopAndPhone(t *testing.T) {
 	if a.chatCtrl().AgentSessionEventRequiresRedraw(phoneDelta) {
 		t.Fatal("leaving the phone's Bots chat should release its sidebar preview")
 	}
+}
+
+// Running sessions keep their places however often they do something; the others
+// stand with the latest first.
+func TestBotWorkSessionsKeepTheirPlaces(t *testing.T) {
+	a, _, _, _ := newBotsDesktopTestApp(t)
+	bot := testAssistant()
+	work := func(id, status string, created, updated int64) agentproto.Session {
+		return agentproto.Session{
+			ID: id, ProjectID: "p", Title: id, Status: status, BotID: bot.ID, CreatedAt: created, UpdatedAt: updated,
+			Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "chat-b1"},
+		}
+	}
+	a.gwMgr().RecordMutationAgentIndex(localServerID, &agentproto.IndexSnapshot{
+		Revision: 2, Projects: []agentproto.Project{{ID: "p", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{
+			work("run-old", "running", 100, 900), work("run-new", "running", 200, 800), work("done-old", "idle", 50, 60), work("done-late", "idle", 10, 700),
+		},
+	})
+	var got []string
+	for _, w := range (&botsUIHost{a: a}).BotWorkSessions(localServerID, bot.ID) {
+		got = append(got, w.Title)
+	}
+	if want := []string{"done-late", "run-new", "run-old", "done-old"}; !slices.Equal(got, want) {
+		t.Fatalf("sessions stand as %v, want %v", got, want)
+	}
+}
+
+// onScreen reports whether something has this name, such as a button with an
+// icon alone.
+func onScreen(tt *ui.Tester, name string) bool {
+	_, ok := tt.Access(name)
+	return ok
 }
 
 // clickRightmostNamed clicks the rightmost control role and name, which is the

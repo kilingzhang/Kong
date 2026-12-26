@@ -144,10 +144,7 @@ func usageWindowExhausted(acc kongproto.ProviderAccountLimits, w kongproto.Limit
 func usageLimitAccountMatchesInstance(acc kongproto.ProviderAccountLimits, driver kongproto.ProviderKind, instSlug string) bool {
 	prefixed := string(driver) + ":" + instSlug
 	return strings.EqualFold(strings.TrimSpace(acc.AccountKey), instSlug) ||
-		strings.EqualFold(strings.TrimSpace(acc.AccountKey), prefixed) ||
-		strings.EqualFold(strings.TrimSpace(acc.SourceID), instSlug) ||
-		strings.EqualFold(strings.TrimSpace(acc.HubAccountID), instSlug) ||
-		strings.EqualFold(strings.TrimSpace(acc.SourceLabel), instSlug)
+		strings.EqualFold(strings.TrimSpace(acc.AccountKey), prefixed)
 }
 
 type usageLimitRecoveryWorker struct {

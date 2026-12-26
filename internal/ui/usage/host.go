@@ -25,7 +25,6 @@ type Host interface {
 	Viewport() kit.ViewportProfile
 	EnsureViewport(c *ui.Context) kit.ViewportProfile
 	TouchControlSize(c *ui.Context, base float32) float32
-	GestureNavAnim(c *ui.Context) ui.Animation
 	TouchHapticSelection(c *ui.Context)
 	TouchHapticLight(c *ui.Context)
 	Tx(c *ui.Context) locales.Messages

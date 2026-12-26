@@ -136,6 +136,7 @@ func (c *Controller) renderPanelPage(uc *ui.Context, page *PageSurface, opts Pan
 		kit.RenderResizeSmoothWebView(uc, "rp-browser-wv-inner-"+opts.SurfaceID, page.BrowserView, kit.ResizeSmoothWebViewOpts{
 			Radius:     8,
 			Background: opts.Palette.Canvas,
+			BackSwipe:  true,
 		})
 		c.renderPageProblem(uc, "rp-browser-problem-"+opts.SurfaceID, opts.Tx, page, 8)
 	})
@@ -431,8 +432,9 @@ func renderRouteChip(uc *ui.Context, o routeChipOpts) {
 	})
 }
 
-// renderPage renders the WebView or retry error surface for s.
-func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, s *PageSurface) {
+// renderPage renders the WebView or retry error surface for s, which can go
+// back through its own history if canBack.
+func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, s *PageSurface, canBack bool) {
 	switch {
 	case s.Remote != nil:
 		_, _, bottom, _ := uc.SafeArea()
@@ -455,6 +457,9 @@ func (c *Controller) renderPage(uc *ui.Context, t *ui.Theme, p kit.Palette, tx l
 		}
 		kit.RenderResizeSmoothWebView(uc, "browser-page-view", s.BrowserView, kit.ResizeSmoothWebViewOpts{
 			Background: bg,
+			// Where the page has a history of its own, the web engine's
+			// swipe goes back through that (PageOptions.SwipeNavigation).
+			BackSwipe: !canBack,
 		})
 	}
 }

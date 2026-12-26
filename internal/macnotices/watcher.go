@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 )
 
 const (
@@ -172,7 +172,9 @@ func databases() []string {
 	}
 	home, _ := os.UserHomeDir()
 	out := []string{filepath.Join(home, "Library", "Group Containers", "group.com.apple.usernoted", "db2", "db")}
-	if dir, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_DIR").Output(); err == nil && len(dir) > 1 {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if dir, err := childproc.Command(ctx, "/usr/bin/getconf", "DARWIN_USER_DIR").Output(); err == nil && len(dir) > 1 {
 		out = append(out, filepath.Join(strings.TrimSpace(string(dir)), "com.apple.notificationcenter", "db2", "db"))
 	}
 	return out

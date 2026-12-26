@@ -192,7 +192,9 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 		}
 		proj, hasProj := w.host.PaneProject(blk)
 		if !(isSideChatPane && len(blk.SideChatTabs) > 1) {
-			if blk.Kind == kit.BlockKindAgentChat && (hasProj || blk.SessionID != "") && surf.HeaderHairline.A > 0 {
+			// The line crosses the whole desktop window, also over an empty chat.
+			wide := w.IsDesktopPlatform() && !w.UsesPhoneSessionRoot()
+			if blk.Kind == kit.BlockKindAgentChat && (wide || hasProj || blk.SessionID != "") && surf.HeaderHairline.A > 0 {
 				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
 			} else if blk.Kind == kit.BlockKindTerminal && surf.HeaderHairline.A > 0 {
 				ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)

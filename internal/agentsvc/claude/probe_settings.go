@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"math"
 	"os/exec"
@@ -646,7 +647,7 @@ func BuildEnvChdirTrampoline(command string, args []string, cwd string) (string,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if exec.CommandContext(ctx, bin, "-C", ".", "--", "true").Run() == nil {
+		if childproc.Command(ctx, bin, "-C", ".", "--", "true").Run() == nil {
 			envChdirBin = bin
 			envChdirSupported = true
 		}

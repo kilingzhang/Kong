@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -21,6 +20,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/mountpath"
@@ -273,7 +273,7 @@ func searchContentOnHost(ctx context.Context, req hostSearchRequest) ([]kongprot
 			args = append(args, "--glob", g)
 		}
 		args = append(args, "--", req.query, ".")
-		cmd := exec.CommandContext(ctx, rgBin, args...)
+		cmd := childproc.Command(ctx, rgBin, args...)
 		cmd.Dir = req.baseDir
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
@@ -312,7 +312,7 @@ func searchContentOnHost(ctx context.Context, req hostSearchRequest) ([]kongprot
 				Path:      relPath,
 				Line:      lineObj.Data.LineNumber,
 				Column:    col,
-				Text:      strings.TrimRight(lineObj.Data.Lines.Text, "\r\n"),
+				Text:      searchedLine(lineObj.Data.Lines.Text, max(col-1, 0)),
 			})
 			if len(matches) >= req.maxResults {
 				truncated = true
@@ -322,70 +322,7 @@ func searchContentOnHost(ctx context.Context, req hostSearchRequest) ([]kongprot
 		return matches, truncated, "rg", nil
 	}
 
-	// Pure-Go fallback when rg is unavailable on host.
-	pattern := req.query
-	if !req.useRegex {
-		pattern = regexp.QuoteMeta(req.query)
-	}
-	if req.ignoreCase {
-		pattern = "(?i)" + pattern
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil, false, "go", err
-	}
-
-	var matches []kongproto.WorkspaceSearchMatch
-	truncated := false
-	_ = filepath.WalkDir(req.baseDir, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "node_modules" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		rel, rErr := filepath.Rel(req.baseDir, p)
-		if rErr != nil {
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		if req.glob != "" {
-			if ok, _ := filepath.Match(req.glob, d.Name()); !ok {
-				if okFull, _ := filepath.Match(req.glob, relSlash); !okFull {
-					return nil
-				}
-			}
-		}
-		info, iErr := d.Info()
-		if iErr != nil || info.Size() > 2<<20 {
-			return nil
-		}
-		raw, rErr := execReadTextFile(p)
-		if rErr != nil {
-			return nil
-		}
-		lines := strings.Split(string(raw), "\n")
-		for idx, line := range lines {
-			if loc := re.FindStringIndex(line); loc != nil {
-				matches = append(matches, kongproto.WorkspaceSearchMatch{
-					RootAlias: req.rootAlias,
-					Path:      relSlash,
-					Line:      idx + 1,
-					Column:    loc[0] + 1,
-					Text:      strings.TrimRight(line, "\r"),
-				})
-				if len(matches) >= req.maxResults {
-					truncated = true
-					return fs.SkipAll
-				}
-			}
-		}
-		return nil
-	})
-	return matches, truncated, "go", nil
+	return searchContentWithoutRg(ctx, req)
 }
 
 func searchFilesOnHost(ctx context.Context, baseDir, rootAlias, query, glob string, maxResults int) ([]kongproto.WorkspaceSearchMatch, bool, string, error) {
@@ -398,7 +335,7 @@ func searchFilesOnHost(ctx context.Context, baseDir, rootAlias, query, glob stri
 			args = append(args, q)
 		}
 		args = append(args, ".")
-		cmd := exec.CommandContext(ctx, fdBin, args...)
+		cmd := childproc.Command(ctx, fdBin, args...)
 		cmd.Dir = baseDir
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
@@ -424,60 +361,7 @@ func searchFilesOnHost(ctx context.Context, baseDir, rootAlias, query, glob stri
 		return matches, truncated, "fd", nil
 	}
 
-	var matches []kongproto.WorkspaceSearchMatch
-	truncated := false
-	qLower := strings.ToLower(strings.TrimSpace(query))
-	_ = filepath.WalkDir(baseDir, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "node_modules" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		rel, err := filepath.Rel(baseDir, p)
-		if err != nil {
-			return nil
-		}
-		relSlash := filepath.ToSlash(rel)
-		if glob != "" {
-			if ok, _ := filepath.Match(glob, d.Name()); !ok {
-				if okFull, _ := filepath.Match(glob, relSlash); !okFull {
-					return nil
-				}
-			}
-		}
-		if qLower != "" && !strings.Contains(strings.ToLower(relSlash), qLower) {
-			return nil
-		}
-		matches = append(matches, kongproto.WorkspaceSearchMatch{
-			RootAlias: rootAlias,
-			Path:      relSlash,
-		})
-		if len(matches) >= maxResults {
-			truncated = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return matches, truncated, "go", nil
-}
-
-func execReadTextFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	buf := make([]byte, 2<<20)
-	n, _ := f.Read(buf)
-	data := buf[:n]
-	if bytes.IndexByte(data, 0) >= 0 {
-		return nil, fmt.Errorf("binary file")
-	}
-	return data, nil
+	return searchFilesWithoutFd(ctx, baseDir, rootAlias, query, glob, maxResults)
 }
 
 func (s *Server) handleWorkspaceGit(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -610,7 +494,7 @@ func workspaceRelative(file, mountRoot string) string {
 }
 
 func runGitCommand(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

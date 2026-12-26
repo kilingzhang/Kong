@@ -226,19 +226,6 @@ func (b *basePicker) pick(c *ui.Context, row baseRow) {
 	c.Invalidate()
 }
 
-// placeMenu puts the picker under the chip, where it leaves the message in
-// view, or above it when too few branches would fit there.
-func placeMenu(c *ui.Context, panel, anchor ui.Element) {
-	const full, least, edge = float32(440), float32(320), float32(18)
-	_, winH := c.Size()
-	at := anchor.LayoutBounds()
-	if below := winH - at.Y - at.H - edge; below >= least {
-		panel.MaxHeight(min(full, below)).Margin(6, 0, 0, 0).AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart)
-		return
-	}
-	panel.MaxHeight(min(full, max(least, at.Y-edge))).Margin(0, 0, 6, 0).AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart)
-}
-
 func (b *basePicker) renderMenu(c *ui.Context, anchor ui.Element) {
 	ps, surf := b.Picker, b.Surface
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
@@ -257,7 +244,7 @@ func (b *basePicker) renderMenu(c *ui.Context, anchor ui.Element) {
 			panel.Column().Clip().Width(288).Padding(0).Gap(0).Radius(10).
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).Shadow(0, 10, 28, -2, shadow).
 				AttachEdgeMargin(10).Label(b.Tx.WtModeReuse())
-			placeMenu(c, panel, anchor)
+			kit.PlacePickerPanel(c, panel, anchor, 320)
 			ui.Row(c.Key("wt-on-row-"+b.BlockID)).FillWidth().Height(38).Shrink(0).Padding(0, 14).
 				BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder).Children(func() {
 				b.renderSwitchLine(c, "wt-on-", nil, b.Tx.WtModeReuse(), b.Tx.MobileNewTaskWorktreeDesc(), b.on(), b.setOn)

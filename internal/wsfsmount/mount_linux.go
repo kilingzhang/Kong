@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path"
 	"slices"
 	"strings"
@@ -98,8 +97,8 @@ func (m *linuxFUSEMounter) Mount(_ context.Context, client *wsfsclient.Client, r
 			uErr := srv.Unmount()
 			if uErr != nil {
 				// A program still has a file or its working folder in it.
-				_ = exec.Command("fusermount3", "-uz", targetPath).Run()
-				_ = exec.Command("umount", "-l", targetPath).Run()
+				_ = runUnmount("fusermount3", "-uz", targetPath)
+				_ = runUnmount("umount", "-l", targetPath)
 			}
 			removeMountPoint(parentDir, targetPath)
 			return uErr
@@ -679,7 +678,7 @@ func CleanOrphanMounts(stateDir string) {
 	cleanMountPoints(stateDir, func(targetPath string) {
 		if syscall.Unmount(targetPath, syscall.MNT_DETACH) != nil {
 			// Without root only the helper may unmount.
-			_ = exec.Command("fusermount3", "-uz", targetPath).Run()
+			_ = runUnmount("fusermount3", "-uz", targetPath)
 		}
 	})
 }

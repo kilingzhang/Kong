@@ -1,6 +1,9 @@
 package bots
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
@@ -11,21 +14,6 @@ import (
 const (
 	profileTabInfo = iota
 	profileTabSessions
-)
-
-// The filters narrow a Bot's work sessions list.
-const (
-	workFilterAll = iota
-	workFilterActive
-	workFilterMoved
-)
-
-type workActionStyle int
-
-const (
-	workActionQuiet workActionStyle = iota
-	workActionAccent
-	workActionDanger
 )
 
 func findWorkSession(list []WorkSession, id string) (WorkSession, bool) {
@@ -67,10 +55,73 @@ func workSessionStatus(tx locales.Messages, p kit.Palette, w WorkSession) (strin
 	}
 }
 
-func workTag(c *ui.Context, p kit.Palette, label string) ui.Element {
-	return ui.Row(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.14)).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()
+// renderWorkMark is the small mark in front of a session: it moves while the
+// session runs, and is a dot while it waits for the user.
+func (ctl *Controller) renderWorkMark(c *ui.Context, p kit.Palette, tx locales.Messages, w WorkSession) {
+	_, tone := workSessionStatus(tx, p, w)
+	ui.Box(c.Key("mark")).Size(markWidth, markWidth).Center().Shrink(0).Children(func() {
+		switch {
+		case w.Running:
+			kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, kit.SidebarStatusSpritePalette(tone), kit.MotionDisabled(ctl.host.Motion(), c))
+		case w.Waiting:
+			ui.Box(c.Key("dot")).Size(8, 8).Radius(4).Background(tone)
+		case w.Failed:
+			kit.StatusErrorIcon.DrawView(c, 16, tone, 0, true)
+		default:
+			kit.AgentSettleCheckIcon.DrawView(c, 17, tone, 0, true)
+		}
 	})
+}
+
+// workNote is a piece of the quiet line under a session's title.
+type workNote struct {
+	text string
+	tone ui.Color
+}
+
+// workNotes says where a session belongs, and what its heading and its mark
+// leave open: that it failed, and whether it is among the user's sessions.
+func workNotes(tx locales.Messages, p kit.Palette, w WorkSession) []workNote {
+	var notes []workNote
+	if w.ProjectName != "" {
+		notes = append(notes, workNote{w.ProjectName, p.Tertiary})
+	}
+	if w.Failed && !w.Running && !w.Waiting {
+		notes = append(notes, workNote{tx.BotsWorkStatusFailed(), p.Danger})
+	}
+	switch {
+	case w.ShowInSessions:
+		notes = append(notes, workNote{tx.BotsWorkInSessions(), p.Tertiary})
+	case !w.CanMoveToSessions:
+		notes = append(notes, workNote{tx.BotWorkBannerInBotWorkspace(), p.Tertiary})
+	}
+	return notes
+}
+
+func renderWorkNotes(c *ui.Context, p kit.Palette, notes []workNote, font float32) {
+	if len(notes) == 0 {
+		return
+	}
+	ui.Row(c.Key("notes")).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
+		for i, n := range notes {
+			if i > 0 {
+				ui.Text(c.Key("dot"+strconv.Itoa(i)), "·").FontSize(font).TextColor(p.Tertiary).SingleLine().Shrink(0).Padding(0, 4)
+			}
+			ui.Text(c.Key(i), n.text).FontSize(font).FontFeatures("tnum").TextColor(n.tone).SingleLine().Ellipsis("…").MinWidth(0)
+		}
+	})
+}
+
+// workSpoken is what a screen reader says after a session's title.
+func workSpoken(tx locales.Messages, p kit.Palette, w WorkSession) string {
+	status, _ := workSessionStatus(tx, p, w)
+	parts := []string{status}
+	for _, n := range workNotes(tx, p, w) {
+		if n.text != status {
+			parts = append(parts, n.text)
+		}
+	}
+	return strings.Join(parts, tx.ListSeparator())
 }
 
 // ReleaseWorkPreview stops keeping a sidebar session detail attached without
@@ -109,145 +160,46 @@ func (ctl *Controller) closeWorkDetail(st *pageState) {
 	ctl.syncWorkPreview("")
 }
 
-// workActionButtonOpts describes one work action button.
-type workActionButtonOpts struct {
-	key         string
-	label       string
-	style       workActionStyle
-	offline     bool
-	offlineText string
-	onClick     func()
+// whenThere does what needs the Bot's computer, or says that it is away.
+func (ctl *Controller) whenThere(tx locales.Messages, e agentchat.BotEntry, label string, run func()) {
+	if e.Offline {
+		ctl.host.QueueToast("error", label, tx.BotsComputerOffline())
+		return
+	}
+	run()
 }
 
-// workActionButton is the small text button used on session cards and in the
-// session detail actions row.
-func (ctl *Controller) workActionButton(c *ui.Context, p kit.Palette, o workActionButtonOpts) ui.Element {
-	b := ui.ButtonBase(c.Key(o.key)).Padding(4, 9).Radius(7).Shrink(0).Label(o.label)
-	tone := p.Text
-	weight := kit.WeightMedium
-	switch o.style {
-	case workActionAccent:
-		tone, weight = p.Accent, kit.WeightStrong
-		b.Background(p.Accent.Alpha(.13))
-	case workActionDanger:
-		tone = p.Danger
-		b.Border(1, p.Danger.Alpha(.3))
-	default:
-		b.Border(1, p.Border)
-	}
-	if !o.offline {
-		switch {
-		case b.Pressed():
-			switch o.style {
-			case workActionAccent:
-				b.Background(p.Accent.Alpha(.24))
-			case workActionDanger:
-				b.Background(p.Danger.Alpha(.16))
-			default:
-				b.Background(p.Pressed)
-			}
-		case kit.TouchHover(c, b):
-			switch o.style {
-			case workActionAccent:
-				b.Background(p.Accent.Alpha(.19))
-			case workActionDanger:
-				b.Background(p.Danger.Alpha(.1))
-			default:
-				b.Background(p.Hover)
-			}
-		}
-	}
-	if o.offline {
-		b.Opacity(.5)
-	}
-	kit.ApplyHoverColorTransition(c, b)
-	b.Children(func() {
-		ui.Text(c, o.label).FontSize(kit.FontLabel).FontWeight(weight).TextColor(tone).SingleLine()
-	})
-	b.OnClick(func() {
-		ctl.host.TouchHapticSelection(c)
-		if o.offline && o.offlineText != "" {
-			ctl.host.QueueToast("error", o.label, o.offlineText)
-			return
-		}
-		if o.onClick != nil {
-			o.onClick()
-		}
-	})
-	return b
+func (ctl *Controller) stopWork(tx locales.Messages, e agentchat.BotEntry, w WorkSession) {
+	ctl.whenThere(tx, e, tx.BotsWorkStop(), func() { ctl.host.StopWorkSession(w.ID) })
 }
 
-// renderWorkActions adds the actions for one work session to the current row:
-// viewing it here, stopping it, and moving it between Sessions and the Bot.
-func (ctl *Controller) renderWorkActions(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, w WorkSession, withView bool, onView func()) {
-	offlineText := tx.BotsComputerOffline()
-	if withView && onView != nil {
-		ctl.workActionButton(c, p, workActionButtonOpts{
-			key: "bot-work-act-view-" + w.ID, label: tx.BotsWorkViewHere(), style: workActionQuiet, onClick: onView,
-		})
+// workMove names the way between the user's sessions and the Bot's, whichever
+// is open to w.
+func workMove(tx locales.Messages, w WorkSession) (label string, icon kit.IconRef) {
+	if w.ShowInSessions {
+		return tx.BotsWorkMoveToBot(), kit.BotIcon
 	}
-	sid := w.ID
-	if w.Running {
-		ctl.workActionButton(c, p, workActionButtonOpts{
-			key: "bot-work-act-stop-" + sid, label: tx.BotsWorkStop(), style: workActionDanger, offline: e.Offline, offlineText: offlineText,
-			onClick: func() {
-				ctl.host.StopWorkSession(sid)
-			},
-		})
+	return tx.BotsWorkMoveToSessions(), kit.MobileSessionsIcon
+}
+
+func (ctl *Controller) moveWork(tx locales.Messages, e agentchat.BotEntry, w WorkSession) {
+	label, _ := workMove(tx, w)
+	ctl.whenThere(tx, e, label, func() { ctl.host.SetWorkSessionShowInSessions(w.ID, !w.ShowInSessions) })
+}
+
+// workSessionMenuItems is what can be done with a session besides looking at it
+// here.
+func (ctl *Controller) workSessionMenuItems(tx locales.Messages, e agentchat.BotEntry, w WorkSession) []kit.ActionSheetItem {
+	item := func(label string, icon kit.IconRef, run func()) kit.ActionSheetItem {
+		return kit.ActionSheetItem{Label: label, Icon: &icon, Run: run}
 	}
+	items := []kit.ActionSheetItem{item(tx.BotsWorkOpenWide(), kit.ExternalOpenIcon, func() { ctl.host.OpenWorkSession(w.ID) })}
 	if w.CanMoveToSessions {
-		if w.ShowInSessions {
-			ctl.workActionButton(c, p, workActionButtonOpts{
-				key: "bot-work-act-move-" + sid, label: tx.BotsWorkMoveToBot(), style: workActionQuiet, offline: e.Offline, offlineText: offlineText,
-				onClick: func() {
-					ctl.host.SetWorkSessionShowInSessions(sid, false)
-				},
-			})
-		} else {
-			ctl.workActionButton(c, p, workActionButtonOpts{
-				key: "bot-work-act-move-" + sid, label: tx.BotsWorkMoveToSessions(), style: workActionAccent, offline: e.Offline, offlineText: offlineText,
-				onClick: func() {
-					ctl.host.SetWorkSessionShowInSessions(sid, true)
-				},
-			})
-		}
-	} else if !w.ShowInSessions {
-		ui.Text(c, tx.BotWorkBannerInBotWorkspace()).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine().Padding(4, 3)
+		label, icon := workMove(tx, w)
+		items = append(items, item(label, icon, func() { ctl.moveWork(tx, e, w) }))
 	}
-}
-
-func (ctl *Controller) workSessionMenuItems(tx locales.Messages, w WorkSession) []kit.ActionSheetItem {
-	sid := w.ID
-	openIc := kit.ExternalOpenIcon
-	items := []kit.ActionSheetItem{{
-		Label: tx.BotsWorkOpen(),
-		Icon:  &openIc,
-		Run:   func() { ctl.host.OpenWorkSession(sid) },
-	}}
 	if w.Running {
-		stopIc := kit.AgentStopIcon
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.BotsWorkStop(),
-			Icon:  &stopIc,
-			Run:   func() { ctl.host.StopWorkSession(sid) },
-		})
-	}
-	if w.CanMoveToSessions {
-		if w.ShowInSessions {
-			botIc := kit.BotIcon
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.BotsWorkMoveToBot(),
-				Icon:  &botIc,
-				Run:   func() { ctl.host.SetWorkSessionShowInSessions(sid, false) },
-			})
-		} else {
-			sessIc := kit.MobileSessionsIcon
-			items = append(items, kit.ActionSheetItem{
-				Label: tx.BotsWorkMoveToSessions(),
-				Icon:  &sessIc,
-				Run:   func() { ctl.host.SetWorkSessionShowInSessions(sid, true) },
-			})
-		}
+		items = append(items, item(tx.BotsWorkStop(), kit.AgentStopIcon, func() { ctl.stopWork(tx, e, w) }))
 	}
 	return items
 }

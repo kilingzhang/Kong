@@ -2,7 +2,6 @@ package pixelart
 
 import (
 	"math"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -68,8 +67,7 @@ func RenderKongMark(c *ui.Context, size float32, dark bool, p Palette, anyRunnin
 		pulse := false
 		if animate {
 			const interval = 260 * time.Millisecond
-			pulse = (pt.Now().UnixMilli()/interval.Milliseconds())%2 == 1
-			pt.After(interval)
+			pulse = loopAt(pt, 2*interval, interval) >= interval
 		}
 		cell := r.W / 7
 		px := max(float32(1), cell*0.86)
@@ -127,11 +125,10 @@ func RenderOrbitSpinner(c *ui.Context, size float32, dark bool, p Palette, disab
 		step := 0
 		if animate {
 			interval := 75 * time.Millisecond
-			if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+			if onPhone {
 				interval = 100 * time.Millisecond
 			}
-			step = int((pt.Now().UnixMilli() / interval.Milliseconds()) % 8)
-			pt.After(interval)
+			step = int(loopAt(pt, 8*interval, interval) / interval)
 		}
 		cell := r.W / 5
 		px := max(float32(1.4), cell*0.86)
@@ -381,8 +378,7 @@ func RenderStateDot(c *ui.Context, size float32, base, hi ui.Color, busy, disabl
 		pulseOn := false
 		if animate {
 			const interval = 240 * time.Millisecond
-			pulseOn = (pt.Now().UnixMilli()/interval.Milliseconds())%2 == 1
-			pt.After(interval)
+			pulseOn = loopAt(pt, 2*interval, interval) >= interval
 		}
 		cell := r.W / 3
 		px := max(float32(1.4), cell*0.86)

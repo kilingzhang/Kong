@@ -5,12 +5,12 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 )
@@ -26,7 +26,7 @@ func collectDeviceHardware() kongproto.DeviceHardware {
 func darwinDeviceGPU() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	raw, err := exec.CommandContext(ctx, "/usr/sbin/system_profiler", "SPDisplaysDataType", "-json").Output()
+	raw, err := childproc.Command(ctx, "/usr/sbin/system_profiler", "SPDisplaysDataType", "-json").Output()
 	if err != nil {
 		return ""
 	}

@@ -31,7 +31,6 @@ var (
 	listIcon     = icon("list.bullet", `<path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.8 4h.01M2.8 8h.01M2.8 12h.01"/>`)
 	boardIcon    = icon("rectangle.split.3x1", `<rect x="1.8" y="3" width="12.4" height="10" rx="1.8"/><path d="M6 3v10M10 3v10"/>`)
 	computerIcon = icon("laptopcomputer", `<rect x="3" y="3" width="10" height="7.2" rx="1.2"/><path d="M1.5 12.6h13"/>`)
-	personIcon   = icon("person.crop.circle", `<circle cx="8" cy="8" r="6"/><circle cx="8" cy="6.4" r="2"/><path d="M4.2 12.4c.8-1.6 2.2-2.4 3.8-2.4s3 .8 3.8 2.4"/>`)
 	crossIcon    = icon("xmark", `<path d="M4 4l8 8M12 4l-8 8"/>`)
 	trashIcon    = icon("trash", `<path d="M2.8 4.2h10.4M6 4V2.6h4V4M4 4.2l.6 9.2h6.8l.6-9.2M6.7 6.8v4M9.3 6.8v4"/>`)
 	labelIcon    = icon("tag", `<path d="M2.2 7.4V2.9c0-.4.3-.7.7-.7h4.5l6.2 6.2a1 1 0 0 1 0 1.4l-3.8 3.8a1 1 0 0 1-1.4 0z"/><circle cx="5.2" cy="5.2" r=".8"/>`)
@@ -274,21 +273,7 @@ func (d *pen) pill(c *ui.Context, key any, body func()) ui.Element {
 
 // iconButton is a small button with an icon alone, named by label.
 func (d *pen) iconButton(c *ui.Context, key any, ic kit.IconRef, size, glyph float32, label string, tone ui.Color) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Size(d.reach(size), d.reach(size)).Radius(7).Center().Shrink(0).Label(label).Tooltip(label).FocusRing(false)
-	if b.Pressed() {
-		b.Background(d.p.Pressed)
-		tone = d.p.Text
-	} else if kit.TouchHover(c, b) {
-		b.Background(d.p.Hover)
-		tone = d.p.Text
-	}
-	return b.Children(func() {
-		if glyph == 0 {
-			ic.StandardView(c, tone)
-			return
-		}
-		ic.DrawView(c, glyph, tone, sfsymbols.Bold, true)
-	})
+	return kit.PageIconButton(c, key, d.p, kit.PageIcon{Icon: ic, Size: size, Glyph: glyph, Tone: tone}, label)
 }
 
 // reach is the size of something to press, larger for a finger.

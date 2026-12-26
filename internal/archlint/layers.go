@@ -44,14 +44,15 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/agentsvc/botvoice":     {"internal/agentproto": true},
 	"internal/agentsvc/apphub":       {"internal/agentproto": true, "internal/sealedfile": true},
 	"internal/agentsvc/filehistory":  {"internal/agentproto": true, "internal/pathfmt": true},
-	"internal/agentsvc/gitfacts":     {"internal/daemonctl": true},
+	"internal/agentsvc/gitfacts":     {},
 	"internal/agentsvc/issues":       {"internal/agentproto": true, "internal/kongdb": true},
 	"internal/agentsvc/ledger":       {"internal/agentproto": true, "internal/agentsvc/gitfacts": true, "internal/codehost": true, "internal/kongdb": true},
 	"internal/agentsvc/turnfacts":    {"internal/agentproto": true, "internal/kongproto": true},
 	"internal/agentsvc/botsecrets":   {"internal/agentproto": true, "internal/sealedfile": true},
-	"internal/codehost":              {"internal/agentproto": true, "internal/daemonctl": true},
+	"internal/codehost":              {"internal/agentproto": true},
 	"internal/codehost/testcodehost": {},
 	"internal/sealedfile":            {"internal/pathfmt": true},
+	"internal/binmgr":                {"internal/silence": true},
 	"internal/botbrowser":            {"internal/binmgr": true},
 	"internal/agentproto":            {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":              {"internal/promptref": true},
@@ -128,6 +129,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/applecloud":            true,
 	"internal/archlint":              true,
 	"internal/binmgr":                true,
+	"internal/childproc":             true,
 	"internal/citation":              true,
 	"internal/configmeta":            true,
 	"internal/customizations":        true,
@@ -447,7 +449,9 @@ func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 		if strings.HasPrefix(dstPkg, "internal/creation/") {
 			dstKey = "internal/creation"
 		}
-		if srcKey == dstKey {
+		// Every package that starts a program does it through childproc, which
+		// stands in for os/exec and knows nothing of Kong.
+		if srcKey == dstKey || dstKey == "internal/childproc" && !src.zeroKong {
 			return "", "", false
 		}
 		if !foundationAllowedEdges[srcKey][dstKey] {

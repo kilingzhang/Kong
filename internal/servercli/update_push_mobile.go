@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
@@ -245,7 +246,7 @@ func probeLocalIOSDevices(explicit []string) ([]iosDeviceInfo, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/xcrun", "devicectl", "list", "devices", "--json-output", tmpPath)
+	cmd := childproc.Command(ctx, "/usr/bin/xcrun", "devicectl", "list", "devices", "--json-output", tmpPath)
 	cmd.Env = devicectlEnv(os.Environ())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("local devicectl list: %w: %s", err, strings.TrimSpace(string(out)))
@@ -452,7 +453,7 @@ func installIOSLocally(payload iosArchivePayload, device iosDeviceInfo) iosMeshP
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/xcrun", "devicectl", "device", "install", "app", "--device", device.UDID, appPath)
+	cmd := childproc.Command(ctx, "/usr/bin/xcrun", "devicectl", "device", "install", "app", "--device", device.UDID, appPath)
 	cmd.Env = devicectlEnv(os.Environ())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		res.Status = "error"

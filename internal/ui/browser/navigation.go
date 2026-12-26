@@ -38,7 +38,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 	window := c.host.MainWindow()
 	if c.host.RuntimeReady() && window != nil && !window.IsDestroyed() {
 		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
-			wv, wErr := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: mygo.PageOptions{Untrusted: true}})
+			wv, wErr := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: c.swipePages(s, mygo.PageOptions{Untrusted: true})})
 			if wErr != nil {
 				s.BrowserErr = wErr.Error()
 				s.Loading = false

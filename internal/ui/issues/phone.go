@@ -317,28 +317,38 @@ func (d *pen) phoneFilters(c *ui.Context, anchor ui.Element) {
 			ui.ButtonBase(c.Key(key)).Height(34).Padding(0, 4).Center().Shrink(0).KeepFocus().Label(label).Disabled(!on).
 				Children(func() { d.line(c, label, kit.FontHeading, kit.WeightMedium, tone) }).OnClick(fn)
 		}
-		ui.Row(c.Key("head")).FillWidth().MinHeight(34).Padding(0, 0, 0, 4).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if prop == "" {
-				d.line(c, d.tx.IssuesFilter(), kit.FontTitle, kit.WeightStrong, p.Text).Grow(1)
-				word("clear", d.tx.IssuesClear(), len(filters) > 0, ctl.clearFilters)
-				return
+		back := func() { st.sub = -1 }
+		part := func(prop string) func() {
+			return func() {
+				ui.Row(c.Key("head")).FillWidth().MinHeight(34).Padding(0, 0, 0, 4).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+					if prop == "" {
+						d.line(c, d.tx.IssuesFilter(), kit.FontTitle, kit.WeightStrong, p.Text).Grow(1)
+						word("clear", d.tx.IssuesClear(), len(filters) > 0, ctl.clearFilters)
+						return
+					}
+					ui.ButtonBase(c.Key("back")).Grow(1).MinWidth(0).Height(34).Gap(8).Justify(ui.Start).AlignItems(ui.Center).KeepFocus().Label(d.tx.NavBack()).
+						Children(func() {
+							backIcon.DrawView(c, 13, d.tones.Secondary, sfsymbols.Bold, true).Shrink(0)
+							d.line(c, propLabelText(d.tx, prop), kit.FontTitle, kit.WeightStrong, p.Text).MinWidth(0)
+						}).OnClick(back)
+					word("clear", d.tx.IssuesClear(), len(filters[prop]) > 0, func() { ctl.dropFilter(prop) })
+				})
+				ui.Scroll(c.Key("rows")).FillWidth().Shrink(1).MinHeight(0).Radius(14).Background(p.Text.Alpha(.04)).Children(func() {
+					ui.Column(c.Key("col")).FillWidth().Children(func() {
+						if prop == "" {
+							d.phoneProps(c, st)
+						} else {
+							d.phoneValues(c, prop)
+						}
+					})
+				})
 			}
-			back := ui.ButtonBase(c.Key("back")).Grow(1).MinWidth(0).Height(34).Gap(8).Justify(ui.Start).AlignItems(ui.Center).KeepFocus().Label(d.tx.NavBack())
-			back.Children(func() {
-				backIcon.DrawView(c, 13, d.tones.Secondary, sfsymbols.Bold, true).Shrink(0)
-				d.line(c, propLabelText(d.tx, prop), kit.FontTitle, kit.WeightStrong, p.Text).MinWidth(0)
-			}).OnClick(func() { st.sub = -1 })
-			word("clear", d.tx.IssuesClear(), len(filters[prop]) > 0, func() { ctl.dropFilter(prop) })
-		})
-		ui.Scroll(c.Key("rows-" + prop)).FillWidth().Shrink(1).MinHeight(0).Radius(14).Background(p.Text.Alpha(.04)).Children(func() {
-			ui.Column(c.Key("col")).FillWidth().Children(func() {
-				if prop == "" {
-					d.phoneProps(c, st)
-				} else {
-					d.phoneValues(c, prop)
-				}
-			})
-		})
+		}
+		level := kit.SwipeLevel{Key: "part", Name: prop, Inset: kit.PhoneSheetPadX, Gap: 8}
+		if prop != "" {
+			level.Back, level.Under = back, part("")
+		}
+		kit.BackSwipe{Offset: &st.swipe}.Level(c, level, part(prop))
 		n := ctl.shown(d.tx, ctl.list.tab, strings.TrimSpace(ctl.list.find)).count()
 		show := ui.ButtonBase(c.Key("show")).FillWidth().Height(46).Margin(4, 0, 0, 0).Radius(14).Center().Shrink(0).Background(p.Accent).Label(d.tx.IssuesShowTasks(n))
 		if show.Pressed() {

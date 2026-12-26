@@ -161,7 +161,7 @@ func normalizeMeshProfileTerminal(p *kongproto.MeshProfile) {
 func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 	// Usage
 	switch strings.ToLower(strings.TrimSpace(p.Usage.Metric)) {
-	case "cost", "tokens":
+	case "cost", "tokens", "magpie":
 		p.Usage.Metric = strings.ToLower(strings.TrimSpace(p.Usage.Metric))
 	default:
 		p.Usage.Metric = "limits"

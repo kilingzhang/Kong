@@ -64,6 +64,8 @@ type menuState struct {
 	// keys are among them, -1 while they are not in there.
 	sub, subAt int
 	leaving    time.Time
+	// swipe is how far a finger has pulled those entries aside on the phone.
+	swipe ui.Point
 }
 
 func (ctl *Controller) menu(key string) *menuState {
@@ -432,29 +434,38 @@ func (d *pen) pickerSheet(c *ui.Context, o picker, st *menuState) {
 		d.pickerField(c, o, st, nil)
 	}
 	st.at = -1
-	ui.Scroll(c.Key("rows")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c.Key("col")).FillWidth().Padding(4, 0, 12, 0).Gap(2).Children(func() {
-			show := items
-			if st.sub >= 0 && st.sub < len(items) && items[st.sub].sub != nil {
-				back := item{mark: func() { backIcon.StandardView(c, d.tones.Secondary) }, label: items[st.sub].label}
-				d.entry(c, "back", back, false).OnClick(func() { st.sub = -1 })
-				show = append([]item{{line: true}}, items[st.sub].sub()...)
-			}
-			for i, it := range show {
-				row := d.entry(c, i, it, false)
-				if row == (ui.Element{}) {
-					continue
-				}
-				row.OnClick(func() {
-					if it.sub != nil {
-						st.sub = i
-						return
+	back := func() { st.sub = -1 }
+	part := func(show []item) func() {
+		return func() {
+			ui.Scroll(c.Key("rows")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c.Key("col")).FillWidth().Padding(4, 0, 12, 0).Gap(2).Children(func() {
+					for i, it := range show {
+						row := d.entry(c, i, it, false)
+						if row == (ui.Element{}) {
+							continue
+						}
+						row.OnClick(func() {
+							if it.sub != nil {
+								st.sub = i
+								return
+							}
+							d.choose(c, st, it)
+						})
 					}
-					d.choose(c, st, it)
 				})
-			}
-		})
-	})
+			})
+		}
+	}
+	level, draw := kit.SwipeLevel{Key: "part", Inset: kit.PhoneSheetPadX}, part(items)
+	if st.sub >= 0 && st.sub < len(items) && items[st.sub].sub != nil {
+		of := items[st.sub]
+		level.Name, level.Back, level.Under = "sub", back, draw
+		draw = func() {
+			d.entry(c, "back", item{mark: func() { backIcon.StandardView(c, d.tones.Secondary) }, label: of.label}, false).OnClick(back)
+			part(append([]item{{line: true}}, of.sub()...))()
+		}
+	}
+	kit.BackSwipe{Offset: &st.swipe}.Level(c, level, draw)
 }
 
 // menuItems builds entries into one of the framework's own menus, as a right

@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -140,8 +140,7 @@ func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refre
 	baseEnv, _ := s.buildBaseEnvironment(ctx)
 	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, binPath, probeArgs...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, binPath, probeArgs...)
 	cmd.Env = baseEnv
 	cmd.Stdin = nil
 	raw, err := cmd.Output()

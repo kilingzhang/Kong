@@ -186,9 +186,9 @@ func TestSidebarResizeAndKeyboard(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyLeft)
 	// The keyboard step moves from the width on screen, which is capped at 30%
-	// of the 1044pt beside the column of sides (313.2), not from the stored
+	// of the 1052pt beside the column of sides (315.6), not from the stored
 	// preference (338).
-	if math.Abs(float64(a.sidebarWidth-305.2)) > 0.01 {
+	if math.Abs(float64(a.sidebarWidth-307.6)) > 0.01 {
 		t.Fatalf("keyboard width=%v", a.sidebarWidth)
 	}
 	r, _ = tt.Find("Resize Sidebar")
@@ -218,8 +218,8 @@ func TestSidebarWidthShrinksWithNarrowWindow(t *testing.T) {
 	tt.SetSize(954, 690)
 	tt.Frame()
 	sideW := a.wsCtrl().EffectiveSidebarWidth(954)
-	if math.Abs(float64(sideW-269.4)) > 0.1 {
-		t.Fatalf("narrow sidebar width=%.2f, want 269.4 (30%% of 954 less the column of sides)", sideW)
+	if math.Abs(float64(sideW-271.8)) > 0.1 {
+		t.Fatalf("narrow sidebar width=%.2f, want 271.8 (30%% of 954 less the column of sides)", sideW)
 	}
 	grip, ok := tt.Find("Resize Sidebar")
 	if !ok {
@@ -464,9 +464,9 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			}
 			click(t, tt, "Hide Sidebar")
 			toggle, ok = tt.Find("Show Sidebar")
-			// Full screen has no buttons of the window, so the column's button
-			// moves up to the column, and this one stays beside it.
-			const besideColumn = workspace.SideColumnWidth + 8 + 28 + 4
+			// Full screen has no buttons of the window, so this one moves up to
+			// the column.
+			const besideColumn = workspace.SideColumnWidth + 8
 			if !ok || toggle.X != besideColumn || toggle.Y != windowedCollapsedToggle.Y || toggle.H != windowedCollapsedToggle.H {
 				t.Fatalf("collapsed fullscreen toggle must stay beside the column: got %+v, want X=%v Y=%v H=%v", toggle, besideColumn, windowedCollapsedToggle.Y, windowedCollapsedToggle.H)
 			}
@@ -650,7 +650,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		tt.SetSize(1040, 520)
 		m := a.msg()
 		// A folded sidebar leaves its button beside the one of the column of sides.
-		const collapsedX = 72 + 8 + 28 + 4 // after the window's own buttons
+		const collapsedX = 72 + 4 // after the window's own buttons
 
 		for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 			a.collapsed = false

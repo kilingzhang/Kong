@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"kong/internal/childproc"
 )
 
 // Room copies (docs/specs/hive.md 4.5). A room works on a branch of its own,
@@ -32,8 +34,7 @@ type gitResult struct {
 // roomGit runs Git in dir. Kong's own commits are signed by nobody and run no
 // hooks; when the repository names no author, Kong is the author.
 func roomGit(ctx context.Context, dir string, env []string, args ...string) (gitResult, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, env...)

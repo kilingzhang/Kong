@@ -867,7 +867,7 @@ func TestAScheduleWorksOnATask(t *testing.T) {
 
 	edit := func() {
 		t.Helper()
-		clickNamed(t, tt, ui.RoleButton, tx.SchedTaskEditAction())
+		clickNamed(t, tt, ui.RoleListItem, daily.Title)
 		settleTasks(tt)
 	}
 	pick := func(find, name string) agentproto.ScheduledTaskUpsertInput {

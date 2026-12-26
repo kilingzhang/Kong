@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 
@@ -290,6 +291,27 @@ func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt 
 		return s.enqueueClientTurn(ctx, sessionID, prompt, opts)
 	}
 
+	first := s.answerFirst(sess, prompt, opts)
+	if first != nil && first.settled {
+		res := startTurnResult(sess, first.held.TurnID)
+		res.Replayed = true // no turn started for it
+		return res, nil
+	}
+	if first == nil {
+		return s.startClientTurn(ctx, sess, prompt, opts)
+	}
+	opts.UserTurnContext = append(slices.Clone(opts.UserTurnContext), botAnsweredFirst+first.reply.Text)
+	res, err := s.startClientTurn(ctx, sess, prompt, opts)
+	if err == nil {
+		s.sayFirst(sess, first, res.TurnID)
+	}
+	return res, err
+}
+
+// startClientTurn starts the turn for a message to a session that is free, or
+// has the message wait.
+func (s *Service) startClientTurn(ctx context.Context, sess agentproto.Session, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {
+	sessionID := sess.ID
 	switch soon, err := s.FolderPrompt(ctx, sessionID, prompt, opts); {
 	case err != nil:
 		return agentproto.EnqueueTurnResult{}, err

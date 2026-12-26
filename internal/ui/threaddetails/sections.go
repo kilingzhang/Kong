@@ -870,7 +870,7 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 			})
 			snap := ctrl.host.UsageLimitsSnapshot(sid)
 			shownAny := false
-			for _, acct := range snap.Accounts {
+			for _, acct := range snap.OwnAccounts() {
 				for _, w := range acct.Windows {
 					shownAny = true
 					pct := max(0.0, min(100.0, w.UsedPercent))

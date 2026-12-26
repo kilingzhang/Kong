@@ -33,6 +33,7 @@ type stageState struct {
 // stageFinger is the finger on a phone's stage.
 type stageFinger struct {
 	down, moved, canceled bool
+	lifted                bool // it left the glass, and nothing took it over
 	startX, startY        float32
 	lastX, lastY          float32
 }
@@ -119,6 +120,13 @@ func (v *computerView) renderStage(c *ui.Context) {
 	if box.W > 0 && box.H > 0 {
 		scale = sg.layout(box.W, box.H, pw, ph)
 	}
+	// A finger that starts to scroll or to go back ends its press here too,
+	// with an event like any other. What sees every event sees only real ones.
+	stage.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerUp {
+			sg.finger.lifted = true
+		}
+	})
 	stage.HandleInput(func(ev ui.InputEvent) bool {
 		b := sg.box.Bounds(c)
 		if b.W <= 0 || b.H <= 0 {
@@ -302,7 +310,7 @@ func (v *computerView) touched(ev ui.InputEvent, at func(string) agentproto.BotS
 		f.lastX, f.lastY = ev.X, ev.Y
 		scroll(dx, dy)
 	case ui.InputPointerUp:
-		tap := f.down && !f.moved && !f.canceled && !ev.Canceled
+		tap := f.down && f.lifted && !f.moved && !f.canceled && !ev.Canceled
 		f.down = false
 		if tap && v.mine && v.scr.Question == "" {
 			sg.caretX, sg.caretY = ev.X, ev.Y

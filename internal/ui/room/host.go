@@ -20,6 +20,8 @@ type Host interface {
 	Rooms() *agentchat.RoomsController
 	FindSession(id string) (agentproto.Session, bool)
 	FindProject(id string) (agentproto.Project, bool)
+	// UserPicture is how the person looks.
+	UserPicture() kit.UserPicture
 	// ServerLabel names a connected computer by its server id.
 	ServerLabel(serverID string) string
 	// Computers lists the user's computers in reach that a member of a room
@@ -176,6 +178,10 @@ type paneState struct {
 	feed     feedState
 	composer composerState
 	shown    shownState
+	// detailsScroll is the place in the details, which a member's work goes
+	// back to, and swipe how far a finger has taken the page on the phone.
+	detailsScroll ui.ScrollState
+	swipe         ui.Point
 	// bring are the people about to join, nil when nobody is.
 	bring *starter
 	// bringConflict says why the last merge into the base branch did not go in.

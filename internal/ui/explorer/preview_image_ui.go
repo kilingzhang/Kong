@@ -176,6 +176,7 @@ func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, b
 		})
 
 		ex.renderImagePreviewControlsBar(c, p, tx, fp, activeScale)
+		kit.BackSwipeSideways(c, "fp-img-back-"+fp.blockID, &fp.mediaView.imgScroll)
 	})
 }
 

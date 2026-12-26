@@ -91,6 +91,7 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Composer.ProjectUsedAt = nil
 	p.Composer.Projects = nil
 	p.Developer.LastReportedCrashKey = ""
+	p.Usage.MagpieHosts = nil
 	// Relay refresh timestamps record when relays were last fetched, not a
 	// user setting; ResetAllSettingsForTarget stamps it while resetting.
 	p.Network.IrohRelaysUpdatedAtUnix = 0

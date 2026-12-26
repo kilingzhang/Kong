@@ -93,11 +93,15 @@ func (ctl *Controller) PostHubUIUpdate(fn func()) {
 	if ctl == nil || fn == nil {
 		return
 	}
+	d := &ctl.Dispatch
 	if !ctl.host.RuntimeReady() {
-		fn()
+		if d.RunOnMainHook != nil {
+			d.RunOnMainHook(fn)
+		} else {
+			fn()
+		}
 		return
 	}
-	d := &ctl.Dispatch
 	d.mu.Lock()
 	if len(d.queue) >= MaxQueuedUIUpdates {
 		// Drop the oldest queued update so memory stays bounded and network

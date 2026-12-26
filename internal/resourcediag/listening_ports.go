@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 // ListeningPort describes one local TCP listener owned by a workspace process.
@@ -216,7 +218,7 @@ func discoverLsofListeningPortsStatus(ctx context.Context, workspaceRoot string,
 
 	var listenOut bytes.Buffer
 	var listenErr bytes.Buffer
-	cmd := exec.CommandContext(ctx, lsofBin, "-Pan", "-iTCP", "-sTCP:LISTEN", "-Fpcn")
+	cmd := childproc.Command(ctx, lsofBin, "-Pan", "-iTCP", "-sTCP:LISTEN", "-Fpcn")
 	cmd.Stdout = &listenOut
 	cmd.Stderr = &listenErr
 	runErr := cmd.Run()
@@ -292,7 +294,7 @@ func discoverLsofListeningPortsStatus(ctx context.Context, workspaceRoot string,
 	}
 	var cwdOut bytes.Buffer
 	var cwdErr bytes.Buffer
-	cwdCmd := exec.CommandContext(ctx, lsofBin, "-Pan", "-a", "-d", "cwd", "-p", pidArg.String(), "-Fn")
+	cwdCmd := childproc.Command(ctx, lsofBin, "-Pan", "-a", "-d", "cwd", "-p", pidArg.String(), "-Fn")
 	cwdCmd.Stdout = &cwdOut
 	cwdCmd.Stderr = &cwdErr
 	cwdRunErr := cwdCmd.Run()

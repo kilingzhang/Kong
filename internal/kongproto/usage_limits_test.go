@@ -1,6 +1,7 @@
 package kongproto
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,25 +181,24 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 					Windows:     win(27),
 				},
 			},
-			// Hub report with same email but NO workspaceId -> must stay separate because 2 workspaces are known
+			// Magpie report with same email but NO workspaceId -> must stay separate because 2 workspaces are known
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
 				Account: ProviderAccountLimits{
-					Driver:       ProviderCodex,
-					AccountKey:   "same@example.com",
-					Email:        "same@example.com",
-					CheckedAt:    now.Format(time.RFC3339),
-					SourceID:     "hub-1",
-					SourceLabel:  "hub",
-					HubAccountID: "x.json",
-					Windows:      win(50),
+					Driver:      ProviderCodex,
+					AccountKey:  "same@example.com",
+					Email:       "same@example.com",
+					CheckedAt:   now.Format(time.RFC3339),
+					SourceID:    SourceMagpie,
+					SourceLabel: "Magpie",
+					Windows:     win(50),
 				},
 			},
 		}
 		pools := CollectLimitPools(raw, now)
 		if len(pools) != 1 || len(pools[0].Accounts) != 3 {
-			t.Fatalf("expected 3 accounts (ws-business, merged ws-plus, ambiguous hub), got %d: %+v", len(pools[0].Accounts), pools[0].Accounts)
+			t.Fatalf("expected 3 accounts (ws-business, merged ws-plus, ambiguous Magpie one), got %d: %+v", len(pools[0].Accounts), pools[0].Accounts)
 		}
 	})
 
@@ -232,24 +232,23 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
 				Account: ProviderAccountLimits{
-					Driver:       ProviderClaude,
-					AccountKey:   "same@example.com",
-					Email:        "same@example.com",
-					CheckedAt:    now.Format(time.RFC3339),
-					SourceID:     "hub-1",
-					SourceLabel:  "hub",
-					HubAccountID: "claude.json",
-					Windows:      win(30),
+					Driver:      ProviderClaude,
+					AccountKey:  "same@example.com",
+					Email:       "same@example.com",
+					CheckedAt:   now.Format(time.RFC3339),
+					SourceID:    SourceMagpie,
+					SourceLabel: "Magpie",
+					Windows:     win(30),
 				},
 			},
 		}
 		pools := CollectLimitPools(raw, now)
 		if len(pools) != 1 || len(pools[0].Accounts) != 2 {
-			t.Fatalf("expected 2 accounts (org-a + unmerged hub), got %+v", pools)
+			t.Fatalf("expected 2 accounts (org-a + unmerged Magpie one), got %+v", pools)
 		}
 	})
 
-	t.Run("keeps anonymous fallback accounts separate by host and deduplicates shared remote hubs", func(t *testing.T) {
+	t.Run("keeps anonymous fallback accounts separate by host and merges one that several Magpies hold", func(t *testing.T) {
 		raw := []HostLimitAccount{
 			{
 				ServerID:    "host-a",
@@ -271,62 +270,31 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 					Windows:    win(20),
 				},
 			},
-			// Same remote hub under host-local source IDs -> merges
+			// The same plan in the Magpies of two computers -> merges
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Host A",
 				Account: ProviderAccountLimits{
-					Driver:         ProviderClaude,
-					AccountKey:     "hub:local-id-1:acct-1.json",
-					SourceID:       "local-id-1",
-					SourceLabel:    "Shared Hub",
-					SourceEndpoint: "https://hub.example.com",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Format(time.RFC3339),
-					Windows:        win(15),
+					Driver:      "mistral",
+					DriverName:  "Mistral",
+					AccountKey:  "mistral/07f9a96f9dc7ac06",
+					SourceID:    SourceMagpie,
+					SourceLabel: "Magpie",
+					CheckedAt:   now.Format(time.RFC3339),
+					Windows:     win(15),
 				},
 			},
 			{
 				ServerID:    "host-b",
 				ServerLabel: "Host B",
 				Account: ProviderAccountLimits{
-					Driver:         ProviderClaude,
-					AccountKey:     "hub:local-id-2:acct-1.json",
-					SourceID:       "local-id-2",
-					SourceLabel:    "Shared Hub",
-					SourceEndpoint: "https://hub.example.com",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Add(time.Minute).Format(time.RFC3339),
-					Windows:        win(18),
-				},
-			},
-			// Loopback hubs on two hosts stay distinct
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Host A",
-				Account: ProviderAccountLimits{
-					Driver:         ProviderGrok,
-					AccountKey:     "hub:h1:acct-1.json",
-					SourceID:       "h1",
-					SourceLabel:    "Local Hub",
-					SourceEndpoint: "http://127.0.0.1:8317",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Format(time.RFC3339),
-					Windows:        win(10),
-				},
-			},
-			{
-				ServerID:    "host-b",
-				ServerLabel: "Host B",
-				Account: ProviderAccountLimits{
-					Driver:         ProviderGrok,
-					AccountKey:     "hub:h1:acct-1.json",
-					SourceID:       "h1",
-					SourceLabel:    "Local Hub",
-					SourceEndpoint: "http://127.0.0.1:8317",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Format(time.RFC3339),
-					Windows:        win(20),
+					Driver:      "mistral",
+					DriverName:  "Mistral",
+					AccountKey:  "mistral/07f9a96f9dc7ac06",
+					SourceID:    SourceMagpie,
+					SourceLabel: "Magpie",
+					CheckedAt:   now.Add(time.Minute).Format(time.RFC3339),
+					Windows:     win(18),
 				},
 			},
 		}
@@ -338,11 +306,41 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 		if gotCounts[ProviderCodex] != 2 {
 			t.Fatalf("anonymous codex-default across 2 hosts should stay 2, got %d", gotCounts[ProviderCodex])
 		}
-		if gotCounts[ProviderClaude] != 1 {
-			t.Fatalf("shared remote hub across 2 hosts should merge to 1, got %d", gotCounts[ProviderClaude])
+		if gotCounts["mistral"] != 1 {
+			t.Fatalf("one plan in two Magpies should merge to 1, got %d", gotCounts["mistral"])
 		}
-		if gotCounts[ProviderGrok] != 2 {
-			t.Fatalf("loopback hubs across 2 hosts should stay 2, got %d", gotCounts[ProviderGrok])
+		last := pools[len(pools)-1]
+		seg := last.Windows[0].Segments[0]
+		if last.Name != "Mistral" || seg.UsedPercent != 18 || seg.SourceLabel != "Magpie" ||
+			!slices.Equal(seg.ServerLabels, []string{"Host A", "Host B"}) {
+			t.Fatalf("Magpie pool = %q %+v", last.Name, seg)
+		}
+	})
+
+	t.Run("shows an account once that both an agent and a Magpie hold", func(t *testing.T) {
+		own := HostLimitAccount{ServerID: "host-a", ServerLabel: "Host A", Account: ProviderAccountLimits{
+			Driver: ProviderCodex, AccountKey: "me@example.com", Email: "me@example.com",
+			CheckedAt: now.Format(time.RFC3339), Windows: win(40),
+		}}
+		magpie := HostLimitAccount{ServerID: "host-b", ServerLabel: "Host B", Account: ProviderAccountLimits{
+			Driver: ProviderCodex, AccountKey: "codex/6e83aebddace9493", Email: "me@example.com",
+			SourceID: SourceMagpie, SourceLabel: "Magpie",
+			CheckedAt: now.Add(2 * time.Minute).Format(time.RFC3339), Windows: win(41),
+		}}
+		for _, raw := range [][]HostLimitAccount{{own, magpie}, {magpie, own}} {
+			pools := CollectLimitPools(raw, now)
+			if len(pools) != 1 || len(pools[0].Windows) != 1 || len(pools[0].Windows[0].Segments) != 1 {
+				t.Fatalf("expected one account, got %+v", pools)
+			}
+			seg := pools[0].Windows[0].Segments[0]
+			if seg.UsedPercent != 40 || seg.SourceLabel != "" || !slices.Equal(seg.ServerLabels, []string{"Host A"}) {
+				t.Fatalf("Kong's own reading should be shown, got %+v", seg)
+			}
+		}
+		// A reading Kong could not renew gives way to a much newer one.
+		magpie.Account.CheckedAt = now.Add(time.Hour).Format(time.RFC3339)
+		if seg := CollectLimitPools([]HostLimitAccount{own, magpie}, now)[0].Windows[0].Segments[0]; seg.UsedPercent != 41 {
+			t.Fatalf("the newer reading should be shown, got %+v", seg)
 		}
 	})
 
@@ -470,7 +468,6 @@ func TestUpsertAndCloneProviderAccountLimits(t *testing.T) {
 		PlanType:            "pro",
 		CheckedAt:           baseTS.Format(time.RFC3339),
 		Windows:             []LimitWindow{{ID: "five_hour", UsedPercent: 80}},
-		Models:              []string{"gpt-5"},
 		Credits:             &AccountCredits{HasCredits: true, Balance: "50.00"},
 		ResetCredits:        &ResetCredits{AvailableCount: 2, Options: []ResetCreditOption{{CreditID: "session", Label: "5h"}}},
 		Redeemable:          true,
@@ -480,10 +477,9 @@ func TestUpsertAndCloneProviderAccountLimits(t *testing.T) {
 	// Deep-copy isolation.
 	cloned := CloneProviderAccountLimits(orig)
 	cloned[0].Windows[0].UsedPercent = 10
-	cloned[0].Models[0] = "other"
 	cloned[0].Credits.Balance = "0"
 	cloned[0].ResetCredits.Options[0].CreditID = "full"
-	if orig[0].Windows[0].UsedPercent != 80 || orig[0].Models[0] != "gpt-5" || orig[0].Credits.Balance != "50.00" || orig[0].ResetCredits.Options[0].CreditID != "session" {
+	if orig[0].Windows[0].UsedPercent != 80 || orig[0].Credits.Balance != "50.00" || orig[0].ResetCredits.Options[0].CreditID != "session" {
 		t.Fatalf("CloneProviderAccountLimits aliased nested fields: %+v", orig[0])
 	}
 
@@ -517,7 +513,7 @@ func TestUpsertAndCloneProviderAccountLimits(t *testing.T) {
 		t.Fatalf("merged codex entry lost metadata or failed to update window: %+v", next[0])
 	}
 
-	// SourceID / HubAccountID isolation prevents native vs hub email collision.
+	// An account in a Magpie stays apart from the one an agent is signed in to.
 	claudeNative := ProviderAccountLimits{
 		Driver:     ProviderClaude,
 		AccountKey: "claude:me@example.com",
@@ -525,19 +521,33 @@ func TestUpsertAndCloneProviderAccountLimits(t *testing.T) {
 		CheckedAt:  baseTS.Format(time.RFC3339),
 		Windows:    []LimitWindow{{ID: "five_hour", UsedPercent: 100}},
 	}
-	claudeHub := ProviderAccountLimits{
-		Driver:       ProviderClaude,
-		AccountKey:   "hub:me@example.com",
-		Email:        "me@example.com",
-		SourceID:     "hub-1",
-		HubAccountID: "acct-1",
-		CheckedAt:    baseTS.Format(time.RFC3339),
-		Windows:      []LimitWindow{{ID: "five_hour", UsedPercent: 25}},
+	claudeMagpie := ProviderAccountLimits{
+		Driver:     ProviderClaude,
+		AccountKey: "claude/6e83aebddace9493",
+		Email:      "me@example.com",
+		SourceID:   SourceMagpie,
+		CheckedAt:  baseTS.Format(time.RFC3339),
+		Windows:    []LimitWindow{{ID: "five_hour", UsedPercent: 25}},
 	}
 	pool, _ := UpsertProviderAccountLimit(nil, claudeNative)
-	pool, _ = UpsertProviderAccountLimit(pool, claudeHub)
+	pool, _ = UpsertProviderAccountLimit(pool, claudeMagpie)
 	if len(pool) != 2 {
-		t.Fatalf("expected native and hub entries to remain separate, got %+v", pool)
+		t.Fatalf("expected native and Magpie entries to remain separate, got %+v", pool)
+	}
+
+	// A live update that names no account belongs to the signed-in one, also
+	// when a Magpie holds another.
+	codexMagpie := ProviderAccountLimits{
+		Driver: ProviderCodex, AccountKey: "codex/6e83aebddace9493", Email: "other@example.com", SourceID: SourceMagpie,
+		CheckedAt: baseTS.Format(time.RFC3339), Windows: []LimitWindow{{ID: "7_days", UsedPercent: 7}},
+	}
+	both, _ := UpsertProviderAccountLimit(orig, codexMagpie)
+	both, updated = UpsertProviderAccountLimit(both, codexUpdate)
+	if !updated || len(both) != 2 || both[0].Windows[0].UsedPercent != 95 || both[1].Windows[0].UsedPercent != 7 {
+		t.Fatalf("live update next to a Magpie account: updated=%v %+v", updated, both)
+	}
+	if only, ok := UpsertProviderAccountLimit([]ProviderAccountLimits{codexMagpie}, codexUpdate); ok || only[0].Windows[0].UsedPercent != 7 {
+		t.Fatalf("live update went to the Magpie account: %+v", only)
 	}
 
 	// Unmatched codex-default with empty workspace and 0 existing Codex accounts is skipped.

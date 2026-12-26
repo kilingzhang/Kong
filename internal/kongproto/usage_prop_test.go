@@ -126,9 +126,8 @@ func TestProp_MaskEmailHidesLocalPart(t *testing.T) {
 	}
 }
 
-// Settings sent to a client never carry a hub management key, still say
-// whether one is stored, and redacting or cloning never alters the original.
-func TestProp_UsageSettingsRedactedDropsManagementKeys(t *testing.T) {
+// Editing a clone of the settings never alters the original.
+func TestProp_UsageSettingsCloneIsIndependent(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		cacheRead := rapid.Float64Range(0, 10).Draw(t, "cacheRead")
 		settings := UsageSettings{
@@ -136,44 +135,14 @@ func TestProp_UsageSettingsRedactedDropsManagementKeys(t *testing.T) {
 			PriceOverrides: map[string]ModelPriceOverride{"m": {InputCostPerMillionTokens: 1, CacheReadCostPerMillionTokens: &cacheRead}},
 			ModelAliases:   map[string]string{"a": "b"},
 			ModelFilter:    &UsageModelFilter{Include: []UsageModelSelector{{Model: "m"}}},
-			LimitSources:   map[string]LimitSourceConfig{},
-		}
-		wantHasKey := map[string]bool{}
-		for i := 0; i < rapid.IntRange(0, 4).Draw(t, "sources"); i++ {
-			id := fmt.Sprintf("hub-%d", i)
-			src := LimitSourceConfig{
-				Kind: "cliproxy", URL: "https://hub.example",
-				ManagementKey: rapid.SampledFrom([]string{"", "sk-secret-1", "sk-secret-2"}).Draw(t, "key"),
-				HasKey:        rapid.Bool().Draw(t, "hasKey"),
-				Enabled:       rapid.Bool().Draw(t, "enabled"),
-			}
-			settings.LimitSources[id] = src
-			wantHasKey[id] = src.HasKey || src.ManagementKey != ""
 		}
 		before := propJSON(t, settings)
-
-		redacted := settings.Redacted()
-		if strings.Contains(propJSON(t, redacted), "sk-secret") {
-			t.Fatalf("redacted settings still contain a management key: %s", propJSON(t, redacted))
-		}
-		for id, src := range redacted.LimitSources {
-			if src.ManagementKey != "" || src.HasKey != wantHasKey[id] {
-				t.Fatalf("redacted source %s = %+v, want HasKey=%v and no key", id, src, wantHasKey[id])
-			}
-		}
-		if len(redacted.LimitSources) != len(settings.LimitSources) {
-			t.Fatal("redaction changed the number of sources")
-		}
-
 		clone := settings.Clone()
 		clone.ModelAliases["a"] = "changed"
 		clone.ModelFilter.Include[0].Model = "changed"
 		*clone.PriceOverrides["m"].CacheReadCostPerMillionTokens = -1
-		for id := range clone.LimitSources {
-			delete(clone.LimitSources, id)
-		}
 		if after := propJSON(t, settings); after != before {
-			t.Fatalf("redacting or editing a clone changed the original:\n before %s\n after  %s", before, after)
+			t.Fatalf("editing a clone changed the original:\n before %s\n after  %s", before, after)
 		}
 	})
 }

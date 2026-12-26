@@ -569,6 +569,12 @@ func (a *app) bots() *agentchat.BotsController {
 	return a.chatCtrl().State.Bots
 }
 
+// userPicture is how the user looks, wherever Kong shows them.
+func (a *app) userPicture() kit.UserPicture {
+	pic, known := a.bots().UserPicture()
+	return kit.UserPicture{BotAvatarImage: pic, Loading: !known}
+}
+
 func (a *app) scheduledTasks() *agentchat.ScheduledTasksController {
 	if a.chatCtrl().State.ScheduledTasks == nil {
 		a.chatCtrl().State.ScheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})

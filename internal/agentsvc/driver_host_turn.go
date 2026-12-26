@@ -264,8 +264,8 @@ func (s *Service) MarkTurnSlotActive(sessionID string) uint64 {
 
 func (s *Service) NotifyBackgroundWorkChanged() { s.notifyBackgroundWorkChanged() }
 
-func (s *Service) NotifyCrossEngineSteerSettled(sessionID string) bool {
-	return s.notifyCrossEngineSteerSettled(sessionID)
+func (s *Service) NotifyCrossEngineSteerSettled(sessionID, turnStatus string) bool {
+	return s.notifyCrossEngineSteerSettled(sessionID, turnStatus)
 }
 
 func (s *Service) ObserveStep(ctx context.Context, sessionID string, step StepEvent) {

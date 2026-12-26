@@ -438,6 +438,7 @@ INSERT INTO ItemTable VALUES ('cursorAuth/stripeMembershipType', 'pro');
 			"GROK_LIMITS_DISABLE":         "1",
 			"OPENCODE_DATA_DIR":           filepath.Join(tmp, "none"),
 			"OPENCODE_LIMITS_DISABLE":     "1",
+			"MAGPIE_USAGE_DISABLE":        "1",
 			"MUSE_HOME":                   filepath.Join(tmp, "none"),
 			"CURSOR_API_ENDPOINT":         srv.URL,
 			"CURSOR_STATE_DB":             stateDB,

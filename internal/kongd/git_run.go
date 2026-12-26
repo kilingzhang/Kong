@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"kong/internal/daemonctl"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"os"
 	"os/exec"
@@ -60,7 +60,7 @@ func runGitWithTimeout(ctx context.Context, timeout time.Duration, dir, stdinTex
 	return stdout.String(), strings.TrimSpace(stderr.String()), err
 }
 
-func gitCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+func gitCommand(ctx context.Context, dir string, args ...string) (*childproc.Cmd, error) {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		return nil, err
@@ -68,8 +68,7 @@ func gitCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, err
 	fullArgs := make([]string, 0, len(args)+3)
 	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
 	fullArgs = append(fullArgs, args...)
-	cmd := exec.CommandContext(ctx, gitBin, fullArgs...)
-	daemonctl.HideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, gitBin, fullArgs...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	return cmd, nil
 }

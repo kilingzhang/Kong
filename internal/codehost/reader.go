@@ -11,12 +11,14 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/daemonctl"
+	"kong/internal/childproc"
 )
 
 // readTimeout bounds one question to a code host.
@@ -96,16 +98,35 @@ func (r *Reader) Site(host string) (Site, bool) {
 	return site, ok
 }
 
+// FindTool finds gh or glab. An app that was opened from the Dock or the Finder
+// gets the short path of the system, without the folders that package managers
+// install into, so Kong looks there as well.
+func FindTool(tool string) (string, error) {
+	bin, err := exec.LookPath(tool)
+	if err == nil || runtime.GOOS == "windows" {
+		return bin, err
+	}
+	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/home/linuxbrew/.linuxbrew/bin"}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+		dirs = append([]string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin")}, dirs...)
+	}
+	for _, dir := range dirs {
+		if found, dirErr := exec.LookPath(filepath.Join(dir, tool)); dirErr == nil {
+			return found, nil
+		}
+	}
+	return "", err
+}
+
 func (r *Reader) run(ctx context.Context, dir, tool string, args ...string) ([]byte, error) {
 	if r.Run != nil {
 		return r.Run(ctx, dir, tool, args...)
 	}
-	bin, err := exec.LookPath(tool)
+	bin, err := FindTool(tool)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	daemonctl.HideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0", "NO_PROMPT=1", "NO_COLOR=1")
 	var out, said bytes.Buffer

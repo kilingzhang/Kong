@@ -36,9 +36,12 @@ func (a *Controller) BuildAgentComposerPopupItems(args AgentComposerTriggerArgs)
 	}
 }
 
-// TaskOffer is a task of the user's as an @ in the message box offers it.
+// TaskOffer is a task of the user's as an @ in the message box offers it, and
+// as a link to it shows it.
 type TaskOffer struct {
 	ID, Name, Title string
+	// Standing is its stage, or how it ended.
+	Standing string
 	// ByNumber says that its number was typed, and not a word of its title.
 	ByNumber bool
 }

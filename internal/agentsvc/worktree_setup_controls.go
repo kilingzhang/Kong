@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -235,11 +235,16 @@ func (s *Service) deleteLaunchState(sid string, st *worktreeLaunchState) {
 	s.wt.worktreeLaunchMu.Unlock()
 }
 
+// branchCommandTimeout ends a Git command about one branch.
+const branchCommandTimeout = 30 * time.Second
+
 func gitBranchExistsLocal(repoRoot, branch string) bool {
 	if strings.TrimSpace(repoRoot) == "" || strings.TrimSpace(branch) == "" {
 		return false
 	}
-	cmd := exec.Command("git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	ctx, cancel := context.WithTimeout(context.Background(), branchCommandTimeout)
+	defer cancel()
+	cmd := childproc.Command(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	cmd.Dir = repoRoot
 	return cmd.Run() == nil
 }
@@ -262,7 +267,9 @@ func (s *Service) cleanupSetupWorktree(st *worktreeLaunchState) {
 }
 
 func (s *Service) deleteBranchBestEffort(repoRoot, branch string) {
-	cmd := exec.Command("git", "branch", "-D", "--", branch)
+	ctx, cancel := context.WithTimeout(context.Background(), branchCommandTimeout)
+	defer cancel()
+	cmd := childproc.Command(ctx, "git", "branch", "-D", "--", branch)
 	cmd.Dir = repoRoot
 	_ = cmd.Run()
 }
@@ -336,7 +343,7 @@ func (s *Service) resolveWorktreeBranchGenerator(cwd string) WorktreeBranchTextG
 
 func (s *Service) renameWorktreeBranch(ctx context.Context, worktreePath, oldBranch, newBranch string, exactName bool) (string, error) {
 	existing := make(map[string]bool)
-	refCmd := exec.CommandContext(ctx, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+	refCmd := childproc.Command(ctx, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 	refCmd.Dir = worktreePath
 	if out, err := refCmd.Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
@@ -361,7 +368,7 @@ func (s *Service) renameWorktreeBranch(ctx context.Context, worktreePath, oldBra
 			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", "branch", "-m", "--", oldBranch, candidate)
+	cmd := childproc.Command(ctx, "git", "branch", "-m", "--", oldBranch, candidate)
 	cmd.Dir = worktreePath
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -395,7 +402,7 @@ func currentGitBranchQuick(ctx context.Context, dir string) string {
 	}
 	c, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(c, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
+	cmd := childproc.Command(c, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

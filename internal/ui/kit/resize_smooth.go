@@ -220,6 +220,9 @@ func WorkspaceResizeMoving(c *ui.Context) bool {
 type ResizeSmoothWebViewOpts struct {
 	Radius     float32
 	Background ui.Color
+	// BackSwipe has a swipe from the screen's left edge go back over the
+	// surface, which on a phone keeps every other finger to itself.
+	BackSwipe bool
 }
 
 type webViewResizeFreeze struct {
@@ -268,6 +271,9 @@ func RenderResizeSmoothSurface(c *ui.Context, key string, enabled bool, opts Res
 		child.Fill()
 		if opts.Radius > 0 {
 			child.Radius(opts.Radius).Clip()
+		}
+		if opts.BackSwipe {
+			BackSwipeStrip(c, key+"-back", nil)
 		}
 	})
 	return wrap
@@ -322,5 +328,6 @@ func BindScrubberDrag(c *ui.Context, scrub ui.Element, enabled bool, seekFrac fu
 		ClearWorkspaceResizePhase(c)
 	}
 	scrub.OnClick(seekAtCurrentX)
+	KeepSidewaysDrag(scrub)
 	return pressed
 }

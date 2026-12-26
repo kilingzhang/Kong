@@ -10,11 +10,11 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/childproc"
 	"kong/internal/transport/netproxy"
 	"maps"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -273,7 +273,7 @@ func resolveClaudeProbeCwd(preferred string) string {
 }
 
 type claudeProbeProcHandle struct {
-	cmd                *exec.Cmd
+	cmd                *childproc.Cmd
 	stdin              io.WriteCloser
 	stdout             io.ReadCloser
 	effCwd             string
@@ -391,8 +391,7 @@ func startClaudeProbeProcess(
 	// Read user + managed settings env ONLY (never untrusted project `.claude/settings.json`).
 	probeEnv := BuildClaudeProbeEnvWithConfigured(baseEnv, configuredEnv, configDir, "")
 	spawnCmd, spawnArgs, usedTrampoline := BuildEnvChdirTrampoline(bin, args, effCwd)
-	cmd := exec.CommandContext(probeCtx, spawnCmd, spawnArgs...)
-	agentsvc.HideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, spawnCmd, spawnArgs...)
 	if !usedTrampoline && effCwd != "" {
 		cmd.Dir = effCwd
 	}

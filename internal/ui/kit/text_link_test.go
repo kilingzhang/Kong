@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 )
 
@@ -104,6 +105,42 @@ func TestScanTextPaths(t *testing.T) {
 	} {
 		if got := read(text); !slices.Equal(got, want) {
 			t.Errorf("ScanTextPaths(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestScanTextTasks(t *testing.T) {
+	// Each place, by the first of its readings that a device has.
+	devices := []string{"game", "dev", "dev-remote", "Ann's MacBook Pro", "书房的 Mac", "Mac (2)"}
+	read := func(text string) (all []string) {
+		for _, group := range ScanTextTasks(text) {
+			for _, s := range group {
+				if _, device, ok := agentproto.ParseTaskName(text[s.Start:s.End]); ok && slices.Contains(devices, device) {
+					all = append(all, text[s.Start:s.End])
+					break
+				}
+			}
+		}
+		return all
+	}
+	for text, want := range map[string][]string{
+		"结果已记录在任务 T-1 · game。当前改动":                  {"T-1 · game"},
+		"任务T-1 · game的评论":                           {"T-1 · game"},
+		"T-128 · dev-remote":                        {"T-128 · dev-remote"},
+		"(T-128 · dev-remote), then T-2 · dev.":     {"T-128 · dev-remote", "T-2 · dev"},
+		"see T-3 · Ann's MacBook Pro for more":      {"T-3 · Ann's MacBook Pro"},
+		"在 T-4 · 书房的 Mac 上":                         {"T-4 · 书房的 Mac"},
+		"T-5 · Mac (2)":                             {"T-5 · Mac (2)"},
+		"T-6·game":                                  {"T-6·game"},
+		"T-7 · gamepad, T-8 · dev-other, T-9 · x":   nil,
+		"T-1 day, T-1000, plain T-1 and T-0 · game": nil,
+		"release/T-1 · game and ABT-1 · game":       nil,
+		"T-1 · \uFFFC":                              nil,
+		"T-1 · \nT-2 · dev":                         {"T-2 · dev"},
+		"cut off \xff T-1 · game\xff":               {"T-1 · game"},
+	} {
+		if got := read(text); !slices.Equal(got, want) {
+			t.Errorf("ScanTextTasks(%q) = %q, want %q", text, got, want)
 		}
 	}
 }

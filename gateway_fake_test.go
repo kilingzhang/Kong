@@ -420,6 +420,10 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	gw.fallback = func(ctx context.Context, _ string, method string, params json.RawMessage) (any, error) {
 		return disp.Dispatch(ctx, method, params)
 	}
+	// Tests never read the picture of the account they run in.
+	gw.Handle("agent.bots.user_picture.get", func(context.Context, string, json.RawMessage) (any, error) {
+		return agentproto.BotAvatarImage{}, nil
+	})
 	a.setTestGateway(gw)
 	a.prefs = savedPrefs
 	a.profileSync().ApplyServerLive(prefs.PrefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile()))

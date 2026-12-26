@@ -189,7 +189,7 @@ func (a *Controller) renderTranscriptPreview(c *ui.Context, args SessionTranscri
 			})
 		scroll.Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.Center).
-				Padding(10, sidePad+7, 18, sidePad).Children(func() {
+				Padding(12, sidePad, 18, sidePad).Children(func() {
 				ui.Column(c.Key(key + "-column")).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(14).
 					Children(func() {
 						ui.Box(c.Key(key + "-content")).FillWidth().MinWidth(0).

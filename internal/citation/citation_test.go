@@ -353,3 +353,21 @@ func TestRestoreAssistantCitationsLeavesMalformedPrompt(t *testing.T) {
 		t.Fatalf("malformed provider context changed: %q", got)
 	}
 }
+
+func TestOwnWords(t *testing.T) {
+	quote := assistantCitationTestValue()
+	quote.Text = "That belongs to T-1 · studio"
+	said := quote
+	said.Comment = assistantCitationTestPtr("Do T-2 · studio first")
+	for _, one := range []struct{ name, prompt, want string }{
+		{"nothing quoted", "Go on with T-3", "Go on with T-3"},
+		{"a quote", Serialize(quote) + " is this there?", "[assistant-quote-1] is this there?"},
+		{"a quote with a comment", Serialize(said) + " ", "[assistant-quote-1] \nDo T-2 · studio first"},
+	} {
+		for _, prompt := range []string{one.prompt, ExpandForProvider(one.prompt)} {
+			if got := OwnWords(prompt); got != one.want {
+				t.Errorf("%s: %q, want %q", one.name, got, one.want)
+			}
+		}
+	}
+}

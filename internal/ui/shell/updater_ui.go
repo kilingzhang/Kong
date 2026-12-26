@@ -559,7 +559,8 @@ func (ctl *Controller) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p k
 
 	disableMotion := ctl.host.MotionDisabled(c)
 	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(32, 32).MinWidth(0).Shrink(1).Radius(8).Center().
-		Label(label).Tooltip(label)
+		Label(label)
+	kit.TooltipBeside(c, btn, label)
 	if !disableMotion {
 		btn.Transition(ui.ElementTransition{
 			Colors:       true,

@@ -19,8 +19,7 @@ const (
 
 // renderTrip says where the Bot is, and lets the user bring it home.
 func (ctl *Controller) renderTrip(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, l *lifeState, t agentproto.BotTrip) {
-	card := ui.Column(c.Key("bot-life-trip")).FillWidth().Radius(13).Background(p.Text.Alpha(.03)).Border(1, p.Text.Alpha(.07)).Padding(12, 14).Gap(10)
-	card.Children(func() {
+	quietCard(c, "bot-life-trip").Padding(cardPad).Gap(10).Children(func() {
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
 			ui.Text(c, tx.BotsTripAway()).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine()
 			ui.Text(c, t.Destination).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).LineHeight(1.3).TextColor(p.Text)
@@ -51,8 +50,7 @@ func (ctl *Controller) renderPastTrips(c *ui.Context, p kit.Palette, tx locales.
 		return
 	}
 	phone := kit.IsPhoneWorkspace(c)
-	ui.Column(c.Key("bot-life-trips")).FillWidth().Gap(1).Children(func() {
-		sectionTitle(c, p, tx.BotsTrips(), "")
+	pagePart{key: "bot-life-trips", title: tx.BotsTrips(), rows: true}.render(c, p, func() {
 		for _, t := range trips {
 			at := time.UnixMilli(t.DepartedAtMs)
 			when := kit.ChatDay(tx, at, c.Now()) + " · " + tx.BotsTripDays(t.Days)
@@ -77,12 +75,11 @@ func (ctl *Controller) renderAlbum(c *ui.Context, p kit.Palette, tx locales.Mess
 	for i, a := range album {
 		paths[i] = kit.JoinRemoteOrLocalPath(e.Folder, a.File)
 	}
-	ui.Column(c.Key("bot-life-album")).FillWidth().Gap(6).Children(func() {
-		sectionTitle(c, p, tx.BotsAlbum(), "")
+	pagePart{key: "bot-life-album", title: tx.BotsAlbum()}.render(c, p, func() {
 		grid := ui.Row(c.Key("bot-album")).FillWidth().Gap(albumGap).Wrap()
 		width := grid.LayoutBounds().W
 		if width <= 0 {
-			width = ProfileWidth - 32
+			width = ProfileWidth - 2*pageEdge
 		}
 		n := max(float32(int((width+albumGap)/(albumTile+albumGap))), 1)
 		side := float32(int((width - albumGap*(n-1)) / n))

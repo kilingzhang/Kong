@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -12,7 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/client/hostsys"
+	"kong/internal/childproc"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
@@ -191,8 +190,7 @@ func (d *Controller) removeOffendingHostKeyAsync(entry *SSHPromptEntry) {
 		if khFile != "" {
 			args = append([]string{"-f", khFile}, args...)
 		}
-		cmd := exec.CommandContext(ctx, "ssh-keygen", args...)
-		hostsys.HideCmdWindow(cmd)
+		cmd := childproc.Command(ctx, "ssh-keygen", args...)
 		out, err := cmd.CombinedOutput()
 		done := func() {
 			d.SSHPrompts.mu.Lock()

@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -147,7 +147,7 @@ func (s *Service) restoreWorktree(ctx context.Context, sess agentproto.Session, 
 }
 
 func runRestoreGit(ctx context.Context, repoRoot string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	var stderr bytes.Buffer
@@ -163,14 +163,14 @@ func runRestoreGit(ctx context.Context, repoRoot string, args ...string) error {
 }
 
 func gitRefExistsRestore(ctx context.Context, repoRoot, fullRef string) bool {
-	cmd := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", fullRef)
+	cmd := childproc.Command(ctx, "git", "show-ref", "--verify", "--quiet", fullRef)
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	return cmd.Run() == nil
 }
 
 func detectDefaultRefRestore(ctx context.Context, repoRoot string) string {
-	cmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	cmd := childproc.Command(ctx, "git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	if out, err := cmd.Output(); err == nil {

@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 const (
@@ -91,7 +92,7 @@ func RunPreviewSubprocess(ctx context.Context, kongExe string, req PreviewReques
 	}
 	runCtx, cancel := context.WithTimeout(ctx, previewExecTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, kongExe, "__internal", "preview-html")
+	cmd := childproc.Command(runCtx, kongExe, "__internal", "preview-html")
 	cmd.Stdin = bytes.NewReader(payload)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -185,6 +185,24 @@ func (ctl *Controller) renderScreen(c *ui.Context, p kit.Palette) {
 		v := &computerView{
 			ctl: ctl, p: p, tx: ctl.host.Tx(c), e: e, scr: scr, mine: scr.User && !scr.Elsewhere, sg: st.stage(scr.SessionID), phone: kit.IsPhoneWorkspace(c),
 		}
+		if v.phone && !st.closing {
+			// The page takes the finger while the user has control, and a
+			// picture larger than the view moves with it.
+			swipe := kit.BackSwipe{Offset: &ctl.screenSwipe}
+			if v.mine || v.sg.zoom > 1 {
+				swipe.Edge = kit.BackSwipeEdge
+			}
+			x, back := swipe.Follow(c, layer)
+			if x > 0 {
+				layer.Shadow(-6, 0, 24, 0, ui.RGBA(10, 12, 24, .16))
+			}
+			if back {
+				kit.PlayTouchHapticLight(c)
+				*st = screenView{}
+				c.Invalidate()
+				return
+			}
+		}
 		layer.Children(func() {
 			if !v.mine {
 				c.OnWindowShortcut(0, ui.KeyEscape, ctl.closeScreen)

@@ -4,13 +4,17 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-const maxMobileBrowserBackStack = 8
+const (
+	maxMobileBrowserBackStack = 8
+	mobileBrowserBarHeight    = float32(44)
+)
 
 func (c *Controller) pushMobileBrowserSurface(page *PageSurface) {
 	if c == nil || page == nil {
@@ -24,13 +28,27 @@ func (c *Controller) pushMobileBrowserSurface(page *PageSurface) {
 		}
 		c.MobilePreviewBack = append(c.MobilePreviewBack, c.MobilePreview)
 	}
-	c.MobilePreview = page
+	c.MobilePreview, c.previewSwipe, c.previewAside = page, ui.Point{}, 0
+}
+
+// swipePages has the web engine's own swipe go through the history of a page
+// the phone shows full screen.
+func (c *Controller) swipePages(s *PageSurface, opts mygo.PageOptions) mygo.PageOptions {
+	opts.SwipeNavigation = s == c.MobilePreview
+	return opts
+}
+
+// MobilePreviewHides reports whether the full screen page covers all of the
+// app, which then need not draw. While a finger takes the page aside it does
+// not.
+func (c *Controller) MobilePreviewHides() bool {
+	return c.previewAside <= 0.5 || len(c.MobilePreviewBack) > 0
 }
 
 // CloseMobilePreview closes the fullscreen page and restores the one beneath it.
 func (c *Controller) CloseMobilePreview() {
 	if tab := c.MobilePreview; tab != nil {
-		c.MobilePreview = nil
+		c.MobilePreview, c.previewSwipe, c.previewAside = nil, ui.Point{}, 0
 		if n := len(c.MobilePreviewBack); n > 0 {
 			c.MobilePreview = c.MobilePreviewBack[n-1]
 			c.MobilePreviewBack = c.MobilePreviewBack[:n-1]
@@ -56,7 +74,8 @@ func renderMobileActionButton(uc *ui.Context, p kit.Palette, opts mobileActionOp
 	b.OnClick(opts.click)
 }
 
-// RenderMobilePreview draws the edge-to-edge phone browser overlay.
+// RenderMobilePreview draws the edge-to-edge phone browser overlay. A swipe to
+// the right closes a page that has no history to go back through.
 func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Palette, vp kit.ViewportProfile) {
 	tab := c.MobilePreview
 	if tab == nil {
@@ -64,9 +83,33 @@ func (c *Controller) RenderMobilePreview(uc *ui.Context, t *ui.Theme, p kit.Pale
 	}
 	tx := c.host.MessagesForContext(uc)
 	ui.Overlay(uc, func() {
-		ui.Box(uc.Key("mobile-browser-preview")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(p.Canvas).Children(func() {
-			c.renderMobileBrowser(uc, t, p, tx, vp, tab)
+		ui.Box(uc.Key("mobile-browser-preview")).Absolute().Fill().Children(func() {
+			page := func(tab *PageSurface) ui.Element {
+				return ui.Box(uc.Key(tab)).Absolute().Fill().Background(p.Canvas).Children(func() {
+					c.renderMobileBrowser(uc, t, p, tx, vp, tab)
+				})
+			}
+			front, x, back := page(tab).ZIndex(1), float32(0), false
+			swipe := kit.BackSwipe{Offset: &c.previewSwipe}
+			if tab.Remote != nil { // the page is a picture that takes the finger
+				swipe.Edge, swipe.Top = kit.BackSwipeEdge, vp.SafeTop+mobileBrowserBarHeight
+			}
+			if canBack, _ := tab.navState(); !canBack {
+				x, back = swipe.Follow(uc, front)
+			}
+			var under func()
+			if n := len(c.MobilePreviewBack); n > 0 {
+				under = func() { page(c.MobilePreviewBack[n-1]) }
+			}
+			swipe.Beneath(uc, "mobile-browser", x, under)
+			if x > 0.5 && c.previewAside <= 0.5 {
+				uc.Invalidate() // for the app to show beneath
+			}
+			c.previewAside = x
+			if back {
+				kit.PlayTouchHapticLight(uc)
+				c.CloseMobilePreview()
+			}
 		})
 	})
 }
@@ -81,7 +124,7 @@ func (c *Controller) renderMobileBrowser(
 	}
 	ui.Column(uc.Key("mobile-internal-browser-shell")).Absolute().
 		Left(vp.SafeLeft).Top(vp.SafeTop).Right(vp.SafeRight).Bottom(0).Children(func() {
-		ui.Row(uc.Key("mobile-internal-browser-bar")).FillWidth().Height(44).Shrink(0).
+		ui.Row(uc.Key("mobile-internal-browser-bar")).FillWidth().Height(mobileBrowserBarHeight).Shrink(0).
 			Padding(0, 6).Gap(4).AlignItems(ui.Center).Background(p.Canvas).Children(func() {
 			renderMobileActionButton(uc, p, mobileActionOpts{
 				key: "mobile-browser-back", label: tx.NavBack(), icon: kit.BackIcon, tone: p.Text,
@@ -140,7 +183,7 @@ func (c *Controller) renderMobileBrowser(
 		})
 		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 		ui.Column(uc.Key("mobile-internal-browser-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			c.renderPage(uc, t, p, tx, tab)
+			c.renderPage(uc, t, p, tx, tab, canBack)
 		})
 	})
 }

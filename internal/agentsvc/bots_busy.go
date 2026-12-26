@@ -159,11 +159,10 @@ func (s *Service) holdBotMessage(sess agentproto.Session, turnID string, opts ag
 	if !ok || !s.startBotTalk() {
 		return false
 	}
-	item.Source = agentproto.TurnItemSourceBotAside
+	item.Source, item.ClientMessageID = agentproto.TurnItemSourceBotAside, opts.ClientMessageID
 	h := &botHeld{
 		ItemID: item.ID, BotID: sess.BotID, ChatID: sess.ID, TurnID: turnID, opts: opts, atMs: now, done: make(chan struct{}),
-		// With what they quote: "this" in the text would be a guess without it.
-		Message: citation.PromptDisplayText(citation.RenderAsText(citation.RestoreInPrompt(agentproto.StripConversationContext(opts.Prompt, sess)))),
+		Message: wordsWithQuotes(sess, opts.Prompt),
 	}
 	h.talk, _ = s.botTalkOf(sess.ID)
 	h.talk = h.talk[:max(0, len(h.talk)-1)] // the message itself is the last
@@ -183,20 +182,32 @@ func (s *Service) holdBotMessage(sess agentproto.Session, turnID string, opts ag
 	m.meta.Held = append(m.meta.Held, h)
 	s.saveBotsNoteLocked("held")
 	m.mu.Unlock()
-	s.recordPersistedSchedulerEvent(sess.ID, persistedSchedulerEvent{
-		ID: item.ID, TurnID: turnID, Item: &item,
-		Meta: agentproto.SchedulerEventMeta{Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventHeld, TargetTurnID: turnID, CreatedAtMs: now},
-	})
-	shown := cloneTurnItem(item)
-	s.emitEvent(agentproto.SessionEvent{
-		Type: "item_completed", SessionID: sess.ID, ThreadID: strings.TrimSpace(ps.NativeThreadID()), TurnID: turnID,
-		ItemID: item.ID, Phase: "steer", Text: item.Text, Status: "user", Item: &shown,
-	})
+	s.showBesideTurn(sess, strings.TrimSpace(ps.NativeThreadID()), turnID, item)
 	go func() {
 		defer m.wg.Done()
 		s.sortHeldMessage(sess, h)
 	}()
 	return true
+}
+
+// wordsWithQuotes is a message with what it quotes: "this" in the text would be
+// a guess without it.
+func wordsWithQuotes(sess agentproto.Session, prompt string) string {
+	return citation.PromptDisplayText(citation.RenderAsText(citation.RestoreInPrompt(agentproto.StripConversationContext(prompt, sess))))
+}
+
+// showBesideTurn keeps a message of the user's that a turn has not seen, and
+// shows it in the chat.
+func (s *Service) showBesideTurn(sess agentproto.Session, threadID, turnID string, item agentproto.TurnItem) {
+	s.recordPersistedSchedulerEvent(sess.ID, persistedSchedulerEvent{
+		ID: item.ID, TurnID: turnID, Item: &item,
+		Meta: agentproto.SchedulerEventMeta{Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventHeld, TargetTurnID: turnID, CreatedAtMs: item.StartedAtMs},
+	})
+	shown := cloneTurnItem(item)
+	s.emitEvent(agentproto.SessionEvent{
+		Type: "item_completed", SessionID: sess.ID, ThreadID: threadID, TurnID: turnID,
+		ItemID: item.ID, Phase: "steer", Text: item.Text, Status: "user", Item: &shown,
+	})
 }
 
 // sortHeldMessage answers a held message and passes on what is for the work.
@@ -249,17 +260,24 @@ func (s *Service) quickReply(b agentproto.Bot, sess agentproto.Session, h *botHe
 // sideReplyPrompt asks for the quick answer to a held message.
 func (s *Service) sideReplyPrompt(b agentproto.Bot, sess agentproto.Session, h *botHeld) string {
 	talk := slices.Clone(h.talk)
-	soul, _ := s.botFileText(b.ID, agentproto.BotFileSoul)
-	soul = agentproto.TruncateRunes(soul, maxBotTalkSoul)
-	if life := s.botLifeParts(b, s.botNow()); len(life) > 1 {
-		soul += "\n\n" + strings.Join(life[1:], "\n")
-	}
 	steps, texts := s.botTurnSoFar(sess.ID, h.TurnID)
 	for _, text := range texts {
 		talk = append(talk, b.Name+": "+text)
 	}
 	doing := slices.Concat([]string{"- What they asked for before this message, in this chat"}, steps, s.botWorkLines(b))
-	return botpersona.SideReplyPrompt(b.Name, soul, strings.Join(talk, "\n"), strings.Join(doing, "\n"), h.Message)
+	return botpersona.SideReplyPrompt(botpersona.SideAsk{
+		Name: b.Name, Soul: s.sideReplySoul(b), Talk: strings.Join(talk, "\n"), Doing: strings.Join(doing, "\n"), Message: h.Message,
+	})
+}
+
+// sideReplySoul is who a bot is, and how it feels, for a quick answer.
+func (s *Service) sideReplySoul(b agentproto.Bot) string {
+	soul, _ := s.botFileText(b.ID, agentproto.BotFileSoul)
+	soul = agentproto.TruncateRunes(soul, maxBotTalkSoul)
+	if life := s.botLifeParts(b, s.botNow()); len(life) > 1 {
+		soul += "\n\n" + strings.Join(life[1:], "\n")
+	}
+	return soul
 }
 
 // botTurnSoFar is the last steps of the running turn and what the bot has

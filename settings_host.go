@@ -641,9 +641,6 @@ func (h *settingsHost) ScheduledTasksSnapshot(serverID string) settingsui.Schedu
 		Err:      st.Err,
 	}
 }
-func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
-	h.a.scheduledTasks().StateForServer(serverID).Err = errMsg
-}
 func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasks().ServerIDs() }
 func (h *settingsHost) ScheduledTasksAway() []string {
 	var out []string
@@ -772,7 +769,13 @@ func (h *settingsHost) ProjectDisplayName(tx locales.Messages, proj agentproto.P
 func (h *settingsHost) ServerLabel(serverID string) string           { return h.a.gwMgr().ServerLabel(serverID) }
 func (h *settingsHost) SessionCopyID(sess agentproto.Session) string { return agentSessionCopyID(sess) }
 func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []settingsui.ContextActionItem) {
-	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, target, key, title, func() []kit.ActionSheetItem {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, target, key, title, settingsMenuItems(build))
+}
+func (h *settingsHost) AttachMenuButtonLazy(c *ui.Context, p kit.Palette, button ui.Element, key, title string, build func() []settingsui.ContextActionItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, button, key, title, settingsMenuItems(build))
+}
+func settingsMenuItems(build func() []settingsui.ContextActionItem) func() []kit.ActionSheetItem {
+	return func() []kit.ActionSheetItem {
 		src := build()
 		out := make([]kit.ActionSheetItem, len(src))
 		for i, item := range src {
@@ -781,11 +784,13 @@ func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, targe
 				Icon:        item.Icon,
 				Destructive: item.Destructive,
 				Separator:   item.Separator,
+				Checked:     item.Checked,
+				Disabled:    item.Disabled,
 				Run:         item.Run,
 			}
 		}
 		return out
-	})
+	}
 }
 func (h *settingsHost) RenderProjectMonogram(c *ui.Context, opts settingsui.ProjectMonogramOpts) {
 	kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{

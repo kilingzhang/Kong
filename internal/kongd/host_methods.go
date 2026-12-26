@@ -12,8 +12,13 @@ import (
 )
 
 const (
-	hostDiscoveryLANBudget       = 1500 * time.Millisecond
-	hostDiscoveryTailscaleBudget = 6500 * time.Millisecond
+	hostDiscoveryLANBudget = 1500 * time.Millisecond
+	// hostDiscoveryTailscaleBudget is how long somebody waits for the answers
+	// of the tailnet. A device there that has no Kong, or that may not be
+	// called, never answers, so most searches last this long. It leaves time
+	// for a first call that is lost once; the search in the background waits
+	// longer.
+	hostDiscoveryTailscaleBudget = 3 * time.Second
 )
 
 func filterSelfHostRecords(records []kongproto.HostRecord, selfHostID string) []kongproto.HostRecord {

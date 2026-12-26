@@ -509,6 +509,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		Action       string `json:"action"` // "message" | "stop"
 		Prompt       string `json:"prompt"`
 		Priority     bool   `json:"priority"`
+		Steer        bool   `json:"steer"`
 		WakeWhenDone bool   `json:"wake_when_done"`
 	}
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
@@ -552,7 +553,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 			s.dropWorkQuestions(targetID)
 		}
 		if !in.WakeWhenDone || ownWork || caller == nil || !mayAsk(*caller) {
-			return s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority, "")
+			return s.deliverSessionSendMessage(ctx, caller, targetID, sessionSend{prompt: in.Prompt, priority: in.Priority, steer: in.Steer})
 		}
 		if caller.ID == targetID {
 			return nil, errors.New("wake_when_done asks another session, not this one")
@@ -563,7 +564,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		}
 		target, _, _ := s.store.FindSession(targetID)
 		s.askTo(ask.ID, targetID, target.Title)
-		res, err := s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority, ask.ID)
+		res, err := s.deliverSessionSendMessage(ctx, caller, targetID, sessionSend{prompt: in.Prompt, priority: in.Priority, steer: in.Steer, askID: ask.ID})
 		if err != nil {
 			s.cancelAsk(ask.ID)
 			return nil, err

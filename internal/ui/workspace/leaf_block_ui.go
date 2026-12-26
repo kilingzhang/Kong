@@ -76,7 +76,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 			return
 		}
 		if blk.Kind == kit.BlockKindSchedules {
-			w.renderSchedulesLeaf(c, spec, blk)
+			w.renderSchedulesLeaf(c, spec, blk, leafW)
 			return
 		}
 		isCreationPane := false

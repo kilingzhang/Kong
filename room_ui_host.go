@@ -41,6 +41,7 @@ func (h *roomUIHost) Rooms() *agentchat.RoomsController { return h.a.rooms() }
 func (h *roomUIHost) FindSession(id string) (agentproto.Session, bool) {
 	return h.a.chatCtrl().AgentFindSession(id)
 }
+func (h *roomUIHost) UserPicture() kit.UserPicture { return h.a.userPicture() }
 func (h *roomUIHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(id)
 }

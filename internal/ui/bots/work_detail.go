@@ -9,94 +9,55 @@ import (
 	"kong/locales"
 )
 
-// renderWorkDetail shows one work session inside the sidebar: a bar back to
-// the sessions list, the session's status and actions, its live transcript,
-// and a field to message it without moving it.
+// renderWorkDetail shows one work session inside the sidebar: a bar with the
+// way back, how the session stands and what can be done with it, its live
+// transcript, and a field to message it without moving it.
 func (ctl *Controller) renderWorkDetail(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, w WorkSession) {
 	ui.Column(c.Key("bot-work-detail")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ctl.renderWorkDetailBar(c, p, tx, st, w)
-		ctl.renderWorkDetailMeta(c, p, tx, e, w)
+		ctl.renderWorkDetailBar(c, p, tx, e, st, w)
 		ctl.renderWorkTranscript(c, p, tx, w)
 		ctl.renderWorkComposer(c, p, tx, e, st, w)
 	})
 }
 
-func (ctl *Controller) renderWorkDetailBar(c *ui.Context, p kit.Palette, tx locales.Messages, st *pageState, w WorkSession) {
+func (ctl *Controller) renderWorkDetailBar(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, w WorkSession) {
 	side := ctl.host.TouchControlSize(c, 30)
 	title := workSessionTitle(tx, w)
-	titleFont, actionFont := kit.FontBody, kit.FontLabel
+	titleFont, noteFont := kit.FontBody, kit.FontCaption
 	if kit.IsPhoneWorkspace(c) {
-		titleFont, actionFont = kit.FontHeading, kit.FontBody
+		titleFont, noteFont = kit.FontHeading, kit.FontLabel
 	}
-	ui.Row(c.Key("bot-work-detail-bar")).FillWidth().Height(side+18).Shrink(0).Padding(8, side+14, 8, 10).AlignItems(ui.Center).Gap(4).Children(func() {
+	// The close button of the profile lies over the end of the bar.
+	ui.Row(c.Key("bot-work-detail-bar")).FillWidth().Height(ctl.barHeight(c)).Shrink(0).Padding(0, side+pageEdge+2, 0, pageEdge).AlignItems(ui.Center).Gap(2).Children(func() {
 		ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1).Background(p.Border)
-		back := ui.ButtonBase(c.Key("bot-work-back")).Row().Height(ctl.host.TouchControlSize(c, 28)).AlignItems(ui.Center).Gap(2).
-			Padding(0, 7, 0, 5).Radius(8).Shrink(0).Label(tx.BotsWorkBackToSessions()).Tooltip(tx.BotsWorkBackToSessions())
-		tone := p.Muted
-		if back.Pressed() {
-			back.Background(p.Pressed)
-			tone = p.Text
-		} else if kit.TouchHover(c, back) {
-			back.Background(p.Hover)
-			tone = p.Text
-		}
-		kit.ApplyHoverColorTransition(c, back)
-		back.Children(func() {
-			kit.BackIcon.DrawView(c, 13, tone, 0, true).Shrink(0)
-			ui.Text(c, tx.BotsSessionsBack()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
-		})
-		back.OnClick(func() {
+		ctl.quietButton(c, p, "bot-work-back", tx.BotsWorkBackToSessions(), kit.BackIcon).OnClick(func() {
 			ctl.host.TouchHapticSelection(c)
 			ctl.closeWorkDetail(st)
-			c.Invalidate()
 		})
-		ui.Text(c, title).FontSize(titleFont).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Padding(0, 2).Tooltip(title)
-		open := ui.ButtonBase(c.Key("bot-work-open-wide")).Height(ctl.host.TouchControlSize(c, 26)).Padding(0, 8).Radius(7).Center().Shrink(0).
-			Background(p.Text.Alpha(.05)).Border(1, p.Border).Label(tx.BotsWorkOpenWide()).Tooltip(tx.BotsWorkOpenWide())
-		switch {
-		case open.Pressed():
-			open.Background(p.Pressed)
-		case kit.TouchHover(c, open):
-			open.Background(p.Hover)
-		}
-		kit.ApplyHoverColorTransition(c, open)
-		open.Children(func() {
-			ui.Text(c, tx.BotsWorkOpenWide()).FontSize(actionFont).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
+		ui.Column(c.Key("what")).Grow(1).MinWidth(0).Gap(1).Padding(0, 6, 0, 2).Children(func() {
+			ui.Text(c, title).FontSize(titleFont).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(title)
+			status, tone := workSessionStatus(tx, p, w)
+			notes := []workNote{{status, tone}}
+			for _, n := range workNotes(tx, p, w) {
+				if n.text != status {
+					notes = append(notes, n)
+				}
+			}
+			renderWorkNotes(c, p, notes, noteFont)
 		})
 		sid := w.ID
-		open.OnClick(func() {
+		ctl.quietButton(c, p, "bot-work-wide", tx.BotsWorkOpenWide(), kit.ExternalOpenIcon).OnClick(func() {
 			ctl.host.TouchHapticSelection(c)
 			ctl.closeWorkDetail(st)
 			ctl.host.OpenWorkSession(sid)
 		})
-	})
-}
-
-func (ctl *Controller) renderWorkDetailMeta(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, w WorkSession) {
-	status, tone := workSessionStatus(tx, p, w)
-	sub := status
-	if w.ProjectName != "" {
-		sub = w.ProjectName + " · " + status
-	}
-	ui.Column(c.Key("bot-work-meta-wrap")).FillWidth().Padding(8, 12, 0, 12).Children(func() {
-		quietCard(c, "bot-work-meta").Gap(8).Padding(9, 10).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
-					if w.Running {
-						kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, kit.SidebarStatusSpritePalette(tone), kit.MotionDisabled(ctl.host.Motion(), c))
-					} else {
-						ui.Box(c).Size(7, 7).Radius(3.5).Background(tone)
-					}
-				})
-				ui.Text(c, sub).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if w.ShowInSessions {
-					workTag(c, p, tx.BotsWorkInSessions())
-				}
+		if w.CanMoveToSessions {
+			label, icon := workMove(tx, w)
+			ctl.quietButton(c, p, "bot-work-move", label, icon).OnClick(func() {
+				ctl.host.TouchHapticSelection(c)
+				ctl.moveWork(tx, e, w)
 			})
-			ui.Row(c.Key("actions")).FillWidth().MinWidth(0).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				ctl.renderWorkActions(c, p, tx, e, w, false, nil)
-			})
-		})
+		}
 	})
 }
 
@@ -127,39 +88,65 @@ func (ctl *Controller) renderWorkComposer(c *ui.Context, p kit.Palette, tx local
 		ctl.host.SendWorkSessionMessage(w.ID, text)
 		c.Invalidate()
 	}
-	fieldH, font := float32(32), kit.FontBody
+	// It is the pill of the Bot's own chat, with one round button at its end:
+	// Stop while the session works and nothing is written, and Send otherwise.
+	height, font := float32(40), kit.FontBody
 	if kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c) {
-		fieldH, font = 38, kit.FontHeading
+		height, font = 46, kit.FontHeading
 	}
-	focused := st.workInput.Focused(c)
-	ui.Column(c.Key("bot-work-composer")).FillWidth().Shrink(0).Padding(8, 12, max(10, bottom+8), 12).Children(func() {
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(1).Background(p.Border)
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			field := ui.Row(c.Key("bot-work-say-box")).Grow(1).MinWidth(0).Height(fieldH).Radius(10).Padding(0, 10).AlignItems(ui.Center).Background(p.SurfaceSubtle)
-			if focused {
-				field.Border(1, p.Accent.Alpha(.6))
-			} else {
-				field.Border(1, p.Border)
-			}
-			field.Children(func() {
-				in := ui.TextInputBase(c.Key("bot-work-say-"+w.ID), &st.workDraft).Bind(&st.workInput).Grow(1).FillHeight().MinWidth(0).FontSize(font).
-					TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(tx.BotsWorkSayPlaceholder()).Label(tx.BotsWorkSayPlaceholder())
-				in.Disabled(e.Offline)
-				in.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEscape && st.workDraft != "" {
-						st.workDraft = ""
-						c.Invalidate()
-						return true
-					}
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						send()
-						return true
-					}
-					return false
-				})
+	writes := strings.TrimSpace(st.workDraft) != ""
+	ui.Column(c.Key("bot-work-composer")).FillWidth().Shrink(0).Padding(8, pageEdge, max(pageEdge, bottom+8), pageEdge).Children(func() {
+		field := ui.Row(c.Key("bot-work-say-box")).FillWidth().MinWidth(0).Height(height).Radius(height/2).Padding(0, 5, 0, 15).Gap(8).AlignItems(ui.Center).Background(p.SurfaceRaised)
+		if st.workInput.Focused(c) {
+			field.Border(1, p.Accent.Alpha(.6))
+		} else {
+			field.Border(1, p.Border)
+		}
+		field.Children(func() {
+			in := ui.TextInputBase(c.Key("bot-work-say-"+w.ID), &st.workDraft).Bind(&st.workInput).Grow(1).FillHeight().MinWidth(0).FontSize(font).
+				TextColor(p.Text).PlaceholderColor(p.Tertiary).Placeholder(tx.BotsWorkSayPlaceholder()).Label(tx.BotsWorkSayPlaceholder())
+			in.Disabled(e.Offline)
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape && st.workDraft != "" {
+					st.workDraft = ""
+					c.Invalidate()
+					return true
+				}
+				if k.Key == ui.KeyEnter && k.Mods == 0 {
+					send()
+					return true
+				}
+				return false
 			})
-			btn := kit.ChatButton(c, "bot-work-send-"+w.ID, tx.AgentSend(), true).Disabled(e.Offline || strings.TrimSpace(st.workDraft) == "")
-			btn.OnClick(send)
+			if w.Running && !writes {
+				ctl.roundButton(c, p, "bot-work-stop", tx.BotsWorkStop(), kit.AgentStopIcon, height-10, false).OnClick(func() {
+					ctl.host.TouchHapticSelection(c)
+					ctl.stopWork(tx, e, w)
+				})
+				return
+			}
+			ctl.roundButton(c, p, "bot-work-send", tx.AgentSend(), kit.AgentSendIcon, height-10, writes).Disabled(e.Offline || !writes).OnClick(send)
 		})
 	})
+}
+
+// roundButton is the button at the end of a message field, in the accent while
+// there is something to send.
+func (ctl *Controller) roundButton(c *ui.Context, p kit.Palette, key, label string, icon kit.IconRef, side float32, ready bool) ui.Element {
+	b := ui.ButtonBase(c.Key(key)).Size(side, side).Radius(side / 2).Center().Shrink(0).KeepFocus().Label(label).Tooltip(label)
+	fill, tone := p.Text.Alpha(.09), p.Text
+	if ready {
+		fill, tone = p.Accent, p.AccentOnSolid
+	}
+	switch {
+	case b.Pressed():
+		fill = fill.Mix(p.Text, .16)
+	case kit.TouchHover(c, b):
+		fill = fill.Mix(p.Text, .08)
+	}
+	b.Background(fill)
+	kit.ApplyHoverColorTransition(c, b)
+	kit.ApplyTouchPressScale(c, b, .94, kit.MotionDisabled(ctl.host.Motion(), c))
+	b.Children(func() { icon.StandardView(c, tone) })
+	return b
 }

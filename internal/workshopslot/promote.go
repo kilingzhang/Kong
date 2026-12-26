@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 )
 
@@ -179,7 +179,7 @@ func RunCanaryGate(ctx context.Context, opts PromoteOptions, receipt *kongproto.
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, opts.HostBinary,
+	cmd := childproc.Command(runCtx, opts.HostBinary,
 		"--slot=pending",
 		"--canary",
 		"--canary-user-data", tmpUserData,

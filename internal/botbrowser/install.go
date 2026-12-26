@@ -42,6 +42,9 @@ type Installer struct {
 	checked time.Time
 }
 
+// listTimeout ends asking for the list of versions, which is small.
+const listTimeout = 30 * time.Second
+
 // platformBuild names this system's build and the browser inside it.
 func platformBuild() (name, exe string) {
 	const mac = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
@@ -127,6 +130,8 @@ func (in *Installer) Update(ctx context.Context) error {
 }
 
 func (in *Installer) newest(ctx context.Context) (version, url string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
 	name, _ := platformBuild()
 	if name == "" {
 		return "", "", errors.New("there is no such browser for this computer")

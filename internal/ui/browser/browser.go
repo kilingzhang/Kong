@@ -175,6 +175,10 @@ type Controller struct {
 
 	MobilePreview     *PageSurface
 	MobilePreviewBack []*PageSurface
+	// previewSwipe is a finger's swipe back from MobilePreview, and
+	// previewAside how far it had taken the page as last drawn.
+	previewSwipe ui.Point
+	previewAside float32
 
 	// routes are the paths to other computers in use, by node.
 	routes map[string]*route

@@ -32,6 +32,10 @@ type pageState struct {
 	boxH     float32
 	changing string
 	changed  string
+	// folds are the comments by their ID, and checks the first of each run of
+	// checks that is open.
+	folds  map[string]*kit.Fold
+	checks map[int64]bool
 	// quiet are the notices the user put away.
 	quiet map[string]bool
 	used  int64
@@ -93,6 +97,8 @@ type view struct {
 	away bool
 	// narrow has the properties under the title, and compact shortens the lines.
 	narrow, compact bool
+	// roomTop is where the room begins that the task scrolls in.
+	roomTop func() float32
 }
 
 func (d *pen) view(a TaskArgs) (*view, bool) {
@@ -241,7 +247,9 @@ func (d *pen) pageMenu(t *task) []item {
 func (v *view) body(c *ui.Context, left, w, top float32) {
 	st := v.st
 	dockH := v.dockHeight()
-	ui.Scroll(c.Key("scroll")).Bind(&st.rest).Focusable().TabStop(false).FocusRing(false).Absolute().Fill().TrackScroll(&st.scroll).Children(func() {
+	room := ui.Scroll(c.Key("scroll")).Bind(&st.rest).Focusable().TabStop(false).FocusRing(false).Absolute().Fill().TrackScroll(&st.scroll)
+	v.roomTop = func() float32 { return room.LayoutBounds().Y }
+	room.Children(func() {
 		ui.Column(c.Key("col")).Width(w).Margin(0, 0, 0, left).Padding(top, 0, dockH+36, 0).Shrink(0).Children(func() {
 			v.notices(c)
 			v.title(c)
@@ -839,7 +847,7 @@ func (v *view) author(c *ui.Context, key any, by agentproto.IssueAuthor) {
 	ui.Box(c.Key(key)).Size(16, 16).Center().Shrink(0).Children(func() {
 		switch {
 		case by.Kind == agentproto.IssueByPerson:
-			personIcon.DrawView(c, 13, v.tones.Secondary, sfsymbols.Medium, true)
+			kit.RenderUserPicture(c, v.ctl.host.UserPicture(), 16)
 		case by.Kind == agentproto.IssueByBot && by.Agent == "":
 			kit.MobileBotsIcon.DrawView(c, 13, v.tones.Secondary, sfsymbols.Medium, true)
 		case by.IsAgent():

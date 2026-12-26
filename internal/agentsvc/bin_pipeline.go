@@ -7,10 +7,11 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 func customBinaryPointsInsideDir(customPath, rootDir string) bool {
@@ -45,8 +46,7 @@ type streamingCLICommandOpts struct {
 }
 
 func runStreamingCLICommand(opts streamingCLICommandOpts) error {
-	cmd := exec.CommandContext(opts.Ctx, opts.BinPath, opts.Args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(opts.Ctx, opts.BinPath, opts.Args...)
 	cmd.Env = opts.Env
 	if opts.CloseStdin {
 		cmd.Stdin = nil

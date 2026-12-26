@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
@@ -45,8 +46,7 @@ func (m *Manager) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 	if !claudeUsageHasManagedMCPConfig() {
 		args = append(args, "--strict-mcp-config")
 	}
-	cmd := exec.CommandContext(probeCtx, bin, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, bin, args...)
 	cmd.Env = m.buildClaudeProbeCommandEnv()
 	cmd.Stderr = io.Discard
 
@@ -448,8 +448,7 @@ func (m *Manager) effectiveClaudeCLIVersion(ctx context.Context) string {
 	}
 	if bin != "" {
 		vCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		cmd := exec.CommandContext(vCtx, bin, "--version")
-		hideCmdWindow(cmd)
+		cmd := childproc.Command(vCtx, bin, "--version")
 		out, err := cmd.CombinedOutput()
 		cancel()
 		if err == nil {

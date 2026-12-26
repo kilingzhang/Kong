@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshaskpass"
 )
@@ -278,8 +279,7 @@ func (t *Tunnel) startControlMasterAndServer(ctx context.Context, remotePathPref
 	}
 
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, t.sshBin, masterArgs...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, t.sshBin, masterArgs...)
 	cmd.Env = t.env
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -321,8 +321,7 @@ func (t *Tunnel) attachForwardOrStdio(ctx context.Context, opts Options, remoteP
 			"-L", t.localSock+":"+t.remoteSock,
 			t.target.Destination(),
 		)
-		fwdCmd := exec.CommandContext(ctx, t.sshBin, fwdArgs...)
-		hideCmdWindow(fwdCmd)
+		fwdCmd := childproc.Command(ctx, t.sshBin, fwdArgs...)
 		fwdCmd.Env = t.env
 		if fwdErr := fwdCmd.Run(); fwdErr == nil {
 			if probeForwardedSocket(ctx, t.localSock) == nil {
@@ -368,8 +367,7 @@ func (t *Tunnel) Close() error {
 				exitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				exitArgs := append([]string{}, t.baseSSHArgs...)
 				exitArgs = append(exitArgs, "-S", t.muxSock, "-O", "exit", t.target.Destination())
-				cmd := exec.CommandContext(exitCtx, t.sshBin, exitArgs...)
-				hideCmdWindow(cmd)
+				cmd := childproc.Command(exitCtx, t.sshBin, exitArgs...)
 				cmd.Env = t.env
 				_ = cmd.Run()
 				cancel()
@@ -430,8 +428,7 @@ func (t *Tunnel) serveStdioConn(conn net.Conn, remoteDialCmd string) {
 		args = append(args, "-S", t.muxSock)
 	}
 	args = append(args, "-T", t.target.Destination(), remoteDialCmd)
-	cmd := exec.CommandContext(ctx, t.sshBin, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, t.sshBin, args...)
 	cmd.Env = t.env
 
 	stdin, err := cmd.StdinPipe()

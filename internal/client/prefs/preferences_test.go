@@ -14,6 +14,7 @@ func TestPreferencesDefaultAndNormalize(t *testing.T) {
 	if p.Version != 1 {
 		t.Fatalf("Version = %d, want 1", p.Version)
 	}
+	p.Usage.MagpieHosts = []string{"studio"} // found, not set
 	if DifferFromDefaults(p) {
 		t.Fatal("default preferences reported DifferFromDefaults = true")
 	}
@@ -50,6 +51,19 @@ func TestPreferencesDefaultAndNormalize(t *testing.T) {
 	}
 	if !DifferFromDefaults(p) {
 		t.Fatal("modified preferences should differ from defaults")
+	}
+}
+
+// The page of the Usage window that was open is there again the next time.
+func TestUsagePageIsRemembered(t *testing.T) {
+	t.Parallel()
+	for saved, want := range map[string]string{"cost": "cost", " Tokens": "tokens", "limits": "limits", "Magpie": "magpie", "": "limits", "gone": "limits"} {
+		p := Default()
+		p.Usage.Metric = saved
+		NormalizeAll(&p)
+		if p.Usage.Metric != want {
+			t.Errorf("saved %q opens %q, want %q", saved, p.Usage.Metric, want)
+		}
 	}
 }
 

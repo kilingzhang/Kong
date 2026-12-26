@@ -11,21 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
-	"kong/internal/daemonctl"
+	"kong/internal/childproc"
 )
 
 // ErrNoRepo is returned for a folder that is in no repository.
 var ErrNoRepo = errors.New("the folder is in no Git repository")
 
 func run(ctx context.Context, dir, stdin string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	daemonctl.HideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "git", append([]string{"-C", dir}, args...)...)
 	// Variables of whoever started Kong would name another repository.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "GIT_") })
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0")

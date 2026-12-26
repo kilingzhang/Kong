@@ -922,6 +922,9 @@ func (h *worktreeHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element,
 		BottomPad:     opts.BottomPad,
 	})
 }
+func (h *worktreeHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
+	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
+}
 func (h *worktreeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 
 var _ worktreeui.Host = (*worktreeHost)(nil)

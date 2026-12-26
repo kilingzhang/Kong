@@ -121,6 +121,7 @@ type CompactOffsetsState struct {
 	CompactDrawerCloseOffset  ui.Point
 	PhoneRootPopOffset        ui.Point
 	CompactPanePopOffset      ui.Point
+	PanePop                   PanePopDrag
 	CompactSlideOverOffset    ui.Point
 	CompactHeaderSwipeOffset  ui.Point
 	TouchInputActive          bool
@@ -166,6 +167,13 @@ type RightPanelSurface struct {
 	Page     any
 	DevView  any
 	DevMenus any
+}
+
+// PanePopDrag is the swipe back from a pane opened over another on the phone,
+// as it is in this frame: how far it has gone, and whether the pane has left.
+type PanePopDrag struct {
+	X    float32
+	Left bool
 }
 
 // RightPanelPane owns tabs, launcher highlight state, and cached Git PR state for a right panel block.
@@ -440,7 +448,6 @@ type Host interface {
 	OpenExplorerInWorkspace(blockID, rootPath string)
 	OpenPreviewTarget(blockID string, target kit.FilePreviewTarget, projectRoot string)
 	DetachPreviewMedia(blockID string)
-	IsMediaScrubberPreview(blockID string) bool
 
 	GitPanelRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
 	GitPanelRefreshPane(blockID string, force bool)
@@ -487,6 +494,9 @@ type Host interface {
 	BrowserNavigate(page any, rawURL string)
 	BrowserPageTitle(page any) string
 	BrowserPageURL(page any) string
+	// BrowserPageStreams reports whether page is a picture from another
+	// computer, which takes the finger's drags.
+	BrowserPageStreams(page any) bool
 	BrowserRenderPanel(c *ui.Context, page any, opts BrowserRenderOpts) any
 	BrowserFocusAddress(page any)
 	BrowserReloadPage(page any)

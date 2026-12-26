@@ -2,6 +2,7 @@ package agentproto
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strconv"
 )
@@ -265,4 +266,16 @@ func (is Issue) Page(before int64, limit int) Issue {
 // device, T-128 · dev-remote.
 func TaskName(number int64, device string) string {
 	return "T-" + strconv.FormatInt(number, 10) + " · " + device
+}
+
+var taskNameRE = regexp.MustCompile(`^(?i:T)-([1-9]\d{0,8})[ \x{a0}]?·[ \x{a0}]?(\S(?:.*\S)?)$`)
+
+// ParseTaskName reads such a name, when it is all of text.
+func ParseTaskName(text string) (number int64, device string, ok bool) {
+	m := taskNameRE.FindStringSubmatch(text)
+	if m == nil {
+		return 0, "", false
+	}
+	number, err := strconv.ParseInt(m[1], 10, 64)
+	return number, m[2], err == nil
 }

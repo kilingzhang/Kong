@@ -34,7 +34,7 @@ func (a *Controller) renderBotChatEdges(c *ui.Context, rc *chatPaneRenderCtx) {
 	if a.botChatGlass(c) {
 		return // there is no one color to fade into
 	}
-	bg := rc.P.Canvas
+	bg := rc.back
 	edge := func(key string, h, angle float32) ui.Element {
 		return ui.Box(c.Key(key)).Absolute().Left(0).Right(0).Height(h).ZIndex(6).PassThrough().AccessHidden(true).
 			Gradient(bg, bg.Alpha(0), angle)

@@ -11,11 +11,11 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/binmgr"
+	"kong/internal/childproc"
 	"kong/internal/pathfmt"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -474,8 +474,7 @@ func (s *Service) lookupExternalCLILatestVersion(
 	// 2. mise install: query `mise latest <tool>`
 	if cand.Valid && cand.Source == agentproto.BinarySourceMise && cand.MiseBin != "" && cand.MiseTool != "" {
 		probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		cmd := exec.CommandContext(probeCtx, cand.MiseBin, "latest", cand.MiseTool)
-		hideCmdWindow(cmd)
+		cmd := childproc.Command(probeCtx, cand.MiseBin, "latest", cand.MiseTool)
 		cmd.Env = baseEnv
 		cmd.Stdin = nil
 		out, err := cmd.Output()
@@ -677,8 +676,7 @@ func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, r
 		timeout = 15 * time.Second
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
-	cmd := exec.CommandContext(probeCtx, execPath, "--version")
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, execPath, "--version")
 	cmd.Stdin = nil
 	if len(env) > 0 {
 		cmd.Env = replaceOrSetEnv(env, "MISE_OFFLINE", "1")

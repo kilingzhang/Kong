@@ -189,14 +189,7 @@ func (ctl *Controller) showTab(at tab) {
 
 // ghost is a quiet button with an icon and a word; narrow drops the word.
 func (d *pen) ghost(c *ui.Context, key string, ic kit.IconRef, label string, narrow bool) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(26)).Padding(0, 8, 0, 7).Radius(7).Gap(5).AlignItems(ui.Center).Shrink(0).
-		KeepFocus().FocusRing(false).Label(label)
-	if b.Pressed() {
-		b.Background(d.p.Pressed)
-	} else if kit.TouchHover(c, b) {
-		b.Background(d.p.Hover)
-	}
-	return b.Children(func() {
+	return kit.PageGhostButton(c, key, d.p, label, func() {
 		ic.StandardView(c, d.tones.Secondary).Shrink(0)
 		if !narrow {
 			d.line(c, label, kit.FontLabel, kit.WeightMedium, d.tones.Secondary)
@@ -206,25 +199,7 @@ func (d *pen) ghost(c *ui.Context, key string, ic kit.IconRef, label string, nar
 
 // solid is the button of the main action of a place.
 func (d *pen) solid(c *ui.Context, key any, label string, h, font float32, plus bool) ui.Element {
-	p := d.p
-	left := float32(12)
-	if plus {
-		left = 7
-	}
-	b := ui.ButtonBase(c.Key(key)).Height(d.reach(h)).Padding(0, 12, 0, left).Radius(8).Gap(3).Center().Shrink(0).KeepFocus().Label(label).
-		Background(p.Text)
-	if b.Pressed() {
-		b.Opacity(.75)
-	} else if kit.TouchHover(c, b) {
-		b.Opacity(.88)
-	}
-	kit.ApplyTouchPressScale(c, b, .97, d.still)
-	return b.Children(func() {
-		if plus {
-			kit.NewTabIcon.StandardView(c, p.Canvas).Shrink(0)
-		}
-		d.line(c, label, font, kit.WeightStrong, p.Canvas)
-	})
+	return kit.PageSolidButton(c, key, d.p, label, h, font, plus)
 }
 
 // toolbar is the row under the header: what shows on the left, how it shows on

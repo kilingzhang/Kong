@@ -11,10 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"kong/internal/transport/netproxy"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -321,8 +321,7 @@ func runCodexProbeCmd(ctx context.Context, binPath string, args, env []string, t
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, binPath, args...)
-	HideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, binPath, args...)
 	if len(env) > 0 {
 		cmd.Env = env
 	}
@@ -513,8 +512,7 @@ func (s *Service) queryHomebrewLatestVersion(ctx context.Context, brewBin, pkgNa
 	if cask {
 		args = []string{"info", "--json=v2", "--cask", pkgName}
 	}
-	cmd := exec.CommandContext(infoCtx, brewBin, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(infoCtx, brewBin, args...)
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {

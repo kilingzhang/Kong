@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 )
@@ -47,7 +48,7 @@ type agentDaemonFile struct {
 }
 
 type runningLocalHub struct {
-	cmd          *exec.Cmd
+	cmd          *childproc.Cmd
 	cancel       context.CancelFunc
 	done         chan struct{}
 	pid          int
@@ -280,7 +281,7 @@ func (h *LocalHost) spawnHub(ctx context.Context, hubTool ToolPaths, nodePath st
 	}
 
 	procCtx, procCancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(procCtx, nodePath, args...)
+	cmd := childproc.Command(procCtx, nodePath, args...)
 	cmd.Env = env
 	var stderrTail bytes.Buffer
 	cmd.Stderr = &limitedBuffer{buf: &stderrTail, max: 8192}
@@ -470,7 +471,7 @@ func (h *LocalHost) startAgentDaemonLocked(ctx context.Context, entryPath, nodeP
 
 	cctx, cancel := context.WithTimeout(ctx, daemonReadyTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, nodePath, entryPath, "devices", "--json")
+	cmd := childproc.Command(cctx, nodePath, entryPath, "devices", "--json")
 	cmd.Env = daemonEnv
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -532,7 +533,7 @@ func (h *LocalHost) stopAgentDaemonLocked(ctx context.Context) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, nodePath, entry, "daemon", "stop", "--state-dir", h.agentStateDir())
+	cmd := childproc.Command(cctx, nodePath, entry, "daemon", "stop", "--state-dir", h.agentStateDir())
 	cmd.Env = setEnvValue(hostEnv, "AGENT_DEVICE_NO_UPDATE_NOTIFIER", "1")
 	_ = cmd.Run()
 	_ = os.Remove(h.daemonFilePath())
@@ -558,7 +559,7 @@ func (h *LocalHost) runCmd(ctx context.Context, command string, args []string, o
 	} else if p := resolveCommandInEnv(command, env); p != "" {
 		resolvedCmd = p
 	}
-	cmd := exec.CommandContext(cctx, resolvedCmd, args...)
+	cmd := childproc.Command(cctx, resolvedCmd, args...)
 	cmd.Env = env
 	if opts.Stdin != "" {
 		cmd.Stdin = strings.NewReader(opts.Stdin)

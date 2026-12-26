@@ -65,12 +65,11 @@ func lifeGist(tx locales.Messages, e agentchat.BotEntry, trip *agentproto.BotTri
 func (ctl *Controller) renderLifePage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	ctl.loadLife(c, e, st)
 	l := &st.life
-	ui.Column(c).FillWidth().Gap(4).Padding(0, 2).Children(func() {
-		ui.Text(c.Key("bot-life-title"), tx.BotsLife()).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).LineHeight(1.3).TextColor(p.Text)
-		if l.failed {
-			ui.Text(c, tx.BotsLifeFailed()).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
-		}
-	})
+	note := ""
+	if l.failed {
+		note = tx.BotsLifeFailed()
+	}
+	pageHead(c, p, "bot-life-title", tx.BotsLife(), note)
 	if f := l.data.Feeling; f != nil && e.HasLife() {
 		ctl.renderFeeling(c, p, tx, e, l, *f)
 	}
@@ -82,8 +81,7 @@ func (ctl *Controller) renderLifePage(c *ui.Context, p kit.Palette, tx locales.M
 	ctl.renderAlbum(c, p, tx, e, l)
 	ctl.renderPastTrips(c, p, tx, e, l.data.Trips)
 	if len(l.data.Diary) > 0 {
-		ui.Column(c.Key("bot-life-diary")).FillWidth().Gap(1).Children(func() {
-			sectionTitle(c, p, tx.BotsDiary(), "")
+		pagePart{key: "bot-life-diary", title: tx.BotsDiary(), rows: true}.render(c, p, func() {
 			for _, d := range l.data.Diary {
 				row := ctl.memoryRow(c, p, "bot-diary-"+d.Day, kit.JournalIcon, dayName(c, tx, d.Day), d.Line, "").Disabled(e.Offline)
 				kit.BindTouchClick(c, row, func() {
@@ -94,8 +92,7 @@ func (ctl *Controller) renderLifePage(c *ui.Context, p kit.Palette, tx locales.M
 		})
 	}
 	if len(l.data.Traits) > 0 {
-		ui.Column(c.Key("bot-life-traits")).FillWidth().Gap(1).Children(func() {
-			sectionTitle(c, p, tx.BotsGrown(), "")
+		pagePart{key: "bot-life-traits", title: tx.BotsGrown(), rows: true}.render(c, p, func() {
 			for _, t := range l.data.Traits {
 				row := ctl.memoryRow(c, p, "bot-trait-"+t.Day+t.Text, kit.SproutIcon, "", t.Text, dayName(c, tx, t.Day)).Disabled(e.Offline)
 				kit.BindTouchClick(c, row, func() {
@@ -118,8 +115,7 @@ func dayName(c *ui.Context, tx locales.Messages, day string) string {
 
 // renderFeeling says how the Bot is, and lets the user send it to bed.
 func (ctl *Controller) renderFeeling(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, l *lifeState, f agentproto.BotFeeling) {
-	card := ui.Column(c.Key("bot-life-feeling")).FillWidth().Radius(13).Background(p.Text.Alpha(.03)).Border(1, p.Text.Alpha(.07)).Padding(12, 14).Gap(10)
-	card.Children(func() {
+	quietCard(c, "bot-life-feeling").Padding(cardPad).Gap(10).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Baseline).Children(func() {
 			ui.Text(c, moodName(tx, f.Mood)).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine().Shrink(0)
 			ui.Spacer(c)
@@ -157,8 +153,8 @@ func (ctl *Controller) restButton(c *ui.Context, e agentchat.BotEntry, l *lifeSt
 }
 
 func (ctl *Controller) renderLifeSwitch(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
-	ui.Column(c.Key("bot-life-switch")).FillWidth().Padding(0, 2).Gap(4).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).MinHeight(32).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Column(c.Key("bot-life-switch")).FillWidth().Padding(0, pageInset).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).MinHeight(24).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.BotsLifeSwitch()).FontSize(kit.FontBody).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
 			on := e.HasLife()
 			kit.SettingsSwitchKeyed(c.Key("bot-life-on"), &on).Label(tx.BotsLifeSwitch()).Description(tx.BotsLifeNote()).Disabled(e.Offline).OnChange(func() {

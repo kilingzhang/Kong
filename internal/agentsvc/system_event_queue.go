@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// systemEventIDPrefix begins the ID of every waiting notice, which tells it
+// from a message the user queued.
+const systemEventIDPrefix = "sysev"
+
 type pendingSystemEventRecord struct {
 	Event    agentproto.PendingSystemEvent
 	Prompt   string
@@ -98,13 +102,14 @@ func (s *Service) enqueuePendingSystemEvent(
 	}
 
 	opts.Translation = agentproto.TranslationSkip
-	eventID := newID("sysev")
+	eventID := newID(systemEventIDPrefix)
 	rec := pendingSystemEventRecord{
 		Event:    parsePendingSystemEventSummary(eventID, time.Now().UnixMilli(), prompt),
 		Prompt:   prompt,
 		Opts:     opts,
 		Priority: priority,
 	}
+	rec.Event.CanSteer = canSteerSystemEvent(sess, rec)
 	if preBind != nil {
 		// Pre-bind outside queueMu to preserve lock ordering while guaranteeing any
 		// immediate concurrent drain still sees the wake binding.
@@ -229,6 +234,71 @@ func canBatchPendingSystemEvent(rec pendingSystemEventRecord) bool {
 	return true
 }
 
+// canSteerSystemEvent reports whether a waiting notice may join a running
+// turn: what another chat said or brought back. Everything else counts on a
+// turn of its own, and a bot takes its news between turns.
+func canSteerSystemEvent(sess agentproto.Session, rec pendingSystemEventRecord) bool {
+	switch rec.Event.Kind {
+	case agentproto.TurnItemSourceSessionMessage, agentproto.TurnItemSourceSessionWake:
+		return !sess.IsBotChat() && canBatchPendingSystemEvent(rec)
+	}
+	return false
+}
+
+// steerSystemEvent has a waiting notice join the running turn instead of
+// waiting for its end, or starts its turn when none runs. If that fails, the
+// notice goes back to its place.
+func (s *Service) steerSystemEvent(ctx context.Context, sess agentproto.Session, eventID string) (agentproto.SteerQueuedTurnResult, error) {
+	sessionID := sess.ID
+	s.queue.queueMu.Lock()
+	if !s.resourceTurnAllowed(sessionID, "") {
+		s.queue.queueMu.Unlock()
+		return agentproto.SteerQueuedTurnResult{}, agentproto.ErrResourcePaused
+	}
+	cur := s.queue.pendingSysEvents[sessionID]
+	at := slices.IndexFunc(cur, func(rec pendingSystemEventRecord) bool { return rec.Event.ID == eventID })
+	if at < 0 { // its turn came meanwhile
+		s.queue.queueMu.Unlock()
+		return agentproto.SteerQueuedTurnResult{Session: sess, QueuedTurns: s.QueuedTurns(sessionID)}, nil
+	}
+	rec := cur[at]
+	if !rec.Event.CanSteer {
+		s.queue.queueMu.Unlock()
+		return agentproto.SteerQueuedTurnResult{}, errors.New("this notice needs a turn of its own; it runs when the current one ends")
+	}
+	if len(cur) == 1 {
+		delete(s.queue.pendingSysEvents, sessionID)
+	} else {
+		s.queue.pendingSysEvents[sessionID] = slices.Delete(slices.Clone(cur), at, at+1)
+	}
+	s.queue.queueMu.Unlock()
+	threadID := sess.ActiveNativeThreadID()
+	s.emitSystemEventsUpdated(sessionID, threadID)
+
+	updated, turnID, steered, err := s.steerTurn(ctx, agentproto.StartTurnOptions{
+		SessionID: sessionID, Prompt: rec.Prompt, RuntimeMode: rec.Opts.RuntimeMode, SkipTranslation: true,
+	}, true)
+	if err != nil {
+		s.queue.queueMu.Lock()
+		if s.queue.pendingSysEvents == nil {
+			s.queue.pendingSysEvents = make(map[string][]pendingSystemEventRecord)
+		}
+		cur := s.queue.pendingSysEvents[sessionID]
+		s.queue.pendingSysEvents[sessionID] = slices.Insert(slices.Clone(cur), min(at, len(cur)), rec)
+		s.queue.queueMu.Unlock()
+		s.emitSystemEventsUpdated(sessionID, threadID)
+		// The turn it would have waited for may be gone by now.
+		go s.drainNextQueuedTurn(sessionID)
+		return agentproto.SteerQueuedTurnResult{}, err
+	}
+	// The turn that took an ask in answers it.
+	s.noteAskTurnStarted(sessionID, TurnOriginSystem, turnRefsForPrompt(rec.Prompt))
+	s.onQueuedSessionWakeDispatched(eventID)
+	return agentproto.SteerQueuedTurnResult{
+		Session: updated, TurnID: turnID, Steered: steered, QueuedTurns: s.QueuedTurns(sessionID),
+	}, nil
+}
+
 func systemEventBatchCompatible(base, next pendingSystemEventRecord) bool {
 	if !canBatchPendingSystemEvent(base) || !canBatchPendingSystemEvent(next) {
 		return false
@@ -348,8 +418,16 @@ func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Ses
 	return turnID != "", turnID == "" && s.hasQueuedTurns(sessionID), nil
 }
 
-func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentproto.Session, targetID, prompt string, priority bool, askID string) (json.RawMessage, error) {
-	sentPrompt := strings.TrimSpace(prompt)
+// sessionSend is a message for another session.
+type sessionSend struct {
+	prompt   string
+	priority bool
+	steer    bool   // read it within the running turn, not after it
+	askID    string // the ask it carries
+}
+
+func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentproto.Session, targetID string, in sessionSend) (json.RawMessage, error) {
+	sentPrompt := strings.TrimSpace(in.prompt)
 	if sentPrompt == "" {
 		return nil, errors.New("prompt is required when action is \"message\"")
 	}
@@ -360,14 +438,14 @@ func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentpr
 			Title:           firstNonEmptyString(strings.TrimSpace(caller.Title), caller.ID),
 			SourceSessionID: caller.ID,
 			Detail:          strings.TrimSpace(caller.Title),
-			Ref:             askID,
+			Ref:             in.askID,
 			Body:            sentPrompt,
 		})
 	}
 	if agentproto.IsSystemEventPrompt(sentPrompt) {
-		dispatched, _, turnID, pendingCount, err := s.deliverSystemEventTurn(ctx, targetID, sentPrompt, agentproto.TurnOptions{
+		dispatched, eventID, turnID, pendingCount, err := s.deliverSystemEventTurn(ctx, targetID, sentPrompt, agentproto.TurnOptions{
 			Translation: agentproto.TranslationSkip,
-		}, priority, nil)
+		}, in.priority, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -378,25 +456,45 @@ func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentpr
 			"turn_id":    turnID,
 			"queue_len":  pendingCount,
 		}
-		if askID != "" {
+		if in.askID != "" {
 			out["wake_when_done"] = true
+		}
+		if in.steer && !dispatched {
+			s.steerSent(ctx, targetID, eventID, out)
 		}
 		return json.Marshal(out)
 	}
 	res, err := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 		SessionID:       targetID,
 		Prompt:          sentPrompt,
-		Priority:        priority,
+		Priority:        in.priority,
 		SkipTranslation: false,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{
+	out := map[string]any{
 		"session_id": targetID,
 		"action":     "message",
 		"dispatched": res.Dispatched,
 		"turn_id":    res.TurnID,
 		"queue_len":  len(res.QueuedTurns),
-	})
+	}
+	if in.steer && !res.Dispatched && res.Queued != nil {
+		s.steerSent(ctx, targetID, res.Queued.ID, out)
+	}
+	return json.Marshal(out)
+}
+
+// steerSent has a message that was just sent join the running turn, and puts
+// into out how that went. One that cannot join waits like any other.
+func (s *Service) steerSent(ctx context.Context, targetID, queueID string, out map[string]any) {
+	res, err := s.SteerQueuedTurn(ctx, targetID, queueID)
+	out["steered"] = err == nil
+	if err != nil {
+		out["waits_because"] = err.Error()
+		return
+	}
+	out["turn_id"] = res.TurnID
+	out["queue_len"] = len(s.PendingSystemEvents(targetID)) + len(res.QueuedTurns)
 }

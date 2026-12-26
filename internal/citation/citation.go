@@ -567,6 +567,21 @@ func SplitProviderBlock(prompt string) (body string, entries []ProviderEntry, ok
 	return prompt[:open], parsed, true
 }
 
+// OwnWords is what the user wrote themself in a message: its text and their
+// comments, without what they quote or attach.
+func OwnWords(prompt string) string {
+	body, entries, ok := SplitProviderBlock(ExpandForProvider(prompt))
+	if !ok {
+		return prompt
+	}
+	for _, e := range entries {
+		if comment := Comment(e.Citation); comment != "" {
+			body += "\n" + comment
+		}
+	}
+	return body
+}
+
 // FormatProviderBlock reassembles a prompt body and structured citation entries
 // into the canonical provider <assistant_citations> wire representation.
 func FormatProviderBlock(body string, entries []ProviderEntry) string {

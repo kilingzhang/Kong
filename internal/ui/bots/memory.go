@@ -65,14 +65,11 @@ func memoryGist(tx locales.Messages, d agentproto.BotMemoriesResult) string {
 func (ctl *Controller) renderMemoryPage(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	ctl.loadMemory(c, e, st)
 	m := &st.memory
-	ui.Column(c).FillWidth().Gap(4).Padding(0, 2).Children(func() {
-		ui.Text(c.Key("bot-memory-title"), tx.BotsMemory()).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).LineHeight(1.3).TextColor(p.Text)
-		note := tx.BotsMemoryNote(e.Name)
-		if m.failed {
-			note = tx.BotsMemoryFailed()
-		}
-		ui.Text(c, note).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted)
-	})
+	note := tx.BotsMemoryNote(e.Name)
+	if m.failed {
+		note = tx.BotsMemoryFailed()
+	}
+	pageHead(c, p, "bot-memory-title", tx.BotsMemory(), note)
 	if len(m.data.Memories) >= memorySearchFrom || m.query != "" {
 		ctl.renderPageSearch(c, p, tx, pageSearch{key: "bot-memory-search", label: tx.BotsMemorySearch(), placeholder: tx.BotsMemorySearch(), query: &m.query, field: &m.search})
 	}
@@ -94,8 +91,7 @@ func (ctl *Controller) renderMemoryPage(c *ui.Context, p kit.Palette, tx locales
 			return
 		}
 		shown += len(list)
-		ui.Column(c.Key("bot-memory-" + key)).FillWidth().Gap(1).Children(func() {
-			sectionTitle(c, p, title, "")
+		pagePart{key: "bot-memory-" + key, title: title, rows: true}.render(c, p, func() {
 			for _, x := range list {
 				ctl.renderMemory(c, p, tx, e, st, x)
 			}
@@ -107,8 +103,7 @@ func (ctl *Controller) renderMemoryPage(c *ui.Context, p kit.Palette, tx locales
 	if len(people) > 0 {
 		shown += len(people)
 		phone := kit.IsPhoneWorkspace(c)
-		ui.Column(c.Key("bot-memory-people")).FillWidth().Gap(1).Children(func() {
-			sectionTitle(c, p, tx.BotsMemoryPeople(), "")
+		pagePart{key: "bot-memory-people", title: tx.BotsMemoryPeople(), rows: true}.render(c, p, func() {
 			for _, x := range people {
 				row := ctl.memoryRow(c, p, "bot-person-"+x.Name, kit.PersonIcon, x.Name, strings.Join(x.Facts, "\n"), "").Disabled(e.Offline)
 				kit.BindTouchClick(c, row, func() {
@@ -119,7 +114,7 @@ func (ctl *Controller) renderMemoryPage(c *ui.Context, p kit.Palette, tx locales
 		})
 	}
 	if shown == 0 && query != "" {
-		ui.Text(c, tx.BotsMemoryNoMatch()).FontSize(kit.FontBody).TextColor(p.Tertiary).Padding(0, 2)
+		ui.Text(c, tx.BotsMemoryNoMatch()).FontSize(kit.FontBody).TextColor(p.Tertiary).Padding(0, pageInset)
 	}
 }
 
@@ -153,26 +148,21 @@ func (ctl *Controller) memoryRow(c *ui.Context, p kit.Palette, key string, icon 
 	if label == "" {
 		label = text
 	}
-	el := ui.ButtonBase(c.Key(key)).Row().FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 32)).Radius(10).Padding(7, 6).Gap(10).AlignItems(ui.Start).Label(label)
-	if el.Pressed() {
-		el.Background(p.Pressed)
-	} else if kit.TouchHover(c, el) {
-		el.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, el)
-	el.Children(func() {
-		ui.Box(c).Size(15, 18).Center().Shrink(0).Children(func() { icon.DrawView(c, 13, p.Tertiary, 0, true) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+	return ctl.quietRow(c, p, key, icon, p.Tertiary, func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			tone := p.Text
 			if title != "" {
-				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+				lineOf(c, rowLine, func() {
+					ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+				})
 				tone = p.Muted
 			}
-			ui.Text(c, text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(tone)
+			if text != "" {
+				ui.Text(c, text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(tone)
+			}
 			if when != "" {
-				ui.Text(c, when).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine()
+				lineOf(c, rowNote, func() { ui.Text(c, when).FontSize(kit.FontLabel).TextColor(p.Tertiary).SingleLine() })
 			}
 		})
-	})
-	return el
+	}).Label(label)
 }

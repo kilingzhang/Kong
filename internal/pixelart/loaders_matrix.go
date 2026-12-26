@@ -9,24 +9,51 @@ import (
 )
 
 func matrixLoaderInterval() time.Duration {
-	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+	if onPhone {
 		return 50 * time.Millisecond
 	}
 	return 33 * time.Millisecond
 }
 
-type matrixEvalFunc func(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32)
+const onPhone = runtime.GOOS == "ios" || runtime.GOOS == "android"
 
-func renderLEDMatrixLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool, staticMs int64, eval matrixEvalFunc) ui.Element {
+// loopAt returns where in its period a sprite is that moves on every step, and
+// asks for its next one. A Mac plays the whole period by itself where the window
+// can hand it one (Painter.AnimationLoop), so that a sprite costs nothing while
+// it goes on. The MyGo that go.mod names cannot yet.
+func loopAt(pt *ui.Painter, period, step time.Duration) time.Duration {
+	type looper interface {
+		AnimationLoop(period time.Duration, fps float32) time.Duration
+	}
+	if l, ok := any(pt).(looper); ok && !onPhone {
+		return l.AnimationLoop(period, float32(time.Second)/float32(step))
+	}
+	pt.After(step)
+	at := time.Duration(pt.Now().UnixNano() % int64(period))
+	if at < 0 {
+		at += period
+	}
+	return at
+}
+
+// matrixLoader is what a 7x7 LED matrix loader shows at each moment.
+type matrixLoader struct {
+	// periodMs is how long it takes to be where it began.
+	periodMs int64
+	// stillMs is the moment it stands at where nothing may move.
+	stillMs int64
+	at      func(ms int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32)
+}
+
+func renderLEDMatrixLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool, loader matrixLoader) ui.Element {
 	animate := !disableMotion && !c.Instant() && !c.WindowHidden()
 	el := ui.Box(c).Size(size, size).Shrink(0).IgnoreInput(true).AccessHidden(true)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		nowMs := staticMs
+		ms := loader.stillMs
 		if animate {
-			nowMs = pt.Now().UnixMilli()
-			pt.After(matrixLoaderInterval())
+			ms = loopAt(pt, time.Duration(loader.periodMs)*time.Millisecond, matrixLoaderInterval()).Milliseconds()
 		}
-		levels, bx, by, bloomStrength := eval(nowMs)
+		levels, bx, by, bloomStrength := loader.at(ms)
 		if disableMotion {
 			bloomStrength *= 0.65
 		}
@@ -73,49 +100,49 @@ func wrapAngleDiff(a, b float64) float64 {
 // RenderMatrixEmbersLoader renders a 7x7 LED matrix with drifting organic ember
 // clouds punctuated by crisp neural ignition sparks.
 func RenderMatrixEmbersLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 1420, matrixEmbersLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixEmbers)
 }
 
 // RenderMatrixDiamondLoader renders a 7x7 LED matrix emitting a crisp Manhattan
 // diamond pulse from the center with a calm resting pause between pulses.
 func RenderMatrixDiamondLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 620, matrixDiamondLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixDiamond)
 }
 
 // RenderMatrixBreathLoader renders a 7x7 LED matrix with a smooth Euclidean ring
 // expanding to the perimeter and contracting back into the center core.
 func RenderMatrixBreathLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 1100, matrixBreathLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixBreath)
 }
 
 // RenderMatrixArcsLoader renders a 7x7 LED matrix with twin symmetric circular arcs
 // sweeping between top and bottom arches around a pulsing center pivot.
 func RenderMatrixArcsLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 750, matrixArcsLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixArcs)
 }
 
 // RenderMatrixPerimeterLoader renders a 7x7 LED matrix with a clockwise comet
 // racing around the outer border and a synchronized center core heartbeat.
 func RenderMatrixPerimeterLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 400, matrixPerimeterLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixPerimeter)
 }
 
 // RenderMatrixArrowLoader renders a 7x7 LED matrix with a horizontal impulse
 // entering from the left and blooming into a glowing rightward arrow.
 func RenderMatrixArrowLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 960, matrixArrowLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixArrow)
 }
 
 // RenderMatrixFigure8Loader renders a 7x7 LED matrix with a comet weaving a smooth
 // vertical Figure-8 Lissajous ribbon through the center.
 func RenderMatrixFigure8Loader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 340, matrixFigure8Levels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixFigure8)
 }
 
 // RenderMatrixGliderLoader renders a 7x7 LED matrix stepping Conway's Game of Life
 // 5-cell glider diagonally across a toroidal grid with phosphor afterglow.
 func RenderMatrixGliderLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 990, matrixGliderLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixGlider)
 }
 
 var emberSparkSites = [12][2]int{
@@ -124,14 +151,22 @@ var emberSparkSites = [12][2]int{
 	{1, 2}, {3, 1}, {4, 3}, {2, 4},
 }
 
+const (
+	emberSparkMs = 310
+	embersMs     = 48 * emberSparkMs // each of the twelve sites sparks four times
+)
+
+var matrixEmbers = matrixLoader{periodMs: embersMs, stillMs: 1420, at: matrixEmbersLevels}
+
 func matrixEmbersLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
-	t := float64(nowMs) / 1000.0
+	// The embers drift around the middle a whole number of times in the period.
+	t := 2 * math.Pi * float64(nowMs) / embersMs
 	blobs := [3]struct {
 		x, y, amp, invVar float64
 	}{
-		{3.0 + 1.95*math.Sin(t*1.55+0.2), 3.0 + 1.85*math.Cos(t*1.23+0.8), 0.58, 1.0 / 1.75},
-		{3.0 + 2.05*math.Cos(t*1.11+2.1), 3.0 + 1.95*math.Sin(t*1.71+1.3), 0.52, 1.0 / 1.55},
-		{3.0 + 1.65*math.Sin(t*2.07+4.0), 3.0 + 1.75*math.Sin(t*1.41+0.5), 0.48, 1.0 / 1.40},
+		{3.0 + 1.95*math.Sin(t*4+0.2), 3.0 + 1.85*math.Cos(t*3+0.8), 0.58, 1.0 / 1.75},
+		{3.0 + 2.05*math.Cos(t*2+2.1), 3.0 + 1.95*math.Sin(t*4+1.3), 0.52, 1.0 / 1.55},
+		{3.0 + 1.65*math.Sin(t*5+4.0), 3.0 + 1.75*math.Sin(t*3+0.5), 0.48, 1.0 / 1.40},
 	}
 
 	for row := 0; row < 7; row++ {
@@ -147,8 +182,7 @@ func matrixEmbersLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloo
 		}
 	}
 
-	const sparkStepMs = 310.0
-	stepF := float64(nowMs) / sparkStepMs
+	stepF := float64(nowMs) / emberSparkMs
 	stepIdx := int(math.Floor(stepF))
 	stepFrac := float32(stepF - math.Floor(stepF))
 
@@ -181,6 +215,8 @@ func matrixEmbersLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloo
 	bx, by, bs := matrixCentroidBloom(levels, 0.72)
 	return levels, bx, by, bs
 }
+
+var matrixDiamond = matrixLoader{periodMs: 1800, stillMs: 620, at: matrixDiamondLevels}
 
 func matrixDiamondLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 1800.0
@@ -226,6 +262,8 @@ func matrixDiamondLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, blo
 	return levels, 0.5, 0.5, clamp01(0.28 + 0.62*maxV)
 }
 
+var matrixBreath = matrixLoader{periodMs: 2200, stillMs: 1100, at: matrixBreathLevels}
+
 func matrixBreathLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 2200.0
 	theta := 2.0 * math.Pi * positiveModFloat(float64(nowMs), periodMs) / periodMs
@@ -247,6 +285,8 @@ func matrixBreathLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloo
 	}
 	return levels, 0.5, 0.5, clamp01(0.45 + 0.45*float32(breath))
 }
+
+var matrixArcs = matrixLoader{periodMs: 1500, stillMs: 750, at: matrixArcsLevels}
 
 func matrixArcsLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 1500.0
@@ -291,6 +331,8 @@ var perimeterLoop7x7 = [24][2]int{
 	{5, 6}, {4, 6}, {3, 6}, {2, 6}, {1, 6}, {0, 6},
 	{0, 5}, {0, 4}, {0, 3}, {0, 2}, {0, 1},
 }
+
+var matrixPerimeter = matrixLoader{periodMs: 1600, stillMs: 400, at: matrixPerimeterLevels}
 
 func matrixPerimeterLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 1600.0
@@ -342,6 +384,8 @@ func matrixPerimeterLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, b
 	return levels, bx, by, bs
 }
 
+var matrixArrow = matrixLoader{periodMs: 1500, stillMs: 960, at: matrixArrowLevels}
+
 func matrixArrowLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 1500.0
 	p := positiveModFloat(float64(nowMs), periodMs) / periodMs
@@ -382,6 +426,8 @@ func matrixArrowLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloom
 	bx, by, bs := matrixCentroidBloom(levels, 0.75)
 	return levels, bx, by, bs
 }
+
+var matrixFigure8 = matrixLoader{periodMs: 2000, stillMs: 340, at: matrixFigure8Levels}
 
 func matrixFigure8Levels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 2000.0
@@ -439,6 +485,8 @@ func gliderMaskAtGen(gen int) (mask [7][7]bool) {
 	}
 	return mask
 }
+
+var matrixGlider = matrixLoader{periodMs: 28 * 165, stillMs: 990, at: matrixGliderLevels}
 
 func matrixGliderLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const stepMs = 165.0

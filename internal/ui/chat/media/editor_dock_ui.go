@@ -384,10 +384,17 @@ func (ctr *Controller) RenderEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, 
 		pillBorder: ui.RGBA(255, 255, 255, 0.14), sepCol: ui.RGBA(255, 255, 255, 0.14),
 	}
 
+	left := false
 	dialog := ui.DialogBase(c.Key("kong-image-editor"), &st.Open, func(backdrop, panel ui.Element) {
 		if isPhone {
-			backdrop.Background(ui.RGB(8, 9, 13)).Padding(topPad, sidePadR, botPad, sidePadL)
-			panel.Column().FillWidth().FillHeight().Gap(6).AlignItems(ui.Center).Label(tx.AgentImageEditorTitle())
+			backdrop.Background(ui.RGB(8, 9, 13))
+			panel.Column().Fill().Padding(topPad, sidePadR, botPad, sidePadL).Background(ui.RGB(8, 9, 13)).
+				Gap(6).AlignItems(ui.Center).Label(tx.AgentImageEditorTitle())
+			if st.untouched() {
+				// Beside the picture, whose crop handles and pens start at
+				// its own edge.
+				left = kit.BackSwipe{Offset: &st.swipe, Edge: editorSwipeEdge}.FollowOver(c, backdrop, panel, 1)
+			}
 		} else {
 			backdrop.Background(ui.RGBA(8, 9, 13, 0.88)).Center().Padding(topPad, sidePadR, botPad, sidePadL)
 			panel.Column().Width(panelW).MaxWidthPercent(98).Gap(10).AlignItems(ui.Center).Label(tx.AgentImageEditorTitle())
@@ -434,6 +441,11 @@ func (ctr *Controller) RenderEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, 
 		})
 	})
 
+	if left {
+		kit.PlayTouchHapticLight(c)
+		ctr.CloseEditor()
+		return
+	}
 	if dialog.Dismissed() {
 		if st.TextEdit.EditingText {
 			st.Open = true

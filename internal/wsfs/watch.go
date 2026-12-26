@@ -64,6 +64,7 @@ type leaseWatcher struct {
 	attachmentID string
 	rootPath     string
 	watcher      *fsnotify.Watcher
+	queue        *eventQueue
 	git          *gitWatch
 	gen          atomic.Uint64
 	// sent is the generation of the newest report. A ping carries it: one
@@ -124,6 +125,7 @@ func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string) (*leas
 		attachmentID:  attachmentID,
 		rootPath:      rootPath,
 		watcher:       w,
+		queue:         newEventQueue(),
 		git:           git,
 		watchedDirs:   make(map[string]struct{}),
 		files:         newWatchedFiles(),
@@ -137,6 +139,9 @@ func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string) (*leas
 	}
 	lw.gen.Store(1)
 	lw.sent.Store(1)
+	// Reports are taken from the first watch on: files that change during this
+	// first walk would hold it up for good on Windows, see eventQueue.
+	go lw.queue.fill(w)
 	_ = lw.addDirTree(rootPath)
 	for _, extraDir := range initialDirs {
 		if strings.TrimSpace(extraDir) != "" {
@@ -330,8 +335,6 @@ func (lw *leaseWatcher) run() {
 	pingTicker := time.NewTicker(pingHeartbeatPeriod)
 	defer pingTicker.Stop()
 
-	queue := newEventQueue()
-	go queue.fill(lw.watcher)
 	gitReady := lw.git.queue.ready
 	for {
 		select {
@@ -340,8 +343,8 @@ func (lw *leaseWatcher) run() {
 				gitReady = nil
 			}
 			lw.noteChanges(lw.git.reported())
-		case _, ok := <-queue.ready:
-			events, lost, troubled := queue.take()
+		case _, ok := <-lw.queue.ready:
+			events, lost, troubled := lw.queue.take()
 			for _, ev := range events {
 				lw.handleFSEvent(ev)
 			}

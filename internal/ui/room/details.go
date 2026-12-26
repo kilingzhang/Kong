@@ -24,7 +24,7 @@ func (v *view) details(c *ui.Context) {
 			close := v.iconButton(c, "room-details-close", kit.CloseIcon, tx.RoomDetailsClose(), false)
 			close.OnClick(func() { st.shown.details = false })
 		})
-		ui.Scroll(c.Key("room-details-scroll-" + v.args.BlockID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		ui.Scroll(c.Key("room-details-scroll-" + v.args.BlockID)).TrackScroll(&st.detailsScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			v.selectable(c, ui.Column(c.Key("text")).FillWidth().Padding(4, 16, 20, 16).Gap(18)).Children(func() {
 				v.waitsSection(c)
 				v.section(c, "goal", tx.RoomGoal(), func() { v.markdown(c, keepLines(v.e.Goal, true), p.Text, kit.FontBody, 0) })

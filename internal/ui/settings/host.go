@@ -22,6 +22,8 @@ type ContextActionItem struct {
 	Icon        *kit.IconRef
 	Destructive bool
 	Separator   bool
+	Checked     bool
+	Disabled    bool
 	Run         func()
 }
 
@@ -352,7 +354,6 @@ type Host interface {
 
 	// Scheduled Tasks
 	ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot
-	SetScheduledTasksError(serverID, errMsg string)
 	ScheduledTasksServerIDs() []string
 	// ScheduledTasksAway names the computers that are not connected now.
 	ScheduledTasksAway() []string
@@ -405,6 +406,8 @@ type Host interface {
 	ServerLabel(serverID string) string
 	SessionCopyID(sess agentproto.Session) string
 	AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []ContextActionItem)
+	// AttachMenuButtonLazy has a button open such a menu.
+	AttachMenuButtonLazy(c *ui.Context, p kit.Palette, button ui.Element, key, title string, build func() []ContextActionItem)
 	RenderProjectMonogram(c *ui.Context, opts ProjectMonogramOpts)
 	ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string)
 	UnarchiveSessions(ids []string)

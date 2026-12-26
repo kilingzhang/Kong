@@ -1,280 +1,172 @@
 package settings
 
 import (
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
-func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) []agentproto.Project {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	d.DevicePlacement.SelectHost(d.ServerID)
-	hostLabel := ""
-	if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
-		hostLabel = s.SettingsTargetLabel(tx, d.ServerID)
-	}
-	s.schedEditorField(c, p, tx.RunElsewhereRunsOn(), func() {
-		kit.RenderDevicePlacementField(c, "sched-ed-placement", p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
-			HostLabel: hostLabel, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: st.EditorUI.EditorSaving,
-		})
-	})
-	s.syncScheduledTaskModelDevice(d)
-	serverIDs := s.host.ScheduledTasksServerIDs()
-	if curSID := kit.NormalizeServerID(d.ServerID); curSID != "" && !slices.Contains(serverIDs, curSID) {
-		serverIDs = append(serverIDs, curSID)
-	}
-	if len(serverIDs) > 1 {
-		var srvOpts []kit.SelectOption
-		for _, sid := range serverIDs {
-			srvOpts = append(srvOpts, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(tx, sid)})
+// fields are where the task runs and with what.
+func (e *editorPen) fields(c *ui.Context) {
+	s, d, tx := e.s, e.draft, e.tx
+	projs := s.scheduledTaskProjects(d)
+	e.field(c, tx.SchedTaskFieldProject(), func() {
+		if len(projs) == 0 {
+			ui.Text(c, tx.SchedTaskErrNoProjects()).FontSize(kit.FontLabel).TextColor(e.p.Danger).Selectable()
+			return
 		}
-		s.schedEditorField(c, p, tx.SchedTaskFieldSavedOn(), func() {
-			sel := kit.SettingsSelect(c.Key("sched-ed-server"), &d.ServerID, srvOpts).
-				Label(tx.SchedTaskFieldSavedOn()).FillWidth().Disabled(d.EditingID != "" || st.EditorUI.EditorSaving)
-			sel.OnChange(func() {
-				d.DevicePlacement.SelectHost(d.ServerID)
-				projs := s.host.ProjectsOnServer(d.ServerID)
-				d.ProjectID = ""
-				if len(projs) > 0 {
-					_, d.ProjectID = kit.SplitServerEntityID(projs[0].ID)
-				}
-				d.SessionID = ""
-				d.Model = ""
-				d.Effort = ""
-				d.ServiceTier = ""
-				st.EditorUI.Picker.Close()
-				s.host.EnsureScheduledTaskModelCatalogsAsync(d.ServerID)
-			})
-		})
-	}
-
-	s.schedEditorField(c, p, tx.SchedTaskFieldName(), func() {
-		kit.SettingsTextField(c, "sched-ed-title", &d.Title, tx.SchedTaskFieldName(), tx.SchedTaskFieldNamePlaceholder(), 0).
-			FillWidth().Disabled(st.EditorUI.EditorSaving)
+		options := make([]kit.SelectOption, len(projs))
+		for i, proj := range projs {
+			_, id := kit.SplitServerEntityID(proj.ID)
+			options[i] = kit.SelectOption{Value: id, Label: s.host.ProjectDisplayName(tx, proj)}
+		}
+		kit.SettingsSelect(c.Key("sched-ed-project"), &d.ProjectID, options).Label(tx.SchedTaskFieldProject()).FillWidth().Disabled(e.off).
+			OnChange(func() { d.SessionID = "" })
 	})
+	e.chat(c)
+	e.agent(c, projs)
+	e.field(c, tx.RunElsewhereRunsOn(), func() {
+		host := ""
+		if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
+			host = s.SettingsTargetLabel(tx, d.ServerID)
+		}
+		kit.RenderDevicePlacementField(c, "sched-ed-placement", e.p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
+			HostLabel: host, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: e.off,
+		})
+	})
+	e.folder(c)
+	e.field(c, tx.SchedTaskFieldIssue(), func() {
+		s.host.RenderScheduleIssueField(c, c.Theme(), e.p, ScheduleIssueField{
+			Issue: d.Issue, ProjectID: s.scheduledTaskProjectID(d), Disabled: e.off,
+			Set: func(i *agentproto.ScheduledIssue) { d.Issue = i },
+		})
+	})
+}
 
-	threadModeOpts := []kit.SelectOption{
-		{Value: agentproto.ScheduledThreadModeNewThread, Label: tx.SchedTaskThreadModeNew()},
-		{Value: agentproto.ScheduledThreadModeContinue, Label: tx.SchedTaskThreadModeContinue()},
-		{Value: agentproto.ScheduledThreadModeFreshSession, Label: tx.SchedTaskThreadModeFresh()},
-	}
-	s.schedEditorField(c, p, tx.SchedTaskFieldDestination(), func() {
-		sel := kit.SettingsSelect(c.Key("sched-ed-thread-mode"), &d.ThreadMode, threadModeOpts).
-			Label(tx.SchedTaskFieldDestination()).FillWidth().Disabled(st.EditorUI.EditorSaving)
-		sel.OnChange(func() {
+// chat picks whether the runs go on in one chat, and in which.
+func (e *editorPen) chat(c *ui.Context) {
+	d, tx := e.draft, e.tx
+	e.field(c, tx.SchedTaskFieldDestination(), func() {
+		kit.SettingsSelect(c.Key("sched-ed-thread-mode"), &d.ThreadMode, []kit.SelectOption{
+			{Value: agentproto.ScheduledThreadModeNewThread, Label: tx.SchedTaskThreadModeNew()},
+			{Value: agentproto.ScheduledThreadModeContinue, Label: tx.SchedTaskThreadModeContinue()},
+			{Value: agentproto.ScheduledThreadModeFreshSession, Label: tx.SchedTaskThreadModeFresh()},
+		}).Label(tx.SchedTaskFieldDestination()).FillWidth().Disabled(e.off).OnChange(func() {
 			if d.ThreadMode == agentproto.ScheduledThreadModeNewThread {
 				d.SessionID = ""
 			}
 		})
 	})
-
-	if d.ThreadMode != agentproto.ScheduledThreadModeNewThread {
-		sessList := s.host.DestinationSessionsForProject(s.scheduledTaskProjectID(d))
-		sessOpts := make([]kit.SelectOption, 0, len(sessList)+1)
-		sessOpts = append(sessOpts, kit.SelectOption{Value: "", Label: tx.SchedTaskThreadCreateOnFirstRun()})
-		for _, sess := range sessList {
-			_, rawSID := kit.SplitServerEntityID(sess.ID)
-			lbl := strings.TrimSpace(sess.Title)
-			if lbl == "" {
-				lbl = tx.AgentUntitledSession()
-			} else {
-				lbl = cleanAgentLabel(lbl)
-			}
-			sessOpts = append(sessOpts, kit.SelectOption{Value: rawSID, Label: lbl})
+	if d.ThreadMode == agentproto.ScheduledThreadModeNewThread {
+		return
+	}
+	options := []kit.SelectOption{{Label: tx.SchedTaskThreadCreateOnFirstRun()}}
+	for _, sess := range e.s.host.DestinationSessionsForProject(e.s.scheduledTaskProjectID(d)) {
+		_, id := kit.SplitServerEntityID(sess.ID)
+		name := cleanAgentLabel(strings.TrimSpace(sess.Title))
+		if name == "" {
+			name = tx.AgentUntitledSession()
 		}
-		s.schedEditorField(c, p, tx.SchedTaskFieldThread(), func() {
-			kit.SettingsSelect(c.Key("sched-ed-thread"), &d.SessionID, sessOpts).
-				Label(tx.SchedTaskFieldThread()).FillWidth().Disabled(st.EditorUI.EditorSaving)
+		options = append(options, kit.SelectOption{Value: id, Label: name})
+	}
+	e.field(c, tx.SchedTaskFieldThread(), func() {
+		kit.SettingsSelect(c.Key("sched-ed-thread"), &d.SessionID, options).Label(tx.SchedTaskFieldThread()).FillWidth().Disabled(e.off)
+	})
+}
+
+// agent picks the model and the permissions. A chat that is there already has
+// its own.
+func (e *editorPen) agent(c *ui.Context, projs []agentproto.Project) {
+	s, d := e.s, e.draft
+	bound := d.ThreadMode != agentproto.ScheduledThreadModeNewThread && d.SessionID != ""
+	if (bound || e.off) && e.ed.Picker.Open {
+		e.ed.Picker.Close()
+	}
+	serverID, cwd := s.scheduledTaskAgentServerID(d), scheduledTaskResolvedCwd(d, projs)
+	if folder, _ := kit.SplitServerEntityID(s.scheduledTaskProjectID(d)); serverID != kit.NormalizeServerID(folder) {
+		cwd = "" // the folder is on the project's computer
+	}
+	ui.Column(c.Key("agent")).FillWidth().Gap(6).Shrink(0).Children(func() {
+		s.RenderModelRuntimeFields(c, e.p, e.tx, kit.ModelRuntimeFieldsOpts{
+			Key: "sched-ed", ServerID: serverID, Cwd: cwd,
+			Engine: &d.Engine, Model: &d.Model, Effort: &d.Effort, ServiceTier: &d.ServiceTier, RuntimeMode: &d.RuntimeMode,
+			Picker: &e.ed.Picker, Disabled: e.off || bound,
+		})
+		if bound {
+			e.hint(c, e.tx.SchedTaskBoundModelHint())
+		}
+	})
+}
+
+// folder picks the copy of the project that new chats work in.
+func (e *editorPen) folder(c *ui.Context) {
+	d, tx := e.draft, e.tx
+	e.field(c, tx.SchedTaskFieldWorkspace(), func() {
+		kit.SettingsSelect(c.Key("sched-ed-workspace"), &d.WorkspaceMode, []kit.SelectOption{
+			{Value: agentproto.ScheduledWorkspaceWorktree, Label: tx.SchedTaskWorkspaceWorktree()},
+			{Value: agentproto.ScheduledWorkspaceRoot, Label: tx.SchedTaskWorkspaceRoot()},
+			{Value: agentproto.ScheduledWorkspaceExistingWorktree, Label: tx.SchedTaskWorkspaceExisting()},
+		}).Label(tx.SchedTaskFieldWorkspace()).FillWidth().Disabled(e.off)
+	})
+	switch d.WorkspaceMode {
+	case agentproto.ScheduledWorkspaceWorktree:
+		e.field(c, tx.SchedTaskFieldBaseBranch(), func() {
+			kit.SettingsTextField(c, "sched-ed-base-ref", &d.BaseRef, tx.SchedTaskFieldBaseBranch(), tx.SchedTaskFieldBaseBranchPlaceholder(), 0).FillWidth().Disabled(e.off)
+			ui.Row(c).FillWidth().MinHeight(26).Gap(8).AlignItems(ui.Center).Children(func() {
+				e.text(c, tx.SchedTaskFieldStartFromOrigin(), kit.FontLabel, kit.WeightRegular, e.secondary).Grow(1).MinWidth(0)
+				kit.SettingsSwitchKeyed(c.Key("sched-ed-start-origin"), &d.StartFromOrigin).Label(tx.SchedTaskFieldStartFromOrigin()).Disabled(e.off).Shrink(0)
+			})
+		})
+	case agentproto.ScheduledWorkspaceExistingWorktree:
+		e.field(c, tx.SchedTaskFieldCheckoutPath(), func() {
+			box := kit.SettingsTextField(c, "sched-ed-checkout-path", &d.CheckoutPath, tx.SchedTaskFieldCheckoutPath(), tx.SchedTaskFieldCheckoutPathPlaceholder(), 0).FillWidth().Disabled(e.off)
+			e.wrong(draftCheckout, box)
+			e.here(draftCheckout, box)
 		})
 	}
+}
 
-	projs := s.scheduledTaskProjects(d)
-	var projOpts []kit.SelectOption
+func scheduledTaskResolvedCwd(d *ScheduledTaskDraft, projs []agentproto.Project) string {
+	if checkout := strings.TrimSpace(d.CheckoutPath); d.WorkspaceMode == agentproto.ScheduledWorkspaceExistingWorktree && checkout != "" {
+		return checkout
+	}
 	for _, proj := range projs {
-		_, rawPID := kit.SplitServerEntityID(proj.ID)
-		projOpts = append(projOpts, kit.SelectOption{Value: rawPID, Label: s.host.ProjectDisplayName(tx, proj)})
-	}
-	wsOpts := schedEditorWorkspaceOptions(tx)
-	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			s.schedEditorField(c, p, tx.SchedTaskFieldProject(), func() {
-				if len(projOpts) == 0 {
-					ui.Text(c, tx.SchedTaskErrNoProjects()).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-				} else {
-					sel := kit.SettingsSelect(c.Key("sched-ed-project"), &d.ProjectID, projOpts).
-						Label(tx.SchedTaskFieldProject()).FillWidth().Disabled(st.EditorUI.EditorSaving)
-					sel.OnChange(func() {
-						d.SessionID = ""
-					})
-				}
-			})
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			s.schedEditorField(c, p, tx.SchedTaskFieldWorkspace(), func() {
-				kit.SettingsSelect(c.Key("sched-ed-workspace"), &d.WorkspaceMode, wsOpts).
-					Label(tx.SchedTaskFieldWorkspace()).FillWidth().Disabled(st.EditorUI.EditorSaving)
-			})
-		})
-	})
-
-	s.renderSchedEditorWorkspaceDetails(c, p, tx)
-	s.schedEditorField(c, p, tx.SchedTaskFieldIssue(), func() {
-		s.host.RenderScheduleIssueField(c, t, p, ScheduleIssueField{
-			Issue: d.Issue, ProjectID: s.scheduledTaskProjectID(d), Disabled: st.EditorUI.EditorSaving,
-			Set: func(i *agentproto.ScheduledIssue) { d.Issue = i },
-		})
-	})
-	s.renderSchedEditorPromptField(c, t, p, tx)
-	return projs
-}
-
-func schedEditorWorkspaceOptions(tx locales.Messages) []kit.SelectOption {
-	return []kit.SelectOption{
-		{Value: agentproto.ScheduledWorkspaceWorktree, Label: tx.SchedTaskWorkspaceWorktree()},
-		{Value: agentproto.ScheduledWorkspaceRoot, Label: tx.SchedTaskWorkspaceRoot()},
-		{Value: agentproto.ScheduledWorkspaceExistingWorktree, Label: tx.SchedTaskWorkspaceExisting()},
-	}
-}
-
-// renderSchedEditorWorkspaceDetails asks for the base branch of a new
-// worktree or the path of an existing checkout.
-func (s *Controller) renderSchedEditorWorkspaceDetails(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	if d.WorkspaceMode == agentproto.ScheduledWorkspaceWorktree {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				s.schedEditorField(c, p, tx.SchedTaskFieldBaseBranch(), func() {
-					kit.SettingsTextField(c, "sched-ed-base-ref", &d.BaseRef, tx.SchedTaskFieldBaseBranch(), tx.SchedTaskFieldBaseBranchPlaceholder(), 0).
-						FillWidth().Disabled(st.EditorUI.EditorSaving)
-				})
-			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Height(28).Shrink(0).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldStartFromOrigin()).FontSize(kit.FontLabel).TextColor(p.Text)
-				kit.SettingsSwitchKeyed(c.Key("sched-ed-start-origin"), &d.StartFromOrigin).
-					Label(tx.SchedTaskFieldStartFromOrigin()).Disabled(st.EditorUI.EditorSaving)
-			})
-		})
-	} else if d.WorkspaceMode == agentproto.ScheduledWorkspaceExistingWorktree {
-		s.schedEditorField(c, p, tx.SchedTaskFieldCheckoutPath(), func() {
-			kit.SettingsTextField(c, "sched-ed-checkout-path", &d.CheckoutPath, tx.SchedTaskFieldCheckoutPath(), tx.SchedTaskFieldCheckoutPathPlaceholder(), 0).
-				FillWidth().Disabled(st.EditorUI.EditorSaving)
-		})
-	}
-}
-
-func (s *Controller) renderSchedEditorPromptField(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	_, _, cardColor, searchBg, _, _, _, _ := kit.SettingsSurfacesFor(t)
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	s.schedEditorField(c, p, tx.SchedTaskFieldPrompt(), func() {
-		areaBg := searchBg
-		areaBorder := t.Text.Alpha(.18)
-		if !t.Dark {
-			areaBg = cardColor.Mix(t.Text, .028)
-			areaBorder = t.Text.Alpha(.20)
+		if _, id := kit.SplitServerEntityID(proj.ID); id == d.ProjectID {
+			return proj.RootPath
 		}
-		ta := ui.TextAreaBase(c.Key("sched-ed-prompt"), &d.Prompt).
-			Label(tx.SchedTaskFieldPrompt()).
-			Placeholder(tx.SchedTaskFieldPromptPlaceholder()).
-			FillWidth().MinHeight(86).MaxHeight(170).Padding(8, 10).Radius(8).
-			FontSize(kit.FontBody).TextColor(p.Text).Background(areaBg).Border(1, areaBorder).
-			Disabled(st.EditorUI.EditorSaving)
-		if ta.Focused() {
-			ta.Border(1.25, t.Accent.Alpha(.65))
-		}
-	})
+	}
+	return ""
 }
 
-func (s *Controller) renderSchedEditorModelAndRuntimeRow(c *ui.Context, _ *ui.Theme, p kit.Palette, tx locales.Messages, projs []agentproto.Project) {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	boundToExisting := d.ThreadMode != agentproto.ScheduledThreadModeNewThread && d.SessionID != ""
-	controlsDisabled := st.EditorUI.EditorSaving || boundToExisting
-	if controlsDisabled && st.EditorUI.Picker.Open {
-		st.EditorUI.Picker.Close()
+// scheduledTaskAgentServerID returns the computer that runs the task's agent,
+// whose agents and models the editor offers.
+func (s *Controller) scheduledTaskAgentServerID(d *ScheduledTaskDraft) string {
+	if gw, target := s.host.GWMgr(), d.DevicePlacement.Target(); gw != nil && target != "" {
+		return gw.ServerIDForDevice(target)
 	}
-	s.renderScheduledTaskModelAndRuntimeRow(c, p, tx, st, projs, controlsDisabled)
-	if boundToExisting {
-		ui.Text(c, tx.SchedTaskBoundModelHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-	}
+	return kit.NormalizeServerID(d.ServerID)
 }
 
-func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	_, _, _, mMotion, _ := s.host.AppearanceMirrors()
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.SchedTaskFieldSchedule()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-			prevMode := d.ScheduleModeIdx
-			seg := kit.SettingsSegmented(c, "sched-ed-mode-seg", kit.MotionMode(*mMotion), &d.ScheduleModeIdx,
-				tx.SchedTaskModeFixed(),
-				tx.SchedTaskModeOnce(),
-				tx.SchedTaskModeInterval(),
-				tx.SchedTaskModeWebhook(),
-			).Label(tx.SchedTaskFieldSchedule()).FillWidth()
-			seg.OnChange(func() {
-				if d.ScheduleModeIdx == 1 && d.OnceTime == "" {
-					suggested := time.Now().Truncate(time.Hour).Add(time.Hour)
-					d.Once, d.OnceTime = kit.ScheduleDateOf(suggested), suggested.Format("15:04")
-					d.saved.runAtISO = agentproto.FormatScheduledISO(suggested)
-				}
-				if d.ScheduleModeIdx == 3 && strings.TrimSpace(d.Prompt) == "" && prevMode != 3 {
-					d.Prompt = agentproto.DefaultWebhookPrompt
-				}
-			})
-		})
+// syncScheduledTaskModelDevice starts over with the models of a newly picked
+// device: it may not have the one that was chosen.
+func (s *Controller) syncScheduledTaskModelDevice(d *ScheduledTaskDraft) {
+	target := d.DevicePlacement.Target()
+	if target == d.modelDevice {
+		return
+	}
+	d.modelDevice = target
+	d.Model, d.Effort, d.ServiceTier = "", "", ""
+	s.SchedTasks.EditorUI.Picker.Close()
+	s.host.EnsureScheduledTaskModelCatalogsAsync(s.scheduledTaskAgentServerID(d))
+}
 
-		switch d.ScheduleModeIdx {
-		case 0:
-			tzLabel := kit.ScheduledTaskShortZone(s.host.ScheduledTasksSnapshot(d.ServerID).TimeZone)
-			ui.Row(c).FillWidth().Wrap().GapX(10).GapY(8).AlignItems(ui.Center).Children(func() {
-				kit.ScheduleRepeatPicker(c, "sched-ed-repeat", tx, &d.Repeat, st.EditorUI.EditorSaving)
-				if d.Repeat == agentproto.ScheduleTypeFixedTime {
-					kit.WeekdayPicker(c, "sched-ed-days", p, tx, d.Weekdays, st.EditorUI.EditorSaving)
-				} else {
-					kit.ScheduleDatePicker(c, "sched-ed-on", tx, &d.On, d.Repeat, st.EditorUI.EditorSaving)
-				}
-			})
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldRunAt()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				kit.SettingsTextField(c, "sched-ed-time", &d.TimeOfDay, tx.SchedTaskFieldRunAt(), "09:00", 88).
-					Disabled(st.EditorUI.EditorSaving)
-				if tzLabel != "" {
-					ui.Text(c, tzLabel).FontSize(kit.FontLabel).TextColor(p.Muted)
-				}
-			})
-			if hint := kit.ScheduleDateHint(tx, d.Repeat, d.On); hint != "" {
-				ui.Text(c, hint).FontSize(kit.FontLabel).TextColor(p.Muted)
-			}
-
-		case 1:
-			ui.Row(c).FillWidth().Wrap().GapX(10).GapY(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldRunOn()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				kit.ScheduleDatePicker(c, "sched-ed-once", tx, &d.Once, agentproto.ScheduleTypeOnce, st.EditorUI.EditorSaving)
-				kit.SettingsTextField(c, "sched-ed-once-time", &d.OnceTime, tx.SchedTaskFieldRunAt(), "09:00", 88).
-					Disabled(st.EditorUI.EditorSaving)
-				// The clock of this device, while a repeat follows the task's computer.
-				ui.Text(c, time.Now().Format("MST")).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-
-		case 2:
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedTaskFieldRunEvery()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				kit.SettingsTextField(c, "sched-ed-interval", &d.IntervalMinutes, tx.SchedTaskFieldRunEvery(), "15", 84).
-					Disabled(st.EditorUI.EditorSaving)
-				ui.Text(c, tx.SchedTaskMinutesUnit()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-
-		case 3:
-			s.renderWebhookEditorFields(c, p, tx, d, st.EditorUI.EditorSaving)
-		}
-	})
+// scheduledTaskDeviceSelection names the device picked for the task.
+func scheduledTaskDeviceSelection(d *ScheduledTaskDraft) *agentproto.ExecutionProfile {
+	target := d.DevicePlacement.Target()
+	if target == "" {
+		return nil
+	}
+	return &agentproto.ExecutionProfile{ServerID: target}
 }

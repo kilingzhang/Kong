@@ -74,7 +74,7 @@ func TestSideColumn(t *testing.T) {
 	host := &phoneBotsTestHost{fakeWorkspaceHost: newFakeWorkspaceHost(), tx: tx}
 	ctrl := New(host)
 	tt := ui.NewTester(func(c *ui.Context) {
-		ctrl.renderSideColumn(c, c.Theme(), kit.Colors(c.Theme().Dark), sideColumnArgs{barH: 52, height: 700, width: SideColumnWidth})
+		ctrl.renderSideColumn(c, c.Theme(), kit.Colors(c.Theme().Dark), sideColumnArgs{barH: 52, width: SideColumnWidth})
 	}, 280, 700)
 	tt.Frame()
 	press := func(name string) {

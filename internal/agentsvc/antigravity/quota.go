@@ -11,10 +11,10 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -701,14 +701,12 @@ func runAntigravityCLIUsageCommand(ctx context.Context, exePath string, baseEnv 
 	pCtx, cancel := context.WithTimeout(ctx, antigravityQuotaRequestTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(pCtx, exePath, "-p", "/usage", "--output-format", "json", "--print-timeout", "20s", "--log-file", nullPath)
-	agentsvc.HideCmdWindow(cmd)
+	cmd := childproc.Command(pCtx, exePath, "-p", "/usage", "--output-format", "json", "--print-timeout", "20s", "--log-file", nullPath)
 	cmd.Stdin = nil
 	if slotHome != "" {
 		cmd.Dir = slotHome
 	}
 	cmd.Env = buildAntigravityUsageCLIEnv(baseEnv, profileDir, slotHome)
-	cmd.WaitDelay = time.Second
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {

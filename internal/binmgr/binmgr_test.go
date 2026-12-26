@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"kong/internal/silence"
 )
 
 func TestDownloadAndVerifyProbeCacheAndAtomicReplace(t *testing.T) {
@@ -162,5 +164,24 @@ func TestNoBackgroundUpdatesFromTests(t *testing.T) {
 	}
 	if !ShouldRunBackgroundChecks("auto", "manual", "http://127.0.0.1/feed") {
 		t.Fatal("a test with its own release feed should run its checks")
+	}
+}
+
+func TestDownloadEndsWhenNothingArrivesAnyMore(t *testing.T) {
+	end := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("the first part"))
+		w.(http.Flusher).Flush()
+		<-end
+	}))
+	defer srv.Close()
+	defer close(end)
+	err := DownloadAndVerify(context.Background(), DownloadSpec{
+		URL: srv.URL, DestPath: filepath.Join(t.TempDir(), "part.bin"), Silence: 100 * time.Millisecond,
+	})
+	var op *OpError
+	var quiet silence.Error
+	if !errors.As(err, &op) || op.Kind != "download_failed" || !errors.As(err, &quiet) {
+		t.Fatalf("got %v", err)
 	}
 }

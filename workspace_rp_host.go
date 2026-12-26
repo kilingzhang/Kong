@@ -171,6 +171,10 @@ func (h *workspaceHost) BrowserReloadPage(page any) {
 func (h *workspaceHost) BrowserHandleFindShortcut(page any, op string) bool {
 	return h.a.subsystems.browser.HandleFindShortcut(browserPage(page), op)
 }
+func (h *workspaceHost) BrowserPageStreams(page any) bool {
+	pg := browserPage(page)
+	return pg != nil && pg.Remote != nil
+}
 func (h *workspaceHost) BrowserFindOpen(page any) bool {
 	return h.a.subsystems.browser.FindOpen(browserPage(page))
 }

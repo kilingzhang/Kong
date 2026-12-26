@@ -101,11 +101,18 @@ One or two sentences, several short messages rather than one long one, no lists 
   - With no usable answer within 10 seconds the turn gets the message and answers itself. So it does with a picture, a file, or a skill, and on an engine that cannot answer beside a turn.
 
   The small model reads the chat before the message, what the user quoted, what the Bot has written in this turn, and its last steps, so it knows how far the work is. Its answer quotes the message when others came in below it. Several messages are answered at the same time and dealt with in the order they came. One that was still held when Kong stopped is taken up after the start, and one whose turn the user stopped goes with it. The rules are in `bots_busy.go`.
+- **While free**: in Alma every message starts a turn. Here a text message has a quick answer first, since a turn takes minutes when the Bot looks around before it speaks. The small model has 10 seconds, reads who the Bot is, what it knows about the user, the last messages (also from before a restart), and the work under way, and says what the message is:
+  - **CHAT** (a greeting, "are you there?", thanks, a joke): the answer settles it and no turn starts. The message and the answer join the last turn in the chat, and the next turn reads about them.
+  - **WORK** (everything else, and whatever is not clear): the answer is a first word, and the message starts a turn that is told what they have heard. A worry, advice, and a real question are never settled by the small model.
+  - With no usable answer the turn starts and answers alone. So do the first message of a chat, a command, a message with a file or a skill, and a message after 20 answers that no turn has read about.
+
+  The app hears of a settled message as of one the server knew already (`replayed`), so it waits for no turn. The rules are in `bots_first.go`.
+- **Talk beside the turns** is kept in the chat apart from its other events, the last 2,000 messages, since no engine has them.
 - **Promises**: after a reply to the user, a small model asks whether it ended by promising work not yet done. If so, a hidden turn does it now, or ends in silence.
 - **Quotes**: a message of the Bot that belongs to an earlier one quotes it, as a side reply with messages in between and the report of a job do.
 - **The user reacts too**: an emoji on any message of the Bot, on every device. As in Alma the Bot is not told, and nothing starts because of it.
 - **Reactions**: 👀 on the user's message when the Bot begins to work on it, never for plain talk or a note to itself, and an emoji the Bot picks (`bot_react`), also in place of a reply. The chat reads both from the steps of the turn, so nothing is stored for them.
-- **The quick answer** is asked for a second time when the first try gave nothing usable, within the same 10 seconds.
+- **The quick answer** to a busy Bot's user is asked for a second time when the first try gave nothing usable, within the same 10 seconds.
 - **No repeats**: a reply within 10 minutes that mostly says what the one before said, with nothing from the user in between, is hidden. A new number in it is always news.
 
 ### 4.2 Mood

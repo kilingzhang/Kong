@@ -5,6 +5,8 @@ package wsfs
 import (
 	"context"
 	"os/exec"
+
+	"kong/internal/childproc"
 )
 
 func startPlatformSleepInhibit(reason string) func() {
@@ -16,7 +18,7 @@ func startPlatformSleepInhibit(reason string) func() {
 	if reason == "" {
 		reason = "Kong remote attached workspace active"
 	}
-	cmd := exec.CommandContext(ctx, bin, "--what=idle:sleep", "--who=Kong", "--why="+reason, "sleep", "infinity")
+	cmd := childproc.Command(ctx, bin, "--what=idle:sleep", "--who=Kong", "--why="+reason, "sleep", "infinity")
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return nil

@@ -799,6 +799,7 @@ func (ctrl *Controller) renderWorkspace(c *ui.Context, args panelArgs) {
 				if wv != nil {
 					kit.RenderResizeSmoothWebView(c, "dev-stage-wv-"+surfID, wv, kit.ResizeSmoothWebViewOpts{
 						Background: p.SurfaceSubtle,
+						BackSwipe:  true,
 					}).Fill()
 				} else {
 					ui.Column(c.Key("dev-stage-fallback-" + surfID)).Fill().Center().Padding(24).Gap(8).

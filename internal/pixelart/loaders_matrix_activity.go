@@ -10,31 +10,31 @@ import (
 // neural constellation wireframe and staggered light pulses traveling along
 // its connections.
 func RenderMatrixConstellationLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 420, matrixConstellationLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixConstellation)
 }
 
 // RenderMatrixRadarLoader renders a 7x7 LED matrix with a clockwise radar sweep
 // beam lighting up target blips with phosphor afterglow.
 func RenderMatrixRadarLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 520, matrixRadarLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixRadar)
 }
 
 // RenderMatrixTranslateLoader renders a 7x7 LED matrix with a vertical laser
 // scanline wiping cleanly between "A" and "文".
 func RenderMatrixTranslateLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 735, matrixTranslateLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixTranslate)
 }
 
 // RenderMatrixSortLoader renders a 7x7 LED matrix sorting a 7-column bar chart
 // with white-hot active comparison pairs and a final sorted sweep.
 func RenderMatrixSortLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 460, matrixSortLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixSort)
 }
 
 // RenderMatrixLaunchLoader renders a 7x7 LED matrix with a launchpad base and
 // a vertical payload lifting off with an accelerating exhaust plume.
 func RenderMatrixLaunchLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 760, matrixLaunchLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixLaunch)
 }
 
 func pointToSegmentDistSq(px, py, ax, ay, bx, by float64) float64 {
@@ -59,18 +59,25 @@ var constellationHubs = [6][2]int{
 	{1, 1}, {5, 1}, {3, 3}, {0, 4}, {3, 6}, {6, 4},
 }
 
+// constellationMs is how long the hubs and the pulses take to be where they
+// began: the hubs glow fifteen times in it.
+const constellationMs = 21000
+
 var constellationEdges = [8]struct {
-	a, b            int
-	periodMs, phase float64
+	a, b int
+	// pulses is how many run along the edge in constellationMs, about one a
+	// second.
+	pulses int
+	phase  float64
 }{
-	{0, 1, 1020, 0.00},
-	{0, 2, 1100, 0.37},
-	{1, 2, 980, 0.71},
-	{0, 3, 1160, 0.19},
-	{2, 3, 1060, 0.54},
-	{2, 4, 1200, 0.83},
-	{2, 5, 1120, 0.28},
-	{4, 5, 1240, 0.62},
+	{0, 1, 21, 0.00},
+	{0, 2, 19, 0.37},
+	{1, 2, 22, 0.71},
+	{0, 3, 18, 0.19},
+	{2, 3, 20, 0.54},
+	{2, 4, 18, 0.83},
+	{2, 5, 19, 0.28},
+	{4, 5, 17, 0.62},
 }
 
 var constellationWireGrid = func() (wireGrid [7][7]float32) {
@@ -93,6 +100,8 @@ var constellationWireGrid = func() (wireGrid [7][7]float32) {
 	return wireGrid
 }()
 
+var matrixConstellation = matrixLoader{periodMs: constellationMs, stillMs: 420, at: matrixConstellationLevels}
+
 func matrixConstellationLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	levels = constellationWireGrid
 
@@ -108,7 +117,7 @@ func matrixConstellationLevels(nowMs int64) (levels [7][7]float32, bloomX, bloom
 	for _, edge := range constellationEdges {
 		ax, ay := float64(constellationHubs[edge.a][0]), float64(constellationHubs[edge.a][1])
 		bx, by := float64(constellationHubs[edge.b][0]), float64(constellationHubs[edge.b][1])
-		uPos := positiveModFloat(float64(nowMs)/edge.periodMs+edge.phase, 1.0)
+		uPos := positiveModFloat(float64(nowMs)/constellationMs*float64(edge.pulses)+edge.phase, 1.0)
 		hx := ax + uPos*(bx-ax)
 		hy := ay + uPos*(by-ay)
 		uTail := math.Max(0.0, uPos-0.20)
@@ -155,6 +164,8 @@ func matrixConstellationLevels(nowMs int64) (levels [7][7]float32, bloomX, bloom
 var radarTargetBlips = [3][2]int{
 	{5, 2}, {2, 5}, {1, 1},
 }
+
+var matrixRadar = matrixLoader{periodMs: 1750, stillMs: 520, at: matrixRadarLevels}
 
 func matrixRadarLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 1750.0
@@ -228,6 +239,8 @@ func glyphMaskBit(mask [7]string, row, col int) float32 {
 	return 0.0
 }
 
+var matrixTranslate = matrixLoader{periodMs: 3000, stillMs: 735, at: matrixTranslateLevels}
+
 func matrixTranslateLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const halfPeriodMs = 1500.0
 	const fullPeriodMs = 3000.0
@@ -291,6 +304,8 @@ func init() {
 		sortStates[i+1] = next
 	}
 }
+
+var matrixSort = matrixLoader{periodMs: 2800, stillMs: 460, at: matrixSortLevels}
 
 func matrixSortLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 2800.0
@@ -356,6 +371,8 @@ func matrixSortLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomS
 	bx, by, bs := matrixCentroidBloom(levels, 0.72)
 	return levels, bx, by, bs
 }
+
+var matrixLaunch = matrixLoader{periodMs: 1700, stillMs: 760, at: matrixLaunchLevels}
 
 func matrixLaunchLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	const periodMs = 1700.0

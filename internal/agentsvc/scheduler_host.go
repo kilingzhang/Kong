@@ -15,6 +15,9 @@ import (
 const (
 	maxRecentCommandsPerSession           = 12
 	maxPersistedSchedulerEventsPerSession = 128
+	// maxPersistedTalk is how much of the talk beside a bot's turns a chat
+	// keeps. Nothing else has these messages.
+	maxPersistedTalk = 2000
 )
 
 type persistedSchedulerEvent struct {
@@ -459,27 +462,31 @@ func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedS
 }
 
 func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSchedulerEvent {
-	remaining := maxPersistedSchedulerEventsPerSession
-	firstRecent := len(records)
-	for firstRecent > 0 && remaining > 0 {
-		firstRecent--
-		if !keepsSessionProposal(records[firstRecent]) {
-			remaining--
+	events, talk := 0, 0
+	at := len(records)
+	for i := len(records) - 1; i >= 0; i-- { // the newest first
+		switch rec := records[i]; {
+		case keepsSessionProposal(rec):
+		case isTalkBeside(rec):
+			if talk++; talk > maxPersistedTalk {
+				continue
+			}
+		default:
+			if events++; events > maxPersistedSchedulerEventsPerSession {
+				continue
+			}
 		}
+		at--
+		records[at] = records[i]
 	}
-	if firstRecent == 0 {
-		return records
-	}
-	pos := 0
-	for _, rec := range records[:firstRecent] {
-		if keepsSessionProposal(rec) {
-			records[pos] = rec
-			pos++
-		}
-	}
-	pos += copy(records[pos:], records[firstRecent:])
-	clear(records[pos:])
-	return records[:pos]
+	clear(records[:at])
+	return records[at:]
+}
+
+// isTalkBeside reports a message, the user's or the bot's, that is in no turn
+// of the engine.
+func isTalkBeside(rec persistedSchedulerEvent) bool {
+	return rec.Meta.EventKind == agentproto.BotEventHeld || rec.Meta.EventKind == agentproto.BotEventSideReply
 }
 
 // keepsSessionProposal exempts session proposal cards from the history cap.

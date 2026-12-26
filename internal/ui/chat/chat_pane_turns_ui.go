@@ -40,6 +40,7 @@ type chatPaneRenderCtx struct {
 	Blk                 *kit.UIBlock
 	Pv                  *PaneView
 	Sv                  *SessionView
+	back                ui.Color // of the pane, which is darker while another has the focus
 	Sess                agentproto.Session
 	Proj                agentproto.Project
 	lane                kit.ChatCanvasLane

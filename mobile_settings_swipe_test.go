@@ -5,7 +5,6 @@ package main
 import (
 	"os"
 	"testing"
-	"time"
 
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
@@ -16,9 +15,9 @@ import (
 // settingsFinger is a phone with Settings open and motion on, driven by a
 // finger.
 type settingsFinger struct {
+	phoneFinger
 	t  *testing.T
 	a  *app
-	tt *ui.Tester
 	tx locales.Messages
 }
 
@@ -29,16 +28,9 @@ func newSettingsFinger(t *testing.T, height int) *settingsFinger {
 	a.prefs.Interface.Motion = 0
 	tt := ui.NewTesterWith(a.view, 390, height, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true}})
 	tt.SetInsets(59, 0, 34, 0)
-	f := &settingsFinger{t: t, a: a, tt: tt, tx: tx}
+	f := &settingsFinger{phoneFinger: phoneFinger{tt}, t: t, a: a, tx: tx}
 	f.frames(2)
 	return f
-}
-
-func (f *settingsFinger) frames(n int) {
-	for range n {
-		f.tt.Advance(16 * time.Millisecond)
-		f.tt.Frame()
-	}
 }
 
 func (f *settingsFinger) open(category, subpage string) {
@@ -59,24 +51,6 @@ func (f *settingsFinger) at(when, category, subpage string) {
 		f.t.Fatalf("%s: want %s/%s, got %s/%s list=%v open=%v", when, category, subpage,
 			got, nav.Subpage, nav.ShowCategories, f.a.settings.Window.InWindowOpen)
 	}
-}
-
-// drag moves a finger from x, y by dx, dy and holds it there.
-func (f *settingsFinger) drag(x, y, dx, dy float32) {
-	f.tt.FingerDown(x, y)
-	f.frames(3)
-	const steps = 10
-	for i := 1; i <= steps; i++ {
-		f.tt.Advance(16 * time.Millisecond)
-		f.tt.FingerMove(x+dx*float32(i)/steps, y+dy*float32(i)/steps)
-		f.tt.Frame()
-	}
-}
-
-func (f *settingsFinger) swipe(x, y, dx, dy float32) {
-	f.drag(x, y, dx, dy)
-	f.tt.FingerUp(x+dx, y+dy)
-	f.frames(28)
 }
 
 // TestPhoneSettingsSwipeGoesBackFromEveryPage swipes to the right on every

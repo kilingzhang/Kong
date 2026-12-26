@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/silence"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshaskpass"
@@ -147,8 +148,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 		defer func() {
 			exitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(exitCtx, sshBin, "-S", muxSock, "-O", "exit", target.Destination())
-			hideCmdWindow(cmd)
+			cmd := childproc.Command(exitCtx, sshBin, "-S", muxSock, "-O", "exit", target.Destination())
 			cmd.Env = env
 			_ = cmd.Run()
 		}()
@@ -160,8 +160,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	probeArgs := append([]string{}, sshArgs...)
 	probeArgs = append(probeArgs, target.Destination(), "sh -c 'uname -s; uname -m'")
 	var probeOut, probeErr bytes.Buffer
-	probeCmd := exec.CommandContext(ctx, sshBin, probeArgs...)
-	hideCmdWindow(probeCmd)
+	probeCmd := childproc.Command(ctx, sshBin, probeArgs...)
 	probeCmd.Env = env
 	probeCmd.Stdout = &probeOut
 	probeCmd.Stderr = &probeErr
@@ -192,8 +191,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	deployArgs = append(deployArgs, target.Destination(), installScript)
 
 	var deployOut, deployErr bytes.Buffer
-	deployCmd := exec.CommandContext(ctx, sshBin, deployArgs...)
-	hideCmdWindow(deployCmd)
+	deployCmd := childproc.Command(ctx, sshBin, deployArgs...)
 	deployCmd.Env = env
 	deployCmd.Stdin = silence.Reader(bytes.NewReader(tarballBytes), heard)
 	deployCmd.Stdout = &deployOut

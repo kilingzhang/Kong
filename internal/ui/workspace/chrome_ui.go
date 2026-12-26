@@ -147,30 +147,20 @@ func (w *Controller) renderWorkspaceTiledSinglePane(
 		return
 	}
 	canSwipePopPane := w.UseTouchUI(c) && w.NavA.PhoneWorkspace && len(tiledIDs) > 1 && primaryID != "" && singleVisibleID != primaryID
-	if !canSwipePopPane || w.IsMediaScrubberPreview(blk) {
+	if !canSwipePopPane {
 		w.NavB.CompactPanePopOffset = ui.Point{}
 		w.RenderLeafBlock(c, spec, blk)
 		return
 	}
 
 	paneHost := ui.Box(c.Key("compact-pane-pop-" + singleVisibleID)).Fill().ZIndex(2).Background(spec.p.Canvas)
-	edgeTop := max(float32(44), spec.h)
-	if blk.Kind == kit.BlockKindRightPanel {
-		edgeTop = max(float32(88), spec.h+44)
+	dragX, left := w.NavB.PanePop.X, w.NavB.PanePop.Left
+	if w.UsesPhoneSessionRoot() {
+		paneHost.Translate(dragX, 0) // the page around it, header included, takes the finger
+	} else {
+		dragX, left = kit.BackSwipe{Offset: &w.NavB.CompactPanePopOffset, Width: paneW}.Follow(c, paneHost)
 	}
-	dragOpts := ui.DraggableOptions{
-		Axis:        ui.Horizontal,
-		Bounds:      &ui.Rect{W: paneW},
-		StartBounds: &ui.Rect{X: 0, Y: edgeTop, W: 28 + w.host.Viewport().SafeLeft, H: 100000},
-		Rigid:       true,
-		Snap:        ui.Nearest(ui.Point{}, ui.Point{X: paneW}),
-		Animation:   w.GestureNavAnim(c),
-	}
-	paneHost.Draggable(&w.NavB.CompactPanePopOffset, dragOpts)
-	dragX := paneHost.DragOffset().X
-	if !paneHost.Dragging() && w.NavB.CompactPanePopOffset.X >= paneW*0.5 &&
-		(disableNavAnim || !paneHost.Transitioning() || dragX >= paneW*0.92) {
-		w.NavB.CompactPanePopOffset = ui.Point{}
+	if left {
 		nav.lastVisibleID = primaryID
 		nav.animating = false
 		nav.leavingID = ""

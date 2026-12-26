@@ -4,10 +4,11 @@ package resourcediag
 
 import (
 	"context"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 func discoverWindowsListeningPorts(ctx context.Context) []ListeningPort {
@@ -18,7 +19,7 @@ func discoverWindowsListeningPorts(ctx context.Context) []ListeningPort {
 func discoverWindowsListeningPortsWithStatus(ctx context.Context, safetyProbe bool) ([]ListeningPort, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "netstat", "-ano", "-p", "TCP").Output()
+	out, err := childproc.Command(ctx, "netstat", "-ano", "-p", "TCP").Output()
 	if err != nil {
 		return nil, false
 	}

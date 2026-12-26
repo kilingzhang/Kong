@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -339,8 +339,8 @@ func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRun
 	}
 
 	spawnCmd, spawnArgs, usedTrampoline := BuildEnvChdirTrampoline(spec.binPath, args, spec.effCwd)
-	cmd := exec.CommandContext(chainCtx, spawnCmd, spawnArgs...)
-	agentsvc.SetProcessGroup(cmd)
+	cmd := childproc.Command(chainCtx, spawnCmd, spawnArgs...)
+	agentsvc.SetProcessGroup(cmd.Cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil

@@ -106,7 +106,8 @@ func RenderBotPicture(c *ui.Context, f BotFace, side float32) ui.Element {
 	return tile
 }
 
-// UserPicture is how the user looks next to what they write to a bot.
+// UserPicture is how the user looks, wherever Kong shows who said or did
+// something.
 type UserPicture struct {
 	agentproto.BotAvatarImage
 	// Loading leaves the tile empty until it is known what to show.

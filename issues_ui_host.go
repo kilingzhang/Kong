@@ -39,6 +39,8 @@ func (a *app) showTasks(issueID string) {
 	a.showSide(kit.WindowKindTasks)
 }
 
+func (h *issuesUIHost) UserPicture() kit.UserPicture { return h.a.userPicture() }
+
 func (h *chatHost) ShownIssue() string           { return h.a.issuesUI().Shown() }
 func (h *chatHost) ShowTasksPage(issueID string) { h.a.showTasks(issueID) }
 
@@ -105,6 +107,43 @@ func (h *chatHost) TasksCalled(word string) (out []chat.TaskOffer) {
 		out = append(out, chat.TaskOffer(o))
 	}
 	return out
+}
+
+func (h *chatHost) TaskNamed(text string) (string, bool) {
+	ref, ok := h.a.issuesUI().Named(text)
+	if !ok {
+		return "", false
+	}
+	return agentproto.IssueURI(ref), true
+}
+
+func (h *chatHost) TaskAt(address string) (chat.TaskOffer, bool) {
+	ref, ok := agentproto.ParseIssueURI(address)
+	if !ok {
+		return chat.TaskOffer{}, false
+	}
+	o, ok := h.a.issuesUI().Known(h.a.msg(), ref.ID)
+	return chat.TaskOffer(o), ok
+}
+
+func (h *chatHost) OpenTask(blockID, address string) { h.a.openTaskLink(blockID, address) }
+
+// openTaskLink shows a task that a text names: beside the chat it was read in,
+// or on the page of the tasks when that shows or there is no chat.
+func (a *app) openTaskLink(blockID, address string) {
+	ref, _ := agentproto.ParseIssueURI(address)
+	if _, ok := a.issuesUI().Known(a.msg(), ref.ID); !ok {
+		gw, word := a.gwMgr(), a.msg().IssueGone()
+		if a.issues().Loading() || !gw.HasControlBackendFor(normalizeServerID(gw.ServerIDForDevice(ref.Device))) {
+			word = a.msg().IssueCannotOpen()
+		}
+		a.shell().QueueToast("info", word, "")
+		return
+	}
+	ws := a.wsCtrl()
+	if ws.EnsureLayout().InTasks() || ws.OpenRightPanelSurface(blockID, workspace.RPKindTask, ref.ID) == "" {
+		a.showTasks(ref.ID)
+	}
 }
 
 func (h *chatHost) TaskStepActs(sessionID string, step chat.TaskStep) (open, undo func()) {

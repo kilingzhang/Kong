@@ -297,7 +297,7 @@ func drawSlider(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 			ui.Text(c, formatSliderValue(ctl.num, step)+n.String("unit")).FontSize(v.fs(kit.FontLabel)).FontWeight(kit.WeightMedium).
 				FontFeatures("tnum").TextColor(v.P.Text).SingleLine()
 		})
-		sl := ui.Slider(c.Key(keys.el("-slider")), &ctl.num, lo, hi).Step(step).FillWidth().Label(label)
+		sl := kit.KeepSidewaysDrag(ui.Slider(c.Key(keys.el("-slider")), &ctl.num, lo, hi)).Step(step).FillWidth().Label(label)
 		sl.OnChange(func() { dispatch(v, n, "onChange", ctl.num) })
 	})
 }

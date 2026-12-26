@@ -6,9 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"kong/internal/childproc"
 	"kong/internal/transport/meshconn"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -36,7 +36,7 @@ func detectLocalHardwareID() string {
 	case "darwin":
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+		out, err := childproc.Command(ctx, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
 		if err != nil {
 			return ""
 		}

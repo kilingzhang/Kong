@@ -31,9 +31,9 @@ func (ctl *Controller) dialog(c *ui.Context, spec dialogSpec) {
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrim))
 		sheet, maxH := ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, spec.width)
-		panel.Column().Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadow)).Gap(16).Clip()
+		panel.Column().Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadow)).Gap(dialogGap).Clip()
 		ctl.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(border), DesktopRadius: 12, TopPad: 20, HorizPad: 20, BottomPad: dialogBottomPad,
+			Sheet: sheet, BorderColor: t.Text.Alpha(border), DesktopRadius: 12, TopPad: 20, HorizPad: dialogPadX, BottomPad: dialogBottomPad,
 		})
 		if ctl.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
 			Key: spec.key, Sheet: sheet, Open: spec.open, OnDismiss: spec.close, BaseAlpha: scrim, BorderColor: t.Text.Alpha(border),
@@ -51,7 +51,12 @@ func (ctl *Controller) dialog(c *ui.Context, spec dialogSpec) {
 	})
 }
 
-const dialogBottomPad = 18
+// The room around a dialog's content, and between its parts.
+const (
+	dialogPadX      = float32(20)
+	dialogBottomPad = float32(18)
+	dialogGap       = float32(16)
+)
 
 // dialogFoot is the room between a dialog's content and its lower edge. A
 // phone's sheet adds the room for the home indicator.

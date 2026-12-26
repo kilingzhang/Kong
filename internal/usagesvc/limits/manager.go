@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,8 +39,12 @@ type Options struct {
 	CodexRedeemFunc     func(context.Context, string) (string, error)
 	CursorLimitsProbe   func(context.Context, bool) []kongproto.ProviderAccountLimits
 	OpenCodeDataDirs    func() []string
-	HubLimitSources     func() map[string]kongproto.LimitSourceConfig
+	MagpieSetting       func() MagpieSetting
 }
+
+// MagpieSetting is what a user set for this computer's Magpie: its address,
+// empty to let Kong find it, and the gateway key it asks for.
+type MagpieSetting struct{ Endpoint, Key string }
 
 type grokQuotaState struct {
 	refreshMu       sync.Mutex
@@ -61,10 +66,10 @@ type openCodeQuotaState struct {
 	limitsAt   time.Time
 }
 
-type hubQuotaState struct {
+type magpieQuotaState struct {
 	lastLimits []kongproto.ProviderAccountLimits
-	lastErrors []string
 	limitsAt   time.Time
+	setting    MagpieSetting // the one they were read with
 }
 
 // Manager probes live provider quota windows and redeems reset credits.
@@ -83,14 +88,15 @@ type Manager struct {
 	codexRedeemFunc     func(context.Context, string) (string, error)
 	cursorLimitsProbe   func(context.Context, bool) []kongproto.ProviderAccountLimits
 	openCodeDataDirsFn  func() []string
-	hubLimitSourcesFn   func() map[string]kongproto.LimitSourceConfig
+	magpieSetting       func() MagpieSetting
+	magpieGuess         string // where a Magpie may be that wrote no address down
 
 	mu       sync.Mutex
 	redeemMu sync.Mutex
 	claude   claudeQuotaState
 	grok     grokQuotaState
 	openCode openCodeQuotaState
-	hub      hubQuotaState
+	magpie   magpieQuotaState
 	recent   []kongproto.ProviderAccountLimits // last good reading of each account
 }
 
@@ -111,7 +117,7 @@ func New(opts Options) *Manager {
 	if hostID == "" {
 		hostID = "local"
 	}
-	return &Manager{
+	m := &Manager{
 		hostID:              hostID,
 		homeDir:             home,
 		env:                 maps.Clone(opts.Env),
@@ -126,17 +132,15 @@ func New(opts Options) *Manager {
 		codexRedeemFunc:     opts.CodexRedeemFunc,
 		cursorLimitsProbe:   opts.CursorLimitsProbe,
 		openCodeDataDirsFn:  opts.OpenCodeDataDirs,
-		hubLimitSourcesFn:   opts.HubLimitSources,
+		magpieSetting:       opts.MagpieSetting,
 	}
-}
-
-// InvalidateHubCache drops cached CLIProxyAPI hub readings after settings changes.
-func (m *Manager) InvalidateHubCache() {
-	m.mu.Lock()
-	m.hub.limitsAt = time.Time{}
-	m.hub.lastLimits = nil
-	m.hub.lastErrors = nil
-	m.mu.Unlock()
+	if m.magpieSetting == nil {
+		m.magpieSetting = func() MagpieSetting { return MagpieSetting{} }
+	}
+	if opts.AllowNetworkFetch && m.getenv("MAGPIE_USAGE_DISABLE") != "1" {
+		m.magpieGuess = kongproto.MagpieDefaultEndpoint
+	}
+	return m
 }
 
 // CachedLimits returns already-cached quota limits without performing network or CLI probes.
@@ -151,7 +155,7 @@ func (m *Manager) CachedLimits() []kongproto.ProviderAccountLimits {
 		m.claude.lastLimits,
 		m.grok.lastLimits,
 		m.openCode.lastLimits,
-		m.hub.lastLimits,
+		m.magpie.lastLimits,
 	} {
 		for _, a := range list {
 			if a.Driver != "" {
@@ -162,7 +166,8 @@ func (m *Manager) CachedLimits() []kongproto.ProviderAccountLimits {
 	return out
 }
 
-// Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.
+// Limits returns live quota limits for all configured providers on this host,
+// and for the accounts its Magpie holds.
 func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnapshot {
 	now := m.now().UTC().Format(time.RFC3339Nano)
 	probeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -174,8 +179,8 @@ func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnap
 		cursorAccounts   []kongproto.ProviderAccountLimits
 		grokAccounts     []kongproto.ProviderAccountLimits
 		openCodeAccounts []kongproto.ProviderAccountLimits
-		hubAccounts      []kongproto.ProviderAccountLimits
-		hubErrors        []string
+		magpieAccounts   []kongproto.ProviderAccountLimits
+		magpieErrors     []string
 	)
 	var wg sync.WaitGroup
 
@@ -220,13 +225,13 @@ func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnap
 	}()
 	go func() {
 		defer wg.Done()
-		hubAccounts, hubErrors = m.probeCliproxyLimitSources(probeCtx, refresh)
+		magpieAccounts, magpieErrors = m.probeMagpieLimits(probeCtx, refresh)
 	}()
 	wg.Wait()
 
 	var accounts []kongproto.ProviderAccountLimits
 	for _, list := range [][]kongproto.ProviderAccountLimits{
-		codexAccounts, claudeAccounts, grokAccounts, cursorAccounts, openCodeAccounts, hubAccounts,
+		codexAccounts, claudeAccounts, grokAccounts, cursorAccounts, openCodeAccounts, magpieAccounts,
 	} {
 		for _, a := range list {
 			if a.Driver != "" {
@@ -238,7 +243,7 @@ func (m *Manager) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnap
 		HostID:       m.hostID,
 		ReadAt:       now,
 		Accounts:     m.keepRecentReadings(accounts),
-		SourceErrors: hubErrors,
+		SourceErrors: magpieErrors,
 	}
 }
 
@@ -267,14 +272,43 @@ func (m *Manager) keepRecentReadings(accounts []kongproto.ProviderAccountLimits)
 	return out
 }
 
-// ConsumeResetCredit redeems a rate-limit reset credit for a native provider or CLIProxyAPI hub.
+// keepLastGoodReadings puts an account's last good reading in the place of a
+// failed one.
+func keepLastGoodReadings(prev, next []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
+	if len(prev) == 0 {
+		return next
+	}
+	out := slices.Clone(next)
+	for i, cur := range out {
+		if cur.UnavailableReason != kongproto.UnavailableReasonProbeFailed {
+			continue
+		}
+		if cur.SourceID == "" && cur.Email == "" && cur.WorkspaceID == "" && cur.WorkspaceName == "" {
+			continue
+		}
+		for _, p := range prev {
+			if p.SourceID == cur.SourceID &&
+				(cur.SourceID == "" || p.AccountKey == cur.AccountKey) &&
+				p.Driver == cur.Driver &&
+				p.Email == cur.Email &&
+				p.WorkspaceID == cur.WorkspaceID &&
+				p.WorkspaceName == cur.WorkspaceName &&
+				p.UnavailableReason == "" &&
+				(len(p.Windows) > 0 || kongproto.HasDisplayableCredits(p.Credits)) {
+				out[i] = p
+				break
+			}
+		}
+	}
+	return out
+}
+
+// ConsumeResetCredit redeems a rate-limit reset credit of an account that an
+// agent on this host is signed in to.
 func (m *Manager) ConsumeResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
 	m.redeemMu.Lock()
 	defer m.redeemMu.Unlock()
 
-	if in.SourceID != "" {
-		return m.consumeCliproxyResetCredit(ctx, in)
-	}
 	reqID := strings.TrimSpace(in.RequestID)
 	if reqID == "" {
 		var b [16]byte
@@ -363,13 +397,6 @@ func normalizeISOUTC(raw string) string {
 		return t.UTC().Format(time.RFC3339)
 	}
 	return ""
-}
-
-func (m *Manager) hubLimitSources() map[string]kongproto.LimitSourceConfig {
-	if m.hubLimitSourcesFn == nil {
-		return nil
-	}
-	return m.hubLimitSourcesFn()
 }
 
 func optFloat64(raw any) *float64 {

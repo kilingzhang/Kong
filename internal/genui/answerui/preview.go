@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 // PreviewArg is the argument that starts Kong's app as the headless renderer
@@ -217,7 +218,7 @@ func RunPreviewSubprocess(ctx context.Context, appExe string, req PreviewRequest
 	}
 	runCtx, cancel := context.WithTimeout(ctx, previewTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, appExe, PreviewArg)
+	cmd := childproc.Command(runCtx, appExe, PreviewArg)
 	cmd.Stdin = bytes.NewReader(payload)
 	var stdout, stderr limitedBuffer
 	stdout.max, stderr.max = previewOutputBytes, 64<<10

@@ -138,6 +138,54 @@ func ScanTextPaths(text string) [][]markdown.TextSpan {
 	return groups
 }
 
+var taskNameStartRE = regexp.MustCompile(`\b(?i:T)-[1-9]\d{0,8}[ \x{a0}]?·[ \x{a0}]?`)
+
+// maxTaskDevice is how many letters of what follows a task's number are read
+// as its device's name.
+const maxTaskDevice = 64
+
+// ScanTextTasks finds what may be the full name of a task in prose, as in
+// "T-128 · dev-remote". A device's name can hold spaces, and Chinese is written
+// right after it, so each place has a reading for every end the name can have,
+// the longest first.
+func ScanTextTasks(text string) [][]markdown.TextSpan {
+	var groups [][]markdown.TextSpan
+	for _, at := range taskNameStartRE.FindAllStringIndex(text, -1) {
+		if before, _ := utf8.DecodeLastRuneInString(text[:at[0]]); at[0] > 0 && strings.ContainsRune(`-_/.\#`, before) {
+			continue // part of a longer name, a path, or a file
+		}
+		var group []markdown.TextSpan
+		end := at[1]
+		for range maxTaskDevice {
+			r, size := utf8.DecodeRuneInString(text[end:])
+			if size == 0 || r == '\n' || r == '\uFFFC' {
+				break
+			}
+			if end += size; !unicode.IsSpace(r) && endsName(text[:end], text[end:]) {
+				group = append(group, markdown.TextSpan{Start: at[0], End: end})
+			}
+		}
+		if slices.Reverse(group); len(group) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	return groups
+}
+
+// endsName reports whether a name can end between two parts of a text: not
+// within a word, nor before a hyphen or a dot that goes on with one.
+func endsName(before, after string) bool {
+	word := func(s string) bool {
+		r, _ := utf8.DecodeRuneInString(s)
+		return r < 0x2E80 && (unicode.IsLetter(r) || unicode.IsDigit(r))
+	}
+	last, _ := utf8.DecodeLastRuneInString(before)
+	if after != "" && strings.IndexByte("-_.'@", after[0]) >= 0 {
+		return !word(after[1:])
+	}
+	return !word(string(last)) || !word(after)
+}
+
 // endsTextPath reports whether r ends a word of prose. Brackets, "<>" and "*"
 // do not: they are part of names such as "app/[id]/page.tsx", and of patterns
 // and placeholders that must not be read as the folder before them.

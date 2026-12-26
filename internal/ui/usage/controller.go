@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,27 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
+
+// usageMetrics are the page's tabs, in the order they stand in. Magpie is the
+// last one, and only there when a shown device has one.
+var usageMetrics = []string{"cost", "tokens", "limits", "magpie"}
+
+func (u *Controller) usageMetricLabels(tx locales.Messages) []string {
+	labels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
+	if u.magpieShown() {
+		labels = append(labels, "Magpie")
+	}
+	return labels
+}
+
+// metric is the shown tab: the chosen one, or the limits in place of a Magpie
+// that is not there.
+func (u *Controller) metric() string {
+	if metric := u.host.UsagePrefs().Metric; metric != "magpie" || u.magpieShown() {
+		return metric
+	}
+	return "limits"
+}
 
 const usageAutoLimitsCooldown = 30 * time.Second
 const usageAutoLimitsAuthSkipTTL = 10 * time.Minute
@@ -95,14 +117,6 @@ type DialogsState struct {
 	PriceDialogErr          string
 	PriceDialogSaving       bool
 	PriceDialogRowSeq       int
-	HubsDialogOpen          bool
-	HubsTargetHost          string
-	HubsAddURL              string
-	HubsAddKey              string
-	HubsAddLabel            string
-	HubsSaving              bool
-	HubsErr                 string
-	HubsConfirmRemoveID     string
 }
 
 // Controller manages Usage modal state, RPC fetching, and sub-dialog coordination.
@@ -118,6 +132,7 @@ type Controller struct {
 	ChartHoverIdx        int
 	ChartHoverPt         ui.Point
 	Dialogs              DialogsState
+	Magpie               MagpieView
 	RevealedEmails       map[string]bool
 	ActiveSegKey         string
 	LimitPopoverOpen     bool
@@ -182,6 +197,7 @@ func (u *Controller) ResetForGatewaySwitch() {
 	u.HostData.RedeemInput = kongproto.ConsumeResetCreditInput{}
 	u.HostData.RedeemHostID = ""
 	u.Limits = make(map[string]kongproto.LimitsSnapshot)
+	u.Magpie = MagpieView{gen: u.Magpie.gen + 1}
 	u.Refreshing = false
 	u.ChartHoverIdx = -1
 	clear(u.RevealedEmails)
@@ -208,8 +224,8 @@ func (u *Controller) HasOpenSubDialog() bool {
 	}
 	return u.Dialogs.ModelDialogOpen ||
 		u.Dialogs.PriceDialogOpen ||
-		u.Dialogs.HubsDialogOpen ||
 		u.HostData.RedeemDialogOpen ||
+		u.Magpie.address.open ||
 		u.LimitPopoverOpen ||
 		u.HostData.ActiveFilterSheet != UsageFilterSheetNone
 }
@@ -257,9 +273,8 @@ func (u *Controller) DeactivateEmbedded() {
 	if !u.Dialogs.PriceDialogSaving {
 		u.Dialogs.PriceDialogOpen = false
 	}
-	if !u.Dialogs.HubsSaving {
-		u.Dialogs.HubsDialogOpen = false
-	}
+	u.Magpie.whole()
+	u.closeMagpieAddress()
 	if !u.HostData.RedeemBusy {
 		u.HostData.RedeemDialogOpen = false
 	}
@@ -295,7 +310,8 @@ func (u *Controller) Close() {
 	u.HostData.UnpricedInfoOpen = false
 	u.Dialogs.ModelDialogOpen = false
 	u.Dialogs.PriceDialogOpen = false
-	u.Dialogs.HubsDialogOpen = false
+	u.Magpie.whole()
+	u.closeMagpieAddress()
 	u.HostData.RedeemDialogOpen = false
 	u.LimitPopoverOpen = false
 	u.ChartHoverIdx = -1
@@ -335,18 +351,14 @@ func (u *Controller) HandleCloseShortcut() bool {
 		u.host.InvalidateAllWindows()
 		return true
 	}
-	if u.Dialogs.HubsDialogOpen {
-		if !u.Dialogs.HubsSaving {
-			u.Dialogs.HubsDialogOpen = false
-			u.host.InvalidateAllWindows()
-		}
-		return true
-	}
 	if u.HostData.RedeemDialogOpen {
 		if !u.HostData.RedeemBusy {
 			u.HostData.RedeemDialogOpen = false
 			u.host.InvalidateAllWindows()
 		}
+		return true
+	}
+	if u.closeMagpieAddress() || u.closeMagpieSpan() {
 		return true
 	}
 	if u.Open {
@@ -367,7 +379,7 @@ func (u *Controller) HandleCloseShortcut() bool {
 }
 
 func (u *Controller) selectUsageMetric(metric string) {
-	if metric != "cost" && metric != "tokens" && metric != "limits" {
+	if !slices.Contains(usageMetrics, metric) || metric == "magpie" && !u.magpieShown() {
 		return
 	}
 	up := u.host.UsagePrefs()
@@ -382,22 +394,15 @@ func (u *Controller) selectUsageMetric(metric string) {
 	}
 	u.host.PreferencesChanged()
 	if u.isVisible() {
-		u.loadShownUsage()
+		u.fetchUsageActive(metric == "limits")
 	}
 }
 
 func (u *Controller) syncUsageSegments() {
 	up := u.host.UsagePrefs()
-	if u.MetricSegSync != up.Metric {
-		u.MetricSegSync = up.Metric
-		switch up.Metric {
-		case "cost":
-			u.MetricSeg = 0
-		case "tokens":
-			u.MetricSeg = 1
-		default:
-			u.MetricSeg = 2
-		}
+	if metric := u.metric(); u.MetricSegSync != metric {
+		u.MetricSegSync = metric
+		u.MetricSeg = max(0, slices.Index(usageMetrics, metric))
 	}
 	if u.WindowSegSync != up.WindowDays {
 		u.WindowSegSync = up.WindowDays
@@ -427,14 +432,15 @@ func (u *Controller) selectUsageWindowDays(days int) {
 		return
 	}
 	up := u.host.UsagePrefs()
-	if up.WindowDays == days && up.Metric != "limits" {
+	if up.WindowDays == days && u.metric() != "limits" && len(u.Magpie.opened) == 0 {
 		return
 	}
 	up.WindowDays = days
 	u.ChartHoverIdx = -1
+	u.Magpie.opened, u.Magpie.marked = nil, 0
 	u.host.PreferencesChanged()
-	if u.isVisible() && up.Metric != "limits" {
-		u.fetchUsageSummaries(false)
+	if u.isVisible() && u.metric() != "limits" {
+		u.fetchUsageActive(false)
 	}
 }
 
@@ -462,23 +468,30 @@ func (u *Controller) usageHiddenProvidersSet() map[kongproto.ProviderKind]bool {
 	return out
 }
 
+// usageListedProviders are the providers the page can show: Kong's own, and
+// for quotas also those that only a Magpie has accounts of.
+func (u *Controller) usageListedProviders() []kongproto.NamedProvider {
+	var out []kongproto.NamedProvider
+	for _, prov := range kongproto.AllProviders {
+		out = append(out, kongproto.NamedProvider{Kind: prov, Name: usageProviderDisplayName(prov)})
+	}
+	if u.metric() != "limits" {
+		return out
+	}
+	var accounts []kongproto.ProviderAccountLimits
+	for _, sid := range u.usageSelectedHostIDs() {
+		accounts = append(accounts, u.Limits[sid].Accounts...)
+	}
+	return append(out, kongproto.OtherProviders(slices.Values(accounts))...)
+}
+
 func (u *Controller) toggleUsageProviderHidden(prov kongproto.ProviderKind) {
-	hidden := u.usageHiddenProvidersSet()
-	if hidden == nil {
-		hidden = make(map[kongproto.ProviderKind]bool)
-	}
-	if hidden[prov] {
-		delete(hidden, prov)
+	up := u.host.UsagePrefs()
+	if i := slices.Index(up.HiddenProviders, string(prov)); i >= 0 {
+		up.HiddenProviders = slices.Delete(slices.Clone(up.HiddenProviders), i, i+1)
 	} else {
-		hidden[prov] = true
+		up.HiddenProviders = append(slices.Clone(up.HiddenProviders), string(prov))
 	}
-	var next []string
-	for _, p := range kongproto.AllProviders {
-		if hidden[p] {
-			next = append(next, string(p))
-		}
-	}
-	u.host.UsagePrefs().HiddenProviders = next
 	u.ChartHoverIdx = -1
 	u.host.PreferencesChanged()
 }
@@ -507,25 +520,33 @@ func (u *Controller) usageSelectedHostIDs() []string {
 	return out
 }
 
-// loadShownUsage loads the view that was just opened. Quota windows move by
-// the minute, so opening them always reads the providers again.
+// loadShownUsage loads the page that was just opened. Quota windows move by
+// the minute, so opening them always reads the providers again. The Magpies are
+// asked whatever tab is open: the answers decide whether theirs is there.
 func (u *Controller) loadShownUsage() {
-	u.fetchUsageActive(u.host.UsagePrefs().Metric == "limits")
+	metric := u.metric()
+	u.fetchUsageActive(metric == "limits")
+	if metric != "magpie" {
+		u.fetchMagpie(false)
+	}
 }
 
 func (u *Controller) fetchUsageActive(force bool) {
-	if u.host.UsagePrefs().Metric == "limits" {
+	switch u.metric() {
+	case "limits":
 		u.FetchLimits(force)
-		return
+	case "magpie":
+		u.fetchMagpie(force)
+	default:
+		u.fetchUsageSummaries(force)
 	}
-	u.fetchUsageSummaries(force)
 }
 
 func (u *Controller) refreshUsageActive() {
 	if u.Refreshing {
 		return
 	}
-	if u.host.UsagePrefs().Metric == "limits" {
+	if u.metric() == "limits" {
 		u.HostData.LimitsNow = time.Now()
 	}
 	u.fetchUsageActive(true)
@@ -735,7 +756,14 @@ func (u *Controller) requestLimits(sid string, refresh bool) {
 func (u *Controller) ApplySettingsEvent(serverID string, settings kongproto.UsageSettings) {
 	sid := kit.NormalizeServerID(serverID)
 	u.HostData.SettingsByHost[sid] = settings.Clone()
-	if u.isVisible() && u.host.UsagePrefs().Metric != "limits" {
+	if _, answered := u.Magpie.newest[sid]; answered && settings.MagpieEndpoint != u.magpieSetAddress(sid) {
+		// Another device moved it.
+		u.forgetMagpieAnswers(sid)
+		if u.isVisible() {
+			u.fetchMagpie(false)
+		}
+	}
+	if metric := u.metric(); u.isVisible() && (metric == "cost" || metric == "tokens") {
 		u.HostData.LoadedWinID = ""
 		u.fetchUsageSummaries(false)
 	}
@@ -757,7 +785,7 @@ func (u *Controller) ApplyRateLimitsEvent(serverID string, acct kongproto.Provid
 	snap.Accounts = next
 	snap.ReadAt = time.Now().UTC().Format(time.RFC3339Nano)
 	u.Limits[sid] = snap
-	if u.host != nil && u.isVisible() && u.host.UsagePrefs().Metric == "limits" {
+	if u.host != nil && u.isVisible() && u.metric() == "limits" {
 		u.HostData.LimitsNow = time.Now()
 		u.host.InvalidateAllWindows()
 	}
@@ -857,8 +885,10 @@ func usageProviderIcon(p kongproto.ProviderKind) kit.IconRef {
 		return kit.PiBrandIcon
 	case kongproto.ProviderMuse:
 		return kit.MuseBrandIcon
+	case "kimi", "kimi-code", "moonshot":
+		return kit.KimiBrandIcon
 	default:
-		return kit.CodexBrandIcon
+		return kit.AgentSparkIcon
 	}
 }
 
@@ -884,7 +914,7 @@ func usageProviderSeriesColor(t *ui.Theme, p kit.Palette, prov kongproto.Provide
 	case kongproto.ProviderMuse:
 		return ui.Hex("#0866ff")
 	default:
-		return p.Accent
+		return p.Muted
 	}
 }
 

@@ -396,6 +396,7 @@ func (c *Controller) renderDiffViewport(
 		if touchDiff {
 			c.host.RenderMobileTopScrollEdge(ctx, "changes-diff-top-edge-"+blockID, p.Canvas, 14)
 		}
+		kit.BackSwipeSideways(ctx, "changes-diff-back", &gp.SplitDrag.DiffScroll)
 	})
 }
 

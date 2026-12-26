@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/resourcediag"
@@ -427,7 +428,7 @@ func GcHelperVersions(ctx context.Context, stateDir string, now time.Time) []str
 		if runtime.GOOS == "darwin" {
 			unregisterCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			//archlint:allow ARCH-SUBPROC bounded LaunchServices unregister for expired helper bundle versions
-			_ = exec.CommandContext(unregisterCtx, "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-u", filepath.Join(versionDir, ServerHelperAppName)).Run()
+			_ = childproc.Command(unregisterCtx, "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-u", filepath.Join(versionDir, ServerHelperAppName)).Run()
 			cancel()
 		}
 		if err := os.RemoveAll(versionDir); err == nil {

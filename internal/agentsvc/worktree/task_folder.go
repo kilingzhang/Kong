@@ -9,13 +9,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 const (
@@ -235,11 +236,11 @@ func (m *TaskFolderManager) createWithCustomLayout(ctx context.Context, plan Tas
 		repoList = append(repoList, r.SourceRepo)
 	}
 
-	var cmd *exec.Cmd
+	var cmd *childproc.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(runCtx, "cmd", "/C", cmdText)
+		cmd = childproc.Command(runCtx, "cmd", "/C", cmdText)
 	} else {
-		cmd = exec.CommandContext(runCtx, "/bin/sh", "-c", cmdText)
+		cmd = childproc.Command(runCtx, "/bin/sh", "-c", cmdText)
 	}
 	cmd.Dir = plan.AnchorRoot
 	cmd.Env = append(os.Environ(),
@@ -347,7 +348,7 @@ func (m *TaskFolderManager) RenameBranch(ctx context.Context, taskFolderRoot, ol
 	var renamed []string
 	for _, r := range repos {
 		//archlint:allow ARCH-SUBPROC per-repository git branch rename in multi-repo task folder
-		cmd := exec.CommandContext(ctx, "git", "branch", "-m", "--", oldBranch, newBranch)
+		cmd := childproc.Command(ctx, "git", "branch", "-m", "--", oldBranch, newBranch)
 		cmd.Dir = r.Path
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 		var stderr bytes.Buffer
@@ -356,7 +357,7 @@ func (m *TaskFolderManager) RenameBranch(ctx context.Context, taskFolderRoot, ol
 			// Roll back earlier renames.
 			for _, donePath := range renamed {
 				//archlint:allow ARCH-SUBPROC rollback git branch rename per already-renamed repo
-				rb := exec.CommandContext(context.Background(), "git", "branch", "-m", "--", newBranch, oldBranch)
+				rb := childproc.Command(context.Background(), "git", "branch", "-m", "--", newBranch, oldBranch)
 				rb.Dir = donePath
 				_ = rb.Run()
 			}
@@ -378,21 +379,21 @@ func (m *TaskFolderManager) Restore(ctx context.Context, plan TaskFolderPlan, br
 			return restored, err
 		}
 		//archlint:allow ARCH-SUBPROC per-repository git worktree prune in multi-repo task folder
-		prune := exec.CommandContext(ctx, "git", "worktree", "prune")
+		prune := childproc.Command(ctx, "git", "worktree", "prune")
 		prune.Dir = rp.SourceRepo
 		_ = prune.Run()
 
 		// Attach existing branch if it exists, otherwise branch from HEAD.
 		//archlint:allow ARCH-SUBPROC per-repository git ref probe in multi-repo task folder
-		check := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+		check := childproc.Command(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 		check.Dir = rp.SourceRepo
-		var cmd *exec.Cmd
+		var cmd *childproc.Cmd
 		if check.Run() == nil {
 			//archlint:allow ARCH-SUBPROC per-repository git worktree add in multi-repo task folder
-			cmd = exec.CommandContext(ctx, "git", "worktree", "add", rp.TargetWorktree, branch)
+			cmd = childproc.Command(ctx, "git", "worktree", "add", rp.TargetWorktree, branch)
 		} else {
 			//archlint:allow ARCH-SUBPROC per-repository git worktree add in multi-repo task folder
-			cmd = exec.CommandContext(ctx, "git", "worktree", "add", "-b", branch, rp.TargetWorktree, "HEAD")
+			cmd = childproc.Command(ctx, "git", "worktree", "add", "-b", branch, rp.TargetWorktree, "HEAD")
 		}
 		cmd.Dir = rp.SourceRepo
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
@@ -428,7 +429,7 @@ func (m *TaskFolderManager) Remove(ctx context.Context, taskFolderRoot string, f
 }
 
 func resolveGitCommonDir(ctx context.Context, dir string) string {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--git-common-dir")
+	cmd := childproc.Command(ctx, "git", "rev-parse", "--git-common-dir")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	out, err := cmd.Output()
@@ -453,7 +454,7 @@ func createSingleTaskWorktree(ctx context.Context, sourceRepo, targetPath, branc
 	if effectiveBase == "" {
 		effectiveBase = "HEAD"
 	} else {
-		verify := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		verify := childproc.Command(ctx, "git", "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
 		verify.Dir = sourceRepo
 		verify.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 		if verify.Run() != nil {
@@ -463,12 +464,12 @@ func createSingleTaskWorktree(ctx context.Context, sourceRepo, targetPath, branc
 	}
 	args := []string{"worktree", "add", "-b", branch, targetPath, effectiveBase}
 	// If local branch already exists, check it out directly.
-	check := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	check := childproc.Command(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	check.Dir = sourceRepo
 	if check.Run() == nil {
 		args = []string{"worktree", "add", targetPath, branch}
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = sourceRepo
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	var stderr bytes.Buffer

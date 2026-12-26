@@ -477,14 +477,6 @@ func (f *fakeHost) ScheduledTasksSnapshot(serverID string) ScheduledTasksServerS
 	}
 	return ScheduledTasksServerSnapshot{Loaded: true, TimeZone: "UTC"}
 }
-func (f *fakeHost) SetScheduledTasksError(serverID, errMsg string) {
-	if f.schedTasks == nil {
-		f.schedTasks = make(map[string]ScheduledTasksServerSnapshot)
-	}
-	s := f.schedTasks[serverID]
-	s.Err = errMsg
-	f.schedTasks[serverID] = s
-}
 func (f *fakeHost) ScheduledTasksServerIDs() []string {
 	ids := []string{kit.NormalizeServerID(f.targetID)}
 	for _, id := range slices.Sorted(maps.Keys(f.schedTasks)) {
@@ -613,6 +605,17 @@ func (f *fakeHost) ProjectDisplayName(_ locales.Messages, proj agentproto.Projec
 func (f *fakeHost) ServerLabel(serverID string) string           { return serverID }
 func (f *fakeHost) SessionCopyID(sess agentproto.Session) string { return sess.ID }
 func (f *fakeHost) AttachContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, _ func() []ContextActionItem) {
+}
+func (f *fakeHost) AttachMenuButtonLazy(_ *ui.Context, _ kit.Palette, button ui.Element, _, _ string, build func() []ContextActionItem) {
+	button.Menu(func(m *ui.Menu) {
+		for _, item := range build() {
+			if item.Separator {
+				m.Separator()
+			} else if m.Item(item.Label).Checked(item.Checked).Disabled(item.Disabled).Chosen() {
+				item.Run()
+			}
+		}
+	})
 }
 func (f *fakeHost) RenderProjectMonogram(_ *ui.Context, _ ProjectMonogramOpts) {}
 func (f *fakeHost) ActiveSessionsAndGroups() ([]agentproto.Session, map[string]string) {

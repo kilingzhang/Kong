@@ -334,7 +334,6 @@ func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput,
 	} else if len(boot.MeshNodes) == 0 {
 		g.SyncRemoteHostsFromLocalServer()
 	}
-	g.RefreshDevicesAsync()
 	g.FlushServerEdits()
 	g.profileSync().FlushPending()
 	g.host.OnGatewayConnectedFlush()
@@ -381,7 +380,6 @@ func (g *Manager) ApplyResetBootstrap(boot kongrpc.BootstrapOutput) {
 		}
 		g.host.SyncLiveActivityTokensToAllServers()
 	}
-	g.RefreshDevicesAsync()
 	g.FlushServerEdits()
 	g.profileSync().FlushPending()
 	g.host.OnGatewayConnectedFlush()

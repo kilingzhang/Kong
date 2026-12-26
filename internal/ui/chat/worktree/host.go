@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -65,6 +66,7 @@ type Host interface {
 	QueueErrorToast(err error)
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, desktopMaxW float32) (sheet bool)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptivePanelOpts)
+	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) (dismissed bool)
 	InvalidateAllWindows()
 }
 

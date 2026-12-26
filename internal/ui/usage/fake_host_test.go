@@ -73,9 +73,6 @@ func (f *fakeHost) EnsureViewport(*ui.Context) kit.ViewportProfile { return f.Vi
 func (f *fakeHost) TouchControlSize(_ *ui.Context, base float32) float32 {
 	return base
 }
-func (f *fakeHost) GestureNavAnim(*ui.Context) ui.Animation {
-	return kit.MotionControlAnim(f.motionMode)
-}
 func (f *fakeHost) TouchHapticSelection(*ui.Context) {}
 func (f *fakeHost) TouchHapticLight(*ui.Context)     {}
 func (f *fakeHost) Tx(*ui.Context) locales.Messages  { return locales.In("en") }

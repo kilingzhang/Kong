@@ -45,8 +45,11 @@ type appsState struct {
 	toolsFor     string
 	toolsLoading string
 
-	form   appForm
-	scroll ui.ScrollState
+	form appForm
+	// listScroll is the list's place, and scroll that of what it opened, which
+	// a finger pulled aside by swipe on the phone.
+	listScroll, scroll ui.ScrollState
+	swipe              ui.Point
 }
 
 // appForm holds what the user types about an app.
@@ -222,45 +225,61 @@ func (ctl *Controller) renderApps(c *ui.Context, p kit.Palette) {
 		if st.view == appsApp && !have {
 			ctl.showApps(appsList)
 		}
-		switch st.view {
-		case appsApp:
-			ctl.appHeader(c, p, tx, a.CatalogID, a.Name, func() { ctl.appMenu(c, p, tx, a) })
-		case appsEntry:
-			ctl.appHeader(c, p, tx, st.entry.ID, st.entry.Name, nil)
-		case appsCustom:
-			ctl.appHeader(c, p, tx, "", tx.BotsAppsCustom(), nil)
-		default:
-			ctl.renderAppsTop(c, p, tx)
-		}
-		// One height for every part, with or without an error, keeps the dialog
-		// still while moving through it.
-		_, winH := c.Size()
-		h := max(240, min(520, winH-220))
-		if st.view == appsList {
-			h -= 62 // its top is taller by this much
-		}
-		h = min(maxH, h)
-		// The area reaches into the dialog's margins: a row's highlight and the
-		// scrollbar have their place there, beside the text, and the list runs
-		// on to the dialog's lower edge.
+		back := func() { ctl.showApps(appsList) }
 		foot := dialogFoot(c)
-		ui.Column(c.Key("bots-apps-body")).Height(h+foot).FillWidth().MinWidth(0).Margin(0, 0, -foot, 0).Gap(14).Children(func() {
-			dialogError(c, p, "bots-apps-err", st.err)
-			ui.Scroll(c.Key("bots-apps-scroll-"+st.view+st.appID)).TrackScroll(&st.scroll).Grow(1).MinHeight(0).AlignSelf(ui.Stretch).Margin(0, -14).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(18).Padding(0, 14, 6+foot, 14).Children(func() {
-					switch st.view {
-					case appsApp:
-						ctl.renderApp(c, p, tx, a)
-					case appsEntry:
-						ctl.renderAppEntry(c, p, tx, st.entry)
-					case appsCustom:
-						ctl.renderCustomApp(c, p, tx)
-					default:
-						ctl.renderAppsList(c, p, tx)
+		part := func(view string) func() {
+			return func() {
+				switch view {
+				case appsApp:
+					ctl.appHeader(c, p, tx, a.CatalogID, a.Name, func() { ctl.appMenu(c, p, tx, a) })
+				case appsEntry:
+					ctl.appHeader(c, p, tx, st.entry.ID, st.entry.Name, nil)
+				case appsCustom:
+					ctl.appHeader(c, p, tx, "", tx.BotsAppsCustom(), nil)
+				default:
+					ctl.renderAppsTop(c, p, tx)
+				}
+				// One height for every part, with or without an error, keeps the dialog
+				// still while moving through it.
+				_, winH := c.Size()
+				h, scroll := max(240, min(520, winH-220)), &st.scroll
+				if view == appsList {
+					h -= 62 // its top is taller by this much
+					scroll = &st.listScroll
+				}
+				h = min(maxH, h)
+				// The area reaches into the dialog's margins: a row's highlight and the
+				// scrollbar have their place there, beside the text, and the list runs
+				// on to the dialog's lower edge.
+				ui.Column(c.Key("bots-apps-body")).Height(h + foot).FillWidth().MinWidth(0).Gap(14).Children(func() {
+					if view == st.view {
+						dialogError(c, p, "bots-apps-err", st.err)
 					}
+					ui.Scroll(c.Key("bots-apps-scroll")).TrackScroll(scroll).Grow(1).MinHeight(0).AlignSelf(ui.Stretch).Margin(0, -14).Children(func() {
+						ui.Column(c).FillWidth().MinWidth(0).Gap(18).Padding(0, 14, 6+foot, 14).Children(func() {
+							switch view {
+							case appsApp:
+								ctl.renderApp(c, p, tx, a)
+							case appsEntry:
+								ctl.renderAppEntry(c, p, tx, st.entry)
+							case appsCustom:
+								ctl.renderCustomApp(c, p, tx)
+							default:
+								ctl.renderAppsList(c, p, tx)
+							}
+						})
+					})
 				})
-			})
-		})
+			}
+		}
+		level := kit.SwipeLevel{Key: "bots-apps-part", Name: st.view, Inset: dialogPadX, Foot: foot, Gap: dialogGap}
+		if st.view == appsApp {
+			level.Name += st.appID
+		}
+		if st.view != appsList {
+			level.Back, level.Under = back, part(appsList)
+		}
+		kit.BackSwipe{Offset: &st.swipe}.Level(c, level, part(st.view))
 	}})
 }
 

@@ -11,12 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 func (c *CheckoutCache) gitSupported() bool {
@@ -424,8 +425,7 @@ func randomCacheHex(nBytes int) string {
 }
 
 func runGitWithEnv(ctx context.Context, dir string, extraEnv map[string]string, stdin []byte, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "git", args...)
 	if strings.TrimSpace(dir) != "" {
 		cmd.Dir = dir
 	}

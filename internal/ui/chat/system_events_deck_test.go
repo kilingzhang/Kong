@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -192,6 +193,77 @@ func TestPendingSystemEventsStripRendersMarkdownLabels(t *testing.T) {
 				if !tester.HasText(rendered) {
 					t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
 				}
+			}
+		})
+	}
+}
+
+// A message from another chat can join the running turn; other notices wait.
+func TestPendingSystemEventsStripSteers(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	events := []agentproto.PendingSystemEvent{
+		{ID: "sysev-1", Kind: agentproto.TurnItemSourceSessionMessage, Status: agentproto.SubagentStatusCompleted, Title: "Task coordination for Kong", SourceSessionID: "sess-a", Body: "Use the new API", CanSteer: true},
+		{ID: "sysev-2", Kind: agentproto.TurnItemSourceSchedulerRelay, Status: agentproto.SubagentStatusCompleted, Title: "Goal", Body: "Go on"},
+	}
+	for _, tc := range []struct {
+		name  string
+		width float32
+	}{{"wide", 760}, {"phone", 393}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var steered []string
+			busy, running := map[string]bool{}, true
+			tester := ui.NewTester(func(c *ui.Context) {
+				p := kit.Colors(c.Theme().Dark)
+				tones := kit.AgentChatTones(1, c.Theme(), p)
+				ui.Column(c).Fill().Padding(12).Background(p.Canvas).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Radius(14).Background(p.SurfaceRaised).Border(1, tones.CardBorder).Children(func() {
+						RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
+							Theme: c.Theme(), Palette: p, Tones: tones, Surf: kit.AgentSurfaces(1, c.Theme(), p), Tx: tx,
+							KeyBase: "steer", Events: events, Running: running, DisableMotion: true, CompactMobile: tc.width < 500,
+							OnOpenSession: func(string) {}, OnSteer: func(id string) { steered = append(steered, id) }, Steering: busy,
+						})
+					})
+				})
+			}, int(tc.width), 150)
+			tester.Frame()
+			count := func(label string) int { // a button lists its label and its text
+				n := 0
+				for _, txt := range tester.Texts() {
+					if txt == label {
+						n++
+					}
+				}
+				return n / 2
+			}
+			if n := count(tx.AgentSteerButton()); n != 1 {
+				t.Fatalf("%d notices offer to join the turn, want 1: %v", n, tester.Texts())
+			}
+			if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+				for _, dark := range []bool{false, true} {
+					tester.SetDark(dark)
+					tester.Frame()
+					f, err := os.Create(filepath.Join(dir, "steer_"+tc.name+map[bool]string{false: "_light", true: "_dark"}[dark]+".png"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := errors.Join(png.Encode(f, tester.Image()), f.Close()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := tester.Click(tx.AgentSteerButton()); err != nil {
+				t.Fatal(err)
+			}
+			busy["sysev-1"] = true
+			tester.Frame()
+			_ = tester.Click(tx.AgentSteerButton())
+			if len(steered) != 1 || steered[0] != "sysev-1" {
+				t.Fatalf("steered %v, want sysev-1 once", steered)
+			}
+			running = false
+			tester.Frame()
+			if count(tx.AgentQueueSendNowButton()) != 1 || count(tx.AgentSteerButton()) != 0 {
+				t.Fatalf("without a running turn it is sent now, got %v", tester.Texts())
 			}
 		})
 	}

@@ -185,11 +185,6 @@ func (ex *Controller) HandlePreviewFindShortcut(blockID, op string) bool {
 	return false
 }
 
-func (ex *Controller) IsMediaScrubberPreview(blockID string) bool {
-	fp := ex.ensureFilePreviewPane(blockID)
-	return fp != nil && (fp.kind == fileKindAudio || fp.kind == fileKindVideo)
-}
-
 func (ex *Controller) PreviewSnapshot(blockID string) (PreviewSnapshot, bool) {
 	fp := ex.previews[blockID]
 	if fp == nil {

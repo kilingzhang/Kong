@@ -201,7 +201,7 @@ func (h *stubGatewayHost) ApplyAgentReplayedEvents([]agentproto.SessionEvent) (b
 func (h *stubGatewayHost) ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult, bool, bool) {}
 func (h *stubGatewayHost) HandleAgentServerEvent(string, json.RawMessage) bool                     { return false }
 func (h *stubGatewayHost) HandleAgentTitleEvent(agentproto.TitleEvent)                             {}
-func (h *stubGatewayHost) AgentSessionEventRequiresRedraw(agentproto.SessionEvent) bool            { return false }
+func (h *stubGatewayHost) SessionEventRedrawsNow(agentproto.SessionEvent) bool                     { return false }
 func (h *stubGatewayHost) AttachSession(string, bool)                                              {}
 func (h *stubGatewayHost) SyncAgentAttachments()                                                   { h.syncAttachCalls++ }
 func (h *stubGatewayHost) PruneStaleBlockSessions()                                                { h.pruneStaleCalls++ }

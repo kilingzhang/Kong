@@ -24,6 +24,7 @@ import (
 type roomUITest struct {
 	t    *testing.T
 	a    *app
+	gw   *FakeGateway
 	tt   *testpreview.Tester
 	proj agentproto.Project
 	ids  []string
@@ -34,12 +35,12 @@ func newRoomUITest(t *testing.T, w, h int) *roomUITest {
 	harness := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(harness.svc)
+	gw := a.setTestAgentService(harness.svc)
 	proj, _, err := harness.svc.AddProject("ledger", harness.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt := &roomUITest{t: t, a: a, proj: proj}
+	rt := &roomUITest{t: t, a: a, gw: gw, proj: proj}
 	var snap agentproto.IndexSnapshot
 	// The first is the chat the group grew out of; Kong started the others.
 	for _, title := range []string{"Ledger CLI", "Lyra · Ledger CLI", "Orin · Ledger CLI"} {
@@ -955,5 +956,53 @@ func TestAGoalTypedInAHiveGoesToItsChat(t *testing.T) {
 	// A Bot's room shows in a pane of another chat, which gets no goal.
 	if chat.RunRoomGoalCommand(blkID, rt.ids[1], "/goal ship it") {
 		t.Error("a goal went to a chat the pane does not show")
+	}
+}
+
+// TestAHiveShowsThePersonsPicture has the user's own picture beside what they
+// say in a hive, and in the chat of the member they say it to.
+func TestAHiveShowsThePersonsPicture(t *testing.T) {
+	rt := newRoomUITest(t, 1440, 900)
+	serveUserPicture(t, rt.gw)
+	rt.a.chatCtrl().State.Bots = nil // asks for the picture again
+	r, recs := rt.workingRoom()
+	rt.put(r, recs)
+	rt.a.openRoom(r.ID)
+	rt.settle()
+	// beside looks for the blue of the picture at the height of a text.
+	beside := func(text string) bool {
+		t.Helper()
+		at, ok := rt.tt.Find(text)
+		if !ok {
+			t.Fatalf("%q does not show; texts=%v", text, rt.tt.Texts())
+		}
+		img := rt.tt.Image()
+		y := int(at.Y + at.H/2)
+		for x := int(at.X) - 60; x < int(at.X+at.W)+60; x++ {
+			if r, g, b, _ := img.At(x, y).RGBA(); r>>8 == 38 && g>>8 == 62 && b>>8 == 110 {
+				return true
+			}
+		}
+		return false
+	}
+	if !beside("Looks good so far. Keep the report plain text.") {
+		t.Error("the person's message has no picture")
+	}
+	if beside("Got it, plain text. Sums are next.") {
+		t.Error("a member's message has the person's picture")
+	}
+
+	sess, _ := rt.a.chatCtrl().AgentFindSession(rt.ids[1])
+	note := agentproto.RoomWakeNote{From: agentproto.RoomAuthorPerson, Text: "Round only at the end."}
+	rt.a.chatCtrl().ApplyAgentHydrateResultWithMode(agentproto.HydrateResult{
+		Session: sess,
+		Turns: []agentproto.HydrateTurn{{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{
+			{ID: "u1", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceRoomWake, Text: r.Title, Cwd: note.Detail()},
+		}}},
+	}, true)
+	rt.a.chatCtrl().BindActivePaneToSession(rt.ids[1])
+	rt.settle()
+	if !beside(rt.a.msg().RoomYou()) {
+		t.Error("the member's own chat does not show the person's picture")
 	}
 }

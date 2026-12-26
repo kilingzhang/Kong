@@ -1,10 +1,10 @@
 package kongproto
 
 import (
+	"cmp"
 	"fmt"
+	"iter"
 	"math"
-	"net/netip"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -49,6 +49,7 @@ type PoolSegment struct {
 	ServerLabels        []string
 	RedeemServerID      string
 	Email               string
+	AccountName         string
 	WorkspaceID         string
 	WorkspaceName       string
 	AuthMode            string
@@ -65,10 +66,7 @@ type PoolSegment struct {
 	Credits             *AccountCredits
 	Pace                PaceInfo
 	CapacityWeight      float64
-	SourceID            string
 	SourceLabel         string
-	SourceEndpoint      string
-	HubAccountID        string
 	Redeemable          bool
 	Spend               *SpendCap
 }
@@ -88,8 +86,10 @@ type PoolWindow struct {
 }
 
 // LimitPool groups deduplicated accounts, windows, and external usage links for one provider.
+// Name is set for a provider that is not in AllProviders.
 type LimitPool struct {
 	Driver              ProviderKind
+	Name                string
 	Accounts            []HostLimitAccount
 	Windows             []PoolWindow
 	AuthRequired        []string
@@ -97,6 +97,7 @@ type LimitPool struct {
 	HasCredits          bool
 	CreditsUnlimited    bool
 	TotalCreditsBalance string
+	CreditsUnit         SpendUnit
 	Errors              []string
 }
 
@@ -334,37 +335,10 @@ func baseAccountKey(acct ProviderAccountLimits) string {
 		return string(acct.Driver) + ":" + email
 	}
 	key := strings.TrimSpace(acct.AccountKey)
-	if !isGenericFallbackAccountKey(key) && !strings.HasPrefix(key, "hub:") {
+	if !isGenericFallbackAccountKey(key) {
 		return string(acct.Driver) + ":key:" + key
 	}
 	return ""
-}
-
-func isLocalHubHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
-	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(h)
-	if err != nil {
-		return false
-	}
-	addr = addr.Unmap()
-	return addr.IsLoopback() || addr.IsUnspecified()
-}
-
-// hubIdentity matches T3 Code's hubIdentity: source IDs are host-local, so only a non-local
-// remote endpoint identifies the same hub across multiple hosts.
-func hubIdentity(serverID, sourceID, endpoint string) string {
-	ep := strings.TrimSpace(endpoint)
-	if ep != "" {
-		if u, err := url.Parse(ep); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-			if host := u.Hostname(); host != "" && !isLocalHubHost(host) {
-				return ep
-			}
-		}
-	}
-	return serverID + ":" + sourceID
 }
 
 func antigravityWindowsMatchAccount(a, b ProviderAccountLimits) bool {
@@ -446,16 +420,8 @@ func resolveHostLimitAccountKeys(raw []HostLimitAccount) []string {
 			}
 		}
 		if item.Account.SourceID != "" {
-			hub := hubIdentity(item.ServerID, item.Account.SourceID, item.Account.SourceEndpoint)
-			id := strings.TrimSpace(item.Account.HubAccountID)
-			if id == "" {
-				id = strings.TrimSpace(item.Account.AccountKey)
-			}
-			ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
-			if ws != "" {
-				return string(item.Account.Driver) + ":hub:" + hub + ":" + id + ":" + ws
-			}
-			return string(item.Account.Driver) + ":hub:" + hub + ":" + id
+			// An account in a Magpie has the same key on every computer.
+			return string(item.Account.Driver) + ":" + item.Account.SourceID + ":" + strings.TrimSpace(item.Account.AccountKey)
 		}
 		key := strings.TrimSpace(item.Account.AccountKey)
 		if key == "" {
@@ -586,6 +552,29 @@ func ParseTimeMs(iso string) int64 {
 	return 0
 }
 
+// NamedProvider is a provider with the name its source gives it.
+type NamedProvider struct {
+	Kind ProviderKind
+	Name string
+}
+
+// OtherProviders lists the providers of accounts that are not in AllProviders,
+// by name: a Magpie holds plans of providers Kong has no agent for.
+func OtherProviders(accounts iter.Seq[ProviderAccountLimits]) []NamedProvider {
+	var out []NamedProvider
+	for a := range accounts {
+		if a.Driver == "" || slices.Contains(AllProviders, a.Driver) ||
+			slices.ContainsFunc(out, func(p NamedProvider) bool { return p.Kind == a.Driver }) {
+			continue
+		}
+		out = append(out, NamedProvider{Kind: a.Driver, Name: cmp.Or(a.DriverName, string(a.Driver))})
+	}
+	slices.SortFunc(out, func(a, b NamedProvider) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(string(a.Kind), string(b.Kind)))
+	})
+	return out
+}
+
 // CollectLimitPools deduplicates multi-host provider accounts and builds pooled quota windows.
 func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 	if now.IsZero() {
@@ -594,7 +583,19 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 	byDriver, errorsByDriver, authByDriver, dedupKeyByHost := deduplicateHostLimitAccounts(raw)
 
 	var pools []LimitPool
+	var providers []NamedProvider
 	for _, driver := range AllProviders {
+		providers = append(providers, NamedProvider{Kind: driver})
+	}
+	providers = append(providers, OtherProviders(func(yield func(ProviderAccountLimits) bool) {
+		for _, item := range raw {
+			if !yield(item.Account) {
+				return
+			}
+		}
+	})...)
+	for _, provider := range providers {
+		driver := provider.Kind
 		accs := byDriver[driver]
 		errs := errorsByDriver[driver]
 		auths := authByDriver[driver]
@@ -603,6 +604,7 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 		}
 		sortDriverLimitAccounts(driver, accs, dedupKeyByHost, now.UnixMilli())
 		pool := initDriverLimitPool(driver, accs, errs)
+		pool.Name = provider.Name
 		pool.AuthRequired = auths
 		winOrder, segByWin := collectProviderWindowSegments(driver, accs, now)
 		for _, wo := range winOrder {
@@ -827,9 +829,6 @@ func CloneProviderAccountLimit(a ProviderAccountLimits) ProviderAccountLimits {
 	if len(a.Windows) > 0 {
 		out.Windows = slices.Clone(a.Windows)
 	}
-	if len(a.Models) > 0 {
-		out.Models = slices.Clone(a.Models)
-	}
 	if a.Credits != nil {
 		cp := *a.Credits
 		out.Credits = &cp
@@ -914,15 +913,6 @@ func mergeProviderAccountLimitMeta(prev, next ProviderAccountLimits) ProviderAcc
 	if out.SourceLabel == "" && prev.SourceLabel != "" {
 		out.SourceLabel = prev.SourceLabel
 	}
-	if out.SourceEndpoint == "" && prev.SourceEndpoint != "" {
-		out.SourceEndpoint = prev.SourceEndpoint
-	}
-	if out.HubAccountID == "" && prev.HubAccountID != "" {
-		out.HubAccountID = prev.HubAccountID
-	}
-	if len(out.Models) == 0 && len(prev.Models) > 0 {
-		out.Models = slices.Clone(prev.Models)
-	}
 	out.Redeemable = out.Redeemable || prev.Redeemable
 	out.SubscriptionSharing = out.SubscriptionSharing || prev.SubscriptionSharing
 	return out
@@ -940,13 +930,9 @@ func UpsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderA
 		bWS = strings.TrimSpace(bWS)
 		return aWS == "" || bWS == "" || strings.EqualFold(aWS, bWS)
 	}
-	sameSource := func(cur, next ProviderAccountLimits) bool {
-		return strings.TrimSpace(cur.SourceID) == strings.TrimSpace(next.SourceID) &&
-			strings.TrimSpace(cur.HubAccountID) == strings.TrimSpace(next.HubAccountID)
-	}
 	for i := range accounts {
 		cur := normalizeProviderAccountLimitForPool(accounts[i])
-		if cur.Driver != acct.Driver || !wsCompatible(cur.WorkspaceID, acct.WorkspaceID) || !sameSource(cur, acct) {
+		if cur.Driver != acct.Driver || !wsCompatible(cur.WorkspaceID, acct.WorkspaceID) || cur.SourceID != acct.SourceID {
 			continue
 		}
 		if cur.AccountKey == acct.AccountKey || (acct.Email != "" && strings.EqualFold(cur.Email, acct.Email)) {
@@ -962,7 +948,7 @@ func UpsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderA
 		agentIdx := -1
 		codexCount := 0
 		for i := range accounts {
-			if accounts[i].Driver == ProviderCodex {
+			if accounts[i].Driver == ProviderCodex && accounts[i].SourceID == acct.SourceID {
 				agentIdx = i
 				codexCount++
 			}

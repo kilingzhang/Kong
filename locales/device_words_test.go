@@ -31,7 +31,7 @@ var deviceWordAllowances = []deviceWordAllowance{
 	{`^searchKeywords`, `.`, "search keeps the old words so a search for them still lands"},
 	{`^(filePreview|agentContext|agentGoal|usage|agyAccountAutoCompact|schedGoal|wireInspector|claudeAccount|claudeBanner|botsUsage|botsApps|systemOneTokenLabel)`, `^(tokens?|令牌)$`, "model tokens and access tokens"},
 	{`^(claudeAccount|agyAccountVerifyAction|extCli|codexBin|agyBin|feedbackPrivacyNote|usageLimitsAntigravityAuthUnavailable)`, `^(credentials?|凭据)$`, "sign-in credentials"},
-	{`^(sshPrompt|remoteSSHImport|remoteImportSelected|remoteImportConfig|remoteFieldEndpointsHint|usageHubsAddLabelHint|proxyManualNoProxy)`, `^(hosts?|主机|local|trust(ing)?)$`, "SSH and network host names"},
+	{`^(sshPrompt|remoteSSHImport|remoteImportSelected|remoteImportConfig|remoteFieldEndpointsHint|proxyManualNoProxy)`, `^(hosts?|主机|local|trust(ing)?)$`, "SSH and network host names"},
 	{`^(agentHooks|agentSlashHooksDesc|codexHooks)`, `^trust`, "trusting a workspace's hooks"},
 	{`^(sysNotifAnswerWellbeing|sysWellbeingNote)`, `^(local|trust)$`, "the crisis helpline note"},
 	{`^(creationToolchainMissing|creationSetupAllNeeded|agentErrLocalGateway|extTransBaseURLDesc|wtSet|mobileNewTaskWorktreeDesc|decisionDeckRiskLocal|aiProvidersEmptyHint|aiProvidersNamePlaceholder|rpBrowserEmptyTitle|mdToken|permLocalNet)`, `^local(ly)?$`, "local files, branches, time, proxies, and Apple's Local Network permission"},

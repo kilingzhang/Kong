@@ -27,3 +27,9 @@ func (g *Manager) OpenIngressSession(ctx context.Context, store *BootstrapGatewa
 func (g *Manager) QualifyReply(serverID string, raw json.RawMessage) json.RawMessage {
 	return g.qualifyReply(serverID, raw)
 }
+
+// OnServerBootstrap is what a computer's own window does when it connects to
+// the server there.
+func (g *Manager) OnServerBootstrap(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+	g.onServerBootstrap(g.srv.Gen, cli, boot)
+}

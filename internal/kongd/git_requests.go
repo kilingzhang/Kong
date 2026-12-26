@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -84,7 +83,7 @@ func gitCodeHost(ctx context.Context, top string) (site string, tool bool) {
 	if !ok {
 		return "", false
 	}
-	_, err := exec.LookPath(known.Tool())
+	_, err := codehost.FindTool(known.Tool())
 	return string(known), err == nil
 }
 

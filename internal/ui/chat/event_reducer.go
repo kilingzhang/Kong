@@ -576,7 +576,8 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 		if it.Phase == "steer" && ev.Phase != "" && ev.Phase != "steer" {
 			continue
 		}
-		if it.Phase == "" && ev.Phase == "steer" {
+		// A bot answers light talk without a turn, and it joins the last one.
+		if it.Phase == "" && ev.Phase == "steer" && !sameMessage {
 			continue
 		}
 		itTrim := strings.TrimSpace(it.Text)

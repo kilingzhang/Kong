@@ -67,7 +67,7 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		if json.Unmarshal(ev.Data, &sev) == nil {
 			q := qualifyAgentSessionEvent(sid, sev)
 			g.host.ApplyAgentSessionEvent(q)
-			needRedraw = g.host.AgentSessionEventRequiresRedraw(q)
+			needRedraw = g.host.SessionEventRedrawsNow(q)
 		} else {
 			needRedraw = false
 		}

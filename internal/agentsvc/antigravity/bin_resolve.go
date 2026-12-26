@@ -12,9 +12,9 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/binmgr"
+	"kong/internal/childproc"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -417,8 +417,7 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 		_ = os.MkdirAll(geminiHome, 0700)
 
 		pCtx, cancel := context.WithTimeout(ctx, antigravityVersionProbeTimeout)
-		cmd := exec.CommandContext(pCtx, execPath, "--version")
-		agentsvc.HideCmdWindow(cmd)
+		cmd := childproc.Command(pCtx, execPath, "--version")
 		cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, "")
 		var out bytes.Buffer
 		cmd.Stdout = &out

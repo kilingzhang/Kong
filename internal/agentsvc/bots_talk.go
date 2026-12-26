@@ -67,16 +67,24 @@ func (s *Service) botCharacterApart(sess agentproto.Session) string {
 
 // noteBotTalk keeps what was said last in a bot's chat.
 func (s *Service) noteBotTalk(chatID, who, text string) {
+	line := botTalkLine(who, text)
 	text = strings.Join(strings.Fields(citation.PromptDisplayText(text)), " ")
 	if text == "" {
 		return
 	}
 	m := s.bots
 	m.mu.Lock()
+	fresh := m.talks[chatID] == nil
+	m.mu.Unlock()
+	var kept []string
+	if fresh {
+		kept = s.talkKept(chatID)
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.talks[chatID]
 	if t == nil {
-		t = &botTalk{}
+		t = &botTalk{lines: kept}
 		m.talks[chatID] = t
 	}
 	s.keepForMemoryLocked(chatID, who, text)
@@ -87,8 +95,13 @@ func (s *Service) noteBotTalk(chatID, who, text string) {
 		t.said = ""
 	}
 	t.rows++
-	t.lines = append(t.lines, who+": "+agentproto.TruncateRunes(text, maxBotTalkRunes))
+	t.lines = append(t.lines, line)
 	t.lines = t.lines[max(0, len(t.lines)-maxBotTalkLines):]
+}
+
+// botTalkLine is a message as the small questions read it.
+func botTalkLine(who, text string) string {
+	return who + ": " + agentproto.TruncateRunes(strings.Join(strings.Fields(citation.PromptDisplayText(text)), " "), maxBotTalkRunes)
 }
 
 func (s *Service) botTalkOf(chatID string) (lines []string, wrote int) {

@@ -9,11 +9,12 @@ import (
 	"errors"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 // Keel says where the user's Keel is, a browser people and agents share. It
@@ -47,7 +48,7 @@ func UsersKeel() *Keel {
 		Bridge:    filepath.Join(home, ".config", "keel", "automation", "agent-bridge.json"),
 		Installed: func() bool { return app() != "" },
 		Open: func(ctx context.Context) error {
-			return exec.CommandContext(ctx, "/usr/bin/open", "-g", app()).Run()
+			return childproc.Command(ctx, "/usr/bin/open", "-g", app()).Run()
 		},
 	}
 }

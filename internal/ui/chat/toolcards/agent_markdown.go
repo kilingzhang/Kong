@@ -134,7 +134,7 @@ func renderSingleLineMarkdownRichText(c *ui.Context, src string, opts *markdown.
 		return ui.Element{}, false
 	}
 	th := opts.Theme
-	src = workbench.NormalizeMarkdownText(src)
+	src = workbench.LiveLinks(workbench.NormalizeMarkdownText(src), opts)
 	if text, level, ok := plainMarkdownLine(src); ok {
 		// Plain text parses to a single text node; skip the parser, which
 		// costs more than the rest of a list row.

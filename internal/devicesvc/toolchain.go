@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 )
@@ -185,12 +186,12 @@ func (tc *Toolchain) ensureTool(ctx context.Context, spec toolSpec, env []string
 	defer cancel()
 
 	npmPath := resolveCommandInEnv("npm", env)
-	var cmd *exec.Cmd
+	var cmd *childproc.Cmd
 	if npmPath != "" {
-		cmd = exec.CommandContext(runCtx, npmPath, installArgs...)
+		cmd = childproc.Command(runCtx, npmPath, installArgs...)
 	} else if pnpmPath := resolveCommandInEnv("pnpm", env); pnpmPath != "" {
 		args := append([]string{"--package=npm@11", "dlx", "npm"}, installArgs...)
-		cmd = exec.CommandContext(runCtx, pnpmPath, args...)
+		cmd = childproc.Command(runCtx, pnpmPath, args...)
 	} else {
 		return ToolPaths{}, errors.New("Device support needs npm, which is not on Kong server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Kong Server, then retry.")
 	}
@@ -231,7 +232,7 @@ func defaultListRunningProcessCommands() (string, bool) {
 	if runtime.GOOS == "windows" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		cmd := childproc.Command(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 			"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine")
 		out, err := cmd.Output()
 		if err != nil {
@@ -392,7 +393,7 @@ func ResolveNodeExecutable(env []string) (string, error) {
 func probeNodeVersion(nodePath string) (int, int, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, nodePath, "-p", "process.versions.node").Output()
+	out, err := childproc.Command(ctx, nodePath, "-p", "process.versions.node").Output()
 	if err != nil {
 		return 0, 0, false
 	}

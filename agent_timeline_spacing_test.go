@@ -178,8 +178,8 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "turn-minimap-wide-1480")
 
-	// Wide window with docked sidebar open (1632w - 72 sides - 288 sidebar = 1272 paneW, colLeft=116):
-	// rail anchors near the outer edge at 20pt from sidebar (~96pt from column).
+	// Wide window with docked sidebar open (1632w - 48 sides - 288 sidebar = 1296 paneW, colLeft=128):
+	// rail anchors near the outer edge at 20pt from sidebar (~108pt from column).
 	tt.SetSize(1632, 900)
 	a.wsCtrl().ToggleSidebar()
 	tt.Frame()
@@ -189,8 +189,8 @@ func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
 	if !okWideSide1 || !okWideSideCol {
 		t.Fatalf("expected minimap dot visible with sidebar open at 1632w, okDot=%v okCol=%v", okWideSide1, okWideSideCol)
 	}
-	if gap := wideSideColR.X - (wideSideDot1.Bounds.X + wideSideDot1.Bounds.W/2); gap < 88 || gap > 106 {
-		t.Fatalf("expected sidebar-open minimap dot ~96pt left of column (colX=%.1f dot=%+v gap=%.1f)", wideSideColR.X, wideSideDot1.Bounds, gap)
+	if gap := wideSideColR.X - (wideSideDot1.Bounds.X + wideSideDot1.Bounds.W/2); gap < 100 || gap > 116 {
+		t.Fatalf("expected sidebar-open minimap dot ~108pt left of column (colX=%.1f dot=%+v gap=%.1f)", wideSideColR.X, wideSideDot1.Bounds, gap)
 	}
 	saveSnapshot(t, tt, "turn-minimap-sidebar-1632")
 

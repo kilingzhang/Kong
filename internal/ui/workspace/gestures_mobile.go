@@ -196,14 +196,3 @@ func (w *Controller) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.
 	})
 	return false
 }
-
-func (w *Controller) IsMediaScrubberPreview(blk *kit.UIBlock) bool {
-	if w == nil {
-		return false
-	}
-	if blk = w.ActiveRightPanelSubBlock(blk); blk == nil || blk.Kind != kit.BlockKindFilePreview {
-		return false
-	}
-	return w.host.IsMediaScrubberPreview(blk.ID)
-}
-

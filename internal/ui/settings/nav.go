@@ -686,27 +686,9 @@ type pageSwipe struct {
 	x, width float32
 }
 
-// backSwipe is a finger's swipe to the right that goes back. It starts
-// anywhere, as in the system's own Settings: what moves sideways itself, a
-// strip that scrolls or a slider (kit.KeepSidewaysDrag), keeps its drags.
-// While the keyboard is up it starts at the edge alone, so that dragging in
-// the text being typed never leaves the page.
-func (s *Controller) backSwipe(c *ui.Context, opts inWindowHeaderOpts) ui.DraggableOptions {
-	width := opts.width()
-	start := ui.Rect{W: 100000, H: 100000}
-	if opts.vp.KeyboardOpen {
-		start.W = opts.vp.SafeLeft + kit.GestureSettingsEdgeWidth
-	}
-	return ui.DraggableOptions{
-		Axis:   ui.Horizontal,
-		Bounds: &ui.Rect{W: width},
-		// Set even where it is everything: without it a press on a row
-		// would not wait to see whether the finger scrolls.
-		StartBounds: &start,
-		Rigid:       true,
-		Snap:        ui.Nearest(ui.Point{}, ui.Point{X: width}),
-		Animation:   s.host.GestureNavAnim(c),
-	}
+// backSwipe is a finger's swipe to the right that goes back.
+func (s *Controller) backSwipe(opts inWindowHeaderOpts) kit.BackSwipe {
+	return kit.BackSwipe{Offset: s.host.BackOffset(), Width: opts.width()}
 }
 
 // bindPageSwipe has a swipe on page, which holds the header and the content,
@@ -717,7 +699,7 @@ func (s *Controller) bindPageSwipe(c *ui.Context, page ui.Element, opts inWindow
 		return pageSwipe{}
 	}
 	width, offset := opts.width(), s.host.BackOffset()
-	page.Draggable(offset, s.backSwipe(c, opts))
+	page.Draggable(offset, s.backSwipe(opts).Options(c))
 	x := page.DragOffset().X
 	if !page.Dragging() && offset.X >= width*0.5 && (!page.Transitioning() || x >= width*0.92) {
 		s.Nav.swipedBack = true
@@ -754,7 +736,7 @@ func (s *Controller) bindInWindowSwipeDismiss(c *ui.Context, backdrop, panel ui.
 		return false
 	}
 	swipeW := opts.width()
-	panel.Draggable(backOffset, s.backSwipe(c, opts))
+	panel.Draggable(backOffset, s.backSwipe(opts).Options(c))
 	dragX := panel.DragOffset().X
 	if !panel.Dragging() && backOffset.X >= swipeW*0.5 &&
 		(!panel.Transitioning() || dragX >= swipeW*0.92) {

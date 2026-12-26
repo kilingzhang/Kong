@@ -12,8 +12,10 @@ func TestOpeningQuotaAlwaysReadsProvidersLive(t *testing.T) {
 	h.prefs.Metric = "limits"
 	u := New(h)
 	var refreshed []bool
-	h.rpcHandler = func(_ context.Context, _, _ string, params, _ any) error {
-		refreshed = append(refreshed, params.(map[string]bool)["refresh"])
+	h.rpcHandler = func(_ context.Context, _, method string, params, _ any) error {
+		if method == "usage.limits" {
+			refreshed = append(refreshed, params.(map[string]bool)["refresh"])
+		}
 		return nil
 	}
 
@@ -35,7 +37,7 @@ func TestOpeningQuotaAlwaysReadsProvidersLive(t *testing.T) {
 	u.OpenModal()
 	u.Close()
 	u.OpenModal()
-	if len(pending.queued) != 1 || !u.Refreshing {
+	if len(pending.queued) != 2 || !u.Refreshing { // the other one looks for a Magpie
 		t.Fatalf("queued reads = %d refreshing = %v, want one read in flight", len(pending.queued), u.Refreshing)
 	}
 	pending.queued[0]()

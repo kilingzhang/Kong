@@ -65,8 +65,8 @@ func ScheduleDatePicker(c *ui.Context, key string, tx locales.Messages, d *Sched
 
 // ScheduleRepeatPicker picks whether a schedule repeats by the week, the month,
 // or the year.
-func ScheduleRepeatPicker(c *ui.Context, key string, tx locales.Messages, repeat *string, disabled bool) {
-	SettingsSelect(c.Key(key), repeat, []SelectOption{
+func ScheduleRepeatPicker(c *ui.Context, key string, tx locales.Messages, repeat *string, disabled bool) ui.Element {
+	return SettingsSelect(c.Key(key), repeat, []SelectOption{
 		{Value: agentproto.ScheduleTypeFixedTime, Label: tx.SchedTaskRepeatWeekly()},
 		{Value: agentproto.ScheduleTypeMonthly, Label: tx.SchedTaskRepeatMonthly()},
 		{Value: agentproto.ScheduleTypeYearly, Label: tx.SchedTaskRepeatYearly()},

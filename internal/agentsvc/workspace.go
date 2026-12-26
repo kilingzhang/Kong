@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 )
 
@@ -83,7 +83,7 @@ func (w localWorkspace) IsGit() bool { return hasLocalGitDirFast(w.proj.RootPath
 func (w localWorkspace) Changed(ctx context.Context, path string) (string, []string, error) {
 	dir := firstNonEmptyString(path, w.proj.RootPath)
 	branch := currentGitBranchQuick(ctx, dir)
-	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=normal")
+	cmd := childproc.Command(ctx, "git", "status", "--porcelain", "--untracked-files=normal")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	out, err := cmd.Output()

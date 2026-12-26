@@ -155,9 +155,9 @@ func TestScheduledTasksDraftConversionDeliveriesAndRender(t *testing.T) {
 	if !s.SchedTasks.DeliveriesFilterActive() {
 		t.Fatal("expected DeliveriesFilterActive() == true")
 	}
-	filtered, _, queryMatches := filterWebhookDeliveries(deliveries, "GET", agentproto.WebhookOutcomeRejectedSignature, "", tx)
-	if len(filtered) != 1 || filtered[0].ID != "d2" || queryMatches != 1 {
-		t.Fatalf("unexpected filtered deliveries: len=%d matches=%d", len(filtered), queryMatches)
+	filtered, counts := filterWebhookDeliveries(deliveries, "", agentproto.WebhookOutcomeRejectedSignature, "", tx)
+	if len(filtered) != 1 || filtered[0].ID != "d2" || counts[agentproto.WebhookOutcomeAccepted] != 1 {
+		t.Fatalf("unexpected filtered deliveries: %+v, counts %v", filtered, counts)
 	}
 
 	host.schedTasks = map[string]ScheduledTasksServerSnapshot{

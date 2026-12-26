@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"kong/internal/pathfmt"
 )
 
@@ -39,8 +40,7 @@ type gitResult struct {
 
 // runGit runs Git without any of the caller's own Git variables.
 func runGit(ctx context.Context, dir string, env []string, stdin string, args ...string) (gitResult, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "GIT_") })
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS=1")

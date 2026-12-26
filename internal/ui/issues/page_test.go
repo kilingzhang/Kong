@@ -1,7 +1,12 @@
 package issues
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
 func TestLook(t *testing.T) {
@@ -579,5 +585,48 @@ func TestAgentWritesTheTaskDown(t *testing.T) {
 	s.press("恢复")
 	if is := a.view("remote-128"); is.Description != before || is.Title != "手机端登录后闪退" || backs() != 0 {
 		t.Errorf("after putting back: %q, %q, %d more", is.Title, is.Description, backs())
+	}
+}
+
+// TestTheUserHasTheirPicture has it on their comments and in front of their
+// own words, and never on what an agent wrote.
+func TestTheUserHasTheirPicture(t *testing.T) {
+	a := sampleTasks()
+	red := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	draw.Draw(red, red.Bounds(), image.NewUniform(color.RGBA{R: 250, A: 255}), image.Point{}, draw.Src)
+	var data bytes.Buffer
+	if err := png.Encode(&data, red); err != nil {
+		t.Fatal(err)
+	}
+	a.me = kit.UserPicture{BotAvatarImage: agentproto.BotAvatarImage{Hash: "red", Data: data.Bytes()}}
+	mine, theirs := "先这样", "改好了"
+	a.rec("remote-132", time.Hour, you, agentproto.IssueRecord{Kind: agentproto.IssueRecordComment, Comment: &agentproto.IssueComment{Text: &mine}})
+	a.rec("remote-132", time.Minute, worker, agentproto.IssueRecord{Kind: agentproto.IssueRecordComment, Comment: &agentproto.IssueComment{
+		Text: &theirs, Said: &agentproto.IssueQuote{Device: devRemote, SessionID: "s-fix", Text: "改一下"},
+	}})
+	s := showPage(t, a, 1208, 1000)
+	s.ctl.openTask("remote-132")
+	s.settle()
+	beside := func(text string) bool {
+		t.Helper()
+		at, ok := s.Find(text)
+		if !ok {
+			t.Fatalf("%q does not show, texts=%q", text, s.Texts())
+		}
+		img := s.Image()
+		for y := int(at.Y); y < int(at.Y+at.H); y++ {
+			for x := int(at.X) - 24; x < int(at.X)+34; x++ {
+				if r, g, _, _ := img.At(x, y).RGBA(); r>>8 == 250 && g>>8 == 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !beside("你") || !beside("你说过") {
+		t.Error("the user's picture is missing")
+	}
+	if beside("改好了") {
+		t.Error("an agent's words have the user's picture")
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/issues"
+	"kong/internal/citation"
 	"kong/internal/codehost"
 	"kong/internal/kongproto"
 )
@@ -110,7 +111,9 @@ func deviceAfter(rest, name string, computers []SessionComputer) ([]string, stri
 
 // issueNamedIn finds the one task a message names. It answers false when the
 // message names none, or more than one, and asks nobody when it holds no name.
+// What the user quotes in it names nothing: they answer it, whatever it was about.
 func (s *Service) issueNamedIn(ctx context.Context, text string) (agentproto.IssueRef, string, bool) {
+	text = citation.OwnWords(text)
 	if !strings.Contains(text, "://") && !issueNumberRE.MatchString(text) {
 		return agentproto.IssueRef{}, "", false
 	}

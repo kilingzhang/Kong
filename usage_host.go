@@ -52,7 +52,6 @@ func (h *usageHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
 func (h *usageHost) TouchControlSize(c *ui.Context, base float32) float32 {
 	return h.a.wsCtrl().TouchControlSize(c, base)
 }
-func (h *usageHost) GestureNavAnim(c *ui.Context) ui.Animation { return h.a.wsCtrl().GestureNavAnim(c) }
 func (h *usageHost) TouchHapticSelection(c *ui.Context)        { h.a.wsCtrl().TouchHapticSelection(c) }
 func (h *usageHost) TouchHapticLight(c *ui.Context)            { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *usageHost) Tx(c *ui.Context) locales.Messages         { return h.a.tx(c) }

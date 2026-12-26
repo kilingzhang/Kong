@@ -170,7 +170,7 @@ func (a *Controller) renderBotSpeaker(c *ui.Context, rc *chatPaneRenderCtx, mine
 	kit.RenderSpeaker(c, mine, func() {
 		switch {
 		case mine:
-			pic, known := a.Host.Bots().UserPicture(kit.AgentSessionServerID(rc.Sess))
+			pic, known := a.Host.Bots().UserPicture()
 			kit.RenderUserPicture(c, kit.UserPicture{BotAvatarImage: pic, Loading: !known}, kit.SpeakerSide)
 		case ok:
 			open := ui.ButtonBase(c.Key("bot-picture")).Size(kit.SpeakerSide, kit.SpeakerSide).Radius(kit.BotPictureRadius(kit.SpeakerSide)).

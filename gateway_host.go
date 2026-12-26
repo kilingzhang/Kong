@@ -482,8 +482,8 @@ func (h *gatewayHost) HandleAgentServerEvent(evType string, raw json.RawMessage)
 func (h *gatewayHost) HandleAgentTitleEvent(ev agentproto.TitleEvent) {
 	h.a.chatCtrl().HandleAgentTitleEvent(ev)
 }
-func (h *gatewayHost) AgentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool {
-	return h.a.chatCtrl().AgentSessionEventRequiresRedraw(ev)
+func (h *gatewayHost) SessionEventRedrawsNow(ev agentproto.SessionEvent) bool {
+	return h.a.chatCtrl().SessionEventRedrawsNow(ev)
 }
 func (h *gatewayHost) AttachSession(sessionID string, hydrate bool) {
 	h.a.chatCtrl().AgentAttachSession(sessionID, hydrate)

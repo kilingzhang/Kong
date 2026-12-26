@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/childproc"
 )
 
 type SQLiteData struct {
@@ -31,7 +33,7 @@ type SQLiteUIState struct {
 	Scroll   ui.ScrollState
 }
 
-func LoadSQLite(ctx context.Context, path string, configureCmd func(*exec.Cmd)) *SQLiteData {
+func LoadSQLite(ctx context.Context, path string) *SQLiteData {
 	data := &SQLiteData{}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -45,10 +47,7 @@ func LoadSQLite(ctx context.Context, path string, configureCmd func(*exec.Cmd)) 
 		sqliteBin = p
 	}
 	run := func(script string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, sqliteBin, "-readonly", "-bail", path)
-		if configureCmd != nil {
-			configureCmd(cmd)
-		}
+		cmd := childproc.Command(ctx, sqliteBin, "-readonly", "-bail", path)
 		cmd.Stdin = strings.NewReader(".mode json\n" + script + "\n")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

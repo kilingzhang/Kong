@@ -8487,9 +8487,6 @@
  },
  "usage.limits.consumeResetCredit": {
   "properties": {
-   "accountId": {
-    "type": "string"
-   },
    "accountKey": {
     "type": "string"
    },
@@ -8511,8 +8508,28 @@
    },
    "requestId": {
     "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "usage.magpie": {
+  "properties": {
+   "app": {
+    "type": "string"
    },
-   "sourceId": {
+   "hours": {
+    "type": "integer"
+   },
+   "model": {
+    "type": "string"
+   },
+   "provider": {
+    "type": "string"
+   },
+   "sinceDay": {
+    "type": "string"
+   },
+   "untilDay": {
     "type": "string"
    }
   },
@@ -8523,32 +8540,11 @@
    "clearModelFilter": {
     "type": "boolean"
    },
-   "limitSources": {
-    "additionalProperties": {
-     "properties": {
-      "enabled": {
-       "type": "boolean"
-      },
-      "hasKey": {
-       "type": "boolean"
-      },
-      "kind": {
-       "description": "\"cliproxy\"",
-       "type": "string"
-      },
-      "label": {
-       "type": "string"
-      },
-      "managementKey": {
-       "type": "string"
-      },
-      "url": {
-       "type": "string"
-      }
-     },
-     "type": "object"
-    },
-    "type": "object"
+   "magpieEndpoint": {
+    "type": "string"
+   },
+   "magpieKey": {
+    "type": "string"
    },
    "modelAliases": {
     "additionalProperties": {

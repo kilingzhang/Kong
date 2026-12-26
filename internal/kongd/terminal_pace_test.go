@@ -26,9 +26,9 @@ func (c *countedFrames) ReadFrame() ([]byte, error) {
 	return f, err
 }
 
-// A program that prints without end must not have every viewer work out and
-// draw a picture for each refresh of its display, unless somebody works in the
-// terminal, and next to none while nobody can see it.
+// A program that prints without end has a viewer draw as smoothly as an ordinary
+// display shows, not for each refresh of a fast one unless somebody works in the
+// terminal, and next to nothing while nobody can see it.
 func TestPrintingTerminalSendsAsManyPicturesAsNeeded(t *testing.T) {
 	svc := termsvc.NewService(nil, nil)
 	defer svc.Close()
@@ -60,9 +60,13 @@ func TestPrintingTerminalSendsAsManyPicturesAsNeeded(t *testing.T) {
 		return counted.frames.Load() - before
 	}
 
-	watched := over(time.Second)
-	if watched > 34 || watched < 5 {
-		t.Errorf("a printing terminal sent %d pictures in a second, want about 30", watched)
+	// A busy computer can only send fewer, so the best second counts.
+	watched := int64(0)
+	for try := 0; try < 4 && watched < 50; try++ {
+		watched = max(watched, over(time.Second))
+	}
+	if watched > 70 || watched < 45 {
+		t.Errorf("a printing terminal sent %d pictures in a second, want about 60", watched)
 	}
 
 	if _, err := conn.Write([]byte("x")); err != nil {

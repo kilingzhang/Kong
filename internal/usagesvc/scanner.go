@@ -60,6 +60,8 @@ type scanCacheDisk struct {
 type settingsDisk struct {
 	Version  int                     `json:"version"`
 	Settings kongproto.UsageSettings `json:"settings"`
+	// MagpieKey stays out of Settings, which every device gets to see.
+	MagpieKey string `json:"magpieKey,omitempty"`
 }
 
 // ServiceTierResolver resolves missing service_tier values from session/turn metadata.
@@ -113,6 +115,7 @@ type Service struct {
 	quotas               providerQuotaCache
 	limitsMgr            *limits.Manager
 	settings             kongproto.UsageSettings
+	magpieKey            string
 	caches               transcriptCacheState
 	rates                RateTable
 	pricing              kongproto.UsagePricing
@@ -181,17 +184,10 @@ func New(opts Options) (*Service, error) {
 		CodexRedeemFunc:     opts.CodexRedeemFunc,
 		CursorLimitsProbe:   s.probeCursorLimits,
 		OpenCodeDataDirs:    s.openCodeDataDirs,
-		HubLimitSources: func() map[string]kongproto.LimitSourceConfig {
+		MagpieSetting: func() limits.MagpieSetting {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if len(s.settings.LimitSources) == 0 {
-				return nil
-			}
-			cp := make(map[string]kongproto.LimitSourceConfig, len(s.settings.LimitSources))
-			for k, v := range s.settings.LimitSources {
-				cp[k] = v
-			}
-			return cp
+			return limits.MagpieSetting{Endpoint: s.settings.MagpieEndpoint, Key: s.magpieKey}
 		},
 	})
 	return s, nil
@@ -233,8 +229,7 @@ func (s *Service) loadSettingsLocked() error {
 	if err := json.Unmarshal(raw, &disk); err != nil {
 		return fmt.Errorf("decode usage settings: %w", err)
 	}
-	st := normalizeUsageSettings(disk.Settings)
-	s.settings = st
+	s.settings, s.magpieKey = normalizeUsageSettings(disk.Settings), disk.MagpieKey
 	return nil
 }
 
@@ -242,6 +237,7 @@ func normalizeUsageSettings(in kongproto.UsageSettings) kongproto.UsageSettings 
 	out := kongproto.UsageSettings{
 		RetentionDays: in.RetentionDays,
 	}
+	out.MagpieEndpoint, _ = kongproto.NormalizeMagpieEndpoint(in.MagpieEndpoint)
 	if out.RetentionDays == 0 {
 		out.RetentionDays = kongproto.DefaultRetentionDays
 	} else if out.RetentionDays < 0 {
@@ -285,32 +281,6 @@ func normalizeUsageSettings(in kongproto.UsageSettings) kongproto.UsageSettings 
 			out.ModelFilter = &kongproto.UsageModelFilter{Include: inc, Exclude: exc}
 		}
 	}
-	if len(in.LimitSources) > 0 {
-		out.LimitSources = make(map[string]kongproto.LimitSourceConfig, len(in.LimitSources))
-		for id, cfg := range in.LimitSources {
-			cid := strings.TrimSpace(id)
-			u := strings.TrimSpace(cfg.URL)
-			if cid == "" || u == "" {
-				continue
-			}
-			k := strings.TrimSpace(cfg.Kind)
-			if k == "" {
-				k = "cliproxy"
-			}
-			key := strings.TrimSpace(cfg.ManagementKey)
-			out.LimitSources[cid] = kongproto.LimitSourceConfig{
-				Kind:          k,
-				Label:         strings.TrimSpace(cfg.Label),
-				URL:           u,
-				ManagementKey: key,
-				HasKey:        key != "",
-				Enabled:       cfg.Enabled,
-			}
-		}
-		if len(out.LimitSources) == 0 {
-			out.LimitSources = nil
-		}
-	}
 	return out
 }
 
@@ -319,8 +289,9 @@ func (s *Service) saveSettingsLocked() error {
 		return nil
 	}
 	data, err := json.MarshalIndent(settingsDisk{
-		Version:  1,
-		Settings: s.settings,
+		Version:   1,
+		Settings:  s.settings,
+		MagpieKey: s.magpieKey,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -328,21 +299,15 @@ func (s *Service) saveSettingsLocked() error {
 	return writeFileAtomic(filepath.Join(s.stateDir, settingsFilename), data, 0o600)
 }
 
-// Settings returns the redacted server usage settings (without exposing hub management keys).
+// Settings returns the server usage settings.
 func (s *Service) Settings() kongproto.UsageSettings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.settings.Redacted()
+	return s.settings.Clone()
 }
 
-// UpdateSettings applies patch atomically, persists it, and returns the redacted settings.
+// UpdateSettings applies patch atomically, persists it, and returns the settings.
 func (s *Service) UpdateSettings(patch kongproto.UsageSettingsPatch) (kongproto.UsageSettings, bool, error) {
-	hubsInvalidated := false
-	defer func() {
-		if hubsInvalidated && s.limitsMgr != nil {
-			s.limitsMgr.InvalidateHubCache()
-		}
-	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -397,49 +362,37 @@ func (s *Service) UpdateSettings(patch kongproto.UsageSettingsPatch) (kongproto.
 	} else if patch.ModelFilter != nil {
 		next.ModelFilter = patch.ModelFilter.Clone()
 	}
-	hubsTouched := false
-	if len(patch.LimitSources) > 0 {
-		hubsTouched = true
-		if next.LimitSources == nil {
-			next.LimitSources = make(map[string]kongproto.LimitSourceConfig)
+
+	key := s.magpieKey
+	if patch.MagpieEndpoint != nil {
+		endpoint, err := kongproto.NormalizeMagpieEndpoint(*patch.MagpieEndpoint)
+		if err != nil {
+			return kongproto.UsageSettings{}, false, err
 		}
-		for id, cfg := range patch.LimitSources {
-			cid := strings.TrimSpace(id)
-			if cid == "" {
-				continue
-			}
-			if cfg == nil {
-				delete(next.LimitSources, cid)
-				continue
-			}
-			cp := *cfg
-			if strings.TrimSpace(cp.ManagementKey) == "" {
-				if prevCfg, exists := next.LimitSources[cid]; exists {
-					cp.ManagementKey = prevCfg.ManagementKey
-				}
-			}
-			next.LimitSources[cid] = cp
+		if endpoint != next.MagpieEndpoint {
+			key = "" // it was meant for the address before
 		}
-		if len(next.LimitSources) == 0 {
-			next.LimitSources = nil
+		next.MagpieEndpoint = endpoint
+	}
+	if patch.MagpieKey != nil {
+		key = strings.TrimSpace(*patch.MagpieKey)
+		if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			return kongproto.UsageSettings{}, false, errors.New("a gateway key has only letters, digits and signs, and no spaces")
 		}
 	}
 
 	next = normalizeUsageSettings(next)
 	cur, _ := json.Marshal(next)
-	if string(prev) == string(cur) {
-		return s.settings.Redacted(), false, nil
+	if string(prev) == string(cur) && key == s.magpieKey {
+		return s.settings.Clone(), false, nil
 	}
-	old := s.settings
-	s.settings = next
+	old, oldKey := s.settings, s.magpieKey
+	s.settings, s.magpieKey = next, key
 	if err := s.saveSettingsLocked(); err != nil {
-		s.settings = old
+		s.settings, s.magpieKey = old, oldKey
 		return kongproto.UsageSettings{}, false, err
 	}
-	if hubsTouched {
-		hubsInvalidated = true
-	}
-	return s.settings.Redacted(), true, nil
+	return s.settings.Clone(), true, nil
 }
 
 func mergeRateTables(base, top RateTable) RateTable {

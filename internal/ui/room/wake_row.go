@@ -108,7 +108,7 @@ func (ctrl *Controller) wakeRoomLink(c *ui.Context, a WakeRowArgs) {
 	})
 }
 
-// senderAvatar is a member's character, the person's initial, or Kong's
+// senderAvatar is a member's character, the person's picture, or Kong's
 // sign for Kong's own wakes.
 func (ctrl *Controller) senderAvatar(c *ui.Context, a WakeRowArgs, from, who string, size float32) {
 	p := a.Palette
@@ -119,9 +119,7 @@ func (ctrl *Controller) senderAvatar(c *ui.Context, a WakeRowArgs, from, who str
 		})
 		return
 	case agentproto.RoomAuthorPerson:
-		ui.Box(c).Size(size, size).Radius(size / 2).Center().Background(p.Muted.Alpha(.22)).Children(func() {
-			ui.Text(c, firstRune(who)).FontSize(size * .5).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
-		})
+		kit.RenderUserPicture(c, ctrl.host.UserPicture(), size)
 		return
 	}
 	if e, _, ok := ctrl.host.Rooms().ForSession(a.SessionID); ok {

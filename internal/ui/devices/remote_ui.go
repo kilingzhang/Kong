@@ -587,9 +587,13 @@ func (d *Controller) DiscoverRemoteHostsWithStore(store RemoteHostStore) {
 
 // memberHostRecords returns the saved computers that are the user's
 // devices, and those reached only over SSH. Discovery hides them; any other
-// device found is nearby.
+// device found is nearby. Until the list arrives nothing says that a saved
+// computer is not one of them, so all of them are.
 func (d *Controller) memberHostRecords() []kongproto.HostRecord {
 	list := d.host.Devices()
+	if list.Self == "" {
+		return d.host.RemoteHostsSnapshot()
+	}
 	members := make(map[string]bool, len(list.Devices))
 	for _, e := range list.Devices {
 		if !e.Removed {

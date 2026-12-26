@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -19,8 +20,9 @@ type RevealHostState struct {
 	initialized bool
 	still       bool // shows its text at once
 	// tail is set while the end of the text is painted as it comes in
-	// (renderTailBlock), rather than built.
-	tail        bool
+	// (renderTailBlock, paintCode), rather than built, and code while that is
+	// code.
+	tail, code  bool
 	tracker     Tracker
 	lastCfg     Config
 	wrappedOpts markdown.Options
@@ -88,29 +90,47 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 
 	shownSrc, whole := src, !streaming
 	if st.tracker.Revealing() {
-		st.tracker.layAhead(st.tail)
+		st.tracker.layAhead(st.tail, st.code)
 		shownEnd := min(st.tracker.laidByteEnd(), len(src))
 		shownSrc, whole = src[:shownEnd], !streaming && shownEnd == len(src)
+	}
+	if !whole {
+		shownSrc = holdTail(shownSrc)
+	}
+	if st.tracker.Revealing() {
 		withReveal(wrapped, st, cfg, now, st.tracker.activeByteStart(now, cfg), len(strings.TrimRight(shownSrc, " \t\n")))
 	}
-	st.tail = false
+	st.tail, st.code = false, false
 	host.Children(func() {
 		defer noteComingIn(c, streaming || st.tracker.Revealing())()
 		if whole {
 			markdown.View(c, shownSrc, wrapped)
 		} else {
-			markdown.Stream(c, holdTail(shownSrc), wrapped)
+			markdown.Stream(c, shownSrc, wrapped)
 		}
 	})
+	st.tracker.wait = 0
 	if st.tracker.Active() {
-		if st.tail {
-			c.After(unpaintedStep)
-		} else {
-			c.After(revealStep)
+		wait := unpaintedStep
+		if !st.tail {
+			wait = st.tracker.nextBuild(len(shownSrc))
+		}
+		st.tracker.wait = wait
+		c.After(wait)
+		if wait > revealStep {
+			lastBuilt.Store(time.Now().UnixNano())
 		}
 	}
 	return host
 }
+
+// lastBuilt is what LastBuilt returns, in nanoseconds since 1970.
+var lastBuilt atomic.Int64
+
+// LastBuilt returns when a window was last built with text that goes on by
+// itself for a while: its end is painted as it comes in, or it is in a row of a
+// table, which comes in whole. More of the text may be taken in a little later.
+func LastBuilt() time.Time { return time.Unix(0, lastBuilt.Load()) }
 
 type comingInKey struct{}
 
@@ -138,6 +158,11 @@ func withReveal(opts *markdown.Options, st *RevealHostState, cfg Config, now tim
 			return true
 		}
 		b := d.Block(i)
+		if b.Kind == parser.CodeBlock && b.Open && b.End >= end && opts.Code[b.Language()] == nil {
+			st.code = st.tracker.paintCode(c, opts.Reveal, cfg)
+			st.tail = st.code
+			return false
+		}
 		if b.Kind != parser.Paragraph && b.Kind != parser.Heading || b.End <= from {
 			return false
 		}

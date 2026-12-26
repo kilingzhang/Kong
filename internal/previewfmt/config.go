@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -20,6 +19,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/tailscale/hujson"
 	"go.yaml.in/yaml/v3"
+
+	"kong/internal/childproc"
 )
 
 type ConfigData struct {
@@ -259,7 +260,7 @@ func LoadPlist(path string) *ConfigData {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		raw, err = exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "--", path).Output()
+		raw, err = childproc.Command(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "--", path).Output()
 	}
 	if err != nil {
 		return &ConfigData{Format: "PLIST", Err: err.Error()}

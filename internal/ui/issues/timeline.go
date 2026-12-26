@@ -74,6 +74,19 @@ func timeline(is *agentproto.Issue) []happened {
 	return out
 }
 
+// manyChecks is how many checks that passed one after another are one line.
+const manyChecks = 3
+
+// passedChecks counts the checks that passed one after another, from the first
+// line on.
+func passedChecks(lines []happened) int {
+	n := 0
+	for n < len(lines) && lines[n].Kind == agentproto.IssueRecordCheck && lines[n].Check != nil && lines[n].Check.Passed {
+		n++
+	}
+	return n
+}
+
 // joins reports whether an event is a link that is told together with others.
 func joins(e agentproto.IssueEvent) bool {
 	return e.Kind == agentproto.IssueRecordLink && e.Link != nil && e.Was == "" && !(isChat(*e.Link) && e.Now == agentproto.RelationWorksOn)
@@ -96,12 +109,18 @@ func (v *view) timelinePart(c *ui.Context) {
 				v.word(c, "b", tx.IssueEarlier()).OnClick(func() { v.ctl.issues().Earlier(v.t.ID) })
 			})
 		}
-		for _, h := range timeline(v.whole) {
-			if h.comment != nil {
+		for lines := timeline(v.whole); len(lines) > 0; {
+			n := 1
+			switch h, passed := lines[0], passedChecks(lines); {
+			case h.comment != nil:
 				v.comment(c, *h.comment)
-				continue
+			case passed >= manyChecks:
+				v.checks(c, lines[:passed])
+				n = passed
+			default:
+				v.event(c, h)
 			}
-			v.event(c, h)
+			lines = lines[n:]
 		}
 	})
 }
@@ -113,12 +132,67 @@ func (v *view) event(c *ui.Context, h happened) {
 		return
 	}
 	row := ui.Row(c.Key("event-"+itoa(h.Seq)+h.Field)).FillWidth().MinHeight(24).Padding(0, 10).Gap(9).AlignItems(ui.Center).Shrink(0)
+	v.eventLine(c, row, h, text, nil)
+}
+
+// checks is a run of checks that passed: one line, which opens to all of them.
+// What failed is never among them.
+func (v *view) checks(c *ui.Context, run []happened) {
+	st := v.st
+	seen := func(h happened) bool { return st.checks[h.Seq] }
+	open := slices.ContainsFunc(run, seen)
+	ui.Column(c.Key("checks-" + itoa(run[0].Seq))).FillWidth().Shrink(0).Children(func() {
+		text := v.tx.IssueChecksPassedInARow(len(run))
+		row := ui.ButtonBase(c.Key("all")).FillWidth().MinHeight(v.reach(24)).Padding(0, 10).Radius(6).Gap(9).Justify(ui.Start).AlignItems(ui.Center).Shrink(0).
+			KeepFocus().Label(text).Expanded(open)
+		if row.Pressed() || kit.TouchHover(c, row) {
+			row.Background(v.p.Text.Alpha(.03))
+		}
+		v.eventLine(c, row, run[len(run)-1], text, func() {
+			ic := forwardIcon
+			if open {
+				ic = downIcon
+			}
+			ic.DrawView(c, 8, v.tones.Tertiary, sfsymbols.Bold, true)
+		})
+		row.OnClick(func() {
+			if st.checks == nil {
+				st.checks = map[int64]bool{}
+			}
+			for _, h := range run {
+				delete(st.checks, h.Seq)
+			}
+			if !open {
+				st.checks[run[0].Seq] = true
+			}
+		})
+		var each func()
+		if open {
+			each = func() {
+				ui.Column(c.Key("lines")).FillWidth().Padding(4, 0, 0, 25).Gap(4).Shrink(0).Children(func() {
+					for _, h := range run {
+						v.event(c, h)
+					}
+				})
+			}
+		}
+		kit.Reveal(c, "each", v.still, each)
+	})
+}
+
+// eventLine fills the row of a change: its mark, what happened, who did it, and
+// when. fold draws the mark of a line that opens.
+func (v *view) eventLine(c *ui.Context, row ui.Element, h happened, text string, fold func()) {
 	row.Children(func() {
 		ui.Box(c.Key("mark")).Size(16, 16).Center().Shrink(0).Children(func() { v.eventMark(c, h) })
 		ui.Row(c.Key("words")).Gap(9).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 			quiet := func(s string) { v.line(c, s, kit.FontLabel, kit.WeightRegular, v.tones.Tertiary).Shrink(0) }
 			said := v.line(c, text, kit.FontLabel, kit.WeightRegular, v.tones.Secondary).Shrink(1).MinWidth(0)
-			said.Tooltip(text)
+			if fold == nil {
+				said.Tooltip(text)
+			} else {
+				ui.Box(c.Key("fold")).Size(10, 16).Margin(0, 0, 0, -4).Center().Shrink(0).Children(fold)
+			}
 			if h.By.IsAgent() && !starts(h.IssueEvent) && !v.compact {
 				quiet("·")
 				v.line(c, v.authorName(h.By), kit.FontLabel, kit.WeightRegular, v.tones.Tertiary).Shrink(4).MinWidth(40).MaxWidth(200)
@@ -413,7 +487,7 @@ func (v *view) comment(c *ui.Context, cm agentproto.IssueCommentView) {
 			return
 		}
 		if strings.TrimSpace(cm.Text) != "" {
-			v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/" + cm.ID, Source: cm.Text, FontSize: kit.FontBody, Tone: p.Text})
+			v.commentText(c, card, cm)
 		}
 		if len(cm.Files) > 0 {
 			ui.Row(c.Key("files")).FillWidth().Gap(6).Wrap().Shrink(0).Children(func() {
@@ -438,6 +512,52 @@ func (v *view) comment(c *ui.Context, cm agentproto.IssueCommentView) {
 	}
 }
 
+// commentLow is how much of a long comment shows at first.
+const commentLow = float32(200)
+
+// commentText is what a comment says, a long one folded.
+func (v *view) commentText(c *ui.Context, card ui.Element, cm agentproto.IssueCommentView) {
+	st := v.st
+	f := st.folds[cm.ID]
+	if f == nil {
+		if st.folds == nil {
+			st.folds = map[string]*kit.Fold{}
+		}
+		f = &kit.Fold{}
+		st.folds[cm.ID] = f
+	}
+	long := f.Render(c, "text", commentLow, v.p.SurfaceRaised, v.still, func() {
+		v.ctl.host.RenderMarkdown(c, MarkdownOpts{Key: v.a.Place + "/" + v.t.ID + "/" + cm.ID, Source: cm.Text, FontSize: kit.FontBody, Tone: v.p.Text})
+	})
+	if !long {
+		return
+	}
+	label := v.tx.AgentMessageShowMore()
+	if f.Open {
+		label = v.tx.AgentMessageShowLess()
+	}
+	v.word(c, "more", label).AlignSelf(ui.Start).Margin(0, 0, -4, -10).Expanded(f.Open).OnClick(func() {
+		if f.Open = !f.Open; !f.Open {
+			v.backTo(c, card)
+		}
+	})
+}
+
+// backTo brings the top of a card into view again that was read to its end, so
+// that closing it does not leave the user somewhere further down.
+func (v *view) backTo(c *ui.Context, card ui.Element) {
+	above := card.LayoutBounds().Y - v.roomTop() - 12
+	if above >= 0 {
+		return
+	}
+	var glide ui.Animation
+	if !v.still {
+		glide = kit.MotionControlAnim(kit.MotionContextMode(c))
+	}
+	at := &v.st.scroll
+	at.ScrollTo(at.X, at.Y+above, glide)
+}
+
 // quote shows the user's own words that an agent acted on, and opens the chat
 // they stand in.
 func (v *view) quote(c *ui.Context, q agentproto.IssueQuote) {
@@ -448,7 +568,10 @@ func (v *view) quote(c *ui.Context, q agentproto.IssueQuote) {
 	row.Children(func() {
 		ui.Box(c.Key("bar")).Width(2).Radius(1).Background(v.p.Text.Alpha(.18)).Shrink(0)
 		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-			v.line(c, v.tx.IssueYouSaid(), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary)
+			ui.Row(c.Key("you")).Gap(5).AlignItems(ui.Center).Children(func() {
+				kit.RenderUserPicture(c, v.ctl.host.UserPicture(), 14)
+				v.line(c, v.tx.IssueYouSaid(), kit.FontCaption, kit.WeightRegular, v.tones.Tertiary)
+			})
 			v.text(c, agentproto.ShortText(q.Text, 400), kit.FontLabel, kit.WeightRegular, v.tones.Secondary).LineHeight(1.5)
 		})
 	})

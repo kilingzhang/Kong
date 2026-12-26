@@ -94,7 +94,7 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if !sess.IsBotChat() {
 		return
 	}
-	s.noteBotTurnEnded(sess.ID)
+	s.noteBotTurnEnded(sess.ID, outcome.TurnID)
 	routineID, routineName := "", ""
 	if len(outcome.Refs) > 0 {
 		routineID, routineName = s.botRoutineOfRun(outcome.Refs[0])

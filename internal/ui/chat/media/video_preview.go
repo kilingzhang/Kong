@@ -34,6 +34,7 @@ type VideoPreviewState struct {
 	errMsg         string
 	Muted          bool
 	Loop           bool
+	swipe          ui.Point // a finger's swipe back from it
 }
 
 // OpenVideoPreview opens a video in the full-window lightbox / fullscreen overlay.
@@ -134,7 +135,7 @@ func (ctr *Controller) configureVideoDialog(
 	panel ui.Element,
 	togglePlay func(),
 	seekBy func(time.Duration),
-) {
+) (left bool) {
 	st := &ctr.VideoPreview
 	tx := ctr.host.Tx(c)
 	vp := ctr.host.Viewport(c)
@@ -180,6 +181,7 @@ func (ctr *Controller) configureVideoDialog(
 			Border(0.75, ui.RGBA(255, 255, 255, 0.12)).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, 0.58))
 	}
+	left = kit.BackSwipe{Offset: &st.swipe}.FollowOver(c, backdrop, panel, backdropAlpha)
 	if st.Open {
 		player := st.Player
 		panel.HandleInput(func(ev ui.InputEvent) bool {
@@ -210,6 +212,7 @@ func (ctr *Controller) configureVideoDialog(
 			return false
 		})
 	}
+	return left
 }
 
 func (ctr *Controller) renderVideoHeader(c *ui.Context, tx locales.Messages) {
@@ -491,15 +494,19 @@ func (ctr *Controller) RenderVideoPreviewOverlay(c *ui.Context, _ *ui.Theme, p k
 		c.Services().Invalidate()
 	}
 
+	left := false
 	dialog := ui.DialogBase(c.Key("kong-video-preview"), &st.Open, func(backdrop, panel ui.Element) {
-		ctr.configureVideoDialog(c, backdrop, panel, togglePlay, seekBy)
+		left = ctr.configureVideoDialog(c, backdrop, panel, togglePlay, seekBy)
 		panel.Children(func() {
 			ctr.renderVideoHeader(c, tx)
 			ctr.renderVideoStage(c, p, tx, togglePlay)
 			ctr.renderVideoControls(c, p, tx, togglePlay)
 		})
 	})
-	if dialog.Dismissed() {
+	if left {
+		kit.PlayTouchHapticLight(c)
+	}
+	if left || dialog.Dismissed() {
 		ctr.CloseVideoPreview()
 	}
 }

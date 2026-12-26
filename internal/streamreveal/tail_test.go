@@ -144,6 +144,17 @@ func TestLettersComeInWithoutBuildingTheWindow(t *testing.T) {
 	}
 }
 
+// The Tester draws at every refresh whatever rate a drawing asks for, so the
+// rate itself is checked: at 30 a second a streaming reply stuttered.
+func TestLettersComeInAtSixtyFramesASecond(t *testing.T) {
+	if tailRate < 60 {
+		t.Errorf("the letters coming in are painted %d times a second, want 60", tailRate)
+	}
+	if revealStep >= time.Second/60 {
+		t.Errorf("a step that builds the window comes %v after a frame, too late for the next refresh of a 60 Hz display", revealStep)
+	}
+}
+
 func TestReplyOutOfViewFinishes(t *testing.T) {
 	v := newTailView(EffectSoftEdge, "", true)
 	v.below = 2000
@@ -163,7 +174,7 @@ func TestTextLaidOutAheadIsUnseen(t *testing.T) {
 		now = now.Add(16 * time.Millisecond)
 		tr.Advance(src, true, now, cfg)
 	}
-	tr.layAhead(true)
+	tr.layAhead(true, false)
 	if tr.laid <= tr.visibleGroups {
 		t.Fatal("nothing is laid out ahead")
 	}
@@ -171,7 +182,7 @@ func TestTextLaidOutAheadIsUnseen(t *testing.T) {
 		t.Errorf("a letter ahead of the front has come in: %v, %v", revealAt, reached)
 	}
 	for range 60 {
-		now = now.Add(33 * time.Millisecond)
+		now = now.Add(time.Second / tailRate)
 		tr.paintStep(now, cfg)
 	}
 	if tr.visibleGroups > tr.laid || tr.shownByteEnd() > strings.IndexByte(src, '\n')+1 {

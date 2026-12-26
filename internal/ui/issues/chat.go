@@ -306,6 +306,8 @@ func (d *pen) chatTaskPicker(c *ui.Context, key string, a ChatArgs) picker {
 // Offer is a task that a word can mean.
 type Offer struct {
 	ID, Name, Title string
+	// Standing is its stage, or how it ended, "" when there is nothing to say.
+	Standing string
 	// ByNumber says that the word is its number, and not a part of its title.
 	ByNumber bool
 }
@@ -333,9 +335,52 @@ func (ctl *Controller) Called(tx locales.Messages, word string, limit int) []Off
 	}
 	var out []Offer
 	for _, t := range found[:min(len(found), limit)] {
-		out = append(out, Offer{ID: t.ID, Name: ctl.name(t.IssueEntry), Title: t.Title, ByNumber: numbered})
+		out = append(out, ctl.offer(tx, t, numbered))
 	}
 	return out
+}
+
+func (ctl *Controller) offer(tx locales.Messages, t *task, byNumber bool) Offer {
+	o := Offer{ID: t.ID, Name: ctl.name(t.IssueEntry), Title: t.Title, ByNumber: byNumber}
+	switch {
+	case t.over():
+		o.Standing = endingLabel(tx, t.act)
+	case t.Stage != "":
+		o.Standing = stageLabel(tx, t.Stage)
+	}
+	return o
+}
+
+// Named finds the task that a text is the full name of: T-128 · dev-remote. A
+// name that two tasks have is nobody's.
+func (ctl *Controller) Named(text string) (agentproto.IssueRef, bool) {
+	number, device, ok := agentproto.ParseTaskName(text)
+	if !ok {
+		return agentproto.IssueRef{}, false
+	}
+	var found []agentproto.IssueRef
+	for _, e := range ctl.issues().All() {
+		if e.Number == number && e.DeletedAtMs == 0 && strings.EqualFold(ctl.host.DeviceLabel(e.Home), device) {
+			found = append(found, e.Ref())
+		}
+	}
+	if len(found) != 1 {
+		return agentproto.IssueRef{}, false
+	}
+	return found[0], true
+}
+
+// Known is a task as a link to it shows it. One that was deleted is none.
+func (ctl *Controller) Known(tx locales.Messages, issueID string) (Offer, bool) {
+	e, ok := ctl.issues().Get(issueID)
+	if !ok || e.DeletedAtMs != 0 {
+		return Offer{}, false
+	}
+	ctl.tasks(tx)
+	if t := ctl.look.byID[issueID]; t != nil {
+		return ctl.offer(tx, t, false), true
+	}
+	return ctl.offer(tx, ctl.task(e), false), true
 }
 
 // takeUp has a chat work on a task from now on.

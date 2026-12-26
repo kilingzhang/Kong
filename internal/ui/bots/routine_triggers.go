@@ -38,7 +38,7 @@ func (ctl *Controller) renderTriggers(c *ui.Context, p kit.Palette, tx locales.M
 			ctl.renderTrigger(c, p, tx, ed, te, off)
 		}
 		if items := addTriggerItems(tx, ed); len(items) > 0 && !off {
-			add := ui.ButtonBase(c.Key("bot-trigger-add")).Row().MinHeight(ctl.host.TouchControlSize(c, 30)).Padding(0, 10, 0, 8).Gap(6).Radius(9).
+			add := ui.ButtonBase(c.Key("bot-trigger-add")).Row().MinHeight(ctl.host.TouchControlSize(c, 30)).Padding(0, pageInset).Margin(0, 0, -rowPad, 0).Gap(markGap).Radius(9).
 				AlignItems(ui.Center).AlignSelf(ui.Start).Label(tx.BotsTriggerAdd())
 			tone := p.Muted
 			if add.Pressed() || kit.TouchHover(c, add) {
@@ -47,7 +47,7 @@ func (ctl *Controller) renderTriggers(c *ui.Context, p kit.Palette, tx locales.M
 			}
 			kit.ApplyHoverColorTransition(c, add)
 			add.Children(func() {
-				kit.AddIcon.DrawView(c, 12, tone, 0, true)
+				rowMark(c, kit.AddIcon, tone)
 				ui.Text(c, tx.BotsTriggerAdd()).FontSize(kit.FontBody).TextColor(tone).SingleLine()
 			})
 			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, add, "bot-trigger-kinds", tx.BotsTriggerAdd(), func() []kit.ActionSheetItem { return addTriggerItems(tx, ed) })
@@ -87,13 +87,13 @@ func addTriggerItems(tx locales.Messages, ed *routineEdit) []kit.ActionSheetItem
 
 func (ctl *Controller) renderTrigger(c *ui.Context, p kit.Palette, tx locales.Messages, ed *routineEdit, te *triggerEdit, off bool) {
 	key := "bot-trigger-" + te.key
-	quietCard(c, key).Gap(12).Padding(10, 12, 12, 12).Children(func() {
+	quietCard(c, key).Gap(10).Padding(cardPad).Children(func() {
 		icon, title := triggerKind(tx, te.was)
-		ui.Row(c.Key("head")).FillWidth().MinWidth(0).MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
-			icon.DrawView(c, 14, p.Muted, 0, true).Shrink(0)
+		ui.Row(c.Key("head")).FillWidth().MinWidth(0).MinHeight(24).Gap(markGap).AlignItems(ui.Center).Children(func() {
+			rowMark(c, icon, p.Muted)
 			ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).Grow(1).MinWidth(0).MaxLines(2)
 			if len(ed.triggers) > 1 {
-				ctl.quietButton(c, p, key+"-remove", tx.BotsTriggerRemove(title), kit.CloseIcon).Margin(-4, -6, -4, 0).Disabled(off).OnClick(func() {
+				ctl.quietButton(c, p, key+"-remove", tx.BotsTriggerRemove(title), kit.CloseIcon).Margin(-4, -pageInset, -4, 0).Disabled(off).OnClick(func() {
 					ed.triggers = slices.DeleteFunc(ed.triggers, func(other *triggerEdit) bool { return other == te })
 				})
 			}
@@ -129,7 +129,7 @@ func (ctl *Controller) renderSchedule(c *ui.Context, p kit.Palette, tx locales.M
 	switch te.mode {
 	case scheduleAt:
 		ui.Row(c.Key("on")).FillWidth().Wrap().GapX(8).GapY(10).AlignItems(ui.Center).Children(func() {
-			kit.ScheduleRepeatPicker(c, key+"-repeat", tx, &te.repeat, off)
+			kit.ScheduleRepeatPicker(c, key+"-repeat", tx, &te.repeat, off).Grow(1).MaxWidth(130) // to the end of the line
 			if te.repeat == agentproto.ScheduleTypeFixedTime {
 				kit.WeekdayPicker(c, key+"-days", p, tx, te.days, off)
 			} else {

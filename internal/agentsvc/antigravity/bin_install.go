@@ -15,8 +15,8 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/binmgr"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -697,12 +697,11 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 		args = []string{"--uid="}
 	}
 
-	cmd := exec.CommandContext(ctx, exePath, args...)
-	agentsvc.SetProcessGroup(cmd)
+	cmd := childproc.Command(ctx, exePath, args...)
+	agentsvc.SetProcessGroup(cmd.Cmd)
 	cmd.Dir = verifyDir
 	cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, harnessPath)
 	// A runtime child can inherit stderr and keep its copy goroutine alive.
-	cmd.WaitDelay = time.Second
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {

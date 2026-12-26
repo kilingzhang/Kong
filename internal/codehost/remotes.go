@@ -4,12 +4,11 @@ package codehost
 
 import (
 	"context"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
-	"kong/internal/daemonctl"
+	"kong/internal/childproc"
 )
 
 // sshHost returns the real name of a host that the user's SSH settings call by
@@ -18,8 +17,7 @@ import (
 func sshHost(ctx context.Context, alias string) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", "-G", "--", alias)
-	daemonctl.HideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, "ssh", "-G", "--", alias)
 	out, err := cmd.Output()
 	if err != nil {
 		return alias

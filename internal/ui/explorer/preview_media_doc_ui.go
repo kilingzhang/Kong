@@ -547,6 +547,7 @@ func (ex *Controller) renderFilePreviewDocPage(c *ui.Context, p kit.Palette, tx 
 		kit.RenderResizeSmoothWebView(c, "fp-doc-wv-"+blockID, fp.richView.docView, kit.ResizeSmoothWebViewOpts{
 			Radius:     8,
 			Background: p.Canvas,
+			BackSwipe:  true,
 		})
 		if fp.richView.docErr != "" {
 			kit.ProblemOver{

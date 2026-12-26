@@ -25,9 +25,10 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	})
 
 	root.Children(func() {
+		back := p.Canvas
 		if fadeContent {
-			_, _, inact, _ := kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), t, p)
-			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
+			_, _, back, _ = kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), t, p)
+			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, back)
 		}
 		if blk.RoomID == "" && blk.SessionID != "" {
 			// The chat on screen became a group: show the group in its place.
@@ -45,7 +46,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		a.Host.ReconcilePaneProjectPicker(blk)
 		rc := &chatPaneRenderCtx{
 			T: t, P: p, Tx: tx, Tones: tones,
-			Blk: blk, Pv: pv, PaneW: paneW,
+			Blk: blk, Pv: pv, PaneW: paneW, back: back,
 		}
 		sess, sv, ok := a.resolveChatPaneSessionOrEmpty(c, rc)
 		if !ok {

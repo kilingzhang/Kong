@@ -60,10 +60,6 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 	surf := s.h.AgentSurfaces(t, p)
 	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
 	summary, filtered := s.sidebarMachineScopeSummary(tx)
-	returnToProjects := func() {
-		s.search.MachineFilterPicking = false
-		s.search.ProjectFilterPendingFocus = true
-	}
 	back := ui.ButtonBase(c.Key("sidebar-machine-back")).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
 		Label(tx.NavBack()).AutoFocus()
@@ -80,7 +76,7 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 				Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
 		}
 	})
-	back.OnClick(returnToProjects)
+	back.OnClick(s.leaveMachineChoices)
 
 	ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder)
 	ui.Scroll(c.Key("sidebar-machine-scroll")).Grow(1).MinHeight(0).Children(func() {
@@ -130,7 +126,7 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 							s.search.ResetProjectFilterSearch()
 						}
 						s.h.ClearMachineFilter()
-						returnToProjects()
+						s.leaveMachineChoices()
 						return
 					}
 					s.search.ResetProjectFilterSearch()

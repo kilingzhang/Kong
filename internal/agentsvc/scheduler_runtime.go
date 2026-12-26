@@ -180,7 +180,7 @@ func (s *Service) RegisterUserInterjectionHandler(fn UserInterjectionHandler) {
 // NotifyUserInterjection notifies registered interjection handlers that the user sent text mid-run.
 func (s *Service) NotifyUserInterjection(sessionID, text string) {
 	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
+	if sid == "" || turnOriginForPrompt(text, false) != TurnOriginUser { // a notice is not the user speaking
 		return
 	}
 	s.hooks.hookMu.RLock()
@@ -484,12 +484,21 @@ type crossEngineSteerPhase uint8
 const (
 	crossEngineSteerStopping crossEngineSteerPhase = iota
 	crossEngineSteerLaunching
+	// crossEngineSteerRestarting: the live agent takes a message in by ending
+	// its turn and starting another.
+	crossEngineSteerRestarting
 )
 
 type crossEngineSteerHandoff struct {
 	phase   crossEngineSteerPhase
 	settled chan struct{}
 	once    sync.Once
+}
+
+// takes reports whether the end of a turn is a step of the handoff, not the end
+// of the session's work. An agent that restarts may also just finish.
+func (h *crossEngineSteerHandoff) takes(turnStatus string) bool {
+	return h != nil && (h.phase == crossEngineSteerStopping || h.phase == crossEngineSteerRestarting && turnStatus == "interrupted")
 }
 
 func (h *crossEngineSteerHandoff) markSettled() {
@@ -499,7 +508,7 @@ func (h *crossEngineSteerHandoff) markSettled() {
 	h.once.Do(func() { close(h.settled) })
 }
 
-func (s *Service) beginCrossEngineSteerHandoff(sessionID string) (*crossEngineSteerHandoff, bool) {
+func (s *Service) beginCrossEngineSteerHandoff(sessionID string, phase crossEngineSteerPhase) (*crossEngineSteerHandoff, bool) {
 	if s == nil || sessionID == "" {
 		return nil, false
 	}
@@ -512,7 +521,7 @@ func (s *Service) beginCrossEngineSteerHandoff(sessionID string) (*crossEngineSt
 		return nil, false
 	}
 	h := &crossEngineSteerHandoff{
-		phase:   crossEngineSteerStopping,
+		phase:   phase,
 		settled: make(chan struct{}),
 	}
 	s.sched.crossEngineSteerBySess[sessionID] = h
@@ -554,13 +563,16 @@ func (s *Service) hasCrossEngineSteerHandoff(sessionID string) bool {
 	return ok
 }
 
-func (s *Service) notifyCrossEngineSteerSettled(sessionID string) bool {
+func (s *Service) notifyCrossEngineSteerSettled(sessionID, turnStatus string) bool {
 	if s == nil || sessionID == "" {
 		return false
 	}
 	s.sched.schedMu.Lock()
 	h := s.sched.crossEngineSteerBySess[sessionID]
-	intercept := h != nil && h.phase == crossEngineSteerStopping
+	intercept := h.takes(turnStatus)
+	if intercept && h.phase == crossEngineSteerRestarting {
+		h.phase = crossEngineSteerLaunching // the next end is the new turn's own
+	}
 	s.sched.schedMu.Unlock()
 	if !intercept {
 		return false
@@ -664,7 +676,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueue, schedHandlesPostTurn bool) bool {
 	s.sched.schedMu.Lock()
 	h := s.sched.crossEngineSteerBySess[cfg.sessionID]
-	hasCrossSteer := h != nil && h.phase == crossEngineSteerStopping
+	hasCrossSteer := h.takes(cfg.turnStatus)
 	holdRunning := willDrainQueue || schedHandlesPostTurn || hasCrossSteer
 	if hasCrossSteer {
 		cfg.suppressUnread = true

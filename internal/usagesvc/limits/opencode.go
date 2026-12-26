@@ -249,7 +249,9 @@ func (m *Manager) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kon
 		}
 	}
 
-	acctKey := sha256HexString("opencode-go\x00" + usedKey)
+	// Magpie names the key the same way, so its reading and this one are one
+	// account.
+	acctKey := "opencode-go/" + sha256HexString(usedKey)[:10]
 	if reqErr != nil {
 		out := []kongproto.ProviderAccountLimits{{
 			Driver:            kongproto.ProviderOpenCode,

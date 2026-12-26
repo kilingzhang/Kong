@@ -255,6 +255,11 @@ func (ctrl *Controller) RenderOrphanDeleteModal(
 			HorizPad:      18,
 			BottomPad:     18,
 		})
+		if ctrl.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+			Key: "orphan-wt-del", Sheet: sheet, Open: &st.Open, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder,
+		}) {
+			return
+		}
 		panel.Children(func() {
 			ui.Text(c, tx.WtOrphanDeleteTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			ui.Text(c, tx.WtOrphanDeleteBodyFmt(pathfmt.ShortenHomeInText(st.WorktreePath))).
@@ -337,6 +342,11 @@ func (ctrl *Controller) renderArchiveFamilyConfirmModal(
 			HorizPad:      18,
 			BottomPad:     18,
 		})
+		if ctrl.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
+			Key: "orphan-wt-del", Sheet: sheet, Open: &st.Open, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder,
+		}) {
+			return
+		}
 		panel.Children(func() {
 			ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
 			ui.Text(c, body).FontSize(kit.FontBody).TextColor(tones.Secondary)

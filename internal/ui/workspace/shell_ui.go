@@ -34,10 +34,16 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 	columnShown := kit.SideColumnProgress(shell, kit.BoolToFloat(!w.SideColumnHidden()), kit.MotionMode(w.host.Motion()), c.Preferences().ReduceMotion)
 	columnTaken := SideColumnWidth * columnShown
 	columnToggle := w.sideColumnToggleLeft(c, columnShown)
-	// The window's buttons, then the column's, then the list's while it is
-	// folded away. What reaches into the content is left free in its header.
-	buttonsEnd, contentLeft := columnToggle+w.TouchControlSize(c, 28), columnTaken
-	listToggle := buttonsEnd + 4
+	// The window's buttons, then Kong's mark while the column does not have it,
+	// then the list's button while that is folded away. What reaches into the
+	// content is left free in its header.
+	markShown := 1 - columnShown
+	if !w.columnHasMark(c, h) {
+		markShown = 1
+	}
+	buttonsEnd, contentLeft := w.windowButtonsWidth(c), columnTaken
+	buttonsEnd += (columnToggle + w.TouchControlSize(c, 28) - buttonsEnd) * markShown
+	listToggle := max(buttonsEnd+4, columnTaken+8)
 	if list {
 		contentLeft += width
 		listToggle = max(listToggle, contentLeft-w.TouchControlSize(c, 28)-8)
@@ -53,7 +59,7 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 			if columnShown > 0 {
 				ui.Box(c.Key("side-column-slot")).Width(columnTaken).Shrink(0).Clip().Children(func() {
 					ui.Column(c).Width(SideColumnWidth).FillHeight().Margin(0, 0, 0, columnTaken-SideColumnWidth).Children(func() {
-						w.renderSideColumn(c, t, p, sideColumnArgs{barH: h, height: w.host.Viewport().UsableH, width: SideColumnWidth, beside: beside})
+						w.renderSideColumn(c, t, p, sideColumnArgs{barH: h, width: SideColumnWidth, beside: beside})
 					})
 				})
 			}
@@ -84,7 +90,7 @@ func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shel
 		}
 	}
 	w.renderSidePeek(c, shell, t, p, h, columnShown)
-	w.sideColumnToggle(c, t, p, m, h, columnToggle, name)
+	w.sideColumnToggle(c, t, p, h, columnToggle, name, markShown)
 }
 
 // RenderContentSlot draws the content. titleRoom is what the window's buttons
@@ -99,6 +105,10 @@ func (w *Controller) RenderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette
 		w.host.HistorySwipeOverlay(c, p)
 	})
 }
+
+// SidebarBodyTop is what the list of a side keeps off the line under the title
+// bar.
+const SidebarBodyTop = float32(8)
 
 func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	phoneRoot := w.UsesPhoneSessionRoot()
@@ -160,29 +170,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 				}
 				return
 			}
-			// The brand lives in the title bar, so the sidebar header starts
-			// with search. In a wide window it folds the column of sides, and
-			// sideColumnToggle draws it.
-			brandLeft := max(16, w.windowButtonsWidth(c)+14-SideColumnWidth)
-			brandTop := max(0, (barHeight-w.TouchControlSize(c, 28))/2)
-			brandH := w.TouchControlSize(c, 28)
-			if w.NavA.CompactWorkspace {
-				brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(brandTop).
-					Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(6).
-					AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
-				kit.ApplyTouchPressScale(c, brand, 0.96, kit.MotionDisabled(w.host.Motion(), c))
-				brand.Children(func() {
-					kit.RenderPixelKongMark(c, 14, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
-					ui.Text(c, "Kong").FontSize(kit.FontReading).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
-				})
-				brand.OnClick(func() {
-					if w.host.SidebarListScrollY() > 1 {
-						w.TouchHapticLight(c)
-						w.host.ScrollSidebarListToTop(kit.MotionDisabled(w.host.Motion(), c))
-						c.Invalidate()
-					}
-				})
-			}
+			// Kong's mark is at the top of the column of sides beside it.
 			if w.NavA.CompactWorkspace {
 				size := w.TouchControlSize(c, 28)
 				if w.UseTouchUI(c) {
@@ -237,6 +225,10 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 		// the traffic-light capsule in full screen, so the search header stays
 		// tied to it instead of reserving a second band.
 		topPadding := float32(2)
+		if w.IsDesktopPlatform() && !phoneRoot {
+			w.titleBarLine(c, t, p).Top(barHeight - .5)
+			topPadding = SidebarBodyTop
+		}
 		if phoneRoot {
 			topPadding = 0
 		}

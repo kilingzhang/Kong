@@ -85,6 +85,9 @@ func (h *fakeChatHost) ShowSchedulesPage()                                {}
 func (h *fakeChatHost) ShowTasksPage(string)                              {}
 func (h *fakeChatHost) TaskStepActs(string, TaskStep) (open, undo func()) { return nil, nil }
 func (h *fakeChatHost) TasksCalled(string) []TaskOffer                    { return h.tasks }
+func (h *fakeChatHost) TaskNamed(string) (string, bool)                   { return "", false }
+func (h *fakeChatHost) TaskAt(string) (TaskOffer, bool)                   { return TaskOffer{}, false }
+func (h *fakeChatHost) OpenTask(string, string)                           {}
 func (h *fakeChatHost) RenderDraftTask(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32) {
 }
 func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}

@@ -258,7 +258,7 @@ func TestSQLiteLoadPreviewErrorsAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := LoadSQLite(context.Background(), path, nil)
+	data := LoadSQLite(context.Background(), path)
 	if data.Err != "" || len(data.Tables) != 3 {
 		t.Fatalf("tables = %+v", data)
 	}
@@ -286,7 +286,7 @@ func TestSQLiteLoadPreviewErrorsAndLimits(t *testing.T) {
 	if out, err := exec.Command("/usr/bin/sqlite3", path, script.String()).CombinedOutput(); err != nil {
 		t.Fatalf("create tables: %v: %s", err, out)
 	}
-	if limited := LoadSQLite(context.Background(), path, nil); limited.Err != "" || len(limited.Tables) != 12 {
+	if limited := LoadSQLite(context.Background(), path); limited.Err != "" || len(limited.Tables) != 12 {
 		t.Fatalf("limited database = %+v", limited)
 	}
 }

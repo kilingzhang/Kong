@@ -460,6 +460,7 @@ func (s *Service) MoveQueuedTurn(sessionID, queueID, targetID string, before boo
 // active turn via SteerTurnDetailed (interrupting and switching engines when targeting a
 // different engine, or starting a fresh turn if the active turn already finished).
 // On failure, the item is restored to its original queue slot so user input is never lost.
+// A waiting notice from another chat goes the same way (steerSystemEvent).
 func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string) (agentproto.SteerQueuedTurnResult, error) {
 	if err := s.checkSessionCreationPolicy(strings.TrimSpace(sessionID)); err != nil {
 		return agentproto.SteerQueuedTurnResult{}, err
@@ -475,6 +476,9 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 	}
 	if queueID == "" {
 		return agentproto.SteerQueuedTurnResult{}, errors.New("queue_id is required")
+	}
+	if strings.HasPrefix(queueID, systemEventIDPrefix+"-") {
+		return s.steerSystemEvent(ctx, sess, queueID)
 	}
 
 	s.queue.queueMu.Lock()

@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/wsfsclient"
 )
@@ -234,7 +235,7 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 	if strings.TrimSpace(os.Getenv("KONG_FSKIT_TEST_SOCKET")) == "" {
 		port := ln.Addr().(*net.TCPAddr).Port
 		urlStr := fmt.Sprintf("kongws://127.0.0.1:%d/?token=%s", port, token)
-		cmd := exec.CommandContext(ctx, "mount", "-F", "-t", "kongws", "-o", "nobrowse", urlStr, targetPath)
+		cmd := childproc.Command(ctx, "mount", "-F", "-t", "kongws", "-o", "nobrowse", urlStr, targetPath)
 		if out, mErr := cmd.CombinedOutput(); mErr != nil {
 			_ = bridge.close()
 			removeMountPoint(parentDir, targetPath)
@@ -261,9 +262,9 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 				if force {
 					args = []string{"-f", targetPath}
 				}
-				uErr = exec.Command("umount", args...).Run()
+				uErr = runUnmount("umount", args...)
 				if uErr != nil {
-					uErr = exec.Command("diskutil", "unmount", "force", targetPath).Run()
+					uErr = runUnmount("diskutil", "unmount", "force", targetPath)
 				}
 			}
 			if refresh != nil {
@@ -744,7 +745,7 @@ func fskitBundleIdentifier(appex string) string {
 func askSystemProgram(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), fskitAnswerTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Output()
+	return childproc.Command(ctx, name, args...).Output()
 }
 
 // pluginkitLines returns what pluginkit prints for the module.
@@ -847,7 +848,7 @@ func fskitMountAnswer() fskitModuleState {
 	defer func() { _ = os.Remove(dir) }()
 	ctx, cancel := context.WithTimeout(context.Background(), fskitAnswerTimeout)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, "/sbin/mount", "-F", "-t", "kongws", "-o", "nobrowse", fskitNoWorkspaceURL, dir).CombinedOutput()
+	out, _ := childproc.Command(ctx, "/sbin/mount", "-F", "-t", "kongws", "-o", "nobrowse", fskitNoWorkspaceURL, dir).CombinedOutput()
 	state := parseFSKitMountAnswer(string(out))
 	if state == fskitModuleReady {
 		fskitReadyUntil.Time = time.Now().Add(fskitReadyMaxAge)

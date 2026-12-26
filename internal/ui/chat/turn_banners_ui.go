@@ -589,16 +589,13 @@ func (a *Controller) claudePoolCooldownResetAt(blk *kit.UIBlock, pv *PaneView, n
 
 	var allClaude []kongproto.ProviderAccountLimits
 	var matchedClaude []kongproto.ProviderAccountLimits
-	for _, acc := range snap.Accounts {
+	for _, acc := range snap.OwnAccounts() {
 		if acc.Driver != kongproto.ProviderClaude {
 			continue
 		}
 		allClaude = append(allClaude, acc)
 		if instSlug != "" && (strings.EqualFold(strings.TrimSpace(acc.AccountKey), instSlug) ||
-			strings.EqualFold(strings.TrimSpace(acc.AccountKey), "claude:"+instSlug) ||
-			strings.EqualFold(strings.TrimSpace(acc.SourceID), instSlug) ||
-			strings.EqualFold(strings.TrimSpace(acc.HubAccountID), instSlug) ||
-			strings.EqualFold(strings.TrimSpace(acc.SourceLabel), instSlug)) {
+			strings.EqualFold(strings.TrimSpace(acc.AccountKey), "claude:"+instSlug)) {
 			matchedClaude = append(matchedClaude, acc)
 		}
 	}

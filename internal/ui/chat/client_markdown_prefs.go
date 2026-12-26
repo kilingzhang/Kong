@@ -21,6 +21,11 @@ import (
 )
 
 func (a *Controller) openMarkdownLink(blockID, sid, dest string, services ui.Services) {
+	if _, ok := agentproto.ParseIssueURI(dest); ok {
+		a.Host.OpenTask(blockID, dest)
+		services.Invalidate()
+		return
+	}
 	if a.AgentOpenInternalURL(blockID, sid, dest) {
 		services.Invalidate()
 		return
@@ -88,10 +93,13 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 	_, chatSID := a.blockServers(blockID)
 	lookup := a.textLinkLookup(pv, sid, chatSID, projectRoot, remoteFS)
 	opts.CodeLink = lookup
+	opts.Preview = a.linkTip
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		services := getServices()
 		curTx := getTx()
-		if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
+		if task, ok := a.Host.TaskAt(dest); ok {
+			a.taskLinkMenu(m, blockID, dest, task, curTx, services)
+		} else if target, ok := kit.ParseHostFilePreviewTarget(dest, projectRoot, remoteFS); ok {
 			if m.Item(curTx.FilePreviewOpenSplit()).Chosen() {
 				a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
@@ -137,7 +145,7 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 	}
 	opts.FindLinks, opts.TextLink = nil, nil
 	if !args.Excerpt {
-		opts.FindLinks, opts.TextLink = kit.ScanTextPaths, lookup
+		opts.FindLinks, opts.TextLink = scanTextLinks, lookup
 	}
 }
 

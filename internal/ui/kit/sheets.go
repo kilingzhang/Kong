@@ -36,6 +36,9 @@ func ApplyMobileSheetGlass(c *ui.Context, panel ui.Element, bg ui.Color) bool {
 	return true
 }
 
+// PhoneSheetPadX is the margin on both sides of a sheet's content.
+const PhoneSheetPadX = float32(14)
+
 type PhonePopoverSheetOpts struct {
 	Key              string
 	Open             *bool
@@ -239,7 +242,7 @@ func renderPhoneSheetOverlay(c *ui.Context, opts PhonePopoverSheetOpts, st *adap
 			bg := sheetBg
 			bg.A = 255
 			panel = ui.Column(c.Key(key)).FillWidth().MaxHeightPercent(maxPct).
-				Padding(4, 14, panelPadBottom, 14).Gap(8).
+				Padding(4, PhoneSheetPadX, panelPadBottom, PhoneSheetPadX).Gap(8).
 				Radius(20, 20, 0, 0).Clip().
 				Shadow(0, -4, 14, 0, ui.RGBA(0, 0, 0, 0.22)).
 				Role(ui.RoleDialog).Label(title).IgnoreInput(!isOpen)

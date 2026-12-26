@@ -4,10 +4,11 @@ package agentsvc
 
 import (
 	"context"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 const (
@@ -58,8 +59,7 @@ func (l *homebrewLists) refresh(ctx context.Context, brewBin string, env []strin
 func updateHomebrewLists(ctx context.Context, brewBin string, env []string) {
 	// Homebrew reports the opt-out itself, because brew.env can set it too.
 	cfgCtx, cancel := context.WithTimeout(ctx, homebrewConfigTimeout)
-	cfgCmd := exec.CommandContext(cfgCtx, brewBin, "config")
-	hideCmdWindow(cfgCmd)
+	cfgCmd := childproc.Command(cfgCtx, brewBin, "config")
 	cfgCmd.Env = env
 	out, err := cfgCmd.Output()
 	cancel()
@@ -69,9 +69,7 @@ func updateHomebrewLists(ctx context.Context, brewBin string, env []string) {
 
 	upCtx, cancel := context.WithTimeout(ctx, homebrewUpdateTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(upCtx, brewBin, "update", "--auto-update")
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(upCtx, brewBin, "update", "--auto-update")
 	cmd.Env = env
-	cmd.WaitDelay = time.Second
 	_ = cmd.Run()
 }

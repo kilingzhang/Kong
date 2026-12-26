@@ -18,10 +18,9 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 )
-
-const remoteExecWaitDelay = 3 * time.Second
 
 // runRemoteExec starts one child process without a TTY, captures both output
 // streams up to the per-stream cap and waits for it to exit or time out. A
@@ -42,7 +41,7 @@ func runRemoteExec(ctx context.Context, resolved kongproto.ResolvedRemoteExec, b
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, program, args...)
+	cmd := childproc.Command(runCtx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(resolved.Stdin)
@@ -84,7 +83,7 @@ func runRemoteExec(ctx context.Context, resolved kongproto.ResolvedRemoteExec, b
 		return out, err
 	}
 	remoteExecApplyExitState(cmd.ProcessState, &out)
-	if waitErr != nil && !errors.Is(waitErr, exec.ErrWaitDelay) {
+	if waitErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(waitErr, &exitErr) {
 			return out, fmt.Errorf("wait for command: %w", waitErr)
@@ -96,15 +95,14 @@ func runRemoteExec(ctx context.Context, resolved kongproto.ResolvedRemoteExec, b
 // configureRemoteExecProcess isolates the child in its own process group and
 // makes a context cancellation kill that whole group, so a timed-out run does
 // not leave background children of the command running.
-func configureRemoteExecProcess(cmd *exec.Cmd) {
-	agentsvc.SetProcessGroup(cmd)
+func configureRemoteExecProcess(cmd *childproc.Cmd) {
+	agentsvc.SetProcessGroup(cmd.Cmd)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
 		return agentsvc.KillProcessGroup(cmd.Process.Pid, 0)
 	}
-	cmd.WaitDelay = remoteExecWaitDelay
 }
 
 // remoteExecApplyExitState copies the exit status. A process ended by a signal

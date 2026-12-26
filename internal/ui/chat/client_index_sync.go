@@ -62,7 +62,7 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		var sev agentproto.SessionEvent
 		if json.Unmarshal(raw, &sev) == nil {
 			a.ApplyAgentSessionEvent(sev)
-			return a.AgentSessionEventRequiresRedraw(sev)
+			return a.SessionEventRedrawsNow(sev)
 		}
 	case "agent_session_events_batch":
 		var batch []agentproto.SessionEvent

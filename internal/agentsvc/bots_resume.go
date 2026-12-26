@@ -64,10 +64,19 @@ func (s *Service) noteBotTurnID(chatID, turnID string) {
 	}
 }
 
-func (s *Service) noteBotTurnEnded(chatID string) {
+// noteBotTurnEnded remembers the turn a bot's chat ended with. Talk that starts
+// no turn joins it.
+func (s *Service) noteBotTurnEnded(chatID, turnID string) {
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if turnID != "" && m.meta.LastTurns[chatID] != turnID {
+		if m.meta.LastTurns == nil {
+			m.meta.LastTurns = map[string]string{}
+		}
+		m.meta.LastTurns[chatID] = turnID
+		s.saveBotsNoteLocked("last_turn")
+	}
 	if m.meta.OwnTurns[chatID] != nil {
 		delete(m.meta.OwnTurns, chatID)
 		s.saveBotsNoteLocked("own_turn")
@@ -132,7 +141,7 @@ func (s *Service) goOnWithCutTurns() {
 			defer m.wg.Done()
 			s.hideCutBotTurn(chatID, turn.TurnID)
 			if err := s.deliverToBotChat(chatID, turn.Prompt, botGoOnNote); err != nil {
-				s.noteBotTurnEnded(chatID)
+				s.noteBotTurnEnded(chatID, "")
 				s.finishBotRuns(turnRefsForPrompt(turn.Prompt), agentproto.BotRunFailed, firstLine(err.Error()), "")
 			}
 		}()

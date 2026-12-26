@@ -109,8 +109,14 @@ type Tracker struct {
 	// laid is how many groups are laid out, those the front has not come to
 	// unseen (layAhead), and painted that a frame painted them since the
 	// window was built last.
-	laid      int
-	painted   bool
+	laid    int
+	painted bool
+	// nextLine is how many groups end with the line of code the front is on,
+	// where the next one is laid out, else 0.
+	nextLine int
+	// wait is how long after the last frame that built the window the next one
+	// was asked for.
+	wait      time.Duration
 	lastTick  time.Time
 	settledAt time.Time
 	settled   bool
@@ -159,10 +165,10 @@ func (tr *Tracker) move(now time.Time, cfg Config, limit int) {
 	dt := initialStepSec
 	if !tr.lastTick.IsZero() {
 		longest := maxStepSec
-		if tr.laid > tr.visibleGroups && !tr.painted {
-			// Nothing painted what was laid out: it is out of view, and only
-			// the frames that build the window move it on.
-			longest = unpaintedStep.Seconds()
+		if !tr.painted {
+			// Only the frames that build the window move it on: what was laid
+			// out is out of view, or the front is in a row of a table.
+			longest = max(longest, tr.wait.Seconds())
 		}
 		dt = min(max(now.Sub(tr.lastTick).Seconds(), 0), longest)
 	}

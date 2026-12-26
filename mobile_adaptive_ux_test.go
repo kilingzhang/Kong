@@ -649,9 +649,12 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tt.Frame()
 
 	drag(tt, 140, 420, 320, 422)
-	if a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
-		t.Fatalf("mid-screen horizontal drag right in chat unexpectedly left Thread, onList=%v drawer=%v", a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
+	if !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
+		t.Fatalf("expected a swipe right from mid-screen to go back to the Session List (no drawer), onList=%v drawer=%v", a.wsCtrl().NavA.PhoneOnSessionList, a.wsCtrl().NavA.CompactSidebarOpen)
 	}
+	a.wsCtrl().NavA.PhoneOnSessionList = false
+	tt.Frame()
+	tt.Frame()
 
 	drag(tt, 14, 420, 310, 422)
 	if !a.wsCtrl().NavA.PhoneOnSessionList || a.wsCtrl().NavA.CompactSidebarOpen {
@@ -698,21 +701,18 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tt.Frame()
 
 	fpath := filepath.Join(proj.RootPath, "module_01_scroll_controller.go")
-	a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, fpath)
-	tt.Frame()
-	tt.Frame()
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
-	rpID := win.FocusedBlockID
-	if rpID == "" || rpID == blk.ID {
-		t.Fatalf("expected Right Panel focused, got %q", rpID)
-	}
-	drag(tt, 120, 420, 310, 422)
-	if win.FocusedBlockID != rpID {
-		t.Fatal("mid-screen horizontal pan right inside Right Panel unexpectedly popped back to primary chat")
-	}
-	drag(tt, 16, 420, 300, 422)
-	if win.FocusedBlockID != blk.ID {
-		t.Fatalf("expected left-edge swipe right on Right Panel to pop back to primary %q, got %q", blk.ID, win.FocusedBlockID)
+	for _, from := range []float32{120, 16} {
+		a.wsCtrl().OpenRightPanelSurface(blk.ID, workspace.RPKindFile, fpath)
+		tt.Frame()
+		tt.Frame()
+		if rpID := win.FocusedBlockID; rpID == "" || rpID == blk.ID {
+			t.Fatalf("expected Right Panel focused, got %q", rpID)
+		}
+		drag(tt, from, 420, 310, 422)
+		if win.FocusedBlockID != blk.ID {
+			t.Fatalf("expected a swipe right from %.0f on the Right Panel to go back to primary %q, got %q", from, blk.ID, win.FocusedBlockID)
+		}
 	}
 
 	a.openSettings()

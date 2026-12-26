@@ -6,8 +6,8 @@ import (
 	"context"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -400,8 +400,7 @@ func executeBinaryRemovalPlan(ctx context.Context, plan binaryRemovalPlan, baseE
 	if plan.Bin != "" {
 		runCtx, cancel := context.WithTimeout(ctx, binaryRemovalTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(runCtx, plan.Bin, plan.Args...)
-		hideCmdWindow(cmd)
+		cmd := childproc.Command(runCtx, plan.Bin, plan.Args...)
 		cmdEnv := baseEnv
 		if len(plan.Env) > 0 {
 			cmdEnv = plan.Env

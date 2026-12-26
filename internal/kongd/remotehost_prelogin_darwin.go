@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/childproc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"os"
@@ -157,7 +158,7 @@ func runAdminShellScript(ctx context.Context, shellCmd string) error {
 	escaped := strings.ReplaceAll(shellCmd, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	script := fmt.Sprintf(`do shell script "%s" with administrator privileges`, escaped)
-	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script).CombinedOutput()
+	out, err := childproc.Command(ctx, "/usr/bin/osascript", "-e", script).CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if strings.Contains(strings.ToLower(msg), "canceled") || strings.Contains(msg, "-128") {

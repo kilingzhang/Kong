@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -888,76 +887,5 @@ func TestLoadAntigravityConversationUsageStepSpeed(t *testing.T) {
 	}
 	if !steps[7].IsCompaction {
 		t.Fatalf("expected deduplicated step 7 IsCompaction=true via OR merge, got %+v", steps[7])
-	}
-}
-
-func TestServiceLimitsAndSettingsHubInvalidation(t *testing.T) {
-	tmp := t.TempDir()
-	var authCalls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v0/management/auth-files":
-			authCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"files": []any{map[string]any{
-					"id": "f-claude", "provider": "claude", "auth_index": "idx-c", "email": "c@example.com",
-				}},
-			})
-			return
-		case "/v0/management/api-call":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status_code": 200,
-				"body":        `{"five_hour":{"utilization":20.0}}`,
-			})
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-
-	svc, err := New(Options{
-		StateDir:          filepath.Join(tmp, "state"),
-		HostID:            "hostid:wiring",
-		HomeDir:           tmp,
-		HTTPClient:        srv.Client(),
-		AllowNetworkFetch: true,
-		Env: map[string]string{
-			"CODEX_HOME":                  filepath.Join(tmp, "none"),
-			"CLAUDE_CONFIG_DIR":           filepath.Join(tmp, "none"),
-			"CLAUDE_USAGE_LIMITS_DISABLE": "1",
-			"GROK_HOME":                   filepath.Join(tmp, "none"),
-			"GROK_LIMITS_DISABLE":         "1",
-			"OPENCODE_DATA_DIR":           filepath.Join(tmp, "none"),
-			"OPENCODE_LIMITS_DISABLE":     "1",
-			"CURSOR_STATE_DB":             "off",
-			"CURSOR_USAGE_DISABLE":        "1",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings, changed, err := svc.UpdateSettings(kongproto.UsageSettingsPatch{
-		LimitSources: map[string]*kongproto.LimitSourceConfig{
-			"hub-a": {Kind: "cliproxy", Label: "Hub A", URL: srv.URL, ManagementKey: "secret-1", Enabled: true},
-		},
-	})
-	if err != nil || !changed || settings.LimitSources["hub-a"].ManagementKey != "" || !settings.LimitSources["hub-a"].HasKey {
-		t.Fatalf("unexpected UpdateSettings result: changed=%v err=%v cfg=%+v", changed, err, settings.LimitSources["hub-a"])
-	}
-	_ = svc.Limits(context.Background(), false)
-	_ = svc.Limits(context.Background(), false)
-	if authCalls.Load() != 1 {
-		t.Fatalf("expected 1 cached hub probe before UpdateSettings invalidation, got %d", authCalls.Load())
-	}
-	if _, _, err := svc.UpdateSettings(kongproto.UsageSettingsPatch{
-		LimitSources: map[string]*kongproto.LimitSourceConfig{
-			"hub-a": {Kind: "cliproxy", Label: "Hub A Renamed", URL: srv.URL, Enabled: true},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = svc.Limits(context.Background(), false)
-	if authCalls.Load() != 2 {
-		t.Fatalf("expected hub cache invalidation after UpdateSettings, got %d calls", authCalls.Load())
 	}
 }

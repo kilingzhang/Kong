@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 // AgentKeySummary describes a public key currently loaded in an SSH agent.
@@ -211,8 +213,7 @@ func InspectSocket(ctx context.Context, kind, label, sockPath string) AgentInfo 
 	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, sshAddBin, "-L")
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, sshAddBin, "-L")
 	cmd.Env = withSSHAuthSock(os.Environ(), clean)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -271,8 +272,7 @@ func discoverGPGAgentSocket(ctx context.Context, home string) string {
 	if gpgConf, err := exec.LookPath("gpgconf"); err == nil {
 		pCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
-		cmd := exec.CommandContext(pCtx, gpgConf, "--list-dirs", "agent-ssh-socket")
-		hideCmdWindow(cmd)
+		cmd := childproc.Command(pCtx, gpgConf, "--list-dirs", "agent-ssh-socket")
 		if out, cErr := cmd.Output(); cErr == nil {
 			if p := strings.TrimSpace(string(out)); p != "" {
 				return p

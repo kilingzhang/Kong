@@ -390,7 +390,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if sess.IsSubagent() {
 		s.handleChildTurnCompleted(sess, status, ev.TurnItems, errMsg)
 	}
-	if s.notifyCrossEngineSteerSettled(sessionID) {
+	if s.notifyCrossEngineSteerSettled(sessionID, status) {
 		s.invalidatePromptSuggestion(sessionID)
 		return
 	}
@@ -853,7 +853,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	} else {
 		req.AppendContext = notes // the other engines read no other field
 	}
-	turnID, steered, err := ps.SteerTurn(ctx, s.givenTurn(req))
+	turnID, steered, err := s.steerProviderTurn(ctx, ps, liveProfile, s.givenTurn(req))
 	if len(issueNotes) > 0 {
 		s.issueTurnBegan(sess.ID, err == nil && turnID != "")
 	}

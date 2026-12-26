@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"context"
 	"encoding/hex"
-	"os/exec"
 	"os/user"
 	"runtime"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"unicode"
 
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"kong/internal/squarepic"
 )
 
@@ -33,7 +33,7 @@ func (s *Service) UserPicture(ctx context.Context) agentproto.BotAvatarImage {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "JPEGPhoto").Output()
+	out, err := childproc.Command(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "JPEGPhoto").Output()
 	if err != nil {
 		return agentproto.BotAvatarImage{} // the account has no picture
 	}

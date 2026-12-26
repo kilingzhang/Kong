@@ -56,6 +56,7 @@ func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 		WindowDays:      mp.Usage.WindowDays,
 		BreakdownTab:    mp.Usage.BreakdownTab,
 		HiddenProviders: append([]string(nil), mp.Usage.HiddenProviders...),
+		MagpieHosts:     dst.Usage.MagpieHosts,
 	}
 
 	dst.Archive.AutoArchiveSettledAfter = mp.Archive.AutoArchiveSettledAfter

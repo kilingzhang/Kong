@@ -43,6 +43,19 @@ func (s *Server) dispatchUsageMethod(ctx context.Context, _ *clientState, method
 		s.mu.Unlock()
 		return marshalResp(snap)
 
+	case "usage.magpie":
+		var in kongproto.MagpieUsageInput
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		usage, err := s.usage.MagpieUsage(ctx, in)
+		if err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		}
+		return marshalResp(usage)
+
 	case "usage.limits.consumeResetCredit":
 		var in kongproto.ConsumeResetCreditInput
 		if len(payload) > 0 {

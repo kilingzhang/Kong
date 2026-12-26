@@ -67,8 +67,8 @@ type embeddedUsageFetchState struct {
 func (u *Controller) canUsePageShortcuts() bool {
 	return !u.Dialogs.ModelDialogOpen &&
 		!u.Dialogs.PriceDialogOpen &&
-		!u.Dialogs.HubsDialogOpen &&
 		!u.HostData.RedeemDialogOpen &&
+		!u.Magpie.address.open &&
 		!u.host.PaletteOpen()
 }
 
@@ -117,13 +117,12 @@ func (u *Controller) renderUsageSubDialogs(
 ) {
 	u.renderUsageModelDialog(c, t, p, tx, win, merged)
 	u.renderUsagePriceOverridesDialog(c, t, p, tx)
-	u.renderUsageLimitSourcesDialog(c, t, p, tx)
 	u.renderUsageRedeemDialog(c, t, p, tx)
+	u.renderMagpieAddressDialog(c, t, p, tx)
 }
 
 func (u *Controller) renderUsageScrollBody(c *ui.Context, args usageBodyRenderArgs) {
 	t, p, tx, win, merged := args.t, args.p, args.tx, args.win, args.merged
-	up := u.host.UsagePrefs()
 	uScroll := ui.Scroll(c.Key("usage-body-scroll")).TrackScroll(&u.Scroll).Grow(1).MinHeight(0).FillWidth()
 	if u.host.UsesTouchUI(c) {
 		rc := u.host.RefreshControl()
@@ -143,9 +142,12 @@ func (u *Controller) renderUsageScrollBody(c *ui.Context, args usageBodyRenderAr
 			bodyGap = 14
 		}
 		ui.Column(c).FillWidth().Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(bodyGap).Children(func() {
-			if up.Metric == "limits" {
+			switch u.metric() {
+			case "limits":
 				u.renderUsageLimitsSection(c, t, p, tx, args.compact)
-			} else {
+			case "magpie":
+				u.renderMagpieTab(c, t, p, tx, args.compact)
+			default:
 				u.renderUsageOverview(c, usageViewCtx{t: t, p: p, tx: tx, win: win, merged: merged}, args.summaryLoading, args.compact)
 			}
 		})
@@ -166,6 +168,7 @@ func (u *Controller) RenderPhoneTab(c *ui.Context, t *ui.Theme, p kit.Palette, m
 	}
 	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
 
+	u.askNewMagpies()
 	u.syncUsageSegments()
 	tabRoot := ui.Column(c.Key("phone-usage-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 	tabRoot.Children(func() {
@@ -209,6 +212,7 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		panelH = availH
 	}
 	compact := panelW < 820
+	u.askNewMagpies()
 	u.syncUsageSegments()
 
 	bg := p.Canvas
@@ -224,32 +228,11 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		if phone {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0)
 			panel.Fill().MaxHeight(vp.WindowH).Radius(0).Clip().Background(bg)
-			if u.host.UsesTouchUI(c) {
-				off := u.host.DismissOffset()
-				dragOpts := ui.DraggableOptions{
-					Axis:        ui.Horizontal,
-					StartBounds: &ui.Rect{X: 0, Y: 0, W: 44, H: availH},
-					Bounds:      &ui.Rect{W: availW},
-					Rigid:       true,
-					Snap:        ui.Nearest(ui.Point{}, ui.Point{X: availW}),
-					Animation:   u.host.GestureNavAnim(c),
-				}
-				panel.Draggable(off, dragOpts)
-				dragX := panel.DragOffset().X
-				if !panel.Dragging() && off.X >= availW*0.5 &&
-					(!panel.Transitioning() || dragX >= availW*0.92) {
-					*off = ui.Point{}
-					backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
-					panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
-					u.host.TouchHapticLight(c)
-					u.Close()
-					return
-				}
-				if dragX > 0.5 {
-					fade := max(float32(0), 1-dragX/max(1, availW))
-					backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha*fade))
-					panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
-				}
+			swipe := kit.BackSwipe{Offset: u.host.DismissOffset(), Width: availW}
+			if swipe.FollowOver(c, backdrop, panel, scrimAlpha) {
+				u.host.TouchHapticLight(c)
+				u.Close()
+				return
 			}
 		} else {
 			if off := u.host.DismissOffset(); off != nil {
@@ -261,30 +244,34 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, false, false)
 		}
 		panel.Children(func() {
-			up := u.host.UsagePrefs()
+			// Escape leaves an opened day before it leaves the page.
+			if u.metric() == "magpie" && len(u.Magpie.opened) > 0 && panel.OverlayShortcut(0, ui.KeyEscape) {
+				u.closeMagpieSpan()
+			}
 			if canUsePageShortcuts {
 				c.OnWindowShortcut(0, ui.KeyEscape, u.Close)
 				c.OnWindowShortcut(ui.Cmd, ui.KeyU, u.Close)
 				c.OnWindowShortcut(0, ui.KeyC, func() { u.selectUsageMetric("cost") })
 				c.OnWindowShortcut(0, ui.KeyT, func() { u.selectUsageMetric("tokens") })
 				c.OnWindowShortcut(0, ui.KeyL, func() { u.selectUsageMetric("limits") })
+				c.OnWindowShortcut(0, ui.KeyM, func() { u.selectUsageMetric("magpie") })
 				c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.Key1, func() {
-					if up.Metric != "limits" {
+					if u.metric() != "limits" {
 						u.selectUsageWindowDays(1)
 					}
 				})
 				c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.Key2, func() {
-					if up.Metric != "limits" {
+					if u.metric() != "limits" {
 						u.selectUsageWindowDays(7)
 					}
 				})
 				c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.Key3, func() {
-					if up.Metric != "limits" {
+					if u.metric() != "limits" {
 						u.selectUsageWindowDays(30)
 					}
 				})
 				c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.Key4, func() {
-					if up.Metric != "limits" {
+					if u.metric() != "limits" {
 						u.selectUsageWindowDays(90)
 					}
 				})
@@ -321,8 +308,7 @@ func (u *Controller) RenderOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 
 func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs) {
 	t, p, tx, win, compact, phone, embedded := args.t, args.p, args.tx, args.win, args.compact, args.phone, args.embedded
-	up := u.host.UsagePrefs()
-	showingLimits := up.Metric == "limits"
+	showingLimits := u.metric() == "limits"
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	menuOpts := ui.PopoverMenuButtonOptions{
 		At:   ui.AnchorBottomStart,
@@ -345,8 +331,6 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 	renderIconActions := func() { u.renderUsageTopbarIconActions(c, uc) }
 	bar.Children(func() {
 		if phone {
-			metrics := []string{"cost", "tokens", "limits"}
-			metricLabels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
 			padTop, padRight, padBot, padLeft := float32(6), float32(16), float32(10), float32(16)
 			titleRowMinH := float32(44)
 			titleFontSize := kit.FontTitle
@@ -390,10 +374,10 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 					ui.Row(c.Key("phone-usage-top-actions")).Gap(actionGap).
 						Margin(0, actionRightBleed, 0, 0).AlignItems(ui.Center).Children(renderIconActions)
 				})
-				usageSegmented(c, "usage-metric-seg-phone", u.usageSegmentedAnim(), &u.MetricSeg, metricLabels...).
+				usageSegmented(c, "usage-metric-seg-phone", u.usageSegmentedAnim(), &u.MetricSeg, u.usageMetricLabels(tx)...).
 					FillWidth().OnChange(func() {
-					if u.MetricSeg >= 0 && u.MetricSeg < len(metrics) {
-						u.selectUsageMetric(metrics[u.MetricSeg])
+					if u.MetricSeg >= 0 && u.MetricSeg < len(usageMetrics) {
+						u.selectUsageMetric(usageMetrics[u.MetricSeg])
 					}
 				})
 				ui.Row(c).FillWidth().Wrap().GapX(6).GapY(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -415,6 +399,9 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 				rangeText := tx.UsageDateRange(usageFormatDayLabel(win.SinceDay, tx), usageFormatDayLabel(win.UntilDay, tx))
 				if win.Resolution == kongproto.ResolutionHour {
 					rangeText = tx.UsageDateRange(usageFormatDateTimeShort(win.SinceTime.Format(time.RFC3339), tx), usageFormatDateTimeShort(win.UntilTime.Format(time.RFC3339), tx))
+				}
+				if n := len(u.Magpie.opened); n > 0 && u.metric() == "magpie" {
+					rangeText = u.Magpie.opened[n-1].title(tx)
 				}
 				ui.Text(c, rangeText).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Shrink(1)
 			}

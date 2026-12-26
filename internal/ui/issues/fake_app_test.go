@@ -53,6 +53,9 @@ type fakeApp struct {
 	opened []string
 	copied string
 	toasts []string
+	me     kit.UserPicture
+	// moves draws with motion, which most tests do without.
+	moves bool
 }
 
 const (
@@ -324,9 +327,10 @@ func (a *fakeApp) ChatPlace(sess agentproto.Session) (string, string) {
 	}
 	return project, a.DeviceLabel(a.at[sess.ID])
 }
-func (a *fakeApp) ChatBeside() string { return a.beside }
-func (a *fakeApp) ShowTasks()         { a.opened = append(a.opened, "tasks") }
-func (a *fakeApp) Moved()             {}
+func (a *fakeApp) UserPicture() kit.UserPicture { return a.me }
+func (a *fakeApp) ChatBeside() string           { return a.beside }
+func (a *fakeApp) ShowTasks()                   { a.opened = append(a.opened, "tasks") }
+func (a *fakeApp) Moved()                       {}
 func (a *fakeApp) OpenAddress(at string) bool {
 	a.opened = append(a.opened, at)
 	return true
@@ -371,8 +375,13 @@ func (a *fakeApp) SetDraftTask(_ string, ref *agentproto.IssueRef) { a.draft = r
 func (a *fakeApp) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return kit.AgentChatTones(0, t, p)
 }
-func (a *fakeApp) Material() int                    { return 0 }
-func (a *fakeApp) Motion() int                      { return int(kit.MotionOff) }
+func (a *fakeApp) Material() int { return 0 }
+func (a *fakeApp) Motion() int {
+	if a.moves {
+		return int(kit.MotionNatural)
+	}
+	return int(kit.MotionOff)
+}
 func (a *fakeApp) ShortcutDisplayFor(string) string { return "" }
 func (a *fakeApp) RenderMarkdown(c *ui.Context, o MarkdownOpts) ui.Element {
 	return ui.Text(c, o.Source).FontSize(o.FontSize).LineHeight(1.6).TextColor(o.Tone)
@@ -443,7 +452,7 @@ func showTask(t *testing.T, a *fakeApp, id, here string, w, h int) *screen {
 }
 
 func drawn(t *testing.T, a *fakeApp, ctl *Controller, w, h int, fn func(*ui.Context)) *screen {
-	tt := ui.NewTesterWith(fn, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true}})
+	tt := ui.NewTesterWith(fn, w, h, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: !a.moves}})
 	s := &screen{Tester: tt, t: t, app: a, ctl: ctl}
 	s.settle()
 	return s

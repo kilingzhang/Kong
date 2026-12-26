@@ -41,6 +41,8 @@ type Host interface {
 	// the app runs on.
 	Chats() []agentproto.Session
 	ChatPlace(sess agentproto.Session) (project, device string)
+	// UserPicture is how the user looks.
+	UserPicture() kit.UserPicture
 	// ChatBeside is the chat that shows beside the Tasks page, "" for none.
 	ChatBeside() string
 

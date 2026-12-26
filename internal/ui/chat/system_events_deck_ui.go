@@ -35,6 +35,10 @@ type PendingSystemEventsStripOpts struct {
 	KeyboardOpen      bool
 	AvailableHeight   float32
 	OnOpenSession     func(sessionID string)
+	// OnSteer has a notice join the running turn now, or starts its turn when
+	// none runs. Steering names the notices on their way.
+	OnSteer           func(eventID string)
+	Steering          map[string]bool
 	OnHapticSelection func()
 	RenderMarkdown    func(c *ui.Context, src string, tone ui.Color) ui.Element
 	// RenderLabelMarkdown renders a notification label as bounded one-line
@@ -76,6 +80,11 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 		OnOpenSession: func(targetSessionID string) {
 			a.OpenLinkedSession(ownerSID, targetSessionID, targetBlockID)
 		},
+		OnSteer: func(eventID string) {
+			a.Host.TouchHapticMedium(c)
+			a.agentSteerSystemEvent(targetBlockID, blk.SessionID, eventID)
+		},
+		Steering: sv.Sched.QueueOpInFlight,
 		OnHapticSelection: func() {
 			a.Host.TouchHapticSelection(c)
 		},
@@ -124,8 +133,8 @@ func (o PendingSystemEventsStripOpts) title() (title, hint string) {
 	return o.Tx.SysNotifPendingDeckTitle(len(o.Events)), o.Tx.SysNotifPendingDeckHint()
 }
 
-// RenderPendingSystemEventsStrip renders read-only pending system notifications separate
-// from the user's editable message queue.
+// RenderPendingSystemEventsStrip renders pending system notifications separate from the
+// user's editable message queue. They cannot be edited, but may join the running turn.
 func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStripOpts) {
 	events := opts.Events
 	if c == nil || opts.Theme == nil || len(events) == 0 {
@@ -316,6 +325,9 @@ func renderPendingSystemEventRow(
 					ui.Text(c, badge).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				})
 			}
+			if ev.CanSteer && opts.OnSteer != nil {
+				renderSystemEventSteerButton(c, opts, rowKey, ev.ID)
+			}
 			if canOpen {
 				openBtn := ui.ButtonBase(c.Key("sys-ev-open-"+rowKey)).Padding(2, 7).Radius(6).
 					Background(p.Accent.Alpha(0.12)).Label(tx.SysNotifOpenSession()).Shrink(0)
@@ -362,6 +374,40 @@ func renderPendingSystemEventRow(
 					}
 				})
 			})
+		}
+	})
+}
+
+// renderSystemEventSteerButton is the action that has a notice read now, named
+// as for a message of the user's own queue.
+func renderSystemEventSteerButton(c *ui.Context, opts PendingSystemEventsStripOpts, rowKey, eventID string) {
+	p, tones, tx := opts.Palette, opts.Tones, opts.Tx
+	label, tooltip := tx.AgentSteerButton(), tx.AgentSteerTooltip()
+	if !opts.Running {
+		label, tooltip = tx.AgentQueueSendNowButton(), tx.AgentQueueSendNowTooltip()
+	}
+	busy := opts.Steering[eventID]
+	btn := ui.ButtonBase(c.Key("sys-ev-steer-"+rowKey)).Padding(2, 7).Radius(6).Shrink(0).
+		Label(label).Tooltip(tooltip).Disabled(busy)
+	btn.KeepFocus()
+	fg := tones.Secondary
+	switch {
+	case busy:
+		btn.Background(p.Hover)
+		fg = tones.Tertiary
+	case btn.Pressed() || kit.TouchHover(c, btn):
+		btn.Background(p.Accent)
+		fg = p.AccentOnSolid
+	default:
+		btn.Background(p.Hover)
+	}
+	kit.ApplyHoverColorTransition(c, btn)
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+	})
+	btn.OnClick(func() {
+		if !busy {
+			opts.OnSteer(eventID)
 		}
 	})
 }

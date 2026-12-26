@@ -609,6 +609,7 @@ func (ctrl *Controller) renderSurface(c *ui.Context, p kit.Palette, v *BlockView
 					list = ui.List(c.Key("term-grid"), &term.list, n).Width(listW).FillHeight().Padding(padY, padX).Clip()
 					renderGridList(list)
 				})
+				kit.BackSwipeStrip(c, "term-grid-back", nil)
 			} else {
 				list = ui.List(c.Key("term-grid"), &term.list, n).Fill().Padding(padY, padX).Clip()
 				renderGridList(list)

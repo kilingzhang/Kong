@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/apphub"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/sealedfile"
 	"kong/locales"
@@ -83,10 +84,9 @@ func (s *Service) botAppCommand(ctx context.Context, name string, args []string)
 			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, name, args...)
 	cmd.Dir, cmd.Env = dir, env
-	return cmd, nil
+	return cmd.Cmd, nil
 }
 
 // askForApp shows an app's question in the session whose call raised it.

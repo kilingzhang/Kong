@@ -36,6 +36,31 @@ func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 	}
 }
 
+// One device of the tailnet that never answers must not hold back the ones
+// that did.
+func TestHostDiscoveryDoesNotWaitForASilentTailscaleDevice(t *testing.T) {
+	s := managementServer(t)
+	fake := s.transports.tailnet.(*fakeTailnet)
+	fake.discoverPeers = func(ctx context.Context) ([]kongproto.DiscoveredHost, error) {
+		<-ctx.Done()
+		return []kongproto.DiscoveredHost{testTailnetPeer("hostid:answered", "kong-dev-remote", "ab", "100.64.0.9")}, nil
+	}
+	s.mu.Lock()
+	discover := s.goMethods["hosts.discover"].handler
+	s.mu.Unlock()
+	started := time.Now()
+	out, apiErr := discover(context.Background(), kongproto.Principal{Kind: "internal", Transport: "internal"}, nil)
+	if apiErr != nil {
+		t.Fatalf("hosts.discover: %v", apiErr)
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Fatalf("the search took %v", took)
+	}
+	if hosts := out.(kongproto.HostsDiscoverOutput).Hosts; len(hosts) != 1 || hosts[0].HostID != "hostid:answered" {
+		t.Fatalf("the device that answered was lost: %+v", hosts)
+	}
+}
+
 func TestHostDiscoveryTailscaleFailureDoesNotCancelLAN(t *testing.T) {
 	s := managementServer(t)
 	fake := s.transports.tailnet.(*fakeTailnet)

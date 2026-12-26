@@ -84,7 +84,7 @@ func propMeshProfileGen() *rapid.Generator[kongproto.MeshProfile] {
 		}
 		p.Developer.Enabled = rapid.Bool().Draw(t, "developer")
 		p.Usage = kongproto.MeshUsageConfig{
-			Metric:     rapid.SampledFrom([]string{"", "cost", "Tokens", "limits"}).Draw(t, "metric"),
+			Metric:     rapid.SampledFrom([]string{"", "cost", "Tokens", "limits", "magpie"}).Draw(t, "metric"),
 			WindowDays: rapid.SampledFrom([]int{0, 1, 7, 30, 31, 90}).Draw(t, "window"),
 		}
 		p.Archive.AutoArchiveSettledAfter = rapid.SampledFrom([]string{"", "3d", "never", "bogus"}).Draw(t, "archive")

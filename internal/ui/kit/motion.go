@@ -25,6 +25,12 @@ var (
 	MotionInstantDrag = ui.Animation{Duration: time.Nanosecond}
 )
 
+// MotionFrameRate is how many times a second something that glides without end
+// is drawn, for Painter.AnimationFrameRate. Fewer shows as stutter: the eye
+// follows what glides, and a window whose only motion runs at 30 looks slow as
+// a whole. Pixel sprites, which jump from cell to cell, keep steps of their own.
+const MotionFrameRate = 60
+
 // StreamRevealMotionScale returns the gentler pacing multiplier used for
 // streaming text reveal so Snappy/Overdrive stay crisp without rushing prose.
 func StreamRevealMotionScale(mode MotionMode) float32 {

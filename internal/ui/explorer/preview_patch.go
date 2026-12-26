@@ -200,5 +200,6 @@ func (ex *Controller) renderPatchFiles(c *ui.Context, t *ui.Theme, p kit.Palette
 				}
 			})
 		})
+		kit.BackSwipeSideways(c, "patch-back-"+blockID, &state.Scroll)
 	})
 }

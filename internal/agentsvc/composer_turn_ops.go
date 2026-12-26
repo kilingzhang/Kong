@@ -99,7 +99,9 @@ func (s *Service) steerTurn(ctx context.Context, opts agentproto.StartTurnOption
 			return agentproto.Session{}, "", false, psErr
 		}
 		if psSteered {
-			s.markTurnUserSteered(sess.ID)
+			if turnOriginForPrompt(opts.Prompt, false) == TurnOriginUser {
+				s.markTurnUserSteered(sess.ID)
+			}
 			s.rememberSteeredMessage(sess.ID, opts.ClientMessageID, psTurnID)
 			s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		}
@@ -139,7 +141,7 @@ func (s *Service) restartTurnForSelectionSwitch(ctx context.Context, sess agentp
 		return agentproto.Session{}, "", false, errors.New("The running agent still has background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}
 
-	handoff, ok := s.beginCrossEngineSteerHandoff(sess.ID)
+	handoff, ok := s.beginCrossEngineSteerHandoff(sess.ID, crossEngineSteerStopping)
 	if !ok {
 		return agentproto.Session{}, "", false, errors.New("cross-engine steer already in progress")
 	}
@@ -192,6 +194,30 @@ func (s *Service) restartTurnForSelectionSwitch(ctx context.Context, sess agentp
 	started = true
 	s.NotifyUserInterjection(sess.ID, opts.Prompt)
 	return startedSess, startedTurn, false, nil
+}
+
+// steerProviderTurn gives a message to the running turn. Some agents take one in
+// only by ending that turn and starting another. That end is not the end of the
+// session's work, so whoever waits for the work goes on waiting.
+func (s *Service) steerProviderTurn(ctx context.Context, ps ProviderSession, live agentproto.ExecutionProfile, req ProviderTurnRequest) (string, bool, error) {
+	if drv, ok := s.DriverForProfile(live); ok && CapabilitiesForDriver(drv).SupportsNonDestructiveSteer {
+		return ps.SteerTurn(ctx, req)
+	}
+	handoff, ok := s.beginCrossEngineSteerHandoff(req.SessionID, crossEngineSteerRestarting)
+	if !ok { // another message is on its way in
+		return ps.SteerTurn(ctx, req)
+	}
+	turnID, steered, err := ps.SteerTurn(ctx, req)
+	s.endCrossEngineSteerHandoff(req.SessionID, handoff)
+	if err != nil {
+		select {
+		case <-handoff.settled: // cut, and nothing runs in its place
+			s.releaseHeldTurnCompletion(req.SessionID, 0, false, "", "")
+			s.triggerSessionWakeOnDone(req.SessionID, "interrupted", "")
+		default:
+		}
+	}
+	return turnID, steered, err
 }
 
 func (s *Service) waitForCrossEngineSteerSettle(ctx context.Context, sessionID string, handoff *crossEngineSteerHandoff) error {

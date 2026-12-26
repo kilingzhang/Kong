@@ -13,7 +13,12 @@ import (
 	"kong/internal/imageeditor"
 )
 
-const maxUndoSteps = 40
+const (
+	maxUndoSteps = 40
+	// editorSwipeEdge is where a swipe back may start on the phone: left of
+	// the picture.
+	editorSwipeEdge = float32(16)
+)
 
 // EditorState holds active image editor modal state, annotations, crop, and undo history.
 type EditorState struct {
@@ -49,6 +54,7 @@ type EditorState struct {
 	toolBarScroll    ui.ScrollState
 	cancelLoad       func()
 	cancelSave       func()
+	swipe            ui.Point // a finger's swipe back from it
 }
 
 // TextEditState tracks inline text/callout editing and selection inside EditorState.
@@ -81,6 +87,11 @@ func (st *EditorState) nextStepNumber() int {
 
 func (st *EditorState) hasEdits() bool {
 	return st.Rotation != 0 || !st.Crop.IsFull() || len(st.Annotations) > 0
+}
+
+// untouched reports whether leaving the editor loses nothing.
+func (st *EditorState) untouched() bool {
+	return !st.Saving && !st.TextEdit.EditingText && !st.hasEdits() && len(st.undoStack) == 0
 }
 
 func (st *EditorState) snapshot() imageeditor.Snapshot {

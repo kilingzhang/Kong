@@ -213,6 +213,7 @@ func (a *Controller) renderRunElsewherePanel(c *ui.Context, p kit.Palette, tx lo
 		},
 		OnSetUp:      func(serverID string) { a.requestMountSetup(tx, &pv.DevicePlacement, serverID) },
 		OnCheckAgain: a.checkFileAccess,
+		Surface:      a.Host.AgentSurfaces(c.Theme(), p),
 	})
 }
 

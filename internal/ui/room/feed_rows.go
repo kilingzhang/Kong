@@ -172,9 +172,17 @@ func (v *view) personSays(c *ui.Context, r feedRow, after, before, lit bool) {
 	v.personBubble(c, strconv.FormatInt(r.seq, 10), r, after, before, lit)
 }
 
-// personBubble is something the person said. Until the conversation has it, it
-// is nothing to copy or reply to.
+// personBubble is something the person said, with their picture beside the first
+// of several. Until the conversation has it, it is nothing to copy or reply to.
 func (v *view) personBubble(c *ui.Context, key string, r feedRow, after, before, lit bool) {
+	picture := func() { kit.RenderUserPicture(c, v.ctrl.host.UserPicture(), kit.SpeakerSide) }
+	if after {
+		picture = nil
+	}
+	kit.RenderSpeaker(c, true, picture, func() { v.personWords(c, key, r, after, before, lit) })
+}
+
+func (v *view) personWords(c *ui.Context, key string, r feedRow, after, before, lit bool) {
 	row := ui.Row(c.Key("bubble-row-" + key)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Justify(ui.End)
 	row.Children(func() {
 		bubble := func() ui.Element {

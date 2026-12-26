@@ -484,8 +484,8 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 	}
 	edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
 	// The column on the left edge and the list beside it go on under the
-	// screen's rounded corners, each in its own color.
-	band := func(key string, x, w, h float32, top, shaded bool) {
+	// screen's rounded corners.
+	band := func(key string, x, w, h float32, top bool) {
 		if h <= 0 || w <= 0 {
 			return
 		}
@@ -498,20 +498,15 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 		if edge.A > 0 {
 			el.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
 		}
-		if shaded {
-			el.Children(func() { ui.Box(c.Key("shade")).Absolute().Fill().Background(workspace.SideColumnShade(t.Dark)) })
-		}
 	}
 	column := safeLeft + a.wsCtrl().SideColumnTaken()
 	list := a.wsCtrl().SideWidth(max(0, contentW)) - a.wsCtrl().SideColumnTaken()
-	band("side-safe-top", 0, column, safeTop, true, true)
-	band("side-safe-bottom", 0, column, safeBottom, false, true)
-	band("sidebar-safe-top", column, list, safeTop, true, false)
-	band("sidebar-safe-bottom", column, list, safeBottom, false, false)
+	band("side-safe-top", 0, column, safeTop, true)
+	band("side-safe-bottom", 0, column, safeBottom, false)
+	band("sidebar-safe-top", column, list, safeTop, true)
+	band("sidebar-safe-bottom", column, list, safeBottom, false)
 	if safeLeft > 0 {
-		ui.Box(c.Key("side-safe-left")).Absolute().Left(0).Top(safeTop).Bottom(safeBottom).Width(safeLeft).Background(surface).IgnoreInput(true).Children(func() {
-			ui.Box(c.Key("shade")).Absolute().Fill().Background(workspace.SideColumnShade(t.Dark))
-		})
+		ui.Box(c.Key("side-safe-left")).Absolute().Left(0).Top(safeTop).Bottom(safeBottom).Width(safeLeft).Background(surface).IgnoreInput(true)
 	}
 }
 
@@ -698,9 +693,13 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.shell().ObserveIdlePointerActivity(root, c)
 	a.shell().ArmScreensaverIdleTimer(c)
-	if a.subsystems.browser.MobilePreview != nil {
-		a.subsystems.browser.RenderMobilePreview(c, t, p, vp)
-		return
+	if browser := a.subsystems.browser; browser.MobilePreview != nil {
+		if browser.MobilePreviewHides() {
+			browser.RenderMobilePreview(c, t, p, vp)
+			return
+		}
+		// A finger takes the page aside: it draws last, over everything.
+		defer browser.RenderMobilePreview(c, t, p, vp)
 	}
 	onboardProg := a.shell().OnboardingVisibilityProgress(root, c)
 	if a.shell().Onboarding.Open && onboardProg >= 0.999 {

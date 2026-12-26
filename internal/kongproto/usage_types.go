@@ -219,30 +219,22 @@ func (f *UsageModelFilter) Clone() *UsageModelFilter {
 	return cp
 }
 
-// LimitSourceConfig configures an external CLIProxyAPI quota hub on a host.
-type LimitSourceConfig struct {
-	Kind          string `json:"kind"` // "cliproxy"
-	Label         string `json:"label,omitempty"`
-	URL           string `json:"url"`
-	ManagementKey string `json:"managementKey,omitempty"`
-	HasKey        bool   `json:"hasKey,omitempty"`
-	Enabled       bool   `json:"enabled"`
-}
-
-// UsageSettings holds server-side usage retention, custom prices, model aliases, filters, and quota hubs.
+// UsageSettings holds server-side usage retention, custom prices, model aliases, and filters.
+// MagpieEndpoint is where this computer's Magpie is; empty lets Kong find it.
 type UsageSettings struct {
 	RetentionDays  int                           `json:"retentionDays"` // <=0 means unlimited
 	PriceOverrides map[string]ModelPriceOverride `json:"priceOverrides,omitempty"`
 	ModelAliases   map[string]string             `json:"modelAliases,omitempty"`
 	ModelFilter    *UsageModelFilter             `json:"modelFilter,omitempty"`
-	LimitSources   map[string]LimitSourceConfig  `json:"limitSources,omitempty"`
+	MagpieEndpoint string                        `json:"magpieEndpoint,omitempty"`
 }
 
 // Clone returns a deep copy of UsageSettings.
 func (s UsageSettings) Clone() UsageSettings {
 	cp := UsageSettings{
-		RetentionDays: s.RetentionDays,
-		ModelFilter:   s.ModelFilter.Clone(),
+		RetentionDays:  s.RetentionDays,
+		ModelFilter:    s.ModelFilter.Clone(),
+		MagpieEndpoint: s.MagpieEndpoint,
 	}
 	if len(s.PriceOverrides) > 0 {
 		cp.PriceOverrides = make(map[string]ModelPriceOverride, len(s.PriceOverrides))
@@ -253,34 +245,21 @@ func (s UsageSettings) Clone() UsageSettings {
 	if len(s.ModelAliases) > 0 {
 		cp.ModelAliases = maps.Clone(s.ModelAliases)
 	}
-	if len(s.LimitSources) > 0 {
-		cp.LimitSources = maps.Clone(s.LimitSources)
-	}
 	return cp
 }
 
-// Redacted returns a clone suitable for IPC/UI responses, stripping hub management keys.
-func (s UsageSettings) Redacted() UsageSettings {
-	cp := s.Clone()
-	if len(cp.LimitSources) > 0 {
-		for id, src := range cp.LimitSources {
-			src.HasKey = src.HasKey || src.ManagementKey != ""
-			src.ManagementKey = ""
-			cp.LimitSources[id] = src
-		}
-	}
-	return cp
-}
-
-// UsageSettingsPatch updates price overrides, model aliases, filters, hubs, or retention on a server.
-// Setting a map value to nil removes that key when patching.
+// UsageSettingsPatch updates price overrides, model aliases, filters, retention, or where the Magpie is on a server.
+// Setting a map value to nil removes that key when patching. An empty MagpieEndpoint lets Kong find the Magpie by
+// itself. MagpieKey is the gateway key a Magpie asks for: it is kept on the server and never sent back, an empty one
+// removes it, and another MagpieEndpoint forgets it.
 type UsageSettingsPatch struct {
 	RetentionDays    *int                           `json:"retentionDays,omitempty"`
 	PriceOverrides   map[string]*ModelPriceOverride `json:"priceOverrides,omitempty"`
 	ModelAliases     map[string]*string             `json:"modelAliases,omitempty"`
 	ModelFilter      *UsageModelFilter              `json:"modelFilter,omitempty"`
 	ClearModelFilter bool                           `json:"clearModelFilter,omitempty"`
-	LimitSources     map[string]*LimitSourceConfig  `json:"limitSources,omitempty"`
+	MagpieEndpoint   *string                        `json:"magpieEndpoint,omitempty"`
+	MagpieKey        *string                        `json:"magpieKey,omitempty"`
 }
 
 // SummaryInput selects a window and timezone for usage.summary.
@@ -352,22 +331,32 @@ type ResetCredits struct {
 }
 
 // AccountCredits tracks an account's spendable credit balance (e.g. Codex CreditsSnapshot).
+// Unit is empty for credits.
 type AccountCredits struct {
-	HasCredits bool   `json:"hasCredits"`
-	Unlimited  bool   `json:"unlimited"`
-	Balance    string `json:"balance,omitempty"`
+	HasCredits bool      `json:"hasCredits"`
+	Unlimited  bool      `json:"unlimited"`
+	Balance    string    `json:"balance,omitempty"`
+	Unit       SpendUnit `json:"unit,omitempty"`
 }
 
-// ProviderAccountLimits reports live rate-limit windows for one provider account on a host.
 // Provider limit unavailability reasons reported by host probes.
 const (
 	UnavailableReasonProbeFailed  = "probeFailed"
 	UnavailableReasonAuthRequired = "authRequired"
 )
 
+// SourceMagpie is the SourceID of an account that the Magpie of the computer
+// holds, whether or not an agent is signed in to it there.
+const SourceMagpie = "magpie"
+
+// ProviderAccountLimits reports live rate-limit windows for one provider account on a host.
+// DriverName names a provider that is not in AllProviders, and AccountName an
+// account that has no email.
 type ProviderAccountLimits struct {
 	Driver              ProviderKind    `json:"driver"`
+	DriverName          string          `json:"driverName,omitempty"`
 	AccountKey          string          `json:"accountKey"`
+	AccountName         string          `json:"accountName,omitempty"`
 	Email               string          `json:"email,omitempty"`
 	WorkspaceID         string          `json:"workspaceId,omitempty"`
 	WorkspaceName       string          `json:"workspaceName,omitempty"`
@@ -383,9 +372,6 @@ type ProviderAccountLimits struct {
 	Message             string          `json:"message,omitempty"`
 	SourceID            string          `json:"sourceId,omitempty"`
 	SourceLabel         string          `json:"sourceLabel,omitempty"`
-	SourceEndpoint      string          `json:"sourceEndpoint,omitempty"`
-	HubAccountID        string          `json:"hubAccountId,omitempty"`
-	Models              []string        `json:"models,omitempty"`
 	Redeemable          bool            `json:"redeemable,omitempty"`
 }
 
@@ -397,12 +383,16 @@ type LimitsSnapshot struct {
 	SourceErrors []string                `json:"sourceErrors,omitempty"`
 }
 
-// ConsumeResetCreditInput identifies a native provider or CLIProxy hub reset credit to redeem.
+// OwnAccounts lists the accounts the computer's agents are signed in to,
+// without those that only its Magpie holds.
+func (s LimitsSnapshot) OwnAccounts() []ProviderAccountLimits {
+	return slices.DeleteFunc(slices.Clone(s.Accounts), func(a ProviderAccountLimits) bool { return a.SourceID != "" })
+}
+
+// ConsumeResetCreditInput identifies a reset credit to redeem.
 type ConsumeResetCreditInput struct {
 	Driver     ProviderKind `json:"driver,omitempty"`
 	AccountKey string       `json:"accountKey,omitempty"`
-	SourceID   string       `json:"sourceId,omitempty"`
-	AccountID  string       `json:"accountId,omitempty"`
 	CreditID   string       `json:"creditId,omitempty"`
 	RequestID  string       `json:"requestId,omitempty"`
 }

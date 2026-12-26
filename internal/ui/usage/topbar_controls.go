@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -32,6 +31,9 @@ func (u *Controller) renderUsageTopbarBreadcrumb(c *ui.Context, uc usageTopbarCt
 			ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine()
 		}
 		u.renderUsageHostFilterControl(c, uc)
+		if u.metric() == "magpie" {
+			return // Magpie's own providers are a list on the page
+		}
 		if !phone {
 			ui.Text(c, "/").FontSize(kit.FontBody).TextColor(p.Tertiary).SingleLine()
 		}
@@ -43,6 +45,9 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 	p, tx, menuOpts, phone := uc.p, uc.tx, uc.menuOpts, uc.phone
 	allHosts := u.host.AllHostIDs()
 	selectedHosts := u.usageSelectedHostIDs()
+	if u.metric() == "magpie" {
+		allHosts, selectedHosts = u.magpieHostIDs(allHosts), u.magpieHostIDs(selectedHosts)
+	}
 	hostLabel := tx.UsageAllHosts()
 	if u.HostData.SelectedHosts != nil {
 		if len(selectedHosts) == 1 {
@@ -131,8 +136,8 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 			if m.Item(tx.UsageModelPricesMenu()).Chosen() {
 				u.openUsagePriceOverridesDialog("")
 			}
-			if m.Item(tx.UsageHubsMenu()).Chosen() {
-				u.openUsageLimitSourcesDialog("")
+			if m.Item(tx.UsageMagpieAddress()).Chosen() {
+				u.openMagpieAddress("")
 			}
 		}, menuOpts)
 	}
@@ -226,29 +231,28 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 					})
 				}
 				ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
-				for _, act := range []struct {
-					key, lbl string
-					fn       func()
+				for _, page := range []struct {
+					key, label string
+					open       func()
 				}{
 					{"usage-host-prices", tx.UsageModelPricesMenu(), func() { u.openUsagePriceOverridesDialog("") }},
-					{"usage-host-hubs", tx.UsageHubsMenu(), func() { u.openUsageLimitSourcesDialog("") }},
+					{"usage-host-magpie", tx.UsageMagpieAddress(), func() { u.openMagpieAddress("") }},
 				} {
-					act := act
-					aRow := ui.ButtonBase(c.Key(act.key)).FillWidth().MinHeight(44).Padding(8, 12).Radius(10).
-						AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(act.lbl)
-					if aRow.Pressed() {
-						aRow.Background(p.Pressed)
+					row := ui.ButtonBase(c.Key(page.key)).FillWidth().MinHeight(44).Padding(8, 12).Radius(10).
+						AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(page.label)
+					if row.Pressed() {
+						row.Background(p.Pressed)
 					}
-					kit.ApplyTouchPressScale(c, aRow, 0.985, u.host.MotionDisabled(c))
-					aRow.Children(func() {
-						ui.Text(c, act.lbl).FontSize(kit.FontReading).TextColor(p.Text).SingleLine()
+					kit.ApplyTouchPressScale(c, row, 0.985, u.host.MotionDisabled(c))
+					row.Children(func() {
+						ui.Text(c, page.label).FontSize(kit.FontReading).TextColor(p.Text).SingleLine()
 						kit.ForwardIcon.StandardView(c, p.Muted)
 					})
-					aRow.OnClick(func() {
+					row.OnClick(func() {
 						u.host.TouchHapticSelection(c)
 						open = false
 						u.HostData.ActiveFilterSheet = UsageFilterSheetNone
-						act.fn()
+						page.open()
 					})
 				}
 			})
@@ -262,27 +266,28 @@ func (u *Controller) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element
 func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx) {
 	p, tx, popupColor, menuOpts, phone := uc.p, uc.tx, uc.popupColor, uc.menuOpts, uc.phone
 	hidden := u.usageHiddenProvidersSet()
+	listed := u.usageListedProviders()
 	visCount := 0
-	var singleVis kongproto.ProviderKind
-	for _, prov := range kongproto.AllProviders {
-		if !hidden[prov] {
+	singleVis := ""
+	for _, prov := range listed {
+		if !hidden[prov.Kind] {
 			visCount++
-			singleVis = prov
+			singleVis = prov.Name
 		}
 	}
 	provLabel := tx.UsageAllProviders()
 	if visCount == 0 {
 		provLabel = tx.UsageNoProviders()
 	} else if visCount == 1 {
-		provLabel = usageProviderDisplayName(singleVis)
-	} else if visCount < len(kongproto.AllProviders) {
+		provLabel = singleVis
+	} else if visCount < len(listed) {
 		provLabel = tx.UsageProvidersCount(visCount)
 	}
 	provBtn := ui.ButtonBase(c.Key("usage-provider-filter")).Height(u.host.TouchControlSize(c, 26)).
 		AlignItems(ui.Center).Label(provLabel).Shrink(1)
 	kit.ApplyTouchPressScale(c, provBtn, 0.95, u.host.MotionDisabled(c))
 	if phone {
-		filtered := visCount < len(kongproto.AllProviders)
+		filtered := visCount < len(listed)
 		provBtn.Children(func() {
 			chip := ui.Row(c).Height(34).Padding(0, 12).Radius(17).Gap(5).AlignItems(ui.Center).Shrink(1)
 			fg := p.Text
@@ -330,7 +335,7 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 		kit.PhonePopoverOrSheet(c, provBtn, kit.PhonePopoverSheetOpts{Key: "usage-prov-sheet", Open: &open, Title: tx.UsageAllProviders(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("usage-prov-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
-					allVis := visCount == len(kongproto.AllProviders)
+					allVis := visCount == len(listed)
 					allRow := ui.ButtonBase(c.Key("usage-prov-all")).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
 						Gap(10).AlignItems(ui.Center).Label(tx.UsageAllProviders())
 					if allRow.Pressed() {
@@ -354,11 +359,9 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 						u.HostData.ActiveFilterSheet = UsageFilterSheetNone
 					})
 					ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
-					for _, prov := range kongproto.AllProviders {
-						prov := prov
-						on := !hidden[prov]
-						lbl := usageProviderDisplayName(prov)
-						pRow := ui.ButtonBase(c.Key("usage-prov-row-"+string(prov))).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
+					for _, prov := range listed {
+						on, lbl := !hidden[prov.Kind], prov.Name
+						pRow := ui.ButtonBase(c.Key("usage-prov-row-"+string(prov.Kind))).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
 							Gap(10).AlignItems(ui.Center).Label(lbl)
 						if pRow.Pressed() {
 							pRow.Background(p.Pressed)
@@ -376,7 +379,7 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 						})
 						pRow.OnClick(func() {
 							u.host.TouchHapticSelection(c)
-							u.toggleUsageProviderHidden(prov)
+							u.toggleUsageProviderHidden(prov.Kind)
 						})
 					}
 				})
@@ -387,13 +390,13 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 		}
 	} else {
 		provBtn.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tx.UsageAllProviders()).Checked(visCount == len(kongproto.AllProviders)).Chosen() {
+			if m.Item(tx.UsageAllProviders()).Checked(visCount == len(listed)).Chosen() {
 				u.setUsageAllProvidersVisible()
 			}
 			m.Separator()
-			for _, prov := range kongproto.AllProviders {
-				if m.Item(usageProviderDisplayName(prov)).Checked(!hidden[prov]).Chosen() {
-					u.toggleUsageProviderHidden(prov)
+			for _, prov := range listed {
+				if m.Item(prov.Name).Checked(!hidden[prov.Kind]).Chosen() {
+					u.toggleUsageProviderHidden(prov.Kind)
 				}
 			}
 		}, menuOpts)
@@ -498,12 +501,10 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 		}
 	}
 
-	metrics := []string{"cost", "tokens", "limits"}
-	metricLabels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
 	if !phone {
-		usageSegmented(c, "usage-metric-seg", u.usageSegmentedAnim(), &u.MetricSeg, metricLabels...).OnChange(func() {
-			if u.MetricSeg >= 0 && u.MetricSeg < len(metrics) {
-				u.selectUsageMetric(metrics[u.MetricSeg])
+		usageSegmented(c, "usage-metric-seg", u.usageSegmentedAnim(), &u.MetricSeg, u.usageMetricLabels(tx)...).OnChange(func() {
+			if u.MetricSeg >= 0 && u.MetricSeg < len(usageMetrics) {
+				u.selectUsageMetric(usageMetrics[u.MetricSeg])
 			}
 		})
 	}

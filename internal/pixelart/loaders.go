@@ -209,13 +209,7 @@ func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette,
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
 		phase := 0.34
 		if animate {
-			periodNs := int64(matrixRipplePeriod)
-			rem := pt.Now().UnixNano() % periodNs
-			if rem < 0 {
-				rem += periodNs
-			}
-			phase = float64(rem) / float64(periodNs)
-			pt.After(matrixLoaderInterval())
+			phase = float64(loopAt(pt, matrixRipplePeriod, matrixLoaderInterval())) / float64(matrixRipplePeriod)
 		}
 		levels, centerEnergy := matrixRippleLevels(phase)
 		bloomStrength := float32(0.55) + 0.45*centerEnergy
@@ -231,7 +225,7 @@ func RenderMatrixRippleLoader(c *ui.Context, size float32, dark bool, p Palette,
 // orthogonal thought-walkers weave glowing trails while periodic central
 // synapse pulses radiate from the core.
 func RenderMatrixSynapseLoader(c *ui.Context, size float32, dark bool, p Palette, disableMotion bool) ui.Element {
-	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, 1620, matrixSynapseLevels)
+	return renderLEDMatrixLoader(c, size, dark, p, disableMotion, matrixSynapse)
 }
 
 func matrixRippleLevels(phase float64) (levels [7][7]float32, centerEnergy float32) {
@@ -264,17 +258,23 @@ func matrixRippleLevels(phase float64) (levels [7][7]float32, centerEnergy float
 }
 
 type synapseWalker struct {
-	stepMs      float64
+	// laps is how often it goes round its path in the loader's period.
+	laps        int
 	phaseOffset float64
 	path        [][2]int // closed 4-neighbor orthogonal loop: [2]int{col, row}
 }
 
+// synapseMs is how long the walkers and the pulses take to be where they began:
+// 32 times matrixSynapsePeriod.
+const synapseMs = 32 * 640
+
 // Four closed orthogonal loops on the 7x7 grid with frequent 90-degree turns
-// and coprime cycle periods so thought-signal trails read as lively 2D neural
-// sparks across center, edges, and corners at both small and large sizes.
+// and steps of different lengths, 186 to 310 ms, so thought-signal trails read
+// as lively 2D neural sparks across center, edges, and corners at both small and
+// large sizes.
 var synapseWalkers = [4]synapseWalker{
 	{
-		stepMs:      185,
+		laps:        5,
 		phaseOffset: 0.2,
 		path: [][2]int{
 			{0, 1}, {1, 1}, {1, 2}, {2, 2}, {2, 1}, {3, 1},
@@ -284,7 +284,7 @@ var synapseWalkers = [4]synapseWalker{
 		},
 	},
 	{
-		stepMs:      225,
+		laps:        7,
 		phaseOffset: 6.7,
 		path: [][2]int{
 			{6, 4}, {5, 4}, {5, 5}, {4, 5}, {4, 6}, {3, 6},
@@ -293,7 +293,7 @@ var synapseWalkers = [4]synapseWalker{
 		},
 	},
 	{
-		stepMs:      265,
+		laps:        3,
 		phaseOffset: 11.4,
 		path: [][2]int{
 			{0, 5}, {1, 5}, {1, 4}, {2, 4}, {2, 3}, {1, 3},
@@ -304,7 +304,7 @@ var synapseWalkers = [4]synapseWalker{
 		},
 	},
 	{
-		stepMs:      315,
+		laps:        3,
 		phaseOffset: 3.9,
 		path: [][2]int{
 			{5, 0}, {5, 1}, {4, 1}, {4, 2}, {3, 2}, {2, 2},
@@ -334,6 +334,8 @@ func wrapIndex(i, n int) int {
 	return m
 }
 
+var matrixSynapse = matrixLoader{periodMs: synapseMs, stillMs: 1620, at: matrixSynapseLevels}
+
 func matrixSynapseLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloomStrength float32) {
 	if nowMs < 0 {
 		nowMs = -nowMs
@@ -344,7 +346,7 @@ func matrixSynapseLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, blo
 		if n == 0 {
 			continue
 		}
-		pos := float64(nowMs)/w.stepMs + w.phaseOffset
+		pos := float64(nowMs)/synapseMs*float64(w.laps*n) + w.phaseOffset
 		stepIdx := int(math.Floor(pos))
 		frac := float32(pos - math.Floor(pos))
 

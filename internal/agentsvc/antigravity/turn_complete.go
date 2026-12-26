@@ -529,7 +529,7 @@ func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 			}
 		}(ts.client)
 	}
-	if d.svc.NotifyCrossEngineSteerSettled(ts.sessionID) {
+	if d.svc.NotifyCrossEngineSteerSettled(ts.sessionID, args.turnStatus) {
 		d.svc.InvalidatePromptSuggestion(ts.sessionID)
 		return
 	}

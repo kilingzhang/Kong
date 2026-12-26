@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/mountpath"
 	"kong/internal/projectsetup"
@@ -155,7 +155,7 @@ func (s *Server) openProjectServer(ctx context.Context, project projectsetup.Pro
 
 // startedServer is a server that is a program, which reads and writes lines.
 type startedServer struct {
-	cmd   *exec.Cmd
+	cmd   *childproc.Cmd
 	in    io.WriteCloser
 	out   *bufio.Reader
 	quiet func() error // ends the reading of out
@@ -171,7 +171,7 @@ func startToolServer(ctx context.Context, logger *log.Logger, server projectsetu
 	}
 	// The program gets a moment to end by itself after the stream did.
 	ctx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	cmd := exec.CommandContext(ctx, program, server.Command[1:]...)
+	cmd := childproc.Command(ctx, program, server.Command[1:]...)
 	cmd.Dir, cmd.Env = server.Dir, env
 	said := &remoteExecLimitedBuffer{limit: 16 << 10}
 	cmd.Stderr = said

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -77,7 +78,10 @@ func (s *stubHost) ConfigureAdaptiveDialog(*ui.Context, ui.Element, ui.Element, 
 	return false
 }
 func (s *stubHost) StyleAdaptiveDialogPanel(*ui.Context, ui.Element, AdaptivePanelOpts) {}
-func (s *stubHost) InvalidateAllWindows()                                               {}
+func (s *stubHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
+	return false
+}
+func (s *stubHost) InvalidateAllWindows() {}
 
 func TestPickerEffectiveStrategy(t *testing.T) {
 	resolved := agentproto.ResolvedWorktreeSettings{NewWorktreesStartFromOrigin: true}

@@ -359,6 +359,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 				}
 			})
 		})
+		kit.BackSwipeSideways(c, "fp-diff-back", &fp.diffView.diffScroll)
 	})
 }
 
@@ -455,7 +456,7 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 	}
 
 	var edEl ui.Element
-	kit.RenderResizeSmoothSurface(c, "fp-code-wrap-"+blockID, fp.softWrap, kit.ResizeSmoothWebViewOpts{}, func() ui.Element {
+	kit.RenderResizeSmoothSurface(c, "fp-code-wrap-"+blockID, fp.softWrap, kit.ResizeSmoothWebViewOpts{BackSwipe: !fp.softWrap}, func() ui.Element {
 		edEl = editor.View(c, &fp.edState).MinHeight(0).MinWidth(0)
 		return edEl
 	})

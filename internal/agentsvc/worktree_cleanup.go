@@ -7,8 +7,8 @@ import (
 	"context"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -157,7 +157,7 @@ func ShouldKeepWorktreeForDirtyRule(ctx context.Context, wtPath, keepWhen string
 	default:
 		args = []string{"status", "--porcelain", "--untracked-files=normal"}
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = wtPath
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	out, err := cmd.Output()
@@ -528,7 +528,7 @@ func evaluateCleanupTriggers(ctx context.Context, now time.Time, wtPath, projRoo
 }
 
 func readKongBaseRef(ctx context.Context, repoRoot, branch string) string {
-	cmd := exec.CommandContext(ctx, "git", "config", "--get", "branch."+branch+".kong-base")
+	cmd := childproc.Command(ctx, "git", "config", "--get", "branch."+branch+".kong-base")
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	out, err := cmd.Output()
@@ -542,7 +542,7 @@ func commitsAheadCount(ctx context.Context, wtPath, baseRef string) int {
 	if baseRef == "" {
 		return -1
 	}
-	cmd := exec.CommandContext(ctx, "git", "rev-list", "--count", baseRef+"..HEAD")
+	cmd := childproc.Command(ctx, "git", "rev-list", "--count", baseRef+"..HEAD")
 	cmd.Dir = wtPath
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	out, err := cmd.Output()
@@ -608,7 +608,7 @@ func (w *WorktreeCleanupService) RemoveWorktree(ctx context.Context, wtPath, pro
 		args = append(args, "--force")
 	}
 	args = append(args, "--", cleanPath)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := childproc.Command(ctx, "git", args...)
 	cmd.Dir = repoDir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	var stderr bytes.Buffer

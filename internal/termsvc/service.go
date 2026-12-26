@@ -33,9 +33,9 @@ const (
 
 	// How long a viewer waits for its next picture after one came. Each picture
 	// is worked out here, sent, and has the viewer's window drawn anew, so a
-	// program that prints without end gets as many as read well, and a terminal
-	// somebody works in gets one for each refresh of a fast display.
-	printingFrameStep = 33 * time.Millisecond
+	// program that prints without end gets one for each refresh of an ordinary
+	// display, and a terminal somebody works in one for each of a fast one.
+	printingFrameStep = 15 * time.Millisecond
 	workedInFrameStep = 8 * time.Millisecond
 	workedInFor       = time.Second // after a key, the mouse or a new size
 	unseenFrameStep   = time.Second // for a viewer whose terminal nobody can see

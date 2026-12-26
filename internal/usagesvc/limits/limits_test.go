@@ -107,6 +107,7 @@ func TestClaudeOAuthCedarEmberCLIProbeAndRedeem(t *testing.T) {
 			"GROK_LIMITS_DISABLE":         "1",
 			"OPENCODE_DATA_DIR":           filepath.Join(tmp, "none"),
 			"OPENCODE_LIMITS_DISABLE":     "1",
+			"MAGPIE_USAGE_DISABLE":        "1",
 			"MUSE_HOME":                   filepath.Join(tmp, "none"),
 			"CURSOR_STATE_DB":             "off",
 			"CURSOR_USAGE_DISABLE":        "1",
@@ -177,6 +178,7 @@ with open(%q, "a") as log:
 			"GROK_LIMITS_DISABLE":     "1",
 			"OPENCODE_DATA_DIR":       filepath.Join(tmp, "none"),
 			"OPENCODE_LIMITS_DISABLE": "1",
+			"MAGPIE_USAGE_DISABLE":    "1",
 			"MUSE_HOME":               filepath.Join(tmp, "none"),
 			"CURSOR_STATE_DB":         "off",
 			"CURSOR_USAGE_DISABLE":    "1",
@@ -273,6 +275,7 @@ INSERT INTO credential VALUES ('cred-1', 'opencode-go', 1, 1000, '{"type":"key",
 			"OPENCODE_DATA_DIR":           ocDir,
 			"OPENCODE_DB":                 ocDB,
 			"OPENCODE_GO_USAGE_URL":       srv.URL + "/zen/go/v1/usage",
+			"MAGPIE_USAGE_DISABLE":        "1",
 			"MUSE_HOME":                   filepath.Join(tmp, "none"),
 			"CURSOR_STATE_DB":             "off",
 			"CURSOR_USAGE_DISABLE":        "1",
@@ -307,208 +310,6 @@ INSERT INTO credential VALUES ('cred-1', 'opencode-go', 1, 1000, '{"type":"key",
 	}
 	if errGrok == nil || errGrok.UnavailableReason != "unsupported" || !strings.Contains(errGrok.Message, "Privacy Mode") {
 		t.Fatalf("expected Grok Privacy Mode 403 message, got %+v", errGrok)
-	}
-}
-
-func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
-	tmp := t.TempDir()
-	now := time.Date(2026, 11, 18, 20, 0, 0, 0, time.UTC)
-	futureExp := now.Add(48 * time.Hour).Format(time.RFC3339)
-
-	hubUp := true
-	apiCallDown := false
-	var gotRedeemReqID string
-	var resetQuotaAuthIdx string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hubUp {
-			http.Error(w, "down", http.StatusServiceUnavailable)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer hub-key-1" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v0/management/auth-files":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"files": []map[string]any{
-					{
-						"id":         "f-codex",
-						"auth_index": "idx-codex",
-						"provider":   "codex",
-						"email":      "hub-codex@example.com",
-						"id_token":   map[string]any{"chatgpt_account_id": "hub-acc-1", "chatgpt_plan_type": "pro"},
-					},
-					{
-						"id":         "f-claude",
-						"auth_index": "idx-claude",
-						"provider":   "claude",
-						"email":      "hub-claude@example.com",
-					},
-					{
-						"id":         "f-grok",
-						"auth_index": "idx-grok",
-						"provider":   "xai",
-						"email":      "hub-grok@example.com",
-					},
-					{
-						"id":         "f-agy",
-						"auth_index": "idx-agy",
-						"provider":   "antigravity",
-						"project_id": "proj-hub-1",
-						"email":      "hub-agy@example.com",
-					},
-				},
-			})
-		case "/v0/management/api-call":
-			if apiCallDown {
-				http.Error(w, "upstream down", http.StatusServiceUnavailable)
-				return
-			}
-			var req struct {
-				AuthIndex string `json:"auth_index"`
-				URL       string `json:"url"`
-				Data      string `json:"data"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			switch {
-			case strings.Contains(req.URL, "/wham/usage"):
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"status_code": 200,
-					"body":        `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":22,"limit_window_seconds":18000}}}`,
-				})
-			case strings.HasSuffix(req.URL, "/rate-limit-reset-credits"):
-				body, _ := json.Marshal(map[string]any{
-					"credits": []map[string]any{{
-						"id": "cr-hub-1", "status": "available", "reset_type": "codex_rate_limits", "expires_at": futureExp,
-					}},
-				})
-				_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": string(body)})
-			case strings.HasSuffix(req.URL, "/rate-limit-reset-credits/consume"):
-				var consumeBody struct {
-					RedeemRequestID string `json:"redeem_request_id"`
-				}
-				_ = json.Unmarshal([]byte(req.Data), &consumeBody)
-				gotRedeemReqID = consumeBody.RedeemRequestID
-				_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": `{"code":"reset"}`})
-			case strings.Contains(req.URL, "/api/oauth/usage"):
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"status_code": 200,
-					"body":        `{"five_hour":{"utilization":55}}`,
-				})
-			case strings.Contains(req.URL, "/v1/billing"):
-				body, _ := json.Marshal(map[string]any{
-					"config": map[string]any{
-						"creditUsagePercent": 12.0,
-						"currentPeriod":      map[string]any{"type": "monthly", "start": now.Add(-24 * time.Hour).Format(time.RFC3339), "end": futureExp},
-					},
-				})
-				_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": string(body)})
-			case strings.Contains(req.URL, "retrieveUserQuotaSummary"), strings.Contains(req.URL, "userinfo"):
-				t.Fatalf("unexpected hub upstream call to internal Antigravity API: %s", req.URL)
-			default:
-				http.NotFound(w, r)
-			}
-		case "/v0/management/reset-quota":
-			var body struct {
-				AuthIndex string `json:"auth_index"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			resetQuotaAuthIdx = body.AuthIndex
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	hubSources := map[string]kongproto.LimitSourceConfig{
-		"hub-a": {
-			Kind:          "cliproxy",
-			Label:         "Cluster Alpha",
-			URL:           srv.URL,
-			ManagementKey: "hub-key-1",
-			Enabled:       true,
-		},
-	}
-	svc := New(Options{
-		HostID:            "hostid:hub",
-		HomeDir:           tmp,
-		HTTPClient:        srv.Client(),
-		AllowNetworkFetch: true,
-		HubLimitSources:   func() map[string]kongproto.LimitSourceConfig { return hubSources },
-		Env: map[string]string{
-			"CODEX_HOME":                  filepath.Join(tmp, "none"),
-			"CLAUDE_CONFIG_DIR":           filepath.Join(tmp, "none"),
-			"CLAUDE_USAGE_LIMITS_DISABLE": "1",
-			"GROK_HOME":                   filepath.Join(tmp, "none"),
-			"GROK_LIMITS_DISABLE":         "1",
-			"OPENCODE_DATA_DIR":           filepath.Join(tmp, "none"),
-			"OPENCODE_LIMITS_DISABLE":     "1",
-			"MUSE_HOME":                   filepath.Join(tmp, "none"),
-			"CURSOR_STATE_DB":             "off",
-			"CURSOR_USAGE_DISABLE":        "1",
-		},
-		Now: func() time.Time { return now },
-	})
-
-	snap := svc.Limits(context.Background(), true)
-	seen := make(map[kongproto.ProviderKind]bool)
-	for _, a := range snap.Accounts {
-		if a.SourceID == "hub-a" {
-			seen[a.Driver] = true
-			if a.SourceLabel != "Cluster Alpha" {
-				t.Fatalf("unexpected SourceLabel: %+v", a)
-			}
-		}
-	}
-	for _, d := range []kongproto.ProviderKind{kongproto.ProviderCodex, kongproto.ProviderClaude, kongproto.ProviderGrok} {
-		if !seen[d] {
-			t.Fatalf("missing hub provider %s in %+v (errs=%v)", d, snap.Accounts, snap.SourceErrors)
-		}
-	}
-	if seen[kongproto.ProviderAntigravity] {
-		t.Fatalf("antigravity must not be probed via hub internal quota APIs: %+v", snap.Accounts)
-	}
-
-	// Simulate upstream api-call failure: keepLastGoodReadings preserves last good accounts.
-	apiCallDown = true
-	snapCached := svc.Limits(context.Background(), true)
-	if len(snapCached.Accounts) != 3 {
-		t.Fatalf("expected 3 cached accounts retained via keepLastGoodReadings, got %d (%+v)",
-			len(snapCached.Accounts), snapCached.Accounts)
-	}
-	for _, a := range snapCached.Accounts {
-		if len(a.Windows) == 0 || a.UnavailableReason != "" {
-			t.Fatalf("expected preserved healthy windows after api-call failure, got %+v", a)
-		}
-	}
-	apiCallDown = false
-
-	// Simulate auth-files hub outage: SourceErrors reports the HTTP 503 error.
-	hubUp = false
-	snapDown := svc.Limits(context.Background(), true)
-	if len(snapDown.SourceErrors) == 0 {
-		t.Fatalf("expected SourceErrors on auth-files outage, got accs=%d errs=%v",
-			len(snapDown.Accounts), snapDown.SourceErrors)
-	}
-	hubUp = true
-
-	res, err := svc.ConsumeResetCredit(context.Background(), kongproto.ConsumeResetCreditInput{
-		Driver:    kongproto.ProviderCodex,
-		SourceID:  "hub-a",
-		AccountID: "f-codex",
-		CreditID:  "cr-hub-1",
-	})
-	if err != nil || res.Outcome != "reset" {
-		t.Fatalf("expected hub credit reset outcome, got (%+v, %v)", res, err)
-	}
-	if len(gotRedeemReqID) != 36 || gotRedeemReqID[14] != '5' {
-		t.Fatalf("expected UUIDv5 idempotency key, got %q", gotRedeemReqID)
-	}
-	if resetQuotaAuthIdx != "idx-codex" {
-		t.Fatalf("expected reset-quota auth_index idx-codex, got %q", resetQuotaAuthIdx)
 	}
 }
 
@@ -656,10 +457,10 @@ func TestCachedLimitsZeroIO(t *testing.T) {
 		AccountKey: "claude:a@example.com",
 		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 100}},
 	}}
-	svc.hub.lastLimits = []kongproto.ProviderAccountLimits{{
+	svc.magpie.lastLimits = []kongproto.ProviderAccountLimits{{
 		Driver:     kongproto.ProviderClaude,
-		AccountKey: "hub:b@example.com",
-		SourceID:   "hub-1",
+		AccountKey: "claude/6e83aebddace9493",
+		SourceID:   kongproto.SourceMagpie,
 		Windows:    []kongproto.LimitWindow{{ID: "five_hour", UsedPercent: 40}},
 	}}
 	svc.mu.Unlock()

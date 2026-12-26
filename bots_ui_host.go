@@ -147,6 +147,10 @@ func (h *botsUIHost) BotWorkSessions(serverID, botID string) []botsui.WorkSessio
 		running := sess.Status == "running" || sess.HasActiveWork()
 		waiting := !running && (sess.PendingCount > 0 || sess.AwaitingInput)
 		failed := !running && sess.Status == "error"
+		at := max(sess.UpdatedAt, sess.CreatedAt)
+		if running {
+			at = sess.CreatedAt
+		}
 		out = append(out, botsui.WorkSession{
 			ID:                sess.ID,
 			Title:             strings.TrimSpace(chat.AgentSessionTitleText(sess.Title)),
@@ -156,25 +160,10 @@ func (h *botsUIHost) BotWorkSessions(serverID, botID string) []botsui.WorkSessio
 			Failed:            failed,
 			ShowInSessions:    sess.ShowInSessions,
 			CanMoveToSessions: cc.AgentCanShowBotWorkInSessions(sess),
-			UpdatedAt:         max(sess.UpdatedAt, sess.CreatedAt),
+			UpdatedAt:         at,
 		})
 	}
 	slices.SortFunc(out, func(a, b botsui.WorkSession) int {
-		rank := func(w botsui.WorkSession) int {
-			switch {
-			case w.Running:
-				return 0
-			case w.Waiting:
-				return 1
-			case w.Failed:
-				return 2
-			default:
-				return 3
-			}
-		}
-		if c := cmp.Compare(rank(a), rank(b)); c != 0 {
-			return c
-		}
 		if c := cmp.Compare(b.UpdatedAt, a.UpdatedAt); c != 0 {
 			return c
 		}

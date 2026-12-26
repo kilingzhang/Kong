@@ -178,7 +178,7 @@ type Host interface {
 	ApplyAgentHydrateResultWithOptions(res agentproto.HydrateResult, force, fromDiskCache bool)
 	HandleAgentServerEvent(evType string, raw json.RawMessage) bool
 	HandleAgentTitleEvent(ev agentproto.TitleEvent)
-	AgentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool
+	SessionEventRedrawsNow(ev agentproto.SessionEvent) bool
 	AttachSession(sessionID string, hydrate bool)
 	SyncAgentAttachments()
 	PruneStaleBlockSessions()

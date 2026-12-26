@@ -2,7 +2,9 @@ package settings
 
 import (
 	"slices"
+	"time"
 
+	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -20,6 +22,8 @@ type ScheduledTasksPageArgs struct {
 	Lead, Tail           func()
 	// Drag lets the strip move the window.
 	Drag bool
+	// W is the width of the page.
+	W float32
 }
 
 func (s *Controller) schedulesInSettings() bool {
@@ -54,7 +58,7 @@ func (s *Controller) PickScheduledTasksComputer(serverID string) {
 // EnterScheduledTasksPage reads the lists again as the user turns to the page.
 // A task they had asked for before and left is not opened any more.
 func (s *Controller) EnterScheduledTasksPage() {
-	s.SchedTasks.EditorUI.WaitingFor = ""
+	s.SchedTasks.EditorUI.WaitingFor, s.SchedTasks.rowErr = "", nil
 	s.rereadScheduledTasks()
 }
 
@@ -77,23 +81,108 @@ func (s *Controller) newScheduledTask() {
 
 // RenderScheduledTasksPage draws the page in the main window.
 func (s *Controller) RenderScheduledTasksPage(c *ui.Context, p kit.Palette, a ScheduledTasksPageArgs) {
-	tx := s.host.Tx(c)
-	_, _, card, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-	side := float32(24)
-	if kit.IsPhoneWorkspace(c) {
-		side = 16
+	tx, now := s.host.Tx(c), time.Now()
+	l := s.readScheduleList(tx, now)
+	s.openAwaitedScheduledTask()
+	d := s.schedulePen(c, p, l, now)
+	d.scheduleColumns = scheduleColumnsFor(a.W)
+	rule := func(key string) {
+		ui.Box(c.Key(key)).FillWidth().Height(0.5).Shrink(0).Background(p.Text.Alpha(.08))
 	}
 	ui.Column(c.Key("schedules-page")).Fill().MinWidth(0).MinHeight(0).Label(tx.CatScheduledTasks()).Children(func() {
 		if a.HeaderH > 0 {
 			s.renderScheduledTasksHeader(c, p, tx, a)
 		}
+		d.toolbar(c, l).Padding(0, d.inset+4, 0, d.inset-4)
+		rule("schedules-toolbar-line")
+		if l.empty {
+			d.emptyPage(c)
+			return
+		}
+		d.columnNames(c)
 		ui.Scroll(c.Key("schedules-scroll")).TrackScroll(&s.SchedTasks.pageScroll).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(18, side, 28, side).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(860).Children(func() { s.scheduledTasksSettings(c, p, card) })
+			ui.Column(c).FillWidth().Padding(0, 0, 40, 0).Children(func() {
+				d.notes(c, l.notes)
+				for g, tasks := range l.groups {
+					if len(tasks) == 0 {
+						continue
+					}
+					ui.Column(c.Key(g)).FillWidth().Children(func() {
+						d.band(c, scheduleGroup(g), len(tasks))
+						for i, t := range tasks {
+							if i > 0 {
+								ui.Box(c.Key("line-"+t.key())).Height(0.5).Shrink(0).Margin(0, 0, 0, d.inset+scheduleMark+scheduleGap).Background(p.Text.Alpha(.07))
+							}
+							d.row(c, t, scheduleGroup(g))
+						}
+					})
+				}
+				if away := d.away(); away != "" {
+					d.notes(c, []scheduleNote{{key: "away", text: away}})
+				}
 			})
 		})
+		d.keepTime(c, l)
 	})
 	s.scheduledTasksOverlays(c, p)
+}
+
+// emptyPage is the page before the first task.
+func (d *schedulePen) emptyPage(c *ui.Context) {
+	ui.Column(c.Key("schedules-empty")).FillWidth().Grow(1).Padding(0, 24, 80, 24).Center().Gap(12).Children(func() {
+		ui.Box(c.Key("icon")).Size(44, 44).Radius(12).Center().Background(d.p.SurfaceRaised).Border(0.5, d.p.Border).Children(func() {
+			kit.TdAutomateIcon.DrawView(c, 22, d.p.Muted, sfsymbols.Medium, true)
+		})
+		d.emptyText(c, kit.FontTitle, kit.FontBody)
+		d.newButton(c, "sched-tasks-empty-new", 30, kit.FontBody).Margin(4, 0, 0, 0)
+		if away := d.away(); away != "" {
+			ui.Text(c.Key("sched-tasks-away"), away).FontSize(kit.FontLabel).TextColor(d.tertiary).TextAlign(ui.Center).MaxWidth(400)
+		}
+	})
+}
+
+func (d *schedulePen) emptyText(c *ui.Context, title, hint float32) {
+	ui.Text(c, d.tx.SchedTaskEmptyTitle()).FontSize(title).FontWeight(kit.WeightStrong).TextColor(d.p.Text)
+	ui.Text(c, d.tx.SchedTaskEmptyHint()).FontSize(hint).TextColor(d.secondary).TextAlign(ui.Center).MaxWidth(400).LineHeight(1.6)
+}
+
+// scheduledTasksSettings lists the tasks of one computer in Settings.
+func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx, now := s.host.Tx(c), time.Now()
+	l := s.readScheduleList(tx, now)
+	s.openAwaitedScheduledTask()
+	d := s.schedulePen(c, p, l, now)
+	if l.empty {
+		kit.SettingsCard(c, card, func() {
+			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
+				kit.TdAutomateIcon.StandardView(c, p.Muted)
+				d.emptyText(c, kit.FontReading, kit.FontLabel)
+				d.newButton(c, "sched-tasks-empty-new", 30, kit.FontBody).Margin(6, 0, 0, 0)
+			})
+		})
+		return
+	}
+	d.toolbar(c, l).Margin(0, 0, 10, 0)
+	d.notes(c, l.notes)
+	first := true
+	for g, tasks := range l.groups {
+		if len(tasks) == 0 {
+			continue
+		}
+		ui.Column(c.Key(g)).FillWidth().Children(func() {
+			kit.SettingsHeading(c, p, d.groupName(scheduleGroup(g)), first)
+			kit.SettingsBleedCard(c, card, func() {
+				for i, t := range tasks {
+					if i > 0 {
+						kit.SettingsRule(c, p)
+					}
+					d.row(c, t, scheduleGroup(g))
+				}
+			})
+		})
+		first = false
+	}
+	d.keepTime(c, l)
 }
 
 // renderScheduledTasksHeader is the strip with the page's name.
@@ -118,25 +207,24 @@ func (s *Controller) renderScheduledTasksHeader(c *ui.Context, p kit.Palette, tx
 
 // renderScheduledTasksComputer picks the computer whose tasks the page shows.
 // Settings on a phone has the computer in its path.
-func (s *Controller) renderScheduledTasksComputer(c *ui.Context, tx locales.Messages) {
+func (s *Controller) renderScheduledTasksComputer(c *ui.Context, d *schedulePen) {
 	if s.schedulesInSettings() {
 		return
 	}
 	target := s.SchedTasks.Computer
-	options, known := []kit.SelectOption{{Value: "", Label: tx.SchedTaskAllComputers()}}, target == ""
+	options, known := []kit.SelectOption{{Label: d.tx.SchedTaskAllComputers()}}, target == ""
 	for _, sid := range s.host.ScheduledTasksServerIDs() {
-		options = append(options, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(tx, sid)})
+		options = append(options, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(d.tx, sid)})
 		known = known || sid == target
 	}
 	if !known {
-		options = append(options, kit.SelectOption{Value: target, Label: s.SettingsTargetLabel(tx, target)})
+		options = append(options, kit.SelectOption{Value: target, Label: s.SettingsTargetLabel(d.tx, target)})
 	}
 	if len(options) < 3 {
 		return // one computer
 	}
-	kit.SettingsSelect(c.Key("sched-tasks-computer"), &target, options).
-		Label(tx.SchedTaskComputer()).MinWidth(100).Shrink(1).OnChange(func() {
-		s.PickScheduledTasksComputer(target)
+	d.filter(c, "sched-tasks-computer", kit.WSDeviceIcon, d.tx.SchedTaskComputer(), options, target, func(sid string) {
+		s.PickScheduledTasksComputer(sid)
 		s.rereadScheduledTasks()
 	})
 }

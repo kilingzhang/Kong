@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 const (
@@ -65,8 +67,7 @@ func DetectClientCapabilities(ctx context.Context, sshConfigPath string) ClientC
 
 	vCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	vCmd := exec.CommandContext(vCtx, sshBin, "-V")
-	hideCmdWindow(vCmd)
+	vCmd := childproc.Command(vCtx, sshBin, "-V")
 	out, _ := vCmd.CombinedOutput()
 	caps.VersionRaw = strings.TrimSpace(string(out))
 	maj, min, ok := ParseOpenSSHVersion(caps.VersionRaw)
@@ -207,8 +208,7 @@ func resolveHostWithSSHG(ctx context.Context, sshBin, configPath string, dh *Dis
 	}
 	args = append(args, dh.Alias)
 
-	cmd := exec.CommandContext(rCtx, sshBin, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(rCtx, sshBin, args...)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {

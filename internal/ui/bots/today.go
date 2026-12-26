@@ -80,23 +80,19 @@ func (ctl *Controller) renderTodayPage(c *ui.Context, p kit.Palette, tx locales.
 		if len(rows) == 0 {
 			return
 		}
-		ui.Column(c.Key("bot-today-" + key)).FillWidth().Gap(3).Children(func() {
-			sectionTitle(c, p, title, "")
+		pagePart{key: "bot-today-" + key, title: title, rows: true}.render(c, p, func() {
 			for i, row := range rows {
 				ctl.renderTodayEntry(c, p, tx, e, st, key+strconv.Itoa(i), row)
 			}
 		})
 	}
-	ui.Column(c).FillWidth().Gap(4).Padding(0, 2).Children(func() {
-		ui.Text(c.Key("bot-today-title"), tx.BotsToday()).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).LineHeight(1.3).TextColor(p.Text)
-		note := todayGist(tx, d)
-		if t.failed {
-			note = tx.BotsTodayFailed()
-		} else if d.Running > 0 && len(d.Waiting)+len(d.Done) > 0 {
-			note += " · " + tx.BotsTodayRunning(d.Running)
-		}
-		ui.Text(c, note).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted)
-	})
+	note := todayGist(tx, d)
+	if t.failed {
+		note = tx.BotsTodayFailed()
+	} else if d.Running > 0 && len(d.Waiting)+len(d.Done) > 0 {
+		note += " · " + tx.BotsTodayRunning(d.Running)
+	}
+	pageHead(c, p, "bot-today-title", tx.BotsToday(), note)
 	justAsked := c.Now().Sub(t.asked) < 20*time.Second
 	kit.ChatButton(c, "bot-today-check-in", tx.BotsCheckInNow(), false).FillWidth().Disabled(e.Offline || justAsked).OnClick(func() {
 		ctl.host.TouchHapticSelection(c)
@@ -121,9 +117,19 @@ func (ctl *Controller) renderTodayPage(c *ui.Context, p kit.Palette, tx locales.
 		}
 		section(part.key, part.title, rows)
 	}
-	if n := len(d.Quiet); n > 0 {
-		fold := ui.ButtonBase(c.Key("bot-today-fold")).Row().AlignSelf(ui.Start).MinHeight(ctl.host.TouchControlSize(c, 28)).Padding(0, 6, 0, 2).Gap(6).Radius(8).AlignItems(ui.Center).
-			Label(tx.BotsTodayQuiet(n)).Expanded(t.quiet)
+	if len(d.Quiet) > 0 {
+		ctl.renderTodayQuiet(c, p, tx, e, st)
+	}
+}
+
+// renderTodayQuiet folds what had nothing to report below a line that says how
+// much it is.
+func (ctl *Controller) renderTodayQuiet(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
+	t := &st.today
+	label := tx.BotsTodayQuiet(len(t.data.Quiet))
+	ui.Column(c.Key("bot-today-quiet")).FillWidth().Gap(1).Margin(-rowPad, 0).Children(func() {
+		fold := ui.ButtonBase(c.Key("bot-today-fold")).Row().AlignSelf(ui.Start).MinHeight(ctl.host.TouchControlSize(c, 28)).Padding(0, pageInset).Gap(6).Radius(9).AlignItems(ui.Center).
+			Label(label).Expanded(t.quiet)
 		icon := kit.ChevronRightIcon
 		if t.quiet {
 			icon = kit.WSChevronDownIcon
@@ -132,14 +138,16 @@ func (ctl *Controller) renderTodayPage(c *ui.Context, p kit.Palette, tx locales.
 			fold.Background(p.Hover)
 		}
 		fold.Children(func() {
-			ui.Text(c, tx.BotsTodayQuiet(n)).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
+			ui.Text(c, label).FontSize(kit.FontLabel).FontWeight(kit.WeightStrong).TextColor(p.Muted).SingleLine()
 			icon.DrawView(c, 10, p.Tertiary, 0, true)
 		})
 		fold.OnClick(func() { t.quiet = !t.quiet })
 		if t.quiet {
-			section("quiet", "", d.Quiet)
+			for i, row := range t.data.Quiet {
+				ctl.renderTodayEntry(c, p, tx, e, st, "quiet"+strconv.Itoa(i), row)
+			}
 		}
-	}
+	})
 }
 
 // todayTitle says what a row is about when nothing names it.
@@ -172,28 +180,19 @@ func (ctl *Controller) renderTodayEntry(c *ui.Context, p kit.Palette, tx locales
 	case agentproto.BotReportNeedsYou:
 		tone = p.Accent
 	}
-	el := ui.ButtonBase(c.Key("bot-today-row-"+key)).Row().FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 34)).Radius(10).Padding(7, 6, 7, 4).Gap(10).
-		AlignItems(ui.Start).Label(title).Description(row.Text).Disabled(e.Offline)
-	if el.Pressed() {
-		el.Background(p.Pressed)
-	} else if kit.TouchHover(c, el) {
-		el.Background(p.Hover)
-	}
-	kit.ApplyHoverColorTransition(c, el)
-	el.Children(func() {
-		ui.Box(c).Size(15, 18).Center().Shrink(0).Children(func() { icon.DrawView(c, 14, tone, 0, true) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+	el := ctl.quietRow(c, p, "bot-today-row-"+key, icon, tone, func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			lineOf(c, rowLine, func() {
 				ui.Text(c, title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if row.AtMs > 0 {
 					ui.Text(c, time.UnixMilli(row.AtMs).Local().Format("15:04")).FontSize(kit.FontLabel).FontFeatures("tnum").TextColor(p.Tertiary).SingleLine().Shrink(0)
 				}
 			})
 			if row.Text != "" && row.Status != agentproto.BotReportQuiet {
-				ui.Text(c, row.Text).FontSize(kit.FontBody).LineHeight(1.4).TextColor(p.Muted).MaxLines(3).Ellipsis("…")
+				ui.Text(c, row.Text).FontSize(kit.FontBody).LineHeight(1.45).TextColor(p.Muted).MaxLines(3).Ellipsis("…")
 			}
 		})
-	})
+	}).Label(title).Description(row.Text).Disabled(e.Offline)
 	kit.BindTouchClick(c, el, func() {
 		ctl.host.TouchHapticSelection(c)
 		ctl.openTodayRow(c, e, st, row)

@@ -106,24 +106,8 @@ func checkLaunchctlSubmit(pf *parsedFile, body *ast.BlockStmt, violations *[]Vio
 }
 
 func extractExecCommandBinaryAndArgs(call *ast.CallExpr) (string, []string, bool) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return "", nil, false
-	}
-	pkgIdent, ok := sel.X.(*ast.Ident)
-	if !ok || pkgIdent.Name != "exec" {
-		return "", nil, false
-	}
-	argIdx := -1
-	switch sel.Sel.Name {
-	case "Command":
-		argIdx = 0
-	case "CommandContext":
-		argIdx = 1
-	default:
-		return "", nil, false
-	}
-	if len(call.Args) <= argIdx {
+	argIdx := execCommandArg(call)
+	if argIdx < 0 || len(call.Args) <= argIdx {
 		return "", nil, false
 	}
 	bin, ok := stringLitValue(call.Args[argIdx])

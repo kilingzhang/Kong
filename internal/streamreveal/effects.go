@@ -40,8 +40,12 @@ func (r styledInlineRun) toSpan(col, bg ui.Color, shadow ui.TextShadow) ui.Span 
 	return sp
 }
 
-// settledLook is the key of glyphs that show as they stay.
-const settledLook = -1
+// settledLook is the key of glyphs that show as they stay, and unseenLook that
+// of those the front has not come to.
+const (
+	settledLook = -1
+	unseenLook  = -2
+)
 
 // spanBuilder joins glyphs that look alike, those of the same key, into spans.
 type spanBuilder struct {
@@ -69,6 +73,15 @@ func (sb *spanBuilder) push(r styledInlineRun, text string, col, bg ui.Color, sh
 	sb.text, sb.last = append(sb.text, text...), key
 }
 
+// pushWhole adds text no letter of which moves: as it stays, or unseen.
+func (sb *spanBuilder) pushWhole(r styledInlineRun, text string, unseen bool) {
+	if unseen {
+		sb.push(r, text, ui.Color{}, ui.Color{}, ui.TextShadow{}, unseenLook)
+		return
+	}
+	sb.push(r, text, r.Color, r.Background, ui.TextShadow{}, settledLook)
+}
+
 func (sb *spanBuilder) end() {
 	if n := len(sb.spans); n > 0 {
 		sb.spans[n-1].Text = string(sb.text)
@@ -81,43 +94,83 @@ func (sb *spanBuilder) done() []ui.Span {
 	return sb.spans
 }
 
-func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn func(run styledInlineRun, runeText string, r rune, runeIdx int, grp revealGroup, revealAt time.Time, glyphStart, reached float64)) {
+// glyphFunc is called with a letter, the rune it is of all, and how far the
+// front reached for it.
+type glyphFunc func(run styledInlineRun, letter string, r rune, runeIdx int, grp revealGroup, revealAt time.Time, glyphStart, reached float64)
+
+// forEachRunGlyph calls fn with each letter of runs.
+func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn glyphFunc) {
 	runeIdx := 0
 	for _, r := range runs {
-		rc := utf8.RuneCountInString(r.Text)
-		if rc == 0 {
+		runeIdx = r.eachGlyph(tr, runeIdx, fn)
+	}
+}
+
+// forEachMovingGlyph calls fn with the letters of runs that still change, and
+// whole with the text before them, which stays as it is, and after them, which
+// the front has not come to. A reply is long, and few of its letters move.
+func forEachMovingGlyph(runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time, whole func(run styledInlineRun, text string, unseen bool), fn glyphFunc) {
+	settled, unseen := tr.activeByteStart(now, cfg), math.MaxInt
+	if tr.laid > tr.visibleGroups {
+		unseen = tr.shownByteEnd()
+	}
+	runeIdx := 0
+	for _, r := range runs {
+		if r.Whole || r.Object != nil || r.EndByte-r.StartByte != len(r.Text) {
+			runeIdx = r.eachGlyph(tr, runeIdx, fn)
 			continue
 		}
-		byteSpan := max(1, r.EndByte-r.StartByte)
-		isCodePill := r.Whole
-		var codeGrp revealGroup
-		var codeReveal time.Time
-		var codeStart, codeReached float64
-		if isCodePill {
-			midByte := r.StartByte + byteSpan/2
-			codeGrp, codeReveal, codeReached = tr.groupForByte(midByte)
-			codeStart = codeGrp.RuneStart
+		from := min(max(settled-r.StartByte, 0), len(r.Text))
+		to := min(max(unseen-r.StartByte, from), len(r.Text))
+		if from > 0 {
+			whole(r, r.Text[:from], false)
+			runeIdx += utf8.RuneCountInString(r.Text[:from])
 		}
-		gPos := 0
-		for _, ch := range r.Text {
-			var grp revealGroup
-			var revealAt time.Time
-			var glyphStart, reached float64
-			if isCodePill {
-				grp, revealAt, glyphStart, reached = codeGrp, codeReveal, codeStart, codeReached
-			} else {
-				byteOff := r.StartByte + (gPos*byteSpan)/rc
-				grp, revealAt, reached = tr.groupForByte(byteOff)
-				glyphStart = grp.RuneStart
-				if tr.unit == UnitLetter {
-					glyphStart = grp.glyphStart(byteOff)
-				}
-			}
-			fn(r, string(ch), ch, runeIdx, grp, revealAt, glyphStart, reached)
-			runeIdx++
-			gPos++
+		if from < to {
+			moving := r
+			moving.Text, moving.StartByte, moving.EndByte = r.Text[from:to], r.StartByte+from, r.StartByte+to
+			runeIdx = moving.eachGlyph(tr, runeIdx, fn)
+		}
+		if to < len(r.Text) {
+			whole(r, r.Text[to:], true)
+			runeIdx += utf8.RuneCountInString(r.Text[to:])
 		}
 	}
+}
+
+// eachGlyph calls fn with each letter of the run, the first of which is rune
+// runeIdx of all, and returns the one after the last.
+func (r styledInlineRun) eachGlyph(tr *Tracker, runeIdx int, fn glyphFunc) int {
+	rc := utf8.RuneCountInString(r.Text)
+	if rc == 0 {
+		return runeIdx
+	}
+	byteSpan := max(1, r.EndByte-r.StartByte)
+	exact := byteSpan == len(r.Text)
+	var grp revealGroup
+	var revealAt time.Time
+	var glyphStart, reached float64
+	if r.Whole {
+		grp, revealAt, reached = tr.groupForByte(r.StartByte + byteSpan/2)
+		glyphStart = grp.RuneStart
+	}
+	for at, n := 0, 0; at < len(r.Text); n++ {
+		ch, size := utf8.DecodeRuneInString(r.Text[at:])
+		if !r.Whole {
+			byteOff := r.StartByte + at
+			if !exact {
+				byteOff = r.StartByte + (n*byteSpan)/rc
+			}
+			grp, revealAt, reached = tr.groupForByte(byteOff)
+			glyphStart = grp.RuneStart
+			if tr.unit == UnitLetter {
+				glyphStart = grp.glyphStart(byteOff)
+			}
+		}
+		fn(r, r.Text[at:at+size], ch, runeIdx+n, grp, revealAt, glyphStart, reached)
+		at += size
+	}
+	return runeIdx + rc
 }
 
 func accentAt(cfg Config, t float64) ui.Color {
@@ -147,9 +200,9 @@ func tailColor(c ui.Color, alpha float32) ui.Color {
 	return c
 }
 
-func softEdgeSpans(runs []styledInlineRun, tr *Tracker, cfg Config) []ui.Span {
+func softEdgeSpans(runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) []ui.Span {
 	var sb spanBuilder
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, _ time.Time, glyphStart, reached float64) {
+	forEachMovingGlyph(runs, tr, cfg, now, sb.pushWhole, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, _ time.Time, glyphStart, reached float64) {
 		if unicode.IsSpace(ch) {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, settledLook)
 			return
@@ -180,7 +233,7 @@ func softEdgeSpans(runs []styledInlineRun, tr *Tracker, cfg Config) []ui.Span {
 func blurInSpans(runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) []ui.Span {
 	bDur, _, _ := tr.effectDurations(cfg)
 	var sb spanBuilder
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, revealAt time.Time, _, reached float64) {
+	forEachMovingGlyph(runs, tr, cfg, now, sb.pushWhole, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, revealAt time.Time, _, reached float64) {
 		if math.IsInf(reached, -1) && !unicode.IsSpace(ch) {
 			sb.push(r, chStr, ui.Color{}, ui.Color{}, ui.TextShadow{}, 0)
 			return
@@ -234,10 +287,10 @@ type decodeSlot struct {
 	RevealAt   time.Time
 }
 
-func decodeSpans(runs []styledInlineRun, tr *Tracker) ([]ui.Span, []decodeSlot) {
+func decodeSpans(runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ([]ui.Span, []decodeSlot) {
 	var sb spanBuilder
 	var slots []decodeSlot
-	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart, reached float64) {
+	forEachMovingGlyph(runs, tr, cfg, now, sb.pushWhole, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart, reached float64) {
 		if unicode.IsSpace(ch) {
 			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, settledLook)
 			return

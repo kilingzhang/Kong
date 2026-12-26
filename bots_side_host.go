@@ -116,7 +116,7 @@ func (h *workspaceHost) MobileRenderWaitingBots(c *ui.Context, p kit.Palette) {
 // renderBotsSidebar draws the Bots side of the sidebar.
 func (a *app) renderBotsSidebar(c *ui.Context, p kit.Palette) {
 	bots := a.botsUI()
-	ui.Column(c.Key("bots-sidebar")).Grow(1).MinHeight(0).MinWidth(0).Padding(2, 8, 6, 8).Children(func() {
+	ui.Column(c.Key("bots-sidebar")).Grow(1).MinHeight(0).MinWidth(0).Padding(workspace.SidebarBodyTop, 8, 6, 8).Children(func() {
 		bots.RenderSidebar(c, p)
 		ui.Row(c.Key("bots-foot")).FillWidth().Shrink(0).Padding(4, 0, 0, 0).Children(func() {
 			bots.RenderAppsButton(c, p, kit.WorkspaceControlSize(c, 32))

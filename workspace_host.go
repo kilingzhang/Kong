@@ -628,9 +628,6 @@ func (h *workspaceHost) OpenPreviewTarget(blockID string, target kit.FilePreview
 func (h *workspaceHost) DetachPreviewMedia(blockID string) {
 	h.a.explorer().DetachPreviewMedia(blockID)
 }
-func (h *workspaceHost) IsMediaScrubberPreview(id string) bool {
-	return h.a.explorer().IsMediaScrubberPreview(id)
-}
 
 func (h *workspaceHost) TerminalRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool) {
 	h.a.term.RenderBlock(c, t, p, m, h.a.terminalBlockMeta(blk), fadeContent)

@@ -542,6 +542,52 @@ func (a *Controller) AgentEditQueuedTurn(c *ui.Context, blockID, sessionID, queu
 	a.Host.InvalidateAllWindows()
 }
 
+// agentSteerSystemEvent has a waiting notice from another chat join the running
+// turn. It stays in its list until the server takes it out, and shows in the
+// chat as what it is, a notice.
+func (a *Controller) agentSteerSystemEvent(blockID, sessionID, eventID string) {
+	if sessionID == "" || eventID == "" {
+		return
+	}
+	sv := a.State.EnsureSessionView(sessionID)
+	if sv.Sched.QueueOpInFlight[eventID] {
+		return
+	}
+	if sv.Sched.QueueOpInFlight == nil {
+		sv.Sched.QueueOpInFlight = make(map[string]bool)
+	}
+	sv.Sched.QueueOpInFlight[eventID] = true
+	sv.ClearTurnError()
+	sv.SendFailure = nil
+	sv.ContentSeq++
+	if pv := a.State.Panes[blockID]; pv != nil {
+		pv.Creating.PinnedBottom = true
+		pv.ScrollAnchor.HoldScrollFrames = 0
+		pv.Scroll.Y = math.MaxFloat32
+	}
+	a.Host.InvalidateAllWindows()
+
+	sid, _ := kit.SplitServerEntityID(sessionID)
+	gen := a.gwMgr.ServerGenFor(sid)
+	a.gwMgr.RunAgentRPC(func() {
+		var res agentproto.SteerQueuedTurnResult
+		_, sentGen, err := a.gwMgr.CallAgentRPCWithGeneration(context.Background(), sid, "agent.turn.queue.steer", map[string]any{
+			"session_id": sessionID,
+			"queue_id":   eventID,
+		}, &res)
+		if sid != gateway.LocalServerID {
+			gen = sentGen
+		}
+		a.AgentRunMain(func() {
+			delete(sv.Sched.QueueOpInFlight, eventID)
+			if err != nil && a.Host.CanApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
+				a.recordSendFailure(sv, sessionID, blockID, "", true, err)
+			}
+			a.Host.InvalidateAllWindows()
+		})
+	})
+}
+
 func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	if sessionID == "" || queueID == "" {
 		return

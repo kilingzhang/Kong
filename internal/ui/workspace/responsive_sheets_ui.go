@@ -130,28 +130,27 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		w.renderPhoneRootThreadHost(c, phoneRootThreadHostArgs{
 			t: t, p: p, m: m, h: h, vp: vp, windowW: windowW, navTotalH: navTotalH,
 			bleedTop: bleedTop, bleedRight: bleedRight, bleedBottom: bleedBottom, bleedLeft: bleedLeft,
-			threadBg: threadBg, allowEdgePop: allowEdgePop, disableMotion: disableMotion,
+			threadBg: threadBg, allowEdgePop: allowEdgePop,
 			renderThread: renderThreadChromeAndContent,
 		})
 	})
 }
 
 type phoneRootThreadHostArgs struct {
-	t             *ui.Theme
-	p             kit.Palette
-	m             kit.UIMetrics
-	h             float32
-	vp            kit.ViewportProfile
-	windowW       float32
-	navTotalH     float32
-	bleedTop      float32
-	bleedRight    float32
-	bleedBottom   float32
-	bleedLeft     float32
-	threadBg      ui.Color
-	allowEdgePop  bool
-	disableMotion bool
-	renderThread  func(ui.Element)
+	t            *ui.Theme
+	p            kit.Palette
+	m            kit.UIMetrics
+	h            float32
+	vp           kit.ViewportProfile
+	windowW      float32
+	navTotalH    float32
+	bleedTop     float32
+	bleedRight   float32
+	bleedBottom  float32
+	bleedLeft    float32
+	threadBg     ui.Color
+	allowEdgePop bool
+	renderThread func(ui.Element)
 }
 
 func (w *Controller) renderPhoneRootHostContent(
@@ -169,6 +168,15 @@ func (w *Controller) renderPhoneRootHostContent(
 				Padding(0, vp.SafeRight, wsArgs.ThreadBotPad, vp.SafeLeft)
 			if ignoreInput {
 				threadBody.IgnoreInput(true)
+			}
+			// A swipe from a chat opened over a task starts on the header too,
+			// which stays as the chat below it leaves
+			// (renderWorkspaceTiledSinglePane).
+			w.NavB.PanePop = PanePopDrag{}
+			if !ignoreInput && w.CanPopCompactPane() {
+				x, left := kit.BackSwipe{Offset: &w.NavB.CompactPanePopOffset, Width: wsArgs.WindowW}.Follow(c, threadBody)
+				threadBody.Translate(-x, 0)
+				w.NavB.PanePop = PanePopDrag{X: x, Left: left}
 			}
 			threadBody.Children(func() {
 				w.RenderPhoneThreadNavBar(c, bar, t, p, m, h)
@@ -188,25 +196,18 @@ func (w *Controller) renderPhoneRootHostContent(
 func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThreadHostArgs) {
 	vp := tr.vp
 	// Level 1 (Thread) with optional live 1:1 peeking Session List underlay during swipe-back.
-	// Attach left-edge Draggable directly on threadHost (via StartBounds) rather than
-	// a ZIndex overlay so taps, vertical scrolling, and long-press text selection at
-	// the start of every line pass through unobstructed.
+	// The whole page is Draggable (kit.BackSwipe) rather than an overlay on its edge, so
+	// taps, vertical scrolling, and long-press text selection pass through unobstructed.
 	threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().
 		Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(2).
 		Background(tr.threadBg).Clip()
 	var dragX, popFrac float32
 	if tr.allowEdgePop {
 		dragW := max(float32(1), tr.windowW)
-		dragOpts := ui.DraggableOptions{
-			Axis:        ui.Horizontal,
-			Bounds:      &ui.Rect{W: dragW},
-			Rigid:       true,
-			StartBounds: &ui.Rect{X: 0, Y: tr.navTotalH, W: 28 + vp.SafeLeft, H: 100000},
-			Snap:        ui.Nearest(ui.Point{}, ui.Point{X: dragW}),
-			Animation:   w.GestureNavAnim(c),
-		}
-		// A touch pan picks threadHost itself through StartBounds, but a mouse
-		// press belongs to the child under the pointer, so it never reaches
+		swipe := kit.BackSwipe{Offset: &w.NavB.PhoneRootPopOffset, Width: dragW}
+		dragOpts := swipe.Options(c)
+		// A finger that moves picks threadHost itself, but a mouse press
+		// belongs to the child under the pointer, so it never reaches
 		// that Draggable. The mouse gets a left-edge strip that takes the
 		// press, stays anchored while it drags, and moves the thread with it.
 		// The strip takes every press it covers, so it stays below the header
@@ -224,10 +225,8 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 			dragSrc = edge
 		}
 		dragX = dragSrc.DragOffset().X
-		if !dragSrc.Dragging() && w.NavB.PhoneRootPopOffset.X >= dragW*0.5 &&
-			(tr.disableMotion || !dragSrc.Transitioning() || dragX >= dragW*0.92) {
+		if swipe.Left(c, dragSrc) {
 			w.NavA.PhoneRootSkipAnim = true
-			w.NavB.PhoneRootPopOffset = ui.Point{}
 			w.TouchHapticLight(c)
 			w.ReturnToPhoneSessionList(c)
 			w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0)
@@ -558,7 +557,7 @@ func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Pale
 				}
 				drawerBody.Children(func() {
 					ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-						column := sideColumnArgs{barH: barHeight, height: vp.UsableH, width: SideColumnWidth, over: top, under: bottom}
+						column := sideColumnArgs{barH: barHeight, width: SideColumnWidth, over: top, under: bottom}
 						if w.EnsureLayout().InPage() {
 							column.width = w.CompactDrawerWidth(c, windowW)
 						}

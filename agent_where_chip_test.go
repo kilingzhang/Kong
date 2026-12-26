@@ -34,9 +34,11 @@ func TestWhereChipMovesANewChatToAnotherDevice(t *testing.T) {
 		t.Fatal("the projects stayed open under Run on Another Device")
 	}
 	d.snapshot("where-chip-02-run-elsewhere")
+	if device, ok := d.tt.AccessByRole(ui.RoleButton, "build-box"); !ok || device.Bounds.Y < chip.Bounds.Y {
+		t.Fatalf("a short list covers the message box, though it fits under the chip: %+v", device.Bounds)
+	}
 
 	click(t, d.tt, "build-box")
-	click(t, d.tt, tx.DevicePlacementDone())
 	if _, ok := d.tt.AccessByRole(ui.RolePopUpButton, "Kong · "+tx.ChatChipOn("build-box")); !ok {
 		t.Fatalf("the chip does not name the device, texts=%v", d.tt.Texts())
 	}

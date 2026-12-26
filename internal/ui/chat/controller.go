@@ -35,6 +35,7 @@ type Controller struct {
 	cardMu               sync.Mutex
 	fullscreenCard       *agentCardFullscreen
 	answerUI             answerUIStore
+	text                 textPace
 	mcpAppApprovedTools  map[string]map[string]bool
 	titleThemeMu         sync.Mutex
 	titleThemes          map[agentTitleThemeKey]*markdown.Theme

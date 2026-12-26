@@ -166,7 +166,7 @@ func saveRunElsewhereRender(t *testing.T, tester *ui.Tester, name string) {
 func runElsewhereCards() []kongproto.NodeCard {
 	return []kongproto.NodeCard{
 		{HostID: "host:local", Label: "MacBook", Capabilities: kongproto.NodeCapabilities{OS: "darwin", Hostname: "MacBook"}},
-		{HostID: "host:studio", Label: "Mac Studio", Capabilities: kongproto.NodeCapabilities{
+		{HostID: "host:studio", Label: "Mac Studio", Labels: []string{"build", "gpu"}, Capabilities: kongproto.NodeCapabilities{
 			OS: "darwin", Hostname: "Mac Studio", SupportsAttachedWorkspace: true, AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusReady,
 		}, Hardware: &kongproto.DeviceHardware{Chip: "Apple M4 Max", MemoryBytes: 64 << 30}},
 		{HostID: "host:mini", Label: "Mac mini", Capabilities: kongproto.NodeCapabilities{
@@ -194,7 +194,7 @@ func TestRunElsewhereListsOnlineDevicesAndChangesTheChip(t *testing.T) {
 	}
 	tester := runElsewhereTester(tx, &state, options)
 	texts := tester.Texts()
-	for _, want := range []string{tx.RunElsewhereTitle(), tx.DevicePlacementThisDevice(), tx.RunElsewhereFilesHere(), "Mac Studio", "Apple M4 Max · 64 GiB · macOS", "Mac mini", tx.RunElsewhereNeedsAccess(), "Old iMac", tx.RunElsewhereLetKongPick()} {
+	for _, want := range []string{tx.RunElsewhereTitle(), tx.DevicePlacementThisDevice(), tx.RunElsewhereFilesHere(), "Mac Studio", "Apple M4 Max · 64 GiB", "Mac mini", tx.RunElsewhereNeedsAccess(), "Old iMac", tx.RunElsewhereLetKongPick()} {
 		if !slices.Contains(texts, want) {
 			t.Fatalf("missing %q; texts=%v", want, texts)
 		}
@@ -217,7 +217,13 @@ func TestRunElsewhereListsOnlineDevicesAndChangesTheChip(t *testing.T) {
 	if got := DevicePlacementRunner(tx, &state, cards); got != tx.ChatChipOn("Mac Studio") {
 		t.Fatalf("chip runner = %q", got)
 	}
+	if state.Open || tester.HasText(tx.DevicePlacementDone()) {
+		t.Fatal("one press picks a device and closes the panel")
+	}
 
+	state.Open = true
+	tester.Frame()
+	saveRunElsewhereRender(t, tester, "run-elsewhere-picked.png")
 	clickRole(t, tester, ui.RoleButton, tx.RunElsewhereLetKongPick())
 	if state.Requirements == nil || state.Target() != "" {
 		t.Fatalf("Let Kong Pick did not switch to labels: %+v", state)
@@ -225,17 +231,22 @@ func TestRunElsewhereListsOnlineDevicesAndChangesTheChip(t *testing.T) {
 	if got := DevicePlacementRunner(tx, &state, cards); got != tx.ChatChipOnKongPicks() {
 		t.Fatalf("chip runner = %q", got)
 	}
-	if !tester.HasText(tx.DeviceLabelsTitle()) {
-		t.Fatalf("Let Kong Pick shows the labels to choose; texts=%v", tester.Texts())
+	clickRole(t, tester, ui.RoleCheckBox, "build")
+	clickRole(t, tester, ui.RoleCheckBox, "gpu")
+	clickRole(t, tester, ui.RoleCheckBox, "build")
+	if !slices.Equal(state.Requirements.Labels, []string{"gpu"}) {
+		t.Fatalf("labels asked for = %v", state.Requirements.Labels)
 	}
 	saveRunElsewhereRender(t, tester, "run-elsewhere-kong-picks.png")
-
-	clickRole(t, tester, ui.RoleButton, tx.DevicePlacementThisDevice())
-	if state.Requirements != nil || state.Target() != "" {
-		t.Fatalf("the project's device did not take the chat back: %+v", state)
+	if err := tester.Click(tx.DevicePlacementDone()); err != nil || state.Open || state.Requirements == nil {
+		t.Fatalf("Done did not close the panel with its requirements: %v %+v", err, state)
 	}
-	if err := tester.Click(tx.DevicePlacementDone()); err != nil || state.Open {
-		t.Fatalf("Done did not close the panel: %v", err)
+
+	state.Open = true
+	tester.Frame()
+	clickRole(t, tester, ui.RoleButton, tx.DevicePlacementThisDevice())
+	if state.Requirements != nil || state.Target() != "" || state.Open {
+		t.Fatalf("the project's device did not take the chat back: %+v", state)
 	}
 }
 
@@ -276,7 +287,7 @@ func TestRunElsewhereSetUpAsksTheDevice(t *testing.T) {
 		t.Fatalf("the failed Set Up is not explained; texts=%v", tester.Texts())
 	}
 	clickRole(t, tester, ui.RoleButton, "Mac Studio")
-	if state.MountSetupErr != "" {
+	if state.MountSetupErr != "" || state.Open {
 		t.Fatalf("another choice must drop the failure: %+v", state)
 	}
 }
@@ -446,9 +457,11 @@ func TestRunElsewhereField(t *testing.T) {
 		t.Fatalf("the field did not open the panel; texts=%v", tester.Texts())
 	}
 	clickRole(t, tester, ui.RoleButton, "Mac mini")
-	if err := tester.Click(tx.DevicePlacementDone()); err != nil || state.Open {
-		t.Fatalf("Done did not close the panel: %v", err)
+	if !state.Open || !tester.HasText(tx.DevicePlacementFSKitDisabled()) {
+		t.Fatalf("a device without file access must say how to get it; texts=%v", tester.Texts())
 	}
+	state.Open = false
+	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RolePopUpButton, tx.RunElsewhereRunsOn()+": Mac mini"); !ok {
 		t.Fatalf("the field does not name the picked device; texts=%v", tester.Texts())
 	}
@@ -456,5 +469,97 @@ func TestRunElsewhereField(t *testing.T) {
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RolePopUpButton, tx.RunElsewhereRunsOn()+": "+tx.RunElsewhereKongPicks()); !ok {
 		t.Fatalf("the field does not say Kong picks; texts=%v", tester.Texts())
+	}
+}
+
+// Every device is one line of the same height, its name and hardware within
+// it, whatever the length of either.
+func TestRunElsewhereKeepsEachDeviceOnOneLine(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	mac := func(id, label string) kongproto.NodeCard {
+		return kongproto.NodeCard{HostID: id, Label: label, Capabilities: kongproto.NodeCapabilities{OS: "darwin", Hostname: label, SupportsAttachedWorkspace: true},
+			Hardware: &kongproto.DeviceHardware{Chip: "Apple M4", MemoryBytes: 16 << 30}}
+	}
+	magic := kongproto.NodeCard{HostID: "host:workshop", Label: "workshop", Capabilities: kongproto.NodeCapabilities{OS: "windows", Hostname: "workshop", SupportsAttachedWorkspace: true},
+		Hardware: &kongproto.DeviceHardware{Chip: "13th Gen Intel(R) Core(TM) i9-13900K", MemoryBytes: 64 << 30}}
+	long := mac("host:long", "a-computer-with-quite-a-long-name-in-the-office")
+	for _, tc := range []struct {
+		name, project, target string
+		cards                 []kongproto.NodeCard
+		dark                  bool
+	}{
+		{"run-elsewhere-lines-zh", "host:workshop", "host:dev-remote", []kongproto.NodeCard{magic, mac("host:dev", "dev"), mac("host:dev-remote", "dev-remote"), mac("host:game", "game")}, false},
+		{"run-elsewhere-lines-zh-dark", "host:workshop", "host:dev-remote", []kongproto.NodeCard{magic, mac("host:dev", "dev"), mac("host:dev-remote", "dev-remote"), mac("host:game", "game")}, true},
+		{"run-elsewhere-lines-long", "host:dev", "", []kongproto.NodeCard{magic, mac("host:dev", "dev"), long}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := DevicePlacementState{Open: true, TargetServerID: tc.target}
+			state.SelectHost(tc.project)
+			tester := ui.NewTesterWith(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(16).Background(Colors(tc.dark).Canvas).Children(func() {
+					anchor := ui.Button(c.Key("chip"), "chip")
+					RenderDevicePlacementPanel(c, "lines", Colors(tc.dark), tx, &state, anchor, DevicePlacementOptions{Cards: func() []kongproto.NodeCard { return tc.cards }})
+				})
+			}, 1000, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: tc.dark})
+			tester.SetScale(2)
+			tester.Frame()
+			saveRunElsewhereRender(t, tester, tc.name+".png")
+			height := float32(0)
+			for _, card := range tc.cards {
+				row, ok := tester.AccessByRole(ui.RoleButton, card.Label)
+				if !ok {
+					t.Fatalf("missing %s; texts=%v", card.Label, tester.Texts())
+				}
+				if height == 0 {
+					height = row.Bounds.H
+				}
+				if row.Bounds.H != height || row.Bounds.H > 34 {
+					t.Fatalf("%s is %v tall, the first device %v", card.Label, row.Bounds.H, height)
+				}
+			}
+		})
+	}
+}
+
+// What unfolds under a long list of devices scrolls into view above Done.
+func TestRunElsewhereShowsTheRequirementsItUnfolds(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	var cards []kongproto.NodeCard
+	for _, name := range []string{"dev", "dev-remote", "game", "studio", "mini", "office", "attic", "travel"} {
+		cards = append(cards, kongproto.NodeCard{HostID: "host:" + name, Label: name, Labels: []string{"构建", "gpu"},
+			Capabilities: kongproto.NodeCapabilities{OS: "darwin", SupportsAttachedWorkspace: true}, Hardware: &kongproto.DeviceHardware{Chip: "Apple M4", MemoryBytes: 16 << 30}})
+	}
+	state := DevicePlacementState{Open: true}
+	state.SelectHost("host:dev")
+	tester := runElsewhereTester(tx, &state, DevicePlacementOptions{Cards: func() []kongproto.NodeCard { return cards }})
+	above := func(role ui.Role, name string) {
+		t.Helper()
+		tester.Advance(time.Second)
+		tester.Frame()
+		done, ok := tester.AccessByRole(ui.RoleButton, tx.DevicePlacementDone())
+		control, found := tester.AccessByRole(role, name)
+		if !ok || !found || control.Bounds.Y+control.Bounds.H > done.Bounds.Y {
+			t.Fatalf("%q is out of sight: %+v, Done %+v", name, control.Bounds, done.Bounds)
+		}
+	}
+	clickRole(t, tester, ui.RoleButton, tx.RunElsewhereLetKongPick())
+	above(ui.RoleButton, tx.DevicePlacementHardware())
+	clickRole(t, tester, ui.RoleButton, tx.DevicePlacementHardware())
+	above(ui.RolePopUpButton, tx.DevicePlacementMinDisk())
+	saveRunElsewhereRender(t, tester, "run-elsewhere-hardware-zh.png")
+}
+
+func TestShortChipName(t *testing.T) {
+	for chip, want := range map[string]string{
+		"Apple M4 Max":                              "Apple M4 Max",
+		"13th Gen Intel(R) Core(TM) i9-13900K":      "Intel Core i9-13900K",
+		"Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz": "Intel Xeon CPU E5-2680 v4",
+		"Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz":   "Intel Core i7-8700",
+		"AMD Ryzen 9 7950X 16-Core Processor":       "AMD Ryzen 9 7950X",
+		"":                                          "",
+	} {
+		if got := shortChipName(chip); got != want {
+			t.Errorf("shortChipName(%q) = %q, want %q", chip, got, want)
+		}
 	}
 }

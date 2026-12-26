@@ -1,6 +1,7 @@
 package binmgr
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/silence"
 )
 
 // OpError classifies a managed CLI download, verification, extraction, or install failure.
@@ -247,9 +250,16 @@ type DownloadSpec struct {
 	SHA256           string
 	RequireDigest    bool
 	ProgressThrottle time.Duration
-	OnTotalResolved  func(totalBytes int64)
-	OnProgress       func(downloaded, totalBytes int64)
+	// Silence ends a download from which nothing arrives any more. Zero means
+	// downloadSilence.
+	Silence         time.Duration
+	OnTotalResolved func(totalBytes int64)
+	OnProgress      func(downloaded, totalBytes int64)
 }
+
+// downloadSilence is how long nothing may arrive. A line that died without a
+// word would otherwise hold the installation, and every later one, for good.
+const downloadSilence = time.Minute
 
 // DownloadAndVerify streams a release asset to DestPath (`O_EXCL`), enforces size limits,
 // verifies SHA-512 or SHA-256 digests before returning, and emits throttled byte progress.
@@ -261,6 +271,8 @@ func DownloadAndVerify(ctx context.Context, spec DownloadSpec) error {
 	if strings.TrimSpace(spec.URL) == "" {
 		return &OpError{Kind: "download_failed", Detail: fmt.Sprintf("Missing download URL for %s.", label)}
 	}
+	ctx, heard, stop := silence.Watch(ctx, cmp.Or(spec.Silence, downloadSilence))
+	defer stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.URL, nil)
 	if err != nil {
 		return &OpError{Kind: "download_failed", Detail: fmt.Sprintf("Invalid download URL: %v", err), Cause: err}
@@ -275,6 +287,9 @@ func DownloadAndVerify(ctx context.Context, spec DownloadSpec) error {
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if quiet, ok := silence.Ended(ctx); ok {
+			err = quiet
+		}
 		return &OpError{Kind: "download_failed", Detail: fmt.Sprintf("%s download failed: %v", label, err), Cause: err}
 	}
 	defer resp.Body.Close()
@@ -323,15 +338,13 @@ func DownloadAndVerify(ctx context.Context, spec DownloadSpec) error {
 		throttle = 100 * time.Millisecond
 	}
 
+	body := silence.Reader(resp.Body, heard)
 	buf := make([]byte, 64*1024)
 	var downloaded int64
 	lastEmit := time.Time{}
 
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := body.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
 			downloaded += int64(n)
@@ -351,6 +364,11 @@ func DownloadAndVerify(ctx context.Context, spec DownloadSpec) error {
 		}
 		if readErr == io.EOF {
 			break
+		}
+		if quiet, ok := silence.Ended(ctx); ok {
+			readErr = quiet
+		} else if err := ctx.Err(); err != nil {
+			return err
 		}
 		if readErr != nil {
 			return &OpError{Kind: "download_failed", Detail: fmt.Sprintf("Interrupted reading %s archive: %v", label, readErr), Cause: readErr}

@@ -443,6 +443,7 @@ var methodTable = []MethodSpec{
 	{Name: "terminal.ticket", Lane: LaneNormal, Description: "Issue short-lived (15s) single-use data_tickets for /api/data terminal WebSocket streams."},
 	{Name: "usage.limits", Lane: LaneBackground, Idempotent: true, Shared: true},
 	{Name: "usage.limits.consumeResetCredit", Lane: LaneNormal},
+	{Name: "usage.magpie", Lane: LaneNormal, Deadline: 30 * time.Second, Idempotent: true, Shared: true, Description: "What went through the Magpie gateway on this computer in a period: requests, failures, tokens and cost, by model, provider and app."},
 	{Name: "usage.settings.update", Lane: LaneNormal},
 	{Name: "usage.summary", Lane: LaneNormal, Deadline: time.Minute, Idempotent: true, Shared: true},
 	{Name: "workspace.attach", Lane: LaneNormal, Idempotent: true, Deadline: 30 * time.Second, Description: "Lend the folder of a project on this computer to a session that lives on the caller's computer."},

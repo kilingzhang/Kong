@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"kong/internal/childproc"
 	"kong/internal/fdlimit"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
@@ -274,7 +274,7 @@ func launchdJobPID(ctx context.Context, label string) int {
 	printCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	target := launchdDomain() + "/" + label
-	out, err := exec.CommandContext(printCtx, "/bin/launchctl", "print", target).Output()
+	out, err := childproc.Command(printCtx, "/bin/launchctl", "print", target).Output()
 	if err != nil {
 		return 0
 	}
@@ -322,7 +322,7 @@ func waitProcessExited(ctx context.Context, pid int) {
 }
 
 func runLaunchctl(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, "/bin/launchctl", args...)
+	cmd := childproc.Command(ctx, "/bin/launchctl", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))

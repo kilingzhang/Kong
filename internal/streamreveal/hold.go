@@ -41,6 +41,13 @@ func tableLine(line string) bool {
 	return strings.HasPrefix(strings.TrimLeft(line, " "), "|")
 }
 
+// fenceLine reports whether line starts with the marks that open or close a
+// code block.
+func fenceLine(line string) bool {
+	s := strings.TrimLeft(line, " \t>")
+	return strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~")
+}
+
 // undecidedLine reports whether line, not ended yet, holds marks alone, as
 // the dash of a list item, which under a paragraph makes it a heading, or the
 // opening of a code block, whose language is not written yet.
@@ -49,7 +56,7 @@ func undecidedLine(line string) bool {
 	if s == "" {
 		return false
 	}
-	if strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
+	if fenceLine(s) {
 		return true
 	}
 	if strings.Trim(s, "-=*_#+`~") == "" {

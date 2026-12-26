@@ -80,7 +80,7 @@ type ReplyOpts struct {
 // and stays there. So what a reader looks at moves for a translation once at
 // most, softly, and nothing they read is drawn anew.
 func (ctrl *Controller) RenderReply(c *ui.Context, o ReplyOpts) ui.Element {
-	text := workbench.NormalizeMarkdownText(citation.ReadableLinks(o.Text))
+	text := workbench.LiveLinks(workbench.NormalizeMarkdownText(citation.ReadableLinks(o.Text)), o.MdOpts)
 	if ctrl == nil || !o.Reading.On || o.MdOpts == nil || o.MdOpts.Theme == nil {
 		return workbench.RenderMarkdown(c, text, o.MdOpts, o.Streaming)
 	}
@@ -250,7 +250,7 @@ func (ctrl *Controller) drawReplyBlock(c *ui.Context, d *parser.Document, i int,
 			ctrl.reveal(c, "text", o.BlockID, still, func() {
 				if translation != "" {
 					instead := kit.ApplyFadeEnter(c, ui.Column(c.Key("translation")).FillWidth().MinWidth(0))
-					instead.Children(func() { markdown.View(c, translation, &st.original[tone]) })
+					instead.Children(func() { markdown.View(c, workbench.LiveLinks(translation, o.MdOpts), &st.original[tone]) })
 					return
 				}
 				original := ui.Column(c.Key("original")).FillWidth().MinWidth(0)
@@ -283,7 +283,7 @@ func (ctrl *Controller) drawReplyBlock(c *ui.Context, d *parser.Document, i int,
 						Background(o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.28, 0.24)))
 				}
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					markdown.View(c, translation, &st.under[tone])
+					markdown.View(c, workbench.LiveLinks(translation, o.MdOpts), &st.under[tone])
 				})
 			})
 		})
@@ -335,7 +335,7 @@ func (ctrl *Controller) RenderTranslatedText(c *ui.Context, o ReplyOpts, key str
 	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(1.5).Radius(1).Background(o.P.Accent.Alpha(kit.MapBoolFloat(o.T.Dark, 0.28, 0.24))).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			markdown.View(c, workbench.NormalizeMarkdownText(citation.ReadableLinks(o.Text)), &st.under[replyPlain])
+			markdown.View(c, workbench.LiveLinks(workbench.NormalizeMarkdownText(citation.ReadableLinks(o.Text)), o.MdOpts), &st.under[replyPlain])
 		})
 	})
 }

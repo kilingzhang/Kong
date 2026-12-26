@@ -689,11 +689,7 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 	case phase >= pillMarqueePauseMs+travelMs && phase < 2.0*pillMarqueePauseMs+travelMs:
 		c.After(time.Duration(max(16.0, 2.0*pillMarqueePauseMs+travelMs-phase)) * time.Millisecond)
 	default:
-		if UsesTouchControls(c) {
-			c.After(33 * time.Millisecond)
-		} else {
-			c.AnimationFrame()
-		}
+		c.AnimationFrame()
 	}
 
 	trackW := float32(math.Ceil(float64(totalW))) + 8

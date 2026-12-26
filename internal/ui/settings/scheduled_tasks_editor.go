@@ -1,184 +1,339 @@
 package settings
 
 import (
-	"cmp"
-	"fmt"
-	"math"
-	"strconv"
-	"strings"
-	"time"
+	"slices"
 
+	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func scheduledTaskResolvedCwd(st *ScheduledTasksState, projs []agentproto.Project) string {
-	d := &st.EditorUI.Draft
-	taskCwd := ""
-	for _, proj := range projs {
-		_, rawPID := kit.SplitServerEntityID(proj.ID)
-		if rawPID == d.ProjectID {
-			taskCwd = proj.RootPath
-			break
-		}
-	}
-	if d.WorkspaceMode == agentproto.ScheduledWorkspaceExistingWorktree && strings.TrimSpace(d.CheckoutPath) != "" {
-		taskCwd = strings.TrimSpace(d.CheckoutPath)
-	}
-	return taskCwd
+// The editor makes a scheduled task or changes one: on the left what it is
+// called, when it runs and what it is asked, and beside that where and with
+// what. A window without the room, and a phone, have it all in one column.
+
+// editorPen draws the editor for one frame.
+type editorPen struct {
+	*schedulePen
+	ed *SchedTaskEditorModalState
+	// draft is what is being written, and bad what is wrong with it once the
+	// user tried to save it.
+	draft *ScheduledTaskDraft
+	bad   draftProblem
+	// off is set while it is being saved.
+	off bool
 }
 
-// scheduledTaskAgentServerID returns the computer that runs the task's agent,
-// whose agents and models the editor offers.
-func (s *Controller) scheduledTaskAgentServerID(d *ScheduledTaskDraft) string {
-	if gw, target := s.host.GWMgr(), d.DevicePlacement.Target(); gw != nil && target != "" {
-		return gw.ServerIDForDevice(target)
-	}
-	return kit.NormalizeServerID(d.ServerID)
-}
-
-// syncScheduledTaskModelDevice starts over with the models of a newly picked
-// device: it may not have the one that was chosen.
-func (s *Controller) syncScheduledTaskModelDevice(d *ScheduledTaskDraft) {
-	target := d.DevicePlacement.Target()
-	if target == d.modelDevice {
-		return
-	}
-	d.modelDevice = target
-	d.Model, d.Effort, d.ServiceTier = "", "", ""
-	s.SchedTasks.EditorUI.Picker.Close()
-	s.host.EnsureScheduledTaskModelCatalogsAsync(s.scheduledTaskAgentServerID(d))
-}
-
-// scheduledTaskDeviceSelection names the device picked for the task.
-func scheduledTaskDeviceSelection(d *ScheduledTaskDraft) *agentproto.ExecutionProfile {
-	target := d.DevicePlacement.Target()
-	if target == "" {
-		return nil
-	}
-	return &agentproto.ExecutionProfile{ServerID: target}
-}
-
-func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
-	c *ui.Context, p kit.Palette, tx locales.Messages,
-	st *ScheduledTasksState,
-	projs []agentproto.Project, controlsDisabled bool,
-) {
-	d := &st.EditorUI.Draft
-	serverID, cwd := s.scheduledTaskAgentServerID(d), scheduledTaskResolvedCwd(st, projs)
-	if folder, _ := kit.SplitServerEntityID(s.scheduledTaskProjectID(d)); serverID != kit.NormalizeServerID(folder) {
-		// The folder is on the project's computer.
-		cwd = ""
-	}
-	s.RenderModelRuntimeFields(c, p, tx, kit.ModelRuntimeFieldsOpts{
-		Key:         "sched-ed",
-		ServerID:    serverID,
-		Cwd:         cwd,
-		Engine:      &d.Engine,
-		Model:       &d.Model,
-		Effort:      &d.Effort,
-		ServiceTier: &d.ServiceTier,
-		RuntimeMode: &d.RuntimeMode,
-		Picker:      &st.EditorUI.Picker,
-		Disabled:    controlsDisabled,
-	})
-}
+const (
+	editorSide = 292 // the width of the column at the side
+	editorHead = 46
+	editorFoot = 53
+)
 
 func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
-	tx := s.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-
-	cancel := func() {
-		if st.EditorUI.EditorSaving {
-			return
+	ed := &s.SchedTasks.EditorUI
+	e := &editorPen{schedulePen: s.windowPen(c, p), ed: ed, draft: &ed.Draft, off: ed.EditorSaving}
+	shut := func() {
+		switch {
+		case ed.EditorSaving:
+		case ed.Picker.Open:
+			ed.Picker.Close()
+		default:
+			ed.EditorOpen, ed.EditorErr = false, ""
 		}
-		if st.EditorUI.Picker.Open {
-			st.EditorUI.Picker.Close()
-			return
-		}
-		st.EditorUI.Picker.Close()
-		st.EditorUI.EditorOpen = false
-		st.EditorUI.EditorErr = ""
 	}
-
-	ui.DialogBase(c.Key("sched-task-editor-dialog"), &st.EditorUI.EditorOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.30)
-		shadowAlpha := float32(.26)
-		borderAlpha := float32(.12)
-		if t.Dark {
-			scrimAlpha = .58
-			shadowAlpha = .54
-			borderAlpha = .16
+	e.window(c, scheduleWindow{key: "sched-task-editor", open: &ed.EditorOpen, width: 920, height: 640, held: ed.EditorSaving, shut: shut, escape: shut}, func(room windowRoom) {
+		c.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
+			if !ed.EditorSaving {
+				s.submitScheduledTaskEditor(e.tx)
+			}
+		})
+		if ed.tried {
+			e.bad = e.draft.problem(e.tx, e.now)
+			ed.EditorErr, ed.tried = e.bad.text, e.bad.text != ""
 		}
-		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, maxBodyH := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 580)
-		panel.Column().Background(popupColor).
-			Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(0).Clip()
-		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10})
-		if !sheet {
-			_, winH := c.Size()
-			maxBodyH = max(float32(220), min(float32(430), winH-170))
+		if ed.goTo == draftRules || ed.goTo == draftRepeats {
+			e.open(ed.goTo, true)
 		}
+		e.draft.DevicePlacement.SelectHost(e.draft.ServerID)
+		s.syncScheduledTaskModelDevice(e.draft)
+		if room.sheet {
+			e.sheet(c, room, shut)
+		} else {
+			e.panel(c, room, shut)
+		}
+		ed.goTo = draftElsewhere
+		if e.off {
+			return
+		}
+		if _, bad := e.draft.schedule(e.tx, e.now); bad.text == "" {
+			c.After(e.now.Truncate(minuteStep).Add(minuteStep).Sub(e.now)) // the next run comes closer
+		}
+	})
+}
 
-		panel.Children(func() {
-			c.OnShortcut(0, ui.KeyEscape, cancel)
-			ui.Column(c).FillWidth().Padding(14, 20, 10, 20).Gap(3).Shrink(0).Children(func() {
-				title := tx.SchedTaskEditorNewTitle()
-				if d.EditingID != "" {
-					title = tx.SchedTaskEditorEditTitle()
-				}
-				ui.Text(c, title).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskEditorDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
-			})
-			kit.SettingsRule(c, p)
+// here says that the window goes to el, which has the part.
+func (e *editorPen) here(part draftPart, el ui.Element) {
+	if e.ed.goTo == part {
+		el.ScrollIntoView()
+	}
+}
 
-			ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&st.EditorUI.EditorScroll).MaxHeight(maxBodyH).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Padding(12, 20, 14, 20).Gap(10).Children(func() {
-					if st.EditorUI.EditorErr != "" {
-						ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
-							Background(p.Danger.Alpha(.10)).Border(1, p.Danger.Alpha(.30)).Children(func() {
-							ui.Text(c, st.EditorUI.EditorErr).FontSize(kit.FontLabel).TextColor(p.Danger).Selectable()
-						})
-					}
-					projs := s.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
-					s.renderSchedEditorModelAndRuntimeRow(c, t, p, tx, projs)
-					kit.SettingsRule(c, p)
-					s.renderSchedEditorCadenceFields(c, p, tx)
-					kit.SettingsRule(c, p)
-					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tx.SchedTaskFieldEnabled()).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text)
-							ui.Text(c, tx.SchedTaskFieldEnabledDesc()).FontSize(kit.FontLabel).TextColor(p.Muted)
-						})
-						kit.SettingsSwitchKeyed(c.Key("sched-ed-enabled"), &d.Enabled).
-							Label(tx.SchedTaskFieldEnabled()).Disabled(st.EditorUI.EditorSaving)
-					})
-				})
-			})
+// wrong marks the box of the part that something is wrong with.
+func (e *editorPen) wrong(part draftPart, box ui.Element) {
+	if part != draftElsewhere && e.bad.part == part {
+		box.Border(1.25, e.p.Danger.Alpha(.7))
+	}
+}
 
-			kit.SettingsRule(c, p)
-			ui.Row(c).FillWidth().Padding(12, 20).Gap(8).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
-				kit.SettingsButton(c, "sched-ed-cancel", p, tx.SchedTaskCancelAction()).
-					Disabled(st.EditorUI.EditorSaving).OnClick(cancel)
-				saveLabel := tx.SchedTaskCreateAction()
-				if d.EditingID != "" {
-					saveLabel = tx.SchedTaskSaveAction()
+func (e *editorPen) windowTitle() string {
+	if e.draft.EditingID != "" {
+		return e.tx.SchedTaskEditorEditTitle()
+	}
+	return e.tx.SchedTaskEditorNewTitle()
+}
+
+func (e *editorPen) saveLabel() string {
+	switch {
+	case e.off:
+		return e.tx.SchedTaskSavingAction()
+	case e.draft.EditingID != "":
+		return e.tx.SchedTaskSaveAction()
+	}
+	return e.tx.SchedTaskCreateAction()
+}
+
+func (e *editorPen) panel(c *ui.Context, room windowRoom, shut func()) {
+	wide := room.width >= 760
+	ui.Row(c.Key("head")).FillWidth().Height(editorHead).Padding(0, 12, 0, 20).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
+		if e.computer(c, false) {
+			kit.WSChevronRightIcon.DrawView(c, 8, e.tertiary, sfsymbols.Bold, true).Shrink(0)
+		}
+		e.text(c, e.windowTitle(), kit.FontBody, kit.WeightStrong, e.p.Text).Grow(1).MinWidth(0)
+		e.iconButton(c, "sched-ed-close", kit.CloseIcon, e.tx.IssueDialogClose()).OnClick(shut)
+	})
+	ui.Row(c.Key("body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&e.ed.EditorScroll).Grow(1).MinWidth(0).FillHeight().Children(func() {
+			ui.Column(c).FillWidth().MinHeight(room.height-editorHead-editorFoot-1).Padding(6, 20, 14, 20).Gap(16).Children(func() {
+				e.name(c)
+				e.when(c)
+				e.prompt(c, !wide)
+				if !wide {
+					e.line(c, "fields-line")
+					e.fields(c)
 				}
-				if st.EditorUI.EditorSaving {
-					saveLabel = tx.SchedTaskSavingAction()
-				}
-				kit.SettingsPrimaryButton(c, "sched-ed-save", p, saveLabel).
-					Disabled(st.EditorUI.EditorSaving).OnClick(func() {
-					s.submitScheduledTaskEditor(tx)
-				})
 			})
 		})
+		if wide {
+			ui.Box(c.Key("side-line")).Width(.5).Background(e.p.Text.Alpha(.10)).Shrink(0)
+			ui.Scroll(c.Key("side")).Width(editorSide).Shrink(0).FillHeight().Background(e.p.Text.Alpha(.02)).Children(func() {
+				ui.Column(c).FillWidth().Padding(12, 16, 16, 16).Gap(10).Children(func() { e.fields(c) })
+			})
+		}
 	})
+	e.trouble(c, 20)
+	e.line(c, "foot-line")
+	ui.Row(c.Key("foot")).FillWidth().Height(editorFoot).Padding(0, 16, 0, 20).Gap(9).AlignItems(ui.Center).Shrink(0).Children(func() {
+		e.enabled(c)
+		ui.Spacer(c)
+		kit.SettingsButton(c, "sched-ed-cancel", e.p, e.tx.SchedTaskCancelAction()).Height(29).Disabled(e.off).OnClick(shut)
+		kit.SettingsPrimaryButton(c, "sched-ed-save", e.p, e.saveLabel()).Height(29).Tooltip("⌘↵").Disabled(e.off).OnClick(func() { e.s.submitScheduledTaskEditor(e.tx) })
+	})
+}
+
+// sheet is the same on a phone, with its buttons at the top.
+func (e *editorPen) sheet(c *ui.Context, room windowRoom, shut func()) {
+	ui.Row(c.Key("head")).FillWidth().Height(44).Padding(0, 18).AlignItems(ui.Center).Shrink(0).Children(func() {
+		word := func(key, label string, weight int, tone ui.Color, at ui.Align, fn func()) {
+			ui.ButtonBase(c.Key(key)).Width(72).FillHeight().AlignItems(ui.Center).Justify(at).Shrink(0).KeepFocus().Label(label).Disabled(e.off).
+				Children(func() { e.text(c, label, kit.FontHeading, weight, tone) }).OnClick(fn)
+		}
+		word("sched-ed-cancel", e.tx.SchedTaskCancelAction(), kit.WeightRegular, e.secondary, ui.Start, shut)
+		ui.Row(c.Key("title")).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
+			e.text(c, e.windowTitle(), kit.FontHeading, kit.WeightStrong, e.p.Text)
+		})
+		word("sched-ed-save", e.saveLabel(), kit.WeightStrong, e.p.Accent, ui.End, func() { e.s.submitScheduledTaskEditor(e.tx) })
+	})
+	e.trouble(c, 18)
+	ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&e.ed.EditorScroll).FillWidth().MaxHeight(room.height + 60).Shrink(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Padding(6, 18, 24, 18).Gap(16).Children(func() {
+			e.computer(c, true)
+			e.name(c)
+			e.when(c)
+			e.line(c, "prompt-line")
+			e.prompt(c, true)
+			e.line(c, "fields-line")
+			e.fields(c)
+			e.line(c, "enabled-line")
+			ui.Row(c.Key("on")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() { e.enabled(c) })
+		})
+	})
+}
+
+// trouble says why the draft is not saved, unless its field does.
+func (e *editorPen) trouble(c *ui.Context, side float32) {
+	if e.ed.EditorErr == "" || e.bad.part == draftTitle || e.bad.part == draftWhen || e.bad.part == draftPrompt {
+		return
+	}
+	ui.Row(c.Key("trouble")).FillWidth().Padding(8, side).Gap(8).AlignItems(ui.Center).Shrink(0).Background(e.p.Danger.Alpha(.08)).Children(func() {
+		kit.StatusErrorIcon.DrawView(c, 13, e.p.Danger, sfsymbols.Medium, true).Shrink(0)
+		ui.Text(c, e.ed.EditorErr).FontSize(kit.FontLabel).TextColor(e.p.Danger).Grow(1).MinWidth(0).Selectable()
+	})
+}
+
+func (e *editorPen) enabled(c *ui.Context) {
+	touch := kit.UsesTouchControls(c)
+	about := func() {
+		e.text(c, e.tx.SchedTaskFieldEnabled(), kit.FontBody, kit.WeightMedium, e.p.Text).Shrink(0)
+		e.text(c, e.tx.SchedTaskFieldEnabledDesc(), kit.FontLabel, kit.WeightRegular, e.tertiary).MinWidth(0)
+	}
+	if touch {
+		ui.Column(c.Key("enabled")).Grow(1).MinWidth(0).Gap(2).Children(about)
+	}
+	kit.SettingsSwitchKeyed(c.Key("sched-ed-enabled"), &e.draft.Enabled).Label(e.tx.SchedTaskFieldEnabled()).Disabled(e.off).Shrink(0)
+	if !touch {
+		about()
+	}
+}
+
+// computer names the computer that keeps the task, where there are several. A
+// new task can go to another one. It reports whether there is a name.
+func (e *editorPen) computer(c *ui.Context, row bool) bool {
+	s, sid := e.s, kit.NormalizeServerID(e.draft.ServerID)
+	all := s.host.ScheduledTasksServerIDs()
+	if sid != "" && !slices.Contains(all, sid) {
+		all = append(slices.Clone(all), sid)
+	}
+	if len(all) < 2 {
+		return false
+	}
+	name, fixed := s.SettingsTargetLabel(e.tx, sid), e.draft.EditingID != "" || e.off
+	var b ui.Element
+	if fixed {
+		b = ui.Row(c.Key("sched-ed-server-name")).AlignItems(ui.Center)
+	} else {
+		b = ui.ButtonBase(c.Key("sched-ed-server")).AlignItems(ui.Center).Label(e.tx.SchedTaskFieldSavedOn() + ": " + name).KeepFocus().FocusRing(false)
+	}
+	if row {
+		b.FillWidth().Height(44).Padding(0, 12, 0, 14).Radius(12).Gap(10).Background(e.p.Text.Alpha(.04))
+	} else {
+		b.Height(24).Padding(0, 6).Margin(0, 0, 0, -6).Radius(7).Gap(5).MaxWidth(240).Shrink(1).MinWidth(0).Tooltip(e.tx.SchedTaskFieldSavedOn())
+		if !fixed && (b.Pressed() || kit.TouchHover(c, b)) {
+			b.Background(e.p.Hover)
+		}
+	}
+	b.Children(func() {
+		if row {
+			e.text(c, e.tx.SchedTaskFieldSavedOn(), kit.FontHeading, kit.WeightRegular, e.secondary).Shrink(0)
+			ui.Spacer(c)
+			e.text(c, name, kit.FontHeading, kit.WeightMedium, e.p.Text).Shrink(1).MinWidth(0)
+		} else {
+			kit.WSDeviceIcon.DrawView(c, 13, e.secondary, sfsymbols.Medium, true).Shrink(0)
+			e.text(c, name, kit.FontBody, kit.WeightMedium, e.secondary).Shrink(1).MinWidth(0)
+		}
+		if !fixed {
+			kit.WSChevronDownIcon.DrawView(c, 8, e.tertiary, sfsymbols.Bold, true).Shrink(0)
+		}
+	})
+	if !fixed {
+		s.host.AttachMenuButtonLazy(c, e.p, b, "sched-ed-server-menu", e.tx.SchedTaskFieldSavedOn(), func() []ContextActionItem {
+			items := make([]ContextActionItem, len(all))
+			for i, id := range all {
+				items[i] = ContextActionItem{Label: s.SettingsTargetLabel(e.tx, id), Checked: id == sid, Run: func() { s.keepScheduleOn(id) }}
+			}
+			return items
+		})
+	}
+	return true
+}
+
+// keepScheduleOn has another computer keep the new task. What was picked of the
+// one before is not there.
+func (s *Controller) keepScheduleOn(serverID string) {
+	ed := &s.SchedTasks.EditorUI
+	d := &ed.Draft
+	if d.ServerID == serverID {
+		return
+	}
+	d.ServerID, d.ProjectID, d.SessionID = serverID, "", ""
+	d.DevicePlacement.SelectHost(serverID)
+	if projs := s.host.ProjectsOnServer(serverID); len(projs) > 0 {
+		_, d.ProjectID = kit.SplitServerEntityID(projs[0].ID)
+	}
+	d.Model, d.Effort, d.ServiceTier = "", "", ""
+	ed.Picker.Close()
+	s.host.EnsureScheduledTaskModelCatalogsAsync(serverID)
+}
+
+// name is the box of the task's name.
+func (e *editorPen) name(c *ui.Context) {
+	d := e.draft
+	hint, tone := e.tx.SchedTaskFieldNamePlaceholder(), e.tertiary
+	if e.bad.part == draftTitle {
+		hint, tone = e.bad.text, e.p.Danger
+	}
+	box := ui.TextAreaBase(c.Key("sched-ed-title"), &d.Title).Bind(&e.ed.title).FillWidth().Lines(1, 3).Shrink(0).FontSize(kit.FontTitle).FontWeight(kit.WeightStrong).
+		TextColor(e.p.Text).Placeholder(hint).PlaceholderColor(tone).Label(e.tx.SchedTaskFieldName()).Disabled(e.off)
+	box.OnTextKey(func(k ui.TextKey) bool {
+		// A name is one line; Return goes on to the prompt.
+		if k.Key == ui.KeyEnter && k.Mods == 0 {
+			e.ed.prompt.Focus(c)
+			return true
+		}
+		return false
+	})
+	d.Title = oneLine(d.Title)
+	if d.EditingID == "" && !kit.UsesTouchControls(c) {
+		box.AutoFocus()
+	}
+	e.here(draftTitle, box)
+	if e.ed.goTo == draftTitle {
+		e.ed.title.Focus(c)
+	}
+}
+
+// prompt is what the agent is asked. It takes the room that is left, or as much
+// as its text needs.
+func (e *editorPen) prompt(c *ui.Context, grows bool) {
+	part := ui.Column(c.Key("prompt")).FillWidth().Gap(6)
+	if !grows {
+		part.Grow(1).Basis(0).MinHeight(170)
+	}
+	part.Children(func() {
+		e.caption(c, e.tx.SchedTaskFieldPrompt()).Shrink(0)
+		if e.draft.ScheduleModeIdx == scheduleModeWebhook {
+			ui.Text(c, e.tx.SchedTaskWebhookPlaceholderHint()).FontSize(kit.FontLabel).LineHeight(1.5).TextColor(e.tertiary).Shrink(0)
+		}
+		hint, tone := e.tx.SchedTaskFieldPromptPlaceholder(), e.tertiary
+		if e.bad.part == draftPrompt {
+			hint, tone = e.bad.text, e.p.Danger
+		}
+		box := ui.TextAreaBase(c.Key("sched-ed-prompt"), &e.draft.Prompt).Bind(&e.ed.prompt).FillWidth().FontSize(kit.FontReading).LineHeight(1.55).
+			TextColor(e.p.Text).Placeholder(hint).PlaceholderColor(tone).Label(e.tx.SchedTaskFieldPrompt()).Disabled(e.off)
+		if grows {
+			box.Lines(5, 14)
+		} else {
+			box.Grow(1).Basis(0).MinHeight(0)
+		}
+		if !e.ed.begun {
+			e.ed.begun = true
+			box.SetTextSelection(0, 0) // a box shows where its caret is, which starts at the end
+		}
+		e.here(draftPrompt, box)
+		if e.ed.goTo == draftPrompt {
+			e.ed.prompt.Focus(c)
+		}
+	})
+}
+
+func (e *editorPen) field(c *ui.Context, label string, content func()) {
+	e.s.schedEditorField(c, e.p, label, content)
+}
+
+// hint explains a field below it.
+func (e *editorPen) hint(c *ui.Context, text string) {
+	ui.Text(c, text).FontSize(kit.FontCaption).LineHeight(1.45).TextColor(e.tertiary)
 }
 
 func (s *Controller) schedEditorField(c *ui.Context, p kit.Palette, label string, content func()) {
@@ -188,401 +343,7 @@ func (s *Controller) schedEditorField(c *ui.Context, p kit.Palette, label string
 	})
 }
 
-func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx locales.Messages, d *ScheduledTaskDraft, disabled bool) {
-	st := &s.SchedTasks
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		s.schedEditorField(c, p, tx.SchedTaskWebhookURL(), func() {
-			addr := d.WebhookURL
-			if addr == "" {
-				addr = d.WebhookPath
-			}
-			if addr == "" {
-				ui.Text(c, tx.SchedTaskWebhookURLAfterSave()).FontSize(kit.FontLabel).TextColor(p.Muted)
-				return
-			}
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				readOnly := addr
-				kit.SettingsTextField(c, "sched-ed-wh-url", &readOnly, tx.SchedTaskWebhookURL(), "", 0).
-					Grow(1).MinWidth(0).Disabled(true)
-				now := time.Now()
-				copied := now.Before(d.WebhookCopiedEnd)
-				copyLabel := tx.SchedTaskWebhookCopyAction()
-				if copied {
-					copyLabel = tx.SchedTaskWebhookCopiedAction()
-					c.After(d.WebhookCopiedEnd.Sub(now))
-				}
-				services := c.Services()
-				kit.SettingsButton(c, "sched-ed-wh-copy", p, copyLabel).OnClick(func() {
-					services.WriteClipboard(addr)
-					d.WebhookCopiedEnd = time.Now().Add(2 * time.Second)
-					s.host.QueueToast("success", tx.ServerCopied(), "")
-					c.Invalidate()
-				})
-				if d.EditingID != "" {
-					kit.SettingsButton(c, "sched-ed-wh-rotate", p, tx.SchedTaskWebhookRotateAction()).
-						Disabled(disabled).OnClick(func() {
-						st.RotateServerID = d.ServerID
-						st.RotateTaskID = d.EditingID
-						st.RotateOpen = true
-						s.host.InvalidateAllWindows()
-					})
-				}
-			})
-		})
-
-		ui.Text(c, tx.SchedTaskWebhookPlaceholderHint()).FontSize(kit.FontLabel).TextColor(p.Muted)
-
-		s.schedEditorField(c, p, tx.SchedTaskWebhookMaxAge(), func() {
-			kit.SettingsTextField(c, "sched-ed-wh-max-age", &d.MaxAgeMinutes, tx.SchedTaskWebhookMaxAge(), tx.SchedTaskWebhookMaxAgePlaceholder(), 0).
-				FillWidth().Disabled(disabled)
-		})
-
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.SchedTaskWebhookFilters()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-					ui.Text(c, tx.SchedTaskWebhookFiltersHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-				})
-				kit.SettingsButton(c, "sched-ed-wh-add-filter", p, tx.SchedTaskWebhookAddFilter()).
-					Disabled(disabled || len(d.Filters) >= agentproto.MaxWebhookFilters).OnClick(func() {
-					d.Filters = append(d.Filters, WebhookFilterDraft{Op: agentproto.WebhookFilterOpEquals})
-				})
-			})
-			opOpts := []kit.SelectOption{
-				{Value: agentproto.WebhookFilterOpEquals, Label: tx.SchedTaskWebhookFilterOpEquals()},
-				{Value: agentproto.WebhookFilterOpNotEquals, Label: tx.SchedTaskWebhookFilterOpNotEquals()},
-				{Value: agentproto.WebhookFilterOpStartsWith, Label: tx.SchedTaskWebhookFilterOpStartsWith()},
-				{Value: agentproto.WebhookFilterOpIn, Label: tx.SchedTaskWebhookFilterOpIn()},
-				{Value: agentproto.WebhookFilterOpExists, Label: tx.SchedTaskWebhookFilterOpExists()},
-			}
-			removeIdx := -1
-			for i := range d.Filters {
-				i := i
-				ui.Row(c.Key(fmt.Sprintf("sched-ed-wh-filter-%d", i))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					kit.SettingsTextField(c, fmt.Sprintf("sched-ed-wh-fpath-%d", i), &d.Filters[i].Path, "Path", tx.SchedTaskWebhookFilterPathPlaceholder(), 0).
-						Grow(1).MinWidth(100).Disabled(disabled)
-					kit.SettingsSelect(c.Key(fmt.Sprintf("sched-ed-wh-fop-%d", i)), &d.Filters[i].Op, opOpts).
-						Label("Op").MinWidth(108).Disabled(disabled)
-					if d.Filters[i].Op != agentproto.WebhookFilterOpExists {
-						kit.SettingsTextField(c, fmt.Sprintf("sched-ed-wh-fval-%d", i), &d.Filters[i].Value, "Value", tx.SchedTaskWebhookFilterValuePlaceholder(), 0).
-							Grow(1).MinWidth(90).Disabled(disabled)
-					}
-					kit.SettingsIconButton(c, fmt.Sprintf("sched-ed-wh-frem-%d", i), p, tx.SchedTaskWebhookRemoveFilter(), kit.CloseIcon).
-						Disabled(disabled).OnClick(func() {
-						removeIdx = i
-					})
-				})
-			}
-			if removeIdx >= 0 && removeIdx < len(d.Filters) {
-				d.Filters = append(d.Filters[:removeIdx], d.Filters[removeIdx+1:]...)
-			}
-		})
-
-		s.schedEditorField(c, p, tx.SchedTaskWebhookReplayKey(), func() {
-			kit.SettingsTextField(c, "sched-ed-wh-replay", &d.ReplayKey, tx.SchedTaskWebhookReplayKey(), "{{headers.x-delivery-id}}", 0).
-				FillWidth().Disabled(disabled)
-			ui.Text(c, tx.SchedTaskWebhookReplayKeyHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-		})
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				s.schedEditorField(c, p, tx.SchedTaskWebhookCoalesceKey(), func() {
-					kit.SettingsTextField(c, "sched-ed-wh-coalesce-key", &d.CoalesceKey, tx.SchedTaskWebhookCoalesceKey(), "{{body.id}}", 0).
-						FillWidth().Disabled(disabled)
-				})
-			})
-			ui.Column(c).Width(180).Shrink(0).Children(func() {
-				s.schedEditorField(c, p, tx.SchedTaskWebhookCoalesceWindow(), func() {
-					kit.SettingsTextField(c, "sched-ed-wh-coalesce-win", &d.CoalesceWindow, tx.SchedTaskWebhookCoalesceWindow(), "120", 0).
-						FillWidth().Disabled(disabled)
-				})
-			})
-		})
-		ui.Text(c, tx.SchedTaskWebhookCoalesceHint()).FontSize(kit.FontCaption).TextColor(p.Muted)
-
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.SchedTaskWebhookRequireSig()).FontSize(kit.FontLabel).FontWeight(kit.WeightMedium).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskWebhookRequireSigDesc()).FontSize(kit.FontCaption).TextColor(p.Muted)
-			})
-			kit.SettingsSwitchKeyed(c.Key("sched-ed-wh-sig"), &d.SigEnabled).
-				Label(tx.SchedTaskWebhookRequireSig()).Disabled(disabled)
-		})
-		if d.SigEnabled {
-			encOpts := []kit.SelectOption{
-				{Value: "hex", Label: "hex"},
-				{Value: "base64", Label: "base64"},
-			}
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					s.schedEditorField(c, p, tx.SchedTaskWebhookSigHeader(), func() {
-						kit.SettingsTextField(c, "sched-ed-wh-sig-hdr", &d.SigHeader, tx.SchedTaskWebhookSigHeader(), "x-hub-signature-256", 0).
-							FillWidth().Disabled(disabled)
-					})
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					s.schedEditorField(c, p, tx.SchedTaskWebhookSigPrefix(), func() {
-						kit.SettingsTextField(c, "sched-ed-wh-sig-pfx", &d.SigPrefix, tx.SchedTaskWebhookSigPrefix(), "sha256=", 0).
-							FillWidth().Disabled(disabled)
-					})
-				})
-			})
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.Column(c).Width(130).Shrink(0).Children(func() {
-					s.schedEditorField(c, p, tx.SchedTaskWebhookSigEncoding(), func() {
-						kit.SettingsSelect(c.Key("sched-ed-wh-sig-enc"), &d.SigEncoding, encOpts).
-							Label(tx.SchedTaskWebhookSigEncoding()).FillWidth().Disabled(disabled)
-					})
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					secPlaceholder := tx.SchedTaskWebhookSigSecretPlaceholder()
-					if d.HasExistingSig {
-						secPlaceholder = tx.SchedTaskWebhookSigSecretUnchanged()
-					}
-					s.schedEditorField(c, p, tx.SchedTaskWebhookSigSecret(), func() {
-						kit.SettingsTextField(c, "sched-ed-wh-sig-sec", &d.SigSecret, tx.SchedTaskWebhookSigSecret(), secPlaceholder, 0).
-							Password().FillWidth().Disabled(disabled)
-					})
-				})
-			})
-		}
-	})
-}
-
-func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	st.EditorUI.EditorErr = ""
-	fail := func(msg string) {
-		st.EditorUI.EditorErr = msg
-		st.EditorUI.EditorScroll.Y = 0
-		s.host.InvalidateAllWindows()
-	}
-
-	title := strings.TrimSpace(d.Title)
-	if title == "" {
-		fail(tx.SchedTaskErrTitleRequired())
-		return
-	}
-	prompt := strings.TrimSpace(d.Prompt)
-	if prompt == "" {
-		fail(tx.SchedTaskErrPromptRequired())
-		return
-	}
-	if strings.TrimSpace(d.ProjectID) == "" {
-		fail(tx.SchedTaskErrProjectRequired())
-		return
-	}
-
-	ws, ok := s.buildScheduledTaskWorkspaceStrategy(tx, d)
-	if !ok {
-		st.EditorUI.EditorScroll.Y = 0
-		s.host.InvalidateAllWindows()
-		return
-	}
-
-	var sched agentproto.ScheduledTaskUpsertSchedule
-	switch d.scheduleType() {
-	case agentproto.ScheduleTypeFixedTime:
-		h, minute, ok := agentproto.ParseTimeOfDay(d.TimeOfDay)
-		if !ok {
-			fail(tx.SchedTaskErrTimeInvalid())
-			return
-		}
-		var days []int
-		for day, on := range d.Weekdays {
-			if on {
-				days = append(days, day)
-			}
-		}
-		sched = agentproto.ScheduledTaskUpsertSchedule{
-			Type:      agentproto.ScheduleTypeFixedTime,
-			TimeOfDay: agentproto.FormatTimeOfDay(h, minute),
-			Weekdays:  agentproto.NormalizeWeekdays(days),
-		}
-
-	case agentproto.ScheduleTypeMonthly, agentproto.ScheduleTypeYearly:
-		h, minute, ok := agentproto.ParseTimeOfDay(d.TimeOfDay)
-		if !ok {
-			fail(tx.SchedTaskErrTimeInvalid())
-			return
-		}
-		_, month, day := d.On.Numbers()
-		sched = agentproto.ScheduledTaskUpsertSchedule{Type: d.Repeat, TimeOfDay: agentproto.FormatTimeOfDay(h, minute), Day: day}
-		if d.Repeat == agentproto.ScheduleTypeYearly {
-			sched.Month = int(month)
-		}
-
-	case agentproto.ScheduleTypeOnce:
-		h, minute, ok := agentproto.ParseTimeOfDay(d.OnceTime)
-		if !ok {
-			fail(tx.SchedTaskErrTimeInvalid())
-			return
-		}
-		year, month, day := d.Once.Numbers()
-		runAt := time.Date(year, month, day, h, minute, 0, 0, time.Local)
-		runAtISO := agentproto.FormatScheduledISO(runAt)
-		saved, ok := agentproto.ParseScheduledISO(d.saved.runAtISO)
-		unchanged := ok && saved.Truncate(time.Minute).Equal(runAt)
-		if unchanged {
-			runAtISO = d.saved.runAtISO
-		}
-		// One that ran can be renamed as it is, but not switched on again.
-		if d.Enabled && !(unchanged && d.saved.enabled) && !runAt.After(time.Now()) {
-			fail(tx.SchedTaskErrOnceInvalid())
-			return
-		}
-		sched = agentproto.ScheduledTaskUpsertSchedule{
-			Type:  agentproto.ScheduleTypeOnce,
-			RunAt: runAtISO,
-		}
-
-	case agentproto.ScheduleTypeInterval:
-		mins, err := strconv.ParseFloat(strings.TrimSpace(d.IntervalMinutes), 64)
-		if err != nil || math.IsNaN(mins) || mins < 1 {
-			fail(tx.SchedTaskErrIntervalInvalid())
-			return
-		}
-		sched = agentproto.ScheduledTaskUpsertSchedule{
-			Type:    agentproto.ScheduleTypeInterval,
-			EveryMs: int64(math.Round(mins * 60_000)),
-		}
-
-	case agentproto.ScheduleTypeWebhook:
-		sched = agentproto.ScheduledTaskUpsertSchedule{
-			Type:       agentproto.ScheduleTypeWebhook,
-			HasFilters: true,
-		}
-		if sv := strings.TrimSpace(d.MaxAgeMinutes); sv != "" {
-			v, err := strconv.Atoi(sv)
-			if err != nil || v < 1 || v > agentproto.MaxWebhookDeliveryAgeMinutes {
-				fail(tx.SchedTaskErrMaxAgeInvalid())
-				return
-			}
-			sched.MaxDeliveryAgeMinutes = &v
-		}
-		if d.SigEnabled {
-			sched.Signature = &agentproto.ScheduledTaskWebhookSignatureInput{
-				Header:   strings.TrimSpace(d.SigHeader),
-				Encoding: d.SigEncoding,
-				Prefix:   d.SigPrefix,
-				Secret:   strings.TrimSpace(d.SigSecret),
-			}
-		} else {
-			sched.ClearSignature = true
-		}
-		rk := strings.TrimSpace(d.ReplayKey)
-		ck := strings.TrimSpace(d.CoalesceKey)
-		var win int
-		if sv := strings.TrimSpace(d.CoalesceWindow); sv != "" {
-			v, err := strconv.Atoi(sv)
-			if err != nil || v < agentproto.MinWebhookCoalesceWindowSeconds || v > agentproto.MaxWebhookCoalesceWindowSeconds {
-				fail(tx.SchedTaskErrCoalesceWinInvalid())
-				return
-			}
-			win = v
-		}
-		if rk != "" || ck != "" {
-			sched.Dedupe = &agentproto.ScheduledTaskWebhookDedupe{
-				ReplayKey:             rk,
-				CoalesceKey:           ck,
-				CoalesceWindowSeconds: win,
-			}
-		}
-		for _, fd := range d.Filters {
-			path := strings.TrimSpace(fd.Path)
-			if path == "" {
-				continue
-			}
-			f := agentproto.ScheduledTaskWebhookFilter{
-				Path: path,
-				Op:   fd.Op,
-			}
-			switch fd.Op {
-			case agentproto.WebhookFilterOpExists:
-			case agentproto.WebhookFilterOpIn:
-				for _, item := range strings.Split(fd.Value, ",") {
-					trimmed := strings.TrimSpace(item)
-					if trimmed != "" {
-						f.Values = append(f.Values, trimmed)
-					}
-				}
-			default:
-				f.Value = fd.Value
-			}
-			sched.Filters = append(sched.Filters, f)
-		}
-	}
-
-	s.saveScheduledTaskUpsert(title, prompt, ws, sched)
-}
-
-func (s *Controller) buildScheduledTaskWorkspaceStrategy(tx locales.Messages, d *ScheduledTaskDraft) (agentproto.ScheduledTaskWorkspaceStrategy, bool) {
-	st := &s.SchedTasks
-	ws := agentproto.ScheduledTaskWorkspaceStrategy{Type: d.WorkspaceMode}
-	switch d.WorkspaceMode {
-	case agentproto.ScheduledWorkspaceWorktree:
-		ws.BaseRef = strings.TrimSpace(d.BaseRef)
-		ws.StartFromOrigin = d.StartFromOrigin
-	case agentproto.ScheduledWorkspaceExistingWorktree:
-		ws.WorktreePath = strings.TrimSpace(d.CheckoutPath)
-		if ws.WorktreePath == "" {
-			st.EditorUI.EditorErr = tx.SchedTaskErrCheckoutRequired()
-			return ws, false
-		}
-	default:
-		ws.Type = agentproto.ScheduledWorkspaceRoot
-	}
-	return ws, true
-}
-
-func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto.ScheduledTaskWorkspaceStrategy, sched agentproto.ScheduledTaskUpsertSchedule) {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	input := agentproto.ScheduledTaskUpsertInput{
-		UseDefaultDevice:   d.EditingID != "" && d.DevicePlacement.Requirements == nil && d.DevicePlacement.Target() == "",
-		DeviceRequirements: agentproto.CloneDeviceRequirements(d.DevicePlacement.Requirements),
-		UserSelection:      scheduledTaskDeviceSelection(d),
-		ID:                 d.EditingID,
-		RequireExisting:    d.EditingID != "",
-		Title:              title,
-		Prompt:             prompt,
-		Enabled:            d.Enabled,
-		Schedule:           sched,
-		ProjectID:          d.ProjectID,
-		ProjectHost:        scheduledTaskProjectHost(d),
-		SessionID:          d.SessionID,
-		UnbindSession:      d.SessionID == "" && d.SavedSessionID != "",
-		ThreadMode:         d.ThreadMode,
-		WorkspaceStrategy:  ws,
-		Engine:             d.Engine,
-		Model:              d.Model,
-		ReasoningEffort:    d.Effort,
-		ServiceTier:        d.ServiceTier,
-		RuntimeMode:        d.RuntimeMode,
-		CreationSource:     "desktop",
-		Issue:              cmp.Or(d.Issue.Clone(), &agentproto.ScheduledIssue{}),
-	}
-	if !s.host.PlatformDesktop() {
-		input.CreationSource = "mobile"
-	}
-
-	st.EditorUI.EditorSaving = true
-	st.EditorUI.EditorSaveSeq++
-	saveSeq := st.EditorUI.EditorSaveSeq
-	saveSID := kit.NormalizeServerID(d.ServerID)
-	s.host.UpsertScheduledTaskAsync(d.ServerID, input, func(saved agentproto.ScheduledTask, err error) {
-		if st.EditorUI.EditorSaveSeq != saveSeq {
-			return
-		}
-		st.EditorUI.EditorSaving = false
-		if err != nil {
-			if st.EditorUI.EditorOpen && kit.NormalizeServerID(st.EditorUI.Draft.ServerID) == saveSID {
-				st.EditorUI.EditorErr = err.Error()
-			}
-			return
-		}
-		st.EditorUI.EditorOpen = false
-		st.EditorUI.EditorErr = ""
-		_ = saved
-	})
+// scheduleModeNames are the kinds of schedules, in the order of the modes.
+func scheduleModeNames(tx locales.Messages) []string {
+	return []string{tx.SchedTaskModeFixed(), tx.SchedTaskModeOnce(), tx.SchedTaskModeInterval(), tx.SchedTaskModeWebhook()}
 }

@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -64,7 +64,7 @@ func DetectXcodeDeveloperDir(ctx context.Context, baseEnv []string) (developerDi
 func checkSimctlWithEnv(ctx context.Context, xcrunBin string, env []string) bool {
 	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, xcrunBin, "simctl", "help")
+	cmd := childproc.Command(cctx, xcrunBin, "simctl", "help")
 	cmd.Env = env
 	return cmd.Run() == nil
 }
@@ -299,7 +299,7 @@ func BuildHubEnvironment(ctx context.Context, hostEnv []string) []string {
 		for _, facing := range []string{"front", "back"} {
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			//archlint:allow ARCH-SUBPROC fixed 2-facing (front/back) emulator camera probe
-			cmd := exec.CommandContext(cctx, emulatorPath, "-help-camera-"+facing)
+			cmd := childproc.Command(cctx, emulatorPath, "-help-camera-"+facing)
 			cmd.Env = env
 			var out bytes.Buffer
 			cmd.Stdout = &out

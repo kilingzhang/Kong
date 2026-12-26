@@ -38,9 +38,9 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 	}
 
 	p, tones, tx := rc.P, rc.Tones, rc.Tx
-	font, metaFont := kit.FontBody, kit.FontLabel
+	font, metaFont, line := kit.FontBody, kit.FontLabel, float32(18)
 	if kit.IsPhoneWorkspace(c) {
-		font = kit.FontReading
+		font, line = kit.FontReading, 21
 	}
 
 	title := strings.TrimSpace(AgentSessionTitleText(sess.Title))
@@ -79,13 +79,14 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 				Padding(8, 11).Gap(8).AlignItems(ui.Center).
 				Label(title).Description(metaText)
 			if btn.Pressed() {
-				btn.Background(p.Pressed)
+				card.Background(p.Pressed)
 			} else if kit.TouchHover(c, btn) {
-				btn.Background(p.Hover)
+				card.Background(p.Hover)
 			}
-			kit.ApplyHoverColorTransition(c, btn)
+			kit.ApplyHoverColorTransition(c, card)
 			btn.Children(func() {
-				ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
+				// It is level with the title.
+				ui.Box(c).Size(14, line).AlignSelf(ui.Start).Center().Shrink(0).Children(func() {
 					if running {
 						kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, kit.SidebarStatusSpritePalette(statusTone), a.Host.AgentMotionDisabled(c))
 					} else {
@@ -93,7 +94,9 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 					}
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, title).FontSize(font).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Row(c).FillWidth().MinWidth(0).Height(line).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, title).FontSize(font).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+					})
 					metaTone := tones.Tertiary
 					if running || sess.PendingCount > 0 || sess.AwaitingInput || sess.Status == "error" {
 						metaTone = statusTone
@@ -108,7 +111,7 @@ func (a *Controller) renderBotWorkAct(c *ui.Context, rc *chatPaneRenderCtx, key 
 			})
 
 			if showFooter {
-				ui.Row(c.Key("actions")).FillWidth().MinWidth(0).Padding(0, 11, 7, 33).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("actions")).FillWidth().MinWidth(0).Padding(0, 11, 11, 33).Gap(6).AlignItems(ui.Center).Children(func() {
 					if sess.ShowInSessions {
 						ui.Row(c.Key("in-sessions")).Padding(2, 7).Radius(6).Background(p.Accent.Alpha(.12)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
 							ui.Text(c, tx.BotsWorkInSessions()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(p.Accent).SingleLine()

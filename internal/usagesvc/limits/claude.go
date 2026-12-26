@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -172,7 +172,7 @@ func claudeUsageToWindows(raw map[string]any) (windows []kongproto.LimitWindow, 
 		})
 	}
 
-	// Support `/api/oauth/usage` `limits[]` format used in CLIProxy/OAuth endpoints.
+	// Support `/api/oauth/usage` `limits[]` format.
 	if lims, ok := raw["limits"].([]any); ok {
 		for _, item := range lims {
 			lm, okM := item.(map[string]any)
@@ -493,7 +493,7 @@ func (m *Manager) claudeDirectOAuthToken() string {
 		}
 		svcName := claudeKeychainServiceName(cfgDir, defaultDir)
 		kCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		cmd := exec.CommandContext(kCtx, "security", "find-generic-password", "-s", svcName, "-w")
+		cmd := childproc.Command(kCtx, "security", "find-generic-password", "-s", svcName, "-w")
 		out, err := cmd.Output()
 		cancel()
 		if err == nil {

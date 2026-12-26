@@ -240,6 +240,7 @@ type PendingSystemEvent struct {
 	SourceSessionID string `json:"source_session_id,omitempty"` // Optional session ID for "Open session"
 	Detail          string `json:"detail,omitempty"`            // Extension source, branch/path, or status detail
 	Body            string `json:"body,omitempty"`              // Clean expandable detail body
+	CanSteer        bool   `json:"can_steer,omitempty"`         // The user may have it join the running turn (agent.turn.queue.steer)
 }
 
 // ClonePendingSystemEventSlice returns a copy of events (preserving nil for empty slices).
@@ -283,7 +284,8 @@ type EnqueueTurnResult struct {
 	TurnID      string       `json:"turn_id,omitempty"`
 	// Replayed marks the outcome of an earlier request with the same
 	// client_message_id. The message already exists on the server, so the
-	// client drops its own optimistic copy instead of showing it twice.
+	// client drops its own optimistic copy instead of showing it twice. So it
+	// is with light talk that a bot answered without starting a turn.
 	Replayed bool `json:"replayed,omitempty"`
 }
 

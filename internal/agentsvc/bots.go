@@ -97,6 +97,8 @@ type botsMetaDoc struct {
 	Held []*botHeld `json:"held,omitempty"`
 	// Asides is the talk beside a turn that the next one reads about, by chat.
 	Asides map[string][]botAside `json:"asides,omitempty"`
+	// LastTurns is the turn each chat ended with, which talk after it joins.
+	LastTurns map[string]string `json:"last_turns,omitempty"`
 	// Jobs is what each bot's chat knows of the work it waits for, by session.
 	Jobs map[string]*botJob `json:"jobs,omitempty"`
 	// Posts are the messages of jobs that wait for the end of a turn, by chat,
@@ -683,6 +685,8 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.meta.Pats, b.ID)
 	delete(m.meta.Reactions, b.ID)
 	delete(m.meta.Posts, b.ChatSessionID)
+	delete(m.meta.Asides, b.ChatSessionID)
+	delete(m.meta.LastTurns, b.ChatSessionID)
 	maps.DeleteFunc(m.meta.Jobs, func(_ string, j *botJob) bool { return j.BotID == b.ID })
 	if s.db != nil {
 		if err := errors.Join(s.db.DeleteBotLog(b.ID), s.db.DeleteBotMemories(b.ID), s.db.DeleteBotTalk(b.ID)); err != nil {
@@ -729,6 +733,10 @@ func (s *Service) NewBotChat(ctx context.Context, botID string) error {
 		return err
 	}
 	s.closeBotAsks(agentproto.BotCardClosed, func(a botAsk) bool { return a.WorkID == b.ChatSessionID })
+	s.bots.mu.Lock()
+	delete(s.bots.meta.LastTurns, b.ChatSessionID)
+	s.saveBotsNoteLocked("last_turn")
+	s.bots.mu.Unlock()
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
 		Module:    agentproto.SchedulerModuleBot,
 		EventKind: agentproto.BotEventNewChat,

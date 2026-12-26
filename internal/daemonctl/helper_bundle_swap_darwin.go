@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"kong/internal/childproc"
 )
 
 const lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -73,5 +75,5 @@ func refreshHelperBundleRegistration(ctx context.Context, appPath string) {
 	}
 	regCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(regCtx, lsregisterPath, "-f", appPath).Run()
+	_ = childproc.Command(regCtx, lsregisterPath, "-f", appPath).Run()
 }

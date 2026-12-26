@@ -6,14 +6,13 @@ import (
 	"kong/internal/agentproto"
 )
 
-// UserPicture returns the picture that stands next to what the user writes:
-// the one of their account on serverID, where the chat lives, or on another of
-// their computers when that one has none. It asks a computer the first time,
-// and again after a reconnect. known is false while an answer is on its way.
-func (c *BotsController) UserPicture(serverID string) (pic agentproto.BotAvatarImage, known bool) {
+// UserPicture returns the picture of the user, one for the whole app: that of
+// their account on the computer the app runs on, or on the first of their other
+// computers that has one. It asks a computer the first time, and again after a
+// reconnect. known is false while an answer is on its way.
+func (c *BotsController) UserPicture() (pic agentproto.BotAvatarImage, known bool) {
 	c.syncConnections()
-	ids := append([]string{serverID}, c.host.ServerIDs()...)
-	for _, sid := range ids {
+	for _, sid := range c.host.ServerIDs() {
 		sid = c.host.NormalizeServerID(sid)
 		st := c.servers[sid]
 		if st == nil {

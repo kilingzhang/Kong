@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"math"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/citation"
@@ -243,7 +244,22 @@ func (w *Controller) renderPhoneWorkspacePageStack(c *ui.Context, host ui.Elemen
 		w.renderPhoneWorkspaceBodyHost(c, wsOver, rpBlk, args, false, true)
 		return
 	}
-	w.renderPhoneWorkspacePageInteractive(c, nav, activeRP, primaryID, disableMotion, args)
+	w.renderPhoneWorkspacePageInteractive(c, nav, activeRP, primaryID, args)
+}
+
+// rightPanelTakesDrags reports whether the tab that shows is there to be
+// dragged, as another computer's screen. A swipe back from it starts at the
+// screen's edge alone.
+func (w *Controller) rightPanelTakesDrags(rp *RightPanelPane) bool {
+	if rp == nil {
+		return false
+	}
+	return slices.ContainsFunc(rp.Surfaces, func(s *RightPanelSurface) bool {
+		if s.ID != rp.ActiveSurfaceID {
+			return false
+		}
+		return s.Kind == RPKindRemoteDesktop || s.Kind == RPKindDevice || s.Kind == RPKindBrowser && w.host.BrowserPageStreams(s.Page)
+	})
 }
 
 func (w *Controller) renderPhoneWorkspacePageInteractive(
@@ -251,7 +267,6 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 	nav *phoneWorkspacePageNavState,
 	activeRP *kit.UIBlock,
 	primaryID string,
-	disableMotion bool,
 	args phoneWorkspacePageArgs,
 ) {
 	vp := args.VP
@@ -269,14 +284,11 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 	if allowEdgePop {
 		dragW := max(float32(1), args.WindowW)
 		wsTopBarTotalH := args.TopInset + args.NavBarH
-		dragOpts := ui.DraggableOptions{
-			Axis:        ui.Horizontal,
-			Bounds:      &ui.Rect{W: dragW},
-			Rigid:       true,
-			StartBounds: &ui.Rect{X: 0, Y: wsTopBarTotalH, W: 28 + vp.SafeLeft, H: 100000},
-			Snap:        ui.Nearest(ui.Point{}, ui.Point{X: dragW}),
-			Animation:   w.GestureNavAnim(c),
+		swipe := kit.BackSwipe{Offset: &nav.popOffset, Width: dragW}
+		if w.rightPanelTakesDrags(rp) {
+			swipe.Edge, swipe.Top = kit.BackSwipeEdge, wsTopBarTotalH
 		}
+		dragOpts := swipe.Options(c)
 		dragSrc := wsHost
 		var edge ui.Element
 		if kit.HasTouchPointer(c) {
@@ -289,10 +301,8 @@ func (w *Controller) renderPhoneWorkspacePageInteractive(
 			dragSrc = edge
 		}
 		dragX = dragSrc.DragOffset().X
-		if !dragSrc.Dragging() && nav.popOffset.X >= dragW*0.5 &&
-			(disableMotion || !dragSrc.Transitioning() || dragX >= dragW*0.92) {
+		if swipe.Left(c, dragSrc) {
 			nav.skipNextAnim = true
-			nav.popOffset = ui.Point{}
 			wsHost.Opacity(0).Background(ui.Color{}).IgnoreInput(true).AccessHidden(true)
 			w.TouchHapticLight(c)
 			w.BlurFocusedInputs(c)

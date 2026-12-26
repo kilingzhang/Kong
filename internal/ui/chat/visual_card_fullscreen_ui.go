@@ -34,6 +34,11 @@ type agentCardFullscreen struct {
 	nativePath string
 	html       *agentHTMLCardState
 	mcp        *agentMcpAppCardState
+
+	// scroll is the place in the page of an HTML card, and swipe a finger's
+	// swipe back to the conversation.
+	scroll ui.ScrollState
+	swipe  ui.Point
 }
 
 // openCardFullscreen shows a card in the full screen viewer, in place of
@@ -130,7 +135,7 @@ func (a *Controller) renderAgentCardFullscreenOverlay(c *ui.Context, rc *chatPan
 	if fs.native == nil {
 		bg = agentVisualCardBackgroundColor(t.Dark)
 	}
-	open := true
+	open, left := true, false
 	dialog := ui.DialogBase(c.Key("agent-card-fullscreen"), &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(bg)
 		panel.Column().Fill().MinWidth(0).MinHeight(0).Background(bg).Label(fs.title)
@@ -144,6 +149,7 @@ func (a *Controller) renderAgentCardFullscreenOverlay(c *ui.Context, rc *chatPan
 				Enter:        &ui.Motion{Y: 18, Scale: 0.99, Opacity: 0},
 			})
 		}
+		left = kit.BackSwipe{Offset: &fs.swipe}.FollowOver(c, backdrop, panel, kit.BackSwipeShade)
 		panel.Children(func() {
 			a.renderAgentCardFullscreenBar(c, rc, fs, bg)
 			switch {
@@ -156,7 +162,10 @@ func (a *Controller) renderAgentCardFullscreenOverlay(c *ui.Context, rc *chatPan
 			}
 		})
 	})
-	if dialog.Dismissed() || !open {
+	if left {
+		a.Host.TouchHapticLight(c)
+	}
+	if left || dialog.Dismissed() || !open {
 		a.closeCardFullscreen()
 	}
 }
@@ -332,14 +341,17 @@ func (a *Controller) renderAgentCardFullscreenHTML(c *ui.Context, rc *chatPaneRe
 		height = max(snap.height, agentHTMLCardLoadingHeight)
 	}
 	pageH := agentVisualCardContentHeight(c, height)
-	ui.Scroll(c.Key("agent-card-fullscreen-html-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c.Key("agent-card-fullscreen-html-center")).FillWidth().MinWidth(0).AlignItems(ui.Center).
-			Padding(8, max(0, side-14), bottom, max(0, side-14)).Children(func() {
-			ui.Box(c.Key("agent-card-fullscreen-html-page")).FillWidth().MinWidth(0).
-				MaxWidth(agentFullscreenHTMLMaxW).Height(pageH).Children(func() {
-				ui.WebView(c.Key("agent-card-fullscreen-html-wv"), snap.view).Fill()
+	ui.Box(c.Key("agent-card-fullscreen-html")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		ui.Scroll(c.Key("agent-card-fullscreen-html-scroll")).TrackScroll(&fs.scroll).Fill().Children(func() {
+			ui.Column(c.Key("agent-card-fullscreen-html-center")).FillWidth().MinWidth(0).AlignItems(ui.Center).
+				Padding(8, max(0, side-14), bottom, max(0, side-14)).Children(func() {
+				ui.Box(c.Key("agent-card-fullscreen-html-page")).FillWidth().MinWidth(0).
+					MaxWidth(agentFullscreenHTMLMaxW).Height(pageH).Children(func() {
+					ui.WebView(c.Key("agent-card-fullscreen-html-wv"), snap.view).Fill()
+				})
 			})
 		})
+		kit.BackSwipeStrip(c, "agent-card-fullscreen-html-back", &fs.scroll)
 	})
 }
 
@@ -364,5 +376,6 @@ func (a *Controller) renderAgentCardFullscreenApp(c *ui.Context, rc *chatPaneRen
 	ui.Box(c.Key("agent-card-fullscreen-app")).FillWidth().Grow(1).MinHeight(0).
 		Padding(0, vp.SafeRight, vp.HWBottom, vp.SafeLeft).Children(func() {
 		ui.WebView(c.Key("agent-card-fullscreen-app-wv"), view).Fill()
+		kit.BackSwipeStrip(c, "agent-card-fullscreen-app-back", nil)
 	})
 }

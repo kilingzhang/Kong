@@ -765,6 +765,7 @@ func (s *Service) deliverShownEvent(ev agentproto.SessionEvent) {
 		if ev.Item.Kind == agentproto.TurnItemKindNotification {
 			ev.Status = ev.Item.Kind
 			ev.Text = ev.Item.Text
+			ev.Phase = ev.Item.Phase
 		}
 	}
 	if len(ev.Text) > maxHydrateItemTextBytes {

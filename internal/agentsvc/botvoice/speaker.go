@@ -13,7 +13,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
+
+	"kong/internal/childproc"
 )
 
 // Bars is how many levels the drawing of a recording has.
@@ -76,9 +77,7 @@ func Record(ctx context.Context, words string) (Recording, error) {
 }
 
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = 2 * time.Second
-	hideWindow(cmd)
+	cmd := childproc.Command(ctx, name, args...)
 	out, err := cmd.Output()
 	if err != nil {
 		var failed *exec.ExitError

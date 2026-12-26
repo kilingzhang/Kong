@@ -161,7 +161,7 @@ func (d *devicePair) snapshot(name string) {
 }
 
 // runOn moves a new chat from current to device the way a person does:
-// the chip under the message box, Run on Another Device…, the device, Done.
+// the chip under the message box, Run on Another Device…, the device.
 func (d *devicePair) runOn(current, device string) {
 	d.Helper()
 	tx := d.a.msg()
@@ -177,7 +177,6 @@ func (d *devicePair) runOn(current, device string) {
 	d.tt.Frame()
 	click(d.T, d.tt, tx.RunElsewhereMenu())
 	click(d.T, d.tt, device)
-	click(d.T, d.tt, tx.DevicePlacementDone())
 	d.tt.Frame()
 }
 

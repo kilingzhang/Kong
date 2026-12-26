@@ -68,7 +68,7 @@ func (h *chatHost) ShowSchedulesPage() { h.a.showSide(kit.WindowKindSchedules) }
 
 func (h *workspaceHost) RenderSchedulesPane(c *ui.Context, p kit.Palette, a workspace.SchedulesPaneArgs) {
 	h.a.settingsCtrl().RenderScheduledTasksPage(c, p, settingsui.ScheduledTasksPageArgs{
-		HeaderH: a.HeaderH, Left: a.Left, Right: a.Right, Lead: a.Lead, Tail: a.Tail, Drag: h.a.wsCtrl().IsDesktopPlatform(),
+		HeaderH: a.HeaderH, Left: a.Left, Right: a.Right, Lead: a.Lead, Tail: a.Tail, Drag: h.a.wsCtrl().IsDesktopPlatform(), W: a.Width,
 	})
 }
 

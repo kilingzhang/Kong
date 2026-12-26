@@ -72,6 +72,13 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 	// Each hive has a view of its own: going from one to another in the same
 	// pane hands nothing over, neither a place in the conversation nor motion.
 	pane := ui.Row(c.Key("room-pane-" + args.BlockID + "-" + e.Key)).Fill().MinWidth(0).MinHeight(0)
+	if args.Phone && args.Back != nil && !st.shown.details {
+		// A Bot's room goes back to the Bot's chat, not to the list behind it.
+		if _, back := (kit.BackSwipe{Offset: &st.swipe, Width: args.PaneW}).Follow(c, pane); back {
+			kit.PlayTouchHapticLight(c)
+			args.Back()
+		}
+	}
 	pane.Children(func() {
 		defer v.selectionBar(c, pane)
 		ui.Column(c.Key("room-main-" + args.BlockID)).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Children(func() {
@@ -85,6 +92,11 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 			v.foot(c)
 		})
 		if !st.shown.details {
+			st.detailsScroll = ui.ScrollState{}
+			return
+		}
+		if args.Phone {
+			v.phoneDetails(c)
 			return
 		}
 		if beside {
@@ -95,15 +107,11 @@ func (ctrl *Controller) Render(c *ui.Context, args Args) {
 			return
 		}
 		// Over the room: the panel from the right, and beside it a scrim
-		// that closes it. On the phone the panel covers the whole room.
+		// that closes it.
 		w := min(detailsWidth+40, max(args.PaneW-48, 260))
-		if args.Phone {
-			w = args.PaneW
-		} else {
-			scrim := ui.ButtonBase(c.Key("room-details-scrim-" + args.BlockID)).Absolute().Top(0).Bottom(0).Left(0).Right(0).ZIndex(7).
-				Background(ui.Hex("#000000").Alpha(.18)).TabStop(false).Label(v.tx.RoomDetailsClose())
-			scrim.OnClick(func() { st.shown.details = false })
-		}
+		scrim := ui.ButtonBase(c.Key("room-details-scrim-" + args.BlockID)).Absolute().Top(0).Bottom(0).Left(0).Right(0).ZIndex(7).
+			Background(ui.Hex("#000000").Alpha(.18)).TabStop(false).Label(v.tx.RoomDetailsClose())
+		scrim.OnClick(func() { st.shown.details = false })
 		ui.Box(c.Key("room-details-over-"+args.BlockID)).Absolute().Top(0).Bottom(0).Right(0).Width(w).ZIndex(8).
 			Background(v.p.Canvas).Shadow(-6, 0, 24, 0, ui.RGBA(10, 12, 24, .16)).Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, func() { st.shown.details = false })

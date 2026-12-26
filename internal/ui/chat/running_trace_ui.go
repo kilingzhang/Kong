@@ -386,7 +386,7 @@ func (a *Controller) renderAgentFocusedLiveThought(
 			pulseY := railY + phase*max(0, railH-6)
 			pt.Fill(ui.Rect{X: r.X + 9.5, Y: pulseY, W: 1.0, H: 6}, tertiary.Alpha(0.75*env), 0)
 			kit.DrawHD2DGlow(pt, r.X+10, pulseY+3, 4.5, tertiary, 0.22*env)
-			pt.After(33 * time.Millisecond)
+			pt.AnimationFrameRate(kit.MotionFrameRate)
 		}
 	})
 	box.Children(func() {

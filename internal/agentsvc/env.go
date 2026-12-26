@@ -8,12 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 const (
@@ -526,8 +527,7 @@ func probeShellPath(ctx context.Context, shellPath string) string {
 	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, shellPath, "-ilc", cmdStr)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(probeCtx, shellPath, "-ilc", cmdStr)
 	cmd.Stdin = nil
 	var out bytes.Buffer
 	cmd.Stdout = &out

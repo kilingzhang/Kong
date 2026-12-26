@@ -98,7 +98,11 @@ func TestDevicePreferencesStayOutOfMeshProfileAndSurviveProjection(t *testing.T)
 	back.Interface.Density = 0
 	back.Terminal.ScrollbackMB = 10
 	back.Updates.Channel = "stable"
+	back.Usage.MagpieHosts = []string{"studio"}
 	ApplyMeshProfileToPrefs(&back, mp)
+	if len(back.Usage.MagpieHosts) != 1 {
+		t.Fatal("mesh projection forgot which devices have a Magpie")
+	}
 	if back.Interface.SidebarWidth != 288 || back.Interface.Density != 0 ||
 		back.Terminal.ScrollbackMB != 10 || back.Updates.Channel != "stable" {
 		t.Fatalf("mesh projection overwrote device-local values: iface=%+v terminal=%+v updates=%+v",

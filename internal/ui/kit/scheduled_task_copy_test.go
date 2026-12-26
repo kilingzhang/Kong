@@ -34,3 +34,28 @@ func TestScheduledTaskState(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledTaskNextRun(t *testing.T) {
+	was := time.Local
+	time.Local = time.FixedZone("CST", 8*60*60)
+	t.Cleanup(func() { time.Local = was })
+	now := time.Date(2026, 12, 26, 1, 0, 0, 0, time.UTC)
+	for next, want := range map[string][2]string{
+		"2026-12-26T01:30:00Z": {"30分钟后", "今天 09:30"},
+		"2026-12-26T00:59:00Z": {"现在", "今天 08:59"},
+		"2027-01-24T02:00:00Z": {"29天后", "2027年1月24日 10:00"},
+	} {
+		in, at, ok := ScheduledTaskNextRun(locales.In("zh-Hans"), agentproto.ScheduledTask{NextRunAt: next}, now)
+		if !ok || in != want[0] || at != want[1] {
+			t.Errorf("%s: %q, %q, %v, want %q", next, in, at, ok, want)
+		}
+	}
+	if _, _, ok := ScheduledTaskNextRun(locales.In("en"), agentproto.ScheduledTask{}, now); ok {
+		t.Error("a task without a time has a next run")
+	}
+	for tz, want := range map[string]string{"": "", "Asia/Shanghai": "", "Asia/Tokyo": "Asia/Tokyo"} {
+		if got := ScheduledTaskZone(tz, now); got != want {
+			t.Errorf("the zone to name for %q is %q, want %q", tz, got, want)
+		}
+	}
+}

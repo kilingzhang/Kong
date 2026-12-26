@@ -250,13 +250,12 @@ func (ctl *Controller) editRoutine(e agentchat.BotEntry, r agentproto.BotRoutine
 	if st.drafts[r.ID] == nil {
 		st.drafts[r.ID] = editRoutine(r.BotRoutine, time.Now())
 	}
-	st.scroll = ui.ScrollState{}
+	*st.place() = ui.ScrollState{}
 }
 
 // closeDraft goes back to the routine as it is saved.
 func (st *pageState) closeDraft(ed *routineEdit) {
 	delete(st.drafts, ed.was.ID)
-	st.scroll = ui.ScrollState{}
 }
 
 // leaveDraft drops what the user wrote, and asks first when there is something.
@@ -301,11 +300,11 @@ func (ctl *Controller) saveDraft(tx locales.Messages, e agentchat.BotEntry, st *
 // renderRoutineEdit is the page of a routine with everything in fields.
 func (ctl *Controller) renderRoutineEdit(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, ed *routineEdit) {
 	off := ed.saving || e.Offline
-	form := ui.Column(c.Key("bot-routine-edit-" + ed.was.ID)).FillWidth().Gap(18)
+	form := ui.Column(c.Key("bot-routine-edit-" + ed.was.ID)).FillWidth().Gap(sectionGap)
 	form.OnShortcut(ui.Cmd, ui.KeyEnter, func() { ctl.saveDraft(tx, e, st, ed) })
 	form.OnShortcut(0, ui.KeyEscape, func() { ctl.leaveDraft(tx, st, ed) })
 	form.Children(func() {
-		formField(c, p, tx.BotsFieldName(), func() {
+		pagePart{key: "name", title: tx.BotsFieldName()}.render(c, p, func() {
 			in := routineInput(c, p, "bot-routine-name", &ed.name, tx.BotsFieldName()).MaxLength(agentproto.MaxBotRoutineNameRunes).Disabled(off)
 			if !kit.UsesTouchControls(c) && !kit.IsPhoneWorkspace(c) {
 				in.AutoFocus()
@@ -317,16 +316,16 @@ func (ctl *Controller) renderRoutineEdit(c *ui.Context, p kit.Palette, tx locale
 				ctl.saveDraft(tx, e, st, ed)
 			}
 		})
-		formField(c, p, tx.BotsRoutineWhen(), func() { ctl.renderTriggers(c, p, tx, ed, off) })
-		formField(c, p, tx.BotsRoutineInstruction(), func() {
+		pagePart{key: "when", title: tx.BotsRoutineWhen()}.render(c, p, func() { ctl.renderTriggers(c, p, tx, ed, off) })
+		pagePart{key: "what", title: tx.BotsRoutineInstruction()}.render(c, p, func() {
 			// It grows with the text. The page scrolls, not the field.
 			area := ui.TextAreaBase(c.Key("bot-routine-instruction"), &ed.instruction).Label(tx.BotsRoutineInstruction()).
 				Placeholder(tx.BotsRoutineInstructionHint()).LineHeight(1.5).Lines(6, agentproto.MaxBotRoutineInstruction).Disabled(off)
-			routineFieldLook(c, p, area).Padding(10, 12)
+			routineFieldLook(c, p, area).Padding(cardPad)
 			if area.Changed() {
 				ed.err = ""
 			}
-			ed.caret.follow(c, area, ed.instruction, &st.scroll, st.view)
+			ed.caret.follow(c, area, ed.instruction, st.place(), st.view)
 		})
 	})
 }
@@ -334,7 +333,7 @@ func (ctl *Controller) renderRoutineEdit(c *ui.Context, p kit.Palette, tx locale
 // renderRoutineSave keeps Save and Cancel in reach below the fields.
 func (ctl *Controller) renderRoutineSave(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState, ed *routineEdit) {
 	_, _, bottom, _ := c.SafeArea()
-	ui.Column(c.Key("bot-routine-save")).FillWidth().Shrink(0).Gap(10).Padding(12, 16, max(14, bottom+8), 16).Children(func() {
+	ui.Column(c.Key("bot-routine-save")).FillWidth().Shrink(0).Gap(10).Padding(pageEdge, pageEdge, max(pageEdge, bottom+8), pageEdge).Children(func() {
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(1).Background(p.Border)
 		dialogError(c, p, "bot-routine-err", ed.err)
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
@@ -356,7 +355,7 @@ func routineInput(c *ui.Context, p kit.Palette, key string, value *string, label
 	if kit.IsPhoneWorkspace(c) {
 		h = 44
 	}
-	return routineFieldLook(c, p, ui.TextInputBase(c.Key(key), value).Label(label)).Height(h).Padding(0, 12)
+	return routineFieldLook(c, p, ui.TextInputBase(c.Key(key), value).Label(label)).Height(h).Padding(0, cardPad)
 }
 
 func routineFieldLook(c *ui.Context, p kit.Palette, in ui.Element) ui.Element {

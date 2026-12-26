@@ -1,6 +1,7 @@
 package archlint
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -745,6 +746,38 @@ func okLoops(items []string) {
 			t.Fatalf("expected 2 loop ARCH-SUBPROC violations, got %d:\n%s", count, FormatViolations(vs))
 		}
 	})
+}
+
+func TestProgramsStartThroughChildproc(t *testing.T) {
+	const source = `package %s
+
+import (
+	"context"
+	"os/exec"
+)
+
+func Start(ctx context.Context) { _ = exec.CommandContext(ctx, "git", "status").Run() }
+`
+	tmp := t.TempDir()
+	writeFiles(t, tmp, map[string]string{
+		"go.mod":                          "module kong\n\ngo 1.24\n",
+		"internal/redact/redact.go":       fmt.Sprintf(source, "redact"),
+		"internal/redact/redact_test.go":  fmt.Sprintf(source, "redact"),
+		"internal/childproc/childproc.go": fmt.Sprintf(source, "childproc"),
+	})
+	vs, err := CheckRepo(Options{RootDir: tmp})
+	if err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+	var at []string
+	for _, v := range vs {
+		if v.Code == CodeSubproc {
+			at = append(at, v.File)
+		}
+	}
+	if len(at) != 1 || at[0] != "internal/redact/redact.go" {
+		t.Fatalf("reported %v:\n%s", at, FormatViolations(vs))
+	}
 }
 
 func TestUIFeatureSiblingAndBackendIsolation(t *testing.T) {

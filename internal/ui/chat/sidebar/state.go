@@ -31,6 +31,7 @@ type SearchState struct {
 	ProjectFilterIDs          map[string]bool
 	MachineFilterIDs          map[string]bool
 	MachineFilterPicking      bool
+	MachineFilterSwipe        ui.Point // how far a finger has pulled that choice aside
 	ProjectFilterOpen         bool
 	ProjectFilterQuery        string
 	SidebarHeaderHandle       ui.Handle

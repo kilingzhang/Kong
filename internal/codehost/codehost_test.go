@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -252,5 +253,36 @@ func TestRemotes(t *testing.T) {
 	want := []Repo{{"github.com", "bo/app"}, {"github.com", "acme/app"}, {"github.com", "ann/app"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("remotes = %v", got)
+	}
+}
+
+// An app that was opened from the Dock has a path without the folders that
+// package managers install into.
+func TestToolOutsideTheSystemPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an app has the whole path of its user there")
+	}
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	answer := "#!/bin/sh\necho '{\"iid\":7,\"title\":\"Fix it\",\"state\":\"opened\"}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "glab"), []byte(answer), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+	r := &Reader{Hosts: func() map[string]Site { return map[string]Site{"git.acme.dev": GitLab} }}
+	ref, ok := ParseAddress("https://git.acme.dev/team/app/-/merge_requests/7")
+	if !ok {
+		t.Fatal("the address is not read")
+	}
+	seen, err := r.Read(t.Context(), ref)
+	if err != nil || seen.Title != "Fix it" {
+		t.Fatalf("read %+v, %v", seen, err)
+	}
+	if found, err := FindTool("no-such-tool-of-kong"); err == nil {
+		t.Fatalf("found %s", found)
 	}
 }

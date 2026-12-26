@@ -10,9 +10,9 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/childproc"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -57,8 +57,7 @@ func (d *Driver) StartClaudeLoginForInstance(ctx context.Context, instanceID str
 	d.maybeBroadcastClaudeStatus(ctx)
 
 	baseEnv, _ := d.svc.BuildBaseEnvironment(ctx)
-	cmd := exec.CommandContext(flowCtx, binPath, "auth", "login")
-	agentsvc.HideCmdWindow(cmd)
+	cmd := childproc.Command(flowCtx, binPath, "auth", "login")
 	cmd.Env = BuildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -182,8 +181,7 @@ func (d *Driver) LogoutClaudeForInstance(ctx context.Context, instanceID string)
 	if binPath != "" {
 		baseEnv, _ := d.svc.BuildBaseEnvironment(ctx)
 		cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		cmd := exec.CommandContext(cmdCtx, binPath, "auth", "logout")
-		agentsvc.HideCmdWindow(cmd)
+		cmd := childproc.Command(cmdCtx, binPath, "auth", "logout")
 		cmd.Env = BuildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
 		_ = cmd.Run()
 		cancel()

@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/childproc"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
@@ -198,20 +198,18 @@ func indentJSON(text string) string {
 }
 
 // botShell prepares a shell command of a bot in the folder all bots share.
-func (s *Service) botShell(ctx context.Context, command string) (*exec.Cmd, error) {
+func (s *Service) botShell(ctx context.Context, command string) (*childproc.Cmd, error) {
 	name, args := "/bin/sh", []string{"-c", command}
 	if runtime.GOOS == "windows" {
 		name, args = firstNonEmptyString(os.Getenv("COMSPEC"), "cmd.exe"), []string{"/d", "/s", "/c", command}
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
-	hideCmdWindow(cmd)
+	cmd := childproc.Command(ctx, name, args...)
 	dir, err := s.bots.files.ensureWorkspace()
 	if err != nil {
 		return nil, err
 	}
 	cmd.Dir = dir
 	cmd.Env, _ = s.buildBaseEnvironment(ctx)
-	cmd.WaitDelay = 2 * time.Second
 	return cmd, nil
 }
 

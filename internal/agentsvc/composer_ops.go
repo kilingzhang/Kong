@@ -558,7 +558,8 @@ func normalizeMentionInputs(raw []agentproto.MentionInput) []agentproto.MentionI
 // and hands back via plan_enter, while keeping UI bubbles clean (opts.Prompt unchanged).
 func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt string) string {
 	orc := sess.Schedulers.Orchestrator
-	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") {
+	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") ||
+		turnOriginForPrompt(userPrompt, false) != TurnOriginUser {
 		return userPrompt
 	}
 	return schedulerContextOpenTag + "\n" +

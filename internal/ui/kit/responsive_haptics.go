@@ -170,7 +170,6 @@ const (
 	GestureSheetDismissDist     = float32(110)
 	GestureSheetExpandThreshold = float32(44)
 	GestureHeaderSwipeStep      = float32(44)
-	GestureSettingsEdgeWidth    = float32(28)
 	// GestureMouseEdgeWidth is the mouse edge-back handle at phone width. A
 	// mouse press belongs to the element under the pointer, so unlike a touch
 	// pan this handle takes every press it covers; it stays inside the page's

@@ -5,12 +5,13 @@ package kongd
 import (
 	"context"
 	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/childproc"
 )
 
 // listeningLocalPorts returns the unprivileged TCP ports that answer on this
@@ -28,14 +29,13 @@ func listeningLocalPorts(ctx context.Context) []int {
 			}
 		}
 	case "windows":
-		cmd := exec.CommandContext(ctx, "netstat", "-an")
-		hideConsole(cmd)
+		cmd := childproc.Command(ctx, "netstat", "-an")
 		if raw, err := cmd.Output(); err == nil {
 			ports = parseNetstatListeners(string(raw))
 		}
 	default:
 		// lsof exits 1 when some process cannot be inspected; its output holds.
-		raw, _ := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn").Output()
+		raw, _ := childproc.Command(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn").Output()
 		ports = parseLsofListeners(string(raw))
 	}
 	slices.Sort(ports)

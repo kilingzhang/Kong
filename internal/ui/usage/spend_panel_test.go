@@ -77,7 +77,7 @@ func newSpendPanelHarness(t *testing.T, dark, compact bool, locale string, accou
 				u.renderUsageLimitsSection(c, th, p, tx, compact)
 			})
 		})
-	}, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	}, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}, Dark: dark})
 	tt.Frame()
 	return spendPanelHarness{u: u, tt: tt}
 }
@@ -194,9 +194,9 @@ func TestSpendCapPanelShowsAmountAndCapVerdict(t *testing.T) {
 	}
 }
 
-// An account without a cap has no percentage, bar or pace: the panel lists
-// the accounts and what each spent, and a row opens the account details.
-func TestUnlimitedSpendPanelListsAccountsInsteadOfABar(t *testing.T) {
+// An account without a cap has no percentage, bar or pace: its line says what
+// was spent, and opens the account details.
+func TestUnlimitedSpendHasNoBar(t *testing.T) {
 	acct := spendAccount("dev@example.com", kongproto.SpendCap{
 		Unit: kongproto.SpendUnitUsd, Limit: "unlimited", Used: "12.3456789", Unlimited: true, Reached: spendBool(false),
 	}, 100)
@@ -209,24 +209,25 @@ func TestUnlimitedSpendPanelListsAccountsInsteadOfABar(t *testing.T) {
 		[]string{"%"},
 	)
 	if hs.u.LimitPopoverOpen {
-		t.Fatalf("popover opened before the account row was clicked")
+		t.Fatalf("popover opened before the line was clicked")
 	}
 	writeSpendPanelPNG(t, "spend-desktop-dark-unlimited", hs.tt)
 
-	if err := hs.tt.Click(masked + " $12.34"); err != nil {
-		t.Fatalf("click account row: %v", err)
+	if err := hs.tt.Click("Monthly spend limit $12.34"); err != nil {
+		t.Fatalf("click the line: %v", err)
 	}
 	hs.tt.Frame()
 	if !hs.u.LimitPopoverOpen {
-		t.Fatalf("account row did not open the details popover")
+		t.Fatalf("the line did not open the details popover")
 	}
 	requireSpendTexts(t, hs.tt, []string{"Spent", "Limit"}, []string{"100% left"})
 	writeSpendPanelPNG(t, "spend-desktop-dark-unlimited-popover", hs.tt)
 }
 
-// Accounts pooled into one window add their spend. A cap that only some of
-// them have is not a cap for the window, so the total is shown as spent.
-func TestUnlimitedSpendPanelSumsPooledAccounts(t *testing.T) {
+// Every account has its own card, and the details of a limit say what all
+// accounts with it have spent together. A cap that only some of them have is
+// not a cap for all, so the total is shown as spent.
+func TestLimitDetailsSumTheAccounts(t *testing.T) {
 	peer := spendAccount("game@example.com", kongproto.SpendCap{
 		Unit: kongproto.SpendUnitUsd, Limit: "unlimited", Used: "1", Unlimited: true, Reached: spendBool(false),
 	}, 100)
@@ -242,15 +243,27 @@ func TestUnlimitedSpendPanelSumsPooledAccounts(t *testing.T) {
 	hs.u.host.(*fakeHost).serverLabels["peer"] = "Game"
 	hs.tt.Frame()
 	requireSpendTexts(t, hs.tt,
-		[]string{"$13.34", "spent", "Unlimited", kongproto.MaskEmail("dev@example.com"), "$12.34", kongproto.MaskEmail("game@example.com"), "$1.00"},
-		[]string{"%"},
+		[]string{"spent", "Unlimited", kongproto.MaskEmail("dev@example.com"), "$12.34", kongproto.MaskEmail("game@example.com"), "$1.00"},
+		[]string{"%", "$13.34"},
 	)
+	if err := hs.tt.Click("Monthly spend limit $1.00"); err != nil {
+		t.Fatal(err)
+	}
+	hs.tt.Frame()
+	together := false
+	for _, text := range hs.tt.Texts() {
+		together = together || strings.Contains(text, "$13.34")
+	}
+	if !together {
+		t.Fatalf("the details do not add up the accounts: %v", hs.tt.Texts())
+	}
+	requireSpendTexts(t, hs.tt, []string{"2 accounts together", "Game"}, []string{"%"})
 	writeSpendPanelPNG(t, "spend-desktop-light-unlimited-pooled", hs.tt)
 }
 
-// The phone panel keeps the amount as the headline and stacks the accounts
-// under it. The words around the amount come from the message catalog, so a
-// language that puts them after the amount keeps its word order.
+// On a phone the line keeps the amount and leaves the percentage to its bar
+// and the details. The words around the amount come from the message catalog,
+// so a language that puts them after the amount keeps its word order.
 func TestSpendPanelOnPhoneInChinese(t *testing.T) {
 	acct := spendAccount("dev@example.com", kongproto.SpendCap{
 		Unit: kongproto.SpendUnitUsd, Limit: "20.00", Used: "12.00", Reached: spendBool(false),
@@ -259,8 +272,13 @@ func TestSpendPanelOnPhoneInChinese(t *testing.T) {
 		kit.LocalServerID: {HostID: kit.LocalServerID, Accounts: []kongproto.ProviderAccountLimits{acct}},
 	})
 	requireSpendTexts(t, hs.tt,
-		[]string{"月度消费上限", "$12.00", "/ 上限 $20.00", "剩余 40%"},
+		[]string{"月度消费上限", "$12.00", "/ 上限 $20.00"},
 		[]string{"Monthly"},
 	)
+	if err := hs.tt.Click("月度消费上限 $12.00"); err != nil {
+		t.Fatal(err)
+	}
+	hs.tt.Frame()
+	requireSpendTexts(t, hs.tt, []string{"剩余 40%"}, nil)
 	writeSpendPanelPNG(t, "spend-phone-dark-zh-capped", hs.tt)
 }

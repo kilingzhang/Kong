@@ -27,7 +27,8 @@ func (s *Controller) RenderUtilities(c *ui.Context, t *ui.Theme, p kit.Palette) 
 		return ui.Box(c.Key(key)).Absolute().Right(5).Size(6, 6).Radius(3).Background(col).IgnoreInput(true)
 	}
 	button := func(u utility, more func()) ui.Element {
-		btn := ui.ButtonBase(c.Key(u.key)).Size(size, size).Shrink(0).Radius(radius).Center().Label(u.label).Tooltip(u.label)
+		btn := ui.ButtonBase(c.Key(u.key)).Size(size, size).Shrink(0).Radius(radius).Center().Label(u.label)
+		kit.TooltipBeside(c, btn, u.label)
 		if btn.Pressed() || u.open {
 			btn.Background(p.Pressed)
 		} else if kit.TouchHover(c, btn) {

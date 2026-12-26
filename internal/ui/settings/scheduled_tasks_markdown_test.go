@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -24,6 +23,15 @@ func (h *scheduledTaskMarkdownHost) RenderAgentMarkdown(c *ui.Context, opts Agen
 	return ui.Text(c, "MD:"+opts.Source).FontSize(11)
 }
 
+// schedulesPageTester draws the page of the scheduled tasks as wide as w.
+func schedulesPageTester(s *Controller, w int) *ui.Tester {
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.RenderScheduledTasksPage(c, kit.Colors(c.Theme().Dark), ScheduledTasksPageArgs{HeaderH: 44, W: float32(w)})
+	}, w, 800)
+	tt.Frame()
+	return tt
+}
+
 func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 	const (
 		rawTitle = "**Ship** `v2`"
@@ -31,7 +39,6 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 	)
 	host := &scheduledTaskMarkdownHost{fakeHost: newFakeHost()}
 	ctrl := New(host)
-	ctrl.SchedTasks.BusyTaskKeys = make(map[string]bool)
 	task := agentproto.ScheduledTask{
 		ID:        "task-md",
 		Title:     rawTitle,
@@ -45,11 +52,8 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 		LastRunStatus: agentproto.ScheduledRunStatusNever,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ctrl.renderScheduledTaskRow(c, p, ctrl.host.Tx(c), kit.LocalServerID, task, "UTC", time.Now())
-	}, 760, 420)
-	tester.Frame()
+	host.schedTasks = map[string]ScheduledTasksServerSnapshot{kit.LocalServerID: {Loaded: true, TimeZone: "UTC", Tasks: []agentproto.ScheduledTask{task}}}
+	tester := schedulesPageTester(ctrl, 1100)
 
 	var titleCall bool
 	for _, call := range host.calls {
@@ -57,7 +61,7 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 			continue
 		}
 		titleCall = true
-		if !call.Title || call.FontSize != kit.FontReading || call.FontWeight != 600 ||
+		if !call.Title || call.FontSize != kit.FontBody || call.FontWeight != kit.WeightMedium ||
 			call.MaxLines != 1 || !call.ToneOverride {
 			t.Fatalf("task title must keep its title scale through Markdown: %+v", call)
 		}
@@ -94,8 +98,11 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 		t.Fatalf("run-now toast must use the cleaned task title: %v", host.toasts)
 	}
 
-	if err := tester.Click(tx.SchedTaskDeleteAction()); err != nil {
-		t.Fatalf("click delete: %v", err)
+	if err := tester.Click(tx.SchedTaskMoreActions()); err != nil {
+		t.Fatalf("open the menu: %v", err)
+	}
+	if err := tester.ChooseMenuItem(tx.SchedTaskDeleteAction()); err != nil {
+		t.Fatalf("choose delete of %v: %v", tester.Menu(), err)
 	}
 	if ctrl.SchedTasks.DeleteTitle != clean {
 		t.Fatalf("delete dialog title = %q, want %q", ctrl.SchedTasks.DeleteTitle, clean)
@@ -114,7 +121,6 @@ func TestScheduledTaskRowPromptPreviewHidesSessionReferenceWireText(t *testing.T
 	)
 	host := &scheduledTaskMarkdownHost{fakeHost: newFakeHost()}
 	ctrl := New(host)
-	ctrl.SchedTasks.BusyTaskKeys = make(map[string]bool)
 	task := agentproto.ScheduledTask{
 		ID:        "task-ref",
 		Title:     "Daily check",
@@ -128,29 +134,19 @@ func TestScheduledTaskRowPromptPreviewHidesSessionReferenceWireText(t *testing.T
 		LastRunStatus: agentproto.ScheduledRunStatusNever,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(c.Theme().Dark)
-		ctrl.renderScheduledTaskRow(c, p, ctrl.host.Tx(c), kit.LocalServerID, task, "UTC", time.Now())
-	}, 760, 420)
-	tester.Frame()
+	host.schedTasks = map[string]ScheduledTasksServerSnapshot{kit.LocalServerID: {Loaded: true, TimeZone: "UTC", Tasks: []agentproto.ScheduledTask{task}}}
+	tester := schedulesPageTester(ctrl, 1100)
 
-	var preview string
 	for _, call := range host.calls {
 		if strings.Contains(call.Source, "session_reference") || strings.Contains(call.Source, "session_id") {
 			t.Fatalf("scheduled task preview leaked wire text: %q", call.Source)
 		}
-		if strings.Contains(call.Source, "排查设备卡死") {
-			preview = call.Source
-		}
 	}
-	if preview != want {
-		t.Fatalf("prompt preview = %q, want %q", preview, want)
+	if !tester.HasText(want) {
+		t.Fatalf("no prompt preview %q in %v", want, tester.Texts())
 	}
 	if tester.HasText("session_reference") || tester.HasText("session_id") {
 		t.Fatal("rendered scheduled task row leaked reference wire text")
-	}
-	if !tester.HasText("排查设备卡死") {
-		t.Fatal("rendered scheduled task row does not show the referenced session title")
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, "scheduled-task-session-reference.png"))

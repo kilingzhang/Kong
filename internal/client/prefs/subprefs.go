@@ -263,6 +263,9 @@ type UsagePreferences struct {
 	WindowDays      int      `json:"windowDays,omitempty"`
 	BreakdownTab    string   `json:"breakdownTab,omitempty"`
 	HiddenProviders []string `json:"hiddenProviders,omitempty"`
+	// MagpieHosts are the servers that had a Magpie when they last answered. It
+	// is no setting, and stays on this device.
+	MagpieHosts []string `json:"magpieHosts,omitempty"`
 }
 
 func DefaultUsagePreferences() UsagePreferences {
@@ -279,6 +282,8 @@ func (p *UsagePreferences) Normalize() {
 		p.Metric = "cost"
 	case "tokens":
 		p.Metric = "tokens"
+	case "magpie":
+		p.Metric = "magpie"
 	default:
 		p.Metric = "limits"
 	}

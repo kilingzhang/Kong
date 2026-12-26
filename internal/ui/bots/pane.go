@@ -43,7 +43,7 @@ func (ctl *Controller) RenderPane(c *ui.Context, p kit.Palette, args PaneArgs) {
 	if !still {
 		open = row.AnimateTo("profile", target, kit.MotionNavPushAnimForMode(kit.MotionContextMode(c)))
 	}
-	beside := args.Width <= 0 || args.Width >= chatBeside+ProfileWidth
+	beside := args.Width <= 0 || args.Width >= chatBeside+leastProfileWidth
 	width := ctl.profileWidth(args, beside)
 	if !still {
 		width = row.AnimateTo("profile-width", width, kit.MotionNavPushAnimForMode(kit.MotionContextMode(c)))
@@ -80,8 +80,8 @@ func (ctl *Controller) RenderPane(c *ui.Context, p kit.Palette, args PaneArgs) {
 }
 
 // profileWidth is how wide the profile is: wider with a routine or a session
-// detail, and a little wider with the sessions list, as far as the window has
-// the room.
+// detail, as far as the window has the room. Its tabs are of one width, so that
+// nothing moves when the user switches between them.
 func (ctl *Controller) profileWidth(args PaneArgs, beside bool) float32 {
 	e, ok := ctl.host.Bots().FindByChat(args.Chat)
 	if !ok {
@@ -92,13 +92,8 @@ func (ctl *Controller) profileWidth(args PaneArgs, beside bool) float32 {
 	switch {
 	case st.routineID != "":
 		want = routineWidth
-	case st.edit == nil && st.profileTab == profileTabSessions && st.workDetailID != "":
+	case st.edit == nil && st.showsWork():
 		want = routineWidth
-	case st.edit == nil && st.profileTab == profileTabSessions:
-		want = sessionListWidth
-	}
-	if want == ProfileWidth {
-		return ProfileWidth
 	}
 	room := args.Width - 48
 	if beside {
@@ -107,7 +102,7 @@ func (ctl *Controller) profileWidth(args PaneArgs, beside bool) float32 {
 	if args.Width <= 0 {
 		room = want
 	}
-	return min(want, max(ProfileWidth, room))
+	return min(want, max(leastProfileWidth, room))
 }
 
 func (ctl *Controller) renderHeader(c *ui.Context, p kit.Palette, args PaneArgs) {
@@ -242,7 +237,7 @@ func (ctl *Controller) usedScreen(e agentchat.BotEntry) (agentproto.BotScreen, b
 // renderPhoneProfile is the profile as a page from below, over the whole window.
 func (ctl *Controller) renderPhoneProfile(c *ui.Context, p kit.Palette) {
 	chat := ctl.host.ShownChat()
-	_, known := ctl.host.Bots().FindByChat(chat)
+	e, known := ctl.host.Bots().FindByChat(chat)
 	target := float32(0)
 	if ctl.profileOpen && known {
 		target = 1
@@ -260,10 +255,43 @@ func (ctl *Controller) renderPhoneProfile(c *ui.Context, p kit.Palette) {
 		}
 		vp := ctl.host.Viewport()
 		// The page itself takes the focus, so no field brings up the keyboard.
-		page.Modal().TabStop(false).FocusRing(false).Background(p.Canvas).Translate(0, winH*(1-at)).Padding(kit.PhoneTopSafeInset(vp, kit.PlatformDesktop), vp.SafeRight, 0, vp.SafeLeft)
+		page.Modal().TabStop(false).FocusRing(false).Translate(0, winH*(1-at))
+		st, tx := ctl.page(e), ctl.host.Tx(c)
+		inside := func(el ui.Element) ui.Element {
+			return el.Background(p.Canvas).Padding(kit.PhoneTopSafeInset(vp, kit.PlatformDesktop), vp.SafeRight, 0, vp.SafeLeft)
+		}
 		page.Children(func() {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() { ctl.SetProfileOpen(false) })
-			ui.Box(c).Grow(1).FillWidth().FillHeight().Children(func() { ctl.RenderProfile(c, p, chat) })
+			// A swipe to the right goes back one page, and from the Bot itself
+			// to its chat.
+			shows := st.shows()
+			front := inside(ui.Box(c.Key("bot-phone-page-" + pageKey(e) + "/" + shows)).Fill().ZIndex(1))
+			swipe := kit.BackSwipe{Offset: &ctl.profileSwipe}
+			x, back := float32(0), false
+			if !ctl.changedLook(e, st) {
+				x, back = swipe.Follow(c, front)
+			}
+			front.Children(func() {
+				ui.Box(c).Grow(1).FillWidth().FillHeight().Children(func() { ctl.RenderProfile(c, p, chat) })
+			})
+			var under func()
+			if shows != "" {
+				under = func() {
+					inside(ui.Box(c).Fill()).Children(func() {
+						ui.Box(c).Grow(1).FillWidth().FillHeight().Children(func() { ctl.renderBefore(c, p, tx, e, st) })
+					})
+				}
+			}
+			swipe.Beneath(c, "bot-phone-page", x, under)
+			if !back {
+				return
+			}
+			kit.PlayTouchHapticLight(c)
+			if !ctl.stepBack(tx, st) {
+				ctl.SetProfileOpen(false)
+				page.Jump("up", 0)
+			}
+			c.Invalidate()
 		})
 	})
 }

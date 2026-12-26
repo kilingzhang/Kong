@@ -254,11 +254,11 @@ func (msgs Messages) RunElsewhereMenu() string {
 	return Catalog.Format(msgs.locale, "runElsewhereMenu", nil)
 }
 
-// RunElsewhereFilesHere says "Where the files are. Fastest."
+// RunElsewhereFilesHere says "Has the files, fastest"
 // in the language the app shows.
 func RunElsewhereFilesHere() string { return In(i18n.Locale()).RunElsewhereFilesHere() }
 
-// RunElsewhereFilesHere says "Where the files are. Fastest."
+// RunElsewhereFilesHere says "Has the files, fastest"
 // in the language of msgs.
 func (msgs Messages) RunElsewhereFilesHere() string {
 	return Catalog.Format(msgs.locale, "runElsewhereFilesHere", nil)
@@ -304,11 +304,11 @@ func (msgs Messages) RunElsewhereLetKongPick() string {
 	return Catalog.Format(msgs.locale, "runElsewhereLetKongPick", nil)
 }
 
-// RunElsewhereLetKongPickHint says "An online device with the labels you choose."
+// RunElsewhereLetKongPickHint says "By labels and hardware"
 // in the language the app shows.
 func RunElsewhereLetKongPickHint() string { return In(i18n.Locale()).RunElsewhereLetKongPickHint() }
 
-// RunElsewhereLetKongPickHint says "An online device with the labels you choose."
+// RunElsewhereLetKongPickHint says "By labels and hardware"
 // in the language of msgs.
 func (msgs Messages) RunElsewhereLetKongPickHint() string {
 	return Catalog.Format(msgs.locale, "runElsewhereLetKongPickHint", nil)
@@ -21776,30 +21776,6 @@ func (msgs Messages) UsageLimitsCreditsLabel() string {
 	return Catalog.Format(msgs.locale, "usageLimitsCreditsLabel", nil)
 }
 
-// UsageLimitsCreditsBadge says "{amount} credits"
-// in the language the app shows.
-func UsageLimitsCreditsBadge(amount string) string {
-	return In(i18n.Locale()).UsageLimitsCreditsBadge(amount)
-}
-
-// UsageLimitsCreditsBadge says "{amount} credits"
-// in the language of msgs.
-func (msgs Messages) UsageLimitsCreditsBadge(amount string) string {
-	return Catalog.Format(msgs.locale, "usageLimitsCreditsBadge", map[string]any{"amount": amount})
-}
-
-// UsageLimitsCreditsBadgeCompact says "{amount} cr"
-// in the language the app shows.
-func UsageLimitsCreditsBadgeCompact(amount string) string {
-	return In(i18n.Locale()).UsageLimitsCreditsBadgeCompact(amount)
-}
-
-// UsageLimitsCreditsBadgeCompact says "{amount} cr"
-// in the language of msgs.
-func (msgs Messages) UsageLimitsCreditsBadgeCompact(amount string) string {
-	return Catalog.Format(msgs.locale, "usageLimitsCreditsBadgeCompact", map[string]any{"amount": amount})
-}
-
 // UsageLimitsCreditsUnlimited says "Unlimited"
 // in the language the app shows.
 func UsageLimitsCreditsUnlimited() string { return In(i18n.Locale()).UsageLimitsCreditsUnlimited() }
@@ -21808,18 +21784,6 @@ func UsageLimitsCreditsUnlimited() string { return In(i18n.Locale()).UsageLimits
 // in the language of msgs.
 func (msgs Messages) UsageLimitsCreditsUnlimited() string {
 	return Catalog.Format(msgs.locale, "usageLimitsCreditsUnlimited", nil)
-}
-
-// UsageLimitsCreditsUnlimitedBadge says "Unlimited credits"
-// in the language the app shows.
-func UsageLimitsCreditsUnlimitedBadge() string {
-	return In(i18n.Locale()).UsageLimitsCreditsUnlimitedBadge()
-}
-
-// UsageLimitsCreditsUnlimitedBadge says "Unlimited credits"
-// in the language of msgs.
-func (msgs Messages) UsageLimitsCreditsUnlimitedBadge() string {
-	return Catalog.Format(msgs.locale, "usageLimitsCreditsUnlimitedBadge", nil)
 }
 
 // UsageLimitsNextRefill says "↻ +{pct}% in {dur}"
@@ -21854,196 +21818,424 @@ func (msgs Messages) UsageLimitsZeroCap() string {
 	return Catalog.Format(msgs.locale, "usageLimitsZeroCap", nil)
 }
 
-// UsageHubsMenu says "CLIProxy hubs…"
+// UsageMagpieDevices says "Devices"
 // in the language the app shows.
-func UsageHubsMenu() string { return In(i18n.Locale()).UsageHubsMenu() }
+func UsageMagpieDevices() string { return In(i18n.Locale()).UsageMagpieDevices() }
 
-// UsageHubsMenu says "CLIProxy hubs…"
+// UsageMagpieDevices says "Devices"
 // in the language of msgs.
-func (msgs Messages) UsageHubsMenu() string {
-	return Catalog.Format(msgs.locale, "usageHubsMenu", nil)
+func (msgs Messages) UsageMagpieDevices() string {
+	return Catalog.Format(msgs.locale, "usageMagpieDevices", nil)
 }
 
-// UsageHubsTitle says "CLIProxyAPI hubs"
+// UsageMagpieRunning says "Running · {version}"
 // in the language the app shows.
-func UsageHubsTitle() string { return In(i18n.Locale()).UsageHubsTitle() }
+func UsageMagpieRunning(version string) string { return In(i18n.Locale()).UsageMagpieRunning(version) }
 
-// UsageHubsTitle says "CLIProxyAPI hubs"
+// UsageMagpieRunning says "Running · {version}"
 // in the language of msgs.
-func (msgs Messages) UsageHubsTitle() string {
-	return Catalog.Format(msgs.locale, "usageHubsTitle", nil)
+func (msgs Messages) UsageMagpieRunning(version string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieRunning", map[string]any{"version": version})
 }
 
-// UsageHubsSubtitle says "Show quota windows for every account pooled on each hub."
+// UsageMagpieStopped says "Magpie is not running"
 // in the language the app shows.
-func UsageHubsSubtitle() string { return In(i18n.Locale()).UsageHubsSubtitle() }
+func UsageMagpieStopped() string { return In(i18n.Locale()).UsageMagpieStopped() }
 
-// UsageHubsSubtitle says "Show quota windows for every account pooled on each hub."
+// UsageMagpieStopped says "Magpie is not running"
 // in the language of msgs.
-func (msgs Messages) UsageHubsSubtitle() string {
-	return Catalog.Format(msgs.locale, "usageHubsSubtitle", nil)
+func (msgs Messages) UsageMagpieStopped() string {
+	return Catalog.Format(msgs.locale, "usageMagpieStopped", nil)
 }
 
-// UsageHubsEmpty says "No hubs configured."
+// UsageMagpieReading says "Reading…"
 // in the language the app shows.
-func UsageHubsEmpty() string { return In(i18n.Locale()).UsageHubsEmpty() }
+func UsageMagpieReading() string { return In(i18n.Locale()).UsageMagpieReading() }
 
-// UsageHubsEmpty says "No hubs configured."
+// UsageMagpieReading says "Reading…"
 // in the language of msgs.
-func (msgs Messages) UsageHubsEmpty() string {
-	return Catalog.Format(msgs.locale, "usageHubsEmpty", nil)
+func (msgs Messages) UsageMagpieReading() string {
+	return Catalog.Format(msgs.locale, "usageMagpieReading", nil)
 }
 
-// UsageHubsAddTitle says "Add a CLIProxyAPI hub"
+// UsageMagpieNotFound says "No Magpie found"
 // in the language the app shows.
-func UsageHubsAddTitle() string { return In(i18n.Locale()).UsageHubsAddTitle() }
+func UsageMagpieNotFound() string { return In(i18n.Locale()).UsageMagpieNotFound() }
 
-// UsageHubsAddTitle says "Add a CLIProxyAPI hub"
+// UsageMagpieNotFound says "No Magpie found"
 // in the language of msgs.
-func (msgs Messages) UsageHubsAddTitle() string {
-	return Catalog.Format(msgs.locale, "usageHubsAddTitle", nil)
+func (msgs Messages) UsageMagpieNotFound() string {
+	return Catalog.Format(msgs.locale, "usageMagpieNotFound", nil)
 }
 
-// UsageHubsAddURL says "Hub URL"
+// UsageMagpieSilent says "Nothing answers at {address}"
 // in the language the app shows.
-func UsageHubsAddURL() string { return In(i18n.Locale()).UsageHubsAddURL() }
+func UsageMagpieSilent(address string) string { return In(i18n.Locale()).UsageMagpieSilent(address) }
 
-// UsageHubsAddURL says "Hub URL"
+// UsageMagpieSilent says "Nothing answers at {address}"
 // in the language of msgs.
-func (msgs Messages) UsageHubsAddURL() string {
-	return Catalog.Format(msgs.locale, "usageHubsAddURL", nil)
+func (msgs Messages) UsageMagpieSilent(address string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieSilent", map[string]any{"address": address})
 }
 
-// UsageHubsAddKey says "Management key"
+// UsageMagpieOther says "{address} is not a Magpie"
 // in the language the app shows.
-func UsageHubsAddKey() string { return In(i18n.Locale()).UsageHubsAddKey() }
+func UsageMagpieOther(address string) string { return In(i18n.Locale()).UsageMagpieOther(address) }
 
-// UsageHubsAddKey says "Management key"
+// UsageMagpieOther says "{address} is not a Magpie"
 // in the language of msgs.
-func (msgs Messages) UsageHubsAddKey() string {
-	return Catalog.Format(msgs.locale, "usageHubsAddKey", nil)
+func (msgs Messages) UsageMagpieOther(address string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieOther", map[string]any{"address": address})
 }
 
-// UsageHubsAddLabel says "Label (optional)"
+// UsageMagpieNeedsKey says "Magpie asks for a gateway key"
 // in the language the app shows.
-func UsageHubsAddLabel() string { return In(i18n.Locale()).UsageHubsAddLabel() }
+func UsageMagpieNeedsKey() string { return In(i18n.Locale()).UsageMagpieNeedsKey() }
 
-// UsageHubsAddLabel says "Label (optional)"
+// UsageMagpieNeedsKey says "Magpie asks for a gateway key"
 // in the language of msgs.
-func (msgs Messages) UsageHubsAddLabel() string {
-	return Catalog.Format(msgs.locale, "usageHubsAddLabel", nil)
+func (msgs Messages) UsageMagpieNeedsKey() string {
+	return Catalog.Format(msgs.locale, "usageMagpieNeedsKey", nil)
 }
 
-// UsageHubsAddLabelHint says "Defaults to the hub's host name"
+// UsageMagpieWrongKey says "Magpie refused the gateway key"
 // in the language the app shows.
-func UsageHubsAddLabelHint() string { return In(i18n.Locale()).UsageHubsAddLabelHint() }
+func UsageMagpieWrongKey() string { return In(i18n.Locale()).UsageMagpieWrongKey() }
 
-// UsageHubsAddLabelHint says "Defaults to the hub's host name"
+// UsageMagpieWrongKey says "Magpie refused the gateway key"
 // in the language of msgs.
-func (msgs Messages) UsageHubsAddLabelHint() string {
-	return Catalog.Format(msgs.locale, "usageHubsAddLabelHint", nil)
+func (msgs Messages) UsageMagpieWrongKey() string {
+	return Catalog.Format(msgs.locale, "usageMagpieWrongKey", nil)
 }
 
-// UsageHubsAddBtn says "Add hub"
+// UsageMagpieLooking says "Looking for Magpie…"
 // in the language the app shows.
-func UsageHubsAddBtn() string { return In(i18n.Locale()).UsageHubsAddBtn() }
+func UsageMagpieLooking() string { return In(i18n.Locale()).UsageMagpieLooking() }
 
-// UsageHubsAddBtn says "Add hub"
+// UsageMagpieLooking says "Looking for Magpie…"
 // in the language of msgs.
-func (msgs Messages) UsageHubsAddBtn() string {
-	return Catalog.Format(msgs.locale, "usageHubsAddBtn", nil)
+func (msgs Messages) UsageMagpieLooking() string {
+	return Catalog.Format(msgs.locale, "usageMagpieLooking", nil)
 }
 
-// UsageHubsRemoveBtn says "Remove"
+// UsageMagpieAddress says "Magpie address"
 // in the language the app shows.
-func UsageHubsRemoveBtn() string { return In(i18n.Locale()).UsageHubsRemoveBtn() }
+func UsageMagpieAddress() string { return In(i18n.Locale()).UsageMagpieAddress() }
 
-// UsageHubsRemoveBtn says "Remove"
+// UsageMagpieAddress says "Magpie address"
 // in the language of msgs.
-func (msgs Messages) UsageHubsRemoveBtn() string {
-	return Catalog.Format(msgs.locale, "usageHubsRemoveBtn", nil)
+func (msgs Messages) UsageMagpieAddress() string {
+	return Catalog.Format(msgs.locale, "usageMagpieAddress", nil)
 }
 
-// UsageHubsRemoveConfirm says "Remove {label}?"
+// UsageMagpieAddressHint says "Kong finds a Magpie on the same device by itself. Set an address only when yours runs elsewhere, such as in Docker or…"
 // in the language the app shows.
-func UsageHubsRemoveConfirm(label string) string {
-	return In(i18n.Locale()).UsageHubsRemoveConfirm(label)
+func UsageMagpieAddressHint() string { return In(i18n.Locale()).UsageMagpieAddressHint() }
+
+// UsageMagpieAddressHint says "Kong finds a Magpie on the same device by itself. Set an address only when yours runs elsewhere, such as in Docker or…"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieAddressHint() string {
+	return Catalog.Format(msgs.locale, "usageMagpieAddressHint", nil)
 }
 
-// UsageHubsRemoveConfirm says "Remove {label}?"
+// UsageMagpieAddressField says "Address"
+// in the language the app shows.
+func UsageMagpieAddressField() string { return In(i18n.Locale()).UsageMagpieAddressField() }
+
+// UsageMagpieAddressField says "Address"
 // in the language of msgs.
-func (msgs Messages) UsageHubsRemoveConfirm(label string) string {
-	return Catalog.Format(msgs.locale, "usageHubsRemoveConfirm", map[string]any{"label": label})
+func (msgs Messages) UsageMagpieAddressField() string {
+	return Catalog.Format(msgs.locale, "usageMagpieAddressField", nil)
 }
 
-// UsageHubsRemoveDesc says "The hub's management key is deleted from this device. Its accounts leave the Limits view; the hub itself is untouched."
+// UsageMagpieAddressAuto says "Automatic, {address}"
 // in the language the app shows.
-func UsageHubsRemoveDesc() string { return In(i18n.Locale()).UsageHubsRemoveDesc() }
-
-// UsageHubsRemoveDesc says "The hub's management key is deleted from this device. Its accounts leave the Limits view; the hub itself is untouched."
-// in the language of msgs.
-func (msgs Messages) UsageHubsRemoveDesc() string {
-	return Catalog.Format(msgs.locale, "usageHubsRemoveDesc", nil)
+func UsageMagpieAddressAuto(address string) string {
+	return In(i18n.Locale()).UsageMagpieAddressAuto(address)
 }
 
-// UsageHubsRemoveConfirmBtn says "Remove hub"
-// in the language the app shows.
-func UsageHubsRemoveConfirmBtn() string { return In(i18n.Locale()).UsageHubsRemoveConfirmBtn() }
-
-// UsageHubsRemoveConfirmBtn says "Remove hub"
+// UsageMagpieAddressAuto says "Automatic, {address}"
 // in the language of msgs.
-func (msgs Messages) UsageHubsRemoveConfirmBtn() string {
-	return Catalog.Format(msgs.locale, "usageHubsRemoveConfirmBtn", nil)
+func (msgs Messages) UsageMagpieAddressAuto(address string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieAddressAuto", map[string]any{"address": address})
 }
 
-// UsageHubsSavedKey says "Key saved"
+// UsageMagpieAddressWrong says "Write the address like {address}"
 // in the language the app shows.
-func UsageHubsSavedKey() string { return In(i18n.Locale()).UsageHubsSavedKey() }
-
-// UsageHubsSavedKey says "Key saved"
-// in the language of msgs.
-func (msgs Messages) UsageHubsSavedKey() string {
-	return Catalog.Format(msgs.locale, "usageHubsSavedKey", nil)
+func UsageMagpieAddressWrong(address string) string {
+	return In(i18n.Locale()).UsageMagpieAddressWrong(address)
 }
 
-// UsageHubsDisabledTag says "Disabled"
-// in the language the app shows.
-func UsageHubsDisabledTag() string { return In(i18n.Locale()).UsageHubsDisabledTag() }
-
-// UsageHubsDisabledTag says "Disabled"
+// UsageMagpieAddressWrong says "Write the address like {address}"
 // in the language of msgs.
-func (msgs Messages) UsageHubsDisabledTag() string {
-	return Catalog.Format(msgs.locale, "usageHubsDisabledTag", nil)
+func (msgs Messages) UsageMagpieAddressWrong(address string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieAddressWrong", map[string]any{"address": address})
 }
 
-// UsageHubsEnable says "Enable"
+// UsageMagpieKey says "Gateway key"
 // in the language the app shows.
-func UsageHubsEnable() string { return In(i18n.Locale()).UsageHubsEnable() }
+func UsageMagpieKey() string { return In(i18n.Locale()).UsageMagpieKey() }
 
-// UsageHubsEnable says "Enable"
+// UsageMagpieKey says "Gateway key"
 // in the language of msgs.
-func (msgs Messages) UsageHubsEnable() string {
-	return Catalog.Format(msgs.locale, "usageHubsEnable", nil)
+func (msgs Messages) UsageMagpieKey() string {
+	return Catalog.Format(msgs.locale, "usageMagpieKey", nil)
 }
 
-// UsageHubsDisable says "Disable"
+// UsageMagpieKeyHint says "Only if Magpie asks for one"
 // in the language the app shows.
-func UsageHubsDisable() string { return In(i18n.Locale()).UsageHubsDisable() }
+func UsageMagpieKeyHint() string { return In(i18n.Locale()).UsageMagpieKeyHint() }
 
-// UsageHubsDisable says "Disable"
+// UsageMagpieKeyHint says "Only if Magpie asks for one"
 // in the language of msgs.
-func (msgs Messages) UsageHubsDisable() string {
-	return Catalog.Format(msgs.locale, "usageHubsDisable", nil)
+func (msgs Messages) UsageMagpieKeyHint() string {
+	return Catalog.Format(msgs.locale, "usageMagpieKeyHint", nil)
 }
 
-// UsageHubsErrInvalid says "Enter a valid http:// or https:// hub URL and management key."
+// UsageMagpieKeyKept says "Saved. Type another one to replace it"
 // in the language the app shows.
-func UsageHubsErrInvalid() string { return In(i18n.Locale()).UsageHubsErrInvalid() }
+func UsageMagpieKeyKept() string { return In(i18n.Locale()).UsageMagpieKeyKept() }
 
-// UsageHubsErrInvalid says "Enter a valid http:// or https:// hub URL and management key."
+// UsageMagpieKeyKept says "Saved. Type another one to replace it"
 // in the language of msgs.
-func (msgs Messages) UsageHubsErrInvalid() string {
-	return Catalog.Format(msgs.locale, "usageHubsErrInvalid", nil)
+func (msgs Messages) UsageMagpieKeyKept() string {
+	return Catalog.Format(msgs.locale, "usageMagpieKeyKept", nil)
+}
+
+// UsageMagpieAutomatic says "Find automatically"
+// in the language the app shows.
+func UsageMagpieAutomatic() string { return In(i18n.Locale()).UsageMagpieAutomatic() }
+
+// UsageMagpieAutomatic says "Find automatically"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieAutomatic() string {
+	return Catalog.Format(msgs.locale, "usageMagpieAutomatic", nil)
+}
+
+// UsageMagpieRequests says "Requests"
+// in the language the app shows.
+func UsageMagpieRequests() string { return In(i18n.Locale()).UsageMagpieRequests() }
+
+// UsageMagpieRequests says "Requests"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieRequests() string {
+	return Catalog.Format(msgs.locale, "usageMagpieRequests", nil)
+}
+
+// UsageMagpieFailed says "Failed"
+// in the language the app shows.
+func UsageMagpieFailed() string { return In(i18n.Locale()).UsageMagpieFailed() }
+
+// UsageMagpieFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieFailed() string {
+	return Catalog.Format(msgs.locale, "usageMagpieFailed", nil)
+}
+
+// UsageMagpieRequestCount says "{count, plural, one {{shown} request} other {{shown} requests}}"
+// in the language the app shows.
+func UsageMagpieRequestCount(count int, shown string) string {
+	return In(i18n.Locale()).UsageMagpieRequestCount(count, shown)
+}
+
+// UsageMagpieRequestCount says "{count, plural, one {{shown} request} other {{shown} requests}}"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieRequestCount(count int, shown string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieRequestCount", map[string]any{"count": count, "shown": shown})
+}
+
+// UsageMagpieFailedCount says "{shown} failed"
+// in the language the app shows.
+func UsageMagpieFailedCount(shown string) string {
+	return In(i18n.Locale()).UsageMagpieFailedCount(shown)
+}
+
+// UsageMagpieFailedCount says "{shown} failed"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieFailedCount(shown string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieFailedCount", map[string]any{"shown": shown})
+}
+
+// UsageMagpieModels says "Models"
+// in the language the app shows.
+func UsageMagpieModels() string { return In(i18n.Locale()).UsageMagpieModels() }
+
+// UsageMagpieModels says "Models"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieModels() string {
+	return Catalog.Format(msgs.locale, "usageMagpieModels", nil)
+}
+
+// UsageMagpieProviders says "Providers"
+// in the language the app shows.
+func UsageMagpieProviders() string { return In(i18n.Locale()).UsageMagpieProviders() }
+
+// UsageMagpieProviders says "Providers"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieProviders() string {
+	return Catalog.Format(msgs.locale, "usageMagpieProviders", nil)
+}
+
+// UsageMagpieApps says "Apps"
+// in the language the app shows.
+func UsageMagpieApps() string { return In(i18n.Locale()).UsageMagpieApps() }
+
+// UsageMagpieApps says "Apps"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieApps() string {
+	return Catalog.Format(msgs.locale, "usageMagpieApps", nil)
+}
+
+// UsageMagpiePerHour says "{name} per hour"
+// in the language the app shows.
+func UsageMagpiePerHour(name string) string { return In(i18n.Locale()).UsageMagpiePerHour(name) }
+
+// UsageMagpiePerHour says "{name} per hour"
+// in the language of msgs.
+func (msgs Messages) UsageMagpiePerHour(name string) string {
+	return Catalog.Format(msgs.locale, "usageMagpiePerHour", map[string]any{"name": name})
+}
+
+// UsageMagpiePerDay says "{name} per day"
+// in the language the app shows.
+func UsageMagpiePerDay(name string) string { return In(i18n.Locale()).UsageMagpiePerDay(name) }
+
+// UsageMagpiePerDay says "{name} per day"
+// in the language of msgs.
+func (msgs Messages) UsageMagpiePerDay(name string) string {
+	return Catalog.Format(msgs.locale, "usageMagpiePerDay", map[string]any{"name": name})
+}
+
+// UsageMagpiePerWeek says "{name} per week"
+// in the language the app shows.
+func UsageMagpiePerWeek(name string) string { return In(i18n.Locale()).UsageMagpiePerWeek(name) }
+
+// UsageMagpiePerWeek says "{name} per week"
+// in the language of msgs.
+func (msgs Messages) UsageMagpiePerWeek(name string) string {
+	return Catalog.Format(msgs.locale, "usageMagpiePerWeek", map[string]any{"name": name})
+}
+
+// UsageMagpieBack says "Back"
+// in the language the app shows.
+func UsageMagpieBack() string { return In(i18n.Locale()).UsageMagpieBack() }
+
+// UsageMagpieBack says "Back"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieBack() string {
+	return Catalog.Format(msgs.locale, "usageMagpieBack", nil)
+}
+
+// UsageMagpieUnpick says "Stop showing only {name}"
+// in the language the app shows.
+func UsageMagpieUnpick(name string) string { return In(i18n.Locale()).UsageMagpieUnpick(name) }
+
+// UsageMagpieUnpick says "Stop showing only {name}"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieUnpick(name string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieUnpick", map[string]any{"name": name})
+}
+
+// UsageMagpieClickToOpen says "Click to look closer"
+// in the language the app shows.
+func UsageMagpieClickToOpen() string { return In(i18n.Locale()).UsageMagpieClickToOpen() }
+
+// UsageMagpieClickToOpen says "Click to look closer"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieClickToOpen() string {
+	return Catalog.Format(msgs.locale, "usageMagpieClickToOpen", nil)
+}
+
+// UsageMagpieOpenDay says "Open this day"
+// in the language the app shows.
+func UsageMagpieOpenDay() string { return In(i18n.Locale()).UsageMagpieOpenDay() }
+
+// UsageMagpieOpenDay says "Open this day"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieOpenDay() string {
+	return Catalog.Format(msgs.locale, "usageMagpieOpenDay", nil)
+}
+
+// UsageMagpieOpenWeek says "Open this week"
+// in the language the app shows.
+func UsageMagpieOpenWeek() string { return In(i18n.Locale()).UsageMagpieOpenWeek() }
+
+// UsageMagpieOpenWeek says "Open this week"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieOpenWeek() string {
+	return Catalog.Format(msgs.locale, "usageMagpieOpenWeek", nil)
+}
+
+// UsageMagpieNone says "No Magpie is running on these devices."
+// in the language the app shows.
+func UsageMagpieNone() string { return In(i18n.Locale()).UsageMagpieNone() }
+
+// UsageMagpieNone says "No Magpie is running on these devices."
+// in the language of msgs.
+func (msgs Messages) UsageMagpieNone() string {
+	return Catalog.Format(msgs.locale, "usageMagpieNone", nil)
+}
+
+// UsageMagpieNoFailures says "No failed requests."
+// in the language the app shows.
+func UsageMagpieNoFailures() string { return In(i18n.Locale()).UsageMagpieNoFailures() }
+
+// UsageMagpieNoFailures says "No failed requests."
+// in the language of msgs.
+func (msgs Messages) UsageMagpieNoFailures() string {
+	return Catalog.Format(msgs.locale, "usageMagpieNoFailures", nil)
+}
+
+// UsageMagpieTokenParts says "Input {input} · Cached {cached} · Output {output}"
+// in the language the app shows.
+func UsageMagpieTokenParts(input string, cached string, output string) string {
+	return In(i18n.Locale()).UsageMagpieTokenParts(input, cached, output)
+}
+
+// UsageMagpieTokenParts says "Input {input} · Cached {cached} · Output {output}"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieTokenParts(input string, cached string, output string) string {
+	return Catalog.Format(msgs.locale, "usageMagpieTokenParts", map[string]any{"input": input, "cached": cached, "output": output})
+}
+
+// UsageMagpieShowAll says "Show all {count}"
+// in the language the app shows.
+func UsageMagpieShowAll(count int) string { return In(i18n.Locale()).UsageMagpieShowAll(count) }
+
+// UsageMagpieShowAll says "Show all {count}"
+// in the language of msgs.
+func (msgs Messages) UsageMagpieShowAll(count int) string {
+	return Catalog.Format(msgs.locale, "usageMagpieShowAll", map[string]any{"count": count})
+}
+
+// UsageLimitsTogether says "{count} accounts together"
+// in the language the app shows.
+func UsageLimitsTogether(count int) string { return In(i18n.Locale()).UsageLimitsTogether(count) }
+
+// UsageLimitsTogether says "{count} accounts together"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsTogether(count int) string {
+	return Catalog.Format(msgs.locale, "usageLimitsTogether", map[string]any{"count": count})
+}
+
+// UsageLimitsBalanceLabel says "Balance"
+// in the language the app shows.
+func UsageLimitsBalanceLabel() string { return In(i18n.Locale()).UsageLimitsBalanceLabel() }
+
+// UsageLimitsBalanceLabel says "Balance"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsBalanceLabel() string {
+	return Catalog.Format(msgs.locale, "usageLimitsBalanceLabel", nil)
+}
+
+// UsageLimitsWindowDaily says "Daily"
+// in the language the app shows.
+func UsageLimitsWindowDaily() string { return In(i18n.Locale()).UsageLimitsWindowDaily() }
+
+// UsageLimitsWindowDaily says "Daily"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsWindowDaily() string {
+	return Catalog.Format(msgs.locale, "usageLimitsWindowDaily", nil)
 }
 
 // UsageLimitsViaLabel says "Via"
@@ -33892,16 +34084,6 @@ func (msgs Messages) FeedbackErrAttachmentReadFailedFmt(name string) string {
 	return Catalog.Format(msgs.locale, "feedbackErrAttachmentReadFailedFmt", map[string]any{"name": name})
 }
 
-// SchedTaskPageSubtitle says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
-// in the language the app shows.
-func SchedTaskPageSubtitle() string { return In(i18n.Locale()).SchedTaskPageSubtitle() }
-
-// SchedTaskPageSubtitle says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
-// in the language of msgs.
-func (msgs Messages) SchedTaskPageSubtitle() string {
-	return Catalog.Format(msgs.locale, "schedTaskPageSubtitle", nil)
-}
-
 // SchedTaskNewAction says "New schedule"
 // in the language the app shows.
 func SchedTaskNewAction() string { return In(i18n.Locale()).SchedTaskNewAction() }
@@ -33972,6 +34154,76 @@ func SchedTaskNextRunOnFmt(date string, when string) string {
 // in the language of msgs.
 func (msgs Messages) SchedTaskNextRunOnFmt(date string, when string) string {
 	return Catalog.Format(msgs.locale, "schedTaskNextRunOnFmt", map[string]any{"date": date, "when": when})
+}
+
+// SchedTaskGroupFailed says "Needs attention"
+// in the language the app shows.
+func SchedTaskGroupFailed() string { return In(i18n.Locale()).SchedTaskGroupFailed() }
+
+// SchedTaskGroupFailed says "Needs attention"
+// in the language of msgs.
+func (msgs Messages) SchedTaskGroupFailed() string {
+	return Catalog.Format(msgs.locale, "schedTaskGroupFailed", nil)
+}
+
+// SchedTaskGroupNext says "Up next"
+// in the language the app shows.
+func SchedTaskGroupNext() string { return In(i18n.Locale()).SchedTaskGroupNext() }
+
+// SchedTaskGroupNext says "Up next"
+// in the language of msgs.
+func (msgs Messages) SchedTaskGroupNext() string {
+	return Catalog.Format(msgs.locale, "schedTaskGroupNext", nil)
+}
+
+// SchedTaskGroupOnRequest says "Runs on request"
+// in the language the app shows.
+func SchedTaskGroupOnRequest() string { return In(i18n.Locale()).SchedTaskGroupOnRequest() }
+
+// SchedTaskGroupOnRequest says "Runs on request"
+// in the language of msgs.
+func (msgs Messages) SchedTaskGroupOnRequest() string {
+	return Catalog.Format(msgs.locale, "schedTaskGroupOnRequest", nil)
+}
+
+// SchedTaskColumnLast says "Last run"
+// in the language the app shows.
+func SchedTaskColumnLast() string { return In(i18n.Locale()).SchedTaskColumnLast() }
+
+// SchedTaskColumnLast says "Last run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskColumnLast() string {
+	return Catalog.Format(msgs.locale, "schedTaskColumnLast", nil)
+}
+
+// SchedTaskColumnNext says "Next run"
+// in the language the app shows.
+func SchedTaskColumnNext() string { return In(i18n.Locale()).SchedTaskColumnNext() }
+
+// SchedTaskColumnNext says "Next run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskColumnNext() string {
+	return Catalog.Format(msgs.locale, "schedTaskColumnNext", nil)
+}
+
+// SchedTaskNeverRun says "Not run yet"
+// in the language the app shows.
+func SchedTaskNeverRun() string { return In(i18n.Locale()).SchedTaskNeverRun() }
+
+// SchedTaskNeverRun says "Not run yet"
+// in the language of msgs.
+func (msgs Messages) SchedTaskNeverRun() string {
+	return Catalog.Format(msgs.locale, "schedTaskNeverRun", nil)
+}
+
+// SchedTaskMoreActions says "More actions"
+// in the language the app shows.
+func SchedTaskMoreActions() string { return In(i18n.Locale()).SchedTaskMoreActions() }
+
+// SchedTaskMoreActions says "More actions"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMoreActions() string {
+	return Catalog.Format(msgs.locale, "schedTaskMoreActions", nil)
 }
 
 // SchedTaskAllComputers says "All computers"
@@ -34324,16 +34576,6 @@ func SchedTaskEditorEditTitle() string { return In(i18n.Locale()).SchedTaskEdito
 // in the language of msgs.
 func (msgs Messages) SchedTaskEditorEditTitle() string {
 	return Catalog.Format(msgs.locale, "schedTaskEditorEditTitle", nil)
-}
-
-// SchedTaskEditorDesc says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
-// in the language the app shows.
-func SchedTaskEditorDesc() string { return In(i18n.Locale()).SchedTaskEditorDesc() }
-
-// SchedTaskEditorDesc says "Run prompts automatically: every week, month, or year, once at a set time, at an interval, or when a webhook is called."
-// in the language of msgs.
-func (msgs Messages) SchedTaskEditorDesc() string {
-	return Catalog.Format(msgs.locale, "schedTaskEditorDesc", nil)
 }
 
 // SchedTaskFieldSavedOn says "Saved on"
@@ -34796,53 +35038,77 @@ func (msgs Messages) SchedTaskWebhookRotateAction() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookRotateAction", nil)
 }
 
-// SchedTaskWebhookMaxAge says "Skip requests older than (minutes, optional)"
+// SchedTaskWebhookMaxAge says "Skip requests older than (minutes)"
 // in the language the app shows.
 func SchedTaskWebhookMaxAge() string { return In(i18n.Locale()).SchedTaskWebhookMaxAge() }
 
-// SchedTaskWebhookMaxAge says "Skip requests older than (minutes, optional)"
+// SchedTaskWebhookMaxAge says "Skip requests older than (minutes)"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookMaxAge() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookMaxAge", nil)
 }
 
-// SchedTaskWebhookMaxAgePlaceholder says "Run every request"
+// SchedTaskWebhookMaxAgePlaceholder says "Every request runs"
 // in the language the app shows.
 func SchedTaskWebhookMaxAgePlaceholder() string {
 	return In(i18n.Locale()).SchedTaskWebhookMaxAgePlaceholder()
 }
 
-// SchedTaskWebhookMaxAgePlaceholder says "Run every request"
+// SchedTaskWebhookMaxAgePlaceholder says "Every request runs"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookMaxAgePlaceholder() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookMaxAgePlaceholder", nil)
 }
 
-// SchedTaskWebhookFilters says "Filters"
+// SchedTaskWebhookFilters says "Conditions"
 // in the language the app shows.
 func SchedTaskWebhookFilters() string { return In(i18n.Locale()).SchedTaskWebhookFilters() }
 
-// SchedTaskWebhookFilters says "Filters"
+// SchedTaskWebhookFilters says "Conditions"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookFilters() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookFilters", nil)
 }
 
-// SchedTaskWebhookFiltersHint says "Run only when every filter matches. Separate 'in' values with commas."
+// SchedTaskWebhookFiltersHint says "Only requests that meet every condition run. Separate the values of 'is one of' with commas."
 // in the language the app shows.
 func SchedTaskWebhookFiltersHint() string { return In(i18n.Locale()).SchedTaskWebhookFiltersHint() }
 
-// SchedTaskWebhookFiltersHint says "Run only when every filter matches. Separate 'in' values with commas."
+// SchedTaskWebhookFiltersHint says "Only requests that meet every condition run. Separate the values of 'is one of' with commas."
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookFiltersHint() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookFiltersHint", nil)
 }
 
-// SchedTaskWebhookAddFilter says "Add filter"
+// SchedTaskWebhookRulesFmt says "{count, plural, one {# condition} other {# conditions}}"
+// in the language the app shows.
+func SchedTaskWebhookRulesFmt(count int) string {
+	return In(i18n.Locale()).SchedTaskWebhookRulesFmt(count)
+}
+
+// SchedTaskWebhookRulesFmt says "{count, plural, one {# condition} other {# conditions}}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookRulesFmt(count int) string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookRulesFmt", map[string]any{"count": count})
+}
+
+// SchedTaskWebhookAgeFmt says "Skips requests older than {minutes} min"
+// in the language the app shows.
+func SchedTaskWebhookAgeFmt(minutes string) string {
+	return In(i18n.Locale()).SchedTaskWebhookAgeFmt(minutes)
+}
+
+// SchedTaskWebhookAgeFmt says "Skips requests older than {minutes} min"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookAgeFmt(minutes string) string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookAgeFmt", map[string]any{"minutes": minutes})
+}
+
+// SchedTaskWebhookAddFilter says "Add condition"
 // in the language the app shows.
 func SchedTaskWebhookAddFilter() string { return In(i18n.Locale()).SchedTaskWebhookAddFilter() }
 
-// SchedTaskWebhookAddFilter says "Add filter"
+// SchedTaskWebhookAddFilter says "Add condition"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookAddFilter() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookAddFilter", nil)
@@ -34856,6 +35122,26 @@ func SchedTaskWebhookRemoveFilter() string { return In(i18n.Locale()).SchedTaskW
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookRemoveFilter() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookRemoveFilter", nil)
+}
+
+// SchedTaskWebhookFilterPath says "Field of the request"
+// in the language the app shows.
+func SchedTaskWebhookFilterPath() string { return In(i18n.Locale()).SchedTaskWebhookFilterPath() }
+
+// SchedTaskWebhookFilterPath says "Field of the request"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterPath() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterPath", nil)
+}
+
+// SchedTaskWebhookFilterOp says "Condition"
+// in the language the app shows.
+func SchedTaskWebhookFilterOp() string { return In(i18n.Locale()).SchedTaskWebhookFilterOp() }
+
+// SchedTaskWebhookFilterOp says "Condition"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterOp() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOp", nil)
 }
 
 // SchedTaskWebhookFilterPathPlaceholder says "body.action"
@@ -34940,11 +35226,53 @@ func (msgs Messages) SchedTaskWebhookFilterOpExists() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOpExists", nil)
 }
 
-// SchedTaskWebhookReplayKey says "Duplicate request key (optional)"
+// SchedTaskWebhookRepeats says "Repeated requests"
+// in the language the app shows.
+func SchedTaskWebhookRepeats() string { return In(i18n.Locale()).SchedTaskWebhookRepeats() }
+
+// SchedTaskWebhookRepeats says "Repeated requests"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookRepeats() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookRepeats", nil)
+}
+
+// SchedTaskWebhookOnce says "The same request runs once"
+// in the language the app shows.
+func SchedTaskWebhookOnce() string { return In(i18n.Locale()).SchedTaskWebhookOnce() }
+
+// SchedTaskWebhookOnce says "The same request runs once"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookOnce() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookOnce", nil)
+}
+
+// SchedTaskWebhookMergedFmt says "Merged within {seconds} s"
+// in the language the app shows.
+func SchedTaskWebhookMergedFmt(seconds string) string {
+	return In(i18n.Locale()).SchedTaskWebhookMergedFmt(seconds)
+}
+
+// SchedTaskWebhookMergedFmt says "Merged within {seconds} s"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookMergedFmt(seconds string) string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookMergedFmt", map[string]any{"seconds": seconds})
+}
+
+// SchedTaskWebhookEachRuns says "Every request runs on its own"
+// in the language the app shows.
+func SchedTaskWebhookEachRuns() string { return In(i18n.Locale()).SchedTaskWebhookEachRuns() }
+
+// SchedTaskWebhookEachRuns says "Every request runs on its own"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookEachRuns() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookEachRuns", nil)
+}
+
+// SchedTaskWebhookReplayKey says "What tells the same request"
 // in the language the app shows.
 func SchedTaskWebhookReplayKey() string { return In(i18n.Locale()).SchedTaskWebhookReplayKey() }
 
-// SchedTaskWebhookReplayKey says "Duplicate request key (optional)"
+// SchedTaskWebhookReplayKey says "What tells the same request"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookReplayKey() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookReplayKey", nil)
@@ -34960,58 +35288,68 @@ func (msgs Messages) SchedTaskWebhookReplayKeyHint() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookReplayKeyHint", nil)
 }
 
-// SchedTaskWebhookCoalesceKey says "Coalesce key (optional)"
+// SchedTaskWebhookCoalesceKey says "What to merge by"
 // in the language the app shows.
 func SchedTaskWebhookCoalesceKey() string { return In(i18n.Locale()).SchedTaskWebhookCoalesceKey() }
 
-// SchedTaskWebhookCoalesceKey says "Coalesce key (optional)"
+// SchedTaskWebhookCoalesceKey says "What to merge by"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookCoalesceKey() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookCoalesceKey", nil)
 }
 
-// SchedTaskWebhookCoalesceWindow says "Coalesce window (seconds, 10–3600)"
+// SchedTaskWebhookCoalesceWindow says "Wait (seconds)"
 // in the language the app shows.
 func SchedTaskWebhookCoalesceWindow() string {
 	return In(i18n.Locale()).SchedTaskWebhookCoalesceWindow()
 }
 
-// SchedTaskWebhookCoalesceWindow says "Coalesce window (seconds, 10–3600)"
+// SchedTaskWebhookCoalesceWindow says "Wait (seconds)"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookCoalesceWindow() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookCoalesceWindow", nil)
 }
 
-// SchedTaskWebhookCoalesceHint says "Runs the latest payload once when the window from the first delivery closes."
+// SchedTaskWebhookCoalesceHint says "From the first request on, those with the same key are collected. Once the wait is over, the newest one runs, once. 1…"
 // in the language the app shows.
 func SchedTaskWebhookCoalesceHint() string { return In(i18n.Locale()).SchedTaskWebhookCoalesceHint() }
 
-// SchedTaskWebhookCoalesceHint says "Runs the latest payload once when the window from the first delivery closes."
+// SchedTaskWebhookCoalesceHint says "From the first request on, those with the same key are collected. Once the wait is over, the newest one runs, once. 1…"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookCoalesceHint() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookCoalesceHint", nil)
 }
 
-// SchedTaskWebhookRequireSig says "Require HMAC-SHA256 signature"
+// SchedTaskWebhookRequireSig says "Signature check"
 // in the language the app shows.
 func SchedTaskWebhookRequireSig() string { return In(i18n.Locale()).SchedTaskWebhookRequireSig() }
 
-// SchedTaskWebhookRequireSig says "Require HMAC-SHA256 signature"
+// SchedTaskWebhookRequireSig says "Signature check"
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookRequireSig() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookRequireSig", nil)
 }
 
-// SchedTaskWebhookRequireSigDesc says "Reject requests without a valid HMAC-SHA256 signature of the raw body."
+// SchedTaskWebhookRequireSigDesc says "Only requests signed with your secret (HMAC-SHA256 of the raw body) run. Others are refused."
 // in the language the app shows.
 func SchedTaskWebhookRequireSigDesc() string {
 	return In(i18n.Locale()).SchedTaskWebhookRequireSigDesc()
 }
 
-// SchedTaskWebhookRequireSigDesc says "Reject requests without a valid HMAC-SHA256 signature of the raw body."
+// SchedTaskWebhookRequireSigDesc says "Only requests signed with your secret (HMAC-SHA256 of the raw body) run. Others are refused."
 // in the language of msgs.
 func (msgs Messages) SchedTaskWebhookRequireSigDesc() string {
 	return Catalog.Format(msgs.locale, "schedTaskWebhookRequireSigDesc", nil)
+}
+
+// SchedTaskWebhookUnsigned says "Off: anyone with the URL can run it"
+// in the language the app shows.
+func SchedTaskWebhookUnsigned() string { return In(i18n.Locale()).SchedTaskWebhookUnsigned() }
+
+// SchedTaskWebhookUnsigned says "Off: anyone with the URL can run it"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookUnsigned() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookUnsigned", nil)
 }
 
 // SchedTaskWebhookSigHeader says "Header"
@@ -35132,11 +35470,11 @@ func (msgs Messages) SchedTaskDeliveriesTitleFmt(title string) string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveriesTitleFmt", map[string]any{"title": title})
 }
 
-// SchedTaskDeliveriesDesc says "Recent requests received by this task's webhook URL."
+// SchedTaskDeliveriesDesc says "Requests to this task's webhook URL will show up here."
 // in the language the app shows.
 func SchedTaskDeliveriesDesc() string { return In(i18n.Locale()).SchedTaskDeliveriesDesc() }
 
-// SchedTaskDeliveriesDesc says "Recent requests received by this task's webhook URL."
+// SchedTaskDeliveriesDesc says "Requests to this task's webhook URL will show up here."
 // in the language of msgs.
 func (msgs Messages) SchedTaskDeliveriesDesc() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveriesDesc", nil)
@@ -35182,16 +35520,6 @@ func (msgs Messages) SchedTaskDeliveryBack() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveryBack", nil)
 }
 
-// SchedTaskDeliveryDone says "Done"
-// in the language the app shows.
-func SchedTaskDeliveryDone() string { return In(i18n.Locale()).SchedTaskDeliveryDone() }
-
-// SchedTaskDeliveryDone says "Done"
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveryDone() string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveryDone", nil)
-}
-
 // SchedTaskDeliverySigVerified says "Signature verified"
 // in the language the app shows.
 func SchedTaskDeliverySigVerified() string { return In(i18n.Locale()).SchedTaskDeliverySigVerified() }
@@ -35210,40 +35538,6 @@ func SchedTaskDeliveryPromptTitle() string { return In(i18n.Locale()).SchedTaskD
 // in the language of msgs.
 func (msgs Messages) SchedTaskDeliveryPromptTitle() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveryPromptTitle", nil)
-}
-
-// SchedTaskDeliveryPendingWindowTitle says "Scheduled run"
-// in the language the app shows.
-func SchedTaskDeliveryPendingWindowTitle() string {
-	return In(i18n.Locale()).SchedTaskDeliveryPendingWindowTitle()
-}
-
-// SchedTaskDeliveryPendingWindowTitle says "Scheduled run"
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveryPendingWindowTitle() string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveryPendingWindowTitle", nil)
-}
-
-// SchedTaskDeliveryPendingWindowNote says "Run scheduled when the coalescing window closes; no run started yet."
-// in the language the app shows.
-func SchedTaskDeliveryPendingWindowNote() string {
-	return In(i18n.Locale()).SchedTaskDeliveryPendingWindowNote()
-}
-
-// SchedTaskDeliveryPendingWindowNote says "Run scheduled when the coalescing window closes; no run started yet."
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveryPendingWindowNote() string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveryPendingWindowNote", nil)
-}
-
-// SchedTaskDeliveryNoRunNote says "No run was started for this request."
-// in the language the app shows.
-func SchedTaskDeliveryNoRunNote() string { return In(i18n.Locale()).SchedTaskDeliveryNoRunNote() }
-
-// SchedTaskDeliveryNoRunNote says "No run was started for this request."
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveryNoRunNote() string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveryNoRunNote", nil)
 }
 
 // SchedTaskDeliveryMissingFieldsFmt says "Empty placeholders: {fields}"
@@ -35310,21 +35604,21 @@ func (msgs Messages) SchedTaskDeliveryEmptyBody() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveryEmptyBody", nil)
 }
 
-// SchedTaskOutcomeAccepted says "Accepted"
+// SchedTaskOutcomeAccepted says "Run started"
 // in the language the app shows.
 func SchedTaskOutcomeAccepted() string { return In(i18n.Locale()).SchedTaskOutcomeAccepted() }
 
-// SchedTaskOutcomeAccepted says "Accepted"
+// SchedTaskOutcomeAccepted says "Run started"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomeAccepted() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeAccepted", nil)
 }
 
-// SchedTaskOutcomePendingWindow says "Coalescing"
+// SchedTaskOutcomePendingWindow says "Waiting to merge"
 // in the language the app shows.
 func SchedTaskOutcomePendingWindow() string { return In(i18n.Locale()).SchedTaskOutcomePendingWindow() }
 
-// SchedTaskOutcomePendingWindow says "Coalescing"
+// SchedTaskOutcomePendingWindow says "Waiting to merge"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomePendingWindow() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomePendingWindow", nil)
@@ -35352,11 +35646,11 @@ func (msgs Messages) SchedTaskOutcomeDuplicate() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeDuplicate", nil)
 }
 
-// SchedTaskOutcomeCoalesced says "Coalesced"
+// SchedTaskOutcomeCoalesced says "Merged"
 // in the language the app shows.
 func SchedTaskOutcomeCoalesced() string { return In(i18n.Locale()).SchedTaskOutcomeCoalesced() }
 
-// SchedTaskOutcomeCoalesced says "Coalesced"
+// SchedTaskOutcomeCoalesced says "Merged"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomeCoalesced() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeCoalesced", nil)
@@ -35372,44 +35666,156 @@ func (msgs Messages) SchedTaskOutcomeRejectedSig() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeRejectedSig", nil)
 }
 
-// SchedTaskOutcomeDisabled says "Paused"
+// SchedTaskOutcomeDisabled says "Schedule was off"
 // in the language the app shows.
 func SchedTaskOutcomeDisabled() string { return In(i18n.Locale()).SchedTaskOutcomeDisabled() }
 
-// SchedTaskOutcomeDisabled says "Paused"
+// SchedTaskOutcomeDisabled says "Schedule was off"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomeDisabled() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeDisabled", nil)
 }
 
-// SchedTaskOutcomeRateLimited says "Rate limited"
+// SchedTaskOutcomeRateLimited says "Too many requests"
 // in the language the app shows.
 func SchedTaskOutcomeRateLimited() string { return In(i18n.Locale()).SchedTaskOutcomeRateLimited() }
 
-// SchedTaskOutcomeRateLimited says "Rate limited"
+// SchedTaskOutcomeRateLimited says "Too many requests"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomeRateLimited() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeRateLimited", nil)
 }
 
-// SchedTaskOutcomeExpired says "Expired"
+// SchedTaskOutcomeExpired says "Too old"
 // in the language the app shows.
 func SchedTaskOutcomeExpired() string { return In(i18n.Locale()).SchedTaskOutcomeExpired() }
 
-// SchedTaskOutcomeExpired says "Expired"
+// SchedTaskOutcomeExpired says "Too old"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomeExpired() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeExpired", nil)
 }
 
-// SchedTaskOutcomeFiltered says "Filtered"
+// SchedTaskOutcomeFiltered says "Conditions not met"
 // in the language the app shows.
 func SchedTaskOutcomeFiltered() string { return In(i18n.Locale()).SchedTaskOutcomeFiltered() }
 
-// SchedTaskOutcomeFiltered says "Filtered"
+// SchedTaskOutcomeFiltered says "Conditions not met"
 // in the language of msgs.
 func (msgs Messages) SchedTaskOutcomeFiltered() string {
 	return Catalog.Format(msgs.locale, "schedTaskOutcomeFiltered", nil)
+}
+
+// SchedTaskOutcomeAcceptedMeans says "The request was passed on to the agent, which runs the prompt below."
+// in the language the app shows.
+func SchedTaskOutcomeAcceptedMeans() string { return In(i18n.Locale()).SchedTaskOutcomeAcceptedMeans() }
+
+// SchedTaskOutcomeAcceptedMeans says "The request was passed on to the agent, which runs the prompt below."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeAcceptedMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeAcceptedMeans", nil)
+}
+
+// SchedTaskOutcomePendingWindowMeans says "Waiting for more requests with the same key. Once the wait is over, the newest one runs."
+// in the language the app shows.
+func SchedTaskOutcomePendingWindowMeans() string {
+	return In(i18n.Locale()).SchedTaskOutcomePendingWindowMeans()
+}
+
+// SchedTaskOutcomePendingWindowMeans says "Waiting for more requests with the same key. Once the wait is over, the newest one runs."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomePendingWindowMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomePendingWindowMeans", nil)
+}
+
+// SchedTaskOutcomeDispatchFailedMeans says "The request arrived, but its run could not start."
+// in the language the app shows.
+func SchedTaskOutcomeDispatchFailedMeans() string {
+	return In(i18n.Locale()).SchedTaskOutcomeDispatchFailedMeans()
+}
+
+// SchedTaskOutcomeDispatchFailedMeans says "The request arrived, but its run could not start."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeDispatchFailedMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeDispatchFailedMeans", nil)
+}
+
+// SchedTaskOutcomeDuplicateMeans says "The same request came before within 7 days, so it did not run again."
+// in the language the app shows.
+func SchedTaskOutcomeDuplicateMeans() string {
+	return In(i18n.Locale()).SchedTaskOutcomeDuplicateMeans()
+}
+
+// SchedTaskOutcomeDuplicateMeans says "The same request came before within 7 days, so it did not run again."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeDuplicateMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeDuplicateMeans", nil)
+}
+
+// SchedTaskOutcomeCoalescedMeans says "Merged into the run of an earlier request with the same key."
+// in the language the app shows.
+func SchedTaskOutcomeCoalescedMeans() string {
+	return In(i18n.Locale()).SchedTaskOutcomeCoalescedMeans()
+}
+
+// SchedTaskOutcomeCoalescedMeans says "Merged into the run of an earlier request with the same key."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeCoalescedMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeCoalescedMeans", nil)
+}
+
+// SchedTaskOutcomeRejectedSigMeans says "The signature is missing or wrong, so the request was refused. Check the secret on the sender's side."
+// in the language the app shows.
+func SchedTaskOutcomeRejectedSigMeans() string {
+	return In(i18n.Locale()).SchedTaskOutcomeRejectedSigMeans()
+}
+
+// SchedTaskOutcomeRejectedSigMeans says "The signature is missing or wrong, so the request was refused. Check the secret on the sender's side."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeRejectedSigMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeRejectedSigMeans", nil)
+}
+
+// SchedTaskOutcomeDisabledMeans says "The schedule was off when the request came, so it did not run."
+// in the language the app shows.
+func SchedTaskOutcomeDisabledMeans() string { return In(i18n.Locale()).SchedTaskOutcomeDisabledMeans() }
+
+// SchedTaskOutcomeDisabledMeans says "The schedule was off when the request came, so it did not run."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeDisabledMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeDisabledMeans", nil)
+}
+
+// SchedTaskOutcomeRateLimitedMeans says "Too many requests came in a short time, so this one did not run."
+// in the language the app shows.
+func SchedTaskOutcomeRateLimitedMeans() string {
+	return In(i18n.Locale()).SchedTaskOutcomeRateLimitedMeans()
+}
+
+// SchedTaskOutcomeRateLimitedMeans says "Too many requests came in a short time, so this one did not run."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeRateLimitedMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeRateLimitedMeans", nil)
+}
+
+// SchedTaskOutcomeExpiredMeans says "The request was older than the limit you set, so it did not run."
+// in the language the app shows.
+func SchedTaskOutcomeExpiredMeans() string { return In(i18n.Locale()).SchedTaskOutcomeExpiredMeans() }
+
+// SchedTaskOutcomeExpiredMeans says "The request was older than the limit you set, so it did not run."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeExpiredMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeExpiredMeans", nil)
+}
+
+// SchedTaskOutcomeFilteredMeans says "The request does not meet the conditions, so it did not run."
+// in the language the app shows.
+func SchedTaskOutcomeFilteredMeans() string { return In(i18n.Locale()).SchedTaskOutcomeFilteredMeans() }
+
+// SchedTaskOutcomeFilteredMeans says "The request does not meet the conditions, so it did not run."
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeFilteredMeans() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeFilteredMeans", nil)
 }
 
 // SchedTaskErrTitleRequired says "Enter a name."
@@ -35616,13 +36022,13 @@ func (msgs Messages) SchedTaskErrMaxAgeInvalid() string {
 	return Catalog.Format(msgs.locale, "schedTaskErrMaxAgeInvalid", nil)
 }
 
-// SchedTaskErrCoalesceWinInvalid says "Enter coalescing seconds from 10 to 3600, or leave blank."
+// SchedTaskErrCoalesceWinInvalid says "Enter a wait from 10 to 3600 seconds, or leave it blank."
 // in the language the app shows.
 func SchedTaskErrCoalesceWinInvalid() string {
 	return In(i18n.Locale()).SchedTaskErrCoalesceWinInvalid()
 }
 
-// SchedTaskErrCoalesceWinInvalid says "Enter coalescing seconds from 10 to 3600, or leave blank."
+// SchedTaskErrCoalesceWinInvalid says "Enter a wait from 10 to 3600 seconds, or leave it blank."
 // in the language of msgs.
 func (msgs Messages) SchedTaskErrCoalesceWinInvalid() string {
 	return Catalog.Format(msgs.locale, "schedTaskErrCoalesceWinInvalid", nil)
@@ -38010,16 +38416,6 @@ func (msgs Messages) SchedTaskDeliveriesClearSearch() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveriesClearSearch", nil)
 }
 
-// SchedTaskDeliveriesFilterAll says "All"
-// in the language the app shows.
-func SchedTaskDeliveriesFilterAll() string { return In(i18n.Locale()).SchedTaskDeliveriesFilterAll() }
-
-// SchedTaskDeliveriesFilterAll says "All"
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveriesFilterAll() string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveriesFilterAll", nil)
-}
-
 // SchedTaskDeliveriesAllMethods says "All methods"
 // in the language the app shows.
 func SchedTaskDeliveriesAllMethods() string { return In(i18n.Locale()).SchedTaskDeliveriesAllMethods() }
@@ -38028,6 +38424,26 @@ func SchedTaskDeliveriesAllMethods() string { return In(i18n.Locale()).SchedTask
 // in the language of msgs.
 func (msgs Messages) SchedTaskDeliveriesAllMethods() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveriesAllMethods", nil)
+}
+
+// SchedTaskDeliveriesAllResults says "All results"
+// in the language the app shows.
+func SchedTaskDeliveriesAllResults() string { return In(i18n.Locale()).SchedTaskDeliveriesAllResults() }
+
+// SchedTaskDeliveriesAllResults says "All results"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesAllResults() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesAllResults", nil)
+}
+
+// SchedTaskDeliveriesResult says "Result"
+// in the language the app shows.
+func SchedTaskDeliveriesResult() string { return In(i18n.Locale()).SchedTaskDeliveriesResult() }
+
+// SchedTaskDeliveriesResult says "Result"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesResult() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesResult", nil)
 }
 
 // SchedTaskDeliveriesMethodLabel says "Method"
@@ -38086,28 +38502,6 @@ func SchedTaskDeliveryDeleteAction() string { return In(i18n.Locale()).SchedTask
 // in the language of msgs.
 func (msgs Messages) SchedTaskDeliveryDeleteAction() string {
 	return Catalog.Format(msgs.locale, "schedTaskDeliveryDeleteAction", nil)
-}
-
-// SchedTaskDeliveryDeleteBtn says "Delete"
-// in the language the app shows.
-func SchedTaskDeliveryDeleteBtn() string { return In(i18n.Locale()).SchedTaskDeliveryDeleteBtn() }
-
-// SchedTaskDeliveryDeleteBtn says "Delete"
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveryDeleteBtn() string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveryDeleteBtn", nil)
-}
-
-// SchedTaskDeliveryDeleteRowLabelFmt says "Delete {outcome} {method} delivery"
-// in the language the app shows.
-func SchedTaskDeliveryDeleteRowLabelFmt(outcome string, method string) string {
-	return In(i18n.Locale()).SchedTaskDeliveryDeleteRowLabelFmt(outcome, method)
-}
-
-// SchedTaskDeliveryDeleteRowLabelFmt says "Delete {outcome} {method} delivery"
-// in the language of msgs.
-func (msgs Messages) SchedTaskDeliveryDeleteRowLabelFmt(outcome string, method string) string {
-	return Catalog.Format(msgs.locale, "schedTaskDeliveryDeleteRowLabelFmt", map[string]any{"outcome": outcome, "method": method})
 }
 
 // SchedTaskDeliveriesClearAll says "Clear all"
@@ -58630,40 +59024,6 @@ func (msgs Messages) BotsSessionsSearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "botsSessionsSearchPlaceholder", nil)
 }
 
-// BotsSessionsFilterAll says "All {count}"
-// in the language the app shows.
-func BotsSessionsFilterAll(count int) string { return In(i18n.Locale()).BotsSessionsFilterAll(count) }
-
-// BotsSessionsFilterAll says "All {count}"
-// in the language of msgs.
-func (msgs Messages) BotsSessionsFilterAll(count int) string {
-	return Catalog.Format(msgs.locale, "botsSessionsFilterAll", map[string]any{"count": count})
-}
-
-// BotsSessionsFilterActive says "Active {count}"
-// in the language the app shows.
-func BotsSessionsFilterActive(count int) string {
-	return In(i18n.Locale()).BotsSessionsFilterActive(count)
-}
-
-// BotsSessionsFilterActive says "Active {count}"
-// in the language of msgs.
-func (msgs Messages) BotsSessionsFilterActive(count int) string {
-	return Catalog.Format(msgs.locale, "botsSessionsFilterActive", map[string]any{"count": count})
-}
-
-// BotsSessionsFilterMoved says "In Sessions {count}"
-// in the language the app shows.
-func BotsSessionsFilterMoved(count int) string {
-	return In(i18n.Locale()).BotsSessionsFilterMoved(count)
-}
-
-// BotsSessionsFilterMoved says "In Sessions {count}"
-// in the language of msgs.
-func (msgs Messages) BotsSessionsFilterMoved(count int) string {
-	return Catalog.Format(msgs.locale, "botsSessionsFilterMoved", map[string]any{"count": count})
-}
-
 // BotsSessionsEmpty says "No sessions yet"
 // in the language the app shows.
 func BotsSessionsEmpty() string { return In(i18n.Locale()).BotsSessionsEmpty() }
@@ -58694,24 +59054,14 @@ func (msgs Messages) BotsSessionsNoMatch() string {
 	return Catalog.Format(msgs.locale, "botsSessionsNoMatch", nil)
 }
 
-// BotsSessionsFilterEmpty says "No sessions here"
+// BotsSessionsOver says "Finished"
 // in the language the app shows.
-func BotsSessionsFilterEmpty() string { return In(i18n.Locale()).BotsSessionsFilterEmpty() }
+func BotsSessionsOver() string { return In(i18n.Locale()).BotsSessionsOver() }
 
-// BotsSessionsFilterEmpty says "No sessions here"
+// BotsSessionsOver says "Finished"
 // in the language of msgs.
-func (msgs Messages) BotsSessionsFilterEmpty() string {
-	return Catalog.Format(msgs.locale, "botsSessionsFilterEmpty", nil)
-}
-
-// BotsSessionsBack says "Sessions"
-// in the language the app shows.
-func BotsSessionsBack() string { return In(i18n.Locale()).BotsSessionsBack() }
-
-// BotsSessionsBack says "Sessions"
-// in the language of msgs.
-func (msgs Messages) BotsSessionsBack() string {
-	return Catalog.Format(msgs.locale, "botsSessionsBack", nil)
+func (msgs Messages) BotsSessionsOver() string {
+	return Catalog.Format(msgs.locale, "botsSessionsOver", nil)
 }
 
 // BotsWorkBackToSessions says "Back to sessions"
@@ -58774,21 +59124,11 @@ func (msgs Messages) BotsWorkOpenWide() string {
 	return Catalog.Format(msgs.locale, "botsWorkOpenWide", nil)
 }
 
-// BotsWorkViewHere says "View here"
-// in the language the app shows.
-func BotsWorkViewHere() string { return In(i18n.Locale()).BotsWorkViewHere() }
-
-// BotsWorkViewHere says "View here"
-// in the language of msgs.
-func (msgs Messages) BotsWorkViewHere() string {
-	return Catalog.Format(msgs.locale, "botsWorkViewHere", nil)
-}
-
-// BotsWorkSayPlaceholder says "Message here without moving it…"
+// BotsWorkSayPlaceholder says "Message this session…"
 // in the language the app shows.
 func BotsWorkSayPlaceholder() string { return In(i18n.Locale()).BotsWorkSayPlaceholder() }
 
-// BotsWorkSayPlaceholder says "Message here without moving it…"
+// BotsWorkSayPlaceholder says "Message this session…"
 // in the language of msgs.
 func (msgs Messages) BotsWorkSayPlaceholder() string {
 	return Catalog.Format(msgs.locale, "botsWorkSayPlaceholder", nil)
@@ -61574,6 +61914,18 @@ func IssueCheckFailed(command string) string { return In(i18n.Locale()).IssueChe
 // in the language of msgs.
 func (msgs Messages) IssueCheckFailed(command string) string {
 	return Catalog.Format(msgs.locale, "issueCheckFailed", map[string]any{"command": command})
+}
+
+// IssueChecksPassedInARow says "{count, plural, one {# check passed} other {# checks passed}}"
+// in the language the app shows.
+func IssueChecksPassedInARow(count int) string {
+	return In(i18n.Locale()).IssueChecksPassedInARow(count)
+}
+
+// IssueChecksPassedInARow says "{count, plural, one {# check passed} other {# checks passed}}"
+// in the language of msgs.
+func (msgs Messages) IssueChecksPassedInARow(count int) string {
+	return Catalog.Format(msgs.locale, "issueChecksPassedInARow", map[string]any{"count": count})
 }
 
 // IssueClosedByMerge says "{name} was merged, which closed the task as {ending}"

@@ -176,6 +176,30 @@ func ScheduledTaskState(tx locales.Messages, task agentproto.ScheduledTask, tz s
 	return tx.SchedTaskNextRunOnFmt(i18n.FormatDate(dateLanguage(tx), next, i18n.DateOptions{Skeleton: skeleton}), when)
 }
 
+// ScheduledTaskNextRun says when a task runs next: how long that is from now, and
+// the moment on this device's clock. It reports false for a task without a time.
+func ScheduledTaskNextRun(tx locales.Messages, task agentproto.ScheduledTask, now time.Time) (in, at string, ok bool) {
+	next, ok := agentproto.ParseScheduledISO(task.NextRunAt)
+	if !ok {
+		return "", "", false
+	}
+	return relativeTime(tx, max(0, next.Sub(now))), ChatTime(tx, next, now), true
+}
+
+// ScheduledTaskZone is the time zone to name beside the times of a task: tz, or
+// none where the clocks there and here show the same.
+func ScheduledTaskZone(tz string, now time.Time) string {
+	loc, err := time.LoadLocation(tz)
+	if err != nil || tz == "" {
+		return tz
+	}
+	_, there := now.In(loc).Zone()
+	if _, here := now.Local().Zone(); there == here {
+		return ""
+	}
+	return tz
+}
+
 // FormatScheduledRelativeTime formats an ISO-8601 timestamp relative to now.
 func FormatScheduledRelativeTime(tx locales.Messages, isoStr string, now time.Time) string {
 	t, ok := agentproto.ParseScheduledISO(isoStr)

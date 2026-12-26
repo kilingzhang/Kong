@@ -423,14 +423,23 @@ func drawImage(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 func drawLink(c *ui.Context, v View, n *answerui.Node, keys blockKeys) {
 	href := strings.TrimSpace(n.String("href"))
 	label := strings.TrimSpace(n.TextContent())
-	if label == "" {
-		label = href
-	}
-	if href == "" {
+	if href == "" || !workbench.Leads(href, v.MdOpts) {
 		drawInline(c, v, keys.el("-link"), label, textVariant(v, ""))
 		return
 	}
-	btn := v.inline(ui.ButtonBase(c.Key(keys.el("-link")))).Row().Label(label).Tooltip(href).Shrink(1).MinWidth(0).Role(ui.RoleLink)
+	if label == "" {
+		label = href
+	}
+	btn := v.inline(ui.ButtonBase(c.Key(keys.el("-link")))).Row().Label(label).Shrink(1).MinWidth(0).Role(ui.RoleLink)
+	var tip func(ui.Element)
+	if v.MdOpts != nil && v.MdOpts.Preview != nil {
+		tip = v.MdOpts.Preview(c, href)
+	}
+	if tip != nil {
+		ui.TooltipBase(c, btn, tip)
+	} else {
+		btn.Tooltip(href)
+	}
 	btn.Children(func() {
 		t := ui.Text(c, label).FontSize(v.fs(kit.FontBody)).TextColor(v.P.Accent)
 		if btn.Hovered() {

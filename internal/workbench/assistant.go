@@ -78,6 +78,6 @@ func MarkdownRevealed(el ui.Element) bool {
 
 // RenderMarkdown renders Markdown with the streaming parser when streaming is true.
 func RenderMarkdown(c *ui.Context, text string, opts *markdown.Options, streaming bool) ui.Element {
-	text = NormalizeMarkdownText(text)
+	text = LiveLinks(NormalizeMarkdownText(text), opts)
 	return streamreveal.RenderMarkdown(c, text, opts, streaming)
 }

@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,11 +214,6 @@ func TestControllerModalLifecycleAndCloseShortcut(t *testing.T) {
 	if !u.HandleCloseShortcut() || u.Open {
 		t.Fatalf("expected HandleCloseShortcut to close Usage overlay third, open=%v", u.Open)
 	}
-
-	u.openUsageLimitSourcesDialog("")
-	if !u.Dialogs.HubsDialogOpen || u.Dialogs.HubsTargetHost != kit.LocalServerID {
-		t.Fatalf("openUsageLimitSourcesDialog state unexpected: open=%v host=%q", u.Dialogs.HubsDialogOpen, u.Dialogs.HubsTargetHost)
-	}
 }
 
 func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
@@ -230,8 +226,8 @@ func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
 	if u.Open {
 		t.Fatal("ActivateEmbedded must keep u.Open == false")
 	}
-	if len(h.rpcCalls) != 1 || h.rpcCalls[0] != kit.LocalServerID+":usage.summary" {
-		t.Fatalf("expected single usage.summary RPC on ActivateEmbedded, got %v", h.rpcCalls)
+	if want := []string{kit.LocalServerID + ":usage.summary", kit.LocalServerID + ":usage.magpie"}; !slices.Equal(h.rpcCalls, want) {
+		t.Fatalf("expected ActivateEmbedded to ask once for %v, got %v", want, h.rpcCalls)
 	}
 
 	// Simulate embedded visibility and verify metric/window updates trigger fetches even with u.Open == false.
@@ -261,7 +257,6 @@ func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
 	// HandleCloseShortcut closes embedded sub-dialogs, filter sheets, and LimitPopoverOpen, then returns false.
 	u.Dialogs.PriceDialogOpen = true
 	u.Dialogs.ModelDialogOpen = true
-	u.Dialogs.HubsDialogOpen = true
 	u.HostData.RedeemDialogOpen = true
 	u.HostData.ActiveFilterSheet = UsageFilterSheetHosts
 	u.LimitPopoverOpen = true
@@ -274,7 +269,6 @@ func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
 	}{
 		{"PriceDialog", func() bool { return !u.Dialogs.PriceDialogOpen }},
 		{"ModelDialog", func() bool { return !u.Dialogs.ModelDialogOpen }},
-		{"HubsDialog", func() bool { return !u.Dialogs.HubsDialogOpen }},
 		{"RedeemDialog", func() bool { return !u.HostData.RedeemDialogOpen }},
 		{"FilterSheet", func() bool { return u.HostData.ActiveFilterSheet == UsageFilterSheetNone }},
 		{"LimitPopover", func() bool { return !u.LimitPopoverOpen }},
@@ -333,13 +327,12 @@ func TestControllerEmbeddedPhoneTabLifecycle(t *testing.T) {
 	u.Dialogs.ModelDialogOpen = true
 	u.Dialogs.PriceDialogOpen = true
 	u.Dialogs.PriceDialogSaving = true
-	u.Dialogs.HubsDialogOpen = true
 	u.HostData.RedeemDialogOpen = true
 	h.refreshCtrl.Refreshing = true
 	u.DeactivateEmbedded()
 	if u.LimitPopoverOpen || u.HostData.ActiveFilterSheet != UsageFilterSheetNone ||
 		u.HostData.UnpricedInfoOpen || u.Dialogs.ModelDialogOpen ||
-		u.Dialogs.HubsDialogOpen || u.HostData.RedeemDialogOpen || h.refreshCtrl.Refreshing {
+		u.HostData.RedeemDialogOpen || h.refreshCtrl.Refreshing {
 		t.Fatal("DeactivateEmbedded did not clear all transient embedded state")
 	}
 	if !u.Dialogs.PriceDialogOpen {

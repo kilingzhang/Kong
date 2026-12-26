@@ -163,7 +163,7 @@ func (c *Controller) loadRouted(s *PageSurface, opts mygo.PageOptions, rawURL st
 		return false
 	}
 	if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
-		wv, err := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: opts})
+		wv, err := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: c.swipePages(s, opts)})
 		if err != nil {
 			s.BrowserErr = err.Error()
 			return false

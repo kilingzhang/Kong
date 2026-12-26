@@ -2,6 +2,7 @@ package issues
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -390,5 +391,29 @@ func TestTasksAWordCanMean(t *testing.T) {
 	twelve := ctl.Called(tx, "12", 4)
 	if len(twelve) < 2 || twelve[0].Name != "T-12 · win-pc" || !twelve[0].ByNumber {
 		t.Errorf("12 can mean %+v", twelve)
+	}
+}
+
+// TestTheTaskATextNames: only a whole name that one task has is that task.
+func TestTheTaskATextNames(t *testing.T) {
+	a := sampleTasks()
+	ctl := newController(a)
+	for text, want := range map[string]string{
+		"T-128 · dev-remote": "remote-128", "t-128·DEV-remote": "remote-128", "T-12 · win-pc": "magic-12",
+		"T-128": "", "T-128 · win-pc": "", "T-128 · dev": "", "see T-128 · dev-remote": "", "": "",
+	} {
+		ref, ok := ctl.Named(text)
+		if ref.ID != want || ok != (want != "") {
+			t.Errorf("%q names %q, want %q", text, ref.ID, want)
+			continue
+		}
+		if ok {
+			if o, known := ctl.Known(tx, ref.ID); !known || !strings.EqualFold(strings.ReplaceAll(o.Name, " ", ""), strings.ReplaceAll(text, " ", "")) || o.Title == "" {
+				t.Errorf("%q is known as %+v", text, o)
+			}
+		}
+	}
+	if o, ok := ctl.Known(tx, "nobody"); ok {
+		t.Errorf("an unknown task is %+v", o)
 	}
 }

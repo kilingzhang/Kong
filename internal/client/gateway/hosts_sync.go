@@ -301,10 +301,15 @@ func (g *Manager) finalizeMeshNodesSnapshot(
 // and aggregated MeshNodes returned by server.bootstrap. It defers remote
 // session attachment because the caller immediately reconciles attachments in
 // one pass via onAgentServerConnected / reconcileAgentServerConnected.
+//
+// The devices list is not part of that state. It is asked for here, where
+// every way of connecting comes through, because without it the window knows
+// none of the user's devices.
 func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 	if g == nil {
 		return
 	}
+	g.RefreshDevicesAsync()
 	if boot.MeshProfile != nil {
 		g.host.ApplyServerMeshProfileLive(*boot.MeshProfile)
 	}

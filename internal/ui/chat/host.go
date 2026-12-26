@@ -137,6 +137,12 @@ type SubsystemHost interface {
 	ShowSchedulesPage()
 	// TasksCalled are the tasks that a word after an @ can mean.
 	TasksCalled(word string) []TaskOffer
+	// TaskNamed is the address of the task that text names in full, as in
+	// "T-128 · dev-remote", and TaskAt the task at such an address, when it is
+	// there. OpenTask shows it beside the chat of a block, or says that it cannot.
+	TaskNamed(text string) (address string, ok bool)
+	TaskAt(address string) (task TaskOffer, ok bool)
+	OpenTask(blockID, address string)
 	// TaskStepActs are what a chat offers next to a step in which its agent
 	// changed a task: to open the task, and to take the change back.
 	TaskStepActs(sessionID string, step TaskStep) (open, undo func())

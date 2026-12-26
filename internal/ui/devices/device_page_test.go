@@ -291,3 +291,17 @@ func TestStatusPopoverListsDevices(t *testing.T) {
 		t.Fatalf("clicking a device left open=%v subpage=%q", open, h.subpage)
 	}
 }
+
+// A window that does not have the devices list yet shows the saved
+// computers: a missing list is not a list without them.
+func TestSavedComputersShowBeforeTheListArrives(t *testing.T) {
+	h, d := devicePageFixture(t)
+	h.devices = kongproto.DevicesListOutput{}
+	var names []string
+	for _, item := range d.yourDeviceItems(h.Msg()) {
+		names = append(names, item.name)
+	}
+	if !slices.Contains(names, "Mac mini") || !slices.Contains(names, "build-box") {
+		t.Fatalf("without the list the devices are %v, want the saved computers too", names)
+	}
+}

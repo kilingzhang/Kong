@@ -28,43 +28,45 @@ type mergedLimitEntry struct {
 	resetCreditsTS int64
 	resetServerID  string
 	resetAcctKey   string
-	hubRedeem      *HostLimitAccount
-	hubRedeemTS    int64
 	credits        *AccountCredits
 	creditsTS      int64
 	email          string
+	accountName    string
 	workspaceID    string
 	workspaceName  string
 	authMode       string
-	sourceLabel    string
+	native         bool // an agent is signed in to it on some host
 	redeemable     bool
 	subSharing     bool
 }
 
+// ownReadingLead is how much newer a Magpie's reading of an account must be
+// than the one Kong made with the account's own sign-in, which knows more of
+// its windows, to be shown instead.
+const ownReadingLead = 30 * time.Minute
+
 func (e *mergedLimitEntry) absorb(item HostLimitAccount, ts int64) {
-	if ts > e.primaryTS {
+	native := item.Account.SourceID == ""
+	rank := ts
+	if native {
+		rank += ownReadingLead.Milliseconds()
+	}
+	if len(e.serverIDSeen) == 0 || rank > e.primaryTS {
 		e.primary = item
-		e.primaryTS = ts
+		e.primaryTS = rank
 	}
 
-	// Track all native hosts where this account is signed in (matching T3 Code environments[]).
-	if item.Account.SourceID == "" {
-		if !e.serverIDSeen[item.ServerID] {
-			e.serverIDSeen[item.ServerID] = true
-			if lbl := strings.TrimSpace(item.ServerLabel); lbl != "" {
-				e.serverLabels = append(e.serverLabels, lbl)
-			}
-		}
-	} else if e.sourceLabel == "" && strings.TrimSpace(item.Account.SourceLabel) != "" {
-		e.sourceLabel = strings.TrimSpace(item.Account.SourceLabel)
+	// The hosts where the account is signed in (matching T3 Code
+	// environments[]), or else those whose Magpie holds it.
+	if native && !e.native {
+		e.native = true
+		e.serverLabels = nil
+		clear(e.serverIDSeen)
 	}
-
-	// Prefer hub redemption to clear routing cooldown too; displayed balance still follows freshest read.
-	if item.Account.SourceID != "" && item.Account.Redeemable {
-		if e.hubRedeem == nil || ts > e.hubRedeemTS {
-			cp := item
-			e.hubRedeem = &cp
-			e.hubRedeemTS = ts
+	if native == e.native && !e.serverIDSeen[item.ServerID] {
+		e.serverIDSeen[item.ServerID] = true
+		if lbl := strings.TrimSpace(item.ServerLabel); lbl != "" {
+			e.serverLabels = append(e.serverLabels, lbl)
 		}
 	}
 	if item.Account.ResetCredits != nil {
@@ -91,6 +93,9 @@ func (e *mergedLimitEntry) absorb(item HostLimitAccount, ts int64) {
 	if e.email == "" && strings.TrimSpace(item.Account.Email) != "" {
 		e.email = strings.TrimSpace(item.Account.Email)
 	}
+	if e.accountName == "" {
+		e.accountName = strings.TrimSpace(item.Account.AccountName)
+	}
 	if e.workspaceID == "" && strings.TrimSpace(item.Account.WorkspaceID) != "" {
 		e.workspaceID = strings.TrimSpace(item.Account.WorkspaceID)
 	}
@@ -108,6 +113,7 @@ func (e *mergedLimitEntry) buildAccount() HostLimitAccount {
 	merged := e.primary
 	merged.ServerLabels = append([]string(nil), e.serverLabels...)
 	merged.Account.Email = e.email
+	merged.Account.AccountName = e.accountName
 	merged.Account.WorkspaceID = e.workspaceID
 	merged.Account.WorkspaceName = e.workspaceName
 	if merged.Account.AuthMode == "" {
@@ -121,23 +127,14 @@ func (e *mergedLimitEntry) buildAccount() HostLimitAccount {
 	merged.Account.SubscriptionSharing = e.subSharing
 	merged.Account.Redeemable = e.redeemable
 
-	// Native host label takes precedence over hub-only "Via" label when signed in natively.
-	if len(e.serverLabels) > 0 {
+	if e.native {
 		merged.Account.SourceLabel = ""
-	} else {
-		merged.Account.SourceLabel = e.sourceLabel
 	}
 
-	// Route reset-credit redemption to hub when available, else to the host that supplied ResetCredits.
-	if e.hubRedeem != nil {
-		merged.RedeemServerID = e.hubRedeem.ServerID
-		merged.Account.SourceID = e.hubRedeem.Account.SourceID
-		merged.Account.SourceEndpoint = e.hubRedeem.Account.SourceEndpoint
-		merged.Account.HubAccountID = e.hubRedeem.Account.HubAccountID
-		merged.Account.Redeemable = true
-	} else if e.resetServerID != "" {
+	// Route reset-credit redemption to the host that supplied ResetCredits.
+	if e.resetServerID != "" {
 		merged.RedeemServerID = e.resetServerID
-		if merged.Account.SourceID == "" && e.resetAcctKey != "" && merged.Account.AccountKey == "" {
+		if e.resetAcctKey != "" && merged.Account.AccountKey == "" {
 			merged.Account.AccountKey = e.resetAcctKey
 		}
 	} else {
@@ -283,6 +280,9 @@ func initDriverLimitPool(driver ProviderKind, accs []HostLimitAccount, errs []st
 			pool.HasChatGPTSharing = true
 		}
 		if HasDisplayableCredits(a.Account.Credits) {
+			if !pool.HasCredits {
+				pool.CreditsUnit = a.Account.Credits.Unit
+			}
 			pool.HasCredits = true
 			if a.Account.Credits.Unlimited {
 				pool.CreditsUnlimited = true
@@ -376,6 +376,7 @@ func collectProviderWindowSegments(driver ProviderKind, accs []HostLimitAccount,
 				ServerLabels:        append([]string(nil), item.ServerLabels...),
 				RedeemServerID:      item.RedeemServerID,
 				Email:               acc.Email,
+				AccountName:         acc.AccountName,
 				WorkspaceID:         acc.WorkspaceID,
 				WorkspaceName:       acc.WorkspaceName,
 				AuthMode:            acc.AuthMode,
@@ -392,10 +393,7 @@ func collectProviderWindowSegments(driver ProviderKind, accs []HostLimitAccount,
 				Credits:             acc.Credits,
 				Pace:                pace,
 				CapacityWeight:      weight,
-				SourceID:            acc.SourceID,
 				SourceLabel:         acc.SourceLabel,
-				SourceEndpoint:      acc.SourceEndpoint,
-				HubAccountID:        acc.HubAccountID,
 				Redeemable:          acc.Redeemable,
 				Spend:               w.Spend,
 			})

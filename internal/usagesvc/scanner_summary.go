@@ -396,7 +396,7 @@ func (s *Service) computeSummary(ctx context.Context, in kongproto.SummaryInput,
 		Sources:         sources,
 		Pricing:         pricing,
 		ScanDurationMs:  elapsedMs,
-		Settings:        settings.Redacted(),
+		Settings:        settings.Clone(),
 	}, nil
 }
 
@@ -623,7 +623,8 @@ func (s *Service) commitScannedTranscriptOutputs(outputs []transcriptScanOutput,
 	return skipped
 }
 
-// Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.
+// Limits returns live quota limits for all configured providers on this host,
+// and for the accounts its Magpie holds.
 func (s *Service) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnapshot {
 	return s.limitsMgr.Limits(ctx, refresh)
 }
@@ -636,7 +637,12 @@ func (s *Service) CachedLimits() []kongproto.ProviderAccountLimits {
 	return s.limitsMgr.CachedLimits()
 }
 
-// ConsumeResetCredit redeems a rate-limit reset credit for a native provider or CLIProxyAPI hub.
+// MagpieUsage returns what went through this host's Magpie in a period.
+func (s *Service) MagpieUsage(ctx context.Context, in kongproto.MagpieUsageInput) (kongproto.MagpieUsage, error) {
+	return s.limitsMgr.MagpieUsage(ctx, in)
+}
+
+// ConsumeResetCredit redeems a rate-limit reset credit of a provider account.
 func (s *Service) ConsumeResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
 	return s.limitsMgr.ConsumeResetCredit(ctx, in)
 }
