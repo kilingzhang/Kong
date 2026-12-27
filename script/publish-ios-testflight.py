@@ -738,6 +738,9 @@ def release(phase, resume):
             "--version", version,
             "--build-number", build_number,
         )
+        # Apple's python3 sets SDKROOT to the Mac's SDK for everything it
+        # starts, and the Rust libraries would then link against that one.
+        os.environ.pop("SDKROOT", None)
         run("go", "tool", "mygo", "build", "-platform", "ios")
         digest = ipa_digest(ipa)
         verify_ipa(ipa, version, build_number, team)

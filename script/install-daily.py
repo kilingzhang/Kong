@@ -65,6 +65,8 @@ def kong_env():
         "KONG_PREFERENCES_PATH", "KONG_USER_DATA_DIR", "KONG_ACTIVE_SLOT",
         "KONG_SERVER_APP_PATH", "MYGO_AUTOMATION", "MYGO_NATIVE_APPLECLOUD",
         "MYGO_NATIVE_REMOTEHOST", "MYGO_GHOSTTY_VT",
+        # Apple's python3 points it at the Mac's SDK, which breaks iOS links.
+        "SDKROOT",
     }
     return {key: value for key, value in os.environ.items() if key not in overrides}
 
