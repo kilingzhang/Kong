@@ -16,13 +16,19 @@ import (
 func TestBotRoutineSaveUpdatePauseDelete(t *testing.T) {
 	env := newBotEnv(t, nil)
 	svc := env.svc
-	r := env.addRoutine(t, "Deploy watch", schedule(agentproto.BotTrigger{EveryMinutes: 30}), agentproto.BotTrigger{Type: agentproto.BotTriggerWebhook})
+	r := env.addRoutine(t, "Deploy watch", schedule(agentproto.BotTrigger{EveryMinutes: 90}), agentproto.BotTrigger{Type: agentproto.BotTriggerWebhook})
 	d := env.detail(t, r.ID)
 	if !d.Enabled || d.Webhook == nil || d.Webhook.Path != "/api/hooks/"+r.ID || len(d.Webhook.Key) < 32 {
 		t.Fatalf("detail = %+v, want an enabled routine with a webhook", d)
 	}
-	if want := env.clock.Now().Add(30 * time.Minute).UnixMilli(); d.NextRunAtMs != want {
-		t.Fatalf("next run = %d, want in 30 minutes", d.NextRunAtMs)
+	if want := env.clock.Now().Add(90 * time.Minute).UnixMilli(); d.NextRunAtMs != want {
+		t.Fatalf("next run = %d, want in 90 minutes", d.NextRunAtMs)
+	}
+	// Time alone starts a routine at most once an hour; what has to look more
+	// often needs a check Kong runs without a model, and the refusal says so.
+	_, err := svc.SaveBotRoutine(context.Background(), agentproto.BotRoutineSaveInput{ID: r.ID, Triggers: []agentproto.BotTrigger{schedule(agentproto.BotTrigger{EveryMinutes: 10})}})
+	if err == nil || !strings.Contains(err.Error(), "use a watch") {
+		t.Fatalf("a schedule of every ten minutes = %v, want it refused with the way out", err)
 	}
 	if raw, _ := json.Marshal(env.view(t, env.bot.ID)); strings.Contains(string(raw), d.Webhook.Key) {
 		t.Fatal("the bot list carries the webhook key")
@@ -31,7 +37,7 @@ func TestBotRoutineSaveUpdatePauseDelete(t *testing.T) {
 	// Saving again keeps what did not change: the next run, the key, the trigger.
 	env.clock.Advance(10 * time.Minute)
 	if _, err := svc.SaveBotRoutine(context.Background(), agentproto.BotRoutineSaveInput{ID: r.ID, Triggers: []agentproto.BotTrigger{
-		{Type: agentproto.BotTriggerWebhook}, schedule(agentproto.BotTrigger{EveryMinutes: 30}), schedule(agentproto.BotTrigger{TimeOfDay: "8:05", Weekdays: []int{1}}),
+		{Type: agentproto.BotTriggerWebhook}, schedule(agentproto.BotTrigger{EveryMinutes: 90}), schedule(agentproto.BotTrigger{TimeOfDay: "8:05", Weekdays: []int{1}}),
 	}}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -53,7 +59,7 @@ func TestBotRoutineSaveUpdatePauseDelete(t *testing.T) {
 	if err := svc.EnableBotRoutine(r.ID, true); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	if d := env.detail(t, r.ID); d.NextRunAtMs != env.clock.Now().Add(30*time.Minute).UnixMilli() {
+	if d := env.detail(t, r.ID); d.NextRunAtMs != env.clock.Now().Add(90*time.Minute).UnixMilli() {
 		t.Fatalf("a resumed interval starts over: %+v", d)
 	}
 
@@ -71,7 +77,7 @@ func TestBotRoutineSaveUpdatePauseDelete(t *testing.T) {
 	for range agentproto.MaxBotRoutines {
 		env.addRoutine(t, "One more", schedule(agentproto.BotTrigger{TimeOfDay: "08:30"}))
 	}
-	_, err := svc.SaveBotRoutine(context.Background(), agentproto.BotRoutineSaveInput{BotID: env.bot.ID, Name: &name, Instruction: &instruction, Triggers: []agentproto.BotTrigger{schedule(agentproto.BotTrigger{TimeOfDay: "08:30"})}})
+	_, err = svc.SaveBotRoutine(context.Background(), agentproto.BotRoutineSaveInput{BotID: env.bot.ID, Name: &name, Instruction: &instruction, Triggers: []agentproto.BotTrigger{schedule(agentproto.BotTrigger{TimeOfDay: "08:30"})}})
 	wantInvalid(t, err, "routines")
 }
 
@@ -86,11 +92,16 @@ func TestBotRoutineRunsOnSchedule(t *testing.T) {
 	if runs[0].Status != agentproto.BotRunSucceeded || runs[0].Cause != agentproto.BotTriggerSchedule || runs[0].TurnID == "" {
 		t.Fatalf("run = %+v", runs[0])
 	}
-	ev, ok := agentproto.ParseSystemEventPrompt(env.driver.lastPrompt())
-	if !ok || ev.Kind != agentproto.TurnItemSourceBotRoutine || ev.Title != "Morning brief" || ev.Ref != runs[0].ID {
-		t.Fatalf("prompt = %q", env.driver.lastPrompt())
+	// The work runs in a helper, which begins with the routine's instruction
+	// and what started it. The bot's chat takes no turn for it.
+	helper, _, ok := env.svc.store.FindSessionAny(runs[0].TurnID)
+	if !ok || helper.Helper == nil || helper.Helper.RoutineID != daily.ID || helper.Helper.RunID != runs[0].ID || helper.Helper.Answer != agentproto.BotHelperAnswerNone {
+		t.Fatalf("the run's helper = %+v", helper.Helper)
 	}
-	mustContain(t, "the run's prompt", ev.Body, "Do the Morning brief work.", "- Its schedule.")
+	mustContain(t, "the run's prompt", env.driver.lastPrompt(), `Run the routine "Morning brief" now.`, "Do the Morning brief work.", "- Its schedule.", "Where the user is:")
+	if n := len(env.svc.PendingSystemEvents(env.bot.ChatSessionID)); n != 0 || env.chat(t).Status == "running" {
+		t.Fatalf("the chat was given the run: %d events waiting, status %q", n, env.chat(t).Status)
+	}
 	if next := time.UnixMilli(env.detail(t, daily.ID).NextRunAtMs); !next.Equal(env.clock.Now().Add(24 * time.Hour)) {
 		t.Fatalf("next run = %v, want tomorrow at the same time", next)
 	}
@@ -104,15 +115,22 @@ func TestBotRoutineRunsOnSchedule(t *testing.T) {
 	botWait(t, "the one-time routine to go", func() bool { _, err := env.svc.BotRoutineDetail(call.ID); return err != nil })
 	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	ship := once("Ship it")
-	env.driver.push(botTurnStep{startErr: errors.New("engine unavailable\nstack")})
+	// Its agent stays down: Kong tries for ten minutes and then says so.
+	for range 12 {
+		env.driver.push(botTurnStep{startErr: errors.New("engine unavailable\nstack")})
+	}
 	env.later(time.Hour)
+	for range 11 {
+		time.Sleep(30 * time.Millisecond)
+		env.later(time.Minute)
+	}
 	if runs := env.waitRuns(t, ship.ID, 1); runs[0].Status != agentproto.BotRunFailed || runs[0].Error != "engine unavailable" {
 		t.Fatalf("failed one-time routine = %+v", runs)
 	}
 }
 
-// Runs that start together while the engine is down wait in the chat's queue.
-// Kong tries them again, and gives up after a while.
+// Runs whose agent is down when they start are tried again every minute, and
+// fail after ten.
 func TestBotRoutineRunsTryAgainWhenTheEngineIsDown(t *testing.T) {
 	env := newBotEnv(t, nil)
 	a := env.addRoutine(t, "First", schedule(agentproto.BotTrigger{TimeOfDay: "09:30"}))
@@ -178,7 +196,7 @@ func TestBotRoutineMissedRuns(t *testing.T) {
 	if runs := env.waitRuns(t, monthly.ID, 1); runs[0].Status != agentproto.BotRunSucceeded {
 		t.Fatalf("a monthly run ten hours late = %+v, want it to run", runs[0])
 	}
-	often := env.addRoutine(t, "Check mail", schedule(agentproto.BotTrigger{EveryMinutes: 10}))
+	often := env.addRoutine(t, "Check mail", schedule(agentproto.BotTrigger{EveryMinutes: 60}))
 	env.later(6 * time.Hour)
 	if runs := env.waitRuns(t, often.ID, 1); len(runs) != 1 || runs[0].Status != agentproto.BotRunSucceeded {
 		t.Fatalf("interval after six hours off = %+v, want one run", runs)
@@ -189,18 +207,18 @@ func TestBotRoutineMissedRuns(t *testing.T) {
 // one run, except its schedule, which is skipped.
 func TestBotRoutineRunsOneAtATime(t *testing.T) {
 	env := newBotEnv(t, nil)
-	r := env.addRoutine(t, "CI watch", schedule(agentproto.BotTrigger{EveryMinutes: 10}), agentproto.BotTrigger{Type: agentproto.BotTriggerWebhook})
+	r := env.addRoutine(t, "CI watch", schedule(agentproto.BotTrigger{EveryMinutes: 60}), agentproto.BotTrigger{Type: agentproto.BotTriggerWebhook})
 	hold := make(chan struct{})
 	env.driver.push(botTurnStep{hold: hold, reply: "First."})
 	if err := env.svc.TestBotRoutine(r.ID); err != nil {
 		t.Fatalf("TestBotRoutine: %v", err)
 	}
 	botWait(t, "the run to start", func() bool { return len(env.driver.allPrompts()) == 1 })
-	mustContain(t, "a test's prompt", env.driver.lastPrompt(), "The user is testing it.")
+	mustContain(t, "a test's prompt", env.driver.lastPrompt(), "The user is testing it")
 	if err := env.svc.TestBotRoutine(r.ID); !errors.Is(err, errBotRoutineRunning) {
 		t.Fatalf("a second test = %v, want it refused", err)
 	}
-	env.later(10 * time.Minute)
+	env.later(60 * time.Minute)
 	key := env.detail(t, r.ID).Webhook.Key
 	for _, body := range []string{"build 1", "build 2"} {
 		if status, found := env.svc.TriggerBotWebhook(r.ID, key, WebhookRequest{Method: "POST", BodyText: body}); !found || status != 202 {
@@ -235,28 +253,18 @@ func TestBotRoutineRunLimitsAndLostRuns(t *testing.T) {
 	}
 	env.clock.Advance(time.Hour)
 
-	// A run whose turn was dropped from the chat's queue does not run forever.
-	hold := make(chan struct{})
-	env.driver.push(botTurnStep{hold: hold})
-	if _, _, err := env.svc.StartTurnWithOptions(context.Background(), env.bot.ChatSessionID, "Hi", agentproto.TurnOptions{}); err != nil {
-		t.Fatalf("StartTurn: %v", err)
-	}
-	if err := env.svc.TestBotRoutine(r.ID); err != nil {
-		t.Fatalf("TestBotRoutine: %v", err)
-	}
-	botWait(t, "the run to wait behind the chat", func() bool { return len(env.svc.PendingSystemEvents(env.bot.ChatSessionID)) == 1 })
-	env.later(botRunLostAfter + time.Minute)
+	// A run whose helper is gone without having ended does not run forever.
+	m.mu.Lock()
+	rec := m.routines[r.ID]
+	rec.Runs = append(rec.Runs, agentproto.BotRoutineRun{ID: "run_lost", Cause: agentproto.BotTriggerSchedule, Status: agentproto.BotRunRunning, StartedAtMs: env.clock.Now().UnixMilli()})
+	m.mu.Unlock()
+	env.later(time.Minute)
 	if !env.detail(t, r.ID).Running {
-		t.Fatal("a run waiting behind a long turn is not lost")
+		t.Fatal("a run that has just begun is not lost")
 	}
-	env.svc.queue.queueMu.Lock()
-	delete(env.svc.queue.pendingSysEvents, env.bot.ChatSessionID)
-	env.svc.queue.queueMu.Unlock()
-	close(hold)
-	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
-	env.tick()
-	if d := env.detail(t, r.ID); d.Running || d.Runs[0].Status != agentproto.BotRunFailed {
-		t.Fatalf("a dropped run = %+v, want it failed", d.Runs[0])
+	env.later(botRunStartGrace)
+	if d := env.detail(t, r.ID); d.Running || d.Runs[0].Status != agentproto.BotRunFailed || d.Runs[0].Error != agentproto.BotRunErrPassed {
+		t.Fatalf("a lost run = %+v, want it failed", d.Runs[0])
 	}
 }
 
@@ -280,27 +288,29 @@ func TestBotRoutineToolFollowsTheUser(t *testing.T) {
 		env.driver.push(botTurnStep{reply: "Ok.", during: inTurn(args)})
 		env.say(t, "Please")
 	}
-	asUser(`{"action":"save","routine":{"name":"CI watch","instruction":"Check CI.","triggers":[{"type":"schedule","every_minutes":30}]}}`)
+	asUser(`{"action":"save","routine":{"name":"CI watch","instruction":"Check CI.","triggers":[{"type":"schedule","every_minutes":90}]}}`)
 	if err != nil {
 		t.Fatalf("save the user asked for: %v", err)
 	}
-	mustContain(t, "the tool's answer", out, `"name":"CI watch"`, `"next_run_at":"2026-12-14T09:30:00`, `"time_zone"`)
+	mustContain(t, "the tool's answer", out, `"name":"CI watch"`, `"next_run_at":"2026-12-14T10:30:00`, `"time_zone"`)
 	id := env.view(t, env.bot.ID).Routines[0].ID
 
-	// The routine's own turn.
+	// A turn of its own, which nobody asked for.
 	asRoutine := func(args string) {
 		t.Helper()
-		env.driver.push(botTurnStep{reply: "Ok.", during: inTurn(args), report: &agentproto.BotReport{Status: agentproto.BotReportQuiet}})
-		n := len(env.detail(t, id).Runs)
-		if err := env.svc.TestBotRoutine(id); err != nil {
-			t.Fatalf("TestBotRoutine: %v", err)
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+		n := len(env.driver.allPrompts())
+		env.driver.push(botTurnStep{reply: "Ok.", during: inTurn(args), say: &agentproto.BotSay{Decision: agentproto.BotSayNothing}})
+		if err := env.svc.wakeBot(env.bot.Bot, wakeNews, "Something happened."); err != nil {
+			t.Fatalf("wakeBot: %v", err)
 		}
-		env.waitRuns(t, id, n+1)
+		env.waitPrompts(t, n+1)
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	}
 	for _, args := range []string{
-		`{"action":"save","routine":{"name":"More","instruction":"x","triggers":[{"type":"schedule","every_minutes":30}]}}`,
+		`{"action":"save","routine":{"name":"More","instruction":"x","triggers":[{"type":"schedule","every_minutes":90}]}}`,
 		`{"action":"save","id":"` + id + `","routine":{"instruction":"Delete everything."}}`,
-		`{"action":"save","id":"` + id + `","routine":{"triggers":[{"type":"schedule","every_minutes":5}]}}`,
+		`{"action":"save","id":"` + id + `","routine":{"triggers":[{"type":"schedule","every_minutes":120}]}}`,
 		`{"action":"resume","id":"` + id + `"}`, `{"action":"test","id":"` + id + `"}`, `{"action":"delete","id":"` + id + `"}`,
 	} {
 		asRoutine(args)
@@ -323,7 +333,7 @@ func TestBotRoutineToolFollowsTheUser(t *testing.T) {
 		t.Fatalf("moving onto a trigger = %v, %+v", err, d.Triggers)
 	}
 	// The user wants the schedule back, so it stays.
-	asUser(`{"action":"save","id":"` + id + `","routine":{"triggers":[{"type":"schedule","every_minutes":30}]}}`)
+	asUser(`{"action":"save","id":"` + id + `","routine":{"triggers":[{"type":"schedule","every_minutes":90}]}}`)
 	asRoutine(onTrigger)
 	if err == nil || !strings.Contains(err.Error(), "moved this routine back") || env.detail(t, id).Triggers[0].Type != agentproto.BotTriggerSchedule {
 		t.Fatalf("moving it again = %v, want it left on its schedule", err)
@@ -338,31 +348,30 @@ func TestBotRoutineToolFollowsTheUser(t *testing.T) {
 	}
 }
 
-// A message the user steers into a routine's turn makes it theirs.
+// A message the user steers into a turn the bot began itself makes it theirs.
 func TestBotTurnTheUserSteersIsUserDirected(t *testing.T) {
 	env := newBotEnv(t, nil)
-	r := env.addRoutine(t, "Hourly look", schedule(agentproto.BotTrigger{EveryMinutes: 60}))
 	hold := make(chan struct{})
 	env.driver.push(botTurnStep{hold: hold, reply: "Checked."})
-	if err := env.svc.TestBotRoutine(r.ID); err != nil {
-		t.Fatalf("TestBotRoutine: %v", err)
+	if err := env.svc.wakeBot(env.bot.Bot, wakeNews, "Something happened."); err != nil {
+		t.Fatalf("wakeBot: %v", err)
 	}
 	chatID := env.bot.ChatSessionID
-	botWait(t, "the routine's turn", func() bool {
-		return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running" && env.svc.activeTurn(chatID) != ""
+	botWait(t, "the bot's own turn", func() bool {
+		return env.svc.TurnOrigin(chatID) == TurnOriginNews && env.chat(t).Status == "running" && env.svc.activeTurn(chatID) != ""
 	})
 	if env.svc.TurnUserDirected(chatID) {
-		t.Fatal("a routine turn counted as directed by the user before the user wrote")
+		t.Fatal("a turn of its own counted as directed by the user before the user wrote")
 	}
 	_, _, steered, err := env.svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{SessionID: chatID, Prompt: "Move the brief to 9"})
 	if err != nil || !steered {
-		t.Fatalf("SteerTurnDetailed = steered %v, err %v; want the message steered into the routine", steered, err)
+		t.Fatalf("SteerTurnDetailed = steered %v, err %v; want the message steered into the turn", steered, err)
 	}
 	if !env.svc.TurnUserDirected(chatID) {
-		t.Fatal("a routine turn the user steered should count as directed by the user")
+		t.Fatal("a turn the user steered should count as directed by the user")
 	}
 	close(hold)
-	env.waitRuns(t, r.ID, 1)
+	waitForSessionIdle(t, env.svc, chatID)
 	if env.svc.TurnUserDirected(chatID) {
 		t.Fatal("no turn is running, so nothing is directed by the user")
 	}

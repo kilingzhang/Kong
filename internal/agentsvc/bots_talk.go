@@ -200,6 +200,7 @@ func (s *Service) askBotFor(sess agentproto.Session, req agentproto.ProviderText
 	defer cancel()
 	req.Kind, req.Cwd, req.InstanceID = "talk", os.TempDir(), sess.EffectiveUserSelection().ProviderInstanceID
 	res, err := gen.GenerateText(ctx, req)
+	s.addBotUsage(sess.BotID, agentproto.BotUsageClerk, "", res.Use)
 	return strings.TrimSpace(res.Text), err
 }
 
@@ -224,19 +225,22 @@ func (s *Service) keepBotPromise(b agentproto.Bot, sess agentproto.Session, outc
 		if _, now := s.botTalkOf(sess.ID); now != wrote || !botpersona.IsYes(answer) || s.hasActiveOrStartingTurn(sess.ID) {
 			return
 		}
-		_ = s.wakeBot(b, "Follow up", botpersona.Followup)
+		_ = s.wakeBot(b, wakeFollowUp, botpersona.Followup)
 	}()
 }
 
-// handedOff reports a turn that gave work to a session or a service. A
-// promise it ends with is about that work.
+// handedOff reports a turn that gave work away, to a helper or a hive: the
+// two ways a bot's chat has. A promise it ends with is about that work, and
+// Kong brings the outcome back by itself.
 func handedOff(items []agentproto.TurnItem) bool {
 	return slices.ContainsFunc(items, func(it agentproto.TurnItem) bool {
 		// An engine may put the server's name before the tool's.
 		name := it.ToolName[strings.LastIndex(it.ToolName, "__")+1:]
-		return it.Status != "failed" && slices.Contains([]string{"session_start", "session_send", "service_start"}, strings.TrimPrefix(name, "_"))
+		return it.Status != "failed" && slices.Contains(handOffTools, strings.TrimPrefix(name, "_"))
 	})
 }
+
+var handOffTools = []string{agentproto.CtrlMCPToolBotWork, agentproto.CtrlMCPToolRoomOpen, agentproto.CtrlMCPToolRoomSay}
 
 // startBotTalk counts a small question that Kong waits for when it closes.
 func (s *Service) startBotTalk() bool {

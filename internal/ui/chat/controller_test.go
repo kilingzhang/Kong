@@ -49,6 +49,7 @@ type fakeChatHost struct {
 	Host
 
 	runtimeReady      bool
+	nobodyHere        bool
 	tasks             []TaskOffer
 	invalidated       int
 	prefsChanged      int
@@ -128,6 +129,7 @@ func (h *fakeChatHost) Translation() *translationui.Controller          { return
 func (h *fakeChatHost) IsBackgrounded() bool                            { return false }
 func (h *fakeChatHost) WindowMinimized() bool                           { return false }
 func (h *fakeChatHost) WindowUnfocused() bool                           { return false }
+func (h *fakeChatHost) NobodyHere() bool                                { return h.nobodyHere }
 func (h *fakeChatHost) IsRemoteDesktopCoveringMainWindow() bool         { return false }
 func (h *fakeChatHost) IsBlockingOverlayOpen() bool                     { return false }
 func (h *fakeChatHost) UsesPhoneSessionRoot() bool                      { return false }

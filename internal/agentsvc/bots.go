@@ -3,11 +3,13 @@
 package agentsvc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/apphub"
+	"kong/internal/agentsvc/botrt"
 	"kong/internal/agentsvc/botsecrets"
 	"kong/internal/agentsvc/botvoice"
 	"kong/internal/kongdb"
@@ -43,9 +45,15 @@ type botManager struct {
 	apps              *apphub.Hub
 	secrets           *botsecrets.Store
 	browser           *botBrowserState
-	presence          map[string]botPresence // open apps by client ID
-	told              map[string]botTold     // by chat
-	talks             map[string]*botTalk    // by chat
+	presence          map[string]botPresence    // open apps by client ID
+	convs             map[string]*botConv       // the open conversation of each chat
+	talks             map[string]*botTalk       // by chat
+	tracker           botrt.Tracker             // where the user is
+	lateTraces        map[string][]string       // by session: what waits for its next tool answer
+	turnSubjects      map[string][]string       // by chat: what its running turn read about
+	tracesSent        map[string]time.Time      // by kind and subject: when an act last went to the primary bot's computer
+	toldTraces        map[string]map[int64]bool // by session: the user's acts an answer already carried
+	innerTool         BotInnerTool              // how glance reaches the handlers of other tools
 	deviceCalls       map[string]chan agentproto.BotDeviceAnswerInput
 	lastBroadcastJSON string
 	notifyTimer       *time.Timer
@@ -57,6 +65,7 @@ type botManager struct {
 	closed            bool
 	ctx               context.Context // ends when Kong closes, and everything bots do with it
 	cancel            context.CancelFunc
+	helpers           botHelperLine
 	wg                workCount // runs, checks, and the engine loop
 	// record reads words out into a recording, nil on a computer without a voice.
 	record func(ctx context.Context, words string) (botvoice.Recording, error)
@@ -79,8 +88,13 @@ type botsMetaDoc struct {
 	Asks []botAsk `json:"asks,omitempty"`
 	// Notices is what the user was told and has not seen, by bot ID.
 	Notices map[string]*botNotice `json:"notices,omitempty"`
-	// Usage is bot ID -> "YYYY-MM-DD" -> source -> tokens.
-	Usage map[string]map[string]map[string]int64 `json:"usage_by_source,omitempty"`
+	// Sides is how much is counted of each conversation an engine ran beside
+	// a bot's session: its reviews of commands and its own sub-agents.
+	Sides map[string]*botSideCount `json:"sides,omitempty"`
+	// Senses says which of the senses about the user are switched off.
+	Senses agentproto.BotSenses `json:"senses,omitzero"`
+	// EchoDay is the day the clerk last looked at how the user took the bots' messages.
+	EchoDay string `json:"echo_day,omitempty"`
 	// CheckIns is each bot's check-ins, by bot ID.
 	CheckIns map[string]*botCheckInState `json:"check_ins,omitempty"`
 	// Memory is where each bot's memory stands, by bot ID.
@@ -104,6 +118,12 @@ type botsMetaDoc struct {
 	// Posts are the messages of jobs that wait for the end of a turn, by chat,
 	// oldest first.
 	Posts map[string][]botPost `json:"posts,omitempty"`
+	// Waiting are the helpers that wait for a free place or for others, oldest
+	// first, and Answers what ended helpers answered, by helper.
+	Waiting []*botWaitingHelper        `json:"waiting,omitempty"`
+	Answers map[string]botHelperAnswer `json:"answers,omitempty"`
+	// Retries are the helpers whose first message is sent again, and when.
+	Retries map[string]int64 `json:"retries,omitempty"`
 	// Access is how bots may use this computer, empty until the user chose.
 	Access string `json:"access,omitempty"`
 	// Guests are the Bots of other computers whose work runs here, by bot ID.
@@ -133,7 +153,7 @@ func newBotManager(stateDir string) *botManager {
 		cancel:   cancel,
 		bots:     make(map[string]*agentproto.Bot),
 		routines: make(map[string]*botRoutineRecord),
-		told:     make(map[string]botTold),
+		convs:    make(map[string]*botConv),
 		talks:    make(map[string]*botTalk),
 		files:    newBotFiles(stateDir),
 	}
@@ -175,10 +195,12 @@ func (s *Service) initBots() {
 		_ = json.Unmarshal([]byte(metaJSON), &m.meta)
 	}
 	s.findCutBotTurns()
+	s.findCutHelpers()
 	s.loadBotRoutines()
 	s.recoverBots()
 	s.moveOldBots(old, metaJSON)
 	s.leaveReviewedMode(metaJSON)
+	s.moveOldBotUsage(metaJSON)
 	s.restoreBotAsks()
 	s.startBotEngine()
 	s.openBotInbox()
@@ -409,6 +431,26 @@ func (s *Service) applyBotInput(b *agentproto.Bot, in agentproto.BotUpsertInput)
 			return &agentproto.BotInvalidError{Field: "voice", Reason: "use one of " + strings.Join(agentproto.BotVoiceSettings, ", ")}
 		}
 		b.Voice = *in.Voice
+	}
+	if in.TalkEffort != nil {
+		effort := strings.ToLower(strings.TrimSpace(*in.TalkEffort))
+		if effort != "" && !slices.Contains(agentproto.BotTalkEfforts, effort) {
+			return &agentproto.BotInvalidError{Field: "talk_effort", Reason: "use one of " + strings.Join(agentproto.BotTalkEfforts, ", ")}
+		}
+		if effort == agentproto.BotTalkEffortDefault {
+			effort = ""
+		}
+		b.TalkEffort = effort
+	}
+	if in.OwnEffort != nil {
+		effort := strings.ToLower(strings.TrimSpace(*in.OwnEffort))
+		if effort != "" && !slices.Contains(agentproto.BotOwnEfforts, effort) {
+			return &agentproto.BotInvalidError{Field: "own_effort", Reason: "use one of " + strings.Join(agentproto.BotOwnEfforts, ", ")}
+		}
+		if effort == agentproto.BotOwnEffortDefault {
+			effort = ""
+		}
+		b.OwnEffort = effort
 	}
 	if in.Pinned != nil {
 		b.Pinned = *in.Pinned
@@ -677,7 +719,6 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.bots, b.ID)
 	delete(m.meta.Activity, b.ID)
 	delete(m.meta.Offers, b.ID)
-	delete(m.meta.Usage, b.ID)
 	delete(m.meta.Notices, b.ID)
 	delete(m.meta.CheckIns, b.ID)
 	delete(m.meta.Memory, b.ID)
@@ -689,7 +730,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.meta.LastTurns, b.ChatSessionID)
 	maps.DeleteFunc(m.meta.Jobs, func(_ string, j *botJob) bool { return j.BotID == b.ID })
 	if s.db != nil {
-		if err := errors.Join(s.db.DeleteBotLog(b.ID), s.db.DeleteBotMemories(b.ID), s.db.DeleteBotTalk(b.ID)); err != nil {
+		if err := errors.Join(s.db.DeleteBotLog(b.ID), s.db.DeleteBotMemories(b.ID), s.db.DeleteBotTalk(b.ID), s.db.DeleteBotRuntime(b.ID)); err != nil {
 			s.diagEvent("agent", "bots.log_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 		}
 	}
@@ -721,28 +762,6 @@ func (s *Service) clearBotIDOnSessions(botID string) {
 	if changedSnap != nil {
 		s.notifyIndexChanged(*changedSnap)
 	}
-}
-
-// NewBotChat clears the bot chat's working context. The timeline stays.
-func (s *Service) NewBotChat(ctx context.Context, botID string) error {
-	b, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.ErrBotNotFound
-	}
-	if _, err := s.ClearSessionContext(ctx, b.ChatSessionID); err != nil {
-		return err
-	}
-	s.closeBotAsks(agentproto.BotCardClosed, func(a botAsk) bool { return a.WorkID == b.ChatSessionID })
-	s.bots.mu.Lock()
-	delete(s.bots.meta.LastTurns, b.ChatSessionID)
-	s.saveBotsNoteLocked("last_turn")
-	s.bots.mu.Unlock()
-	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
-		Module:    agentproto.SchedulerModuleBot,
-		EventKind: agentproto.BotEventNewChat,
-		Title:     "New chat",
-	})
-	return nil
 }
 
 // SetBotSettings changes what all bots of this computer share.
@@ -783,6 +802,24 @@ func (s *Service) botNow() time.Time {
 	return s.currentTime().In(s.botLocationLocked())
 }
 
+// Bots lists the bots of this computer, oldest first.
+func (s *Service) Bots() []agentproto.Bot {
+	if s == nil || s.bots == nil {
+		return nil
+	}
+	m := s.bots
+	m.mu.Lock()
+	out := make([]agentproto.Bot, 0, len(m.bots))
+	for _, b := range m.bots {
+		out = append(out, *b)
+	}
+	m.mu.Unlock()
+	slices.SortFunc(out, func(a, b agentproto.Bot) int {
+		return cmp.Or(cmp.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
+	return out
+}
+
 // Bot returns one bot record.
 func (s *Service) Bot(botID string) (agentproto.Bot, bool) {
 	if s == nil || s.bots == nil {
@@ -809,100 +846,6 @@ func (s *Service) primaryBot() (agentproto.Bot, bool) {
 		}
 	}
 	return agentproto.Bot{}, false
-}
-
-// ListBots returns every bot with its computed state.
-func (s *Service) ListBots() agentproto.BotListResult {
-	out := agentproto.BotListResult{Bots: []agentproto.BotView{}, TimeZone: agentproto.ServerLocalTimeZoneName()}
-	if s == nil || s.bots == nil {
-		return out
-	}
-	out.Apps, out.Secrets = s.bots.apps.Known(), s.bots.secrets.Known()
-	m := s.bots
-	m.mu.Lock()
-	if m.meta.TimeZone != "" {
-		out.TimeZone, out.TimeZoneSetting = m.meta.TimeZone, m.meta.TimeZone
-	}
-	if len(m.bots) == 0 {
-		m.mu.Unlock()
-		return out
-	}
-	bots := make([]agentproto.Bot, 0, len(m.bots))
-	for _, b := range m.bots {
-		bots = append(bots, *b)
-	}
-	m.mu.Unlock()
-	snap := s.Index()
-	for _, b := range bots {
-		out.Bots = append(out.Bots, s.composeBotView(b, snap))
-	}
-	sort.SliceStable(out.Bots, func(i, j int) bool {
-		a, b := out.Bots[i], out.Bots[j]
-		switch {
-		case a.Order != b.Order:
-			return a.Order < b.Order
-		case a.CreatedAt != b.CreatedAt:
-			return a.CreatedAt < b.CreatedAt
-		}
-		return a.ID < b.ID
-	})
-	return out
-}
-
-func (s *Service) botView(botID string) (agentproto.BotView, error) {
-	b, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.BotView{}, agentproto.ErrBotNotFound
-	}
-	return s.composeBotView(b, s.Index()), nil
-}
-
-// composeBotView fills the values the home host computes from sessions, routines, messages, and offers.
-func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot) agentproto.BotView {
-	v := agentproto.BotView{Bot: b, State: agentproto.BotStateQuiet}
-	var chat *agentproto.Session
-	working := false
-	for i := range snap.Sessions {
-		sess := &snap.Sessions[i]
-		if sess.BotID != b.ID || sess.ArchivedAt != nil {
-			continue
-		}
-		if sess.ID == b.ChatSessionID {
-			chat = sess
-		}
-		working = working || sess.HasActiveWork()
-	}
-	for _, sess := range s.workElsewhere(b.ID) {
-		working = working || sess.ArchivedAt == nil && sess.HasActiveWork()
-	}
-	if chat != nil {
-		v.Profile = chat.EffectiveUserSelection()
-		v.RuntimeMode = agentproto.NormalizeRuntimeMode(chat.RuntimeMode)
-	}
-	s.bots.mu.Lock()
-	s.fillBotActivityLocked(&v, chat)
-	v.Routines = s.botRoutineViewsLocked(b.ID)
-	v.Offers = slices.Clone(s.bots.meta.Offers[b.ID])
-	v.Pats = slices.Clone(s.bots.meta.Pats[b.ID])
-	v.Reactions = slices.Clone(s.bots.meta.Reactions[b.ID])
-	waits := s.botWaitsForUserLocked(b.ID)
-	if st := s.bots.meta.CheckIns[b.ID]; st != nil {
-		v.CheckedInAtMs = st.LastWokeMs
-	}
-	s.bots.mu.Unlock()
-	if b.HasLife() {
-		v.Mood, v.Awake = s.botIs(b.ID)
-	}
-	v.Folder, v.Files = s.bots.files.list(b.ID)
-	switch {
-	case v.AttentionCount > 0:
-		v.State = agentproto.BotStateNeedsYou
-	case working:
-		v.State = agentproto.BotStateWorking
-	case waits:
-		v.State = agentproto.BotStateNeedsYou
-	}
-	return v
 }
 
 func (s *Service) saveBotsLocked() error {

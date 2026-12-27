@@ -59,6 +59,24 @@ func kongAPITestBot(t *testing.T, srv *Server, ctx context.Context, name string,
 	return view
 }
 
+// kongAPITestHelper starts a helper of a bot, which is where a bot has kong_api.
+func kongAPITestHelper(t *testing.T, srv *Server, bot agentproto.BotView) string {
+	t.Helper()
+	chat, _, ok := srv.agent.FindSession(bot.ChatSessionID)
+	if !ok {
+		t.Fatal("the bot has no chat")
+	}
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: chat.ProjectID, Title: "Helper", Engine: agentproto.EngineFake, RuntimeMode: chat.RuntimeMode,
+		BotID: bot.ID, Helper: &agentproto.BotHelper{Task: "Do it.", Answer: agentproto.BotHelperAnswerUser, ForUser: true},
+		Lineage: &agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: chat.ID, WakeParentSessionID: chat.ID},
+	})
+	if err != nil {
+		t.Fatalf("helper: %v", err)
+	}
+	return sess.ID
+}
+
 func kongAPICallJSON(t *testing.T, srv *Server, ctx context.Context, sessionID, args string) (map[string]any, error) {
 	t.Helper()
 	raw, err := srv.handleKongAPI(ctx, srv.agent, sessionID, json.RawMessage(args))
@@ -72,8 +90,8 @@ func kongAPICallJSON(t *testing.T, srv *Server, ctx context.Context, sessionID, 
 	return out, nil
 }
 
-// TestWhoHasKongAPI checks that kong_api belongs to the bots' own chats and to
-// the user's chats with full access, not to the work a bot starts.
+// TestWhoHasKongAPI checks that kong_api belongs to the bots' helpers and to
+// the user's chats with full access, not to a bot's chat, which only talks.
 func TestWhoHasKongAPI(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
 	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
@@ -98,9 +116,10 @@ func TestWhoHasKongAPI(t *testing.T) {
 		sid  string
 		want bool
 	}{
-		{"the primary bot", primary.ChatSessionID, true},
-		{"another bot", other.ChatSessionID, true},
-		{"work a bot started", work.ID, false},
+		{"the primary bot's chat", primary.ChatSessionID, false},
+		{"a helper of the primary bot", kongAPITestHelper(t, srv, primary), true},
+		{"a helper of another bot", kongAPITestHelper(t, srv, other), true},
+		{"a session of a bot that is no helper", work.ID, false},
 		{"a chat with full access", chat(agentproto.RuntimeModeFullAccess), true},
 		{"a chat in auto mode", chat(agentproto.RuntimeModeAuto), false},
 		{"a chat that only reads", chat(agentproto.RuntimeModeReadOnly), false},
@@ -117,7 +136,7 @@ func TestWhoHasKongAPI(t *testing.T) {
 func TestKongAPIFindDescribeAndCall(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
 	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
-	sid := primary.ChatSessionID
+	sid := kongAPITestHelper(t, srv, primary)
 
 	found, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"find","query":"create bot"}`)
 	if err != nil {
@@ -180,7 +199,7 @@ func TestKongAPILimits(t *testing.T) {
 	}
 	srv, ctx := startKongAPITestServer(t)
 	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
-	sid := primary.ChatSessionID
+	sid := kongAPITestHelper(t, srv, primary)
 	for _, method := range []string{"workspace.capability", "server.stop", "agent.bots.offers.answer", "agent.bots.drafts.answer", "agent.bots.computer.access",
 		"agent.bots.screens.take", "agent.bots.screens.input",
 		"agent.apps.sign_in.start", "agent.bots.secrets.save", "agent.bots.secrets.remove"} {
@@ -229,7 +248,7 @@ func TestKongAPILimits(t *testing.T) {
 func TestToolCheckWiring(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
 	bot := kongAPITestBot(t, srv, ctx, "Assistant", true)
-	sid := bot.ChatSessionID
+	sid := kongAPITestHelper(t, srv, bot)
 	if _, err := srv.agent.SetBotComputerAccess(agentproto.BotsAsk); err != nil {
 		t.Fatal(err)
 	}
@@ -244,15 +263,17 @@ func TestToolCheckWiring(t *testing.T) {
 	if err := start("You need it"); err == nil || !strings.Contains(err.Error(), "needs the user's OK") {
 		t.Fatalf("the bot was told %v", err)
 	}
-	reqs := srv.agent.PendingRequests(sid)
+	// A helper's card stands in the bot's chat, where the user is.
+	chat := bot.ChatSessionID
+	reqs := srv.agent.PendingRequests(chat)
 	if len(reqs) != 1 {
-		t.Fatalf("%d cards", len(reqs))
+		t.Fatalf("%d cards in the chat, %d in the helper's session", len(reqs), len(srv.agent.PendingRequests(sid)))
 	}
 	req := reqs[0]
 	if req.Card == nil || req.Card.Computer == nil || req.ToolName != ctrlmcp.ToolServiceStart {
 		t.Fatalf("card = %+v", req)
 	}
-	if err := srv.agent.RespondRequest(ctx, sid, req.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
+	if err := srv.agent.RespondRequest(ctx, chat, req.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := start("They will want it"); err == nil || !strings.Contains(err.Error(), "The user said no") {
@@ -295,7 +316,7 @@ func TestBotKeepsItsMode(t *testing.T) {
 	if _, err := srv.agent.UpsertBot(ctx, agentproto.BotUpsertInput{ID: bot.ID, RuntimeMode: &mode}); err != nil {
 		t.Fatal(err)
 	}
-	sid := bot.ChatSessionID
+	sid := kongAPITestHelper(t, srv, bot)
 	for _, c := range []struct{ method, params string }{
 		{"agent.bots.upsert", `{"id":"` + bot.ID + `","runtime_mode":"full-access"}`},
 		{"agent.bots.upsert", `{"id":"` + bot.ID + `","Runtime_Mode":"read-only"}`},

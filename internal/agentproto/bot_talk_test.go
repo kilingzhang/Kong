@@ -33,3 +33,51 @@ func TestIsReactionEmoji(t *testing.T) {
 		}
 	}
 }
+
+// Work nobody asked for runs at medium unless the bot says otherwise, and
+// never above the effort picked for the bot's agent.
+func TestOwnWorkEffort(t *testing.T) {
+	for _, tc := range []struct{ own, agent, want string }{
+		{"", "xhigh", "medium"},
+		{"", "persistent", "medium"},
+		{"", "high", "medium"},
+		{"", "medium", "medium"},
+		{"", "low", "low"},
+		{"", "minimal", "minimal"},
+		{"", "", "medium"},
+		{"low", "high", "low"},
+		{"high", "medium", "medium"},
+		{"high", "xhigh", "high"},
+		{BotOwnEffortAgent, "persistent", "persistent"},
+		{BotOwnEffortAgent, "", ""},
+		{" Medium ", " HIGH ", "medium"},
+	} {
+		if got := (Bot{OwnEffort: tc.own}).OwnWorkEffort(tc.agent); got != tc.want {
+			t.Errorf("own effort %q, agent %q: got %q, want %q", tc.own, tc.agent, got, tc.want)
+		}
+	}
+}
+
+// An effort a model does not have becomes the next it has, upward first, and
+// never past the one picked for the bot.
+func TestFitEffort(t *testing.T) {
+	noMedium := []string{"low", "high", "max", "ultra", "persistent"}
+	for _, tc := range []struct {
+		supported   []string
+		want, limit string
+		got         string
+	}{
+		{nil, "medium", "persistent", "medium"},
+		{[]string{"low", "medium", "high"}, "medium", "high", "medium"},
+		{noMedium, "medium", "persistent", "high"},
+		{noMedium, "medium", "max", "high"},
+		{noMedium, "medium", "low", "low"},
+		{[]string{"minimal", "low", "xhigh"}, "medium", "xhigh", "low"},
+		{[]string{"max", "ultra"}, "medium", "ultra", "ultra"},
+		{noMedium, "", "persistent", ""},
+	} {
+		if got := FitEffort(tc.supported, tc.want, tc.limit); got != tc.got {
+			t.Errorf("FitEffort(%v, %q, %q) = %q, want %q", tc.supported, tc.want, tc.limit, got, tc.got)
+		}
+	}
+}

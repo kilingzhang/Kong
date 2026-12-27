@@ -4,12 +4,25 @@ package ctrlmcp
 
 import (
 	"encoding/json"
+	"slices"
 
 	"kong/internal/agentproto"
 )
 
-// bot_report ends an automated bot turn: quietly, or with a message.
-var schemaBotReport = json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["quiet","message","needs_you"],"description":"quiet: nothing the user would want to know; the turn leaves no trace. message: they see your last message. needs_you: they see it, and it is marked as waiting for them."},"text":{"type":"string","maxLength":16384,"description":"The message to show instead of your last one. Leave it out when your last message already says it."}},"required":["status"],"additionalProperties":false}`)
+// say is how a bot speaks of its own accord: not at all, now, or at a better moment.
+var schemaBotSay = json.RawMessage(`{"type":"object","properties":{"decision":{"type":"string","enum":["nothing","now","later"],"description":"nothing: the user has no use for it now; nothing is shown. now: they see text at once. later: Kong holds text until at, or until moment."},"text":{"type":"string","maxLength":16384,"description":"now and later: the message, written to the user as you would text it."},"subject":{"type":"string","maxLength":200,"description":"What it is about, as kind:id where you have one, such as session:ID, task:ID, mail:ID, url:ADDRESS, or file:PATH. Kong takes the message back when the user gets to that subject first."},"reason":{"type":"string","maxLength":300,"description":"Why this decision, in a sentence. The user can read it."},"at":{"type":"string","description":"later: a date and time with its offset, such as 2027-01-31T09:00:00+01:00."},"moment":{"type":"string","enum":["break","away","check_in"],"description":"later, instead of at. break: the next pause in what they do. away: once they left their computers. check_in: your next one."},"needs_you":{"type":"boolean","description":"now and later: they must act or decide."}},"required":["decision"],"additionalProperties":false}`)
+
+// work gives a piece of work to a helper.
+var schemaBotWork = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["start","tell","stop","list"],"description":"start: give work to a helper. It has every tool and knows only what task says. tell: add to or correct what a helper does, or ask one that ended to go on. stop: end one. list: your helpers."},"task":{"type":"string","description":"start: the whole job, complete on its own: the goal, all it has to know, what it may change, and how to tell it is done. tell: what to add."},"about":{"type":"string","maxLength":80,"description":"start: what it is about in a few words, in the user's language. They see it under your message."},"answer":{"type":"string","enum":["user","me"],"description":"start. user (default): its last message goes to the user as it is, under a quote of what they asked. me: it comes to you, and you say what matters."},"after":{"type":"array","items":{"type":"string"},"maxItems":4,"description":"start: ids of helpers it waits for. It begins with their answers."},"computer":{"type":"string","description":"start: one of the user's computers, by name, if the work belongs there."},"project":{"type":"string","description":"start: its project, by name, if it has one."},"id":{"type":"string","description":"tell, stop: which one."}},"required":["action"],"additionalProperties":false}`)
+
+// glance is a small look at one thing.
+var schemaBotGlance = json.RawMessage(`{"type":"object","properties":{"at":{"type":"string","enum":["calendar","reminders","sessions","session","tasks","devices","phone","file"],"description":"calendar and reminders: the user's own, on their Mac. sessions: their sessions on all computers, one line each, newest first. session: how one stands and its last message. tasks: their open tasks. devices: which of their devices are there. phone: what the phone last reported. file: one of your own files."},"id":{"type":"string","description":"session: its ID or exact title. file: its path in your folder."},"what":{"type":"string","description":"phone: health, location, alarms, or home."},"query":{"type":"string","description":"Words to narrow the list."},"from":{"type":"string","description":"calendar: the first day, such as 2027-01-31. Today by default."},"to":{"type":"string","description":"calendar: the last day. Seven days on by default."}},"required":["at"],"additionalProperties":false}`)
+
+// recall searches what the bot and its user said earlier.
+var schemaBotRecall = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Words the message would have, in the language it was written in. Leave out for the latest."},"before":{"type":"string","description":"Only what was said before this date, such as 2027-01-31."},"limit":{"type":"integer","minimum":1,"maximum":40,"description":"How many messages, 12 by default."}},"additionalProperties":false}`)
+
+// keep stores what the work of a routine knows for its next run.
+var schemaBotKeep = json.RawMessage(`{"type":"object","properties":{"notes":{"type":"string","maxLength":4000,"description":"What the next run has to know, replacing the notes it was given: what you have seen, where you stopped, what you wait for."},"next_look":{"type":"string","description":"When the next look is worth it, when that is not the usual time: a date and time with its offset, or minutes from now as a number."}},"additionalProperties":false}`)
 
 var schemaBotReact = json.RawMessage(`{"type":"object","properties":{"emoji":{"type":"string","maxLength":64,"description":"One emoji that fits the mood, such as 👍 ❤️ 🎉 😂 😢 😮 🔥 🤔 🙏 🥰 👌 🫡 💯."}},"required":["emoji"],"additionalProperties":false}`)
 
@@ -17,19 +30,19 @@ var schemaBotReact = json.RawMessage(`{"type":"object","properties":{"emoji":{"t
 var schemaBotProgress = json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","maxLength":400,"description":"One short line, written to the user, in their language."}},"required":["text"],"additionalProperties":false}`)
 
 // bot_memory looks into and changes what a bot remembers about its user.
-var schemaBotMemory = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["search","add","forget"],"description":"search: what you remember about them and the people in their life; leave query out for all of it, newest first. add: remember one thing. forget: remove one for good, by its id from search."},"query":{"type":"string","description":"search: words the memory would have, in the language they write in. Try other words before you give up."},"content":{"type":"string","maxLength":600,"description":"add: one fact about them, complete on its own, with the date when it has one, in the language they write in."},"person":{"type":"string","maxLength":80,"description":"add: when the fact is about somebody in their life, that person's name. Each has a file in people/ in your folder, which you can also edit."},"temporary":{"type":"boolean","description":"add: true for what is over some day, such as a trip or a deadline."},"id":{"type":"string","description":"forget: which one."}},"required":["action"],"additionalProperties":false}`)
+var schemaBotMemory = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["search","add","forget","note"],"description":"search: what you remember about them and the people in their life; leave query out for all of it, newest first. add: remember one thing. forget: remove one for good, by its id from search. note: write content as a line into one of your own files."},"query":{"type":"string","description":"search: words the memory would have, in the language they write in."},"content":{"type":"string","maxLength":600,"description":"add: one fact about them, complete on its own, with the date when it has one, in the language they write in."},"person":{"type":"string","maxLength":80,"description":"add: when the fact is about somebody in their life, that person's name."},"temporary":{"type":"boolean","description":"add: true for what is over some day, such as a trip or a deadline."},"id":{"type":"string","description":"forget: which one."},"file":{"type":"string","enum":["user","rules","heartbeat","guidance","notes"],"description":"note: user: what you know of them. rules: how they want you to work. heartbeat: what you look at when you wake on your own. guidance: what they want to hear of unasked, or not. notes: today's notes, the default."}},"required":["action"],"additionalProperties":false}`)
 
 // botTriggerSchema and botRoutineSchema describe a routine, for routine and bot_offer.
 const (
-	botTriggerSchema = `{"type":"object","properties":{"type":{"type":"string","enum":["schedule","kong_event","webhook","watch"],"description":"schedule: at set times, for work to do then. kong_event: when something happens to the user's sessions or computers. A session that you or another bot started never counts: what yours writes last reaches them by itself. webhook: when another service posts to an address the user gets from you. watch: when a web page, a command's output, or what an app answers changes. Use it for mail, chat, and issue apps too, and for every wish to hear when something changes, arrives, or is done: looking costs nothing there, while a schedule that only looks costs a full turn each time."},"time_of_day":{"type":"string","description":"schedule: HH:MM in the time zone your instructions name."},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6},"description":"schedule with time_of_day: 0 is Sunday. Leave out for every day."},"day":{"type":"integer","minimum":1,"maximum":31,"description":"schedule with time_of_day: once a month on this day, instead of weekdays. A shorter month runs it on its last day."},"month":{"type":"integer","minimum":1,"maximum":12,"description":"schedule with time_of_day and day: once a year, in this month."},"every_minutes":{"type":"integer","minimum":5,"description":"schedule: run this often instead of at a time of day. Every run costs the user a full turn, so take the slowest pace that still serves them: what is due in days needs a look once or twice a day. watch: how often to check, 10 by default, at least 15 for a web page. Checks cost nothing until something changed."},"run_at":{"type":"string","description":"schedule: run once, at this date and time with its offset, such as 2027-01-31T09:00:00+01:00."},"events":{"type":"array","items":{"type":"string","enum":["session_finished","session_failed","session_waiting","device_online","device_offline"]},"description":"kong_event: which ones."},"session":{"type":"string","description":"kong_event: only this session, by ID or exact title."},"project":{"type":"string","description":"kong_event: only sessions in this project, by name."},"device":{"type":"string","description":"kong_event: only this computer, by name."},"url":{"type":"string","description":"watch: the page to compare."},"in_browser":{"type":"boolean","description":"watch with url: true reads the page in your browser, with its sign-ins. Use it for a page behind a sign-in, such as an order or an account, and for one that is empty without scripts."},"command":{"type":"string","description":"watch: a shell command whose output to compare, such as gh pr checks. It runs unattended, so it must only read."},"app":{"type":"string","description":"watch: an app to ask, by name, with app_tool and app_input."},"app_account":{"type":"string"},"app_tool":{"type":"string","description":"watch: one of the app's tools that only reads, such as a search for new items. Keep the input narrow."},"app_input":{"type":"object","description":"watch: the tool's inputs."},"pattern":{"type":"string","description":"watch: a regular expression that keeps only the parts worth comparing, so a clock or a counter does not count as a change."},"filter":{"type":"string","maxLength":300,"description":"kong_event, webhook, and watch: in plain words, which of them matter, such as a customer complaint."}},"required":["type"],"additionalProperties":false}`
-	botRoutineSchema = `{"type":"object","properties":{"name":{"type":"string","maxLength":80,"description":"A short name the user will recognize, in their language."},"instruction":{"type":"string","description":"What you do on each run, complete on its own: the input, the steps, the result the user expects, what needs their approval first, and what to do when a source is missing."},"triggers":{"type":"array","minItems":1,"maxItems":8,"items":` + botTriggerSchema + `,"description":"What starts it; any one of them does."}},"additionalProperties":false}`
+	botTriggerSchema = `{"type":"object","properties":{"type":{"type":"string","enum":["schedule","kong_event","webhook","watch"],"description":"schedule: at set times. kong_event: when something happens to the user's sessions or computers; a session a bot started never counts. webhook: when another service posts to an address the user gets from you. watch: when a web page, a command's output, or an app's answer changes; its checks cost nothing, so use it to hear of anything that changes, arrives, or is done, in mail and chat apps too."},"time_of_day":{"type":"string","description":"schedule: HH:MM in the time zone your instructions name."},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6},"description":"schedule: 0 is Sunday. Leave out for every day."},"day":{"type":"integer","minimum":1,"maximum":31,"description":"schedule: once a month on this day, instead of weekdays."},"month":{"type":"integer","minimum":1,"maximum":12,"description":"schedule, with day: once a year, in this month."},"every_minutes":{"type":"integer","minimum":5,"description":"schedule: run this often instead, 60 or more. Every run is a full piece of work, so take the slowest pace that serves. watch: how often to check, 10 by default, at least 15 for a web page."},"run_at":{"type":"string","description":"schedule: run once, then, such as 2027-01-31T09:00:00+01:00."},"events":{"type":"array","items":{"type":"string","enum":["session_finished","session_failed","session_waiting","device_online","device_offline"]},"description":"kong_event: which ones."},"session":{"type":"string","description":"kong_event: only this session, by ID or exact title."},"project":{"type":"string","description":"kong_event: only sessions in this project, by name."},"device":{"type":"string","description":"kong_event: only this computer, by name."},"url":{"type":"string","description":"watch: the page to compare."},"in_browser":{"type":"boolean","description":"watch with url: read it in your browser, with its sign-ins: for a page behind one, or one that is empty without scripts."},"command":{"type":"string","description":"watch: a shell command whose output to compare, such as gh pr checks. It runs unattended, so it must only read."},"app":{"type":"string","description":"watch: an app to ask, by name, with app_tool and app_input."},"app_account":{"type":"string"},"app_tool":{"type":"string","description":"watch: one of the app's tools that only reads, such as a search for new items."},"app_input":{"type":"object","description":"watch: the tool's inputs."},"pattern":{"type":"string","description":"watch: a regular expression that keeps only the parts worth comparing, so a clock does not count as a change."},"filter":{"type":"string","maxLength":300,"description":"kong_event, webhook, and watch: in plain words, which of them matter, such as a customer complaint."}},"required":["type"],"additionalProperties":false}`
+	botRoutineSchema = `{"type":"object","properties":{"name":{"type":"string","maxLength":80,"description":"A short name the user will recognize, in their language."},"instruction":{"type":"string","description":"What a run does, complete on its own: the input, the steps, the result the user expects, and what needs their approval first."},"triggers":{"type":"array","minItems":1,"maxItems":8,"items":` + botTriggerSchema + `,"description":"What starts it; any one of them does."}},"additionalProperties":false}`
 )
 
 // routine manages the bot's own routines.
-var schemaBotRoutine = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["list","save","pause","resume","test","delete"],"description":"list: your routines with their runs and next times. save: make one, or change one by its id. test: run it once now, with real effects."},"id":{"type":"string","description":"Which routine. Leave out to list, or to save a new one."},"routine":` + botRoutineSchema + `},"required":["action"],"additionalProperties":false}`)
+var schemaBotRoutine = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["list","save","pause","resume","test","delete"],"description":"save: make one, or change one by its id. test: run it once now, with real effects."},"id":{"type":"string","description":"Which routine. Leave out to list, or to save a new one."},"routine":` + botRoutineSchema + `},"required":["action"],"additionalProperties":false}`)
 
 // bot_offer proposes work or a routine the user did not ask for.
-var schemaBotOffer = json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["work","routine"],"description":"work: something you could do for them now. routine: something you could do regularly or when something happens."},"title":{"type":"string","maxLength":120,"description":"What you offer, in one line, in their language."},"detail":{"type":"string","maxLength":600,"description":"Why now, and what they get, in a sentence or two."},"routine":` + botRoutineSchema + `},"required":["kind","title"],"additionalProperties":false}`)
+var schemaBotOffer = json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["work","routine"],"description":"work: something you could do now. routine: regularly, or when something happens."},"title":{"type":"string","maxLength":120,"description":"What you offer, in one line, in their language."},"detail":{"type":"string","maxLength":600,"description":"Why now, and what they get, in a sentence or two."},"routine":{"type":"object","description":"kind routine: what you offer, shaped like the routine tool's routine."}},"required":["kind","title"],"additionalProperties":false}`)
 
 // apps finds, adds, and describes the apps of the user's bots; app_call uses one.
 var (
@@ -47,6 +60,12 @@ var (
 var schemaPersonalApps = json.RawMessage(`{"type":"object","properties":{"app":{"type":"string","enum":["calendar","contacts","reminders","health","location","alarms","home"]},"action":{"type":"string","description":"What to do, with its args. Times are such as 2027-01-31T09:00 in the device's time zone, days such as 2027-01-31.\ncalendar: calendars; list {from, to, query, calendar, limit}, the next 7 days by default; add {title, start, end, all_day, location, notes, url, calendar, alert_minutes}; change {id, and what changes}; delete {id}. Events that repeat or have guests are the user's to change.\ncontacts: find {query}, by name, email, phone, or company; list {offset, limit}.\nreminders: lists; list {list, query, done, due_before, limit}; add {title, due, notes, priority, list}; change {id, and what changes}; done {id, done}; delete {id}.\nhealth, read only: numbers {what, from, to, by}, the last 7 days by default, by day, week, or month; latest {what}; sleep {from, to}; workouts {from, to}. what is one or more of steps, walking_running_km, cycling_km, flights_climbed, active_kcal, exercise_minutes, heart_rate_bpm, resting_heart_rate_bpm, heart_rate_variability_ms, blood_oxygen_percent, breaths_per_minute, vo2_max, weight_kg, body_fat_percent, with commas between. A read of health numbers or sleep, location where, alarms list, or home list that names no device, and does not come while the phone is in front, is answered from the phone's last report on this computer and says when that was and whether it is stale; latest, workouts, and every action need the phone. Ask only for what the question needs, and keep no health data in your memory unless the user asks you to.\nlocation: where.\nalarms: list; alarm {time, title}, time as HH:MM, rings once within 24 hours; timer {seconds, title}; cancel {id}, only those you set.\nhome: list {room, query}; set {id, what, value}, where what is one of the names in list, such as on, brightness, target_temperature, lock, or door."},"args":{"type":"object","description":"The action's args."},"device":{"type":"string","description":"The device's name, when the user means a certain one. Kong picks one otherwise."}},"required":["app","action"],"additionalProperties":false}`)
 
 func builtInBotToolDecls() []ToolDecl {
+	return slices.Concat(botHandsToolDecls(), botTalkToolDecls())
+}
+
+// botHandsToolDecls are the tools a bot's sessions act with: the user's apps,
+// secrets, and a line about long work.
+func botHandsToolDecls() []ToolDecl {
 	return []ToolDecl{
 		{
 			Name:          ToolPersonalApps,
@@ -56,7 +75,7 @@ func builtInBotToolDecls() []ToolDecl {
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    false,
 			InputSchema:   schemaPersonalApps,
-			ExposeToModel: exposeInBotChat,
+			ExposeToModel: exposeInBotSession,
 			ResolveRisk:   personalAppsRisk,
 			TargetCheck:   TargetCallerSelf,
 			// Kong asks for what needs the user itself, so an engine prompt would ask twice.
@@ -130,17 +149,78 @@ func builtInBotToolDecls() []ToolDecl {
 			NoEnginePrompt: true,
 			NoBotCheck:     true,
 		},
+	}
+}
+
+// botTalkToolDecls are the tools a bot speaks, delegates, looks, remembers,
+// and plans with.
+func botTalkToolDecls() []ToolDecl {
+	return []ToolDecl{
 		{
-			Name:          ToolBotReport,
+			Name:          ToolBotSay,
 			Domain:        "bot",
-			Action:        "report",
-			Description:   "End a turn that a routine, a check-in, or Kong started (not the user): quietly, or with your message. Call it once, as the last step.",
+			Action:        "say",
+			Description:   "Decide what the user hears of something they did not just ask for: nothing, now, or later at a better moment. A reply to their own message needs none. Kong holds what is for later, and hands a message back to you when they got to its subject first.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    false,
-			InputSchema:   schemaBotReport,
+			InputSchema:   schemaBotSay,
+			ExposeToModel: func(sess *agentproto.Session) bool { return exposeInBotSession(sess) },
+			TargetCheck:   TargetCallerSelf,
+			// It only lands in the bot's own chat; a prompt would stall work nobody watches.
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
+			Name:          ToolBotWork,
+			Domain:        "bot",
+			Action:        "work",
+			Description:   "Your hands. You talk; a helper does: it reads sessions, mail, files, and pages, runs commands, uses the browser and the user's apps, and changes things. Start one for whatever takes doing, several for parts that do not depend on each other; Kong brings each answer when it is there.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    false,
+			InputSchema:   schemaBotWork,
 			ExposeToModel: exposeInBotChat,
 			TargetCheck:   TargetCallerSelf,
-			// A report only lands in the bot's own chat; a prompt would stall the routine until someone answers.
+			// A helper is the bot's own; what it does is checked where it does it.
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
+			Name:          ToolBotGlance,
+			Domain:        "bot",
+			Action:        "glance",
+			Description:   "A quick look at one thing, answered at once and in short. What needs reading at length is a helper's.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    false,
+			InputSchema:   schemaBotGlance,
+			ExposeToModel: exposeInBotChat,
+			TargetCheck:   TargetCallerSelf,
+			// It only reads, and only what the bot may read anyway.
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
+			Name:           ToolBotRecall,
+			Domain:         "bot",
+			Action:         "recall",
+			Description:    "Look up what you and the user said to each other earlier, in this conversation and the ones before it.",
+			Risk:           agentproto.CapabilityRiskRead,
+			CLIExposed:     false,
+			InputSchema:    schemaBotRecall,
+			ExposeToModel:  exposeInBotSession,
+			TargetCheck:    TargetCallerSelf,
+			NoEnginePrompt: true,
+			NoBotCheck:     true,
+		},
+		{
+			Name:           ToolBotKeep,
+			Domain:         "bot",
+			Action:         "keep",
+			Description:    "In work for a routine: keep notes for its next run, and say when the next look is worth it. Kong stores them with the routine and gives them to the next run.",
+			Risk:           agentproto.CapabilityRiskWrite,
+			CLIExposed:     false,
+			InputSchema:    schemaBotKeep,
+			ExposeToModel:  exposeInBotWork,
+			TargetCheck:    TargetCallerSelf,
 			NoEnginePrompt: true,
 			NoBotCheck:     true,
 		},
@@ -148,7 +228,7 @@ func builtInBotToolDecls() []ToolDecl {
 			Name:          ToolBotRoutine,
 			Domain:        "bot",
 			Action:        "routine",
-			Description:   "List, save, pause, resume, test, or delete your routines: work you do on your own at set times or when something happens. Make one only when the user asks; otherwise suggest it with bot_offer. To tell them when something changes, use a watch, not a schedule, also where an older routine of yours did it otherwise. Saving a watch checks it once first, and what is there now counts as seen. Returns all your routines.",
+			Description:   "Your routines: work a helper does at set times or when something happens. Make one only when the user asks; otherwise suggest it with bot_offer. Saving a watch checks it once first, and what is there now counts as seen. Returns all your routines.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    false,
 			InputSchema:   schemaBotRoutine,
@@ -162,7 +242,7 @@ func builtInBotToolDecls() []ToolDecl {
 			Name:          ToolBotReact,
 			Domain:        "bot",
 			Action:        "react",
-			Description:   "Put an emoji on the user's latest message. Use it when a message evokes genuine emotion (excitement, gratitude, humor, surprise), is funny or heartwarming, or when an acknowledgment needs no words; then the emoji can be your whole reply. Don't react to every message; neutral or factual ones need none.",
+			Description:   "Put an emoji on the user's latest message, when it evokes real feeling or needs no words; then it can be your whole reply. Not on every message: neutral or factual ones need none.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    false,
 			InputSchema:   schemaBotReact,
@@ -176,7 +256,7 @@ func builtInBotToolDecls() []ToolDecl {
 			Name:           ToolBotMemory,
 			Domain:         "bot",
 			Action:         "memory",
-			Description:    "What you remember about your user and the people in their life: look something up, remember what they ask you to, or forget what they want forgotten. Kong also saves what they tell you about themselves by itself. Never a password, a key, or a card number.",
+			Description:    "What you remember about your user and the people in their life. Kong also saves what they tell you about themselves by itself. Never a password, a key, or a card number.",
 			Risk:           agentproto.CapabilityRiskWrite,
 			CLIExposed:     false,
 			InputSchema:    schemaBotMemory,
@@ -238,7 +318,33 @@ func botRoutineRisk(_ *agentproto.Session, args json.RawMessage) agentproto.Capa
 }
 
 // exposeInBotSession offers a tool in a bot's chat and in the work it started.
+// Which of them the chat really gets is talkerTools.
 func exposeInBotSession(sess *agentproto.Session) bool { return sess != nil && sess.BotID != "" }
+
+// talkerTools are the only tools a bot has in its chat, where it talks. Its
+// helpers do the rest (docs/specs/bot-runtime.md, section 4). A tool that is
+// not named here is neither listed nor run for a bot's chat, whatever its own
+// rule says, so a new tool is a helper's until somebody adds it here.
+var talkerTools = map[string]bool{
+	ToolBotWork: true, ToolBotSay: true, ToolBotGlance: true, ToolBotRecall: true,
+	ToolBotMemory: true, ToolBotRoutine: true, ToolBotOffer: true, ToolBotReact: true,
+	ToolBotLife: true, ToolBotPhoto: true, ToolBotVoice: true,
+	// A hive is work given away too: the bot opens it, its members do the job,
+	// and Kong tells the bot when it needs the user or ends.
+	ToolRoomOpen: true, ToolRoomSay: true, ToolRoomRead: true,
+}
+
+// IsTalkerTool reports whether a bot has the tool in its chat.
+func IsTalkerTool(name string) bool { return talkerTools[name] }
+
+// offered reports whether sess has the tool: by the tool's own rule, and for
+// a bot's chat by talkerTools as well.
+func (d ToolDecl) offered(sess *agentproto.Session) bool {
+	if sess != nil && sess.IsBotChat() && !talkerTools[d.Name] {
+		return false
+	}
+	return d.ExposeToModel == nil || d.ExposeToModel(sess)
+}
 
 // exposeInBotChat offers a tool to the bot itself, not to the work it starts.
 func exposeInBotChat(sess *agentproto.Session) bool {

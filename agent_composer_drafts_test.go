@@ -401,6 +401,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	a := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
 	a.winLifecycle.runtimeReady = true // Simulate active desktop runtime using debounced timer.
+	a.subsystems.botNotices.idleTime = func() time.Duration { return 0 } // no window loop to ask
 	a.chatCtrl().State.ComposerDrafts.NowFn = func() time.Time { return time.Unix(1700000000, 0) }
 
 	proj, _, err := h.svc.AddProject("SnapRepo", h.repoDir)
@@ -650,6 +651,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testing.T) {
 	a := newApp()
 	a.winLifecycle.runtimeReady = true
+	a.subsystems.botNotices.idleTime = func() time.Duration { return 0 } // no window loop to ask
 	nowMs := int64(1_700_000_000_000)
 	a.chatCtrl().State.ComposerDrafts.NowFn = func() time.Time { return time.UnixMilli(nowMs) }
 

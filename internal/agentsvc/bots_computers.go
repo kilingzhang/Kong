@@ -31,6 +31,10 @@ type BotComputers struct {
 	Access func(ctx context.Context, id, set string) (string, error)
 	// HasPrimary asks another computer whether the primary bot lives there.
 	HasPrimary func(ctx context.Context, id string) (bool, error)
+	// Digest asks another computer for the digest it keeps of one of its
+	// sessions, and PutDigest has it keep a newer one.
+	Digest    func(ctx context.Context, id, sessionID string) (agentproto.SessionDigest, bool, error)
+	PutDigest func(ctx context.Context, id string, d agentproto.SessionDigest) error
 }
 
 // SetBotComputers gives bots the way to the user's other computers.

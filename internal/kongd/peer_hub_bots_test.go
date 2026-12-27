@@ -96,11 +96,13 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 		t.Fatalf("devices = %+v, want this computer and B online", devices)
 	}
 
-	// The bot's session list, with the computer each session is on.
+	// The session list of a helper of the bot, with the computer each session
+	// is on. The bot's chat has glance for a short look.
+	helper := kongAPITestHelper(t, srvA, bot)
 	call := func(sessionID, tool, args string) (json.RawMessage, error) {
 		return srvA.sched.Gateway.CallTool(ctx, sessionID, tool, json.RawMessage(args))
 	}
-	raw, err := call(bot.ChatSessionID, ctrlmcp.ToolSessionList, `{}`)
+	raw, err := call(helper, ctrlmcp.ToolSessionList, `{}`)
 	if err != nil {
 		t.Fatalf("session_list: %v", err)
 	}
@@ -124,7 +126,7 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 
 	// The bot reads it on B.
 	readArgs := `{"session_id":"` + sessB.ID + `","view":"summary"}`
-	raw, err = call(bot.ChatSessionID, ctrlmcp.ToolSessionRead, readArgs)
+	raw, err = call(helper, ctrlmcp.ToolSessionRead, readArgs)
 	if err != nil {
 		t.Fatalf("session_read on B: %v", err)
 	}
@@ -146,7 +148,7 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 			Computer string `json:"computer"`
 		} `json:"unsearched_computers"`
 	}
-	raw, err = call(bot.ChatSessionID, ctrlmcp.ToolSessionSearch, `{"query":"ipad build"}`)
+	raw, err = call(helper, ctrlmcp.ToolSessionSearch, `{"query":"ipad build"}`)
 	if err != nil {
 		t.Fatalf("session_search: %v", err)
 	}

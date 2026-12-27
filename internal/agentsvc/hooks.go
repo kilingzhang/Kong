@@ -127,15 +127,17 @@ const (
 
 // TurnOutcome summarizes a completed, failed, or interrupted turn passed to OnTurnSettled.
 type TurnOutcome struct {
-	TurnID                   string                      `json:"turn_id,omitempty"`
-	Status                   string                      `json:"status"` // "completed" | "failed" | "interrupted"
-	AssistantText            string                      `json:"assistant_text,omitempty"`
-	AssistantItemText        string                      `json:"assistant_item_text,omitempty"` // final reply item; empty when the turn had none
-	UnifiedDiff              string                      `json:"unified_diff,omitempty"`
-	TouchedFiles             []string                    `json:"touched_files,omitempty"`
-	RecentCommands           []agentproto.CommandSummary `json:"recent_commands,omitempty"`
-	TurnItems                []agentproto.TurnItem       `json:"-"` // the settled turn's own items; triage reads its evidence from them
-	TokensUsed               int64                       `json:"tokens_used,omitempty"`
+	TurnID            string                      `json:"turn_id,omitempty"`
+	Status            string                      `json:"status"` // "completed" | "failed" | "interrupted"
+	AssistantText     string                      `json:"assistant_text,omitempty"`
+	AssistantItemText string                      `json:"assistant_item_text,omitempty"` // final reply item; empty when the turn had none
+	UnifiedDiff       string                      `json:"unified_diff,omitempty"`
+	TouchedFiles      []string                    `json:"touched_files,omitempty"`
+	RecentCommands    []agentproto.CommandSummary `json:"recent_commands,omitempty"`
+	TurnItems         []agentproto.TurnItem       `json:"-"` // the settled turn's own items; triage reads its evidence from them
+	TokensUsed        int64                       `json:"tokens_used,omitempty"`
+	// Use is every model call of the turn added up. TokensUsed is the size of its last one.
+	Use                      agentproto.ModelUse         `json:"use,omitzero"`
 	DurationMs               int64                       `json:"duration_ms,omitempty"`
 	ActiveProfile            agentproto.ExecutionProfile `json:"active_profile"`
 	GoalCompleted            bool                        `json:"goal_complete_called,omitempty"`

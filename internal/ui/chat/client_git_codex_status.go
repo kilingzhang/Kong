@@ -231,6 +231,17 @@ func (a *Controller) AgentGitBranchForProject(proj agentproto.Project) (string, 
 	return a.agentGitBranchForServer(sid, proj.RootPath)
 }
 
+// AgentProjectLacksGit reports whether a project is known to be no Git
+// repository. While its computer has not answered yet, it is not.
+func (a *Controller) AgentProjectLacksGit(proj agentproto.Project) bool {
+	sid, _ := kit.SplitServerEntityID(proj.ID)
+	if _, isRepo := a.agentGitBranchForServer(sid, proj.RootPath); isRepo {
+		return false
+	}
+	entry := a.State.StatCaches.GitBranchCache[kit.QualifyServerEntityID(pathfmt.NormalizeServerID(sid), kit.CleanRemoteOrLocalPath(strings.TrimSpace(proj.RootPath)))]
+	return entry != nil && !entry.CheckedAt.IsZero() && entry.FailCount == 0
+}
+
 // agentCachedGitBranchForProject resolves local branches directly from .git/HEAD
 // without spawning subprocesses, and returns only the cached branch for remote
 // projects so sidebar lists never trigger background fs.git_info storms.
@@ -382,6 +393,8 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 				}
 				if changed {
 					a.State.StatCaches.GitBranchCacheRev++
+				}
+				if changed || !hadResult {
 					a.Host.InvalidateAllWindows()
 				}
 			}

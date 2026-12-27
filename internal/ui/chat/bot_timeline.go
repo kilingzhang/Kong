@@ -94,12 +94,13 @@ func isBotChatTool(it *AgentRenderItem) bool {
 		return false
 	}
 	name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
-	return ok && (name == agentproto.CtrlMCPToolBotReport || name == agentproto.CtrlMCPToolBotOffer)
+	return ok && (name == agentproto.CtrlMCPToolBotSay || name == agentproto.CtrlMCPToolBotOffer)
 }
 
 // botAutoTurn is a turn a routine or a check-in started.
 type botAutoTurn struct {
 	start  *AgentRenderItem
+	answer *AgentRenderItem           // the last thing the bot said in it
 	report *agentproto.BotEventDetail // how it ended, nil when the turn has none
 	joined bool                       // the user wrote into it
 	spoke  bool                       // the bot had answered before the user wrote
@@ -128,7 +129,7 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 		case it.Kind == "user" && autos[it.TurnID] != nil:
 			autos[it.TurnID].joined = true
 		case isBotAnswer(it) && autos[it.TurnID] != nil && !autos[it.TurnID].joined:
-			autos[it.TurnID].spoke = true
+			autos[it.TurnID].spoke, autos[it.TurnID].answer = true, it
 		case botEvent(it) == agentproto.BotEventReport && it.SchedulerEvent.Bot != nil:
 			found = true
 			if turn := autos[botReportTurnID(it)]; turn != nil {
@@ -241,6 +242,11 @@ func projectBotTurns(items []*AgentRenderItem, activeTurnID string) []*AgentRend
 			note := *it
 			note.Phase = "commentary"
 			out = append(out, &note)
+		case it == turn.answer && turn.report != nil && turn.report.SayingID != "":
+			// The turn's own last message is what it said of its own accord.
+			unasked := *it
+			unasked.Unasked = turn.report
+			out = append(out, &unasked)
 		default:
 			out = append(out, it)
 		}
@@ -359,10 +365,15 @@ func botReportMessage(it *AgentRenderItem) *AgentRenderItem {
 	if d == nil || d.Status == agentproto.BotReportQuiet || strings.TrimSpace(d.Text) == "" {
 		return nil
 	}
-	return &AgentRenderItem{
-		ID: botMessageID + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: "assistant", Text: d.Text, Quote: d.Quote,
+	msg := &AgentRenderItem{
+		ID: botMessageID + agentchat.ItemKey(it), TurnID: botReportTurnID(it), Kind: "assistant", Text: d.Text,
 		Status: "completed", Completed: true, CompletedAtMs: it.SchedulerEvent.CreatedAtMs,
 	}
+	msg.Quote = d.Quote
+	if d.SayingID != "" {
+		msg.Unasked = d
+	}
+	return msg
 }
 
 func botOfferCard(it *AgentRenderItem) *AgentRenderItem {

@@ -20,7 +20,7 @@ import (
 // botTurnStep scripts one provider turn: tool calls during the turn, tokens
 // spent, the reply, and how the turn ends.
 type botTurnStep struct {
-	report   *agentproto.BotReport
+	say      *agentproto.BotSay  // the bot decides itself what the user hears
 	during   func(chatID string) // runs inside the turn, as the bot's tool calls would
 	reply    string
 	tokens   int64
@@ -37,10 +37,14 @@ type botScriptDriver struct {
 	steps   []botTurnStep
 	prompts []string
 	notes   string // what came to the bot alone with the last message
-	steers  []string
-	seq     int
-	stops   int // how often a turn was told to stop
-	opened  []ProviderSessionConfig
+	// began is what the last turn was given as the start of a conversation.
+	began  string
+	steers []string
+	seq    int
+	stops  int // how often a turn was told to stop
+	opened []ProviderSessionConfig
+	// models is what the agent lists, for the tests that need a list.
+	models []agentproto.ModelOption
 }
 
 func (d *botScriptDriver) Name() string { return agentproto.DriverCodex }
@@ -51,7 +55,9 @@ func (d *botScriptDriver) OpenSession(_ context.Context, cfg ProviderSessionConf
 	return &botScriptSession{driver: d, cfg: cfg}, nil
 }
 func (d *botScriptDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
-	return nil, nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return agentproto.CloneModelOptions(d.models), nil
 }
 func (d *botScriptDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, nil
@@ -123,6 +129,14 @@ func (d *botScriptDriver) heard(t *testing.T, want string) {
 	})
 }
 
+// given is all that came to the bot alone with the last message: what a
+// conversation begins with, and what changed since.
+func (d *botScriptDriver) given() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.began + "\n" + d.notes
+}
+
 // told is what came to the bot alone with the last message.
 func (d *botScriptDriver) told() string {
 	d.mu.Lock()
@@ -141,6 +155,7 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 	turnID := fmt.Sprintf("bot-turn-%d", d.seq)
 	d.prompts = append(d.prompts, req.Prompt)
 	d.notes = strings.Join(req.UserTurnContext, "\n")
+	d.began = strings.Join(req.AppendContext, "\n")
 	svc := d.svc
 	d.mu.Unlock()
 	if step.startErr != nil {
@@ -159,9 +174,9 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 		if step.during != nil {
 			step.during(sid)
 		}
-		if step.report != nil {
-			raw, _ := json.Marshal(step.report)
-			if err := svc.RecordBotReport(sid, raw); err != nil {
+		if step.say != nil {
+			raw, _ := json.Marshal(step.say)
+			if _, err := svc.HandleBotSay(context.Background(), sid, raw); err != nil {
 				panic(err)
 			}
 		}
@@ -383,6 +398,32 @@ func (e *botEnv) waitRuns(t *testing.T, id string, n int) []agentproto.BotRoutin
 	})
 	waitForSessionIdle(t, e.svc, e.bot.ChatSessionID)
 	return d.Runs
+}
+
+// runHelper waits for the helper that does a routine's run, in its turn, and
+// returns its session.
+func (e *botEnv) runHelper(t *testing.T, routineID string) string {
+	t.Helper()
+	found := ""
+	botWait(t, "the routine's helper at work", func() bool {
+		m := e.svc.bots
+		m.mu.Lock()
+		var ids []string
+		for id, job := range m.meta.Jobs {
+			if job.Helper && job.RoutineID == routineID {
+				ids = append(ids, id)
+			}
+		}
+		m.mu.Unlock()
+		for _, id := range ids {
+			if e.svc.activeTurn(id) != "" {
+				found = id
+				return true
+			}
+		}
+		return false
+	})
+	return found
 }
 
 // waitPrompts waits until the engine was given n prompts and the bot is idle.

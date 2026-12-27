@@ -696,23 +696,6 @@ func TestWaitingBots(t *testing.T) {
 	}
 }
 
-func TestWebhookSaysWhenOnlyTheLocalNetworkReachesIt(t *testing.T) {
-	for address, public := range map[string]bool{
-		"":                                  false,
-		"http://localhost:3425/api/hooks/a": false,
-		"http://127.0.0.1:3425/api/hooks/a": false,
-		"http://192.168.1.8:3425/api/hooks": false,
-		"http://100.90.1.2:3425/api/hooks":  false,
-		"http://[fd00::1]:3425/api/hooks":   false,
-		"http://8.8.8.8/api/hooks/a":        true,
-		"https://studio.example/api/hooks":  true,
-	} {
-		if got := publicAddress(address); got != public {
-			t.Errorf("publicAddress(%q) = %v, want %v", address, got, public)
-		}
-	}
-}
-
 // Every avatar name the app stores has its own drawing or ink.
 func TestEveryAvatarNameIsDrawn(t *testing.T) {
 	for _, shape := range agentproto.BotAvatarShapes {

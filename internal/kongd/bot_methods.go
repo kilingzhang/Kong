@@ -32,6 +32,9 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 	if out, apiErr, ok := s.dispatchBotLifeMethod(method, payload); ok {
 		return out, apiErr
 	}
+	if out, apiErr, ok := s.dispatchBotRuntimeMethod(ctx, method, payload); ok {
+		return out, apiErr
+	}
 	// done answers with v, or with ok when there is nothing to return.
 	done := func(v any, err error) (json.RawMessage, *kongproto.APIError) {
 		if err != nil {

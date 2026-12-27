@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 16
+const CurrentSchemaVersion = 17
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -358,4 +358,67 @@ type BotActivityRow struct {
 	RetryMs   int64
 	DataJSON  string
 	WordsJSON string // empty in a list
+}
+
+// BotUsageRow mirrors one row in bot_usage: what one owner used of a bot's
+// tokens on one day.
+type BotUsageRow struct {
+	Day    string // "YYYY-MM-DD" in the bots' time zone
+	BotID  string
+	Kind   string
+	Owner  string
+	Calls  int64
+	Tokens int64
+	Input  int64
+	Cached int64
+	Output int64
+}
+
+// BotConvRow mirrors one row in bot_convs: one conversation of a talker.
+type BotConvRow struct {
+	ID       int64
+	BotID    string
+	Thread   string
+	StartMs  int64
+	EndMs    int64 // 0 while it goes on
+	Tokens   int64 // its size after the last turn
+	Summary  string
+	ToldJSON string
+}
+
+// BotPlaceRow mirrors one row in bot_places: how far a reader has read a source.
+type BotPlaceRow struct {
+	Reader string
+	Source string
+	Mark   string
+	AtMs   int64
+}
+
+// SessionDigestRow mirrors one row in session_digests.
+type SessionDigestRow struct {
+	SessionID string
+	Text      string
+	Position  int64
+	AtMs      int64
+}
+
+// UserTraceRow mirrors one row in user_traces: one thing the user did.
+type UserTraceRow struct {
+	ID      int64
+	AtMs    int64
+	Device  string
+	Kind    string
+	Subject string
+	Detail  string
+}
+
+// BotSayingRow mirrors one row in bot_sayings: something a bot wanted to say
+// on its own.
+type BotSayingRow struct {
+	ID       string
+	BotID    string
+	AtMs     int64
+	State    string
+	Subject  string
+	DataJSON string
 }

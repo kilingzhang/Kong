@@ -18,13 +18,13 @@ import (
 )
 
 // routineTurn is a turn a routine started: the hidden prompt, a command, the
-// bot_report call, and the bot's last message.
+// say call, and the bot's last message.
 func routineTurn(turnID, lastMessage string) []*AgentRenderItem {
 	return []*AgentRenderItem{
 		{ID: turnID + "-start", TurnID: turnID, Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceBotRoutine, Text: "Morning brief"},
 		{ID: turnID + "-cmd", TurnID: turnID, Kind: "command", Command: "git status", Status: "completed"},
-		// Codex runs bot_report on the direct entry of Kong's server.
-		{ID: turnID + "-tool", TurnID: turnID, Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_report", Status: "completed"},
+		// Codex runs say on the direct entry of Kong's server.
+		{ID: turnID + "-tool", TurnID: turnID, Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: agentproto.CtrlMCPToolBotSay, Status: "completed"},
 		{ID: turnID + "-last", TurnID: turnID, Kind: "assistant", Text: lastMessage, Completed: true, Status: "completed"},
 	}
 }
@@ -91,6 +91,27 @@ func TestTalkBesideATurnOfItsOwn(t *testing.T) {
 	aside.Source = ""
 	if got := rowsOf(projectBotTurns(items, "t1")); !strings.HasSuffix(got, "t1-last") {
 		t.Errorf("once the turn has the message the chat shows %q", got)
+	}
+}
+
+// A message a bot wrote at the end of a turn nobody asked for, without
+// deciding with say, is the turn's own: it shows once, and offers its reason.
+func TestUnaskedTurnMessageOffersItsReason(t *testing.T) {
+	report := botReport("t1", agentproto.BotReportMessage, "")
+	report.SchedulerEvent.Bot.SayingID, report.SchedulerEvent.Bot.Why = "say-1", "Its work ended with this message."
+	out := projectBotTurns(slices.Concat(routineTurn("t1", "The deploy failed."), []*AgentRenderItem{report}), "")
+	if got := rowsOf(out); got != "start:t1 t1-cmd t1-last" {
+		t.Fatalf("the chat shows %q", got)
+	}
+	if last := out[len(out)-1]; last.Unasked == nil || last.Unasked.SayingID != "say-1" {
+		t.Fatalf("the message does not name its record: %+v", last.Unasked)
+	}
+	// A turn the user asked for offers none.
+	asked := []*AgentRenderItem{userSays("t0", "What needs me?"), {ID: "t0-last", TurnID: "t0", Kind: "assistant", Text: "Nothing yet.", Completed: true}}
+	for _, it := range projectBotTurns(slices.Concat(asked, routineTurn("t1", "The deploy failed."), []*AgentRenderItem{report}), "") {
+		if it.TurnID == "t0" && it.Unasked != nil {
+			t.Fatalf("an answer offers a reason: %s", it.ID)
+		}
 	}
 }
 

@@ -3,7 +3,11 @@ package agentproto
 // Canonical control MCP tool names that belong on the direct long-timeout Codex MCP entry (#49422).
 const (
 	CtrlMCPToolGoalComplete    = "goal_complete"
-	CtrlMCPToolBotReport       = "bot_report"
+	CtrlMCPToolBotSay          = "say"
+	CtrlMCPToolBotWork         = "work"
+	CtrlMCPToolBotGlance       = "glance"
+	CtrlMCPToolBotRecall       = "recall"
+	CtrlMCPToolBotKeep         = "keep"
 	CtrlMCPToolBotOffer        = "bot_offer"
 	CtrlMCPToolBotReact        = "bot_react"
 	CtrlMCPToolBotProgress     = "bot_progress"
@@ -61,7 +65,11 @@ func CtrlMCPDirectToolNames() []string {
 		CtrlMCPToolBotOffer,
 		CtrlMCPToolBotProgress,
 		CtrlMCPToolBotReact,
-		CtrlMCPToolBotReport,
+		CtrlMCPToolBotSay,
+		CtrlMCPToolBotWork,
+		CtrlMCPToolBotGlance,
+		CtrlMCPToolBotRecall,
+		CtrlMCPToolBotKeep,
 		CtrlMCPToolBotVoice,
 		CtrlMCPToolBrowser,
 		CtrlMCPToolGoalComplete,

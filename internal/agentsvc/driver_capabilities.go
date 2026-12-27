@@ -934,11 +934,12 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 	}
 	if !in.isScheduledOverride {
 		targetEngine := agentproto.EngineForProfile(in.effProfile)
+		kept := workingSelection(in.sess, in.opts, in.effProfile)
 		if _, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
-			if !selectionCommitAllowed(st.EffectiveUserSelection(), in.sess.EffectiveUserSelection(), in.effProfile) {
+			if !selectionCommitAllowed(st.EffectiveUserSelection(), in.sess.EffectiveUserSelection(), kept) {
 				return
 			}
-			resolved := in.effProfile.Clone()
+			resolved := kept.Clone()
 			mergeResolved := func(candidate agentproto.ExecutionProfile) {
 				if agentproto.EngineForProfile(candidate) != targetEngine {
 					return

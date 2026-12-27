@@ -73,6 +73,16 @@ func TestBotActsNeverNameATool(t *testing.T) {
 			}
 		}
 	}
+	// A helper the bot starts is a line that names its work and opens it.
+	began := step("work", `{"action":"start","about":"Reading the release notes","task":"Read them."}`, "completed")
+	began.Output = `{"id":"sess-0123456789abcdef","started":true,"about":"Reading the release notes","answer":"user"}`
+	if acts := botActs(tx, "", "/state/bots/b1", []*AgentRenderItem{began}, true); len(acts) != 1 || acts[0].text != tx.CtrlMcpSessionStartNamedFmt("Reading the release notes") || acts[0].sessionID != "sess-0123456789abcdef" {
+		t.Errorf("a started helper reads %+v", acts)
+	}
+	began.Output = `{"id":"help-1","waiting":true,"about":"Reading the release notes"}`
+	if acts := botActs(tx, "", "/state/bots/b1", []*AgentRenderItem{began}, true); len(acts) != 1 || acts[0].sessionID != "" {
+		t.Errorf("a helper that waits reads %+v", acts)
+	}
 	kept := botActs(tx, "", "/state/bots/b1", []*AgentRenderItem{step("bot_memory", `{"action":"add","content":"likes tea"}`, "completed")}, true)
 	if len(kept) != 1 || kept[0].text != tx.BotsDidNote() {
 		t.Errorf("remembering reads %+v", kept)

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/botpersona"
+	"kong/internal/agentsvc/botrt"
 )
 
 // botFile reads one of a bot's files, or "" when there is none.
@@ -50,8 +52,12 @@ func TestNewBotStartsWithItsFiles(t *testing.T) {
 	if !ok {
 		t.Fatal("no block for the bot's chat")
 	}
-	for _, name := range []string{agentproto.BotFileAgents, agentproto.BotFileSoul, agentproto.BotFileIdentity, agentproto.BotFileUser, agentproto.BotFileMemory, agentproto.BotFileHeartbeat, agentproto.BotFileBootstrap} {
+	// HEARTBEAT.md comes with the check-in it is for, not with every conversation.
+	for _, name := range []string{agentproto.BotFileAgents, agentproto.BotFileSoul, agentproto.BotFileIdentity, agentproto.BotFileUser, agentproto.BotFileMemory, agentproto.BotFileBootstrap} {
 		mustContain(t, "the chat's block", blk, "## "+filepath.Join(dir, name)+"\n")
+	}
+	if strings.Contains(blk, agentproto.BotFileHeartbeat+"\n") {
+		t.Fatalf("the block carries HEARTBEAT.md:\n%s", blk)
 	}
 
 	assistantIn := botInput("Assistant")
@@ -87,7 +93,7 @@ func TestBotBlockCarriesItsFiles(t *testing.T) {
 	}
 	dir := filepath.Join(env.stateDir, "bots", scout.ID)
 	writeBotFile(t, svc, scout.ID, agentproto.BotFileMemory, "# MEMORY.md\n\nThe card is 4111 1111 1111 1111.\n\n\n- CI runs on GitHub.\n")
-	writeBotFile(t, svc, scout.ID, agentproto.BotFileUser, "# USER.md\n"+strings.Repeat("- Always be brief.\n", 400))
+	writeBotFile(t, svc, scout.ID, agentproto.BotFileUser, "# USER.md\n"+strings.Repeat("- Always be brief.\n", 2000))
 	if err := os.Remove(filepath.Join(dir, agentproto.BotFileSoul)); err != nil {
 		t.Fatal(err)
 	}
@@ -98,15 +104,22 @@ func TestBotBlockCarriesItsFiles(t *testing.T) {
 	blk, _ := svc.botTurnBlock(chat)
 	mustContain(t, "the block", blk,
 		"The card is [card number removed].\n- CI runs on GitHub.",
-		filepath.Join(dir, agentproto.BotFileSoul)+"\n(missing)",
-		"(Cut here: there is more in this file than you are given.",
+		"(Cut here: this is longer than a conversation begins with. A helper can read all of it.)",
 		"- Checked CI.", "- Cut the release.",
-		"What happens today you note in "+filepath.Join(dir, "memory", "2026-12-14.md"),
+		"## "+filepath.Join(dir, "memory", "2026-12-14.md"),
 	)
+	if strings.Contains(blk, "## "+filepath.Join(dir, agentproto.BotFileSoul)) {
+		t.Fatalf("a file that is gone is given:\n%s", blk)
+	}
+	// Whatever the files hold, the block stays within what a conversation
+	// may begin with.
+	if n := botrt.Tokens(blk); n > botrt.BudgetFiles+botrt.BudgetMemory+botrt.BudgetDesk+botrt.BudgetTalk {
+		t.Fatalf("the block takes %d tokens", n)
+	}
 	if strings.Contains(blk, "Old news.") {
 		t.Fatalf("notes older than yesterday came along:\n%s", blk)
 	}
-	if n := strings.Count(blk, "- Always be brief."); n == 0 || n >= 400 {
+	if n := strings.Count(blk, "- Always be brief."); n == 0 || n >= 2000 {
 		t.Fatalf("USER.md was given %d of its lines", n)
 	}
 	mustContain(t, "the file after the card number", botFile(svc, scout.ID, agentproto.BotFileMemory), "[card number removed]")
@@ -161,18 +174,24 @@ func TestBotWorkGetsOnlyItsRules(t *testing.T) {
 	}
 }
 
-// TestBotBlockNamesOnlyRealTools keeps the bot block from sending the model
-// to tools Kong does not have.
+// What a bot is told names no tool Kong does not have, and no tool that is
+// a helper's: a chat sent to one would only be refused.
 func TestBotBlockNamesOnlyRealTools(t *testing.T) {
-	for _, b := range []agentproto.Bot{{Name: "Assistant", Primary: true}, {Name: "Scout"}} {
-		blk := composeBotBlock(b, botBlockInput{})
-		for _, gone := range []string{"memory_update", "memory_note", "memory_search", "decision_history_search", "request_respond", "bot_watch", "schedule_save", "BOT.md", "TODO.md"} {
-			if strings.Contains(blk, gone) {
-				t.Fatalf("%s's block names %q:\n%s", b.Name, gone, blk)
-			}
-		}
-		mustContain(t, b.Name+"'s block", blk, "MEMORY.md", "USER.md", "HEARTBEAT.md", "SOUL.md")
+	env := newBotEnv(t, nil)
+	blk, ok := env.svc.botTurnBlock(env.chat(t))
+	if !ok {
+		t.Fatal("the chat has no block")
 	}
+	told := botpersona.Character(env.bot.Name) + "\n" + blk
+	for _, gone := range []string{
+		"memory_update", "memory_note", "memory_search", "decision_history_search", "request_respond", "bot_watch", "schedule_save", "BOT.md", "TODO.md",
+		"bot_report", "session_list", "session_read", "session_send", "session_start", "kong_api",
+	} {
+		if strings.Contains(told, gone) {
+			t.Fatalf("the bot is told of %q:\n%s", gone, told)
+		}
+	}
+	mustContain(t, "the block", blk, "USER.md", "SOUL.md", "IDENTITY.md")
 }
 
 // Memory that lived in kong.db moves into the files once: each bot's own

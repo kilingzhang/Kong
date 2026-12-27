@@ -886,12 +886,13 @@ func (s *Service) activeSessionIDs(now time.Time) map[string]struct{} {
 		}
 	}
 
-	return s.addDriverActiveSessions(seen, now)
+	return s.addDriverActiveSessions(s.endingSessionIDs(seen), now)
 }
 
 // ActiveTurnCount counts sessions with a running, starting, or queue-draining turn,
 // plus sessions with finite detached Antigravity background tasks (or awaiting their
-// post-completion wakeup). Callers use it to decide whether restarting the service
+// post-completion wakeup), plus sessions whose end is on its way to the chat that
+// waits for it. Callers use it to decide whether restarting the service
 // would interrupt work without allocating a per-poll slice.
 func (s *Service) ActiveTurnCount() int {
 	return len(s.activeSessionIDs(time.Now()))

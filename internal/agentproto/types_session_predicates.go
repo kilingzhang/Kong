@@ -20,13 +20,14 @@ func (s Session) IsBotChat() bool {
 }
 
 // MayUseKongAPI reports whether the session's agent can do in Kong what the
-// user can: a bot in its own chat, and the user's own chats with full access.
-// Side chats, subagents, members of a hive, and the work of a bot cannot.
+// user can: a bot's helpers, and the user's own chats with full access. A
+// bot's chat only talks, and gives what is to be done in Kong to a helper.
+// Side chats, subagents, members of a hive, and other sessions of a bot cannot.
 func (s Session) MayUseKongAPI() bool {
-	if s.IsBotChat() {
-		return true
+	if s.BotID != "" {
+		return s.Helper != nil && s.Lineage.Kind != LineageKindRoomMember
 	}
-	return s.BotID == "" && !s.IsHiddenChild() && !s.IsCreation() && strings.TrimSpace(s.Lineage.ParentSessionID) == "" &&
+	return !s.IsHiddenChild() && !s.IsCreation() && strings.TrimSpace(s.Lineage.ParentSessionID) == "" &&
 		(s.Lineage.Kind != LineageKindRoomMember || s.LeadsHive()) && NormalizeRuntimeMode(s.RuntimeMode) == RuntimeModeFullAccess
 }
 

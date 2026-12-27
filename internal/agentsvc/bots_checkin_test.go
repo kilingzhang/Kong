@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/locales"
 )
 
 // newPrimaryEnv is a botEnv whose bot is the primary one, after its hello.
@@ -88,7 +89,7 @@ func (e *botEnv) asksUser(command string) (answer func()) {
 	}
 }
 
-var quietTurn = botTurnStep{report: &agentproto.BotReport{Status: agentproto.BotReportQuiet}}
+var quietTurn = botTurnStep{say: &agentproto.BotSay{Decision: agentproto.BotSayNothing}}
 
 func TestPrimaryBotSaysHelloAndSuggestsABrief(t *testing.T) {
 	for lang, brief := range map[string]string{"en": "Morning brief", "zh-Hans": "晨间简报"} {
@@ -181,12 +182,15 @@ func TestCheckInsOfADay(t *testing.T) {
 // A check-in is a turn of the chat, and what it says is a message of the bot.
 func TestCheckInSpeaksInTheChat(t *testing.T) {
 	env := newPrimaryEnv(t, nil, "en")
-	env.driver.push(botTurnStep{reply: "Your train is at five, so leave by four.", report: &agentproto.BotReport{Status: agentproto.BotReportMessage}})
+	env.driver.push(botTurnStep{reply: "Your train is at five, so leave by four."})
 	ev := env.checkedIn(t, 30*time.Minute)
-	mustContain(t, "the check-in", ev.Body, "the conversation above", "your HEARTBEAT.md", `bot_report with "quiet"`)
+	// Its list of what to look at comes with the check-in, and takes no room
+	// in the conversations between them.
+	mustContain(t, "the check-in", ev.Body, "The conversation above", "Your HEARTBEAT.md", "End it with say", "# HEARTBEAT.md\n", "- Look for sessions on all their computers")
 	botWait(t, "the message", func() bool { return env.view(t, env.bot.ID).LatestText == "Your train is at five, so leave by four." })
-	block, _ := env.svc.botTurnBlock(env.chat(t))
-	mustContain(t, "the chat's block", block, "# HEARTBEAT.md\n", "- Look for sessions on all their computers")
+	if block, _ := env.svc.botTurnBlock(env.chat(t)); strings.Contains(block, "# HEARTBEAT.md") {
+		t.Fatalf("the chat's block carries HEARTBEAT.md:\n%s", block)
+	}
 
 	// It wrote at 9:30 and got no answer: another own message at 12:00 would
 	// put the check-in at 13:30 too close, so that one is left out.
@@ -203,6 +207,63 @@ func TestCheckInSpeaksInTheChat(t *testing.T) {
 	env.later(3 * time.Minute)
 	env.noPrompts(t, n, "in the middle of talking")
 	env.checkedIn(t, 3*time.Minute)
+}
+
+// What a bot says in a turn nobody asked for is on record with a reason,
+// whether it decided with say or just wrote it: the user can ask why now and
+// say how they took it, and none of that depends on how the bot spoke.
+func TestUnaskedMessagesAreOnRecord(t *testing.T) {
+	said := func(t *testing.T, env *botEnv) []agentproto.BotSayingView {
+		t.Helper()
+		out, err := env.svc.BotSayings(agentproto.BotSayingsInput{BotID: env.bot.ID, State: agentproto.BotSayingSaid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	t.Run("a check-in that just wrote it", func(t *testing.T) {
+		env := newPrimaryEnv(t, nil, "en")
+		env.driver.push(botTurnStep{reply: "Your train is at five, so leave by four."})
+		env.checkedIn(t, 30*time.Minute)
+		botWait(t, "the record", func() bool { return len(said(t, env)) == 1 })
+		got := said(t, env)[0]
+		if got.Text != "Your train is at five, so leave by four." || got.Reason != locales.In("en").BotsWhyEndedWith() {
+			t.Fatalf("the record is %+v", got)
+		}
+		// The chat's event names the record, so the message offers its reason.
+		botWait(t, "the event", func() bool {
+			return slices.ContainsFunc(env.events(agentproto.BotEventReport), func(ev agentproto.SchedulerEventMeta) bool {
+				return ev.Bot != nil && ev.Bot.SayingID == got.ID && ev.Bot.Why == got.Reason
+			})
+		})
+	})
+	t.Run("a check-in that decided", func(t *testing.T) {
+		env := newPrimaryEnv(t, nil, "en")
+		env.driver.push(botTurnStep{reply: "done", say: &agentproto.BotSay{Decision: agentproto.BotSayNow, Text: "Leave by four.", Reason: "The train is at five."}})
+		env.checkedIn(t, 30*time.Minute)
+		botWait(t, "the record", func() bool { return len(said(t, env)) == 1 })
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+		if got := said(t, env); len(got) != 1 || got[0].Reason != "The train is at five." {
+			t.Fatalf("its own decision is the one record, got %+v", got)
+		}
+	})
+	t.Run("an answer to the user", func(t *testing.T) {
+		env := newPrimaryEnv(t, nil, "en")
+		env.driver.push(botTurnStep{reply: "At five."})
+		env.say(t, "When is my train?")
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+		if got := said(t, env); len(got) != 0 {
+			t.Fatalf("an answer is on record as unasked: %+v", got)
+		}
+	})
+	t.Run("news", func(t *testing.T) {
+		env, _ := newNewsEnv(t)
+		env.driver.push(botTurnStep{reply: "The build of your deploy failed."})
+		env.setWork(t, failedTurn("turn-1", "exit status 1"))
+		env.tick()
+		env.later(botNewsDelay)
+		botWait(t, "the record", func() bool { return len(said(t, env)) == 1 })
+	})
 }
 
 func TestCheckInWaitsForTheChat(t *testing.T) {
@@ -308,15 +369,16 @@ func TestPatBot(t *testing.T) {
 	env.noPrompts(t, 2, "a pat with check-ins off")
 }
 
-// newTriageEnv is a primary bot whose engine sorts the news with answer.
-func newTriageEnv(t *testing.T, answer string) (*botEnv, *talkingDriver) {
+// newNewsEnv is a primary bot whose engine would answer a single question
+// with "IGNORE", so a test sees when one is asked.
+func newNewsEnv(t *testing.T) (*botEnv, *talkingDriver) {
 	t.Helper()
 	env := newPrimaryEnv(t, nil, "en")
 	alone := false // its mood and its diary ask questions too
 	if _, err := env.svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: env.bot.ID, Companion: &alone}); err != nil {
 		t.Fatal(err)
 	}
-	d := &talkingDriver{botScriptDriver: env.driver, side: answer, promise: "NO", asked: make(chan string, 200)}
+	d := &talkingDriver{botScriptDriver: env.driver, side: "IGNORE", promise: "NO", asked: make(chan string, 200)}
 	env.svc.RegisterDriver(d)
 	return env, d
 }
@@ -326,65 +388,79 @@ func (e *botEnv) news() (inbox, later int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.checkInStateLocked(e.bot.ID)
-	if st.sorting {
+	if st.looking {
 		return -1, -1
 	}
 	return len(st.Inbox), len(st.Events)
 }
 
-func TestNewsIsSorted(t *testing.T) {
+// userDid records an act of the user about the work session.
+func (e *botEnv) userDid(t *testing.T, kind string) {
+	t.Helper()
+	err := e.svc.NoteUserTraces(agentproto.UserTraceInput{Traces: []agentproto.UserTrace{{
+		Kind: kind, Subject: agentproto.Subject(agentproto.SubjectSession, e.work.ID), Device: "MacBook", Detail: "Fix release script",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Kong decides without a model when news is worth a turn: what failed or
+// waits, and what the user has not got to themselves. The bot then reads all
+// of it with what the user did, and judges itself.
+func TestNewsWakesWithoutAModel(t *testing.T) {
 	for _, c := range []struct {
-		name, answer string
-		wakes        bool
+		name  string
+		work  func(*agentproto.Session)
+		saw   bool
+		wakes bool
 	}{
-		{"work", `[{"n":1,"action":"work"}]`, true},
-		{"worth knowing now", `[{"n":1,"action":"notify","interrupt":true}]`, true},
-		{"worth knowing", `[{"n":1,"action":"notify"}]`, false},
-		{"nothing", `[{"n":1,"action":"ignore","interrupt":true}]`, false},
-		{"no answer", `I cannot say`, true},
+		{"failed and unseen", failedTurn("turn-1", "exit status 1"), false, true},
+		{"failed, and they opened it", failedTurn("turn-1", "exit status 1"), true, false},
+		{"finished", finishedTurn("turn-1", "exit status 1 is fixed."), false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			env, d := newTriageEnv(t, c.answer)
-			env.setWork(t, failedTurn("turn-1", "exit status 1"))
+			env, d := newNewsEnv(t)
+			env.setWork(t, c.work)
 			env.tick()
 			env.noPrompts(t, 1, "a burst may still go on")
-			if len(d.asked) != 0 {
-				t.Fatal("asked before the burst was over")
+			if c.saw {
+				env.clock.Advance(time.Second)
+				env.userDid(t, agentproto.UserTraceOpened)
 			}
-			env.later(botTriageDelay)
-			mustContain(t, "the question", <-d.asked, `1. Session "Fix release script"`, "failed: exit status 1")
+			env.later(botNewsDelay)
 			if c.wakes {
 				ev, _ := agentproto.ParseSystemEventPrompt(env.waitPrompts(t, 2)[1])
-				mustContain(t, "the news", ev.Body, "failed: exit status 1", "session_read")
+				mustContain(t, "the news", ev.Body, "exit status 1", "yours to judge")
 			}
-			botWait(t, "the news to be sorted", func() bool { inbox, _ := env.news(); return inbox == 0 })
+			botWait(t, "the news to be looked at", func() bool { inbox, _ := env.news(); return inbox == 0 })
 			if !c.wakes {
 				env.noPrompts(t, 1, "news that can wait")
 				ev := env.checkedIn(t, 30*time.Minute)
-				mustContain(t, "the check-in", ev.Body, "This happened in their sessions", "failed: exit status 1")
+				mustContain(t, "the check-in", ev.Body, "This happened in their sessions", "exit status 1")
+				if c.saw {
+					// The bot sees what they did; Kong decided nothing for it.
+					mustContain(t, "the check-in", ev.Body, "looked at")
+				}
 			}
 			if _, later := env.news(); later != 0 {
 				t.Fatalf("%d pieces of news left over", later)
+			}
+			if len(d.asked) != 0 {
+				t.Fatalf("a model was asked about the news: %s", <-d.asked)
 			}
 		})
 	}
 }
 
-// Nothing is lost, whatever happens while news is sorted, and nothing old is told.
+// Nothing is lost, and nothing old is told.
 func TestNewsIsNeitherLostNorOld(t *testing.T) {
-	env, d := newTriageEnv(t, `[{"n":1,"action":"ignore"}]`)
-	d.hold = make(chan struct{})
+	env, _ := newNewsEnv(t)
 	env.setWork(t, finishedTurn("turn-1", "Wrote the script."))
 	env.tick()
-	env.later(botTriageDelay)
-	<-d.asked
-	env.setWork(t, failedTurn("turn-2", "exit status 2"))
-	env.tick()
-	close(d.hold)
-	botWait(t, "the first answer", func() bool { inbox, later := env.news(); return inbox == 1 && later == 0 })
-	env.later(botTriageDelay)
-	mustContain(t, "the second question", <-d.asked, "exit status 2")
-	botWait(t, "the second answer", func() bool { inbox, later := env.news(); return inbox == 0 && later == 1 })
+	env.later(botNewsDelay)
+	botWait(t, "the first look", func() bool { inbox, later := env.news(); return inbox == 0 && later == 1 })
+	env.noPrompts(t, 1, "finished work")
 
 	// A question they answered themselves is no news.
 	env.setWork(t, func(st *agentproto.Session) { st.Status, st.LastError = "", "" })
@@ -392,15 +468,13 @@ func TestNewsIsNeitherLostNorOld(t *testing.T) {
 	env.tick()
 	answer()
 	env.tick()
-	env.later(botTriageDelay)
+	env.later(botNewsDelay)
 	botWait(t, "it to be dropped", func() bool { inbox, later := env.news(); return inbox == 0 && later == 0 })
-	if len(d.asked) != 0 {
-		t.Fatalf("asked about it: %s", <-d.asked)
-	}
+	env.noPrompts(t, 1, "what they answered themselves")
 }
 
 func TestNewsWaitsForTheMorning(t *testing.T) {
-	env, d := newTriageEnv(t, `[{"n":1,"action":"work","interrupt":true}]`)
+	env, _ := newNewsEnv(t)
 	env.driver.push(quietTurn)
 	env.checkedIn(t, 30*time.Minute)
 	env.driver.push(quietTurn)
@@ -409,11 +483,8 @@ func TestNewsWaitsForTheMorning(t *testing.T) {
 	n := len(env.driver.allPrompts())
 	env.setWork(t, failedTurn("turn-1", "exit status 1"))
 	env.tick()
-	env.later(botTriageDelay)
+	env.later(botNewsDelay)
 	env.noPrompts(t, n, "at night")
-	if len(d.asked) != 0 {
-		t.Fatal("asked the model about something that waits anyway")
-	}
 	ev := env.checkedIn(t, 10*time.Hour+28*time.Minute+30*time.Second) // 09:30
 	mustContain(t, "the first check-in", ev.Body, "exit status 1")
 
@@ -422,36 +493,13 @@ func TestNewsWaitsForTheMorning(t *testing.T) {
 	env.tick()
 	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	env.writes(t, "still up")
-	for len(d.asked) > 0 {
-		<-d.asked
-	}
+	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	env.setWork(t, failedTurn("turn-2", "exit status 2"))
 	env.tick()
-	env.later(botTriageDelay)
-	// What they just wrote may raise a question of its own first.
-	for giveUp := time.After(5 * time.Second); ; {
-		select {
-		case q := <-d.asked:
-			if strings.Contains(q, "exit status 2") {
-				return
-			}
-		case <-giveUp:
-			t.Fatal("nobody asked about exit status 2")
-		}
-	}
-}
-
-func TestNewsHasALimit(t *testing.T) {
-	e := &botEngine{}
-	now := time.Now()
-	for i := range maxBotSortsPerHour {
-		if !e.takeSortSlot(now) {
-			t.Fatalf("question %d refused", i)
-		}
-	}
-	if e.takeSortSlot(now) || !e.takeSortSlot(now.Add(time.Hour)) {
-		t.Fatal("the limit counts the last hour")
-	}
+	env.later(botNewsDelay)
+	botWait(t, "the news turn", func() bool {
+		return slices.ContainsFunc(env.driver.allPrompts(), func(p string) bool { return strings.Contains(p, "exit status 2") })
+	})
 }
 
 // Sessions an older Kong woke bots in are gone after an update.
@@ -474,7 +522,7 @@ func TestOldCheckInSessionsAreRemoved(t *testing.T) {
 }
 
 func TestToday(t *testing.T) {
-	env, _ := newTriageEnv(t, `[{"n":1,"action":"ignore"}]`)
+	env, _ := newNewsEnv(t)
 	today := func(days int) agentproto.BotTodayResult {
 		t.Helper()
 		got, err := env.svc.BotToday(agentproto.BotTodayInput{ID: env.bot.ID, Days: days})
@@ -503,7 +551,7 @@ func TestToday(t *testing.T) {
 	}
 
 	// What needs them stops waiting once they write.
-	env.driver.push(botTurnStep{reply: "Pay the invoice today.", report: &agentproto.BotReport{Status: agentproto.BotReportNeedsYou}})
+	env.driver.push(botTurnStep{say: &agentproto.BotSay{Decision: agentproto.BotSayNow, Text: "Pay the invoice today.", NeedsYou: true}})
 	env.checkedIn(t, 4*time.Hour)
 	botWait(t, "the message", func() bool { return len(today(1).Waiting) == 2 })
 	env.clock.Advance(time.Minute)
@@ -525,7 +573,7 @@ func TestToday(t *testing.T) {
 }
 
 func offer(svc *Service, chatID, args string) error {
-	_, err := svc.HandleBotOffer(chatID, json.RawMessage(args))
+	_, err := svc.HandleBotOffer(context.Background(), chatID, json.RawMessage(args))
 	return err
 }
 

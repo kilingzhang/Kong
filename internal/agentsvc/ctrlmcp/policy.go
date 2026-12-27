@@ -15,7 +15,11 @@ import (
 // Canonical built-in control tool names exposed by the dynamically scoped gateway.
 const (
 	ToolGoalComplete     = agentproto.CtrlMCPToolGoalComplete
-	ToolBotReport        = agentproto.CtrlMCPToolBotReport
+	ToolBotSay           = agentproto.CtrlMCPToolBotSay
+	ToolBotWork          = agentproto.CtrlMCPToolBotWork
+	ToolBotGlance        = agentproto.CtrlMCPToolBotGlance
+	ToolBotRecall        = agentproto.CtrlMCPToolBotRecall
+	ToolBotKeep          = agentproto.CtrlMCPToolBotKeep
 	ToolBotOffer         = agentproto.CtrlMCPToolBotOffer
 	ToolBotReact         = agentproto.CtrlMCPToolBotReact
 	ToolBotProgress      = agentproto.CtrlMCPToolBotProgress

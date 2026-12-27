@@ -22,6 +22,18 @@ type BotPresenceInput struct {
 	// Device is this device's name, and Apps where its own apps stand.
 	Device string     `json:"device,omitempty"`
 	Apps   DeviceApps `json:"apps,omitzero"`
+	// Here says somebody is at this device: it is unlocked and had input
+	// lately. Unlike InUse it does not depend on notifications being allowed.
+	Here bool `json:"here,omitempty"`
+	// Front is what Kong shows in front here.
+	Front UserFront `json:"front,omitzero"`
+	// Pace is how steadily the user types and clicks, one of the UserPace values.
+	Pace int `json:"pace,omitempty"`
+	// Outside is the app in front outside Kong, where screen memory is on.
+	Outside UserOutside `json:"outside,omitzero"`
+	// SameComputer says the app runs on the computer it reports to, whose
+	// screen memory then knows what is in front outside Kong.
+	SameComputer bool `json:"same_computer,omitempty"`
 	// Gone says the app is closing.
 	Gone bool `json:"gone,omitempty"`
 }

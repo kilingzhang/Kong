@@ -408,11 +408,12 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alwaysThinkingCopy = &v
 	}
 
-	devInstr, systemPrompt := strings.TrimSpace(cfg.DeveloperInstructions), ""
+	devInstr, systemPrompt, talker := strings.TrimSpace(cfg.DeveloperInstructions), "", false
 	if d.svc != nil && strings.TrimSpace(cfg.SessionID) != "" {
 		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
 			devInstr = d.svc.ComposeSessionDeveloperInstructions(sess, proj, devInstr)
 			systemPrompt = d.svc.BotCharacter(sess)
+			_, talker = d.svc.TalkerSetup(sess.ID)
 		}
 	}
 
@@ -432,6 +433,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		ultracode:             cfg.Profile.Ultracode || strings.EqualFold(strings.TrimSpace(cfg.Profile.ServiceTier), "ultracode"),
 		developerInstr:        devInstr,
 		systemPrompt:          systemPrompt,
+		talker:                talker,
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		extraEnv:              maps.Clone(cfg.ExtraEnv),
 		attachedWorkspace:     cfg.AttachedWorkspace != nil,

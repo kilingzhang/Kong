@@ -48,6 +48,9 @@ type ProviderCapabilities struct {
 	SupportsFastMode                bool `json:"supports_fast_mode,omitempty"`
 	SupportsPromptUltrathink        bool `json:"supports_prompt_ultrathink,omitempty"`
 	SupportsDeveloperInstructions   bool `json:"supports_developer_instructions,omitempty"`
+	// SupportsBareTools: a session can run with Kong's tools only, without the
+	// agent's own shell, files, and web search. A Bot talks on such an agent.
+	SupportsBareTools bool `json:"supports_bare_tools,omitempty"`
 	// SupportsBaseInstructions tells that a conversation can run on a system
 	// prompt of Kong's in place of the engine's own.
 	SupportsBaseInstructions bool `json:"supports_base_instructions,omitempty"`
@@ -110,6 +113,7 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 			SupportsFastMode:                true,
 			SupportsPromptUltrathink:        true,
 			SupportsBaseInstructions:        true,
+			SupportsBareTools:               true,
 		}
 	case EngineAntigravity:
 		return ProviderCapabilities{
@@ -138,6 +142,7 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 			SupportsRuntimeModeLimits:       true,
 			SupportsFastMode:                true,
 			SupportsPromptUltrathink:        true,
+			SupportsBareTools:               true,
 		}
 	case EngineOpenCode, EngineGrok, EngineKimi, EngineCursor:
 		return ProviderCapabilities{
@@ -160,6 +165,7 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 			SupportsBaseInstructions:      true,
 			SupportsHooks:                 true,
 			PreserveBackgroundOnIdle:      true,
+			SupportsBareTools:             true,
 		}
 	}
 }

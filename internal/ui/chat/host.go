@@ -48,6 +48,9 @@ type Host interface {
 	IsBackgrounded() bool
 	WindowMinimized() bool
 	WindowUnfocused() bool
+	// NobodyHere reports that this desktop is locked or has had no input for
+	// a while, so nobody sees what its window shows.
+	NobodyHere() bool
 	RuntimeReady() bool
 	MainWindow() *mygo.Window
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/botpersona"
 )
 
 // botTestDriver makes the codex engine available without starting a provider.
@@ -459,19 +460,21 @@ func TestBotTurnBlockCarriesWhatTheBotKnows(t *testing.T) {
 }
 
 func TestBotBlockLanguageAndPrimary(t *testing.T) {
-	b := agentproto.Bot{Name: "助理", Language: "zh-Hans", Primary: true}
-	got := composeBotBlock(b, botBlockInput{})
-	mustContain(t, "the primary bot's block", got,
-		"Write to the user in Simplified Chinese, whatever language a routine or a page is in, unless they write to you in another language.",
-		"You are the user's primary bot", "make the new bot with kong_api",
-		`Use "needs_you" when they must act or decide.`, "call bot_report once as the very last step",
-		"Be proactive.", "offer it with bot_offer and wait for their answer",
-	)
-	got = composeBotBlock(agentproto.Bot{Name: "Scout"}, botBlockInput{})
+	got := botWho(agentproto.Bot{Name: "助理", Language: "zh-Hans", Primary: true})
+	mustContain(t, "the primary bot", got, "Write to the user in Simplified Chinese, unless they write to you in another language.", "You are the user's primary bot")
+	got = botWho(agentproto.Bot{Name: "Scout"})
 	if strings.Contains(got, "Write to the user in") || strings.Contains(got, "primary bot") {
 		t.Fatalf("another bot is told about things that are not its own:\n%s", got)
 	}
-	mustContain(t, "every bot's block", got, "You can do anything the user can do in Kong with kong_api", "never wait for the user.", "do not try it again or get the same result another way")
+	// What a bot has is named once, without a procedure and without a tool of
+	// a helper, and the one thing it asks about first stays.
+	told := botpersona.Abilities()
+	mustContain(t, "what a bot has", told, "Hands.", "Senses.", "Seeing the user.", "Time.", "Place.", "Notes.", "Voice.", "Echo.", "A short mind.", botpersona.OneRule)
+	for _, tool := range []string{"session_", "kong_api", "bot_report", "browser", "personal_apps"} {
+		if strings.Contains(told, tool+"(") || strings.Contains(told, "call "+tool) {
+			t.Fatalf("what a bot has spells out how to use %q:\n%s", tool, told)
+		}
+	}
 }
 
 func TestTurnOriginAndRefsForPrompt(t *testing.T) {
@@ -486,15 +489,31 @@ func TestTurnOriginAndRefsForPrompt(t *testing.T) {
 		refs   string
 	}{
 		{"remember I like short answers", false, TurnOriginUser, ""},
-		{agentproto.FormatSystemEventPrompt(routine), false, TurnOriginRoutine, "run_a"},
+		// A routine no longer runs in the chat; what an older Kong left there is Kong's.
+		{agentproto.FormatSystemEventPrompt(routine), false, TurnOriginSystem, "run_a"},
 		// Events waiting while the chat was busy drain together as one turn.
 		{agentproto.FormatSystemEventPrompts([]agentproto.SystemEventEnvelope{
 			event(agentproto.TurnItemSourceSessionWake, ""), routine, event(agentproto.TurnItemSourceBotRoutine, "run_b"),
-		}), false, TurnOriginRoutine, "run_a,run_b"},
+		}), false, TurnOriginSystem, "run_a,run_b"},
 		{agentproto.FormatSystemEventPrompt(event(agentproto.TurnItemSourceSessionWake, "")), false, TurnOriginSystem, ""},
 		{agentproto.FormatSystemEventPrompt(event(agentproto.TurnItemSourceBotCheckIn, "")), false, TurnOriginCheckIn, ""},
 		{agentproto.FormatSystemEventPrompt(event(agentproto.TurnItemSourceBotHello, "")), false, TurnOriginHello, ""},
+		// What Kong wakes the chat with decides whose turn it is.
+		{agentproto.FormatSystemEventPrompt(event(agentproto.TurnItemSourceBotFollowup, "")), false, TurnOriginFollowUp, ""},
+		{agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceBotFollowup, Title: wakeHelperAnswered, Body: "Body"}), false, TurnOriginWorkDone, ""},
+		{agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceBotFollowup, Title: wakeOwnWorkEnded, Body: "Body"}), false, TurnOriginNews, ""},
 		{"", true, TurnOriginSystem, ""},
+	}
+	// The answer of work the user asked for is theirs; a promise the bot keeps
+	// and what it began itself are its own.
+	chat := agentproto.Session{BotID: "bot_1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}}
+	for origin, want := range map[string]string{
+		TurnOriginUser: agentproto.BotUsageTalk, TurnOriginWorkDone: agentproto.BotUsageWork,
+		TurnOriginFollowUp: agentproto.BotUsageOnItsOwn, TurnOriginNews: agentproto.BotUsageOnItsOwn, TurnOriginCheckIn: agentproto.BotUsageOnItsOwn,
+	} {
+		if kind, _ := (&Service{}).botTurnOwner(chat, TurnOutcome{Origin: origin}); kind != want {
+			t.Errorf("a %s turn counts under %q, want %q", origin, kind, want)
+		}
 	}
 	for i, c := range cases {
 		if got := turnOriginForPrompt(c.prompt, c.sched); got != c.want {

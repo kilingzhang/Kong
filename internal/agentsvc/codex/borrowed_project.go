@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/botrt"
 )
 
 // kongServer is what the names of Kong's own tool servers begin with.
@@ -28,6 +29,9 @@ func (d *Driver) threadConfig(ctx context.Context, proc *appserver.Process, sess
 	raw := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken, shellEnv)
 	if d.svc == nil {
 		return raw, nil
+	}
+	if talkEffort, ok := d.svc.TalkerSetup(sessionID); ok {
+		return talkerThreadConfig(ctx, proc, raw, talkEffort)
 	}
 	p := d.svc.BorrowedProjectOf(sessionID, agentproto.EngineCodex)
 	if p == nil {
@@ -47,6 +51,46 @@ func (d *Driver) threadConfig(ctx context.Context, proc *appserver.Process, sess
 		}
 		cfg["hooks"] = withState(hooks, state)
 	}
+	return json.Marshal(cfg)
+}
+
+// talkerThreadConfig is what a thread of a Bot's chat is started and loaded
+// with: Kong's tools and nothing of Codex's own, since a Bot talks there and
+// its helpers work (docs/specs/bot-runtime.md, section 4.3). Codex does not
+// remember this for a thread, so it goes with every start and every resume.
+func talkerThreadConfig(ctx context.Context, proc *appserver.Process, raw json.RawMessage, effort string) (json.RawMessage, error) {
+	cfg := make(map[string]any)
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, err
+		}
+	}
+	bare := bareThreadConfig(ctx, proc)
+	cfg["features"], cfg["web_search"] = bare["features"], bare["web_search"]
+	for table, off := range bareTables {
+		own, _ := cfg[table].(map[string]any)
+		if own == nil {
+			own = make(map[string]any)
+		}
+		maps.Copy(own, off)
+		cfg[table] = own
+	}
+	servers, _ := cfg["mcp_servers"].(map[string]any)
+	if off, _ := bare["mcp_servers"].(map[string]any); len(off) > 0 {
+		if servers == nil {
+			servers = make(map[string]any)
+		}
+		for name, entry := range off {
+			if !strings.HasPrefix(name, kongServer) {
+				servers[name] = entry
+			}
+		}
+		cfg["mcp_servers"] = servers
+	}
+	if effort != "" {
+		cfg["model_reasoning_effort"] = effort
+	}
+	cfg["model_auto_compact_token_limit"] = botrt.CompactAtTokens
 	return json.Marshal(cfg)
 }
 

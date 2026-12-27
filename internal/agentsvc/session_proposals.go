@@ -35,6 +35,9 @@ type sessionProposalStore struct {
 	wakeByChild        map[string]sessionWakeTarget
 	wakeInFlight       map[string]bool
 	queuedWakeByTurnID map[string]wakeQueueBinding
+	// ending counts, by session, the ends that are on their way to whoever
+	// waits for them (holdEnding).
+	ending map[string]int
 }
 
 func (s *Service) proposalStore() *sessionProposalStore {
@@ -48,6 +51,7 @@ func (s *Service) proposalStore() *sessionProposalStore {
 			wakeByChild:        make(map[string]sessionWakeTarget),
 			wakeInFlight:       make(map[string]bool),
 			queuedWakeByTurnID: make(map[string]wakeQueueBinding),
+			ending:             make(map[string]int),
 		}
 	}
 	return s.sched.proposals

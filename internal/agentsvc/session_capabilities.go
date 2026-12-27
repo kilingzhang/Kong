@@ -127,6 +127,8 @@ type sessionStartMCPInput struct {
 	ProposalID         string                        `json:"proposal_id"`
 	Dismiss            bool                          `json:"dismiss"`
 	DismissReason      string                        `json:"dismiss_reason"`
+	// Helper is set by a bot's work tool, never by a caller's arguments.
+	Helper *agentproto.BotHelper `json:"helper,omitempty"`
 }
 
 // HandleSessionStartMCP implements `session_start` / `kong session start`.
@@ -140,6 +142,9 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		return nil, err
 	}
 	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.IsBotChat()
+	if caller == nil || caller.BotID == "" || callFromElsewhere(ctx) == nil {
+		in.Helper = nil // only a bot's computer says what is a helper
+	}
 	if caller != nil && caller.BotID != "" {
 		// A bot's work runs in the bot's mode, so it picks no other one, and it
 		// offers work with bot_offer rather than a proposal.
@@ -292,8 +297,8 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 	} else {
 		started.Session, err = s.startSessionHere(ctx, callerSessionID, caller, in)
 	}
-	if err == nil && in.WakeWhenDone && s.startsJobs(ctx, caller) {
-		s.noteBotJob(*caller, started.ID)
+	if err == nil && in.WakeWhenDone && s.startsJobs(ctx, caller) && !s.hasBotJob(started.ID) {
+		s.noteBotJob(*caller, started.ID, in.Helper) // one that began on another computer
 	}
 	return started, err
 }
@@ -385,6 +390,9 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 			RuntimeMode:     runtimeMode,
 		}
 		createOpts.BotID, createOpts.BotHost = s.botOf(ctx, caller)
+		if createOpts.BotID != "" {
+			createOpts.Helper = in.Helper
+		}
 		createOpts.Issue = s.issueOfStarted(ctx, caller, in.Prompt)
 		if spawnedByID != "" {
 			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID, SpawnedByDevice: spawnedByDevice}
@@ -436,6 +444,10 @@ func (s *Service) startSessionHere(ctx context.Context, callerSessionID string, 
 	s.saveTalkForJob(sess.ID, s.talkForJob(ctx, caller))
 	if wakeParent {
 		s.registerSessionWakeOnDone(sess.ID, spawnedByDevice, spawnedByID, sess.Title)
+	}
+	if in.WakeWhenDone && s.startsJobs(ctx, caller) {
+		// Before its first turn: a job may speak or fail within a moment.
+		s.noteBotJob(*caller, sess.ID, in.Helper)
 	}
 	s.sendFirstPrompt(ctx, agentproto.StartTurnOptions{
 		SessionID:       sess.ID,
@@ -493,7 +505,14 @@ func (s *Service) sendFirstPrompt(ctx context.Context, opts agentproto.StartTurn
 			s.diagEvent("agent", "session_start.enqueue_failed", map[string]any{"session_id": opts.SessionID, "error": err.Error()})
 			if ask != nil {
 				s.failAsk(ask.ID, "its first message did not go out: "+err.Error())
+				return
 			}
+			// The message stays in the new session's queue, and whoever waits
+			// for the session hears that it failed instead of waiting forever.
+			if kerr := s.keepUnsentMessage(opts); kerr != nil {
+				s.diagEvent("agent", "session_start.keep_failed", map[string]any{"session_id": opts.SessionID, "error": kerr.Error()})
+			}
+			s.triggerSessionWakeOnDone(opts.SessionID, "failed", err.Error())
 			return
 		}
 	}
@@ -528,7 +547,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	}
 	ownWork := s.isOwnBotWork(caller, targetID)
 	if ownWork && action == "message" && s.startsJobs(ctx, caller) {
-		s.noteBotJob(*caller, targetID)
+		s.noteBotJob(*caller, targetID, nil)
 	}
 	if at, target, ok := s.chatElsewhere(ctx, targetID); ok {
 		return s.sendElsewhere(ctx, at, target, caller, action, in.WakeWhenDone, rawArgs)

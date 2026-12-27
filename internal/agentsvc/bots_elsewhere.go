@@ -129,7 +129,10 @@ func (s *Service) applyBotChanged(_ context.Context, from string, news agentprot
 // asGuest is what a computer that runs a Bot's work has to know of the Bot.
 func (s *Service) asGuest(b agentproto.Bot) *agentproto.GuestBot {
 	rules, _ := s.botFileText(b.ID, agentproto.BotFileAgents)
-	return &agentproto.GuestBot{ID: b.ID, Name: b.Name, Chat: b.ChatSessionID, Language: b.Language, Rules: cutBotFile(rules, maxBotFileRunes, false)}
+	return &agentproto.GuestBot{
+		ID: b.ID, Name: b.Name, Chat: b.ChatSessionID, Language: b.Language, Rules: agentproto.TruncateRunes(rules, maxBotRulesRunes),
+		Voice: s.helperVoice(b), Guidance: s.BotGuidance().Text,
+	}
 }
 
 // guestBot asks the computer of the Bot that owns a chat here about the Bot,

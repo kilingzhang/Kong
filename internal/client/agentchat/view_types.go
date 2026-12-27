@@ -55,16 +55,24 @@ type RenderDetailMeta struct {
 	AskedAhead          bool // it was asked for before anyone opened it
 }
 
+// RenderBotMessage is what a message in a bot's chat carries besides its text.
+type RenderBotMessage struct {
+	Quote string // the message it answers, when others came after that
+	// Unasked is set on a message the bot sent of its own accord: the decision
+	// behind it, by its ID, and the reason the bot gave.
+	Unasked *agentproto.BotEventDetail
+}
+
 // RenderItem represents a single normalized timeline entry in client view state.
 type RenderItem struct {
-	ID                 string
-	TurnID             string
-	Kind               string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
-	Phase              string
-	Source             string
-	ProcessID          string
-	Text               string
-	Quote              string // the message a message of a bot answers
+	ID        string
+	TurnID    string
+	Kind      string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
+	Phase     string
+	Source    string
+	ProcessID string
+	Text      string
+	RenderBotMessage
 	ThoughtSummary     string
 	ThoughtText        string
 	Command            string

@@ -62,7 +62,7 @@ func (s *Service) checkDueBotWatches(now time.Time) {
 		for _, t := range r.Routine.Triggers {
 			st := r.Watches[t.ID]
 			key := id + "/" + t.ID
-			if st == nil || st.NextMs > now.UnixMilli() || m.engine.checking[key] {
+			if st == nil || st.NextMs > now.UnixMilli() || m.engine.checking[key] || r.held(now) {
 				continue
 			}
 			if m.engine.checking == nil {

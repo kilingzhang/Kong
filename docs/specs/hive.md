@@ -146,7 +146,7 @@ Kong decides how members share files when the room opens, and the person may cha
 
 **One shared folder**, when the project is not a Git repository, its worktrees are off, it is attached directly without copies, or the person chose it:
 
-- Everybody works in the project folder.
+- Everybody works in the project folder, or in the worktree of the chat that opened the room when it has one.
 - Every task names what it `changes`. The organizer never has two tasks in progress whose changes overlap, by file or folder. A member's task must name its files or say it changes none, or Kong refuses to add it. A task the person adds without naming anything counts as changing everything, so it runs only while no other changing task is in progress.
 - What a task changed is taken from the file changes Kong observes in its member's turns (the `changed` record of 8.1), relative to the project folder: each change goes to the task its member held when it made it.
 

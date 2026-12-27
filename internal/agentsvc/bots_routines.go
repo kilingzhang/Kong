@@ -36,6 +36,11 @@ type botRoutineRecord struct {
 	// trigger; KeepSchedule that the user moved it back, so it stays there.
 	Moved        bool `json:"moved,omitempty"`
 	KeepSchedule bool `json:"keep_schedule,omitempty"`
+	// Notes is what the last run kept for the next one, and HoldUntilMs the
+	// time before which no schedule or watch starts the routine, as that run
+	// asked. Both are set with keep.
+	Notes       string `json:"notes,omitempty"`
+	HoldUntilMs int64  `json:"hold_until_ms,omitempty"`
 
 	waiting []botRunCause // what else started the routine while a run was on
 }
@@ -50,8 +55,9 @@ func (r *botRoutineRecord) running() *agentproto.BotRoutineRun {
 	return nil
 }
 
-// loadBotRoutines reads the routines. A run left running when Kong stopped is
-// marked failed, unless its turn goes on.
+// loadBotRoutines reads the routines. A run left running when Kong stopped
+// goes on with its helper, which waits or works on; tendBotRuns ends one
+// whose helper is gone.
 func (s *Service) loadBotRoutines() {
 	rows, err := s.db.ListBotRoutines()
 	if err != nil {
@@ -72,12 +78,17 @@ func (s *Service) loadBotRoutines() {
 			continue
 		}
 		m.routines[r.Routine.ID] = &r
-		if run := r.running(); run != nil {
-			if m.goesOnLocked(run.ID) {
-				run.StartedAtMs = nowMs
-			} else {
-				run.Status, run.Error, run.FinishedAtMs = agentproto.BotRunFailed, agentproto.BotRunErrRestart, nowMs
+		changed := false
+		for i := range r.Routine.Triggers {
+			// A schedule saved when time alone could start a routine more often.
+			if t := &r.Routine.Triggers[i]; t.Type == agentproto.BotTriggerSchedule && t.EveryMinutes > 0 && t.EveryMinutes < agentproto.MinBotScheduleEveryMinutes {
+				t.EveryMinutes, changed = agentproto.MinBotScheduleEveryMinutes, true
 			}
+		}
+		if run := r.running(); run != nil {
+			run.StartedAtMs, changed = nowMs, true
+		}
+		if changed {
 			s.saveBotRoutineLocked(&r)
 		}
 	}

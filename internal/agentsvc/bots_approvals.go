@@ -75,15 +75,20 @@ func (s *Service) isBotSession(ctx context.Context, sessionID string) bool {
 // noteBotUserMessage hears the user's own words in a Bot's session. They can
 // answer an open card, and what the user said no to may be asked again. A
 // message Kong wrote because they answered a card, as its ID says, does neither.
-func (s *Service) noteBotUserMessage(sessionID, prompt, messageID string, media []agentproto.MediaInput) {
+func (s *Service) noteBotUserMessage(ctx context.Context, sessionID, prompt, messageID string, media []agentproto.MediaInput) {
 	if s == nil || s.bots == nil {
 		return
 	}
 	sess, _, ok := s.store.FindSession(strings.TrimSpace(sessionID))
-	if !ok || sess.BotID == "" {
+	if !ok {
 		return
 	}
 	if evs, isEvent := agentproto.ParseSystemEventPrompts(prompt); isEvent && len(evs) > 0 {
+		return
+	}
+	if sess.BotID == "" {
+		// The user wrote in a session of their own: the bots see that they did.
+		s.NoteUserActed(ctx, agentproto.UserTraceWrote, sess.ID)
 		return
 	}
 	if agentproto.IsBotAskID(messageID) || strings.HasPrefix(messageID, agentproto.BotAnswerIDPrefix) {
@@ -96,6 +101,7 @@ func (s *Service) noteBotUserMessage(sessionID, prompt, messageID string, media 
 	s.noteBotTalk(sess.ID, botTalkUser, prompt)
 	s.noteBotHeard(sess.ID, agentproto.HasVoiceNote(media))
 	if sess.BotHost == "" && sess.IsBotChat() {
+		s.sayingsSeenInChat(sess.BotID, true)
 		s.keepBotTalk(sess.BotID, kongdb.BotTalkUser, citation.PromptDisplayText(agentproto.StripConversationContext(prompt, sess)))
 	}
 	s.answerCardsInWords(sess.ID, strings.TrimSpace(citation.PromptDisplayText(agentproto.StripConversationContext(prompt, sess))))

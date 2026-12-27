@@ -20,8 +20,9 @@ type talkingDriver struct {
 	wait          func(prompt string)
 	closing       func()
 	asked         chan string
-	answers       []string // to questions beside a turn, before side
-	models        []string // which were asked
+	answers       []string            // to questions beside a turn, before side
+	models        []string            // which were asked
+	use           agentproto.ModelUse // what each answer used
 }
 
 func (d *talkingDriver) modelsAsked() []string {
@@ -47,9 +48,9 @@ func (d *talkingDriver) GenerateText(_ context.Context, req agentproto.ProviderT
 	if len(d.answers) > 0 {
 		text := d.answers[0]
 		d.answers = d.answers[1:]
-		return agentproto.ProviderTextGenResult{Text: text}, nil
+		return agentproto.ProviderTextGenResult{Text: text, Use: d.use}, nil
 	}
-	return agentproto.ProviderTextGenResult{Text: d.side}, nil
+	return agentproto.ProviderTextGenResult{Text: d.side, Use: d.use}, nil
 }
 
 func (d *talkingDriver) Close() error {
@@ -102,7 +103,7 @@ func TestBotKeepsItsPromise(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			env, d := newTalkEnv(t, "", c.answer)
 			d.push(botTurnStep{reply: "I'll look into it."})
-			d.push(botTurnStep{reply: "I'll look again.", report: &agentproto.BotReport{Status: agentproto.BotReportQuiet}})
+			d.push(botTurnStep{reply: "I'll look again.", say: &agentproto.BotSay{Decision: agentproto.BotSayNothing}})
 			env.say(t, "Why is the build slow?")
 			mustContain(t, "the question", <-d.asked, "I'll look into it.")
 			if !c.followed {
@@ -110,7 +111,7 @@ func TestBotKeepsItsPromise(t *testing.T) {
 				return
 			}
 			botWait(t, "the promise to be kept", func() bool { return len(d.allPrompts()) == 2 })
-			mustContain(t, "the hidden turn", d.lastPrompt(), agentproto.TurnItemSourceBotFollowup, "Do it now with your tools")
+			mustContain(t, "the hidden turn", d.lastPrompt(), agentproto.TurnItemSourceBotFollowup, "See to it now: give it to a helper")
 			waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 			// What it says there is not asked about again, so it cannot go in circles.
 			select {
@@ -123,12 +124,16 @@ func TestBotKeepsItsPromise(t *testing.T) {
 }
 
 func TestHandedOffWorkIsNoPromise(t *testing.T) {
-	start := agentproto.TurnItem{ToolServer: "kong-ctrlmcp", ToolName: "session_start", Status: "completed"}
-	service := agentproto.TurnItem{ToolName: "mcp__kong-ctrlmcp__service_start", Status: "completed"}
+	start := agentproto.TurnItem{ToolServer: "kong-ctrlmcp", ToolName: "work", Status: "completed"}
+	hive := agentproto.TurnItem{ToolName: "mcp__kong-ctrlmcp__room_open", Status: "completed"}
 	failed := start
 	failed.Status = "failed"
-	if !handedOff([]agentproto.TurnItem{start}) || !handedOff([]agentproto.TurnItem{service}) || handedOff([]agentproto.TurnItem{failed}) || handedOff(nil) {
-		t.Fatal("work given to a session is under way, unless that failed")
+	looked := agentproto.TurnItem{ToolName: "mcp__kong-ctrlmcp__glance", Status: "completed"}
+	if !handedOff([]agentproto.TurnItem{start}) || !handedOff([]agentproto.TurnItem{hive}) {
+		t.Fatal("work given to a helper or a hive is under way")
+	}
+	if handedOff([]agentproto.TurnItem{failed}) || handedOff([]agentproto.TurnItem{looked}) || handedOff(nil) {
+		t.Fatal("a start that failed, or a look, gives no work away")
 	}
 	if !botpersona.IsYes("YES") {
 		t.Fatal("IsYes")

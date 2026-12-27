@@ -63,6 +63,9 @@ type botEvent struct {
 	ProjectID string `json:"project_id,omitempty"`
 	// BotWork says the session belongs to a bot, whose own work never starts a routine.
 	BotWork bool `json:"bot_work,omitempty"`
+	// AtMs is when Kong saw it, for news: what the user did about the session
+	// after that, they did knowing of it.
+	AtMs int64 `json:"at_ms,omitempty"`
 }
 
 // BotDevice is one of the user's computers, for events about it coming and going.

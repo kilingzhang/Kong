@@ -539,7 +539,7 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.AiProvidersTitle()
 	case "agent_systemone":
 		return tx.SystemOneTitle()
-	case botsComputerPage, botsInboxPage, botsScreenPage:
+	case botsComputerPage, botsInboxPage, botsScreenPage, botsAttentionPage:
 		// The page is one computer's: its name says whose.
 		return s.SettingsTargetLabel(tx, s.EffectiveSettingsTarget())
 	case "archive":

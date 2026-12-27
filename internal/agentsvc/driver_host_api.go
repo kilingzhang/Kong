@@ -357,7 +357,13 @@ func (s *Service) RecordTurnSpeedTier(sessionID, turnID, tier string) {
 
 // RecordCodexTokenUsage stores updated token counters and emits token_usage_updated events.
 func (s *Service) RecordCodexTokenUsage(threadID, turnID string, snap agentproto.TokenUsageSnapshot) {
-	s.recordTokenUsageSnapshot(threadID, turnID, snap)
+	s.recordTokenUsageSnapshot(threadID, turnID, snap, false)
+}
+
+// SyncCodexTokenUsage stores the counters a conversation is taken up again
+// with. They repeat what was used before, so they count as no model call.
+func (s *Service) SyncCodexTokenUsage(threadID string, snap agentproto.TokenUsageSnapshot) {
+	s.recordTokenUsageSnapshot(threadID, "", snap, true)
 }
 
 // HydrateTokenUsageFromRollout backfills token usage from thread rollout files if memory is empty.

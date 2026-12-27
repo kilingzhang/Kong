@@ -136,8 +136,13 @@ type tokenTelemetryState struct {
 	tokenUsageBySession       map[string]agentproto.TokenUsageSnapshot
 	speedBySession            map[string]*sessionSpeedTracker
 	preCompactTokensBySession map[string]int64
-	turnSpeedMu               sync.Mutex
-	turnSpeedByKey            map[turnKey]kongproto.Speed
+	loose                     []looseThreadUse            // conversations without a session, oldest first
+	rolloutHeads              map[string]codexRolloutHead // heads of Codex records, by file
+	// usageSinceMs is when Kong began to count what bots use, once read.
+	usageSinceMs   int64
+	usageSinceRead bool
+	turnSpeedMu    sync.Mutex
+	turnSpeedByKey map[turnKey]kongproto.Speed
 }
 
 type itemStreamState struct {

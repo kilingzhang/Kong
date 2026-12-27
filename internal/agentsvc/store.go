@@ -883,6 +883,7 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
 		BotID:           strings.TrimSpace(opts.BotID),
 		BotHost:         strings.TrimSpace(opts.BotHost),
+		Helper:          opts.Helper.Clone(),
 		Issue:           opts.Issue.Clone(),
 		ProviderThreads: []agentproto.ProviderThreadBinding{},
 		Status:          "idle",

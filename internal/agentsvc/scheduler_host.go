@@ -100,6 +100,8 @@ func (s *Service) RegisterDriver(drv ProviderDriver) {
 	}
 	s.hooks.drivers[key] = drv
 	s.hooks.hookMu.Unlock()
+	// What bots waited with until their engine is there can go on.
+	s.wakeBotEngine()
 }
 
 // Driver looks up a registered ProviderDriver by name.

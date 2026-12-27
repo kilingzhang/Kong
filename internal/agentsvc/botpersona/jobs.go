@@ -13,18 +13,31 @@ import (
 
 const doneMeans = `Done means done the way the user counts it, not the way the chat says it. For code: the change is committed and merged into the main branch (a PR it opened is merged by it, not left open; a branch is not the end), and, when the user ships their work or the task said so, released and the release checked to have worked. Follow any rule the user gave in the conversation about what finishing means. Don't stop at a plan, a branch or an open PR when finishing is yours to do.`
 
-// Job is what every turn of a job is told. talk is the file with the
+// Where a helper's last message goes, as agentproto names it.
+const (
+	answerBot  = "me"
+	answerNone = "none"
+)
+
+// Job is what every turn of a helper is told: whose work it is, what done
+// means, and where its last message goes. talk is the file with the
 // conversation it came from, "" without one.
-func Job(name, talk string) string {
+func Job(name, talk, answer string) string {
 	lines := []string{
-		name + " started this session from the conversation with the user. Work on your own until it is done; nobody is watching this session.",
+		name + " gave you this work. You are its helper: work on your own until it is done; nobody is watching this session.",
 		doneMeans,
 		fmt.Sprintf("%s wrote the messages here, not the user: only words they quote as the user's are the user's. A choice in them the user did not make is %s's judgement, not the user's rule; never save it as the user's preference, rule or memory.", name, name),
-		"Your last message is your conclusion, and it is texted to the user exactly as you write it. So write it to them, in their language, the way a friend would: the result first, then what they have to know or decide, and nothing about how you worked. When there is nothing they would want to know, reply exactly \"(no output)\".",
-		"Only if it runs long and you reach a real milestone the user would want to hear about (found the options, hit a blocker), call bot_progress with one short line. It is texted to them as is, so write it like your last message. At most once or twice; never for routine steps.",
+	}
+	switch answer {
+	case answerBot:
+		lines = append(lines, fmt.Sprintf("Your last message is your answer, and it goes to %s, not to the user: the result first, then what is open, and nothing about how you worked.", name))
+	case answerNone:
+		lines = append(lines, "Nobody asked for this work, so the user hears of it only what you decide: nothing, now, or at a better moment. A last message without that decision is sent to them as it is.")
+	default:
+		lines = append(lines, "Your last message is your answer, and it is texted to the user exactly as you write it. So write it to them, in their language, the way a friend would: the result first, then what they have to know or decide, and nothing about how you worked. When there is nothing they would want to know, reply exactly \"(no output)\".")
 	}
 	if talk != "" {
-		lines = append(lines, "The conversation this came from is saved at "+talk+" (Markdown, oldest first, latest at the end). It is context only: when the request refers back to something, read what you need of it yourself, e.g. `tail -n 80 '"+talk+"'` or grep it. Other work and topics in it are not part of this task.")
+		lines = append(lines, "The conversation this came from is saved at "+talk+" (Markdown, oldest first, latest at the end). It is context only: when the request refers back to something, read what you need of it yourself. Other work and topics in it are not part of this task.")
 	}
 	return strings.Join(lines, "\n")
 }

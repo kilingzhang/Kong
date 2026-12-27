@@ -103,7 +103,7 @@ func (s *Service) moveOldWatchItem(b agentproto.Bot, o oldBot, w oldWatchItem) {
 		Events: []string{agentproto.BotEventSessionFinished, agentproto.BotEventSessionFailed, agentproto.BotEventSessionWaiting},
 	}
 	if w.EveryMinutes > 0 {
-		trigger = agentproto.BotTrigger{ID: "t_" + w.ID, Type: agentproto.BotTriggerSchedule, EveryMinutes: w.EveryMinutes}
+		trigger = agentproto.BotTrigger{ID: "t_" + w.ID, Type: agentproto.BotTriggerSchedule, EveryMinutes: max(w.EveryMinutes, agentproto.MinBotScheduleEveryMinutes)}
 	}
 	r, err := agentproto.ValidateBotRoutine(agentproto.BotRoutine{
 		ID: agentproto.BotRoutineIDPrefix + w.ID, BotID: b.ID, Enabled: o.Enabled, CreatedAtMs: nowMs, UpdatedAtMs: nowMs,
@@ -293,7 +293,7 @@ func (s *Service) projectNameOf(id string) string {
 }
 
 // oldTaskRoutine is a bot's scheduled task as a routine. One that opened a
-// new session each time tells the bot to, since routines run in its chat.
+// new session each time tells its helper to.
 func oldTaskRoutine(task agentproto.ScheduledTask, b oldBot, project string) (botRoutineRecord, error) {
 	t := agentproto.BotTrigger{ID: "t_" + strings.TrimPrefix(task.ID, "task_")}
 	switch task.Schedule.Type {

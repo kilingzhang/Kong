@@ -356,6 +356,16 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 func (s *Session) buildTurnStartParams(rpcCtx context.Context, in turnStartParamsInput) (protocol.TurnStartParams, string, bool) {
 	_, sandboxPolicy, approvalPolicy := ProtocolPoliciesForRuntimeMode(in.effMode)
 	approvalsReviewer := ApprovalsReviewerForRuntimeMode(in.effMode)
+	if s.driver != nil && s.driver.svc != nil {
+		if _, talks := s.driver.svc.TalkerSetup(s.sessionID); talks {
+			// A bot only talks in its chat. Whatever tool of its own Codex
+			// still offers there can change nothing, and asks nobody to be
+			// let: that is work, and work is a helper's. Kong's tools do not
+			// go by this.
+			sandboxPolicy, approvalPolicy = protocol.SandboxPolicyReadOnly{}, protocol.AskForApproval(protocol.ApprovalPolicyNever)
+			approvalsReviewer = protocol.ApprovalsReviewerUser
+		}
+	}
 	summaryMode := protocol.ReasoningSummaryModeAuto
 	promptText := buildTurnPrompt(in.req)
 	params := protocol.TurnStartParams{

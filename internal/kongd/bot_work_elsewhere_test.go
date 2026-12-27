@@ -82,13 +82,14 @@ func TestBotWorkOnAnotherComputer(t *testing.T) {
 	}
 
 	p.chat.engine.setHold(true)
-	out, err := p.project.call(t, ctx, bot.ChatSessionID, ctrlmcp.ToolSessionStart, map[string]any{
-		"title": "Build the app", "prompt": "build it", "server_id": p.chat.hostID, "project_id": p.projectID,
+	// The bot gives the work to a helper on the other computer.
+	out, err := p.project.call(t, ctx, bot.ChatSessionID, ctrlmcp.ToolBotWork, map[string]any{
+		"action": "start", "about": "Build the app", "task": "build it", "computer": p.chat.hostID, "project": p.projectID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	work, _ := out["session_id"].(string)
+	work, _ := out["id"].(string)
 	eventually(t, "the work to start", func() bool { return strings.Contains(p.chat.said(), "build it") })
 	if got := p.session(t, work); got.BotID != bot.ID || got.BotHost != p.project.hostID || got.ProjectHost != p.project.hostID {
 		t.Fatalf("the work is of bot %q on %q, project on %q", got.BotID, got.BotHost, got.ProjectHost)

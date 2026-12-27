@@ -4,6 +4,7 @@
 - **Domain**: what makes a Bot a person to talk to: character, mood, tiredness, memory that keeps itself, initiative, a diary, trips, selfies, and a face that shows all of it.
 - **Source**: [yetone/alma](https://github.com/yetone/alma) at `d631ac33cc2a67a2f10fa543eda5384362313cce`, MIT, Copyright (c) 2025-2026 yetone. Its notice ships in `third_party/alma/LICENSE`.
 - **Relation to [bots.md](bots.md)**: this replaces its sections on the bot block (6.1), who saves memory (7), and check-ins (8.5), and the word for word part of its visual rule for a Bot's expressions (3.1). Bot computers, routines, triggers, apps, the browser, modes, cards, and notifications stay. When a group below lands, bots.md is updated in the same change.
+- **Relation to [bot-runtime.md](bot-runtime.md)** (built on 2026-12-26): it decides what the talker is given, that the talker has no tools for work, that everything that takes doing goes to a helper, and how news of sessions reaches a Bot. Sections 3 and 4.1 here keep the character and the quick answers; where they speak of the talker's own tools or of sorting session news with a model, bot-runtime.md holds.
 
 ## 1. Principle
 
@@ -33,15 +34,16 @@ user message
   |                    WORK, SAME: it was heard, then into the running turn
   v
 talker = character prompt + voice + mood + tiredness + trip + memories + files
-  |-- quick things: itself
-  |-- long work: a background session --> milestones and its report, posted as they are
+  |-- talk and a small look: itself (it has no tools for more)
+  |-- everything that takes doing: a helper --> milestones and its answer, posted as they are
   v
 after the reply: promise check, memory saving, repeated reply hidden, spoken reply
 
 on its own
   check-in (4 a day)        a turn in the main chat, or silence
   life beat (every 30 min)  one question to the model for each step that is due: mood, diary, trip
-  triage                    mail, notifications, sessions: ignore, tell, start work, add to work
+  triage                    mail, notifications: ignore, tell, start work, add to work
+  news of sessions          what failed or waits and the user has not got to wakes the talker, with no model in between
   screen memory             what the user did on their Macs, made sense of every 10 min
   night (03:00)             memory tidying
   every 3 days              character growth
@@ -68,7 +70,7 @@ Order, as in Alma: identity and character, security rules, user profile, how to 
 | Side reply (`g249_personalbusy.go`) | `bots_busy.go` | same |
 | Promise check (`maybeFollowUp`), repeats (`cronops/repeat.go`), reactions (`alma react`) | `bots_talk.go`, `internal/agentproto/bot_talk.go` | same |
 | Check-in, `botcheckin.go` | `bots_checkin.go`, rewritten | same |
-| Triage (`Inbound`), notifications, mail | `bots_inbox.go`, `bots_mail.go`, `internal/agentsvc/botinbox/`, `internal/macnotices/`, `internal/mailbox/`; `bots_triage.go` for what happens in sessions | same |
+| Triage (`Inbound`), notifications, mail | `bots_inbox.go`, `bots_mail.go`, `internal/agentsvc/botinbox/`, `internal/macnotices/`, `internal/mailbox/`; `bots_news.go` for what happens in sessions | same |
 | Background runs, milestones, their report (`personal/turns.go`) | `bots_jobs.go`, `botpersona/jobs.go`, the tool `bot_progress` | same |
 | Activity recorder and what is made of it (`internal/activity`) | `internal/screenwatch/`, `internal/agentsvc/botactivity/`, `bots_activity.go` | adapted, see section 7 |
 | `heartbeat/g36_tick.go` | `bots_life.go` | same |
@@ -108,7 +110,7 @@ One or two sentences, several short messages rather than one long one, no lists 
 
   The app hears of a settled message as of one the server knew already (`replayed`), so it waits for no turn. The rules are in `bots_first.go`.
 - **Talk beside the turns** is kept in the chat apart from its other events, the last 2,000 messages, since no engine has them.
-- **Promises**: after a reply to the user, a small model asks whether it ended by promising work not yet done. If so, a hidden turn does it now, or ends in silence.
+- **Promises**: after a reply to the user, a small model asks whether it ended by promising work not yet done. If so, a hidden turn does it now, or ends in silence. A turn that gave work to a helper or a hive is not asked: the promise is that work, and Kong brings its outcome back.
 - **Quotes**: a message of the Bot that belongs to an earlier one quotes it, as a side reply with messages in between and the report of a job do.
 - **The user reacts too**: an emoji on any message of the Bot, on every device. As in Alma the Bot is not told, and nothing starts because of it.
 - **Reactions**: 👀 on the user's message when the Bot begins to work on it, never for plain talk or a note to itself, and an emoji the Bot picks (`bot_react`), also in place of a reply. The chat reads both from the steps of the turn, so nothing is stored for them.

@@ -25,8 +25,7 @@ const botObserveDelay = 2 * time.Second
 
 // botEngine is the loop's state. Its fields belong to botManager.mu, apart from tickMu.
 type botEngine struct {
-	tickMu sync.Mutex             // one look at a time
-	busy   map[string]botBusyTurn // by chat; belongs to tickMu
+	tickMu sync.Mutex // one look at a time
 	wake   chan struct{}
 
 	observeAt time.Time // when to look at the sessions next; zero for every look
@@ -37,7 +36,6 @@ type botEngine struct {
 	draws           map[string]botDraws
 	lookingForDraws bool
 	runTimes        []botRunTime // the last hour's runs, oldest first
-	sortTimes       []time.Time  // the last hour's questions about news
 	checking        map[string]bool
 	// allowed lists sessions with something the user allowed that no turn
 	// knows of yet, from before a restart.
@@ -45,6 +43,60 @@ type botEngine struct {
 	// cut holds the turns a restart cut off until the first look. It is the
 	// map of the saved state, so a chat the user writes in first drops out.
 	cut map[string]*botOwnTurn
+	// cutHelpers are the helpers a restart cut off, which go on once, and
+	// lostHelpers those it cut off a second time.
+	cutHelpers, lostHelpers []string
+	// startedAt is when the loop began, and enginesThere that the engines of
+	// the bots here were registered since.
+	startedAt    time.Time
+	enginesThere bool
+}
+
+const (
+	// botEnginesGrace is how long the loop waits for an engine that is not
+	// registered, so that one that never comes does not hold the others back.
+	botEnginesGrace = time.Minute
+	// botEnginesLook is how soon it looks again while it waits.
+	botEnginesLook = 250 * time.Millisecond
+)
+
+// botEnginesThere reports whether the engine of every bot here is registered.
+// Kong registers them a few seconds after its service starts. Until then a
+// bot can do nothing: a turn that goes on after a restart would fail, and a
+// conversation would end without the summary its engine writes.
+func (s *Service) botEnginesThere() bool {
+	m := s.bots
+	m.mu.Lock()
+	if m.engine.enginesThere {
+		m.mu.Unlock()
+		return true
+	}
+	waited := time.Since(m.engine.startedAt)
+	chats := make([]string, 0, len(m.bots))
+	for _, b := range m.bots {
+		chats = append(chats, b.ChatSessionID)
+	}
+	m.mu.Unlock()
+	there := waited >= botEnginesGrace
+	if !there {
+		there = true
+		for _, chat := range chats {
+			sess, _, ok := s.store.FindSession(chat)
+			if !ok {
+				continue
+			}
+			if _, ok := s.DriverForProfile(sess.EffectiveUserSelection()); !ok {
+				there = false
+				break
+			}
+		}
+	}
+	if there {
+		m.mu.Lock()
+		m.engine.enginesThere = true
+		m.mu.Unlock()
+	}
+	return there
 }
 
 type botRunTime struct {
@@ -78,6 +130,7 @@ func (s *Service) startBotEngine() {
 	s.loadBotSessionMarks()
 	m.mu.Lock()
 	m.engine.wake = make(chan struct{}, 1)
+	m.engine.startedAt = time.Now()
 	m.wg.Add(1)
 	m.mu.Unlock()
 	go func() {
@@ -140,16 +193,19 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	m.engine.tickMu.Lock()
 	defer m.engine.tickMu.Unlock()
 	m.mu.Lock()
-	if m.closed || len(m.bots) == 0 {
-		// Nobody is looking, so the first bot starts by taking stock.
-		m.engine.sessions.known = false
-		closed := m.closed
-		m.mu.Unlock()
-		if !closed {
-			s.tendBotAsks(now) // work here can belong to a bot on another computer
-		}
+	closed, bots := m.closed, len(m.bots)
+	m.mu.Unlock()
+	switch {
+	case closed:
+		return now.Add(botEngineMaxSleep)
+	case bots == 0:
+		s.tendBotAsks(now) // work here can belong to a bot on another computer
 		return now.Add(botEngineMaxSleep)
 	}
+	if !s.botEnginesThere() {
+		return now.Add(botEnginesLook)
+	}
+	m.mu.Lock()
 	// A change was just noted: its burst is looked at once it is over.
 	observe := !now.Before(m.engine.observeAt)
 	if observe {
@@ -159,23 +215,28 @@ func (s *Service) tickBots(now time.Time) time.Time {
 
 	s.tendBotAsks(now)
 	s.goOnWithCutTurns()
+	s.goOnWithCutHelpers()
 	s.goOnWithHeldMessages()
 	s.sendAllBotPosts()
+	var events []botEvent
 	if observe {
-		events := s.observeBotSessions(now)
-		s.dispatchBotEvents(append(events, s.observeBotDevices(now)...))
+		events = append(s.observeBotSessions(now), s.observeBotDevices(now)...)
+		s.dispatchBotEvents(events)
 	}
 	s.startDueBotSchedules(now)
 	s.checkDueBotWatches(now)
-	s.sortNewsIfDue(now)
+	s.lookAtNewsIfDue(now)
 	s.checkInIfDue(now)
 	s.tendMemories(now)
+	s.learnFromEchoIfDue()
 	s.lookForPictureTools(now)
 	s.liveIfDue(now)
+	s.startWaitingHelpers()
+	s.retryHelperStarts(now)
 	s.tendBotRuns(now)
 	s.sendDueBotAlerts(now)
 
-	next := now.Add(s.tendBusyChats())
+	next := now.Add(min(s.tendBotConvs(), s.sendDueSayings()))
 	sooner := func(at time.Time) {
 		if !at.IsZero() && at.Before(next) {
 			next = at
@@ -201,6 +262,14 @@ func (s *Service) tickBots(now time.Time) time.Time {
 		for _, at := range r.NextMs {
 			sooner(time.UnixMilli(at))
 		}
+	}
+	for _, w := range m.meta.Waiting {
+		if w.TryAtMs != 0 {
+			sooner(time.UnixMilli(w.TryAtMs))
+		}
+	}
+	for _, at := range m.meta.Retries {
+		sooner(time.UnixMilli(at))
 	}
 	return next
 }
@@ -240,6 +309,9 @@ func (s *Service) startDueBotSchedules(now time.Time) {
 			}
 			start = true
 		}
+		// A run that said when the next look is worth it, and a schedule that
+		// comes more often than once an hour, start nothing.
+		start = start && !r.held(now) && r.rested(now)
 		if touched {
 			s.saveBotRoutineLocked(r)
 		}

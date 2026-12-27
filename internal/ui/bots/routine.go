@@ -2,8 +2,6 @@ package bots
 
 import (
 	"fmt"
-	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -11,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -123,7 +120,7 @@ func (ctl *Controller) renderRoutinePage(c *ui.Context, p kit.Palette, tx locale
 			ui.Text(c, tx.BotsRunsEmpty()).FontSize(kit.FontBody).TextColor(p.Muted).Padding(0, pageInset)
 		}
 		for _, run := range st.detail.Runs {
-			renderRun(c, p, tx, run)
+			ctl.renderRun(c, p, tx, run)
 		}
 	})
 }
@@ -248,7 +245,7 @@ func (ctl *Controller) renderWebhook(c *ui.Context, p kit.Palette, tx locales.Me
 	} {
 		ctl.copyRow(c, p, tx, "bot-webhook-"+item.label, item.label, item.value)
 	}
-	if !publicAddress(hook.URL) {
+	if !kit.PublicAddress(hook.URL) {
 		ui.Text(c, tx.BotsWebhookUnreachable()).FontSize(kit.FontLabel).LineHeight(1.4).TextColor(p.Muted).Padding(0, pageInset)
 	}
 }
@@ -276,18 +273,7 @@ func (ctl *Controller) copyRow(c *ui.Context, p kit.Palette, tx locales.Messages
 	})
 }
 
-// publicAddress reports whether a service outside the user's network may
-// reach address. A name counts as public, since only its owner knows better.
-func publicAddress(address string) bool {
-	u, err := url.Parse(address)
-	if err != nil || u.Hostname() == "" || strings.EqualFold(u.Hostname(), "localhost") {
-		return false
-	}
-	ip, err := netip.ParseAddr(u.Hostname())
-	return err != nil || ip.IsGlobalUnicast() && !ip.IsPrivate() && !kongproto.IsTailnetAddr(ip)
-}
-
-func renderRun(c *ui.Context, p kit.Palette, tx locales.Messages, run agentproto.BotRoutineRun) {
+func (ctl *Controller) renderRun(c *ui.Context, p kit.Palette, tx locales.Messages, run agentproto.BotRoutineRun) {
 	colors := kit.SidebarSessionStatusColors(c.Theme().Dark)
 	label, tone := tx.BotsRunSucceeded(), colors.Completed
 	switch run.Status {

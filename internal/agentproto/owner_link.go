@@ -38,6 +38,12 @@ type GuestBot struct {
 	Chat string `json:"chat,omitempty"`
 	// Rules is the Bot's AGENTS.md, which holds for its work too.
 	Rules string `json:"rules,omitempty"`
+	// Voice is the Bot's character in a few lines, for a helper that writes
+	// to the user in its name.
+	Voice string `json:"voice,omitempty"`
+	// Guidance is the user's guidance on what is worth a word, for a helper
+	// that decides itself what they hear.
+	Guidance string `json:"guidance,omitempty"`
 }
 
 // Kinds of notes about the chats of an owner.
@@ -130,6 +136,8 @@ type TurnEnded struct {
 	Error     string `json:"error,omitempty"`
 	Origin    string `json:"origin,omitempty"`
 	Tokens    int64  `json:"tokens,omitempty"`
+	// Use is what the turn used, where its computer counts it.
+	Use ModelUse `json:"use,omitzero"`
 }
 
 // ServiceEnded is a service of a chat that ended on its project's computer,

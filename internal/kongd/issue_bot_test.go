@@ -13,7 +13,7 @@ import (
 	"kong/internal/agentsvc/ctrlmcp"
 )
 
-// TestABotWorksWithTasks: a Bot makes a task, writes to it, and starts a chat
+// TestABotWorksWithTasks: a Bot makes a task, writes to it, and starts a helper
 // and a hive for it. The task shows all of that, though the chat list does not.
 func TestABotWorksWithTasks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
@@ -49,14 +49,14 @@ func TestABotWorksWithTasks(t *testing.T) {
 		t.Fatalf("found %s", found.raw)
 	}
 
-	// A chat it starts works on the task that the prompt names.
-	out, err := b.chat.call(t, ctx, bot.ChatSessionID, ctrlmcp.ToolSessionStart, map[string]any{
-		"title": "Look around", "prompt": "Look around for " + made.Address, "project_id": b.projectID, "server_id": b.chat.hostID,
+	// A helper it starts works on the task that its job names.
+	out, err := b.chat.call(t, ctx, bot.ChatSessionID, ctrlmcp.ToolBotWork, map[string]any{
+		"action": "start", "about": "Look around", "task": "Look around for " + made.Address, "project": b.projectID, "computer": b.chat.hostID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	work, _ := out["session_id"].(string)
+	work, _ := out["id"].(string)
 	b.link(b.chat, ref.ID, work, "the task to link the chat", func(l agentproto.ResourceLink) bool { return l.Relation == agentproto.RelationWorksOn })
 	if sess := b.session(t, work); sess.BotID != bot.ID || sess.Issue == nil || !sess.Issue.Is(ref) {
 		t.Fatalf("the chat is of %q and works on %+v", sess.BotID, sess.Issue)

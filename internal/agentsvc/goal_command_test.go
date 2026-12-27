@@ -129,6 +129,18 @@ func TestBuiltInControlToolBaseName(t *testing.T) {
 	}
 }
 
+// Every tool Kong hands out directly is known as Kong's own: a call to one
+// that is not would wait for a permission, or not run at all.
+func TestBuiltInControlToolsCoverTheDirectOnes(t *testing.T) {
+	for _, name := range agentproto.CtrlMCPDirectToolNames() {
+		for _, in := range []string{"mcp__kong__" + name, "mcp_kong-ctrlmcp_3eb8732a_" + name} {
+			if got, ok := BuiltInControlToolBaseName(in); !ok || got != name {
+				t.Errorf("BuiltInControlToolBaseName(%q) = (%q, %v)", in, got, ok)
+			}
+		}
+	}
+}
+
 func TestStripConversationContextNormalizesGoalStartPrompt(t *testing.T) {
 	raw := "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: 修复登录鉴权"
 	got := agentproto.StripConversationContext(raw, agentproto.Session{})

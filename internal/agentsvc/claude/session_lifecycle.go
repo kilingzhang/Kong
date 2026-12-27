@@ -34,6 +34,7 @@ type Session struct {
 	kongTools             []string
 	developerInstr        string
 	systemPrompt          string // in place of Claude's own, "" for its own
+	talker                bool   // a Bot talks here: without Claude's own tools
 	delegatedTaskWillWake func() bool
 	resourceEvent         func(resourcediag.Event)
 	onEvent               func(agentproto.SessionEvent)
@@ -347,6 +348,7 @@ func (s *Session) bootProcessAttempt(
 		CustomModels:          rt.cfg.CustomModels,
 		AllowedTools:          startCfg.allowedTools,
 		DisallowedTools:       disallowed,
+		NoBuiltinTools:        s.talker,
 		SettingSources:        settingSources,
 		ProjectSettings:       s.borrowedSettings(),
 		SettingsWithheld:      s.attachedWorkspace,

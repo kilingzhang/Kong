@@ -55,3 +55,29 @@ func (s *Server) botAccessElsewhere(ctx context.Context, id, set string) (string
 	}
 	return out.Access, err
 }
+
+// sessionDigestElsewhere asks another of the user's computers for the digest
+// it keeps of one of its sessions.
+func (s *Server) sessionDigestElsewhere(ctx context.Context, id, sessionID string) (agentproto.SessionDigest, bool, error) {
+	cli, ok := s.peerClientForAttachedHost(id)
+	if !ok {
+		return agentproto.SessionDigest{}, false, agentsvc.ErrPeerOffline
+	}
+	var out struct {
+		Digest *agentproto.SessionDigest `json:"digest"`
+	}
+	if err := cli.Call(ctx, "agent.session.digest.get", agentproto.SessionDigestInput{SessionID: sessionID}, &out); err != nil || out.Digest == nil {
+		return agentproto.SessionDigest{}, false, err
+	}
+	return *out.Digest, true, nil
+}
+
+// putSessionDigestElsewhere has another of the user's computers keep the
+// digest of one of its sessions.
+func (s *Server) putSessionDigestElsewhere(ctx context.Context, id string, d agentproto.SessionDigest) error {
+	cli, ok := s.peerClientForAttachedHost(id)
+	if !ok {
+		return agentsvc.ErrPeerOffline
+	}
+	return cli.Call(ctx, "agent.session.digest.put", d, nil)
+}

@@ -35,6 +35,7 @@ func (s *Controller) openBotComputer() {
 func (s *Controller) BotComputerChanged(serverID string) {
 	s.botInboxChanged(serverID)
 	s.botScreenChanged(serverID)
+	s.botAttentionChanged(serverID)
 	st := &s.Bots.Computer
 	if st.target != serverID || s.Nav.Subpage != botsComputerPage {
 		return

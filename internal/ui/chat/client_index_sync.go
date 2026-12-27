@@ -302,6 +302,10 @@ func (a *Controller) isActiveSessionVisibleForAutoRead() bool {
 	if a == nil || a.Host.IsBackgrounded() || a.Host.WindowMinimized() || a.Host.MobileRuntime().IsInBackground() {
 		return false
 	}
+	// A chat on a screen nobody sits at is read by nobody.
+	if a.Host.NobodyHere() {
+		return false
+	}
 	if a.Host.IsBlockingOverlayOpen() {
 		return false
 	}

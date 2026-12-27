@@ -110,6 +110,14 @@ func isBotCardStep(it *AgentRenderItem) bool {
 	switch name {
 	case agentproto.CtrlMCPToolHandOver, agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolBotReact, agentproto.CtrlMCPToolBotLife, agentproto.CtrlMCPToolBotProgress:
 		return true
+	case agentproto.CtrlMCPToolBotWork:
+		// Starting a helper is a line that opens it, see botChange. Asking
+		// after one, telling it more, and stopping it are the bot's affair.
+		return action != "start" || it.Status == "failed" || agentTurnItemRunning(it)
+	case agentproto.CtrlMCPToolBotKeep, agentproto.CtrlMCPToolBotGlance, agentproto.CtrlMCPToolBotRecall:
+		// What a routine keeps is its own, and looking something up is how
+		// the bot thinks.
+		return true
 	case agentproto.CtrlMCPToolBotVoice:
 		return action != "say"
 	case agentproto.CtrlMCPToolBotPhoto:
@@ -198,6 +206,18 @@ func botChange(tx locales.Messages, it *AgentRenderItem) (botAct, bool) {
 		}
 	case agentproto.CtrlMCPToolPersonalApps:
 		return botDeviceChange(tx, args, action)
+	case agentproto.CtrlMCPToolBotWork:
+		// A helper began, or waits for its turn: the line names what it
+		// works on and opens it once it stands.
+		out := parseControlMCPJSONMap(controlMCPResult(it))
+		act := botAct{icon: kit.MessageIcon, text: tx.CtrlMcpSessionStartDone()}
+		if about := kit.FirstNonEmptyString(jsonMapString(out, "about"), jsonMapString(args, "about")); about != "" {
+			act.text = tx.CtrlMcpSessionStartNamedFmt(about)
+		}
+		if jsonMapBool(out, "started") {
+			act.sessionID = jsonMapString(out, "id")
+		}
+		return act, true
 	case "session_start", "session_send":
 		act, ok := label(kit.MessageIcon)
 		if !ok {

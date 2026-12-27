@@ -149,6 +149,20 @@ func (a *Controller) RecordWorkspaceNav() {
 	a.State.PaletteNav.NavIndex = len(a.State.PaletteNav.NavHistory) - 1
 }
 
+// AmendWorkspaceNav names again the place the history is at, for a page that
+// settled by itself on what it shows: the place is the same, so nothing is
+// added, and going back to it later finds what the page showed.
+func (a *Controller) AmendWorkspaceNav() {
+	nav := &a.State.PaletteNav
+	entry, ok := a.CurrentWorkspaceNavEntry()
+	if nav.navApplying || !ok || nav.NavIndex < 0 || nav.NavIndex >= len(nav.NavHistory) {
+		return
+	}
+	if nav.NavHistory[nav.NavIndex].Kind == entry.Kind {
+		nav.NavHistory[nav.NavIndex] = entry
+	}
+}
+
 func (a *Controller) pruneWorkspaceNavHistory() {
 	if len(a.State.PaletteNav.NavHistory) == 0 {
 		a.State.PaletteNav.NavIndex = -1

@@ -355,7 +355,7 @@ func TestBotCardInWords(t *testing.T) {
 		defer end()
 		answerOf(t, e.ask(e.command("rm -rf one")))
 		answerOf(t, e.ask(e.command("rm -rf two")))
-		e.svc.noteBotUserMessage(e.bot.ChatSessionID, "yes", "m1", nil)
+		e.svc.noteBotUserMessage(context.Background(), e.bot.ChatSessionID, "yes", "m1", nil)
 		if n := len(e.svc.PendingRequests(e.bot.ChatSessionID)); n != 2 {
 			t.Fatalf("%d cards are open, want both: yes to which one?", n)
 		}
@@ -364,17 +364,14 @@ func TestBotCardInWords(t *testing.T) {
 
 func TestBotCardExpires(t *testing.T) {
 	e := newCardEnv(t)
-	r := e.addRoutine(t, "cleanup", agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, TimeOfDay: "09:30"})
+	// In a turn of its own, which nobody asked for.
 	end := e.turn(t, func() {
-		if err := e.svc.TestBotRoutine(r.ID); err != nil {
+		if err := e.svc.wakeBot(e.bot.Bot, wakeNews, "Something happened."); err != nil {
 			t.Fatal(err)
 		}
 	})
 	answerOf(t, e.ask(e.command("rm -rf build")))
 	end()
-	if err := e.svc.DeleteBotRoutine(r.ID); err != nil {
-		t.Fatal(err)
-	}
 	e.later(23 * time.Hour)
 	e.card(t)
 	e.later(2 * time.Hour)
@@ -386,7 +383,8 @@ func TestBotCardExpires(t *testing.T) {
 	// The bot hears of it, and may ask again.
 	end = e.begin(t, "How is it going?")
 	defer end()
-	mustContain(t, "the bot's notes", e.driver.told(), "They did not answer in time")
+	// A day has passed, so this is a new conversation, which begins with it.
+	mustContain(t, "what the bot is given", e.driver.given(), "They did not answer in time")
 	answerOf(t, e.ask(e.command("rm -rf build")))
 	e.card(t)
 }

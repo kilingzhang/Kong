@@ -195,3 +195,18 @@ func TestBuildLaunchSpecSystemPrompt(t *testing.T) {
 		t.Fatalf("a system prompt nobody gave in %v", args)
 	}
 }
+
+// A session that only talks starts the CLI without its own tools.
+func TestBuildLaunchSpecNoBuiltinTools(t *testing.T) {
+	args := BuildLaunchSpec(LaunchParams{ExecutablePath: "claude", NoBuiltinTools: true, AllowedTools: []string{"mcp__kong__say"}}).Args
+	i := slices.Index(args, "--tools")
+	if i < 0 || i+1 >= len(args) || args[i+1] != "" {
+		t.Fatalf("args = %q, want --tools with an empty list", args)
+	}
+	if !slices.Contains(args, "--allowedTools") {
+		t.Fatalf("args = %q, want Kong's tools still allowed", args)
+	}
+	if args := BuildLaunchSpec(LaunchParams{ExecutablePath: "claude"}).Args; slices.Contains(args, "--tools") {
+		t.Fatalf("args = %q, want the CLI's own tools by default", args)
+	}
+}

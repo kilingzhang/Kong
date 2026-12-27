@@ -10,20 +10,15 @@ import (
 )
 
 // Codex reads the bot block as instructions of the conversation, once, when
-// it begins. What changes later, such as a file, an app, or the time, goes
-// to the bot in front of the next message. A day's notes are not sent again:
-// the bot writes them.
+// it begins. What changes later, such as the desk, the time, or where the
+// user is, goes to the bot in front of the next message. What a conversation
+// was told is kept with it in kong.db, so a restart of Kong tells nothing
+// twice (docs/specs/bot-runtime.md, section 4.2).
 
 const (
 	botBlockOpen  = "<kong_bot>\n"
 	botBlockClose = "\n</kong_bot>"
 )
-
-// botTold is the bot block a bot's conversation has last been given.
-type botTold struct {
-	thread string // the engine's conversation, "" while it begins
-	parts  []string
-}
 
 // botBlockNews returns what a conversation has yet to hear of a bot block:
 // nothing when it begins, the parts that changed later, and the whole block
@@ -36,15 +31,23 @@ func (s *Service) botBlockNews(chatID, thread, block string) string {
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	old, known := m.told[chatID]
-	m.told[chatID] = botTold{thread: thread, parts: parts}
+	conv := s.botConvLocked(chatID)
+	if conv == nil {
+		return ""
+	}
+	old, oldThread := conv.state.Told, conv.row.Thread
+	conv.state.Told = parts
+	if thread != "" {
+		conv.row.Thread = thread
+	}
+	s.saveBotConvLocked(conv)
 	switch {
 	case thread == "":
 		return ""
-	case !known || old.thread != "" && old.thread != thread:
+	case old == nil || oldThread != "" && oldThread != thread:
 		return "Your block as it is now. It replaces every earlier one.\n" + block
 	}
-	return botBlockChanges(old.parts, parts)
+	return botBlockChanges(old, parts)
 }
 
 func botBlockChanges(old, now []string) string {
@@ -53,12 +56,12 @@ func botBlockChanges(old, now []string) string {
 	for i, part := range now {
 		title := botBlockPartTitle(i, part)
 		titles[title] = true
-		if !slices.Contains(old, part) && !isBotNotesPart(title) {
+		if !slices.Contains(old, part) && !isBotOncePart(title) {
 			changed = append(changed, strings.TrimSpace(part))
 		}
 	}
 	for i, part := range old {
-		if title := botBlockPartTitle(i, part); !titles[title] && !isBotNotesPart(title) && !isBotRecallPart(title) {
+		if title := botBlockPartTitle(i, part); !titles[title] && !isBotOncePart(title) && !isBotRecallPart(title) {
 			gone = append(gone, "- "+title)
 		}
 	}
@@ -72,18 +75,30 @@ func botBlockChanges(old, now []string) string {
 		strings.Join(changed, "\n\n") + "\n</kong_bot_update>"
 }
 
+// isBotOncePart reports a part a conversation is given only when it begins:
+// what was said before it, and the notes of the day, which the bot wrote
+// itself or finds when it needs them.
+func isBotOncePart(title string) bool {
+	return title == botTalkBefore || title == botSummaryBefore || strings.HasPrefix(title, "## ") && botNotesPath.MatchString(title)
+}
+
 // isBotRecallPart reports a part that only goes with the message it was given
 // with: that the next message has none is no news.
 func isBotRecallPart(title string) bool {
-	return title == botMemoryPart || title == botPersonPart || title == botJustSaid || title == botBesidePart
+	return title == botMemoryPart || title == botPersonPart || title == botBesidePart || title == botEchoPart
 }
 
 // botBlockPartTitle is what a part of the block goes by: its first line, but
-// who the bot is and the time change in that line.
+// who the bot is, the time, and where the user is change in that line.
 func botBlockPartTitle(i int, part string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(part), "\n")
-	if i == 0 || strings.HasPrefix(line, "Now: ") {
-		return "#" + line[:min(len(line), 3)]
+	for _, start := range []string{"Now: ", "Where the user is: "} {
+		if strings.HasPrefix(line, start) {
+			return "#" + start
+		}
+	}
+	if i == 0 {
+		return "#You"
 	}
 	return line
 }
@@ -95,7 +110,10 @@ func (s *Service) forgetBotTold(chatID string) {
 		return
 	}
 	s.bots.mu.Lock()
-	delete(s.bots.told, chatID)
+	if conv := s.botConvLocked(chatID); conv != nil && conv.state.Told != nil {
+		conv.state.Told = nil
+		s.saveBotConvLocked(conv)
+	}
 	s.bots.mu.Unlock()
 }
 

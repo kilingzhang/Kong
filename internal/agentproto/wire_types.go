@@ -237,6 +237,7 @@ type CreateSessionOptions struct {
 	ScheduledTaskID string
 	BotID           string
 	BotHost         string
+	Helper          *BotHelper // set on work a bot gave to a helper
 	// Issue is the task the session works on from the start.
 	Issue *IssueBinding
 }

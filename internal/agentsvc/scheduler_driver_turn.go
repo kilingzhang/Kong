@@ -234,6 +234,8 @@ func (s *Service) beginTurnTracking(
 		profile = latest.EffectiveUserSelection()
 	}
 	direction := turnDirection{origin: turnOriginForPrompt(prompt, isSchedulerTurn), refs: turnRefsForPrompt(prompt)}
+	var use turnUseCount
+	use.begin(s.sessionTokenUsage(sessionID))
 	s.sched.schedMu.Lock()
 	if s.sched.turnTrackBySess == nil {
 		s.sched.turnTrackBySess = make(map[string]*activeTurnTracking)
@@ -245,6 +247,7 @@ func (s *Service) beginTurnTracking(
 		isScheduledOverride: isScheduledOverride,
 		direction:           direction,
 		startedAt:           time.Now(),
+		use:                 use,
 	}
 	if len(diagnosisIDs) > 0 {
 		s.sched.turnTrackBySess[sessionID].resourceDiagnosticID = diagnosisIDs[0]
@@ -622,8 +625,10 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 		}
 	}
 	if step.TokensDelta > 0 || step.TotalTokens > 0 {
+		now, known := s.sessionTokenUsage(sid)
 		s.sched.schedMu.Lock()
 		if tr := s.sched.turnTrackBySess[sid]; tr != nil {
+			tr.use.step(step, now, known)
 			if step.TokensDelta > 0 {
 				tr.tokensUsed += step.TokensDelta
 			} else if step.TotalTokens > tr.tokensUsed {

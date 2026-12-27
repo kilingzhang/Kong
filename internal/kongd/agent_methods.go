@@ -46,6 +46,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 	if strings.HasPrefix(method, "agent.apps.") {
 		return s.dispatchAppMethod(ctx, method, payload)
 	}
+	if method == "agent.user.trace" || strings.HasPrefix(method, "agent.session.digest.") {
+		return s.dispatchUserTraceMethod(method, payload)
+	}
 	if strings.HasPrefix(method, "agent.worktree.") {
 		return s.dispatchWorktreeAgentMethod(ctx, method, payload)
 	}

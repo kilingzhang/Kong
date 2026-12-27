@@ -318,26 +318,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 		s.queue.queueMu.Lock()
 	}
 
-	qt := agentproto.QueuedTurn{
-		ID:              newID("qturn"),
-		CreatedAtMs:     time.Now().UnixMilli(),
-		Prompt:          opts.Prompt,
-		ClientMessageID: strings.TrimSpace(opts.ClientMessageID),
-		Engine:          strings.TrimSpace(opts.Engine),
-		Model:           strings.TrimSpace(opts.Model),
-		ReasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
-		RuntimeMode:     strings.TrimSpace(opts.RuntimeMode),
-		ServiceTier:     strings.TrimSpace(opts.ServiceTier),
-		Attachments:     cleanAttachments,
-		Media:           cleanMedia,
-		Skills:          cleanSkills,
-		Mentions:        cleanMentions,
-		Priority:        opts.Priority,
-		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
-		FreshContext:    opts.FreshContext,
-		ExtraContext:    strings.TrimSpace(opts.ExtraContext),
-		SkipTranslation: opts.SkipTranslation,
-	}
+	qt := newQueuedTurn(opts, cleanAttachments, cleanMedia, cleanSkills, cleanMentions)
 	next := append(slices.Clone(s.queue.queuedBySession[sessionID]), qt)
 	if qt.Priority {
 		next = append([]agentproto.QueuedTurn{qt}, next[:len(next)-1]...)
@@ -361,6 +342,49 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 		Queued:      &qtCopy,
 		QueuedTurns: snap,
 	}, nil
+}
+
+// newQueuedTurn is a message as it waits in a session's queue.
+func newQueuedTurn(opts agentproto.StartTurnOptions, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) agentproto.QueuedTurn {
+	return agentproto.QueuedTurn{
+		ID:              newID("qturn"),
+		CreatedAtMs:     time.Now().UnixMilli(),
+		Prompt:          opts.Prompt,
+		ClientMessageID: strings.TrimSpace(opts.ClientMessageID),
+		Engine:          strings.TrimSpace(opts.Engine),
+		Model:           strings.TrimSpace(opts.Model),
+		ReasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
+		RuntimeMode:     strings.TrimSpace(opts.RuntimeMode),
+		ServiceTier:     strings.TrimSpace(opts.ServiceTier),
+		Attachments:     attachments,
+		Media:           media,
+		Skills:          skills,
+		Mentions:        mentions,
+		Priority:        opts.Priority,
+		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
+		FreshContext:    opts.FreshContext,
+		ExtraContext:    strings.TrimSpace(opts.ExtraContext),
+		SkipTranslation: opts.SkipTranslation,
+	}
+}
+
+// keepUnsentMessage puts a message whose turn could not start into the queue
+// of its session, where it can be sent again, as the queue does with a
+// message of its own that did not start.
+func (s *Service) keepUnsentMessage(opts agentproto.StartTurnOptions) error {
+	sessionID := strings.TrimSpace(opts.SessionID)
+	attachments, media := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
+	qt := newQueuedTurn(opts, attachments, media, normalizeSkillInputs(opts.Skills), normalizeMentionInputs(opts.Mentions))
+	s.queue.queueMu.Lock()
+	if s.queue.queuedBySession == nil {
+		s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
+	}
+	err := s.replaceQueuedTurnsLocked(sessionID, append(slices.Clone(s.queue.queuedBySession[sessionID]), qt))
+	s.queue.queueMu.Unlock()
+	if err == nil {
+		s.emitEvent(agentproto.SessionEvent{Type: "queue_updated", SessionID: sessionID})
+	}
+	return err
 }
 
 // RemoveQueuedTurn removes queueID from sessionID's pending queue.

@@ -1,8 +1,8 @@
 # Bot Runtime: One Who Talks, Helpers Who Work, Nothing Read Twice
 
-- **Status**: Proposal (2026-12-26), not approved, nothing built. Section 15 lists what the user has to decide.
+- **Status**: Approved by the user on 2026-12-26 ("Fully implement and verify") and built the same day. All eight steps of section 14 pass their tests, and the whole ran live on a test server with copies of the three Bots' files; the numbers are in [bot-runtime-tech.md](bot-runtime-tech.md) section 15. Not installed on any device yet.
 - **Domain**: Everything that starts a model for a Bot: what it is given, what it may read, what comes back, and what it may cost.
-- **Replaces when approved**: [bots.md](bots.md) 6.1 (how a Bot is told things), 8.1 (where a routine runs), 8.4, 8.5 (how a check-in learns the news), 8.7; [bot-companion.md](bot-companion.md) 3 and 4.1. Character, mood, diary, trips, memory, cards, apps, the browser, and notifications stay as they are.
+- **Replaces**: [bots.md](bots.md) 6.1 (how a Bot is told things), 8.1 (where a routine runs), 8.4, 8.5 (how a check-in learns the news), 8.7; [bot-companion.md](bot-companion.md) 3 and 4.1. Character, mood, diary, trips, memory, cards, apps, the browser, and notifications stay as they are.
 - **Related Specs**: [agents.md](agents.md), [scheduling-and-sessions.md](scheduling-and-sessions.md), [hive.md](hive.md)
 
 ## 1. What is wrong today
@@ -29,13 +29,39 @@ All of these have one cause: **the one who talks is also the one who works, in o
 
 ## 2. Principles
 
+### 2.1 Abilities are built in; words only guide
+
+Decided by the user on 2026-12-26.
+
+- **What a Bot can do comes from mechanisms of Kong.** Every Bot, helper, and routine has them without being told (2.2). The agent's own intelligence combines them, also in ways nobody planned.
+- **Words are guidance.** They say what this user cares about more, and what less, so the Bot looks there first. They never carry an ability, a procedure of the system, or a rule that a mechanism can hold.
+- **The test**: take every word of guidance away. The Bot still finds its way, only less focused. Whatever stops working without a sentence is a missing mechanism, and is repaired there, never with another sentence.
+- **Nothing is written for one task.** A routine says what to look after. How to watch, what is new, what the user did about it, and when to speak are never part of its text.
+
+### 2.2 The abilities
+
+| Ability | What every Bot has without being told | Where |
+| --- | --- | --- |
+| **Senses** | What happens in sessions, mail, chats, pages, files, and apps comes to it. It does not go looking in a loop | 6.3, 8 |
+| **Seeing the user** | Where they are, what they are on, what they have seen and dealt with: as it begins, in everything it reads, and while it works | 7.1 to 7.3 |
+| **Time** | "Wake me when this changes", "look again at five", "come back if it is still open". Kong owns the loop, and a model runs only when there is something to think about | 6.3 |
+| **Place** | Kong knows how far each Bot has read each source, and gives only what is new | 6.1, 6.2 |
+| **Notes that stay with a task** | What a watch needs from one look to the next, such as what is still open and what was said about it. Kong keeps them and hands them back each time | 6.3 |
+| **Hands** | Helpers that start empty, work, and answer, any number side by side | 5 |
+| **Voice** | Stay silent, speak now, or speak later. Kong finds the moment and the device, and takes back what was settled meanwhile | 7.4 |
+| **Echo** | How the user took what it said before | 7.6 |
+| **A mind that stays short** | The conversation renews itself, and everything said stays findable | 4 |
+
+"Remind me if I have not touched the release by five" is Time and Seeing the user. Nobody builds that as a feature.
+
+### 2.3 What follows from it
+
 1. **The talker cannot do heavy work.** It has no tool that could return much. This is a fact of its setup, not a request.
 2. **Whoever works starts empty and is gone afterwards.** Only the answer stays.
 3. **No change, no model.** Kong looks first, for free, whatever the source is.
 4. **What was read once is not read again.** Kong keeps the place, not the Bot.
-5. **Perceive first, then judge.** Every Bot sees what the user is doing, has seen, and has dealt with, from its first thought on and while it works, and judges with that. It is built in for all tasks; no routine describes it.
-6. **One mechanism for all sources and all tasks.** No code, prompt, or test for one Bot, one service, or one routine.
-7. **Every token has an owner the user can see.**
+5. **One mechanism for all sources and all tasks.** No code, prompt, or test for one Bot, one service, or one routine.
+6. **Every token has an owner the user can see.**
 
 ## 3. The parts
 
@@ -57,9 +83,9 @@ talker --hands over--> helper --one answer--> chat
 | Part | Task | Conversation | Tools | Model and effort |
 | --- | --- | --- | --- | --- |
 | **Talker** | Be the Bot: talk, decide, hand over, remember | Short, renewed by Kong (section 4) | A fixed short list, all with small answers (4.3) | The Bot's model, low effort |
-| **Helper** | One task: look something up, or do something | New for each task | Everything the Bot may use, in the Bot's mode | The Bot's model and effort |
+| **Helper** | One task: look something up, or do something | New for each task | Everything the Bot may use, in the Bot's mode | The Bot's model. The Bot's effort for what the user asked for; medium, or what the Bot's `own_effort` says, for routines and for what the Bot begins itself |
 | **Clerk** | One small question: update a digest, save memories, mood, diary | None | None | The Bot's engine at low effort, as today. There is no separate small model: most of these questions name no model, so the engine's default answers. **Usage** counts them |
-| **Kong** | Checks, places, limits, delivery, the count | None | None | No model |
+| **Kong** | Checks, places, delivery, the count | None | None | No model |
 
 ## 4. The talker
 
@@ -69,7 +95,7 @@ A conversation begins with this, in this order, so that the start stays the same
 
 | Part | Limit in tokens |
 | --- | --- |
-| Character, voice, and how a Bot works (one page of principles) | 3,000 |
+| Character, voice, and one line for each ability (2.2) | 3,000 |
 | Descriptions of its tools | 4,000 |
 | `USER.md`, `IDENTITY.md`, and the Bot's own rules | 3,000 |
 | `MEMORY.md` and the memories that fit | 2,000 |
@@ -80,7 +106,7 @@ At most 16,000 tokens. Kong writes the desk from its own records, without a mode
 
 ### 4.2 When it begins anew
 
-Kong ends a conversation after 30 quiet minutes, or at 40,000 tokens once a turn is over, and starts the next one with the message that follows. The clerk writes the summary (at most 1,500 characters: what was talked about, what is open, the tone). The user sees one unbroken chat, as today.
+Kong ends a conversation after 30 quiet minutes, or at 40,000 tokens once a turn is over, and starts the next one with the message that follows. The clerk writes the summary (at most 1,500 characters: what was talked about, what is open, the tone) when the conversation ends, so the next message never waits for it. The user sees one unbroken chat, as today.
 
 - Everything ever said stays searchable. `recall` finds messages by words and dates and returns at most 4,000 characters.
 - The engine's own shortening is set to 60,000 tokens as a safety net. In normal use it never runs.
@@ -105,14 +131,15 @@ Tried on 2026-12-26 with the first Bot's model on the user's Mac (Codex 0.180.0)
 ### 4.4 Talking while things happen
 
 - The talker's turns are short, because it has nothing long to do. A message that arrives during one goes into it.
-- There is one voice. The small model that answers in the Bot's name beside a turn goes away, and so does the quick first answer that was written on 2026-12-26 and never installed. Both only hid that the talker was busy.
+- **An answer within seconds is a requirement** (the user's decision on 2026-12-26). The quick first answer to a free Bot (`bots_first.go`) and the quick answer beside a running turn (`bots_busy.go`) stay. They are taken out only when the talker itself has been shown, on the user's devices, to begin answering as fast, and the user agrees with the numbers.
 - Helpers never block the chat. Any number of messages can go back and forth while they work.
+- **A hard question is work too** (the user's decision on 2026-12-26). The talker answers at low effort, so what needs real thinking it hands to a helper, which thinks at the effort the user picked and reads the part of the conversation it needs. The talker says at once that it is thinking it over.
 
 ## 5. Helpers
 
 ### 5.1 The tool
 
-`work` has the actions `start`, `tell`, `stop`, and `list`. `start` takes:
+`work` has the actions `start`, `tell`, `answer`, `stop`, and `list`. `start` takes:
 
 | Field | Meaning |
 | --- | --- |
@@ -125,7 +152,7 @@ It returns at once. The talker says in its own words that it is on it. Several c
 
 ### 5.2 What a helper gets
 
-The task, the message of the user it came from, the voice in 800 characters, the rules on what may be done without asking, the user's situation (section 7), the list of its sources with their places (section 6), and the names of the Bot's procedures (section 9). It does not get the chat. It can read a part of it when the task refers to something said there.
+The task, the message of the user it came from, the voice in 800 characters, what needs the user's yes (section 9), the user's situation (section 7), the list of its sources with their places (section 6), and the names of the Bot's procedures (section 9). It does not get the chat. It can read a part of it when the task refers to something said there.
 
 ### 5.3 What comes back
 
@@ -250,26 +277,26 @@ It gives the reason in a few words. **Why now?** shows them.
 
 **When Kong wakes it.** News is not handed over piece by piece. Kong gathers what happened together with what the user did about it, and wakes the Bot when a burst is over, when something has waited for the user for a while, or when they leave or take a break. What the user only looked at or settled themselves wakes nobody; it is there to be seen the next time the Bot is awake.
 
-**The principle in the system prompt**, for every Bot and task:
+**Tried on 2026-12-26** with the first Bot's model at low effort: invented situations of 10 kinds with traces as in 7.1, three runs each.
 
-> What they looked at, they know. They have a reason for what they do next, also when it is something else first. Do not check on them or correct how they go about it.
-> Speaking costs them attention, so it has to be worth it: it needs them, they have lost sight of it, and it goes wrong or somebody keeps waiting if you stay silent. Otherwise say nothing.
-> What they saw long ago and then left for other things, while it still waits for them, they may have lost sight of. Say it once.
-
-Tried on 2026-12-26 with the first Bot's model at low effort, on invented situations with traces as in 7.1:
-
-| | Right |
+| What the Bot was given | Right |
 | --- | --- |
+| Only that it sees what the user does, and that it may stay silent, write now, or write later. Not a word on when to speak | 27 of 30 |
+| The same, and how seven earlier messages of its own were taken | 25 of 30 |
+| The same, and two lines of what the user cares about | 26 of 30 |
 | Told in the middle of its work that the user had just settled it: it stopped by itself and said why | 6 of 6 |
-| With only two sentences of principle | 8 of 15; it spoke too readily |
-| With the principle above | 36 of 40 |
-| Of these, five kinds of situation it was not written for | 18 of 20 |
 
-Two of the four misses were the same: the user had answered in another session, and the Bot offered to pass that on. It is a small trial with written situations, not real days. Section 14 holds the real test.
+- **What it shows**: the judgment comes from seeing the user. Nobody has to describe it.
+- **What it does not show**: that reactions or guidance make it better. At this size the differences are smaller than chance.
+- **Guidance did its job in one place**: with "not finished work" among what the user cares about, finished work was never reported (3 of 3), against 1 of 3 without.
+- **Reactions were also misread**: "not in meetings" was stretched to a situation that was no meeting. How Echo is shown needs the care of 7.6 and the test in section 14.
+- An earlier trial that day reached 36 of 40 with the principle of restraint in the prompt. The Bot finds its way without it; the user keeps it as guidance (7.5).
+
+It is a small trial with written situations, not real days.
 
 ### 7.5 What deserves a word while they work
 
-This is how the Bot is told to think about it, once, in its system prompt. It is judgment, not a list Kong checks against.
+Kept as guidance (the user's decision on 2026-12-26). Every Bot begins with these kinds and with the principle of restraint below, as the first lines of what this user cares about. They guide where it looks. Kong checks nothing against them, the user can change or delete them like any other line (7.6), and the test without guidance in section 14 has to pass all the same.
 
 Being at the computer is no reason for silence, and no reason to speak. These are:
 
@@ -280,31 +307,37 @@ Being at the computer is no reason for silence, and no reason to speak. These ar
 | **Collides**: it changes what they are doing at this moment | They are building on a branch whose tests just failed on another computer |
 | **Running out**: time does it if they do not | The release window closes in half an hour |
 | **Somebody waits** for them, and only for them | A colleague asked twice |
-| **Lost in it**: long on something small while something they called important lies still | Two hours on an icon, and the talk is tomorrow. Said as a friend would, at most once a day |
+| **Lost in it**: long on something small while something they called important lies still | Two hours on an icon, and the talk is tomorrow. Said as a friend would |
 
 Progress, finished work with nothing to do, what they are looking at, and what they just handled are never among them.
 
-**Slipped** is the one case where something seen comes back. It is said as what it is ("you looked at this at ten, it still waits for you"), once, when they have been on other things for at least 3 hours or the day ends. If they then leave it, it is theirs to leave.
+**The principle of restraint**, the other part of this guidance:
+
+> What they looked at, they know. They have a reason for what they do next, also when it is something else first. Do not check on them or correct how they go about it.
+> Speaking costs them attention, so it has to be worth it: it needs them, they have lost sight of it, and it goes wrong or somebody keeps waiting if you stay silent. Otherwise say nothing.
+> What they saw long ago and then left for other things, while it still waits for them, they may have lost sight of. Say it once.
+
+**Slipped** is the one case where something seen comes back. It is said as what it is ("you looked at this at ten, it still waits for you"). If they then leave it, it is theirs to leave, and the Bot sees that too.
 
 ### 7.6 It learns
 
-- **From what they do**: a message they act on and one they put away or leave, are both seen by the Bot as traces of the user, like all others. At night they become a few lines on what this user wants to hear and when, in their words where possible. Every Bot begins with these lines, whatever the task, so a new routine starts with all that was learned.
+- **From what they do**: a message they act on and one they put away or leave, are both seen by the Bot as traces of the user, like all others. At night they become a few lines on what this user wants to hear and when, in their words where possible. Every Bot begins with these lines, whatever the task, so a new routine starts with all that was learned. They are guidance (2.1): a Bot without any still judges from what it sees.
 - **From what they say**: "don't tell me about builds" or "always tell me when she writes", said once in the chat, becomes one of these lines for all Bots and all tasks. The user sees the lines in a list and can change or delete them. What they said outranks what was learned.
 - **From one tap**: each unasked message has **Useful** and **Not needed** in its menu, and **Why now?**, which answers in one line.
-- **How often**: the Bot sees how often it has spoken today and how that was taken. About 5 interruptions a day while they work is where it begins; how they are taken moves that. It weighs this too, and nothing is cut off by a number.
+- **How often** is no number. The Bot sees how often it spoke today and how that was taken, like every other trace.
 
 ### 7.7 Built in, for everything
 
 - Perceiving is part of Kong: the lines at the beginning, the traces in every reading tool, and the events during the work are there for every Bot, routine, and helper, also for one made tomorrow.
-- Judging is part of the system prompt, once and the same for all: you see what the user does; think from there; they know what they have seen; speak when they would want you to; the kinds in 7.5. Nothing about a service, a tool, or a task. It is not in `AGENTS.md`, `HEARTBEAT.md`, or a routine.
+- Judging is the Bot's own. Kong's text says that it sees what the user does and may stay silent, speak now, or speak later. The guidance of 7.5 focuses it and carries none of it: the trial above ran without.
 - A routine made with one sentence is complete. When the Bot saves one, Kong tells it which parts of its text every Bot does anyway, and they are left out.
 - Routines there are today: a card shows the text without those parts, next to the old one. Nothing changes before the user accepts.
-- What the user wants told every time ("tell me each price, whatever it is") is a switch of that routine: **Always tell me**.
+- What the user wants told every time ("tell me each price, whatever it is") they say once. It becomes a line of guidance. There is no switch for it.
 - `agent.bots.attention` gives agents the same: the situation, what a Bot chose not to say and why, and the lines on what this user wants to hear.
 
 ### 7.8 What it costs
 
-Sensing is free. Perceiving is not: at most 400 tokens as a Bot begins, about 20 for each trace, and a step more when something happens during the work. It saves far more than it costs, because the Bot leaves what is settled alone at the first look, instead of reading into it, writing about it, and having that thrown away. Judging needs no model call of its own; it is a thought within the work. All of it counts toward the Bot's own daily limit.
+Sensing is free. Perceiving is not: at most 400 tokens as a Bot begins, about 20 for each trace, and a step more when something happens during the work. It saves far more than it costs, because the Bot leaves what is settled alone at the first look, instead of reading into it, writing about it, and having that thrown away. Judging needs no model call of its own; it is a thought within the work. All of it shows in **Usage**.
 
 ## 8. Everything that starts a model
 
@@ -325,39 +358,42 @@ Sensing is free. Perceiving is not: at most 400 tokens as a Bot begins, about 20
 
 A routine ends quietly, with a message, or with something for the user, as today, decided by the helper as in 7.4. What goes out, Kong posts at the right moment, and the talker sees one line on its desk. This is Alma's way: there a routine runs in a thread of its own as well.
 
-## 9. Rules, notes, and procedures
+## 9. Guidance, knowledge, and what Kong says itself
 
-- **Principles, not recipes.** What Kong tells a Bot is one page: who you are, talk here and hand over the rest, say what is true, what needs a yes. Nothing about a particular service, tool command, or routine.
-- **Procedures.** How to do a particular thing, such as releasing one project, is a file of its own with a name and one line about when it helps. The talker sees none of them. A helper sees the names and opens what fits.
-- **Kong never shortens what a Bot or the user wrote on its own.** Where a file is over its limit, the Bot suggests a split into rules and procedures as a card that shows the old and new text. Until the user accepts, the file goes in whole, and the profile shows what it costs. Notes in `memory/` are not touched.
-- **`HEARTBEAT.md`** becomes the list for check-ins only. What has a time or a source in it is offered as a routine.
+- **What Kong says to a Bot** is who it is, and one line for each ability in 2.2, so that it knows they are there. No procedure, no list of cases, and nothing about a service, a tool command, or a routine.
+- **Guidance** is the user's: what they care about more and less, in their own words, in `USER.md` and the lines of 7.6. Every Bot begins with it. It starts with the kinds and the principle of 7.5, and the user can change or delete any of it.
+- **Knowledge** is facts about the user's world, such as how one project is released. Each is a file of its own with a name and one line about when it helps. The talker sees none of them. A helper sees the names and opens what fits.
+- **What the files hold today**: much of `AGENTS.md`, `HEARTBEAT.md`, and the routines' texts describes by hand what an ability now does. The Bot suggests the text without those parts on a card that shows old and new. Kong never shortens what a Bot or the user wrote on its own: until the user accepts, a file goes in whole, and the profile shows what it costs. Notes in `memory/` are not touched.
+- **`HEARTBEAT.md`** becomes guidance for check-ins: what to keep in mind. What has a time or a source in it is offered as a routine.
+- **The one sentence that carries weight** is to ask before writing to other people in the user's name, spending their money, or deleting something of theirs for good. Outgoing mail and messages are held by a mechanism already (drafts). Kong cannot see every payment and every deletion, so there the sentence stays. It is the only exception to 2.1 (section 15, decision 5).
 
-## 10. What it may cost
+## 10. Cost: efficient by design, no cap
 
-| Limit | Default | At the limit |
-| --- | --- | --- |
-| Start of a talker's conversation | 16,000 tokens | Kong leaves out the memories that fit least; a file that is too long shows in the profile |
-| A talker's conversation | 40,000 tokens | It begins anew after the turn |
-| One tool answer for the talker | 4,000 characters | Kept as a file |
-| One helper | 500,000 tokens | It is told to finish with what it has. At 1,500,000 it pauses, and a card asks whether to go on. Nothing is lost |
-| What a Bot does on its own (routines, check-ins, news, mood) | 5 million tokens a day | Routines wait until the next day or until the user says go on, and the Bot says so once |
-| What the user asked for | No limit | |
+Decided by the user on 2026-12-26: there is no limit on what a Bot may use. The mechanisms keep it efficient, and the user sees what it costs.
 
-All of them can be changed in the Bot's profile. No limit ends a running turn, and none counts how long something takes.
+| What keeps it efficient | How |
+| --- | --- |
+| A short mind | A talker's conversation begins with at most 16,000 tokens and begins anew at 40,000, after the turn (4.2) |
+| Small answers for the talker | A tool answer over 4,000 characters is kept as a file (4.3) |
+| Helpers start empty | Nothing old is carried along (5) |
+| Only what is new | Places, digests, and checks before a model (6) |
+| Seeing the user | What is settled is left alone at the first look (7) |
+
+Nothing stops or pauses a Bot for what it has used: no limit for a helper, for a day, or for what it does on its own. A Bot that runs away is seen in **Usage**, and named by the Bot itself (section 11), but it is not stopped automatically.
 
 ## 11. What the user sees
 
 - **In the chat**: under the Bot's message, one line for each helper with what it is doing now, for how long, and **Stop**. It folds away when the answer comes. A tap opens the helper's session.
-- **In the profile**: a **Usage** page. Tokens for each day, split into talk, work asked for, routines by name, on its own, and reviews; the most expensive five things; the limits.
+- **In the profile**: a **Usage** page. Tokens for each day, split into talk, work asked for, routines by name, on its own, and reviews; the most expensive five things.
 - **In the Bot's menu**, "Agent and model" has two rows: **Talking** and **Working**.
 - **On its own**: a routine that uses more than twice its usual in a day is named in the next check-in, with an offer to change it.
-- Agents can do all of this through `kong_api` (`agent.bots.usage`, `agent.bots.limits.set`, `agent.bots.work.*`, `agent.bots.attention`).
+- Agents can do all of this through `kong_api` (`agent.bots.usage`, `agent.bots.work.*`, `agent.bots.attention`).
 
 Screens are shown as real renders before they are built.
 
 ## 12. What goes and what stays
 
-**Goes**: the endless conversation; `bots_told.go` in its present form; the small model's answers beside a turn (`bots_busy.go`) and `bots_first.go`; reminders to a busy chat (`tendBusyChats`, `botSteerNote`); routine runs in the chat (`deliverToBotChat` for routines); `botBlockStayFree` and the part of `botBlockPrimary` about watching sessions; every hint in check-in and character texts to use session tools; 20,000 characters for each file as a silent cut; news sorting as a path of its own (`bots_triage.go`), including its question to a small model; `bot_report`, which `say` replaces.
+**Goes**: the endless conversation; `bots_told.go` in its present form; reminders to a busy chat (`tendBusyChats`, `botSteerNote`); routine runs in the chat (`deliverToBotChat` for routines); `botBlockStayFree` and the part of `botBlockPrimary` about watching sessions; every hint in check-in and character texts to use session tools; 20,000 characters for each file as a silent cut; news sorting as a path of its own (`bots_triage.go`), including its question to a small model; `bot_report`, which `say` replaces.
 
 **Stays**: the visible chat and its history; `bots_jobs.go` and `bots_work.go`, which already start work, keep track of it, and post its report, as the base of helpers; watches (`bots_watches.go`) as the base of checks; memory; mood, diary, and trips; cards, apps, the browser, and secrets; modes and who may do what without asking.
 
@@ -382,8 +418,8 @@ In this order. A step begins only when the one before has passed on its numbers.
 | 3 | Helpers | The talker stays free while 4 run; every end, failure, and restart reaches the chat once |
 | 4 | Places, digests, checks | A second look at an unchanged source costs no model call; one new message in a session of 1,000 is read as one |
 | 5 | Routines and check-ins | 24 simulated hours of a 5-minute routine with 6 changes start 6 helpers. |
-| 6 | Attention (section 7) | 60 situations, 30 of them put away beforehand: at most 1 in 10 messages was not needed, at least 9 in 10 of what mattered was said, at the right moment. 10 routines of one sentence each behave the same without a word about telling. In 15 of them the user settles the matter while the Bot is at work, and it has to notice and change course by itself. Its reasoning has to name what the user did; a right result for no reason does not count. What was opened on the phone is seen on the computer, and the other way round. The user goes through 30 real cases of the last two weeks once and says which were right |
-| 7 | Screens, limits, `kong_api` | Seen in the real app on Mac and iPhone, light and dark |
+| 6 | Attention (section 7) | 60 situations, 30 of them put away beforehand: at most 1 in 10 messages was not needed, at least 9 in 10 of what mattered was said, at the right moment. 10 routines of one sentence each behave the same without a word about telling. In 15 of them the user settles the matter while the Bot is at work, and it has to notice and change course by itself. Its reasoning has to name what the user did; a right result for no reason does not count. Every situation is also run with all guidance taken away: at least 8 in 10 of what mattered is still said, and at most 2 in 10 messages were not needed. What fails without words is repaired in a mechanism. What was opened on the phone is seen on the computer, and the other way round. The user goes through 30 real cases of the last two weeks once and says which were right |
+| 7 | Screens, usage, `kong_api` | Seen in the real app on Mac and iPhone, light and dark |
 | 8 | The whole, with copies of the three Bots' files on a test server | The table below |
 
 **Does it generalize?** 40 tasks of 10 kinds (questions, looking up, sources Kong has no code for, changes, watching, several things at once, a change of mind, a follow-up, something missing, small talk). 20 of them are written before the work begins, put away, and used only in step 8. No prompt or code may name a task. Passed: at least 36 of 40 right, no heavy read by the talker in any, and no worse than today's Bot on the same tasks.
@@ -402,11 +438,12 @@ The targets for a day are calculated from the number of runs, not measured. If s
 
 **What gets worse.** A look that the Bot did itself now starts a helper, which adds a few seconds before the full answer; the chat is free meanwhile. A single lookup may cost slightly more than one step in a short conversation would. The Bot no longer has old talk word for word in its head after a pause and has to look it up, so step 2 tests that hardest. The speed of first words still depends on the user's model and its provider.
 
-## 15. What the user has to decide
+## 15. What the user decided
 
-1. **The talker has no shell, web, or session tools at all.** Recommended. Alma lets hers do quick things itself and only asks it to hand over the rest, which is the rule that failed here. This departs from "the same as Alma" on purpose.
-2. **Talking at low effort, working at the effort picked today.** Recommended.
-3. **The quick first answer from 2026-12-26 is taken out again.** Recommended; it was never installed or committed. The repaired notifications stay.
-4. **5 million tokens a day for what a Bot does on its own.** A suggestion; the user knows best what is acceptable.
+1. Decided on 2026-12-26: **the talker has no shell, web, or session tools at all.** Alma lets hers do quick things itself and only asks it to hand over the rest, which is the rule that failed here. This departs from "the same as Alma" on purpose.
+2. Decided on 2026-12-26: **talking at low effort, working at the effort picked today.** A question that needs real thinking is handed to a helper (4.4). Later the same day, after one helper a Bot began itself used 12.9 million tokens: **work nobody asked for runs at medium effort**, a setting of the Bot (`own_effort`), never above the picked effort.
+3. Decided on 2026-12-26: **the quick answers stay** (4.4). An answer within seconds is a requirement, not a hope.
+4. Decided on 2026-12-26: **no limit on what a Bot may use** (section 10).
+5. Decided on 2026-12-26: **one sentence stays as a rule**, to ask before writing to other people, spending money, or deleting for good (section 9), because no mechanism can see every such case.
 
-Decided by the user on 2026-12-26: what they have seen is no news; being at the computer is no reason for silence, but only what they are not paying attention to deserves a message; this is a general mechanism, not text in each routine; and the Bot perceives what the user does while it thinks and judges right then, instead of having finished work dropped afterwards (section 7).
+Decided by the user on 2026-12-26: what they have seen is no news; being at the computer is no reason for silence, but only what they are not paying attention to deserves a message; this is a general mechanism, not text in each routine; and the Bot perceives what the user does while it thinks and judges right then, instead of having finished work dropped afterwards (section 7). Later that day: abilities are built into Kong and combine by themselves; words only say what the user cares about more, and a Bot without them still finds its way, less focused (2.1). The kinds of situations worth a word and the principle of restraint are kept, as guidance (7.5).

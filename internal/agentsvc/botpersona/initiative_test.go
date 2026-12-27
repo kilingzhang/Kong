@@ -1,41 +1,44 @@
 package botpersona
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
 
 func TestCheckInTexts(t *testing.T) {
 	own, asked := CheckIn(true, false), CheckIn(false, true)
-	if !strings.Contains(own, "HEARTBEAT.md") || !strings.Contains(own, `"quiet"`) || strings.Contains(own, "tapped") {
+	if !strings.Contains(own, "HEARTBEAT.md") || !strings.Contains(own, "End it with say") || strings.Contains(own, "pat") {
 		t.Fatalf("a check-in of its own:\n%s", own)
 	}
-	if strings.Contains(asked, "HEARTBEAT.md") || strings.Contains(asked, `"quiet"`) || !strings.Contains(asked, "always answer") {
+	if strings.Contains(asked, "HEARTBEAT.md") || strings.Contains(asked, "End it with say") || !strings.Contains(asked, "always answer") {
 		t.Fatalf("one the user asked for:\n%s", asked)
 	}
 }
 
-func TestParseTriage(t *testing.T) {
-	got, ok := ParseTriage("Sure:\n```json\n[{\"n\":1,\"action\":\"ignore\"},{\"n\":3,\"action\":\"work\",\"interrupt\":true,\"reason\":\" broken \"},{\"n\":9,\"action\":\"work\"}]\n```", 4)
-	want := []Triaged{{Action: TriageIgnore}, {Action: TriageNotify}, {Action: TriageWork, Interrupt: true, Reason: "broken"}, {Action: TriageNotify}}
-	if !ok || !slices.Equal(got, want) {
-		t.Fatalf("ParseTriage = %+v, %v", got, ok)
+// What a Bot is told on its own turns, and what it and its helpers are told
+// they have, says what the turn is for and names what there is. It spells
+// out no tool call: every ability works without these words.
+func TestTextsNameNoToolCalls(t *testing.T) {
+	texts := map[string]string{
+		"check-in": CheckIn(true, false), "pat": CheckIn(true, true), "news": News, "follow-up": Followup,
+		"abilities": Abilities(), "helper abilities": HelperAbilities(), "guidance": Guidance,
+		"job for the user": Job("Scout", "", "user"), "job for the bot": Job("Scout", "", "me"), "job for nobody": Job("Scout", "/tmp/talk.md", "none"),
 	}
-	if got, ok := ParseTriage(`[{"n":1,"action":"explode","interrupt":true}]`, 1); !ok || got[0].Action != TriageNotify {
-		t.Fatalf("an unknown action = %+v, %v", got, ok)
-	}
-	for _, out := range []string{"", "I cannot", "[]", "[1,2]", `{"n":1}`} {
-		if got, ok := ParseTriage(out, 1); ok {
-			t.Fatalf("ParseTriage(%q) = %+v", out, got)
+	tools := []string{"session_list", "session_read", "session_send", "session_start", "bot_report", "bot_progress", "kong_api", "personal_apps", "glance", "recall", "bot_memory", "say(", "work("}
+	for name, text := range texts {
+		for _, tool := range tools {
+			if strings.Contains(text, tool) {
+				t.Errorf("%s names %q:\n%s", name, tool, text)
+			}
 		}
 	}
-}
-
-func TestTriagePromptNumbersTheNews(t *testing.T) {
-	p := TriagePrompt([]string{"a\nb", "c"}, strings.Repeat("x", maxTriageAbout+50), []string{"Rent is due"})
-	if !strings.HasSuffix(p, "Entries:\n1. a b\n2. c") || strings.Contains(p, strings.Repeat("x", maxTriageAbout+1)) {
-		t.Fatalf("prompt:\n%s", p)
+	if !strings.Contains(Abilities(), OneRule) || !strings.Contains(HelperAbilities(), OneRule) {
+		t.Fatal("the one thing a bot asks about first is gone")
+	}
+	for answer, want := range map[string]string{"user": "texted to the user exactly as you write it", "me": "goes to Scout, not to the user", "none": "only what you decide"} {
+		if got := Job("Scout", "", answer); !strings.Contains(got, want) {
+			t.Errorf("a helper that answers %q is told:\n%s", answer, got)
+		}
 	}
 }
 

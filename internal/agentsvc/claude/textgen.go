@@ -409,6 +409,22 @@ type claudeTextGenEnvelope struct {
 	StructuredOutput json.RawMessage `json:"structured_output"`
 	IsError          bool            `json:"is_error"`
 	Errors           []string        `json:"errors"`
+	NumTurns         int64           `json:"num_turns"`
+	Usage            struct {
+		Input       int64 `json:"input_tokens"`
+		CacheCreate int64 `json:"cache_creation_input_tokens"`
+		CacheRead   int64 `json:"cache_read_input_tokens"`
+		Output      int64 `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+// use is what the answer used, as the CLI reports it.
+func (e claudeTextGenEnvelope) use() agentproto.ModelUse {
+	in := e.Usage.Input + e.Usage.CacheCreate + e.Usage.CacheRead
+	if in+e.Usage.Output <= 0 {
+		return agentproto.ModelUse{}
+	}
+	return agentproto.ModelUse{Calls: max(e.NumTurns, 1), Tokens: in + e.Usage.Output, Input: in, Cached: e.Usage.CacheRead, Output: e.Usage.Output}
 }
 
 func decodeClaudeTextGenEnvelope(stdout []byte) (claudeTextGenEnvelope, bool) {
@@ -476,6 +492,7 @@ func extractClaudeTextGenError(stdout []byte) string {
 func parseClaudeTextGenOutput(kind string, stdout []byte) (agentproto.ProviderTextGenResult, error) {
 	out := agentproto.ProviderTextGenResult{Kind: kind}
 	if env, ok := decodeClaudeTextGenEnvelope(stdout); ok {
+		out.Use = env.use()
 		if env.IsError || env.Subtype == "error_max_structured_output_retries" {
 			if msg := extractClaudeTextGenError(stdout); msg != "" {
 				return agentproto.ProviderTextGenResult{}, errors.New(msg)

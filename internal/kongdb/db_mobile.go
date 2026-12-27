@@ -173,3 +173,27 @@ func (db *DB) PeerNoteDevices() ([]string, error)                   { return nil
 func (db *DB) DeletePeerNotes(_ string, _ int64) error              { return ErrUnsupported }
 func (db *DB) PeerNotesApplied(_ string) (int64, error)             { return 0, ErrUnsupported }
 func (db *DB) SetPeerNotesApplied(_ string, _ int64) error          { return ErrUnsupported }
+
+func (db *DB) AddBotUsage(BotUsageRow, string) error          { return ErrUnsupported }
+func (db *DB) BotUsageSinceMs() (int64, error)                { return 0, ErrUnsupported }
+func (db *DB) ListBotUsage(string) ([]BotUsageRow, error)     { return nil, ErrUnsupported }
+func (db *DB) DeleteBotRuntime(string) error                  { return ErrUnsupported }
+func (db *DB) PutBotConv(BotConvRow) (int64, error)           { return 0, ErrUnsupported }
+func (db *DB) ListBotConvs(string, int) ([]BotConvRow, error) { return nil, ErrUnsupported }
+func (db *DB) PutBotPlaces([]BotPlaceRow) error               { return ErrUnsupported }
+func (db *DB) ListBotPlaces(string) ([]BotPlaceRow, error)    { return nil, ErrUnsupported }
+func (db *DB) DeleteBotPlaces(string, string) error           { return ErrUnsupported }
+func (db *DB) GetSessionDigest(string) (SessionDigestRow, bool, error) {
+	return SessionDigestRow{}, false, ErrUnsupported
+}
+func (db *DB) PutSessionDigest(SessionDigestRow) (bool, error) { return false, ErrUnsupported }
+func (db *DB) DeleteSessionDigest(string) error                { return ErrUnsupported }
+func (db *DB) AddUserTraces([]UserTraceRow, int64) error       { return ErrUnsupported }
+func (db *DB) ListUserTraces([]string, int64, int) ([]UserTraceRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) ClearUserTraces() error                 { return ErrUnsupported }
+func (db *DB) PutBotSaying(BotSayingRow, int64) error { return ErrUnsupported }
+func (db *DB) ListBotSayings(string, string, int64, int) ([]BotSayingRow, error) {
+	return nil, ErrUnsupported
+}

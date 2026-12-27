@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -161,6 +162,53 @@ func (s *Service) consumeSessionWakeWatcher(childSessionID, expectedParentID str
 			s.notifyIndexChanged(snap)
 		}
 	}
+}
+
+// holdEnding counts a session as at work while its end is on the way to the
+// chat that waits for it, and returns what ends that. Between the end of its
+// turn and the start of the turn it wakes nothing else shows that work goes
+// on, and a stop of an idle server fell into that gap: the answer of a bot's
+// helper never reached its chat
+// (docs/incidents/2026-12-26-an-update-cut-off-a-helpers-answer.md).
+func (s *Service) holdEnding(sessionID string) (release func()) {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return func() {}
+	}
+	ps := s.proposalStore()
+	ps.mu.Lock()
+	if ps.ending == nil {
+		ps.ending = make(map[string]int)
+	}
+	ps.ending[id]++
+	ps.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			ps.mu.Lock()
+			if ps.ending[id]--; ps.ending[id] <= 0 {
+				delete(ps.ending, id)
+			}
+			ps.mu.Unlock()
+		})
+	}
+}
+
+// endingSessionIDs adds the sessions whose end is on its way to seen.
+func (s *Service) endingSessionIDs(seen map[string]struct{}) map[string]struct{} {
+	ps := s.proposalStore()
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	if len(ps.ending) == 0 {
+		return seen
+	}
+	if seen == nil {
+		seen = make(map[string]struct{}, len(ps.ending))
+	}
+	for id := range ps.ending {
+		seen[id] = struct{}{}
+	}
+	return seen
 }
 
 func (s *Service) releaseSessionWakeInFlight(childSessionID string) {
@@ -441,6 +489,7 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 	if cid == "" || s.closed.Load() {
 		return
 	}
+	defer s.holdEnding(cid)()
 	normStatus := normalizeWakeStatus(status)
 	lost := normStatus == workLost
 	if lost {
@@ -517,7 +566,9 @@ func (s *Service) applyWorkEnded(_ context.Context, _ string, ended agentproto.W
 }
 
 func (s *Service) wakeWithEndedWork(ended agentproto.WorkEnded) {
+	release := s.holdEnding(ended.SessionID)
 	if b, ok := s.botWithChat(ended.Home); ok {
+		defer release()
 		// First, because the user may answer the report at once, and the job
 		// then registers again.
 		s.consumeSessionWakeWatcher(ended.SessionID, ended.Home)
@@ -543,6 +594,7 @@ func (s *Service) wakeWithEndedWork(ended agentproto.WorkEnded) {
 	s.sched.schedWG.Add(1)
 	go func() {
 		defer s.sched.schedWG.Done()
+		defer release()
 		ctx := s.sched.schedCtx
 		if ctx == nil {
 			ctx = context.Background()

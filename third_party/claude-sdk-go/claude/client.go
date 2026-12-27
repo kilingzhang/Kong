@@ -53,6 +53,7 @@ type SessionConfig struct {
 	RuntimeMode           string
 	AllowedTools          []string
 	DisallowedTools       []string
+	NoBuiltinTools        bool
 	AdditionalDirs        []string
 	PluginDirs            []string
 	DeveloperInstructions string
@@ -217,6 +218,7 @@ func (c *Client) OpenSession(ctx context.Context, cfg SessionConfig) (*Session, 
 		RuntimeMode:           cfg.RuntimeMode,
 		AllowedTools:          cfg.AllowedTools,
 		DisallowedTools:       cfg.DisallowedTools,
+		NoBuiltinTools:        cfg.NoBuiltinTools,
 		AdditionalDirs:        cfg.AdditionalDirs,
 		PluginDirs:            cfg.PluginDirs,
 		SessionID:             cfg.SessionID,

@@ -18,7 +18,8 @@ const botsInboxPage = "bots_inbox"
 // oneComputersPage reports a page under Bots that shows one computer, which
 // its title names.
 func oneComputersPage(subpage string) bool {
-	return subpage == botsComputerPage || subpage == botsInboxPage || subpage == botsScreenPage
+	return subpage == botsComputerPage || subpage == botsInboxPage || subpage == botsScreenPage ||
+		subpage == botsAttentionPage
 }
 
 // shownNoticeApps is how many apps the list shows before "Show all".

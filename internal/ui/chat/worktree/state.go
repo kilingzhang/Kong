@@ -60,8 +60,10 @@ type OrphanConfirm struct {
 // PickerState holds per-pane composer worktree selector and setup disclosure state.
 type PickerState struct {
 	// ProjectID is the project the choices below were made for.
-	ProjectID        string
-	Mode             string
+	ProjectID string
+	Mode      string
+	// Default is what an empty Mode stands for, "" for the project's folder.
+	Default          string
 	BaseBranch       string
 	StartFromRemote  *bool
 	ExistingPath     string
@@ -138,7 +140,7 @@ func (ps *PickerState) UseProject(projectID string) {
 		return
 	}
 	if ps.ProjectID != "" {
-		*ps = PickerState{CompactNarrow: ps.CompactNarrow}
+		*ps = PickerState{CompactNarrow: ps.CompactNarrow, Default: ps.Default}
 	}
 	ps.ProjectID = projectID
 }
@@ -150,7 +152,7 @@ func (ps *PickerState) EffectiveStrategy(resolved agentproto.ResolvedWorktreeSet
 	}
 	mode := strings.TrimSpace(ps.Mode)
 	if mode == "" {
-		mode = agentproto.WorkspaceStrategyLocal
+		mode = kit.FirstNonEmptyString(ps.Default, agentproto.WorkspaceStrategyLocal)
 	}
 	switch mode {
 	case agentproto.WorkspaceStrategyWorktree:

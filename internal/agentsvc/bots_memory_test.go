@@ -161,7 +161,7 @@ func TestJustSaidBeforeStartOver(t *testing.T) {
 	env.clock.Advance(time.Second)
 	env.writes(t, "when do I leave?")
 	blk, _ := env.svc.botTurnBlock(env.chat(t))
-	mustContain(t, "the block", blk, botJustSaid, "\n- User: my flight leaves at 7:40 on Monday")
+	mustContain(t, "the block", blk, botTalkBefore, "\n- User: my flight leaves at 7:40 on Monday")
 	if strings.Contains(blk, "- User: when do I leave?") {
 		t.Fatal("the message itself is told as if it were from before")
 	}

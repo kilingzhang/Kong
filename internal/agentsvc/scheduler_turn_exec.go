@@ -139,6 +139,12 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		}
 		effProfile = agentproto.NormalizeExecutionProfile(effProfile)
 	}
+	// A bot talks with little effort, so that its first words come fast; what
+	// is hard goes to a helper, which works with the bot's full effort.
+	if sess.IsBotChat() && sess.BotHost == "" {
+		effProfile = s.talkingSelection(sess, effProfile)
+		s.noteTalkerTurnBegan(sess.ID)
+	}
 	return turnSetupPlanResult{
 		sess:                sess,
 		proj:                proj,
@@ -593,7 +599,11 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 			// Bare, it is an agent's own tool for its subagents.
 			return s, s != lower
 		case "goal_complete",
-			"bot_report",
+			agentproto.CtrlMCPToolBotSay,
+			agentproto.CtrlMCPToolBotWork,
+			agentproto.CtrlMCPToolBotGlance,
+			agentproto.CtrlMCPToolBotRecall,
+			agentproto.CtrlMCPToolBotKeep,
 			"bot_offer",
 			"bot_react",
 			"bot_progress",
@@ -667,7 +677,7 @@ func isBuiltInControlToolName(name string) bool {
 		return false
 	}
 	switch base {
-	case "goal_complete", "bot_report", "plan_exit", "plan_enter":
+	case "goal_complete", agentproto.CtrlMCPToolBotSay, "plan_exit", "plan_enter":
 		return true
 	default:
 		return false

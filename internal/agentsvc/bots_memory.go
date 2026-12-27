@@ -382,11 +382,9 @@ func clusterKey(cluster []botmemory.Memory) string {
 }
 
 const (
-	botMemoryPart  = "What you remember about your user:"
-	botPeoplePart  = "People in their life you know about, by the names of their files in " + agentproto.BotPeopleDir + "/ in your folder:"
-	botPersonPart  = "About the people they mention:"
-	botJustSaid    = "What they said just before this conversation began:"
-	botJustSaidFor = 6 // messages
+	botMemoryPart = "What you remember about your user:"
+	botPeoplePart = "People in their life you know about, by the names of their files in " + agentproto.BotPeopleDir + "/ in your folder:"
+	botPersonPart = "About the people they mention:"
 )
 
 // botMemoryParts is what a turn is told of what the bot remembers: what goes
@@ -420,20 +418,6 @@ func (s *Service) botMemoryParts(b agentproto.Bot, sess agentproto.Session) []st
 	}
 	if len(about) > 0 {
 		parts = append(parts, botPersonPart+"\n"+strings.Join(about, "\n"))
-	}
-	// Right after Start over, what was said before it is not saved yet.
-	s.bots.mu.Lock()
-	defer s.bots.mu.Unlock()
-	var just []string
-	if st := s.bots.meta.Memory[b.ID]; st != nil {
-		for _, l := range st.Unsaved {
-			if l.At.UnixMilli() < sess.ContextClearedAtMs {
-				just = append(just, "- "+l.Who+": "+agentproto.TruncateRunes(l.Text, maxBotTalkRunes))
-			}
-		}
-	}
-	if len(just) > 0 {
-		parts = append(parts, botJustSaid+"\n"+strings.Join(just[max(0, len(just)-botJustSaidFor):], "\n"))
 	}
 	return parts
 }
@@ -587,6 +571,7 @@ func (s *Service) HandleBotMemory(sessionID string, args json.RawMessage) (json.
 		Person    string `json:"person"`
 		Temporary bool   `json:"temporary"`
 		ID        string `json:"id"`
+		File      string `json:"file"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return nil, &agentproto.BotInvalidError{Field: "action", Reason: err.Error()}
@@ -634,8 +619,10 @@ func (s *Service) HandleBotMemory(sessionID string, args json.RawMessage) (json.
 		if err := s.ForgetBotMemory(agentproto.BotForgetInput{ID: b.ID, MemoryID: in.ID}); err != nil {
 			return nil, err
 		}
+	case "note":
+		return s.noteInBotFile(b, in.File, in.Content)
 	default:
-		return nil, &agentproto.BotInvalidError{Field: "action", Reason: "it is search, add, or forget"}
+		return nil, &agentproto.BotInvalidError{Field: "action", Reason: "it is search, add, forget, or note"}
 	}
 	return json.RawMessage(`{"ok":true}`), nil
 }

@@ -610,6 +610,7 @@ type Session struct {
 	BotID                 string                   `json:"bot_id,omitempty"`           // the bot's chat and its work
 	BotHost               string                   `json:"bot_host,omitempty"`         // the computer that Bot lives on, empty for this one
 	ShowInSessions        bool                     `json:"show_in_sessions,omitempty"` // user moved a bot work session into the Sessions list
+	Helper                *BotHelper               `json:"helper,omitempty"`           // set on work a bot gave to a helper
 	Issue                 *IssueBinding            `json:"issue,omitempty"`            // the task it works on
 	ChangedFiles          bool                     `json:"changed_files,omitempty"`    // it changed files of a repository
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`

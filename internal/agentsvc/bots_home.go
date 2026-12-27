@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
-	"unicode/utf8"
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/botlife"
@@ -26,9 +24,8 @@ import (
 const (
 	// Limits on what a conversation is given of one file, of USER.md, and of
 	// all of them together, in characters.
-	maxBotFileRunes  = 20_000
-	maxBotUserRunes  = 4_000
-	maxBotFilesRunes = 60_000
+	// maxBotRulesRunes is how much of a bot's AGENTS.md a helper is given.
+	maxBotRulesRunes = 6_000
 	// maxBotFileBytes is how much of a file is read from disk at all.
 	maxBotFileBytes = 1 << 20
 	// maxBotNotesListed is how many days of notes the user is offered.
@@ -222,68 +219,6 @@ func (s *Service) botFileText(botID, name string) (string, bool) {
 	return strings.TrimSpace(botBlankLines.ReplaceAllString(text, "\n")), true
 }
 
-// cutBotFile keeps at most limit characters of a file: its start, or for notes
-// its end, where the newest lines are. It says when it cut.
-func cutBotFile(text string, limit int, keepEnd bool) string {
-	if utf8.RuneCountInString(text) <= limit {
-		return text
-	}
-	const note = "(Cut here: there is more in this file than you are given. Read it from disk, and shorten it.)"
-	r := []rune(text)
-	if keepEnd {
-		return note + "\n" + string(r[len(r)-limit:])
-	}
-	return string(r[:limit]) + "\n" + note
-}
-
-// botBlockFiles is a bot's files as parts of its block, with the notes of today
-// and yesterday.
-func (s *Service) botBlockFiles(b agentproto.Bot, now time.Time) []string {
-	dir, err := s.bots.files.dir(b.ID)
-	if err != nil {
-		return nil
-	}
-	parts := []string{fmt.Sprintf(`Your files are in %s.
-They are who you are and what you remember, and yours to keep; the user can read and change them too. What AGENTS.md, SOUL.md, and USER.md say holds like your rules. Use their full paths. What happens today you note in %s.`,
-		dir, filepath.Join(dir, agentproto.BotNotesDir, now.Format("2006-01-02")+".md"))}
-	left := maxBotFilesRunes
-	add := func(name string, limit int, required, keepEnd bool) {
-		title := "## " + filepath.Join(dir, filepath.FromSlash(name))
-		text, ok := s.botFileText(b.ID, name)
-		switch {
-		case !ok && required:
-			parts = append(parts, title+"\n(missing)")
-			return
-		case !ok || text == "":
-			return
-		case left <= 0:
-			parts = append(parts, title+"\n(Left out: your files together are over the limit. Read it from disk, and shorten them.)")
-			return
-		}
-		text = cutBotFile(text, min(limit, left), keepEnd)
-		left -= utf8.RuneCountInString(text)
-		parts = append(parts, title+"\n"+text)
-	}
-	add(agentproto.BotFileAgents, maxBotFileRunes, true, false)
-	add(agentproto.BotFileSoul, maxBotFileRunes, true, false)
-	add(agentproto.BotFileIdentity, maxBotFileRunes, true, false)
-	add(agentproto.BotFileUser, maxBotUserRunes, false, false)
-	add(agentproto.BotFileMemory, maxBotFileRunes, false, false)
-	add(agentproto.BotFileHeartbeat, maxBotFileRunes, false, false)
-	add(agentproto.BotFileBootstrap, maxBotFileRunes, false, false)
-	for _, day := range []time.Time{now.AddDate(0, 0, -1), now} {
-		add(agentproto.BotNotesDir+"/"+day.Format("2006-01-02")+".md", maxBotFileRunes, false, true)
-	}
-	return parts
-}
-
-// isBotNotesPart reports whether a part of the bot block is a day's notes. A
-// conversation gets them when it begins; the bot wrote what comes after, or
-// reads it when it needs it.
-func isBotNotesPart(title string) bool {
-	return strings.HasPrefix(title, "## ") && botNotesPath.MatchString(title)
-}
-
 var botNotesPath = regexp.MustCompile(`[/\\]` + agentproto.BotNotesDir + `[/\\]\d{4}-\d{2}-\d{2}\.md$`)
 
 // botWorkBlock is what a session a bot started is told: how its work reaches
@@ -304,6 +239,12 @@ func (s *Service) botWorkBlock(ctx context.Context, sess agentproto.Session) (st
 	}
 	if bot.Rules != "" {
 		parts = append(parts, fmt.Sprintf("<kong_bot_rules>\nThe bot %s started this session. What its AGENTS.md says holds here too.\n%s\n</kong_bot_rules>", bot.Name, bot.Rules))
+	}
+	if sess.BotHost == "" && sess.Helper != nil {
+		// The bot's own computer knows what a helper can reach from there.
+		if reach := s.botReachNote(); reach != "" {
+			parts = append(parts, "<kong_bot_reach>\n"+reach+"\n</kong_bot_reach>")
+		}
 	}
 	return strings.Join(parts, "\n"), len(parts) > 0
 }

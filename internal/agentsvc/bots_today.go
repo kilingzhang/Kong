@@ -19,16 +19,10 @@ import (
 // maxBotTodayText caps the line of a row.
 const maxBotTodayText = 200
 
-// logBotTurn records a turn nobody asked for.
-func (s *Service) logBotTurn(botID string, outcome TurnOutcome, r agentproto.BotReport, routineID, routineName, said string) {
-	row := kongdb.BotLogRow{
-		BotID: botID, Kind: agentproto.BotTodayWork, Status: r.Status, Title: routineName,
-		Text: gist(firstNonEmptyString(r.Text, said), routineName), TurnID: outcome.TurnID, RoutineID: routineID,
-	}
-	switch outcome.Origin {
-	case TurnOriginRoutine:
-		row.Kind = agentproto.BotTodayRoutine
-	case TurnOriginCheckIn:
+// logBotTurn records a turn of a bot's chat that nobody asked for.
+func (s *Service) logBotTurn(botID string, outcome TurnOutcome, r agentproto.BotReport, said string) {
+	row := kongdb.BotLogRow{BotID: botID, Kind: agentproto.BotTodayWork, Status: r.Status, Text: gist(firstNonEmptyString(r.Text, said), ""), TurnID: outcome.TurnID}
+	if outcome.Origin == TurnOriginCheckIn {
 		row.Kind = agentproto.BotTodayCheckIn
 	}
 	if outcome.Status == "failed" {

@@ -87,6 +87,7 @@ type Gateway struct {
 	ownerForwarder    func(ctx context.Context, sessionID, tool string, args json.RawMessage) (json.RawMessage, error)
 	paths             ToolPaths
 	botCheck          BotToolCheck
+	botWrap           BotToolWrap
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
@@ -319,6 +320,19 @@ func (g *Gateway) SetDeviceEligible(fn func(sess *agentproto.Session) bool) {
 // for the user. An error says why the call must not run.
 type BotToolCheck func(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) error
 
+// BotToolWrap runs a tool for a session of a bot. Every tool call of a bot
+// passes it, on every engine: it may change what the tool is asked, so a
+// read begins where the bot last stopped, and it adds to the answer what is
+// new and what the user did about it (docs/specs/bot-runtime.md, section 6).
+type BotToolWrap func(ctx context.Context, sessionID, tool string, args json.RawMessage, run func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
+
+// SetBotToolWrap installs what every tool call of a bot runs through.
+func (g *Gateway) SetBotToolWrap(fn BotToolWrap) {
+	g.mu.Lock()
+	g.botWrap = fn
+	g.mu.Unlock()
+}
+
 // SetBotToolCheck installs the check of the calls of bots.
 func (g *Gateway) SetBotToolCheck(fn BotToolCheck) {
 	g.mu.Lock()
@@ -496,7 +510,7 @@ func (g *Gateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescri
 
 	out := make([]agentproto.ToolDescriptor, 0, len(decls))
 	for _, decl := range decls {
-		if decl.ExposeToModel != nil && !decl.ExposeToModel(sess) {
+		if !decl.offered(sess) {
 			continue
 		}
 		if gate != nil && !gate.allows(decl.Name) {
@@ -662,6 +676,20 @@ func (g *Gateway) CallTool(ctx context.Context, callerSessionID, toolName string
 	return g.executeToolCall(ctx, callerSessionID, nil, toolName, args)
 }
 
+// ReadForBot runs a tool's handler for a session on Kong's own behalf,
+// whatever the session's role offers: a bot's glance reads through the
+// handlers of its helpers' tools. Kong's own code names the tool and what it
+// is asked; no model reaches this.
+func (g *Gateway) ReadForBot(ctx context.Context, sessionID, toolName string, args json.RawMessage) (json.RawMessage, error) {
+	g.mu.RLock()
+	entry := g.tools[toolName]
+	g.mu.RUnlock()
+	if entry == nil || entry.handler == nil {
+		return nil, &GatewayError{Code: ErrCodeToolNotFound, Message: fmt.Sprintf("tool %q is not registered", toolName), Tool: toolName}
+	}
+	return entry.handler(ctx, buildCallerIdentity(sessionID), args)
+}
+
 // CheckSessionCapabilityAccess applies the session-domain read/write policy to
 // a caller that reaches a tool handler outside CallTool, such as a
 // session-bound InvokeCapability call from the stdio MCP bridge.
@@ -692,6 +720,7 @@ func (g *Gateway) executeToolCall(
 		handler  ToolHandler
 		caller   CallerIdentity
 		botCheck BotToolCheck // set when the call is a bot's
+		botWrap  BotToolWrap  // set when the call is a bot's
 		risk     agentproto.CapabilityRisk
 	)
 
@@ -739,9 +768,9 @@ func (g *Gateway) executeToolCall(
 		}
 		entry, exists := g.tools[name]
 		gate := g.gates[sid]
-		botCheck = nil
+		botCheck, botWrap = nil, nil
 		if liveSess.BotID != "" {
-			botCheck = g.botCheck
+			botCheck, botWrap = g.botCheck, g.botWrap
 		}
 		var decl ToolDecl
 		if exists && entry != nil {
@@ -755,7 +784,7 @@ func (g *Gateway) executeToolCall(
 			if !g.hasAnyToolsForSession(liveSess) {
 				return capabilityDenied(name, "control tools are unavailable in default single-model mode")
 			}
-			if decl.ExposeToModel != nil && !decl.ExposeToModel(liveSess) {
+			if !decl.offered(liveSess) {
 				return capabilityDenied(name, fmt.Sprintf("tool %q is not exposed in the caller's current role or phase", name))
 			}
 		}
@@ -841,11 +870,24 @@ func (g *Gateway) executeToolCall(
 			return nil, err
 		}
 	}
-	if paths == nil || worksInMount(name) {
-		return handler(ctx, caller, args)
+	run := toolRun(ctx, name, handler, caller, paths)
+	if botWrap != nil {
+		return botWrap(ctx, sid, name, args, run)
 	}
-	result, err := handler(ctx, caller, shownArgs)
-	return paths.GivenToolResult(sid, result), err
+	return run(args)
+}
+
+// toolRun is a checked tool call ready to run: the handler with its caller,
+// with the paths of a session that works in a borrowed folder translated on
+// the way in and out.
+func toolRun(ctx context.Context, name string, handler ToolHandler, caller CallerIdentity, paths ToolPaths) func(json.RawMessage) (json.RawMessage, error) {
+	return func(args json.RawMessage) (json.RawMessage, error) {
+		if paths == nil || worksInMount(name) {
+			return handler(ctx, caller, args)
+		}
+		result, err := handler(ctx, caller, paths.ShownToolCall(caller.SessionID, args))
+		return paths.GivenToolResult(caller.SessionID, result), err
+	}
 }
 
 func (g *Gateway) resolveLiveSession(sessionID string) (*agentproto.Session, bool) {

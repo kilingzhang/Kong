@@ -65,6 +65,7 @@ func CloneSession(s Session) Session {
 		s.Rollback = &cp
 	}
 	s.Issue = s.Issue.Clone()
+	s.Helper = s.Helper.Clone()
 	s.Schedulers = s.Schedulers.Clone()
 	s.ResourceProtection = s.ResourceProtection.Clone()
 	s.FolderWait = s.FolderWait.Clone()

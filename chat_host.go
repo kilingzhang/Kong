@@ -60,6 +60,7 @@ func (h *chatHost) Viewport() kit.ViewportProfile        { return h.a.viewport }
 func (h *chatHost) IsBackgrounded() bool                 { return h.a.backgrounded }
 func (h *chatHost) WindowMinimized() bool                { return h.a.winLifecycle.windowMinimized }
 func (h *chatHost) WindowUnfocused() bool                { return h.a.winLifecycle.windowUnfocused }
+func (h *chatHost) NobodyHere() bool                     { return h.a.nobodyHere() }
 func (h *chatHost) RuntimeReady() bool                   { return h.a.winLifecycle.runtimeReady }
 func (h *chatHost) MainWindow() *mygo.Window             { return h.a.win }
 func (h *chatHost) ServerConnected() bool                { return h.a.server.Connected }

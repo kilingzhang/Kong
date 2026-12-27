@@ -77,6 +77,7 @@ type activeTurnTracking struct {
 	assistantSpans       []assistantTextSpan
 	lastDeltaItemID      string
 	tokensUsed           int64
+	use                  turnUseCount
 	startedAt            time.Time
 	controlSignal        string
 	controlPayload       json.RawMessage

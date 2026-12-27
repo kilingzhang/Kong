@@ -190,8 +190,8 @@ func TestRoutineProblems(t *testing.T) {
 		change  func(*triggerEdit)
 		want    string
 	}{
-		"too often":       {every, func(te *triggerEdit) { te.pace = "2" }, tx.BotsRoutineTooOften(5)},
-		"not a number":    {every, func(te *triggerEdit) { te.pace = "often" }, tx.BotsRoutineTooOften(5)},
+		"too often":       {every, func(te *triggerEdit) { te.pace = "2" }, tx.BotsRoutineScheduleTooOften()},
+		"not a number":    {every, func(te *triggerEdit) { te.pace = "often" }, tx.BotsRoutineScheduleTooOften()},
 		"page too often":  {page, func(te *triggerEdit) { te.url, te.pace, te.unit = "example.com", "10", 0 }, tx.BotsRoutineTooOften(15)},
 		"no page":         {page, func(*triggerEdit) {}, tx.BotsRoutineNeedsSource()},
 		"page in short":   {page, func(te *triggerEdit) { te.url = "example.com/menu" }, ""},

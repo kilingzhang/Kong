@@ -22,6 +22,7 @@ type BotsSettingsState struct {
 	Keys         botKeysState
 	Inbox        botInboxState
 	Screen       botScreenState
+	Attention    botAttentionState
 }
 
 // botsSettings is the Bots page: the time zone routines run in, what each
@@ -36,6 +37,9 @@ func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		return
 	case botsScreenPage:
 		s.botScreenSettings(c, p, card)
+		return
+	case botsAttentionPage:
+		s.botAttentionSettings(c, p, card)
 		return
 	}
 	tx := s.host.Tx(c)
@@ -66,6 +70,8 @@ func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		kit.SettingsDrillRow(c, "bots-open-inbox", p, tx.BotsInbox(), tx.BotsInboxDesc(), "", s.openBotInbox)
 		kit.SettingsRule(c, p)
 		kit.SettingsDrillRow(c, "bots-open-screen", p, tx.BotsWatch(), tx.BotsWatchDesc(), "", s.openBotScreen)
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "bots-open-attention", p, tx.BotsKnow(), tx.BotsKnowDesc(), "", s.openBotAttention)
 	})
 	s.renderBotsUsage(c, p, card, tx)
 

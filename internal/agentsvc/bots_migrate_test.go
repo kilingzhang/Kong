@@ -131,7 +131,7 @@ func TestOldBotsMoveToTodaysShape(t *testing.T) {
 		if r := routines["rt_w1"]; r.Triggers[0].Type != agentproto.BotTriggerKongEvent || r.Triggers[0].Filter != "CI on main" {
 			t.Fatalf("watch item = %+v", r)
 		}
-		if r := routines["rt_w2"]; r.Triggers[0].EveryMinutes != 45 || !strings.Contains(r.Instruction, "The bike shop page") {
+		if r := routines["rt_w2"]; r.Triggers[0].EveryMinutes != agentproto.MinBotScheduleEveryMinutes || !strings.Contains(r.Instruction, "The bike shop page") {
 			t.Fatalf("paced watch item = %+v", r)
 		}
 		if got := svc.ListScheduledTasks().Tasks; len(got) != 1 || got[0].ID != "task_mine" {

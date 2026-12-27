@@ -215,12 +215,12 @@ func TestBotsUsageChart(t *testing.T) {
 	bh.usage = agentproto.BotUsageResult{
 		Days: []string{"2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"},
 		Rows: []agentproto.BotUsageRow{
-			{Day: "2026-12-10", BotID: "b1", Source: agentproto.BotUsageChat, Tokens: 120_000},
-			{Day: "2026-12-12", BotID: "b1", Source: agentproto.BotUsageCheckIn, Tokens: 40_000},
-			{Day: "2026-12-13", BotID: "b2", Source: agentproto.BotUsageRoutine, Tokens: 300_000},
-			{Day: "2026-12-14", BotID: "b1", Source: agentproto.BotUsageWork, Tokens: 90_000},
-			{Day: "2026-12-14", BotID: "b2", Source: agentproto.BotUsageRoutine, Tokens: 210_000},
-			{Day: "2026-12-15", BotID: "gone", Source: agentproto.BotUsageChat, Tokens: 30_000},
+			{Day: "2026-12-10", BotID: "b1", Kind: agentproto.BotUsageTalk, Tokens: 120_000},
+			{Day: "2026-12-12", BotID: "b1", Kind: agentproto.BotUsageOnItsOwn, Tokens: 40_000},
+			{Day: "2026-12-13", BotID: "b2", Kind: agentproto.BotUsageRoutine, Tokens: 300_000},
+			{Day: "2026-12-14", BotID: "b1", Kind: agentproto.BotUsageWork, Tokens: 90_000},
+			{Day: "2026-12-14", BotID: "b2", Kind: agentproto.BotUsageRoutine, Tokens: 210_000},
+			{Day: "2026-12-15", BotID: "gone", Kind: agentproto.BotUsageTalk, Tokens: 30_000},
 		},
 	}
 	s := New(host)
@@ -250,8 +250,8 @@ func TestBotsUsageChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	inOrder(tx.BotsUsageSource(agentproto.BotUsageChat), tx.BotsUsageSource(agentproto.BotUsageRoutine),
-		tx.BotsUsageSource(agentproto.BotUsageCheckIn), tx.BotsUsageSource(agentproto.BotUsageWork))
+	inOrder(tx.BotsUsageSource(agentproto.BotUsageTalk), tx.BotsUsageSource(agentproto.BotUsageWork),
+		tx.BotsUsageSource(agentproto.BotUsageRoutine), tx.BotsUsageSource(agentproto.BotUsageOnItsOwn))
 	tt.SetDark(true)
 	tt.Frame()
 	saveSettingsShot(tt, "settings-bots-usage-dark.png")

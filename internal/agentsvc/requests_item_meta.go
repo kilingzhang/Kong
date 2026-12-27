@@ -13,9 +13,32 @@ import (
 	"time"
 )
 
-func (s *Service) recordTokenUsageSnapshot(threadID, turnID string, snap agentproto.TokenUsageSnapshot) {
+// recordTokenUsageSnapshot takes the usage an engine reports for a
+// conversation. replayed says the report repeats what the conversation had
+// used before: an engine sends that when a conversation is taken up again.
+// It sets the totals and counts as no model call.
+func (s *Service) recordTokenUsageSnapshot(threadID, turnID string, snap agentproto.TokenUsageSnapshot, replayed bool) {
 	sess, _, ok := s.store.FindSessionByThreadID(threadID)
 	if !ok {
+		if !replayed {
+			s.noteLooseThreadUsage(threadID, snap)
+		}
+		return
+	}
+	if replayed {
+		s.tokens.tokenMu.Lock()
+		if s.tokens.tokenUsageBySession == nil {
+			s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
+		}
+		if prev, has := s.tokens.tokenUsageBySession[sess.ID]; has {
+			snap.TokensPerSecond, snap.SpeedModel = prev.TokensPerSecond, prev.SpeedModel
+			if snap.ModelContextWindow == nil {
+				snap.ModelContextWindow = prev.ModelContextWindow
+			}
+		}
+		s.tokens.tokenUsageBySession[sess.ID] = snap
+		s.tokens.tokenMu.Unlock()
+		EmitTokenUsage(s.emitEvent, nil, TokenUsageEmitInput{SessionID: sess.ID, NativeID: threadID, Usage: cloneTokenUsage(&snap), SkipStep: true})
 		return
 	}
 	model := resolveSpeedModel(sess.UserSelection.Model, nil)

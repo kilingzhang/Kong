@@ -284,6 +284,7 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		if err := s.agent.RespondRequest(ctx, sessID, reqID, dec); err != nil {
 			return nil, mapAgentError(err)
 		}
+		s.agent.NoteUserActed(ctx, agentproto.UserTraceAnswered, sessID)
 		return marshalResp(map[string]any{"ok": true})
 
 	case "agent.files.search":
@@ -588,6 +589,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		s.agent.NoteUserActed(ctx, agentproto.UserTraceMarked, in.SessionID)
 		if in.OmitIndex {
 			return marshalResp(map[string]any{
 				"session": sess,
@@ -722,6 +724,7 @@ func (s *Server) handleAgentTurnInterruptMethod(ctx context.Context, payload jso
 	if err := s.agent.InterruptTurn(ctx, in.SessionID); err != nil {
 		return nil, mapAgentError(err)
 	}
+	s.agent.NoteUserActed(ctx, agentproto.UserTraceStopped, in.SessionID)
 	return marshalResp(map[string]any{"ok": true})
 }
 

@@ -95,7 +95,7 @@ func TestJobEndings(t *testing.T) {
 func TestJobPostsWait(t *testing.T) {
 	env, d := newTalkEnv(t, "CHAT\nyes", "NO")
 	chat, hold := atWork(t, env, d, "Paint the shed")
-	env.svc.noteBotJob(env.chat(t), "work")
+	env.svc.noteBotJob(env.chat(t), "work", nil)
 	env.svc.tellMilestone(agentproto.WorkProgress{Home: chat, SessionID: "work", Text: "Halfway"})
 	env.svc.wakeWithEndedWork(agentproto.WorkEnded{Home: chat, SessionID: "work", Title: "Fence", Status: "completed", Summary: "The fence stands."})
 	m := env.svc.bots
@@ -118,6 +118,8 @@ func TestJobPostsWait(t *testing.T) {
 func TestJobIsToldWhereItComesFrom(t *testing.T) {
 	e := newCardEnv(t)
 	e.begin(t, "I like blue")()
+	// What the bot said is kept a moment after its turn is over.
+	botWait(t, "the reply to be kept", func() bool { return strings.Contains(e.svc.botTalkText(e.bot.Bot), "Done.") })
 	endTurn := e.begin(t, "Paint it the usual way")
 	work, endWork := e.startWork(t, "Paint")
 	defer endTurn()
@@ -125,7 +127,7 @@ func TestJobIsToldWhereItComesFrom(t *testing.T) {
 	file := e.svc.botTalkFile(work)
 	sess, _, _ := e.svc.store.FindSession(work)
 	blk, _ := e.svc.botWorkBlock(context.Background(), sess)
-	mustContain(t, "the job", blk, "<kong_bot_job>", "Your last message is your conclusion", "bot_progress", "never save it as the user's preference", file)
+	mustContain(t, "the job", blk, "<kong_bot_job>", "Your last message is your answer", "WHAT YOU HAVE", "never save it as the user's preference", file)
 	talk, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)

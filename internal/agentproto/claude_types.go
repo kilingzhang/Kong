@@ -204,4 +204,6 @@ type ClaudeTextGenResult struct {
 	BranchName  string `json:"branch_name,omitempty"`
 	Subject     string `json:"subject,omitempty"`
 	Description string `json:"description,omitempty"`
+	// Use is what the question used, zero where the engine does not say.
+	Use ModelUse `json:"use,omitzero"`
 }

@@ -52182,6 +52182,406 @@ func (msgs Messages) BotsWatchNote() string {
 	return Catalog.Format(msgs.locale, "botsWatchNote", nil)
 }
 
+// BotsKnow says "What Bots know about you"
+// in the language the app shows.
+func BotsKnow() string { return In(i18n.Locale()).BotsKnow() }
+
+// BotsKnow says "What Bots know about you"
+// in the language of msgs.
+func (msgs Messages) BotsKnow() string {
+	return Catalog.Format(msgs.locale, "botsKnow", nil)
+}
+
+// BotsKnowDesc says "What they see of you, what they told you, and why"
+// in the language the app shows.
+func BotsKnowDesc() string { return In(i18n.Locale()).BotsKnowDesc() }
+
+// BotsKnowDesc says "What they see of you, what they told you, and why"
+// in the language of msgs.
+func (msgs Messages) BotsKnowDesc() string {
+	return Catalog.Format(msgs.locale, "botsKnowDesc", nil)
+}
+
+// BotsKnowNow says "Right now"
+// in the language the app shows.
+func BotsKnowNow() string { return In(i18n.Locale()).BotsKnowNow() }
+
+// BotsKnowNow says "Right now"
+// in the language of msgs.
+func (msgs Messages) BotsKnowNow() string {
+	return Catalog.Format(msgs.locale, "botsKnowNow", nil)
+}
+
+// BotsKnowNowNote says "A Bot reads this about you when it begins to think."
+// in the language the app shows.
+func BotsKnowNowNote() string { return In(i18n.Locale()).BotsKnowNowNote() }
+
+// BotsKnowNowNote says "A Bot reads this about you when it begins to think."
+// in the language of msgs.
+func (msgs Messages) BotsKnowNowNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowNowNote", nil)
+}
+
+// BotsKnowSenses says "What they may see"
+// in the language the app shows.
+func BotsKnowSenses() string { return In(i18n.Locale()).BotsKnowSenses() }
+
+// BotsKnowSenses says "What they may see"
+// in the language of msgs.
+func (msgs Messages) BotsKnowSenses() string {
+	return Catalog.Format(msgs.locale, "botsKnowSenses", nil)
+}
+
+// BotsKnowFront says "What is in front in Kong"
+// in the language the app shows.
+func BotsKnowFront() string { return In(i18n.Locale()).BotsKnowFront() }
+
+// BotsKnowFront says "What is in front in Kong"
+// in the language of msgs.
+func (msgs Messages) BotsKnowFront() string {
+	return Catalog.Format(msgs.locale, "botsKnowFront", nil)
+}
+
+// BotsKnowFrontNote says "The chat or task you are looking at."
+// in the language the app shows.
+func BotsKnowFrontNote() string { return In(i18n.Locale()).BotsKnowFrontNote() }
+
+// BotsKnowFrontNote says "The chat or task you are looking at."
+// in the language of msgs.
+func (msgs Messages) BotsKnowFrontNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowFrontNote", nil)
+}
+
+// BotsKnowPace says "How busy you are"
+// in the language the app shows.
+func BotsKnowPace() string { return In(i18n.Locale()).BotsKnowPace() }
+
+// BotsKnowPace says "How busy you are"
+// in the language of msgs.
+func (msgs Messages) BotsKnowPace() string {
+	return Catalog.Format(msgs.locale, "botsKnowPace", nil)
+}
+
+// BotsKnowPaceNote says "Whether you type and click steadily. Never which keys."
+// in the language the app shows.
+func BotsKnowPaceNote() string { return In(i18n.Locale()).BotsKnowPaceNote() }
+
+// BotsKnowPaceNote says "Whether you type and click steadily. Never which keys."
+// in the language of msgs.
+func (msgs Messages) BotsKnowPaceNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowPaceNote", nil)
+}
+
+// BotsKnowOutside says "The app in front outside Kong"
+// in the language the app shows.
+func BotsKnowOutside() string { return In(i18n.Locale()).BotsKnowOutside() }
+
+// BotsKnowOutside says "The app in front outside Kong"
+// in the language of msgs.
+func (msgs Messages) BotsKnowOutside() string {
+	return Catalog.Format(msgs.locale, "botsKnowOutside", nil)
+}
+
+// BotsKnowOutsideNote says "Its name and window title, on a Mac with screen memory on."
+// in the language the app shows.
+func BotsKnowOutsideNote() string { return In(i18n.Locale()).BotsKnowOutsideNote() }
+
+// BotsKnowOutsideNote says "Its name and window title, on a Mac with screen memory on."
+// in the language of msgs.
+func (msgs Messages) BotsKnowOutsideNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowOutsideNote", nil)
+}
+
+// BotsKnowActs says "What you read, wrote, and answered"
+// in the language the app shows.
+func BotsKnowActs() string { return In(i18n.Locale()).BotsKnowActs() }
+
+// BotsKnowActs says "What you read, wrote, and answered"
+// in the language of msgs.
+func (msgs Messages) BotsKnowActs() string {
+	return Catalog.Format(msgs.locale, "botsKnowActs", nil)
+}
+
+// BotsKnowActsNote says "So a Bot does not tell you what you already know."
+// in the language the app shows.
+func BotsKnowActsNote() string { return In(i18n.Locale()).BotsKnowActsNote() }
+
+// BotsKnowActsNote says "So a Bot does not tell you what you already know."
+// in the language of msgs.
+func (msgs Messages) BotsKnowActsNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowActsNote", nil)
+}
+
+// BotsKnowForget says "Forget what was recorded"
+// in the language the app shows.
+func BotsKnowForget() string { return In(i18n.Locale()).BotsKnowForget() }
+
+// BotsKnowForget says "Forget what was recorded"
+// in the language of msgs.
+func (msgs Messages) BotsKnowForget() string {
+	return Catalog.Format(msgs.locale, "botsKnowForget", nil)
+}
+
+// BotsKnowForgetNote says "What you did here is kept for 14 days."
+// in the language the app shows.
+func BotsKnowForgetNote() string { return In(i18n.Locale()).BotsKnowForgetNote() }
+
+// BotsKnowForgetNote says "What you did here is kept for 14 days."
+// in the language of msgs.
+func (msgs Messages) BotsKnowForgetNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowForgetNote", nil)
+}
+
+// BotsKnowForgetTitle says "Forget what you did?"
+// in the language the app shows.
+func BotsKnowForgetTitle() string { return In(i18n.Locale()).BotsKnowForgetTitle() }
+
+// BotsKnowForgetTitle says "Forget what you did?"
+// in the language of msgs.
+func (msgs Messages) BotsKnowForgetTitle() string {
+	return Catalog.Format(msgs.locale, "botsKnowForgetTitle", nil)
+}
+
+// BotsKnowForgetAsk says "The record of what you looked at, wrote, and answered on this computer is deleted. A Bot may tell you again about som…"
+// in the language the app shows.
+func BotsKnowForgetAsk() string { return In(i18n.Locale()).BotsKnowForgetAsk() }
+
+// BotsKnowForgetAsk says "The record of what you looked at, wrote, and answered on this computer is deleted. A Bot may tell you again about som…"
+// in the language of msgs.
+func (msgs Messages) BotsKnowForgetAsk() string {
+	return Catalog.Format(msgs.locale, "botsKnowForgetAsk", nil)
+}
+
+// BotsKnowGuidance says "What you want to hear about"
+// in the language the app shows.
+func BotsKnowGuidance() string { return In(i18n.Locale()).BotsKnowGuidance() }
+
+// BotsKnowGuidance says "What you want to hear about"
+// in the language of msgs.
+func (msgs Messages) BotsKnowGuidance() string {
+	return Catalog.Format(msgs.locale, "botsKnowGuidance", nil)
+}
+
+// BotsKnowGuidanceNote says "Every Bot here begins with these lines. Kong adds what it learns from how you take their messages. Change them as you…"
+// in the language the app shows.
+func BotsKnowGuidanceNote() string { return In(i18n.Locale()).BotsKnowGuidanceNote() }
+
+// BotsKnowGuidanceNote says "Every Bot here begins with these lines. Kong adds what it learns from how you take their messages. Change them as you…"
+// in the language of msgs.
+func (msgs Messages) BotsKnowGuidanceNote() string {
+	return Catalog.Format(msgs.locale, "botsKnowGuidanceNote", nil)
+}
+
+// BotsKnowGuidanceSave says "Save"
+// in the language the app shows.
+func BotsKnowGuidanceSave() string { return In(i18n.Locale()).BotsKnowGuidanceSave() }
+
+// BotsKnowGuidanceSave says "Save"
+// in the language of msgs.
+func (msgs Messages) BotsKnowGuidanceSave() string {
+	return Catalog.Format(msgs.locale, "botsKnowGuidanceSave", nil)
+}
+
+// BotsKnowGuidanceReset says "Use Kong's lines"
+// in the language the app shows.
+func BotsKnowGuidanceReset() string { return In(i18n.Locale()).BotsKnowGuidanceReset() }
+
+// BotsKnowGuidanceReset says "Use Kong's lines"
+// in the language of msgs.
+func (msgs Messages) BotsKnowGuidanceReset() string {
+	return Catalog.Format(msgs.locale, "botsKnowGuidanceReset", nil)
+}
+
+// BotsKnowSaid says "What they said on their own"
+// in the language the app shows.
+func BotsKnowSaid() string { return In(i18n.Locale()).BotsKnowSaid() }
+
+// BotsKnowSaid says "What they said on their own"
+// in the language of msgs.
+func (msgs Messages) BotsKnowSaid() string {
+	return Catalog.Format(msgs.locale, "botsKnowSaid", nil)
+}
+
+// BotsKnowSaidEmpty says "Nothing yet. What a Bot tells you without being asked shows here, with its reason."
+// in the language the app shows.
+func BotsKnowSaidEmpty() string { return In(i18n.Locale()).BotsKnowSaidEmpty() }
+
+// BotsKnowSaidEmpty says "Nothing yet. What a Bot tells you without being asked shows here, with its reason."
+// in the language of msgs.
+func (msgs Messages) BotsKnowSaidEmpty() string {
+	return Catalog.Format(msgs.locale, "botsKnowSaidEmpty", nil)
+}
+
+// BotsKnowStateSaid says "Said"
+// in the language the app shows.
+func BotsKnowStateSaid() string { return In(i18n.Locale()).BotsKnowStateSaid() }
+
+// BotsKnowStateSaid says "Said"
+// in the language of msgs.
+func (msgs Messages) BotsKnowStateSaid() string {
+	return Catalog.Format(msgs.locale, "botsKnowStateSaid", nil)
+}
+
+// BotsKnowStateHeld says "Waits for a better moment"
+// in the language the app shows.
+func BotsKnowStateHeld() string { return In(i18n.Locale()).BotsKnowStateHeld() }
+
+// BotsKnowStateHeld says "Waits for a better moment"
+// in the language of msgs.
+func (msgs Messages) BotsKnowStateHeld() string {
+	return Catalog.Format(msgs.locale, "botsKnowStateHeld", nil)
+}
+
+// BotsKnowStateUnsaid says "Not said"
+// in the language the app shows.
+func BotsKnowStateUnsaid() string { return In(i18n.Locale()).BotsKnowStateUnsaid() }
+
+// BotsKnowStateUnsaid says "Not said"
+// in the language of msgs.
+func (msgs Messages) BotsKnowStateUnsaid() string {
+	return Catalog.Format(msgs.locale, "botsKnowStateUnsaid", nil)
+}
+
+// BotsKnowStateBack says "Taken back, you got there first"
+// in the language the app shows.
+func BotsKnowStateBack() string { return In(i18n.Locale()).BotsKnowStateBack() }
+
+// BotsKnowStateBack says "Taken back, you got there first"
+// in the language of msgs.
+func (msgs Messages) BotsKnowStateBack() string {
+	return Catalog.Format(msgs.locale, "botsKnowStateBack", nil)
+}
+
+// BotsKnowWhy says "Why: {reason}"
+// in the language the app shows.
+func BotsKnowWhy(reason string) string { return In(i18n.Locale()).BotsKnowWhy(reason) }
+
+// BotsKnowWhy says "Why: {reason}"
+// in the language of msgs.
+func (msgs Messages) BotsKnowWhy(reason string) string {
+	return Catalog.Format(msgs.locale, "botsKnowWhy", map[string]any{"reason": reason})
+}
+
+// BotsKnowUseful says "Useful"
+// in the language the app shows.
+func BotsKnowUseful() string { return In(i18n.Locale()).BotsKnowUseful() }
+
+// BotsKnowUseful says "Useful"
+// in the language of msgs.
+func (msgs Messages) BotsKnowUseful() string {
+	return Catalog.Format(msgs.locale, "botsKnowUseful", nil)
+}
+
+// BotsKnowNotNeeded says "Not needed"
+// in the language the app shows.
+func BotsKnowNotNeeded() string { return In(i18n.Locale()).BotsKnowNotNeeded() }
+
+// BotsKnowNotNeeded says "Not needed"
+// in the language of msgs.
+func (msgs Messages) BotsKnowNotNeeded() string {
+	return Catalog.Format(msgs.locale, "botsKnowNotNeeded", nil)
+}
+
+// BotsKnowTakenOpened says "You opened it"
+// in the language the app shows.
+func BotsKnowTakenOpened() string { return In(i18n.Locale()).BotsKnowTakenOpened() }
+
+// BotsKnowTakenOpened says "You opened it"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenOpened() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenOpened", nil)
+}
+
+// BotsKnowTakenActed says "You acted on it"
+// in the language the app shows.
+func BotsKnowTakenActed() string { return In(i18n.Locale()).BotsKnowTakenActed() }
+
+// BotsKnowTakenActed says "You acted on it"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenActed() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenActed", nil)
+}
+
+// BotsKnowTakenAnswered says "You answered"
+// in the language the app shows.
+func BotsKnowTakenAnswered() string { return In(i18n.Locale()).BotsKnowTakenAnswered() }
+
+// BotsKnowTakenAnswered says "You answered"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenAnswered() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenAnswered", nil)
+}
+
+// BotsKnowTakenLeft says "You left it unread"
+// in the language the app shows.
+func BotsKnowTakenLeft() string { return In(i18n.Locale()).BotsKnowTakenLeft() }
+
+// BotsKnowTakenLeft says "You left it unread"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenLeft() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenLeft", nil)
+}
+
+// BotsKnowTakenPutAway says "You put it away"
+// in the language the app shows.
+func BotsKnowTakenPutAway() string { return In(i18n.Locale()).BotsKnowTakenPutAway() }
+
+// BotsKnowTakenPutAway says "You put it away"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenPutAway() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenPutAway", nil)
+}
+
+// BotsKnowTakenUseful says "You called it useful"
+// in the language the app shows.
+func BotsKnowTakenUseful() string { return In(i18n.Locale()).BotsKnowTakenUseful() }
+
+// BotsKnowTakenUseful says "You called it useful"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenUseful() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenUseful", nil)
+}
+
+// BotsKnowTakenNotNeeded says "You called it not needed"
+// in the language the app shows.
+func BotsKnowTakenNotNeeded() string { return In(i18n.Locale()).BotsKnowTakenNotNeeded() }
+
+// BotsKnowTakenNotNeeded says "You called it not needed"
+// in the language of msgs.
+func (msgs Messages) BotsKnowTakenNotNeeded() string {
+	return Catalog.Format(msgs.locale, "botsKnowTakenNotNeeded", nil)
+}
+
+// BotsWhyNow says "Why now?"
+// in the language the app shows.
+func BotsWhyNow() string { return In(i18n.Locale()).BotsWhyNow() }
+
+// BotsWhyNow says "Why now?"
+// in the language of msgs.
+func (msgs Messages) BotsWhyNow() string {
+	return Catalog.Format(msgs.locale, "botsWhyNow", nil)
+}
+
+// BotsWhyEndedWith says "Its work ended with this message."
+// in the language the app shows.
+func BotsWhyEndedWith() string { return In(i18n.Locale()).BotsWhyEndedWith() }
+
+// BotsWhyEndedWith says "Its work ended with this message."
+// in the language of msgs.
+func (msgs Messages) BotsWhyEndedWith() string {
+	return Catalog.Format(msgs.locale, "botsWhyEndedWith", nil)
+}
+
+// BotsWhyNoted says "Noted. Kong learns from it what you want to hear."
+// in the language the app shows.
+func BotsWhyNoted() string { return In(i18n.Locale()).BotsWhyNoted() }
+
+// BotsWhyNoted says "Noted. Kong learns from it what you want to hear."
+// in the language of msgs.
+func (msgs Messages) BotsWhyNoted() string {
+	return Catalog.Format(msgs.locale, "botsWhyNoted", nil)
+}
+
 // BotsWatchAppsNone says "Apps appear here once you used them."
 // in the language the app shows.
 func BotsWatchAppsNone() string { return In(i18n.Locale()).BotsWatchAppsNone() }
@@ -55702,6 +56102,16 @@ func (msgs Messages) BotsRoutineNeedsSource() string {
 	return Catalog.Format(msgs.locale, "botsRoutineNeedsSource", nil)
 }
 
+// BotsRoutineScheduleTooOften says "On a schedule a routine runs at most once an hour. To look more often, choose a web page or a command to watch instea…"
+// in the language the app shows.
+func BotsRoutineScheduleTooOften() string { return In(i18n.Locale()).BotsRoutineScheduleTooOften() }
+
+// BotsRoutineScheduleTooOften says "On a schedule a routine runs at most once an hour. To look more often, choose a web page or a command to watch instea…"
+// in the language of msgs.
+func (msgs Messages) BotsRoutineScheduleTooOften() string {
+	return Catalog.Format(msgs.locale, "botsRoutineScheduleTooOften", nil)
+}
+
 // BotsRoutineTooOften says "Leave at least {minutes} minutes between runs."
 // in the language the app shows.
 func BotsRoutineTooOften(minutes int) string { return In(i18n.Locale()).BotsRoutineTooOften(minutes) }
@@ -56394,11 +56804,11 @@ func (msgs Messages) BotsUsageDays(count int) string {
 	return Catalog.Format(msgs.locale, "botsUsageDays", map[string]any{"count": count})
 }
 
-// BotsUsageSource says "{source, select, chat {Chat} routine {Routines} check_in {Check-ins} other {Work it started}}"
+// BotsUsageSource says "{source, select, talk {Talk} work {Work} routine {Routines} on_its_own {On its own} clerk {Small questions} other {Co…"
 // in the language the app shows.
 func BotsUsageSource(source string) string { return In(i18n.Locale()).BotsUsageSource(source) }
 
-// BotsUsageSource says "{source, select, chat {Chat} routine {Routines} check_in {Check-ins} other {Work it started}}"
+// BotsUsageSource says "{source, select, talk {Talk} work {Work} routine {Routines} on_its_own {On its own} clerk {Small questions} other {Co…"
 // in the language of msgs.
 func (msgs Messages) BotsUsageSource(source string) string {
 	return Catalog.Format(msgs.locale, "botsUsageSource", map[string]any{"source": source})

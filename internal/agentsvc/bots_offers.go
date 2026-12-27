@@ -26,7 +26,7 @@ type botOfferToolArgs struct {
 }
 
 // HandleBotOffer runs a bot_offer tool call from a bot's chat.
-func (s *Service) HandleBotOffer(sessionID string, raw json.RawMessage) (json.RawMessage, error) {
+func (s *Service) HandleBotOffer(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
 	b, err := s.botOfChat(sessionID, "bot_offer")
 	if err != nil {
 		return nil, err

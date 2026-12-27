@@ -280,34 +280,6 @@ func TestBotScripts(t *testing.T) {
 	e.noPrompts(t, n, "a service of the user's session")
 }
 
-// TestBotBusyChat: a bot that stays busy in its chat is asked to move the rest
-// out of the way, now and then but not all the time.
-func TestBotBusyChat(t *testing.T) {
-	e := newCardEnv(t)
-	end := e.begin(t, "Sort my photos")
-	defer end()
-	chat := e.bot.ChatSessionID
-	ran := func(d time.Duration) int {
-		t.Helper()
-		e.svc.turnRT.runtimeMu.Lock()
-		e.svc.turnRT.turnStartedAt[turnKey{sessionID: chat, turnID: e.svc.turnRT.activeTurnBySession[chat]}] = time.Now().Add(-d)
-		e.svc.turnRT.runtimeMu.Unlock()
-		e.tick()
-		time.Sleep(60 * time.Millisecond)
-		e.driver.mu.Lock()
-		defer e.driver.mu.Unlock()
-		return strings.Count(strings.Join(e.driver.steers, "\n"), botBusyNote)
-	}
-	for _, step := range []struct {
-		ran  time.Duration
-		want int
-	}{{30 * time.Second, 0}, {70 * time.Second, 1}, {2 * time.Minute, 1}, {7 * time.Minute, 2}, {8 * time.Minute, 2}} {
-		if got := ran(step.ran); got != step.want {
-			t.Fatalf("after %s the bot was reminded %d times, want %d", step.ran, got, step.want)
-		}
-	}
-}
-
 // TestBotLongCommands: a command that may take long has no place in the chat.
 func TestBotLongCommands(t *testing.T) {
 	e := newCardEnv(t)
@@ -337,6 +309,10 @@ func TestBotLongCommands(t *testing.T) {
 func TestBotHearsTheUserAtWork(t *testing.T) {
 	e := newCardEnv(t)
 	chat := e.bot.ChatSessionID
+	if _, _, err := e.svc.store.UpdateSession(chat, func(st *agentproto.Session) { st.UserSelection.Effort = "high" }); err != nil {
+		t.Fatal(err)
+	}
+	before := e.chat(t).EffectiveUserSelection().Effort
 	end := e.turn(t, func() {
 		if _, _, err := e.svc.StartTurnWithOptions(context.Background(), chat, "Write a book", agentproto.TurnOptions{}); err != nil {
 			t.Fatal(err)
@@ -350,6 +326,11 @@ func TestBotHearsTheUserAtWork(t *testing.T) {
 	e.driver.heard(t, botSteerNote+"\nAre you there?")
 	if e.driver.stops != 0 || len(e.driver.allPrompts()) != 1 {
 		t.Fatalf("the message stopped the turn: %d stops, prompts %q", e.driver.stops, e.driver.allPrompts())
+	}
+	// The turn talks with little effort. The message into it leaves the
+	// effort the bot works with alone.
+	if got, want := e.chat(t).EffectiveUserSelection().Effort, before; got != want {
+		t.Fatalf("after a message into the turn the bot works with effort %q, want %q", got, want)
 	}
 	end()
 	waitForSessionIdle(t, e.svc, chat)

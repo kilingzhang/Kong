@@ -37,6 +37,17 @@ type sessionListEntry struct {
 // HandleSessionListMCP implements `session_list` / `kong session list`. It
 // lists the chats on all of the user's computers, as this one last heard of
 // them.
+// inBotsOwnProject reports whether a session of a bot sits in the bots' own
+// project, as its chat does and every helper it gave no project of the
+// user's.
+func (s *Service) inBotsOwnProject(sess agentproto.Session) bool {
+	if sess.BotID == "" || sess.IsBotChat() {
+		return sess.IsBotChat()
+	}
+	p, ok := s.store.FindProject(sess.ProjectID)
+	return ok && p.IsBotWorkspace()
+}
+
 func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
 		ProjectID       string `json:"project_id"`
@@ -51,13 +62,14 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 		}
 	}
 	// Without a project it lists the caller's own, wherever its chats live. A
-	// bot has none, so it lists every project.
+	// bot's chat and a helper it gave no project have none, so they list
+	// every project.
 	caller, _, hasCaller := s.store.FindSessionAny(strings.TrimSpace(callerSessionID))
 	self := s.thisComputer()
 	projectFilter, projectHost := strings.TrimSpace(in.ProjectID), ""
 	if projectFilter == "*" {
 		projectFilter = ""
-	} else if projectFilter == "" && hasCaller && !caller.IsBotChat() {
+	} else if projectFilter == "" && hasCaller && !s.inBotsOwnProject(caller) {
 		projectFilter, projectHost = caller.ProjectID, firstNonEmptyString(caller.ProjectHost, self)
 	}
 	inProject := func(sess agentproto.Session, device string) bool {

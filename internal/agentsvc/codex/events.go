@@ -428,6 +428,19 @@ func (d *Driver) onFileChangePatchUpdated(n protocol.FileChangePatchUpdatedNotif
 	}
 }
 
+// replaysTokenUsage reports a usage notice that belongs to no turn Kong is
+// running in the session's own thread. Codex sends one when a thread is
+// resumed, with the totals the thread had: counted as a model call, it would
+// add the last call before a restart to the first turn after it.
+func (d *Driver) replaysTokenUsage(n protocol.ThreadTokenUsageUpdatedNotification) bool {
+	sess, isSub := d.resolveSessionByThreadID(n.ThreadID)
+	if sess == nil || isSub {
+		return false
+	}
+	active := sess.currentActiveTurnID()
+	return active == "" || n.TurnID != "" && n.TurnID != active
+}
+
 func (d *Driver) onThreadTokenUsageUpdated(n protocol.ThreadTokenUsageUpdatedNotification) {
 	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               n.TokenUsage.Total.TotalTokens,
@@ -446,6 +459,10 @@ func (d *Driver) onThreadTokenUsageUpdated(n protocol.ThreadTokenUsageUpdatedNot
 		snap.ModelContextWindow = &v
 	}
 	if d.svc != nil {
+		if d.replaysTokenUsage(n) {
+			d.svc.SyncCodexTokenUsage(n.ThreadID, *snap)
+			return
+		}
 		d.svc.RecordCodexTokenUsage(n.ThreadID, n.TurnID, *snap)
 		return
 	}

@@ -4,9 +4,11 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,8 +16,15 @@ import (
 const (
 	// maxBotWaitingCauses is how many causes wait while a run is on.
 	maxBotWaitingCauses = 20
-	// botRunLostAfter is how long a run may wait in a chat that has nothing to do.
-	botRunLostAfter = 10 * time.Minute
+	// botRunStartGrace is how long a run may be without its helper before it
+	// counts as lost.
+	botRunStartGrace = 2 * time.Minute
+	// botScheduleRest is how often a schedule alone may start a routine. A
+	// routine that has to look more often has a check Kong runs without a
+	// model: a watch, or an event of Kong.
+	botScheduleRest = time.Hour
+	// maxBotRoutineNotes caps what a routine keeps for its next run.
+	maxBotRoutineNotes = 4000
 )
 
 // errBotRoutineRunning refuses a test of a routine that is already running.
@@ -64,7 +73,11 @@ func (s *Service) startBotRun(id string, cause botRunCause) error {
 	return err
 }
 
-// beginBotRunLocked records a run and hands it to the bot's chat. Callers hold m.mu.
+// beginBotRunLocked records a run and gives it to a helper, which starts
+// with the routine's instruction, what it kept from its last run, and what
+// started this one. The bot's chat takes no part: its conversation stays
+// small, and the helper decides with say what the user hears. Callers hold
+// m.mu.
 func (s *Service) beginBotRunLocked(r *botRoutineRecord, causes []botRunCause) error {
 	m := s.bots
 	now := s.currentTime()
@@ -76,27 +89,25 @@ func (s *Service) beginBotRunLocked(r *botRoutineRecord, causes []botRunCause) e
 	if n := len(r.Runs) - agentproto.MaxBotRoutineRuns; n > 0 {
 		r.Runs = slices.Clone(r.Runs[n:])
 	}
+	r.HoldUntilMs = 0
 	s.saveBotRoutineLocked(r)
 	if run.Status == agentproto.BotRunFailed {
 		return errors.New(agentproto.BotRunErrLimit)
 	}
-	chatID := ""
-	if b := m.bots[r.Routine.BotID]; b != nil {
-		chatID = b.ChatSessionID
+	task := composeBotRunPrompt(r.Routine, causes, r.Notes)
+	w := &botWaitingHelper{
+		ID: newID("help"), BotID: r.Routine.BotID, AtMs: now.UnixMilli(),
+		In: sessionStartMCPInput{
+			Prompt: task, Title: r.Routine.Name, WakeWhenDone: true,
+			Helper: &agentproto.BotHelper{Task: agentproto.TruncateRunes(r.Routine.Instruction, helperTaskRunes), About: r.Routine.Name, Answer: agentproto.BotHelperAnswerNone, RoutineID: r.Routine.ID, RunID: run.ID},
+		},
 	}
-	prompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
-		Kind:   agentproto.TurnItemSourceBotRoutine,
-		Status: agentproto.SubagentStatusCompleted,
-		Title:  r.Routine.Name,
-		Ref:    run.ID,
-		Body:   composeBotRunPrompt(r.Routine, causes),
-	})
+	m.meta.Waiting = append(m.meta.Waiting, w)
+	s.saveBotsNoteLocked("helper")
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		if err := s.deliverToBotChat(chatID, prompt); err != nil {
-			s.finishBotRuns([]string{run.ID}, agentproto.BotRunFailed, firstLine(err.Error()), "")
-		}
+		s.startWaitingHelpers()
 	}()
 	return nil
 }
@@ -111,17 +122,26 @@ func (s *Service) deliverToBotChat(chatID, prompt string, notes ...string) error
 }
 
 // composeBotRunPrompt is the instruction of a run and what started it.
-func composeBotRunPrompt(r agentproto.BotRoutine, causes []botRunCause) string {
+func composeBotRunPrompt(r agentproto.BotRoutine, causes []botRunCause, notes string) string {
 	var sb strings.Builder
-	sb.WriteString("Run your routine ")
+	sb.WriteString("Run the routine ")
 	sb.WriteString(`"` + r.Name + `"`)
 	sb.WriteString(" now. Its instruction:\n\n")
 	sb.WriteString(r.Instruction)
+	if notes = strings.TrimSpace(notes); notes != "" {
+		sb.WriteString("\n\nWhat its last run kept for this one:\n")
+		sb.WriteString(notes)
+	}
 	sb.WriteString("\n\nWhat started this run:\n")
+	writeBotRunCauses(&sb, causes)
+	return sb.String()
+}
+
+func writeBotRunCauses(sb *strings.Builder, causes []botRunCause) {
 	for _, c := range causes {
 		switch c.kind {
 		case agentproto.BotRunTest:
-			sb.WriteString("- The user is testing it. Do the real work, and always end with a message so they see the result.\n")
+			sb.WriteString("- The user is testing it and waits for the result. Do the real work.\n")
 		case agentproto.BotTriggerSchedule:
 			sb.WriteString("- Its schedule.\n")
 		default:
@@ -131,7 +151,6 @@ func composeBotRunPrompt(r agentproto.BotRoutine, causes []botRunCause) string {
 			}
 		}
 	}
-	return sb.String()
 }
 
 // finishBotRuns records how runs ended, removes a routine that only had one
@@ -172,6 +191,21 @@ func (s *Service) finishBotRuns(runIDs []string, status, errText, turnID string)
 	s.notifyBotsChanged()
 }
 
+// botRunStartedMs is when a run began, or zero for one that is not known.
+func (s *Service) botRunStartedMs(runID string) int64 {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.routines {
+		for _, run := range r.Runs {
+			if run.ID == runID {
+				return run.StartedAtMs
+			}
+		}
+	}
+	return 0
+}
+
 // spent reports whether nothing can start the routine again.
 func (r *botRoutineRecord) spent() bool {
 	for _, t := range r.Routine.Triggers {
@@ -182,66 +216,116 @@ func (r *botRoutineRecord) spent() bool {
 	return true
 }
 
-// tendBotRuns looks after runs whose turn has not come while their chat has
-// nothing to do. A run still in the chat's queue, because the engine could not
-// start, is tried again every minute. After botRunLostAfter it fails, as does
-// one whose turn was dropped.
+// tendBotRuns ends the runs whose helper is gone without having ended: one
+// that could not be started, or whose record a restart lost.
 func (s *Service) tendBotRuns(now time.Time) {
 	m := s.bots
-	type waiting struct {
-		run, chat string
-		late      bool
-	}
-	var runs []waiting
+	alive := map[string]bool{}
+	var lost []string
 	m.mu.Lock()
+	for _, w := range m.meta.Waiting {
+		if w.In.Helper != nil {
+			alive[w.In.Helper.RunID] = true
+		}
+	}
+	for _, job := range m.meta.Jobs {
+		alive[job.RunID] = true
+	}
 	for _, r := range m.routines {
-		if run, b := r.running(), m.bots[r.Routine.BotID]; run != nil && b != nil {
-			runs = append(runs, waiting{run.ID, b.ChatSessionID, now.UnixMilli()-run.StartedAtMs > botRunLostAfter.Milliseconds()})
+		run := r.running()
+		if run == nil || alive[run.ID] {
+			continue
+		}
+		if now.UnixMilli()-run.StartedAtMs > botRunStartGrace.Milliseconds() {
+			lost = append(lost, run.ID)
 		}
 	}
 	m.mu.Unlock()
-	for _, w := range runs {
-		chat, _, ok := s.store.FindSession(w.chat)
-		if !ok || s.isSessionBusyForDrain(w.chat, chat) || s.SessionHasActiveWork(w.chat) {
-			continue
-		}
-		queued := s.botRunQueued(w.chat, w.run, w.late)
-		switch {
-		case w.late && queued:
-			s.finishBotRuns([]string{w.run}, agentproto.BotRunFailed, firstNonEmptyString(firstLine(chat.LastError), agentproto.BotRunErrEngine), "")
-		case w.late:
-			s.finishBotRuns([]string{w.run}, agentproto.BotRunFailed, agentproto.BotRunErrPassed, "")
-		case queued:
-			m.wg.Add(1)
-			go func() {
-				defer m.wg.Done()
-				s.drainNextQueuedTurn(w.chat)
-			}()
-		}
+	if len(lost) > 0 {
+		s.finishBotRuns(lost, agentproto.BotRunFailed, agentproto.BotRunErrPassed, "")
 	}
 }
 
-// botRunQueued reports whether a run waits in its chat's queue, and takes it out when drop is set.
-func (s *Service) botRunQueued(chatID, runID string, drop bool) bool {
-	s.queue.queueMu.Lock()
-	defer s.queue.queueMu.Unlock()
-	list := s.queue.pendingSysEvents[chatID]
-	i := slices.IndexFunc(list, func(rec pendingSystemEventRecord) bool { return slices.Contains(turnRefsForPrompt(rec.Prompt), runID) })
-	if i >= 0 && drop {
-		s.queue.pendingSysEvents[chatID] = slices.Delete(slices.Clone(list), i, i+1)
+// HandleBotKeep runs a keep tool call of a helper that works for a routine:
+// Kong keeps its notes with the routine and hands them to the next run, and
+// holds the routine's own looks back until the time the helper names. A
+// routine needs no state file of its own for either.
+func (s *Service) HandleBotKeep(ctx context.Context, sessionID string, raw json.RawMessage) (json.RawMessage, error) {
+	if _, err := s.botOfSession(ctx, sessionID, agentproto.CtrlMCPToolBotKeep); err != nil {
+		return nil, err
 	}
-	return i >= 0
-}
-
-// botRoutineOfRun names the routine a run belongs to.
-func (s *Service) botRoutineOfRun(runID string) (id, name string) {
+	sess, _ := s.botSession(ctx, sessionID)
+	if sess.Helper == nil || sess.Helper.RoutineID == "" {
+		return nil, &agentproto.BotInvalidError{Field: "session", Reason: "keep is for work that a routine started. Write other things into a file of the bot"}
+	}
+	var in struct {
+		Notes    *string         `json:"notes"`
+		NextLook json.RawMessage `json:"next_look"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, &agentproto.BotInvalidError{Field: "notes", Reason: err.Error()}
+	}
+	now := s.botNow()
+	holdMs := int64(0)
+	if look := strings.Trim(strings.TrimSpace(string(in.NextLook)), `"`); look != "" && look != "null" {
+		if minutes, err := strconv.ParseFloat(look, 64); err == nil {
+			if minutes <= 0 {
+				return nil, &agentproto.BotInvalidError{Field: "next_look", Reason: "minutes from now, more than 0"}
+			}
+			holdMs = now.Add(time.Duration(minutes * float64(time.Minute))).UnixMilli()
+		} else if at, err := time.Parse(time.RFC3339, look); err == nil && at.After(now) {
+			holdMs = at.UnixMilli()
+		} else {
+			return nil, &agentproto.BotInvalidError{Field: "next_look", Reason: "a time to come with its offset, such as 2027-01-31T09:00:00+01:00, or minutes from now as a number"}
+		}
+	}
+	if in.Notes == nil && holdMs == 0 {
+		return nil, &agentproto.BotInvalidError{Field: "notes", Reason: "give notes, a next look, or both"}
+	}
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, r := range m.routines {
-		if slices.ContainsFunc(r.Runs, func(run agentproto.BotRoutineRun) bool { return run.ID == runID }) {
-			return r.Routine.ID, r.Routine.Name
+	r := m.routines[sess.Helper.RoutineID]
+	if r == nil {
+		return nil, errBotRoutineNotFound
+	}
+	out := map[string]any{"ok": true}
+	if in.Notes != nil {
+		r.Notes = agentproto.TruncateRunes(strings.TrimSpace(*in.Notes), maxBotRoutineNotes)
+		out["notes"] = "The next run begins with them."
+	}
+	if holdMs != 0 {
+		r.HoldUntilMs = holdMs
+		out["next_look"] = "No schedule or watch starts it before " + time.UnixMilli(holdMs).In(now.Location()).Format("2006-01-02 15:04") + ". An event, a webhook, or the user still can."
+	}
+	s.saveBotRoutineLocked(r)
+	return json.Marshal(out)
+}
+
+// held reports whether a routine's own looks are held back now: its last run
+// said when the next one is worth it.
+func (r *botRoutineRecord) held(now time.Time) bool {
+	return r.HoldUntilMs > now.UnixMilli()
+}
+
+// rested reports whether a schedule may start the routine again: by time
+// alone it runs at most once an hour, whatever its schedule says.
+func (r *botRoutineRecord) rested(now time.Time) bool {
+	for i := len(r.Runs) - 1; i >= 0; i-- {
+		if run := r.Runs[i]; run.Cause == agentproto.BotTriggerSchedule && run.Status != agentproto.BotRunFailed {
+			return now.UnixMilli()-run.StartedAtMs >= botScheduleRest.Milliseconds()-int64(time.Minute/time.Millisecond)
 		}
 	}
-	return "", ""
+	return true
+}
+
+// botRoutineName is the name of a routine, or empty when it is gone.
+func (s *Service) botRoutineName(id string) string {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.routines[id]; r != nil {
+		return r.Routine.Name
+	}
+	return ""
 }

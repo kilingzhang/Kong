@@ -12,7 +12,7 @@ import (
 	"kong/internal/agentproto"
 )
 
-// The owner link joins a chat to the hive or the Bot that owns it when they
+// The owner link joins a chat to the hive, the run, or the Bot that owns it when they
 // are on different computers (docs/specs/chat-home.md 8). The chat's computer
 // asks the owner's for its part of a turn and has it run the owner's tools.
 // Everything else goes as notes (peer_notes.go), so it arrives also after one
@@ -36,7 +36,7 @@ func (s *Service) askOwner(ctx context.Context, device string, in agentproto.Own
 
 // OwnerTurn is what the owners on this computer add to a turn of their chat
 // on another one.
-func (s *Service) OwnerTurn(_ context.Context, in agentproto.OwnerTurnInput) (agentproto.OwnerTurnOutput, error) {
+func (s *Service) OwnerTurn(ctx context.Context, in agentproto.OwnerTurnInput) (agentproto.OwnerTurnOutput, error) {
 	var out agentproto.OwnerTurnOutput
 	if in.Session == nil {
 		return out, ErrSessionNotFound
@@ -73,18 +73,23 @@ func (s *Service) CallOwnerTool(ctx context.Context, sessionID, tool string, arg
 
 // callOwner has device run a tool of an owner there for a chat here.
 func (s *Service) callOwner(ctx context.Context, device string, sess agentproto.Session, proj agentproto.Project, tool string, args json.RawMessage) (json.RawMessage, error) {
+	in := agentproto.SessionToolInput{Tool: tool, Caller: s.asCaller(&sess)}
+	in.Args, in.Files = s.namedFiles(sess, proj, device, tool, args)
+	return s.ownerRuns(ctx, device, in)
+}
+
+// ownerRuns has device run a tool of an owner there.
+func (s *Service) ownerRuns(ctx context.Context, device string, in agentproto.SessionToolInput) (json.RawMessage, error) {
 	s.elsewhere.directory.mu.RLock()
 	call := s.elsewhere.directory.OwnerTool
 	s.elsewhere.directory.mu.RUnlock()
 	err := ErrPeerOffline
 	var out json.RawMessage
 	if call != nil {
-		in := agentproto.SessionToolInput{Tool: tool, Caller: s.asCaller(&sess)}
-		in.Args, in.Files = s.namedFiles(sess, proj, device, tool, args)
 		out, err = call(ctx, device, in)
 	}
 	if errors.Is(err, ErrPeerOffline) {
-		return nil, fmt.Errorf("%s runs on %s, which is offline. Do what you can without it", tool, s.computerName(device))
+		return nil, fmt.Errorf("%s runs on %s, which is offline. Do what you can without it", in.Tool, s.computerName(device))
 	}
 	return out, err
 }
@@ -118,7 +123,7 @@ func (s *Service) applyTurnEnded(_ context.Context, _ string, t agentproto.TurnE
 		if t.Status != "interrupted" {
 			s.startAllowed(t.SessionID)
 		}
-		s.addBotUsage(t.BotID, agentproto.BotUsageWork, t.Tokens)
+		s.countWorkElsewhere(t)
 	}
 	if t.TaskID != "" {
 		s.handleScheduledTaskTurnCompleted(t)

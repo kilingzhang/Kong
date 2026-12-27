@@ -32,7 +32,8 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		agentproto.CtrlMCPToolRoomOpen, agentproto.CtrlMCPToolRoomInvite, agentproto.CtrlMCPToolRoomSay,
 		agentproto.CtrlMCPToolRoomTask, agentproto.CtrlMCPToolRoomRead,
 		"render_html", "render_ui", "preview_html", "preview_ui",
-		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "bot_react", "bot_progress", "bot_memory", "bot_life", "bot_photo", "bot_voice", "routine", "kong_api",
+		"plan_exit", "plan_enter", "goal_complete", "bot_offer", "bot_react", "bot_progress", "bot_memory", "bot_life", "bot_photo", "bot_voice", "routine", "kong_api",
+		agentproto.CtrlMCPToolBotSay, agentproto.CtrlMCPToolBotWork, agentproto.CtrlMCPToolBotGlance, agentproto.CtrlMCPToolBotRecall, agentproto.CtrlMCPToolBotKeep,
 		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
 		agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolSecretRun,
 		agentproto.CtrlMCPToolPersonalApps, agentproto.CtrlMCPToolBrowser, agentproto.CtrlMCPToolHandOver:

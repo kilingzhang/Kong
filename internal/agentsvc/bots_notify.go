@@ -113,7 +113,9 @@ func (s *Service) SetBotPresence(in agentproto.BotPresenceInput) {
 	}
 	if in.Gone {
 		delete(m.presence, in.ClientID)
+		m.tracker.Forget(in.ClientID)
 		m.mu.Unlock()
+		s.wakeBotEngine() // a message may have waited for them to leave
 		return
 	}
 	p := botPresence{BotPresenceInput: in, lastInput: now.Add(-time.Duration(max(in.IdleSeconds, 0)) * time.Second), seen: now}
@@ -121,7 +123,11 @@ func (s *Service) SetBotPresence(in agentproto.BotPresenceInput) {
 		m.presence = map[string]botPresence{}
 	}
 	m.presence[in.ClientID] = p
+	looked, saw := s.noteFrontLocked(in, before, now)
 	m.mu.Unlock()
+	if saw {
+		s.noteUserTrace(looked)
+	}
 	if in.Apps != before.Apps || before.ClientID == "" {
 		s.deviceAppsAllowed(in)
 	}
@@ -221,6 +227,20 @@ func (s *Service) clearBotNotice(botID string) {
 	m.mu.Unlock()
 	if s.callbacks.onBotNotice != nil && !closed {
 		s.callbacks.onBotNotice(out)
+	}
+}
+
+// clearNoticeOfSaying takes a bot's notice back from every device when it is
+// about a message whose subject the user has just opened or dealt with. A
+// notice about something newer stays.
+func (s *Service) clearNoticeOfSaying(botID string, said botSaying) {
+	m := s.bots
+	m.mu.Lock()
+	n := m.meta.Notices[botID]
+	its := n != nil && n.AtMs >= said.SaidMs && n.Text == agentproto.TruncateRunes(strings.TrimSpace(said.Text), maxBotNoticeRunes)
+	m.mu.Unlock()
+	if its {
+		s.clearBotNotice(botID)
 	}
 }
 

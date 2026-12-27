@@ -6,14 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
+	"maps"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
-	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 )
 
 // GenerateText answers one prompt in a throwaway thread. The thread is never
@@ -44,6 +45,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		return out, err
 	}
 	out.Kind, out.Text = req.Kind, strings.TrimSpace(res.Response)
+	out.Use = d.bareUse(res.Thread.ID)
 	if out.Text == "" {
 		return out, errors.New("codex gave no answer")
 	}
@@ -76,15 +78,61 @@ func (d *Driver) runBare(ctx context.Context, opts appserver.RunOptions, change 
 	return proc.Run(ctx, opts)
 }
 
+// bareUse is what a throwaway thread used. Its usage arrives beside the end of
+// its turn, so a moment is given to it.
+func (d *Driver) bareUse(threadID string) agentproto.ModelUse {
+	if d.svc == nil {
+		return agentproto.ModelUse{}
+	}
+	for range 5 {
+		if use := d.svc.TakeThreadUse(threadID); use.Tokens > 0 {
+			return use
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	return agentproto.ModelUse{}
+}
+
+// bareFeaturesOff are the features of Codex that bring tools of its own: its
+// shell, its sub-agents, waiting, looking at pictures on disk, goals, apps,
+// plugins, and the rest. A live run on Codex 0.180 listed what a thread still
+// had with a shorter list. What the model list of a provider asks for stays
+// whatever is switched off here (sub-agents, patching, the clock): a bot's
+// chat therefore also runs read only and asks nobody (buildTurnStartParams),
+// and a sub-agent it starts gets this same setup.
+var bareFeaturesOff = []string{
+	"shell_tool", "unified_exec", "apps", "plugins", "image_generation", "multi_agent", "multi_agent_v2",
+	"tool_search", "tool_suggest", "skills", "memories", "sleep_tool", "view_image", "goals",
+}
+
+// bareTables are the settings of Codex, by table, that keep its own texts out
+// of a thread: tried on Codex 0.179 and 0.180 with a model list that asks for
+// sub-agents.
+var bareTables = map[string]map[string]any{
+	"skills": {"include_instructions": false},
+	"agents": {"enabled": false},
+}
+
 // bareThreadConfig switches off what a thread would otherwise start with:
 // the MCP servers of the user's own Codex setup, web search, and the tools a
 // single answer never uses. Describing those took a third of its tokens.
+// Two things Codex writes into every thread whatever the features say go
+// with their own settings (bareTables): the list of the user's skills, which
+// nothing without a shell can open, and, for a model whose list asks for
+// sub-agents, the text that makes it the head of a team.
+//
+// The user's global AGENTS.md of Codex stays: Codex 0.180 has no setting that
+// leaves it out, and a home of its own for these threads would take the
+// user's login with it.
 func bareThreadConfig(ctx context.Context, proc *appserver.Process) map[string]any {
 	features := map[string]bool{}
-	for _, name := range []string{"shell_tool", "unified_exec", "apps", "plugins", "image_generation", "multi_agent", "tool_search", "skills", "memories"} {
+	for _, name := range bareFeaturesOff {
 		features[name] = false
 	}
 	cfg := map[string]any{"web_search": "disabled", "features": features}
+	for table, off := range bareTables {
+		cfg[table] = maps.Clone(off)
+	}
 	if resp, err := proc.Client.Config.Read(ctx, protocol.ConfigReadParams{}); err == nil && resp.Config != nil {
 		off := map[string]any{}
 		for name := range resp.Config.McpServers {

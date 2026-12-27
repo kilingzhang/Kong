@@ -86,16 +86,13 @@ type botsUsageSeries struct {
 	byDay map[string]int64
 }
 
-// botUsageSources is the order sources are listed in.
-var botUsageSources = []string{agentproto.BotUsageChat, agentproto.BotUsageRoutine, agentproto.BotUsageCheckIn, agentproto.BotUsageWork}
-
 // botsUsageSeriesOf groups the rows by bot, the most used first, or by source.
 func (s *Controller) botsUsageSeriesOf(tx locales.Messages, bySource bool) []*botsUsageSeries {
 	b := s.host.Bots()
 	byKey := map[string]*botsUsageSeries{}
 	var out []*botsUsageSeries
 	for _, r := range s.Bots.Usage.data.Rows {
-		key := r.Source
+		key := r.Kind
 		if !bySource {
 			key = r.ServerID + "/" + r.BotID
 		}
@@ -103,7 +100,7 @@ func (s *Controller) botsUsageSeriesOf(tx locales.Messages, bySource bool) []*bo
 		if sr == nil {
 			sr = &botsUsageSeries{byDay: map[string]int64{}}
 			if bySource {
-				sr.name = tx.BotsUsageSource(r.Source)
+				sr.name = tx.BotsUsageSource(r.Kind)
 			} else if e, ok := b.Find(r.ServerID, r.BotID); ok {
 				sr.name = e.Name
 				sr.face = &kit.BotFace{BotAvatar: e.Avatar, Picture: b.Picture(e), Mood: kit.BotMoodOf(agentproto.BotView{}, e.Offline), Still: true}
@@ -118,7 +115,7 @@ func (s *Controller) botsUsageSeriesOf(tx locales.Messages, bySource bool) []*bo
 	}
 	if bySource {
 		out = out[:0]
-		for _, source := range botUsageSources {
+		for _, source := range agentproto.BotUsageKinds {
 			if sr := byKey[source]; sr != nil {
 				out = append(out, sr)
 			}

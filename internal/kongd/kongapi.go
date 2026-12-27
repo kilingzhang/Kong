@@ -72,6 +72,9 @@ var kongAPIWiring = map[string]bool{
 	"session.room_start": true, "session.room_state": true,
 	"workspace.capability": true, "server.stop": true, "agent.bots.offers.answer": true,
 	"agent.bots.presence": true, "agent.bots.drafts.answer": true,
+	// What the user did and how they took a message is theirs to say, and a
+	// digest is handed over by Kong itself.
+	"agent.user.trace": true, "agent.bots.sayings.react": true, "agent.session.digest.put": true,
 	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
 	"agent.bots.mail.save": true, "agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
@@ -123,8 +126,8 @@ const kongAPIDescription = "Do anything the user can do in the Kong app, on this
 	"Find the operation, describe it to see its parameters, then call it. Prefer your other tools when one fits. " +
 	"Looking is free. Kong may ask the user before a change, so give a one-line why."
 
-// registerKongAPITool offers kong_api in every bot's own chat and in the
-// user's chats with full access, but not in the work a bot starts.
+// registerKongAPITool offers kong_api to the helpers of every bot and in the
+// user's chats with full access. A bot's own chat only talks.
 func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
 		Name:          ctrlmcp.ToolKongAPI,
@@ -159,7 +162,7 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	// way, so the handler checks the caller again.
 	sess, _, ok := svc.FindSessionAny(sessionID)
 	if !ok || !sess.MayUseKongAPI() {
-		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for a bot's own chat and for chats with full access")
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for a bot's helpers and for chats with full access")
 	}
 	var in kongAPIArgs
 	if err := json.Unmarshal(args, &in); err != nil {
@@ -282,7 +285,7 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sess ag
 	if len(params) == 0 || string(params) == "null" {
 		params = json.RawMessage(`{}`)
 	}
-	if !sess.IsBotChat() {
+	if sess.BotID == "" {
 		if why := s.refuseForChat(method, params); why != "" {
 			return nil, kongAPIDenied(why)
 		}
@@ -420,7 +423,8 @@ func (s *Server) kongAPIRun(ctx context.Context, method string, params json.RawM
 	caller := newClientState("bot-"+randomHex(6), p, nil, nil)
 	// Drop whatever the call attached the throwaway client to.
 	defer s.releaseClient(caller, nil)
-	out, apiErr := s.kongAPIDispatch(ctx, caller, p, method, params)
+	// What an agent does with this tool is not something the user did.
+	out, apiErr := s.kongAPIDispatch(agentsvc.AsAgentCall(ctx), caller, p, method, params)
 	if apiErr != nil {
 		return nil, apiErr
 	}

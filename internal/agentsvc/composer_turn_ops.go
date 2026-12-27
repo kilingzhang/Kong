@@ -56,9 +56,11 @@ func (s *Service) steerTurn(ctx context.Context, opts agentproto.StartTurnOption
 		return agentproto.Session{}, "", false, err
 	}
 	if !noted {
-		s.noteBotUserMessage(sess.ID, opts.Prompt, opts.ClientMessageID, opts.Media)
+		s.noteBotUserMessage(ctx, sess.ID, opts.Prompt, opts.ClientMessageID, opts.Media)
 	}
-	target := steerTargetSelection(sess, opts)
+	// A turn of a bot's chat runs with the effort for talking, so a message
+	// into it finds nothing changed.
+	target := s.talkingSelection(sess, steerTargetSelection(sess, opts))
 	live := s.liveProviderSelection(sess)
 	liveEngine := sess.EffectiveEngine()
 	if live.available {

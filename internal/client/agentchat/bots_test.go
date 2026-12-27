@@ -72,7 +72,7 @@ func (h *botsTestHost) CallServerNode(_ context.Context, sid, method string, par
 			*out.(*agentproto.BotAvatarImage) = agentproto.BotAvatarImage{ID: in.ID, Hash: "h1", Data: []byte("png")}
 		}
 	case agentproto.BotUsageInput:
-		*out.(*agentproto.BotUsageResult) = agentproto.BotUsageResult{Days: []string{"2026-12-14", "2026-12-15"}, Rows: []agentproto.BotUsageRow{{Day: "2026-12-15", BotID: "b-" + sid, Source: agentproto.BotUsageChat, Tokens: 10}}}
+		*out.(*agentproto.BotUsageResult) = agentproto.BotUsageResult{Days: []string{"2026-12-14", "2026-12-15"}, Rows: []agentproto.BotUsageRow{{Day: "2026-12-15", BotID: "b-" + sid, Kind: agentproto.BotUsageTalk, Tokens: 10}}}
 	}
 	switch method {
 	case "agent.bots.list":

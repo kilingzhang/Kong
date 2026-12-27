@@ -391,3 +391,66 @@ CREATE TABLE IF NOT EXISTS bot_activity_reports (
     text    TEXT NOT NULL
 );
 `
+
+// schemaV17BotRuntimeDDL adds what the bot runtime keeps (docs/specs/bot-runtime-tech.md 3):
+// who used which tokens, each conversation of a talker, how far each reader
+// has read each source, a digest of each session, what the user did, and what
+// bots wanted to say on their own.
+const schemaV17BotRuntimeDDL = `
+CREATE TABLE IF NOT EXISTS bot_usage (
+    day    TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    kind   TEXT NOT NULL,
+    owner  TEXT NOT NULL DEFAULT '',
+    calls  INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    input  INTEGER NOT NULL DEFAULT 0,
+    cached INTEGER NOT NULL DEFAULT 0,
+    output INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, bot_id, kind, owner)
+);
+CREATE TABLE IF NOT EXISTS bot_convs (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id    TEXT NOT NULL,
+    thread    TEXT NOT NULL DEFAULT '',
+    start_ms  INTEGER NOT NULL,
+    end_ms    INTEGER NOT NULL DEFAULT 0,
+    tokens    INTEGER NOT NULL DEFAULT 0,
+    summary   TEXT NOT NULL DEFAULT '',
+    told_json TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bot_convs_bot ON bot_convs(bot_id, start_ms);
+CREATE TABLE IF NOT EXISTS bot_places (
+    reader TEXT NOT NULL,
+    source TEXT NOT NULL,
+    mark   TEXT NOT NULL,
+    at_ms  INTEGER NOT NULL,
+    PRIMARY KEY (reader, source)
+);
+CREATE TABLE IF NOT EXISTS session_digests (
+    session_id TEXT PRIMARY KEY,
+    text       TEXT NOT NULL,
+    position   INTEGER NOT NULL,
+    at_ms      INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_traces (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at_ms   INTEGER NOT NULL,
+    device  TEXT NOT NULL DEFAULT '',
+    kind    TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    detail  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_user_traces_subject ON user_traces(subject, at_ms);
+CREATE INDEX IF NOT EXISTS idx_user_traces_at ON user_traces(at_ms);
+CREATE TABLE IF NOT EXISTS bot_sayings (
+    id        TEXT PRIMARY KEY,
+    bot_id    TEXT NOT NULL,
+    at_ms     INTEGER NOT NULL,
+    state     TEXT NOT NULL,
+    subject   TEXT NOT NULL DEFAULT '',
+    data_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_sayings_bot ON bot_sayings(bot_id, at_ms);
+CREATE INDEX IF NOT EXISTS idx_bot_sayings_state ON bot_sayings(state, at_ms);
+`

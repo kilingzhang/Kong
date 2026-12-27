@@ -187,6 +187,77 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	if len(usage.Days) != 7 || usage.Rows == nil {
 		t.Fatalf("usage = %+v", usage)
 	}
+	// What the bots know of the user, their guidance, what they said, and
+	// their helpers.
+	call("agent.bots.presence", agentproto.BotPresenceInput{ClientID: "mac", Platform: "darwin", Device: "Mac", Seq: 1, Here: true, Focused: true, Front: agentproto.UserFront{Subject: "session:sess-abcdef", Title: "Fix the build"}}, nil)
+	call("agent.user.trace", agentproto.UserTraceInput{Traces: []agentproto.UserTrace{{Kind: agentproto.UserTraceRead, Subject: "session:sess-abcdef", Detail: "Fix the build", Device: "Mac"}}}, nil)
+	expectCode(cl.Call(ctx, "agent.user.trace", agentproto.UserTraceInput{Traces: []agentproto.UserTrace{{Kind: "made_up", Subject: "session:x"}}}, &ok), 400)
+	var attention agentproto.BotAttentionView
+	call("agent.bots.attention.get", nil, &attention)
+	if !strings.Contains(attention.Situation, "at Mac, on Fix the build") || len(attention.Traces) != 1 || attention.Traces[0].Kind != agentproto.UserTraceRead {
+		t.Fatalf("attention = %+v", attention)
+	}
+	call("agent.bots.attention.set", agentproto.BotAttentionSetInput{Senses: agentproto.BotSenses{PaceOff: true}}, &attention)
+	if !attention.Senses.PaceOff || attention.Senses.ActsOff {
+		t.Fatalf("senses = %+v", attention.Senses)
+	}
+	call("agent.bots.attention.clear", nil, nil)
+	var cleared agentproto.BotAttentionView
+	call("agent.bots.attention.get", nil, &cleared)
+	if len(cleared.Traces) != 0 {
+		t.Fatalf("after clearing: %+v", cleared.Traces)
+	}
+	var guidance agentproto.BotGuidance
+	call("agent.bots.guidance.get", nil, &guidance)
+	if guidance.Text == "" || guidance.Edited {
+		t.Fatalf("guidance = %+v", guidance)
+	}
+	call("agent.bots.guidance.set", agentproto.BotGuidanceSetInput{Text: "Tell me only what is broken."}, &guidance)
+	if guidance.Text != "Tell me only what is broken." || !guidance.Edited {
+		t.Fatalf("guidance after the change = %+v", guidance)
+	}
+	var sayings struct {
+		Sayings []agentproto.BotSayingView `json:"sayings"`
+	}
+	call("agent.bots.sayings.list", agentproto.BotSayingsInput{BotID: bot.ID}, &sayings)
+	expectCode(cl.Call(ctx, "agent.bots.sayings.react", agentproto.BotSayingReactInput{BotID: bot.ID, ID: "say-gone", Taken: agentproto.BotTakenUseful}, &ok), 400)
+	var helpers struct {
+		Helpers []agentproto.BotHelperView `json:"helpers"`
+	}
+	// The webhook above started the routine in a helper.
+	call("agent.bots.work.list", agentproto.BotHelpersInput{BotID: bot.ID}, &helpers)
+	if len(sayings.Sayings) != 0 || len(helpers.Helpers) != 1 || helpers.Helpers[0].About != "Deploys" || helpers.Helpers[0].Answer != agentproto.BotHelperAnswerNone {
+		t.Fatalf("sayings %+v and helpers %+v", sayings.Sayings, helpers.Helpers)
+	}
+	expectCode(cl.Call(ctx, "agent.bots.work.stop", agentproto.BotHelperStopInput{BotID: bot.ID, ID: "sess-gone"}, &ok), 400)
+	expectCode(cl.Call(ctx, "agent.bots.work.tell", agentproto.BotHelperTellInput{BotID: bot.ID, ID: "sess-gone", Text: "Stop at ten."}, &ok), 400)
+	stopped := helpers.Helpers[0].ID
+	call("agent.bots.work.stop", agentproto.BotHelperStopInput{BotID: bot.ID, ID: stopped}, nil)
+	helpers.Helpers = nil
+	call("agent.bots.work.list", nil, &helpers)
+	if len(helpers.Helpers) != 0 {
+		t.Fatalf("after stopping it: %+v", helpers.Helpers)
+	}
+	var digest struct {
+		Digest *agentproto.SessionDigest `json:"digest"`
+	}
+	call("agent.session.digest.put", agentproto.SessionDigest{SessionID: list.Bots[0].ChatSessionID, Text: "Talk about the release.", Position: 4}, nil)
+	call("agent.session.digest.get", agentproto.SessionDigestInput{SessionID: list.Bots[0].ChatSessionID}, &digest)
+	if digest.Digest == nil || digest.Digest.Text != "Talk about the release." || digest.Digest.Position != 4 {
+		t.Fatalf("digest = %+v", digest.Digest)
+	}
+	var talks agentproto.BotView
+	call("agent.bots.upsert", map[string]any{"id": bot.ID, "talk_effort": "medium"}, &talks)
+	if talks.TalkEffort != "medium" {
+		t.Fatalf("talk effort = %q", talks.TalkEffort)
+	}
+	expectCode(cl.Call(ctx, "agent.bots.upsert", map[string]any{"id": bot.ID, "talk_effort": "enormous"}, &talks), 400)
+	call("agent.bots.upsert", map[string]any{"id": bot.ID, "own_effort": "low"}, &talks)
+	if talks.OwnEffort != "low" {
+		t.Fatalf("own effort = %q", talks.OwnEffort)
+	}
+	expectCode(cl.Call(ctx, "agent.bots.upsert", map[string]any{"id": bot.ID, "own_effort": "enormous"}, &talks), 400)
+
 	var copied agentproto.BotView
 	call("agent.bots.duplicate", agentproto.BotDuplicateInput{ID: bot.ID, Name: "Scout copy"}, &copied)
 	call("agent.bots.delete", agentproto.BotIDInput{ID: copied.ID}, nil)

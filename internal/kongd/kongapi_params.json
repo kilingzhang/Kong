@@ -62,6 +62,40 @@
   },
   "type": "object"
  },
+ "agent.bots.attention.clear": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.attention.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.attention.set": {
+  "properties": {
+   "senses": {
+    "properties": {
+     "acts_off": {
+      "description": "what they read, wrote, answered, and put away",
+      "type": "boolean"
+     },
+     "front_off": {
+      "description": "what is in front in Kong",
+      "type": "boolean"
+     },
+     "outside_off": {
+      "description": "the app in front outside Kong",
+      "type": "boolean"
+     },
+     "pace_off": {
+      "description": "how steadily they type and click",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
  "agent.bots.avatar.get": {
   "properties": {
    "id": {
@@ -123,6 +157,18 @@
     "type": "string"
    },
    "memory_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.guidance.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.guidance.set": {
+  "properties": {
+   "text": {
     "type": "string"
    }
   },
@@ -384,6 +430,10 @@
   },
   "type": "object"
  },
+ "agent.bots.sayings.list": {
+  "properties": {},
+  "type": "object"
+ },
  "agent.bots.screens.list": {},
  "agent.bots.set_primary": {
   "properties": {
@@ -475,6 +525,10 @@
    },
    "order": {
     "type": "integer"
+   },
+   "own_effort": {
+    "description": "OwnEffort is how hard its helpers think at routines and at what the bot begins of its own accord: low, medium, high, or agent for the effort of Profile. Empty goes back to medium. Work a message of the user asked for keeps the effort of…",
+    "type": "string"
    },
    "pinned": {
     "type": "boolean"
@@ -606,6 +660,10 @@
    "section": {
     "type": "string"
    },
+   "talk_effort": {
+    "description": "TalkEffort is how hard the bot thinks while it talks: low, medium, or high. Empty goes back to low. Its helpers keep the effort of Profile.",
+    "type": "string"
+   },
    "voice": {
     "description": "Voice is when it answers with its voice: off, inbound, smart, or always.",
     "type": "string"
@@ -623,6 +681,35 @@
  },
  "agent.bots.user_picture.get": {
   "properties": {},
+  "type": "object"
+ },
+ "agent.bots.work.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.work.stop": {
+  "properties": {
+   "bot_id": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.work.tell": {
+  "properties": {
+   "bot_id": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "text": {
+    "type": "string"
+   }
+  },
   "type": "object"
  },
  "agent.experimental.configure": {
@@ -2588,6 +2675,14 @@
   "type": "object"
  },
  "agent.session.delete": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.digest.get": {
   "properties": {
    "session_id": {
     "type": "string"

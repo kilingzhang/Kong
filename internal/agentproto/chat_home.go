@@ -406,6 +406,9 @@ type SessionCaller struct {
 	ForUser bool `json:"for_user,omitempty"`
 	// Talk goes with the start of a Bot's work: the conversation it came from.
 	Talk string `json:"talk,omitempty"`
+	// Said is the word of the user that the call shows, as the caller's
+	// computer found it in what they wrote.
+	Said *IssueQuote `json:"said,omitempty"`
 }
 
 // LentAsk is an ask that goes to a chat on another computer. That computer

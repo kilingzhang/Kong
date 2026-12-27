@@ -234,6 +234,10 @@ func triggerProblem(tx locales.Messages, t agentproto.BotTrigger, now time.Time)
 		}
 	}
 	if t.EveryMinutes < least {
+		if t.Type == agentproto.BotTriggerSchedule {
+			// Looking more often is what a watch is for, at no cost.
+			return tx.BotsRoutineScheduleTooOften()
+		}
 		return tx.BotsRoutineTooOften(least)
 	}
 	return ""

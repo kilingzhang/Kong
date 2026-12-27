@@ -540,10 +540,8 @@ func TestPhoneRoutineReadsTheReport(t *testing.T) {
 	if err := env.svc.TestBotRoutine(r.ID); err != nil {
 		t.Fatalf("TestBotRoutine: %v", err)
 	}
-	chatID := env.bot.ChatSessionID
-	botWait(t, "the routine's turn", func() bool {
-		return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running"
-	})
+	// The work runs in a helper of the bot, which nobody sits in front of.
+	helperID := env.runHelper(t, r.ID)
 	reported := env.svc.currentTime().Add(-2 * time.Hour).UnixMilli()
 	if err := env.svc.SavePhoneReport(phoneTestReport(agentproto.ReportHealth, "2026-12-14", reported, `{"day":"2026-12-14","numbers":{"steps":7654}}`)); err != nil {
 		t.Fatal(err)
@@ -557,7 +555,7 @@ func TestPhoneRoutineReadsTheReport(t *testing.T) {
 	env.svc.callbacks.onBotDeviceCall = func(c agentproto.BotDeviceCall) {
 		t.Errorf("a routine asked the idle phone for %s", c.App)
 	}
-	out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(
+	out, err := env.svc.HandlePersonalApps(context.Background(), helperID, json.RawMessage(
 		`{"app":"health","action":"numbers","args":{"what":"steps"}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -568,7 +566,7 @@ func TestPhoneRoutineReadsTheReport(t *testing.T) {
 			t.Fatalf("a routine's read lacks %q: %s", part, out)
 		}
 	}
-	out, err = env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(`{"app":"location","action":"where"}`))
+	out, err = env.svc.HandlePersonalApps(context.Background(), helperID, json.RawMessage(`{"app":"location","action":"where"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

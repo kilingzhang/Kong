@@ -15,8 +15,8 @@ import (
 )
 
 // A bot's chat stays free for the user. What takes long runs beside it: work in
-// a session of its own, a command as a service. Kong wakes the bot when either
-// ends, keeps the list of both, and reminds a bot that stays busy in its chat.
+// a helper, a command as a service. Kong wakes the bot when a command ends,
+// and keeps the list of both.
 
 const (
 	scriptTailLines = 40
@@ -25,56 +25,8 @@ const (
 	maxScriptWakesPerHour = 10
 )
 
-const (
-	// botBusyAfter is how long a turn in the chat may run before Kong asks the
-	// bot to move the rest out of the way, and botBusyAgain how often it repeats.
-	botBusyAfter = time.Minute
-	botBusyAgain = 5 * time.Minute
-	botBusyNote  = "This is Kong, not the user. You have been busy in this chat for a while, and the user can only reach you between your steps. If you are nearly done, finish. If not, hand over what is left now: work to a session with session_start, a long command to service_start. Then say in a sentence what goes on there and end your turn. They get what the session writes last; Kong wakes you when a command ends."
-)
-
-// botSteerNote goes to the bot with a message that finds it at work.
-const botSteerNote = "The user wrote this while you were at work. Your answer ends your turn, and what is unfinished then simply stops. So if anything is left to do, hand it to a session with session_start first, with all it has to know in the prompt, then answer and say in a few words that the work goes on there. When they change or stop the work, do what they say instead."
-
-// botBusyTurn is the turn a chat is in, and how long it may run until the next
-// reminder.
-type botBusyTurn struct {
-	turnID string
-	due    time.Duration
-}
-
-// tendBusyChats reminds every bot whose turn in its chat drags on, and returns
-// how long until the next reminder is due.
-func (s *Service) tendBusyChats() time.Duration {
-	m := s.bots
-	var chats []string
-	m.mu.Lock()
-	for _, b := range m.bots {
-		chats = append(chats, b.ChatSessionID)
-	}
-	m.mu.Unlock()
-	next, busy := botEngineMaxSleep, map[string]botBusyTurn{}
-	for _, chat := range chats {
-		turnID, ran := s.runningTurn(chat)
-		if turnID == "" {
-			continue
-		}
-		turn := m.engine.busy[chat]
-		if turn.turnID != turnID {
-			turn = botBusyTurn{turnID, botBusyAfter}
-		}
-		if ran >= turn.due {
-			turn.due = ran + botBusyAgain
-			if !s.WaitsOnUser(chat) {
-				_, _ = s.sendInternalSteer(chat, botBusyNote)
-			}
-		}
-		busy[chat] = turn
-		next = min(next, turn.due-ran)
-	}
-	m.engine.busy = busy
-	return next
-}
+// botSteerNote goes to the bot with a message that finds it in a turn.
+const botSteerNote = "The user wrote this while your turn was running. It is part of this turn now."
 
 // errForkedBot refuses a copy of a bot's chat. The copy would take itself for
 // the bot, in the middle of what the bot was doing, without a bot's tools.

@@ -13,14 +13,17 @@ import (
 
 // Routine limits.
 const (
-	MaxBotRoutines              = 50
-	MaxBotRoutineNameRunes      = 80
-	MaxBotRoutineInstruction    = 16 * 1024 // bytes
-	MaxBotTriggers              = 8
-	MaxBotWatchesPerRoutine     = 3
-	MaxBotWatchedPages          = 5 // across all bots
-	MaxBotTriggerTextRunes      = 300
-	MinBotScheduleEveryMinutes  = 5
+	MaxBotRoutines           = 50
+	MaxBotRoutineNameRunes   = 80
+	MaxBotRoutineInstruction = 16 * 1024 // bytes
+	MaxBotTriggers           = 8
+	MaxBotWatchesPerRoutine  = 3
+	MaxBotWatchedPages       = 5 // across all bots
+	MaxBotTriggerTextRunes   = 300
+	// MinBotScheduleEveryMinutes is how often time alone may start a routine.
+	// What has to look more often is a watch or an event of Kong, which Kong
+	// checks without a model and which start the routine only on a change.
+	MinBotScheduleEveryMinutes  = 60
 	MinBotWatchCommandMinutes   = 5
 	MinBotWatchPageMinutes      = 15
 	DefaultBotWatchEveryMinutes = 10
@@ -107,6 +110,13 @@ func (t BotTrigger) Schedule() ScheduledTaskSchedule {
 	}
 }
 
+func (t BotTrigger) clone() BotTrigger {
+	t.Weekdays = slices.Clone(t.Weekdays)
+	t.Events = slices.Clone(t.Events)
+	t.AppInput = maps.Clone(t.AppInput)
+	return t
+}
+
 // BotRoutine is a saved instruction a bot runs on its own.
 type BotRoutine struct {
 	ID          string       `json:"id"`
@@ -123,9 +133,7 @@ type BotRoutine struct {
 func (r BotRoutine) Clone() BotRoutine {
 	r.Triggers = slices.Clone(r.Triggers)
 	for i := range r.Triggers {
-		r.Triggers[i].Weekdays = slices.Clone(r.Triggers[i].Weekdays)
-		r.Triggers[i].Events = slices.Clone(r.Triggers[i].Events)
-		r.Triggers[i].AppInput = maps.Clone(r.Triggers[i].AppInput)
+		r.Triggers[i] = r.Triggers[i].clone()
 	}
 	return r
 }
@@ -362,7 +370,7 @@ func validateBotTrigger(t BotTrigger) (BotTrigger, error) {
 		if t.EveryMinutes != 0 {
 			set++
 			if t.EveryMinutes < MinBotScheduleEveryMinutes {
-				return bad("every_minutes", fmt.Sprintf("at least %d", MinBotScheduleEveryMinutes))
+				return bad("every_minutes", fmt.Sprintf("at least %d for a schedule. To look more often, use a watch of what it looks at (a command, a page, or an app) or an event of Kong: Kong checks those without a model, and they start the routine only when something changed", MinBotScheduleEveryMinutes))
 			}
 			clean.EveryMinutes = t.EveryMinutes
 		}

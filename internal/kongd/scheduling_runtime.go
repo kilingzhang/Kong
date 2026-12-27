@@ -212,12 +212,26 @@ func registerBuiltInControlTools(
 }
 
 func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module, orcMod *orchestrator.Module) {
-	_ = gw.SetToolHandler(ctrlmcp.ToolBotReport, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		if err := svc.RecordBotReport(caller.SessionID, args); err != nil {
-			return nil, err
-		}
-		return json.RawMessage(`{"ok":true}`), nil
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotSay, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotSay(ctx, caller.SessionID, args)
 	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotWork, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotWork(ctx, caller.SessionID, args)
+	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotGlance, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotGlance(ctx, caller.SessionID, args)
+	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotRecall, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotRecall(ctx, caller.SessionID, args)
+	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotKeep, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotKeep(ctx, caller.SessionID, args)
+	})
+	// Every Kong tool call of a bot begins after the place it last read to and
+	// carries what the user did about its subjects; glance reads through the
+	// handlers of the helpers' tools.
+	gw.SetBotToolWrap(svc.BotToolCall)
+	svc.SetBotInnerTool(gw.ReadForBot)
 	_ = gw.SetToolHandler(ctrlmcp.ToolBotRoutine, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleBotRoutine(ctx, caller.SessionID, args)
 	})
@@ -233,8 +247,8 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 	registerBotLifeTool(gw, svc)
 	registerBotPhotoTool(gw, svc)
 	registerBotVoiceTool(gw, svc)
-	_ = gw.SetToolHandler(ctrlmcp.ToolBotOffer, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return svc.HandleBotOffer(caller.SessionID, args)
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotOffer, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotOffer(ctx, caller.SessionID, args)
 	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolBotApps, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleBotApps(ctx, caller.SessionID, args)

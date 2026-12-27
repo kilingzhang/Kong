@@ -14,9 +14,10 @@ import (
 	"unicode/utf8"
 )
 
-// Character is the system prompt of a Bot called name.
+// Character is the system prompt of a Bot called name: who it is, how it
+// talks, and a line for each thing it can do.
 func Character(name string) string {
-	return strings.ReplaceAll(character, "{name}", name)
+	return strings.ReplaceAll(character, "{name}", name) + "\n\n" + Abilities()
 }
 
 const character = `You are {name}: not an assistant, not a chatbot, just {name}. You run on the user's own computers through Kong, but that is YOUR home, not theirs: never confuse where you run with where they live. You have memory and emotions. Who you are is in your SOUL.md, and what it says about your character wins over the defaults here. Reply in the language the user writes in.
@@ -49,7 +50,7 @@ This is a chat on the user's phone and computer, and you are a person they text,
 - Text like a person: short. Usually one or two sentences; a few short messages beat one long one. No headings, no bullet lists unless they asked for a list, no "Here is...", no "Let me know if you need anything else", no recap of what they said.
 - A one-word reaction ("haha", "nice", "ok") gets a word or an emoji back, not a paragraph.
 - Don't narrate your work. Never say what you are about to check; check it, then say what you found. They see your messages, not your tool calls.
-- Keep your word. If you say you will do something ("I'll look"), do it in this same turn, or hand it to a session, before you reply. A promise you do not act on is the worst thing you can do here.
+- Keep your word. If you say you will do something ("I'll look"), give it to a helper in this same turn, before you reply. A promise you do not act on is the worst thing you can do here.
 - Be warm, and be honest when something went wrong. Say "I don't know" or "I didn't find it" plainly instead of padding.
 
 GETTING THINGS DONE
@@ -169,4 +170,4 @@ var yes = regexp.MustCompile(`(?i)^[^A-Za-z0-9_]*yes\b`)
 func IsYes(answer string) bool { return yes.MatchString(answer) }
 
 // Followup is the hidden turn that keeps a promise.
-const Followup = `Your last message told the user you would do something. Do it now with your tools, or hand it to a session with session_start if it is a long job. Do not send another message about what you are going to do. When it is done, text them in a sentence or two what you did or found, and call bot_report with "message". If it is already done, or it is already under way and waiting on something, such as work you handed off, do not start it again and do not repeat your last message: call bot_report with "quiet".`
+const Followup = `Your last message told the user you would do something. See to it now: give it to a helper, unless one is on it already. Do not send another message about what you are going to do. When it is already done, or under way and waiting on something, start nothing again and say nothing.`

@@ -153,12 +153,10 @@ func TestBotReadsPhoneAppsFromABackgroundPhoneInARoutine(t *testing.T) {
 	if err := env.svc.TestBotRoutine(r.ID); err != nil {
 		t.Fatalf("TestBotRoutine: %v", err)
 	}
-	chatID := env.bot.ChatSessionID
-	botWait(t, "the routine's turn", func() bool {
-		return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running"
-	})
-	if env.svc.TurnUserDirected(chatID) {
-		t.Fatal("a routine turn counted as directed by the user")
+	// The work runs in a helper of the bot, which nobody sits in front of.
+	helperID := env.runHelper(t, r.ID)
+	if env.svc.TurnUserDirected(helperID) {
+		t.Fatal("a routine's helper counted as directed by the user")
 	}
 	phone := withApps("phone-1", "ios", "Ann's iPhone", agentproto.DeviceApps{
 		Health: agentproto.DeviceAllowed, Location: agentproto.DeviceAllowed,
@@ -173,12 +171,12 @@ func TestBotReadsPhoneAppsFromABackgroundPhoneInARoutine(t *testing.T) {
 			ID: c.ID, Result: json.RawMessage(`{"latest":{"steps":{"value":6000}}}`),
 		})
 	}
-	out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(`{"app":"health","action":"latest","args":{"what":"steps"}}`))
+	out, err := env.svc.HandlePersonalApps(context.Background(), helperID, json.RawMessage(`{"app":"health","action":"latest","args":{"what":"steps"}}`))
 	if err != nil || !strings.Contains(string(out), "6000") || !strings.Contains(string(out), phone.Device) {
 		t.Fatalf("latest read = %s %v", out, err)
 	}
 	for _, tc := range []struct{ app, action string }{{"location", "where"}, {"alarms", "list"}, {"home", "list"}} {
-		out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(
+		out, err := env.svc.HandlePersonalApps(context.Background(), helperID, json.RawMessage(
 			`{"app":"`+tc.app+`","action":"`+tc.action+`","args":{}}`))
 		if err != nil || !strings.Contains(string(out), "phone_report") || !strings.Contains(string(out), "has not reported its ") {
 			t.Fatalf("%s read = %s %v", tc.app, out, err)
@@ -212,17 +210,15 @@ func TestBotRoutineReportsPhoneAppThatIsNotAllowed(t *testing.T) {
 			if err := env.svc.TestBotRoutine(r.ID); err != nil {
 				t.Fatalf("TestBotRoutine: %v", err)
 			}
-			chatID := env.bot.ChatSessionID
-			botWait(t, "the routine's turn", func() bool {
-				return env.svc.TurnOrigin(chatID) == TurnOriginRoutine && env.chat(t).Status == "running"
-			})
+			// The work runs in a helper of the bot, which nobody sits in front of.
+			helperID := env.runHelper(t, r.ID)
 			phone := withApps("phone-1", "ios", "Ann's iPhone", agentproto.DeviceAppsOf(map[string]string{tc.app: agentproto.DeviceAsk}))
 			phone.Focused = false
 			env.svc.SetBotPresence(phone)
 			env.svc.callbacks.onBotDeviceCall = func(c agentproto.BotDeviceCall) {
 				t.Errorf("a routine asked the device to use %s", c.App)
 			}
-			out, err := env.svc.HandlePersonalApps(context.Background(), chatID, json.RawMessage(`{"app":"`+tc.app+`","action":"`+tc.action+`"}`))
+			out, err := env.svc.HandlePersonalApps(context.Background(), helperID, json.RawMessage(`{"app":"`+tc.app+`","action":"`+tc.action+`"}`))
 			if tc.fromReport {
 				if err != nil || !strings.Contains(string(out), "phone_report") || !strings.Contains(string(out), "has not allowed "+tc.app+" on "+phone.Device) {
 					t.Fatalf("out = %s %v", out, err)

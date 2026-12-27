@@ -3,14 +3,16 @@
 package agentsvc
 
 import (
+	"context"
 	"slices"
 
 	"kong/internal/agentproto"
 )
 
-// A turn that a routine, a check-in, or Kong started in a bot's chat can be
-// cut off when Kong stops. The bot then gets what started the turn once more
-// and goes on, so nobody has to write "Continue" in the user's name.
+// A turn that a check-in or Kong started in a bot's chat can be cut off when
+// Kong stops. The bot then gets what started the turn once more and goes on,
+// so nobody has to write "Continue" in the user's name. A helper that was
+// cut off goes on once in the same way.
 
 // botOwnTurn is such a turn, kept while it runs.
 type botOwnTurn struct {
@@ -114,15 +116,69 @@ func (s *Service) findCutBotTurns() {
 	m.mu.Unlock()
 }
 
-// goesOnLocked reports whether a routine run belongs to a turn that goes on
-// after the restart. Callers hold m.mu.
-func (m *botManager) goesOnLocked(runID string) bool {
-	for _, turn := range m.engine.cut {
-		if slices.Contains(turnRefsForPrompt(turn.Prompt), runID) {
-			return true
+// findCutHelpers sets aside the helpers that Kong cut off when it stopped.
+// Each goes on once, in its own session, where what it had done still
+// stands. One that was cut off before counts as lost, and its bot hears so.
+func (s *Service) findCutHelpers() {
+	m := s.bots
+	m.mu.Lock()
+	var ids []string
+	for id, job := range m.meta.Jobs {
+		if job.Helper {
+			ids = append(ids, id)
 		}
 	}
-	return false
+	m.mu.Unlock()
+	var cut []string
+	for _, id := range ids {
+		if sess, _, ok := s.store.FindSession(id); ok && (sess.InterruptedByRestart || sess.LastError == errTurnStartLostToRestart) {
+			cut = append(cut, id)
+		}
+	}
+	if len(cut) == 0 {
+		return
+	}
+	m.mu.Lock()
+	for _, id := range cut {
+		job := m.meta.Jobs[id]
+		if job.Again {
+			m.engine.lostHelpers = append(m.engine.lostHelpers, id)
+			continue
+		}
+		job.Again = true
+		m.engine.cutHelpers = append(m.engine.cutHelpers, id)
+	}
+	goOn := slices.Clone(m.engine.cutHelpers)
+	s.saveBotsNoteLocked("helper")
+	m.mu.Unlock()
+	for _, id := range goOn {
+		s.consumeRestartInterruption(id)
+	}
+}
+
+// goOnWithCutHelpers tells the helpers a restart cut off to go on, and the
+// bots of those that were cut off twice that their work is lost.
+func (s *Service) goOnWithCutHelpers() {
+	m := s.bots
+	m.mu.Lock()
+	cut, lost := m.engine.cutHelpers, m.engine.lostHelpers
+	m.engine.cutHelpers, m.engine.lostHelpers = nil, nil
+	m.mu.Unlock()
+	for _, id := range lost {
+		s.triggerSessionWakeOnDone(id, workLost, agentproto.BotRunErrRestart)
+	}
+	prompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+		Kind: agentproto.TurnItemSourceSchedulerRelay, Status: "completed", Title: "Kong restarted", Body: botGoOnNote,
+	})
+	for _, id := range cut {
+		m.wg.Go(func() {
+			ctx, cancel := context.WithTimeout(m.ctx, scheduledTaskDispatchTimeout)
+			defer cancel()
+			if _, _, _, _, err := s.deliverSystemEventTurn(ctx, id, prompt, agentproto.TurnOptions{}, false, nil); err != nil {
+				s.triggerSessionWakeOnDone(id, workLost, firstLine(err.Error()))
+			}
+		})
+	}
 }
 
 // goOnWithCutTurns gives the bots back the turns a restart cut off.
@@ -142,7 +198,6 @@ func (s *Service) goOnWithCutTurns() {
 			s.hideCutBotTurn(chatID, turn.TurnID)
 			if err := s.deliverToBotChat(chatID, turn.Prompt, botGoOnNote); err != nil {
 				s.noteBotTurnEnded(chatID, "")
-				s.finishBotRuns(turnRefsForPrompt(turn.Prompt), agentproto.BotRunFailed, firstLine(err.Error()), "")
 			}
 		}()
 	}

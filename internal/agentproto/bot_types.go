@@ -3,8 +3,10 @@ package agentproto
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -26,17 +28,17 @@ const (
 	BotStateQuiet    = "quiet"
 )
 
-// How an automated turn ends (bot_report).
+// How an automated turn ends, read from its say calls.
 const (
 	BotReportQuiet    = "quiet"
 	BotReportMessage  = "message"
 	BotReportNeedsYou = "needs_you"
 )
 
-// MaxBotReportTextBytes caps the message a bot_report call carries.
+// MaxBotReportTextBytes caps the message a say call carries.
 const MaxBotReportTextBytes = 16 * 1024
 
-// BotReport is the bot_report tool input: how an automated turn ends. Quiet
+// BotReport is how an automated turn of a bot ended, read from its say calls. Quiet
 // hides the turn; the others show Text, or the turn's last message when Text
 // is empty, as a normal message of the bot.
 type BotReport struct {
@@ -108,6 +110,11 @@ type BotEventDetail struct {
 	Status string `json:"status,omitempty"` // BotReportQuiet | BotReportMessage | BotReportNeedsYou
 	Text   string `json:"text,omitempty"`   // the message to show instead of the turn's last one
 	Quote  string `json:"quote,omitempty"`  // the user's message it answers, when others came after that
+	// SayingID names the bot's decision to say this of its own accord, so the
+	// user can ask why now, and call it useful or not needed.
+	SayingID string `json:"saying_id,omitempty"`
+	// Why is the reason it gave for saying this now.
+	Why string `json:"why,omitempty"`
 	// The routine whose run the report ends, if any.
 	RoutineID   string `json:"routine_id,omitempty"`
 	RoutineName string `json:"routine_name,omitempty"`
@@ -173,9 +180,99 @@ type Bot struct {
 	// is in answer to a voice message.
 	Voice string `json:"voice,omitempty"`
 	// CheckIn is when the bot looks after its user on its own.
-	CheckIn   BotCheckIn `json:"check_in,omitzero"`
-	CreatedAt int64      `json:"created_at"`
-	UpdatedAt int64      `json:"updated_at"`
+	CheckIn BotCheckIn `json:"check_in,omitzero"`
+	// TalkEffort is how hard the bot thinks while it talks. Empty is low: what
+	// takes thought goes to a helper, which uses the effort of the bot's agent.
+	TalkEffort string `json:"talk_effort,omitempty"`
+	// OwnEffort is how hard its helpers think at work no message of the user
+	// asked for: routines, and what it begins of its own accord. Empty is
+	// medium; BotOwnEffortAgent is the effort of the bot's agent.
+	OwnEffort string `json:"own_effort,omitempty"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+// BotTalkEffortDefault is the effort a bot talks with when none is set.
+const BotTalkEffortDefault = "low"
+
+// BotTalkEfforts are the efforts a bot can talk with.
+var BotTalkEfforts = []string{"low", "medium", "high"}
+
+// TalkingEffort is the effort the bot talks with.
+func (b Bot) TalkingEffort() string {
+	if e := strings.ToLower(strings.TrimSpace(b.TalkEffort)); e != "" {
+		return e
+	}
+	return BotTalkEffortDefault
+}
+
+// BotOwnEffortDefault is the effort of work nobody asked for when none is
+// set, and BotOwnEffortAgent the setting that leaves it at the effort of the
+// bot's agent.
+const (
+	BotOwnEffortDefault = "medium"
+	BotOwnEffortAgent   = "agent"
+)
+
+// BotOwnEfforts are the settings of the effort of work nobody asked for.
+var BotOwnEfforts = []string{"low", "medium", "high", BotOwnEffortAgent}
+
+// botEffortRank orders the efforts every agent knows. One it does not hold,
+// such as the highest of a single agent, counts as above them all.
+var botEffortRank = map[string]int{"none": 1, "minimal": 2, "low": 3, "medium": 4, "high": 5}
+
+// OwnWorkEffort is the effort of a helper that works at what no message of
+// the user asked for, given the effort of the bot's agent. It is never above
+// that: the setting saves work, it does not add any. Empty leaves the effort
+// to the agent.
+func (b Bot) OwnWorkEffort(agentEffort string) string {
+	agentEffort = strings.ToLower(strings.TrimSpace(agentEffort))
+	own := strings.ToLower(strings.TrimSpace(b.OwnEffort))
+	if own == "" {
+		own = BotOwnEffortDefault
+	}
+	if own == BotOwnEffortAgent {
+		return agentEffort
+	}
+	if rank, known := botEffortRank[agentEffort]; known && rank < botEffortRank[own] {
+		return agentEffort
+	}
+	return own
+}
+
+// FitEffort is want as one of the efforts a model has, listed from least to
+// most: itself when the model has it, else the next the model has above it,
+// else the next below, and never one that comes after limit in the list.
+// A model that lists none takes want as it is. Some models have no medium.
+func FitEffort(supported []string, want, limit string) string {
+	if want == "" || len(supported) == 0 || slices.Contains(supported, want) {
+		return want
+	}
+	last := slices.Index(supported, limit)
+	if last < 0 {
+		last = len(supported) - 1
+	}
+	wanted, known := botEffortRank[want]
+	if !known {
+		return limit
+	}
+	above, below := "", ""
+	for _, e := range supported[:last+1] {
+		rank, known := botEffortRank[e]
+		switch {
+		case !known:
+		case rank > wanted && (above == "" || rank < botEffortRank[above]):
+			above = e
+		case rank < wanted && (below == "" || rank > botEffortRank[below]):
+			below = e
+		}
+	}
+	for _, e := range []string{above, below, limit} {
+		if e != "" {
+			return e
+		}
+	}
+	return want
 }
 
 // HasLife reports whether the bot has a life of its own.
@@ -295,6 +392,14 @@ type BotUpsertInput struct {
 	// Profile is the engine, model, and effort of the bot's chat. A new bot
 	// without one starts on the primary bot's, or on the first installed engine.
 	Profile *ExecutionProfile `json:"profile,omitempty"`
+	// TalkEffort is how hard the bot thinks while it talks: low, medium, or
+	// high. Empty goes back to low. Its helpers keep the effort of Profile.
+	TalkEffort *string `json:"talk_effort,omitempty"`
+	// OwnEffort is how hard its helpers think at routines and at what the bot
+	// begins of its own accord: low, medium, high, or agent for the effort of
+	// Profile. Empty goes back to medium. Work a message of the user asked for
+	// keeps the effort of Profile.
+	OwnEffort *string `json:"own_effort,omitempty"`
 }
 
 // BotPlace is where a bot sits in the sidebar.
@@ -336,25 +441,54 @@ type BotSettingsInput struct {
 	TimeZone *string `json:"time_zone,omitempty"`
 }
 
-// What bot usage is counted under.
+// ModelUse is what model calls used: how many there were, and their tokens.
+// Input counts what was read from the cache too. Input, Cached, and Output are
+// 0 where the engine does not say.
+type ModelUse struct {
+	Calls  int64 `json:"calls,omitempty"`
+	Tokens int64 `json:"tokens,omitempty"`
+	Input  int64 `json:"input,omitempty"`
+	Cached int64 `json:"cached,omitempty"`
+	Output int64 `json:"output,omitempty"`
+}
+
+// Plus adds what other model calls used.
+func (u ModelUse) Plus(o ModelUse) ModelUse {
+	return ModelUse{Calls: u.Calls + o.Calls, Tokens: u.Tokens + o.Tokens, Input: u.Input + o.Input, Cached: u.Cached + o.Cached, Output: u.Output + o.Output}
+}
+
+// Who used a bot's tokens. Every model call of a bot has one owner.
 const (
-	BotUsageChat    = "chat"
-	BotUsageRoutine = "routine"
-	BotUsageCheckIn = "check_in"
-	BotUsageWork    = "work" // sessions the bot started
+	BotUsageTalk     = "talk"       // turns of its chat that the user started
+	BotUsageWork     = "work"       // helpers the user's messages led to
+	BotUsageRoutine  = "routine"    // helpers of a routine; Owner names the routine
+	BotUsageOnItsOwn = "on_its_own" // check-ins, news, and promises
+	BotUsageClerk    = "clerk"      // single questions beside the conversation
+	BotUsageReview   = "review"     // the engine's own review of commands
 )
 
-// BotUsageInput asks for the last Days days of usage (1 to 30; 0 means 7).
+// BotUsageKinds lists the owners in the order they are shown.
+var BotUsageKinds = []string{BotUsageTalk, BotUsageWork, BotUsageRoutine, BotUsageOnItsOwn, BotUsageClerk, BotUsageReview}
+
+// BotUsageInput asks for the last Days days of usage (1 to 90; 0 means 7).
 type BotUsageInput struct {
 	Days int `json:"days,omitempty"`
 }
 
-// BotUsageRow is one bot's tokens from one source on one day.
+// BotUsageRow is what one owner used of one bot's tokens on one day.
 type BotUsageRow struct {
-	Day    string `json:"day"` // "YYYY-MM-DD" in the bots' time zone
-	BotID  string `json:"bot_id"`
-	Source string `json:"source"`
-	Tokens int64  `json:"tokens"`
+	Day   string `json:"day"` // "YYYY-MM-DD" in the bots' time zone
+	BotID string `json:"bot_id"`
+	Kind  string `json:"kind"`
+	// Owner is the routine of a BotUsageRoutine row, with its name while it exists.
+	Owner     string `json:"owner,omitempty"`
+	OwnerName string `json:"owner_name,omitempty"`
+	Calls     int64  `json:"calls"` // model calls
+	Tokens    int64  `json:"tokens"`
+	// Input, Cached, and Output are 0 where the engine does not say.
+	Input  int64 `json:"input,omitempty"`
+	Cached int64 `json:"cached,omitempty"`
+	Output int64 `json:"output,omitempty"`
 }
 
 // BotUsageResult is the agent.bots.usage result. Days lists every day asked
@@ -442,3 +576,161 @@ const BotWorkspaceDir = "workspace"
 
 // BotFileNames lists a bot's files in the order it reads them and the user sees them.
 var BotFileNames = []string{BotFileAgents, BotFileSoul, BotFileIdentity, BotFileUser, BotFileMemory, BotFileHeartbeat, BotFileBootstrap}
+
+// BotSay is a bot's decision about something it was not just asked: whether
+// the user hears of it, and when.
+type BotSay struct {
+	Decision string `json:"decision"`
+	Text     string `json:"text,omitempty"`
+	// Subject is what it is about, as kind:id.
+	Subject  string `json:"subject,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	At       string `json:"at,omitempty"`     // later: a time
+	Moment   string `json:"moment,omitempty"` // later: one of BotMoments, instead of a time
+	NeedsYou bool   `json:"needs_you,omitempty"`
+}
+
+// What a bot decides with say.
+const (
+	BotSayNothing = "nothing"
+	BotSayNow     = "now"
+	BotSayLater   = "later"
+)
+
+// Moments a message can wait for.
+const (
+	BotMomentBreak   = "break"    // a pause in what the user is doing
+	BotMomentAway    = "away"     // they have left their computers
+	BotMomentCheckIn = "check_in" // the bot's next check-in
+)
+
+// BotMoments lists the moments a message can wait for.
+var BotMoments = []string{BotMomentBreak, BotMomentAway, BotMomentCheckIn}
+
+// How a saying stands.
+const (
+	BotSayingUnsaid = "unsaid" // the bot decided to say nothing
+	BotSayingHeld   = "held"   // it waits for its moment
+	BotSayingSaid   = "said"
+	BotSayingBack   = "back" // the user got there first, and it went back to its author
+)
+
+// How the user took what a bot said unasked.
+const (
+	BotTakenOpened   = "opened"
+	BotTakenAnswered = "answered"
+	BotTakenActed    = "acted"
+	BotTakenPutAway  = "put_away"
+	BotTakenLeft     = "left"
+	BotTakenUseful   = "useful"
+	BotTakenUnneeded = "not_needed"
+)
+
+const maxBotSayRunes = 16384
+
+// NormalizeBotSay trims a say call and checks it. dueMs is when a later one
+// is due by its time, 0 when it waits for a moment.
+func NormalizeBotSay(in BotSay, now time.Time) (out BotSay, dueMs int64, err error) {
+	out = BotSay{
+		Decision: strings.ToLower(strings.TrimSpace(in.Decision)),
+		Text:     strings.TrimSpace(in.Text),
+		Subject:  TruncateRunes(strings.TrimSpace(in.Subject), 200),
+		Reason:   TruncateRunes(strings.Join(strings.Fields(in.Reason), " "), 300),
+		NeedsYou: in.NeedsYou,
+	}
+	switch out.Decision {
+	case BotSayNothing:
+		out.Text, out.NeedsYou = "", false
+		return out, 0, nil
+	case BotSayNow, BotSayLater:
+	default:
+		return out, 0, errors.New("decision is nothing, now, or later")
+	}
+	if out.Text == "" {
+		return out, 0, errors.New("give the text the user is to read")
+	}
+	if utf8.RuneCountInString(out.Text) > maxBotSayRunes {
+		return out, 0, errors.New("the text is too long")
+	}
+	if out.Decision == BotSayNow {
+		return out, 0, nil
+	}
+	if at := strings.TrimSpace(in.At); at != "" {
+		t, perr := time.Parse(time.RFC3339, at)
+		if perr != nil {
+			return out, 0, errors.New("at is a date and time with its offset, such as 2027-01-31T09:00:00+01:00")
+		}
+		if !t.After(now) {
+			return out, 0, errors.New("at is in the past. Use now, or a later time")
+		}
+		out.At = t.Format(time.RFC3339)
+		return out, t.UnixMilli(), nil
+	}
+	out.Moment = strings.ToLower(strings.TrimSpace(in.Moment))
+	if !slices.Contains(BotMoments, out.Moment) {
+		return out, 0, errors.New("later needs at, or a moment: break, away, or check_in")
+	}
+	return out, 0, nil
+}
+
+// BotHelper is what a session knows when a bot gave it work: a helper does
+// what the bot, which only talks, does not (docs/specs/bot-runtime.md,
+// section 5).
+type BotHelper struct {
+	// Task is the job as the bot put it, cut for lists.
+	Task string `json:"task,omitempty"`
+	// About says in a few words what it is about, for the user.
+	About string `json:"about,omitempty"`
+	// Answer is where its last message goes: to the user as it is, to the bot,
+	// or to nobody when no one asked for the work and it speaks with say.
+	Answer string `json:"answer,omitempty"`
+	// After names the helpers it waited for.
+	After []string `json:"after,omitempty"`
+	// RoutineID and RunID are the routine and the run it works for.
+	RoutineID string `json:"routine_id,omitempty"`
+	RunID     string `json:"run_id,omitempty"`
+	// ForUser says the user asked for the work, so it may ask them for what
+	// it needs as a turn of their own may. Work nobody asked for reports what
+	// is missing instead: nobody sits there to answer a card.
+	ForUser bool `json:"for_user,omitempty"`
+	// Was is the ID it waited with before it had a session, by which helpers
+	// that come after it know it. Quote is the user's message it is for.
+	Was   string `json:"was,omitempty"`
+	Quote string `json:"quote,omitempty"`
+	// Subjects are what it has read about, as kind:id, newest last. What the
+	// user does about one of them reaches it while it works.
+	Subjects []string `json:"subjects,omitempty"`
+	// Places are how far it has read each source, by source. They become the
+	// reader's places when it ends well, so what a helper read before it
+	// failed is read again by the next one.
+	Places map[string]BotReadMark `json:"places,omitempty"`
+}
+
+// BotReadMark is how far a reader has read one source, and when it read it.
+type BotReadMark struct {
+	Mark string `json:"mark"`
+	AtMs int64  `json:"at_ms,omitempty"`
+}
+
+// MaxBotHelperPlaces is how many sources a helper keeps a place in.
+const MaxBotHelperPlaces = 200
+
+// Where a helper's last message goes.
+const (
+	BotHelperAnswerUser = "user"
+	BotHelperAnswerBot  = "me"
+	BotHelperAnswerNone = "none"
+)
+
+// MaxBotHelperSubjects is how many subjects a helper keeps.
+const MaxBotHelperSubjects = 60
+
+// Clone copies a helper record.
+func (h *BotHelper) Clone() *BotHelper {
+	if h == nil {
+		return nil
+	}
+	cp := *h
+	cp.After, cp.Subjects, cp.Places = slices.Clone(h.After), slices.Clone(h.Subjects), maps.Clone(h.Places)
+	return &cp
+}

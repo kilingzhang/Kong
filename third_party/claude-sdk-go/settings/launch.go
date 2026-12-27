@@ -35,12 +35,15 @@ type LaunchParams struct {
 	ProjectSettings map[string]any
 	// SettingsWithheld tells that Cwd does not show the project's settings
 	// files, so nobody has to look for them there.
-	SettingsWithheld      bool
-	CustomModels          []string
-	RuntimeMode           string
-	BypassAvailability    BypassAvailability
-	AllowedTools          []string
-	DisallowedTools       []string
+	SettingsWithheld   bool
+	CustomModels       []string
+	RuntimeMode        string
+	BypassAvailability BypassAvailability
+	AllowedTools       []string
+	DisallowedTools    []string
+	// NoBuiltinTools starts the CLI without its own tools: no shell, files,
+	// or web. The tools of its MCP servers stay.
+	NoBuiltinTools        bool
 	AdditionalDirs        []string
 	PluginDirs            []string
 	SessionID             string
@@ -227,6 +230,9 @@ func BuildLaunchSpec(p LaunchParams) transport.LaunchSpec {
 	}
 	if p.ForkSession {
 		args = append(args, "--fork-session")
+	}
+	if p.NoBuiltinTools {
+		args = append(args, "--tools", "")
 	}
 	if len(p.AllowedTools) > 0 {
 		args = append(args, "--allowedTools", strings.Join(p.AllowedTools, ","))

@@ -438,6 +438,7 @@ func (s *Service) buildTurnOutcome(
 		outcome.AssistantText = shown(s, sessionID, tr.assistantText.String())
 		outcome.Origin, outcome.Refs = tr.direction.origin, tr.direction.refs
 		outcome.TokensUsed = tr.tokensUsed
+		outcome.Use = tr.use.total(s.sessionTokenUsage(sessionID))
 		outcome.ControlSignal = tr.controlSignal
 		outcome.ControlPayload = tr.controlPayload
 		outcome.GoalCompleted = tr.goalCompleted
@@ -874,6 +875,11 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	// even when it matches the live provider exactly, so an older cross-engine
 	// PendingSelection cannot survive and hijack the next automatic turn.
 	prior := sess.EffectiveUserSelection()
+	if sess.IsBotChat() && sess.BotHost == "" {
+		// The turn talks with less effort than the bot works with. A message
+		// into it leaves the effort for working as it is.
+		target.Effort = prior.Effort
+	}
 	s.persistSteerSelection(sess.ID, prior, target, liveEngine)
 	if latest, _, ok := s.store.FindSession(sess.ID); ok {
 		s.retargetQueuedTurnSelection(sess.ID, latest.EffectiveUserSelection(), latest.RuntimeMode)

@@ -81,7 +81,7 @@ func TestCardsNeverStopABot(t *testing.T) {
 	end()
 	waits := []string{"- Signing in to Gmail", "- The secret LINEAR_API_KEY", "- Allowing calendar on Studio", "- Allowing reminders on Studio"}
 	block, _ := e.svc.botTurnBlock(e.chat(t))
-	mustContain(t, "the next turn", block, append(waits, "What waits for the user, each on a card in this chat.")...)
+	mustContain(t, "the next turn", block, append(waits, "What waits for the user, each on a card in this chat:")...)
 
 	// Hours later the user allows both apps with one step.
 	e.later(5 * time.Hour)

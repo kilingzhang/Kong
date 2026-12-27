@@ -587,6 +587,74 @@ func TestSessionWakeRestartGraceRetriesAndWorktreeFailure(t *testing.T) {
 	})
 }
 
+// Between the end of a session's turn and the start of the turn it wakes in
+// the chat that waits for it, the session still counts as at work. A stop of
+// an idle server fell into that gap and cut the answer off
+// (docs/incidents/2026-12-26-an-update-cut-off-a-helpers-answer.md).
+func TestEndOnItsWayCountsAsWork(t *testing.T) {
+	origRetries := sessionWakeRetryDelays
+	t.Cleanup(func() { sessionWakeRetryDelays = origRetries })
+	sessionWakeRetryDelays = []time.Duration{400 * time.Millisecond}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+	drv := &wakeFailFirstDriver{crossEngineSteerMockDriver: &crossEngineSteerMockDriver{name: agentproto.EngineCodex}}
+	drv.failRemaining.Store(1) // the chat that waits does not start at once
+	svc.RegisterDriver(drv)
+	proj, _, err := svc.AddProject("Ending", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	parent, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID, Title: "Waits", Engine: agentproto.EngineCodex, Model: "gpt-5.3-codex", RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession parent: %v", err)
+	}
+	child, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID, Title: "Works", Engine: agentproto.EngineCodex, Model: "gpt-5.3-codex",
+		Lineage: &agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, WakeParentSessionID: parent.ID},
+	})
+	if err != nil {
+		t.Fatalf("CreateSession child: %v", err)
+	}
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("before anything ran, %d sessions count as at work", got)
+	}
+	svc.triggerSessionWakeOnDone(child.ID, "completed", "Done.")
+	// Neither session has a turn now: the first start of the chat failed and
+	// the next try is 400 ms away.
+	if svc.hasActiveOrStartingTurn(parent.ID) || svc.hasActiveOrStartingTurn(child.ID) {
+		t.Fatal("a turn runs, so this test shows nothing")
+	}
+	if _, on := svc.activeSessionIDs(time.Now())[child.ID]; !on {
+		t.Fatal("the session whose end is on its way counts as idle: a stop of the server would lose its answer")
+	}
+	waitUntilWake(t, 3*time.Second, func() bool {
+		drv.mu.Lock()
+		defer drv.mu.Unlock()
+		return len(drv.startedPrompts) == 1
+	}, "the chat that waited never heard of the end")
+	waitUntilWake(t, 3*time.Second, func() bool {
+		_, on := svc.activeSessionIDs(time.Now())[child.ID]
+		return !on
+	}, "the session still counts as at work after its end arrived")
+
+	// The same holds however often the end is held, and a release counts once.
+	a, b := svc.holdEnding(child.ID), svc.holdEnding(child.ID)
+	a()
+	a()
+	if _, on := svc.activeSessionIDs(time.Now())[child.ID]; !on {
+		t.Fatal("one release ended two holds")
+	}
+	b()
+	if _, on := svc.activeSessionIDs(time.Now())[child.ID]; on {
+		t.Fatal("the session counts as at work with no end on its way")
+	}
+}
+
 func TestAutomatedTurnsSkipTranslation(t *testing.T) {
 	svc, err := New(Options{StateDir: t.TempDir()})
 	if err != nil {

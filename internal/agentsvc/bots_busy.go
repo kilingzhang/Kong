@@ -422,8 +422,8 @@ func (s *Service) dealWithLateMessage(b agentproto.Bot, h *botHeld, why string) 
 	if h.Said != "" {
 		body += "\n\nYou told them on the side:\n" + h.Said
 	}
-	body += "\n\nIf you have dealt with it already, call bot_report with \"quiet\". Otherwise deal with it now, then text them and call bot_report with \"message\"."
-	return s.wakeBot(b, "Follow up", body)
+	body += "\n\nIf you have dealt with it already, call say with \"nothing\". Otherwise deal with it now and answer them."
+	return s.wakeBot(b, wakeFollowUp, body)
 }
 
 // goOnWithHeldMessages has the bots deal with the messages that were being

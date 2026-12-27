@@ -906,6 +906,28 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("expected restoring window to clear unread on active s1, got %+v", cur)
 	}
 
+	// A chat on a screen nobody sits at is read by nobody. It is read once
+	// somebody returns.
+	idle := 10 * time.Minute
+	a.subsystems.botNotices.idleTime = func() time.Duration { return idle }
+	a.chatCtrl().SetAgentSessionStatus(s1.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(s1.ID, "idle", "")
+	a.chatCtrl().MarkVisibleActiveSessionRead()
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || !cur.HasUnread {
+		t.Fatalf("expected an empty screen not to clear unread on active s1, got %+v", cur)
+	}
+	if got := a.chatCtrl().VisibleChatID(); got != "" {
+		t.Fatalf("with nobody at the computer the chat in front = %q", got)
+	}
+	idle = 0
+	a.subsystems.botNotices.started = true
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	a.subsystems.botNotices.started, a.subsystems.botNotices.idleTime = false, nil
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || cur.HasUnread {
+		t.Fatalf("expected coming back to the computer to clear unread on active s1, got %+v", cur)
+	}
+
 	clk := tt.Now().Add(-36 * time.Hour)
 	svcOld, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(t.TempDir(), "state"),

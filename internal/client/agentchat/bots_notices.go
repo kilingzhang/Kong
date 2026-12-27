@@ -25,6 +25,15 @@ type BotPresence struct {
 	InUse         bool
 	Idle          time.Duration
 	Language      string // the language tag the app shows
+	// Device is this device's name, and Here says somebody is at it, whether
+	// or not it may notify.
+	Device string
+	Here   bool
+	// Front is what the chat in front is about, written for the computer it
+	// lives on. A bot's chat needs none: its bot is named instead.
+	Front agentproto.UserFront
+	// Pace is how steadily the user types and clicks, a UserPace value.
+	Pace int
 }
 
 type sentBotPresence struct {
@@ -67,9 +76,16 @@ func (c *BotsController) ReportPresence(now time.Time, p BotPresence) {
 			delete(c.notices.sent, sid)
 			continue
 		}
-		in := agentproto.BotPresenceInput{ClientID: c.notices.clientID, Platform: runtime.GOOS, Focused: p.Focused, InUse: p.InUse, Language: p.Language}
+		in := agentproto.BotPresenceInput{
+			ClientID: c.notices.clientID, Platform: runtime.GOOS, Focused: p.Focused, InUse: p.InUse, Language: p.Language,
+			Device: p.Device, Here: p.Here, Pace: p.Pace, Front: p.Front,
+		}
+		in.SameComputer = !in.IsPhone() && sid == localServerID
 		if c.device.apps != (agentproto.DeviceApps{}) {
 			in.Device, in.Apps = c.device.name(), c.device.apps
+		}
+		if watched.ID != "" {
+			in.Front = agentproto.UserFront{Subject: agentproto.Subject(agentproto.SubjectBot, watched.ID), Title: watched.Name, SinceMs: p.Front.SinceMs}
 		}
 		if watched.ServerID == sid {
 			in.BotID = watched.ID

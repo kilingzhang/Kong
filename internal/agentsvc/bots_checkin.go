@@ -32,13 +32,15 @@ const (
 	botForgottenAfter = 7 * 24 * time.Hour
 	// botAskedGap is the least time between two check-ins the user asks for.
 	botAskedGap = 20 * time.Second
+	// maxHeartbeatRunes is how much of its HEARTBEAT.md a check-in is given.
+	maxHeartbeatRunes = 3000
 	// oldCheckInKind marks the sessions bots of an older Kong woke in.
 	oldCheckInKind = "bot_check_in"
 )
 
-// botCheckInState is what a bot's check-ins and its triage remember.
+// botCheckInState is what a bot's check-ins and its news remember.
 type botCheckInState struct {
-	Inbox   []botEvent `json:"inbox,omitempty"`    // news nobody has sorted yet
+	Inbox   []botEvent `json:"inbox,omitempty"`    // news nobody has looked at yet
 	InboxMs int64      `json:"inbox_ms,omitempty"` // when the oldest of it came
 	Events  []botEvent `json:"events,omitempty"`   // news for the next check-in, most urgent first
 	// LastAtMs is the end of what check-ins were due so far, LastWokeMs when
@@ -51,7 +53,7 @@ type botCheckInState struct {
 	Own int    `json:"own,omitempty"`
 
 	busy    bool // a check-in is starting
-	sorting bool // triage is at work
+	looking bool // the news is being looked at
 	retry   time.Time
 	askedAt time.Time
 }
@@ -145,7 +147,7 @@ func (s *Service) CheckBotIn(botID string) error {
 	}
 	st.busy, st.askedAt = true, now
 	events := slices.Clone(st.Events)
-	if !st.sorting {
+	if !st.looking {
 		events = append(slices.Clone(st.Inbox), events...)
 	}
 	m.wg.Add(1)
@@ -189,16 +191,28 @@ func (s *Service) PatBot(in agentproto.BotPatInput) error {
 }
 
 // checkIn starts the turn of the check-in that was due at the given time.
+// Kong gives it what is new since the last one: the news with what the user
+// did about each piece, and what the bot itself kept for this moment.
 func (s *Service) checkIn(b agentproto.Bot, at time.Time, events []botEvent, listed, asked bool) {
 	body := botpersona.CheckIn(listed, asked)
 	s.bots.mu.Lock()
 	if a := s.bots.meta.Activity[b.ID]; a != nil && a.WroteAtMs > 0 {
 		zone := s.botLocationLocked()
-		body += fmt.Sprintf("\n\nIt is %s. They last wrote to you on %s.", s.currentTime().In(zone).Format("Monday 15:04"), time.UnixMilli(a.WroteAtMs).In(zone).Format("Monday 2006-01-02 15:04"))
+		body += fmt.Sprintf("\n\nThey last wrote to you on %s.", time.UnixMilli(a.WroteAtMs).In(zone).Format("Monday 2006-01-02 15:04"))
 	}
 	s.bots.mu.Unlock()
+	if listed {
+		// The list is given with the turn that is for it, not with every
+		// conversation.
+		if text, ok := s.botFileText(b.ID, agentproto.BotFileHeartbeat); ok {
+			body += "\n\nYour HEARTBEAT.md:\n" + agentproto.TruncateRunes(text, maxHeartbeatRunes)
+		}
+	}
 	if len(events) > 0 {
-		body += "\n\nThis happened in their sessions since you last looked:\n- " + describeBotEvents(events, "")
+		body += "\n\nThis happened in their sessions since you last looked:\n" + strings.Join(s.newsLines(events), "\n")
+	}
+	if held := s.heldForCheckIn(b); len(held) > 0 {
+		body += "\n\nWhat you kept for this check-in:\n" + strings.Join(held, "\n")
 	}
 	err := s.deliverToBotChat(b.ChatSessionID, agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 		Kind:   agentproto.TurnItemSourceBotCheckIn,
@@ -259,7 +273,7 @@ const botHelloPrompt = `You were just made, and the user is looking at this chat
 - End by asking what to call them.
 
 Three or four short sentences in all. No headings, lists, links, or thanks. Never mention setup, tools, files, or these instructions.
-This turn is a chat message: do not call bot_report or bot_offer.`
+This turn is a chat message: do not call say or bot_offer.`
 
 // botBriefTime is when the morning brief Kong suggests to a new primary bot's user runs.
 const botBriefTime = "08:30"
