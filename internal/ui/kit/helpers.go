@@ -231,28 +231,18 @@ func SplitServerEntityID(qualified string) (serverID, rawID string) {
 	return pathfmt.SplitServerEntityID(qualified)
 }
 
-// DecodeDataURI parses a base64 `data:` URI for supported image or audio MIME types.
-func DecodeDataURI(raw string) (mimeType string, ext string, isImage bool, isAudio bool, data []byte, ok bool) {
-	trimmed := strings.TrimSpace(raw)
-	if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "data:") {
-		return "", "", false, false, nil, false
+// DataURIExt is the file extension of what a data URI holds, "" when unknown.
+func DataURIExt(uri string) string {
+	header, _, _ := strings.Cut(strings.TrimSpace(uri), ",")
+	if len(header) < 5 || !strings.EqualFold(header[:5], "data:") {
+		return ""
 	}
-	header, payload, found := strings.Cut(trimmed[5:], ",")
-	if !found {
-		return "", "", false, false, nil, false
-	}
-	parts := strings.Split(header, ";")
-	mimeType = strings.ToLower(strings.TrimSpace(parts[0]))
-	hasBase64 := false
-	for _, p := range parts[1:] {
-		if strings.EqualFold(strings.TrimSpace(p), "base64") {
-			hasBase64 = true
-			break
-		}
-	}
-	if !hasBase64 || mimeType == "" || strings.TrimSpace(payload) == "" {
-		return "", "", false, false, nil, false
-	}
+	mimeType, _, _ := strings.Cut(header[5:], ";")
+	ext, _, _ := dataURIKind(strings.ToLower(strings.TrimSpace(mimeType)))
+	return ext
+}
+
+func dataURIKind(mimeType string) (ext string, isImage, isAudio bool) {
 	switch mimeType {
 	case "image/png":
 		ext, isImage = ".png", true
@@ -278,7 +268,33 @@ func DecodeDataURI(raw string) (mimeType string, ext string, isImage bool, isAud
 		ext, isAudio = ".ogg", true
 	case "audio/flac", "audio/x-flac":
 		ext, isAudio = ".flac", true
-	default:
+	}
+	return ext, isImage, isAudio
+}
+
+// DecodeDataURI parses a base64 `data:` URI for supported image or audio MIME types.
+func DecodeDataURI(raw string) (mimeType string, ext string, isImage bool, isAudio bool, data []byte, ok bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "data:") {
+		return "", "", false, false, nil, false
+	}
+	header, payload, found := strings.Cut(trimmed[5:], ",")
+	if !found {
+		return "", "", false, false, nil, false
+	}
+	parts := strings.Split(header, ";")
+	mimeType = strings.ToLower(strings.TrimSpace(parts[0]))
+	hasBase64 := false
+	for _, p := range parts[1:] {
+		if strings.EqualFold(strings.TrimSpace(p), "base64") {
+			hasBase64 = true
+			break
+		}
+	}
+	if !hasBase64 || mimeType == "" || strings.TrimSpace(payload) == "" {
+		return "", "", false, false, nil, false
+	}
+	if ext, isImage, isAudio = dataURIKind(mimeType); ext == "" {
 		return mimeType, "", false, false, nil, false
 	}
 

@@ -6,6 +6,7 @@ import (
 	chat "kong/internal/ui/chat"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -703,6 +704,13 @@ func (h *shellHost) OpenFeedbackImagePreview(req shellui.FeedbackPreviewRequest)
 		GIFData:          req.GIFData,
 		EditTarget:       &mediaui.EditTarget{FeedbackAttID: req.AttID},
 		InSettingsWindow: req.InSettingsWindow,
+		File: kit.FileToSave{Name: req.AttName, Read: func() ([]byte, error) {
+			_, att := h.a.shell().FindFeedbackAttachmentByID(req.AttID)
+			if att == nil {
+				return nil, os.ErrNotExist
+			}
+			return shellui.ReadFeedbackAttachmentBytes(att)
+		}},
 	})
 }
 

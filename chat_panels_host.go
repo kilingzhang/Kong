@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/client/previewfs"
 	"kong/internal/kongrpc"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
@@ -455,6 +456,12 @@ func (h *gitPanelHost) OpenFilePreview(blockID, serverID, rootPath, relPath stri
 	h.a.explorer().OpenFilePreviewFromBlock(anchorID, rootPath, kit.FilePreviewTarget{
 		Path:     fullPath,
 		ServerID: serverID,
+	})
+}
+
+func (h *gitPanelHost) AttachFileMenu(c *ui.Context, p kit.Palette, row ui.Element, key, serverID, rootPath, relPath string) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, row, key, kit.RemotePathBase(relPath), func() []kit.ActionSheetItem {
+		return h.a.otherFileSaveItems(serverID, previewfs.JoinRemotePath(rootPath, relPath))
 	})
 }
 

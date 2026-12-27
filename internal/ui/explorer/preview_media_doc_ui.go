@@ -292,6 +292,9 @@ func (ex *Controller) renderFilePreviewVideoUnavailable(c *ui.Context, args file
 			})
 		}
 	}
+	if videoActions == nil && len(ex.saveItems(fp)) > 0 {
+		videoActions = func() { ex.renderSaveButton(c, p, tx, blockID, fp) }
+	}
 	ex.renderEmptyCard(c, p, tx, icon, title, desc, videoActions)
 }
 
@@ -588,6 +591,9 @@ func (ex *Controller) renderFilePreviewDocUnavailable(c *ui.Context, p kit.Palet
 				}
 			})
 		}
+	}
+	if docActions == nil && len(ex.saveItems(fp)) > 0 {
+		docActions = func() { ex.renderSaveButton(c, p, tx, blockID, fp) }
 	}
 	ex.renderEmptyCard(c, p, tx, icon, tx.FilePreviewRenderUnavailable(), desc, docActions)
 }

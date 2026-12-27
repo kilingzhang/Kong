@@ -149,6 +149,14 @@ func (h *explorerHost) CacheRemoteAudioPath(key, localPath string) {
 	h.a.voice().CacheRemoteAudioPath(key, localPath)
 }
 
+func (h *explorerHost) FileSaveItems(serverID, path string) []kit.ActionSheetItem {
+	return h.a.otherFileSaveItems(serverID, path)
+}
+
+func (h *explorerHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, items)
+}
+
 // WorkspacePort
 
 func (h *explorerHost) Block(blockID string) (explorer.BlockRef, bool) {
@@ -468,6 +476,7 @@ func (h *explorerHost) OpenImagePreview(view explorer.PictureView) {
 		Height:  view.Height,
 		Size:    view.Size,
 		GIFData: view.GIFData,
+		File:    kit.FileToSave{ServerID: view.ServerID, Path: view.Path},
 	}
 	if view.Small {
 		opts.LoadFullRes = func(ctx context.Context) (ui.ImageSource, int64, []byte) {

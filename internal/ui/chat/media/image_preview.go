@@ -29,6 +29,8 @@ type ImagePreviewState struct {
 	cancelFullRes    context.CancelFunc
 	ownsFullRes      bool
 	EditTarget       *EditTarget
+	// file is the picture as the user can save it.
+	file kit.FileToSave
 
 	// gallery is the pictures shown with this one, and pager the scrolling
 	// through them. A step to a picture still loading waits in awaited.
@@ -57,6 +59,7 @@ func (ctr *Controller) OpenImagePreview(opts ImagePreviewOpenOpts) {
 		Size:             opts.Size,
 		Zoom:             1,
 		EditTarget:       opts.EditTarget,
+		file:             opts.File,
 	}
 	if g := opts.Gallery; g != nil && g.Count > 1 && g.Open != nil {
 		ctr.ImagePreview.gallery = *g
@@ -214,12 +217,13 @@ func sizeImagePreview(width, height, maxW, maxH, fit, zoom float32) imagePreview
 
 func imagePreviewControl(c *ui.Context, key, label string, width, height float32, enabled bool, action func()) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).Size(width, height).Radius(8).Center().
-		Label(label).Tooltip(label).Disabled(!enabled).OnClick(func() {
-		kit.PlayTouchHapticSelection(c)
-		if action != nil {
+		Label(label).Tooltip(label).Disabled(!enabled)
+	if action != nil {
+		btn.OnClick(func() {
+			kit.PlayTouchHapticSelection(c)
 			action()
-		}
-	})
+		})
+	}
 	if btn.Pressed() {
 		btn.Background(ui.RGBA(255, 255, 255, 0.20))
 	} else if kit.TouchHover(c, btn) {
@@ -244,6 +248,7 @@ type imagePreviewMotionInput struct {
 }
 
 type imagePreviewToolbarArgs struct {
+	p             kit.Palette
 	tx            locales.Messages
 	panelW        float32
 	btnSize       float32
@@ -259,6 +264,7 @@ type imagePreviewToolbarArgs struct {
 }
 
 type imagePreviewBodyArgs struct {
+	p          kit.Palette
 	tx         locales.Messages
 	g          imagePreviewGeometry
 	panelW     float32
@@ -436,6 +442,17 @@ func (ctr *Controller) renderPreviewToolbar(c *ui.Context, args imagePreviewTool
 			})
 			imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), args.btnSize, args.btnSize, args.zoom < args.maxZoom,
 				func() { setZoom(args.zoom * args.step) }).Children(func() { kit.NewTabIcon.StandardView(c, args.white) })
+			if items := ctr.host.FileSaveItems(st.file); len(items) > 0 {
+				var run func()
+				if len(items) == 1 {
+					run = items[0].Run
+				}
+				save := imagePreviewControl(c, "codex-image-preview-save", tx.SaveFileDownload(), args.btnSize, args.btnSize, true, run)
+				save.Children(func() { kit.SaveIcon.StandardView(c, args.white) })
+				if run == nil {
+					ctr.host.AttachMenuButton(c, args.p, save, "image-preview-save", st.Label, func() []kit.ActionSheetItem { return items })
+				}
+			}
 			imagePreviewControl(c, "codex-image-preview-close", tx.AgentImagePreviewClose(), args.btnSize, args.btnSize, true,
 				ctr.CloseImagePreview).Children(func() { kit.CloseIcon.StandardView(c, args.whiteMuted) })
 		})
@@ -464,6 +481,11 @@ func (ctr *Controller) renderPreviewViewportAndCaption(c *ui.Context, args image
 		}
 		if st.gallery.Open != nil && args.zoom <= 1.02 && ctr.host.UseTouchUI(c) {
 			ctr.swipeGalleryPicture(c, img)
+		}
+		if file := st.file; file.Known() {
+			ctr.host.AttachContextMenu(c, args.p, img, "image-preview-menu", st.Label, func() []kit.ActionSheetItem {
+				return ctr.host.FileSaveItems(file)
+			})
 		}
 	}
 	var viewWrap ui.Element
@@ -547,7 +569,7 @@ func (ctr *Controller) renderPreviewViewportAndCaption(c *ui.Context, args image
 }
 
 // RenderImagePreviewOverlayForWindow renders the image lightbox overlay for the target host window.
-func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.Theme, _ kit.Palette, inSettingsWindow bool) {
+func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit.Palette, inSettingsWindow bool) {
 	if ctr == nil || ctr.host == nil {
 		return
 	}
@@ -599,8 +621,9 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 	maxZoom := max(4, 2/fit)
 	zoom := min(maxZoom, max(minZoom, st.Zoom))
 	g := sizeImagePreview(iw, ih, maxW, maxH, fit, zoom)
+	// The toolbar's buttons fit in it, on a phone too.
 	minPanelW := float32(240)
-	if inGallery {
+	if inGallery || btnSize > 40 {
 		minPanelW = 340
 	}
 	panelW := min(max(g.viewWidth, minPanelW), max(240, winW-safeLeft-safeRight-24))
@@ -671,12 +694,12 @@ func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.T
 		}
 		panel.Children(func() {
 			ctr.renderPreviewToolbar(c, imagePreviewToolbarArgs{
-				tx: tx, panelW: panelW, btnSize: btnSize, fitBtnW: fitBtnW,
+				p: p, tx: tx, panelW: panelW, btnSize: btnSize, fitBtnW: fitBtnW,
 				fit: fit, zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, step: step,
 				white: white, whiteMuted: whiteMuted, disableMotion: disableMotion,
 			}, setZoom)
 			ctr.renderPreviewViewportAndCaption(c, imagePreviewBodyArgs{
-				tx: tx, g: g, panelW: panelW, zoom: zoom, maxZoom: maxZoom,
+				p: p, tx: tx, g: g, panelW: panelW, zoom: zoom, maxZoom: maxZoom,
 				white: white, whiteMuted: whiteMuted, stageH: stageH, disableMotion: disableMotion,
 			}, setZoomAt)
 		})

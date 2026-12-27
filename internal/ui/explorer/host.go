@@ -151,6 +151,9 @@ type FilesystemPort interface {
 	EvictCodeLinkStatCache(serverID, absPath string) bool
 	InvalidateCodeLinkCachesForServer(serverID string)
 	CacheRemoteAudioPath(key, localPath string)
+	// FileSaveItems are the ways to save a file of another computer to the
+	// device in hand, none for one that is on it.
+	FileSaveItems(serverID, path string) []kit.ActionSheetItem
 }
 
 type WorkspacePort interface {
@@ -223,6 +226,8 @@ type ShellChromePort interface {
 	UseTouchUI(c *ui.Context) bool
 	TouchControlSize(c *ui.Context, standard float32) float32
 	TouchHapticSelection(c *ui.Context)
+	// AttachContextMenu opens items on a right click or a long press of el.
+	AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem)
 	MotionDisabled(c *ui.Context) bool
 	PillMotionDisabled(c *ui.Context) bool
 	Language() string

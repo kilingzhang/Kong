@@ -155,6 +155,7 @@
       "NSSpeechRecognitionUsageDescription": "Kong uses on-device speech recognition to dictate prompts into coding sessions.",
       "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
       "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach photos and videos to coding sessions.",
+      "NSPhotoLibraryAddUsageDescription": "Kong adds the pictures and videos you save to your photo library.",
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
       "NSHealthShareUsageDescription": "Your Bots read the health data you allow when you ask them about it. What they read goes to your computer and to the AI model they use. They never change it.",
       "NSHealthUpdateUsageDescription": "Your Bots only read health data. Kong never adds or changes any.",

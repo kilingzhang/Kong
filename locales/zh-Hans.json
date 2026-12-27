@@ -5922,6 +5922,42 @@
       }
     }
   },
+  "saveFileDownload": "下载",
+  "saveFileToPhotos": "存储到照片",
+  "saveFileToFiles": "存储到文件",
+  "saveFileShare": "共享",
+  "saveFileRunning": "正在下载 {name}",
+  "@saveFileRunning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "saveFileProgress": "{done} / {total}",
+  "@saveFileProgress": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "saveFileInPhotos": "已存储到照片",
+  "saveFileInFiles": "已存储到文件",
+  "saveFileInDownloads": "已存到“下载”文件夹",
+  "saveFileFailed": "{name} 未能保存",
+  "@saveFileFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "saveFilePhotosOff": "照片权限未开启",
+  "saveFilePhotosOffDetail": "请在“设置”的“照片”中允许。",
   "filePreviewReadOnly": "只读",
   "defaultOpenerTitle": "默认文件与文件夹打开器",
   "defaultOpenerRowDesc": "在访达中用分屏查看器打开文件夹或指定后缀文件",

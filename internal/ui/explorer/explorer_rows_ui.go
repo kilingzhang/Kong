@@ -268,6 +268,9 @@ func (ex *Controller) buildExplorerContextMenu(c *ui.Context, a explorerContextM
 				Kind: "file", FilePath: targetPath, ServerID: ep.serverID, IsDir: isDir,
 			}, "")
 		}
+		if !isDir {
+			addSaveItems(menu, ex.host.FileSaveItems(ep.serverID, targetPath))
+		}
 		if isDir {
 			if menu.Item(tx.ExplorerNewFile()).Chosen() {
 				startExplorerAction(ep, explorerActionNewFile, targetPath, "", "", false)
@@ -485,6 +488,7 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 							ic.StandardView(c, col)
 							ui.Text(c, e.Name).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine()
 						})
+						ex.attachOverviewMenu(c, card, rc, e.Path, "")
 						card.OnClick(func() {
 							ex.revealPathInExplorer(blk.ID, e.Path)
 							ex.openExplorerFile(c, blk, ep, root, e.Path, true, false)
@@ -512,6 +516,9 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 							ui.Text(c, st).Font(ex.host.MonoFontFamily()).FontSize(kit.FontCaption).FontWeight(kit.WeightStrong).
 								TextColor(explorerGitStatusColor(p, st)).SingleLine().Shrink(0)
 						})
+						if st != "D" {
+							ex.attachOverviewMenu(c, row, rc, absPath, rel)
+						}
 						row.OnClick(func() {
 							ex.revealPathInExplorer(blk.ID, absPath)
 							ex.openExplorerFile(c, blk, ep, root, absPath, true, false)
@@ -530,6 +537,14 @@ func (ex *Controller) renderExplorerFolderOverview(c *ui.Context, rc *explorerRe
 			})
 		})
 	})
+}
+
+// attachOverviewMenu gives a file of the overview the menu it has in the tree.
+func (ex *Controller) attachOverviewMenu(c *ui.Context, el ui.Element, rc *explorerRenderCtx, path, relPath string) {
+	el.ContextMenu(ex.buildExplorerContextMenu(c, explorerContextMenuArgs{
+		blk: rc.blk, ep: rc.ep, root: rc.root,
+		targetPath: path, name: kit.RemotePathBase(path), relPath: relPath, splitMode: rc.splitMode,
+	}))
 }
 
 func (ex *Controller) renderOverviewSectionTitle(c *ui.Context, p kit.Palette, title string) {

@@ -33,6 +33,8 @@ type ImagePreviewOpenOpts struct {
 	LoadFullRes      func(context.Context) (src ui.ImageSource, size int64, gifData []byte)
 	EditTarget       *EditTarget
 	InSettingsWindow bool
+	// File is the picture itself, for the user to save.
+	File kit.FileToSave
 	// Gallery, if set, is the pictures shown together with this one.
 	Gallery *ImageGallery
 }
@@ -84,6 +86,12 @@ type Host interface {
 	PauseExplorerVideoPreviews()
 	SyncInlineVideoState(muted, loop bool)
 	OpenFilePreviewInSplit(blockID, baseDir, path string)
+	// FileSaveItems are the ways to save a file to the device in hand.
+	FileSaveItems(f kit.FileToSave) []kit.ActionSheetItem
+	// AttachContextMenu opens items on a right click or a long press of el.
+	AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem)
+	// AttachMenuButton opens items on a press of btn.
+	AttachMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items func() []kit.ActionSheetItem)
 }
 
 func colorLabel(tx locales.Messages, idx int) string {

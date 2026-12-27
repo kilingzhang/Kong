@@ -48684,6 +48684,128 @@ func (msgs Messages) FilePreviewModifiedAt(time_ string) string {
 	return Catalog.Format(msgs.locale, "filePreviewModifiedAt", map[string]any{"time": time_})
 }
 
+// SaveFileDownload says "Download"
+// in the language the app shows.
+func SaveFileDownload() string { return In(i18n.Locale()).SaveFileDownload() }
+
+// SaveFileDownload says "Download"
+// in the language of msgs.
+func (msgs Messages) SaveFileDownload() string {
+	return Catalog.Format(msgs.locale, "saveFileDownload", nil)
+}
+
+// SaveFileToPhotos says "Save to Photos"
+// in the language the app shows.
+func SaveFileToPhotos() string { return In(i18n.Locale()).SaveFileToPhotos() }
+
+// SaveFileToPhotos says "Save to Photos"
+// in the language of msgs.
+func (msgs Messages) SaveFileToPhotos() string {
+	return Catalog.Format(msgs.locale, "saveFileToPhotos", nil)
+}
+
+// SaveFileToFiles says "Save to Files"
+// in the language the app shows.
+func SaveFileToFiles() string { return In(i18n.Locale()).SaveFileToFiles() }
+
+// SaveFileToFiles says "Save to Files"
+// in the language of msgs.
+func (msgs Messages) SaveFileToFiles() string {
+	return Catalog.Format(msgs.locale, "saveFileToFiles", nil)
+}
+
+// SaveFileShare says "Share"
+// in the language the app shows.
+func SaveFileShare() string { return In(i18n.Locale()).SaveFileShare() }
+
+// SaveFileShare says "Share"
+// in the language of msgs.
+func (msgs Messages) SaveFileShare() string {
+	return Catalog.Format(msgs.locale, "saveFileShare", nil)
+}
+
+// SaveFileRunning says "Downloading {name}"
+// in the language the app shows.
+func SaveFileRunning(name string) string { return In(i18n.Locale()).SaveFileRunning(name) }
+
+// SaveFileRunning says "Downloading {name}"
+// in the language of msgs.
+func (msgs Messages) SaveFileRunning(name string) string {
+	return Catalog.Format(msgs.locale, "saveFileRunning", map[string]any{"name": name})
+}
+
+// SaveFileProgress says "{done} of {total}"
+// in the language the app shows.
+func SaveFileProgress(done string, total string) string {
+	return In(i18n.Locale()).SaveFileProgress(done, total)
+}
+
+// SaveFileProgress says "{done} of {total}"
+// in the language of msgs.
+func (msgs Messages) SaveFileProgress(done string, total string) string {
+	return Catalog.Format(msgs.locale, "saveFileProgress", map[string]any{"done": done, "total": total})
+}
+
+// SaveFileInPhotos says "Saved to Photos"
+// in the language the app shows.
+func SaveFileInPhotos() string { return In(i18n.Locale()).SaveFileInPhotos() }
+
+// SaveFileInPhotos says "Saved to Photos"
+// in the language of msgs.
+func (msgs Messages) SaveFileInPhotos() string {
+	return Catalog.Format(msgs.locale, "saveFileInPhotos", nil)
+}
+
+// SaveFileInFiles says "Saved to Files"
+// in the language the app shows.
+func SaveFileInFiles() string { return In(i18n.Locale()).SaveFileInFiles() }
+
+// SaveFileInFiles says "Saved to Files"
+// in the language of msgs.
+func (msgs Messages) SaveFileInFiles() string {
+	return Catalog.Format(msgs.locale, "saveFileInFiles", nil)
+}
+
+// SaveFileInDownloads says "Saved to Downloads"
+// in the language the app shows.
+func SaveFileInDownloads() string { return In(i18n.Locale()).SaveFileInDownloads() }
+
+// SaveFileInDownloads says "Saved to Downloads"
+// in the language of msgs.
+func (msgs Messages) SaveFileInDownloads() string {
+	return Catalog.Format(msgs.locale, "saveFileInDownloads", nil)
+}
+
+// SaveFileFailed says "{name} was not saved"
+// in the language the app shows.
+func SaveFileFailed(name string) string { return In(i18n.Locale()).SaveFileFailed(name) }
+
+// SaveFileFailed says "{name} was not saved"
+// in the language of msgs.
+func (msgs Messages) SaveFileFailed(name string) string {
+	return Catalog.Format(msgs.locale, "saveFileFailed", map[string]any{"name": name})
+}
+
+// SaveFilePhotosOff says "Photos access is off"
+// in the language the app shows.
+func SaveFilePhotosOff() string { return In(i18n.Locale()).SaveFilePhotosOff() }
+
+// SaveFilePhotosOff says "Photos access is off"
+// in the language of msgs.
+func (msgs Messages) SaveFilePhotosOff() string {
+	return Catalog.Format(msgs.locale, "saveFilePhotosOff", nil)
+}
+
+// SaveFilePhotosOffDetail says "Allow it under Photos in Settings."
+// in the language the app shows.
+func SaveFilePhotosOffDetail() string { return In(i18n.Locale()).SaveFilePhotosOffDetail() }
+
+// SaveFilePhotosOffDetail says "Allow it under Photos in Settings."
+// in the language of msgs.
+func (msgs Messages) SaveFilePhotosOffDetail() string {
+	return Catalog.Format(msgs.locale, "saveFilePhotosOffDetail", nil)
+}
+
 // FilePreviewReadOnly says "Read-only"
 // in the language the app shows.
 func FilePreviewReadOnly() string { return In(i18n.Locale()).FilePreviewReadOnly() }

@@ -351,6 +351,8 @@ func (f *modelGitHost) RenderSelectionOverlay(_ *ui.Context, _ ui.Element, _ git
 func (f *modelGitHost) RenderSummaryActionButton(_ *ui.Context, _ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string, _ bool) {
 }
 func (f *modelGitHost) OpenFilePreview(_, _, _, _ string) {}
+func (f *modelGitHost) AttachFileMenu(*ui.Context, kit.Palette, ui.Element, string, string, string, string) {
+}
 func (f *modelGitHost) RenderMobileTopScrollEdge(_ *ui.Context, _ string, _ ui.Color, _ float32) {
 }
 func (f *modelGitHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool { return false }

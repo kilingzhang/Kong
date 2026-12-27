@@ -442,6 +442,9 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 
 		type fpMenuItem = filePreviewOverflowItem
 		var overflowItems []fpMenuItem
+		if st.compactBar {
+			overflowItems = ex.saveMenuItems(fp)
+		}
 		if st.showingDiff {
 			if !st.compactBar || st.barW >= 360 {
 				renderFilePreviewWrapButton(c, p, blockID, tx, fp)

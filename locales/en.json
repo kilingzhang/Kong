@@ -9182,6 +9182,42 @@
       }
     }
   },
+  "saveFileDownload": "Download",
+  "saveFileToPhotos": "Save to Photos",
+  "saveFileToFiles": "Save to Files",
+  "saveFileShare": "Share",
+  "saveFileRunning": "Downloading {name}",
+  "@saveFileRunning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "saveFileProgress": "{done} of {total}",
+  "@saveFileProgress": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "saveFileInPhotos": "Saved to Photos",
+  "saveFileInFiles": "Saved to Files",
+  "saveFileInDownloads": "Saved to Downloads",
+  "saveFileFailed": "{name} was not saved",
+  "@saveFileFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "saveFilePhotosOff": "Photos access is off",
+  "saveFilePhotosOffDetail": "Allow it under Photos in Settings.",
   "filePreviewReadOnly": "Read-only",
   "defaultOpenerTitle": "Default File & Folder Opener",
   "defaultOpenerRowDesc": "Open folders and .ext files from Finder in the split viewer",

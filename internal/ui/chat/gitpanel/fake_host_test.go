@@ -172,7 +172,9 @@ func (f *fakeHost) AttachSelectable(_ *ui.Context, _ string, _ kit.TextSelection
 func (f *fakeHost) RenderSelectionOverlay(_ *ui.Context, _ ui.Element, _ SelectionOverlayArgs) {}
 func (f *fakeHost) RenderSummaryActionButton(_ *ui.Context, _ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string, _ bool) {
 }
-func (f *fakeHost) OpenFilePreview(_, _, _, _ string)                                        {}
+func (f *fakeHost) OpenFilePreview(_, _, _, _ string) {}
+func (f *fakeHost) AttachFileMenu(*ui.Context, kit.Palette, ui.Element, string, string, string, string) {
+}
 func (f *fakeHost) RenderMobileTopScrollEdge(_ *ui.Context, _ string, _ ui.Color, _ float32) {}
 func (f *fakeHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool                { return false }
 func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _ ui.Element, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {

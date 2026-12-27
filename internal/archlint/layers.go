@@ -146,6 +146,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/mobilekeepalive":       true,
 	"internal/mobilevoice":           true,
 	"internal/notices":               true,
+	"internal/photosave":             true,
 	"internal/pathfmt":               true,
 	"internal/promptref":             true,
 	"internal/protowire":             true,
@@ -218,6 +219,7 @@ func IsServerDomainPackage(pkgRel string) bool {
 		"internal/mobilekeepalive",
 		"internal/mobilevoice",
 		"internal/notices",
+		"internal/photosave",
 		"internal/signinsheet",
 		"internal/speech":
 		return false

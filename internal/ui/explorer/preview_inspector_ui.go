@@ -348,6 +348,7 @@ func (ex *Controller) renderFilePreviewStandardActions(
 	fp *filePreviewPane,
 	opts filePreviewStandardActionOptions,
 ) {
+	ex.renderSaveAction(c, opts.p, opts.tx, opts.blockID, fp)
 	if opts.includeCopyPath {
 		renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
 			p: opts.p, now: opts.now, copiedAt: &fp.copiedAt,
@@ -379,18 +380,22 @@ func (ex *Controller) renderFilePreviewStandardActions(
 }
 
 func (ex *Controller) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, overflowItems []filePreviewOverflowItem) {
-	moreSz := ex.host.TouchControlSize(c, 24)
-	moreBtn := ui.ButtonBase(c.Key("fp-actions-more-"+blockID)).
-		Size(moreSz, moreSz).
-		Radius(8).Center().Shrink(0).Label(tx.FilePreviewMoreActions()).Tooltip(tx.FilePreviewMoreActions())
-	if moreBtn.Pressed() {
-		moreBtn.Background(p.Pressed)
-	} else if kit.TouchHover(c, moreBtn) {
-		moreBtn.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, moreBtn, 0.92, ex.host.MotionDisabled(c))
-	moreBtn.Children(func() { (kit.IconRef{Symbol: "ellipsis"}).StandardView(c, p.Muted) })
+	moreBtn := ex.previewMenuButton(c, p, "fp-actions-more-"+blockID, kit.IconRef{Symbol: "ellipsis"}, tx.FilePreviewMoreActions())
 	ex.attachPreviewMenu(c, p, moreBtn, "fp-more-"+blockID, tx.FilePreviewMoreActions(), overflowItems)
+}
+
+// previewMenuButton is a button of the bar that opens a menu.
+func (ex *Controller) previewMenuButton(c *ui.Context, p kit.Palette, key string, icon kit.IconRef, label string) ui.Element {
+	size := ex.host.TouchControlSize(c, 24)
+	btn := ui.ButtonBase(c.Key(key)).Size(size, size).Radius(8).Center().Shrink(0).Label(label).Tooltip(label)
+	if btn.Pressed() {
+		btn.Background(p.Pressed)
+	} else if kit.TouchHover(c, btn) {
+		btn.Background(p.Hover)
+	}
+	kit.ApplyTouchPressScale(c, btn, 0.92, ex.host.MotionDisabled(c))
+	btn.Children(func() { icon.StandardView(c, p.Muted) })
+	return btn
 }
 
 // attachPreviewMenu opens items from button: as a menu, or on a phone as a
@@ -446,5 +451,6 @@ func (ex *Controller) retryLoadAction(c *ui.Context, p kit.Palette, tx locales.M
 		ex.renderShellBtn(c, p, "fp-retry-"+blockID, kit.RefreshIcon, tx.AgentRetryAction(), func() {
 			fp.reload(ex)
 		})
+		ex.renderSaveButton(c, p, tx, blockID, fp)
 	}
 }

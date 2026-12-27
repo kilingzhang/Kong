@@ -85,6 +85,7 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 		"NSMicrophoneUsageDescription",
 		"NSCameraUsageDescription",
 		"NSPhotoLibraryUsageDescription",
+		"NSPhotoLibraryAddUsageDescription",
 		"NSLocalNetworkUsageDescription",
 		"NSHealthShareUsageDescription",
 		"NSHealthUpdateUsageDescription", // Apple asks it of every app with HealthKit; Kong never writes

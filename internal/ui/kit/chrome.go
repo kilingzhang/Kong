@@ -90,6 +90,12 @@ func RenderFilePreviewEmptyCard(c *ui.Context, p Palette, icon IconRef, title, b
 }
 
 func RenderPreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef, label string, onClick func()) {
+	PreviewShellButton(c, p, key, icon, label).OnClick(onClick)
+}
+
+// PreviewShellButton is a button with an icon and a label under what a pane
+// says in place of its content.
+func PreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef, label string) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 11).Radius(6).Gap(6).Center().
 		Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).Label(label)
 	if btn.Pressed() {
@@ -103,7 +109,7 @@ func RenderPreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef
 		icon.StandardView(c, p.Text)
 		ui.Text(c, label).FontSize(FontLabel).FontWeight(WeightMedium).TextColor(p.Text).SingleLine()
 	})
-	btn.OnClick(onClick)
+	return btn
 }
 
 func RenderInactivePaneFadeScrim(c *ui.Context, dark bool, p Palette, inactive ui.Color) {

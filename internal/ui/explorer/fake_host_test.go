@@ -69,6 +69,8 @@ type fakeHost struct {
 	callServerFn                   func(ctx context.Context, serverID, method string, in, out any) error
 	viewer                         PictureView
 	toasts                         []string
+	// savesTo are the ways to save a file, and saves what was saved.
+	savesTo, saves []string
 }
 
 func newFakeHost() *fakeHost {
@@ -92,7 +94,18 @@ func testClick(t *testing.T, tt *testpreview.Tester, label string) {
 	}
 }
 
-func (f *fakeHost) RuntimeReady() bool                  { return f.runtimeReady }
+func (f *fakeHost) RuntimeReady() bool { return f.runtimeReady }
+func (f *fakeHost) FileSaveItems(serverID, path string) []kit.ActionSheetItem {
+	var items []kit.ActionSheetItem
+	for _, label := range f.savesTo {
+		items = append(items, kit.ActionSheetItem{Label: label, Run: func() { f.saves = append(f.saves, label+" "+serverID+":"+path) }})
+	}
+	return items
+}
+
+func (f *fakeHost) AttachContextMenu(_ *ui.Context, _ kit.Palette, el ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
+	el.ContextMenu(func(menu *ui.Menu) { addSaveItems(menu, items()) })
+}
 func (f *fakeHost) UsesGatewayFS(string) bool           { return f.usesGateway }
 func (f *fakeHost) HasControlBackendFor(string) bool    { return f.hasBackend }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool { return !f.usesGateway }

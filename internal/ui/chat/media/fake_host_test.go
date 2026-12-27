@@ -28,6 +28,7 @@ type fakeHost struct {
 	replacedFeed    bool
 	savedPath       string
 	replacedComp    bool
+	saved           []kit.FileToSave
 }
 
 func newFakeHost() *fakeHost {
@@ -90,4 +91,24 @@ func (f *fakeHost) SyncInlineVideoState(muted, loop bool) {
 }
 func (f *fakeHost) OpenFilePreviewInSplit(_, _, path string) {
 	f.splitOpens = append(f.splitOpens, path)
+}
+
+func (f *fakeHost) FileSaveItems(file kit.FileToSave) []kit.ActionSheetItem {
+	if !file.Known() {
+		return nil
+	}
+	return []kit.ActionSheetItem{{Label: "Download", Run: func() { f.saved = append(f.saved, file) }}}
+}
+
+func (f *fakeHost) AttachContextMenu(_ *ui.Context, _ kit.Palette, el ui.Element, _, _ string, items func() []kit.ActionSheetItem) {
+	el.ContextMenu(func(menu *ui.Menu) {
+		for _, item := range items() {
+			if menu.Item(item.Label).Chosen() {
+				item.Run()
+			}
+		}
+	})
+}
+
+func (f *fakeHost) AttachMenuButton(*ui.Context, kit.Palette, ui.Element, string, string, func() []kit.ActionSheetItem) {
 }

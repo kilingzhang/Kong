@@ -151,6 +151,7 @@ type thumbReadResult struct {
 	refused      bool
 	isPreview    bool
 	remotePath   string
+	localPath    string
 	ext          string
 	data         []byte
 	totalSize    int64
@@ -235,6 +236,7 @@ func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFall
 			}
 			return thumbReadResult{
 				found:     true,
+				localPath: pth,
 				ext:       kit.RemotePathExt(pth),
 				data:      data,
 				totalSize: info.Size(),
@@ -550,7 +552,9 @@ func (ctrl *Controller) loadImageCandidatesForServer(sid, cacheKey string, isDat
 				return ThumbEntry{Loaded: true, CheckedAt: time.Now()}
 			}
 			hash := sha256.Sum256(data)
-			return DecodeThumbBytes(ext, data, int64(len(data)), hash)
+			decoded := DecodeThumbBytes(ext, data, int64(len(data)), hash)
+			decoded.DataURI = uri
+			return decoded
 		}
 		if !runtimeReady {
 			res := decodeDataURI(candidates[0])
@@ -648,6 +652,7 @@ func (ctrl *Controller) revalidateImageCandidates(sid string, allowLocalFallback
 			decoded.RemoteSID = sid
 			decoded.RemotePath, decoded.Tag = rd.remotePath, rd.tag
 		}
+		decoded.LocalPath = rd.localPath
 		return decoded, false, false
 	}
 

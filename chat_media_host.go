@@ -120,6 +120,18 @@ func (h *mediaHost) ReplaceFeedbackAttachment(attID string, pngBytes []byte, pre
 	return h.a.shell().ReplaceFeedbackAttachmentImage(attID, pngBytes, previewBmp)
 }
 
+func (h *mediaHost) FileSaveItems(f kit.FileToSave) []kit.ActionSheetItem {
+	return h.a.fileSaveItems(f)
+}
+
+func (h *mediaHost) AttachContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveContextMenuLazy(c, p, el, key, title, items)
+}
+
+func (h *mediaHost) AttachMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, items)
+}
+
 func (h *mediaHost) StopAudioPlayback()          { h.a.voice().StopAudioPlayback() }
 func (h *mediaHost) PauseInlineMarkdownVideo()   { h.a.markdown().PauseInlineVideo() }
 func (h *mediaHost) PauseExplorerVideoPreviews() { h.a.explorer().PauseAllVideoPreviews() }
@@ -267,6 +279,7 @@ func (a *app) agentReplaceMediaImage(
 			W:           outW,
 			H:           outH,
 			Size:        int64(len(pngBytes)),
+			LocalPath:   savedPath,
 			ContentHash: sha256.Sum256(pngBytes),
 			HasHash:     true,
 			CheckedAt:   now,
@@ -332,6 +345,7 @@ func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, edi
 		Size:       thumb.Size,
 		GIFData:    thumb.GIFData,
 		EditTarget: editTarget,
+		File:       fileOfThumb(label, thumb),
 	}
 	if thumb.IsPreview {
 		sid, remotePath := thumb.RemoteSID, thumb.RemotePath
@@ -356,6 +370,25 @@ func (a *app) imagePreviewOfThumb(label string, thumb *chat.AgentThumbEntry, edi
 		}
 	}
 	return opts, mediaui.PictureReady
+}
+
+// fileOfThumb is the picture that thumb shows, wherever it came from.
+func fileOfThumb(label string, thumb *chat.AgentThumbEntry) kit.FileToSave {
+	switch {
+	case thumb.RemotePath != "":
+		return kit.FileToSave{ServerID: thumb.RemoteSID, Path: thumb.RemotePath}
+	case thumb.LocalPath != "":
+		return kit.FileToSave{Path: thumb.LocalPath, OnDevice: true}
+	case thumb.DataURI != "":
+		uri := thumb.DataURI
+		return kit.FileToSave{Name: label + kit.DataURIExt(uri), Read: func() ([]byte, error) {
+			if _, _, _, _, data, ok := kit.DecodeDataURI(uri); ok {
+				return data, nil
+			}
+			return nil, errors.New("invalid image data uri")
+		}}
+	}
+	return kit.FileToSave{}
 }
 
 // originalImage loads the whole of a picture on another computer, from the copy
@@ -431,6 +464,11 @@ func (a *app) loadImagePreviewThumbSync(serverID string, m agentproto.MediaInput
 		GIFData:     kit.ImagePreviewGIFData(data),
 		CheckedAt:   now,
 		LastUsedAt:  now,
+	}
+	if m.Path != "" {
+		entry.LocalPath = m.Path
+	} else {
+		entry.DataURI = src
 	}
 	if src != "" {
 		keys := []string{src}

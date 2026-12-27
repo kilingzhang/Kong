@@ -157,9 +157,13 @@ type ThumbEntry struct {
 	HasHash      bool
 	// RemoteSID and RemotePath are where the picture came from, and Tag is the
 	// version of it, when it came from another computer just now.
-	RemoteSID   string
-	RemotePath  string
-	Tag         string
+	RemoteSID  string
+	RemotePath string
+	Tag        string
+	// LocalPath is the file of a picture read from this device, and DataURI
+	// the address that holds a picture itself.
+	LocalPath   string
+	DataURI     string
 	Src         ui.ImageSource
 	GIFData     []byte
 	W           int

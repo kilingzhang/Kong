@@ -508,6 +508,9 @@ func (c *Controller) renderFileList(ctx *ui.Context, container ui.Element, rc *r
 							}
 						}
 					})
+					if fileItem.Status != "D" {
+						c.host.AttachFileMenu(ctx, p, row, "changes-file-menu-"+blockID+"-"+fileItem.Path, gp.ServerID, gp.RootPath, fileItem.Path)
+					}
 					row.OnClick(func() {
 						c.host.TouchHapticSelection(ctx)
 						if gp.SelectedPath != fileItem.Path {

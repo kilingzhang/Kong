@@ -602,7 +602,8 @@ func (h *issuesUIHost) OpenIssueFile(e *agentchat.IssueEntry, f agentproto.Issue
 		}
 		if src, err := ui.DecodeImage(data); err == nil {
 			w, ht := ui.ImageSize(src)
-			h.a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{Label: f.Name, Src: src, Width: int(w + .5), Height: int(ht + .5), Size: int64(len(data))})
+			h.a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{Label: f.Name, Src: src, Width: int(w + .5), Height: int(ht + .5), Size: int64(len(data)),
+				File: kit.FileToSave{Name: f.Name, Read: func() ([]byte, error) { return data, nil }}})
 			return
 		}
 		dir := filepath.Join(os.TempDir(), "kong-task-files", e.ID)

@@ -162,6 +162,7 @@ func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, b
 				card.Children(func() {
 					ui.Image(c, src).Fill().Radius(5)
 				})
+				ex.host.AttachContextMenu(c, p, card, "fp-img-menu-"+fp.blockID, name, func() []kit.ActionSheetItem { return ex.saveItems(fp) })
 				if card.DoubleClicked() {
 					if fp.mediaView.imgZoom == 0 {
 						fp.mediaView.imgZoom = 1.0

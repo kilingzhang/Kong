@@ -76,6 +76,9 @@ type Host interface {
 	RenderSelectionOverlay(c *ui.Context, root ui.Element, args SelectionOverlayArgs)
 	RenderSummaryActionButton(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, tx locales.Messages, blockID string, disableMotion bool)
 	OpenFilePreview(blockID, serverID, rootPath, relPath string)
+	// AttachFileMenu gives a file of the list the ways to save it to the device
+	// in hand, on a right click or a long press.
+	AttachFileMenu(c *ui.Context, p kit.Palette, row ui.Element, key, serverID, rootPath, relPath string)
 	RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32)
 
 	SendReviewCommentsToAgent(c *ui.Context, blockID, formattedText string) bool

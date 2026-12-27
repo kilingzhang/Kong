@@ -122,11 +122,16 @@ func (ctl *Controller) flushQueuedToasts(c *ui.Context) {
 // noticePlace is where messages of the app stand, and their room at the top.
 // The user picks one of six places, from the top left to the bottom right. A
 // phone has the dock, the composer, and the home indicator at the bottom, so
-// there they stand below the top bar.
+// there they stand below the top bar, and below the bar of a picture or a video
+// that fills the screen.
 func (ctl *Controller) noticePlace(vp kit.ViewportProfile) (pos int, topPad float32) {
 	topPad = max(float32(16), vp.SafeTop+8)
 	if vp.IsCompact() {
-		return 1, max(topPad, kit.PhoneTopSafeInset(vp, ctl.host.IsDesktopPlatform())+kit.PhoneTopBarRowHeight+4)
+		below := kit.PhoneTopSafeInset(vp, ctl.host.IsDesktopPlatform()) + kit.PhoneTopBarRowHeight + 4
+		if ctl.host.HasOpenMediaModal() {
+			below += kit.PhoneTopBarRowHeight
+		}
+		return 1, max(topPad, below)
 	}
 	return ctl.host.Prefs().Notifications.Position, topPad
 }

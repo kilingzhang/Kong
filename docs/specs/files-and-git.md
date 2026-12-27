@@ -13,6 +13,7 @@
 - **File tree and file view**: `internal/ui/explorer` ([folders.go](../../internal/ui/explorer/folders.go), [seen.go](../../internal/ui/explorer/seen.go), [preview_load.go](../../internal/ui/explorer/preview_load.go), [preview_remote.go](../../internal/ui/explorer/preview_remote.go), [preview_edit.go](../../internal/ui/explorer/preview_edit.go))
 - **Lighter videos**: `internal/lightvideo` (sizes, playlists, pieces), `VideoMaker` of [remotehost](../../internal/remotehost/videomaker.go) and [winhost](../../internal/remotehost/winhost/videomaker.go) (the system's decoder and encoder), [fs_video.go](../../internal/kongd/fs_video.go), [media.go](../../internal/nodebridge/media.go) (local addresses for players, speed of the line), [preview_video_stream.go](../../internal/ui/explorer/preview_video_stream.go) (which version plays)
 - **Pictures and paths in a chat**: `internal/ui/chat/toolcards`, `internal/pathfmt`
+- **Saving a file to the device in hand**: [savefile](../../internal/client/savefile/savefile.go) (makes the copy), [save_file_host.go](../../save_file_host.go) (which ways there are, where the copy goes, what is said about it), [photosave](../../internal/photosave/photosave.go) (the photo library of an iPhone)
 
 ## 2. Invariants
 
@@ -83,3 +84,13 @@ The Git overview of a game project with 1,853 changed files on a Windows PC took
 - **How much**: 2 GB on every device, phone or computer, until the user picks another amount (1 to 50 GB) under Settings, General, "Files from other computers". The choice counts for that device alone and takes effect at once. The same place shows how much is in use and clears it. There may be 2,500 files for each GB, at most 20,000. What was used longest ago goes first, and one file takes at most half. The folder is the app's cache folder, which the system may empty when it needs room.
 - **Never wrong rather than fast**: the note of what is here is written after the content is safely on the disk, up to a second late. Content that was deleted or cut short is dropped as a whole.
 - **An older Kong** on the other computer names no version of its files. Its files play and open, and only whole copies are kept.
+
+## 8. Saving to the Device in Hand
+
+- **Where from**: a long press or a right click on a picture (in the file view and in the full screen viewer, whether a file, a chat, a task or feedback opened it) and on a file of the tree, the search, the overview and the changes. The viewer's bar and the file view's bar have it too, and so does a file that the view cannot show. Files only, no folders.
+- **Where to**: a computer copies into its Downloads folder. A phone offers the Files app and its share sheet, and an iPhone its photo library for pictures and videos.
+- **The original**: what is saved is the file as it is on its computer, never the small version on screen. It goes through what the device keeps (section 7), so what arrived already is not asked for again, and a road that breaks is gone on from where it broke.
+- **Nothing is replaced or left half done**: a copy is made under another name and gets its own once it is whole. A name that is taken gets a number. What a copy that failed or was canceled left behind is removed.
+- **No limit on time**: a copy that takes over a second says how far it is, and can be canceled.
+- **A file of the computer in hand** is not offered in lists; it shows in its folder. The viewer does offer it, since a picture on screen may have no folder that a person knows.
+- **The photo library** is only added to. The system asks once, and a refusal is said with the way to the settings.

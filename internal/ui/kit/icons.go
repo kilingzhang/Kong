@@ -964,6 +964,16 @@ var (
 				`</svg>`,
 		)),
 	}
+	ShareIcon = IconRef{
+		Symbol: "square.and.arrow.up",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8 9.75v-7.5M5.5 4.75 8 2.25l2.5 2.5"/>` +
+				`<path d="M5 6.75H4.25A1.25 1.25 0 0 0 3 8v4.5a1.25 1.25 0 0 0 1.25 1.25h7.5A1.25 1.25 0 0 0 13 12.5V8a1.25 1.25 0 0 0-1.25-1.25H11"/>` +
+				`</svg>`,
+		)),
+	}
 	ZoomInIcon  = RDZoomInIcon
 	ZoomOutIcon = RDZoomOutIcon
 )
