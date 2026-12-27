@@ -31,7 +31,10 @@ type updateInstallResult struct {
 	AppServerDomain      string `json:"app_server_domain,omitempty"`
 	RunningServerDomain  string `json:"running_server_domain,omitempty"`
 	ActiveTurns          int    `json:"active_turns"`
-	Note                 string `json:"note,omitempty"`
+	// WaitedSec is how long the install held off for chats that worked in a
+	// folder of another computer.
+	WaitedSec int    `json:"waited_sec,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
 
 func dispatchUpdateGroup(target cliTarget, args []string) int {
@@ -58,8 +61,12 @@ func printUpdateUsage(w io.Writer) {
 	fmt.Fprintln(w, "Install a new Kong.app locally or push it to your devices")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  Kong update install --bundle <Kong.app> [--target /Applications/Kong.app] [--state-dir DIR] [--no-relaunch] [--json]")
-	fmt.Fprintln(w, "  Kong [-S <device>] update push [--bundle /Applications/Kong.app] [--ios-app <Kong.app|kong.ipa>] [--ios-only] [--ios-device <udid|name>]... [--host <label>]... [--force] [--no-relaunch] [--state-dir DIR] [--json]")
+	fmt.Fprintln(w, "  Kong update install --bundle <Kong.app> [--target /Applications/Kong.app] [--state-dir DIR] [--no-relaunch] [--now] [--json]")
+	fmt.Fprintln(w, "  Kong [-S <device>] update push [--bundle /Applications/Kong.app] [--ios-app <Kong.app|kong.ipa>] [--ios-only] [--ios-device <udid|name>]... [--host <label>]... [--force] [--no-relaunch] [--now] [--state-dir DIR] [--json]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Replacing Kong.app makes macOS take away the folders of other computers")
+	fmt.Fprintln(w, "that chats here work in. Both commands wait until no chat works in such a")
+	fmt.Fprintln(w, "folder; --now installs at once, and Kong mounts the folders again.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "The running server is never stopped here. After the app relaunches, it")
 	fmt.Fprintln(w, "compares its server build with the running one: an unchanged server keeps")
@@ -73,6 +80,7 @@ func updateInstallCommand(args []string) int {
 	target := fs.String("target", "/Applications/Kong.app", "installed app bundle path")
 	stateDir := fs.String("state-dir", "", "persistent state directory")
 	noRelaunch := fs.Bool("no-relaunch", false, "replace the bundle without relaunching the app")
+	now := fs.Bool("now", false, "do not wait for chats that work in a folder of another computer")
 	jsonOut := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -116,6 +124,15 @@ func updateInstallCommand(args []string) int {
 	}
 
 	if filepath.Clean(src) != filepath.Clean(dst) {
+		if probeErr == nil && !*now {
+			waited := waitForFoldersFree(os.Stderr, "update install", status.FoldersInUse, folderWaitPoll, func() (int, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				st, err := client.ServerStatus(ctx)
+				return st.FoldersInUse, err
+			})
+			res.WaitedSec = int(waited.Seconds())
+		}
 		if err := installAppBundle(src, dst); err != nil {
 			fmt.Fprintf(os.Stderr, "update install: %v\n", err)
 			return 1
@@ -154,6 +171,9 @@ func updateInstallCommand(args []string) int {
 		_ = json.NewEncoder(os.Stdout).Encode(res)
 		return 0
 	}
+	if res.WaitedSec > 0 {
+		fmt.Printf("Waited %d s for chats that worked in a folder of another computer.\n", res.WaitedSec)
+	}
 	fmt.Printf("Installed %s\n", dst)
 	if res.Replaced {
 		fmt.Println("Replaced the previous app bundle.")
@@ -171,6 +191,39 @@ func updateInstallCommand(args []string) int {
 	}
 	fmt.Println(res.Note)
 	return 0
+}
+
+const (
+	folderWaitPoll   = 3 * time.Second
+	folderWaitRemind = time.Minute
+)
+
+// waitForFoldersFree holds an install off while chats on the computer work in
+// a folder mounted from another computer, and returns how long that took.
+// Replacing Kong.app makes macOS take every such folder away at once
+// (docs/incidents/2026-12-26-an-update-emptied-the-project-folders.md): the
+// server mounts them again within seconds, but a tool that runs in that moment
+// fails. inUse is the count already known, and count asks the server again. A
+// server that cannot be asked any more holds nothing, so the wait ends.
+func waitForFoldersFree(w io.Writer, command string, inUse int, poll time.Duration, count func() (int, error)) time.Duration {
+	if inUse <= 0 {
+		return 0
+	}
+	started := time.Now()
+	said := time.Time{}
+	for inUse > 0 {
+		if time.Since(said) >= folderWaitRemind {
+			said = time.Now()
+			fmt.Fprintf(w, "%s: waiting for %d chat(s) that work in a folder of another computer; --now installs at once\n", command, inUse)
+		}
+		time.Sleep(poll)
+		n, err := count()
+		if err != nil {
+			break
+		}
+		inUse = n
+	}
+	return time.Since(started)
 }
 
 // probeLocalServer connects to the local control socket without starting a server.

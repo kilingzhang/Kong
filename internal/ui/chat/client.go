@@ -38,6 +38,7 @@ type agentPendingItemApproval = agentchat.PendingItemApproval
 type SessionView struct {
 	agentchat.SessionCore
 	SendFailure      *SendFailure
+	filesOffSetUp    fileAccessSetUp // Set Up in renderFilesOffNotice
 	ToolScrolls      map[string]*ui.ScrollState
 	TimelineGroups   map[string]*AgentTimelineGroupState
 	streamedReply    streamedReply

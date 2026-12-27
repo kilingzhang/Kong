@@ -48,6 +48,7 @@ type meshHostPushResult struct {
 	RemoteSourceSHA256 string               `json:"remote_source_sha256,omitempty"`
 	RemoteServerDomain string               `json:"remote_server_domain,omitempty"`
 	RemoteActiveTurns  int                  `json:"remote_active_turns,omitempty"`
+	WaitedSec          int                  `json:"waited_sec,omitempty"`
 	Error              string               `json:"error,omitempty"`
 	Note               string               `json:"note,omitempty"`
 }
@@ -68,6 +69,7 @@ type macMeshPushSpec struct {
 	TargetPath  string
 	Force       bool
 	NoRelaunch  bool
+	Now         bool
 }
 
 func updatePushCommand(target cliTarget, args []string) int {
@@ -83,6 +85,7 @@ func updatePushCommand(target cliTarget, args []string) int {
 	fs.Var(&iosDevices, "ios-device", "target specific iOS device UDID or name (repeatable; defaults to all reachable paired iOS devices)")
 	force := fs.Bool("force", false, "push even when remote KongSourceSHA256 already matches")
 	noRelaunch := fs.Bool("no-relaunch", false, "replace the remote bundle without relaunching the remote UI")
+	now := fs.Bool("now", false, "do not wait for chats there that work in a folder of another computer")
 	jsonOut := fs.Bool("json", false, "output JSON report")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -126,6 +129,7 @@ func updatePushCommand(target cliTarget, args []string) int {
 			TargetPath:  strings.TrimSpace(*targetPath),
 			Force:       *force,
 			NoRelaunch:  *noRelaunch,
+			Now:         *now,
 		}, &report)
 		if exitCode != 0 {
 			return exitCode
@@ -209,6 +213,7 @@ func pushMacBundleAcrossMesh(stateDir string, selectors []string, spec macMeshPu
 					TargetPath:  spec.TargetPath,
 					Force:       spec.Force,
 					NoRelaunch:  spec.NoRelaunch,
+					Now:         spec.Now,
 					Archive:     archive,
 				})
 			}(i, sel)
@@ -359,6 +364,7 @@ type meshPushTargetOptions struct {
 	TargetPath  string
 	Force       bool
 	NoRelaunch  bool
+	Now         bool
 	Archive     meshBundleArchive
 }
 
@@ -448,6 +454,18 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 				}
 			}
 		}
+	}
+
+	// The wait is here and not in the install on the other computer, whose run
+	// has two minutes: that install is told --now.
+	if !opts.Now {
+		waited := waitForFoldersFree(os.Stderr, "update push to "+res.HostLabel, status.FoldersInUse, folderWaitPoll, func() (int, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			st, err := client.ServerStatus(ctx)
+			return st.FoldersInUse, err
+		})
+		res.WaitedSec = int(waited.Seconds())
 	}
 
 	// Stream compressed archive in <=24 MiB parts (works over LAN, Tailscale, Iroh P2P).
@@ -572,7 +590,7 @@ func buildRemoteMeshInstallScript(p remoteMeshInstallParams) string {
 	if bundleBase == "" {
 		bundleBase = "Kong.app"
 	}
-	installFlags := fmt.Sprintf("--bundle \"$WORK/%s\" --target %s --json", bundleBase, shellQuote(p.TargetApp))
+	installFlags := fmt.Sprintf("--bundle \"$WORK/%s\" --target %s --now --json", bundleBase, shellQuote(p.TargetApp))
 	if strings.TrimSpace(p.StateDir) != "" {
 		installFlags += " --state-dir " + shellQuote(p.StateDir)
 	}

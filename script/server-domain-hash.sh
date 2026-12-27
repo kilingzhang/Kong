@@ -24,6 +24,14 @@ cd "$REPO_ROOT"
       find "$REPO_ROOT/$pkg" -type f \( -name '*.go' -o -name '*.swift' -o -name 'Package.swift' -o -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) \
         -not -path '*/.build/*' -not -path '*/target/*' -print
     done
+    # The file system extension of Kong.app answers the mounts a running server
+    # holds. macOS ends it when the app is replaced, and the server then mounts
+    # again through the new one, so the two must come from the same source: a
+    # change to the extension restarts the server on a Mac.
+    if [ "${GOOS:-$(GOWORK=off go env GOOS)}" = "darwin" ] && [ -d "$REPO_ROOT/darwin/KongFSKitExtension" ]; then
+      find "$REPO_ROOT/darwin/KongFSKitExtension" -type f \( -name '*.swift' -o -name 'Info.plist' -o -name '*.entitlements' \) \
+        -not -path '*/.build/*' -print
+    fi
   } | sed "s#^$REPO_ROOT/##" | LC_ALL=C sort -u | while IFS= read -r f; do
     [ -f "$f" ] || continue
     printf '%s  %s\n' "$(/usr/bin/shasum -a 256 "$f" | cut -d' ' -f1)" "$f"

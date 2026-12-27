@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -223,5 +224,33 @@ func TestMacOSMajorRelease(t *testing.T) {
 	}
 	if !strings.Contains(fskitSettingsSheetURL, "com.apple.fskit.fsmodule") {
 		t.Fatalf("the settings link must name this extension point: %q", fskitSettingsSheetURL)
+	}
+}
+
+func TestTheSystemsListOfMountsNamesWhatIsMounted(t *testing.T) {
+	names, err := mountedNames()
+	if err != nil || !slices.Contains(names, "/") {
+		t.Fatalf("the list of mounts is %v (%v), want it to name /", names, err)
+	}
+	if got := listedMountName(t.TempDir()); got != "" {
+		t.Fatalf("an ordinary folder is listed as the mount %q", got)
+	}
+}
+
+// A mount is gone only when the system's list says so: a list that never
+// showed it says nothing, and putting back a mount that is there would take
+// the folder from under a working agent.
+func TestAVolumeIsGoneOnlyWhenTheListSaysSo(t *testing.T) {
+	v := &fskitVolume{}
+	if !v.stillMounted() {
+		t.Fatal("a volume the list never showed is reported gone")
+	}
+	v.listedAs = "/"
+	if !v.stillMounted() {
+		t.Fatal("a listed volume is reported gone")
+	}
+	v.listedAs = filepath.Join(t.TempDir(), "nothing-is-mounted-here")
+	if v.stillMounted() {
+		t.Fatal("a volume the list no longer has is reported there")
 	}
 }

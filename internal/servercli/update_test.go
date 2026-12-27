@@ -3,6 +3,8 @@
 package servercli
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,5 +174,47 @@ func TestParseStartServerArgsIsolatesKeepAliveAndExitEmpty(t *testing.T) {
 	}
 	if cfgFlag.KeepAlive || !cfgFlag.ExitEmpty {
 		t.Fatalf("flag config = %+v, want KeepAlive=false ExitEmpty=true", cfgFlag)
+	}
+}
+
+// An install by hand holds off while chats work in a folder of another
+// computer, says so once, and goes on when the last one is done
+// (docs/incidents/2026-12-26-an-update-emptied-the-project-folders.md).
+func TestAnInstallWaitsForChatsInFoldersOfOtherComputers(t *testing.T) {
+	var said bytes.Buffer
+	left := []int{2, 1, 0}
+	asked := 0
+	waitForFoldersFree(&said, "update install", 3, 0, func() (int, error) {
+		n := left[asked]
+		asked++
+		return n, nil
+	})
+	if asked != len(left) {
+		t.Fatalf("asked the server %d times, want %d: the wait ends with the last chat", asked, len(left))
+	}
+	if got := strings.Count(said.String(), "waiting for"); got != 1 {
+		t.Fatalf("said it %d times, want once:\n%s", got, said.String())
+	}
+	if !strings.Contains(said.String(), "3 chat(s)") || !strings.Contains(said.String(), "--now") {
+		t.Fatalf("the line names neither the chats nor the way past them:\n%s", said.String())
+	}
+
+	// Nothing in use: no wait, no word, no question.
+	said.Reset()
+	if d := waitForFoldersFree(&said, "update install", 0, 0, func() (int, error) {
+		t.Fatal("asked the server with nothing in use")
+		return 0, nil
+	}); d != 0 || said.Len() != 0 {
+		t.Fatalf("waited %v and said %q with nothing in use", d, said.String())
+	}
+
+	// A server that is gone holds no folder.
+	asked = 0
+	waitForFoldersFree(&said, "update install", 1, 0, func() (int, error) {
+		asked++
+		return 0, errors.New("gone")
+	})
+	if asked != 1 {
+		t.Fatalf("asked a gone server %d times, want once", asked)
 	}
 }

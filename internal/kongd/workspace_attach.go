@@ -196,8 +196,14 @@ func (s *Server) borrowFolder(ctx context.Context, device string, in agentproto.
 // folderThere reports whether a session here can go on with the folder that
 // device lends it, without asking for it again.
 func (s *Server) folderThere(device, sessionID string) bool {
-	client := s.transports.wsfsMounts.clientForSession(sessionID)
+	mounts := s.transports.wsfsMounts
+	client := mounts.clientForSession(sessionID)
 	if client == nil || !client.InTouch() {
+		return false
+	}
+	// The client goes on when the system takes the mount away, and the folder
+	// is empty then.
+	if !mounts.handleForSession(sessionID).Mounted() {
 		return false
 	}
 	_, online := s.peerClientForAttachedHost(device)
@@ -337,11 +343,13 @@ func (s *Server) deliverPeerNotes(ctx context.Context, device string, notes []ag
 }
 
 // borrow mounts the folder that device lends to a session here. A session whose
-// folder is mounted goes on with that mount: the agent works in it.
+// folder is mounted goes on with that mount: the agent works in it. A mount the
+// system took away is made anew, so that the agent never starts in an empty
+// folder.
 func (m *runnerMountManager) borrow(ctx context.Context, device, sessionID string, att kongproto.WorkspaceAttachment) (string, error) {
 	defer m.change(att.AttachmentID)()
 	if existing := m.mounted(att.AttachmentID, ""); existing != nil {
-		if existing.Client != nil && !existing.Client.Ended() {
+		if existing.Client != nil && !existing.Client.Ended() && existing.Mounted() {
 			existing.Client.Reuse(att)
 			existing.Client.ExpectAgent()
 			m.mu.Lock()

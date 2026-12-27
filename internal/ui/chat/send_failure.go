@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -26,9 +27,15 @@ type SendFailure struct {
 	accessServerID string
 	// accessOff is set once that computer said that it needs setting up. Its
 	// answer to the message can be newer than what it last said of itself.
-	accessOff    bool
-	settingUp    bool
-	setUpProblem string
+	accessOff bool
+	setUp     fileAccessSetUp
+}
+
+// fileAccessSetUp is how far Set Up got on a computer that has to let Kong
+// open the files of other computers.
+type fileAccessSetUp struct {
+	running bool
+	problem string
 }
 
 func (a *Controller) newSendFailure(serverID string, err error) *SendFailure {
@@ -165,40 +172,69 @@ func (a *Controller) sendFailureShown(tx locales.Messages, blk *kit.UIBlock, pv 
 	return f, forget
 }
 
-func (a *Controller) renderSendFailure(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView, sv *SessionView) {
+// renderSendFailure shows why the last message did not go out, and reports
+// whether it showed anything.
+func (a *Controller) renderSendFailure(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, pv *PaneView, sv *SessionView) bool {
 	if blk == nil || pv == nil {
-		return
+		return false
 	}
 	f, forget := a.sendFailureShown(tx, blk, pv, sv)
 	if f == nil {
-		return
+		return false
 	}
 	text, canSetUp := a.sendFailureText(tx, f)
 	notice := agentPillNotice{key: "send-failure-" + blk.ID, status: "error", message: text, dismiss: forget}
 	if !canSetUp {
 		a.renderAgentPillNotice(c, p, notice, nil)
-		return
+		return true
 	}
+	a.renderFileAccessNotice(c, p, tx, notice, f.accessServerID, &f.setUp)
+	return true
+}
+
+// renderFileAccessNotice shows notice with Set Up, which asks serverID to let
+// Kong open the files of other computers.
+func (a *Controller) renderFileAccessNotice(c *ui.Context, p kit.Palette, tx locales.Messages, notice agentPillNotice, serverID string, setUp *fileAccessSetUp) {
 	notice.status = "warning"
-	if f.settingUp {
-		notice.message = tx.DevicePlacementSetupWaitingFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(f.accessServerID)))
-	} else if f.setUpProblem != "" {
-		notice.message = f.setUpProblem
+	if setUp.running {
+		notice.message = tx.DevicePlacementSetupWaitingFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID)))
+	} else if setUp.problem != "" {
+		notice.message = setUp.problem
 	}
 	a.renderAgentPillNotice(c, p, notice, func() {
 		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
 			Palette:       p,
-			Key:           "send-failure-set-up-" + blk.ID,
+			Key:           notice.key + "-set-up",
 			Label:         tx.RunElsewhereSetUp(),
 			Variant:       kit.NoticeActionAccentTint,
-			Disabled:      f.settingUp,
+			Disabled:      setUp.running,
 			DisableMotion: a.Host.AgentMotionDisabled(c),
 			OnClick: func() {
-				f.settingUp, f.setUpProblem = true, ""
-				a.SetUpFileAccess(tx, f.accessServerID, func(problem string) {
-					f.settingUp, f.setUpProblem = false, problem
+				*setUp = fileAccessSetUp{running: true}
+				a.SetUpFileAccess(tx, serverID, func(problem string) {
+					*setUp = fileAccessSetUp{problem: problem}
 				})
 			},
 		})
 	})
+}
+
+// renderFilesOffNotice says that the computer of a chat cannot open the
+// project's files, which another computer has, and offers Set Up. It shows
+// while the agent works and before the next message, not only once a message
+// was refused: macOS can turn Kong's file access off when Kong.app is replaced
+// (docs/incidents/2026-12-26-an-update-emptied-the-project-folders.md), and the
+// agent then finds nothing in the folder until someone turns it on again.
+func (a *Controller) renderFilesOffNotice(c *ui.Context, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, sess agentproto.Session, sv *SessionView) {
+	if blk == nil || sv == nil || !sess.BorrowsProject() {
+		return
+	}
+	serverID := chatOwnerServerID(blk, sess)
+	if _, canSetUp := kit.FileAccessNeed(tx, a.nodeCard(serverID)); !canSetUp {
+		sv.filesOffSetUp = fileAccessSetUp{}
+		return
+	}
+	device := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabelOrEmpty(serverID))
+	notice := agentPillNotice{key: "files-off-" + blk.ID, message: tx.ChatFilesOffFmt(device)}
+	a.renderFileAccessNotice(c, p, tx, notice, serverID, &sv.filesOffSetUp)
 }

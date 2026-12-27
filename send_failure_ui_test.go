@@ -11,6 +11,8 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func buildBoxCard(status string) kongproto.NodeCard {
@@ -210,4 +212,72 @@ func TestSendFailureOnAPhone(t *testing.T) {
 	if setUp.Bounds.X < 0 || setUp.Bounds.X+setUp.Bounds.W > 393 || setUp.Bounds.H < 28 {
 		t.Fatalf("Set Up is out of reach: %+v", setUp.Bounds)
 	}
+}
+
+// TestAChatSaysThatItsComputerCannotOpenTheFiles: macOS turned file access
+// off on the computer of a chat whose project is on another one
+// (docs/incidents/2026-12-26-an-update-emptied-the-project-folders.md). The
+// chat says so with Set Up while nothing was sent yet, a refused message says
+// it in its place, and it is gone once file access is on again.
+func TestAChatSaysThatItsComputerCannotOpenTheFiles(t *testing.T) {
+	d := newDevicePair(t)
+	tx := d.a.msg()
+	asked := make(chan string, 1)
+	d.gw.Handle("wsfs.open_settings", func(_ context.Context, node string, _ json.RawMessage) (any, error) {
+		asked <- node
+		return kongproto.WSFSOpenSettingsOutput{Opened: true}, nil
+	})
+	d.openRemoteWork()
+	why := tx.ChatFilesOffFmt("build-box")
+	d.showsNot(why)
+	d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, buildBoxCard(kongproto.AttachedWorkspaceStatusFSKitDisabled))
+	d.shows(why)
+	d.snapshot("files-off-chat")
+
+	click(t, d.tt, tx.RunElsewhereSetUp())
+	select {
+	case node := <-asked:
+		if node != deviceTestNodeID {
+			t.Fatalf("Set Up went to %s", node)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Set Up asked nobody")
+	}
+	d.shows(why)
+
+	d.gw.Handle("agent.turn.start", refusal(kongproto.ErrCodeMountUnavailable, "mount_unavailable: fskit_disabled"))
+	d.a.chatCtrl().AgentSubmitOrSteer(d.blk.ID, "Build the ledger")
+	d.shows(tx.ChatSendNeedsFileAccessFmt("build-box"))
+	d.showsNot(why)
+
+	d.a.gwMgr().ApplyDeviceNodeCard(deviceTestNodeID, buildBoxCard(kongproto.AttachedWorkspaceStatusReady))
+	d.showsNot(tx.ChatSendNeedsFileAccessFmt("build-box"))
+	d.showsNot(why)
+}
+
+// TestThisComputerSaysAtOnceThatItCannotOpenTheFiles: the server of this app
+// says that its file access is off, and a chat here in a project of another
+// computer shows it without waiting for the next status.
+func TestThisComputerSaysAtOnceThatItCannotOpenTheFiles(t *testing.T) {
+	here := sentSession("sess-here", deviceTestProj, "Work here", deviceTestHostID)
+	d := newDevicePair(t, here)
+	tx := d.a.msg()
+	card := buildBoxCard(kongproto.AttachedWorkspaceStatusFSKitDisabled)
+	card.HostID = deviceTestThisHostID
+	// The test's own computer goes by the name of the machine it runs on.
+	why := tx.ChatFilesOffFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), d.a.gwMgr().ServerLabelOrEmpty(localServerID)))
+	d.tt.Frame()
+	d.showsNot(tx.RunElsewhereSetUp())
+	raw, _ := json.Marshal(card)
+	d.a.gwMgr().HandleGatewaySequencedEvent(d.a.server.Gen, kongrpc.SequencedEvent{Type: "node_card_changed", Data: raw})
+	d.shows(why)
+	if _, ok := d.tt.AccessByRole(ui.RoleButton, tx.RunElsewhereSetUp()); !ok {
+		t.Fatalf("no Set Up, texts=%v", d.tt.Texts())
+	}
+
+	// A chat in a project of this computer needs no folder of another one.
+	own := sentSession("sess-own", deviceTestProj, "Own work", "")
+	d.a.gwMgr().RecordServerAgentIndex(localServerID, agentproto.IndexSnapshot{Revision: 5, Sessions: []agentproto.Session{here, own}})
+	d.a.chatCtrl().SwitchBlockSession(d.blk, own.ID)
+	d.showsNot(why)
 }

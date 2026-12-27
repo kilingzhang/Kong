@@ -31,7 +31,29 @@ type MountHandle struct {
 	AttachmentID string
 	MountRoot    string
 	Client       *wsfsclient.Client
-	unmountFn    func(force bool) error
+	// StillMounted reports whether the system still has the mount. Nil is a
+	// mount only Kong can take away. The system takes one away by itself when
+	// the program that answers it is replaced, which an update of Kong.app does
+	// to the file system extension on macOS.
+	StillMounted func() bool
+	// MountAgain puts a mount the system took away back at the same path, for
+	// the same client. Nil where StillMounted is.
+	MountAgain func(ctx context.Context) error
+	unmountFn  func(force bool) error
+}
+
+// Mounted reports whether the workspace is still where MountRoot says. A
+// folder that is not is empty: the agent finds none of the project's files.
+func (h *MountHandle) Mounted() bool {
+	return h != nil && (h.StillMounted == nil || h.StillMounted())
+}
+
+// Remount puts back a mount that Mounted reports gone.
+func (h *MountHandle) Remount(ctx context.Context) error {
+	if h == nil || h.MountAgain == nil {
+		return errors.New("this mount cannot be made again")
+	}
+	return h.MountAgain(ctx)
 }
 
 // Unmount tears down the OS mount point and wipes in-memory VFS caches.

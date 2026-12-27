@@ -8253,6 +8253,14 @@
       }
     }
   },
+  "chatFilesOffFmt": "{device} can't open this project's files until file access is turned on there.",
+  "@chatFilesOffFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "chatHostStoppedBannerFmt": "Kong isn't running on {host}. Your message sends when it starts.",
   "@chatHostStoppedBannerFmt": {
     "placeholders": {

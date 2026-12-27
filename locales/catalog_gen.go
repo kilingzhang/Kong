@@ -44136,6 +44136,16 @@ func (msgs Messages) ChatSendFilesDidNotOpenFmt(device string) string {
 	return Catalog.Format(msgs.locale, "chatSendFilesDidNotOpenFmt", map[string]any{"device": device})
 }
 
+// ChatFilesOffFmt says "{device} can't open this project's files until file access is turned on there."
+// in the language the app shows.
+func ChatFilesOffFmt(device string) string { return In(i18n.Locale()).ChatFilesOffFmt(device) }
+
+// ChatFilesOffFmt says "{device} can't open this project's files until file access is turned on there."
+// in the language of msgs.
+func (msgs Messages) ChatFilesOffFmt(device string) string {
+	return Catalog.Format(msgs.locale, "chatFilesOffFmt", map[string]any{"device": device})
+}
+
 // ChatHostStoppedBannerFmt says "Kong isn't running on {host}. Your message sends when it starts."
 // in the language the app shows.
 func ChatHostStoppedBannerFmt(host string) string {

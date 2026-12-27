@@ -153,6 +153,10 @@ type ServerStatus struct {
 	// ActiveTurns counts sessions with a running or starting turn, which a
 	// server restart would interrupt.
 	ActiveTurns int `json:"active_turns"`
+	// FoldersInUse counts the sessions whose agent works right now in a folder
+	// mounted from another computer. Replacing Kong.app on a Mac takes those
+	// folders away for a moment, so an install by hand waits for zero.
+	FoldersInUse int `json:"folders_in_use"`
 	// ScreenViewers counts live remote screen subscriptions and ControlLeases
 	// counts held desktop control leases. Both keep the server from restarting
 	// mid-share without an explicit confirmation.

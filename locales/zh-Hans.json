@@ -5361,6 +5361,7 @@
   "chatSendNeedsFileAccessFmt": "消息没有发出。{device} 需要先开启文件访问，才能打开这个项目。",
   "chatSendCannotOpenFilesFmt": "消息没有发出。{device} 打不开这个项目的文件：{reason}",
   "chatSendFilesDidNotOpenFmt": "消息没有发出。{device} 没能打开这个项目的文件，请再试一次。",
+  "chatFilesOffFmt": "{device} 需要先开启文件访问，才能打开这个项目的文件。",
   "chatHostStoppedBannerFmt": "{host} 上的 Kong 没有运行。它启动后，消息会自动发出。",
   "chatHostSleepingBannerFmt": "{host} 正在休眠。它醒来后，消息会自动发出。",
   "chatHostOfflineBannerFmt": "{host} 已离线。它回来后，消息会自动发出。",

@@ -206,72 +206,24 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 	if err := os.MkdirAll(targetPath, 0o700); err != nil {
 		return nil, err
 	}
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	vol := &fskitVolume{
+		client:     client,
+		targetPath: targetPath,
+		// The test override mounts nothing: only the bridge runs.
+		system: strings.TrimSpace(os.Getenv("KONG_FSKIT_TEST_SOCKET")) == "",
+	}
+	if err := vol.up(ctx); err != nil {
 		removeMountPoint(parentDir, targetPath)
-		return nil, fmt.Errorf("listen fskit bridge: %w", err)
+		return nil, err
 	}
-	token, err := newFSKitBridgeToken()
-	if err != nil {
-		_ = ln.Close()
-		removeMountPoint(parentDir, targetPath)
-		return nil, fmt.Errorf("generate fskit bridge token: %w", err)
-	}
-
-	bridge := &fskitSocketBridge{
-		client:   client,
-		listener: ln,
-		token:    token,
-		conns:    make(map[net.Conn]struct{}),
-		listings: make(map[fskitListingKey]*fskitDirListing),
-		served:   make(map[string]struct{}),
-	}
-	go bridge.serve()
-
-	// Mount a loopback TCP backed volume with MNT_DONTBROWSE (`nobrowse`) when
-	// invoked outside the test override.
-	mounted := false
-	if strings.TrimSpace(os.Getenv("KONG_FSKIT_TEST_SOCKET")) == "" {
-		port := ln.Addr().(*net.TCPAddr).Port
-		urlStr := fmt.Sprintf("kongws://127.0.0.1:%d/?token=%s", port, token)
-		cmd := childproc.Command(ctx, "mount", "-F", "-t", "kongws", "-o", "nobrowse", urlStr, targetPath)
-		if out, mErr := cmd.CombinedOutput(); mErr != nil {
-			_ = bridge.close()
-			removeMountPoint(parentDir, targetPath)
-			return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusFSKitDisabled, fmt.Sprintf("fskit mount failed: %v (%s)", mErr, strings.TrimSpace(string(out))))
-		}
-		mounted = true
-	}
-
-	refresh := newFSKitKernelRefresh(mounted, client, targetPath, bridge.servedFiles, &bridge.kinds)
-	if refresh != nil {
-		bridge.refresh.Store(refresh)
-		client.SetOnInvalidate(refresh.hostChanged)
-		refresh.start()
-	}
-
 	return &MountHandle{
 		AttachmentID: att.AttachmentID,
 		MountRoot:    targetPath,
 		Client:       client,
+		StillMounted: vol.stillMounted,
+		MountAgain:   vol.again,
 		unmountFn: func(force bool) error {
-			var uErr error
-			if mounted {
-				args := []string{targetPath}
-				if force {
-					args = []string{"-f", targetPath}
-				}
-				uErr = runUnmount("umount", args...)
-				if uErr != nil {
-					uErr = runUnmount("diskutil", "unmount", "force", targetPath)
-				}
-			}
-			if refresh != nil {
-				client.SetOnInvalidate(nil)
-				refresh.close()
-			}
-			_ = bridge.close()
+			uErr := vol.down(force)
 			removeMountPoint(parentDir, targetPath)
 			return uErr
 		},

@@ -426,6 +426,14 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 				g.profileSync().NoteServerNodeConfig(g.EventServerID(ev.NodeID), nc)
 			}
 		}
+	case "node_card_changed":
+		// The server this app talks to says what its computer can do now, such
+		// as that macOS no longer lets it open the files of other computers.
+		// Chats there say so at once instead of after the next status.
+		var card kongproto.NodeCard
+		if json.Unmarshal(ev.Data, &card) == nil && g.EventServerID(ev.NodeID) == LocalServerID {
+			g.ApplyDeviceNodeCard(LocalServerID, card)
+		}
 	case "mesh_nodes_changed":
 		var list kongrpc.MeshNodesListOutput
 		if json.Unmarshal(ev.Data, &list) == nil {

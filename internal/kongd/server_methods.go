@@ -44,6 +44,7 @@ func (s *Server) stopBlocked(force bool) *kongproto.APIError {
 // stuck agent or screen share then delays that one reply, not every request.
 type statusProbe struct {
 	activeTurns   int
+	foldersInUse  int
 	screenViewers int
 	controlLeases int
 	capabilities  kongproto.NodeCapabilities
@@ -54,6 +55,7 @@ func (s *Server) probeStatus() statusProbe {
 	viewers, leases := s.remoteHost.Busy()
 	return statusProbe{
 		activeTurns:   s.activeTurnCount(),
+		foldersInUse:  s.transports.wsfsMounts.workingSessions(),
 		screenViewers: viewers,
 		controlLeases: leases,
 		capabilities:  *s.nodeCapabilities(),
@@ -104,6 +106,7 @@ func (s *Server) statusLocked(caller *kongproto.Principal, probe statusProbe) ko
 		You:           youCopy,
 		ServerDomain:  ServerDomainID(),
 		ActiveTurns:   probe.activeTurns,
+		FoldersInUse:  probe.foldersInUse,
 		ScreenViewers: probe.screenViewers,
 		ControlLeases: probe.controlLeases,
 		Capabilities:  &caps,

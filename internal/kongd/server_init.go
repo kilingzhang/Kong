@@ -311,6 +311,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	}
 	_ = s.RegisterModule(newFuncServerModule("wsfs_runner_mounts", func(srv *Server) error {
 		wsfsmount.CleanOrphanMounts(srv.cfg.StateDir)
+		go srv.transports.wsfsMounts.watchLost(srv.lifecycle.shutdownCh)
 		return nil
 	}, func() error {
 		if s.transports.wsfsMounts != nil {

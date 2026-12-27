@@ -3,10 +3,12 @@
 package wsfsmount_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/wsfsmount"
@@ -89,4 +91,38 @@ func TestRealFSKitOpenSetup(t *testing.T) {
 	if status != kongproto.AttachedWorkspaceStatusFSKitDisabled && status != kongproto.AttachedWorkspaceStatusReady {
 		t.Fatalf("after OpenMountSetup the system still does not know the extension: status=%q", status)
 	}
+}
+
+// TestRealFSKitMountComesBack needs what TestRealFSKitMount needs. The system
+// takes a mount away without telling Kong when Kong.app is replaced: it ends
+// the extension, and the folder is empty. Here the mount is removed from
+// outside, which leaves the handle in the same state.
+func TestRealFSKitMountComesBack(t *testing.T) {
+	handle, m := mountRealWorkspace(t, realFSKitMounter(t))
+	if !handle.Mounted() {
+		t.Fatal("a mount just made is reported gone")
+	}
+	if out, err := exec.Command("umount", "-f", m.mount).CombinedOutput(); err != nil {
+		t.Fatalf("umount from outside: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if handle.Mounted() {
+		t.Fatal("a mount the system removed is reported there")
+	}
+	m.assertMountMissing("hello.txt")
+	// What a program writes now must not stay on this computer unseen.
+	if err := os.WriteFile(m.at("stray.txt"), []byte("lost"), 0o644); err == nil {
+		t.Fatal("a file could be written into the folder without its mount")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := handle.Remount(ctx); err != nil {
+		t.Fatalf("mount again: %v", err)
+	}
+	if !handle.Mounted() {
+		t.Fatal("the mount made again is reported gone")
+	}
+	m.assertMount("hello.txt", []byte("hello from the host\n"))
+	m.writeThrough("after.txt", []byte("written after the mount came back\n"))
+	m.assertHost("after.txt", []byte("written after the mount came back\n"))
 }

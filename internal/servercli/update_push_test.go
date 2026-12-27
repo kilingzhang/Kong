@@ -76,4 +76,8 @@ func TestBuildRemoteMeshInstallScriptQuotesPaths(t *testing.T) {
 	if !strings.Contains(script, "update install") {
 		t.Fatalf("expected update install invocation in script")
 	}
+	// The push waited already, and the run of this script has two minutes.
+	if !strings.Contains(script, " --now ") {
+		t.Fatalf("the install on the other computer must not wait again:\n%s", script)
+	}
 }

@@ -3,9 +3,11 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,6 +150,12 @@ func (s *recordingSession) InterruptTurn(ctx context.Context, turnID string) err
 // would be.
 type testInMemMounter struct {
 	mountDir string
+
+	// gone has the system take the mounts away behind the server's back, and
+	// refuse has it mount nothing, as with the file system extension off.
+	gone, refuse atomic.Bool
+	// mounts counts the mounts made, and tries the times one was to be put back.
+	mounts, tries atomic.Int32
 }
 
 func (m *testInMemMounter) CheckAvailable() (bool, string) {
@@ -159,13 +167,27 @@ func (m *testInMemMounter) TargetPath(attachmentID, repoName string) string {
 }
 
 func (m *testInMemMounter) Mount(_ context.Context, client *wsfsclient.Client, repoName string) (*wsfsmount.MountHandle, error) {
+	if m.refuse.Load() {
+		return nil, fmt.Errorf("%w: the test has mounting turned off", wsfsmount.ErrMountUnavailable)
+	}
 	att := client.Attachment()
 	mp := filepath.Join(m.mountDir, att.AttachmentID, repoName)
 	_ = os.MkdirAll(mp, 0o755)
+	m.mounts.Add(1)
+	m.gone.Store(false)
 	return &wsfsmount.MountHandle{
 		AttachmentID: att.AttachmentID,
 		MountRoot:    mp,
 		Client:       client,
+		StillMounted: func() bool { return !m.gone.Load() },
+		MountAgain: func(context.Context) error {
+			m.tries.Add(1)
+			if m.refuse.Load() {
+				return fmt.Errorf("%w: the test has mounting turned off", wsfsmount.ErrMountUnavailable)
+			}
+			m.gone.Store(false)
+			return nil
+		},
 	}, nil
 }
 
