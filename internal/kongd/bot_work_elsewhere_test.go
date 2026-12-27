@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 )
 
@@ -28,10 +27,19 @@ func (hs *homeServer) said() string {
 }
 
 // wasTold reports whether an agent on hs was given a turn that says what.
-func (hs *homeServer) wasTold(what string) bool {
+func (hs *homeServer) wasTold(what string) bool { return hs.timesTold(what) > 0 }
+
+// timesTold is how many turns that say what the agents on hs were given.
+func (hs *homeServer) timesTold(what string) int {
 	hs.engine.mu.Lock()
 	defer hs.engine.mu.Unlock()
-	return slices.ContainsFunc(hs.engine.turns, func(turn agentsvc.ProviderTurnRequest) bool { return strings.Contains(turn.Prompt, what) })
+	n := 0
+	for _, turn := range hs.engine.turns {
+		if strings.Contains(turn.Prompt, what) {
+			n++
+		}
+	}
+	return n
 }
 
 // turnCount is how many turns the agents on hs were given.

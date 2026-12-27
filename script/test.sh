@@ -123,7 +123,9 @@ if [ "$sharded" = "1" ]; then
     # Run non-root packages in parallel with the lightweight sharded kong.test
     # execution workers (each worker uses ~60-120 MiB RSS).
     (
-      run_go_test -count=1 "$@" ./cmd/... ./internal/... ./locales/... > "$tmpdir/subpkgs.log" 2>&1
+      # Go stops a package after 10 minutes in all, and ./internal/kongd takes
+      # longer than that on a busy computer. Its tests have limits of their own.
+      run_go_test -count=1 -timeout=30m "$@" ./cmd/... ./internal/... ./locales/... > "$tmpdir/subpkgs.log" 2>&1
     ) &
     subpkg_pid=$!
 

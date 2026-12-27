@@ -237,6 +237,9 @@ func TestABotFollowsItsRunOnTheProjectsComputer(t *testing.T) {
 	if told := hands.turns(built.SessionID); len(told) != 2 || !strings.Contains(told[1], "It is not right yet") {
 		t.Errorf("the second round is told %q", told)
 	}
+	// It is woken for that question too. A message that comes while it is being
+	// woken goes into that turn, and the test waits for one of its own.
+	eventually(t, "the bot to hear the second question", func() bool { return p.chat.timesTold("Is it right?") == 2 })
 	if _, err = inTurn("Leave it, stop that", map[string]any{"action": "stop", "id": id}); err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/fake"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -38,6 +39,9 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	// Without an agent of the test's own, the helper below would start the
+	// Codex of the computer that runs the test. Its turn lasts until stopped.
+	srv.agent.RegisterDriver(&recordingDriver{name: agentproto.EngineFake, hold: true, Driver: fake.NewDriverWithOptions(fake.Options{ComplianceMode: true, Service: srv.agent})})
 	runErr := make(chan error, 1)
 	go func() { runErr <- srv.Run(ctx) }()
 	defer func() {
