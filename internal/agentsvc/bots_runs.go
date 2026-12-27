@@ -94,6 +94,11 @@ func (s *Service) beginBotRunLocked(r *botRoutineRecord, causes []botRunCause) e
 	if run.Status == agentproto.BotRunFailed {
 		return errors.New(agentproto.BotRunErrLimit)
 	}
+	if r.Routine.Flow != nil {
+		routine := r.Routine.Clone()
+		m.wg.Go(func() { s.startRoutineFlow(routine, run.ID, botFlowWanted(routine, causes)) })
+		return nil
+	}
 	task := composeBotRunPrompt(r.Routine, causes, r.Notes)
 	w := &botWaitingHelper{
 		ID: newID("help"), BotID: r.Routine.BotID, AtMs: now.UnixMilli(),
@@ -217,11 +222,17 @@ func (r *botRoutineRecord) spent() bool {
 }
 
 // tendBotRuns ends the runs whose helper is gone without having ended: one
-// that could not be started, or whose record a restart lost.
+// that could not be started, or whose record a restart lost. A run that a
+// Workflow does ends with it.
 func (s *Service) tendBotRuns(now time.Time) {
 	m := s.bots
 	alive := map[string]bool{}
 	var lost []string
+	type flowRun struct {
+		id, flow string
+		late     bool
+	}
+	var flows []flowRun
 	m.mu.Lock()
 	for _, w := range m.meta.Waiting {
 		if w.In.Helper != nil {
@@ -236,11 +247,19 @@ func (s *Service) tendBotRuns(now time.Time) {
 		if run == nil || alive[run.ID] {
 			continue
 		}
-		if now.UnixMilli()-run.StartedAtMs > botRunStartGrace.Milliseconds() {
+		late := now.UnixMilli()-run.StartedAtMs > botRunStartGrace.Milliseconds()
+		if run.FlowID != "" || r.Routine.Flow != nil {
+			flows = append(flows, flowRun{run.ID, run.FlowID, late})
+		} else if late {
 			lost = append(lost, run.ID)
 		}
 	}
 	m.mu.Unlock()
+	for _, run := range flows {
+		if !s.tendRoutineFlow(run.id, run.flow) && run.late {
+			lost = append(lost, run.id)
+		}
+	}
 	if len(lost) > 0 {
 		s.finishBotRuns(lost, agentproto.BotRunFailed, agentproto.BotRunErrPassed, "")
 	}

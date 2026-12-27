@@ -47,6 +47,8 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/agentsvc/filehistory":  {"internal/agentproto": true, "internal/pathfmt": true},
 	"internal/agentsvc/gitfacts":     {},
 	"internal/agentsvc/issues":       {"internal/agentproto": true, "internal/kongdb": true},
+	"internal/agentsvc/flow":         {"internal/agentproto": true, "internal/kongdb": true},
+	"internal/agentsvc/flow/script":  {},
 	"internal/agentsvc/ledger":       {"internal/agentproto": true, "internal/agentsvc/gitfacts": true, "internal/codehost": true, "internal/kongdb": true},
 	"internal/agentsvc/turnfacts":    {"internal/agentproto": true, "internal/kongproto": true},
 	"internal/agentsvc/botsecrets":   {"internal/agentproto": true, "internal/sealedfile": true},
@@ -116,6 +118,8 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/agentsvc/filehistory":  true,
 	"internal/agentsvc/gitfacts":     true,
 	"internal/agentsvc/issues":       true,
+	"internal/agentsvc/flow":         true,
+	"internal/agentsvc/flow/script":  true,
 	"internal/agentsvc/ledger":       true,
 	"internal/agentsvc/turnfacts":    true,
 	"internal/botbrowser":            true,
@@ -194,6 +198,7 @@ var driverPkgs = map[string]bool{
 	"internal/agentsvc/sched/goal":         true,
 	"internal/agentsvc/sched/orchestrator": true,
 	"internal/agentsvc/sched/room":         true,
+	"internal/agentsvc/sched/workflow":     true,
 	"internal/agentsvc/worktree":           true,
 }
 

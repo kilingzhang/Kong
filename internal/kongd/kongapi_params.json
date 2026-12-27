@@ -317,6 +317,31 @@
    "enabled": {
     "type": "boolean"
    },
+   "flow": {
+    "properties": {
+     "allowed": {
+      "description": "Allowed are the nodes that reach others and may begin without asking.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "name": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "project_id": {
+      "description": "ProjectID is the project its runs work in, and Project what that was called; without one they work in the bot's own folder.",
+      "type": "string"
+     },
+     "template": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "id": {
     "type": "string"
    },
@@ -741,6 +766,11 @@
   },
   "type": "object"
  },
+ "agent.flow.get": {},
+ "agent.flow.list": {},
+ "agent.flow.records": {},
+ "agent.flow.shelf": {},
+ "agent.flow.template.get": {},
  "agent.goal.clear": {
   "properties": {
    "session_id": {
@@ -1738,6 +1768,30 @@
    "engine": {
     "type": "string"
    },
+   "flow": {
+    "description": "nil leaves it as it is, an empty one takes it away",
+    "properties": {
+     "allowed": {
+      "description": "Allowed are the nodes that reach others which the user said yes to for every run. At the others each run asks.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "name": {
+      "type": "string"
+     },
+     "one_at_a_time": {
+      "description": "OneAtATime skips a run while the last one is not over.",
+      "type": "boolean"
+     },
+     "template": {
+      "description": "Template is the Workflow, as the computer of the project names it, and Name what it was called when it was picked.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "id": {
     "type": "string"
    },
@@ -2637,6 +2691,467 @@
      },
      "ultracode": {
       "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "workflow": {
+    "description": "Workflow starts a run with InitialTurn as its message, in place of a turn.",
+    "properties": {
+     "allowed": {
+      "description": "Allowed are the nodes that reach others the user says yes to now.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "base": {
+      "description": "Base is what a folder of its own starts from; left out, that is what the chat From or the project works on. Checkout is another folder with the project's code, to work in as the project's own.",
+      "properties": {
+       "from_origin": {
+        "description": "FromOrigin takes it as it is on the server, not as it is here.",
+        "type": "boolean"
+       },
+       "ref": {
+        "description": "Ref is that branch, \"\" for the main one of the project.",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "change": {
+      "description": "Change is the ID the sender gave this, so that it happens once.",
+      "type": "string"
+     },
+     "checkout": {
+      "type": "string"
+     },
+     "drawing": {
+      "properties": {
+       "nodes": {
+        "items": {
+         "properties": {
+          "abreast": {
+           "description": "Abreast has an Each do its entries side by side.",
+           "type": "boolean"
+          },
+          "body": {
+           "description": "Body are the nodes inside an Each, done once for every entry.",
+           "type": "object"
+          },
+          "exits": {
+           "description": "Exits are the answers of an Ask or a Branch, or what a script names.",
+           "items": {
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "fields": {
+           "additionalProperties": {
+            "type": "string"
+           },
+           "type": "object"
+          },
+          "holds": {
+           "description": "Holds are the facts the node holds on; all have to.",
+           "items": {
+            "properties": {
+             "after_ms": {
+              "description": "AfterMs holds once the node has stood that long; AtMs, at that time.",
+              "type": "integer"
+             },
+             "at_ms": {
+              "type": "integer"
+             },
+             "command": {
+              "description": "Command runs in the flow's folder and holds when it ends well.",
+              "type": "string"
+             },
+             "files": {
+              "description": "Files are patterns in the flow's folder, and How says what holds.",
+              "items": {
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "how": {
+              "type": "string"
+             },
+             "kind": {
+              "type": "string"
+             },
+             "once": {
+              "description": "Once says a command a restart cut off must not be run again without asking, such as a deployment.",
+              "type": "boolean"
+             },
+             "request": {
+              "description": "Request is what is waited for on the flow's pull or merge request.",
+              "type": "string"
+             },
+             "rule": {
+              "description": "Rule is an expression that gives true or false.",
+              "type": "string"
+             },
+             "sense": {
+              "description": "Sense is what has to happen, and Shows a regular expression that has to match what it brings. A page or an app that shows it already holds.",
+              "type": "object"
+             },
+             "shows": {
+              "type": "string"
+             },
+             "words": {
+              "description": "Words is the sentence the condition was written from. A rule's code stands under it.",
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "id": {
+           "type": "string"
+          },
+          "kind": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "needed": {
+           "description": "Needed is the fact without which the node is passed over.",
+           "properties": {
+            "after_ms": {
+             "description": "AfterMs holds once the node has stood that long; AtMs, at that time.",
+             "type": "integer"
+            },
+            "at_ms": {
+             "type": "integer"
+            },
+            "command": {
+             "description": "Command runs in the flow's folder and holds when it ends well.",
+             "type": "string"
+            },
+            "files": {
+             "description": "Files are patterns in the flow's folder, and How says what holds.",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "how": {
+             "type": "string"
+            },
+            "kind": {
+             "type": "string"
+            },
+            "once": {
+             "description": "Once says a command a restart cut off must not be run again without asking, such as a deployment.",
+             "type": "boolean"
+            },
+            "request": {
+             "description": "Request is what is waited for on the flow's pull or merge request.",
+             "type": "string"
+            },
+            "rule": {
+             "description": "Rule is an expression that gives true or false.",
+             "type": "string"
+            },
+            "sense": {
+             "description": "Sense is what has to happen, and Shows a regular expression that has to match what it brings. A page or an app that shows it already holds.",
+             "type": "object"
+            },
+            "shows": {
+             "type": "string"
+            },
+            "words": {
+             "description": "Words is the sentence the condition was written from. A rule's code stands under it.",
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "off": {
+           "description": "Off leaves the node out: a flow passes it over and says so.",
+           "type": "boolean"
+          },
+          "own": {
+           "description": "Own is the user's own kind this node was made from, with its fields.",
+           "type": "string"
+          },
+          "plans": {
+           "description": "Plans marks the node whose session plans: it fits the nodes to the work, and \"another way\" leads back to it.",
+           "type": "boolean"
+          },
+          "reaches": {
+           "description": "Reaches says the node does what reaches others or cannot be undone: the user is asked before it works.",
+           "type": "boolean"
+          },
+          "rule": {
+           "description": "Rule picks the exit of a Branch, or gives the list of an Each.",
+           "properties": {
+            "after_ms": {
+             "description": "AfterMs holds once the node has stood that long; AtMs, at that time.",
+             "type": "integer"
+            },
+            "at_ms": {
+             "type": "integer"
+            },
+            "command": {
+             "description": "Command runs in the flow's folder and holds when it ends well.",
+             "type": "string"
+            },
+            "files": {
+             "description": "Files are patterns in the flow's folder, and How says what holds.",
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "how": {
+             "type": "string"
+            },
+            "kind": {
+             "type": "string"
+            },
+            "once": {
+             "description": "Once says a command a restart cut off must not be run again without asking, such as a deployment.",
+             "type": "boolean"
+            },
+            "request": {
+             "description": "Request is what is waited for on the flow's pull or merge request.",
+             "type": "string"
+            },
+            "rule": {
+             "description": "Rule is an expression that gives true or false.",
+             "type": "string"
+            },
+            "sense": {
+             "description": "Sense is what has to happen, and Shows a regular expression that has to match what it brings. A page or an app that shows it already holds.",
+             "type": "object"
+            },
+            "shows": {
+             "type": "string"
+            },
+            "words": {
+             "description": "Words is the sentence the condition was written from. A rule's code stands under it.",
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "script": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "grants": {
+             "type": "object"
+            },
+            "words": {
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "stage": {
+           "description": "Stage is the task stage this node counts for.",
+           "type": "string"
+          },
+          "template": {
+           "description": "Template is the Workflow a Flow node runs.",
+           "type": "string"
+          },
+          "who": {
+           "properties": {
+            "hive": {
+             "description": "Hive are the agents that do the node together with the one above, as a hive that it leads (docs/specs/hive.md). One that names no agent is another of the lead's own.",
+             "items": {
+              "type": "object"
+             },
+             "type": "array"
+            },
+            "others": {
+             "description": "Others are agents Kong may change to, in order.",
+             "items": {
+              "type": "object"
+             },
+             "type": "array"
+            },
+            "same": {
+             "description": "Same is the node whose session goes on here, such as Merge in the session that built it.",
+             "type": "string"
+            }
+           },
+           "type": "object"
+          },
+          "work": {
+           "description": "Work is what the node's worker is told: the piece of work, what a reviewer judges, the question an Ask node puts.",
+           "type": "string"
+          },
+          "x": {
+           "description": "X and Y are where the node's top left corner lies on the canvas. A drawing whose nodes all lie at one point has no places yet, and the canvas lays it out.",
+           "type": "number"
+          },
+          "y": {
+           "type": "number"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "notes": {
+        "items": {
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          },
+          "x": {
+           "type": "number"
+          },
+          "y": {
+           "type": "number"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "wires": {
+        "items": {
+         "properties": {
+          "default": {
+           "description": "Default marks the way an exit with several takes when no reason fits.",
+           "type": "boolean"
+          },
+          "exit": {
+           "type": "string"
+          },
+          "from": {
+           "type": "string"
+          },
+          "id": {
+           "type": "string"
+          },
+          "to": {
+           "type": "string"
+          },
+          "why": {
+           "description": "Why is the reason this way back is for, in words, when its exit has several.",
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "files": {
+      "description": "Files are what the user attached, on the computer of the owner's chat.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "folder": {
+      "description": "Folder is FlowFolderOwn or FlowFolderProject; left out, a project with Git gets a folder of the run's own.",
+      "type": "string"
+     },
+     "from": {
+      "description": "From is the chat it is started from: its folder, permission mode, and agent count where nothing else is said.",
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "owner": {
+      "properties": {
+       "device": {
+        "type": "string"
+       },
+       "id": {
+        "type": "string"
+       },
+       "item": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "own": {
+        "description": "Own says that a Bot began the run by itself: nobody waits for it, and the Bot judges what the user hears of it. Routine is the routine of the Bot that it is a run of.",
+        "type": "boolean"
+       },
+       "routine": {
+        "type": "string"
+       },
+       "title": {
+        "description": "Title is what the owner was called when the flow started.",
+        "type": "string"
+       },
+       "visit": {
+        "description": "Visit and Item say which visit of the owning flow's node, and which entry of its list, a flow of a node is.",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "project_id": {
+      "description": "ProjectID is the project on the computer that keeps the run.",
+      "type": "string"
+     },
+     "template": {
+      "description": "Template is the Workflow to run, in its newest version or in Version; Drawing runs nodes and wires that are kept under no name instead.",
+      "type": "string"
+     },
+     "template_home": {
+      "description": "TemplateHome is the computer that keeps Template when that is not the one of the run. Drawing is then that Workflow, whole (Whole of FlowTemplateGetInput).",
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "wanted": {
+      "description": "Wanted is what the work is to reach.",
+      "type": "string"
+     },
+     "who": {
+      "properties": {
+       "agent": {
+        "type": "string"
+       },
+       "computer": {
+        "description": "Computer is the device that runs it, empty for the flow's own.",
+        "type": "string"
+       },
+       "effort": {
+        "type": "string"
+       },
+       "model": {
+        "type": "string"
+       },
+       "service_tier": {
+        "description": "ServiceTier is \"fast\" where the model has a fast mode and it is wanted.",
+        "type": "string"
+       }
+      },
+      "type": "object"
      }
     },
     "type": "object"

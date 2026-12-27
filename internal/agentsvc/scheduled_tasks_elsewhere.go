@@ -104,12 +104,15 @@ func (s *Service) applyChatDeleted(_ context.Context, _ string, in agentproto.Ch
 	return nil
 }
 
-// scheduledRunComputer picks where a task runs: with the chat it goes on in,
+// scheduledRunComputer picks where a task runs: a Workflow on the computer of
+// the project, a chat with the one it goes on in,
 // on the computer the user picked, on one that meets its requirements, or
 // here. It is empty for this computer.
 func (s *Service) scheduledRunComputer(ctx context.Context, task agentproto.ScheduledTask) (string, error) {
 	device := ""
 	switch selection, needs := task.UserSelection, task.DeviceRequirements; {
+	case task.Flow != nil:
+		device = task.ProjectHost
 	case continuesChat(task):
 		device = task.SessionHost
 	case selection != nil && strings.TrimSpace(selection.ServerID) != "":
@@ -185,6 +188,10 @@ func (s *Service) StartScheduledRun(ctx context.Context, run agentproto.Schedule
 	task := run.Task
 	if task.ProjectHost == s.thisComputer() {
 		task.ProjectHost = ""
+	}
+	if task.Flow != nil {
+		run.Task = task
+		return s.startScheduledFlow(ctx, run)
 	}
 	if run.Host != "" {
 		s.noteTaskElsewhere(task, run.Host)

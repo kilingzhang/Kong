@@ -106,7 +106,7 @@ func sameWords(a, b string) bool {
 }
 
 // resolveOwned finds what a device of the user's keeps under an ID: a chat, a
-// hive, a Bot, a scheduled task, or a project.
+// hive, a run of a Workflow, a Bot, a scheduled task, or a project.
 func (s *Service) resolveOwned(ctx context.Context, in agentproto.IssueResolveInput) (agentproto.ResourceLink, bool) {
 	may := func(kind string) bool { return in.Kind == "" || in.Kind == kind }
 	link := func(kind, device string, id string, seen agentproto.ResourceSeen) (agentproto.ResourceLink, bool) {
@@ -124,6 +124,11 @@ func (s *Service) resolveOwned(ctx context.Context, in agentproto.IssueResolveIn
 	if rooms := s.roomsHere(); rooms != nil && may(agentproto.ResourceHive) {
 		if room, ok := rooms.Room(in.Text); ok {
 			return link(agentproto.ResourceHive, here, room.ID, agentproto.RoomSeen(room, now))
+		}
+	}
+	if flows := s.Flows(); flows != nil && may(agentproto.ResourceFlow) {
+		if f, err := flows.Flow(in.Text); err == nil {
+			return link(agentproto.ResourceFlow, here, f.ID, agentproto.FlowSeen(f.FlowSummary, now))
 		}
 	}
 	if b, ok := s.Bot(in.Text); ok && may(agentproto.ResourceBot) {
@@ -144,7 +149,7 @@ func (s *Service) resolveOwned(ctx context.Context, in agentproto.IssueResolveIn
 			}
 		}
 	}
-	asksOthers := in.Kind == "" || slices.Contains([]string{agentproto.ResourceHive, agentproto.ResourceBot, agentproto.ResourceSchedule}, in.Kind)
+	asksOthers := in.Kind == "" || slices.Contains([]string{agentproto.ResourceHive, agentproto.ResourceFlow, agentproto.ResourceBot, agentproto.ResourceSchedule}, in.Kind)
 	if in.Here || !asksOthers || strings.ContainsAny(in.Text, "/\\ ") || commitHashRE.MatchString(in.Text) {
 		return agentproto.ResourceLink{}, false
 	}
@@ -176,7 +181,7 @@ func (s *Service) issueProject(ctx context.Context, p agentproto.Project) *agent
 	var found agentproto.IssueResolveOutput
 	ctx, cancel := context.WithTimeout(ctx, issueAskWait)
 	defer cancel()
-	if err := s.callIssues(ctx, out.Device, "agent.issue.resolve", agentproto.IssueResolveInput{Text: p.ID, Kind: agentproto.ResourceProject, Here: true}, &found); err == nil {
+	if err := s.callAgentAPI(ctx, out.Device, "agent.issue.resolve", agentproto.IssueResolveInput{Text: p.ID, Kind: agentproto.ResourceProject, Here: true}, &found); err == nil {
 		out.Repo = found.Link.Repo
 	}
 	return out
@@ -233,7 +238,7 @@ func askComputers[Out any](ctx context.Context, s *Service, method string, in an
 		asked++
 		go func() {
 			var a answer
-			a.err = s.callIssues(ctx, c.HostID, method, in, &a.out)
+			a.err = s.callAgentAPI(ctx, c.HostID, method, in, &a.out)
 			select {
 			case answers <- a:
 			case <-ctx.Done():
@@ -306,7 +311,7 @@ func hostLink(ref codehost.Ref, seen agentproto.ResourceSeen) agentproto.Resourc
 // project looks. tried is false when the text can name none of these.
 func (s *Service) resolveInProject(ctx context.Context, in agentproto.IssueResolveInput) (out agentproto.IssueResolveOutput, tried bool, err error) {
 	if p := in.Project; p != nil && p.Device != "" && p.Device != s.thisComputer() && !in.Here {
-		err := s.callIssues(ctx, p.Device, "agent.issue.resolve", in, &out)
+		err := s.callAgentAPI(ctx, p.Device, "agent.issue.resolve", in, &out)
 		if errors.Is(err, ErrPeerOffline) {
 			err = fmt.Errorf("%s has the project and is not connected", s.computerName(p.Device))
 		}

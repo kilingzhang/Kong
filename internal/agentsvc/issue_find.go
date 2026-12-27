@@ -217,7 +217,7 @@ func (s *Service) searchIssues(ctx context.Context, devices []string, in agentpr
 					out.Found, err = s.issues.mod.Search(in)
 				}
 			} else if c.Online {
-				err = s.callIssues(ctx, c.HostID, "agent.issue.search", in, &out)
+				err = s.callAgentAPI(ctx, c.HostID, "agent.issue.search", in, &out)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -252,7 +252,7 @@ func (s *Service) readIssue(ctx context.Context, ref agentproto.IssueRef, before
 		var out agentproto.IssueOutput
 		ctx, cancel := context.WithTimeout(ctx, issueAskWait)
 		defer cancel()
-		err := s.callIssues(ctx, home, "agent.issue.get", agentproto.IssueGetInput{ID: ref.ID, Before: before}, &out)
+		err := s.callAgentAPI(ctx, home, "agent.issue.get", agentproto.IssueGetInput{ID: ref.ID, Before: before}, &out)
 		return out.Issue, err
 	})
 }

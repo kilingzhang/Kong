@@ -24,7 +24,7 @@ func (s *Service) OffersForIssue(ctx context.Context, in agentproto.IssueOffersI
 		return out, errors.New("the task belongs to no project")
 	}
 	if in.Project.Device != "" && in.Project.Device != s.thisComputer() {
-		return out, s.callIssues(ctx, in.Project.Device, "agent.issue.offers", in, &out)
+		return out, s.callAgentAPI(ctx, in.Project.Device, "agent.issue.offers", in, &out)
 	}
 	proj, ok := s.store.FindProject(in.Project.ID)
 	if !ok || proj.IsElsewhere() {

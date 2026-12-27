@@ -258,6 +258,9 @@ func New(opts Options) (*Service, error) {
 	if err := svc.openIssues(); err != nil {
 		return nil, err
 	}
+	if err := svc.openFlows(); err != nil {
+		return nil, err
+	}
 	svc.startRuntime(opts, recoveredSessions)
 	if err := svc.startSessionServices(opts); err != nil {
 		return nil, err

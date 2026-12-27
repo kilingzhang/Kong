@@ -71,8 +71,11 @@ type SessionDirectory struct {
 	// RoomState asks the computer of a hive about a chat here.
 	RoomStart func(ctx context.Context, device string, in agentproto.RoomMemberStart) (agentproto.Session, error)
 	RoomState func(ctx context.Context, device string, in agentproto.RoomChat) (agentproto.RoomChatState, error)
-	// Issues makes a call about tasks, agent.issue.*, on one of them.
-	Issues func(ctx context.Context, device, method string, in, out any) error
+	// FlowStart has one of them make the chat of a node of a run here.
+	FlowStart func(ctx context.Context, device string, in agentproto.FlowChatStart) (agentproto.Session, error)
+	// AgentAPI makes one of the user's calls on one of them, such as
+	// agent.issue.get for its tasks and agent.flow.list for its runs.
+	AgentAPI func(ctx context.Context, device, method string, in, out any) error
 	// ScheduledRun has one of them start a run of a scheduled task here.
 	ScheduledRun func(ctx context.Context, device string, in agentproto.ScheduledRun) (agentproto.ScheduledRunStarted, error)
 	// Device is the ID of the computer that some other name of it means.

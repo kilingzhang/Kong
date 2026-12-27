@@ -8,6 +8,8 @@ const (
 	WorktreeOriginCreation  = "creation"
 	// WorktreeOriginRoom is a room member's own copy (docs/specs/hive.md 4.5).
 	WorktreeOriginRoom = "room"
+	// WorktreeOriginFlow is the folder of a Workflow run (docs/specs/workflows.md 5).
+	WorktreeOriginFlow = "flow"
 
 	BranchNamingSemantic = "semantic"
 	BranchNamingStatic   = "static"

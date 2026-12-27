@@ -48,8 +48,10 @@ type issueDesk struct {
 	// read is the last record that a session read of its task in full, or wrote
 	// the description with. Kong forgets it when it restarts.
 	read map[string]issueTold
-	// hives is what the tasks of the hives here know of them.
+	// hives is what the tasks of the hives here know of them, and flows what
+	// the tasks of the Workflow runs here know of those.
 	hives map[string]*hiveTold
+	flows map[string]*flowTold
 }
 
 // openIssues reads the tasks of this computer.
@@ -99,10 +101,11 @@ func (s *Service) SetIssueListener(fn func(agentproto.IssueSummary)) {
 // Issues are the tasks whose home is this computer, or nil without a database.
 func (s *Service) Issues() *issues.Module { return s.issues.mod }
 
-// callIssues makes a call about tasks on another of the user's computers.
-func (s *Service) callIssues(ctx context.Context, device, method string, in, out any) error {
+// callAgentAPI makes one of the user's agent.* calls on another of their
+// computers.
+func (s *Service) callAgentAPI(ctx context.Context, device, method string, in, out any) error {
 	s.elsewhere.directory.mu.RLock()
-	call := s.elsewhere.directory.Issues
+	call := s.elsewhere.directory.AgentAPI
 	s.elsewhere.directory.mu.RUnlock()
 	if call == nil {
 		return ErrPeerOffline
@@ -123,7 +126,7 @@ func (s *Service) MoveIssue(ctx context.Context, by agentproto.IssueAuthor, in a
 		return is, nil
 	}
 	var got agentproto.IssueNumberOutput
-	err = s.callIssues(ctx, in.To, "agent.issue.number", agentproto.IssueNumberInput{ID: in.ID, Take: true}, &got)
+	err = s.callAgentAPI(ctx, in.To, "agent.issue.number", agentproto.IssueNumberInput{ID: in.ID, Take: true}, &got)
 	if errors.Is(err, ErrPeerOffline) {
 		return agentproto.Issue{}, fmt.Errorf("%s is not connected. Connect it to move the task there", s.computerName(in.To))
 	}
@@ -149,7 +152,7 @@ func (s *Service) applyIssueArrives(ctx context.Context, from string, in agentpr
 	for {
 		var page agentproto.IssueRecordsOutput
 		ask := agentproto.IssueRecordsInput{ID: in.ID, After: int64(len(records))}
-		if err := s.callIssues(ctx, from, "agent.issue.records", ask, &page); err != nil {
+		if err := s.callAgentAPI(ctx, from, "agent.issue.records", ask, &page); err != nil {
 			return err
 		}
 		records = append(records, page.Records...)
@@ -180,7 +183,7 @@ func (s *Service) fetchIssueFile(ctx context.Context, from, id, path string) err
 	}
 	for offset := int64(0); ; {
 		var part agentproto.IssueFileOutput
-		if err := s.callIssues(ctx, from, "agent.issue.file.read", agentproto.IssueFileInput{ID: id, Path: path, Offset: offset}, &part); err != nil {
+		if err := s.callAgentAPI(ctx, from, "agent.issue.file.read", agentproto.IssueFileInput{ID: id, Path: path, Offset: offset}, &part); err != nil {
 			return err
 		}
 		if part.Size < 0 {

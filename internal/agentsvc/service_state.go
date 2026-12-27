@@ -127,6 +127,7 @@ type schedCoordinatorState struct {
 	schedEventsBySess           map[string][]persistedSchedulerEvent
 	proposals                   *sessionProposalStore
 	asks                        askRegistry // docs/specs/hive.md 5
+	flows                       flowDesk    // docs/specs/workflows.md
 	triage                      *turnTriageService
 	usageLimitRecovery          *usageLimitRecoveryWorker
 }

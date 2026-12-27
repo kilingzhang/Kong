@@ -83,6 +83,12 @@ type botWorkArgs struct {
 	Computer string   `json:"computer"`
 	Project  string   `json:"project"`
 	ID       string   `json:"id"`
+	// Workflow runs in place of a helper, and Exit is an answer to its run.
+	Workflow string `json:"workflow"`
+	Exit     string `json:"exit"`
+	// GrantsOK says that the user agreed to what the scripts of a Workflow of
+	// another computer may use where it starts.
+	GrantsOK bool `json:"grants_ok"`
 }
 
 // HandleBotWork runs a work tool call of a bot's chat.
@@ -98,15 +104,30 @@ func (s *Service) HandleBotWork(ctx context.Context, sessionID string, args json
 	chat, _, _ := s.store.FindSession(sessionID)
 	switch in.Action {
 	case "list":
-		return json.Marshal(map[string]any{"helpers": s.BotHelpers(b.ID)})
+		out := map[string]any{"helpers": s.BotHelpers(b.ID)}
+		if runs, workflows := s.botFlowList(ctx, b.ID); len(workflows) > 0 {
+			out["runs"], out["workflows"] = runs, workflows
+		}
+		return json.Marshal(out)
 	case "start":
+		if strings.TrimSpace(in.Workflow) != "" {
+			return s.startBotFlow(ctx, b, chat, in)
+		}
 		return s.startBotHelper(ctx, b, chat, in)
+	case "answer":
+		return s.answerBotFlow(ctx, b, chat, in)
 	case "tell":
+		if _, ok := s.isBotFlow(b.ID, strings.TrimSpace(in.ID)); ok {
+			return nil, &agentproto.BotInvalidError{Field: "id", Reason: "that is a Workflow run, which hears answers only. To change it, start a helper with what is to change; it has the flow tool"}
+		}
 		return s.tellHelperFromBot(ctx, b, chat, in)
 	case "stop":
+		if run, ok := s.isBotFlow(b.ID, strings.TrimSpace(in.ID)); ok {
+			return s.stopBotFlow(ctx, chat, run)
+		}
 		return s.stopBotHelper(ctx, b, chat, strings.TrimSpace(in.ID))
 	}
-	return nil, &agentproto.BotInvalidError{Field: "action", Reason: "it is start, tell, stop, or list"}
+	return nil, &agentproto.BotInvalidError{Field: "action", Reason: "it is start, tell, answer, stop, or list"}
 }
 
 // startBotHelper gives a piece of work to a helper, or has it wait when all

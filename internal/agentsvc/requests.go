@@ -215,12 +215,14 @@ func (s *Service) enrichIndexSessions(sessions []agentproto.Session) {
 	}
 	counts, topPending := s.pendingCountsBySession()
 	bgStates := s.backgroundTaskStatesBySession()
+	flows := s.flowsWaiting()
 	runningSubagents := s.store.runningSubagentCountsByParent()
 	for i := range sessions {
 		sess := &sessions[i]
 		count := counts[sess.ID]
 		sess.PendingCount = count.total
 		sess.PendingApprovalCount = count.approvals
+		sess.FlowsWaiting = flows[sess.ID]
 		sess.TopPending = agentproto.ClonePendingRequestSummary(topPending[sess.ID])
 		s.applySessionBackgroundState(sess, bgStates[sess.ID])
 		sess.RunningSubagentCount = runningSubagents[sess.ID]

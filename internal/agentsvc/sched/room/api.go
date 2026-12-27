@@ -99,7 +99,7 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 	base, branch := "", ""
 	if opts.Files == agentproto.RoomFilesOwn {
 		branch = roomBranch(id)
-		if base, err = m.copies.Branch(ctx, dir, branch); err != nil {
+		if base, err = m.copies.Branch(ctx, opts.ProjectID, dir, branch); err != nil {
 			return agentproto.Room{}, fmt.Errorf("room: make the room branch: %w", err)
 		}
 	}

@@ -250,6 +250,13 @@ func (s *Service) SaveBotRoutine(ctx context.Context, in agentproto.BotRoutineSa
 	if in.Triggers != nil {
 		next.Triggers = in.Triggers
 	}
+	if in.Flow != nil {
+		flow, err := s.pickedRoutineFlow(in.Flow, prev.Flow)
+		if err != nil {
+			return agentproto.BotRoutineView{}, err
+		}
+		next.Flow = flow
+	}
 	if in.Enabled != nil {
 		next.Enabled = *in.Enabled
 	}
@@ -408,6 +415,7 @@ type botRoutineToolArgs struct {
 		Name        *string                 `json:"name"`
 		Instruction *string                 `json:"instruction"`
 		Triggers    []agentproto.BotTrigger `json:"triggers"`
+		botRoutineFlowArg
 	} `json:"routine,omitempty"`
 }
 
@@ -425,11 +433,15 @@ func (s *Service) HandleBotRoutine(ctx context.Context, sessionID string, raw js
 	}
 	args.Action, args.ID = strings.TrimSpace(args.Action), strings.TrimSpace(args.ID)
 	directed := s.TurnUserDirected(sessionID)
+	var has *agentproto.BotRoutineFlow
 	if args.ID != "" {
 		m := s.bots
 		m.mu.Lock()
 		r := m.routines[args.ID]
 		mine := r != nil && r.Routine.BotID == b.ID
+		if mine {
+			has = r.Routine.Flow.Clone()
+		}
 		m.mu.Unlock()
 		if !mine {
 			return nil, errBotRoutineNotFound
@@ -445,6 +457,9 @@ func (s *Service) HandleBotRoutine(ctx context.Context, sessionID string, raw js
 			return nil, &agentproto.BotInvalidError{Field: "routine", Reason: "required"}
 		}
 		in.Name, in.Instruction, in.Triggers = args.Routine.Name, args.Routine.Instruction, args.Routine.Triggers
+		if in.Flow, err = s.routineFlowSet(ctx, args.Routine.botRoutineFlowArg, has); err != nil {
+			return nil, err
+		}
 		if err := s.saveBotRoutineFromChat(ctx, in, directed); err != nil {
 			return nil, err
 		}
@@ -490,7 +505,7 @@ func (s *Service) saveBotRoutineFromChat(ctx context.Context, in agentproto.BotR
 	moving := in.ID != "" && in.Triggers != nil && was && !onSchedule(in.Triggers)
 	if !directed {
 		switch {
-		case !moving || in.Name != nil || in.Instruction != nil:
+		case !moving || in.Name != nil || in.Instruction != nil || in.Flow != nil:
 			return errBotNotAsked
 		case keep:
 			return errors.New("the user moved this routine back to its schedule. Leave it there")

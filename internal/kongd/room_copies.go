@@ -14,6 +14,10 @@ import (
 	"kong/internal/agentsvc/worktree"
 )
 
+// leftByRun names the commit of what the nodes of a run left uncommitted in its
+// folder, before other work is merged there or a copy is made of it.
+const leftByRun = "Work of the Workflow run left uncommitted"
+
 // maxRoomDiffBytes bounds the patch agent.room.diff returns.
 const maxRoomDiffBytes = 512 * 1024
 
@@ -50,7 +54,10 @@ func (c roomCopies) Ready(ctx context.Context, projectID, from string) (string, 
 	return dir, worktree.RoomGitReady(ctx, dir)
 }
 
-func (c roomCopies) Branch(ctx context.Context, dir, branch string) (string, error) {
+func (c roomCopies) Branch(ctx context.Context, projectID, dir, branch string) (string, error) {
+	if err := c.keepRunsWork(ctx, projectID, dir); err != nil {
+		return "", err
+	}
 	base, err := worktree.CurrentBase(ctx, dir)
 	if err != nil {
 		return "", err
@@ -58,11 +65,9 @@ func (c roomCopies) Branch(ctx context.Context, dir, branch string) (string, err
 	return base, worktree.CreateRoomBranch(ctx, dir, branch, base)
 }
 
-func (c roomCopies) Give(ctx context.Context, projectID string, mem agentproto.RoomMember, branch, roomBranch string) error {
-	mgr := c.svc.Worktrees()
-	if mgr == nil {
-		return errors.New("Kong's worktree engine is not running")
-	}
+// member finds the chat of a member, wherever it lives. One that has not
+// worked here yet gets its loan of the project first.
+func (c roomCopies) member(ctx context.Context, projectID string, mem agentproto.RoomMember) (agentproto.Session, agentproto.Project, error) {
 	sess, proj, ok := c.chat(mem.SessionID)
 	if !ok && mem.Computer != "" {
 		// It has not worked here yet. The loan has to know its copy before
@@ -70,12 +75,82 @@ func (c roomCopies) Give(ctx context.Context, projectID string, mem agentproto.R
 		if _, err := c.svc.LendWorkspace(ctx, agentproto.AttachWorkspaceInput{
 			SessionID: mem.SessionID, ChatHost: mem.Computer, ProjectID: projectID, Title: mem.Name,
 		}); err != nil {
-			return err
+			return agentproto.Session{}, agentproto.Project{}, err
 		}
 		sess, proj, ok = c.chat(mem.SessionID)
 	}
 	if !ok {
-		return fmt.Errorf("no session %s", mem.SessionID)
+		return agentproto.Session{}, agentproto.Project{}, fmt.Errorf("no session %s", mem.SessionID)
+	}
+	return sess, proj, nil
+}
+
+func (c roomCopies) Folder(projectID, from string) string {
+	proj, found := c.svc.FindProject(projectID)
+	sess, _, ok := c.chat(from)
+	if dir := strings.TrimSpace(sess.WorktreePath); found && ok && dir != strings.TrimSpace(proj.RootPath) {
+		return dir
+	}
+	return ""
+}
+
+func (c roomCopies) Share(ctx context.Context, projectID string, mem agentproto.RoomMember, dir string) error {
+	sess, proj, err := c.member(ctx, projectID, mem)
+	if err != nil || strings.TrimSpace(sess.WorktreePath) == dir {
+		return err
+	}
+	return c.place(ctx, sess, proj, dir, "")
+}
+
+// place has a chat work in a checkout that is there. known is the branch it
+// has when nothing can be asked there now.
+func (c roomCopies) place(ctx context.Context, sess agentproto.Session, proj agentproto.Project, dir, known string) error {
+	branch, err := worktree.CurrentBase(ctx, dir)
+	if err != nil {
+		branch = known
+	}
+	path, lease := "", ""
+	if dir != proj.RootPath {
+		path = dir
+		if l := c.leaseOf(proj.ID, dir); l != nil {
+			lease = l.ID
+		}
+	}
+	return c.move(sess.ID, sess.WorktreePath, agentproto.SessionWorkspacePatch{WorktreePath: &path, WorktreeLeaseID: &lease, Branch: &branch})
+}
+
+// leaseOf is the worktree of a project at a path, when Kong made it.
+func (c roomCopies) leaseOf(projectID, dir string) *agentsvc.WorktreeLease {
+	if c.svc.Worktrees() == nil {
+		return nil
+	}
+	for _, l := range c.svc.Worktrees().ListByProject(projectID) {
+		if l.Path == dir {
+			return &l
+		}
+	}
+	return nil
+}
+
+// keepRunsWork commits what is not committed in dir when it is the folder of a
+// Workflow run: that branch is Kong's own, so a hive that does a node of the
+// run starts from all of it and finds it clean when its work comes in.
+func (c roomCopies) keepRunsWork(ctx context.Context, projectID, dir string) error {
+	if l := c.leaseOf(projectID, dir); l == nil || l.Origin != agentproto.WorktreeOriginFlow {
+		return nil
+	}
+	_, err := worktree.CommitAll(ctx, dir, leftByRun)
+	return err
+}
+
+func (c roomCopies) Give(ctx context.Context, projectID string, mem agentproto.RoomMember, branch, roomBranch string) error {
+	mgr := c.svc.Worktrees()
+	if mgr == nil {
+		return errors.New("Kong's worktree engine is not running")
+	}
+	sess, proj, err := c.member(ctx, projectID, mem)
+	if err != nil {
+		return err
 	}
 	lease, err := mgr.Acquire(ctx, agentsvc.WorktreeAcquireOptions{
 		ProjectID:         proj.ID,
@@ -154,29 +229,16 @@ func (c roomCopies) Back(ctx context.Context, sessionID, from, base, roomBranch 
 	if all, err := worktree.AllOn(ctx, dir, roomBranch); err != nil || !all {
 		return err
 	}
-	_, proj, ok := c.chat(sessionID)
+	sess, proj, ok := c.chat(sessionID)
 	if !ok {
 		return fmt.Errorf("no session %s", sessionID)
 	}
 	if from == "" {
 		from = proj.RootPath
 	}
-	branch, err := worktree.CurrentBase(ctx, from)
-	if err != nil {
-		// Kong released a clean worktree meanwhile; it comes back from its
-		// branch before the chat's next turn.
-		branch = base
-	}
-	path, lease := "", ""
-	if from != proj.RootPath {
-		path = from
-		for _, l := range c.svc.Worktrees().ListByProject(proj.ID) {
-			if l.Path == from {
-				lease = l.ID
-			}
-		}
-	}
-	return c.move(sessionID, dir, agentproto.SessionWorkspacePatch{WorktreePath: &path, WorktreeLeaseID: &lease, Branch: &branch})
+	// Kong may have released a clean worktree meanwhile; it comes back from
+	// its branch, base, before the chat's next turn.
+	return c.place(ctx, sess, proj, from, base)
 }
 
 // move puts a chat that works in the folder was in another one, and tells its
@@ -222,7 +284,10 @@ func (c roomCopies) BringIn(ctx context.Context, projectID, base, branch, messag
 		dir = where
 	}
 	if busy, ok := c.svc.HasActiveTurnInCheckout(dir); ok {
-		return room.Merge{}, fmt.Errorf("%q is working in %s; bring the work in once it rests", busy.Title, dir)
+		return room.Merge{}, &room.BusyError{Chat: busy.Title, Dir: dir}
+	}
+	if err := c.keepRunsWork(ctx, projectID, dir); err != nil {
+		return room.Merge{}, err
 	}
 	res, err := worktree.MergeIntoCheckout(ctx, dir, branch, message)
 	return room.Merge{Commit: res.Commit, Files: res.Files, Conflicts: res.Conflicts}, err

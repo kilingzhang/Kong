@@ -21,6 +21,7 @@ var onDevice = map[string]bool{
 	agentproto.ResourceWorktree: true,
 	agentproto.ResourceFile:     true,
 	agentproto.ResourceIssue:    true,
+	agentproto.ResourceFlow:     true,
 }
 
 // inRepo are the resources of a repository, which may be on a device, on a code
@@ -56,6 +57,7 @@ var workers = map[string]bool{
 	agentproto.ResourceHive:     true,
 	agentproto.ResourceBot:      true,
 	agentproto.ResourceSchedule: true,
+	agentproto.ResourceFlow:     true,
 }
 
 func (s *State) linkIndex(linkID string) int {
@@ -296,6 +298,13 @@ func (s *State) applySeen(rec agentproto.IssueRecord) error {
 	switch s.links[i].Kind {
 	case agentproto.ResourceRequest, agentproto.ResourceHostIssue, agentproto.ResourceIssue:
 		if seen.State != was.State {
+			now := s.links[i].ResourceLink
+			s.event(rec, agentproto.IssueEvent{Link: &now, Was: was.State, Now: seen.State})
+		}
+	case agentproto.ResourceFlow:
+		// A run works, asks, and works again; the timeline tells that it is
+		// over, and that it went on after that.
+		if over := seen.State == agentproto.SeenClosed; over != (was.State == agentproto.SeenClosed) && seen.State != agentproto.SeenGone {
 			now := s.links[i].ResourceLink
 			s.event(rec, agentproto.IssueEvent{Link: &now, Was: was.State, Now: seen.State})
 		}

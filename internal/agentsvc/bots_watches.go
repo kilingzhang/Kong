@@ -112,7 +112,7 @@ func (s *Service) checkBotWatch(routineID string, t agentproto.BotTrigger) {
 		return
 	}
 	added, removed := diffBotWatchLines(before, text)
-	if !s.passesBotFilter(t.Filter, map[string]any{"watched": watchedName(t), "new": added, "gone": removed}) {
+	if !s.passesBotFilter(t.Filter, map[string]any{"watched": t.Watched(), "new": added, "gone": removed}) {
 		return
 	}
 	_ = s.startBotRun(routineID, botRunCause{kind: agentproto.BotTriggerWatch, text: describeBotWatchChange(t, added, removed), outside: true})
@@ -336,14 +336,6 @@ func diffBotWatchLines(before, after string) (added, removed []string) {
 		return out
 	}
 	return pick(after, count(before)), pick(before, count(after))
-}
-
-// watchedName says what a watch looks at.
-func watchedName(t agentproto.BotTrigger) string {
-	if t.App != "" {
-		return t.App + ": " + t.AppTool
-	}
-	return t.URL + t.Command
 }
 
 func describeBotWatchChange(t agentproto.BotTrigger, added, removed []string) string {

@@ -295,7 +295,10 @@ func (s *State) applyOpen(rec agentproto.IssueRecord) error {
 
 func (s *State) applyEdit(rec agentproto.IssueRecord) error {
 	e := rec.Edit
-	if rec.By.Kind == agentproto.IssueByKong {
+	// Kong changes nothing of a task by itself but its stage, and that only
+	// for a run of a Workflow that works on the task: the task is at the
+	// stage the run is at (docs/specs/workflows.md 7).
+	if rec.By.Kind == agentproto.IssueByKong && (e.Stage == nil || e.Title != nil || e.Description != nil || e.Project != nil || e.Labels != nil || e.Priority != nil || !s.runWorksOn(rec.By)) {
 		return refuse("Kong does not edit a task by itself")
 	}
 	if rec.By.IsAgent() && (e.Title != nil || e.Description != nil) && !s.worksOn(rec.By) {

@@ -226,7 +226,7 @@ func (s *Service) bindElsewhere(ctx context.Context, chat agentproto.Resource, r
 		_, err = s.BindIssue(ctx, in)
 	} else {
 		var out agentproto.IssueBindOutput
-		err = s.callIssues(ctx, chat.Device, "agent.issue.bind", in, &out)
+		err = s.callAgentAPI(ctx, chat.Device, "agent.issue.bind", in, &out)
 	}
 	return err == nil
 }
@@ -272,7 +272,7 @@ func (s *Service) UndoIssues(ctx context.Context, in agentproto.IssueUndo) (agen
 		if chat.Device == s.thisComputer() {
 			_, _ = s.LeaveIssue(out.SessionID, out.Undo)
 		} else {
-			_ = s.callIssues(ctx, chat.Device, "agent.issue.unbind", out, nil)
+			_ = s.callAgentAPI(ctx, chat.Device, "agent.issue.unbind", out, nil)
 		}
 	}
 	s.removeIssues(ctx, in.Made)

@@ -33,7 +33,7 @@ func (s *Service) DuplicateBot(ctx context.Context, botID, name string) (agentpr
 	}
 	for _, r := range s.botRoutines(src.ID) {
 		off := false
-		if _, err := s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: view.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers, Enabled: &off}); err != nil {
+		if _, err := s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: view.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers, Flow: r.Flow, Enabled: &off}); err != nil {
 			s.diagEvent("agent", "bots.duplicate_routine_failed", map[string]any{"bot_id": view.ID, "error": err.Error()})
 		}
 	}

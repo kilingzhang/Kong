@@ -98,6 +98,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 			return s.dispatchAgentIssueMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentFlowMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentAskMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
@@ -378,6 +381,32 @@ type agentSessionCreatePayload struct {
 	InitialTurn       *agentSessionInitialTurnPayload `json:"initial_turn"`
 	// Issue is the task the user starts the session from.
 	Issue *agentproto.IssueRef `json:"issue"`
+	// Workflow starts a run with InitialTurn as its message, in place of a turn.
+	Workflow *agentproto.FlowBegin `json:"workflow"`
+}
+
+func (in agentSessionInitialTurnPayload) options() agentproto.TurnOptions {
+	opts := agentproto.TurnOptions{
+		Engine:          in.Engine,
+		Model:           in.Model,
+		ReasoningEffort: in.ReasoningEffort,
+		RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
+		ServiceTier:     in.ServiceTier,
+		ContextWindow:   in.ContextWindow,
+		AlwaysThinking:  in.AlwaysThinking,
+		Ultracode:       in.Ultracode,
+		ProfileOverride: in.ProfileOverride,
+		Handoff:         in.Handoff,
+		Attachments:     in.Attachments,
+		Media:           in.Media,
+		Skills:          in.Skills,
+		Mentions:        in.Mentions,
+		Translation:     agentproto.UserMessageTranslation(in.SkipTranslation),
+	}
+	if extra := strings.TrimSpace(in.ExtraContext); extra != "" {
+		opts.UserTurnContext = append(opts.UserTurnContext, extra)
+	}
+	return opts
 }
 
 func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientState, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
@@ -413,6 +442,9 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientSta
 	if createOpts.Issue, err = s.agent.StartedFromIssue(ctx, in.Issue); err != nil {
 		return nil, issueError(err)
 	}
+	if in.Workflow != nil {
+		return s.handleAgentSessionWorkflowCreate(ctx, caller, in, createOpts)
+	}
 	if in.WorkspaceStrategy != nil && strings.TrimSpace(in.WorkspaceStrategy.Type) != "" {
 		launchOpts := agentproto.LaunchSessionWithWorkspaceOptions{
 			Create:   createOpts,
@@ -424,26 +456,8 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientSta
 				effEngine = strings.TrimSpace(in.Engine)
 			}
 			launchOpts.InitialPrompt = in.InitialTurn.Prompt
-			launchOpts.InitialTurnOpts = agentproto.TurnOptions{
-				Engine:          effEngine,
-				Model:           in.InitialTurn.Model,
-				ReasoningEffort: in.InitialTurn.ReasoningEffort,
-				RuntimeMode:     strings.TrimSpace(in.InitialTurn.RuntimeMode),
-				ServiceTier:     in.InitialTurn.ServiceTier,
-				ContextWindow:   in.InitialTurn.ContextWindow,
-				AlwaysThinking:  in.InitialTurn.AlwaysThinking,
-				Ultracode:       in.InitialTurn.Ultracode,
-				ProfileOverride: in.InitialTurn.ProfileOverride,
-				Handoff:         in.InitialTurn.Handoff,
-				Attachments:     in.InitialTurn.Attachments,
-				Media:           in.InitialTurn.Media,
-				Skills:          in.InitialTurn.Skills,
-				Mentions:        in.InitialTurn.Mentions,
-				Translation:     agentproto.UserMessageTranslation(in.InitialTurn.SkipTranslation),
-			}
-			if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
-				launchOpts.InitialTurnOpts.UserTurnContext = append(launchOpts.InitialTurnOpts.UserTurnContext, extra)
-			}
+			launchOpts.InitialTurnOpts = in.InitialTurn.options()
+			launchOpts.InitialTurnOpts.Engine = effEngine
 		}
 		sess, snap, err := s.agent.LaunchSessionWithWorkspace(ctx, launchOpts)
 		if err != nil {
@@ -505,26 +519,7 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 			defer delCancel()
 			_, _ = s.agent.DeleteSession(delCtx, sess.ID)
 		}
-		initTurnOpts := agentproto.TurnOptions{
-			Engine:          in.InitialTurn.Engine,
-			Model:           in.InitialTurn.Model,
-			ReasoningEffort: in.InitialTurn.ReasoningEffort,
-			RuntimeMode:     strings.TrimSpace(in.InitialTurn.RuntimeMode),
-			ServiceTier:     in.InitialTurn.ServiceTier,
-			ContextWindow:   in.InitialTurn.ContextWindow,
-			AlwaysThinking:  in.InitialTurn.AlwaysThinking,
-			Ultracode:       in.InitialTurn.Ultracode,
-			ProfileOverride: in.InitialTurn.ProfileOverride,
-			Handoff:         in.InitialTurn.Handoff,
-			Attachments:     in.InitialTurn.Attachments,
-			Media:           in.InitialTurn.Media,
-			Skills:          in.InitialTurn.Skills,
-			Mentions:        in.InitialTurn.Mentions,
-			Translation:     agentproto.UserMessageTranslation(in.InitialTurn.SkipTranslation),
-		}
-		if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
-			initTurnOpts.UserTurnContext = append(initTurnOpts.UserTurnContext, extra)
-		}
+		initTurnOpts := in.InitialTurn.options()
 		soon, err := s.agent.FolderPrompt(ctx, sess.ID, in.InitialTurn.Prompt, initTurnOpts)
 		if err != nil {
 			rollbackEmptySession()

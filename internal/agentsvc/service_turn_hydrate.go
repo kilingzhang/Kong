@@ -368,9 +368,11 @@ func (s *Service) pagesKnownTurns(sessionID string) bool {
 }
 
 // hydrateWithoutProviderHistory keeps the authoritative Turns field empty for
-// older clients. The additive field carries the session's durable cards and
-// does not create provider paging cursors.
+// older clients, but for the messages that started Workflow runs: the agent
+// has no turn for them. The additive field carries the session's durable cards
+// and does not create provider paging cursors.
 func (s *Service) hydrateWithoutProviderHistory(res agentproto.HydrateResult) agentproto.HydrateResult {
+	res.Turns = s.flowMessageTurns(res.Session.ID)
 	res.SupplementalItems = []agentproto.SupplementalHistoryItem{}
 	pageHydrateResult(&res)
 	for _, rec := range s.loadPersistedSchedulerEvents(res.Session.ID) {

@@ -64,12 +64,14 @@ const (
 	wakeNews           = "News"
 	wakeCameBack       = "A message of yours came back"
 	wakeOwnWorkEnded   = "Work you began yourself has answered"
+	wakeRunNews        = "Your Workflow run"
+	wakeOwnRunNews     = "A Workflow run you began yourself"
 )
 
 var (
-	unaskedWakes = []string{wakeNews, wakeCameBack, wakeOwnWorkEnded}
+	unaskedWakes = []string{wakeNews, wakeCameBack, wakeOwnWorkEnded, wakeOwnRunNews}
 	// askedWakes bring the user what they asked the bot for.
-	askedWakes = []string{wakeHelperAnswered}
+	askedWakes = []string{wakeHelperAnswered, wakeRunNews}
 )
 
 // unaskedOrigin reports a turn of a bot's chat that no message of the user

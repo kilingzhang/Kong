@@ -454,3 +454,81 @@ CREATE TABLE IF NOT EXISTS bot_sayings (
 CREATE INDEX IF NOT EXISTS idx_bot_sayings_bot ON bot_sayings(bot_id, at_ms);
 CREATE INDEX IF NOT EXISTS idx_bot_sayings_state ON bot_sayings(state, at_ms);
 `
+
+// schemaV18FlowsDDL adds Workflows (docs/specs/workflows.md 11.1): every
+// version of the user's own Workflows and of their own kinds of nodes, and
+// the runs, each as its records in order with a summary of where it stands.
+const schemaV18FlowsDDL = `
+CREATE TABLE IF NOT EXISTS flow_templates (
+    id             TEXT NOT NULL,
+    version        INTEGER NOT NULL,
+    project_device TEXT NOT NULL DEFAULT '',
+    project_id     TEXT NOT NULL DEFAULT '',
+    name           TEXT NOT NULL,
+    body_json      TEXT NOT NULL,
+    changed_at_ms  INTEGER NOT NULL,
+    deleted_at_ms  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (id, version)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS flow_kinds (
+    id            TEXT NOT NULL,
+    version       INTEGER NOT NULL,
+    name          TEXT NOT NULL,
+    body_json     TEXT NOT NULL,
+    changed_at_ms INTEGER NOT NULL,
+    deleted_at_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (id, version)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS flows (
+    id               TEXT PRIMARY KEY,
+    owner_kind       TEXT NOT NULL,
+    owner_device     TEXT NOT NULL DEFAULT '',
+    owner_id         TEXT NOT NULL DEFAULT '',
+    template_id      TEXT NOT NULL DEFAULT '',
+    template_version INTEGER NOT NULL DEFAULT 0,
+    state            TEXT NOT NULL,
+    summary_json     TEXT NOT NULL,
+    last_seq         INTEGER NOT NULL,
+    started_at_ms    INTEGER NOT NULL,
+    updated_at_ms    INTEGER NOT NULL,
+    ended_at_ms      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_flows_owner ON flows(owner_kind, owner_id);
+CREATE INDEX IF NOT EXISTS idx_flows_updated ON flows(updated_at_ms);
+CREATE INDEX IF NOT EXISTS idx_flows_template ON flows(template_id);
+CREATE TABLE IF NOT EXISTS flow_records (
+    flow_id   TEXT NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    seq       INTEGER NOT NULL,
+    at_ms     INTEGER NOT NULL,
+    author    TEXT NOT NULL,
+    change_id TEXT NOT NULL DEFAULT '',
+    kind      TEXT NOT NULL,
+    body_json TEXT NOT NULL,
+    PRIMARY KEY (flow_id, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_flow_records_change ON flow_records(change_id) WHERE change_id != '';
+`
+
+// schemaV19FlowDeclinedDDL adds what the user did not want in a Workflow
+// (docs/specs/workflows.md 4.4): a change several of its runs made, offered
+// to it once. For a Workflow that comes with Kong the offer is to a
+// project's own version, so the project is part of what is remembered.
+const schemaV19FlowDeclinedDDL = `
+CREATE TABLE IF NOT EXISTS flow_declined (
+    template_id TEXT NOT NULL,
+    project_id  TEXT NOT NULL DEFAULT '',
+    habit       TEXT NOT NULL,
+    at_ms       INTEGER NOT NULL,
+    PRIMARY KEY (template_id, project_id, habit)
+) WITHOUT ROWID;
+`
+
+// schemaV20FlowsFollowedDDL adds the last word of the runs on other computers
+// that belong to a chat or a Bot here (docs/specs/workflows.md 8.1).
+const schemaV20FlowsFollowedDDL = `
+CREATE TABLE IF NOT EXISTS flows_followed (
+    flow_id   TEXT PRIMARY KEY,
+    body_json TEXT NOT NULL,
+    at_ms     INTEGER NOT NULL
+) WITHOUT ROWID;
+`

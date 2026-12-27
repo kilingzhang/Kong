@@ -208,3 +208,118 @@ func TestKongCommitsWhenTheRepositoryNamesNobody(t *testing.T) {
 		t.Fatalf("commit = %v, %v", ok, err)
 	}
 }
+
+// A branch can only start from a commit: a folder without Git and a
+// repository that was just made have none.
+func TestAFolderHasACommitToStartFrom(t *testing.T) {
+	ctx, bare := context.Background(), t.TempDir()
+	plain := t.TempDir()
+	gitT(t, bare, "init", "--quiet", "--initial-branch=main")
+	for dir, want := range map[string]bool{roomRepo(t): true, bare: false, plain: false} {
+		if has, err := HasCommit(ctx, dir); err != nil || has != want {
+			t.Errorf("%s: %v, %v, want %v", dir, has, err, want)
+		}
+	}
+	// Not being able to look is no answer.
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := HasCommit(stopped, plain); err == nil {
+		t.Error("a look that was stopped answers")
+	}
+}
+
+// Work that a merge brought in is taken back out of a new copy, whatever was
+// merged beside it stays, and what stands on it is named instead of broken.
+func TestTakingBackWhatWasMerged(t *testing.T) {
+	ctx := context.Background()
+	repo := roomRepo(t)
+	const run = "kong/run-1"
+	folder := memberCopy(t, repo, run, "main")
+	merge := func(name, file, body string) string {
+		t.Helper()
+		cp := memberCopy(t, repo, name, run)
+		writeT(t, cp, file, body)
+		if _, err := CommitAll(ctx, cp, name); err != nil {
+			t.Fatal(err)
+		}
+		in, err := MergeIntoCheckout(ctx, folder, name, "Bring in "+name)
+		if err != nil || in.Commit == "" {
+			t.Fatalf("bring in %s = %+v, %v", name, in, err)
+		}
+		return in.Commit
+	}
+	first := merge("kong/run-1-app", "app.txt", "ONE\ntwo\nthree\n")
+	merge("kong/run-1-server", "server.txt", "server\n")
+	second := merge("kong/run-1-app-2", "app.txt", "ONE\ntwo\nTHREE\n")
+	tip := gitT(t, repo, "rev-parse", run)
+
+	cp := memberCopy(t, repo, "kong/run-1-app-over1", run)
+	if conflicts, err := TakeBack(ctx, cp, []string{second, first}, "Start over"); err != nil || len(conflicts) > 0 {
+		t.Fatalf("take back = %v, %v", conflicts, err)
+	}
+	read := func(name string) string { body, _ := os.ReadFile(filepath.Join(cp, name)); return string(body) }
+	if read("app.txt") != "one\ntwo\nthree\n" || read("server.txt") != "server\n" {
+		t.Fatalf("app.txt = %q, server.txt = %q", read("app.txt"), read("server.txt"))
+	}
+	if gitT(t, cp, "log", "-1", "--format=%s") != "Start over" || gitT(t, cp, "rev-parse", "HEAD~1") != tip || gitT(t, cp, "status", "--porcelain") != "" {
+		t.Fatalf("it is not one commit on the run's branch:\n%s\n%s", gitT(t, cp, "log", "--oneline"), gitT(t, cp, "status", "--porcelain"))
+	}
+	// The new copy goes into the run's folder and takes the old work out there
+	// too, though its own merge is older than that branch.
+	if in, err := MergeIntoCheckout(ctx, folder, "kong/run-1-app-over1", "Bring in the new work"); err != nil || in.Commit == "" {
+		t.Fatalf("bring in = %+v, %v", in, err)
+	}
+	if body, _ := os.ReadFile(filepath.Join(folder, "app.txt")); string(body) != "one\ntwo\nthree\n" {
+		t.Fatalf("the run's folder has %q", body)
+	}
+
+	// A merge that the branch never had is nothing to take back.
+	other := memberCopy(t, repo, "kong/other", "main")
+	before := gitT(t, other, "rev-parse", "HEAD")
+	if conflicts, err := TakeBack(ctx, other, []string{second, first}, "Start over"); err != nil || len(conflicts) > 0 || gitT(t, other, "rev-parse", "HEAD") != before {
+		t.Fatalf("nothing to take back = %v, %v", conflicts, err)
+	}
+
+	// Somebody built on the work: the files are named, and nothing changes.
+	gitT(t, folder, "reset", "--quiet", "--hard", tip)
+	merge("kong/run-1-notes", "app.txt", "ONE and a half\ntwo\nTHREE\n")
+	late := memberCopy(t, repo, "kong/run-1-app-over2", run)
+	before = gitT(t, late, "rev-parse", "HEAD")
+	conflicts, err := TakeBack(ctx, late, []string{second, first}, "Start over")
+	if err != nil || !slices.Equal(conflicts, []string{"app.txt"}) {
+		t.Fatalf("take back under later work = %v, %v", conflicts, err)
+	}
+	if gitT(t, late, "rev-parse", "HEAD") != before || gitT(t, late, "status", "--porcelain") != "" {
+		t.Fatalf("it left the copy changed:\n%s", gitT(t, late, "status", "--porcelain"))
+	}
+	if _, err := TakeBack(ctx, late, []string{"0000000000000000000000000000000000000000"}, "Start over"); err == nil {
+		t.Fatal("a merge that is not there was taken back")
+	}
+}
+
+func TestABranchIsFoundAndDropped(t *testing.T) {
+	ctx := context.Background()
+	repo := roomRepo(t)
+	has := func(want bool) {
+		t.Helper()
+		if got, err := HasBranch(ctx, repo, "kong/run-1-app"); err != nil || got != want {
+			t.Fatalf("has the branch = %v, %v", got, err)
+		}
+	}
+	has(false)
+	cp := memberCopy(t, repo, "kong/run-1-app", "main")
+	has(true)
+	if err := DropBranch(ctx, repo, "kong/run-1-app"); err == nil {
+		t.Fatal("a branch that a folder has checked out was dropped")
+	}
+	gitT(t, repo, "worktree", "remove", cp)
+	if err := DropBranch(ctx, repo, "kong/run-1-app"); err != nil {
+		t.Fatal(err)
+	}
+	has(false)
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := HasBranch(stopped, repo, "main"); err == nil {
+		t.Error("a look that was stopped answers")
+	}
+}

@@ -104,6 +104,7 @@ func turnEnd(root string, outcome agentsvc.TurnOutcome) agentproto.RoomTurnEnd {
 		Status: outcome.Status,
 		Reply:  strings.TrimSpace(firstNonEmpty(outcome.AssistantItemText, outcome.AssistantText)),
 		Error:  strings.TrimSpace(outcome.ErrorText),
+		TurnID: outcome.TurnID, Use: outcome.Use, WorkMs: outcome.DurationMs,
 	}
 	if outcome.IsRateLimited {
 		end.Error = agentproto.RoomWhyNoQuota.Text(firstNonEmpty(end.Error, "its usage limit is reached"))

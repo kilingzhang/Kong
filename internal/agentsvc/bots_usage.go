@@ -32,6 +32,9 @@ func (s *Service) botTurnOwner(sess agentproto.Session, outcome TurnOutcome) (ki
 		if sess.Helper != nil && sess.Helper.RoutineID != "" {
 			return agentproto.BotUsageRoutine, sess.Helper.RoutineID
 		}
+		if routine := s.flowRoutineOf(sess); routine != "" {
+			return agentproto.BotUsageRoutine, routine
+		}
 		return agentproto.BotUsageWork, ""
 	}
 	switch outcome.Origin {

@@ -112,13 +112,22 @@ func (s *Server) registerChatHomeMethods() {
 		}
 		return s.agent.RoomChatState(in), nil
 	})
-	register("session.scheduled_run", func(ctx context.Context, payload json.RawMessage) (any, error) {
+	register("session.flow_start", func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var in agentproto.FlowChatStart
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		return s.agent.StartFlowChat(ctx, in)
+	})
+	scheduledRun := func(ctx context.Context, payload json.RawMessage) (any, error) {
 		var in agentproto.ScheduledRun
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, err
 		}
 		return s.agent.StartScheduledRun(ctx, in)
-	})
+	}
+	register("session.scheduled_run", scheduledRun)
+	register("session.scheduled_flow", scheduledRun)
 	register("peer.notes.deliver", func(ctx context.Context, payload json.RawMessage) (any, error) {
 		var in agentproto.DeliverPeerNotesInput
 		if err := json.Unmarshal(payload, &in); err != nil {

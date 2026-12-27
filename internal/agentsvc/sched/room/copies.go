@@ -20,9 +20,15 @@ type Copies interface {
 	// the session from works in, or else the project's folder. It fails with
 	// why when the project cannot have own copies.
 	Ready(ctx context.Context, projectID, from string) (dir string, err error)
+	// Folder is the checkout the session from works in when that is not the
+	// project's folder, or "".
+	Folder(projectID, from string) string
+	// Share has a member's chat, wherever it lives, work in the checkout dir
+	// with the others.
+	Share(ctx context.Context, projectID string, mem agentproto.RoomMember, dir string) error
 	// Branch makes the room branch from what dir has checked out and returns
 	// where it started: a branch name, or a commit.
-	Branch(ctx context.Context, dir, branch string) (base string, err error)
+	Branch(ctx context.Context, projectID, dir, branch string) (base string, err error)
 	// Give moves a member's chat, wherever it lives, into its own copy of the
 	// project on branch, made from the room branch.
 	Give(ctx context.Context, projectID string, mem agentproto.RoomMember, branch, roomBranch string) error
@@ -39,7 +45,8 @@ type Copies interface {
 	// Diff is what branch changed since it left base.
 	Diff(ctx context.Context, projectID, base, branch string) (agentproto.RoomDiff, error)
 	// BringIn merges branch into the person's checkout of base, the branch
-	// the room started from (the project's folder when base is a commit).
+	// the room started from (the project's folder when base is a commit). It
+	// fails with a *BusyError while a turn runs there.
 	BringIn(ctx context.Context, projectID, base, branch, message string) (Merge, error)
 }
 
@@ -51,6 +58,14 @@ type Merge struct {
 	Conflicts []string
 }
 
+// BusyError is why a room's work cannot go into a checkout yet: a chat is in a
+// turn there.
+type BusyError struct{ Chat, Dir string }
+
+func (e *BusyError) Error() string {
+	return fmt.Sprintf("%q is working in %s; bring the work in once it rests", e.Chat, e.Dir)
+}
+
 // roomBranch and memberBranch name a room's branches. A member's branch sits
 // beside the room's, not under it: Git cannot keep a branch and branches
 // below it at once.
@@ -60,18 +75,23 @@ func memberBranch(roomID, memberID string) string { return "kong/" + roomID + "-
 
 // planFiles decides how a room's members share files (docs/specs/hive.md
 // 4.5): own copies when the project can have them and nobody asked for one
-// shared folder. It returns the checkout the room branch starts from.
+// shared folder. It returns the checkout the room branch starts from, or the
+// one they share when it is not the project's folder.
 func (m *Module) planFiles(ctx context.Context, opts *OpenOptions) (string, error) {
+	shared := ""
+	if m.copies != nil && opts.From != "" {
+		shared = m.copies.Folder(opts.ProjectID, opts.From)
+	}
 	if opts.Mode == agentproto.RoomModeEach {
 		if opts.Files == agentproto.RoomFilesOwn {
 			return "", errors.New("room: in Each on their own nobody changes files, so there are no own copies")
 		}
 		opts.Files = agentproto.RoomFilesShared
-		return "", nil
+		return shared, nil
 	}
 	switch opts.Files {
 	case agentproto.RoomFilesShared:
-		return "", nil
+		return shared, nil
 	case "", agentproto.RoomFilesOwn:
 	default:
 		return "", fmt.Errorf("room: files is own or shared, not %q", opts.Files)
@@ -89,27 +109,33 @@ func (m *Module) planFiles(ctx context.Context, opts *OpenOptions) (string, erro
 			return "", fmt.Errorf("room: own copies: %w", err)
 		}
 		opts.Files = agentproto.RoomFilesShared
-		return "", nil
+		return shared, nil
 	}
 	opts.Files = agentproto.RoomFilesOwn
 	return dir, nil
 }
 
 // giveCopies gives each member without one its own copy of the room branch,
-// before any of them is woken. A member whose copy cannot be made cannot go
-// on, and says why.
+// or puts it into the checkout they share, before any of them is woken. A
+// member whose folder cannot be made cannot go on, and says why.
 func (m *Module) giveCopies(ctx context.Context, roomID string, members []agentproto.RoomMember) {
 	m.mu.Lock()
 	lr := m.rooms[roomID]
-	if lr == nil || m.copies == nil || lr.state.open.Files != agentproto.RoomFilesOwn {
+	if lr == nil || m.copies == nil || lr.state.open.Files != agentproto.RoomFilesOwn && lr.state.open.From == "" {
 		m.mu.Unlock()
 		return
 	}
-	branch, project := lr.state.open.Branch, lr.state.open.ProjectID
+	open := lr.state.open
 	m.mu.Unlock()
+	give := func(mem agentproto.RoomMember) error {
+		if open.Files != agentproto.RoomFilesOwn {
+			return m.copies.Share(ctx, open.ProjectID, mem, open.From)
+		}
+		return m.copies.Give(ctx, open.ProjectID, mem, memberBranch(roomID, mem.ID), open.Branch)
+	}
 	var recs []agentproto.RoomRecord
 	for _, mem := range members {
-		if err := m.copies.Give(ctx, project, mem, memberBranch(roomID, mem.ID), branch); err != nil {
+		if err := give(mem); err != nil {
 			recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorKong, Kind: agentproto.RoomRecordTrouble, Trouble: &agentproto.RoomTrouble{
 				Member: mem.ID, Why: agentproto.TruncateRunes(agentproto.RoomWhyNoCopy.Text(err.Error()), 200),
 			}})

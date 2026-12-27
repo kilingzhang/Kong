@@ -144,7 +144,8 @@ type RoomOpen struct {
 	BaseBranch string `json:"base_branch,omitempty"`
 	Branch     string `json:"branch,omitempty"`
 	// From is the checkout the room branch started from, which the room's
-	// own chat works in again once the room is over.
+	// own chat works in again once the room is over. With one shared folder
+	// it is that folder when it is not the project's own.
 	From     string   `json:"from,omitempty"`
 	Starters []string `json:"starters,omitempty"`
 	// Bot is the bot that opened the room for the person. Such a room is

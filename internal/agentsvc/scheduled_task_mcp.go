@@ -48,6 +48,8 @@ type mcpScheduledTaskSummary struct {
 	WebhookURL       string                                    `json:"webhook_url,omitempty"`
 	WebhookSignature string                                    `json:"webhook_signature,omitempty"`
 	Task             *scheduleIssueShown                       `json:"task,omitempty"` // that its runs work on
+	Workflow         *scheduleFlowShown                        `json:"workflow,omitempty"`
+	LastRunWorkflow  string                                    `json:"last_run_workflow,omitempty"` // the Workflow run it started last
 }
 
 // scheduleIssueShown is the task that a schedule's runs work on, as an agent
@@ -85,9 +87,14 @@ func (s *Service) summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, in
 		RuntimeMode:        agentproto.NormalizeRuntimeMode(task.RuntimeMode),
 		Workspace:          agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy),
 	}
-	if on := scheduleRunsOn(task); on != "" {
+	on := scheduleRunsOn(task)
+	if task.Flow != nil {
+		on = s.otherDevice(task.ProjectHost)
+	}
+	if on != "" {
 		out.RunsOn = s.computerName(on)
 	}
+	out.Workflow, out.LastRunWorkflow = shownScheduleFlow(task.Flow), task.LastRunFlow
 	if i := task.Issue; i != nil {
 		out.Task = &scheduleIssueShown{New: i.New}
 		if i.Ref != nil {
@@ -163,6 +170,10 @@ type scheduleTaskMCPInput struct {
 	ClientRequestID    string                                  `json:"client_request_id"`
 	// Task is the task that the runs work on: its name, "new", or "none".
 	Task *string `json:"task"`
+	// Workflow is what each run starts in place of a chat, and Said the user's
+	// words that ask for it.
+	Workflow *scheduleFlowArg `json:"workflow"`
+	Said     string           `json:"said"`
 }
 
 // HandleScheduleTaskMCP creates or partially updates a scheduled task on behalf of callerSessionID,
@@ -175,6 +186,9 @@ func (s *Service) HandleScheduleTaskMCP(ctx context.Context, callerSessionID str
 	}
 	in, err := decodeScheduleSave(rawArgs)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.scheduleFlowWords(ctx, from, in); err != nil {
 		return nil, err
 	}
 	keeper, args, err := s.placeScheduleSave(ctx, &in, rawArgs)
@@ -228,6 +242,17 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, from *agen
 			workspace = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceWorktree, StartFromOrigin: true}
 		}
 	}
+	var err error
+	if input.Flow, err = s.scheduleFlowSet(in.Workflow, existing.Flow, input.ProjectID, input.ProjectHost); err != nil {
+		return nil, err
+	}
+	starts := nextScheduleFlow(input.Flow, existing.Flow) != nil
+	if starts {
+		if err := checkScheduleFlowCall(in); err != nil {
+			return nil, err
+		}
+		has = scheduleChat{threadMode: agentproto.ScheduledThreadModeNewThread, unbind: true}
+	}
 	chat, err := scheduleChatArg(&in, caller.ID, has)
 	if err != nil {
 		return nil, err
@@ -236,7 +261,7 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, from *agen
 	return s.saveScheduleForMCP(ctx, from, in, input, scheduleBase{
 		chat: chat, workspace: workspace, mode: existing.RuntimeMode, runsOn: was, from: s.otherDevice(was),
 		agent: agentChoice{agent: existing.Engine, model: existing.Model, effort: existing.ReasoningEffort, tier: existing.ServiceTier},
-		auto:  existing.DeviceRequirements != nil,
+		auto:  existing.DeviceRequirements != nil, flow: starts,
 	})
 }
 
@@ -263,6 +288,15 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, from *agen
 			projectID = snap.Projects[0].ID
 		}
 	}
+	projectHost := s.projectHome(&caller, projectID)
+	flow, err := s.scheduleFlowSet(in.Workflow, nil, projectID, projectHost)
+	starts := nextScheduleFlow(flow, nil) != nil
+	if err == nil && starts {
+		err = checkScheduleFlowCall(in)
+	}
+	if err != nil {
+		return nil, err
+	}
 	if in.RunIn == "" && caller.ID != "" && projectID == caller.ProjectID && !in.forNewChat() && in.DeviceRequirements == nil {
 		chat.sessionID = caller.ID
 		if chat.threadMode == agentproto.ScheduledThreadModeNewThread {
@@ -284,7 +318,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, from *agen
 	input := agentproto.ScheduledTaskUpsertInput{
 		Title: title, Prompt: strings.TrimSpace(in.Prompt), Enabled: in.Enabled == nil || *in.Enabled,
 		Schedule:  scheduleSettings(in.Schedule, agentproto.ScheduledTaskSchedule{}),
-		ProjectID: projectID, ProjectHost: s.projectHome(&caller, projectID),
+		ProjectID: projectID, ProjectHost: projectHost, Flow: flow,
 		CreatedBy: "agent", CreationSource: "mcp",
 	}
 	if reqID := strings.TrimSpace(in.ClientRequestID); reqID != "" {
@@ -296,7 +330,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, from *agen
 	}
 	own := caller.EffectiveUserSelection()
 	return s.saveScheduleForMCP(ctx, from, in, input, scheduleBase{
-		chat: chat, workspace: workspace, mode: caller.RuntimeMode, from: callerOn,
+		chat: chat, workspace: workspace, mode: caller.RuntimeMode, from: callerOn, flow: starts,
 		agent: agentChoice{agent: agentproto.EngineForProfile(own), model: own.Model, effort: own.Effort, tier: own.ServiceTier},
 	})
 }
@@ -310,6 +344,7 @@ type scheduleBase struct {
 	from      string // the computer that agent worked on, "" for this one
 	runsOn    string // the computer picked for the runs until now
 	auto      bool   // a computer was picked for each run
+	flow      bool   // each run starts a Workflow, with the project
 }
 
 // saveScheduleForMCP saves a scheduled task for the agent that called, with
@@ -353,6 +388,9 @@ func (s *Service) saveScheduleForMCP(ctx context.Context, from *agentproto.Sessi
 	}
 	agent, note := base.agent, ""
 	if input.SessionID == "" {
+		if base.flow {
+			runsOn = input.ProjectHost
+		}
 		to := s.otherDevice(runsOn)
 		if auto { // any computer, so there is none to ask
 			to = base.from
@@ -619,6 +657,7 @@ func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessio
 		"scheduled_task_id":   res.Task.ID,
 		"session_id":          res.SessionID,
 		"last_run_session_id": res.Task.LastRunSessionID,
+		"last_run_workflow":   res.Task.LastRunFlow,
 		"last_run_status":     res.Task.LastRunStatus,
 		"last_run_error":      res.Task.LastRunError,
 		"run_count":           res.Task.RunCount,

@@ -34,7 +34,7 @@ func newIssueWorld(t *testing.T, devices ...string) *issueWorld {
 		w.svc[d] = svc
 		svc.SetSessionDirectory(SessionDirectory{
 			Self: d,
-			Issues: func(_ context.Context, device, method string, in, out any) error {
+			AgentAPI: func(_ context.Context, device, method string, in, out any) error {
 				return w.call(d, device, func() (any, error) { return w.answer(device, method, in) }, out)
 			},
 		})

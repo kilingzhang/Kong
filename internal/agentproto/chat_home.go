@@ -464,7 +464,7 @@ func CallerRecord(sess Session) *Session {
 		BotID:         sess.BotID,
 		BotHost:       sess.BotHost,
 		Issue:         sess.Issue.Clone(),
-		Schedulers:    SessionSchedulers{Room: sess.Schedulers.Room.Clone()},
+		Schedulers:    SessionSchedulers{Room: sess.Schedulers.Room.Clone(), Flow: sess.Schedulers.Flow.Clone()},
 	}
 }
 

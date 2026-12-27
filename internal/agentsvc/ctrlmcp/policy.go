@@ -360,6 +360,7 @@ func allBuiltInToolDecls() []ToolDecl {
 	base = append(base, browserToolDecls()...)
 	base = append(base, roomToolDecls()...)
 	base = append(base, issueToolDecls()...)
+	base = append(base, flowToolDecls()...)
 	base = append(base, builtInSessionToolDecls()...)
 	base = append(base, builtInServiceToolDecls()...)
 	base = append(base, builtInUIToolDecls()...)

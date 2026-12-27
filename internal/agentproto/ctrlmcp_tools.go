@@ -50,6 +50,7 @@ const (
 	CtrlMCPToolRoomTask        = "room_task"
 	CtrlMCPToolRoomRead        = "room_read"
 	CtrlMCPToolTask            = "task"
+	CtrlMCPToolFlow            = "flow"
 )
 
 // CtrlMCPDirectToolNames returns the sorted slice of long-blocking / delegation tools,

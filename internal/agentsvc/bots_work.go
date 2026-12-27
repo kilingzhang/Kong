@@ -166,6 +166,7 @@ func (s *Service) botWorkLines(b agentproto.Bot) []string {
 		out = append(out, fmt.Sprintf("- session %q (%s) on %s: %s", sess.Title, sess.ID, sess.computer, s.workElsewhereState(sess.Session)))
 	}
 	out = append(out, s.botRoomLines(b.ID)...)
+	out = append(out, s.botFlowLines(b.ID)...)
 	if s.sessionServices == nil {
 		return out
 	}

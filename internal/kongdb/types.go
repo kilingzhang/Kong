@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 17
+const CurrentSchemaVersion = 20
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -292,6 +292,74 @@ type IssueLinkRow struct {
 	Device   string
 	Resource string
 	Relation string
+}
+
+// FlowRow mirrors one row in flows: a summary of the run its records make.
+type FlowRow struct {
+	ID              string
+	OwnerKind       string
+	OwnerDevice     string
+	OwnerID         string
+	TemplateID      string
+	TemplateVersion int
+	State           string
+	SummaryJSON     string
+	LastSeq         int64
+	StartedAtMs     int64
+	UpdatedAtMs     int64
+	EndedAtMs       int64
+}
+
+// FlowRecordRow mirrors one row in flow_records.
+type FlowRecordRow struct {
+	Seq      int64
+	AtMs     int64
+	Author   string
+	ChangeID string
+	Kind     string
+	BodyJSON string
+}
+
+// FlowTemplateRow mirrors one row in flow_templates: one version of a
+// Workflow the user keeps.
+type FlowTemplateRow struct {
+	ID            string
+	Version       int
+	ProjectDevice string
+	ProjectID     string
+	Name          string
+	BodyJSON      string
+	ChangedAtMs   int64
+	DeletedAtMs   int64
+}
+
+// FlowDeclinedRow mirrors one row in flow_declined: a change the runs of a
+// Workflow made that the user did not want in it. ProjectID is set where the
+// offer was to a project's own version.
+type FlowDeclinedRow struct {
+	TemplateID string
+	ProjectID  string
+	Habit      string
+	AtMs       int64
+}
+
+// FlowFollowedRow mirrors one row in flows_followed: the last word of a run on
+// another computer that belongs to a chat or a Bot here.
+type FlowFollowedRow struct {
+	FlowID   string
+	BodyJSON string
+	AtMs     int64
+}
+
+// FlowKindRow mirrors one row in flow_kinds: one version of a kind of node
+// the user made.
+type FlowKindRow struct {
+	ID          string
+	Version     int
+	Name        string
+	BodyJSON    string
+	ChangedAtMs int64
+	DeletedAtMs int64
 }
 
 // IssueChangeRow mirrors one row in issue_changes: one file a session changed,

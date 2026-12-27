@@ -55,7 +55,15 @@ func (s *Server) sessionDirectory() agentsvc.SessionDirectory {
 			err = cli.Call(ctx, "session.room_state", in, &out)
 			return out, err
 		},
-		Issues: func(ctx context.Context, device, method string, in, out any) error {
+		FlowStart: func(ctx context.Context, device string, in agentproto.FlowChatStart) (out agentproto.Session, err error) {
+			cli, ok := s.peerClientForAttachedHost(device)
+			if !ok {
+				return out, agentsvc.ErrPeerOffline
+			}
+			err = cli.Call(ctx, "session.flow_start", in, &out)
+			return out, err
+		},
+		AgentAPI: func(ctx context.Context, device, method string, in, out any) error {
 			cli, ok := s.peerClientForAttachedHost(device)
 			if !ok {
 				return agentsvc.ErrPeerOffline
@@ -67,7 +75,11 @@ func (s *Server) sessionDirectory() agentsvc.SessionDirectory {
 			if !ok {
 				return out, agentsvc.ErrPeerOffline
 			}
-			err = cli.Call(ctx, "session.scheduled_run", in, &out)
+			method := "session.scheduled_run"
+			if in.Task.Flow != nil {
+				method = "session.scheduled_flow" // an older Kong would start a chat
+			}
+			err = cli.Call(ctx, method, in, &out)
 			return out, err
 		},
 		Device: s.deviceNamed,
@@ -135,8 +147,9 @@ func (s *Server) callSessionTool(ctx context.Context, device, method string, in 
 
 type sessionTool func(ctx context.Context, callerSessionID string, args json.RawMessage) (json.RawMessage, error)
 
-// sessionTools are the tools that work on a session or a scheduled task by its ID. Another
-// computer may have them run here for a session or the user there.
+// sessionTools are the tools that work on a session, a scheduled task, or a
+// Workflow run by its ID. Another computer may have them run here for a session
+// or the user there.
 func (s *Server) sessionTools() map[string]sessionTool {
 	svc := s.agent
 	return map[string]sessionTool{
@@ -157,6 +170,7 @@ func (s *Server) sessionTools() map[string]sessionTool {
 		ctrlmcp.ToolScheduleSave:   svc.HandleScheduleTaskMCP,
 		ctrlmcp.ToolScheduleRun:    svc.HandleRunScheduledTaskNowMCP,
 		ctrlmcp.ToolScheduleDelete: svc.HandleDeleteScheduledTaskMCP,
+		ctrlmcp.ToolFlow:           svc.HandleFlowToolMCP,
 	}
 }
 
@@ -174,8 +188,8 @@ func (s *Server) runSessionTool(ctx context.Context, in agentproto.SessionToolIn
 	return out, refusedForPeer(err)
 }
 
-// runOwnerTool runs a tool of a Bot or a hive here for a chat of it on another
-// computer.
+// runOwnerTool runs a tool of a Bot, a hive, or a Workflow run here for a chat
+// of it on another computer.
 func (s *Server) runOwnerTool(ctx context.Context, in agentproto.SessionToolInput) (json.RawMessage, error) {
 	gw := s.sched.Gateway
 	if in.Caller.Session == nil || gw == nil {

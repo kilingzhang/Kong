@@ -201,6 +201,7 @@ Rooms and their member sessions survive a Kong restart. Stopping Kong leaves the
   - Ending or deleting the room pauses the Goal. A Goal the person paused stays paused when the room wakes its lead.
   - The room view shows the Goal above its composer with Pause, Resume, and Clear, and `/goal` typed there goes to the lead's chat.
 - Orchestrator is unchanged.
+- **Workflows** ([workflows.md](workflows.md) 3.3): a node of a run can be done by a room. The Workflow engine opens it around the node's chat, which is its lead and home (`internal/agentsvc/sched/room/node.go`), brings its work into the run's folder when it has finished and every member rests, and ends it. When the node comes round again it opens a new room, with the members of the last one in their places where agent and model still fit. The room itself is like any other: the person opens it, talks in it, and stops it.
 - **Tasks**: the room's list is for its members; the person's task ([tasks.md](tasks.md)) has the room as a link, with how it stands. The details panel shows the task under Works on.
 - A scheduled task or a Bot routine opens a room through the tools; rooms have no scheduling of their own.
 - Finished rooms follow the normal retention of their member sessions. Nothing is deleted on its own.

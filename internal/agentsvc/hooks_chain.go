@@ -562,7 +562,7 @@ func (hc *HookChainRunner) claimGuardWatermark(sessionID, moduleID, guardKey str
 }
 
 func allSchedulersNil(s *agentproto.Session) bool {
-	return s == nil || (s.Schedulers.Goal == nil && s.Schedulers.Orchestrator == nil && s.Schedulers.Room == nil)
+	return s == nil || (s.Schedulers.Goal == nil && s.Schedulers.Orchestrator == nil && s.Schedulers.Room == nil && s.Schedulers.Flow == nil)
 }
 
 func isModuleActiveForSession(s *agentproto.Session, mod SchedulerModule) bool {
@@ -576,6 +576,8 @@ func isModuleActiveForSession(s *agentproto.Session, mod SchedulerModule) bool {
 		return s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
 	case "room":
 		return s.Schedulers.Room != nil && strings.TrimSpace(s.Schedulers.Room.RoomID) != ""
+	case "workflow":
+		return s.Schedulers.Flow != nil && strings.TrimSpace(s.Schedulers.Flow.Flow) != ""
 	default:
 		return true
 	}

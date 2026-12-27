@@ -248,6 +248,7 @@ func (s *Service) setScheduleIssue(task agentproto.ScheduledTask, next *agentpro
 }
 
 // skipScheduledRunFor notes why a run did not start, and waits for the next.
+// The Workflow run that task names stays the last one.
 func (s *Service) skipScheduledRunFor(task agentproto.ScheduledTask, at time.Time, why string) agentproto.ScheduledTask {
 	m := s.schedTasks
 	m.mu.Lock()
@@ -256,6 +257,7 @@ func (s *Service) skipScheduledRunFor(task agentproto.ScheduledTask, at time.Tim
 		rec.Task.UpdatedAt = agentproto.FormatScheduledISO(at)
 		rec.Task.LastRunAt = rec.Task.UpdatedAt
 		rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = "", ""
+		rec.Task.LastRunFlow, rec.Task.LastRunFlowHost = task.LastRunFlow, task.LastRunFlowHost
 		rec.Task.LastRunStatus, rec.Task.LastRunError = agentproto.ScheduledRunStatusSkipped, why
 		if rec.Task.NextRunAt == task.NextRunAt {
 			rec.Task.NextRunAt = nextRunAfterInterrupted(rec.Task, at)

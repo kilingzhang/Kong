@@ -197,7 +197,7 @@ One Go interface, the **session directory**, answers for all of the user's compu
 
 ## 8. Hives, Bots, and scheduled tasks
 
-Each of them watches chats that may be on another computer. They share one mechanism, the **owner link** (`owner_link.go`). A chat has owners: a hive, a Bot, a scheduled task, or a chat that asked it something. The chat's computer calls each owner's computer at four moments:
+Each of them watches chats that may be on another computer. They share one mechanism, the **owner link** (`owner_link.go`). A chat has owners: a hive, a Workflow run, a Bot, a scheduled task, or a chat that asked it something. The chat's computer calls each owner's computer at four moments:
 
 | Moment | What the owner does | When the owner cannot be reached |
 | --- | --- | --- |
@@ -210,7 +210,8 @@ Local owners are called directly through the same interface, so there is one pat
 
 - **Hives** stay on the project's computer, with the organizer as the only writer ([hive.md](hive.md) 4.9). A member's chat, the lead's included, lives on that member's computer. A member's hive tools go to the hive with its `SessionRef`. Starting a hive from a chat elsewhere creates it on the project's computer, and the chat stays its home. A turn or a wake that a restart or a lost connection cuts off is made up for once; when that is lost too, the member's task is free for others. What the hive's records say has happened, such as merging a finished task, goes on though the member that said so is cut off. Files that a brief, a message, or an answer names are copied to the computer that reads it, unless it has them in the lent folder.
 - **Bots**: a Bot's own chat is on the Bot's computer. Work it starts elsewhere has an owner link back, so approvals, reports, and "how is it going?" work as they do now. A hive it opens is with the project it names, also when that is on another computer; the Bot's computer keeps a list of those hives and hears of them by note. A member goes to the project's computer unless the Bot names another, and the setting for Bots of each computer that gets one applies.
-- **Scheduled tasks** keep their timer and settings where they were made. A run creates or continues a chat on the chosen computer, and the settled note completes the run.
+- **Workflow runs** stay on the project's computer ([workflows.md](workflows.md) 8.1), and the chats of their nodes live with their agents. A run is an owner of those chats in both directions: before a turn it adds the node's brief, and the turn waits for it; how a turn ended comes back as a note; and what a node's agent says with the `flow` tool is done on the run's computer, with the user's words looked up where the chat is. The chat or the Bot a run belongs to may be on a third computer: it is told of every change in how the run stands, keeps the last word of it, and is woken by its own computer.
+- **Scheduled tasks** keep their timer and settings where they were made. A run creates or continues a chat on the chosen computer, and the settled note completes the run. One that starts a Workflow asks the computer of the project to start it, and has done its part once that runs.
 - **Asks** store both sides as a `SessionRef`, and the answer is a note.
 - **Tasks** ([tasks.md](tasks.md)) are not owners. A chat keeps on its own record which task it works on, so a turn starts without asking the task's computer, and what it has to tell the task goes as a note.
 

@@ -224,6 +224,14 @@ func (s *Server) handleScheduledTaskWebhook(w http.ResponseWriter, r *http.Reque
 		Headers:  headers,
 		BodyText: string(body),
 	}
+	if status, found := s.agent.TriggerFlowWebhook(r.Context(), hookID, token, req); found {
+		outcome := map[int]string{http.StatusAccepted: "accepted", http.StatusUnauthorized: "unauthorized", http.StatusGone: "over", http.StatusTooManyRequests: "rate_limited"}[status]
+		if outcome == "" {
+			outcome = "error"
+		}
+		writeWebhookJSON(w, status, outcome, map[string]string{"outcome": outcome}, nil)
+		return
+	}
 	if status, found := s.agent.TriggerBotWebhook(hookID, token, req); found {
 		outcome := map[int]string{http.StatusAccepted: "accepted", http.StatusUnauthorized: "unauthorized", http.StatusConflict: "paused"}[status]
 		if outcome == "" {

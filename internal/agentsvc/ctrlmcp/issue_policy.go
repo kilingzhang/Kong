@@ -35,7 +35,7 @@ var schemaTask = json.RawMessage(`{"type":"object","properties":{` +
 	`"decision":{"type":"boolean","description":"comment, with said: the person decided this."},` +
 	`"said":{"type":"string","description":"The person's own words that ask for this, exactly as they wrote them in this chat."},` +
 	`"resource":{"type":"string","description":"link, unlink: a web address, a session id, a commit, a branch, a path, path:line, #12, or another task; for unlink also a link's id. Leave out for this chat."},` +
-	`"kind":{"type":"string","enum":["session","hive","bot","schedule","project","worktree","branch","commit","request","code","file","web","host_issue","issue"],"description":"What resource is, when Kong does not recognize it. request is a pull or merge request, issue another task."},` +
+	`"kind":{"type":"string","enum":["session","hive","bot","schedule","project","worktree","branch","commit","request","code","file","web","host_issue","issue","flow"],"description":"What resource is, when Kong does not recognize it. request is a pull or merge request, issue another task, flow a run of a Workflow."},` +
 	`"relation":{"type":"string","enum":["works_on","produced","mentions","blocks","blocked_by","split_from","related"],"description":"How it relates to the task: related by default, works_on for this chat. create: works_on has this chat work on the new task."},` +
 	`"on_merge":{"type":"string","enum":["close","ask"],"description":"link of a request, with said: whether its merge closes the task."},` +
 	`"undo":{"type":"boolean","description":"unlink of a chat: also take back what it wrote to the task."},` +

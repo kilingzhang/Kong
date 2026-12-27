@@ -73,6 +73,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	rec.Task.UpdatedAt = startedAtISO
 	rec.Task.LastRunAt = startedAtISO
 	rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = "", ""
+	rec.Task.LastRunFlow, rec.Task.LastRunFlowHost = "", ""
 	rec.Task.LastRunStatus = agentproto.ScheduledRunStatusRunning
 	rec.Task.LastRunError = ""
 	_ = s.saveScheduledTasksLocked()
@@ -84,7 +85,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		prompt = promptOverride
 	}
 	device, started, dispatchErr := s.dispatchScheduledTaskRun(ctx, agentproto.ScheduledRun{
-		Task: active, Prompt: prompt, Repeats: trigger == "scheduled" && active.Schedule.Type != agentproto.ScheduleTypeOnce,
+		ID: newID("srun"), Task: active, Prompt: prompt, Repeats: trigger == "scheduled" && active.Schedule.Type != agentproto.ScheduleTypeOnce,
 	})
 	if dispatchErr == nil && started.Error != "" {
 		dispatchErr = errors.New(started.Error)
@@ -92,6 +93,15 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	if started.Waiting != "" {
 		s.skipScheduledRun(active, startedAt, started.Waiting)
 		return active, "", nil
+	}
+	if dispatchErr == nil && started.Busy {
+		s.takeBackScheduledRun(active, startedAt)
+		if trigger != "scheduled" {
+			s.notifyScheduledTasksChanged()
+			return active, "", errors.New(flowBusy)
+		}
+		active.LastRunFlow, active.LastRunFlowHost = started.FlowID, device
+		return s.skipScheduledRunFor(active, startedAt, flowBusy), "", nil
 	}
 	sessionID, turnID := started.SessionID, started.TurnID
 	if sessionID != "" && active.SessionID == "" {
@@ -127,9 +137,12 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		rec.Task.LastRunError = errText
 		if sessionID != "" {
 			rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = sessionID, device
-			if rec.Task.Issue.Same(active.Issue) && active.Issue != nil {
-				rec.Task.Issue.Worked = true
-			}
+		}
+		if started.FlowID != "" {
+			rec.Task.LastRunFlow, rec.Task.LastRunFlowHost = started.FlowID, device
+		}
+		if (sessionID != "" || started.FlowID != "") && active.Issue != nil && rec.Task.Issue.Same(active.Issue) {
+			rec.Task.Issue.Worked = true
 		}
 		rec.Task.RunCount++
 		if rec.Task.Enabled {
@@ -146,8 +159,12 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		} else {
 			rec.Task.NextRunAt = ""
 		}
-		_ = s.saveScheduledTasksLocked()
 		out = s.decorateTaskLocked(rec)
+		if at, ok := agentproto.ParseScheduledISO(rec.Task.Schedule.RunAt); ok && started.FlowID != "" && status == agentproto.ScheduledRunStatusSucceeded &&
+			rec.Task.Schedule.Type == agentproto.ScheduleTypeOnce && rec.Task.NextRunAt == "" && !startedAt.Before(at) {
+			s.forgetScheduledTaskLocked(active.ID) // its only run is on the Workflow side now
+		}
+		_ = s.saveScheduledTasksLocked()
 	} else if exists {
 		out = s.decorateTaskLocked(rec)
 	} else {
@@ -165,17 +182,25 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	return out, sessionID, nil
 }
 
-// skipScheduledRun takes back a run that did not start, as the last one still
-// waits in the chat.
-func (s *Service) skipScheduledRun(before agentproto.ScheduledTask, startedAt time.Time, waiting string) {
+// takeBackScheduledRun has a task stand as it did before a run that did not
+// start.
+func (s *Service) takeBackScheduledRun(before agentproto.ScheduledTask, startedAt time.Time) {
 	m := s.schedTasks
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if rec, ok := m.tasks[before.ID]; ok && rec.Task.LastRunAt == agentproto.FormatScheduledISO(startedAt) {
 		rec.Task.LastRunAt = before.LastRunAt
 		rec.Task.LastRunSessionID, rec.Task.LastRunSessionHost = before.LastRunSessionID, before.LastRunSessionHost
+		rec.Task.LastRunFlow, rec.Task.LastRunFlowHost = before.LastRunFlow, before.LastRunFlowHost
 		rec.Task.LastRunStatus, rec.Task.LastRunError = before.LastRunStatus, before.LastRunError
+		_ = s.saveScheduledTasksLocked()
 	}
-	m.mu.Unlock()
+}
+
+// skipScheduledRun takes back a run that did not start, as the last one still
+// waits in the chat.
+func (s *Service) skipScheduledRun(before agentproto.ScheduledTask, startedAt time.Time, waiting string) {
+	s.takeBackScheduledRun(before, startedAt)
 	held := ""
 	if waiting == "held" {
 		held = agentproto.HeldScheduledOccurrenceError

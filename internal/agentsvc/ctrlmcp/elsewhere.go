@@ -90,13 +90,20 @@ func (g *Gateway) SetOwnerForwarder(fn func(ctx context.Context, sessionID, tool
 	g.mu.Unlock()
 }
 
-// CallForChatElsewhere runs a tool of a Bot or a hive here for a chat of it on
-// another computer. That computer knows the session and has let the call through.
+// ownerRuns reports whether a tool is one that the Bot, the hive, or the
+// Workflow run of a chat runs for it, on the computer the owner is on.
+func ownerRuns(decl ToolDecl, name string) bool {
+	return decl.Domain == "bot" || IsRoomTool(name) || name == ToolFlow
+}
+
+// CallForChatElsewhere runs a tool of a Bot, a hive, or a run here for a chat of
+// it on another computer. That computer knows the session and has let the call
+// through.
 func (g *Gateway) CallForChatElsewhere(ctx context.Context, sess *agentproto.Session, name string, args json.RawMessage) (json.RawMessage, error) {
 	g.mu.RLock()
 	entry, check := g.tools[name], g.botCheck
 	g.mu.RUnlock()
-	if entry == nil || entry.handler == nil || entry.decl.Domain != "bot" && !IsRoomTool(name) || entry.decl.ExposeToModel == nil || !entry.decl.ExposeToModel(sess) {
+	if entry == nil || entry.handler == nil || !ownerRuns(entry.decl, name) || entry.decl.ExposeToModel == nil || !entry.decl.ExposeToModel(sess) {
 		return nil, capabilityDenied(name, "it does not run here for a session on another computer")
 	}
 	// The computer of a Bot checks what the Bot does, and it opens hives there.

@@ -99,6 +99,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}()
 	}
 
+	s.goOnWithFlows()
 	serveErr := make(chan error, len(bound)+2)
 	stopResourceProtection := s.startResourceProtection(ctx)
 	var httpServers []*http.Server

@@ -29,7 +29,7 @@ type deviceWordAllowance struct {
 
 var deviceWordAllowances = []deviceWordAllowance{
 	{`^searchKeywords`, `.`, "search keeps the old words so a search for them still lands"},
-	{`^(filePreview|agentContext|agentGoal|usage|agyAccountAutoCompact|schedGoal|wireInspector|claudeAccount|claudeBanner|botsUsage|botsApps|systemOneTokenLabel)`, `^(tokens?|令牌)$`, "model tokens and access tokens"},
+	{`^(filePreview|agentContext|agentGoal|usage|agyAccountAutoCompact|schedGoal|wireInspector|claudeAccount|claudeBanner|botsUsage|botsApps|systemOneTokenLabel|flowCost|flowWhySpent)`, `^(tokens?|令牌)$`, "model tokens and access tokens"},
 	{`^(claudeAccount|agyAccountVerifyAction|extCli|codexBin|agyBin|feedbackPrivacyNote|usageLimitsAntigravityAuthUnavailable)`, `^(credentials?|凭据)$`, "sign-in credentials"},
 	{`^(sshPrompt|remoteSSHImport|remoteImportSelected|remoteImportConfig|remoteFieldEndpointsHint|proxyManualNoProxy)`, `^(hosts?|主机|local|trust(ing)?)$`, "SSH and network host names"},
 	{`^(agentHooks|agentSlashHooksDesc|codexHooks)`, `^trust`, "trusting a workspace's hooks"},
@@ -38,6 +38,7 @@ var deviceWordAllowances = []deviceWordAllowance{
 	{`^(devPermGrant|permStatusGranted|remoteHostGranted|remoteHostNotGranted)$`, `^grant`, "granting a system permission"},
 	{`^claudeAccountEnvDesc$`, `^pairs$`, "KEY=VALUE pairs"},
 	{`^resourceDiagnosticPromptBody$`, `^(machines?|机器)$`, "machine-readable, in a prompt for the agent"},
+	{`^flow`, `^(nodes?|节点)$`, "a node of a Workflow: a step on its canvas, never a device"},
 }
 
 // TestDeviceWordsStayOutOfTheInterface holds the Words group of

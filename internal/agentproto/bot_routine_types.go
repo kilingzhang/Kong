@@ -125,12 +125,39 @@ type BotRoutine struct {
 	Instruction string       `json:"instruction"`
 	Enabled     bool         `json:"enabled"`
 	Triggers    []BotTrigger `json:"triggers"`
-	CreatedAtMs int64        `json:"created_at_ms"`
-	UpdatedAtMs int64        `json:"updated_at_ms"`
+	// Flow is the Workflow a run starts in place of a helper, with the
+	// instruction as what it is to reach.
+	Flow        *BotRoutineFlow `json:"flow,omitempty"`
+	CreatedAtMs int64           `json:"created_at_ms"`
+	UpdatedAtMs int64           `json:"updated_at_ms"`
+}
+
+// BotRoutineFlow is the Workflow that a routine starts. One run is over before
+// the next one begins, as with a helper.
+type BotRoutineFlow struct {
+	Template string `json:"template"`
+	Name     string `json:"name,omitempty"`
+	// ProjectID is the project its runs work in, and Project what that was
+	// called; without one they work in the bot's own folder.
+	ProjectID string `json:"project_id,omitempty"`
+	Project   string `json:"project,omitempty"`
+	// Allowed are the nodes that reach others and may begin without asking.
+	Allowed []string `json:"allowed,omitempty"`
+}
+
+// Clone returns a copy of f.
+func (f *BotRoutineFlow) Clone() *BotRoutineFlow {
+	if f == nil {
+		return nil
+	}
+	cp := *f
+	cp.Allowed = slices.Clone(f.Allowed)
+	return &cp
 }
 
 // Clone returns a deep copy of the routine.
 func (r BotRoutine) Clone() BotRoutine {
+	r.Flow = r.Flow.Clone()
 	r.Triggers = slices.Clone(r.Triggers)
 	for i := range r.Triggers {
 		r.Triggers[i] = r.Triggers[i].clone()
@@ -167,6 +194,8 @@ type BotRoutineRun struct {
 	StartedAtMs  int64  `json:"started_at_ms"`
 	FinishedAtMs int64  `json:"finished_at_ms,omitempty"`
 	TurnID       string `json:"turn_id,omitempty"`
+	// FlowID is the run of a Workflow that it started.
+	FlowID string `json:"flow_id,omitempty"`
 }
 
 // BotRoutineView is a routine as the bot list carries it.
@@ -194,14 +223,16 @@ type BotWebhook struct {
 }
 
 // BotRoutineSaveInput creates a routine when ID is empty and updates it
-// otherwise. Absent fields keep their value.
+// otherwise. Absent fields keep their value; a flow without a template has the
+// runs done by a helper again.
 type BotRoutineSaveInput struct {
-	ID          string       `json:"id,omitempty"`
-	BotID       string       `json:"bot_id,omitempty"`
-	Name        *string      `json:"name,omitempty"`
-	Instruction *string      `json:"instruction,omitempty"`
-	Triggers    []BotTrigger `json:"triggers,omitempty"`
-	Enabled     *bool        `json:"enabled,omitempty"`
+	ID          string          `json:"id,omitempty"`
+	BotID       string          `json:"bot_id,omitempty"`
+	Name        *string         `json:"name,omitempty"`
+	Instruction *string         `json:"instruction,omitempty"`
+	Triggers    []BotTrigger    `json:"triggers,omitempty"`
+	Flow        *BotRoutineFlow `json:"flow,omitempty"`
+	Enabled     *bool           `json:"enabled,omitempty"`
 }
 
 // BotRoutineIDInput names one routine.

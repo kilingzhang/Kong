@@ -41,7 +41,7 @@ type PendingHandoffState struct {
 // SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
 // (phase handoff, 2-failure escalation, soft-gate notice, goal pause/complete, failover).
 type SchedulerEventMeta struct {
-	Module        string                   `json:"module"`                // "goal" | "orchestrator" | "switch" | "bot"
+	Module        string                   `json:"module"`                // "goal" | "orchestrator" | "switch" | "bot" | "flow"
 	EventKind     string                   `json:"event_kind"`            // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
 	ReasonCode    string                   `json:"reason_code,omitempty"` // structured fixed-flow code for localized UI rendering
 	FromPhase     string                   `json:"from_phase,omitempty"`

@@ -85,7 +85,21 @@ func (c *gitCopies) Ready(context.Context, string, string) (string, error) {
 	return c.repo, err
 }
 
-func (c *gitCopies) Branch(_ context.Context, dir, branch string) (string, error) {
+// Folder is the folder a chat was put into before its room opened.
+func (c *gitCopies) Folder(_, from string) string {
+	sess, _, _ := c.h.FindSession(from)
+	return sess.WorktreePath
+}
+
+func (c *gitCopies) Share(_ context.Context, _ string, mem agentproto.RoomMember, dir string) error {
+	if c.noGive[mem.SessionID] {
+		return errors.New("its computer is away")
+	}
+	_, err := c.h.UpdateSession(mem.SessionID, func(s *agentproto.Session) { s.WorktreePath = dir })
+	return err
+}
+
+func (c *gitCopies) Branch(_ context.Context, _, dir, branch string) (string, error) {
 	base, err := gitOut(dir, "symbolic-ref", "--short", "HEAD")
 	if err != nil {
 		return "", err

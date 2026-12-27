@@ -95,7 +95,7 @@ func (s *Service) canAutoArchiveSettledSession(sessionID string, cutoffMs int64)
 	}
 	sess.PendingCount = s.pendingCountForSession(sessionID)
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sessionID))
-	if !isAutoArchiveSettledCandidate(sess) {
+	if !isAutoArchiveSettledCandidate(sess) || s.hasUnfinishedFlow(sessionID) {
 		return false
 	}
 	if s.hasActiveOrStartingTurn(sessionID) {

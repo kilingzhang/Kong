@@ -64,6 +64,14 @@ func (s *State) worksOn(reader agentproto.IssueAuthor) bool {
 	})
 }
 
+// runWorksOn reports whether by names a run of a Workflow that works on the
+// task.
+func (s *State) runWorksOn(by agentproto.IssueAuthor) bool {
+	return by.ID != "" && slices.ContainsFunc(s.links, func(l link) bool {
+		return l.Kind == agentproto.ResourceFlow && l.Device == by.Device && l.ID == by.ID && l.Relation == agentproto.RelationWorksOn
+	})
+}
+
 func (s *State) brief(name string, reader agentproto.IssueAuthor) string {
 	b := newBriefing()
 	b.line("This chat works on the task %s, %q. %s", name, s.title, s.standing())

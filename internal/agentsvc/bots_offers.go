@@ -19,10 +19,13 @@ import (
 var errBotOfferAnswered = &agentproto.BotInvalidError{Field: "offer_id", Reason: "this offer was answered already"}
 
 type botOfferToolArgs struct {
-	Kind    string                 `json:"kind"`
-	Title   string                 `json:"title"`
-	Detail  string                 `json:"detail"`
-	Routine *agentproto.BotRoutine `json:"routine"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Detail  string `json:"detail"`
+	Routine *struct {
+		agentproto.BotRoutine
+		botRoutineFlowArg
+	} `json:"routine"`
 }
 
 // HandleBotOffer runs a bot_offer tool call from a bot's chat.
@@ -35,7 +38,14 @@ func (s *Service) HandleBotOffer(ctx context.Context, sessionID string, raw json
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, &agentproto.BotInvalidError{Field: "args", Reason: err.Error()}
 	}
-	offer, err := s.addBotOffer(b, agentproto.BotOffer{Kind: args.Kind, Title: args.Title, Detail: args.Detail, Routine: args.Routine})
+	in := agentproto.BotOffer{Kind: args.Kind, Title: args.Title, Detail: args.Detail}
+	if args.Routine != nil {
+		in.Routine = &args.Routine.BotRoutine
+		if in.Routine.Flow, err = s.routineFlowSet(ctx, args.Routine.botRoutineFlowArg, nil); err != nil {
+			return nil, err
+		}
+	}
+	offer, err := s.addBotOffer(b, in)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +68,11 @@ func (s *Service) addBotOffer(b agentproto.Bot, o agentproto.BotOffer) (agentpro
 		r, err := agentproto.ValidateBotRoutine(r)
 		if err != nil {
 			return o, err
+		}
+		if o.Routine.Flow != nil {
+			if r.Flow, err = s.pickedRoutineFlow(o.Routine.Flow, nil); err != nil {
+				return o, err
+			}
 		}
 		o.Routine = &r
 		o.Title = firstNonEmptyString(o.Title, r.Name)
@@ -140,7 +155,7 @@ func (s *Service) AnswerBotOffer(ctx context.Context, in agentproto.BotOfferAnsw
 	switch o.Kind {
 	case agentproto.BotOfferRoutine:
 		r := o.Routine
-		_, err = s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: b.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers})
+		_, err = s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: b.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers, Flow: r.Flow})
 	default:
 		_, err = s.StartTurnWithClientMessageID(ctx, b.ChatSessionID, locales.In(b.Language).BotsOfferAcceptMessage(o.Title), agentproto.TurnOptions{ClientMessageID: o.ID})
 	}

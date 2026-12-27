@@ -214,6 +214,15 @@ func TestKongAPILimits(t *testing.T) {
 			t.Errorf("drafts_off %s = %v, refused should be %v", value, err, refused)
 		}
 	}
+	// A yes ahead to what a Workflow cannot undo is the user's too.
+	for _, method := range []string{"agent.scheduled_tasks.upsert", "agent.bots.routines.save"} {
+		for value, refused := range map[string]bool{`"Flow":{"template":"builtin:small-fix","ALLOWED":["merge"]}`: true, `"flow":{"template":"builtin:small-fix","allowed":[]}`: false, `"flow":null`: false} {
+			_, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"`+method+`","params":{`+value+`}}`)
+			if got := err != nil && strings.Contains(err.Error(), "only the user says yes ahead"); got != refused {
+				t.Errorf("%s with %s = %v, refused should be %v", method, value, err, refused)
+			}
+		}
+	}
 
 	proj, _, err := srv.agent.AddProject("Kong", t.TempDir())
 	if err != nil {

@@ -25,6 +25,8 @@ type persistedSchedulerEvent struct {
 	TurnID string                        `json:"turn_id,omitempty"`
 	Meta   agentproto.SchedulerEventMeta `json:"meta"`
 	Item   *agentproto.TurnItem          `json:"item,omitempty"`
+	// Told says that the agent of the chat was told of it (flowNotes).
+	Told bool `json:"told,omitempty"`
 }
 
 var (
@@ -488,7 +490,7 @@ func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSc
 // isTalkBeside reports a message, the user's or the bot's, that is in no turn
 // of the engine.
 func isTalkBeside(rec persistedSchedulerEvent) bool {
-	return rec.Meta.EventKind == agentproto.BotEventHeld || rec.Meta.EventKind == agentproto.BotEventSideReply
+	return isFlowMessage(rec) || rec.Meta.EventKind == agentproto.BotEventHeld || rec.Meta.EventKind == agentproto.BotEventSideReply
 }
 
 // keepsSessionProposal exempts session proposal cards from the history cap.
@@ -650,7 +652,7 @@ func dropEngineCopy(turns []agentproto.HydrateTurn, rec persistedSchedulerEvent)
 }
 
 func findSchedulerEventTargetTurn(turns []agentproto.HydrateTurn, rec persistedSchedulerEvent) int {
-	if len(turns) == 0 {
+	if len(turns) == 0 || standsAlone(rec) {
 		return -1
 	}
 	wantTurnID := strings.TrimSpace(firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID))

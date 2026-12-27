@@ -49,6 +49,8 @@ type hiveHands struct {
 	stopAt  string
 	stopped chan string // the chat
 	goOn    chan struct{}
+	// uses is how many tokens each turn uses, 0 for a count nobody gives.
+	uses int64
 }
 
 func newHiveHands() *hiveHands {
@@ -63,6 +65,14 @@ func (h *hiveHands) on(hs *homeServer) {
 		reply, status := h.turn(context.WithoutCancel(ctx), hs, ps, req, turnID), "completed"
 		if ps.InterruptCount() > 0 {
 			status = "interrupted"
+		}
+		if h.uses > 0 {
+			h.mu.Lock()
+			all := h.uses * int64(len(h.given[req.SessionID]))
+			h.mu.Unlock()
+			hs.agent.RecordCodexTokenUsage(ps.nativeTID, turnID, agentproto.TokenUsageSnapshot{
+				TotalTokens: all, InputTokens: all, LastTurnTotalTokens: h.uses, LastInputTokens: h.uses,
+			})
 		}
 		ps.CompleteTurn(turnID, status, reply, "")
 	})})

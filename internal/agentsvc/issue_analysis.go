@@ -156,7 +156,7 @@ func (s *Service) chatCommits(ctx context.Context, sess agentproto.Session) []ag
 		ctx, cancel := context.WithTimeout(ctx, issueAskWait)
 		defer cancel()
 		var there agentproto.IssueWorkOutput
-		if s.callIssues(ctx, sess.ProjectHost, "agent.issue.work", in, &there) == nil {
+		if s.callAgentAPI(ctx, sess.ProjectHost, "agent.issue.work", in, &there) == nil {
 			out = append(out, there.Commits...)
 		}
 	}

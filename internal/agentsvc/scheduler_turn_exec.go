@@ -313,7 +313,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		s.issueTurnBegan(sessionID, started)
 		if !started {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
-			retErr = s.noteMemberTurnNotStarted(ctx, sessionID, retErr)
+			retErr = s.noteTurnNotStarted(ctx, sessionID, retErr)
 			return
 		}
 		if opts.SubagentWake != nil {
@@ -396,7 +396,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return setup.abortedSess, "", nil
 	}
 	sess, proj, cwd = setup.sess, setup.proj, setup.cwd
-	setup.plan.UserTurnContext = append(setup.plan.UserTurnContext, s.issueForTurn(ctx, sess, prompt, agentproto.EngineForProfile(setup.effProfile), opts)...)
+	setup.plan.UserTurnContext = slices.Concat(setup.plan.UserTurnContext, s.issueForTurn(ctx, sess, prompt, agentproto.EngineForProfile(setup.effProfile), opts), s.flowNotes(sess.ID))
 	if sess, err = s.attachSessionWorkspace(ctx, sess, setup.effRuntime); err != nil {
 		if isFolderSilent(err) && waitsForFolder(sess) {
 			return sess, "", err
@@ -627,6 +627,7 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 			"room_say",
 			"room_task",
 			"room_read",
+			agentproto.CtrlMCPToolFlow,
 			"session_list",
 			"session_read",
 			"session_search",

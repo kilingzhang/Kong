@@ -278,6 +278,9 @@ func (s *Service) applyLoanState(ctx context.Context, from string, in agentproto
 		if rooms := s.roomsHere(); rooms != nil {
 			rooms.ChatGone(ctx, from, in.SessionID)
 		}
+		if e := s.FlowEngine(); e != nil {
+			e.ChatGone(ctx, from, in.SessionID)
+		}
 	}
 	loan, ok := s.store.Loan(in.SessionID)
 	if !ok || loan.ChatHost != from || in.ToldAtMs < loan.ToldAtMs {

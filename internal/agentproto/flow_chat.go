@@ -1,0 +1,57 @@
+package agentproto
+
+// What ties a run and the chats of the app together (docs/specs/workflows.md 5):
+// a chat a run was started from, and a chat that does one of its nodes.
+
+// TurnItemSourceFlowWake identifies a turn a Workflow run woke: a node's
+// session gets its work, is asked to go on, or hears that the run moved.
+const TurnItemSourceFlowWake = "flow_wake"
+
+// TurnItemSourceFlowStart marks a message of the user that started a run. No
+// turn of the chat's agent has it, so it cannot be rolled back to.
+const TurnItemSourceFlowStart = "flow_start"
+
+// SchedulerModuleFlow keeps what Workflows add to the timeline of a chat:
+// FlowEventMessage is a message of the user that started a run. It stands in
+// the chat beside the turns of its agent.
+const (
+	SchedulerModuleFlow = "flow"
+	FlowEventMessage    = "flow_message"
+)
+
+// LineageKindFlowNode is a session Kong started to do a node of a run.
+const LineageKindFlowNode = "flow_node"
+
+// FlowSeat marks a session as the one that does a node of a run.
+type FlowSeat struct {
+	// Home is the device that keeps the run, empty for this one.
+	Home string `json:"home,omitempty"`
+	Flow string `json:"flow"`
+	Node string `json:"node"`
+}
+
+// Clone returns a copy of s.
+func (s *FlowSeat) Clone() *FlowSeat {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	return &cp
+}
+
+// FlowOwner is what a run belongs to that is started in this chat: the chat,
+// or the Bot whose chat or helper it is. A chat that is part of another one,
+// that does a node of a run already, or whose Bot lives on another computer
+// starts none.
+func (s Session) FlowOwner() (FlowOwner, bool) {
+	switch {
+	case s.ID == "" || s.Schedulers.Flow != nil || s.Lineage.Kind == LineageKindFlowNode:
+	case s.BotID != "":
+		if s.BotHost == "" && (s.IsBotChat() || s.MayWorkOnIssue()) {
+			return FlowOwner{Kind: FlowOwnerBot, ID: s.BotID, Title: s.Title}, true
+		}
+	case s.MayWorkOnIssue():
+		return FlowOwner{Kind: FlowOwnerChat, ID: s.ID, Title: s.Title}, true
+	}
+	return FlowOwner{}, false
+}

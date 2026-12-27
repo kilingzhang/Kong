@@ -37,6 +37,11 @@ type botEngine struct {
 	lookingForDraws bool
 	runTimes        []botRunTime // the last hour's runs, oldest first
 	checking        map[string]bool
+	// forFlows says that runs of Workflows wait for something of the sessions
+	// or the computers, and flowWatches what they last saw of the pages and
+	// apps they wait for (flow_senses.go).
+	forFlows    bool
+	flowWatches map[string]*flowWatch
 	// allowed lists sessions with something the user allowed that no turn
 	// knows of yet, from before a restart.
 	allowed []string
@@ -177,7 +182,7 @@ func (s *Service) noteBotSessionChange() {
 	}
 	m := s.bots
 	m.mu.Lock()
-	idle := len(m.bots) == 0 || m.closed || !m.engine.observeAt.IsZero()
+	idle := len(m.bots) == 0 && !m.engine.forFlows || m.closed || !m.engine.observeAt.IsZero()
 	if !idle {
 		m.engine.observeAt = s.currentTime().Add(botObserveDelay)
 	}
@@ -200,7 +205,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 		return now.Add(botEngineMaxSleep)
 	case bots == 0:
 		s.tendBotAsks(now) // work here can belong to a bot on another computer
-		return now.Add(botEngineMaxSleep)
+		return s.tickForFlows(now)
 	}
 	if !s.botEnginesThere() {
 		return now.Add(botEnginesLook)
@@ -223,6 +228,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 		events = append(s.observeBotSessions(now), s.observeBotDevices(now)...)
 		s.dispatchBotEvents(events)
 	}
+	flowsNext := s.tendFlowSenses(now, events)
 	s.startDueBotSchedules(now)
 	s.checkDueBotWatches(now)
 	s.lookAtNewsIfDue(now)
@@ -236,7 +242,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	s.tendBotRuns(now)
 	s.sendDueBotAlerts(now)
 
-	next := now.Add(min(s.tendBotConvs(), s.sendDueSayings()))
+	next := now.Add(min(s.tendBotConvs(), s.sendDueSayings(), flowsNext.Sub(now)))
 	sooner := func(at time.Time) {
 		if !at.IsZero() && at.Before(next) {
 			next = at

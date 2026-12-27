@@ -61,6 +61,8 @@ type agentSubscriptionState struct {
 	rooms roomEvents
 	// issues gathers task changes for agent_issue_changed.
 	issues issueEvents
+	// flows gathers the changes of Workflow runs for agent_flow_changed.
+	flows flowEvents
 }
 
 type serverLifecycleState struct {

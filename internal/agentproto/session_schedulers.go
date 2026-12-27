@@ -8,6 +8,8 @@ type SessionSchedulers struct {
 	Orchestrator *OrchestratorState `json:"orchestrator,omitempty"`
 	Room         *RoomBinding       `json:"room,omitempty"`
 	ClaudeCron   *ClaudeCronState   `json:"claude_cron,omitempty"`
+	// Flow marks the session that does a node of a Workflow run.
+	Flow *FlowSeat `json:"flow,omitempty"`
 }
 
 // Clone returns a deep copy of SessionSchedulers.
@@ -17,5 +19,6 @@ func (sc SessionSchedulers) Clone() SessionSchedulers {
 		Orchestrator: sc.Orchestrator.Clone(),
 		Room:         sc.Room.Clone(),
 		ClaudeCron:   sc.ClaudeCron.Clone(),
+		Flow:         sc.Flow.Clone(),
 	}
 }

@@ -24,6 +24,7 @@ const (
 	OrderGoal         = 10
 	OrderRoom         = 20
 	OrderOrchestrator = 30
+	OrderWorkflow     = 40
 
 	GuardPriorityGoal = 32
 )

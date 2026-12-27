@@ -24,6 +24,7 @@ import (
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/room"
+	"kong/internal/agentsvc/sched/workflow"
 	"kong/internal/agentsvc/worktree"
 	"kong/internal/kongproto"
 )
@@ -50,6 +51,8 @@ type SchedulingRuntime struct {
 	Goal         *goal.Module
 	Orchestrator *orchestrator.Module
 	Room         *room.Module
+	// Workflow is the engine of Workflows, nil when this computer keeps no runs.
+	Workflow *workflow.Module
 }
 
 // AttachSchedulingRuntime wires concrete drivers (codex, claude, acp), worktree pool
@@ -74,6 +77,9 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		svc.SetWorktrees(wtMgr)
 		if !opts.SkipOrphanReclaim {
 			activeLeaseIDs := svc.AllWorktreeLeaseIDs()
+			for id := range flowLeases(svc, wtMgr) {
+				activeLeaseIDs[id] = true
+			}
 			reclaimCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_, _ = wtMgr.ReclaimOrphans(reclaimCtx, activeLeaseIDs)
 			cancel()
@@ -104,6 +110,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	// The hook chain asks every module for pending work, so a Goal sleeps while its room has work.
 	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
 	var roomMod *room.Module
+	var flowMod *workflow.Module
 	goalMod := goal.New(svc, goal.WithHold(func(sessionID string) string {
 		if roomMod.HoldsGoal(sessionID) {
 			return "the hive still has work: finish your part and end your turn, and Kong wakes you when the hive finishes"
@@ -111,12 +118,29 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		return ""
 	}))
 	orcMod := orchestrator.New(svc)
-	roomMod = newRoomModule(svc, goalMod, opts)
+	roomMod = newRoomModule(svc, goalMod, opts, func(roomID string) {
+		if flowMod != nil {
+			flowMod.HiveMoved(roomID) // a node of a run may be done by it
+		}
+	}, func(roomID, sessionID string, end agentproto.RoomTurnEnd) {
+		if flowMod != nil {
+			flowMod.HiveRested(roomID, sessionID, end)
+		}
+	})
 	svc.SetBotRooms(roomMod.BotRoomLines)
+
+	flowMod, err = newFlowEngine(svc, roomMod)
+	if err != nil {
+		return nil, fmt.Errorf("init workflow engine: %w", err)
+	}
 
 	hc.Register(goalMod)
 	hc.Register(roomMod)
 	hc.Register(orcMod)
+	if flowMod != nil {
+		hc.Register(flowMod)
+		svc.SetFlowEngine(flowMod)
+	}
 	svc.SetHookChain(hc)
 
 	kongExe := strings.TrimSpace(opts.KongExecutable)
@@ -194,6 +218,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		Goal:         goalMod,
 		Orchestrator: orcMod,
 		Room:         roomMod,
+		Workflow:     flowMod,
 	}, nil
 }
 

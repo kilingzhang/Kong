@@ -7,9 +7,12 @@ import "strings"
 // English, as the record has it; the app says it in the person's language.
 type RoomWhy int
 
-// The reasons, with their arguments in order.
+// The reasons, with their arguments in order. One that has another in it
+// comes before that one, as a text is taken for the first that fits.
 const (
 	RoomWhyOther         RoomWhy = iota
+	RoomWhyTaskWaits             // a task waits for the person: its title, why
+	RoomWhyAsks                  // a member asks the person: name, the question
 	RoomWhyNobodyCould           // a task no member can take
 	RoomWhyNobodyReviews         // nobody is left to review the whole
 	RoomWhyReviewStopped         // the reviewer could not finish: why
@@ -26,11 +29,16 @@ const (
 	RoomWhyCannotGoOn            // a member cannot go on: name, why
 	RoomWhyComputerAway          // a member's computer is out of reach: name
 	RoomWhyNoQuota               // the member's plan has nothing left for now: what its agent said
+	RoomWhyRunPaused             // the Workflow run whose node the hive does was paused
+	RoomWhyPaused                // the hive is paused, nobody said why
+	RoomWhyAnswer                // a member waits for the person's answer: name
 )
 
 // roomWhys are the words of each reason around its arguments.
 var roomWhys = [...][]string{
 	RoomWhyOther:         nil,
+	RoomWhyTaskWaits:     {"the task ", " waits: ", ""},
+	RoomWhyAsks:          {"", " asks: ", ""},
 	RoomWhyNobodyCould:   {"nobody in the room could do it"},
 	RoomWhyNobodyReviews: {"nobody in the room can review the whole"},
 	RoomWhyReviewStopped: {"the review stopped: ", ""},
@@ -47,16 +55,22 @@ var roomWhys = [...][]string{
 	RoomWhyCannotGoOn:    {"", " cannot go on: ", ""},
 	RoomWhyComputerAway:  {"", "'s computer is out of reach"},
 	RoomWhyNoQuota:       {"it is out of quota: ", ""},
+	RoomWhyRunPaused:     {"the Workflow run it works for was paused"},
+	RoomWhyPaused:        {"the hive is paused"},
+	RoomWhyAnswer:        {"", " waits for your answer"},
 }
 
 // Text is the reason as a record has it.
-func (w RoomWhy) Text(args ...string) string {
+func (w RoomWhy) Text(args ...string) string { return aroundWords(roomWhys[w], args) }
+
+// aroundWords puts args between words.
+func aroundWords(words, args []string) string {
 	var b strings.Builder
-	for i, words := range roomWhys[w] {
+	for i, w := range words {
 		if i > 0 && i <= len(args) {
 			b.WriteString(args[i-1])
 		}
-		b.WriteString(words)
+		b.WriteString(w)
 	}
 	return b.String()
 }

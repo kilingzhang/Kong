@@ -28,6 +28,13 @@ func (c issueCall) quote(what string) (*agentproto.IssueQuote, error) {
 	if said == "" {
 		return nil, fmt.Errorf("only the person can %s. When they asked for it, give their own words in said, exactly as they wrote them", what)
 	}
+	if from := callFromElsewhere(c.ctx); from != nil {
+		// Its computer has the chat, and has looked there.
+		if from.Said == nil {
+			return nil, errNotSaid
+		}
+		return from.Said, nil
+	}
 	sess := *c.caller
 	for range maxQuoteChats {
 		q, err := c.userSaid(sess, said)
@@ -40,8 +47,10 @@ func (c issueCall) quote(what string) (*agentproto.IssueQuote, error) {
 		}
 		sess = next
 	}
-	return nil, errors.New("the person did not write that in this chat. Quote them exactly, or ask them")
+	return nil, errNotSaid
 }
+
+var errNotSaid = errors.New("the person did not write that in this chat. Quote them exactly, or ask them")
 
 // userSaid finds the user's message in a chat that holds these words, the
 // latest first.

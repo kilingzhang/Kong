@@ -472,6 +472,9 @@ func (m *Module) turnEnded(ctx context.Context, sessionID, from string, end agen
 	m.mu.Unlock()
 	m.apply(ctx, fx)
 	m.organize(ctx, roomID, member)
+	if m.onRested != nil {
+		m.onRested(roomID, sessionID, end)
+	}
 }
 
 func (m *Module) restLocked(lr *liveRoom, member string, end agentproto.RoomTurnEnd) effects {

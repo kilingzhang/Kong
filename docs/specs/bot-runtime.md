@@ -147,6 +147,7 @@ Tried on 2026-12-26 with the first Bot's model on the user's Mac (Codex 0.180.0)
 | `about` | Optional: sessions, files, pages, or apps it is about, by reference and not by content |
 | `answer` | `user` (default): Kong posts the answer as the Bot's message. `me`: the talker gets it, for when it has to combine or decide |
 | `after` | Optional: other helpers whose answers it needs first |
+| `workflow` | Optional: a Workflow that does it in place of a helper (5.5) |
 
 It returns at once. The talker says in its own words that it is on it. Several can run side by side: up to 4 for each Bot and 8 on a computer; the rest wait their turn.
 
@@ -166,6 +167,10 @@ Nothing a helper read reaches the talker. When the user asks a follow-up, `tell`
 - It fails or is lost: Kong says so in the chat with the reason and **Try Again**.
 - It needs the user: a card in the chat, as today.
 - A computer does not answer: it waits. Kong never ends work because a computer is silent.
+
+### 5.5 Work of more than one step
+
+Work whose steps are to be judged, and that goes back when one does not hold, is a run of a Workflow ([workflows.md](workflows.md) 7). `start` with `workflow` begins one, `list` shows the runs and the Workflows there are, and `answer` passes the user's words on to a run that asks them. Nothing of the run enters the conversation but what it asks and what came of it, and the Bot says both in its own words. A run stands on a line above the message box while it is under way. A routine can be set to a Workflow in place of a helper.
 
 ## 6. Only what is new
 

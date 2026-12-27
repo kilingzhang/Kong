@@ -51,6 +51,11 @@ func (s *Service) OwnerTurn(ctx context.Context, in agentproto.OwnerTurnInput) (
 		out.Room, err = s.memberTurn(in.Device, in.Session.ID)
 		return out, err
 	}
+	if in.Flow != "" {
+		var err error
+		out.Flow, err = s.nodeTurn(ctx, in)
+		return out, err
+	}
 	if b, ok := s.Bot(in.Session.BotID); ok {
 		out.Bot = s.asGuest(b)
 	}

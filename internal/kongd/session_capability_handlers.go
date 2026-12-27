@@ -65,6 +65,11 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return res, mapSessionCapErr(ctrlmcp.ToolTask, err)
 	})
 
+	_ = gw.SetToolHandler(ctrlmcp.ToolFlow, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := svc.HandleFlowToolMCP(ctx, caller.SessionID, args)
+		return res, mapSessionCapErr(ctrlmcp.ToolFlow, err)
+	})
+
 	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
 	gw.SetBotToolCheck(svc.CheckBotTool)
 	gw.SetOwnerForwarder(svc.CallOwnerTool)

@@ -103,6 +103,27 @@ func (db *DB) IssuesWithText(_ string) ([]string, error)        { return nil, Er
 func (db *DB) IssueLinksTo(_, _ string) ([]IssueLinkRow, error) { return nil, ErrUnsupported }
 func (db *DB) RemoveIssue(_ string) error                       { return ErrUnsupported }
 func (db *DB) AddIssueChanges(_ []IssueChangeRow) error         { return ErrUnsupported }
+func (db *DB) AppendFlowRecords(_ FlowRow, _ []FlowRecordRow, _ ...PeerNoteRow) error {
+	return ErrUnsupported
+}
+func (db *DB) ListFlows() ([]FlowRow, error)               { return nil, ErrUnsupported }
+func (db *DB) FlowOfChange(_ string) (string, bool, error) { return "", false, ErrUnsupported }
+func (db *DB) LoadFlowRecords(_ string, _ int64) ([]FlowRecordRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) RemoveFlow(_ string) error                     { return ErrUnsupported }
+func (db *DB) SaveFlowTemplate(_ FlowTemplateRow) error      { return ErrUnsupported }
+func (db *DB) ListFlowTemplates() ([]FlowTemplateRow, error) { return nil, ErrUnsupported }
+func (db *DB) FlowTemplateVersions(_ string) ([]FlowTemplateRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) DeclineFlowHabit(_ FlowDeclinedRow) error      { return ErrUnsupported }
+func (db *DB) ListFlowDeclined() ([]FlowDeclinedRow, error)  { return nil, ErrUnsupported }
+func (db *DB) SaveFlowFollowed(_ FlowFollowedRow) error      { return ErrUnsupported }
+func (db *DB) ListFlowsFollowed() ([]FlowFollowedRow, error) { return nil, ErrUnsupported }
+func (db *DB) ForgetFlowFollowed(_ string) error             { return ErrUnsupported }
+func (db *DB) SaveFlowKind(_ FlowKindRow) error              { return ErrUnsupported }
+func (db *DB) ListFlowKinds() ([]FlowKindRow, error)         { return nil, ErrUnsupported }
 func (db *DB) IssueChanges(_ IssueChangeQuery) ([]IssueChangeRow, error) {
 	return nil, ErrUnsupported
 }

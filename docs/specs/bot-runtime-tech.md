@@ -75,7 +75,7 @@ Tools are declared once in `ctrlmcp`. What a talker has is one list, `talkerTool
 
 | Tool | Talker | Helper | Note |
 | --- | --- | --- | --- |
-| `work` (start, tell, stop, list) | yes | no | New. A helper cannot start helpers. |
+| `work` (start, tell, answer, stop, list) | yes | no | New. A helper cannot start helpers. With `workflow` it starts a run in place of a helper, and `answer` is for runs only ([workflows.md](workflows.md) 18.3) |
 | `flow` | no | yes | A run a helper starts belongs to the Bot |
 | `say` | yes | yes | New, replaces `bot_report` (section 9) |
 | `glance` | yes | no | New. Small reads with an answer of at most 4,000 characters (4.4) |
@@ -161,6 +161,8 @@ The size is looked at after the turn's reply is kept, so the summary of a conver
 | On another computer | The helper is a chat that lives there, and its end comes back as a peer note | `bots_elsewhere.go`, `PeerNoteWorkEnded` |
 | After a restart | A helper Kong cut off goes on once from where it was, in the same session and the same run. Cut off a second time, it fails, and the user is told | `findCutHelpers`, `goOnWithCutHelpers` |
 
+A run of a Workflow (`bots_flows.go`, `bots_routine_flows.go`) takes no place in the queue: the engine of runs starts its sessions. Its news comes back as a hidden turn of the chat: `wakeRunNews` for a run the user asked for, `wakeOwnRunNews` for one the Bot or its routine began.
+
 A helper keeps the visibility of today's Bot work: hidden from the Sessions list, listed in the Bot's profile.
 
 If the gate of [agents.md](agents.md) section 7 is built, the queue of helpers becomes requests to that gate and the two numbers here go away. `SupportsBareTools` then becomes an ability of the agent's description.
@@ -214,6 +216,8 @@ The Bots timer (`bots_engine.go`, `tickBots`) stays the only timer. For each rou
 
 1. A watch trigger (a page, a command, a Kong event) is checked without a model. Nothing new: no session, no chat entry, no tokens.
 2. Something new, or a schedule that is due: a helper starts with the routine's instruction, its notes, and what started it. The helper answers nobody: it decides with `say` what the user hears, also when the user tests the routine.
+
+Runs of Workflows wait for the same things, and this loop looks for them too, also on a computer without a Bot ([workflows.md](workflows.md) 3.4, `flow_senses.go`). On such a computer it looks at the sessions and computers only while a run waits for one of theirs. What a run last saw of a page is kept beside what Bots saw (`bot_places`).
 
 No routine runs in the Bot's chat. By time alone a routine runs at most once an hour, whatever its schedule says (`rested`).
 

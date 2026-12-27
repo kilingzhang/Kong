@@ -503,8 +503,8 @@ func (s *Service) saveTalkForJob(sessionID, talk string) {
 // botJobNote is what a session is told that a bot's chat waits for, "" for any
 // other.
 func (s *Service) botJobNote(sess agentproto.Session, bot agentproto.GuestBot) string {
-	if bot.Chat == "" || cmp.Or(sess.Lineage.WakeParentSessionID, sess.Lineage.SpawnedBySessionID) != bot.Chat {
-		return ""
+	if bot.Chat == "" || cmp.Or(sess.Lineage.WakeParentSessionID, sess.Lineage.SpawnedBySessionID) != bot.Chat || sess.Lineage.Kind == agentproto.LineageKindFlowNode {
+		return "" // a chat of a Workflow run answers its run
 	}
 	file := s.botTalkFile(sess.ID)
 	if _, err := os.Stat(file); err != nil {

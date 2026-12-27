@@ -233,13 +233,14 @@ const (
 	ResourceWeb       = "web"
 	ResourceHostIssue = "host_issue" // an issue on a code host
 	ResourceIssue     = "issue"      // another task
+	ResourceFlow      = "flow"       // a run of a Workflow
 )
 
 // ResourceKinds lists every kind an issue can link.
 var ResourceKinds = []string{
 	ResourceSession, ResourceHive, ResourceBot, ResourceSchedule, ResourceProject, ResourceWorktree,
 	ResourceBranch, ResourceCommit, ResourceRequest, ResourceCode, ResourceFile, ResourceWeb,
-	ResourceHostIssue, ResourceIssue,
+	ResourceHostIssue, ResourceIssue, ResourceFlow,
 }
 
 // How a resource relates to an issue (docs/specs/tasks.md 3.1).

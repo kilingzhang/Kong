@@ -369,6 +369,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	}
 	s.sched = schedRuntime
 	agentSvc.SetIssueListener(s.noteIssueChanged)
+	agentSvc.SetFlowListener(s.noteFlowChanged, s.noteFlowShelfChanged)
 
 	if err := s.initUsageAndTerminalServices(resolved, hostID, recordResource); err != nil {
 		return nil, err

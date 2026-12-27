@@ -545,6 +545,14 @@ func (s *Service) saveScheduledTask(ctx context.Context, input agentproto.Schedu
 		return agentproto.ScheduledTask{}, err
 	}
 	input.Issue = issue
+	if input.Flow, err = s.pickedScheduleFlow(input.Flow, before.Flow, projectID, projectHost); err != nil {
+		return agentproto.ScheduledTask{}, err
+	}
+	if nextScheduleFlow(input.Flow, before.Flow) != nil {
+		// Each run is one of its own, on the computer of the project.
+		input.SessionID, input.UnbindSession, input.ThreadMode = "", true, agentproto.ScheduledThreadModeNewThread
+		input.UseDefaultDevice, input.DeviceRequirements, input.UserSelection = true, nil, nil
+	}
 
 	out, err := s.applyScheduledTaskUpsertLocked(now, scheduledTaskBuildOpts{
 		taskID:    taskID,
@@ -771,6 +779,11 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		before = opts.existing.Issue
 	}
 	task.Issue = nextScheduleIssue(opts.input.Issue, before)
+	var flow *agentproto.ScheduledFlow
+	if opts.existing != nil {
+		flow = opts.existing.Flow
+	}
+	task.Flow = nextScheduleFlow(opts.input.Flow, flow)
 	if opts.existing != nil {
 		if task.DeviceRequirements == nil {
 			task.DeviceRequirements = agentproto.CloneDeviceRequirements(opts.existing.DeviceRequirements)
@@ -783,6 +796,7 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		task.LastRunSessionID, task.LastRunSessionHost = opts.existing.LastRunSessionID, opts.existing.LastRunSessionHost
 		task.LastRunStatus = opts.existing.LastRunStatus
 		task.LastRunError = opts.existing.LastRunError
+		task.LastRunFlow, task.LastRunFlowHost = opts.existing.LastRunFlow, opts.existing.LastRunFlowHost
 		task.RunCount = opts.existing.RunCount
 		if task.Engine == "" {
 			task.Engine = opts.existing.Engine

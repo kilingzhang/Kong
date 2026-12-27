@@ -90,6 +90,16 @@ func RoomGitReady(ctx context.Context, dir string) error {
 	return nil
 }
 
+// HasCommit reports whether dir is inside a Git repository with a commit to
+// start a branch from. A computer without Git has none.
+func HasCommit(ctx context.Context, dir string) (bool, error) {
+	res, err := roomGit(ctx, dir, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if errors.Is(err, exec.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && res.code == 0, err
+}
+
 // CurrentBase is what dir has checked out: its branch, or its commit when
 // it is on no branch.
 func CurrentBase(ctx context.Context, dir string) (string, error) {
@@ -288,6 +298,44 @@ func MergeIntoCheckout(ctx context.Context, dir, branch, message string) (RoomMe
 		return RoomMerge{}, err
 	}
 	return RoomMerge{Commit: after, Files: uniqueSorted(nonEmptyLines(files))}, nil
+}
+
+// HasBranch reports whether dir's repository has a branch.
+func HasBranch(ctx context.Context, dir, branch string) (bool, error) {
+	res, err := roomGit(ctx, dir, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil && res.code == 0, err
+}
+
+// DropBranch deletes a branch that no folder has checked out.
+func DropBranch(ctx context.Context, dir, branch string) error {
+	_, err := mustGit(ctx, dir, nil, "branch", "-D", "--", branch)
+	return err
+}
+
+// TakeBack undoes what merges brought into the branch dir has checked out, the
+// last one first, as one commit named message. Merges the branch does not have
+// are passed over. dir has nothing uncommitted; when what came later stands on
+// one of them, dir is left as it was and the files are named.
+func TakeBack(ctx context.Context, dir string, merges []string, message string) (conflicts []string, err error) {
+	for _, merge := range merges {
+		has, err := isAncestor(ctx, dir, merge, "HEAD")
+		if err == nil && !has {
+			continue
+		}
+		res, runErr := roomGit(ctx, dir, kongIdentity(ctx, dir), "revert", "--no-commit", "-m", "1", merge)
+		if err = errors.Join(err, runErr); err == nil && res.code == 0 {
+			continue
+		}
+		unmerged, _ := mustGit(ctx, dir, nil, "diff", "--name-only", "--diff-filter=U")
+		conflicts = uniqueSorted(nonEmptyLines(unmerged))
+		_, _ = roomGit(ctx, dir, nil, "reset", "--quiet", "--hard", "HEAD")
+		if err == nil && len(conflicts) == 0 {
+			err = fmt.Errorf("git revert: %s", strings.TrimSpace(res.stderr))
+		}
+		return conflicts, err
+	}
+	_, err = CommitAll(ctx, dir, message)
+	return nil, err
 }
 
 // CheckoutOf is the folder that has branch checked out, in dir's

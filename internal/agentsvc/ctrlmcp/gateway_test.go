@@ -32,6 +32,7 @@ func rootSessionTools() []string {
 		ToolRemoteExec,
 		ToolRoomOpen,
 		ToolTask,
+		ToolFlow,
 		ToolSessionList,
 		ToolSessionRead,
 		ToolSessionSearch,
@@ -652,7 +653,7 @@ func TestNonRootGoalCompleteRestrictions(t *testing.T) {
 			t.Fatalf("non-root session %s must not expose goal_complete, got %v", child.ID, got)
 		}
 		if child.IsSideChat() {
-			wantSidechat := []string{ToolTask, ToolSessionList, ToolSessionRead, ToolSessionSearch}
+			wantSidechat := []string{ToolTask, ToolFlow, ToolSessionList, ToolSessionRead, ToolSessionSearch}
 			if !slices.Equal(got, wantSidechat) {
 				t.Fatalf("sidechat session %s expected %v, got %v", child.ID, wantSidechat, got)
 			}

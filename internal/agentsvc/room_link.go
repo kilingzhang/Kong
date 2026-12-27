@@ -148,12 +148,8 @@ func (s *Service) StartRoomMemberOn(ctx context.Context, device string, in agent
 	if start != nil {
 		sess, err = start(ctx, device, in)
 	}
-	var apiErr *kongproto.APIError
-	switch {
-	case errors.Is(err, ErrPeerOffline):
-		err = fmt.Errorf("%s is offline", s.computerName(device))
-	case errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeMethodNotFound || apiErr.Code == kongproto.ErrCodeUnsupportedByPeer):
-		err = fmt.Errorf("the Kong on %s has to be updated first", s.computerName(device))
+	if err != nil {
+		err = s.startRefused(device, err)
 	}
 	return sess, err
 }
@@ -385,28 +381,28 @@ func (s *Service) fetchRoomFiles(ctx context.Context, device string, files []str
 	return names
 }
 
-// turnNotStarted is the error of a turn that did not start, which the hive of
-// its chat has heard of.
+// turnNotStarted is the error of a turn that did not start, which the hive or
+// the run of its chat has heard of.
 type turnNotStarted struct{ error }
 
 func (e turnNotStarted) Unwrap() error { return e.error }
 
-// HiveKnowsNotStarted reports whether the hive of a chat has heard that a turn
-// did not start with err.
-func HiveKnowsNotStarted(err error) bool {
+// OwnerKnowsNotStarted reports whether the hive or the run of a chat has heard
+// that a turn did not start with err.
+func OwnerKnowsNotStarted(err error) bool {
 	var known turnNotStarted
 	return errors.As(err, &known)
 }
 
-// noteMemberTurnNotStarted tells the hive of a chat here, on the computer of
-// the chat's project, that a turn of it did not start: that computer waits for
-// the turn. A hive here sees it.
-func (s *Service) noteMemberTurnNotStarted(ctx context.Context, sessionID string, err error) error {
-	if err == nil || HiveKnowsNotStarted(err) {
+// noteTurnNotStarted tells the hive or the run of a chat here, on the computer
+// of the chat's project, that a turn of it did not start: that computer waits
+// for the turn. One here sees it.
+func (s *Service) noteTurnNotStarted(ctx context.Context, sessionID string, err error) error {
+	if err == nil || OwnerKnowsNotStarted(err) {
 		return err
 	}
 	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok || sess.ProjectHost == "" || sess.Schedulers.Room == nil || s.activeTurn(sessionID) != "" {
+	if !ok || !ownerElsewhere(sess) || s.activeTurn(sessionID) != "" {
 		return err
 	}
 	hc := s.HookChain()

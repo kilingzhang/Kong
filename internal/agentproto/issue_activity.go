@@ -76,7 +76,7 @@ func (s IssueSummary) Now(live IssueLive, blockers []IssueSummary) IssueNow {
 	}
 	works := func(state string) func(ResourceLink) bool {
 		return func(l ResourceLink) bool {
-			return l.Relation == RelationWorksOn && l.Current() && (l.Kind == ResourceSession || l.Kind == ResourceHive) && l.State == state
+			return l.Relation == RelationWorksOn && l.Current() && (l.Kind == ResourceSession || l.Kind == ResourceHive || l.Kind == ResourceFlow) && l.State == state
 		}
 	}
 	if now, ok := decide(IssueWaiting, works(SeenWaiting)); ok {
@@ -201,6 +201,26 @@ func RoomSeen(r Room, nowMs int64) ResourceSeen {
 				break
 			}
 		}
+	}
+	return seen
+}
+
+// FlowSeen is how a run of a Workflow looks to an issue that links it: at
+// work, waiting for the user with what it asks, standing still while it is
+// paused, and closed once it is over, with the name of the end it reached.
+func FlowSeen(sum FlowSummary, nowMs int64) ResourceSeen {
+	seen := ResourceSeen{Title: sum.Name, State: SeenIdle, SeenAtMs: nowMs}
+	switch {
+	case sum.EndedAtMs < 0:
+		seen.State = SeenGone
+	case sum.State == FlowOver:
+		seen.State, seen.Note = SeenClosed, sum.EndName
+	case sum.State == FlowWaiting:
+		seen.State, seen.Note = SeenWaiting, firstLine(sum.Asks)
+	case sum.State == FlowRunning:
+		seen.State = SeenRunning
+	case sum.State == FlowPaused:
+		seen.Note = firstLine(sum.Why)
 	}
 	return seen
 }

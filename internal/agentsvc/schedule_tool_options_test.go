@@ -311,7 +311,7 @@ func TestScheduleToolSetsWebhooks(t *testing.T) {
 func TestScheduleToolKeepsUpWithTheEditor(t *testing.T) {
 	as := map[string]string{
 		"id": "scheduled_task_id", "command_id": "client_request_id", "user_selection": "server_id", "session_id": "run_in", "unbind_session": "run_in",
-		"thread_mode": "fresh_session", "workspace_strategy": "workspace", "engine": "agent", "issue": "task",
+		"thread_mode": "fresh_session", "workspace_strategy": "workspace", "engine": "agent", "issue": "task", "flow": "workflow",
 		// Kong fills these in.
 		"require_existing": "", "project_host": "", "created_by": "", "creation_source": "",
 	}

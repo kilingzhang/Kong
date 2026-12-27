@@ -130,7 +130,7 @@ func errIfOlderSchedules(answer json.RawMessage, err error, field, computer stri
 // forNewChat reports settings that only a chat made by a run can take.
 func (in *scheduleTaskMCPInput) forNewChat() bool {
 	return in.ServerID != nil || in.Agent != "" || in.Model != nil || in.ReasoningEffort != nil || in.ServiceTier != nil ||
-		in.RuntimeMode != "" || in.Workspace != nil
+		in.RuntimeMode != "" || in.Workspace != nil || in.Workflow != nil && !in.Workflow.none()
 }
 
 // scheduleChat is where the runs of a scheduled task go.

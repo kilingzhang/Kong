@@ -19,13 +19,18 @@ var botModes = []string{
 	agentproto.RuntimeModeWorkspaceWrite, agentproto.RuntimeModeReadOnly,
 }
 
-// shareBotMode gives the Bot's other sessions the mode of its chat.
+// shareBotMode gives the Bot's other sessions the mode of its chat. The chats
+// of a Workflow run have the mode their run began with, and a reviewer only
+// reads: a stricter mode counts for them at once, a looser one never.
 func (s *Service) shareBotMode(chat agentproto.Session) {
 	if !chat.IsBotChat() || chat.BotID == "" {
 		return
 	}
 	for _, other := range s.store.Snapshot().Sessions {
-		if other.BotID == chat.BotID && other.ID != chat.ID && other.RuntimeMode != chat.RuntimeMode {
+		if other.BotID != chat.BotID || other.ID == chat.ID || other.RuntimeMode == chat.RuntimeMode {
+			continue
+		}
+		if other.Lineage.Kind != agentproto.LineageKindFlowNode || agentproto.RuntimeModeRank(chat.RuntimeMode) < agentproto.RuntimeModeRank(other.RuntimeMode) {
 			s.setBotSessionMode(other.ID, chat.RuntimeMode)
 		}
 	}

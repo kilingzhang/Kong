@@ -44,6 +44,9 @@ type Options struct {
 	// OnChanged hears every room whose records grew. It is called with the
 	// module's lock held, so it must not block or call back into the module.
 	OnChanged func(roomID string)
+	// OnRested hears how the turn of a member's chat ended, once the room has
+	// done what follows from it. No lock is held.
+	OnRested func(roomID, sessionID string, end agentproto.RoomTurnEnd)
 	// TellBot tells the bot that opened a room, on the computer host or on
 	// this one, what is for the person and that the room ended. It is called
 	// with the module's lock held, so it must not block or call back into the
@@ -70,6 +73,7 @@ type Module struct {
 	goals       Goals
 	issueOf     func(home string) *agentproto.IssueRef
 	onChanged   func(roomID string)
+	onRested    func(roomID, sessionID string, end agentproto.RoomTurnEnd)
 	tellBot     func(host string, news agentproto.RoomBotNews)
 
 	mu        sync.Mutex
@@ -201,6 +205,9 @@ func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
 		}
 		if o.OnChanged != nil {
 			m.onChanged = o.OnChanged
+		}
+		if o.OnRested != nil {
+			m.onRested = o.OnRested
 		}
 		if o.TellBot != nil {
 			m.tellBot = o.TellBot

@@ -68,8 +68,8 @@ var kongAPIWiring = map[string]bool{
 	"browserhost.open": true, "browserhost.command": true, "browserhost.state": true,
 	"workspace.attach": true, "workspace.checkout": true, "workspace.files": true, "workspace.worktree.create": true,
 	"workspace.loan.check": true, "workspace.setup": true, "workspace.hook": true, "session.hook": true, "peer.notes.deliver": true, "session.tool": true,
-	"session.owner_tool": true, "session.owner_turn": true, "session.scheduled_run": true,
-	"session.room_start": true, "session.room_state": true,
+	"session.owner_tool": true, "session.owner_turn": true, "session.scheduled_run": true, "session.scheduled_flow": true,
+	"session.room_start": true, "session.room_state": true, "session.flow_start": true,
 	"workspace.capability": true, "server.stop": true, "agent.bots.offers.answer": true,
 	"agent.bots.presence": true, "agent.bots.drafts.answer": true,
 	// What the user did and how they took a message is theirs to say, and a
@@ -84,6 +84,12 @@ var kongAPIWiring = map[string]bool{
 	// writes in its own name.
 	"agent.issue.create": true, "agent.issue.change": true, "agent.issue.move": true, "agent.issue.file.add": true,
 	"agent.issue.number": true, "agent.issue.records": true, "agent.issue.bind": true, "agent.issue.unbind": true,
+	// These move a Workflow run as the user; an agent has the flow tool,
+	// which shows the user's words for it.
+	"agent.flow.begin": true, "agent.flow.begin_in_chat": true, "agent.flow.act": true, "agent.flow.remove": true,
+	"agent.flow.template.save": true, "agent.flow.template.delete": true, "agent.flow.template.take": true,
+	"agent.flow.template.decline": true, "agent.flow.kind.save": true, "agent.flow.kind.delete": true,
+	"agent.flow.try": true, "agent.flow.write": true,
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed
@@ -296,6 +302,12 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sess ag
 	if method == "agent.bots.upsert" && turnsDraftsOff(params) {
 		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user can turn drafts off, in the menu of a draft")
 	}
+	if startsWorkflow(method, params) {
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "that starts a Workflow with a message of the user; use the flow tool, which shows their words for it")
+	}
+	if saysYesAhead(method, params) {
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user says yes ahead to a node that reaches others. Leave allowed out: the run asks them when it gets there")
+	}
 	params, err := keepBotMode(svc, sess.ID, method, params)
 	if err != nil {
 		return nil, err
@@ -380,6 +392,29 @@ func keepBotMode(svc *agentsvc.Service, sessionID, method string, params json.Ra
 func turnsDraftsOff(params json.RawMessage) bool {
 	var in agentproto.BotUpsertInput
 	return json.Unmarshal(params, &in) == nil && in.DraftsOff != nil && *in.DraftsOff
+}
+
+// startsWorkflow reports whether a new session would start a Workflow, which
+// the user's message does.
+func startsWorkflow(method string, params json.RawMessage) bool {
+	var in struct {
+		Workflow json.RawMessage `json:"workflow"`
+	}
+	return method == "agent.session.create" && json.Unmarshal(params, &in) == nil && len(in.Workflow) > 0 && string(in.Workflow) != "null"
+}
+
+// saysYesAhead reports whether a saved schedule or routine would let its
+// Workflow do what reaches others without asking the user.
+func saysYesAhead(method string, params json.RawMessage) bool {
+	if method != "agent.scheduled_tasks.upsert" && method != "agent.bots.routines.save" {
+		return false
+	}
+	var in struct {
+		Flow *struct {
+			Allowed []string `json:"allowed"`
+		} `json:"flow"`
+	}
+	return json.Unmarshal(params, &in) == nil && in.Flow != nil && len(in.Flow.Allowed) > 0
 }
 
 // mayActForUser reports whether a bot may answer or write as the user in the

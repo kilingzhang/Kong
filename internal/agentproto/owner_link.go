@@ -18,6 +18,8 @@ type OwnerTurnInput struct {
 	// knows it up to the record IssueTold, or not at all when that is 0.
 	Issue     string `json:"issue,omitempty"`
 	IssueTold int64  `json:"issue_told,omitempty"`
+	// Flow asks for the part of this Workflow run, and of no other owner.
+	Flow string `json:"flow,omitempty"`
 }
 
 // OwnerTurnOutput is the owner's part of the turn.
@@ -27,6 +29,8 @@ type OwnerTurnOutput struct {
 	Room *RoomTurn `json:"room,omitempty"`
 	// Issue is nil for a task that is gone.
 	Issue *IssueTurn `json:"issue,omitempty"`
+	// Flow is nil for a session the run has no work for now.
+	Flow *FlowTurn `json:"flow,omitempty"`
 }
 
 // GuestBot is what a computer knows of a Bot on another one whose work it runs.
@@ -68,6 +72,8 @@ const (
 // ScheduledRun has the computer where a scheduled task runs start one run, in
 // a new chat or in the one the task goes on in.
 type ScheduledRun struct {
+	// ID names the run, so that a Workflow is started once for it.
+	ID string `json:"id,omitempty"`
 	// Host is the computer the task is on, empty for the one that runs it.
 	Host string        `json:"host,omitempty"`
 	Task ScheduledTask `json:"task"`
@@ -84,6 +90,10 @@ type ScheduledRunStarted struct {
 	// Waiting says that nothing was started: the last run is "queued" behind
 	// other work of the chat, or "held" until the user goes on.
 	Waiting string `json:"waiting,omitempty"`
+	// FlowID is the Workflow run that was started in place of a chat. Busy says
+	// that none was: FlowID is not over yet, and one runs at a time.
+	FlowID string `json:"flow_id,omitempty"`
+	Busy   bool   `json:"busy,omitempty"`
 	// Error is why the chat was made and its turn did not start.
 	Error string `json:"error,omitempty"`
 }

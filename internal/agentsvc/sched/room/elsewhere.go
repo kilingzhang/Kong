@@ -206,7 +206,7 @@ func (m *Module) TakeNews(ctx context.Context, from string, n agentproto.RoomNew
 	go func() {
 		// A turn that starts asks the room's computer for its folder and its
 		// brief, which waits for the answer to this very call.
-		if err := m.take(ctx, wake); err != nil && !agentsvc.HiveKnowsNotStarted(err) {
+		if err := m.take(ctx, wake); err != nil && !agentsvc.OwnerKnowsNotStarted(err) {
 			m.link.Report(from, agentproto.RoomReport{SessionID: n.SessionID, RoomID: n.RoomID, Lost: true})
 		}
 	}()

@@ -88,6 +88,11 @@ type RoomTurnEnd struct {
 	Heard   bool          `json:"heard,omitempty"`
 	Checks  []CheckRun    `json:"checks,omitempty"`
 	Changes []FileChanges `json:"changes,omitempty"`
+	// Use is every model call of the turn added up, and WorkMs how long it
+	// took. A Workflow run that the hive works for counts them.
+	TurnID string   `json:"turn_id,omitempty"`
+	Use    ModelUse `json:"use,omitzero"`
+	WorkMs int64    `json:"work_ms,omitempty"`
 }
 
 // CheckRun is a check command that a turn ran.

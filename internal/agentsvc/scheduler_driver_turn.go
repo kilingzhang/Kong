@@ -205,9 +205,9 @@ func (s *Service) handleSynchronousStartError(
 	if errClass == "usage_limit" && errResetAt != "" {
 		s.maybeArmUsageLimitRecovery(sessionID, startErr.Error(), errResetAt)
 	}
-	if failed.ProjectHost == "" || failed.Schedulers.Room == nil {
+	if !ownerElsewhere(failed) {
 		s.noteTurnStartFailed(ctx, failed, effProfile, startErr)
-	} // else noteMemberTurnNotStarted does
+	} // else noteTurnNotStarted does
 	_ = isSchedulerTurn
 	return failed, "", startErr
 }

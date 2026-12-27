@@ -238,6 +238,12 @@ func (s *Service) peerNoteHandler(kind string) peerNoteHandler {
 		return noteHandler(s.applyRoomReport)
 	case agentproto.PeerNoteRoomBot:
 		return noteHandler(s.applyRoomBot)
+	case agentproto.PeerNoteFlowNews:
+		return noteHandler(s.applyFlowNews)
+	case agentproto.PeerNoteFlowReport:
+		return noteHandler(s.applyFlowReport)
+	case agentproto.PeerNoteFlowStands:
+		return noteHandler(s.applyFlowStands)
 	case agentproto.PeerNoteIssueArrives:
 		return noteHandler(s.applyIssueArrives)
 	case agentproto.PeerNoteIssueChange:

@@ -691,6 +691,9 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, cli 
 	if h.server.agent != nil {
 		h.server.agent.PeerConnected(peerSyncID)
 	}
+	if sched := h.server.sched; sched != nil && sched.Workflow != nil {
+		go sched.Workflow.ComputerBack(parent) // runs may wait for it
+	}
 	go h.syncMeshProfileWithPeer(parent, peerSyncID, cli)
 	go func() {
 		if sshCard {

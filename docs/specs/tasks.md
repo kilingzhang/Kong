@@ -65,14 +65,14 @@ Three properties, each with one question to answer:
 | Property | Question | Values | Set by |
 | --- | --- | --- | --- |
 | State | Is it over? | Open; closed as completed, not planned, or duplicate | The user |
-| Stage | How far has it come? | Plan, Build, Test, Deploy, or none | The user or a session |
+| Stage | How far has it come? | Plan, Build, Test, Deploy, or none | The user, a session, or a Workflow the task was handed to |
 | Activity | What is happening now? | Section 4.1 | Worked out by Kong |
 
 - **A stage is a step, not a status.** "Plan being written" is Plan and Working; "plan in review" is Plan and Waiting for you. So a stage has no variants for under way, in review, or done.
 - **It is optional.** A small task has none and is only open or closed.
 - **Any order.** Stages can be skipped, and a task can go back, such as from Test to Build.
 - **Each project may have its own list**, such as Reference, Model, Render. A project that sets none has the four above, and so does a task without a project. The list has at most 12 stages and is edited from the stage picker (**Edit stages…**). An agent has to name a stage of the list. A task keeps its stage when the list changes, until somebody picks another.
-- **A session** working on the task may move it to another stage; the timeline says so. Kong never moves it by itself.
+- **A session** working on the task may move it to another stage; the timeline says so. Kong never moves it by itself, with one exception: a Workflow that the user handed the task to moves it to the stage its run enters (section 8).
 - **Closing** does not depend on the stage. A closed task shows its state and keeps the stage it had.
 
 ## 3. Links
@@ -97,6 +97,7 @@ A link holds the resource's **kind**, its **device** (none for something on a co
 | Hive | The project's device | Its chat works on the task, or a Bot opened it for the task (section 8) | How it stands, its checks, its conclusion |
 | Bot | A device | It created the task, or its sessions work on it | Who takes care of it |
 | Scheduled task | A device | The user or an agent sets the task its runs work on (section 8) | Its runs, as sessions |
+| Run of a Workflow | The device that runs it | The task was handed to a Workflow (section 8), or the run was added | At work, what it asks, why it is paused, the end it reached |
 | Project, worktree, branch | A device | With the session that uses them | Where the code is |
 | Commit | A device until pushed, then the code host | Through the change ledger (3.4), or added | Files changed |
 | Pull or merge request | Code host | Found by its branch after a push, or by its address | State, review, checks |
@@ -110,7 +111,7 @@ A new kind of resource registers one resolver: how to recognize it, read its tit
 ### 3.3 Rules
 
 - **Several to several.** A task may have many sessions, and a session may be linked to many tasks. A session `works_on` at most one open task at a time, so its results have one place to go.
-- **Sessions pass it on.** What a session working on a task starts, forks, hands off to, or opens as a hive works on the same task, unless the prompt of a started session names another one. A session that only checks a reply is not one of the task's chats. A hive's members are reached through the hive and are not listed one by one. A side chat counts as part of its parent.
+- **Sessions pass it on.** What a session working on a task starts, forks, hands off to, or opens as a hive works on the same task, unless the prompt of a started session names another one. A session that only checks a reply is not one of the task's chats. A hive's members are reached through the hive and are not listed one by one. The chats that do the nodes of a Workflow's run work on the task of the run and are shown with the run (10.5). A side chat counts as part of its parent.
 - **Where a link comes from**: a fact Kong knows, the user's request, or a proposal the user accepted (3.4). Kong does not guess.
 - **Both directions.** From a resource, the user sees its tasks. A device works this out from the tasks of all connected devices. The resource itself is not changed.
 - **A link outlives its resource.** When a session, branch, or device is gone, the last seen title, state, and time remain.
@@ -199,8 +200,8 @@ An open task shows one activity, worked out by the first rule that fits:
 
 | Activity | When |
 | --- | --- |
-| Waiting for you | A session working on it asks, needs approval, or has a plan ready for review |
-| Working | A session or hive working on it is busy, by Kong's one busy rule |
+| Waiting for you | A session working on it asks, needs approval, or has a plan ready for review, or a run of a Workflow working on it asks |
+| Working | A session, a hive, or a run of a Workflow working on it is busy, by Kong's one busy rule |
 | Blocked | It is `blocked_by` an open task |
 | In review | It has an open pull or merge request, and nothing is running |
 | Stopped | Work was done on it, it is not finished, and nothing is running |
@@ -301,9 +302,15 @@ A repository with several remotes, such as a fork and its origin, is looked up i
   - The hive's computer reports how it stands, the checks its members ran, and its conclusion, once, as a comment of the chat that leads it. The code of every member counts for the task.
   - Members are told the task's title and address with the goal. The hive keeps its own list for them.
   - A deleted hive stays on the task as gone.
+- **Workflow** ([workflows.md](workflows.md)): the user hands a task to a Workflow, on the task's page or by telling an agent, and its run works until it is done and stops only where it asks. Kong hands no task over by itself.
+  - The computer that runs it links the run to the task as `works_on` when it begins, and tells the task how the run stands whenever that changes: at work, what it asks, why it is paused, the end it reached, or that it was removed. A run the user took off the task stays off.
+  - The task is at the stage of the part of the Workflow the run enters, when the task's project has a stage of that name and the run still works on the task. The timeline names the Workflow as the one that moved it.
+  - The chats that do the nodes work on the task as every chat of it does, so their code and their checks count for it. The page shows them with the run.
+  - A task has one run that is not over at a time. Earlier runs stay on the task with the end they reached.
+  - What is asked of the run is the task's title, and the run is called after its Workflow. It runs on the computer of the task's project when that is in reach, else on the task's home.
 - **Goal**: keeps one session going until its goal is met. It does not change or close the task.
 - **Scheduled tasks** ([scheduling-and-sessions.md](scheduling-and-sessions.md)): a schedule is set to no task, to one task on any device, or to a new task for its runs. The user picks it in the schedule's editor; an agent sets it with the `task` argument of `schedule_save`.
-  - Each run's chat works on the task, wherever it runs.
+  - Each run's chat works on the task, wherever it runs. A schedule that starts a Workflow hands the task to it each time, and a time that comes while the task's last run is not over is skipped.
   - A run whose task is closed or deleted is skipped: a timed one with a note on the schedule, one started by hand or by a webhook with an error. A schedule set to new tasks makes the next one instead, on its own computer, named after the schedule.
   - Taking the schedule off the task on the task's page clears the setting. A schedule that moves on to another task stays on the old one as `related`, if a run worked on it.
   - A task whose home is out of reach stops no run.
@@ -435,6 +442,7 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 
 - **Title and description** are edited in place. The description has Save and Cancel; on a touch screen a tap opens it. Check boxes are ticked directly.
 - **What an agent proposes** for the title or the description, when its chat does not work on this task, stands under the description with Accept, Edit first, and Reject.
+- **Workflow**, under the description. A task nobody handed over has one line, **Hand over to a Workflow**, which opens a sheet over the page: what is wanted (the task's title), the Workflow (the one the task had last, else Development), the computer, the project, the folder, and the agent. After Start the page stays where it is. While a run is under way the part shows the Workflow's name with the round and the time, pause or resume, and a menu with Open the canvas and End; a small map of the drawing with the nodes named where there is room; and the nodes in order, one line each, with how it stands, its last note, who works, and the time. A node that asks has its answers on its line; an answer that sends the run back along a drawn way is asked on the canvas, where the way shows. A press on the map or on a node turns to the Workflow side with that run. A run that is over is one line with the end it reached; the last three show. A closed task and one whose home is out of reach show their runs and offer no new one. The run and the chats of its nodes are listed here only, not among the chats and the links; a run somebody linked from elsewhere is a link like any other.
 - **Chats**, with a count and "+". A line shows the chat's state, title, what it waits for, branch, agent or device, and time. A click opens the chat beside the task in the right panel, and that line stays marked, so the task is still in view. "+" offers New chat to work on this task first, then a search field and the recent chats to link. A chat started here is bound to the task (3.4).
 - **Links**, with a count and "+". A line shows a pull or merge request (number, title, checks, host, state), a commit, an issue on a code host, a file with its device, or another task with its relation. "+" opens a field: a pasted address is recognized (section 6) and shown as what it is, such as "!87 fix: refresh the token after resume · GitLab merge request · acme/mobile · merged". The user picks the relation, "related" at first, and presses Link. The same panel offers picking a commit, a file, another task, or a chat. An address Kong cannot read, because no sign-in fits, is linked by its form and says so.
 - **Timeline**. Changes are small lines ("stage changed from Plan to Build"); links that one author made within a minute are one line, and so are an agent's changes of one property within ten minutes. Three or more checks that passed one after another are one line with their number, which opens to all of them; a check that failed always has its own line. Where an agent wrote over a title or a description, **Put back** restores what stood there before; pointing at it shows that text. Comments are cards with their author; the user has their own picture there and wherever else the page shows them (`bots.md`). A long one, whoever wrote it, shows its first lines and fades out, with Show more under it; one that is only a little longer shows whole. Show less brings the top of the card back into view. What was opened stays open while Kong runs. A decision carries a Decision tag, and the user can mark any comment as one (section 2). Files of a comment are shown; adding some in the app is not built yet.
@@ -478,7 +486,7 @@ New task, a "+" on a band or column, and the chip of a chat without a task open 
 ### 10.7 Phone and iPad
 
 - **Tasks tab**: the title, a switch for Open, All, and Closed, and the tasks in the same groups. A task is a card of two lines: mark, title, time; then number, where it stands, agents. The round "+" makes a task and asks which computer keeps it, with the last one used first (2.1).
-- **A task** is a screen of its own with a back arrow. Its properties are chips under the title. Description, check boxes, chats, links, and timeline follow in one column, with the comment box at the bottom. A tap on a chat opens the chat.
+- **A task** is a screen of its own with a back arrow. Its properties are chips under the title. Description, check boxes, the Workflow part with a lower map, chats, links, and timeline follow in one column, with the comment box at the bottom. A tap on a chat opens the chat. A tap on the map opens the run as a screen of the Workflow page; going back from there leads to the Tasks tab, as from everything else a task links.
 - **Filters** are the same. The filter button in the search field opens them as a sheet: one row for each property with what is set, Clear, and a button that says how many tasks will show.
 - **A new task** is a sheet: Cancel and Create at the top, the computer that will keep the task, the title, the description, the same small pickers, and Work it out in a chat, which opens the chat full screen with the task one step back.
 - The phone has the list only; the board is for desktop and iPad.
@@ -561,7 +569,7 @@ Tests never start live agents or contact a code host.
 
 ## 13. Not included
 
-- Kong starting sessions for a task by itself, assignees, and splitting a task among sessions. The user postponed this on 2026-12-24; it gets its own design.
+- Kong picking tasks to work on by itself, assignees, and splitting a task among sessions. Work on a task without the user in every step is a Workflow the user handed it to (section 8), designed in [workflows.md](workflows.md).
 - Copies of a task on several devices, a central server, and merging of offline edits.
 - Two-way sync with issues on GitHub or GitLab, and hosts other than these two.
 - Sorting old chats into tasks.
@@ -594,6 +602,11 @@ Made by the user on 2026-12-24:
 - A new task is worked out in a chat bound to it, and the agent keeps the task's title, description, and other properties up to date during the talk. This replaces a button that wrote the description once (section 5, 10.4).
 - A comment wakes no chat: the chats that work on the task see it on their next turn (10.5).
 
+Made by the user on 2026-12-25 and 2026-12-26 with the design of Workflow ([workflows.md](workflows.md) 15.1):
+
+- A task is handed to a Workflow only when the user presses or says so; Kong picks no work by itself (section 8).
+- A large task is not split by Kong: the session in charge decides whether to open a hive.
+
 Proposed here, and not objected to:
 
 - Commits and requests are linked through the change ledger (3.4).
@@ -610,3 +623,5 @@ Not tried yet:
 - GitLab with a real sign-in, and the analysis through Codex's own sampler with a real chat.
 - The keys that the macOS Edit menu has as well: Command and C, Command and Delete.
 - Pull to refresh and large text on a real phone.
+
+Added on 2026-12-27: a task is handed to a Workflow from its page, shows the run there, and takes its answers (section 8, 10.5). Automated tests cover the computer's side without a real agent, the page with a stand-in for the part, the part itself, and the whole app on desktop and at the size of a phone; the pages were looked at as real renders. Not tried: with a real agent behind a task, between two computers, and on a real phone.

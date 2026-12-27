@@ -48,7 +48,9 @@ ios_env() {
 # must either build completely or be excluded completely: a package with a single
 # untagged desktop-only file breaks the moment anything on iOS imports it.
 step "ios/arm64 (every library package that has iOS files)"
-ios_pkgs="$(ios_env go list -f '{{if and (ne .Name "main") (gt (len .GoFiles) 0)}}{{.ImportPath}}{{end}}' ./...)"
+# -e: a program for the desktop, such as tear/bridge, may import a package that
+# iOS leaves out. The build below still fails for a library that does.
+ios_pkgs="$(ios_env go list -e -f '{{if and (ne .Name "main") (gt (len .GoFiles) 0)}}{{.ImportPath}}{{end}}' ./...)"
 # shellcheck disable=SC2086 # package list is intentionally word-split
 ios_env go build -p "$build_p" $ios_pkgs
 

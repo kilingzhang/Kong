@@ -29,15 +29,18 @@ type RoomRuntimeOptions struct {
 }
 
 // newRoomModule is the rooms' organizer on this computer, with members'
-// own copies from Kong's worktree engine.
-func newRoomModule(svc *agentsvc.Service, goalMod *goal.Module, opts SchedulingRuntimeOptions) *room.Module {
+// own copies from Kong's worktree engine. moved hears a room that changed,
+// under the module's lock, and rested how the turn of a member ended.
+func newRoomModule(svc *agentsvc.Service, goalMod *goal.Module, opts SchedulingRuntimeOptions, moved func(roomID string), rested func(roomID, sessionID string, end agentproto.RoomTurnEnd)) *room.Module {
 	changed := func(roomID string) {
 		svc.HiveChanged(roomID)
+		moved(roomID)
 		if opts.Rooms.OnChanged != nil {
 			opts.Rooms.OnChanged(roomID)
 		}
 	}
 	mod := room.New(svc, room.Options{
+		OnRested:    rested,
 		DB:          opts.Rooms.DB,
 		StartMember: roomMemberStarter(svc),
 		Copies:      roomCopies{svc: svc},

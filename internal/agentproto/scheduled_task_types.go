@@ -100,6 +100,31 @@ func (i *ScheduledIssue) Same(o *ScheduledIssue) bool {
 	return i.New == o.New && (i.Ref == nil) == (o.Ref == nil) && (i.Ref == nil || i.Ref.Is(*o.Ref))
 }
 
+// ScheduledFlow is the Workflow (docs/specs/workflows.md 7) that each run of a
+// scheduled task starts in place of a chat. The prompt of the task is what the
+// run is to reach. The run is kept by the computer that has the project.
+type ScheduledFlow struct {
+	// Template is the Workflow, as the computer of the project names it, and
+	// Name what it was called when it was picked.
+	Template string `json:"template"`
+	Name     string `json:"name,omitempty"`
+	// OneAtATime skips a run while the last one is not over.
+	OneAtATime bool `json:"one_at_a_time,omitempty"`
+	// Allowed are the nodes that reach others which the user said yes to for
+	// every run. At the others each run asks.
+	Allowed []string `json:"allowed,omitempty"`
+}
+
+// Clone returns a copy that can be changed on its own.
+func (f *ScheduledFlow) Clone() *ScheduledFlow {
+	if f == nil {
+		return nil
+	}
+	cp := *f
+	cp.Allowed = slices.Clone(f.Allowed)
+	return &cp
+}
+
 // Webhook delivery outcomes.
 const (
 	WebhookOutcomeAccepted          = "accepted"
@@ -229,9 +254,12 @@ type ScheduledTask struct {
 	LastRunSessionHost string                         `json:"last_run_session_host,omitempty"` // the computer that holds it, empty for the task's own
 	LastRunStatus      string                         `json:"last_run_status"`                 // "never" | "running" | "succeeded" | "failed" | "skipped"
 	LastRunError       string                         `json:"last_run_error,omitempty"`
+	LastRunFlow        string                         `json:"last_run_flow,omitempty"`      // the Workflow run it started last
+	LastRunFlowHost    string                         `json:"last_run_flow_host,omitempty"` // the computer that keeps it, empty for the task's own
 	RunCount           int                            `json:"run_count"`
 	Webhook            *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`
 	Issue              *ScheduledIssue                `json:"issue,omitempty"`
+	Flow               *ScheduledFlow                 `json:"flow,omitempty"`
 }
 
 // ScheduledTaskListResult is returned by list and broadcast on changes.
@@ -266,6 +294,7 @@ type ScheduledTaskUpsertInput struct {
 	CreatedBy          string                         `json:"created_by,omitempty"`
 	CreationSource     string                         `json:"creation_source,omitempty"`
 	Issue              *ScheduledIssue                `json:"issue,omitempty"` // nil leaves it as it is, an empty one takes it away
+	Flow               *ScheduledFlow                 `json:"flow,omitempty"`  // nil leaves it as it is, an empty one takes it away
 }
 
 // ScheduledTaskSetEnabledInput toggles a task's enabled state.
@@ -368,7 +397,7 @@ func (t ScheduledTask) Clone() ScheduledTask {
 		w := *t.Webhook
 		cp.Webhook = &w
 	}
-	cp.Issue = t.Issue.Clone()
+	cp.Issue, cp.Flow = t.Issue.Clone(), t.Flow.Clone()
 	return cp
 }
 

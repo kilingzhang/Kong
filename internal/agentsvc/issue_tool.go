@@ -192,11 +192,16 @@ func (c issueCall) shown(sum agentproto.IssueSummary) issueShown {
 
 func issueTime(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04") }
 
-// seenNow looks up a chat, or a hive here, as it is now.
+// seenNow looks up a chat, or a hive or a run of a Workflow here, as it is
+// now.
 func (s *Service) seenNow(r agentproto.Resource) (agentproto.ResourceSeen, bool) {
 	if rooms := s.roomsHere(); r.Kind == agentproto.ResourceHive && r.Device == s.thisComputer() && rooms != nil {
 		room, ok := rooms.Room(r.ID)
 		return agentproto.RoomSeen(room, s.nowMs()), ok
+	}
+	if flows := s.Flows(); r.Kind == agentproto.ResourceFlow && r.Device == s.thisComputer() && flows != nil {
+		f, err := flows.Flow(r.ID)
+		return agentproto.FlowSeen(f.FlowSummary, s.nowMs()), err == nil
 	}
 	if r.Kind != agentproto.ResourceSession {
 		return agentproto.ResourceSeen{}, false
@@ -438,7 +443,7 @@ func (s *Service) makeIssue(ctx context.Context, home string, by agentproto.Issu
 	var out agentproto.IssueOutput
 	ctx, cancel := context.WithTimeout(ctx, issueAskWait)
 	defer cancel()
-	err := s.callIssues(ctx, home, "agent.issue.create", in, &out)
+	err := s.callAgentAPI(ctx, home, "agent.issue.create", in, &out)
 	return out.Issue, err
 }
 
@@ -550,7 +555,7 @@ func (s *Service) changeIssue(ctx context.Context, ref agentproto.IssueRef, chan
 		var out agentproto.IssueOutput
 		ctx, cancel := context.WithTimeout(ctx, issueAskWait)
 		defer cancel()
-		err := s.callIssues(ctx, home, "agent.issue.change", in, &out)
+		err := s.callAgentAPI(ctx, home, "agent.issue.change", in, &out)
 		return out.Issue, err
 	})
 }
@@ -794,7 +799,7 @@ func (c issueCall) workOn(device, sessionID string, ref agentproto.IssueRef) (an
 		_, err = c.BindIssue(c.ctx, in)
 	} else {
 		var out agentproto.IssueBindOutput
-		err = c.callIssues(c.ctx, device, "agent.issue.bind", in, &out)
+		err = c.callAgentAPI(c.ctx, device, "agent.issue.bind", in, &out)
 	}
 	if err != nil {
 		return nil, c.notReached(ref, err)
