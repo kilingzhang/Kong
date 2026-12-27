@@ -276,7 +276,7 @@ func (s *Controller) matchPhoneStatusFilter(sess agentproto.Session, filter kit.
 	case kit.PhoneFilterRunning:
 		return kit.SessionHasActiveWork(sess)
 	case kit.PhoneFilterApproval:
-		return sess.PendingCount > 0 || s.h.SessionViewInfo(sess.ID).PendingRequests > 0
+		return sess.PendingCount+sess.FlowsWaiting > 0 || s.h.SessionViewInfo(sess.ID).PendingRequests > 0
 	case kit.PhoneFilterSettled:
 		return sess.SettledAt != nil
 	default:

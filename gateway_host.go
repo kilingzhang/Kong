@@ -331,6 +331,9 @@ func (h *gatewayHost) HandleRoomServerEvent(sid string, data json.RawMessage) bo
 func (h *gatewayHost) HandleIssueServerEvent(sid string, data json.RawMessage) bool {
 	return h.a.issues().HandleServerEvent(sid, data)
 }
+func (h *gatewayHost) HandleFlowServerEvent(sid, event string, data json.RawMessage) bool {
+	return h.a.flows().HandleServerEvent(sid, event, data)
+}
 func (h *gatewayHost) ApplyCachedIssues(sid string, all []agentproto.IssueSummary) {
 	h.a.issues().ApplyCached(sid, all)
 }
@@ -601,6 +604,7 @@ func (h *gatewayHost) ResetForGatewaySwitch() {
 	h.a.bots().ForgetServers()
 	h.a.rooms().ForgetServers()
 	h.a.issues().ForgetServers()
+	h.a.flows().ForgetServers()
 	h.a.scheduledTasks().ForgetServers()
 }
 

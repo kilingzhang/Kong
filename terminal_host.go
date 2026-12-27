@@ -190,7 +190,7 @@ func (h *terminalHost) CloseBlock(blockID string) bool {
 func (h *terminalHost) CanCloseAnyBlock() bool {
 	wl := h.a.wsCtrl().EnsureLayout()
 	others := 0
-	for _, side := range []string{kit.WindowKindBots, kit.WindowKindTasks, kit.WindowKindSchedules} {
+	for _, side := range []string{kit.WindowKindBots, kit.WindowKindTasks, kit.WindowKindSchedules, kit.WindowKindWorkflows} {
 		others += len(kit.LeafBlockIDsInWindow(wl.SideWindow(side)))
 	}
 	return len(wl.Blocks)-others > 1 || len(wl.SessionWindows()) > 1

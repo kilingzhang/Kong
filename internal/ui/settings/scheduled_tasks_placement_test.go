@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
@@ -13,7 +15,10 @@ type placementSettingsHost struct {
 	*fakeHost
 	input  agentproto.ScheduledTaskUpsertInput
 	hostID string
+	gw     *gateway.Manager
 }
+
+func (host *placementSettingsHost) GWMgr() *gateway.Manager { return host.gw }
 
 func (host *placementSettingsHost) UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, done func(agentproto.ScheduledTask, error)) {
 	host.hostID = serverID
@@ -67,16 +72,21 @@ func TestScheduledTaskDevicePlacementDefaultsToExistingHost(t *testing.T) {
 
 func TestScheduledTaskKeepsThePickedDevice(t *testing.T) {
 	const device = "hostid:b0b0b0b0c1c1c1c1d2d2d2d2e3e3e3e3"
-	host := &placementSettingsHost{fakeHost: newFakeHost()}
+	settings, rt := prefs.Default(), gateway.NewRuntime()
+	host := &placementSettingsHost{fakeHost: newFakeHost(), gw: gateway.NewManager(gateway.ManagerConfig{RT: &rt, Prefs: &settings})}
 	controller := New(host)
 	draft := &controller.SchedTasks.EditorUI.Draft
-	*draft = scheduledTaskToDraft(kit.LocalServerID, agentproto.ScheduledTask{ID: "task", ProjectID: "project", Model: "gpt-here", ReasoningEffort: "high"})
+	open := func(task agentproto.ScheduledTask) {
+		task.ID, task.ProjectID = "task", "project"
+		controller.OpenEditScheduledTaskEditor(kit.LocalServerID, task)
+	}
+	open(agentproto.ScheduledTask{Model: "gpt-here", ReasoningEffort: "high"})
 	save := func() {
 		controller.saveScheduledTaskUpsert("Task", "Prompt", agentproto.ScheduledTaskWorkspaceStrategy{}, agentproto.ScheduledTaskUpsertSchedule{})
 	}
 
 	draft.DevicePlacement.TargetServerID = device
-	controller.syncScheduledTaskModelDevice(draft)
+	controller.syncScheduledTaskModels(draft)
 	if draft.Model != "" || draft.Effort != "" {
 		t.Fatalf("the model of this computer stayed chosen for another one: %+v", draft)
 	}
@@ -87,8 +97,8 @@ func TestScheduledTaskKeepsThePickedDevice(t *testing.T) {
 		t.Fatalf("the picked device was not saved: %+v", host.input)
 	}
 
-	*draft = scheduledTaskToDraft(kit.LocalServerID, agentproto.ScheduledTask{ID: "task", ProjectID: "project", Model: "gpt-there", UserSelection: sel})
-	controller.syncScheduledTaskModelDevice(draft)
+	open(agentproto.ScheduledTask{Model: "gpt-there", UserSelection: sel})
+	controller.syncScheduledTaskModels(draft)
 	if draft.DevicePlacement.Target() != device || draft.Model != "gpt-there" {
 		t.Fatalf("editing the task lost its device or model: %+v", draft)
 	}

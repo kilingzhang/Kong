@@ -51,6 +51,8 @@ type fakeChatHost struct {
 	runtimeReady      bool
 	nobodyHere        bool
 	tasks             []TaskOffer
+	workflows         []string
+	flows             FlowStart
 	invalidated       int
 	prefsChanged      int
 	syncedTurnDiffs   map[string]string
@@ -81,8 +83,11 @@ func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout 
 
 func (h *fakeChatHost) Rooms() *agentchat.RoomsController                 { return nil }
 func (h *fakeChatHost) Issues() *agentchat.IssuesController               { return nil }
+func (h *fakeChatHost) Flows() *agentchat.FlowsController                 { return nil }
 func (h *fakeChatHost) ShownIssue() string                                { return "" }
 func (h *fakeChatHost) ShowSchedulesPage()                                {}
+func (h *fakeChatHost) ShownFlow() string                                 { return "" }
+func (h *fakeChatHost) ShowWorkflowsPage(string)                          {}
 func (h *fakeChatHost) ShowTasksPage(string)                              {}
 func (h *fakeChatHost) TaskStepActs(string, TaskStep) (open, undo func()) { return nil, nil }
 func (h *fakeChatHost) TasksCalled(string) []TaskOffer                    { return h.tasks }
@@ -91,6 +96,10 @@ func (h *fakeChatHost) TaskAt(string) (TaskOffer, bool)                   { retu
 func (h *fakeChatHost) OpenTask(string, string)                           {}
 func (h *fakeChatHost) RenderDraftTask(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32) {
 }
+func (h *fakeChatHost) RenderFlowLine(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, agentproto.Session, float32) {
+}
+func (h *fakeChatHost) StartBotWorkflow(blk *kit.UIBlock)                    { h.workflows = append(h.workflows, blk.ID) }
+func (h *fakeChatHost) FlowStart() FlowStart                                 { return h.flows }
 func (h *fakeChatHost) RenderRoomPane(*ui.Context, RoomPaneOpts)             {}
 func (h *fakeChatHost) RenderRoomMemberLine(*ui.Context, RoomMemberLineOpts) {}
 func (h *fakeChatHost) RenderRoomWakeRow(*ui.Context, RoomWakeRowOpts)       {}

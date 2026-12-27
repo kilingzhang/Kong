@@ -398,6 +398,9 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	var prebuiltOpt *AgentRenderItem
 	if pv != nil {
 		prebuiltOpt = a.NewOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
+		if req.Workflow != nil {
+			prebuiltOpt.ClientMessageID, prebuiltOpt.Source = req.ClientMessageID, agentproto.TurnItemSourceFlowStart
+		}
 		creatingSV := NewAgentSessionView()
 		creatingSV.Hydration.Hydrated = true
 		creatingSV.Status = "running"
@@ -431,7 +434,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 	pendingOrch := ""
 	var launchStrategy *agentproto.WorkspaceStrategy
-	if pv != nil {
+	if pv != nil && req.Workflow == nil { // a run says itself where it works
 		pendingOrch = pv.PendingOrchestrationID
 		pv.WtPicker.UseProject(projectID)
 		st := pv.WtPicker.EffectiveStrategy(a.Host.WorktreeUI().ResolvedSettingsForProject(projectID))
@@ -494,11 +497,16 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		TurnStarted   bool                              `json:"turn_started"`
 		TurnID        string                            `json:"turn_id"`
 		SetupSnapshot *agentproto.WorktreeSetupSnapshot `json:"setup_snapshot"`
+		Flow          agentproto.Flow                   `json:"flow"`
+		Message       *agentproto.FlowMessage           `json:"message"`
 	}
 	err := stageErr
 	gen := plan.gen
 	if err == nil {
 		params := map[string]any{"server_id": plan.sid, "project_id": req.ProjectID, "attach": true}
+		if req.Workflow != nil {
+			params["workflow"], params["attach"] = req.Workflow.Begin, !req.Workflow.Page
+		}
 		if plan.sid != plan.projectSID {
 			params["project_host"] = a.gwMgr.DeviceForServer(plan.projectSID)
 		}
@@ -584,10 +592,15 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		alreadyAttached := out.Attached &&
 			a.gwMgr.IngressConnEpoch() == plan.createConnEpoch &&
 			(plan.sid == gateway.LocalServerID || a.gwMgr.ServerGenFor(plan.sid) == gen)
-		a.BindCreatedAgentSession(bindReq, AgentCreatedSessionBind{
+		bind := AgentCreatedSessionBind{
 			Session: out.Session, Index: out.Index, AlreadyAttached: alreadyAttached,
-			LastSeq: out.LastSeq, PrebuiltOpt: handedOpt, TurnStarted: turnStarted, StartedTurnID: out.TurnID,
-		})
+			LastSeq: out.LastSeq, PrebuiltOpt: handedOpt, TurnStarted: turnStarted, StartedTurnID: out.TurnID, Message: out.Message,
+		}
+		if req.Workflow != nil {
+			a.finishFlowStart(plan, bindReq, bind, out.Flow)
+		} else {
+			a.BindCreatedAgentSession(bindReq, bind)
+		}
 		if plan.deviceRequirements != nil {
 			a.Host.QueueToast("success", a.Host.Msg().RunElsewhereKongPicked(), a.gwMgr.ServerLabel(plan.sid))
 		}

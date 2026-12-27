@@ -27,6 +27,9 @@ func (a *Controller) CurrentWorkspaceNavEntry() (WorkspaceNavEntry, bool) {
 	if win.Side() == kit.WindowKindSchedules {
 		return WorkspaceNavEntry{Kind: "schedules"}, true
 	}
+	if win.Side() == kit.WindowKindWorkflows {
+		return WorkspaceNavEntry{Kind: "workflows", Flow: a.Host.ShownFlow()}, true
+	}
 	if chat := wl.BotChatBlock(); win.IsBots() && (chat == nil || chat.SessionID == "") {
 		return WorkspaceNavEntry{}, false // a new bot that is not made yet
 	}
@@ -112,7 +115,7 @@ func (a *Controller) navEntryValid(e WorkspaceNavEntry) bool {
 	case "tasks":
 		_, ok := a.Host.Issues().Get(e.IssueID)
 		return ok || e.IssueID == ""
-	case "schedules":
+	case "schedules", "workflows":
 		return true
 	default:
 		return false
@@ -240,6 +243,10 @@ func (a *Controller) ApplyNavEntry(e WorkspaceNavEntry) {
 	}
 	if e.Kind == "schedules" {
 		a.Host.ShowSchedulesPage()
+		return
+	}
+	if e.Kind == "workflows" {
+		a.Host.ShowWorkflowsPage(e.Flow)
 		return
 	}
 	wl := a.Host.EnsureLayout()
@@ -668,7 +675,9 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 			Attachments: atts, Media: media, Skills: skills, Mentions: mentions, PrebuiltOpt: prebuiltOpt,
 		})
 	}
-	if turnStarted {
+	if bind.Message != nil {
+		a.showFlowStart(blockID, sess.ID, prebuiltOpt, *bind.Message)
+	} else if turnStarted {
 		if req.PrebuiltOpt == nil {
 			req.PrebuiltOpt = prebuiltOpt
 		}

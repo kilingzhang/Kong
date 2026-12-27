@@ -393,6 +393,7 @@ func (s *Controller) BucketsSignature() uint64 {
 		mix(uint64(sess.CreatedAt))
 		mix(uint64(sess.PendingCount))
 		mix(uint64(sess.PendingApprovalCount))
+		mix(uint64(sess.FlowsWaiting))
 		mix(uint64(sess.BackgroundTaskCount))
 		mix(uint64(sess.BackgroundTaskStalledSinceMs))
 		var flags uint64

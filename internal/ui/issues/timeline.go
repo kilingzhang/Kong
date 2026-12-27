@@ -89,7 +89,7 @@ func passedChecks(lines []happened) int {
 
 // joins reports whether an event is a link that is told together with others.
 func joins(e agentproto.IssueEvent) bool {
-	return e.Kind == agentproto.IssueRecordLink && e.Link != nil && e.Was == "" && !(isChat(*e.Link) && e.Now == agentproto.RelationWorksOn)
+	return e.Kind == agentproto.IssueRecordLink && e.Link != nil && e.Was == "" && !starts(e)
 }
 
 func (v *view) timelinePart(c *ui.Context) {
@@ -193,7 +193,7 @@ func (v *view) eventLine(c *ui.Context, row ui.Element, h happened, text string,
 			} else {
 				ui.Box(c.Key("fold")).Size(10, 16).Margin(0, 0, 0, -4).Center().Shrink(0).Children(fold)
 			}
-			if h.By.IsAgent() && !starts(h.IssueEvent) && !v.compact {
+			if (h.By.IsAgent() || h.By.Kind == agentproto.IssueByKong && h.By.ID != "") && !starts(h.IssueEvent) && !v.compact {
 				quiet("·")
 				v.line(c, v.authorName(h.By), kit.FontLabel, kit.WeightRegular, v.tones.Tertiary).Shrink(4).MinWidth(40).MaxWidth(200)
 			}
@@ -231,9 +231,11 @@ func (v *view) replaced(h happened) *agentproto.IssueEdit {
 	return nil
 }
 
-// starts reports whether an event is a chat that begins to work on the task.
+// starts reports whether an event is a chat, a hive, or a run of a Workflow
+// that begins to work on the task.
 func starts(e agentproto.IssueEvent) bool {
-	return e.Kind == agentproto.IssueRecordLink && e.Link != nil && isChat(*e.Link) && e.Now == agentproto.RelationWorksOn && e.Was == ""
+	return e.Kind == agentproto.IssueRecordLink && e.Link != nil && (isChat(*e.Link) || e.Link.Kind == agentproto.ResourceFlow) &&
+		e.Now == agentproto.RelationWorksOn && e.Was == ""
 }
 
 func (v *view) eventMark(c *ui.Context, h happened) {
@@ -315,6 +317,8 @@ func (v *view) eventText(h happened) string {
 		switch {
 		case h.Was != "":
 			return tx.IssueRelationNow(v.linkName(*h.Link), relationLabel(tx, h.Now))
+		case starts(h.IssueEvent) && h.Link.Kind == agentproto.ResourceFlow:
+			return tx.IssueFlowBegan(v.flowName(h.Link))
 		case starts(h.IssueEvent) && h.Link.Kind == agentproto.ResourceHive:
 			return tx.IssueHiveBegan(chatTitle(tx, h.Link))
 		case starts(h.IssueEvent):
@@ -331,6 +335,18 @@ func (v *view) eventText(h happened) string {
 	case agentproto.IssueRecordSeen:
 		if h.Link == nil {
 			return ""
+		}
+		if h.Link.Kind == agentproto.ResourceFlow {
+			// The timeline tells that a run is over, and that it went on
+			// after that.
+			switch name := v.flowName(h.Link); {
+			case h.Now != agentproto.SeenClosed:
+				return tx.IssueFlowWentOn(name)
+			case h.Link.Note != "":
+				return tx.IssueFlowEnded(name, v.ctl.host.FlowWord(tx, h.Link.Note))
+			default:
+				return tx.IssueFlowStopped(name)
+			}
 		}
 		state := requestStateLabel(tx, h.Now)
 		if h.Now == agentproto.SeenOpen {
@@ -409,6 +425,8 @@ func (v *view) linkName(l agentproto.ResourceLink) string {
 		}
 	case agentproto.ResourceSession:
 		return tx.IssueNameChat(chatTitle(tx, &l))
+	case agentproto.ResourceFlow:
+		return tx.IssueNameOther(tx.IssueKindFlow(), v.flowName(&l))
 	}
 	name := l.Title
 	if name == "" {

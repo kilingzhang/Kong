@@ -78,6 +78,16 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 		return tx.SysNotifExtensionEventFmt(src), "", detail
 	case agentproto.TurnItemSourceBotRoutine:
 		return tx.SysNotifBotRoutineFmt(title), "", ""
+	case agentproto.TurnItemSourceFlowWake:
+		// The run by its name, and where it stands: the node it is at, or the
+		// end it reached. Names that come with Kong show in the app's language.
+		var at []string
+		for _, name := range strings.Split(detail, ", ") {
+			if name = strings.TrimSpace(name); name != "" {
+				at = append(at, kit.FlowWord(tx, name))
+			}
+		}
+		return tx.SysNotifFlowFmt(kit.FlowWord(tx, title)), strings.Join(at, ", "), ""
 	case agentproto.TurnItemSourceRoomWake:
 		// Who woke the member and what they said, or for Kong why, in the
 		// person's words (docs/specs/hive.md 7.4). The room's rules and news

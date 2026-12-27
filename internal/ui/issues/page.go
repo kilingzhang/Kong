@@ -258,6 +258,9 @@ func (v *view) body(c *ui.Context, left, w, top float32) {
 			}
 			v.description(c)
 			v.proposals(c)
+			args := v.a.Args
+			args.W = w
+			v.ctl.host.RenderWorkflow(c, WorkflowOpts{Args: args, Task: v.t.IssueEntry, Place: v.a.Place, Fixed: v.fixed() || !v.t.Open(), Compact: v.compact})
 			v.chatPart(c)
 			v.linkPart(c)
 			v.timelinePart(c)
@@ -828,6 +831,9 @@ func (v *view) authorName(by agentproto.IssueAuthor) string {
 	switch {
 	case by.Kind == agentproto.IssueByPerson:
 		return v.tx.IssueYou()
+	case by.Kind == agentproto.IssueByKong && by.ID != "":
+		// A run of a Workflow moved the task along.
+		return v.tx.IssueKindFlow()
 	case by.Kind == agentproto.IssueByKong:
 		return "Kong"
 	}
@@ -885,4 +891,22 @@ func (v *view) links(fits func(agentproto.ResourceLink) bool) []agentproto.Resou
 
 func isChat(l agentproto.ResourceLink) bool {
 	return l.Kind == agentproto.ResourceSession || l.Kind == agentproto.ResourceHive
+}
+
+// inWorkflow reports whether the Workflow part of the task shows what a link
+// names: a run the task was handed to, and a chat that does a node of a run.
+func (v *view) inWorkflow(l agentproto.ResourceLink) bool {
+	switch l.Kind {
+	case agentproto.ResourceFlow:
+		return v.ctl.host.OwnRun(v.t.ID, l.Resource)
+	case agentproto.ResourceSession:
+		sess, ok := v.ctl.session(l)
+		return ok && sess.Schedulers.Flow != nil
+	}
+	return false
+}
+
+// flowName is what a sentence calls a run of a Workflow.
+func (v *view) flowName(l *agentproto.ResourceLink) string {
+	return v.ctl.workTitle(v.tx, l)
 }

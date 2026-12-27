@@ -45,7 +45,7 @@ type composerHive struct {
 // hivePlace is where a hive would start from the message box of blk. A Bot's
 // chat, a side chat, a member's own work, and a chat with no project have none.
 func (a *Controller) hivePlace(blk *kit.UIBlock, pv *PaneView) (kit.HivePlace, bool) {
-	if blk == nil || pv == nil || a.Host.HiveStart() == nil || !a.isRootChatPane(blk) || a.isBotChatBlock(blk) {
+	if blk == nil || pv == nil || a.Host.HiveStart() == nil || !a.isRootChatPane(blk) || a.isBotChatBlock(blk) || pv.Flow.Page {
 		return kit.HivePlace{}, false
 	}
 	proj, ok := a.AgentPaneProject(blk)

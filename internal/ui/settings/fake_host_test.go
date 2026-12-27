@@ -521,6 +521,13 @@ func (f *fakeHost) RunScheduledTaskNowAsync(_, _ string, onDone func(agentproto.
 func (f *fakeHost) RenderScheduleIssueField(*ui.Context, *ui.Theme, kit.Palette, ScheduleIssueField) {
 }
 func (f *fakeHost) RenderScheduleIssueTag(*ui.Context, *ui.Theme, kit.Palette, agentproto.IssueRef) {}
+func (f *fakeHost) RenderScheduleFlowField(*ui.Context, *ui.Theme, kit.Palette, ScheduleFlowField)  {}
+func (f *fakeHost) RenderScheduleFlowTag(*ui.Context, *ui.Theme, kit.Palette, string, agentproto.ScheduledFlow) {
+}
+func (f *fakeHost) ScheduleFlowRun(*ui.Context, *ui.Theme, kit.Palette, string) (ScheduleFlowRun, bool) {
+	return ScheduleFlowRun{}, false
+}
+func (f *fakeHost) OpenFlowRun(string) {}
 func (f *fakeHost) RotateScheduledTaskWebhookTokenAsync(_, id string, onDone func(agentproto.ScheduledTask, error)) {
 	if onDone != nil {
 		onDone(agentproto.ScheduledTask{ID: id}, nil)

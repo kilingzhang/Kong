@@ -19,6 +19,7 @@ import (
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	terminalui "kong/internal/ui/terminal"
+	workflowsui "kong/internal/ui/workflows"
 	"kong/locales"
 )
 
@@ -699,6 +700,32 @@ func (h *settingsHost) RenderScheduleIssueTag(c *ui.Context, t *ui.Theme, p kit.
 		h.a.showTasks(ref.ID)
 		h.InvalidateAllWindows()
 	})
+}
+
+// projectPlace is the computer of a project and what it calls the project.
+func (h *settingsHost) projectPlace(projectID string) (serverID, id string) {
+	sid, id := splitServerEntityID(projectID)
+	return normalizeServerID(sid), id
+}
+func (h *settingsHost) RenderScheduleFlowField(c *ui.Context, t *ui.Theme, p kit.Palette, f settingsui.ScheduleFlowField) {
+	sid, id := h.projectPlace(f.ProjectID)
+	h.a.workflowsUI().RenderScheduleField(c, workflowsui.ScheduleArgs{
+		Args:   workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)},
+		KeptOn: normalizeServerID(f.KeptOn), ServerID: sid, ProjectID: id, Flow: f.Flow, Disabled: f.Disabled, Set: f.Set,
+	})
+}
+func (h *settingsHost) RenderScheduleFlowTag(c *ui.Context, t *ui.Theme, p kit.Palette, projectID string, f agentproto.ScheduledFlow) {
+	sid, _ := h.projectPlace(projectID)
+	h.a.workflowsUI().RenderScheduleTag(c, workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, sid, f.Template, f.Name, h.LeaveSettings)
+}
+func (h *settingsHost) ScheduleFlowRun(c *ui.Context, t *ui.Theme, p kit.Palette, id string) (settingsui.ScheduleFlowRun, bool) {
+	r, ok := h.a.workflowsUI().ScheduleRun(c, workflowsui.Args{Theme: t, Palette: p, Tx: h.a.tx(c)}, id)
+	return settingsui.ScheduleFlowRun(r), ok
+}
+func (h *settingsHost) OpenFlowRun(id string) {
+	h.LeaveSettings()
+	h.a.workflowsUI().LeadToRun(id)
+	h.InvalidateAllWindows()
 }
 
 // LeaveSettings puts Settings away, if it is open, for what a link in it shows

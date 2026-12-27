@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
@@ -35,6 +36,7 @@ import (
 	shortcutsui "kong/internal/ui/shortcuts"
 	"kong/internal/ui/simdevices"
 	threaddetails "kong/internal/ui/threaddetails"
+	workflowsui "kong/internal/ui/workflows"
 	"kong/internal/windowchrome"
 	"sync"
 	"time"
@@ -170,6 +172,8 @@ type appFeatureSubsystems struct {
 	bots             *botsui.Controller
 	room             *roomui.Controller
 	issues           *issuesui.Controller
+	workflows        *workflowsui.Controller
+	flowStore        *agentchat.FlowsController
 	botNotices       botNoticeState
 	phoneAlerts      phoneAlertState
 	healthReports    *healthreport.Reporter

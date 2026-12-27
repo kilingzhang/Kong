@@ -127,6 +127,8 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		return a.Host.Rooms().HandleServerEvent(gateway.LocalServerID, raw)
 	case "agent_issue_changed":
 		return a.Host.Issues().HandleServerEvent(gateway.LocalServerID, raw)
+	case "agent_flow_changed", "agent_flow_shelf_changed":
+		return a.Host.Flows().HandleServerEvent(gateway.LocalServerID, evType, raw)
 	}
 	return false
 }

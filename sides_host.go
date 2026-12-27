@@ -8,7 +8,7 @@ import (
 )
 
 // The column on the window's left edge turns the app between its sides: the
-// sessions, the Bots, the tasks, and the scheduled tasks.
+// sessions, the Bots, the tasks, Workflow, and the scheduled tasks.
 
 func (h *workspaceHost) ShowSide(side string) { h.a.showSide(side) }
 
@@ -49,13 +49,26 @@ func (a *app) showSide(side string) {
 		// The phone has the list as a tab of its home and a task as a screen.
 		if a.issuesUI().Shown() != "" {
 			ws.EnterPhoneThreadView()
-		} else if ws.PhoneShell.Tab = kit.PhoneTabTasks; !ws.NavA.PhoneOnSessionList {
+		} else if ws.PhoneShell.Tab, ws.PhoneShell.WorkflowsPage = kit.PhoneTabTasks, false; !ws.NavA.PhoneOnSessionList {
 			ws.ReturnToPhoneSessionList(nil)
 		}
 	case kit.WindowKindSchedules:
 		ws.NavA.CompactSidebarOpen = false
 		wl.ShowSchedules()
 		a.settingsCtrl().EnterScheduledTasksPage()
+	case kit.WindowKindWorkflows:
+		ws.NavA.CompactSidebarOpen = false
+		wl.ShowWorkflows()
+		if !ws.UsesPhoneSessionRoot() {
+			break
+		}
+		// The phone has the list as the second page of its Tasks tab, and a
+		// run or a Workflow as a screen.
+		if a.workflowsUI().Opened() {
+			ws.EnterPhoneThreadView()
+		} else if ws.PhoneShell.Tab, ws.PhoneShell.WorkflowsPage = kit.PhoneTabTasks, true; !ws.NavA.PhoneOnSessionList {
+			ws.ReturnToPhoneSessionList(nil)
+		}
 	default:
 		wl.ShowSessions()
 	}
@@ -121,5 +134,7 @@ func (a *app) openLastSide() {
 		wl.ShowTasks()
 	case kit.WindowKindSchedules:
 		wl.ShowSchedules()
+	case kit.WindowKindWorkflows:
+		wl.ShowWorkflows()
 	}
 }

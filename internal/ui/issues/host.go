@@ -45,6 +45,12 @@ type Host interface {
 	UserPicture() kit.UserPicture
 	// ChatBeside is the chat that shows beside the Tasks page, "" for none.
 	ChatBeside() string
+	// OwnRun reports whether a run of a Workflow is one a task was handed
+	// to: the Workflow part of the task shows those.
+	OwnRun(issueID string, run agentproto.Resource) bool
+	// FlowWord is a name of a Workflow, of a run, or of one of its ends as
+	// the user reads it: those that come with Kong are kept in English.
+	FlowWord(tx locales.Messages, text string) string
 
 	Actions
 	Surfaces
@@ -95,6 +101,9 @@ type Surfaces interface {
 	Motion() int
 	ShortcutDisplayFor(id string) string
 	RenderMarkdown(c *ui.Context, o MarkdownOpts) ui.Element
+	// RenderWorkflow draws the part of a task that shows the Workflow it is
+	// handed to, and what hands it to one.
+	RenderWorkflow(c *ui.Context, o WorkflowOpts)
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, width float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
@@ -129,6 +138,17 @@ type MarkdownOpts struct {
 	// OnTask ticks the check box on a line of the text, from 1. Nil leaves the
 	// boxes as they are.
 	OnTask func(line int, on bool)
+}
+
+// WorkflowOpts describe the Workflow part of a task.
+type WorkflowOpts struct {
+	Args
+	Task *agentchat.IssueEntry
+	// Place tells the surfaces that show the same task apart.
+	Place string
+	// Fixed says that the task cannot be handed to a Workflow here, and
+	// Compact that the room is narrow.
+	Fixed, Compact bool
 }
 
 // Args are what every part is drawn with.

@@ -23,7 +23,7 @@ const kongCtrlMCPDirectServer = "kong-ctrlmcp-direct"
 
 func canonicalControlMCPToolName(name string) (string, bool) {
 	switch name {
-	case agentproto.CtrlMCPToolTask, "session_list", "session_read", "session_search", "session_targets",
+	case agentproto.CtrlMCPToolTask, agentproto.CtrlMCPToolFlow, "session_list", "session_read", "session_search", "session_targets",
 		"session_start", "session_send", "session_handoff", "session_update", "session_delete",
 		"schedule_list", "schedule_save", "schedule_run", "schedule_delete",
 		"service_list", "service_start", "service_stop", "service_logs",

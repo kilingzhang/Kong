@@ -130,6 +130,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox,
 				IsDraft: true, columnWidth: heroLane.Width, OnSubmit: submitPrompt,
 			})
+			a.renderFlowSteps(c, p, tx, blk, pv)
 		})
 
 		bottomSpacerMinH := float32(8)

@@ -25,8 +25,33 @@ func (e *editorPen) fields(c *ui.Context) {
 		kit.SettingsSelect(c.Key("sched-ed-project"), &d.ProjectID, options).Label(tx.SchedTaskFieldProject()).FillWidth().Disabled(e.off).
 			OnChange(func() { d.SessionID = "" })
 	})
-	e.chat(c)
+	e.field(c, tx.FlowTitle(), func() {
+		s.host.RenderScheduleFlowField(c, c.Theme(), e.p, ScheduleFlowField{
+			Flow: d.Flow, KeptOn: d.ServerID, ProjectID: s.scheduledTaskProjectID(d), Disabled: e.off,
+			Set: func(f *agentproto.ScheduledFlow) { d.Flow = f },
+		})
+	})
+	if d.Flow == nil {
+		e.chat(c)
+	}
 	e.agent(c, projs)
+	e.place(c)
+	e.folder(c)
+	e.field(c, tx.SchedTaskFieldIssue(), func() {
+		s.host.RenderScheduleIssueField(c, c.Theme(), e.p, ScheduleIssueField{
+			Issue: d.Issue, ProjectID: s.scheduledTaskProjectID(d), Disabled: e.off,
+			Set: func(i *agentproto.ScheduledIssue) { d.Issue = i },
+		})
+	})
+}
+
+// place picks the computer the runs are on. Those of a Workflow are on the one
+// of its project.
+func (e *editorPen) place(c *ui.Context) {
+	s, d, tx := e.s, e.draft, e.tx
+	if d.Flow != nil {
+		return
+	}
 	e.field(c, tx.RunElsewhereRunsOn(), func() {
 		host := ""
 		if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
@@ -34,13 +59,6 @@ func (e *editorPen) fields(c *ui.Context) {
 		}
 		kit.RenderDevicePlacementField(c, "sched-ed-placement", e.p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
 			HostLabel: host, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: e.off,
-		})
-	})
-	e.folder(c)
-	e.field(c, tx.SchedTaskFieldIssue(), func() {
-		s.host.RenderScheduleIssueField(c, c.Theme(), e.p, ScheduleIssueField{
-			Issue: d.Issue, ProjectID: s.scheduledTaskProjectID(d), Disabled: e.off,
-			Set: func(i *agentproto.ScheduledIssue) { d.Issue = i },
 		})
 	})
 }
@@ -80,7 +98,7 @@ func (e *editorPen) chat(c *ui.Context) {
 // its own.
 func (e *editorPen) agent(c *ui.Context, projs []agentproto.Project) {
 	s, d := e.s, e.draft
-	bound := d.ThreadMode != agentproto.ScheduledThreadModeNewThread && d.SessionID != ""
+	bound := d.Flow == nil && d.ThreadMode != agentproto.ScheduledThreadModeNewThread && d.SessionID != ""
 	if (bound || e.off) && e.ed.Picker.Open {
 		e.ed.Picker.Close()
 	}
@@ -143,23 +161,27 @@ func scheduledTaskResolvedCwd(d *ScheduledTaskDraft, projs []agentproto.Project)
 // scheduledTaskAgentServerID returns the computer that runs the task's agent,
 // whose agents and models the editor offers.
 func (s *Controller) scheduledTaskAgentServerID(d *ScheduledTaskDraft) string {
+	if d.Flow != nil {
+		sid, _ := kit.SplitServerEntityID(s.scheduledTaskProjectID(d))
+		return kit.NormalizeServerID(sid)
+	}
 	if gw, target := s.host.GWMgr(), d.DevicePlacement.Target(); gw != nil && target != "" {
 		return gw.ServerIDForDevice(target)
 	}
 	return kit.NormalizeServerID(d.ServerID)
 }
 
-// syncScheduledTaskModelDevice starts over with the models of a newly picked
-// device: it may not have the one that was chosen.
-func (s *Controller) syncScheduledTaskModelDevice(d *ScheduledTaskDraft) {
-	target := d.DevicePlacement.Target()
-	if target == d.modelDevice {
+// syncScheduledTaskModels starts over with the models of the computer that is
+// to run the agent now: it may not have the one that was chosen.
+func (s *Controller) syncScheduledTaskModels(d *ScheduledTaskDraft) {
+	sid := s.scheduledTaskAgentServerID(d)
+	if sid == d.modelServer {
 		return
 	}
-	d.modelDevice = target
+	d.modelServer = sid
 	d.Model, d.Effort, d.ServiceTier = "", "", ""
 	s.SchedTasks.EditorUI.Picker.Close()
-	s.host.EnsureScheduledTaskModelCatalogsAsync(s.scheduledTaskAgentServerID(d))
+	s.host.EnsureScheduledTaskModelCatalogsAsync(sid)
 }
 
 // scheduledTaskDeviceSelection names the device picked for the task.

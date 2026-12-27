@@ -109,6 +109,16 @@ func (ctl *Controller) renderRoutinePage(c *ui.Context, p kit.Palette, tx locale
 		})
 	})
 	block(tx.BotsRoutineInstruction(), func() { ctl.renderInstruction(c, p, tx, st, r.Instruction) })
+	if r.Flow != nil {
+		block(tx.FlowTitle(), func() {
+			ui.Row(c.Key("bot-routine-flow")).FillWidth().Padding(0, pageInset).Gap(8).AlignItems(ui.Center).Children(func() {
+				ctl.host.RenderFlowTag(c, p, e.ServerID, *r.Flow)
+				if r.Flow.Project != "" {
+					ui.Text(c, r.Flow.Project).FontSize(kit.FontLabel).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
+			})
+		})
+	}
 	if hook := st.detail.Webhook; hook != nil && st.detail.ID == r.ID {
 		block(tx.BotsWebhook(), func() { ctl.renderWebhook(c, p, tx, *hook) })
 	}
@@ -296,6 +306,14 @@ func (ctl *Controller) renderRun(c *ui.Context, p kit.Palette, tx locales.Messag
 			})
 			if run.Error != "" {
 				ui.Text(c, runError(tx, run.Error)).FontSize(kit.FontLabel).LineHeight(1.35).TextColor(p.Danger).Selectable()
+			}
+			if run.FlowID != "" {
+				// The run of its Workflow has all the rest: this leads to it.
+				at := ctl.host.FlowRunAt(c, p, run.FlowID)
+				ui.Row(c.Key("flow")).FillWidth().Padding(2, 0).Children(func() {
+					kit.LinkTag(c, "bot-run-flow-"+run.ID, p, kit.WorkflowIcon, kit.FirstNonEmptyString(at, tx.SchedTaskFlowOpenRun()), tx.SchedTaskFlowOpenRun()).
+						OnClick(func() { ctl.host.OpenFlowRun(run.FlowID) })
+				})
 			}
 		})
 	})

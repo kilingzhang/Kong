@@ -108,6 +108,10 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 			ui.Text(c, tx.CatScheduledTasks()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
 			return
 		}
+		if wl.InWorkflows() {
+			ui.Text(c, tx.FlowTitle()).FontSize(kit.FontHeading).FontWeight(kit.WeightStrong).TextColor(p.Text).SingleLine()
+			return
+		}
 		w.renderPhoneThreadNavTitleButton(c, p, tx, wl, win, meta, disableMotion)
 		w.renderPhoneThreadNavRightControls(c, p, tx, wl, win, meta, disableMotion)
 	})

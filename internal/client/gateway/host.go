@@ -151,6 +151,7 @@ type Host interface {
 	HandleBotsServerEvent(sid, event string, data json.RawMessage) bool
 	HandleRoomServerEvent(sid string, data json.RawMessage) bool
 	HandleIssueServerEvent(sid string, data json.RawMessage) bool
+	HandleFlowServerEvent(sid, event string, data json.RawMessage) bool
 	// ApplyCachedIssues shows a computer's tasks as they were last seen, until
 	// the computer answers.
 	ApplyCachedIssues(sid string, all []agentproto.IssueSummary)

@@ -79,6 +79,10 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 			w.renderSchedulesLeaf(c, spec, blk, leafW)
 			return
 		}
+		if blk.Kind == kit.BlockKindWorkflows {
+			w.renderWorkflowsLeaf(c, spec, blk, leafW, bg)
+			return
+		}
 		isCreationPane := false
 		isSideChatPane := false
 		var companionSess agentproto.Session

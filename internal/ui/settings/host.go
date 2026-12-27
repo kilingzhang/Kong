@@ -67,6 +67,24 @@ type ScheduleIssueField struct {
 	Set       func(*agentproto.ScheduledIssue)
 }
 
+// ScheduleFlowField is the Workflow of a schedule being edited. KeptOn is the
+// computer that keeps the schedule, and ProjectID its project as the app names
+// it, whose computer keeps the runs.
+type ScheduleFlowField struct {
+	Flow              *agentproto.ScheduledFlow
+	KeptOn, ProjectID string
+	Disabled          bool
+	Set               func(*agentproto.ScheduledFlow)
+}
+
+// ScheduleFlowRun is where a run of a Workflow that a schedule started stands:
+// how it goes, and the node it is at or the end it came to.
+type ScheduleFlowRun struct {
+	State, At string
+	Tone      ui.Color
+	Mark      func()
+}
+
 // TerminalPreviewTheme carries resolved terminal colors and font metrics
 // needed by the terminal settings live preview card.
 type TerminalPreviewTheme struct {
@@ -374,6 +392,12 @@ type Host interface {
 	// The task that the runs of a schedule work on (docs/specs/tasks.md 8).
 	RenderScheduleIssueField(c *ui.Context, t *ui.Theme, p kit.Palette, f ScheduleIssueField)
 	RenderScheduleIssueTag(c *ui.Context, t *ui.Theme, p kit.Palette, ref agentproto.IssueRef)
+	RenderScheduleFlowField(c *ui.Context, t *ui.Theme, p kit.Palette, f ScheduleFlowField)
+	// RenderScheduleFlowTag draws the Workflow of a schedule of projectID.
+	RenderScheduleFlowTag(c *ui.Context, t *ui.Theme, p kit.Palette, projectID string, f agentproto.ScheduledFlow)
+	// ScheduleFlowRun tells where a run stands, if the app knows it.
+	ScheduleFlowRun(c *ui.Context, t *ui.Theme, p kit.Palette, id string) (ScheduleFlowRun, bool)
+	OpenFlowRun(id string)
 
 	// CLI Runtimes & Kong CLI
 	KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot

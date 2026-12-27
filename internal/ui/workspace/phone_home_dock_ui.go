@@ -258,11 +258,14 @@ func (w *Controller) renderPhoneHomeDock(
 		})
 
 		// Every tab has the orb, so the dock stays as it is from tab to tab.
-		// On Bots it makes a Bot, on Tasks a task, elsewhere a session.
-		switch w.PhoneShell.Tab {
-		case kit.PhoneTabBots:
+		// On Bots it makes a Bot, on Tasks a task or a run of a Workflow, elsewhere
+		// a session.
+		switch tab := w.PhoneShell.Tab; {
+		case tab == kit.PhoneTabBots:
 			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.BotsNewBot(), w.host.MobileMeetBot)
-		case kit.PhoneTabTasks:
+		case tab == kit.PhoneTabTasks && w.PhoneShell.WorkflowsPage:
+			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.FlowListStart(), w.host.MobileStartWorkflow)
+		case tab == kit.PhoneTabTasks:
 			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.IssuesNew(), w.host.MobileNewTask)
 		default:
 			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.MobileNewTaskOrb(), w.openPhoneNewTask)
@@ -364,7 +367,7 @@ func (w *Controller) renderPhoneHomeDockTab(
 			case kit.PhoneTabBots:
 				w.scrollPhoneStateToTop(&w.PhoneShell.BotsScroll, disableMotion)
 			case kit.PhoneTabTasks:
-				w.scrollPhoneStateToTop(&w.PhoneShell.TasksScroll, disableMotion)
+				w.scrollPhoneStateToTop(w.phoneTasksScroll(), disableMotion)
 			case kit.PhoneTabUsage:
 				w.host.MobileScrollUsageTabToTop(disableMotion)
 			}

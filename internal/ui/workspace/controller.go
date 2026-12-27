@@ -107,11 +107,15 @@ type PhoneShellState struct {
 	PulseScroll            ui.ScrollState
 	BotsScroll             ui.ScrollState
 	TasksScroll            ui.ScrollState
+	FlowsScroll            ui.ScrollState
 	NewTask                NewMobileTaskDraft
 	NewTaskBranches        NewMobileTaskBranchState
 	EnteredFromPulse       bool
 	NavAnimating           bool
 	NewTaskProjectExpanded bool
+	// WorkflowsPage has the Tasks tab show its second page: the runs and the
+	// Workflows.
+	WorkflowsPage bool
 }
 
 // CompactOffsetsState holds active gesture drag offsets and slide-over inspector tracking state.
@@ -306,6 +310,7 @@ type Host interface {
 	BotsHost
 	TasksHost
 	SchedulesHost
+	WorkflowsHost
 	Layout() *kit.WorkspaceLayout
 	SetLayout(wl *kit.WorkspaceLayout)
 	Viewport() kit.ViewportProfile

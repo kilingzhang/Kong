@@ -128,6 +128,7 @@ type PaneView struct {
 	CompFocus              paneComposerFocusState
 	TransUI                translationui.PaneState
 	PendingOrchestrationID string
+	Flow                   FlowDraft
 	LastSendAt             time.Time
 	turnMinimapY           []float32
 	turnMinimapLabels      []string
@@ -192,9 +193,10 @@ type AgentThumbEntry = toolcards.ThumbEntry
 type WorkspaceNavEntry struct {
 	WindowID          string
 	BlockID           string
-	Kind              string // "session", "draft", "file", "tasks", "schedules"
+	Kind              string // "session", "draft", "file", "tasks", "schedules", "workflows"
 	SessionID         string
 	IssueID           string // the task the Tasks page shows, none for the list
+	Flow              string // what the Workflow page shows, in that page's words
 	ProjectID         string
 	FilePath          string
 	FileServerID      string

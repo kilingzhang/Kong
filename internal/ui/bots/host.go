@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -26,6 +27,15 @@ type WorkSession struct {
 	// UpdatedAt is when it last did something. While it runs, when it was
 	// created, so that running sessions keep their places.
 	UpdatedAt int64
+}
+
+// FlowField is the Workflow of a routine being edited, on the computer of its
+// Bot.
+type FlowField struct {
+	ServerID string
+	Flow     *agentproto.BotRoutineFlow
+	Disabled bool
+	Set      func(*agentproto.BotRoutineFlow)
 }
 
 // Host gives the bots UI what it needs from the app.
@@ -54,6 +64,14 @@ type Host interface {
 	// which draws the field that picks one of them.
 	LoadAgents(serverID string)
 	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
+	// RenderFlowField draws the field that picks the Workflow of a routine, and
+	// RenderFlowTag the one a routine has, which leads to it.
+	RenderFlowField(c *ui.Context, p kit.Palette, f FlowField)
+	RenderFlowTag(c *ui.Context, p kit.Palette, serverID string, f agentproto.BotRoutineFlow)
+	// FlowRunAt says where the Workflow run of a routine's run stands, "" for
+	// one the app does not know, and OpenFlowRun shows it.
+	FlowRunAt(c *ui.Context, p kit.Palette, flowID string) string
+	OpenFlowRun(flowID string)
 	MonoFontFamily() string
 	// UILanguage is the app's current language tag, such as "en" or "zh-Hans".
 	UILanguage() string

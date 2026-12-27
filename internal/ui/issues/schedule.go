@@ -1,7 +1,6 @@
 package issues
 
 import (
-	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -102,15 +101,5 @@ func (d *pen) schedulePicker(c *ui.Context, key string, a ScheduleArgs) picker {
 func (ctl *Controller) RenderScheduleTag(c *ui.Context, a Args, ref agentproto.IssueRef, open func()) {
 	d := ctl.pen(c, a.Theme, a.Palette, a.Tx)
 	ct := ctl.refTask(a.Tx, ref)
-	name := d.refName(ct)
-	b := ui.ButtonBase(c.Key("schedule-task-tag")).Padding(1, 6).Radius(5).Gap(4).AlignItems(ui.Center).Shrink(0).
-		Label(name).Tooltip(d.refTitle(ct)).Background(d.p.Text.Alpha(.06))
-	if kit.TouchHover(c, b) {
-		b.Background(d.p.Text.Alpha(.10))
-	}
-	b.Children(func() {
-		kit.TaskIcon.DrawView(c, 11, d.p.Muted, sfsymbols.Medium, true).Shrink(0)
-		d.line(c, name, kit.FontCaption, kit.WeightRegular, d.p.Muted).FontFeatures("tnum")
-	})
-	b.OnClick(open)
+	kit.LinkTag(c, "schedule-task-tag", d.p, kit.TaskIcon, d.refName(ct), d.refTitle(ct)).OnClick(open)
 }

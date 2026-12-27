@@ -3,6 +3,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -23,12 +24,13 @@ func TestSideColumnNeverOverlaps(t *testing.T) {
 	tt.SetSize(900, lowest)
 	settleTasks(tt)
 	updater := &a.shell().Updater
-	for _, side := range []string{tx.MobileTabSessions(), tx.BotsTitle(), tx.IssuesTitle()} {
+	sides := []string{tx.MobileTabSessions(), tx.BotsTitle(), tx.IssuesTitle(), tx.FlowTitle(), tx.SidesSchedules()}
+	for _, side := range sides {
 		clickNamed(t, tt, ui.RoleTab, side)
 		settleTasks(tt)
 		for _, ready := range []bool{false, true} {
 			updater.Phase = shellui.UpdatePhaseIdle
-			labels := []string{tx.MobileTabSessions(), tx.BotsTitle(), tx.IssuesTitle()}
+			labels := slices.Clone(sides)
 			if ready {
 				updater.Phase, updater.StagedVersion = shellui.UpdatePhaseReady, "9.9.9"
 				labels = append(labels, tx.SidebarUpdateReadyAway("9.9.9"))
@@ -55,6 +57,9 @@ func TestSideColumnNeverOverlaps(t *testing.T) {
 			}
 			if bottom > lowest {
 				t.Errorf("%s, update %v: the last button ends at %.1f", side, ready, bottom)
+			}
+			if ready && side == tx.FlowTitle() {
+				shotTasks(tt, "column-low")
 			}
 		}
 	}

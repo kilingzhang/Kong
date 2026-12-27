@@ -558,7 +558,8 @@ func (ctl *Controller) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p k
 	}
 
 	disableMotion := ctl.host.MotionDisabled(c)
-	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(32, 32).MinWidth(0).Shrink(1).Radius(8).Center().
+	size := kit.SideColumnTile(c, ctl.host.Viewport())
+	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(size, size).MinWidth(0).Shrink(1).Radius(8).Center().
 		Label(label)
 	kit.TooltipBeside(c, btn, label)
 	if !disableMotion {

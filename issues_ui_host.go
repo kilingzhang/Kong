@@ -243,7 +243,7 @@ func (h *issuesUIHost) Issues() *agentchat.IssuesController { return h.a.issues(
 
 func (h *issuesUIHost) Rev() uint64 {
 	cc := h.a.chatCtrl()
-	return cc.State.Index.Revision + cc.IndexMutationSeq() + cc.GatewayStateRev() + h.a.rooms().Rev()
+	return cc.State.Index.Revision + cc.IndexMutationSeq() + cc.GatewayStateRev() + h.a.rooms().Rev() + h.a.flows().Rev()
 }
 
 func (h *issuesUIHost) Prefs() *prefs.TaskPreferences { return &h.a.prefs.Tasks }
@@ -551,6 +551,12 @@ func (h *issuesUIHost) OpenLink(l agentproto.ResourceLink) bool {
 			return false
 		}
 		h.a.scheduledTasks().Open(sid, l.ID)
+	case agentproto.ResourceFlow:
+		if _, ok := h.a.flows().Get(l.ID); !ok {
+			return false
+		}
+		h.a.workflowsUI().ShowRun(l.ID)
+		h.a.showSide(kit.WindowKindWorkflows)
 	case agentproto.ResourceProject:
 		proj, ok := h.a.chatCtrl().AgentFindProject(id)
 		if !ok {

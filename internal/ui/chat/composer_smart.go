@@ -25,6 +25,7 @@ const (
 	AgentSlashGoal         AgentSlashCmdID = "goal"
 	AgentSlashOrchestrator AgentSlashCmdID = "orchestrator"
 	AgentSlashHive         AgentSlashCmdID = "hive"
+	AgentSlashWorkflow     AgentSlashCmdID = "workflow"
 )
 
 type AgentComposerTrigger struct {

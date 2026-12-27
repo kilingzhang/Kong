@@ -49,7 +49,11 @@ func (s *Controller) RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx l
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Children(func() {
-			s.schedEditorField(c, p, label, func() {
+			field := func(content func()) { s.schedEditorField(c, p, label, content) }
+			if o.Bare {
+				field = func(content func()) { content() }
+			}
+			field(func() {
 				pill := kit.RenderSettingsModelEffortPill(c, t, p, tertiary, secondary, tx, kit.SettingsModelEffortPillOpts{
 					Key:         o.Key + "-model-effort",
 					Engine:      effEngine,

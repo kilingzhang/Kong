@@ -116,6 +116,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 
 		if a.Host.IsDesktopPlatform() {
 			a.renderComposerHiveToggle(c, fc)
+			a.renderComposerFlowToggle(c, fc)
 		}
 		if fc.hive.on {
 			a.Host.HiveStart().RenderHiveWays(c, fc.hiveBox())
@@ -126,6 +127,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 		if !a.Host.IsDesktopPlatform() {
 			// A phone has no room for the buttons a hive does not use, so what
 			// is on the left moves. Here the toggle stays under the finger.
+			a.renderComposerFlowToggle(c, fc)
 			a.renderComposerHiveToggle(c, fc)
 		}
 
@@ -214,7 +216,7 @@ func (a *Controller) renderComposerInputRow(
 			if r := pv.TriggerUI.PendingTextReplace; r != nil {
 				pv.TriggerUI.PendingTextReplace = nil
 				in.ReplaceText(r.Start, r.End, r.Text)
-				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running || fc.hive.on, fc.isDraft)
+				fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, fc.Sv, fc.Running || fc.takesOver(), fc.isDraft)
 			}
 			if !voiceLocked {
 				autoSpaceComposerMarkerInput(in, pv)
@@ -347,20 +349,17 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	if blk != nil && blk.SessionID != "" {
 		sv = a.State.Sessions[blk.SessionID]
 	}
-	fireSend := func(text string) {
-		if !disableMotion {
+	noteSend := func() {
+		if pv.LastSendAt = (time.Time{}); !disableMotion {
 			pv.LastSendAt = c.Now()
-		} else {
-			pv.LastSendAt = time.Time{}
 		}
+	}
+	fireSend := func(text string) {
+		noteSend()
 		onSubmit(text)
 	}
 	fireWithMode := func(text string, steerNow bool) {
-		if !disableMotion {
-			pv.LastSendAt = c.Now()
-		} else {
-			pv.LastSendAt = time.Time{}
-		}
+		noteSend()
 		a.AgentSubmitOrSteerMode(blk.ID, AgentPrepareSubmitText(pv, text), steerNow)
 	}
 	fireAlternate := func(text string) {
@@ -420,10 +419,11 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		fireSend: fireSend, fireWithMode: fireWithMode, fireAlternate: fireAlternate,
 	}
 	a.syncHive(fc)
+	a.syncFlow(fc)
 	group.Children(func() {
 		var fileDragOver bool
 		pill := fc.look == composerLookPill
-		compactResting := !pill && !fc.hive.on && a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
+		compactResting := !pill && !fc.takesOver() && a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
 		cardBorderW := float32(0.75)
 		cardShadowY := float32(6)
 		cardShadowBlur := float32(24)

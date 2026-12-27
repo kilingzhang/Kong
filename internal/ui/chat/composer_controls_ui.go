@@ -50,6 +50,7 @@ type composerRenderCtx struct {
 	availAboveKB      float32
 	look              composerLook
 	hive              composerHive
+	flow              composerFlow
 	composerMorph     float32
 	cardRadius        float32
 	offeredSuggestion string
@@ -335,7 +336,7 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, actionHeight float32, showSuggestionButtons, popupOpenNow bool) {
 	p, tones, surf, tx, blk, pv, sv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv, fc.Sv
 	hasContent := agentHasSendableContent(pv)
-	if fc.Running && !fc.hive.on {
+	if fc.Running && !fc.takesOver() {
 		a.renderAgentRunningActionCluster(c, agentRunningClusterArgs{
 			P: p, Tx: tx, Blk: blk, Pv: pv, local: fc.local,
 			actionSize: actionHeight, hasContent: hasContent, DisableMotion: fc.DisableMotion,
@@ -347,7 +348,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		a.renderComposerSuggestionChips(c, fc, actionHeight)
 	}
 	canResume, resumeTurn := false, false
-	if !fc.isDraft && !fc.hive.on {
+	if !fc.isDraft && !fc.takesOver() {
 		canResume, resumeTurn, _ = a.AgentSessionResumeState(blk, sv)
 	}
 	composerEngine := a.effectivePaneEngine(blk, pv)
@@ -385,6 +386,11 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 	}
 	if fc.hive.on {
 		btnEnabled, btnTooltip = a.hiveReady(fc, pv.Draft), tx.AgentSend()+agentComposerSubmitHint(c)
+	} else if fc.flow.on {
+		btnEnabled, btnLabel = a.flowReady(fc, pv.Draft) && !blockedByProvider, tx.FlowStart()
+		if !blockedByProvider {
+			btnTooltip = tx.FlowStart() + agentComposerSubmitHint(c)
+		}
 	}
 	fg := surf.SendDisabledFg
 	if btnEnabled {
@@ -455,7 +461,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 			a.agentResumeSession(blk.ID, continuePrompt)
 			return
 		}
-		if pv.TransUI.Busy && !fc.hive.on {
+		if pv.TransUI.Busy && !fc.takesOver() {
 			return
 		}
 		fc.fireSend(pv.Draft)
@@ -692,6 +698,9 @@ func (a *Controller) handleComposerTextKey(
 		if fc.hive.on {
 			return a.handleComposerHiveKey(fc, k)
 		}
+		if fc.flow.on {
+			return a.handleComposerFlowKey(fc, k)
+		}
 		if k.Mods == 0 && !fc.Running && fc.offeredSuggestion != "" && k.Text() == "" && sv != nil && sv.PromptSuggestion != nil {
 			a.agentDismissPromptSuggestion(blk.SessionID, sv.PromptSuggestion.TurnID)
 			k.SetText("")
@@ -743,6 +752,9 @@ func (a *Controller) handleComposerTextKey(
 	}
 	if fc.hive.on {
 		return a.handleComposerHiveKey(fc, k)
+	}
+	if fc.flow.on {
+		return a.handleComposerFlowKey(fc, k)
 	}
 	composerEngine := a.effectivePaneEngine(blk, pv)
 	composerSID := a.paneExecutionServerID(blk, pv)
@@ -867,8 +879,9 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		a.renderAgentComposerChips(c, deckArgs)
 		a.renderAgentComposerVoiceAndModalityNotices(c, p, surf, tx, blk, pv, effModel)
 		a.renderComposerHiveNote(c, fc)
+		a.renderComposerFlowNote(c, fc)
 
-		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running || fc.hive.on, isDraft)
+		fc.offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running || fc.takesOver(), isDraft)
 		fc.basePlaceholder = tx.AgentComposerPlaceholder()
 		if blk != nil && blk.SessionID != "" {
 			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsSideChat() {
@@ -881,6 +894,8 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		}
 		if fc.hive.on {
 			fc.basePlaceholder = a.Host.HiveStart().HivePlaceholder(tx, fc.hive.at)
+		} else if fc.flow.on {
+			fc.basePlaceholder = a.flowPlaceholder(fc)
 		}
 		fc.placeholderText = fc.basePlaceholder
 		if fc.offeredSuggestion != "" {

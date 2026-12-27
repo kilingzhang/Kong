@@ -231,6 +231,7 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 		RuntimeMode:        d.RuntimeMode,
 		CreationSource:     "desktop",
 		Issue:              cmp.Or(d.Issue.Clone(), &agentproto.ScheduledIssue{}),
+		Flow:               cmp.Or(d.Flow.Clone(), &agentproto.ScheduledFlow{}),
 	}
 	if !s.host.PlatformDesktop() {
 		input.CreationSource = "mobile"

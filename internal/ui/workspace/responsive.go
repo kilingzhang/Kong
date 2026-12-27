@@ -88,7 +88,7 @@ func (w *Controller) phoneTabOfSide() kit.PhoneRootTab {
 	switch w.EnsureLayout().Side() {
 	case kit.WindowKindBots:
 		return kit.PhoneTabBots
-	case kit.WindowKindTasks:
+	case kit.WindowKindTasks, kit.WindowKindWorkflows:
 		return kit.PhoneTabTasks
 	}
 	return kit.PhoneTabSessions
@@ -171,6 +171,7 @@ func (w *Controller) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 				w.NavA.PhoneOnSessionList = w.NavA.CompactSidebarOpen
 				if w.NavA.CompactSidebarOpen {
 					w.PhoneShell.Tab = w.phoneTabOfSide()
+					w.PhoneShell.WorkflowsPage = w.EnsureLayout().InWorkflows()
 				}
 			} else {
 				w.NavA.CompactSidebarOpen = compactShell && w.NavA.PhoneOnSessionList

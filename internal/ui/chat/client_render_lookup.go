@@ -670,6 +670,10 @@ func (a *Controller) ReconcileAgentSessionRuntimeStatus(sessionID string, author
 				s.PendingCount = authoritative.PendingCount
 				changed = true
 			}
+			if s.FlowsWaiting != authoritative.FlowsWaiting {
+				s.FlowsWaiting = authoritative.FlowsWaiting
+				changed = true
+			}
 			if (authoritative.PendingApprovalCount > 0 || authoritative.PendingCount == 0) && s.PendingApprovalCount != authoritative.PendingApprovalCount {
 				s.PendingApprovalCount = authoritative.PendingApprovalCount
 				changed = true

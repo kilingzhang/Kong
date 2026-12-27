@@ -434,3 +434,21 @@ func TestRoomWakeReadsAsWhoWokeTheMember(t *testing.T) {
 		}
 	}
 }
+
+// A turn a Workflow woke names the Workflow and where the run stands. Names
+// that come with Kong show in the app's language; the user's own stay.
+func TestSystemEventNotificationLabelNamesTheWorkflow(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	label, badge, tooltip := SystemEventNotificationLabel(tx, &RenderItem{
+		Source: agentproto.TurnItemSourceFlowWake, Status: "waiting", Text: "Development", Cwd: "You agree, You accept",
+	})
+	if label != "Workflow「开发」" || badge != "你同意, 你验收" || tooltip != "" {
+		t.Fatalf("label=%q badge=%q tooltip=%q", label, badge, tooltip)
+	}
+	label, badge, _ = SystemEventNotificationLabel(tx, &RenderItem{
+		Source: agentproto.TurnItemSourceFlowWake, Status: agentproto.SubagentStatusCompleted, Text: "Ship the site", Cwd: "Done",
+	})
+	if label != "Workflow「Ship the site」" || badge != "完成" {
+		t.Fatalf("label=%q badge=%q", label, badge)
+	}
+}

@@ -185,8 +185,11 @@ func (h *fakeWorkspaceHost) RenderSchedulesPane(*ui.Context, kit.Palette, Schedu
 func (h *fakeWorkspaceHost) MobileRenderTasks(*ui.Context, *ui.Theme, kit.Palette, PhoneTasksArgs) {
 }
 func (h *fakeWorkspaceHost) RenderTaskPhoneBar(*ui.Context, *ui.Theme, kit.Palette) {}
-func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                          { return 0, 0 }
-func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette)       {}
+func (h *fakeWorkspaceHost) MobileRenderWorkflows(*ui.Context, *ui.Theme, kit.Palette, PhoneTasksArgs) {
+}
+func (h *fakeWorkspaceHost) MobileStartWorkflow()                             {}
+func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                    { return 0, 0 }
+func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette) {}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
 	return ""
 }

@@ -20,8 +20,8 @@ type WebhookFilterDraft struct {
 
 type ScheduledTaskDraft struct {
 	DevicePlacement kit.DevicePlacementState
-	// modelDevice is the picked device that Model and Effort were chosen for.
-	modelDevice      string
+	// modelServer is the computer that Model and Effort were chosen for.
+	modelServer      string
 	EditingID        string
 	ServerID         string
 	Title            string
@@ -64,6 +64,7 @@ type ScheduledTaskDraft struct {
 	WebhookPath      string
 	WebhookURL       string
 	Issue            *agentproto.ScheduledIssue // the task its runs work on, nil for none
+	Flow             *agentproto.ScheduledFlow  // the Workflow its runs start in place of a chat, nil for none
 }
 
 type ScheduledTasksState struct {
@@ -291,7 +292,6 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 	d := ScheduledTaskDraft{
 		EditingID:       task.ID,
 		DevicePlacement: placement,
-		modelDevice:     placement.Target(),
 		ServerID:        kit.NormalizeServerID(serverID),
 		Title:           task.Title,
 		Prompt:          task.Prompt,
@@ -322,6 +322,7 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 		SigPrefix:       "sha256=",
 		SigEncoding:     "hex",
 		Issue:           task.Issue.Clone(),
+		Flow:            task.Flow.Clone(),
 	}
 	if task.ProjectHost != "" {
 		d.projectElsewhere = taskProjectElsewhere{device: task.ProjectHost, projectID: task.ProjectID}
@@ -406,6 +407,18 @@ func (s *Controller) OpenNewScheduledTaskEditor(serverID string) {
 	s.openScheduledTaskEditor(sid, newDefaultScheduledTaskDraft(s, sid))
 }
 
+// OpenNewWorkflowSchedule opens a new task of serverID whose runs start a
+// Workflow, in one of its projects where projectID names one.
+func (s *Controller) OpenNewWorkflowSchedule(serverID, projectID string, flow agentproto.ScheduledFlow) {
+	sid := kit.NormalizeServerID(serverID)
+	d := newDefaultScheduledTaskDraft(s, sid)
+	d.Flow = &flow
+	if projectID != "" {
+		d.ProjectID = projectID
+	}
+	s.openScheduledTaskEditor(sid, d)
+}
+
 func (s *Controller) OpenEditScheduledTaskEditor(serverID string, task agentproto.ScheduledTask) {
 	sid := kit.NormalizeServerID(serverID)
 	s.openScheduledTaskEditor(sid, scheduledTaskToDraft(sid, task))
@@ -439,6 +452,7 @@ func (s *Controller) openAwaitedScheduledTask() {
 
 func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft) {
 	st := &s.SchedTasks
+	d.modelServer = s.scheduledTaskAgentServerID(&d)
 	st.EditorUI.Draft = d
 	st.EditorUI.Picker.Reset(d.Engine)
 	st.EditorUI.EditorErr, st.EditorUI.tried, st.EditorUI.goTo, st.EditorUI.begun = "", false, draftElsewhere, false
@@ -446,7 +460,7 @@ func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft) {
 	st.EditorUI.EditorScroll = ui.ScrollState{}
 	st.EditorUI.checks = nil
 	st.EditorUI.EditorOpen = true
-	s.host.EnsureScheduledTaskModelCatalogsAsync(s.scheduledTaskAgentServerID(&d))
+	s.host.EnsureScheduledTaskModelCatalogsAsync(d.modelServer)
 	s.host.InvalidateAllWindows()
 }
 

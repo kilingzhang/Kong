@@ -19,7 +19,7 @@ type utility struct {
 // one, the appearance, Open folder, feedback, the devices, usage, and settings.
 func (s *Controller) RenderUtilities(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	tx := s.h.Tx(c)
-	size := kit.WorkspaceControlSize(c, 32)
+	size := kit.SideColumnTile(c, s.h.Viewport())
 	const radius = float32(8)
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 	tone := func(active bool) ui.Color { return kit.SidebarChromeIconTone(s.h.Material(), t, p, active) }

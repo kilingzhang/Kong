@@ -60,6 +60,8 @@ func (g *Manager) HandleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent
 		needRedraw = g.host.HandleRoomServerEvent(sid, ev.Data)
 	case "agent_issue_changed":
 		needRedraw = g.host.HandleIssueServerEvent(sid, ev.Data)
+	case "agent_flow_changed", "agent_flow_shelf_changed":
+		needRedraw = g.host.HandleFlowServerEvent(sid, ev.Type, ev.Data)
 	case "device_state_changed":
 		g.host.HandleDeviceStateChangedEvent(sid, ev.Data)
 	case "agent_session_event":

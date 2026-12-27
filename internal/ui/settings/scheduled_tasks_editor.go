@@ -57,7 +57,7 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 			e.open(ed.goTo, true)
 		}
 		e.draft.DevicePlacement.SelectHost(e.draft.ServerID)
-		s.syncScheduledTaskModelDevice(e.draft)
+		s.syncScheduledTaskModels(e.draft)
 		if room.sheet {
 			e.sheet(c, room, shut)
 		} else {
@@ -256,14 +256,12 @@ func (s *Controller) keepScheduleOn(serverID string) {
 	if d.ServerID == serverID {
 		return
 	}
-	d.ServerID, d.ProjectID, d.SessionID = serverID, "", ""
+	d.ServerID, d.ProjectID, d.SessionID, d.Flow = serverID, "", "", nil
 	d.DevicePlacement.SelectHost(serverID)
 	if projs := s.host.ProjectsOnServer(serverID); len(projs) > 0 {
 		_, d.ProjectID = kit.SplitServerEntityID(projs[0].ID)
 	}
-	d.Model, d.Effort, d.ServiceTier = "", "", ""
-	ed.Picker.Close()
-	s.host.EnsureScheduledTaskModelCatalogsAsync(serverID)
+	s.syncScheduledTaskModels(d)
 }
 
 // name is the box of the task's name.

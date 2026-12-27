@@ -41,6 +41,10 @@ func (h *issuesHost) IssueResource(r agentproto.Resource) (agentproto.ResourceSe
 		if e, ok := h.a.rooms().Room(id); ok {
 			return agentproto.RoomSeen(e.Room, now), true
 		}
+	case agentproto.ResourceFlow:
+		if e, ok := h.a.flows().Get(r.ID); ok && normalizeServerID(e.ServerID) == normalizeServerID(sid) {
+			return agentproto.FlowSeen(e.FlowSummary, now), true
+		}
 	}
 	return agentproto.ResourceSeen{}, false
 }

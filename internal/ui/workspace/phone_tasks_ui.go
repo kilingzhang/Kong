@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -17,29 +19,59 @@ type PhoneTasksArgs struct {
 }
 
 // renderPhoneTasksTab draws the phone's Tasks tab: the same frame as the other
-// tabs around the list of tasks. New Task is the orb of the dock.
+// tabs around its two pages, the list of tasks and the runs and Workflows.
+// The top bar names both, and the orb of the dock makes a new one of what the
+// page shows.
 func (w *Controller) renderPhoneTasksTab(c *ui.Context, t *ui.Theme, p kit.Palette, barHeight float32) {
 	vp := w.host.Viewport()
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
 	back := kit.PhonePageCanvas(t.Dark, p)
-	scroll := &w.PhoneShell.TasksScroll
+	scroll := w.phoneTasksScroll()
+	flows := w.PhoneShell.WorkflowsPage
 	ui.Box(c.Key("phone-tasks-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-		ui.Box(c.Key("phone-tasks")).Absolute().Top(topInset + barHeight).Right(0).Bottom(0).Left(0).Children(func() {
-			w.host.MobileRenderTasks(c, t, p, PhoneTasksArgs{
-				Width: vp.WindowW, Left: 14 + vp.SafeLeft, Right: 14 + vp.SafeRight, Bottom: kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen),
-				Scroll: scroll, Refresh: func(list ui.Element) { w.pullToRefresh(c, list, scroll) }, Back: back,
+		args := PhoneTasksArgs{
+			Width: vp.WindowW, Left: 14 + vp.SafeLeft, Right: 14 + vp.SafeRight, Bottom: kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen),
+			Scroll: scroll, Refresh: func(list ui.Element) { w.pullToRefresh(c, list, scroll) }, Back: back,
+		}
+		if flows {
+			ui.Box(c.Key("phone-flows")).Absolute().Top(topInset + barHeight).Right(0).Bottom(0).Left(0).Children(func() {
+				w.host.MobileRenderWorkflows(c, t, p, args)
 			})
-		})
+		} else {
+			ui.Box(c.Key("phone-tasks")).Absolute().Top(topInset + barHeight).Right(0).Bottom(0).Left(0).Children(func() {
+				w.host.MobileRenderTasks(c, t, p, args)
+			})
+		}
 		if !kbOpen {
 			fade := kit.PhoneDockBottomOffset(vp, hwBottom) + kit.PhoneDockHeightFor(vp)*0.65
 			kit.RenderMobileBottomScrollEdge(c, "phone-tasks-bottom-edge", back, fade, w.IsDesktopPlatform(), w.host.Material() == 0)
 		}
 		tx := w.host.Tx(c)
+		turn := func(to bool) func() {
+			return func() {
+				w.TouchHapticSelection(c)
+				w.PhoneShell.WorkflowsPage = to
+				c.Invalidate()
+			}
+		}
 		w.renderPhoneTabTopBar(c, "phone-tasks", tx.IssuesTitle(), scroll, phoneTabTopBarArgs{
 			t: t, p: p, tx: tx, vp: vp, topInset: topInset, rowH: barHeight, disableMotion: kit.MotionDisabled(w.host.Motion(), c),
+			pages: []kit.PhoneHomeTopBarPage{
+				{Title: tx.IssuesTitle(), On: !flows, OnClick: turn(false)},
+				{Title: tx.FlowTitle(), On: flows, OnClick: turn(true)},
+			},
 		})
 	})
+}
+
+// phoneTasksScroll is how far the page of the Tasks tab that shows is
+// scrolled.
+func (w *Controller) phoneTasksScroll() *ui.ScrollState {
+	if w.PhoneShell.WorkflowsPage {
+		return &w.PhoneShell.FlowsScroll
+	}
+	return &w.PhoneShell.TasksScroll
 }
 
 // pullToRefresh has a pull on the list of a tab read the devices again.
@@ -68,6 +100,9 @@ type phoneTabTopBarArgs struct {
 	topInset      float32
 	rowH          float32
 	disableMotion bool
+	// pages are the pages of a tab that has several: their names stand in
+	// place of the title.
+	pages []kit.PhoneHomeTopBarPage
 }
 
 // renderPhoneTabTopBar is the top bar of a tab that has nothing of its own in
@@ -83,7 +118,14 @@ func (w *Controller) renderPhoneTabTopBar(c *ui.Context, key, title string, scro
 		kit.ApplyMobileTopBarFrostedGlass(c, bar, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), w.host.Material() == 0)
 	}
 	bar.Children(func() {
-		kit.PhoneHomeTopBarTitle(c, kit.PhoneHomeTopBarTitleOpts{
+		toTop := func() {
+			if scroll.Y > 1 {
+				w.TouchHapticLight(c)
+				w.scrollPhoneStateToTop(scroll, disableMotion)
+				c.Invalidate()
+			}
+		}
+		opts := kit.PhoneHomeTopBarTitleOpts{
 			Key:           key + "-title",
 			Title:         title,
 			Theme:         t,
@@ -91,14 +133,20 @@ func (w *Controller) renderPhoneTabTopBar(c *ui.Context, key, title string, scro
 			Running:       w.host.AnySessionRunning(),
 			DisableMotion: disableMotion,
 			Height:        w.TouchControlSize(c, 28),
-			OnClick: func() {
-				if scroll.Y > 1 {
-					w.TouchHapticLight(c)
-					w.scrollPhoneStateToTop(scroll, disableMotion)
-					c.Invalidate()
+			OnClick:       toTop,
+		}
+		if len(args.pages) > 0 {
+			// The name of the page that shows leads back to its top.
+			pages := slices.Clone(args.pages)
+			for i := range pages {
+				if pages[i].On {
+					pages[i].OnClick = toTop
 				}
-			},
-		})
+			}
+			kit.PhoneHomeTopBarPages(c, opts, pages)
+		} else {
+			kit.PhoneHomeTopBarTitle(c, opts)
+		}
 		ui.Spacer(c)
 		ui.Row(c.Key(key+"-top-actions")).Gap(kit.PhoneTopBarActionGap).
 			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {

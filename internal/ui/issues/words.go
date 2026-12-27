@@ -153,6 +153,28 @@ func chatTitle(tx locales.Messages, l *agentproto.ResourceLink) string {
 	return l.Title
 }
 
+// workTitle is what a sentence calls the chat, the hive or the run of a
+// Workflow that works on a task. A run carries the name of its Workflow, which
+// shows in the app's language.
+func (ctl *Controller) workTitle(tx locales.Messages, l *agentproto.ResourceLink) string {
+	if l.Kind != agentproto.ResourceFlow {
+		return chatTitle(tx, l)
+	}
+	if l.Title == "" {
+		return tx.IssueKindFlow()
+	}
+	return ctl.host.FlowWord(tx, l.Title)
+}
+
+// workNote is what the thing that works on a task says about itself. A run of
+// a Workflow says it in words of its Workflow, shown in the app's language.
+func (ctl *Controller) workNote(tx locales.Messages, l *agentproto.ResourceLink) string {
+	if l.Kind == agentproto.ResourceFlow {
+		return ctl.host.FlowWord(tx, l.Note)
+	}
+	return l.Note
+}
+
 // standing is one line on where an open task stands, worked out from what
 // decided its activity. A task nobody has started on has none.
 func (ctl *Controller) standing(tx locales.Messages, t *task) string {
@@ -160,14 +182,14 @@ func (ctl *Controller) standing(tx locales.Messages, t *task) string {
 	switch t.act {
 	case agentproto.IssueWaiting:
 		if l.Note != "" {
-			return tx.IssueStandsAsking(l.Note)
+			return tx.IssueStandsAsking(ctl.workNote(tx, l))
 		}
-		return tx.IssueStandsWaiting(chatTitle(tx, l))
+		return tx.IssueStandsWaiting(ctl.workTitle(tx, l))
 	case agentproto.IssueWorking:
 		if l.Note != "" {
-			return l.Note
+			return ctl.workNote(tx, l)
 		}
-		return tx.IssueStandsWorking(chatTitle(tx, l))
+		return tx.IssueStandsWorking(ctl.workTitle(tx, l))
 	case agentproto.IssueBlocked:
 		if t.now.Blocker != nil {
 			return tx.IssueStandsBlocked(ctl.nameOf(t.now.Blocker.Number, t.now.Blocker.Home))
@@ -183,13 +205,13 @@ func (ctl *Controller) standing(tx locales.Messages, t *task) string {
 			return tx.IssueStandsMerged(hostName(m.ID), requestNumber(*m))
 		}
 		if l != nil && l.State == agentproto.SeenFailed {
-			return tx.IssueStandsFailed(chatTitle(tx, l))
+			return tx.IssueStandsFailed(ctl.workTitle(tx, l))
 		}
 		if days := int(ctl.now().Sub(time.UnixMilli(t.movedMs)) / (24 * time.Hour)); days > 0 {
 			return tx.IssueStandsStill(days)
 		}
 		if l != nil && l.Note != "" {
-			return l.Note
+			return ctl.workNote(tx, l)
 		}
 	}
 	return ""

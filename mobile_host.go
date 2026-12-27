@@ -65,7 +65,7 @@ func (h *workspaceHost) mobileFeedSignature() uint64 {
 		if len(s.Status) > 0 {
 			mix(uint64(s.Status[0]) | (uint64(len(s.Status)) << 8))
 		}
-		mix(uint64(s.PendingCount))
+		mix(uint64(s.PendingCount + s.FlowsWaiting))
 		mixString(s.Branch)
 		mixString(s.WorktreePath)
 		if s.ArchivedAt != nil {

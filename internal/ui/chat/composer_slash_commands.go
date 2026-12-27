@@ -38,9 +38,13 @@ type agentSlashScope struct {
 	hasSession  bool
 	rootWork    bool // can run Goal or Orchestrator
 	hive        bool // can start a hive
+	workflow    bool // can start a Workflow
 	botChat     bool
 	hiddenChild bool
 }
+
+// page reports whether the box only starts the Workflow its page shows.
+func (s agentSlashScope) page() bool { return s.pv != nil && s.pv.Flow.Page }
 
 func (s agentSlashScope) supports(capability func(serverID, engine string) bool) bool {
 	return s.a.paneSupports(s.blk, s.pv, s.engine, capability)
@@ -71,7 +75,7 @@ func init() {
 		{
 			id:      agentSlashNew,
 			desc:    locales.Messages.AgentSlashNewDesc,
-			offered: func(s agentSlashScope) bool { return !s.botChat },
+			offered: func(s agentSlashScope) bool { return !s.botChat && !s.page() },
 			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
 				a.AgentCreateSession(args.Proj.ID, args.Blk.ID)
 			},
@@ -125,7 +129,7 @@ func init() {
 		{
 			id:            agentSlashBtw,
 			desc:          locales.Messages.AgentSlashBtwDesc,
-			offered:       func(s agentSlashScope) bool { return !s.botChat && !s.hiddenChild },
+			offered:       func(s agentSlashScope) bool { return !s.botChat && !s.hiddenChild && !s.page() },
 			takesArgument: true,
 		},
 		{
@@ -166,6 +170,19 @@ func init() {
 			keywords:      "room team together",
 			offered:       func(s agentSlashScope) bool { return s.hive },
 			takesArgument: true,
+		},
+		// A Workflow belongs to the chat it is started from, or to the Bot
+		// whose chat that is, so a chat that does a node of a run or is a part
+		// of another chat offers none.
+		{
+			id:           AgentSlashWorkflow,
+			desc:         locales.Messages.AgentSlashWorkflowDesc,
+			keywords:     "flow loop nodes",
+			offered:      func(s agentSlashScope) bool { return s.workflow || s.botChat },
+			opensSurface: true,
+			run: func(a *Controller, _ *ui.Context, args AgentComposerTriggerArgs) {
+				a.useWorkflowCommand(args.Blk, args.Pv)
+			},
 		},
 	}
 }

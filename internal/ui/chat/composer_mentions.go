@@ -306,7 +306,7 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 	// /btw opens a side chat instead of sending to this thread, even
 	// while the thread is running. A bot chat has no side chats, so there
 	// the text reaches the bot as it was typed.
-	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok && !a.isBotChatBlock(blk) {
+	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok && !a.isBotChatBlock(blk) && blockID != flowPageBlock {
 		a.Host.Companion().StartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}
@@ -317,7 +317,7 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 		a.AgentOpenHooksPopover(blk, pv)
 		return
 	}
-	if a.submitHive(blk, prompt) {
+	if a.submitHive(blk, prompt) || a.submitFlow(blk, prompt) {
 		return
 	}
 	// /orchestrator (/orc) commands forward to kongd's authoritative slash router whenever attached

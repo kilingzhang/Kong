@@ -8,14 +8,14 @@ import (
 )
 
 // The sides of the app stand in a slim column on the window's left edge, as high
-// as the window: Kong's mark, then Sessions, Bots, Tasks, and the scheduled
-// tasks, each an icon whose name shows under the pointer, and at the bottom the
+// as the window: Kong's mark, then Sessions, Bots, Tasks, Workflow, and the
+// scheduled tasks, each an icon whose name shows under the pointer, and at the bottom the
 // buttons that are the same on every side.
 
 // SidesHost turns the app between its sides.
 type SidesHost interface {
 	// ShowSide turns the app to a side: kit.WindowKindBots, kit.WindowKindTasks,
-	// kit.WindowKindSchedules, or "" for the sessions.
+	// kit.WindowKindWorkflows, kit.WindowKindSchedules, or "" for the sessions.
 	ShowSide(side string)
 	// RenderSideUtilities draws the buttons at the bottom of the column.
 	RenderSideUtilities(c *ui.Context, t *ui.Theme, p kit.Palette)
@@ -28,12 +28,8 @@ type SidesHost interface {
 // title bar, whose buttons are wider than it.
 const SideColumnWidth = float32(48)
 
-// sideTile is the square an icon of the column stands in, and sideTileRadius its
-// corners.
-const (
-	sideTile       = float32(32)
-	sideTileRadius = float32(8)
-)
+// sideTileRadius is the corners of the square an icon of the column stands in.
+const sideTileRadius = float32(8)
 
 // windowButtonsWidth is what the window's own buttons take at the left of its
 // title bar: nothing in full screen and on other systems. They keep their size
@@ -146,11 +142,11 @@ func (w *Controller) sideColumnTop(barH float32) float32 {
 }
 
 // columnHasMark reports whether the column is high enough for Kong's mark over
-// its four sides and its buttons, seven at most. In a lower window the mark is
-// in the title bar.
+// its five sides and its buttons, seven at most, all at the standard size. In a
+// lower window the mark is in the title bar.
 func (w *Controller) columnHasMark(c *ui.Context, barH float32) bool {
-	tile := kit.WorkspaceControlSize(c, sideTile)
-	return w.host.Viewport().UsableH >= w.sideColumnTop(barH)+5*(tile+4)+7*(tile+2)+8
+	tile := kit.WorkspaceControlSize(c, kit.SideColumnTileSize)
+	return w.host.Viewport().UsableH >= w.sideColumnTop(barH)+6*(tile+4)+7*(tile+2)+8
 }
 
 // sideColumnTip is what a button that folds the column says under the pointer.
@@ -184,7 +180,7 @@ func (w *Controller) kongMark(c *ui.Context, t *ui.Theme, p kit.Palette, b ui.El
 func (w *Controller) renderColumnMark(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	tx := w.host.Tx(c)
 	drawer := w.NavA.CompactWorkspace
-	size := kit.WorkspaceControlSize(c, sideTile)
+	size := kit.SideColumnTile(c, w.host.Viewport())
 	btn := ui.ButtonBase(c.Key("kong")).Size(size, size).Shrink(0).Margin(0, 0, 4, 0).Radius(sideTileRadius).Center()
 	if drawer {
 		btn.Label("Kong").TabStop(false).FocusRing(false)
@@ -313,6 +309,7 @@ func (w *Controller) renderSideColumn(c *ui.Context, t *ui.Theme, p kit.Palette,
 				{label: tx.MobileTabSessions(), icon: kit.MobileSessionsIcon, size: 19},
 				{side: kit.WindowKindBots, label: tx.BotsTitle(), icon: kit.MobileBotsIcon, size: 20, news: here != kit.WindowKindBots && w.host.BotsWaiting()},
 				{side: kit.WindowKindTasks, label: tx.IssuesTitle(), icon: kit.TaskIcon, size: 18},
+				{side: kit.WindowKindWorkflows, label: tx.FlowTitle(), icon: kit.WorkflowIcon, size: 18},
 				{side: kit.WindowKindSchedules, label: tx.SidesSchedules(), icon: kit.TdAutomateIcon, size: 18},
 			} {
 				it.here, it.behind = here == it.side, surface
@@ -360,7 +357,7 @@ func (w *Controller) renderSide(c *ui.Context, p kit.Palette, it sideItem) {
 }
 
 func (w *Controller) renderSideButton(c *ui.Context, p kit.Palette, it sideItem) {
-	size := kit.WorkspaceControlSize(c, sideTile)
+	size := kit.SideColumnTile(c, w.host.Viewport())
 	btn := ui.ButtonBase(c.Key("button")).Size(size, size).Shrink(0).Radius(sideTileRadius).Center().
 		Role(ui.RoleTab).AccessSelected(it.here).Label(it.label)
 	kit.TooltipBeside(c, btn, it.label)

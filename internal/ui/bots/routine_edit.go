@@ -22,9 +22,11 @@ type routineEdit struct {
 	name        string
 	instruction string
 	triggers    []*triggerEdit
-	saving      bool
-	err         string
-	caret       caretFollow
+	// flow is the Workflow its runs start, nil for none.
+	flow   *agentproto.BotRoutineFlow
+	saving bool
+	err    string
+	caret  caretFollow
 }
 
 // How a schedule repeats, in the order the editor shows it.
@@ -57,7 +59,7 @@ type triggerEdit struct {
 }
 
 func editRoutine(r agentproto.BotRoutine, now time.Time) *routineEdit {
-	ed := &routineEdit{was: r.Clone(), name: r.Name, instruction: r.Instruction}
+	ed := &routineEdit{was: r.Clone(), name: r.Name, instruction: r.Instruction, flow: r.Flow.Clone()}
 	for _, t := range ed.was.Triggers {
 		ed.add(t, now)
 	}
@@ -185,7 +187,23 @@ func (ed *routineEdit) input() (in agentproto.BotRoutineSaveInput, changed bool)
 	if !slices.EqualFunc(triggers, ed.was.Triggers, sameTrigger) {
 		in.Triggers, changed = triggers, true
 	}
+	if !sameFlow(ed.flow, ed.was.Flow) {
+		// An empty one gives the routine back to the Bot.
+		if in.Flow, changed = ed.flow.Clone(), true; in.Flow == nil {
+			in.Flow = &agentproto.BotRoutineFlow{}
+		}
+	}
 	return in, changed
+}
+
+// sameFlow reports whether two routines start the same Workflow, in the same
+// project and with the same yes ahead.
+func sameFlow(a, b *agentproto.BotRoutineFlow) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	yes := func(f *agentproto.BotRoutineFlow) []string { return slices.Sorted(slices.Values(f.Allowed)) }
+	return a.Template == b.Template && a.ProjectID == b.ProjectID && slices.Equal(yes(a), yes(b))
 }
 
 // problem says what cannot be saved yet, "" for nothing.
@@ -330,6 +348,11 @@ func (ctl *Controller) renderRoutineEdit(c *ui.Context, p kit.Palette, tx locale
 				ed.err = ""
 			}
 			ed.caret.follow(c, area, ed.instruction, st.place(), st.view)
+		})
+		pagePart{key: "flow", title: tx.FlowTitle()}.render(c, p, func() {
+			quietCard(c, "bot-routine-flow").Gap(8).Padding(cardPad).Children(func() {
+				ctl.host.RenderFlowField(c, p, FlowField{ServerID: e.ServerID, Flow: ed.flow, Disabled: off, Set: func(f *agentproto.BotRoutineFlow) { ed.flow, ed.err = f, "" }})
+			})
 		})
 	})
 }

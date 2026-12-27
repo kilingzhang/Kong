@@ -2,7 +2,9 @@ package kit
 
 import (
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -19,6 +21,28 @@ func FormatCompactTokenCount(n int64) string {
 	default:
 		return strconv.FormatInt(n, 10)
 	}
+}
+
+// ParseTokenCount reads a number of tokens as a user writes it: 500000,
+// 500,000, 500k, 1.5M, or 50 万.
+func ParseTokenCount(text string) (int64, bool) {
+	s := strings.ToLower(strings.NewReplacer(",", "", "，", "", " ", "", "_", "").Replace(strings.TrimSpace(text)))
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "tokens"), "token")
+	times := 1.0
+	for _, unit := range []struct {
+		sign string
+		is   float64
+	}{{"k", 1e3}, {"千", 1e3}, {"万", 1e4}, {"m", 1e6}, {"亿", 1e8}} {
+		if cut, ok := strings.CutSuffix(s, unit.sign); ok {
+			s, times = cut, unit.is
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	if n = math.Round(n * times); err != nil || !(n >= 1 && n <= 1e15) {
+		return 0, false
+	}
+	return int64(n), true
 }
 
 // AnchoredPopover presents an adaptive anchored popover on desktop/tablet or a bottom sheet on phones.

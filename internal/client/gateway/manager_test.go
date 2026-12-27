@@ -154,6 +154,7 @@ func (h *stubGatewayHost) HandleScheduledTasksServerEvent(string, json.RawMessag
 func (h *stubGatewayHost) HandleBotsServerEvent(string, string, json.RawMessage) bool         { return false }
 func (h *stubGatewayHost) HandleRoomServerEvent(string, json.RawMessage) bool                 { return false }
 func (h *stubGatewayHost) HandleIssueServerEvent(string, json.RawMessage) bool                { return false }
+func (h *stubGatewayHost) HandleFlowServerEvent(string, string, json.RawMessage) bool         { return false }
 func (h *stubGatewayHost) ApplyCachedIssues(string, []agentproto.IssueSummary)                {}
 func (h *stubGatewayHost) SetWorktreeSetupSnapshot(string, *agentproto.WorktreeSetupSnapshot) {}
 func (h *stubGatewayHost) InvalidateThumbFreshnessForServer(string)                           {}

@@ -558,6 +558,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 					T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Pv: pv, Sv: sv, Sess: sess,
 					ProjectRoot: proj.RootPath,
 				})
+				a.Host.RenderFlowLine(c, t, p, blk, sess, lane.Width)
 			}
 			a.RenderAgentUnifiedComposer(c, AgentUnifiedComposerArgs{
 				T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, HasProj: hasProj,

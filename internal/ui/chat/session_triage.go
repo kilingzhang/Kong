@@ -43,7 +43,7 @@ func (a *Controller) sessionEffectivePendingCounts(sess agentproto.Session) (tot
 			approvals = svApprovals
 		}
 	}
-	return total, approvals
+	return total + sess.FlowsWaiting, approvals
 }
 
 func (a *Controller) attentionRank(sess agentproto.Session) (int, bool) {

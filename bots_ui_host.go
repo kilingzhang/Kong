@@ -7,10 +7,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	botsui "kong/internal/ui/bots"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
+	workflowsui "kong/internal/ui/workflows"
 	"kong/locales"
 )
 
@@ -170,6 +172,36 @@ func (h *botsUIHost) BotWorkSessions(serverID, botID string) []botsui.WorkSessio
 		return strings.Compare(a.ID, b.ID)
 	})
 	return out
+}
+
+func (h *botsUIHost) workflowArgs(c *ui.Context, p kit.Palette) workflowsui.Args {
+	return workflowsui.Args{Theme: c.Theme(), Palette: p, Tx: h.a.tx(c)}
+}
+
+func (h *botsUIHost) RenderFlowField(c *ui.Context, p kit.Palette, f botsui.FlowField) {
+	h.a.workflowsUI().RenderRoutineField(c, workflowsui.RoutineArgs{
+		Args: h.workflowArgs(c, p), ServerID: normalizeServerID(f.ServerID), Flow: f.Flow, Disabled: f.Disabled, Set: f.Set,
+	})
+}
+
+func (h *botsUIHost) RenderFlowTag(c *ui.Context, p kit.Palette, serverID string, f agentproto.BotRoutineFlow) {
+	h.a.workflowsUI().RenderScheduleTag(c, h.workflowArgs(c, p), normalizeServerID(serverID), f.Template, f.Name, func() {})
+}
+
+func (h *botsUIHost) FlowRunAt(c *ui.Context, p kit.Palette, flowID string) string {
+	run, ok := h.a.workflowsUI().ScheduleRun(c, h.workflowArgs(c, p), flowID)
+	if !ok {
+		return ""
+	}
+	if run.At == "" {
+		return run.State
+	}
+	return run.State + " · " + run.At
+}
+
+func (h *botsUIHost) OpenFlowRun(flowID string) {
+	h.a.workflowsUI().LeadToRun(flowID)
+	h.a.invalidateAllWindows()
 }
 
 func (h *botsUIHost) OpenWorkSession(sessionID string) {

@@ -33,7 +33,7 @@ func (v *view) partHead(c *ui.Context, key, label string, count int, add string,
 
 // chatPart lists the chats of the task and the hives that work on it.
 func (v *view) chatPart(c *ui.Context) {
-	chats := v.links(isChat)
+	chats := v.links(func(l agentproto.ResourceLink) bool { return isChat(l) && !v.inWorkflow(l) })
 	// Those at work come first, then the last ones to have moved.
 	rank := func(l agentproto.ResourceLink) int {
 		switch {
@@ -322,7 +322,7 @@ func (ctl *Controller) workOn(tx locales.Messages, sessionID string, ref agentpr
 
 // linkPart lists everything else the task links.
 func (v *view) linkPart(c *ui.Context) {
-	links := v.links(func(l agentproto.ResourceLink) bool { return !isChat(l) })
+	links := v.links(func(l agentproto.ResourceLink) bool { return !isChat(l) && !v.inWorkflow(l) })
 	slices.SortStableFunc(links, func(a, b agentproto.ResourceLink) int { return linkRank(a) - linkRank(b) })
 	v.space(c, "gap-links", 14)
 	v.partHead(c, "links-head", v.tx.IssueLinks(), len(links), v.tx.IssueAddLink(), func(add ui.Element) {
@@ -374,6 +374,8 @@ func linkIcon(kind string) kit.IconRef {
 		return kit.MobileSessionsIcon
 	case agentproto.ResourceHive:
 		return kit.AgentCollabIcon
+	case agentproto.ResourceFlow:
+		return kit.WorkflowIcon
 	}
 	return kit.GlobeIcon
 }
@@ -431,6 +433,8 @@ func (d *pen) linkWords(l agentproto.ResourceLink, compact bool) (title, meta st
 		return title, join("Bot", device)
 	case agentproto.ResourceSchedule:
 		return title, join(tx.IssueSchedule(), device)
+	case agentproto.ResourceFlow:
+		return d.ctl.workTitle(tx, &l), join(tx.IssueKindFlow(), device)
 	}
 	return title, device
 }
@@ -848,6 +852,8 @@ func kindLabel(tx locales.Messages, kind string) string {
 		return tx.IssueKindChat()
 	case agentproto.ResourceHive:
 		return tx.IssueKindHive()
+	case agentproto.ResourceFlow:
+		return tx.IssueKindFlow()
 	case agentproto.ResourceBot:
 		return "Bot"
 	case agentproto.ResourceSchedule:

@@ -296,7 +296,7 @@ func (s *Controller) SessionPendingCounts(sess agentproto.Session) (total, appro
 			approvals = info.PendingApprovals
 		}
 	}
-	return total, approvals
+	return total + sess.FlowsWaiting, approvals
 }
 
 func (s *Controller) SessionPendingCount(sess agentproto.Session) int {

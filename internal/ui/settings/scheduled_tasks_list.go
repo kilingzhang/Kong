@@ -388,7 +388,8 @@ func (d *schedulePen) row(c *ui.Context, t listedTask, g scheduleGroup) {
 		row.AlignItems(ui.Start).Padding(9, d.inset)
 	}
 	row.OnClick(edit)
-	actions := func() []ContextActionItem { return d.actions(t, edit) }
+	_, ran := d.flowRun(c, t)
+	actions := func() []ContextActionItem { return d.actions(t, edit, ran) }
 	s.host.AttachContextMenuLazy(c, d.p, row, "sched-task-context-"+key, title, actions)
 	tone := d.p.Text
 	if g == schedulePaused || g == scheduleOver {
@@ -416,7 +417,7 @@ func (d *schedulePen) row(c *ui.Context, t listedTask, g scheduleGroup) {
 		if d.last > 0 {
 			ui.Column(c.Key("last")).Width(d.last).Shrink(0).Gap(3).AlignItems(ui.Start).Children(func() {
 				d.lastRun(c, t)
-				d.chatLink(c, t)
+				d.lastLink(c, t)
 			})
 			d.nextRun(c, t)
 			ui.Row(c.Key("acts")).Width(d.actionsWidth(c)).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.End).Children(func() {
@@ -467,6 +468,9 @@ func (d *schedulePen) title(c *ui.Context, t listedTask, tone ui.Color) {
 		}
 		if t.Issue != nil && t.Issue.Ref != nil {
 			d.s.host.RenderScheduleIssueTag(c, c.Theme(), d.p, *t.Issue.Ref)
+		}
+		if t.Flow != nil {
+			d.s.host.RenderScheduleFlowTag(c, c.Theme(), d.p, d.s.scheduleProjectID(t), *t.Flow)
 		}
 	})
 }
@@ -552,6 +556,9 @@ func (d *schedulePen) place(t listedTask) (place, whole string) {
 	picked := placement.Target()
 	runs := ""
 	switch {
+	case t.Flow != nil:
+		sid, _ := kit.SplitServerEntityID(s.scheduleProjectID(t))
+		runs = s.SettingsTargetLabel(tx, sid)
 	case picked != "":
 		runs = s.SettingsTargetLabel(tx, s.host.GWMgr().ServerIDForDevice(picked))
 	case t.DeviceRequirements != nil:
@@ -571,19 +578,35 @@ func (d *schedulePen) place(t listedTask) (place, whole string) {
 	return "", ""
 }
 
-// lastRun says how the last run went and how long ago that was.
+// flowRun tells where the Workflow that a task started last stands, if the app
+// knows it.
+func (d *schedulePen) flowRun(c *ui.Context, t listedTask) (ScheduleFlowRun, bool) {
+	if t.LastRunFlow == "" {
+		return ScheduleFlowRun{}, false
+	}
+	return d.s.host.ScheduleFlowRun(c, c.Theme(), d.p, t.LastRunFlow)
+}
+
+// lastRun says how the last run went and how long ago that was. One that
+// started a Workflow goes as that does.
 func (d *schedulePen) lastRun(c *ui.Context, t listedTask) {
 	var label string
 	var icon kit.IconRef
+	var run func()
 	tone, mark := d.secondary, d.tertiary
-	switch t.LastRunStatus {
-	case agentproto.ScheduledRunStatusRunning:
+	switch status := t.LastRunStatus; {
+	case status == agentproto.ScheduledRunStatusSucceeded && t.LastRunFlow != "":
+		label, icon = d.tx.SchedTaskRunStatusStarted(), kit.CheckIcon
+		if r, ok := d.flowRun(c, t); ok {
+			label, tone, run = r.State, r.Tone, r.Mark
+		}
+	case status == agentproto.ScheduledRunStatusRunning:
 		label, mark = d.tx.SchedTaskRunStatusRunning(), d.p.Accent
-	case agentproto.ScheduledRunStatusSucceeded:
+	case status == agentproto.ScheduledRunStatusSucceeded:
 		label, icon, mark = d.tx.SchedTaskRunStatusSucceeded(), kit.CheckIcon, d.p.Success
-	case agentproto.ScheduledRunStatusFailed:
+	case status == agentproto.ScheduledRunStatusFailed:
 		label, icon, tone, mark = d.tx.SchedTaskRunStatusFailed(), kit.CloseIcon, d.p.Danger, d.p.Danger
-	case agentproto.ScheduledRunStatusSkipped:
+	case status == agentproto.ScheduledRunStatusSkipped:
 		label, icon = d.tx.SchedTaskRunStatusSkipped(), kit.PauseIcon
 	default:
 		d.text(c, d.tx.SchedTaskNeverRun(), kit.FontLabel, kit.WeightRegular, d.tertiary).Shrink(0)
@@ -591,11 +614,14 @@ func (d *schedulePen) lastRun(c *ui.Context, t listedTask) {
 	}
 	ui.Row(c.Key("result")).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-			if t.LastRunStatus == agentproto.ScheduledRunStatusRunning {
+			switch {
+			case run != nil:
+				run()
+			case t.LastRunStatus == agentproto.ScheduledRunStatusRunning:
 				kit.RenderPixelOrbitSpinner(c, 10, c.Theme().Dark, d.p, d.s.host.MotionDisabled(c))
-				return
+			default:
+				icon.DrawView(c, 9, mark, sfsymbols.Bold, true)
 			}
-			icon.DrawView(c, 9, mark, sfsymbols.Bold, true)
 		})
 		d.text(c, label, kit.FontLabel, kit.WeightMedium, tone)
 		if at, ok := agentproto.ParseScheduledISO(t.LastRunAt); ok {
@@ -608,22 +634,29 @@ func (d *schedulePen) lastRun(c *ui.Context, t listedTask) {
 	})
 }
 
-// chatLink opens the chat of a task.
-func (d *schedulePen) chatLink(c *ui.Context, t listedTask) {
-	id, title := d.s.scheduledTaskChat(d.tx, t)
-	if id == "" {
+// lastLink opens what the last run started: the chat of a task, or the run of
+// its Workflow, called after what that is at.
+func (d *schedulePen) lastLink(c *ui.Context, t listedTask) {
+	if r, ok := d.flowRun(c, t); ok {
+		d.link(c, "sched-task-flow-"+t.key(), kit.WorkflowIcon, cmp.Or(r.At, d.tx.SchedTaskFlowOpenRun()), func() { d.s.host.OpenFlowRun(t.LastRunFlow) })
 		return
 	}
-	b := ui.ButtonBase(c.Key("sched-task-thread-" + t.key())).Label(title).Tooltip(title).MaxWidth(d.last).Gap(5).AlignItems(ui.Center).KeepFocus().FocusRing(false)
+	if id, title := d.s.scheduledTaskChat(d.tx, t); id != "" {
+		d.link(c, "sched-task-thread-"+t.key(), kit.MessageIcon, title, func() { d.s.openScheduledTaskChat(id) })
+	}
+}
+
+func (d *schedulePen) link(c *ui.Context, key string, icon kit.IconRef, title string, open func()) {
+	b := ui.ButtonBase(c.Key(key)).Label(title).Tooltip(title).MaxWidth(d.last).Gap(5).AlignItems(ui.Center).KeepFocus().FocusRing(false)
 	tone := d.tertiary
 	if b.Pressed() || kit.TouchHover(c, b) {
 		tone = d.p.Accent
 	}
 	b.Children(func() {
-		ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() { kit.MessageIcon.DrawView(c, 11, tone, sfsymbols.Medium, true) })
+		ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() { icon.DrawView(c, 11, tone, sfsymbols.Medium, true) })
 		d.text(c, title, kit.FontCaption, kit.WeightRegular, tone).Shrink(1).MinWidth(0)
 	})
-	b.OnClick(func() { d.s.openScheduledTaskChat(id) })
+	b.OnClick(open)
 }
 
 // scheduledTaskChat is the chat a task goes on in, or else the one of its last
@@ -711,8 +744,9 @@ func (d *schedulePen) moreButton(c *ui.Context, t listedTask, title string, acti
 	return b
 }
 
-// actions are the menu of a task.
-func (d *schedulePen) actions(t listedTask, edit func()) []ContextActionItem {
+// actions are the menu of a task. ran says that the run of a Workflow it
+// started last can be opened.
+func (d *schedulePen) actions(t listedTask, edit func(), ran bool) []ContextActionItem {
 	s, st, tx := d.s, &d.s.SchedTasks, d.tx
 	items := []ContextActionItem{{Label: tx.SchedTaskEditAction(), Icon: &kit.WSEditIcon, Run: edit}}
 	if t.Schedule.Type == agentproto.ScheduleTypeWebhook {
@@ -723,7 +757,9 @@ func (d *schedulePen) actions(t listedTask, edit func()) []ContextActionItem {
 			Disabled: st.BusyTaskKeys[t.key()] || t.LastRunStatus == agentproto.ScheduledRunStatusRunning,
 		})
 	}
-	if id, _ := s.scheduledTaskChat(tx, t); id != "" {
+	if ran {
+		items = append(items, ContextActionItem{Label: tx.SchedTaskFlowOpenRun(), Icon: &kit.WorkflowIcon, Run: func() { s.host.OpenFlowRun(t.LastRunFlow) }})
+	} else if id, _ := s.scheduledTaskChat(tx, t); id != "" {
 		items = append(items, ContextActionItem{Label: tx.SchedTaskOpenThread(), Icon: &kit.MessageIcon, Run: func() { s.openScheduledTaskChat(id) }})
 	}
 	return append(items, ContextActionItem{Separator: true}, ContextActionItem{

@@ -132,12 +132,18 @@ type SubsystemHost interface {
 	Bots() *agentchat.BotsController
 	Rooms() *agentchat.RoomsController
 	Issues() *agentchat.IssuesController
+	// Flows is the store of the Workflows and runs of every computer.
+	Flows() *agentchat.FlowsController
 	// ShownIssue is the task the Tasks page shows in place of its list, and
 	// ShowTasksPage turns to the page with a task, or with the list for "".
 	ShownIssue() string
 	ShowTasksPage(issueID string)
 	// ShowSchedulesPage turns to the page of the scheduled tasks.
 	ShowSchedulesPage()
+	// ShownFlow names what the Workflow page shows, and ShowWorkflowsPage turns
+	// to the page with it, or as the page was for "".
+	ShownFlow() string
+	ShowWorkflowsPage(place string)
 	// TasksCalled are the tasks that a word after an @ can mean.
 	TasksCalled(word string) []TaskOffer
 	// TaskNamed is the address of the task that text names in full, as in
@@ -152,6 +158,14 @@ type SubsystemHost interface {
 	// RenderDraftTask draws the task a new chat is for below its message box,
 	// where no header shows it.
 	RenderDraftTask(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, height float32)
+	// RenderFlowLine draws the Workflow run that a chat started as a line over
+	// its message box, and nothing for a chat with no run under way.
+	RenderFlowLine(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, sess agentproto.Session, width float32)
+	// FlowStart is what a message box knows of the Workflows; nil without them.
+	// StartBotWorkflow opens the sheet that hands work of a Bot, whose chat
+	// blk shows, to one (docs/specs/workflows.md 7).
+	FlowStart() FlowStart
+	StartBotWorkflow(blk *kit.UIBlock)
 	// RenderRoomPane draws the room a chat block shows.
 	RenderRoomPane(c *ui.Context, opts RoomPaneOpts)
 	// RenderRoomMemberLine names the room a session is a member of, if any.

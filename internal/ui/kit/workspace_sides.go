@@ -1,16 +1,41 @@
 package kit
 
-import "slices"
+import (
+	"slices"
 
-// The app has four sides: Sessions, Bots, Tasks, and the scheduled tasks. All
-// but Sessions have one window each, with this Kind. Such a window never holds a session of the
+	"github.com/egoist/mygo/ui"
+)
+
+// The app has five sides: Sessions, Bots, Tasks, Workflow, and the scheduled
+// tasks. All but Sessions have one window each, with this Kind. Such a window never holds a session of the
 // session list, and no shortcut opens, splits, or closes it. Every other
 // window belongs to Sessions, whose side is "".
 const (
 	WindowKindBots      = "bots"
 	WindowKindTasks     = "tasks"
 	WindowKindSchedules = "schedules"
+	WindowKindWorkflows = "workflows"
 )
+
+// SideColumnTileSize is the standard square a button of the column on the
+// window's left edge stands in.
+const SideColumnTileSize = float32(32)
+
+// sideColumnRoomy is the lowest window in which the column has all its buttons
+// at the standard size: the title bar and the room under it (44), five sides
+// with 4 between them, seven buttons with 2 between them, and 8 at the bottom
+// make 464. The rest is for a higher title bar.
+const sideColumnRoomy = float32(472)
+
+// SideColumnTile is the square a button of the column stands in: the sides at
+// its top and the buttons at its bottom. A window too low for all of them at
+// the standard size has smaller squares, so that none is cut off.
+func SideColumnTile(c *ui.Context, vp ViewportProfile) float32 {
+	if !UsesTouchControls(c) && vp.UsableH > 0 && vp.UsableH < sideColumnRoomy {
+		return 28
+	}
+	return WorkspaceControlSize(c, SideColumnTileSize)
+}
 
 // Side returns the side of the app w belongs to.
 func (w *WorkspaceWindow) Side() string {
@@ -26,7 +51,7 @@ func (w *WorkspaceWindow) IsBots() bool { return w.Side() == WindowKindBots }
 // IsPage reports whether w is a side that is one page over the whole width,
 // with no list beside it.
 func (w *WorkspaceWindow) IsPage() bool {
-	return w != nil && (w.Kind == WindowKindTasks || w.Kind == WindowKindSchedules)
+	return w != nil && (w.Kind == WindowKindTasks || w.Kind == WindowKindSchedules || w.Kind == WindowKindWorkflows)
 }
 
 // HasSessions reports whether w is a window of the Sessions side.
@@ -48,6 +73,9 @@ func (wl *WorkspaceLayout) InTasks() bool { return wl.Side() == WindowKindTasks 
 
 // InSchedules reports whether the user is on the scheduled tasks.
 func (wl *WorkspaceLayout) InSchedules() bool { return wl.Side() == WindowKindSchedules }
+
+// InWorkflows reports whether the user is on the Workflow side of the app.
+func (wl *WorkspaceLayout) InWorkflows() bool { return wl.Side() == WindowKindWorkflows }
 
 // InPage reports whether the side the user is on is one page without a list.
 func (wl *WorkspaceLayout) InPage() bool { return wl != nil && wl.ActiveWindow().IsPage() }
@@ -93,6 +121,8 @@ func (wl *WorkspaceLayout) PageBlock(w *WorkspaceWindow) *UIBlock {
 		return wl.TasksBlock()
 	case WindowKindSchedules:
 		return wl.sideBlock(WindowKindSchedules, BlockKindSchedules)
+	case WindowKindWorkflows:
+		return wl.sideBlock(WindowKindWorkflows, BlockKindWorkflows)
 	}
 	return nil
 }
@@ -112,6 +142,9 @@ func (wl *WorkspaceLayout) ShowTasks() *UIBlock {
 
 // ShowSchedules turns to the scheduled tasks.
 func (wl *WorkspaceLayout) ShowSchedules() { wl.showSide(WindowKindSchedules, BlockKindSchedules) }
+
+// ShowWorkflows turns to the Workflow side of the app.
+func (wl *WorkspaceLayout) ShowWorkflows() { wl.showSide(WindowKindWorkflows, BlockKindWorkflows) }
 
 func (wl *WorkspaceLayout) showSide(side, block string) {
 	if wl.ActiveWindow().HasSessions() {

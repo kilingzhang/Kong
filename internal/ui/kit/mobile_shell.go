@@ -349,6 +349,47 @@ func PhoneHomeTopBarTitle(c *ui.Context, opts PhoneHomeTopBarTitleOpts) ui.Eleme
 	return row
 }
 
+// PhoneHomeTopBarPage is one of the pages of a phone home tab that has
+// several.
+type PhoneHomeTopBarPage struct {
+	Title string
+	// On says this page shows. OnClick turns to it, or leads back to its top.
+	On      bool
+	OnClick func()
+}
+
+// PhoneHomeTopBarPages renders the brand mark and, in place of the one title,
+// the names of a tab's pages in their order: the one that shows as the title,
+// the others quieter. Key and Title of opts are not used.
+func PhoneHomeTopBarPages(c *ui.Context, opts PhoneHomeTopBarTitleOpts, pages []PhoneHomeTopBarPage) ui.Element {
+	dark := opts.Theme != nil && opts.Theme.Dark
+	h := opts.Height
+	if h <= 0 {
+		h = PhoneTopBarRowHeight
+	}
+	row := ui.Row(c.Key(opts.Key)).Gap(4).AlignItems(ui.Center)
+	row.Children(func() {
+		RenderPixelKongMark(c, 18, dark, opts.Palette, opts.Running, opts.DisableMotion)
+		for i, page := range pages {
+			tone := opts.Palette.Text
+			if !page.On {
+				tone = tone.Alpha(.34)
+			}
+			btn := ui.ButtonBase(c.Key(i)).Height(h).Padding(0, 4).Radius(8).AlignItems(ui.Center).
+				TabStop(false).FocusRing(false).Label(page.Title).AccessSelected(page.On)
+			btn.Children(func() {
+				vis := ui.Row(c).AlignItems(ui.Center)
+				ApplyTouchPressScaleTarget(c, btn, vis, 0.95, opts.DisableMotion)
+				vis.Children(func() {
+					ui.Text(c, page.Title).FontSize(FontDisplay).FontWeight(WeightStrong).TextColor(tone).SingleLine()
+				})
+			})
+			btn.OnClick(page.OnClick)
+		}
+	})
+	return row
+}
+
 // PhoneTopBarIconButtonOpts configures a ghost icon action in a phone home top bar.
 type PhoneTopBarIconButtonOpts struct {
 	Key           string

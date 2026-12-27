@@ -56,6 +56,8 @@ type fakeApp struct {
 	me     kit.UserPicture
 	// moves draws with motion, which most tests do without.
 	moves bool
+	// runs are the runs of Workflows that tasks were handed to, by run.
+	runs map[string]string
 }
 
 const (
@@ -329,8 +331,26 @@ func (a *fakeApp) ChatPlace(sess agentproto.Session) (string, string) {
 }
 func (a *fakeApp) UserPicture() kit.UserPicture { return a.me }
 func (a *fakeApp) ChatBeside() string           { return a.beside }
-func (a *fakeApp) ShowTasks()                   { a.opened = append(a.opened, "tasks") }
-func (a *fakeApp) Moved()                       {}
+func (a *fakeApp) OwnRun(issueID string, run agentproto.Resource) bool {
+	return a.runs[run.ID] == issueID
+}
+
+// FlowWord shows the names that come with Kong in the language of the tests.
+func (a *fakeApp) FlowWord(_ locales.Messages, text string) string {
+	if word, ok := map[string]string{"Development": "开发", "Small fix": "小修复", "Done": "完成", "Is the plan good to build?": "方案可以开始做了吗？"}[text]; ok {
+		return word
+	}
+	return text
+}
+
+// RenderWorkflow stands in for the part that the Workflow side draws.
+func (a *fakeApp) RenderWorkflow(c *ui.Context, o WorkflowOpts) {
+	ui.Row(c.Key("flow-part")).FillWidth().Height(40).Shrink(0).Label("workflow part").Children(func() {
+		ui.Text(c, fmt.Sprintf("workflow part of %s fixed=%v", o.Task.ID, o.Fixed)).FontSize(kit.FontLabel)
+	})
+}
+func (a *fakeApp) ShowTasks() { a.opened = append(a.opened, "tasks") }
+func (a *fakeApp) Moved()     {}
 func (a *fakeApp) OpenAddress(at string) bool {
 	a.opened = append(a.opened, at)
 	return true

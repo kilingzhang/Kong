@@ -62,6 +62,9 @@ type fakeApp struct {
 	photos         []string // the photos opened, beginning with the clicked one
 	menus          map[string]func() []kit.ActionSheetItem
 	agent          kit.ModelRuntimeFieldsOpts // the field in the Agent and model dialog
+	flow           FlowField                  // the Workflow field of the routine editor
+	flows          map[string]string          // where the Workflow runs stand, by ID
+	flowOpens      []string
 }
 
 func newFakeApp(bots ...agentproto.BotView) *fakeApp {
@@ -148,6 +151,11 @@ func (a *fakeApp) savedRoutine(in agentproto.BotRoutineSaveInput) (r agentproto.
 	if in.Triggers != nil {
 		r.Triggers = in.Triggers
 	}
+	if in.Flow != nil {
+		if r.Flow = in.Flow; in.Flow.Template == "" {
+			r.Flow = nil
+		}
+	}
 	return r
 }
 
@@ -186,8 +194,21 @@ func (a *fakeApp) LoadAgents(string)           {}
 func (a *fakeApp) RenderAgentFields(_ *ui.Context, _ kit.Palette, o kit.ModelRuntimeFieldsOpts) {
 	a.agent = o
 }
-func (a *fakeApp) MonoFontFamily() string { return "Menlo" }
-func (a *fakeApp) UILanguage() string     { return "en" }
+func (a *fakeApp) RenderFlowField(c *ui.Context, p kit.Palette, f FlowField) {
+	a.flow = f
+	name := "no Workflow"
+	if f.Flow != nil {
+		name = f.Flow.Name
+	}
+	ui.Text(c, "field: "+name).FontSize(kit.FontLabel).TextColor(p.Text)
+}
+func (a *fakeApp) RenderFlowTag(c *ui.Context, p kit.Palette, _ string, f agentproto.BotRoutineFlow) {
+	kit.LinkTag(c, "flow-tag", p, kit.WorkflowIcon, f.Name, f.Name)
+}
+func (a *fakeApp) FlowRunAt(_ *ui.Context, _ kit.Palette, id string) string { return a.flows[id] }
+func (a *fakeApp) OpenFlowRun(id string)                                    { a.flowOpens = append(a.flowOpens, id) }
+func (a *fakeApp) MonoFontFamily() string                                   { return "Menlo" }
+func (a *fakeApp) UILanguage() string                                       { return "en" }
 func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
 }

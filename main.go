@@ -629,6 +629,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
 	a.botsUI().RenderOverlays(c, p)
 	a.issuesUI().RenderDialogs(c, issuesui.Args{Theme: t, Palette: p, Tx: a.tx(c)})
+	a.renderWorkflowDialogs(c, t, p)
 	a.shell().RenderFeedbackOverlay(c, p, false)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)

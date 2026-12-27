@@ -203,6 +203,8 @@ type TurnSubmitRequest struct {
 	PreserveDraft   bool
 	SkipTranslation bool
 	OnStart         func(error)
+	// Workflow has the message start a run instead of a turn.
+	Workflow *FlowTurn
 }
 
 // CreatedSessionBind holds initial session/index state returned when creating a session on send.
@@ -214,6 +216,9 @@ type CreatedSessionBind struct {
 	PrebuiltOpt     *RenderItem
 	TurnStarted     bool
 	StartedTurnID   string
+	// Message is set when the message started a run of a Workflow. No turn
+	// answers it.
+	Message *agentproto.FlowMessage
 }
 
 // ComposerDraftsState tracks locally edited and synced persisted composer drafts.

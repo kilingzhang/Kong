@@ -18,6 +18,7 @@ const (
 	BlockKindRightPanel    = "right-panel"
 	BlockKindTasks         = "tasks"
 	BlockKindSchedules     = "schedules"
+	BlockKindWorkflows     = "workflows"
 
 	LayerKindTiled    = "tiled"
 	LayerKindFloating = "floating"

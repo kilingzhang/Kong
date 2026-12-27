@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -257,5 +258,77 @@ func TestAnAtNeedsNoSpaceAfterChineseText(t *testing.T) {
 		if got := detectAgentComposerTrigger(tc.draft, tc.caret, tc.caret); got != tc.want {
 			t.Errorf("%q: %+v, want %+v", tc.draft, got, tc.want)
 		}
+	}
+}
+
+// fakeFlowStart offers one Workflow wherever it is asked.
+type fakeFlowStart struct{ FlowStart }
+
+func (*fakeFlowStart) FlowOffer(locales.Messages, agentchat.FlowPlace, agentchat.FlowPick) (agentchat.FlowOffer, bool) {
+	return agentchat.FlowOffer{Name: "Development"}, true
+}
+
+// /workflow has the next message start a Workflow, whose run belongs to the
+// chat: a chat that works by itself offers it, a new one too. In the chat of a
+// Bot it opens the sheet of the app, which asks for the project.
+func TestSlashWorkflowPutsAWorkflowOn(t *testing.T) {
+	host := newFakeChatHost()
+	host.flows = &fakeFlowStart{}
+	ctrl, _ := newTestChatController(host)
+	ctrl.Host = &slashPopupTestHost{fakeChatHost: host}
+	ctrl.State.Index.Projects = []agentproto.Project{
+		{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"},
+		{ID: "proj-bot", Name: "Assistant", RootPath: "/tmp/bots/b1", Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleBot}},
+	}
+	ctrl.State.Index.Sessions = []agentproto.Session{
+		{ID: "sess-1", ProjectID: "proj-1"},
+		{ID: "sess-bot", ProjectID: "proj-bot", BotID: "b1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}},
+		{ID: "sess-node", ProjectID: "proj-1", Schedulers: agentproto.SessionSchedulers{Flow: &agentproto.FlowSeat{Flow: "flow-1", Node: "build"}}},
+		{ID: "sess-member", ProjectID: "proj-1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoomMember}},
+	}
+	tx := locales.In("en")
+	offered := func(blk *kit.UIBlock) bool {
+		items := ctrl.BuildAgentComposerPopupItems(AgentComposerTriggerArgs{
+			Blk: blk, Pv: &PaneView{PickerUI: PaneModelPickerState{EngineOverride: agentproto.EngineCodex}}, Tx: tx, Trig: AgentComposerTrigger{Kind: "/", Query: "work"},
+		})
+		for _, it := range items {
+			if it.Title == "/"+string(AgentSlashWorkflow) {
+				return true
+			}
+		}
+		return false
+	}
+	if !offered(&kit.UIBlock{ID: "blk-new", Kind: kit.BlockKindAgentChat, ProjectID: "proj-1"}) {
+		t.Error("a new chat does not offer /workflow")
+	}
+	// Choosing it there would do nothing: the chat of a node belongs to its
+	// run, and a member of a hive is reached through the hive.
+	if offered(&kit.UIBlock{ID: "blk-node", Kind: kit.BlockKindAgentChat, SessionID: "sess-node"}) {
+		t.Error("the chat of a node offers /workflow")
+	}
+	if offered(&kit.UIBlock{ID: "blk-member", Kind: kit.BlockKindAgentChat, SessionID: "sess-member"}) {
+		t.Error("a member of a hive offers /workflow")
+	}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	if !offered(blk) {
+		t.Fatal("a chat does not offer /workflow")
+	}
+	cmd, ok := agentBuiltinSlashCommand(string(AgentSlashWorkflow))
+	if !ok || cmd.takesArgument || !cmd.opensSurface {
+		t.Fatalf("/workflow is %+v", cmd)
+	}
+	pv := &PaneView{}
+	cmd.run(ctrl, nil, AgentComposerTriggerArgs{Blk: blk, Pv: pv, Tx: tx})
+	if !pv.Flow.On || len(host.workflows) != 0 {
+		t.Fatalf("choosing /workflow: on=%v, the app was asked for %v", pv.Flow.On, host.workflows)
+	}
+	bot := &kit.UIBlock{ID: "blk-bot", Kind: kit.BlockKindAgentChat, SessionID: "sess-bot"}
+	if !offered(bot) {
+		t.Fatal("the chat of a Bot does not offer /workflow")
+	}
+	pv = &PaneView{}
+	cmd.run(ctrl, nil, AgentComposerTriggerArgs{Blk: bot, Pv: pv, Tx: tx})
+	if pv.Flow.On || len(host.workflows) != 1 || host.workflows[0] != "blk-bot" {
+		t.Fatalf("choosing /workflow for a Bot: on=%v, the app was asked for %v", pv.Flow.On, host.workflows)
 	}
 }
