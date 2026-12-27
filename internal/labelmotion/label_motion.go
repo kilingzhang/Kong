@@ -152,11 +152,13 @@ func MorphEase(p float32) float32 {
 }
 
 type agentShimmerBand struct {
-	active    bool
-	bandX     float32
-	sigma     float32
-	highlight ui.Color
-	glow      ui.Color
+	active bool
+	// bandX is where the middle of the highlight is, which goes from from to to
+	// in a ShimmerPeriod.
+	bandX, from, to float32
+	sigma           float32
+	highlight       ui.Color
+	glow            ui.Color
 }
 
 func newAgentShimmerBand(c *ui.Context, text string, fontSize float32, style Style) agentShimmerBand {
@@ -190,6 +192,8 @@ func agentShimmerBandAt(at time.Duration, total float32, style Style) agentShimm
 	return agentShimmerBand{
 		active:    true,
 		bandX:     startX + phase*(endX-startX),
+		from:      startX,
+		to:        endX,
 		sigma:     sigma,
 		highlight: style.Highlight,
 		glow:      style.Glow,
@@ -204,26 +208,45 @@ func (sb agentShimmerBand) weightAt(xCenter float32) float32 {
 	return float32(math.Exp(-float64(d * d)))
 }
 
-func (sb agentShimmerBand) colorAt(xCenter float32, base ui.Color) ui.Color {
-	w := sb.weightAt(xCenter)
+// shimmerColorOf and shimmerGlowOf are how far the highlight brings in its color
+// and its glow where it weighs w.
+func shimmerColorOf(w float32) float32 {
 	if w < 0.01 {
+		return 0
+	}
+	return float32(math.Pow(float64(w), 0.82))
+}
+
+func shimmerGlowOf(w float32) float32 {
+	if w <= 0.14 {
+		return 0
+	}
+	gw := clamp01((w - 0.14) / 0.86)
+	return gw * gw
+}
+
+// lit is base as far in the highlight's color as lift tells.
+func (sb agentShimmerBand) lit(lift float32, base ui.Color) ui.Color {
+	if lift == 0 {
 		return base
 	}
-	lift := float32(math.Pow(float64(w), 0.82))
 	return base.Mix(sb.highlight, lift*0.95)
 }
 
-func (sb agentShimmerBand) shadowAt(xCenter float32) ui.TextShadow {
-	if !sb.active || sb.glow.A == 0 {
+// shadow is the glow as far in as gw tells.
+func (sb agentShimmerBand) shadow(gw float32) ui.TextShadow {
+	if gw == 0 || !sb.active || sb.glow.A == 0 {
 		return ui.TextShadow{}
 	}
-	w := sb.weightAt(xCenter)
-	if w <= 0.14 {
-		return ui.TextShadow{}
-	}
-	gw := clamp01((w - 0.14) / 0.86)
-	gw = gw * gw
 	return ui.NewTextShadow(0, 0, shimmerGlowBlur, sb.glow.Alpha(gw))
+}
+
+func (sb agentShimmerBand) colorAt(xCenter float32, base ui.Color) ui.Color {
+	return sb.lit(shimmerColorOf(sb.weightAt(xCenter)), base)
+}
+
+func (sb agentShimmerBand) shadowAt(xCenter float32) ui.TextShadow {
+	return sb.shadow(shimmerGlowOf(sb.weightAt(xCenter)))
 }
 
 // renderCodexMorphLabel draws a single-line label whose changed segment

@@ -2,15 +2,17 @@ package labelmotion
 
 import (
 	"sort"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	// shimmerStep is the width of the strips the label is drawn in, each in
-	// one color. The highlight is many times wider, so no step shows.
-	shimmerStep = float32(4)
+	// shimmerStep is the least width of the strips the label is drawn in, each
+	// in one color, and shimmerSteps how many the highlight is wide at least,
+	// from its middle to where it is a good half as bright: a wide label has a
+	// wide highlight, and would else be drawn in more than a hundred strips.
+	shimmerStep  = float32(4)
+	shimmerSteps = 6
 	// shimmerRate is how often the highlight moves in a second. At 30 the whole
 	// window looked slow while an agent worked, so it moves as often as anything
 	// that glides does; a faster display still draws no more frames than this.
@@ -51,48 +53,88 @@ func (t *shimmerText) fit(p *ui.Painter, room float32, span ui.Span) string {
 	return t.fitting
 }
 
-// paintShimmer draws the label strip by strip, in the colors the highlight
-// gives each. A shader over the whole label would need the GPU, whose memory
-// a window otherwise gives back while only small things move in it.
+// paintShimmer draws the label with the highlight running over it. A Mac plays
+// the highlight by itself where the window can hand it one
+// (Painter.AnimationSweep): then the label is only painted at rest, and lit all
+// over for it to show through the light, and what runs costs nothing. Else it is
+// drawn strip by strip, in the colors the highlight gives each. A shader over the
+// whole label would need the GPU, whose memory a window otherwise gives back
+// while only small things move in it.
 func paintShimmer(p *ui.Painter, box ui.Rect, span ui.Span, width float32, base ui.Color, style Style) {
-	band := agentShimmerBandAt(shimmerLoop(p), width, style)
 	margin := float32(0)
 	if style.Glow.A != 0 {
 		margin = shimmerGlowReach
 	}
-	// Strips beside each other in one color, as all past the highlight are, are
-	// one.
-	end := box.W + margin
-	for x := -margin; x < end; {
+	draw := func(x, to float32, color ui.Color, shadow ui.TextShadow) {
 		strip := span
-		strip.Color, strip.Shadow = band.colorAt(x+shimmerStep/2, base), band.shadowAt(x+shimmerStep/2)
-		to := x + shimmerStep
-		for ; to < end; to += shimmerStep {
-			if band.colorAt(to+shimmerStep/2, base) != strip.Color || band.shadowAt(to+shimmerStep/2) != strip.Shadow {
-				break
-			}
-		}
+		strip.Color, strip.Shadow = color, shadow
 		p.Clip(ui.Rect{X: box.X + x, Y: box.Y - margin, W: to - x, H: box.H + 2*margin}, 0, func() {
 			p.RichText(box.X, box.Y, 0, strip)
 		})
+	}
+	end := box.W + margin
+	band, layer := shimmerBand(p, box.X, width, style)
+	switch layer {
+	case 0:
+		draw(-margin, end, base, ui.TextShadow{})
+		return
+	case 1:
+		draw(-margin, end, base, band.shadow(1))
+		return
+	case 2:
+		draw(-margin, end, band.lit(1, base), band.shadow(1))
+		return
+	}
+	step := max(shimmerStep, float32(int(band.sigma/shimmerSteps)))
+	// Strips beside each other in one color, as all past the highlight are, are
+	// one.
+	for x := -margin; x < end; {
+		color, shadow := band.colorAt(x+step/2, base), band.shadowAt(x+step/2)
+		to := x + step
+		for to < end && band.colorAt(to+step/2, base) == color && band.shadowAt(to+step/2) == shadow {
+			to += step
+		}
+		draw(x, to, color, shadow)
 		x = to
 	}
 }
 
-// shimmerLoop returns where the highlight is and asks for its next frame. A Mac
-// plays the highlight by itself where the window can hand it one
-// (Painter.AnimationLoop), so that it costs nothing while it goes on. The MyGo
-// that go.mod names cannot yet.
-func shimmerLoop(p *ui.Painter) time.Duration {
-	type looper interface {
-		AnimationLoop(period time.Duration, fps float32) time.Duration
+// shimmerBand returns the highlight as it is now over the label at left, and
+// asks for its next frame, with layer less than 0. Else the label is to be
+// painted for the system to run the highlight over it: at rest for 0, with its
+// whole glow for 1, and lit all over too for 2.
+func shimmerBand(p *ui.Painter, left, width float32, style Style) (band agentShimmerBand, layer int) {
+	band = agentShimmerBandAt(shimmerAt(p.Now()), width, style)
+	if !band.active {
+		p.AnimationFrameRate(shimmerRate)
+		return band, -1
 	}
-	if l, ok := any(p).(looper); ok {
-		return l.AnimationLoop(ShimmerPeriod, shimmerRate)
+	lights := [][]float32{shimmerGlowLight, shimmerColorLight}
+	if style.Glow.A == 0 {
+		lights = lights[1:]
 	}
-	p.AnimationFrameRate(shimmerRate)
-	return shimmerAt(p.Now())
+	x, layer := p.AnimationSweep(ShimmerPeriod, shimmerRate, left+band.from, left+band.to, shimmerReach*band.sigma, lights...)
+	band.bandX = x - left
+	if layer > 0 {
+		layer += 2 - len(lights)
+	}
+	return band, layer
 }
+
+// shimmerReach is how many times its sigma the highlight reaches to either side.
+const shimmerReach = 2.2
+
+// shimmerGlowLight and shimmerColorLight are how strongly the highlight brings
+// in the glow and its color, from one side to the other.
+var shimmerGlowLight, shimmerColorLight = func() (glow, color []float32) {
+	const n = 65
+	band := agentShimmerBand{active: true, sigma: 1}
+	for i := range n {
+		w := band.weightAt(shimmerReach * (2*float32(i)/(n-1) - 1))
+		glow, color = append(glow, shimmerGlowOf(w)), append(color, shimmerColorOf(w))
+	}
+	return glow, color
+}()
 
 func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color ui.Color, style Style) {
 	span := ui.Span{Text: text, Size: fontSize, Weight: style.Weight, Features: "tnum"}

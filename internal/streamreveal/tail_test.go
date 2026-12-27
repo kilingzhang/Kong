@@ -1,6 +1,7 @@
 package streamreveal
 
 import (
+	"bytes"
 	"image"
 	"strings"
 	"testing"
@@ -219,5 +220,41 @@ func TestNothingShowsAheadOfTheFront(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A table comes in row by row, and builds the window about as often as it has
+// rows and pieces, not at every step of the front over a row that waits.
+func TestTableRowsDoNotBuildAtEveryStep(t *testing.T) {
+	src := "| File | Change |\n|---|---|\n" + strings.Repeat("| internal/ui/chat/pane.go | measures each row once and keeps it |\n", 6) + "\nDone."
+	v := newTailView(EffectSoftEdge, "", true)
+	took := time.Duration(0)
+	v.play(src, 20, func(at time.Duration) { took = at })
+	pieces := len(src) / 20
+	if most := 2*pieces + 40; v.builds > most {
+		t.Errorf("a table written in %d pieces over %v built the window %d times, want at most %d", pieces, took, v.builds, most)
+	}
+	if !v.revealed {
+		t.Error("the table never came in whole")
+	}
+}
+
+// Code is painted as it comes in, like prose, line after line of a block that
+// is laid out ahead.
+func TestCodeIsPaintedAsItComesIn(t *testing.T) {
+	src := "```go\n" + strings.Repeat("\tx := measure(width, items) // each row\n", 12) + "```\n\nDone."
+	v := newTailView(EffectSoftEdge, "", true)
+	last, steps := 0, 0
+	v.play(src, 14, func(time.Duration) {
+		if now := ink(v.Image()); now != last {
+			last, steps = now, steps+1
+		}
+	})
+	if v.builds*2 > steps {
+		t.Errorf("the code came in over %d pictures and built the window for %d of them", steps, v.builds)
+	}
+	want := newTailView(EffectSoftEdge, src, false).Image()
+	if got := v.Image(); !bytes.Equal(got.Pix, want.Pix) {
+		t.Error("the code that came in ends unlike the code of a finished reply")
 	}
 }

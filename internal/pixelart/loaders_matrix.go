@@ -18,22 +18,10 @@ func matrixLoaderInterval() time.Duration {
 const onPhone = runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 // loopAt returns where in its period a sprite is that moves on every step, and
-// asks for its next one. A Mac plays the whole period by itself where the window
-// can hand it one (Painter.AnimationLoop), so that a sprite costs nothing while
-// it goes on. The MyGo that go.mod names cannot yet.
+// asks for its next one. A Mac plays the whole period by itself, so that a
+// sprite costs nothing while it goes on.
 func loopAt(pt *ui.Painter, period, step time.Duration) time.Duration {
-	type looper interface {
-		AnimationLoop(period time.Duration, fps float32) time.Duration
-	}
-	if l, ok := any(pt).(looper); ok && !onPhone {
-		return l.AnimationLoop(period, float32(time.Second)/float32(step))
-	}
-	pt.After(step)
-	at := time.Duration(pt.Now().UnixNano() % int64(period))
-	if at < 0 {
-		at += period
-	}
-	return at
+	return pt.AnimationLoop(period, float32(time.Second)/float32(step))
 }
 
 // matrixLoader is what a 7x7 LED matrix loader shows at each moment.

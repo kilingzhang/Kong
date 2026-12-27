@@ -94,11 +94,10 @@ func (tr *Tracker) paintStep(now time.Time, cfg Config) bool {
 // paintCode has the code at the end of the text painted as it comes in, from
 // where the front is as the window is built.
 func (tr *Tracker) paintCode(c *ui.Context, reveal *markdown.Reveal, cfg Config) bool {
-	painter, ok := any(reveal).(codePainter)
-	if !ok || !paintsTail(cfg.Effect) {
+	if !paintsTail(cfg.Effect) {
 		return false
 	}
-	painter.PaintCodeUpTo(tr.shownByteEnd(), func(pt *ui.Painter) int {
+	reveal.PaintCodeUpTo(tr.shownByteEnd(), func(pt *ui.Painter) int {
 		if tr.paintStep(pt.Now(), cfg) {
 			c.Invalidate()
 		}
@@ -108,13 +107,6 @@ func (tr *Tracker) paintCode(c *ui.Context, reveal *markdown.Reveal, cfg Config)
 		return tr.shownByteEnd()
 	})
 	return true
-}
-
-// codePainter is a Reveal that can show code up to where the front is as it
-// paints. The MyGo that go.mod names has none yet, so there each step in code
-// builds the window.
-type codePainter interface {
-	PaintCodeUpTo(from int, front func(pt *ui.Painter) int)
 }
 
 // nextBuild is when text whose end nothing paints is built again: at the next
