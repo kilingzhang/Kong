@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 // On Windows the thread that watches a new folder is the one that sends the
@@ -46,7 +48,7 @@ func TestLeaseIsReadyWhileFilesChange(t *testing.T) {
 
 	ready := make(chan *leaseWatcher, 1)
 	go func() {
-		lw, err := newLeaseWatcher("att-busy", root, nil, processWatchBudget())
+		lw, err := newLeaseWatcher("att-busy", root, newSharedWatches())
 		if err != nil {
 			t.Error(err)
 		}
@@ -59,5 +61,17 @@ func TestLeaseIsReadyWhileFilesChange(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("the folder was not ready after 15 s while files in it changed")
+	}
+}
+
+// A command can end at the moment its folder is taken back.
+func TestAQueueThatEndedTakesNoMoreReports(t *testing.T) {
+	t.Parallel()
+	q := newEventQueue()
+	q.end()
+	q.add(fsnotify.Event{Name: "a", Op: fsnotify.Write})
+	q.mark()
+	if _, open := <-q.ready; open {
+		t.Error("the queue does not say that it ended")
 	}
 }

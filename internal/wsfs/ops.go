@@ -161,7 +161,7 @@ func (s *LeaseStore) Read(in kongproto.WSFSReadInput, bulk bool) (kongproto.WSFS
 	if info.IsDir() {
 		return kongproto.WSFSReadOutput{}, fmt.Errorf("cannot read directory %q as file", t.rel)
 	}
-	lease.watchHanded(t, info)
+	lease.watchUsed(t, info)
 
 	buf := make([]byte, reqLen)
 	n, rErr := f.ReadAt(buf, in.Offset)
@@ -241,7 +241,7 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 		return kongproto.WSFSWriteOutput{}, err
 	}
 	if info, err := f.Stat(); err == nil {
-		lease.watchHanded(t, info)
+		lease.watchUsed(t, info)
 	}
 
 	var written int
@@ -655,6 +655,7 @@ func (s *LeaseStore) Subscribe(attachmentID, token string) (<-chan kongproto.WSF
 func (l *Lease) CaptureChangesDuring(fn func() error) ([]string, uint64, error) {
 	l.watcher.startCapture()
 	err := fn()
+	l.watcher.catchUp()
 	// What runs next may look for the branch this command switched to.
 	l.watcher.noteChanges(l.watcher.git.look())
 	changed := l.watcher.stopCapture()

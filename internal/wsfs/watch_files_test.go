@@ -17,13 +17,13 @@ import (
 
 func newWatchedLease(t *testing.T, root string) (*LeaseStore, *Lease, kongproto.WSFSAuth, <-chan kongproto.WSFSChangeEvent) {
 	t.Helper()
-	return newWatchedLeaseWithin(t, root, processWatchBudget())
+	return newWatchedLeaseWithin(t, root, newSharedWatches())
 }
 
-func newWatchedLeaseWithin(t *testing.T, root string, budget *watchBudget) (*LeaseStore, *Lease, kongproto.WSFSAuth, <-chan kongproto.WSFSChangeEvent) {
+func newWatchedLeaseWithin(t *testing.T, root string, shared *sharedWatches) (*LeaseStore, *Lease, kongproto.WSFSAuth, <-chan kongproto.WSFSChangeEvent) {
 	t.Helper()
 	store := NewLeaseStore()
-	store.budget = budget
+	store.watches = shared
 	store.SetDisableSleepLock(true)
 	t.Cleanup(store.CloseAll)
 	lease, err := store.CreateLease(CreateLeaseOptions{

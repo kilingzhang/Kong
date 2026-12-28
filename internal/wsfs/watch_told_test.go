@@ -106,12 +106,10 @@ func TestWSFSFindsChangesTheSystemDidNotReport(t *testing.T) {
 		t.Fatal("the folder is not watched")
 	}
 	// The system stops reporting on the folder without a word.
-	dir := lease.watcher.folderOnDisk("src")
-	lease.watcher.forgetNames([]string{dir})
-	if err := lease.watcher.watcher.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
+	resume := silence(t, lease.watcher, "src")
 	writeAt(t, root, "src/b.go", "b")
+	time.Sleep(100 * time.Millisecond)
+	resume()
 	lease.watcher.checkTold()
 	nextWith(t, ch, "src/b.go")
 	// The watch works again as well.

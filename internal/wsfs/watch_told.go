@@ -254,10 +254,8 @@ func (lw *leaseWatcher) checkTold() {
 // watchAnew replaces the watch of one folder. Nothing is promised about a folder
 // that cannot be watched.
 func (lw *leaseWatcher) watchAnew(dir string) {
-	_ = lw.watcher.Remove(dir)
-	lw.forgetNames([]string{dir})
-	if lw.watcher.Add(dir) == nil {
-		lw.noteNames(dir)
+	lw.unwatchFolder(dir)
+	if lw.watchFolder(dir) == nil {
 		return
 	}
 	lw.mu.Lock()

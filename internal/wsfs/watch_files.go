@@ -41,13 +41,17 @@ func newWatchedFiles() watchedFiles {
 //
 // On Windows a watch holds the folder of the file open, which can keep a build
 // from deleting and creating that folder, so these files are not watched there.
-func (lw *leaseWatcher) watchFile(rel string, info fs.FileInfo) (added bool) {
+//
+// used tells that the runner reads or writes the file, which is more than asking
+// about it: where the system reports a file only once it is closed, such a file
+// is watched in every folder.
+func (lw *leaseWatcher) watchFile(rel string, info fs.FileInfo, used bool) (added bool) {
 	if runtime.GOOS == "windows" || !info.Mode().IsRegular() || rel == ".git" || strings.HasPrefix(rel, ".git/") {
 		return false
 	}
 	path := filepath.Join(lw.rootPath, filepath.FromSlash(rel))
 	lw.mu.Lock()
-	if _, whole := lw.watchedDirs[filepath.Dir(path)]; whole || lw.closed {
+	if _, whole := lw.watchedDirs[filepath.Dir(path)]; whole && !(used && openFilesGoUnreported) || lw.closed {
 		lw.mu.Unlock()
 		return false
 	}
@@ -59,7 +63,7 @@ func (lw *leaseWatcher) watchFile(rel string, info fs.FileInfo) (added bool) {
 	// Without a handle left, the file takes the place of the one used longest
 	// ago. A lease that has none goes without, as on Windows.
 	oldest := ""
-	if lw.files.order.Len() >= maxWatchedFiles || !lw.budget.files.take(1) {
+	if lw.files.order.Len() >= maxWatchedFiles || !lw.shared.files.take() {
 		if lw.files.order.Len() == 0 {
 			lw.mu.Unlock()
 			return false
@@ -85,7 +89,7 @@ func (lw *leaseWatcher) watchFile(rel string, info fs.FileInfo) (added bool) {
 // open, is watched anew. The name is free when that fails, and the next request
 // for it begins a new watch.
 func (lw *leaseWatcher) noteFileEvent(ev fsnotify.Event) {
-	if ev.Op&(fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
+	if ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
 		return
 	}
 	lw.mu.Lock()
@@ -106,7 +110,7 @@ func (lw *leaseWatcher) unwatchFile(path string) {
 	if elem, ok := lw.files.byPath[path]; ok {
 		lw.files.order.Remove(elem)
 		delete(lw.files.byPath, path)
-		lw.budget.files.give(1)
+		lw.shared.files.give(1)
 	}
 }
 
@@ -114,15 +118,25 @@ func (lw *leaseWatcher) unwatchFile(path string) {
 func (lw *leaseWatcher) dropAllFiles() {
 	lw.mu.Lock()
 	defer lw.mu.Unlock()
-	lw.budget.files.give(lw.files.order.Len())
+	lw.shared.files.give(lw.files.order.Len())
 	lw.files = newWatchedFiles()
 }
 
 // watchHanded watches a file of the workspace the runner asks for. See
 // watchFile.
 func (l *Lease) watchHanded(t resolvedTarget, info fs.FileInfo) (added bool) {
+	return l.watchTarget(t, info, false)
+}
+
+// watchUsed watches a file of the workspace the runner reads or writes. See
+// watchFile.
+func (l *Lease) watchUsed(t resolvedTarget, info fs.FileInfo) {
+	l.watchTarget(t, info, true)
+}
+
+func (l *Lease) watchTarget(t resolvedTarget, info fs.FileInfo, used bool) (added bool) {
 	if t.root != l.workspaceRoot || t.rootAlias != "" {
 		return false
 	}
-	return l.watcher.watchFile(t.rel, info)
+	return l.watcher.watchFile(t.rel, info, used)
 }

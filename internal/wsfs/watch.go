@@ -20,7 +20,6 @@ import (
 
 const (
 	selfEchoWindow     = 2 * time.Second
-	maxWatchSubDirs    = 4096
 	watchBatchWindow   = 15 * time.Millisecond
 	maxSelfEchoTracked = 512
 	watchSubscriberCap = 128
@@ -66,7 +65,8 @@ type leaseWatcher struct {
 	watcher      *fsnotify.Watcher
 	queue        *eventQueue
 	git          *gitWatch
-	budget       *watchBudget
+	shared       *sharedWatches
+	member       *treeMember
 	gen          atomic.Uint64
 	// sent is the generation of the newest report. A ping carries it: one
 	// that is still being put together was not missed.
@@ -80,7 +80,6 @@ type leaseWatcher struct {
 	closed        bool
 	watchedDirs   map[string]struct{}
 	files         watchedFiles
-	names         fileNames
 	told          toldFolders
 	missing       missingNames
 	subs          map[uint64]chan kongproto.WSFSChangeEvent
@@ -112,7 +111,7 @@ type pendingReport struct {
 	timer   *time.Timer
 }
 
-func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string, budget *watchBudget) (*leaseWatcher, error) {
+func newLeaseWatcher(attachmentID, rootPath string, shared *sharedWatches) (*leaseWatcher, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -128,10 +127,9 @@ func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string, budget
 		watcher:       w,
 		queue:         newEventQueue(),
 		git:           git,
-		budget:        budget,
+		shared:        shared,
 		watchedDirs:   make(map[string]struct{}),
 		files:         newWatchedFiles(),
-		names:         newFileNames(),
 		told:          newToldFolders(),
 		missing:       missingNames{byFolder: make(map[string]*missingFolder)},
 		subs:          make(map[uint64]chan kongproto.WSFSChangeEvent),
@@ -144,12 +142,14 @@ func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string, budget
 	// Reports are taken from the first watch on: files that change during this
 	// first walk would hold it up for good on Windows, see eventQueue.
 	go lw.queue.fill(w)
-	_ = lw.addDirTree(rootPath)
-	for _, extraDir := range initialDirs {
-		if strings.TrimSpace(extraDir) != "" {
-			_ = lw.addDirTree(extraDir)
-		}
+	if known := lw.joinTree(); known != nil {
+		lw.mu.Lock()
+		lw.watchedDirs = known
+		lw.mu.Unlock()
+	} else {
+		_ = lw.addDirTree(rootPath)
 	}
+	lw.treeIsRead()
 	go lw.run()
 	go lw.runToldChecks()
 	return lw, nil
@@ -163,14 +163,19 @@ func (lw *leaseWatcher) bumpGen() uint64 {
 	return lw.gen.Add(1)
 }
 
+// leftUnwatched names the folders that are not watched as a whole: they hold much
+// that changes often and is seldom looked at.
+func leftUnwatched(name string) bool {
+	return name == ".git" || name == "node_modules" || name == ".build" || name == "target"
+}
+
 func (lw *leaseWatcher) addDirTree(base string) error {
 	clean := filepath.Clean(base)
 	return filepath.WalkDir(clean, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		name := d.Name()
-		if name == ".git" || name == "node_modules" || name == ".build" || name == "target" {
+		if p != lw.rootPath && leftUnwatched(d.Name()) {
 			return fs.SkipDir
 		}
 		lw.mu.Lock()
@@ -181,19 +186,12 @@ func (lw *leaseWatcher) addDirTree(base string) error {
 		if closed || count >= maxWatchSubDirs {
 			return fs.SkipAll
 		}
-		lw.watchAgainSoon(p)
 		if already {
 			return nil
 		}
 		// A folder counts as watched only once it is: the runner trusts
 		// what it was told about it from then on.
-		// One that takes too many handles is left out, and those in it are
-		// still tried.
-		if !lw.claimFolder(p) {
-			return nil
-		}
-		if lw.watcher.Add(p) != nil {
-			lw.dropNames(p)
+		if lw.watchFolder(p) != nil {
 			return nil
 		}
 		lw.mu.Lock()
@@ -201,7 +199,6 @@ func (lw *leaseWatcher) addDirTree(base string) error {
 			lw.watchedDirs[p] = struct{}{}
 		}
 		lw.mu.Unlock()
-		lw.noteNames(p)
 		return nil
 	})
 }
@@ -226,9 +223,8 @@ func (lw *leaseWatcher) forgetDirTree(base string) {
 	}
 	lw.mu.Unlock()
 	for _, dir := range gone {
-		_ = lw.watcher.Remove(dir)
+		lw.unwatchFolder(dir)
 	}
-	lw.forgetNames(gone)
 }
 
 func (lw *leaseWatcher) recordSelfWrite(relPath string, writeSeq uint64) {
@@ -352,6 +348,7 @@ func (lw *leaseWatcher) run() {
 			}
 			lw.noteChanges(lw.git.reported())
 		case _, ok := <-lw.queue.ready:
+			marks := lw.queue.takeMarks()
 			events, lost, troubled := lw.queue.take()
 			for _, ev := range events {
 				lw.handleFSEvent(ev)
@@ -361,6 +358,9 @@ func (lw *leaseWatcher) run() {
 			}
 			if troubled {
 				lw.checkSoon()
+			}
+			for _, mark := range marks {
+				close(mark)
 			}
 			if !ok {
 				return
@@ -382,11 +382,19 @@ func (lw *leaseWatcher) reportsLost() {
 	lw.mu.Lock()
 	lw.told.lost(time.Now())
 	lw.mu.Unlock()
-	lw.startOver()
+	lw.broadcast(kongproto.WSFSChangeEvent{
+		Type:         "changes",
+		AttachmentID: lw.attachmentID,
+		WorkspaceGen: lw.bumpGen(),
+		Reset:        true,
+	})
 	go func() { _ = lw.addDirTree(lw.rootPath) }()
 }
 
 func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
+	if !lw.concerns(ev) {
+		return
+	}
 	rel, err := filepath.Rel(lw.rootPath, ev.Name)
 	if err != nil {
 		return
@@ -402,10 +410,6 @@ func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
 	if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 		lw.forgetDirTree(ev.Name)
 		lw.folderWentAway(relSlash)
-		lw.nameWentAway(ev.Name)
-	}
-	if ev.Op&fsnotify.Create != 0 && !lw.noteName(ev.Name) {
-		lw.giveUpFolder(filepath.Dir(ev.Name))
 	}
 	if ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		_ = lw.addDirTree(ev.Name)
@@ -423,31 +427,6 @@ func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
 	}
 	lw.noteFileEvent(ev)
 	lw.noteChange(relSlash)
-}
-
-// giveUpFolder ends the watch of a folder that has grown past what may be
-// watched. The runner is told to start over, because it relies on the reports of
-// that folder.
-func (lw *leaseWatcher) giveUpFolder(dir string) {
-	_ = lw.watcher.Remove(dir)
-	lw.dropNames(dir)
-	lw.mu.Lock()
-	delete(lw.watchedDirs, dir)
-	if rel, err := filepath.Rel(lw.rootPath, dir); err == nil {
-		lw.told.drop(filepath.ToSlash(rel))
-	}
-	lw.mu.Unlock()
-	lw.startOver()
-}
-
-// startOver tells the runner that anything may have changed.
-func (lw *leaseWatcher) startOver() {
-	lw.broadcast(kongproto.WSFSChangeEvent{
-		Type:         "changes",
-		AttachmentID: lw.attachmentID,
-		WorkspaceGen: lw.bumpGen(),
-		Reset:        true,
-	})
 }
 
 // folderWentAway notes that a folder is not the one the runner made. Another one
@@ -710,9 +689,9 @@ func (lw *leaseWatcher) close(revoked bool) {
 	}
 	lw.mu.Unlock()
 
+	lw.leaveTree()
 	_ = lw.git.watcher.Close()
 	_ = lw.watcher.Close()
 	<-lw.doneCh
-	lw.dropAllNames()
 	lw.dropAllFiles()
 }

@@ -18,18 +18,22 @@ They counted the single files that are watched, which had a limit, and never the
 
 ## Fix
 
-All watches of the process share one budget: folders take at most half of the handles Kong may have, and single files a quarter. A folder that does not fit is not watched as a whole, and one that grows too large is given up. Both are followed the way build output always was: file by file as the chat uses them, and by comparison.
+First, all watches of the process shared one budget of handles, and a folder that did not fit was followed file by file. That ended the failure, but most of a large project was not watched as a whole.
+
+Then the watch itself changed. On macOS all chats in a folder share one stream of FSEvents, which covers a whole tree without a handle for each file. Only the files a chat reads or writes are still watched one by one, with at most a quarter of the handles, because FSEvents says nothing about a file that a program keeps open.
 
 ## Guard
 
 - `TestWatchingLeavesHandlesForEverythingElse`
-- `TestProcessWatchBudgetKeepsAQuarterFree`
-- `TestWSFSGivesUpAFolderThatGrowsTooLarge`
-- `TestWSFSCountsAFileThatWentAwayNoLonger`
+- `TestFilesInUseShareABoundedNumberOfHandles`
+- `TestSessionsShareOneWatchOfAProject`
+- `TestALogThatStaysOpenIsReported`
+- `TestCopiesOfTheProjectStayTrue`
+- `TestACommandNamesWhatItChangedLast`
 
 ## Not covered
 
-- Chats that share the same folder still watch it once each. When the budget is used up, a chat that comes later asks its host more often, which is slower over a long way.
+- A file that a program keeps open and that the chat has only seen in a listing shows its new size after up to 30 seconds, when the comparison with the disk finds it.
 - Something other than watching could still use up the handles.
 
 ## Lesson

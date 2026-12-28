@@ -25,13 +25,16 @@ type eventQueue struct {
 	lost, troubled bool
 	// ready holds a token while there is something to take.
 	ready chan struct{}
+	marks []chan struct{}
+	// ended is set when ready is closed.
+	ended bool
 }
 
 func newEventQueue() *eventQueue { return &eventQueue{ready: make(chan struct{}, 1)} }
 
 // fill moves everything the watcher sends into the queue, until it is closed.
 func (q *eventQueue) fill(w *fsnotify.Watcher) {
-	defer close(q.ready)
+	defer q.end()
 	events, errs := w.Events, w.Errors
 	for events != nil || errs != nil {
 		select {
@@ -73,11 +76,44 @@ func (q *eventQueue) fail(err error) {
 	q.wake()
 }
 
+// mark returns a channel that is closed once everything that is in the queue now
+// was handled.
+func (q *eventQueue) mark() <-chan struct{} {
+	mark := make(chan struct{})
+	q.mu.Lock()
+	q.marks = append(q.marks, mark)
+	q.mu.Unlock()
+	q.wake()
+	return mark
+}
+
+// takeMarks comes before take, so that nothing a mark stands for is left behind.
+func (q *eventQueue) takeMarks() []chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	marks := q.marks
+	q.marks = nil
+	return marks
+}
+
 func (q *eventQueue) wake() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.ended {
+		return
+	}
 	select {
 	case q.ready <- struct{}{}:
 	default:
 	}
+}
+
+// end says that nothing more comes. What comes all the same is not waited for.
+func (q *eventQueue) end() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.ended = true
+	close(q.ready)
 }
 
 func (q *eventQueue) take() (events []fsnotify.Event, lost, troubled bool) {
