@@ -95,8 +95,9 @@ func TestDevelopmentRunsFromPlanToMerge(t *testing.T) {
 			t.Fatalf("%s does not say which agent does it: %q", node, v.Agent)
 		}
 	}
-	if c, _ := b.chat("review"); c.Mode != agentproto.RuntimeModeReadOnly {
-		t.Fatalf("a judge only reads, by its permission mode: %q", c.Mode)
+	judge, _ := b.chat("review")
+	if builder, _ := b.chat("build"); judge.Mode != builder.Mode {
+		t.Fatalf("a judge works in the mode of the run, %q, not in %q", builder.Mode, judge.Mode)
 	}
 	if c, _ := b.chat("build"); c.Folder != f.Folder || c.Branch != f.Branch {
 		t.Fatalf("every node works in the run's folder: %+v", c)

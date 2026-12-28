@@ -507,8 +507,8 @@ func TestAScriptStartsSessions(t *testing.T) {
 		titles = append(titles, fmt.Sprintf("%s/%s/%s/%s", c.Title, c.Node.Kind, c.Mode, c.Who.Agent))
 	}
 	wantTitles := []string{
-		"Test · Builder/agent//", "Test · Judge/review/read-only/", "Test · Glue/review/read-only/claude",
-		"Test · Judge/review/read-only/", "Test · Glue/review/read-only/claude",
+		"Test · Builder/agent//", "Test · Judge/review//", "Test · Glue/review//claude",
+		"Test · Judge/review//", "Test · Glue/review//claude",
 	}
 	slices.Sort(titles)
 	slices.Sort(wantTitles)

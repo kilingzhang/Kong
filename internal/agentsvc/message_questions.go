@@ -42,11 +42,18 @@ func (s *Service) OpenMessageQuestion(req agentproto.PendingRequest) {
 		req.CreatedAt = s.currentTime().UnixMilli()
 	}
 	s.reqs.reqMu.Lock()
+	open := s.reqs.pendingReqs[req.ID] != nil
+	s.reqs.reqMu.Unlock()
+	if open {
+		return
+	}
+	settled := s.tellLead(&req)
+	s.reqs.reqMu.Lock()
 	if s.reqs.reqClosed || s.reqs.pendingReqs[req.ID] != nil {
 		s.reqs.reqMu.Unlock()
 		return
 	}
-	s.reqs.pendingReqs[req.ID] = &pendingRequestEntry{req: req, byMessage: true}
+	s.reqs.pendingReqs[req.ID] = &pendingRequestEntry{req: req, byMessage: true, settled: settled}
 	s.reqs.reqMu.Unlock()
 	s.saveMessageQuestions()
 	shown := clonePendingRequest(req)
@@ -71,7 +78,7 @@ func (s *Service) answerMessageQuestion(ctx context.Context, req agentproto.Pend
 	s.saveMessageQuestions()
 	s.emitEvent(agentproto.SessionEvent{
 		Type: "request_resolved", SessionID: req.SessionID, ThreadID: req.ThreadID, TurnID: req.TurnID, ItemID: req.ItemID,
-		RequestID: req.ID, RequestKind: req.Kind, Outcome: outcome, HandlerAttribution: "user",
+		RequestID: req.ID, RequestKind: req.Kind, Outcome: outcome, HandlerAttribution: firstNonEmptyString(normalizeHandlerAttribution(d.HandlerAttribution), "user"),
 	})
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 	if text == "" {
@@ -114,6 +121,9 @@ func (s *Service) dropMessageQuestions(sessionID string) {
 	for id, entry := range s.reqs.pendingReqs {
 		if entry.byMessage && entry.req.SessionID == sessionID {
 			delete(s.reqs.pendingReqs, id)
+			if entry.settled != nil {
+				defer entry.settled()
+			}
 			dropped = append(dropped, entry.req)
 		}
 	}

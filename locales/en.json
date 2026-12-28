@@ -2008,7 +2008,7 @@
   "agentReqFieldPlaceholder": "Enter value…",
   "agentReqSecretPlaceholder": "Enter secret value…",
   "agentReqOpenURL": "Open link",
-  "agentReqForwardedDispatcher": "Forwarded to Dispatcher",
+  "agentReqForwardedDispatcher": "Passed to Lead Chat",
   "agentReqOutcomeAccepted": "Approved",
   "agentReqOutcomeAcceptedSession": "Approved for session",
   "agentReqOutcomeDeclined": "Declined",
@@ -2129,7 +2129,7 @@
   },
   "agentTurnStallContinueButton": "Keep waiting (+30m)",
   "agentReqAttrByUser": "by you",
-  "agentReqAttrByDispatcher": "by Dispatcher",
+  "agentReqAttrByDispatcher": "by Lead Chat",
   "agentSidebarPendingBadge": "{count} pending",
   "@agentSidebarPendingBadge": {
     "placeholders": {
@@ -8345,6 +8345,14 @@
   },
   "sysNotifSessionHandoffFmt": "Handed off from “{title}”",
   "@sysNotifSessionHandoffFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sysNotifSessionWaitsFmt": "“{title}” is waiting for an answer",
+  "@sysNotifSessionWaitsFmt": {
     "placeholders": {
       "title": {
         "type": "String"

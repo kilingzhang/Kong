@@ -208,6 +208,8 @@ func (s *Service) peerNoteHandler(kind string) peerNoteHandler {
 		return noteHandler(s.applyProjectRemoved)
 	case agentproto.PeerNoteAskAnswered:
 		return noteHandler(s.applyAskAnswered)
+	case agentproto.PeerNoteSessionWaits:
+		return noteHandler(s.applySessionWaits)
 	case agentproto.PeerNoteWorkEnded:
 		return noteHandler(s.applyWorkEnded)
 	case agentproto.PeerNoteWorkProgress:

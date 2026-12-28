@@ -100,6 +100,9 @@ type providerSessionPool struct {
 }
 
 type pendingRequestStore struct {
+	// forLeads is what the chats here are about to be told of the requests of
+	// the chats they lead (lead.go).
+	forLeads    leadNotices
 	reqMu       sync.Mutex
 	reqClosed   bool
 	pendingReqs map[string]*pendingRequestEntry

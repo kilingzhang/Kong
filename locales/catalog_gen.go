@@ -10948,11 +10948,11 @@ func (msgs Messages) AgentReqOpenURL() string {
 	return Catalog.Format(msgs.locale, "agentReqOpenURL", nil)
 }
 
-// AgentReqForwardedDispatcher says "Forwarded to Dispatcher"
+// AgentReqForwardedDispatcher says "Passed to Lead Chat"
 // in the language the app shows.
 func AgentReqForwardedDispatcher() string { return In(i18n.Locale()).AgentReqForwardedDispatcher() }
 
-// AgentReqForwardedDispatcher says "Forwarded to Dispatcher"
+// AgentReqForwardedDispatcher says "Passed to Lead Chat"
 // in the language of msgs.
 func (msgs Messages) AgentReqForwardedDispatcher() string {
 	return Catalog.Format(msgs.locale, "agentReqForwardedDispatcher", nil)
@@ -11338,11 +11338,11 @@ func (msgs Messages) AgentReqAttrByUser() string {
 	return Catalog.Format(msgs.locale, "agentReqAttrByUser", nil)
 }
 
-// AgentReqAttrByDispatcher says "by Dispatcher"
+// AgentReqAttrByDispatcher says "by Lead Chat"
 // in the language the app shows.
 func AgentReqAttrByDispatcher() string { return In(i18n.Locale()).AgentReqAttrByDispatcher() }
 
-// AgentReqAttrByDispatcher says "by Dispatcher"
+// AgentReqAttrByDispatcher says "by Lead Chat"
 // in the language of msgs.
 func (msgs Messages) AgentReqAttrByDispatcher() string {
 	return Catalog.Format(msgs.locale, "agentReqAttrByDispatcher", nil)
@@ -44482,6 +44482,18 @@ func SysNotifSessionHandoffFmt(title string) string {
 // in the language of msgs.
 func (msgs Messages) SysNotifSessionHandoffFmt(title string) string {
 	return Catalog.Format(msgs.locale, "sysNotifSessionHandoffFmt", map[string]any{"title": title})
+}
+
+// SysNotifSessionWaitsFmt says "“{title}” is waiting for an answer"
+// in the language the app shows.
+func SysNotifSessionWaitsFmt(title string) string {
+	return In(i18n.Locale()).SysNotifSessionWaitsFmt(title)
+}
+
+// SysNotifSessionWaitsFmt says "“{title}” is waiting for an answer"
+// in the language of msgs.
+func (msgs Messages) SysNotifSessionWaitsFmt(title string) string {
+	return Catalog.Format(msgs.locale, "sysNotifSessionWaitsFmt", map[string]any{"title": title})
 }
 
 // SysNotifSessionMessageFmt says "Message from “{title}”"

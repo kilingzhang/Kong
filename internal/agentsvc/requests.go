@@ -29,6 +29,8 @@ type pendingRequestEntry struct {
 	// byMessage marks a question the agent asked without waiting
 	// (message_questions.go). Its answer goes out as the user's message.
 	byMessage bool
+	// settled takes back what the leading chat was told of such a question.
+	settled func()
 }
 
 func (e *pendingRequestEntry) cancel() {
@@ -290,6 +292,7 @@ func (s *Service) waitPendingRequest(
 		return autoResp, nil
 	}
 
+	defer s.tellLead(&req)()
 	entry := &pendingRequestEntry{
 		req:      clonePendingRequest(req),
 		replyCh:  make(chan requestReply, 1),
@@ -400,6 +403,9 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 		delete(s.reqs.pendingReqs, reqID)
 		req := clonePendingRequest(entry.req)
 		s.reqs.reqMu.Unlock()
+		if entry.settled != nil {
+			entry.settled()
+		}
 		return s.answerMessageQuestion(ctx, req, decision)
 	}
 	if entry.req.Parked {

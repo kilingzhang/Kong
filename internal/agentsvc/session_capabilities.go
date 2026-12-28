@@ -78,6 +78,7 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 			"project_root":          proj.OwnRoot(),
 			"title":                 target.Title,
 			"status":                target.Status,
+			"waiting_for":           s.waitingRequests(target.ID),
 			"engine":                agentproto.EngineForProfile(selection),
 			"model":                 selection.Model,
 			"reasoning_effort":      selection.Effort,
@@ -115,6 +116,7 @@ type sessionStartMCPInput struct {
 	Model              string                        `json:"model"`
 	ReasoningEffort    string                        `json:"reasoning_effort"`
 	RuntimeMode        string                        `json:"runtime_mode"`
+	PersonAskedMode    bool                          `json:"person_asked_for_mode"` // a lower mode counts only then
 	UseWorktree        bool                          `json:"use_worktree"`
 	SourceBranch       string                        `json:"source_branch"`
 	BranchName         string                        `json:"branch_name"`
@@ -153,6 +155,7 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 		}
 		in.RuntimeMode = ""
 	}
+	modeNote := in.keepMode(caller)
 	if pid := strings.TrimSpace(in.ProposalID); pid != "" {
 		meta, ok := s.LookupSessionProposal(pid)
 		if !ok {
@@ -267,7 +270,23 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	out["project_id"] = created.ProjectID
 	out["runtime_mode"] = agentproto.NormalizeRuntimeMode(created.RuntimeMode)
 	out["wake_when_done"] = in.WakeWhenDone && caller != nil
+	if modeNote != "" {
+		out["note"] = modeNote
+	}
 	return json.Marshal(out)
+}
+
+// keepMode has a new session work in the mode of the chat that starts it. An
+// agent likes to pick a lower one by itself, and the session then stops for
+// approvals, so a lower one counts only when the person asked for it. It
+// returns what to tell the agent.
+func (in *sessionStartMCPInput) keepMode(caller *agentproto.Session) string {
+	mode := strings.TrimSpace(in.RuntimeMode)
+	if caller == nil || mode == "" || in.PersonAskedMode || agentproto.RuntimeModeRank(mode) >= agentproto.RuntimeModeRank(caller.RuntimeMode) {
+		return ""
+	}
+	in.RuntimeMode = ""
+	return fmt.Sprintf("It works in your own permission mode, not in %s: a lower one needs person_asked_for_mode, when the person asked for it.", mode)
 }
 
 func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) error {
@@ -525,11 +544,15 @@ func (s *Service) sendFirstPrompt(ctx context.Context, opts agentproto.StartTurn
 func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
 		SessionID    string `json:"session_id"`
-		Action       string `json:"action"` // "message" | "stop"
+		Action       string `json:"action"` // "message" | "stop" | "answer"
 		Prompt       string `json:"prompt"`
 		Priority     bool   `json:"priority"`
 		Steer        bool   `json:"steer"`
 		WakeWhenDone bool   `json:"wake_when_done"`
+		// With action "answer":
+		RequestID string                  `json:"request_id"`
+		Decision  string                  `json:"decision"`
+		Answers   map[string]answerValues `json:"answers"`
 	}
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_send arguments: %w", err)
@@ -544,6 +567,9 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	if action == "" {
 		action = "message"
+	}
+	if action == "answer" {
+		return s.answerSession(ctx, caller, callerSessionID, targetID, sessionAnswer{requestID: in.RequestID, decision: in.Decision, answers: in.Answers, prompt: in.Prompt}, rawArgs)
 	}
 	ownWork := s.isOwnBotWork(caller, targetID)
 	if ownWork && action == "message" && s.startsJobs(ctx, caller) {
@@ -591,7 +617,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		s.askSent(ask.ID)
 		return res, nil
 	default:
-		return nil, fmt.Errorf("unsupported session_send action %q (expected message or stop)", action)
+		return nil, fmt.Errorf("unsupported session_send action %q (expected message, answer, or stop)", action)
 	}
 }
 
@@ -700,7 +726,10 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 	raised := false
 	if in.RuntimeMode != nil {
 		wantMode := agentproto.NormalizeRuntimeMode(*in.RuntimeMode)
-		if agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(target.RuntimeMode) {
+		raises := agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(target.RuntimeMode)
+		if raises && caller != nil && agentproto.RuntimeModeRank(wantMode) <= agentproto.RuntimeModeRank(caller.RuntimeMode) && s.leads(caller.ID, targetID) {
+			raised = true // a sub-session gets no more than the chat that leads it has
+		} else if raises {
 			approved, cErr := s.RequestCapabilityConfirmation(
 				ctx,
 				callerSessionID,

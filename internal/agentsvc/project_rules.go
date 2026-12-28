@@ -340,6 +340,17 @@ func SafeCommand(goos, command string) bool {
 			}
 			continue
 		}
+		// Where Git looks, and that it does not page, changes nothing.
+		for len(words) > 2 && (words[1] == "-C" || words[1] == "--no-pager") {
+			drop := 1
+			if words[1] == "-C" {
+				drop = 2
+			}
+			words = append([]string{"git"}, words[1+drop:]...)
+		}
+		if listsBranches(words) {
+			continue
+		}
 		if len(words) < 2 || !slices.Contains(safeGit, words[1]) || slices.ContainsFunc(words[2:], func(word string) bool {
 			return strings.HasPrefix(word, "--output") || word == "--ext-diff" || word == "--textconv" || strings.HasPrefix(word, "-O")
 		}) {
@@ -347,6 +358,14 @@ func SafeCommand(goos, command string) bool {
 		}
 	}
 	return true
+}
+
+// listsBranches reports a "git branch" that only lists. Any other word may name
+// a branch to make, move or delete.
+func listsBranches(words []string) bool {
+	return len(words) >= 2 && words[1] == "branch" && !slices.ContainsFunc(words[2:], func(word string) bool {
+		return !slices.Contains([]string{"-a", "--all", "-r", "--remotes", "-v", "-vv", "-av", "-avv", "-rv", "--list", "--show-current", "--no-color"}, word)
+	})
 }
 
 // atMount rewrites a rule about files, whose path starts at the project, to one

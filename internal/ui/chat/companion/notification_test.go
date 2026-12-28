@@ -452,3 +452,36 @@ func TestSystemEventNotificationLabelNamesTheWorkflow(t *testing.T) {
 		t.Fatalf("label=%q badge=%q", label, badge)
 	}
 }
+
+// A sub-session that stopped for an approval has not ended, and the row says so.
+func TestNotificationRowSaysASessionWaits(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans"} {
+		tx := locales.In(lang)
+		ctrl := NewController(nil)
+		tester := ui.NewTester(func(c *ui.Context) {
+			p := kit.Colors(c.Theme().Dark)
+			ui.Column(c.Key("waits")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+				ctrl.RenderNotificationRow(c, NotificationRowArgs{
+					Theme: c.Theme(), Palette: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx, BlockID: "blk-waits",
+					Item: &RenderItem{ItemKey: "waits-1", Source: agentproto.TurnItemSourceSessionWake, Status: agentproto.SubagentStatusWaiting,
+						Text: "Review 1 of 5: parser", Cwd: "It wants to run a command.", Query: "sess-1", Output: "Command: git status"},
+					OnOpenSession: func(string) {},
+				})
+			})
+		}, 680, 90)
+		tester.Frame()
+		if want := tx.SysNotifSessionWaitsFmt("Review 1 of 5: parser"); !tester.HasText(want) {
+			t.Errorf("the row lacks %q: %v", want, tester.Texts())
+		}
+		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+			f, err := os.Create(filepath.Join(dir, "waits-"+lang+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, tester.Image()); err != nil {
+				t.Error(err)
+			}
+			_ = f.Close()
+		}
+	}
+}

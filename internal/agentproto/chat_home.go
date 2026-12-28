@@ -361,6 +361,9 @@ const (
 	PeerNoteProjectRemoved = "project_removed"
 	// PeerNoteAskAnswered brings an answer to the chat that asked.
 	PeerNoteAskAnswered = "ask_answered"
+	// PeerNoteSessionWaits tells a chat that one it started waits for an
+	// approval or an answer, or no longer does.
+	PeerNoteSessionWaits = "session_waits"
 	// PeerNoteWorkEnded tells the chat that started work how it ended.
 	PeerNoteWorkEnded = "work_ended"
 	// PeerNoteWorkProgress brings what work of a Bot has reached to its chat.
@@ -418,6 +421,17 @@ type LentAsk struct {
 	Tree  string `json:"tree"`
 	Lent  int    `json:"lent"` // how many asks the answerer may still make
 	Check bool   `json:"check,omitempty"`
+}
+
+// SessionWaits tells the chat that leads another one what that one waits for.
+type SessionWaits struct {
+	Lead      string `json:"lead"` // the chat to tell
+	SessionID string `json:"session_id"`
+	RequestID string `json:"request_id"`
+	Title     string `json:"title,omitempty"`
+	Text      string `json:"text,omitempty"`
+	// Settled tells that the request is no longer open.
+	Settled bool `json:"settled,omitempty"`
 }
 
 // WorkEnded tells a chat that work it started on another computer, and wanted

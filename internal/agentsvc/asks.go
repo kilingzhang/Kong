@@ -697,6 +697,13 @@ func cutAnswer(text, sessionID string) string {
 
 // deliverAskWake wakes the asker, now or after its current turn.
 func (s *Service) deliverAskWake(askerID, prompt string) {
+	s.deliverToChat(askerID, prompt, false)
+}
+
+// deliverToChat brings a notice to a chat that rests, or to one at work after
+// its turn. With steer it joins the running turn instead, unless that turn
+// itself waits for the user.
+func (s *Service) deliverToChat(askerID, prompt string, steer bool) {
 	if s.closed.Load() {
 		return
 	}
@@ -714,7 +721,12 @@ func (s *Service) deliverAskWake(askerID, prompt string) {
 			if asker, _, ok := s.store.FindSession(askerID); !ok || asker.ArchivedAt != nil {
 				return
 			}
-			_, _, _, _, err := s.deliverSystemEventTurn(ctx, askerID, prompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip}, false, nil)
+			_, eventID, _, _, err := s.deliverSystemEventTurn(ctx, askerID, prompt, agentproto.TurnOptions{Translation: agentproto.TranslationSkip}, false, nil)
+			if err == nil && steer && eventID != "" && !s.WaitsOnUser(askerID) {
+				if _, sErr := s.SteerQueuedTurn(ctx, askerID, eventID); sErr != nil {
+					s.diagEvent("agent", "notice.steer_failed", map[string]any{"session_id": askerID, "error": sErr.Error()})
+				}
+			}
 			if err == nil || errors.Is(err, ErrSessionNotFound) {
 				return
 			}

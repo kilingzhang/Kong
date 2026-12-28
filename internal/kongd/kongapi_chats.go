@@ -17,7 +17,7 @@ import (
 // signing in and out, and adding or removing devices. A Bot has rules of its
 // own (docs/specs/bots.md 9).
 var kongAPIUserOnly = map[string]string{
-	"agent.request.respond":  "only the user answers questions and approvals",
+	"agent.request.respond":  "use session_send with action answer, for the sessions you started",
 	"agent.turn.start":       "that writes as the user; use session_send",
 	"agent.turn.enqueue":     "that writes as the user; use session_send",
 	"agent.turn.steer":       "that writes as the user; use session_send",

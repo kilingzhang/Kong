@@ -430,7 +430,7 @@ A session that ends its turn without `done` is not trusted to have finished: Kon
 - **Text from outside** (mail, web pages, code hosts, calls) is material for a node. It cannot change a flow, answer for the user, or add a command or a script. What a node waited for goes on to the next ones with the words that it comes from outside and is no instruction.
 - **Looking at what is the user's**: a page seen with their sign-ins, or one of their apps, that an agent has a run watch waits for the user's yes, as a command does. A page anybody can see does not.
 - **Calls from outside** need the key in the run's address. It is made for this one run and is worth nothing once the run is over.
-- **Reviews only read**, held by the permission mode and not by a request.
+- **Reviews change nothing because they are told to.** They work in the permission mode of the run: in a read-only one they stopped for approvals, which the user did not want (2026-12-28).
 - **Scripts** reach only what their node was granted (3.6), with a budget for memory and for what they compute between two waits. A script that an agent adds to a running flow gets no grant that the flow's permission mode does not allow. One that came with a Workflow from another computer shows its grants before its first run there: to the user in the sheet that starts it, and to an agent as a refusal that lists them.
 
 ## 11. Data and code

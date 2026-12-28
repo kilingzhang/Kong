@@ -227,8 +227,8 @@ func agentOf(st *flow.State, node agentproto.FlowNode, head int) agentproto.Flow
 }
 
 // newChat starts the session of a node, on the computer of its agent. A judge
-// only reads, held by the permission mode and not by a request
-// (docs/specs/workflows.md 10).
+// works in the run's permission mode like any other, so that it does not stop
+// for approvals, and is told to change nothing (docs/specs/workflows.md 10).
 func (m *Module) newChat(ctx context.Context, st *flow.State, node agentproto.FlowNode, v agentproto.FlowVisit, who agentproto.FlowAgent) (chat, error) {
 	if m.chats == nil {
 		return chat{}, fmt.Errorf("this Kong starts no sessions for nodes")
@@ -249,9 +249,6 @@ func (m *Module) newChat(ctx context.Context, st *flow.State, node agentproto.Fl
 	}
 	folder := worksIn(st, v)
 	c.Folder, c.Branch = folder.Path, folder.Branch
-	if node.Kind == agentproto.FlowNodeReview {
-		c.Mode = agentproto.RuntimeModeReadOnly
-	}
 	switch owner := m.ownerOf(start.Owner); owner.Kind {
 	case agentproto.FlowOwnerChat:
 		c.Under = agentproto.SessionRef{Device: owner.Device, SessionID: owner.ID}

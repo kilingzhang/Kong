@@ -5,9 +5,11 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +44,12 @@ func TestABotsHiveOnAnotherComputer(t *testing.T) {
 		}})
 	}
 
+	// Being linked is not enough: the list of projects comes a moment later.
+	eventually(t, "the project in the lists of the bot's computer", func() bool {
+		return slices.ContainsFunc(p.chat.transports.peerHub.sessionComputers(), func(c agentsvc.SessionComputer) bool {
+			return slices.ContainsFunc(c.Projects, func(proj agentproto.Project) bool { return proj.ID == p.projectID })
+		})
+	})
 	// The computer of the project has a say in it.
 	if _, err := p.project.agent.SetBotComputerAccess(agentproto.BotsNever); err != nil {
 		t.Fatal(err)

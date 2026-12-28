@@ -18,6 +18,7 @@ type sessionListEntry struct {
 	ProjectID          string `json:"project_id"`
 	Title              string `json:"title"`
 	Status             string `json:"status"`
+	WaitingFor         string `json:"waiting_for,omitempty"` // "approval" | "question"
 	Engine             string `json:"engine"`
 	Model              string `json:"model,omitempty"`
 	ReasoningEffort    string `json:"reasoning_effort,omitempty"`
@@ -136,6 +137,7 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 			ProjectID:          sess.ProjectID,
 			Title:              sess.Title,
 			Status:             sess.Status,
+			WaitingFor:         waitsForWord(sess.Session),
 			Engine:             agentproto.EngineForProfile(selection),
 			Model:              selection.Model,
 			ReasoningEffort:    selection.Effort,

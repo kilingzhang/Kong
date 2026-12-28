@@ -30,7 +30,7 @@ type NodeChat struct {
 	// Folder is where the run works.
 	Folder string
 	Branch string
-	// Mode is the permission mode. A judge only reads.
+	// Mode is the permission mode of the run.
 	Mode string
 	// Who is the agent it runs on; an empty one is the project's last choice.
 	// At is the other computer that runs it, "" for this one.

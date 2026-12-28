@@ -336,3 +336,41 @@ func TestAgentsChangeAndDeleteChatsOnOtherComputers(t *testing.T) {
 		t.Fatal("the chat here is still there")
 	}
 }
+
+func TestALeadSettlesWhatItsChatElsewhereWaitsFor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	p := newChatHomePair(t, ctx)
+	lead := p.local(t, "Lead", agentproto.RuntimeModeFullAccess)
+	out, err := p.project.call(t, ctx, lead.ID, ctrlmcp.ToolSessionStart, map[string]any{"title": "Helper", "prompt": "look", "server_id": p.chat.hostID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, _ := out["session_id"].(string)
+	p.project.holds(t, helper)
+	eventually(t, "the helper to rest", func() bool { return p.chat.idle(helper) })
+
+	heard := make(chan any, 1)
+	go func() {
+		resp, _ := p.chat.agent.WaitPendingRequest(ctx, agentproto.PendingRequest{
+			ID: "req-far", SessionID: helper, Kind: agentproto.PendingRequestCommandExecution, Command: "make release",
+		}, "", func(d agentproto.RequestDecision) (any, string, error) { return d.Action, "accepted", nil })
+		heard <- resp
+	}()
+	eventually(t, "the lead to be told", func() bool {
+		return strings.Contains(p.project.history(t, ctx, lead.ID), "make release")
+	})
+	if _, err := p.project.call(t, ctx, lead.ID, ctrlmcp.ToolSessionSend, map[string]any{
+		"session_id": helper, "action": "answer", "request_id": "req-far", "decision": "allow",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-heard:
+		if got != "accept" {
+			t.Fatalf("the helper heard %v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("the helper still waits")
+	}
+}
