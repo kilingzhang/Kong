@@ -187,13 +187,7 @@ func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales
 		}
 		choices := devicePlacementChoices(tx, state, d.cards, options)
 		if !sheet {
-			shadow := ui.RGBA(15, 15, 22, 0.14)
-			if c.Theme().Dark {
-				shadow = ui.RGBA(0, 0, 0, 0.44)
-			}
-			panel.Column().Clip().Width(332).Padding(0).Gap(0).Radius(10).
-				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).Shadow(0, 10, 28, -2, shadow).
-				AttachEdgeMargin(10).Label(tx.RunElsewhereTitle())
+			StylePickerPanel(c, panel, surf, tx.RunElsewhereTitle(), 332)
 			// The title, a line for each device, and Let Kong Pick.
 			PlacePickerPanel(c, panel, anchor, min(320, max(240, 78+34*float32(len(choices)))))
 		}
@@ -225,19 +219,6 @@ func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales
 			d.done(c)
 		}
 	})
-}
-
-// PlacePickerPanel puts a picker's panel under its control, where it leaves
-// the message in view, or above it when less than least of it would fit there.
-func PlacePickerPanel(c *ui.Context, panel, anchor ui.Element, least float32) {
-	const full, edge = float32(440), float32(18)
-	_, winH := c.Size()
-	at := anchor.LayoutBounds()
-	if below := winH - at.Y - at.H - edge; below >= least {
-		panel.MaxHeight(min(full, below)).Margin(6, 0, 0, 0).AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart)
-		return
-	}
-	panel.MaxHeight(min(full, max(least, at.Y-edge))).Margin(0, 0, 6, 0).AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart)
 }
 
 func (d placementPen) title(c *ui.Context) {

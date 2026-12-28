@@ -48,6 +48,7 @@ type FlowDraft struct {
 	// Page says that the box stands on the Workflow page, which picks the
 	// Workflow.
 	Page bool
+	menu flowMenuState
 }
 
 // composerFlow says whether the next message of a message box starts a
@@ -212,6 +213,8 @@ func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderC
 		switch {
 		case btn.Pressed():
 			tile.Background(p.Pressed)
+		case on && pv.Flow.menu.open:
+			tile.Background(p.Accent.Alpha(.22))
 		case on:
 			tile.Background(p.Accent.Alpha(.14))
 		case kit.TouchHover(c, btn):
@@ -232,35 +235,15 @@ func (a *Controller) renderComposerFlowToggle(c *ui.Context, fc *composerRenderC
 		})
 	})
 	if on {
-		a.Host.AttachAdaptiveMenuButton(c, p, btn, "composer-flow-menu-"+blk.ID, tx.FlowTitle(), a.flowMenu(fc))
+		btn.Role(ui.RolePopUpButton).Expanded(pv.Flow.menu.open)
+		kit.BindTouchClick(c, btn, func() { a.toggleFlowMenu(c, fc) })
+		a.renderFlowMenu(c, fc, btn)
 		return
 	}
 	kit.BindTouchClick(c, btn, func() {
 		a.Host.TouchHapticSelection(c)
 		a.putFlowOn(blk, pv)
 	})
-}
-
-// flowMenu are the Workflows the message can start, where a chat that goes on
-// has it work, and starting none.
-func (a *Controller) flowMenu(fc *composerRenderCtx) []kit.ActionSheetItem {
-	pv, tx := fc.Pv, fc.Tx
-	var items []kit.ActionSheetItem
-	for _, o := range a.Host.FlowStart().FlowOffers(tx, fc.flow.at) {
-		items = append(items, kit.ActionSheetItem{Label: o.Name, Subtitle: o.About, Checked: o.FlowPick == fc.flow.offer.FlowPick, Run: func() {
-			pv.Flow.Pick = o.FlowPick
-			pv.CompFocus.ComposerHandle.Focus()
-			a.Host.InvalidateAllWindows()
-		}})
-	}
-	items = append(items, kit.ActionSheetItem{Separator: true})
-	if fc.Blk.SessionID != "" && !a.AgentProjectLacksGit(fc.Proj) {
-		items = append(items,
-			kit.ActionSheetItem{Label: tx.FlowBeginFolderOwn(), Checked: !pv.Flow.InProject, Run: func() { pv.Flow.InProject = false }},
-			kit.ActionSheetItem{Label: tx.FlowBeginFolderProject(), Checked: pv.Flow.InProject, Run: func() { pv.Flow.InProject = true }},
-			kit.ActionSheetItem{Separator: true})
-	}
-	return append(items, kit.ActionSheetItem{Label: tx.FlowBoxOff(), Run: func() { a.putFlowOff(pv) }})
 }
 
 // renderComposerFlowNote says why Send waits: the Workflow does not add up, or
@@ -302,9 +285,11 @@ func (a *Controller) renderFlowSteps(c *ui.Context, p kit.Palette, tx locales.Me
 }
 
 // handleComposerFlowKey is what Return and Escape do while the next message
-// starts a Workflow.
+// starts a Workflow. The picker of Workflows has them first while it is open.
 func (a *Controller) handleComposerFlowKey(fc *composerRenderCtx, k ui.TextKey) bool {
 	switch {
+	case k.Mods == 0 && a.handleFlowMenuKey(fc, k.Key):
+		return true
 	case k.Key == ui.KeyEscape:
 		if k.Mods != 0 || fc.Pv.Flow.Page {
 			return false
@@ -374,7 +359,7 @@ func (a *Controller) submitFlow(blk *kit.UIBlock, prompt string) bool {
 }
 
 // placeFlow says where a run works: as the Worktree chip of a new chat has it,
-// and as the menu of the button has it in a chat that goes on.
+// and as the picker of the button has it in a chat that goes on.
 func (a *Controller) placeFlow(begin *agentproto.FlowBegin, blk *kit.UIBlock, pv *PaneView, proj agentproto.Project) {
 	if blk.SessionID != "" {
 		if pv.Flow.InProject {

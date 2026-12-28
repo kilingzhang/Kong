@@ -237,13 +237,7 @@ func (b *basePicker) renderMenu(c *ui.Context, anchor ui.Element) {
 		rows := baseRows(b.previous(), list.Branches, b.CurrentBranch, ps.baseMenu.query)
 		ps.baseMenu.highlight = min(ps.baseMenu.highlight, len(rows)-1)
 		if !sheet {
-			shadow := ui.RGBA(15, 15, 22, 0.14)
-			if b.Theme.Dark {
-				shadow = ui.RGBA(0, 0, 0, 0.44)
-			}
-			panel.Column().Clip().Width(288).Padding(0).Gap(0).Radius(10).
-				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).Shadow(0, 10, 28, -2, shadow).
-				AttachEdgeMargin(10).Label(b.Tx.WtModeReuse())
+			kit.StylePickerPanel(c, panel, surf, b.Tx.WtModeReuse(), 288)
 			kit.PlacePickerPanel(c, panel, anchor, 320)
 			ui.Row(c.Key("wt-on-row-"+b.BlockID)).FillWidth().Height(38).Shrink(0).Padding(0, 14).
 				BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder).Children(func() {

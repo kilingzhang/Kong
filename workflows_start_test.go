@@ -121,10 +121,8 @@ func TestANewChatStartsAWorkflow(t *testing.T) {
 	waitTasks(t, tt, "the box without it", func() bool { return !tt.HasText(tx.FlowWordYouAgree()) })
 	clickNamed(t, tt, ui.RoleButton, tx.FlowTitle())
 	waitTasks(t, tt, "the Workflow again", func() bool { return tt.HasText(tx.FlowWordYouAgree()) })
-	clickNamed(t, tt, ui.RoleMenuButton, tx.FlowWordDevelopment())
-	if err := tt.ChooseMenuItem(tx.FlowWordResearch()); err != nil {
-		t.Fatalf("%v: %v", err, tt.Menu())
-	}
+	clickNamed(t, tt, ui.RolePopUpButton, tx.FlowWordDevelopment())
+	clickNamed(t, tt, ui.RoleButton, tx.FlowWordResearch())
 	waitTasks(t, tt, "the other Workflow", func() bool {
 		return tt.HasText(tx.FlowBoxPlaceholder(tx.FlowWordResearch())) && tt.HasText(tx.FlowWordQuestions())
 	})
