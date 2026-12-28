@@ -46,7 +46,7 @@ func TestLeaseIsReadyWhileFilesChange(t *testing.T) {
 
 	ready := make(chan *leaseWatcher, 1)
 	go func() {
-		lw, err := newLeaseWatcher("att-busy", root, nil)
+		lw, err := newLeaseWatcher("att-busy", root, nil, processWatchBudget())
 		if err != nil {
 			t.Error(err)
 		}

@@ -35,40 +35,117 @@ func newFileNames() fileNames {
 	return fileNames{in: make(map[string]map[string]struct{}), fresh: make(map[string]struct{})}
 }
 
-// noteNames remembers what is in a folder that is watched from now on.
-func (lw *leaseWatcher) noteNames(dir string) {
+// Every name kept here stands for a handle that fsnotify holds open, and so does
+// the folder itself. The budget counts them by these names.
+
+func namesIn(dir string) (map[string]struct{}, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return
+		return nil, err
 	}
 	names := make(map[string]struct{}, len(entries))
 	for _, de := range entries {
 		names[de.Name()] = struct{}{}
 	}
-	lw.mu.Lock()
-	lw.names.in[dir] = names
-	lw.mu.Unlock()
+	return names, nil
 }
 
-// noteName remembers a file that was created.
-func (lw *leaseWatcher) noteName(file string) {
+// handlesOfLocked is how many handles are counted for a folder.
+func (lw *leaseWatcher) handlesOfLocked(dir string) int {
+	if names, ok := lw.names.in[dir]; ok {
+		return len(names) + 1
+	}
+	return 0
+}
+
+// claimFolder takes the handles that watching a folder needs, and returns
+// whether there were enough.
+func (lw *leaseWatcher) claimFolder(dir string) bool {
+	names, err := namesIn(dir)
+	if err != nil {
+		return false
+	}
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	if lw.closed || !lw.budget.folders.take(len(names)+1-lw.handlesOfLocked(dir)) {
+		return false
+	}
+	lw.names.in[dir] = names
+	return true
+}
+
+// noteNames remembers what is in a folder that is watched from now on.
+func (lw *leaseWatcher) noteNames(dir string) {
+	names, err := namesIn(dir)
+	if err != nil {
+		return
+	}
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	if lw.closed {
+		return
+	}
+	lw.budget.folders.add(len(names) + 1 - lw.handlesOfLocked(dir))
+	lw.names.in[dir] = names
+}
+
+// noteName remembers a file that was created. It returns false when its folder
+// takes more handles with it than there are.
+func (lw *leaseWatcher) noteName(file string) bool {
 	dir, name := filepath.Split(file)
 	lw.mu.Lock()
-	if names := lw.names.in[filepath.Clean(dir)]; names != nil {
-		names[name] = struct{}{}
+	defer lw.mu.Unlock()
+	names := lw.names.in[filepath.Clean(dir)]
+	if _, known := names[name]; names == nil || known {
+		return true
 	}
-	lw.mu.Unlock()
+	if !lw.budget.folders.take(1) {
+		return false
+	}
+	names[name] = struct{}{}
+	return true
+}
+
+// nameWentAway forgets a file that is gone. One that was replaced is still there.
+func (lw *leaseWatcher) nameWentAway(file string) {
+	if _, err := os.Lstat(file); err == nil {
+		return
+	}
+	dir, name := filepath.Split(file)
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	names := lw.names.in[filepath.Clean(dir)]
+	if _, known := names[name]; known {
+		delete(names, name)
+		lw.budget.folders.give(1)
+	}
+}
+
+// dropNames forgets the names in a folder and gives back its handles.
+func (lw *leaseWatcher) dropNames(dir string) map[string]struct{} {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	names := lw.names.in[dir]
+	lw.budget.folders.give(lw.handlesOfLocked(dir))
+	delete(lw.names.in, dir)
+	return names
+}
+
+// dropAllNames gives back the handles of a watcher that is closed.
+func (lw *leaseWatcher) dropAllNames() {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	for dir := range lw.names.in {
+		lw.budget.folders.give(lw.handlesOfLocked(dir))
+	}
+	clear(lw.names.in)
 }
 
 // forgetNames ends the watches of the files of folders that are not watched any
 // more.
 func (lw *leaseWatcher) forgetNames(dirs []string) {
 	for _, dir := range dirs {
-		lw.mu.Lock()
-		names := lw.names.in[dir]
-		delete(lw.names.in, dir)
-		lw.mu.Unlock()
-		for name := range names {
+		for name := range lw.dropNames(dir) {
 			_ = lw.watcher.Remove(filepath.Join(dir, name))
 		}
 	}

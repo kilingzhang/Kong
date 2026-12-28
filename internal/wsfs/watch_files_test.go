@@ -17,7 +17,13 @@ import (
 
 func newWatchedLease(t *testing.T, root string) (*LeaseStore, *Lease, kongproto.WSFSAuth, <-chan kongproto.WSFSChangeEvent) {
 	t.Helper()
+	return newWatchedLeaseWithin(t, root, processWatchBudget())
+}
+
+func newWatchedLeaseWithin(t *testing.T, root string, budget *watchBudget) (*LeaseStore, *Lease, kongproto.WSFSAuth, <-chan kongproto.WSFSChangeEvent) {
+	t.Helper()
 	store := NewLeaseStore()
+	store.budget = budget
 	store.SetDisableSleepLock(true)
 	t.Cleanup(store.CloseAll)
 	lease, err := store.CreateLease(CreateLeaseOptions{

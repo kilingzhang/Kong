@@ -94,6 +94,7 @@ type LeaseStore struct {
 	bySession   map[string]string
 	ttl         time.Duration
 	disableLock bool
+	budget      *watchBudget
 }
 
 // NewLeaseStore initializes a Workspace Host file-service lease store.
@@ -102,6 +103,7 @@ func NewLeaseStore() *LeaseStore {
 		byID:      make(map[string]*Lease),
 		bySession: make(map[string]string),
 		ttl:       time.Duration(kongproto.WSFSDefaultLeaseTTLMs) * time.Millisecond,
+		budget:    processWatchBudget(),
 	}
 }
 
@@ -358,7 +360,7 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 		wireExtras = append(wireExtras, cp.WireCopy())
 	}
 
-	watcher, err := newLeaseWatcher(attID, rootPath, watchDirs)
+	watcher, err := newLeaseWatcher(attID, rootPath, watchDirs, s.budget)
 	if err != nil {
 		cleanupExtras()
 		return nil, fmt.Errorf("start fs watcher: %w", err)

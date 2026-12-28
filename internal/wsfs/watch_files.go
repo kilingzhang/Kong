@@ -56,12 +56,18 @@ func (lw *leaseWatcher) watchFile(rel string, info fs.FileInfo) (added bool) {
 		lw.mu.Unlock()
 		return false
 	}
-	lw.files.byPath[path] = lw.files.order.PushFront(path)
+	// Without a handle left, the file takes the place of the one used longest
+	// ago. A lease that has none goes without, as on Windows.
 	oldest := ""
-	if lw.files.order.Len() > maxWatchedFiles {
+	if lw.files.order.Len() >= maxWatchedFiles || !lw.budget.files.take(1) {
+		if lw.files.order.Len() == 0 {
+			lw.mu.Unlock()
+			return false
+		}
 		oldest = lw.files.order.Remove(lw.files.order.Back()).(string)
 		delete(lw.files.byPath, oldest)
 	}
+	lw.files.byPath[path] = lw.files.order.PushFront(path)
 	lw.mu.Unlock()
 	if oldest != "" {
 		_ = lw.watcher.Remove(oldest)
@@ -100,7 +106,16 @@ func (lw *leaseWatcher) unwatchFile(path string) {
 	if elem, ok := lw.files.byPath[path]; ok {
 		lw.files.order.Remove(elem)
 		delete(lw.files.byPath, path)
+		lw.budget.files.give(1)
 	}
+}
+
+// dropAllFiles gives back the handles of a watcher that is closed.
+func (lw *leaseWatcher) dropAllFiles() {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	lw.budget.files.give(lw.files.order.Len())
+	lw.files = newWatchedFiles()
 }
 
 // watchHanded watches a file of the workspace the runner asks for. See
