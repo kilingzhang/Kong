@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -84,6 +85,7 @@ const (
 	composerChipCommand composerTokenChipKind = iota
 	composerChipSkill
 	composerChipMention
+	composerChipTask
 )
 
 type agentComposerTokenChip struct {
@@ -212,7 +214,7 @@ func (a *Controller) renderAgentComposerTokenChips(
 			rects := pv.ComposerChips.Rects[:0]
 			for _, chip := range chips {
 				chipStyle := accentStyle
-				if chip.Kind == composerChipMention {
+				if chip.Kind == composerChipMention || chip.Kind == composerChipTask {
 					chipStyle = mentionStyle
 				}
 				for _, r := range in.TextRangeRects(chip.Start, chip.Start+1) {
@@ -443,6 +445,7 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 			})
 		}
 	}
+	chips = append(chips, a.composerTaskChips(draft)...)
 	for _, chip := range a.agentComposerCommandChips(draft, a.paneExecutionServerID(args.Blk, args.Pv), engine) {
 		chip.Text = string(runes[chip.Start:chip.End])
 		chip.Kind = composerChipCommand
@@ -463,6 +466,25 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 			filtered = append(filtered, chip)
 		}
 		chips = filtered
+	}
+	return chips
+}
+
+// composerTaskChips are the full names of tasks in a draft, as a # writes them:
+// what the sent message shows as links.
+func (a *Controller) composerTaskChips(draft string) (chips []agentComposerTokenChip) {
+	for _, readings := range kit.ScanTextTasks(draft) {
+		for _, at := range readings {
+			name := draft[at.Start:at.End]
+			if _, ok := a.Host.TaskNamed(name); !ok {
+				continue
+			}
+			start := utf8.RuneCountInString(draft[:at.Start])
+			chips = append(chips, agentComposerTokenChip{
+				Start: start, End: start + utf8.RuneCountInString(name), Text: name, Kind: composerChipTask,
+			})
+			break
+		}
 	}
 	return chips
 }

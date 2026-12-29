@@ -7118,11 +7118,11 @@ func (msgs Messages) AgentTurnInterrupted() string {
 	return Catalog.Format(msgs.locale, "agentTurnInterrupted", nil)
 }
 
-// AgentComposerPlaceholder says "Ask anything. @ files, $ skills, / commands"
+// AgentComposerPlaceholder says "Ask anything. @ file, # task, $ skill, / command"
 // in the language the app shows.
 func AgentComposerPlaceholder() string { return In(i18n.Locale()).AgentComposerPlaceholder() }
 
-// AgentComposerPlaceholder says "Ask anything. @ files, $ skills, / commands"
+// AgentComposerPlaceholder says "Ask anything. @ file, # task, $ skill, / command"
 // in the language of msgs.
 func (msgs Messages) AgentComposerPlaceholder() string {
 	return Catalog.Format(msgs.locale, "agentComposerPlaceholder", nil)
@@ -22570,6 +22570,16 @@ func AgentComposerMentionFile() string { return In(i18n.Locale()).AgentComposerM
 // in the language of msgs.
 func (msgs Messages) AgentComposerMentionFile() string {
 	return Catalog.Format(msgs.locale, "agentComposerMentionFile", nil)
+}
+
+// AgentComposerMentionTask says "Mention task (#)"
+// in the language the app shows.
+func AgentComposerMentionTask() string { return In(i18n.Locale()).AgentComposerMentionTask() }
+
+// AgentComposerMentionTask says "Mention task (#)"
+// in the language of msgs.
+func (msgs Messages) AgentComposerMentionTask() string {
+	return Catalog.Format(msgs.locale, "agentComposerMentionTask", nil)
 }
 
 // AgentComposerUseSkill says "Use skill ($)"

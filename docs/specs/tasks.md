@@ -54,9 +54,9 @@ A person sees a task's title and its short name, **number and device name**: `T-
 - **References keep the IDs.** A reference made in Kong shows the current title and short name, and still finds its task after a rename.
 - **A renamed device** shows its new name at once. Kong remembers the earlier names, so a short name in an old commit or message is still understood. A current name wins over an earlier one.
 - **Two devices with one name** are told apart as in the devices list ([devices.md](devices.md) 3).
-- **Typing one**: after an `@` in the message box, two letters of the title or the number find it among the files, and picking it writes the name. Nobody has to type the dot: `T-128 dev-remote` is understood too. `T-128` alone, where several devices have one, offers those to pick from and is never guessed.
+- **Typing one**: a `#` in the message box lists the open tasks at once, those of the chat's project first, and a word of the title or the number narrows them. The `+` of a phone's message box offers it as well. An `@`, which is for files, also finds a task by its number or two letters of its title. Picking a task writes its name, which stands in the box as a card, like a file, and one Backspace takes it away. Nobody has to type the dot: `T-128 dev-remote` is understood too, and so is a `#` written before it. `T-128` alone, where several devices have one, offers those to pick from and is never guessed.
 - **Copied out of Kong** it is the short name and the title: `T-128 · dev-remote Fix the crash at sign-in`.
-- `#123` alone is always GitHub's or GitLab's issue or request, never a Kong task.
+- `#123` left as it was typed is always GitHub's or GitLab's issue or request, never a Kong task. Only picking a task from the list makes it one, and that writes the task's own name in its place. A number that no task has shows no list, so Return sends it.
 
 ### 2.4 State, stage, and activity
 

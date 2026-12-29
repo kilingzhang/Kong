@@ -369,28 +369,43 @@ func TestChangedFilesWithoutATask(t *testing.T) {
 	s.sent(`bind {"session_id":"s-loose"`)
 }
 
-// TestTasksAWordCanMean: a number finds that task first, also a closed one, and
-// a word the open tasks whose title holds it.
+// TestTasksAWordCanMean: a number finds that task first, also a closed one, a
+// word the open tasks whose title holds it, and no word every open task. Those
+// of the chat's project come first.
 func TestTasksAWordCanMean(t *testing.T) {
 	a := sampleTasks()
 	ctl := newController(a)
 	names := func(word string) (out []string) {
-		for _, o := range ctl.Called(tx, word, 4) {
+		for _, o := range ctl.Called(tx, word, nil, 4) {
 			out = append(out, o.Name)
 		}
 		return out
 	}
 	for word, want := range map[string][]string{
 		"T-128": {"T-128 · dev-remote"}, "128": {"T-128 · dev-remote"}, "登录": {"T-128 · dev-remote"},
-		"": nil, "t-": nil, "t": nil, "dev-remote": nil, "闪退": {"T-128 · dev-remote"},
+		"dev-remote": nil, "闪退": {"T-128 · dev-remote"},
 	} {
 		if got := names(word); !slices.Equal(got, want) {
 			t.Errorf("%q can mean %q, want %q", word, got, want)
 		}
 	}
-	twelve := ctl.Called(tx, "12", 4)
+	twelve := ctl.Called(tx, "12", nil, 4)
 	if len(twelve) < 2 || twelve[0].Name != "T-12 · win-pc" || !twelve[0].ByNumber {
 		t.Errorf("12 can mean %+v", twelve)
+	}
+	all := ctl.tasks(tx)
+	open := slices.DeleteFunc(slices.Clone(all), func(t *task) bool { return t.act == actGone || t.over() })
+	for _, none := range []string{"", "t-"} {
+		if got := ctl.Called(tx, none, nil, 100); len(got) != len(open) || got[0].ID != open[0].ID {
+			t.Errorf("%q can mean %+v, want the %d open tasks", none, got, len(open))
+		}
+	}
+	at := slices.IndexFunc(open, func(t *task) bool { return t.Project != nil && !t.Project.SameAs(open[0].Project) })
+	if at < 0 {
+		t.Fatal("the samples have one project")
+	}
+	if got := ctl.Called(tx, "", open[at].Project, 100); len(got) != len(open) || got[0].ID != open[at].ID {
+		t.Errorf("in the project of %q the first is %+v", open[at].Title, got[0])
 	}
 }
 

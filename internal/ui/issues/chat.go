@@ -313,14 +313,15 @@ type Offer struct {
 }
 
 // Called lists the tasks that a word can mean: those with that number, or else
-// the open ones whose title holds it, the last changed first.
-func (ctl *Controller) Called(tx locales.Messages, word string, limit int) []Offer {
+// the open ones whose title holds it, which without a word is every one. Those
+// of project come first, and then the last changed.
+func (ctl *Controller) Called(tx locales.Messages, word string, project *agentproto.IssueProject, limit int) []Offer {
 	word = strings.ToLower(strings.TrimSpace(word))
 	number := strings.TrimPrefix(word, "t-")
-	if len([]rune(word)) < 2 && strings.Trim(word, "0123456789") != "" || number == "" {
-		return nil
+	if number == "" {
+		word = "" // the name of a task begun
 	}
-	numbered := strings.Trim(number, "0123456789") == ""
+	numbered := number != "" && strings.Trim(number, "0123456789") == ""
 	var found []*task
 	for _, t := range ctl.tasks(tx) {
 		switch {
@@ -329,6 +330,10 @@ func (ctl *Controller) Called(tx locales.Messages, word string, limit int) []Off
 			!numbered && !t.over() && strings.Contains(strings.ToLower(t.Title), word):
 			found = append(found, t)
 		}
+	}
+	if own := ctl.sameProject(tx, project); project != nil {
+		here := slices.DeleteFunc(slices.Clone(found), func(t *task) bool { return !own(t) })
+		found = append(here, slices.DeleteFunc(found, own)...)
 	}
 	if numbered {
 		slices.SortStableFunc(found, func(a, b *task) int { return cmp.Compare(a.Number, b.Number) })

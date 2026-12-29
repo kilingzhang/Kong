@@ -99,11 +99,9 @@ func (h *workspaceHost) RenderTaskChip(c *ui.Context, t *ui.Theme, p kit.Palette
 	(&issuesUIHost{a: h.a}).renderChip(c, t, p, blk, paneW, height)
 }
 
-// maxTasksCalled is how many tasks an @ in the message box offers.
-const maxTasksCalled = 4
-
-func (h *chatHost) TasksCalled(word string) (out []chat.TaskOffer) {
-	for _, o := range h.a.issuesUI().Called(h.a.msg(), word, maxTasksCalled) {
+func (h *chatHost) TasksCalled(word, projectID string, limit int) (out []chat.TaskOffer) {
+	project := (&issuesUIHost{a: h.a}).project(projectID)
+	for _, o := range h.a.issuesUI().Called(h.a.msg(), word, project, limit) {
 		out = append(out, chat.TaskOffer(o))
 	}
 	return out

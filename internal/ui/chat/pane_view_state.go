@@ -125,7 +125,7 @@ type composerTriggerMemo struct {
 type paneTriggerSearchState struct {
 	MicDenied            bool
 	MicDeniedMsg         string
-	ComposerTriggerKind  string // "", "@", "$", "/"
+	ComposerTriggerKind  string // "", "@", "#", "$", "/"
 	composerTriggerStart int
 	composerTriggerEnd   int
 	composerTriggerQuery string

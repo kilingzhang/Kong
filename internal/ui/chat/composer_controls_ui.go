@@ -185,6 +185,7 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 			}
 			acts := []plusSheetAction{
 				{Key: "mention", badge: "@", Label: tx.AgentComposerMentionFile(), run: func() { insertTrigger("@") }},
+				{Key: "task", badge: "#", Label: tx.AgentComposerMentionTask(), run: func() { insertTrigger("#") }},
 				{Key: "skill", badge: "$", Label: tx.AgentComposerUseSkill(), run: func() { insertTrigger("$") }},
 				{Key: "slash", badge: "/", Label: tx.AgentComposerSlashCommand(), run: func() { insertTrigger("/") }},
 			}
@@ -233,6 +234,9 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 			menu.Separator()
 			if menu.Item("@  " + tx.AgentComposerMentionFile()).Chosen() {
 				insertTrigger("@")
+			}
+			if menu.Item("#  " + tx.AgentComposerMentionTask()).Chosen() {
+				insertTrigger("#")
 			}
 			if menu.Item("$  " + tx.AgentComposerUseSkill()).Chosen() {
 				insertTrigger("$")

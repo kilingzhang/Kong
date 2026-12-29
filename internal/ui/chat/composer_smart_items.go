@@ -26,7 +26,13 @@ func (a *Controller) BuildAgentComposerPopupItems(args AgentComposerTriggerArgs)
 		if args.HasProj && args.Proj.ID != "" {
 			files = buildAgentComposerFileItems(args.Pv)
 		}
-		return append(a.botAppItems(args, q), withComposerTasks(files, a.Host.TasksCalled(q))...)
+		var tasks []TaskOffer
+		if saysATask(q) {
+			tasks = a.Host.TasksCalled(q, args.Proj.ID, maxTasksAmongFiles)
+		}
+		return append(a.botAppItems(args, q), withComposerTasks(files, tasks)...)
+	case "#":
+		return withComposerTasks(nil, a.Host.TasksCalled(q, args.Proj.ID, maxTasksListed))
 	case "$":
 		return a.buildAgentComposerSkillItems(args, q)
 	case "/":
@@ -36,8 +42,8 @@ func (a *Controller) BuildAgentComposerPopupItems(args AgentComposerTriggerArgs)
 	}
 }
 
-// TaskOffer is a task of the user's as an @ in the message box offers it, and
-// as a link to it shows it.
+// TaskOffer is a task of the user's as a # or an @ in the message box offers it,
+// and as a link to it shows it.
 type TaskOffer struct {
 	ID, Name, Title string
 	// Standing is its stage, or how it ended.
@@ -46,9 +52,22 @@ type TaskOffer struct {
 	ByNumber bool
 }
 
-// filesBeforeTasks is how many files stand above the tasks whose title holds
-// the word, so that these are in view however many files there are.
-const filesBeforeTasks = 5
+const (
+	// maxTasksListed is how many tasks a # lists, and maxTasksAmongFiles how
+	// many an @ puts among the files.
+	maxTasksListed     = 20
+	maxTasksAmongFiles = 4
+	// filesBeforeTasks is how many files stand above the tasks whose title holds
+	// the word, so that these are in view however many files there are.
+	filesBeforeTasks = 5
+)
+
+// saysATask reports whether the word after an @, which finds files first, is
+// enough to look for tasks too: a number, or two letters of a title.
+func saysATask(word string) bool {
+	rest := strings.TrimPrefix(word, "t-")
+	return len([]rune(rest)) > 1 || rest != "" && strings.Trim(rest, "0123456789") == ""
+}
 
 // withComposerTasks puts the tasks among the files a word can mean. A typed
 // number means a task before any file.
@@ -62,7 +81,7 @@ func withComposerTasks(files []AgentComposerPopupItem, tasks []TaskOffer) []Agen
 	}
 	var items []AgentComposerPopupItem
 	for _, t := range tasks {
-		items = append(items, AgentComposerPopupItem{Key: "task-" + t.ID, Kind: "@", Title: t.Title, subtitle: t.Name, task: t})
+		items = append(items, AgentComposerPopupItem{Key: "task-" + t.ID, Kind: "#", Title: t.Title, subtitle: t.Name, task: t})
 	}
 	return slices.Insert(slices.Clone(files), at, items...)
 }

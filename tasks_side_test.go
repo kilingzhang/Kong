@@ -452,6 +452,89 @@ func TestTaskInTheMessageBox(t *testing.T) {
 	}
 }
 
+// TestHashInTheMessageBox: a # lists the open tasks at once, a word after it
+// narrows them, and a #123 that is no task is sent as it was typed.
+func TestHashInTheMessageBox(t *testing.T) {
+	a, _, tt, tx := newTasksTestApp(t)
+	a.chatCtrl().BindWorkspaceSession("sess-1", "")
+	settleTasks(tt)
+	pane := a.chatCtrl().State.Panes[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
+	box := pane.ComposerCardBounds
+	tt.ClickAt(box.X+box.W/2, box.Y+box.H/3)
+	settleTasks(tt)
+	shotTasks(tt, "root-task-hash-placeholder")
+	tt.Type("Go on with #")
+	settleTasks(tt)
+	if !tt.HasText(tx.IssuesTitle()) || !tt.HasText("The phone app closes after signing in") {
+		t.Fatalf("a # lists no tasks; draft %q, texts=%v", pane.Draft, tt.Texts())
+	}
+	shotTasks(tt, "root-task-hash")
+	tt.Type("9999")
+	settleTasks(tt)
+	if pane.TriggerUI.ComposerTriggerKind != "" {
+		t.Fatal("a number that no task has keeps the list open, and Return from sending")
+	}
+	for range "9999" {
+		tt.Key(0, ui.KeyBackspace)
+	}
+	tt.Type("phone")
+	settleTasks(tt)
+	tt.Key(0, ui.KeyEnter)
+	settleTasks(tt)
+	name := agentproto.TaskName(1, (&issuesUIHost{a: a}).DeviceLabel(taskTestDevice))
+	if want := "Go on with " + name + " "; name == "" || pane.Draft != want {
+		t.Fatalf("draft = %q, want %q", pane.Draft, want)
+	}
+	// The name is a card, which one Backspace takes away.
+	if len(pane.ComposerChips.Rects) != 1 {
+		t.Fatalf("the task has %d cards in the message box", len(pane.ComposerChips.Rects))
+	}
+	shotTasks(tt, "root-task-card")
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	settleTasks(tt)
+	if pane.Draft != "Go on with " || len(pane.ComposerChips.Rects) != 0 {
+		t.Fatalf("after Backspace: %q with %d cards", pane.Draft, len(pane.ComposerChips.Rects))
+	}
+}
+
+// TestPhoneNamesATaskFromThePlus: on a phone the + of the message box offers a
+// task next to a file, a skill, and a command, and a finger picks one.
+func TestPhoneNamesATaskFromThePlus(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	serveTasks(t, a, gw, tt)
+	settleTasks(tt)
+	clickNamed(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	settleTasks(tt)
+	press := func(text string) {
+		t.Helper()
+		at, ok := tt.Find(text)
+		if !ok {
+			t.Fatalf("no %q to press; texts=%v", text, tt.Texts())
+		}
+		tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+		settleTasks(tt)
+	}
+	press("Fix the release script")
+	waitTasks(t, tt, "the chat", func() bool { return !a.wsCtrl().NavA.PhoneOnSessionList })
+	pane := a.chatCtrl().State.Panes[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
+	card := pane.ComposerCardBounds
+	tt.ClickAt(card.X+card.W/2, card.Y+card.H/3)
+	settleTasks(tt)
+	shotTasks(tt, "phone-task-placeholder")
+	clickNamed(t, tt, ui.RoleButton, tx.AgentComposerActionsLabel())
+	waitTasks(t, tt, "the sheet of the +", func() bool { return tt.HasText(tx.AgentComposerMentionTask()) })
+	shotTasks(tt, "phone-task-plus")
+	press(tx.AgentComposerMentionTask())
+	waitTasks(t, tt, "the tasks", func() bool { return tt.HasText("The phone app closes after signing in") })
+	shotTasks(tt, "phone-task-hash")
+	press("The phone app closes after signing in")
+	name := agentproto.TaskName(1, (&issuesUIHost{a: a}).DeviceLabel(taskTestDevice))
+	if want := name + " "; name == "" || pane.Draft != want {
+		t.Fatalf("draft = %q, want %q", pane.Draft, want)
+	}
+}
+
 // TestTaskBesideAChat shows a task as a tab next to the chat that works on it.
 func TestTaskBesideAChat(t *testing.T) {
 	a, _, tt, _ := newTasksTestApp(t)

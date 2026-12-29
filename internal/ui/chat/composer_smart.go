@@ -29,7 +29,7 @@ const (
 )
 
 type AgentComposerTrigger struct {
-	Kind  string // "", "@", "$", "/"
+	Kind  string // "", "@", "#", "$", "/"
 	Start int    // rune index in draft
 	End   int    // rune index of caret
 	Query string
@@ -141,7 +141,7 @@ func detectAgentComposerTrigger(draft string, selStart, selEnd int) AgentCompose
 	sigil := runes[start]
 	query := string(runes[start+1 : selStart])
 	switch sigil {
-	case '@', '$':
+	case '@', '#', '$':
 		if start > 0 && !unicode.IsSpace(runes[start-1]) {
 			return AgentComposerTrigger{}
 		}
@@ -157,11 +157,11 @@ func detectAgentComposerTrigger(draft string, selStart, selEnd int) AgentCompose
 		}
 		return trig
 	}
-	// Chinese and Japanese put no space before an @: it starts a mention
+	// Chinese and Japanese put no space before an @ or a #: it starts a mention
 	// wherever a sent message would read one.
 	for at := selStart - 1; at > start; at-- {
-		if runes[at] == '@' && agentTypedMentionBoundary(runes[at-1]) {
-			return AgentComposerTrigger{Kind: "@", Start: at, End: selStart, Query: string(runes[at+1 : selStart])}
+		if (runes[at] == '@' || runes[at] == '#') && agentTypedMentionBoundary(runes[at-1]) {
+			return AgentComposerTrigger{Kind: string(runes[at]), Start: at, End: selStart, Query: string(runes[at+1 : selStart])}
 		}
 	}
 	return AgentComposerTrigger{}
@@ -275,7 +275,7 @@ func (a *Controller) syncAgentComposerTrigger(
 		botsRev = bots.Rev()
 	}
 	issuesRev := uint64(0)
-	if tasks := a.Host.Issues(); tasks != nil && trig.Kind == "@" {
+	if tasks := a.Host.Issues(); tasks != nil && (trig.Kind == "@" || trig.Kind == "#") {
 		issuesRev = tasks.Rev()
 	}
 	var items []AgentComposerPopupItem
@@ -310,8 +310,9 @@ func (a *Controller) syncAgentComposerTrigger(
 		memo.popupSkillsLen = skillsLen
 		memo.popupItems = items
 	}
-	if trig.Kind == "/" && len(items) == 0 {
-		// Unrecognized /command word leaves normal message submission unobstructed.
+	if len(items) == 0 && (trig.Kind == "/" || trig.Kind == "#" && trig.Query != "") {
+		// A word that is no command, and a #123 or #tag that is no task, leave
+		// normal message submission unobstructed.
 		pv.TriggerUI.ComposerTriggerKind = ""
 		pv.TriggerUI.composerTriggerIdx = 0
 		return AgentComposerTrigger{}, nil
@@ -333,11 +334,6 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 		args.Pv, args.Trig, args.Item, args.fromKey
 	switch item.Kind {
 	case "@":
-		if item.task.ID != "" {
-			// The name alone is what a sent message is read for.
-			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: item.task.Name + " "}
-			break
-		}
 		if item.app.ID != "" {
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: "@" + item.app.Name + " "}
 			break
@@ -364,6 +360,9 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 				Path: mentionPath,
 			})
 		}
+	case "#":
+		// The name alone is what a sent message is read for.
+		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: item.task.Name + " "}
 	case "$":
 		text := "$" + item.skill.Name + " "
 		if agentComposerDraftHasSkill(pv.Draft, item.skill.Name, trig.Start, trig.End) {
@@ -517,6 +516,8 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 			header, emptyMsg = tx.BotsMentionHeader(), tx.BotsMentionEmpty()
 		}
 		switch trig.Kind {
+		case "#":
+			header, emptyMsg = tx.IssuesTitle(), tx.IssuesNoneOpen()
 		case "$":
 			header = tx.AgentSkillHeader()
 			emptyMsg = tx.AgentSkillEmpty()
@@ -638,8 +639,12 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 	}
 }
 
-// renderComposerPopupItem draws what an @, $, or / popup row offers.
+// renderComposerPopupItem draws what an @, #, $, or / popup row offers.
 func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones, it AgentComposerPopupItem, selected bool) {
+	iconCol := tones.Secondary
+	if selected {
+		iconCol = p.Accent
+	}
 	switch it.Kind {
 	case "@":
 		if it.app.ID != "" {
@@ -648,18 +653,12 @@ func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones,
 			ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			break
 		}
-		iconCol := tones.Secondary
-		if selected {
-			iconCol = p.Accent
-		}
-		if it.task.ID != "" {
-			kit.TaskIcon.StandardView(c, iconCol).Shrink(0)
-			ui.Text(c, it.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Shrink(0)
-			break
-		}
 		AgentComposerFileIcon(it.fileHit.Path).StandardView(c, iconCol).Shrink(0)
 		renderAgentHighlightedFilePath(c, p, tones, it.Title, it.indices)
+	case "#":
+		kit.TaskIcon.StandardView(c, iconCol).Shrink(0)
+		ui.Text(c, it.Title).FontSize(kit.FontBody).FontWeight(kit.WeightMedium).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Text(c, it.subtitle).FontSize(kit.FontLabel).TextColor(tones.Secondary).SingleLine().Shrink(0)
 	case "$":
 		ui.Box(c).Padding(1, 5).Radius(5).Shrink(0).
 			Background(p.Accent.Alpha(0.12)).Children(func() {

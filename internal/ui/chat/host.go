@@ -144,8 +144,10 @@ type SubsystemHost interface {
 	// to the page with it, or as the page was for "".
 	ShownFlow() string
 	ShowWorkflowsPage(place string)
-	// TasksCalled are the tasks that a word after an @ can mean.
-	TasksCalled(word string) []TaskOffer
+	// TasksCalled are at most limit tasks that a word after a # or an @ can
+	// mean, those of the project before others of its kind. No word means every
+	// open task.
+	TasksCalled(word, projectID string, limit int) []TaskOffer
 	// TaskNamed is the address of the task that text names in full, as in
 	// "T-128 · dev-remote", and TaskAt the task at such an address, when it is
 	// there. OpenTask shows it beside the chat of a block, or says that it cannot.

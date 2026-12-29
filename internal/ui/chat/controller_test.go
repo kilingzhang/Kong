@@ -89,10 +89,17 @@ func (h *fakeChatHost) ShownFlow() string                                 { retu
 func (h *fakeChatHost) ShowWorkflowsPage(string)                          {}
 func (h *fakeChatHost) ShowTasksPage(string)                              {}
 func (h *fakeChatHost) TaskStepActs(string, TaskStep) (open, undo func()) { return nil, nil }
-func (h *fakeChatHost) TasksCalled(string) []TaskOffer                    { return h.tasks }
-func (h *fakeChatHost) TaskNamed(string) (string, bool)                   { return "", false }
-func (h *fakeChatHost) TaskAt(string) (TaskOffer, bool)                   { return TaskOffer{}, false }
-func (h *fakeChatHost) OpenTask(string, string)                           {}
+func (h *fakeChatHost) TasksCalled(string, string, int) []TaskOffer       { return h.tasks }
+func (h *fakeChatHost) TaskNamed(text string) (string, bool) {
+	for _, t := range h.tasks {
+		if t.Name == text {
+			return "kong://task/device/" + t.ID, true
+		}
+	}
+	return "", false
+}
+func (h *fakeChatHost) TaskAt(string) (TaskOffer, bool) { return TaskOffer{}, false }
+func (h *fakeChatHost) OpenTask(string, string)         {}
 func (h *fakeChatHost) RenderDraftTask(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, float32) {
 }
 func (h *fakeChatHost) RenderFlowLine(*ui.Context, *ui.Theme, kit.Palette, *kit.UIBlock, agentproto.Session, float32) {
