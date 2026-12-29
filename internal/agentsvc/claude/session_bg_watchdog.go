@@ -220,14 +220,14 @@ func (s *Session) bgTaskDeadlineLocked(tid string, now time.Time, warnAfter, sta
 		}
 	}
 	if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 {
-		consider(startedAt.Add(maxDur))
+		consider(agentsvc.StallStopAt(startedAt.Add(maxDur), s.tasks.bgTaskExtendedUntil, maxDur))
 	}
 	if extended {
 		consider(s.tasks.bgTaskExtendedUntil)
 		return nextWake, hasDeadline
 	}
 	if stallTimeout > 0 {
-		consider(lastAct.Add(stallTimeout))
+		consider(agentsvc.StallStopAt(lastAct.Add(stallTimeout), s.tasks.bgTaskExtendedUntil, stallTimeout))
 	}
 	if warnAfter > 0 && now.Sub(lastAct) < warnAfter {
 		consider(lastAct.Add(warnAfter))
@@ -312,32 +312,34 @@ func (s *Session) onBgWatchdogTick(gen uint64) {
 		if isLongLived {
 			continue
 		}
-		if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 && now.Sub(startedAt) >= maxDur {
-			expired = append(expired, claudeTimedOutBgTask{
-				taskID: tid,
-				kind:   agentproto.StallKindSilentOutput,
-				reason: fmt.Sprintf("Background task timed out after %v.", maxDur),
-			})
-			continue
+		if maxDur := claudeDetachedTaskMaxDuration; maxDur > 0 {
+			if stopAt := agentsvc.StallStopAt(startedAt.Add(maxDur), s.tasks.bgTaskExtendedUntil, maxDur); !now.Before(stopAt) {
+				expired = append(expired, claudeTimedOutBgTask{
+					taskID: tid,
+					kind:   agentproto.StallKindSilentOutput,
+					reason: fmt.Sprintf("Background task timed out after %v.", stopAt.Sub(startedAt).Round(time.Second)),
+				})
+				continue
+			}
 		}
 		if extended {
 			continue
 		}
 		silentFor := now.Sub(lastAct)
-		if stallTimeout > 0 && silentFor >= stallTimeout {
-			st := agentsvc.BuildSessionStallState(stallKind, lastAct, now, lastAct.Add(stallTimeout), desc, act, actOK)
+		var timeoutAt time.Time
+		if stallTimeout > 0 {
+			timeoutAt = agentsvc.StallStopAt(lastAct.Add(stallTimeout), s.tasks.bgTaskExtendedUntil, stallTimeout)
+		}
+		if !timeoutAt.IsZero() && !now.Before(timeoutAt) {
+			st := agentsvc.BuildSessionStallState(stallKind, lastAct, now, timeoutAt, desc, act, actOK)
 			expired = append(expired, claudeTimedOutBgTask{
 				taskID: tid,
 				kind:   stallKind,
-				reason: agentsvc.FormatDetachedStallTimeoutReason(st, stallTimeout),
+				reason: agentsvc.FormatDetachedStallTimeoutReason(st, timeoutAt.Sub(lastAct)),
 			})
 			continue
 		}
 		if warnAfter > 0 && silentFor >= warnAfter {
-			var timeoutAt time.Time
-			if stallTimeout > 0 {
-				timeoutAt = lastAct.Add(stallTimeout)
-			}
 			cand := agentsvc.BuildSessionStallState(stallKind, lastAct, now, timeoutAt, desc, act, actOK)
 			cand.ItemID = s.bgTaskItemIDLocked(tid)
 			nextStall = agentsvc.PickEarlierSessionStall(nextStall, cand)

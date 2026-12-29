@@ -105,6 +105,19 @@ func detachedStallPolicy(act resourcediag.SessionActivity, actOK bool) (warnAfte
 	return warnAfter, stallTimeout, kind
 }
 
+// StallStopAt is when silent work is stopped: at limit, or later when the user
+// chose to keep waiting until waitUntil. A wait always ends in a new warning
+// first, which stands for a third of timeout before the stop.
+func StallStopAt(limit, waitUntil time.Time, timeout time.Duration) time.Time {
+	if waitUntil.IsZero() {
+		return limit
+	}
+	if stop := waitUntil.Add(timeout / 3); stop.After(limit) {
+		return stop
+	}
+	return limit
+}
+
 func minPositiveDuration(a, b time.Duration) time.Duration {
 	if a <= 0 {
 		return b

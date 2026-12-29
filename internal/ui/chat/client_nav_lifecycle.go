@@ -963,7 +963,7 @@ func (a *Controller) agentInterruptTurn(sessionID string) {
 	})
 }
 
-func (a *Controller) agentExtendTurnStall(sessionID string) {
+func (a *Controller) agentExtendTurnStall(sessionID string, d time.Duration) {
 	if sessionID == "" {
 		return
 	}
@@ -972,7 +972,7 @@ func (a *Controller) agentExtendTurnStall(sessionID string) {
 	a.gwMgr.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		err := a.chatPort().ExtendTurnStall(ctx, sid, sessionID, 30*time.Minute)
+		err := a.chatPort().ExtendTurnStall(ctx, sid, sessionID, d)
 		a.AgentRunMain(func() {
 			if a.gwMgr.ServerGenFor(sid) != gen || err == nil {
 				return

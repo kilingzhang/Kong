@@ -11436,14 +11436,112 @@ func (msgs Messages) AgentTurnStallIdleProcess(process string, pid string, durat
 	return Catalog.Format(msgs.locale, "agentTurnStallIdleProcess", map[string]any{"process": process, "pid": pid, "duration": duration})
 }
 
-// AgentTurnStallContinueButton says "Keep waiting (+30m)"
+// AgentTurnStallContinueButton says "Keep waiting (+{duration})"
 // in the language the app shows.
-func AgentTurnStallContinueButton() string { return In(i18n.Locale()).AgentTurnStallContinueButton() }
+func AgentTurnStallContinueButton(duration string) string {
+	return In(i18n.Locale()).AgentTurnStallContinueButton(duration)
+}
 
-// AgentTurnStallContinueButton says "Keep waiting (+30m)"
+// AgentTurnStallContinueButton says "Keep waiting (+{duration})"
 // in the language of msgs.
-func (msgs Messages) AgentTurnStallContinueButton() string {
-	return Catalog.Format(msgs.locale, "agentTurnStallContinueButton", nil)
+func (msgs Messages) AgentTurnStallContinueButton(duration string) string {
+	return Catalog.Format(msgs.locale, "agentTurnStallContinueButton", map[string]any{"duration": duration})
+}
+
+// AgentKeepWaitingTitle says "Keep waiting for"
+// in the language the app shows.
+func AgentKeepWaitingTitle() string { return In(i18n.Locale()).AgentKeepWaitingTitle() }
+
+// AgentKeepWaitingTitle says "Keep waiting for"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingTitle() string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingTitle", nil)
+}
+
+// AgentKeepWaitingMore says "Choose how long to wait"
+// in the language the app shows.
+func AgentKeepWaitingMore() string { return In(i18n.Locale()).AgentKeepWaitingMore() }
+
+// AgentKeepWaitingMore says "Choose how long to wait"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingMore() string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingMore", nil)
+}
+
+// AgentKeepWaitingMinutes says "{count, plural, one {# minute} other {# minutes}}"
+// in the language the app shows.
+func AgentKeepWaitingMinutes(count int) string {
+	return In(i18n.Locale()).AgentKeepWaitingMinutes(count)
+}
+
+// AgentKeepWaitingMinutes says "{count, plural, one {# minute} other {# minutes}}"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingMinutes(count int) string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingMinutes", map[string]any{"count": count})
+}
+
+// AgentKeepWaitingHours says "{count, plural, one {# hour} other {# hours}}"
+// in the language the app shows.
+func AgentKeepWaitingHours(count int) string { return In(i18n.Locale()).AgentKeepWaitingHours(count) }
+
+// AgentKeepWaitingHours says "{count, plural, one {# hour} other {# hours}}"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingHours(count int) string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingHours", map[string]any{"count": count})
+}
+
+// AgentKeepWaitingUntil says "until {time}"
+// in the language the app shows.
+func AgentKeepWaitingUntil(time_ string) string {
+	return In(i18n.Locale()).AgentKeepWaitingUntil(time_)
+}
+
+// AgentKeepWaitingUntil says "until {time}"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingUntil(time_ string) string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingUntil", map[string]any{"time": time_})
+}
+
+// AgentKeepWaitingUntilTomorrow says "until {time} tomorrow"
+// in the language the app shows.
+func AgentKeepWaitingUntilTomorrow(time_ string) string {
+	return In(i18n.Locale()).AgentKeepWaitingUntilTomorrow(time_)
+}
+
+// AgentKeepWaitingUntilTomorrow says "until {time} tomorrow"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingUntilTomorrow(time_ string) string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingUntilTomorrow", map[string]any{"time": time_})
+}
+
+// AgentKeepWaitingCustom says "Custom"
+// in the language the app shows.
+func AgentKeepWaitingCustom() string { return In(i18n.Locale()).AgentKeepWaitingCustom() }
+
+// AgentKeepWaitingCustom says "Custom"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingCustom() string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingCustom", nil)
+}
+
+// AgentKeepWaitingRange says "10 minutes to 24 hours"
+// in the language the app shows.
+func AgentKeepWaitingRange() string { return In(i18n.Locale()).AgentKeepWaitingRange() }
+
+// AgentKeepWaitingRange says "10 minutes to 24 hours"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingRange() string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingRange", nil)
+}
+
+// AgentKeepWaitingStart says "Wait"
+// in the language the app shows.
+func AgentKeepWaitingStart() string { return In(i18n.Locale()).AgentKeepWaitingStart() }
+
+// AgentKeepWaitingStart says "Wait"
+// in the language of msgs.
+func (msgs Messages) AgentKeepWaitingStart() string {
+	return Catalog.Format(msgs.locale, "agentKeepWaitingStart", nil)
 }
 
 // AgentReqAttrByUser says "by you"

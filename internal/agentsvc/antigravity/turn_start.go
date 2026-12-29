@@ -361,9 +361,9 @@ func (d *Driver) runAntigravityPromptGoroutine(
 					return
 				case <-ticker.C:
 					// Match T3 Code promptInactivityPaused: pause watchdog while waiting on
-					// approvals/elicitations, any open foreground tool/subagent, or a finite
+					// approvals/elicitations, while the user chose to keep waiting, any open foreground tool/subagent, or a finite
 					// non-daemon background tool still executing inside this open session/prompt.
-					if d.svc.WaitsOnUser(ts.sessionID) || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now()) {
+					if d.svc.WaitsOnUser(ts.sessionID) || d.svc.KeepsWaiting(ts.sessionID) || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now()) {
 						ts.touchActivity()
 						continue
 					}

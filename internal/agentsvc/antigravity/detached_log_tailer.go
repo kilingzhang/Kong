@@ -275,9 +275,12 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 	st, now, startedAt, lastOutputAt, extendedUntil := in.st, in.now, in.startedAt, in.lastOutputAt, in.extendedUntil
 	wasStalled, prevStall, cmdTitle, readNewBytes := in.wasStalled, in.prevStall, in.cmdTitle, in.readNewBytes
 	wantInterval := st.interval
-	totalElapsed := now.Sub(startedAt)
-	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 && totalElapsed >= maxDur {
-		d.timeoutAntigravityDetachedTool(st.ref, fmt.Sprintf("Background command timed out after %v.", maxDur))
+	var hardStopAt time.Time
+	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 {
+		hardStopAt = agentsvc.StallStopAt(startedAt.Add(maxDur), extendedUntil, maxDur)
+	}
+	if !hardStopAt.IsZero() && !now.Before(hardStopAt) {
+		d.timeoutAntigravityDetachedTool(st.ref, fmt.Sprintf("Background command timed out after %v.", hardStopAt.Sub(startedAt).Round(time.Second)))
 		return false, wantInterval
 	}
 	if !extendedUntil.IsZero() && now.Before(extendedUntil) {
@@ -302,8 +305,12 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 	warnAfter, stallTimeout, stallKind := agyDetachedStallPolicyFn(act, actOK)
 	silentFor := now.Sub(lastOutputAt)
 
-	if stallTimeout > 0 && silentFor >= stallTimeout {
-		reason := agentsvc.FormatDetachedStallTimeoutReason(agentsvc.BuildSessionStallState(stallKind, lastOutputAt, now, lastOutputAt.Add(stallTimeout), cmdTitle, act, actOK), stallTimeout)
+	var timeoutAt time.Time
+	if stallTimeout > 0 {
+		timeoutAt = agentsvc.StallStopAt(lastOutputAt.Add(stallTimeout), extendedUntil, stallTimeout)
+	}
+	if !timeoutAt.IsZero() && !now.Before(timeoutAt) {
+		reason := agentsvc.FormatDetachedStallTimeoutReason(agentsvc.BuildSessionStallState(stallKind, lastOutputAt, now, timeoutAt, cmdTitle, act, actOK), timeoutAt.Sub(lastOutputAt))
 		d.svc.EmitSchedulerEventWithID(st.sessionID, agentsvc.NewEntityID("stall"), agentproto.SchedulerEventMeta{
 			Module:       "turn_stall",
 			EventKind:    "stall_timeout",
@@ -318,10 +325,6 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 	}
 
 	if warnAfter > 0 && silentFor >= warnAfter && !readNewBytes {
-		var timeoutAt time.Time
-		if stallTimeout > 0 {
-			timeoutAt = lastOutputAt.Add(stallTimeout)
-		}
 		nextStall := agentsvc.BuildSessionStallState(stallKind, lastOutputAt, now, timeoutAt, cmdTitle, act, actOK)
 		nextStall.ItemID = st.toolCallID
 		changed := false
@@ -344,13 +347,13 @@ func (d *Driver) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput
 			wantInterval = backoff
 		}
 	}
-	if stallTimeout > 0 {
-		if rem := stallTimeout - silentFor; rem > 0 && rem < wantInterval {
+	if !timeoutAt.IsZero() {
+		if rem := timeoutAt.Sub(now); rem > 0 && rem < wantInterval {
 			wantInterval = max(rem, 10*time.Millisecond)
 		}
 	}
-	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 {
-		if rem := maxDur - totalElapsed; rem > 0 && rem < wantInterval {
+	if !hardStopAt.IsZero() {
+		if rem := hardStopAt.Sub(now); rem > 0 && rem < wantInterval {
 			wantInterval = max(rem, 10*time.Millisecond)
 		}
 	}

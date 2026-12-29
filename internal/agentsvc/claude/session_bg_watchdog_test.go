@@ -12,6 +12,35 @@ import (
 	"time"
 )
 
+// The limit on a background task's whole run used to stop it in the middle of
+// a wait the user had chosen.
+func TestClaudeBackgroundTaskOutlivesItsLimitWhileTheUserWaits(t *testing.T) {
+	now := time.Now()
+	started := now.Add(-40 * time.Minute)
+	s := &Session{sessionID: "sess-long-wait"}
+	s.tasks.activeBgTasks = map[string]string{"bg": "train.py"}
+	s.tasks.bgTaskStartedAt = map[string]time.Time{"bg": started}
+	t.Cleanup(func() {
+		s.mu.Lock()
+		s.stopBgWatchdogLocked()
+		s.mu.Unlock()
+	})
+	if !s.ExtendBackgroundTasks(now, 2*time.Hour) {
+		t.Fatal("expected the wait to be taken")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wake, ok := s.bgTaskDeadlineLocked("bg", now, 10*time.Minute, 45*time.Minute, true)
+	if !ok || wake != 2*time.Hour {
+		t.Fatalf("the next check comes after %v (%v), want the end of the wait", wake, ok)
+	}
+	end := now.Add(2 * time.Hour)
+	wake, ok = s.bgTaskDeadlineLocked("bg", end, 10*time.Minute, 45*time.Minute, false)
+	if !ok || wake != 15*time.Minute {
+		t.Fatalf("after the wait the task stops in %v (%v), want 15m to answer the warning", wake, ok)
+	}
+}
+
 func TestClaudeBackgroundTaskWatchdogWarnsSnoozesAndAutoStops(t *testing.T) {
 	if claudeDetachedTaskMaxDuration != 45*time.Minute {
 		t.Fatalf("claudeDetachedTaskMaxDuration = %v, want 45m", claudeDetachedTaskMaxDuration)

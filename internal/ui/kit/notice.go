@@ -307,6 +307,49 @@ func NoticeActionButton(c *ui.Context, o NoticeActionButtonOpts) ui.Element {
 	return btn
 }
 
+// NoticeSplitButton is a NoticeActionButton with an arrow at its end that opens
+// a menu of other choices. It returns the capsule, for the menu to stand at.
+func NoticeSplitButton(c *ui.Context, o NoticeActionButtonOpts, menuLabel string, open *bool) ui.Element {
+	btnH, padX, arrowW := float32(24), float32(9), float32(22)
+	if UsesTouchControls(c) {
+		btnH, padX, arrowW = 28, 11, 34
+	}
+	th := resolveNoticeActionTheme(c, o)
+	pill := ui.Row(c.Key(o.Key + "-split")).Height(btnH).Radius(btnH / 2).Clip().Shrink(0).AlignItems(ui.Stretch).Background(th.rest)
+	if th.hasBorder {
+		pill.Border(0.5, th.border)
+	}
+	half := func(btn ui.Element, on bool) ui.Element {
+		btn.Center().Shrink(0).KeepFocus()
+		if btn.Pressed() || on {
+			btn.Background(th.pressed)
+		} else if TouchHover(c, btn) {
+			btn.Background(th.hover)
+		}
+		return btn
+	}
+	pill.Children(func() {
+		act := half(ui.ButtonBase(c.Key(o.Key)).Padding(0, padX-3, 0, padX).Label(o.Label), false)
+		act.Children(func() {
+			ui.Text(c, o.Label).FontSize(FontLabel).FontWeight(th.weight).TextColor(th.fg).SingleLine()
+		})
+		act.OnClick(func() {
+			PlayTouchHapticLight(c)
+			o.OnClick()
+		})
+		ui.Box(c).Width(0.5).Shrink(0).Background(th.border)
+		more := half(ui.ButtonBase(c.Key(o.Key+"-more")).Width(arrowW).Label(menuLabel).Tooltip(menuLabel), *open)
+		more.Children(func() {
+			WSChevronDownIcon.DrawView(c, 9, th.fg, 0, true)
+		})
+		more.OnClick(func() {
+			PlayTouchHapticLight(c)
+			*open = !*open
+		})
+	})
+	return pill
+}
+
 // NoticeRowHeight returns the standard single-row compact banner height for desktop vs touch.
 func NoticeRowHeight(c *ui.Context) float32 {
 	if UsesTouchControls(c) {

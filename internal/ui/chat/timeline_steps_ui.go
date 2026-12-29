@@ -590,6 +590,9 @@ type agentBannerAction struct {
 	Label   string
 	Primary bool
 	OnClick func()
+	// Menu, when set, draws the choices behind an arrow at the button's end.
+	Menu      func(c *ui.Context, anchor ui.Element, m *keepWaitingMenu)
+	MenuLabel string
 }
 
 type agentStatusBannerArgs struct {
@@ -617,10 +620,7 @@ func (a *Controller) renderAgentBackgroundTasksBanner(c *ui.Context, b agentComp
 	if stalled {
 		silentFor := max(time.Minute, c.Now().Sub(time.UnixMilli(b.Sess.BackgroundTaskStalledSinceMs)))
 		bannerText = b.Tx.AgentBackgroundTasksNoOutput(b.Sess.BackgroundTaskCount, kit.FormatSidebarDuration(b.Tx, silentFor))
-		actions = append(actions, agentBannerAction{
-			Key: "bg-tasks-continue-" + b.BlockID, Label: b.Tx.AgentTurnStallContinueButton(), Primary: true,
-			OnClick: func() { a.agentExtendTurnStall(b.Sess.ID) },
-		})
+		actions = append(actions, a.keepWaitingAction(b, "bg-tasks-continue-"))
 	}
 	actions = append(actions, agentBannerAction{
 		Key: "bg-tasks-stop-" + b.BlockID, Label: b.Tx.AgentStop(),
@@ -664,10 +664,7 @@ func (a *Controller) renderAgentTurnStallBanner(c *ui.Context, b agentComposerBa
 		Warning: true,
 		AvailW:  b.AvailW,
 		Actions: []agentBannerAction{
-			{
-				Key: "turn-stall-continue-" + b.BlockID, Label: b.Tx.AgentTurnStallContinueButton(), Primary: true,
-				OnClick: func() { a.agentExtendTurnStall(b.Sess.ID) },
-			},
+			a.keepWaitingAction(b, "turn-stall-continue-"),
 			{
 				Key: "turn-stall-stop-" + b.BlockID, Label: b.Tx.AgentStop(),
 				OnClick: func() { a.AgentInterruptTurn(b.Sess.ID) },
@@ -738,7 +735,7 @@ func renderAgentSessionStatusBanner[T comparable](
 		if act.Primary {
 			variant = kit.NoticeActionWarningTint
 		}
-		kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+		opts := kit.NoticeActionButtonOpts{
 			Palette:       p,
 			CardBorder:    tones.CardBorder,
 			Key:           act.Key,
@@ -746,7 +743,13 @@ func renderAgentSessionStatusBanner[T comparable](
 			Variant:       variant,
 			DisableMotion: disableMotion,
 			OnClick:       act.OnClick,
-		})
+		}
+		if act.Menu == nil {
+			kit.NoticeActionButton(c, opts)
+			return
+		}
+		m := ui.Local(container, act.Key+"-menu", func() keepWaitingMenu { return keepWaitingMenu{} })
+		act.Menu(c, kit.NoticeSplitButton(c, opts, act.MenuLabel, &m.open), m)
 	}
 	pillH := rowH - 8
 	if stacked {

@@ -209,7 +209,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	if !tt.HasText(stalledText) {
 		t.Fatalf("expected stalled banner text %q", stalledText)
 	}
-	keepBtn := findTopButton(tt, tx.AgentTurnStallContinueButton())
+	keepBtn := findTopButton(tt, tx.AgentTurnStallContinueButton("30m"))
 	stopBtn = findTopButton(tt, tx.AgentStop())
 	closeBtn = findTopButton(tt, tx.AgentDismissNotice())
 	if keepBtn.Bounds.Y < closeBtn.Bounds.Y+closeBtn.Bounds.H-2 || stopBtn.Bounds.Y < closeBtn.Bounds.Y+closeBtn.Bounds.H-2 {
@@ -257,7 +257,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	if !tt.HasText(turnStallText) {
 		t.Fatalf("expected turn-stall text %q", turnStallText)
 	}
-	keepBtn = findTopButton(tt, tx.AgentTurnStallContinueButton())
+	keepBtn = findTopButton(tt, tx.AgentTurnStallContinueButton("30m"))
 	stopBtn = findTopButton(tt, tx.AgentStop())
 	closeBtn = findTopButton(tt, tx.AgentDismissNotice())
 	if keepBtn.Bounds.Y < closeBtn.Bounds.Y+closeBtn.Bounds.H-2 || stopBtn.Bounds.Y < closeBtn.Bounds.Y+closeBtn.Bounds.H-2 {
@@ -324,7 +324,7 @@ func TestAgentBackgroundAndStallBannersResponsiveLayout(t *testing.T) {
 	ttW.Frame()
 	ttW.Frame()
 
-	keepW := findTopButton(ttW, txW.AgentTurnStallContinueButton())
+	keepW := findTopButton(ttW, txW.AgentTurnStallContinueButton("30m"))
 	stopW := findTopButton(ttW, txW.AgentStop())
 	closeW := findTopButton(ttW, txW.AgentDismissNotice())
 	if !verticalOverlap(keepW.Bounds, stopW.Bounds) || !verticalOverlap(stopW.Bounds, closeW.Bounds) ||

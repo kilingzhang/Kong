@@ -16,16 +16,14 @@ import (
 )
 
 const (
-	stallCheckInterval         = 15 * time.Second
-	stallHighConfWarnAfter     = 5 * time.Minute
-	stallHighConfTimeout       = 45 * time.Minute
-	stallGeneralWarnAfter      = 10 * time.Minute
-	stallGeneralTimeout        = 60 * time.Minute
-	stallChannelTimeout        = 45 * time.Minute
-	stallDefaultExtendDuration = 30 * time.Minute
-	stallMinExtendDuration     = time.Minute
-	stallMaxExtendDuration     = 4 * time.Hour
-	stallInterruptGrace        = 5 * time.Second
+	stallCheckInterval     = 15 * time.Second
+	stallHighConfWarnAfter = 5 * time.Minute
+	stallHighConfTimeout   = 45 * time.Minute
+	stallGeneralWarnAfter  = 10 * time.Minute
+	stallGeneralTimeout    = 60 * time.Minute
+	stallChannelTimeout    = 45 * time.Minute
+	stallMinExtendDuration = time.Minute
+	stallInterruptGrace    = 5 * time.Second
 	// stallSleepMax bounds a sleep step whose planned length is unknown. It
 	// matches Codex's longest clock.sleep, which Persistent mode uses between checks.
 	stallSleepMax = 12 * time.Hour
@@ -452,6 +450,20 @@ func (m *turnStallMonitor) consumeTimeoutReason(sessionID, turnID string) (kind,
 	return rec.kind, rec.reason, true
 }
 
+// KeepsWaiting reports whether the user chose to wait longer for the silent
+// turn of a session, and that wait still runs.
+func (s *Service) KeepsWaiting(sessionID string) bool {
+	m := s.stallMonitor
+	if m == nil {
+		return false
+	}
+	now := m.currentTime()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.sessions[sessionID]
+	return cur != nil && now.Before(cur.extendedUntil)
+}
+
 func (m *turnStallMonitor) extend(sessionID string, d time.Duration, now time.Time) bool {
 	if m == nil || sessionID == "" {
 		return false
@@ -481,12 +493,12 @@ func (s *Service) ExtendTurnStall(sessionID string, d time.Duration) error {
 		return ErrSessionNotFound
 	}
 	if d <= 0 {
-		d = stallDefaultExtendDuration
+		d = agentproto.DefaultStallWait
 	}
 	if d < stallMinExtendDuration {
 		d = stallMinExtendDuration
-	} else if d > stallMaxExtendDuration {
-		d = stallMaxExtendDuration
+	} else if d > agentproto.MaxStallWait {
+		d = agentproto.MaxStallWait
 	}
 	now := time.Now()
 	if s.now != nil {
@@ -658,17 +670,17 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 	silentFor := now.Sub(lastActivity)
 	kind, warnAfter, timeoutAfter := m.classifyStall(silentFor, hasOpenTools, act, actOK)
 
-	if timeoutAfter > 0 && silentFor >= timeoutAfter {
-		out.nextStall = buildSessionStallState(kind, lastActivity, now, lastActivity.Add(timeoutAfter), out.activeCommand, act, actOK)
+	var timeoutAt time.Time
+	if timeoutAfter > 0 {
+		timeoutAt = StallStopAt(lastActivity.Add(timeoutAfter), snap.extendedUntil, timeoutAfter)
+	}
+	if !timeoutAt.IsZero() && !now.Before(timeoutAt) {
+		out.nextStall = buildSessionStallState(kind, lastActivity, now, timeoutAt, out.activeCommand, act, actOK)
 		out.timedOut = true
-		out.timeoutAfter = timeoutAfter
+		out.timeoutAfter = timeoutAt.Sub(lastActivity)
 		return out
 	}
 	if warnAfter > 0 && silentFor >= warnAfter {
-		var timeoutAt time.Time
-		if timeoutAfter > 0 {
-			timeoutAt = lastActivity.Add(timeoutAfter)
-		}
 		out.nextStall = buildSessionStallState(kind, lastActivity, now, timeoutAt, out.activeCommand, act, actOK)
 	}
 	return out

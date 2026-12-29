@@ -188,7 +188,7 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 	if !ok {
 		t.Fatalf("the stalled background banner should offer its message as a button, text %q", stalledText)
 	}
-	for _, name := range []string{tx.AgentTurnStallContinueButton(), tx.AgentStop(), tx.AgentDismissNotice()} {
+	for _, name := range []string{tx.AgentTurnStallContinueButton("30m"), tx.AgentStop(), tx.AgentDismissNotice()} {
 		if _, ok := bgJumpButton(tt, name); !ok {
 			t.Fatalf("banner action %q should stay available beside the jump", name)
 		}
@@ -246,7 +246,7 @@ func TestAgentBackgroundBannerJumpRevealsStalledTask(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "bg-jump-desktop-after", tt)
 
 	// The banner keeps its own actions once the jump is done.
-	keep, _ := bgJumpButton(tt, tx.AgentTurnStallContinueButton())
+	keep, _ := bgJumpButton(tt, tx.AgentTurnStallContinueButton("30m"))
 	bgJumpClickCenter(tt, keep)
 	tt.Frame()
 	if _, ok := bgJumpButton(tt, stalledText); !ok {
@@ -297,7 +297,7 @@ func TestAgentBackgroundBannerJumpOnPhoneAnimatesToStep(t *testing.T) {
 		t.Fatalf("the stacked phone banner should offer its message as a button, text %q", stalledText)
 	}
 	closeBtn, _ := bgJumpButton(tt, tx.AgentDismissNotice())
-	keep, _ := bgJumpButton(tt, tx.AgentTurnStallContinueButton())
+	keep, _ := bgJumpButton(tt, tx.AgentTurnStallContinueButton("30m"))
 	stop, _ := bgJumpButton(tt, tx.AgentStop())
 	if jump.Bounds.Y < closeBtn.Bounds.Y || jump.Bounds.Y >= closeBtn.Bounds.Y+closeBtn.Bounds.H {
 		t.Fatalf("the jump message should share the close button's row: jump=%+v close=%+v", jump.Bounds, closeBtn.Bounds)

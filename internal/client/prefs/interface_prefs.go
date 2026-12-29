@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -78,6 +79,9 @@ type InterfacePreferences struct {
 	ThreadDetailsItems            map[string]bool   `json:"threadDetailsItems,omitempty"`
 	PreferredScriptByProject      map[string]string `json:"preferredScriptByProject,omitempty"`
 	SidebarSessionGroups          map[string]string `json:"sidebarSessionGroups,omitempty"`
+	// KeepWaitingMinutes is how much longer the user last chose to wait for
+	// silent work; 0 is the usual wait.
+	KeepWaitingMinutes int `json:"keepWaitingMinutes,omitempty"`
 	// StartSide is the side of the app the user was on last, which opens first.
 	StartSide string `json:"startSide,omitempty"`
 	// SideColumnHidden is whether the user folded the column of sides away.
@@ -158,6 +162,7 @@ func (p *InterfacePreferences) Normalize() {
 		p.ContentMaxWidth = 840
 	}
 	p.ContentMaxWidth = max(640, min(1400, math.Round(p.ContentMaxWidth/20)*20))
+	p.KeepWaitingMinutes = max(0, min(int(agentproto.MaxStallWait.Minutes()), p.KeepWaitingMinutes))
 	p.SidebarWidth = max(220, min(380, p.SidebarWidth))
 	switch p.IconLocation {
 	case "Dock and menu bar", "Dock only", "Menu bar only":
