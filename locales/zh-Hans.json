@@ -5416,6 +5416,8 @@
   "sysNotifOpenSession": "打开会话",
   "sysNotifShowDetails": "详情",
   "sysNotifHideDetails": "收起",
+  "sysNotifDelete": "删除",
+  "sysNotifDeleteTooltip": "删除这条通知，智能体不会读到",
   "sysNotifPendingDeckTitle": "待处理通知 ({count})",
   "sysNotifPendingDeckHint": "当前回合完成后自动处理",
   "ctrlMcpSessionListRunning": "正在查看会话列表",

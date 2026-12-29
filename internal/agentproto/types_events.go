@@ -241,6 +241,7 @@ type PendingSystemEvent struct {
 	Detail          string `json:"detail,omitempty"`            // Extension source, branch/path, or status detail
 	Body            string `json:"body,omitempty"`              // Clean expandable detail body
 	CanSteer        bool   `json:"can_steer,omitempty"`         // The user may have it join the running turn (agent.turn.queue.steer)
+	CanRemove       bool   `json:"can_remove,omitempty"`        // The user may delete it before the agent reads it (agent.turn.queue.remove)
 }
 
 // ClonePendingSystemEventSlice returns a copy of events (preserving nil for empty slices).

@@ -588,6 +588,39 @@ func (a *Controller) agentSteerSystemEvent(blockID, sessionID, eventID string) {
 	})
 }
 
+// agentRemoveSystemEvent deletes a waiting notice from another chat. It stays
+// in its list until the server takes it out.
+func (a *Controller) agentRemoveSystemEvent(sessionID, eventID string) {
+	if sessionID == "" || eventID == "" {
+		return
+	}
+	sv := a.State.EnsureSessionView(sessionID)
+	if sv.Sched.QueueOpInFlight[eventID] {
+		return
+	}
+	if sv.Sched.QueueOpInFlight == nil {
+		sv.Sched.QueueOpInFlight = make(map[string]bool)
+	}
+	sv.Sched.QueueOpInFlight[eventID] = true
+	a.Host.InvalidateAllWindows()
+
+	sid, _ := kit.SplitServerEntityID(sessionID)
+	gen := a.gwMgr.ServerGenFor(sid)
+	a.gwMgr.RunAgentRPC(func() {
+		_, err := a.gwMgr.CallAgentRPC(context.Background(), sid, "agent.turn.queue.remove", map[string]any{
+			"session_id": sessionID,
+			"queue_id":   eventID,
+		}, nil)
+		a.AgentRunMain(func() {
+			delete(sv.Sched.QueueOpInFlight, eventID)
+			if err != nil && a.gwMgr.ServerGenFor(sid) == gen {
+				a.Host.QueueErrorToast(err)
+			}
+			a.Host.InvalidateAllWindows()
+		})
+	})
+}
+
 func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	if sessionID == "" || queueID == "" {
 		return

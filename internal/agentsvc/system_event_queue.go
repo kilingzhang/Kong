@@ -110,6 +110,7 @@ func (s *Service) enqueuePendingSystemEvent(
 		Priority: priority,
 	}
 	rec.Event.CanSteer = canSteerSystemEvent(sess, rec)
+	rec.Event.CanRemove = canRemoveSystemEvent(rec)
 	if preBind != nil {
 		// Pre-bind outside queueMu to preserve lock ordering while guaranteeing any
 		// immediate concurrent drain still sees the wake binding.
@@ -243,6 +244,46 @@ func canSteerSystemEvent(sess agentproto.Session, rec pendingSystemEventRecord) 
 		return !sess.IsBotChat() && canBatchPendingSystemEvent(rec)
 	}
 	return false
+}
+
+// canRemoveSystemEvent reports whether the user may delete a waiting notice:
+// what another chat said or brought back, which that chat still holds. The
+// others drive work of Kong's own, which would stop without them.
+func canRemoveSystemEvent(rec pendingSystemEventRecord) bool {
+	switch rec.Event.Kind {
+	case agentproto.TurnItemSourceSessionMessage, agentproto.TurnItemSourceSessionWake:
+		return true
+	}
+	return false
+}
+
+// removeSystemEvent deletes a waiting notice unread, and reports whether it
+// still waited. A chat that waits for the answer to it is told.
+func (s *Service) removeSystemEvent(sess agentproto.Session, eventID string) (bool, error) {
+	s.queue.queueMu.Lock()
+	cur := s.queue.pendingSysEvents[sess.ID]
+	at := slices.IndexFunc(cur, func(rec pendingSystemEventRecord) bool { return rec.Event.ID == eventID })
+	if at < 0 { // its turn came meanwhile
+		s.queue.queueMu.Unlock()
+		return false, nil
+	}
+	rec := cur[at]
+	if !rec.Event.CanRemove {
+		s.queue.queueMu.Unlock()
+		return false, errors.New("this notice cannot be deleted; it runs when the current turn ends")
+	}
+	if len(cur) == 1 {
+		delete(s.queue.pendingSysEvents, sess.ID)
+	} else {
+		s.queue.pendingSysEvents[sess.ID] = slices.Delete(slices.Clone(cur), at, at+1)
+	}
+	s.queue.queueMu.Unlock()
+	s.onQueuedSessionWakeDiscarded(eventID)
+	s.emitSystemEventsUpdated(sess.ID, sess.ActiveNativeThreadID())
+	for _, ref := range turnRefsForPrompt(rec.Prompt) {
+		s.failAsk(ref, "the user deleted the message before it was read")
+	}
+	return true, nil
 }
 
 // steerSystemEvent has a waiting notice join the running turn instead of

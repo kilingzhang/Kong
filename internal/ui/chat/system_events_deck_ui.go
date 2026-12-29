@@ -36,9 +36,11 @@ type PendingSystemEventsStripOpts struct {
 	AvailableHeight   float32
 	OnOpenSession     func(sessionID string)
 	// OnSteer has a notice join the running turn now, or starts its turn when
-	// none runs. Steering names the notices on their way.
+	// none runs. OnRemove deletes a notice unread. Busy names the notices with
+	// either on its way.
 	OnSteer           func(eventID string)
-	Steering          map[string]bool
+	OnRemove          func(eventID string)
+	Busy              map[string]bool
 	OnHapticSelection func()
 	RenderMarkdown    func(c *ui.Context, src string, tone ui.Color) ui.Element
 	// RenderLabelMarkdown renders a notification label as bounded one-line
@@ -84,7 +86,11 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 			a.Host.TouchHapticMedium(c)
 			a.agentSteerSystemEvent(targetBlockID, blk.SessionID, eventID)
 		},
-		Steering: sv.Sched.QueueOpInFlight,
+		OnRemove: func(eventID string) {
+			a.Host.TouchHapticWarning(c)
+			a.agentRemoveSystemEvent(blk.SessionID, eventID)
+		},
+		Busy: sv.Sched.QueueOpInFlight,
 		OnHapticSelection: func() {
 			a.Host.TouchHapticSelection(c)
 		},
@@ -134,7 +140,7 @@ func (o PendingSystemEventsStripOpts) title() (title, hint string) {
 }
 
 // RenderPendingSystemEventsStrip renders pending system notifications separate from the
-// user's editable message queue. They cannot be edited, but may join the running turn.
+// user's editable message queue. They cannot be edited, but may join the running turn or be deleted.
 func RenderPendingSystemEventsStrip(c *ui.Context, opts PendingSystemEventsStripOpts) {
 	events := opts.Events
 	if c == nil || opts.Theme == nil || len(events) == 0 {
@@ -325,6 +331,9 @@ func renderPendingSystemEventRow(
 					ui.Text(c, badge).FontSize(kit.FontCaption).TextColor(tones.Tertiary).SingleLine()
 				})
 			}
+			if ev.CanRemove && opts.OnRemove != nil {
+				renderSystemEventRemoveButton(c, opts, rowKey, ev.ID)
+			}
 			if ev.CanSteer && opts.OnSteer != nil {
 				renderSystemEventSteerButton(c, opts, rowKey, ev.ID)
 			}
@@ -378,6 +387,32 @@ func renderPendingSystemEventRow(
 	})
 }
 
+// renderSystemEventRemoveButton is the action that deletes a notice unread.
+func renderSystemEventRemoveButton(c *ui.Context, opts PendingSystemEventsStripOpts, rowKey, eventID string) {
+	p, tones, tx := opts.Palette, opts.Tones, opts.Tx
+	busy := opts.Busy[eventID]
+	btn := ui.ButtonBase(c.Key("sys-ev-remove-"+rowKey)).Padding(2, 7).Radius(6).Shrink(0).
+		Label(tx.SysNotifDelete()).Tooltip(tx.SysNotifDeleteTooltip()).Disabled(busy)
+	btn.KeepFocus()
+	bg, fg := p.Hover, tones.Secondary
+	switch {
+	case busy:
+		fg = tones.Tertiary
+	case btn.Pressed() || kit.TouchHover(c, btn):
+		bg, fg = p.DangerContainer, p.DangerOnContainer
+	}
+	btn.Background(bg)
+	kit.ApplyHoverColorTransition(c, btn)
+	btn.Children(func() {
+		ui.Text(c, tx.SysNotifDelete()).FontSize(kit.FontCaption).FontWeight(kit.WeightMedium).TextColor(fg).SingleLine()
+	})
+	btn.OnClick(func() {
+		if !busy {
+			opts.OnRemove(eventID)
+		}
+	})
+}
+
 // renderSystemEventSteerButton is the action that has a notice read now, named
 // as for a message of the user's own queue.
 func renderSystemEventSteerButton(c *ui.Context, opts PendingSystemEventsStripOpts, rowKey, eventID string) {
@@ -386,7 +421,7 @@ func renderSystemEventSteerButton(c *ui.Context, opts PendingSystemEventsStripOp
 	if !opts.Running {
 		label, tooltip = tx.AgentQueueSendNowButton(), tx.AgentQueueSendNowTooltip()
 	}
-	busy := opts.Steering[eventID]
+	busy := opts.Busy[eventID]
 	btn := ui.ButtonBase(c.Key("sys-ev-steer-"+rowKey)).Padding(2, 7).Radius(6).Shrink(0).
 		Label(label).Tooltip(tooltip).Disabled(busy)
 	btn.KeepFocus()

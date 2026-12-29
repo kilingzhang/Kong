@@ -44778,6 +44778,26 @@ func (msgs Messages) SysNotifHideDetails() string {
 	return Catalog.Format(msgs.locale, "sysNotifHideDetails", nil)
 }
 
+// SysNotifDelete says "Delete"
+// in the language the app shows.
+func SysNotifDelete() string { return In(i18n.Locale()).SysNotifDelete() }
+
+// SysNotifDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) SysNotifDelete() string {
+	return Catalog.Format(msgs.locale, "sysNotifDelete", nil)
+}
+
+// SysNotifDeleteTooltip says "Delete this notification before the agent reads it"
+// in the language the app shows.
+func SysNotifDeleteTooltip() string { return In(i18n.Locale()).SysNotifDeleteTooltip() }
+
+// SysNotifDeleteTooltip says "Delete this notification before the agent reads it"
+// in the language of msgs.
+func (msgs Messages) SysNotifDeleteTooltip() string {
+	return Catalog.Format(msgs.locale, "sysNotifDeleteTooltip", nil)
+}
+
 // SysNotifPendingDeckTitle says "Pending notifications ({count})"
 // in the language the app shows.
 func SysNotifPendingDeckTitle(count int) string {

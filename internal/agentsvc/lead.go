@@ -232,7 +232,7 @@ func (s *Service) dropLeadNotice(leadID, requestID string) {
 		event := next[i].Event
 		next[i].Prompt = agentproto.FormatSystemEventPrompts(left)
 		next[i].Event = parsePendingSystemEventSummary(event.ID, event.CreatedAtMs, next[i].Prompt)
-		next[i].Event.CanSteer = event.CanSteer
+		next[i].Event.CanSteer, next[i].Event.CanRemove = event.CanSteer, event.CanRemove
 	}
 	next = slices.DeleteFunc(next, func(rec pendingSystemEventRecord) bool { return rec.Prompt == "" })
 	changed := !slices.EqualFunc(cur, next, func(a, b pendingSystemEventRecord) bool { return a.Prompt == b.Prompt })

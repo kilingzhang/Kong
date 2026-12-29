@@ -202,7 +202,7 @@ func TestPendingSystemEventsStripRendersMarkdownLabels(t *testing.T) {
 func TestPendingSystemEventsStripSteers(t *testing.T) {
 	tx := locales.In("zh-Hans")
 	events := []agentproto.PendingSystemEvent{
-		{ID: "sysev-1", Kind: agentproto.TurnItemSourceSessionMessage, Status: agentproto.SubagentStatusCompleted, Title: "Task coordination for Kong", SourceSessionID: "sess-a", Body: "Use the new API", CanSteer: true},
+		{ID: "sysev-1", Kind: agentproto.TurnItemSourceSessionMessage, Status: agentproto.SubagentStatusCompleted, Title: "Task coordination for Kong", SourceSessionID: "sess-a", Body: "Use the new API", CanSteer: true, CanRemove: true},
 		{ID: "sysev-2", Kind: agentproto.TurnItemSourceSchedulerRelay, Status: agentproto.SubagentStatusCompleted, Title: "Goal", Body: "Go on"},
 	}
 	for _, tc := range []struct {
@@ -210,7 +210,7 @@ func TestPendingSystemEventsStripSteers(t *testing.T) {
 		width float32
 	}{{"wide", 760}, {"phone", 393}} {
 		t.Run(tc.name, func(t *testing.T) {
-			var steered []string
+			var steered, removed []string
 			busy, running := map[string]bool{}, true
 			tester := ui.NewTester(func(c *ui.Context) {
 				p := kit.Colors(c.Theme().Dark)
@@ -220,7 +220,8 @@ func TestPendingSystemEventsStripSteers(t *testing.T) {
 						RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
 							Theme: c.Theme(), Palette: p, Tones: tones, Surf: kit.AgentSurfaces(1, c.Theme(), p), Tx: tx,
 							KeyBase: "steer", Events: events, Running: running, DisableMotion: true, CompactMobile: tc.width < 500,
-							OnOpenSession: func(string) {}, OnSteer: func(id string) { steered = append(steered, id) }, Steering: busy,
+							OnOpenSession: func(string) {}, OnSteer: func(id string) { steered = append(steered, id) },
+							OnRemove: func(id string) { removed = append(removed, id) }, Busy: busy,
 						})
 					})
 				})
@@ -251,12 +252,22 @@ func TestPendingSystemEventsStripSteers(t *testing.T) {
 					}
 				}
 			}
+			if n := count(tx.SysNotifDelete()); n != 1 {
+				t.Fatalf("%d notices can be deleted, want 1: %v", n, tester.Texts())
+			}
+			if err := tester.Click(tx.SysNotifDelete()); err != nil {
+				t.Fatal(err)
+			}
 			if err := tester.Click(tx.AgentSteerButton()); err != nil {
 				t.Fatal(err)
 			}
 			busy["sysev-1"] = true
 			tester.Frame()
 			_ = tester.Click(tx.AgentSteerButton())
+			_ = tester.Click(tx.SysNotifDelete())
+			if len(removed) != 1 || removed[0] != "sysev-1" {
+				t.Fatalf("deleted %v, want sysev-1 once", removed)
+			}
 			if len(steered) != 1 || steered[0] != "sysev-1" {
 				t.Fatalf("steered %v, want sysev-1 once", steered)
 			}

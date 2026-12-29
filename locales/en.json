@@ -8395,6 +8395,8 @@
   "sysNotifOpenSession": "Open session",
   "sysNotifShowDetails": "Details",
   "sysNotifHideDetails": "Hide",
+  "sysNotifDelete": "Delete",
+  "sysNotifDeleteTooltip": "Delete this notification before the agent reads it",
   "sysNotifPendingDeckTitle": "Pending notifications ({count})",
   "@sysNotifPendingDeckTitle": {
     "placeholders": {

@@ -387,7 +387,8 @@ func (s *Service) keepUnsentMessage(opts agentproto.StartTurnOptions) error {
 	return err
 }
 
-// RemoveQueuedTurn removes queueID from sessionID's pending queue.
+// RemoveQueuedTurn removes queueID from sessionID's pending queue. A waiting
+// notice from another chat goes the same way (removeSystemEvent).
 func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (agentproto.QueuedTurn, []agentproto.QueuedTurn, bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	queueID = strings.TrimSpace(queueID)
@@ -400,6 +401,10 @@ func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (agentproto.Queued
 	}
 	if queueID == "" {
 		return agentproto.QueuedTurn{}, s.QueuedTurns(sessionID), false, nil
+	}
+	if strings.HasPrefix(queueID, systemEventIDPrefix+"-") {
+		found, err := s.removeSystemEvent(sess, queueID)
+		return agentproto.QueuedTurn{}, s.QueuedTurns(sessionID), found, err
 	}
 
 	s.queue.queueMu.Lock()
