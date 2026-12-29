@@ -26,6 +26,7 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [bot-companion.md](bot-companion.md): what makes a Bot a person to talk to, after Alma: character, quick answers, promises, mood, memory, initiative, a diary, trips, and selfies
 - [bot-runtime.md](bot-runtime.md): what starts a model for a Bot and what it may cost: a talker with a short conversation and no heavy tools, helpers that start empty, and nothing read twice
 - [bot-runtime-tech.md](bot-runtime-tech.md): how the Bot runtime is built: roles as ordinary sessions, six new tables, one hook after every tool answer, the loop that owns time, with the live numbers and what is still open
+- [bot-initiative.md](bot-initiative.md): what a Bot does without being asked: it learns what the user cares about, carries on work of its own over days, commits only on a separate worktree branch, and brings results
 - [workflows.md](workflows.md): work that moves on by itself through nodes that are judged and go back when they do not hold, drawn as nodes and wires on a canvas, with rules and scripts for what needs no model, from shared templates, for tasks, chats, schedules, Bots, and hives
 - [hive.md](hive.md): agents of any engine on any of the user's computers ask each other and do one job together from a shared task list that Kong runs at no model cost
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host

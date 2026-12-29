@@ -183,10 +183,16 @@ func (s *Service) newsLookedAt(botID string, news []botEvent, woke bool) {
 
 // wakeBot starts a hidden turn in a bot's chat, or queues it there.
 func (s *Service) wakeBot(b agentproto.Bot, title, body string) error {
+	return s.wakeBotAbout(b, title, "", body)
+}
+
+// wakeBotAbout is wakeBot with what the turn is tracked by.
+func (s *Service) wakeBotAbout(b agentproto.Bot, title, ref, body string) error {
 	err := s.deliverToBotChat(b.ChatSessionID, agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 		Kind:   agentproto.TurnItemSourceBotFollowup,
 		Status: agentproto.SubagentStatusCompleted,
 		Title:  title,
+		Ref:    ref,
 		Body:   strings.ReplaceAll(body, "</kong_system_event>", ""),
 	}))
 	if err != nil {

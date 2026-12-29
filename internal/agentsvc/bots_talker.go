@@ -44,6 +44,8 @@ type botConvState struct {
 	// Before is what was said before it began, as it was told at its start.
 	// It never changes while the conversation goes on.
 	Before []string `json:"before,omitempty"`
+	// Started says a turn has begun in it, which is when it began.
+	Started bool `json:"started,omitempty"`
 	// Began says Before was worked out.
 	Began bool `json:"began,omitempty"`
 	// LastMs is when its last turn began or ended.
@@ -95,6 +97,11 @@ func (s *Service) TalkerSetup(sessionID string) (effort string, ok bool) {
 		return "", false
 	}
 	return b.TalkingEffort(), true
+}
+
+// begun reports whether a turn has begun in the conversation.
+func (c *botConv) begun() bool {
+	return c.state.Started || c.row.Thread != "" || c.state.Told != nil
 }
 
 // botConvLocked is the open conversation of a chat, read from the database
@@ -154,8 +161,8 @@ func (s *Service) noteTalkerTurn(sess agentproto.Session, outcome TurnOutcome) (
 	if conv == nil {
 		return false
 	}
-	if outcome.TokensUsed > 0 {
-		conv.row.Tokens = outcome.TokensUsed
+	if outcome.ContextTokens > 0 {
+		conv.row.Tokens = outcome.ContextTokens
 	}
 	if thread := sess.ActiveNativeThreadID(); thread != "" {
 		conv.row.Thread = thread
@@ -165,16 +172,35 @@ func (s *Service) noteTalkerTurn(sess agentproto.Session, outcome TurnOutcome) (
 	return conv.row.Tokens >= botrt.RenewAtTokens
 }
 
-// noteTalkerTurnBegan keeps a conversation from counting as quiet while a
-// turn runs in it.
-func (s *Service) noteTalkerTurnBegan(chatID string) {
+// noteTalkerTurnBegan begins the conversation with its first turn, and keeps
+// it from counting as quiet while a turn runs in it.
+func (s *Service) noteTalkerTurnBegan(sess agentproto.Session) {
 	m := s.bots
 	m.mu.Lock()
-	if conv := s.botConvLocked(chatID); conv != nil {
-		conv.lastMs = s.currentTime().UnixMilli()
+	defer m.mu.Unlock()
+	conv := s.botConvLocked(sess.ID)
+	if conv == nil {
+		return
 	}
-	m.mu.Unlock()
+	now := s.currentTime().UnixMilli()
+	conv.lastMs = now
+	s.ownOlderThreadLocked(conv, sess)
+	if conv.begun() {
+		return
+	}
+	conv.state.Started, conv.row.StartMs = true, now
+	if s.db != nil {
+		// The message that begins it is part of it, and was kept just before.
+		if rows, _ := s.db.ListBotTalk(conv.row.BotID, 0, now+1, 1); len(rows) == 1 && rows[0].Who == kongdb.BotTalkUser && now-rows[0].AtMs < botConvFirstMessage.Milliseconds() {
+			conv.row.StartMs = rows[0].AtMs
+		}
+	}
+	s.saveBotConvLocked(conv)
 }
+
+// botConvFirstMessage is how long before its first turn the message that
+// begins a conversation may have been written.
+const botConvFirstMessage = 5 * time.Second
 
 // tendBotConvs ends every conversation that has rested long enough, or that
 // is large and could not be ended when its turn settled. It returns how long
@@ -190,7 +216,7 @@ func (s *Service) tendBotConvs() time.Duration {
 		var begun, large bool
 		var last int64
 		if conv != nil {
-			begun, large, last = conv.row.Thread != "" || conv.state.Told != nil, conv.row.Tokens >= botrt.RenewAtTokens, conv.lastMs
+			begun, large, last = conv.begun(), conv.row.Tokens >= botrt.RenewAtTokens, conv.lastMs
 		}
 		m.mu.Unlock()
 		if !begun {
@@ -213,23 +239,31 @@ func (s *Service) tendBotConvs() time.Duration {
 // in when Kong began to follow conversations: weeks of talk that no
 // conversation of Kong's began. It has rested ever since Kong knows, so it
 // ends as a quiet one does, and the next message begins a short one with what
-// it came to.
+// it came to. A chat with a conversation on record is past that.
 func (s *Service) ownOlderThread(b agentproto.Bot) {
 	sess, _, ok := s.store.FindSession(b.ChatSessionID)
 	if !ok || sess.BotHost != "" {
 		return
 	}
-	thread := sess.ActiveNativeThreadID()
-	if thread == "" {
-		return
-	}
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if conv := s.botConvLocked(b.ChatSessionID); conv != nil && conv.row.Thread == "" && conv.state.Told == nil {
-		conv.row.Thread, conv.row.StartMs = thread, sess.CreatedAt
-		s.saveBotConvLocked(conv)
+	if conv := s.botConvLocked(b.ChatSessionID); conv != nil {
+		s.ownOlderThreadLocked(conv, sess)
 	}
+}
+
+// ownOlderThreadLocked is ownOlderThread for callers that hold m.mu.
+func (s *Service) ownOlderThreadLocked(conv *botConv, sess agentproto.Session) {
+	thread := sess.ActiveNativeThreadID()
+	if thread == "" || conv.begun() || s.db == nil {
+		return
+	}
+	if rows, err := s.db.ListBotConvs(conv.row.BotID, 1); err != nil || len(rows) > 0 {
+		return
+	}
+	conv.row.Thread, conv.row.StartMs = thread, sess.CreatedAt
+	s.saveBotConvLocked(conv)
 }
 
 // renewBotConv ends the conversation of a bot's chat: its thread is set
@@ -266,7 +300,7 @@ func (s *Service) closeBotConv(chatID, why string) (kongdb.BotConvRow, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	conv := s.botConvLocked(chatID)
-	if conv == nil || conv.row.Thread == "" && conv.state.Told == nil {
+	if conv == nil || !conv.begun() {
 		return kongdb.BotConvRow{}, false
 	}
 	conv.row.EndMs = s.currentTime().UnixMilli()
@@ -378,7 +412,7 @@ func (s *Service) botConvBefore(b agentproto.Bot, chatID string) []botrt.Part {
 	lines := s.botTalkRows(b, fromMs, start+1, botrt.LastMessages+1)
 	// The message that begins this conversation is not from before it.
 	if n := len(lines); n > 0 && s.db != nil {
-		if rows, _ := s.db.ListBotTalk(b.ID, fromMs, start+1, 1); len(rows) == 1 && rows[0].Who == kongdb.BotTalkUser && start-rows[0].AtMs < 5000 {
+		if rows, _ := s.db.ListBotTalk(b.ID, fromMs, start+1, 1); len(rows) == 1 && rows[0].Who == kongdb.BotTalkUser && start-rows[0].AtMs < botConvFirstMessage.Milliseconds() {
 			lines = lines[:n-1]
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/botpersona"
 	"kong/internal/kongdb"
 	"kong/locales"
 )
@@ -29,6 +30,8 @@ const (
 	// botHelperHearsFor is how long a helper can still be told something.
 	botHelperHearsFor = 24 * time.Hour
 	maxHeldSayings    = 200
+	// sayingID is what the ID of a saying begins with.
+	sayingID = "say"
 )
 
 // botSaying is what a row of bot_sayings holds besides its columns.
@@ -85,12 +88,12 @@ func (s *Service) HandleBotSay(ctx context.Context, sessionID string, args json.
 		return nil, &agentproto.BotInvalidError{Field: "say", Reason: err.Error()}
 	}
 	now := s.currentTime().UnixMilli()
-	row := kongdb.BotSayingRow{ID: newID("say"), BotID: b.ID, AtMs: now, Subject: say.Subject}
+	row := kongdb.BotSayingRow{ID: newID(sayingID), BotID: b.ID, AtMs: now, Subject: say.Subject}
 	data := botSaying{Decision: say.Decision, Text: say.Text, Reason: say.Reason, Moment: say.Moment, DueMs: dueMs, NeedsYou: say.NeedsYou, SessionID: sess.ID}
 	if sess.Helper != nil {
 		data.Helper, data.RoutineID = firstNonEmptyString(sess.Helper.About, sess.Title), sess.Helper.RoutineID
 	}
-	s.noteSaid(sess, args)
+	s.noteSaid(sess, args, say.Decision)
 	out := map[string]any{"ok": true, "id": row.ID}
 	switch say.Decision {
 	case agentproto.BotSayNothing:
@@ -115,15 +118,16 @@ func (s *Service) HandleBotSay(ctx context.Context, sessionID string, args json.
 // noteSaid records that a session decided itself what the user hears: an
 // automated turn of the chat then shows nothing else, and neither does a
 // helper nobody waits for.
-func (s *Service) noteSaid(sess agentproto.Session, args json.RawMessage) {
+func (s *Service) noteSaid(sess agentproto.Session, args json.RawMessage, decision string) {
 	if sess.IsBotChat() {
 		s.RecordControlSignal(sess.ID, agentproto.CtrlMCPToolBotSay, args)
 		return
 	}
 	m := s.bots
 	m.mu.Lock()
-	if job := m.meta.Jobs[sess.ID]; job != nil && !job.Said {
+	if job := m.meta.Jobs[sess.ID]; job != nil {
 		job.Said = true
+		job.Spoke = job.Spoke || decision == agentproto.BotSayNow
 		s.saveBotsNoteLocked("job")
 	}
 	m.mu.Unlock()
@@ -145,32 +149,71 @@ func (s *Service) speakSaying(b agentproto.Bot, row kongdb.BotSayingRow, data bo
 }
 
 // reasonEndedWith is the reason Kong records when work a bot began itself
-// ends with a message and no decision: a helper that answers nobody, or a
-// turn of the chat nobody asked for. The message is then said, so that
-// speaking never depends on the bot having called say.
-const reasonEndedWith = "Its own work ended with this, and it decided nothing else."
+// ended with a text and no decision: a helper that answers nobody, or a turn
+// of the chat nobody asked for. Whoever wrote it is asked once to decide.
+// Without a decision nothing is sent, since such a text is as often a thought,
+// a half page, or "nothing to say" as it is a message; it stays on record.
+const reasonEndedWith = "Its own work ended with this, and it decided nothing."
+
+// reasonTested is the reason for what a run says that the user started to try
+// a routine.
+const reasonTested = "The user tested the routine."
 
 // shownReason is a reason as the user reads it: Kong's own in their language,
 // the bot's as it wrote it.
 func shownReason(b agentproto.Bot, reason string) string {
-	if reason == reasonEndedWith {
+	switch reason {
+	case reasonEndedWith:
 		return locales.In(b.Language).BotsWhyEndedWith()
+	case reasonTested:
+		return locales.In(b.Language).BotsWhyTested()
 	}
 	return reason
 }
 
-// noteUnaskedMessage records the message a turn of the chat ended with as
-// something the bot said of its own accord, when no message of the user began
-// the turn and the bot did not decide with say. It returns the record's ID,
-// "" when there is nothing to record.
-func (s *Service) noteUnaskedMessage(b agentproto.Bot, sess agentproto.Session, text string) string {
-	if strings.TrimSpace(text) == "" || s.db == nil {
-		return ""
-	}
-	now := s.currentTime().UnixMilli()
-	row := kongdb.BotSayingRow{ID: newID("say"), BotID: b.ID, AtMs: now, State: agentproto.BotSayingSaid}
-	s.putBotSaying(row, botSaying{Decision: agentproto.BotSayNow, Text: text, Reason: reasonEndedWith, SessionID: sess.ID, SaidMs: now})
+// keepUndecided records a text that work nobody asked for ended with, and that
+// was not sent. It returns the record's ID.
+func (s *Service) keepUndecided(b agentproto.Bot, data botSaying) string {
+	row := kongdb.BotSayingRow{ID: newID(sayingID), BotID: b.ID, AtMs: s.currentTime().UnixMilli(), State: agentproto.BotSayingUnsaid}
+	data.Decision, data.Reason = agentproto.BotSayNothing, reasonEndedWith
+	s.putBotSaying(row, data)
 	return row.ID
+}
+
+// askToDecide has the bot's chat decide once what the user hears of the text a
+// turn nobody asked for ended with. The turn that asks carries the record's
+// ID, which is how its end is known for the last word (askedToDecide).
+func (s *Service) askToDecide(b agentproto.Bot, sess agentproto.Session, text string) {
+	id := s.keepUndecided(b, botSaying{Text: text, SessionID: sess.ID})
+	if !s.startBotTalk() {
+		return
+	}
+	go func() {
+		defer s.bots.wg.Done()
+		_ = s.wakeBotAbout(b, wakeUndecided, id, fmt.Sprintf(botpersona.Undecided, text))
+	}()
+}
+
+// undecidedNoMore marks the texts a bot has now decided about: what it decided
+// is on record itself.
+func (s *Service) undecidedNoMore(botID string, ids []string) {
+	if s.db == nil {
+		return
+	}
+	rows, _ := s.db.ListBotSayings(botID, agentproto.BotSayingUnsaid, 0, 100)
+	for _, row := range rows {
+		if slices.Contains(ids, row.ID) {
+			data := readBotSaying(row)
+			row.State, data.Back = agentproto.BotSayingBack, "Kong asked it to decide, and it did."
+			s.putBotSaying(row, data)
+		}
+	}
+}
+
+// askedToDecide reports a turn in which the bot was asked to decide about a
+// text it had ended an earlier turn with. It is not asked a second time.
+func askedToDecide(outcome TurnOutcome) bool {
+	return slices.ContainsFunc(outcome.Refs, func(ref string) bool { return strings.HasPrefix(ref, sayingID+"-") })
 }
 
 // sendDueSayings looks whether the moment of anything held has come, and
@@ -269,7 +312,9 @@ func (s *Service) momentIsNow(moment string, now time.Time) bool {
 	case agentproto.BotMomentAway:
 		return sit.Away
 	case agentproto.BotMomentBreak:
-		return sit.Away || sit.Break
+		// Somebody has to be there to take the break. On the phone, Kong in
+		// front is one: they are not in the middle of work.
+		return sit.Break || sit.Phone
 	}
 	return false
 }

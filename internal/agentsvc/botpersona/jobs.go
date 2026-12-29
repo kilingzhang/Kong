@@ -32,7 +32,7 @@ func Job(name, talk, answer string) string {
 	case answerBot:
 		lines = append(lines, fmt.Sprintf("Your last message is your answer, and it goes to %s, not to the user: the result first, then what is open, and nothing about how you worked.", name))
 	case answerNone:
-		lines = append(lines, "Nobody asked for this work, so the user hears of it only what you decide: nothing, now, or at a better moment. A last message without that decision is sent to them as it is.")
+		lines = append(lines, "Nobody asked for this work, so the user hears of it only what you decide: nothing, now, or at a better moment. Without that decision they hear nothing of it.")
 	default:
 		lines = append(lines, "Your last message is your answer, and it is texted to the user exactly as you write it. So write it to them, in their language, the way a friend would: the result first, then what they have to know or decide, and nothing about how you worked. When there is nothing they would want to know, reply exactly \"(no output)\".")
 	}

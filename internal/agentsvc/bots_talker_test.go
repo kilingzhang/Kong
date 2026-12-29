@@ -26,8 +26,10 @@ type clerkDriver struct {
 	// echo is what the clerk learns from how the user took the bots' messages.
 	echo      string
 	questions []string
+	models    []string // the model each question named
 	// history is what the engine holds of each session, for whoever reads it.
-	history map[string][]agentproto.HydrateTurn
+	history  map[string][]agentproto.HydrateTurn
+	reworded string // the answer to a question for today's words
 }
 
 // wrote adds a turn to what the engine holds of a session.
@@ -61,8 +63,10 @@ func (d *clerkDriver) LoadPersistedTurns(_ context.Context, sess agentproto.Sess
 func (d *clerkDriver) GenerateText(_ context.Context, req agentproto.ProviderTextGenRequest) (agentproto.ProviderTextGenResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.questions = append(d.questions, req.Prompt)
+	d.questions, d.models = append(d.questions, req.Prompt), append(d.models, req.Model)
 	switch {
+	case strings.Contains(req.Prompt, "It names the tool bot_report"):
+		return agentproto.ProviderTextGenResult{Text: d.reworded}, nil
 	case strings.Contains(req.Prompt, "Write only the summary."):
 		return agentproto.ProviderTextGenResult{Text: d.summary}, nil
 	case strings.Contains(req.Prompt, "Write the digest of a working session"):
@@ -255,14 +259,19 @@ func TestTalkerConversationEndsWhenQuiet(t *testing.T) {
 }
 
 // A conversation that has grown to 40,000 tokens ends once its turn is over.
+// Its size is that of the last model call: a turn of many calls adds up to far
+// more than the conversation holds, and does not end it.
 func TestTalkerConversationEndsWhenLarge(t *testing.T) {
 	env, clerk := newClerkEnv(t)
-	env.driver.push(botTurnStep{reply: "Short.", tokens: 12_000})
+	env.driver.push(botTurnStep{reply: "Short.", tokens: 190_000, last: 12_000})
 	env.tell(t, "Tell me about the plan.")
 	if got := env.convs(); len(got) != 1 || got[0] != "open" {
 		t.Fatalf("after a small turn: %q", got)
 	}
-	env.driver.push(botTurnStep{reply: "A long answer.", tokens: 41_000})
+	if c := env.svc.BotConversations(env.bot.ID, 1); c[0].Tokens != 12_000 {
+		t.Fatalf("the conversation counts %d tokens, want its last call", c[0].Tokens)
+	}
+	env.driver.push(botTurnStep{reply: "A long answer.", tokens: 300_000, last: 41_000})
 	env.tell(t, "And all the details?")
 	botWait(t, "the large conversation to end", func() bool {
 		c := env.svc.BotConversations(env.bot.ID, 10)
@@ -275,6 +284,47 @@ func TestTalkerConversationEndsWhenLarge(t *testing.T) {
 	env.driver.push(botTurnStep{reply: "Yes."})
 	env.tell(t, "Still with me?")
 	mustContain(t, "the next conversation", env.driver.began, botSummaryBefore, "- Watcher: A long answer.")
+}
+
+// A conversation begins with its first turn, however old the chat is and
+// whenever Kong looks at it: it is never taken for one from before Kong
+// followed conversations.
+func TestTalkerConversationBeginsWithItsFirstTurn(t *testing.T) {
+	env, _ := newClerkEnv(t)
+	for i, want := range []int{1, 2} {
+		env.later(3 * time.Hour) // the one before ends, and Kong looks at the empty chat
+		at := env.clock.Now().UnixMilli()
+		hold := make(chan struct{})
+		env.driver.push(botTurnStep{hold: hold, reply: "Soon."})
+		if _, err := env.svc.StartTurnWithClientMessageID(context.Background(), env.bot.ChatSessionID, "When?", agentproto.TurnOptions{ClientMessageID: fmt.Sprint("m-", i)}); err != nil {
+			t.Fatal(err)
+		}
+		botWait(t, "the turn to run", func() bool { return env.svc.activeTurn(env.bot.ChatSessionID) != "" })
+		env.later(time.Minute) // Kong looks while the first turn runs
+		close(hold)
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+		env.answerKept(t)
+		c := env.svc.BotConversations(env.bot.ID, 10)
+		if len(c) != want || c[0].EndMs != 0 || c[0].StartMs != at {
+			t.Fatalf("conversation %d = %+v, want it to begin at %d", want, c, at)
+		}
+	}
+}
+
+// A small question runs on the bot's own model, not on what its engine takes
+// without one.
+func TestSmallQuestionsUseTheBotsModel(t *testing.T) {
+	env, clerk := newClerkEnv(t)
+	sess := env.chat(t)
+	sess.UserSelection.Model, sess.PendingSelection = "house/model-1", nil
+	if _, err := env.svc.askSmall(sess, "What is the summary?"); err != nil {
+		t.Fatal(err)
+	}
+	clerk.mu.Lock()
+	defer clerk.mu.Unlock()
+	if len(clerk.models) != 1 || clerk.models[0] != "house/model-1" {
+		t.Fatalf("the question went to %q", clerk.models)
+	}
 }
 
 // A chat that already ran before Kong followed conversations has weeks of
@@ -466,6 +516,22 @@ func TestSayLaterWaitsForItsMoment(t *testing.T) {
 	if s := state(away["id"].(string)); s.State != agentproto.BotSayingSaid {
 		t.Fatalf("the saying = %+v", s)
 	}
+
+	// At a break: nobody takes one while they are away, so it waits until they
+	// are back and pause.
+	atBreak := say(`{"decision":"later","text":"The draft is ready.","moment":"break"}`)
+	env.later(time.Minute)
+	time.Sleep(30 * time.Millisecond)
+	if s := state(atBreak["id"].(string)); s.State != agentproto.BotSayingHeld {
+		t.Fatalf("it was said at a break while the user was away: %+v", s)
+	}
+	here(true)
+	env.tick()
+	if s := state(atBreak["id"].(string)); s.State != agentproto.BotSayingHeld {
+		t.Fatalf("it was said while the user was at work: %+v", s)
+	}
+	env.later(70 * time.Second) // a pause, while what the app said about them still counts
+	env.posted(t, "The draft is ready.")
 
 	// The user gets to its subject first: it goes back to the bot.
 	here(true)

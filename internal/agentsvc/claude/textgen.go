@@ -10,6 +10,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/childproc"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -203,8 +204,8 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		}
 	}
 
-	settingsJSONBytes := buildClaudeTextGenSettingsJSON(cfg, effCwd, req)
 	cliEffort, promptEffort := agentproto.NormalizeClaudeEffortForModel(model, req.Effort)
+	settingsJSONBytes := buildClaudeTextGenSettingsJSON(cfg, effCwd, req, cliEffort)
 	if promptEffort != "" {
 		prompt = promptEffort + "\n\n" + prompt
 	}
@@ -250,7 +251,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 	return parseClaudeTextGenOutput(kind, stdout)
 }
 
-func buildClaudeTextGenSettingsJSON(cfg agentproto.ClaudeConfig, effCwd string, req agentproto.ProviderTextGenRequest) []byte {
+func buildClaudeTextGenSettingsJSON(cfg agentproto.ClaudeConfig, effCwd string, req agentproto.ProviderTextGenRequest, cliEffort string) []byte {
 	// Build merged --settings JSON (merging launchArgs --settings beneath disableAllHooks + options).
 	settingsObj := map[string]any{}
 	if strings.TrimSpace(cfg.LaunchArgs) != "" {
@@ -287,6 +288,17 @@ func buildClaudeTextGenSettingsJSON(cfg agentproto.ClaudeConfig, effCwd string, 
 		}
 	}
 	settingsObj["disableAllHooks"] = true
+	if cliEffort != "" {
+		// CLAUDE_CODE_EFFORT_LEVEL in the user's own settings wins over --effort,
+		// and with "max" there a question of one line ran out of its time. The
+		// settings of the call win over theirs, for this call alone.
+		env := map[string]any{}
+		if have, ok := settingsObj["env"].(map[string]any); ok {
+			env = maps.Clone(have)
+		}
+		env["CLAUDE_CODE_EFFORT_LEVEL"] = cliEffort
+		settingsObj["env"] = env
+	}
 	if req.AlwaysThinking != nil {
 		settingsObj["alwaysThinkingEnabled"] = *req.AlwaysThinking
 	}

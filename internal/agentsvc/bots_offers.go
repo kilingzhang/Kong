@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/locales"
@@ -12,11 +13,15 @@ import (
 	"strings"
 )
 
-// An offer is what a bot proposes: work to do, or a routine to add. It shows
-// as a card in the bot's chat, and nothing happens until the user says yes.
+// An offer is what a bot proposes: work to do, a routine to add, or a change to
+// one it has. It shows as a card in the bot's chat, and nothing happens until the user says yes.
 
 // errBotOfferAnswered reports an offer that is gone or was answered before.
 var errBotOfferAnswered = &agentproto.BotInvalidError{Field: "offer_id", Reason: "this offer was answered already"}
+
+// errBotOfferOutdated reports a change to a routine that is no longer as it
+// was when the change was offered.
+var errBotOfferOutdated = &agentproto.BotInvalidError{Field: "offer_id", Reason: "the routine changed since this was suggested"}
 
 type botOfferToolArgs struct {
 	Kind    string `json:"kind"`
@@ -41,7 +46,15 @@ func (s *Service) HandleBotOffer(ctx context.Context, sessionID string, raw json
 	in := agentproto.BotOffer{Kind: args.Kind, Title: args.Title, Detail: args.Detail}
 	if args.Routine != nil {
 		in.Routine = &args.Routine.BotRoutine
-		if in.Routine.Flow, err = s.routineFlowSet(ctx, args.Routine.botRoutineFlowArg, nil); err != nil {
+		var has *agentproto.BotRoutineFlow
+		if id := strings.TrimSpace(in.Routine.ID); id != "" {
+			was, err := s.routineOfBot(b.ID, id)
+			if err != nil {
+				return nil, err
+			}
+			has = was.Flow
+		}
+		if in.Routine.Flow, err = s.routineFlowSet(ctx, args.Routine.botRoutineFlowArg, has); err != nil {
 			return nil, err
 		}
 	}
@@ -59,10 +72,18 @@ func (s *Service) addBotOffer(b agentproto.Bot, o agentproto.BotOffer) (agentpro
 	o.Detail = agentproto.TruncateRunes(strings.TrimSpace(o.Detail), agentproto.MaxBotOfferDetailRunes)
 	switch o.Kind {
 	case agentproto.BotOfferWork:
-		o.Routine = nil
+		o.Routine, o.Was = nil, nil
 	case agentproto.BotOfferRoutine:
 		if o.Routine == nil {
 			return o, &agentproto.BotInvalidError{Field: "routine", Reason: "say which routine"}
+		}
+		o.Was = nil
+		if o.Routine.ID = strings.TrimSpace(o.Routine.ID); o.Routine.ID != "" {
+			var err error
+			if o, err = s.routineChange(b, o); err != nil {
+				return o, err
+			}
+			break
 		}
 		r := agentproto.BotRoutine{Name: firstNonEmptyString(o.Routine.Name, o.Title), Instruction: o.Routine.Instruction, Triggers: o.Routine.Triggers}
 		r, err := agentproto.ValidateBotRoutine(r)
@@ -92,6 +113,10 @@ func (s *Service) addBotOffer(b agentproto.Bot, o agentproto.BotOffer) (agentpro
 	}
 	list := m.meta.Offers[b.ID]
 	for _, have := range list {
+		if have.State == agentproto.BotOfferOpen && sameParts(have, o) {
+			m.mu.Unlock()
+			return o, errors.New("a change to this part of the routine still waits for the user's answer. Wait for it")
+		}
 		if have.Kind == o.Kind && strings.EqualFold(have.Title, o.Title) && have.State != agentproto.BotOfferAccepted {
 			m.mu.Unlock()
 			return o, fmt.Errorf("the user has seen this offer already (%s). Do not repeat it", have.State)
@@ -155,6 +180,19 @@ func (s *Service) AnswerBotOffer(ctx context.Context, in agentproto.BotOfferAnsw
 	switch o.Kind {
 	case agentproto.BotOfferRoutine:
 		r := o.Routine
+		if o.Was != nil {
+			if err := s.applyRoutineChange(ctx, b, o); errors.Is(err, errBotOfferOutdated) || errors.Is(err, errBotRoutineNotFound) {
+				// Another try would end the same way, so the card is over.
+				_, _ = take(agentproto.BotOfferAccepted, agentproto.BotOfferDismissed)
+				s.notifyBotsChanged()
+				return err
+			} else if err != nil {
+				_, _ = take(agentproto.BotOfferAccepted, agentproto.BotOfferOpen)
+				s.notifyBotsChanged()
+				return err
+			}
+			break
+		}
 		_, err = s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: b.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers, Flow: r.Flow})
 	default:
 		_, err = s.StartTurnWithClientMessageID(ctx, b.ChatSessionID, locales.In(b.Language).BotsOfferAcceptMessage(o.Title), agentproto.TurnOptions{ClientMessageID: o.ID})

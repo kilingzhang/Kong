@@ -15,8 +15,8 @@ import (
 )
 
 // A message that finds a bot at work is held back from the running turn, as in
-// Alma (g249_personalbusy.go). It shows in the chat at once, and a small model
-// answers it and says what it is: talk ends there and the turn never sees it,
+// Alma (g249_personalbusy.go). It shows in the chat at once, and a quick question
+// to the bot's model answers it and says what it is: talk ends there and the turn never sees it,
 // anything for the work goes into the turn together with that answer. The next
 // turn reads about the talk.
 
@@ -24,8 +24,8 @@ const (
 	// How much of the work under way a quick answer reads.
 	maxBotSteps     = 12
 	maxBotStepRunes = 200
-	// botHeldLimit is how long the small model has to sort a message. The model
-	// of the chat has twice that.
+	// botHeldLimit is how long the bot's model has to answer a message that
+	// begins a turn. One that waits beside a turn has twice that.
 	botHeldLimit = 10 * time.Second
 	// maxBotAsides is how much talk beside the work waits for the next turn.
 	maxBotAsides = 20
@@ -242,17 +242,17 @@ func (s *Service) sortHeldMessage(sess agentproto.Session, h *botHeld) {
 	s.passHeldOn(b, sess, h)
 }
 
-// quickReply asks the small model, and the one the chat runs on when that gives
-// nothing in time that can be used. Then the turn answers.
+// quickReply asks the bot's model, and once more when it answered something
+// that cannot be used. One that gives nothing in time is not asked again: the
+// message has waited long enough, and the turn answers.
 func (s *Service) quickReply(b agentproto.Bot, sess agentproto.Session, h *botHeld) (reply botpersona.SideReply, ok bool, err error) {
 	req := agentproto.ProviderTextGenRequest{Prompt: s.sideReplyPrompt(b, sess, h), Effort: botSmallTalkEffort}
-	out, err := s.askBotFor(sess, req, botHeldLimit)
-	if reply, ok = botpersona.ParseSideReply(out); ok && err == nil || s.bots.ctx.Err() != nil {
+	out, err := s.askBotFor(sess, req, 2*botHeldLimit)
+	if reply, ok = botpersona.ParseSideReply(out); ok || err != nil {
 		return reply, ok, err
 	}
 	s.diagEvent("agent", "bots.side_reply_again", map[string]any{"bot_id": b.ID, "error": errorText(err)})
-	req.Model = sess.EffectiveUserSelection().Model
-	out, err = s.askBotFor(sess, req, 2*botHeldLimit)
+	out, err = s.askBotFor(sess, req, botHeldLimit)
 	reply, ok = botpersona.ParseSideReply(out)
 	return reply, ok, err
 }

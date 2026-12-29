@@ -122,14 +122,16 @@ Only what changed on the desk is sent, with the time, the fitting memories, and 
 
 ### 4.3 Renewal
 
-Checked in two places: when a turn settles (`handleBotTurnSettled` reads the size from the turn's usage) and on the Bots timer (30 quiet minutes).
+Checked in two places: when a turn settles (`handleBotTurnSettled` reads the size of the turn's last model call, `TurnOutcome.ContextTokens`; the tokens of the whole turn count every call and are several times that) and on the Bots timer (30 quiet minutes).
 
 1. `dropProviderThreads(chat, forget)` sets the thread aside. It exists and is what **Start over** uses: the thread goes to `Session.EarlierThreads`, so its turns stay in the visible timeline, and no old turn is handed to a model again.
 2. The row in `bot_convs` is closed, with why it ended: quiet, size, or start over.
 3. The clerk writes the summary from the rows of `bot_talk` that belong to this conversation, in the background, and it is stored with the closed row.
 4. The next message starts a thread with the desk, the summary, and the last 20 messages from `bot_talk`. What was said before is worked out once, when the conversation begins, and stays as it is for all of it.
 
-A chat that ran before Kong followed conversations has a thread no conversation began: weeks of talk. The timer makes a conversation of it (`ownOlderThread`, begun when the chat was made), and since it has rested ever since Kong knows, it ends as a quiet one does. The next message begins a short conversation with what the old one came to. Without this the first message after an update was added to the old thread: 71 s and 301,678 tokens for "Are you there?" (section 15.2).
+A conversation begins with its first turn (`noteTalkerTurnBegan`), and its time is that of the message that turn answers.
+
+A chat that ran before Kong followed conversations has a thread no conversation began: weeks of talk. When a chat has no conversation on record at all, the timer makes one of it (`ownOlderThread`, begun when the chat was made), and since it has rested ever since Kong knows, it ends as a quiet one does. The next message begins a short conversation with what the old one came to. Without this the first message after an update was added to the old thread: 71 s and 301,678 tokens for "Are you there?" (section 15.2).
 
 The size is looked at after the turn's reply is kept, so the summary of a conversation that ends for its size holds its last reply. **Start over** ends the conversation the same way, summary included.
 
@@ -142,14 +144,14 @@ The size is looked at after the turn's reply is kept, so the summary of a conver
 
 ### 4.5 Quick answers
 
-`bots_first.go` and `bots_busy.go` stay as they are. They read the desk and the last talk in place of the old block.
+`bots_first.go` and `bots_busy.go` stay as they are. They read the desk and the last talk in place of the old block. Like every question of the clerk, they are put to the Bot's own model at low effort. That model is known to work for this Bot, while an engine's default can be missing behind a gateway. On Claude the effort is set for the call itself, since `CLAUDE_CODE_EFFORT_LEVEL` in the user's settings would win over the option.
 
 ## 5. Helpers
 
 | Step | How | Existing code |
 | --- | --- | --- |
 | Start | `work` creates a session through the path `session_start` uses (`executeSessionStart` with `Helper` filled), with the Bot's ID and the chat as wake parent. Its first message is the task, the user's message it came from, the answers of the helpers it comes after, the user's situation, and the time. Its job is written down before its first turn begins, so nothing it says or fails at is lost. A project or computer named in the call may be one of the user's other computers | `session_capabilities.go`, `noteBotJob` |
-| Who is answered | `user` when the user's message started the turn that gave the work, nobody when the Bot started the work itself; `me` when the Bot asks for it. A helper that answers nobody decides with `say`; if it ends without deciding, its last message is said | `startBotHelper`, `reportBotJob` |
+| Who is answered | `user` when the user's message started the turn that gave the work, nobody when the Bot started the work itself; `me` when the Bot asks for it. A helper that answers nobody decides with `say`; if it ends without deciding, it is asked once, and without an answer nothing is said. An answer for the Bot over 4,000 characters goes back once to be shortened | `startBotHelper`, `reportBotJob` |
 | After the start | The answer of `work` says that Kong brings the outcome back, so the chat's turn ends at once instead of waiting. A turn that gave work to a helper or a hive is not asked afterwards whether it promised something (`handedOff`): the promise is that work | `helperNext`, `keepBotPromise` |
 | Queue | At most 4 running for a Bot and 8 on a computer. The rest wait in the bots meta document, up to 40 for a Bot, and start as others end or on the Bots timer. One that comes `after` others starts with their answers. Only one start runs at a time | `startWaitingHelpers` |
 | Answer to the user | The last message is posted word for word under a quote of what was asked | `reportBotJob`, `queueBotPost` |
@@ -304,7 +306,7 @@ At night the clerk turns the last days into a few lines of guidance in `<StateDi
 | `now` | Posts the text as the Bot's message and routes the notice | `queueBotPost`, `routeBotNotice` |
 | `later` | Keeps the row and looks on every tick whether its moment has come | New, on the Bots timer |
 
-The code is `bots_say.go`. A message for the next check-in is handed to that check-in, which decides. A message whose moment does not come within a day goes back to its author. Moments are computed from the situation, without a model: a break (the app in front changed after a long stretch, a meeting ended, input paused), away (no computer in use and Kong not in front on the phone), a time, or the next check-in.
+The code is `bots_say.go`. A message for the next check-in is handed to that check-in, which decides. A message whose moment does not come within a day goes back to its author. Moments are computed from the situation, without a model: a break (the app in front changed after a long stretch, a meeting ended, input paused, or Kong is in front on their phone; the user has to be there, so being away is no break), away (no computer in use and Kong not in front on the phone), a time, or the next check-in.
 
 Before anything is sent, Kong looks for traces about its subject that are newer than the decision. If there are any, the message is not sent. It goes back to its author with what happened: into the helper's session while that is at most 24 hours old, otherwise as a hidden turn of the talker. Kong never drops a message itself.
 
@@ -312,7 +314,7 @@ A notice is removed from every device once its subject was opened or dealt with 
 
 The message in the chat carries the decision's ID and the reason (`BotEventDetail.SayingID`, `Why`), so the user can ask **Why now?** under it and call it useful or not needed.
 
-Speaking does not depend on the Bot calling `say`. When a turn nobody asked for, or a helper that answers nobody, ends with a plain message, Kong sends it and writes the row itself with its own reason (`noteUnaskedMessage`, `reasonEndedWith`), and the message offers **Why now?** like any other. A helper of a routine ended this way in every live run.
+What nobody asked for is said only by a decision. When such a turn, or a helper that answers nobody, ends with plain text and no `say`, Kong asks it once to decide (`askToDecide`, `askHelperToFinish`) and sends what it then decides. Without a decision the text stays in the record with its reason (`reasonEndedWith`) and the user is not disturbed. The user waits for the answer in three cases, which are said as they are: a pat or **Check in now**, a turn they wrote into, and a routine they test.
 
 ## 10. Usage
 

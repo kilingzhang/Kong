@@ -52574,14 +52574,24 @@ func (msgs Messages) BotsWhyNow() string {
 	return Catalog.Format(msgs.locale, "botsWhyNow", nil)
 }
 
-// BotsWhyEndedWith says "Its work ended with this message."
+// BotsWhyEndedWith says "Its work ended with this and it decided nothing, so it was not sent."
 // in the language the app shows.
 func BotsWhyEndedWith() string { return In(i18n.Locale()).BotsWhyEndedWith() }
 
-// BotsWhyEndedWith says "Its work ended with this message."
+// BotsWhyEndedWith says "Its work ended with this and it decided nothing, so it was not sent."
 // in the language of msgs.
 func (msgs Messages) BotsWhyEndedWith() string {
 	return Catalog.Format(msgs.locale, "botsWhyEndedWith", nil)
+}
+
+// BotsWhyTested says "You tested this routine."
+// in the language the app shows.
+func BotsWhyTested() string { return In(i18n.Locale()).BotsWhyTested() }
+
+// BotsWhyTested says "You tested this routine."
+// in the language of msgs.
+func (msgs Messages) BotsWhyTested() string {
+	return Catalog.Format(msgs.locale, "botsWhyTested", nil)
 }
 
 // BotsWhyNoted says "Noted. Kong learns from it what you want to hear."
@@ -56704,6 +56714,56 @@ func BotsOfferDismissed() string { return In(i18n.Locale()).BotsOfferDismissed()
 // in the language of msgs.
 func (msgs Messages) BotsOfferDismissed() string {
 	return Catalog.Format(msgs.locale, "botsOfferDismissed", nil)
+}
+
+// BotsOfferRoutineChange says "Suggested change"
+// in the language the app shows.
+func BotsOfferRoutineChange() string { return In(i18n.Locale()).BotsOfferRoutineChange() }
+
+// BotsOfferRoutineChange says "Suggested change"
+// in the language of msgs.
+func (msgs Messages) BotsOfferRoutineChange() string {
+	return Catalog.Format(msgs.locale, "botsOfferRoutineChange", nil)
+}
+
+// BotsOfferChange says "Change"
+// in the language the app shows.
+func BotsOfferChange() string { return In(i18n.Locale()).BotsOfferChange() }
+
+// BotsOfferChange says "Change"
+// in the language of msgs.
+func (msgs Messages) BotsOfferChange() string {
+	return Catalog.Format(msgs.locale, "botsOfferChange", nil)
+}
+
+// BotsOfferChanged says "Changed"
+// in the language the app shows.
+func BotsOfferChanged() string { return In(i18n.Locale()).BotsOfferChanged() }
+
+// BotsOfferChanged says "Changed"
+// in the language of msgs.
+func (msgs Messages) BotsOfferChanged() string {
+	return Catalog.Format(msgs.locale, "botsOfferChanged", nil)
+}
+
+// BotsRewordOfferTitle says "New wording for {name}"
+// in the language the app shows.
+func BotsRewordOfferTitle(name string) string { return In(i18n.Locale()).BotsRewordOfferTitle(name) }
+
+// BotsRewordOfferTitle says "New wording for {name}"
+// in the language of msgs.
+func (msgs Messages) BotsRewordOfferTitle(name string) string {
+	return Catalog.Format(msgs.locale, "botsRewordOfferTitle", map[string]any{"name": name})
+}
+
+// BotsRewordOfferDetail says "This routine names a step Kong no longer has, so its runs may not tell you what they should. This is the same text wi…"
+// in the language the app shows.
+func BotsRewordOfferDetail() string { return In(i18n.Locale()).BotsRewordOfferDetail() }
+
+// BotsRewordOfferDetail says "This routine names a step Kong no longer has, so its runs may not tell you what they should. This is the same text wi…"
+// in the language of msgs.
+func (msgs Messages) BotsRewordOfferDetail() string {
+	return Catalog.Format(msgs.locale, "botsRewordOfferDetail", nil)
 }
 
 // BotsSuggestBrief says "Every weekday at 8:30, tell me what changed"

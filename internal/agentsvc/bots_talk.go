@@ -198,7 +198,10 @@ func (s *Service) askBotFor(sess agentproto.Session, req agentproto.ProviderText
 	}
 	ctx, cancel := context.WithTimeout(s.bots.ctx, limit)
 	defer cancel()
-	req.Kind, req.Cwd, req.InstanceID = "talk", os.TempDir(), sess.EffectiveUserSelection().ProviderInstanceID
+	// The bot's own model answers: it is the one known to work for this bot,
+	// while the default of an engine may be slow or missing behind a gateway.
+	own := sess.EffectiveUserSelection()
+	req.Kind, req.Cwd, req.InstanceID, req.Model = "talk", os.TempDir(), own.ProviderInstanceID, own.Model
 	res, err := gen.GenerateText(ctx, req)
 	s.addBotUsage(sess.BotID, agentproto.BotUsageClerk, "", res.Use)
 	return strings.TrimSpace(res.Text), err

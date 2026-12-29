@@ -84,7 +84,7 @@ talker --hands over--> helper --one answer--> chat
 | --- | --- | --- | --- | --- |
 | **Talker** | Be the Bot: talk, decide, hand over, remember | Short, renewed by Kong (section 4) | A fixed short list, all with small answers (4.3) | The Bot's model, low effort |
 | **Helper** | One task: look something up, or do something | New for each task | Everything the Bot may use, in the Bot's mode | The Bot's model. The Bot's effort for what the user asked for; medium, or what the Bot's `own_effort` says, for routines and for what the Bot begins itself |
-| **Clerk** | One small question: update a digest, save memories, mood, diary | None | None | The Bot's engine at low effort, as today. There is no separate small model: most of these questions name no model, so the engine's default answers. **Usage** counts them |
+| **Clerk** | One small question: update a digest, save memories, mood, diary | None | None | The Bot's engine at low effort, as today. There is no separate small model: the Bot's own model answers. **Usage** counts them |
 | **Kong** | Checks, places, delivery, the count | None | None | No model |
 
 ## 4. The talker
@@ -274,9 +274,9 @@ Whoever is thinking decides, in its own reasoning, and tells Kong with one tool,
 | **Tell now** | A message, and a notice on the device they are using |
 | **Tell later** | It names when: at the next break, when they are away, at six if it is still open, or with the next check-in |
 
-It gives the reason in a few words. **Why now?** shows them.
+It gives the reason in a few words. **Why now?** shows them. Text nobody asked for and nobody decided on is not sent: Kong asks once what to do with it, and without an answer it stays in the record.
 
-**Kong delivers; it does not judge.** It finds the break, picks the device, and puts what several Bots say about the same thing together. It never throws a message away. When something happened to the subject between the decision and the delivery, the message goes back to the Bot that wrote it, with what happened, and that Bot thinks again: it takes it back, or says something else. The same holds for everything told later.
+**Kong delivers; it does not judge.** It finds the break, which needs the user to be there, picks the device, and puts what several Bots say about the same thing together. It never throws a message away. When something happened to the subject between the decision and the delivery, the message goes back to the Bot that wrote it, with what happened, and that Bot thinks again: it takes it back, or says something else. The same holds for everything told later.
 
 **When the traces do not say enough** and it matters, it looks: into the user's recent actions, or into the place where the answer would be. It does so because it wants to know, as part of its work, not as a step somebody wrote down.
 

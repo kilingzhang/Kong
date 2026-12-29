@@ -92,6 +92,10 @@ func TestWhatTheBotAnswersItself(t *testing.T) {
 	d.asked = make(chan string, 5*maxBotAsides) // nobody reads them here
 	sendsFree(t, env, "hello")
 	env.waitPrompts(t, 1)
+	botWait(t, "the first turn on record", func() bool {
+		_, ok := env.svc.answersFirst(env.chat(t), "hi", agentproto.TurnOptions{})
+		return ok
+	})
 	chat := env.chat(t)
 	if _, ok := env.svc.answersFirst(chat, "/compact", agentproto.TurnOptions{}); ok {
 		t.Fatal("a command is no talk")
@@ -105,8 +109,15 @@ func TestWhatTheBotAnswersItself(t *testing.T) {
 	if got := len(sideReplies(env)); got != maxBotAsides {
 		t.Fatalf("%d quick answers, want %d", got, maxBotAsides)
 	}
+	lastTurn := func() string {
+		env.svc.bots.mu.Lock()
+		defer env.svc.bots.mu.Unlock()
+		return env.svc.bots.meta.LastTurns[chat.ID]
+	}
+	first := lastTurn()
 	sendsFree(t, env, "still there?")
 	env.waitPrompts(t, 2)
+	botWait(t, "the second turn on record", func() bool { return lastTurn() != first })
 	if got := len(sideReplies(env)); got != maxBotAsides {
 		t.Fatal("the bot never hears of the talk")
 	}

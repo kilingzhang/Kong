@@ -234,6 +234,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	s.lookAtNewsIfDue(now)
 	s.checkInIfDue(now)
 	s.tendMemories(now)
+	s.offerRewordings(now)
 	s.learnFromEchoIfDue()
 	s.lookForPictureTools(now)
 	s.liveIfDue(now)

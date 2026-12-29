@@ -372,6 +372,13 @@ func TestBotCardExpires(t *testing.T) {
 	})
 	answerOf(t, e.ask(e.command("rm -rf build")))
 	end()
+	// It said nothing of what the user should hear, so Kong asks it once.
+	botWait(t, "the question whether to say it", func() bool {
+		e.driver.mu.Lock()
+		defer e.driver.mu.Unlock()
+		return e.driver.undecided == 1
+	})
+	waitForSessionIdle(t, e.svc, e.bot.ChatSessionID)
 	e.later(23 * time.Hour)
 	e.card(t)
 	e.later(2 * time.Hour)

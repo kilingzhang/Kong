@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -426,6 +427,65 @@ func TestFollowupPromptNeverShows(t *testing.T) {
 	for _, it := range projectBotTurns([]*AgentRenderItem{start, botReport("t2", agentproto.BotReportMessage, "found it")}, "") {
 		if it.Text == "Follow up" {
 			t.Fatal("the prompt shows in the chat")
+		}
+	}
+}
+
+// TestRoutineChangeCard shows a change to a routine the bot has: what it is
+// about, what would be different, and the user's answer.
+func TestRoutineChangeCard(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans"} {
+		tx := locales.In(lang)
+		was := agentproto.BotRoutine{ID: "rt_1", BotID: "b1", Name: "Health check", Instruction: "Look at the servers. Without a change, bot_report quiet."}
+		text := agentproto.BotOffer{
+			ID: "o1", Kind: agentproto.BotOfferRoutine, State: agentproto.BotOfferOpen, Was: &was,
+			Title: tx.BotsRewordOfferTitle(was.Name), Detail: tx.BotsRewordOfferDetail(),
+			Routine: &agentproto.BotRoutine{ID: "rt_1", BotID: "b1", Instruction: "Look at the servers.\nWithout a change, say with decision nothing."},
+		}
+		pace := agentproto.BotOffer{
+			ID: "o2", Kind: agentproto.BotOfferRoutine, State: agentproto.BotOfferOpen, Was: &was,
+			Title: "Look only when something changed", Detail: "Most runs found nothing new. A small check can start it only when there is news.",
+			Routine: &agentproto.BotRoutine{ID: "rt_1", BotID: "b1", Triggers: []agentproto.BotTrigger{
+				{Type: agentproto.BotTriggerWatch, Command: "uptime", EveryMinutes: 10}, {Type: agentproto.BotTriggerSchedule, TimeOfDay: "09:00"},
+			}},
+		}
+		server := &offerServer{list: agentproto.BotListResult{TimeZone: "Asia/Shanghai", Bots: []agentproto.BotView{{
+			Bot: agentproto.Bot{ID: "b1", Name: "Assistant", Primary: true, ChatSessionID: "chat-b1"}, Offers: []agentproto.BotOffer{text, pace},
+		}}}}
+		host := &botChatHost{fakeChatHost: newFakeChatHost(), bots: agentchat.NewBotsController(server)}
+		ctrl, _ := newTestChatController(host.fakeChatHost)
+		ctrl.Host = host
+		items := projectBotTurns([]*AgentRenderItem{botOfferEvent("t1", text), botOfferEvent("t1", pace), routineTurn("t2", "")[0]}, "t2")
+		sv := &SessionView{}
+		for _, size := range []struct {
+			name string
+			w, h int
+		}{{"wide", 600, 480}, {"phone", 393, 620}} {
+			tt := ui.NewTester(func(c *ui.Context) { drawBotRows(c, ctrl, tx, sv, items) }, size.w, size.h)
+			for _, dark := range []bool{false, true} {
+				tt.SetDark(dark)
+				tt.Frame()
+				tt.Frame()
+				if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+					tt.Advance(time.Second)
+					if f, err := os.Create(filepath.Join(dir, fmt.Sprintf("bot-change-%s-%s-dark=%v.png", lang, size.name, dark))); err == nil {
+						_ = png.Encode(f, tt.Image())
+						_ = f.Close()
+					}
+				}
+			}
+			if !tt.HasText(tx.BotsOfferRoutineChange()) || !tt.HasText(was.Name) || !tt.HasText(pace.Detail) || tt.HasText(tx.BotsOfferRoutine()+" · ") {
+				t.Fatalf("texts = %v", tt.Texts())
+			}
+			if size.name == "phone" {
+				if err := tt.Click(tx.BotsOfferChange()); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+				if !tt.HasText(tx.BotsOfferChanged()) || len(server.answers) != 1 || !server.answers[0].Accept {
+					t.Fatalf("answers = %+v, texts = %v", server.answers, tt.Texts())
+				}
+			}
 		}
 	}
 }

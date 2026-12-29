@@ -24,6 +24,7 @@ type botTurnStep struct {
 	during   func(chatID string) // runs inside the turn, as the bot's tool calls would
 	reply    string
 	tokens   int64
+	last     int64  // the size of its last model call, for a turn that reports it
 	status   string // "" means completed
 	errText  string
 	startErr error
@@ -43,6 +44,11 @@ type botScriptDriver struct {
 	seq    int
 	stops  int // how often a turn was told to stop
 	opened []ProviderSessionConfig
+	// undecided is how often a bot or helper was asked to decide about a text it
+	// ended with. Such a turn takes no step and is no prompt: it ends without a
+	// word, unless decides is set, which has it run like any other.
+	undecided int
+	decides   bool
 	// models is what the agent lists, for the tests that need a list.
 	models []agentproto.ModelOption
 }
@@ -148,12 +154,20 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 	d := s.driver
 	d.mu.Lock()
 	step := botTurnStep{reply: "Done."}
-	if len(d.steps) > 0 {
+	asked := strings.Contains(req.Prompt, "Decide now with say")
+	if asked {
+		d.undecided++
+	}
+	if asked && !d.decides {
+		step.reply = ""
+	} else if len(d.steps) > 0 {
 		step, d.steps = d.steps[0], d.steps[1:]
 	}
 	d.seq++
 	turnID := fmt.Sprintf("bot-turn-%d", d.seq)
-	d.prompts = append(d.prompts, req.Prompt)
+	if !asked || d.decides {
+		d.prompts = append(d.prompts, req.Prompt)
+	}
 	d.notes = strings.Join(req.UserTurnContext, "\n")
 	d.began = strings.Join(req.AppendContext, "\n")
 	svc := d.svc
@@ -167,6 +181,11 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 		time.Sleep(10 * time.Millisecond)
 		if step.hold != nil {
 			<-step.hold
+		}
+		if step.last > 0 {
+			emit(agentproto.SessionEvent{Type: "token_usage_updated", SessionID: sid, ThreadID: thread, TurnID: turnID, TokenUsage: &agentproto.TokenUsageSnapshot{
+				TotalTokens: step.tokens, LastTurnTotalTokens: step.last,
+			}})
 		}
 		if step.tokens > 0 {
 			svc.ObserveStep(context.Background(), sid, StepEvent{TokensDelta: step.tokens})

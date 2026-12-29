@@ -41,6 +41,11 @@ type botRoutineRecord struct {
 	// asked. Both are set with keep.
 	Notes       string `json:"notes,omitempty"`
 	HoldUntilMs int64  `json:"hold_until_ms,omitempty"`
+	// Reworded says Kong offered this routine's text in today's words.
+	Reworded bool `json:"reworded,omitempty"`
+
+	rewordTries int
+	rewordAt    time.Time // when the next try may begin
 
 	waiting []botRunCause // what else started the routine while a run was on
 }

@@ -15,6 +15,27 @@ import (
 // sentence about having nothing to say.
 const ownTurnEnds = "Nobody asked for this turn. End it with say: nothing, now, or later at a better moment. What you say now is texted to them: one or two short sentences, in the language you two use."
 
+// Undecided is, with the text in place of %s, the hidden turn after one that
+// nobody asked for ended with a text and without say.
+const Undecided = `This is Kong, not the user. Your last turn, which nobody asked for, ended with this and without say, so they have not seen it:
+
+%s
+
+Decide now with say: nothing, now, or later. What you say now is texted to them as you write it: only what they need, without a word about this. Without say nothing is sent. Do nothing else in this turn.`
+
+// UndecidedHelper is the same for a helper that answers nobody. What it ended
+// with is its own last message.
+const UndecidedHelper = `This is Kong, not the user. You ended without deciding what the user hears of this work, so they have not seen your last message.
+
+Decide now with say: nothing, now, or later. What you say now is texted to them as you write it: the result, in their language, without a word about how you worked or about this. Without say nothing is sent. The work itself is done: do no more of it.`
+
+// TooLong is, with the length and the limit in place of %d, what a helper
+// hears whose answer to its Bot is longer than the Bot reads.
+const TooLong = `This is Kong, not the user. Your answer has %d characters, and whoever gave you this work reads at most %d. The long version is kept. Write the answer again within that limit, complete in itself: the result, what follows from it, and what is open. Leave out how you worked. Do no more of the work.`
+
+// ListCut follows a HEARTBEAT.md that is longer than a check-in is given.
+const ListCut = "(Cut here: these are the first %d of its %d characters, and what comes after is looked at by nobody. It is your own list, so have a helper shorten it now, as upkeep: one line for each thing that is worth a look several times a day. What you learned belongs into your memory, work with a time of its own into a routine, and what is done goes. This is nothing to tell the user.)"
+
 // CheckIn is the hidden turn in which a Bot looks after its user. list says
 // that its HEARTBEAT.md lists something, and asked that the user tapped its
 // face to have it look now.

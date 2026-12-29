@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,7 +183,7 @@ func TestCheckInsOfADay(t *testing.T) {
 // A check-in is a turn of the chat, and what it says is a message of the bot.
 func TestCheckInSpeaksInTheChat(t *testing.T) {
 	env := newPrimaryEnv(t, nil, "en")
-	env.driver.push(botTurnStep{reply: "Your train is at five, so leave by four."})
+	env.driver.push(botTurnStep{say: &agentproto.BotSay{Decision: agentproto.BotSayNow, Text: "Your train is at five, so leave by four."}})
 	ev := env.checkedIn(t, 30*time.Minute)
 	// Its list of what to look at comes with the check-in, and takes no room
 	// in the conversations between them.
@@ -209,33 +210,73 @@ func TestCheckInSpeaksInTheChat(t *testing.T) {
 	env.checkedIn(t, 3*time.Minute)
 }
 
-// What a bot says in a turn nobody asked for is on record with a reason,
-// whether it decided with say or just wrote it: the user can ask why now and
-// say how they took it, and none of that depends on how the bot spoke.
+// What a bot says in a turn nobody asked for is what it decides with say. A
+// turn that ends with a text and without that is asked once to decide; the
+// text itself is never sent, and stays on record.
 func TestUnaskedMessagesAreOnRecord(t *testing.T) {
-	said := func(t *testing.T, env *botEnv) []agentproto.BotSayingView {
+	sayings := func(t *testing.T, env *botEnv, state string) []agentproto.BotSayingView {
 		t.Helper()
-		out, err := env.svc.BotSayings(agentproto.BotSayingsInput{BotID: env.bot.ID, State: agentproto.BotSayingSaid})
+		out, err := env.svc.BotSayings(agentproto.BotSayingsInput{BotID: env.bot.ID, State: state})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	t.Run("a check-in that just wrote it", func(t *testing.T) {
+	said := func(t *testing.T, env *botEnv) []agentproto.BotSayingView {
+		t.Helper()
+		return sayings(t, env, agentproto.BotSayingSaid)
+	}
+	asked := func(env *botEnv) int {
+		env.driver.mu.Lock()
+		defer env.driver.mu.Unlock()
+		return env.driver.undecided
+	}
+	const leftover = "<html><body>Silence is my reply.</body></html>"
+	t.Run("a check-in that decides nothing, twice", func(t *testing.T) {
 		env := newPrimaryEnv(t, nil, "en")
-		env.driver.push(botTurnStep{reply: "Your train is at five, so leave by four."})
-		env.checkedIn(t, 30*time.Minute)
-		botWait(t, "the record", func() bool { return len(said(t, env)) == 1 })
-		got := said(t, env)[0]
-		if got.Text != "Your train is at five, so leave by four." || got.Reason != locales.In("en").BotsWhyEndedWith() {
+		env.driver.decides = true
+		env.driver.push(botTurnStep{reply: leftover})
+		env.driver.push(botTurnStep{reply: "Still thinking."})
+		env.later(30 * time.Minute)
+		prompts := env.waitPrompts(t, 3)
+		mustContain(t, "what it is asked", prompts[2], "This is Kong, not the user.", leftover, "Decide now with say")
+		env.noPrompts(t, 3, "asked once")
+		if n := asked(env); n != 1 {
+			t.Fatalf("it was asked %d times", n)
+		}
+		if got := said(t, env); len(got) != 0 || len(env.reports()) != 0 {
+			t.Fatalf("a text nobody decided on was sent: %+v, %q", got, env.reports())
+		}
+		if got := sayings(t, env, agentproto.BotSayingUnsaid); len(got) != 1 || got[0].Text != leftover || got[0].Reason != locales.In("en").BotsWhyEndedWith() {
 			t.Fatalf("the record is %+v", got)
 		}
-		// The chat's event names the record, so the message offers its reason.
-		botWait(t, "the event", func() bool {
-			return slices.ContainsFunc(env.events(agentproto.BotEventReport), func(ev agentproto.SchedulerEventMeta) bool {
-				return ev.Bot != nil && ev.Bot.SayingID == got.ID && ev.Bot.Why == got.Reason
-			})
+	})
+	t.Run("a check-in that decides when asked", func(t *testing.T) {
+		env := newPrimaryEnv(t, nil, "en")
+		env.driver.decides = true
+		env.driver.push(botTurnStep{reply: "The train is at five, I should tell them."})
+		env.driver.push(botTurnStep{reply: "done", say: &agentproto.BotSay{Decision: agentproto.BotSayNow, Text: "Leave by four.", Reason: "The train is at five."}})
+		env.later(30 * time.Minute)
+		env.posted(t, "Leave by four.")
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+		env.noPrompts(t, 3, "after it decided")
+		if got := said(t, env); len(got) != 1 || got[0].Text != "Leave by four." || got[0].Reason != "The train is at five." {
+			t.Fatalf("its decision is the one message, got %+v", got)
+		}
+		botWait(t, "the text to count as decided about", func() bool {
+			return len(sayings(t, env, agentproto.BotSayingUnsaid)) == 0 && len(sayings(t, env, agentproto.BotSayingBack)) == 1
 		})
+	})
+	t.Run("a pat, which the user waits on", func(t *testing.T) {
+		env := newPrimaryEnv(t, nil, "en")
+		env.driver.push(botTurnStep{reply: "Hey you."})
+		if err := env.svc.CheckBotIn(env.bot.ID); err != nil {
+			t.Fatal(err)
+		}
+		botWait(t, "the answer", func() bool { return env.view(t, env.bot.ID).LatestText == "Hey you." })
+		if n := asked(env); n != 0 {
+			t.Fatal("the answer to a pat was held back")
+		}
 	})
 	t.Run("a check-in that decided", func(t *testing.T) {
 		env := newPrimaryEnv(t, nil, "en")
@@ -262,7 +303,11 @@ func TestUnaskedMessagesAreOnRecord(t *testing.T) {
 		env.setWork(t, failedTurn("turn-1", "exit status 1"))
 		env.tick()
 		env.later(botNewsDelay)
-		botWait(t, "the record", func() bool { return len(said(t, env)) == 1 })
+		botWait(t, "it to be asked", func() bool { return asked(env) == 1 })
+		waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
+		if got := said(t, env); len(got) != 0 {
+			t.Fatalf("news nobody decided on was told: %+v", got)
+		}
 	})
 }
 
@@ -532,7 +577,7 @@ func TestToday(t *testing.T) {
 		return got
 	}
 	r := env.addRoutine(t, "Morning brief", schedule(agentproto.BotTrigger{TimeOfDay: "09:10"}))
-	env.driver.push(botTurnStep{reply: "## Morning brief\n\nHere is what matters:\n- **Two** reviews wait for you.\n- CI is green."})
+	env.driver.push(botTurnStep{say: &agentproto.BotSay{Decision: agentproto.BotSayNow, Text: "## Morning brief\n\nHere is what matters:\n- **Two** reviews wait for you.\n- CI is green."}})
 	env.later(10 * time.Minute)
 	env.waitRuns(t, r.ID, 1)
 	env.driver.push(quietTurn)
@@ -645,4 +690,16 @@ func TestBotOffers(t *testing.T) {
 	if n := len(offers()); n != agentproto.MaxBotOffers {
 		t.Fatalf("offers kept = %d", n)
 	}
+}
+
+// A check-in is given the beginning of a long HEARTBEAT.md, and says so: the
+// bot would otherwise take the part for the whole.
+func TestCheckInSaysThatTheListIsCut(t *testing.T) {
+	env := newPrimaryEnv(t, nil, "en")
+	list := "# HEARTBEAT.md\n" + strings.Repeat("- Look at one more thing.\n", 400)
+	if err := env.svc.bots.files.write(env.bot.ID, agentproto.BotFileHeartbeat, list); err != nil {
+		t.Fatal(err)
+	}
+	env.driver.push(quietTurn)
+	mustContain(t, "the check-in", env.checkedIn(t, 30*time.Minute).Body, "Cut here", "first 3000 of its "+strconv.Itoa(len([]rune(strings.TrimSpace(list)))), "have a helper shorten it")
 }

@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/botpersona"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -115,15 +116,22 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if again && r.Status == agentproto.BotReportMessage && r.Text == "" {
 		r.Status = agentproto.BotReportQuiet
 	}
+	if decided && askedToDecide(outcome) {
+		s.undecidedNoMore(b.ID, outcome.Refs)
+	}
+	switch {
+	case decided || r.Status == agentproto.BotReportQuiet || !unaskedOrigin(outcome.Origin),
+		outcome.steeredBy == TurnOriginUser, slices.Contains(outcome.Refs, checkInAsked): // the user waits for what it says
+	case askedToDecide(outcome):
+		r.Status = agentproto.BotReportQuiet // asked once, and it stays unsaid
+	case outcome.Status == "completed":
+		// It wrote something and decided nothing: it is asked once, and the
+		// user hears only what it then decides.
+		r.Status = agentproto.BotReportQuiet
+		s.askToDecide(b, sess, said)
+	}
 	s.logBotTurn(b.ID, outcome, r, said)
 	detail := &agentproto.BotEventDetail{BotID: b.ID, Status: r.Status, Text: r.Text}
-	if !decided && r.Status == agentproto.BotReportMessage && outcome.Status == "completed" && unaskedOrigin(outcome.Origin) {
-		// It spoke without deciding, so Kong keeps the record: the message
-		// can be asked about and reacted to like any it decided on.
-		if detail.SayingID = s.noteUnaskedMessage(b, sess, firstNonEmptyString(r.Text, said)); detail.SayingID != "" {
-			detail.Why = shownReason(b, reasonEndedWith)
-		}
-	}
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
 		Module:       agentproto.SchedulerModuleBot,
 		EventKind:    agentproto.BotEventReport,
@@ -152,10 +160,10 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 // botReportFromOutcome says what an automated turn of a bot's chat comes to.
 // A turn in which the bot called say decided itself what the user hears, and
 // nothing else of it is shown: decided reports that. A turn that ended
-// without one shows its last message, said, so that speaking does not depend
-// on the bot having been told how. One that only says there is nothing to
-// say is quiet, and so is a check-in that failed, which the user never asked
-// for.
+// without one has its last message, said, as what it comes to: the caller
+// shows it when the user asked for the turn, and otherwise has the bot decide.
+// One that only says there is nothing to say is quiet, and so is a check-in
+// that failed, which the user never asked for.
 func botReportFromOutcome(outcome TurnOutcome, said string) (r agentproto.BotReport, decided bool) {
 	if strings.TrimSpace(outcome.ControlSignal) == agentproto.CtrlMCPToolBotSay {
 		var say agentproto.BotSay

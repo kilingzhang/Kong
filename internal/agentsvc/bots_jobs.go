@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/botpersona"
+	"kong/internal/agentsvc/botrt"
 	"kong/internal/kongdb"
 	"kong/locales"
 )
@@ -57,6 +58,8 @@ type botJob struct {
 	ToldMs int64  `json:"told_ms,omitempty"`
 	// Said: it decided itself what the user hears, with say.
 	Said bool `json:"said,omitempty"`
+	// Spoke: it said something now, which is on the day's record by itself.
+	Spoke bool `json:"spoke,omitempty"`
 	// Helper: the bot started it with work. Answer, About, RoutineID, and
 	// RunID are those of its helper record, and Was the ID it waited with.
 	Helper    bool   `json:"helper,omitempty"`
@@ -67,6 +70,12 @@ type botJob struct {
 	Was       string `json:"was,omitempty"`
 	// Again: it went on after a restart of Kong already, which happens once.
 	Again bool `json:"again,omitempty"`
+	// Asked: Kong asked it once to finish its answer, by deciding what the
+	// user hears or by shortening it. First is the answer it had ended with,
+	// as it counts when nothing better comes, and Long the file with all of it.
+	Asked bool   `json:"asked,omitempty"`
+	First string `json:"first,omitempty"`
+	Long  string `json:"long,omitempty"`
 }
 
 // botPost is a message for the chat that no turn of the bot wrote.
@@ -128,6 +137,9 @@ func (s *Service) noteBotJob(caller agentproto.Session, sessionID string, helper
 	}
 	if old := m.meta.Jobs[sessionID]; old != nil {
 		job.Told, job.ToldMs, job.Again = old.Told, old.ToldMs, old.Again
+		if old.Asked { // Kong's own question, not a new one of the bot
+			job.Asked, job.First, job.Long, job.Quote = true, old.First, old.Long, old.Quote
+		}
 		if helper == nil && old.Helper { // a new message for a helper leaves it one
 			job.Helper, job.Answer, job.About, job.Was, job.RoutineID, job.RunID = true, old.Answer, old.About, old.Was, old.RoutineID, old.RunID
 		}
@@ -177,11 +189,13 @@ func (s *Service) lastWritten(chat agentproto.Session) string {
 // reportBotJob deals with how a job of a bot of this computer ended. The
 // answer of a helper goes where the bot said when it started it: to the user
 // as it is, to the bot, or, when nobody asked for the work, wherever the
-// helper itself decided with say. A failure is always told.
+// helper itself decided with say. One that did not decide, or whose answer is
+// too long for the bot, is asked once first. A failure is always told.
 func (s *Service) reportBotJob(b agentproto.Bot, ended agentproto.WorkEnded) {
-	if s.helperStartsAgain(ended) {
+	if s.helperStartsAgain(ended) || s.askHelperToFinish(b, ended) {
 		return
 	}
+	ended = s.askedHelperEnded(ended)
 	tx := locales.In(b.Language)
 	post := botPost{BotID: b.ID, SessionID: ended.SessionID, Title: ended.Title, Status: ended.Status, Text: botpersona.ReportOf(ended.Summary, maxBotReportRunes)}
 	quiet, failed := false, false
@@ -227,14 +241,15 @@ func (s *Service) reportBotJob(b agentproto.Bot, ended agentproto.WorkEnded) {
 	}
 	switch {
 	case quiet:
-		if ended.Status == "completed" {
+		if ended.Status == "completed" && !job.Spoke {
 			s.logBotJob(post, agentproto.BotReportQuiet)
 		}
 		return
 	case failed:
 	case job.Answer == agentproto.BotHelperAnswerBot:
 		s.logBotJob(post, agentproto.BotReportQuiet)
-		body := fmt.Sprintf("This is Kong, not the user. Your helper for %q has answered. The user has not seen this; say what matters of it.\n\n%s", firstNonEmptyString(job.About, ended.Title), s.helperAnswerForBot(b, ended.SessionID, post.Text))
+		answer, _ := s.helperAnswerForBot(b, ended.SessionID, post.Text)
+		body := fmt.Sprintf("This is Kong, not the user. Your helper for %q has answered. The user has not seen this; say what matters of it.\n\n%s", firstNonEmptyString(job.About, ended.Title), answer)
 		why := wakeHelperAnswered
 		if helper, _, ok := s.store.FindSessionAny(ended.SessionID); ok && helper.Helper != nil && !helper.Helper.ForUser {
 			why = wakeOwnWorkEnded
@@ -243,15 +258,110 @@ func (s *Service) reportBotJob(b agentproto.Bot, ended agentproto.WorkEnded) {
 		return
 	case job.Answer == agentproto.BotHelperAnswerNone:
 		if job.Said {
-			s.logBotJob(post, agentproto.BotReportQuiet)
+			if !job.Spoke {
+				s.logBotJob(post, agentproto.BotReportQuiet)
+			}
 			return
 		}
-		// It ended without deciding, so its last message is what it has to say.
-		row := kongdb.BotSayingRow{ID: newID("say"), BotID: b.ID, AtMs: s.currentTime().UnixMilli()}
-		s.speakSaying(b, row, botSaying{Decision: agentproto.BotSayNow, Text: post.Text, Reason: reasonEndedWith, SessionID: ended.SessionID, Helper: firstNonEmptyString(job.About, ended.Title), RoutineID: job.RoutineID})
+		if !job.Asked && s.isTestRun(job.RunID) {
+			row := kongdb.BotSayingRow{ID: newID(sayingID), BotID: b.ID, AtMs: s.currentTime().UnixMilli()}
+			s.speakSaying(b, row, botSaying{Decision: agentproto.BotSayNow, Text: post.Text, Reason: reasonTested, SessionID: ended.SessionID, Helper: firstNonEmptyString(job.About, ended.Title), RoutineID: job.RoutineID})
+			return
+		}
+		// It was asked and did not decide: nothing is sent, and it is on record.
+		s.logBotJob(post, agentproto.BotReportQuiet)
+		s.keepUndecided(b, botSaying{Text: post.Text, SessionID: ended.SessionID, Helper: firstNonEmptyString(job.About, ended.Title), RoutineID: job.RoutineID})
+		s.notifyBotsChanged()
 		return
 	}
 	s.queueBotPost(b, post)
+}
+
+// askHelperToFinish asks a helper whose work ended well for what its answer
+// still lacks: a decision with say when it answers nobody, or a shorter answer
+// when the bot could read only the beginning. It is asked once, in its own
+// session, which knows what it did, and keeps its place and its run until it
+// has answered. It reports whether it asked.
+func (s *Service) askHelperToFinish(b agentproto.Bot, ended agentproto.WorkEnded) bool {
+	text := botpersona.ReportOf(ended.Summary, maxBotReportRunes)
+	if ended.Status != "completed" || botpersona.IsQuietReply(text) || s.openHandover(ended.SessionID) != "" {
+		return false
+	}
+	m := s.bots
+	m.mu.Lock()
+	job := m.meta.Jobs[ended.SessionID]
+	if job == nil || !job.Helper || job.Asked {
+		m.mu.Unlock()
+		return false
+	}
+	answer, said, runID, n := job.Answer, job.Said, job.RunID, len([]rune(text))
+	m.mu.Unlock()
+	first, long, question := text, "", ""
+	switch {
+	case answer == agentproto.BotHelperAnswerNone && !said && !s.isTestRun(runID):
+		question = botpersona.UndecidedHelper
+	case answer == agentproto.BotHelperAnswerBot && n > botrt.GlanceRunes:
+		question = fmt.Sprintf(botpersona.TooLong, n, botrt.GlanceRunes)
+		first, long = s.helperAnswerForBot(b, ended.SessionID, text)
+	default:
+		return false
+	}
+	if !s.startBotTalk() {
+		return false
+	}
+	m.mu.Lock()
+	job = m.meta.Jobs[ended.SessionID]
+	if job == nil || job.Asked {
+		m.mu.Unlock()
+		m.wg.Done()
+		return false
+	}
+	job.Asked, job.First, job.Long = true, first, long
+	s.saveBotsNoteLocked("job")
+	m.mu.Unlock()
+	release := s.holdEnding(ended.SessionID)
+	go func() {
+		defer m.wg.Done()
+		defer release()
+		ctx, cancel := context.WithTimeout(m.ctx, scheduledTaskDispatchTimeout)
+		defer cancel()
+		raw, _ := json.Marshal(map[string]any{"session_id": ended.SessionID, "prompt": question, "steer": true, "wake_when_done": true})
+		_, err := s.HandleSessionSendMCP(ctx, b.ChatSessionID, raw)
+		if err == nil {
+			return
+		}
+		s.diagEvent("agent", "bots.helper_ask_failed", map[string]any{"session_id": ended.SessionID, "error": err.Error()})
+		s.consumeSessionWakeWatcher(ended.SessionID, ended.Home)
+		// The helper cannot be asked, so its answer goes to the bot, which
+		// decides in its place.
+		m.mu.Lock()
+		if job := m.meta.Jobs[ended.SessionID]; job != nil {
+			job.Answer = agentproto.BotHelperAnswerBot
+		}
+		m.mu.Unlock()
+		s.reportBotJob(b, ended)
+	}()
+	return true
+}
+
+// askedHelperEnded is how a helper ended that Kong asked to finish its answer.
+// The work was done before that, so a turn that failed does not count as the
+// work failing, and what it wrote about a decision is not its answer.
+func (s *Service) askedHelperEnded(ended agentproto.WorkEnded) agentproto.WorkEnded {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job := m.meta.Jobs[ended.SessionID]
+	if job == nil || !job.Asked {
+		return ended
+	}
+	switch well := ended.Status == "completed" && !botpersona.IsQuietReply(ended.Summary); {
+	case !well, job.Answer == agentproto.BotHelperAnswerNone, job.Long != "" && len([]rune(ended.Summary)) > botrt.GlanceRunes:
+		ended.Status, ended.Summary, ended.Lost = "completed", job.First, false
+	case job.Long != "":
+		ended.Summary += "\n(It shortened this. The long version, for when the user wants all of it, is in " + job.Long + ".)"
+	}
+	return ended
 }
 
 // HandleBotProgress runs a bot_progress tool call: a job texts the user.

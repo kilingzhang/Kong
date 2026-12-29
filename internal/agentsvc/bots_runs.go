@@ -198,17 +198,30 @@ func (s *Service) finishBotRuns(runIDs []string, status, errText, turnID string)
 
 // botRunStartedMs is when a run began, or zero for one that is not known.
 func (s *Service) botRunStartedMs(runID string) int64 {
+	run, _ := s.botRun(runID)
+	return run.StartedAtMs
+}
+
+// botRun is a run of a routine by its ID.
+func (s *Service) botRun(runID string) (agentproto.BotRoutineRun, bool) {
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range m.routines {
 		for _, run := range r.Runs {
 			if run.ID == runID {
-				return run.StartedAtMs
+				return run, true
 			}
 		}
 	}
-	return 0
+	return agentproto.BotRoutineRun{}, false
+}
+
+// isTestRun reports a run the user started to try a routine: they wait for
+// what it ends with.
+func (s *Service) isTestRun(runID string) bool {
+	run, ok := s.botRun(runID)
+	return ok && run.Cause == agentproto.BotRunTest
 }
 
 // spent reports whether nothing can start the routine again.

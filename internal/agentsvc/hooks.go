@@ -137,8 +137,12 @@ type TurnOutcome struct {
 	RecentCommands    []agentproto.CommandSummary `json:"recent_commands,omitempty"`
 	TurnItems         []agentproto.TurnItem       `json:"-"` // the settled turn's own items; triage reads its evidence from them
 	TokensUsed        int64                       `json:"tokens_used,omitempty"`
-	// Use is every model call of the turn added up. TokensUsed is the size of its last one.
-	Use                      agentproto.ModelUse         `json:"use,omitzero"`
+	// Use is every model call of the turn added up. TokensUsed is what the
+	// engine counts for the turn: some report all its calls, some the last one.
+	Use agentproto.ModelUse `json:"use,omitzero"`
+	// ContextTokens is the size of the turn's last model call: how large the
+	// conversation is now, on every engine. Zero when the turn reported none.
+	ContextTokens            int64                       `json:"context_tokens,omitempty"`
 	DurationMs               int64                       `json:"duration_ms,omitempty"`
 	ActiveProfile            agentproto.ExecutionProfile `json:"active_profile"`
 	GoalCompleted            bool                        `json:"goal_complete_called,omitempty"`
@@ -153,6 +157,7 @@ type TurnOutcome struct {
 	Origin                   string                      `json:"origin,omitempty"` // TurnOrigin* of the turn's first prompt
 	Refs                     []string                    `json:"refs,omitempty"`   // what the events that started the turn are tracked by
 	stoppedBy                string                      // the reason kind when Kong stopped the turn
+	steeredBy                string                      // TurnOriginUser when the user wrote into the turn, so it answers them
 }
 
 // ProjectAway reports whether the turn could not go on without the computer of

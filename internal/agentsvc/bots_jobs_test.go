@@ -140,7 +140,7 @@ func TestJobIsToldWhereItComesFrom(t *testing.T) {
 	}
 }
 
-// The small model that gives nothing usable is followed by the chat's own.
+// An answer that cannot be used is asked for once more, of the bot's own model.
 func TestQuickAnswerAsksTwice(t *testing.T) {
 	env, d := newTalkEnv(t, "", "NO")
 	d.answers = []string{"hm", "CHAT\nyep"}
@@ -150,8 +150,8 @@ func TestQuickAnswerAsksTwice(t *testing.T) {
 	close(hold)
 	waitForSessionIdle(t, env.svc, env.bot.ChatSessionID)
 	want := env.chat(t).EffectiveUserSelection().Model
-	if got := d.modelsAsked(); len(got) < 2 || got[0] != "" || got[1] != want {
-		t.Fatalf("asked %q, want the small model and then %q", got, want)
+	if got := d.modelsAsked(); len(got) < 2 || got[0] != want || got[1] != want {
+		t.Fatalf("asked %q, want %q twice", got, want)
 	}
 }
 

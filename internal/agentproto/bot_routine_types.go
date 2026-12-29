@@ -260,13 +260,18 @@ const (
 	MaxBotOffers           = 30 // kept per bot
 )
 
-// BotOffer is something a bot proposes: work to do, or a routine to add.
+// BotOffer is something a bot proposes: work to do, a routine to add, or a
+// change to a routine it has.
 type BotOffer struct {
-	ID          string      `json:"id"`
-	Kind        string      `json:"kind"`
-	Title       string      `json:"title"`
-	Detail      string      `json:"detail,omitempty"`
-	Routine     *BotRoutine `json:"routine,omitempty"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+	// Routine is the routine to add. With an ID it is a change to that one, and
+	// holds only what changes.
+	Routine *BotRoutine `json:"routine,omitempty"`
+	// Was is the routine as it was when the change was offered.
+	Was         *BotRoutine `json:"was,omitempty"`
 	State       string      `json:"state"`
 	CreatedAtMs int64       `json:"created_at_ms"`
 	AnsweredMs  int64       `json:"answered_ms,omitempty"`

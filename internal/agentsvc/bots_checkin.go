@@ -34,6 +34,9 @@ const (
 	botAskedGap = 20 * time.Second
 	// maxHeartbeatRunes is how much of its HEARTBEAT.md a check-in is given.
 	maxHeartbeatRunes = 3000
+	// checkInAsked marks the turn of a check-in the user asked for with a pat:
+	// they wait for an answer, so what it ends with is one.
+	checkInAsked = "pat"
 	// oldCheckInKind marks the sessions bots of an older Kong woke in.
 	oldCheckInKind = "bot_check_in"
 )
@@ -206,6 +209,9 @@ func (s *Service) checkIn(b agentproto.Bot, at time.Time, events []botEvent, lis
 		// conversation.
 		if text, ok := s.botFileText(b.ID, agentproto.BotFileHeartbeat); ok {
 			body += "\n\nYour HEARTBEAT.md:\n" + agentproto.TruncateRunes(text, maxHeartbeatRunes)
+			if n := len([]rune(text)); n > maxHeartbeatRunes {
+				body += "\n" + fmt.Sprintf(botpersona.ListCut, maxHeartbeatRunes, n)
+			}
 		}
 	}
 	if len(events) > 0 {
@@ -214,10 +220,15 @@ func (s *Service) checkIn(b agentproto.Bot, at time.Time, events []botEvent, lis
 	if held := s.heldForCheckIn(b); len(held) > 0 {
 		body += "\n\nWhat you kept for this check-in:\n" + strings.Join(held, "\n")
 	}
+	ref := ""
+	if asked {
+		ref = checkInAsked
+	}
 	err := s.deliverToBotChat(b.ChatSessionID, agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
 		Kind:   agentproto.TurnItemSourceBotCheckIn,
 		Status: agentproto.SubagentStatusCompleted,
 		Title:  "Check-in",
+		Ref:    ref,
 		Body:   strings.ReplaceAll(body, "</kong_system_event>", ""),
 	}))
 	now := s.currentTime()

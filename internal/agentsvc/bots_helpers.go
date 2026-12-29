@@ -817,16 +817,17 @@ func (s *Service) projectNamed(_ context.Context, name string) (id, host string,
 
 // helperAnswerForBot is what a bot reads of a helper's answer: at most 4,000
 // characters. A longer one is kept as a file, which another helper can read.
-func (s *Service) helperAnswerForBot(b agentproto.Bot, sessionID, answer string) string {
+// The path is empty when nothing was cut.
+func (s *Service) helperAnswerForBot(b agentproto.Bot, sessionID, answer string) (text, path string) {
 	if len([]rune(answer)) <= botrt.GlanceRunes {
-		return answer
+		return answer, ""
 	}
-	path := s.keepBotText(b.ID, botAnswersDir, sessionID, answer)
+	path = s.keepBotText(b.ID, botAnswersDir, sessionID, answer)
 	head := agentproto.TruncateRunes(answer, botrt.GlanceRunes-400)
 	if path == "" {
-		return head + "\n(Cut here.)"
+		return head + "\n(Cut here.)", ""
 	}
-	return fmt.Sprintf("%s\n(Cut here. The whole answer has %d characters and is in %s. A helper can read it.)", head, len([]rune(answer)), path)
+	return fmt.Sprintf("%s\n(Cut here. The whole answer has %d characters and is in %s. A helper can read it.)", head, len([]rune(answer)), path), path
 }
 
 // keepBotText writes a long text into the bot's folder and returns its path.

@@ -88,6 +88,9 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 
 	// A bot's chat carries who the bot is and its files on every turn, and a
 	// session it started carries its AGENTS.md.
+	if sess.IsBotChat() && sess.BotHost == "" {
+		s.noteTalkerTurnBegan(sess)
+	}
 	if blk, ok := s.botTurnBlock(sess); ok {
 		if character := s.botCharacterApart(sess); character != "" {
 			plan.AppendContext = append(plan.AppendContext, character)
@@ -143,7 +146,6 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 	// is hard goes to a helper, which works with the bot's full effort.
 	if sess.IsBotChat() && sess.BotHost == "" {
 		effProfile = s.talkingSelection(sess, effProfile)
-		s.noteTalkerTurnBegan(sess.ID)
 	}
 	return turnSetupPlanResult{
 		sess:                sess,

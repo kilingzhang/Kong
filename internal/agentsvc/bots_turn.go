@@ -66,10 +66,11 @@ const (
 	wakeOwnWorkEnded   = "Work you began yourself has answered"
 	wakeRunNews        = "Your Workflow run"
 	wakeOwnRunNews     = "A Workflow run you began yourself"
+	wakeUndecided      = "You decided nothing"
 )
 
 var (
-	unaskedWakes = []string{wakeNews, wakeCameBack, wakeOwnWorkEnded, wakeOwnRunNews}
+	unaskedWakes = []string{wakeNews, wakeCameBack, wakeOwnWorkEnded, wakeOwnRunNews, wakeUndecided}
 	// askedWakes bring the user what they asked the bot for.
 	askedWakes = []string{wakeHelperAnswered, wakeRunNews}
 )

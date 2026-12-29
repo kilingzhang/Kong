@@ -9727,7 +9727,8 @@
   "botsKnowTakenUseful": "You called it useful",
   "botsKnowTakenNotNeeded": "You called it not needed",
   "botsWhyNow": "Why now?",
-  "botsWhyEndedWith": "Its work ended with this message.",
+  "botsWhyEndedWith": "Its work ended with this and it decided nothing, so it was not sent.",
+  "botsWhyTested": "You tested this routine.",
   "botsWhyNoted": "Noted. Kong learns from it what you want to hear.",
   "botsWatchAppsNone": "Apps appear here once you used them.",
   "botsWatchAppsNote": "Kong never looks at an app that is off. Apps that keep passwords start that way.",
@@ -10355,6 +10356,18 @@
   "botsOfferSaidNo": "You said no thanks",
   "botsOfferAdded": "Added",
   "botsOfferDismissed": "Dismissed",
+  "botsOfferRoutineChange": "Suggested change",
+  "botsOfferChange": "Change",
+  "botsOfferChanged": "Changed",
+  "botsRewordOfferTitle": "New wording for {name}",
+  "@botsRewordOfferTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRewordOfferDetail": "This routine names a step Kong no longer has, so its runs may not tell you what they should. This is the same text with the step Kong has now.",
   "botsSuggestBrief": "Every weekday at 8:30, tell me what changed",
   "botsSuggestFailures": "Tell me when a session fails, and why",
   "botsSettingsHeading": "Bot",

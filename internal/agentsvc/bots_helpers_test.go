@@ -255,16 +255,18 @@ func TestHelperAnswers(t *testing.T) {
 		}
 	}
 
-	// Work the bot thought of itself answers nobody. What the helper ends with
-	// is said when it decided nothing, and nothing is said when it decided so.
-	ownWork := func(step botTurnStep) map[string]any {
+	// Work the bot thought of itself answers nobody. A helper that ends without
+	// deciding what the user hears is asked once, in its own session.
+	ownWork := func(steps ...botTurnStep) map[string]any {
 		t.Helper()
 		var started map[string]any
 		n := len(env.driver.allPrompts())
 		env.driver.push(botTurnStep{reply: "", say: &agentproto.BotSay{Decision: agentproto.BotSayNothing}, during: func(chatID string) {
 			started = env.giveWork(t, chatID, `{"action":"start","about":"CI","task":"Look at CI."}`)
 		}})
-		env.driver.push(step)
+		for _, step := range steps {
+			env.driver.push(step)
+		}
 		if err := env.svc.wakeBot(bot, wakeNews, "A check of your own."); err != nil {
 			t.Fatalf("wakeBot: %v", err)
 		}
@@ -273,7 +275,21 @@ func TestHelperAnswers(t *testing.T) {
 		return started
 	}
 	before := len(env.reports())
-	started := ownWork(botTurnStep{reply: "CI is red since noon."})
+	env.driver.mu.Lock()
+	env.driver.decides = true
+	env.driver.mu.Unlock()
+	asked := func() (n int) {
+		for _, p := range env.driver.allPrompts() {
+			if strings.Contains(p, "You ended without deciding what the user hears") {
+				n++
+			}
+		}
+		return n
+	}
+	started := ownWork(botTurnStep{reply: "I looked at CI. It is red."}, botTurnStep{reply: "Told them.", say: &agentproto.BotSay{Decision: agentproto.BotSayNow, Text: "CI is red since noon.", Reason: "It blocks the release."}})
+	if n := asked(); n != 1 {
+		t.Fatalf("the helper was asked %d times", n)
+	}
 	if started["answer"] != agentproto.BotHelperAnswerNone {
 		t.Fatalf("work the bot began itself = %v", started)
 	}
@@ -290,6 +306,15 @@ func TestHelperAnswers(t *testing.T) {
 	if got := env.reports(); len(got) != before+1 {
 		t.Fatalf("a helper that decided to say nothing spoke: %q", got[before:])
 	}
+	// One that still decides nothing: nothing is sent, and it is on record.
+	ownWork(botTurnStep{reply: "Half a page of notes."}, botTurnStep{reply: "Hm."})
+	time.Sleep(40 * time.Millisecond)
+	if got := env.reports(); len(got) != before+1 || asked() != 2 {
+		t.Fatalf("a helper that decided nothing: asked %d times, said %q", asked(), got[before:])
+	}
+	if left, _ := env.svc.BotSayings(agentproto.BotSayingsInput{BotID: env.bot.ID, State: agentproto.BotSayingUnsaid}); !slices.ContainsFunc(left, func(v agentproto.BotSayingView) bool { return v.Text == "Half a page of notes." && v.Helper == "CI" }) {
+		t.Fatalf("what it ended with is not kept: %+v", left)
+	}
 	unsaid, _ := env.svc.BotSayings(agentproto.BotSayingsInput{BotID: env.bot.ID, State: agentproto.BotSayingUnsaid})
 	if !containsSaying(unsaid, "Nothing changed.") {
 		t.Fatalf("the decision to say nothing is not kept: %+v", unsaid)
@@ -303,6 +328,37 @@ func containsSaying(list []agentproto.BotSayingView, reason string) bool {
 		}
 	}
 	return false
+}
+
+// An answer longer than the bot reads goes back to its helper once, which
+// writes it again within the limit. The long one is kept in a file.
+func TestHelperShortensALongAnswer(t *testing.T) {
+	long := strings.Repeat("One more line of the report. ", 200)
+	for _, c := range []struct {
+		name   string
+		second botTurnStep
+		want   []string
+	}{
+		{"shortened", botTurnStep{reply: "In short: ship it."}, []string{"In short: ship it.", "The long version", ".md"}},
+		{"still too long", botTurnStep{reply: long}, []string{"Cut here. The whole answer has", ".md"}},
+		{"the second turn failed", botTurnStep{status: "failed", errText: "provider exploded"}, []string{"One more line of the report.", "Cut here. The whole answer has"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := newBotEnv(t, nil)
+			env.noCheckIns(t)
+			env.driver.push(botTurnStep{reply: long})
+			env.driver.push(c.second)
+			env.giveWork(t, env.bot.ChatSessionID, `{"action":"start","about":"Report","task":"Write it.","answer":"me"}`)
+			prompts := env.waitPrompts(t, 3)
+			mustContain(t, "what the helper is asked", prompts[1], "Your answer has", "at most 4000", "Write the answer again")
+			mustContain(t, "what the bot reads", prompts[2], c.want...)
+			if n := len([]rune(prompts[2])); n > 5000 {
+				t.Fatalf("the bot was given %d characters", n)
+			}
+			env.noHelpers(t)
+			env.noPrompts(t, 3, "asked once")
+		})
+	}
 }
 
 // Four helpers work side by side for a bot. The next waits, hears what the bot

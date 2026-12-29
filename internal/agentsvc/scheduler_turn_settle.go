@@ -437,8 +437,15 @@ func (s *Service) buildTurnOutcome(
 		}
 		outcome.AssistantText = shown(s, sessionID, tr.assistantText.String())
 		outcome.Origin, outcome.Refs = tr.direction.origin, tr.direction.refs
+		if tr.direction.userSteered {
+			outcome.steeredBy = TurnOriginUser
+		}
 		outcome.TokensUsed = tr.tokensUsed
 		outcome.Use = tr.use.total(s.sessionTokenUsage(sessionID))
+		if outcome.TokensUsed > 0 { // a turn that reported nothing leaves an older size behind
+			usage, _ := s.sessionTokenUsage(sessionID)
+			outcome.ContextTokens = snapshotContextUsedTokens(usage)
+		}
 		outcome.ControlSignal = tr.controlSignal
 		outcome.ControlPayload = tr.controlPayload
 		outcome.GoalCompleted = tr.goalCompleted
